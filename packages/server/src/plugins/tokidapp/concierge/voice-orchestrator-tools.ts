@@ -92,7 +92,7 @@ export function findRepoRoot(startDir: string): string {
   return startDir
 }
 
-/** Generate a task ID from title */
+/** Generate a task ID from title. The random suffix keeps same-titled tasks of one day apart. */
 function generateTaskId(title: string): string {
   const date = new Date().toISOString().split("T")[0] // YYYY-MM-DD
   const slug = title
@@ -100,7 +100,7 @@ function generateTaskId(title: string): string {
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-|-$/g, "")
     .slice(0, 40)
-  return `TASK-${date}-voice-${slug}`
+  return `TASK-${date}-voice-${slug}-${randomUUID().slice(0, 8)}`
 }
 
 /** Generate task file frontmatter */
@@ -156,7 +156,8 @@ ${criteria.map((criterion) => `- [ ] ${criterion}`).join("\n")}
 `
 
   await mkdir(dirname(filePath), { recursive: true })
-  await writeFile(filePath, content, "utf-8")
+  // "wx": never overwrite another task
+  await writeFile(filePath, content, { encoding: "utf-8", flag: "wx" })
 
   return {
     taskId,
@@ -397,7 +398,6 @@ export async function delegateToAgent(
   }
 
   // 3. Create task file
-  const taskId = generateTaskId(params.prompt)
   const taskResult = await createTask(
     {
       title: params.prompt.slice(0, 120),
@@ -412,10 +412,11 @@ export async function delegateToAgent(
   )
 
   // 4. Track delegation
+  const { taskId } = taskResult
   activeDelegations.set(taskId, {
     agentRole: agent.name,
     startedAt: Date.now(),
-    taskId: taskResult.taskId,
+    taskId,
   })
 
   // 5. Auto-cleanup after 5 minutes (safety net)

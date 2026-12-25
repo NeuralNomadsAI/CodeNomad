@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, it } from "bun:test"
+import { afterEach, describe, expect, it, spyOn } from "bun:test"
+import crypto from "crypto"
 import fs from "fs"
 import os from "os"
 import path from "path"
@@ -96,5 +97,37 @@ describe("voice and chat entry points", () => {
     expect(findAgent("@deep_research")?.name).toBe(DEEP_RESEARCH_AGENT)
     expect(findCommand("/deep-research")?.name).toBe("deep-research")
     expect(findCommand("/research")?.name).toBe("deep-research")
+  })
+})
+
+describe("task IDs", () => {
+  it("draws again when an ID is taken, in any lane", async () => {
+    const doneDir = path.join("tasks", "done")
+    const madeDir = !fs.existsSync(doneDir)
+    fs.mkdirSync(doneDir, { recursive: true })
+    const taken = path.join(doneDir, "TASK-idtaken-aaaaaaaa.md")
+    fs.writeFileSync(taken, "finished work")
+    cleanup.push(madeDir ? doneDir : taken)
+    const uuid = spyOn(crypto, "randomUUID")
+      .mockReturnValueOnce("aaaaaaaa-0000-4000-8000-000000000000")
+      .mockReturnValueOnce("bbbbbbbb-0000-4000-8000-000000000000")
+    try {
+      const { result } = await create({ sessionId: "idtaken" })
+      expect(result.taskId).toBe("TASK-idtaken-bbbbbbbb")
+    } finally {
+      uuid.mockRestore()
+    }
+    expect(fs.readFileSync(taken, "utf8")).toBe("finished work")
+  })
+
+  it("keeps same-titled voice tasks of one day apart", async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "tracks-"))
+    cleanup.push(root)
+    const [a, b] = await Promise.all([
+      createTask({ title: "Fix login", description: "on mobile" }, root),
+      createTask({ title: "Fix login", description: "on desktop" }, root),
+    ])
+    expect(fs.readFileSync(path.join(root, a.filePath), "utf8")).toContain("on mobile")
+    expect(fs.readFileSync(path.join(root, b.filePath), "utf8")).toContain("on desktop")
   })
 })

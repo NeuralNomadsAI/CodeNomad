@@ -7,11 +7,14 @@ import crypto from "crypto"
 import fs from "fs"
 import path from "path"
 
-/** Generate a stable slug from sessionId + random hash. */
-function generateSlug(sessionId: string): string {
+/** A task ID no lane has yet: session prefix + random suffix. A finished task's ID also names its evidence folder. */
+function generateTaskId(sessionId: string): string {
   const prefix = sessionId.replace(/[^a-zA-Z0-9]/g, "").slice(0, 8) || "task"
-  const hash = crypto.randomUUID().slice(0, 4)
-  return `${prefix}-${hash}`
+  let taskId: string
+  do {
+    taskId = `TASK-${prefix}-${crypto.randomUUID().slice(0, 8)}`
+  } while (resolveTaskFile(taskId))
+  return taskId
 }
 
 /** Ensure a directory exists (recursive). */
@@ -79,8 +82,7 @@ export async function createTaskFile(params: CreateTaskParams): Promise<CreateTa
 
   ensureDir(TODO_DIR)
 
-  const slug = generateSlug(sessionId)
-  const taskId = `TASK-${slug}`
+  const taskId = generateTaskId(sessionId)
   const filename = `${taskId}.md`
   const taskFilePath = path.join(TODO_DIR, filename)
   const timestamp = new Date().toISOString()
@@ -133,7 +135,8 @@ export async function createTaskFile(params: CreateTaskParams): Promise<CreateTa
     "",
   ].join("\n")
 
-  fs.writeFileSync(taskFilePath, taskContent, "utf-8")
+  // "wx": never overwrite another task, even one a second process has just created
+  fs.writeFileSync(taskFilePath, taskContent, { encoding: "utf-8", flag: "wx" })
 
   // Update tasks/current.md
   if (fs.existsSync(CURRENT_FILE)) {
