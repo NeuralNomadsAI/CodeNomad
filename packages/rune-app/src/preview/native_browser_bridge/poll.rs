@@ -307,7 +307,10 @@ pub(super) fn confirm(s: &State, mut flight: Navigation) -> Option<Navigation> {
             .request
             .answer(Err("Browser preview navigation changed".into()));
     } else if !doc.loading && doc.ready {
-        if doc.navigation == flight.first_navigation && (!doc.success || doc.off_site) {
+        // An open without address succeeds like the preview button, and says what did not load.
+        let reveal = flight.kind == NavKind::Open && flight.expected_url.is_none();
+        let failed = reveal && !doc.success;
+        if doc.navigation == flight.first_navigation && (!doc.success && !reveal || doc.off_site) {
             flight
                 .request
                 .answer(Err("Browser preview navigation did not complete".into()));
@@ -327,9 +330,15 @@ pub(super) fn confirm(s: &State, mut flight: Navigation) -> Option<Navigation> {
         let ok = flight.request.live()
             && !doc.off_site
             && connected
-            && previews::is_allowed_url(&doc.url);
+            && (failed || previews::is_allowed_url(&doc.url));
         let result = if ok {
-            Ok(json!({"url": doc.url, "registration": doc.registration, "target": doc.witness()}))
+            let mut result =
+                json!({"url": doc.url, "registration": doc.registration, "target": doc.witness()});
+            if failed && let Some(entry) = s.preview.sessions.get(&flight.page) {
+                let url: String = entry.target_url.chars().take(2_000).collect();
+                result["loadError"] = json!(format!("{url} did not load"));
+            }
+            Ok(result)
         } else {
             Err("Browser preview navigation did not complete".into())
         };

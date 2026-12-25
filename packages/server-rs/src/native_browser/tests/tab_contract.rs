@@ -38,6 +38,34 @@ async fn browser_dispatch_targets_verified_workspaces_and_does_not_retarget_stal
     );
 }
 
+#[tokio::test]
+async fn opening_without_an_address_keeps_the_page_there() {
+    let commands = Arc::new(Mutex::new(Vec::new()));
+    let captured = commands.clone();
+    let host = move |method: &str, params: &Value| {
+        if method != "browser.probe" {
+            captured.lock().unwrap().push(params["command"].clone());
+        }
+        Ok(json!({"available":true, "target":"guest:1", "registration":"guest", "url":"https://example.test/"}))
+    };
+    crate::host::native_parent::tests::REQUEST
+        .scope(Box::new(host), async {
+            let holds = Holds::default();
+            holds.registry.lock().unwrap().put(Uuid::new_v4(), target("w", "s"), Instant::now(), false).unwrap();
+            let mut tab = tab::Tab::new("s", &holds);
+            let owners = ["w".into()];
+            let listed = tab.run(&json!({"action":{"type":"tabs.list"}}), &owners).await;
+            let page = &listed["result"]["value"]["tabs"][0];
+            for action in [json!({"type":"tabs.open"}), json!({"type":"tabs.open", "url":"about:blank"})] {
+                let opened = tab.run(&json!({ "action": action }), &owners).await;
+                assert_eq!(opened["result"]["value"]["id"], page["id"], "{opened}");
+                assert_eq!(opened["result"]["value"]["generation"], page["generation"]);
+            }
+        })
+        .await;
+    assert_eq!(*commands.lock().unwrap(), vec![json!({"action":"open"}); 2]);
+}
+
 #[test]
 fn helpers_match_opencode_check_state_url_glob_and_key_refusal_rules() {
     assert_eq!(tab::check_state(r#"- checkbox "Accept [e1] checked" [e1] unchecked"#, "e1"), Some("unchecked"));

@@ -30,6 +30,12 @@ without switching conversations; see
 [Preserving a live form across windows](#preserving-a-live-form-across-windows) for
 subsequent opens, `tabs.close` and child-window rules.
 
+`tabs.open({})` (or `url: "about:blank"`) opens the preview as the preview button does, in the
+tab of the last message. A page already there, docked or floating, is shown as it is, with the
+same `tabID` and `generation`. Otherwise it is the conversation's last address, else
+`http://localhost:3000`, and on another computer the page shown on the host. When that address
+does not load, the call succeeds and the returned page carries `loadError`.
+
 ## Integration and shared bridge
 
 Browser previews are an ordinary desktop feature and must work in user projects outside the CodeNomad source checkout.

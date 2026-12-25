@@ -339,6 +339,19 @@ impl Reader {
         self.pending_scroll
     }
 
+    /// The message a place is being restored in, and how far into it. `settling`: the restored
+    /// place is still being laid out.
+    pub(crate) fn restoring_place(&self, settling: bool) -> Option<(String, f32)> {
+        match &self.bookmark {
+            Bookmark::Message { id, offset }
+                if (self.pending_scroll || settling) && *offset < 0.0 =>
+            {
+                Some((id.clone(), -offset))
+            }
+            _ => None,
+        }
+    }
+
     pub(crate) fn awaits_history_width(&self) -> bool {
         self.pending_scroll && self.bookmark_width > 0.0
     }

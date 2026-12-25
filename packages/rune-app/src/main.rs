@@ -529,7 +529,7 @@ fn poll_window(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         chat::session_cache::record_place(s, now, tx);
     }
     #[cfg(not(target_arch = "wasm32"))]
-    chat::session_cache::poll(s);
+    chat::session_cache::poll(s, now, tx);
     changed |= chat::ToolDiffPreferences::sync_focused_agent_control(s, tx.focused());
     platform::web_form_cap::sync(agent::focused_form_editor_utf16(s));
     #[cfg(target_arch = "wasm32")]

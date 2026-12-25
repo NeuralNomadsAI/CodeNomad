@@ -10,6 +10,7 @@ mod after_a_turn;
 mod cold_progressive;
 mod kept_page;
 mod live_return;
+mod picture_return;
 mod reading_position;
 mod reattach_fields;
 mod reconnect;
@@ -19,6 +20,7 @@ mod send_from_older_page;
 mod undone_place;
 mod warm_disk_and_prefetch;
 mod warm_preview;
+mod writes;
 
 /// Hang guard for one fixture settle loop (matches `files::test_http::FIXTURE_DEADLINE`).
 /// Settling finishes in milliseconds locally, but loaded shared CI builders can exceed 20 s
@@ -36,6 +38,8 @@ struct Gates {
     events: Arc<Mutex<Vec<(&'static str, Instant)>>>,
     /// The history comes in pages: the last twelve messages, or those around an anchor.
     paged: Arc<std::sync::atomic::AtomicBool>,
+    /// The preferences show `read` tool blocks open.
+    reads_open: Arc<std::sync::atomic::AtomicBool>,
     /// The history around an anchor cannot be read.
     unreadable_around: Arc<std::sync::atomic::AtomicBool>,
     /// The answer of a conversation still being written.
@@ -644,6 +648,10 @@ async fn ux_fixture(
                     })
                 } else if path == "/api/panel-scripts" {
                     json!([])
+                } else if path == "/api/storage/config/ui"
+                    && gates.reads_open.load(std::sync::atomic::Ordering::SeqCst)
+                {
+                    json!({"settings": {"toolCallExpansionDefaults": {"tools": {"read": "expanded"}}}})
                 } else if path.ends_with("/instance/api/session") {
                     let rows = [
                         "ses-a",
