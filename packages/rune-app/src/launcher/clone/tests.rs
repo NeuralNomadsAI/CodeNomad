@@ -7,6 +7,13 @@ use std::{
     time::Instant,
 };
 
+/// Budget for one fixture wait. This is a hang guard, not a latency
+/// assertion: stages poll until progress is made and normally finish in
+/// milliseconds, but on a loaded shared builder a single stage can
+/// legitimately take far longer in elapsed time. A tight budget flakes
+/// there; a genuinely stuck fixture still panics, just later.
+const FIXTURE_DEADLINE: Duration = Duration::from_secs(30);
+
 #[test]
 fn clone_destination_suggestions_match_solid_contract() {
     assert_eq!(
@@ -190,7 +197,7 @@ fn clone_server(
             let patches_srv = patches_srv.clone();
             thread::spawn(move || {
                 let mut stream = stream;
-                let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+                let _ = stream.set_read_timeout(Some(FIXTURE_DEADLINE));
                 let mut buf = Vec::new();
                 let mut chunk = [0u8; 4096];
                 let mut header_end = None;
@@ -333,7 +340,7 @@ fn attest_backend(addr: std::net::SocketAddr) -> Backend {
     crate::platform::spawn(async move {
         let _ = done_tx.send(attest.attest_server().await.is_ok());
     });
-    assert!(done_rx.recv_timeout(Duration::from_secs(5)).unwrap());
+    assert!(done_rx.recv_timeout(FIXTURE_DEADLINE).unwrap());
     backend
 }
 
@@ -368,7 +375,7 @@ fn clone_exact_browse_reopens_selected_parent_before_url_entry() {
 }
 
 fn wait_for(mut ready: impl FnMut() -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + FIXTURE_DEADLINE;
     while !ready() {
         assert!(Instant::now() < deadline, "clone fixture timed out");
         thread::sleep(Duration::from_millis(5));
@@ -401,7 +408,7 @@ fn clone_exact_browse_requests_parent_of_suggested_destination() {
         browse_destination(s, tx);
         assert!(directory_browser::is_open(s));
     });
-    let (kind, path) = server.paths.recv_timeout(Duration::from_secs(5)).unwrap();
+    let (kind, path) = server.paths.recv_timeout(FIXTURE_DEADLINE).unwrap();
     assert_eq!((kind, path.trim_end_matches('/')), ("browse", PARENT));
 }
 
@@ -416,7 +423,7 @@ fn app_review_enter_browses_selected_child_of_space_suffixed_parent() {
         browse_destination(s, tx);
         assert!(directory_browser::is_open(s));
     });
-    let next = || server.paths.recv_timeout(Duration::from_secs(5)).unwrap();
+    let next = || server.paths.recv_timeout(FIXTURE_DEADLINE).unwrap();
     assert_eq!(next(), ("browse", PARENT.to_owned()));
     wait_for(|| {
         let mut loaded = false;
@@ -445,7 +452,7 @@ fn clone_reply(destination: &str, returned: &'static str) -> Option<String> {
         let reply = send_clone_request(&backend, REPOSITORY, destination, false).await;
         let _ = out.send(reply.ok());
     });
-    rx.recv_timeout(Duration::from_secs(5)).unwrap()
+    rx.recv_timeout(FIXTURE_DEADLINE).unwrap()
 }
 
 #[test]
@@ -549,7 +556,7 @@ fn check_cleanup_and_open(typed: &str) {
     // The server returns the exact directory without a terminal separator.
     let server = clone_server(Some(DESTINATION), None);
     let _rt = submit_cleanup(&server, typed);
-    let next = || server.paths.recv_timeout(Duration::from_secs(5)).unwrap();
+    let next = || server.paths.recv_timeout(FIXTURE_DEADLINE).unwrap();
     let (clone, sent) = next();
     let (open, opened) = next();
     let (sessions, bound) = next();
@@ -641,7 +648,7 @@ fn successful_clone_patches_last_clone_parent_to_ui_state_and_survives_restart()
     crate::settings::connected(&mut s, &backend);
     let mut rt = rune::Runtime::new(s, crate::view, (1280.0, 800.0), rune::Env::new(false, 1.0));
     rt.poll = Some(crate::poll);
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + FIXTURE_DEADLINE;
     while Instant::now() < deadline {
         rt.frame(0.02);
         if crate::settings::last_clone_parent(&rt.state).as_deref() == Some("/srv/initial-parent") {
@@ -664,7 +671,7 @@ fn successful_clone_patches_last_clone_parent_to_ui_state_and_survives_restart()
         }
         submit(s, tx);
     });
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + FIXTURE_DEADLINE;
     while Instant::now() < deadline {
         rt.frame(0.02);
         if patches.lock().unwrap().iter().any(|p| {
@@ -696,7 +703,7 @@ fn successful_clone_patches_last_clone_parent_to_ui_state_and_survives_restart()
         rune::Env::new(false, 1.0),
     );
     rt2.poll = Some(crate::poll);
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + FIXTURE_DEADLINE;
     while Instant::now() < deadline {
         rt2.frame(0.02);
         if suggested_clone_parent(&rt2.state).as_deref() == Some("/srv/new-parent") {
