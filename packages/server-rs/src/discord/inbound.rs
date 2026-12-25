@@ -16,6 +16,7 @@ use super::{
 use crate::{
     Shared,
     direct::{
+        bridge_text,
         form_chat::latest_unanswered_question,
         model::{DeliveryStatus, MAX_TEXT_CHARS, Sender, sanitize_text},
         store::ReplyInput,
@@ -52,7 +53,7 @@ pub(super) async fn handle_interaction(
         let _ = api::respond_interaction(
             &inter.id,
             &inter.token,
-            InteractionResponse::EphemeralMessage("Invalid action.".to_owned()),
+            InteractionResponse::EphemeralMessage(bridge_text::text(app, "bridges.actionInvalid").to_owned()),
             test_base.as_deref(),
             stop,
         )
@@ -63,7 +64,7 @@ pub(super) async fn handle_interaction(
         let _ = api::respond_interaction(
             &inter.id,
             &inter.token,
-            InteractionResponse::EphemeralMessage("Unknown action.".to_owned()),
+            InteractionResponse::EphemeralMessage(bridge_text::text(app, "bridges.actionUnknown").to_owned()),
             test_base.as_deref(),
             stop,
         )
@@ -75,7 +76,7 @@ pub(super) async fn handle_interaction(
         let _ = api::respond_interaction(
             &inter.id,
             &inter.token,
-            InteractionResponse::EphemeralMessage("Action expired.".to_owned()),
+            InteractionResponse::EphemeralMessage(bridge_text::text(app, "bridges.actionExpired").to_owned()),
             test_base.as_deref(),
             stop,
         )
@@ -152,7 +153,7 @@ pub(super) async fn handle_interaction(
                 let _ = api::send_interaction_followup(
                     aid,
                     &inter.token,
-                    "Could not deliver reply; try again.",
+                    bridge_text::text(app, "bridges.notDelivered"),
                     test_base.as_deref(),
                     stop,
                 )
@@ -164,7 +165,7 @@ pub(super) async fn handle_interaction(
                 let _ = api::send_interaction_followup(
                     aid,
                     &inter.token,
-                    "Could not deliver reply.",
+                    bridge_text::text(app, "bridges.notAccepted"),
                     test_base.as_deref(),
                     stop,
                 )
@@ -210,7 +211,7 @@ pub(super) async fn handle_message(
                     token,
                     SendMessageParams {
                         channel_id: &msg.channel_id,
-                        content: "Paired with CodeNomad Direct channel.",
+                        content: bridge_text::text(app, "bridges.paired"),
                         reply_to_message_id: Some(&msg.id),
                         buttons: &[],
                     },
@@ -224,7 +225,7 @@ pub(super) async fn handle_message(
                     token,
                     SendMessageParams {
                         channel_id: &msg.channel_id,
-                        content: "Pairing limit reached. Unpair an existing channel in CodeNomad first.",
+                        content: bridge_text::text(app, "bridges.pairingLimit"),
                         reply_to_message_id: Some(&msg.id),
                         buttons: &[],
                     },
@@ -247,7 +248,7 @@ pub(super) async fn handle_message(
     if let Some(cmd) = parse_bridge_command(cleaned) {
         match cmd.as_str() {
             "threads" => {
-                let summary = format_thread_list(app);
+                let summary = truncate_chars(&bridge_text::thread_list(app), DISCORD_TEXT_CHAR_LIMIT);
                 let _ = api::send_message(
                     token,
                     SendMessageParams {
@@ -268,7 +269,7 @@ pub(super) async fn handle_message(
                         token,
                         SendMessageParams {
                             channel_id: &msg.channel_id,
-                            content: "Unpaired from CodeNomad Direct channel.",
+                            content: bridge_text::text(app, "bridges.unpaired"),
                             reply_to_message_id: Some(&msg.id),
                             buttons: &[],
                         },
@@ -301,7 +302,7 @@ pub(super) async fn handle_message(
                 token,
                 SendMessageParams {
                     channel_id: &msg.channel_id,
-                    content: "Reply directly to a specific CodeNomad message so your answer reaches the right thread.",
+                    content: bridge_text::text(app, "bridges.replyDirectly"),
                     reply_to_message_id: Some(&msg.id),
                     buttons: &[],
                 },
@@ -329,7 +330,7 @@ pub(super) async fn handle_message(
             token,
             SendMessageParams {
                 channel_id: &msg.channel_id,
-                content: "Message is empty or exceeds the maximum reply length.",
+                content: bridge_text::text(app, "bridges.badLength"),
                 reply_to_message_id: Some(&msg.id),
                 buttons: &[],
             },
@@ -357,7 +358,7 @@ pub(super) async fn handle_message(
                     token,
                     SendMessageParams {
                         channel_id: &msg.channel_id,
-                        content: "Could not deliver reply to the session. Check CodeNomad and try again.",
+                        content: bridge_text::text(app, "bridges.notDelivered"),
                         reply_to_message_id: Some(&msg.id),
                         buttons: &[],
                     },
@@ -372,7 +373,7 @@ pub(super) async fn handle_message(
                 token,
                 SendMessageParams {
                     channel_id: &msg.channel_id,
-                    content: "Could not deliver reply to the thread.",
+                    content: bridge_text::text(app, "bridges.notAccepted"),
                     reply_to_message_id: Some(&msg.id),
                     buttons: &[],
                 },
@@ -405,29 +406,4 @@ fn verify_unique_active_target(app: &Shared, channel_id: &str, route: InboundRou
         .map(|s| s.id.as_str())
         .collect();
     if matching.len() == 1 && matching[0] == expected_tid { route } else { InboundRoute::Ambiguous }
-}
-
-fn format_thread_list(app: &Shared) -> String {
-    let Ok(threads) = app.direct.list_summaries() else {
-        return "Direct threads are unavailable.".to_owned();
-    };
-    if threads.is_empty() {
-        return "No active Direct threads.".to_owned();
-    }
-    let mut lines = vec!["Direct threads:".to_owned()];
-    for t in threads.iter().take(20) {
-        let marker = if t.needs_reply {
-            "[needs reply]"
-        } else if t.unread_count > 0 {
-            "[unread]"
-        } else {
-            ""
-        };
-        if marker.is_empty() {
-            lines.push(format!("- {}", t.title));
-        } else {
-            lines.push(format!("- {} {marker}", t.title));
-        }
-    }
-    truncate_chars(&lines.join("\n"), DISCORD_TEXT_CHAR_LIMIT)
 }

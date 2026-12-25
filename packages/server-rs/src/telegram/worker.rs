@@ -22,8 +22,9 @@ use super::{
 use crate::{
     Shared,
     direct::{
+        bridge_text,
         form_chat::latest_unanswered_question,
-        model::{DeliveryStatus, DirectMessage, DirectThread, MAX_TEXT_CHARS, MessageKind, Sender, sanitize_text},
+        model::{DeliveryStatus, MAX_TEXT_CHARS, Sender, sanitize_text},
         store::ReplyInput,
     },
 };
@@ -111,7 +112,7 @@ async fn mirror_direct_message(app: &Shared, thread_id: &str, message_id: &str, 
         return;
     }
 
-    let text = format_outbound_text(&thread, message);
+    let text = truncate_utf16(&bridge_text::mirrored(app, &thread, message), TELEGRAM_TEXT_UTF16_LIMIT);
     let mut callbacks = Vec::new();
     let mut keyboard = Vec::new();
     if message.sender == Sender::Agent && message.kind.expects_reply() && !message.choices.is_empty() {
@@ -182,16 +183,6 @@ async fn mirror_direct_message(app: &Shared, thread_id: &str, message_id: &str, 
             app.telegram.set_last_error_for_epoch(target.epoch, Some(err.summary()));
         }
     }
-}
-
-fn format_outbound_text(thread: &DirectThread, message: &DirectMessage) -> String {
-    let header = match (message.sender, message.kind) {
-        (Sender::User, _) => format!("[{} · You]", thread.title),
-        (Sender::Agent, MessageKind::Question) => format!("[{} · Question]", thread.title),
-        (Sender::Agent, MessageKind::Decision) => format!("[{} · Decision]", thread.title),
-        (Sender::Agent, _) => format!("[{}]", thread.title),
-    };
-    truncate_utf16(&format!("{header}\n{}", message.readable_text()), TELEGRAM_TEXT_UTF16_LIMIT)
 }
 
 async fn poll_loop(app: Shared, stop: CancellationToken) {
@@ -331,16 +322,37 @@ async fn handle_callback_query(app: &Shared, snap: &PollSnapshot, cb: TgCallback
     let token = &snap.bot_token;
     let test_base = app.telegram.test_api_base();
     let Some(raw_data) = cb.data.as_deref() else {
-        let _ = api::answer_callback_query(token, &cb.id, Some("Invalid action"), test_base.as_deref(), stop).await;
+        let _ = api::answer_callback_query(
+            token,
+            &cb.id,
+            Some(bridge_text::text(app, "bridges.actionInvalid")),
+            test_base.as_deref(),
+            stop,
+        )
+        .await;
         return;
     };
     let Some(tok) = raw_data.strip_prefix(CALLBACK_PREFIX) else {
-        let _ = api::answer_callback_query(token, &cb.id, Some("Unknown action"), test_base.as_deref(), stop).await;
+        let _ = api::answer_callback_query(
+            token,
+            &cb.id,
+            Some(bridge_text::text(app, "bridges.actionUnknown")),
+            test_base.as_deref(),
+            stop,
+        )
+        .await;
         return;
     };
     let (tok, action) = tok.split_once(':').map_or((tok, None), |(tok, action)| (tok, Some(action)));
     let Some(target) = app.telegram.lookup_callback_token(tok) else {
-        let _ = api::answer_callback_query(token, &cb.id, Some("Action expired"), test_base.as_deref(), stop).await;
+        let _ = api::answer_callback_query(
+            token,
+            &cb.id,
+            Some(bridge_text::text(app, "bridges.actionExpired")),
+            test_base.as_deref(),
+            stop,
+        )
+        .await;
         return;
     };
     // Bind callback tokens strictly to the chat they were minted for.
@@ -361,8 +373,14 @@ async fn handle_callback_query(app: &Shared, snap: &PollSnapshot, cb: TgCallback
                 && m.delivery.as_ref().is_some_and(|d| d.status == DeliveryStatus::Delivered)
         });
         if answered_by_other {
-            let _ =
-                api::answer_callback_query(token, &cb.id, Some("Already answered"), test_base.as_deref(), stop).await;
+            let _ = api::answer_callback_query(
+                token,
+                &cb.id,
+                Some(bridge_text::text(app, "bridges.alreadyAnswered")),
+                test_base.as_deref(),
+                stop,
+            )
+            .await;
             let _ = api::clear_inline_keyboard(token, chat_id, msg.message_id, test_base.as_deref(), stop).await;
             return;
         }
@@ -381,13 +399,20 @@ async fn handle_callback_query(app: &Shared, snap: &PollSnapshot, cb: TgCallback
         Ok(outcome) => {
             let delivered = outcome.message.delivery.as_ref().is_some_and(|d| d.status == DeliveryStatus::Delivered);
             if delivered {
-                let _ = api::answer_callback_query(token, &cb.id, Some("Sent"), test_base.as_deref(), stop).await;
+                let _ = api::answer_callback_query(
+                    token,
+                    &cb.id,
+                    Some(bridge_text::text(app, "bridges.sent")),
+                    test_base.as_deref(),
+                    stop,
+                )
+                .await;
                 let _ = api::clear_inline_keyboard(token, chat_id, msg.message_id, test_base.as_deref(), stop).await;
             } else {
                 let _ = api::answer_callback_query(
                     token,
                     &cb.id,
-                    Some("Could not deliver reply; try again"),
+                    Some(bridge_text::text(app, "bridges.notDelivered")),
                     test_base.as_deref(),
                     stop,
                 )
@@ -395,9 +420,14 @@ async fn handle_callback_query(app: &Shared, snap: &PollSnapshot, cb: TgCallback
             }
         }
         Err(_) => {
-            let _ =
-                api::answer_callback_query(token, &cb.id, Some("Could not deliver reply"), test_base.as_deref(), stop)
-                    .await;
+            let _ = api::answer_callback_query(
+                token,
+                &cb.id,
+                Some(bridge_text::text(app, "bridges.notAccepted")),
+                test_base.as_deref(),
+                stop,
+            )
+            .await;
         }
     }
 }
@@ -438,7 +468,7 @@ async fn handle_message(app: &Shared, snap: &PollSnapshot, msg: TgMessage, stop:
                     SendMessageParams {
                         chat_id: msg.chat.id,
                         message_thread_id: msg.message_thread_id,
-                        text: "Paired with CodeNomad Direct channel.",
+                        text: bridge_text::text(app, "bridges.paired"),
                         reply_to_message_id: Some(msg.message_id),
                         inline_keyboard: Vec::new(),
                     },
@@ -453,7 +483,7 @@ async fn handle_message(app: &Shared, snap: &PollSnapshot, msg: TgMessage, stop:
                     SendMessageParams {
                         chat_id: msg.chat.id,
                         message_thread_id: msg.message_thread_id,
-                        text: "Pairing limit reached. Unpair an existing chat in CodeNomad first.",
+                        text: bridge_text::text(app, "bridges.pairingLimit"),
                         reply_to_message_id: Some(msg.message_id),
                         inline_keyboard: Vec::new(),
                     },
@@ -477,7 +507,7 @@ async fn handle_message(app: &Shared, snap: &PollSnapshot, msg: TgMessage, stop:
         if let Some(cmd) = parse_slash_command(trimmed, bot_username) {
             match cmd.as_str() {
                 "/threads" => {
-                    let summary = format_thread_list(app);
+                    let summary = truncate_utf16(&bridge_text::thread_list(app), TELEGRAM_TEXT_UTF16_LIMIT);
                     let _ = api::send_message(
                         token,
                         SendMessageParams {
@@ -500,7 +530,7 @@ async fn handle_message(app: &Shared, snap: &PollSnapshot, msg: TgMessage, stop:
                             SendMessageParams {
                                 chat_id: msg.chat.id,
                                 message_thread_id: msg.message_thread_id,
-                                text: "Unpaired from CodeNomad Direct channel.",
+                                text: bridge_text::text(app, "bridges.unpaired"),
                                 reply_to_message_id: Some(msg.message_id),
                                 inline_keyboard: Vec::new(),
                             },
@@ -535,7 +565,7 @@ async fn handle_message(app: &Shared, snap: &PollSnapshot, msg: TgMessage, stop:
                 SendMessageParams {
                     chat_id: msg.chat.id,
                     message_thread_id: msg.message_thread_id,
-                    text: "Reply directly to a specific CodeNomad message so your answer reaches the right thread.",
+                    text: bridge_text::text(app, "bridges.replyDirectly"),
                     reply_to_message_id: Some(msg.message_id),
                     inline_keyboard: Vec::new(),
                 },
@@ -566,7 +596,7 @@ async fn handle_message(app: &Shared, snap: &PollSnapshot, msg: TgMessage, stop:
             SendMessageParams {
                 chat_id: msg.chat.id,
                 message_thread_id: msg.message_thread_id,
-                text: "Message is empty or exceeds the maximum reply length.",
+                text: bridge_text::text(app, "bridges.badLength"),
                 reply_to_message_id: Some(msg.message_id),
                 inline_keyboard: Vec::new(),
             },
@@ -595,7 +625,7 @@ async fn handle_message(app: &Shared, snap: &PollSnapshot, msg: TgMessage, stop:
                     SendMessageParams {
                         chat_id: msg.chat.id,
                         message_thread_id: msg.message_thread_id,
-                        text: "Could not deliver reply to the session. Check CodeNomad and try again.",
+                        text: bridge_text::text(app, "bridges.notDelivered"),
                         reply_to_message_id: Some(msg.message_id),
                         inline_keyboard: Vec::new(),
                     },
@@ -611,7 +641,7 @@ async fn handle_message(app: &Shared, snap: &PollSnapshot, msg: TgMessage, stop:
                 SendMessageParams {
                     chat_id: msg.chat.id,
                     message_thread_id: msg.message_thread_id,
-                    text: "Could not deliver reply to the thread.",
+                    text: bridge_text::text(app, "bridges.notAccepted"),
                     reply_to_message_id: Some(msg.message_id),
                     inline_keyboard: Vec::new(),
                 },
@@ -652,29 +682,4 @@ fn verify_unique_active_target(
         .map(|s| s.id.as_str())
         .collect();
     if matching.len() == 1 && matching[0] == expected_tid { route } else { InboundRoute::Ambiguous }
-}
-
-fn format_thread_list(app: &Shared) -> String {
-    let Ok(threads) = app.direct.list_summaries() else {
-        return "Direct threads are unavailable.".to_owned();
-    };
-    if threads.is_empty() {
-        return "No active Direct threads.".to_owned();
-    }
-    let mut lines = vec!["Direct threads:".to_owned()];
-    for t in threads.iter().take(20) {
-        let marker = if t.needs_reply {
-            "[needs reply]"
-        } else if t.unread_count > 0 {
-            "[unread]"
-        } else {
-            ""
-        };
-        if marker.is_empty() {
-            lines.push(format!("- {}", t.title));
-        } else {
-            lines.push(format!("- {} {marker}", t.title));
-        }
-    }
-    truncate_utf16(&lines.join("\n"), TELEGRAM_TEXT_UTF16_LIMIT)
 }

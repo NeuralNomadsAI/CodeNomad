@@ -81,7 +81,7 @@ Elige **Abrir Slack Apps** y crea una aplicación con Socket Mode activado. Pega
 
 Responde al mensaje del agente o toca sus botones. Si el bot no sabe a qué hilo te refieres, responde a uno de sus mensajes (en Slack, dentro del hilo del agente). Los bots solo admiten texto.
 
-Un formulario de preguntas se hace pregunta a pregunta. Para escribir tu propia respuesta, responde al mensaje de la pregunta, o elige **Other answer…** y después envíala. Algunos formularios, como los que tienen campos condicionales, hay que contestarlos en CodeNomad. Los permisos y las decisiones de Misiones pendientes solo se contestan en CodeNomad.
+Un formulario de preguntas se hace pregunta a pregunta. Para escribir tu propia respuesta, responde al mensaje de la pregunta, o elige **Otra respuesta…** y después envíala. Algunos formularios, como los que tienen campos condicionales, hay que contestarlos en CodeNomad. Los permisos y las decisiones de Misiones pendientes solo se contestan en CodeNomad.
 
 ### Detalles y límites {#chat-limits}
 
