@@ -1,5 +1,5 @@
 //! What panel scripts ask of a session: the image gallery and the Images conversation.
-use std::{sync::Arc, time::Duration};
+use std::{path::PathBuf, sync::Arc, time::Duration};
 
 use axum::http::StatusCode as Status;
 use serde_json::Value;
@@ -10,6 +10,7 @@ use crate::{
     App, Shared, Workspace,
     opencode::{self, Endpoint},
     sessions::images_conversation::images_conversation,
+    worktrees::exclude::{self, Exclusion},
 };
 
 /// `images`, `imageRead` or `imageReference` in a session this workspace owns.
@@ -53,7 +54,30 @@ pub(crate) async fn panel_images_conversation(
         Ok::<_, ()>((permissions, location))
     };
     let (permissions, location) = tokio::time::timeout_at(deadline, prepared).await.map_err(|_| ())??;
-    Ok(images_conversation(app, endpoint, workspace, &location, mode, permissions, deadline).await)
+    let mut found = images_conversation(app, endpoint, workspace, &location, mode, permissions, deadline).await;
+    if found["status"] == "found" {
+        let folder = PathBuf::from(&location.0);
+        if mode != "lookup" {
+            // Not awaited: Git neither delays nor fails the opening.
+            tokio::spawn(exclude_design_images(folder));
+        } else if session_id.is_some() && found["sessionID"].as_str() == session_id {
+            // The Design conversation is displayed: its panel shows the outcome.
+            let excluded = tokio::spawn(exclude_design_images(folder));
+            if let Ok(Ok(outcome)) = tokio::time::timeout_at(deadline, excluded).await {
+                found["gitExclusion"] = outcome.into();
+            }
+        }
+    }
+    Ok(found)
+}
+
+/// Keeps the Design agent's images of `folder` out of Git, answering `gitExclusion`.
+async fn exclude_design_images(folder: PathBuf) -> &'static str {
+    match exclude::add(&folder, &folder, ".codenomad/design/").await {
+        Ok(Exclusion::Listed) => "excluded",
+        Ok(Exclusion::NotRepository) => "not-repository",
+        Ok(Exclusion::Unavailable) | Err(_) => "unavailable",
+    }
 }
 
 /// The project OpenCode itself gives `directory`.

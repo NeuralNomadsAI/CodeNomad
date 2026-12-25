@@ -175,7 +175,7 @@ pub(super) async fn call(
                     "imageCount": null,
                     "lastUsed": null,
                     "displayedIsImages": session.is_some() && found["sessionID"].as_str() == session,
-                    "gitExclusion": null,
+                    "gitExclusion": found["gitExclusion"],
                 })
             }
             method if method.starts_with("notes.") => tokio::time::timeout_at(

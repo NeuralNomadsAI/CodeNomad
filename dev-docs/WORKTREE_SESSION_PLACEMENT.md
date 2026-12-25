@@ -21,7 +21,7 @@ and `pkg/app` are distinct paths.
 `packages/server-rs/src/worktrees/linked/create.rs` takes shared deletion
 permits for the registered checkouts and the creation parent. Under those
 permits it rereads the inventory and refuses a changed or unavailable source.
-It uses the repository-local `info/exclude` for the default worktree parent
+It uses the repository-local `info/exclude` (`worktrees/exclude.rs`) for the default worktree parent
 and calls native creation with the explicit source, commit and parent.
 It verifies the new checkout's identity and starting commit. For detached
 HEAD it runs `git switch`, respecting Git's refusal for a branch checked out
