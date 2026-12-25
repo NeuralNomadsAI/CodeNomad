@@ -2732,7 +2732,6 @@
   "sessionPreview.open.placeholder": "https://staging.example.com",
   "sessionPreview.open.prompt": "输入可信的本地或预发布 URL，以便在此会话中预览。",
   "sessionPreview.open.title": "打开网页预览",
-  "sessionPreview.owner.computer": "预览已在 {computer} 上打开",
   "sessionPreview.owner.go": "转到该标签页",
   "sessionPreview.owner.otherTab": "预览已在另一个标签页中打开",
   "sessionPreview.owner.transfer": "在此打开",

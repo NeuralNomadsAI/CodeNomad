@@ -2732,7 +2732,6 @@
   "sessionPreview.open.placeholder": "https://staging.example.com",
   "sessionPreview.open.prompt": "הזן כתובת URL מקומית או סביבת staging שאתה נותן בה אמון לתצוגה מקדימה בסשן הזה.",
   "sessionPreview.open.title": "פתח תצוגה מקדימה של אתר",
-  "sessionPreview.owner.computer": "התצוגה המקדימה פתוחה במחשב {computer}",
   "sessionPreview.owner.go": "מעבר לכרטיסייה",
   "sessionPreview.owner.otherTab": "התצוגה המקדימה פתוחה בכרטיסייה אחרת",
   "sessionPreview.owner.transfer": "פתיחה כאן",

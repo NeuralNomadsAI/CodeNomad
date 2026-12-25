@@ -32,7 +32,7 @@ In der Desktop-App erkennt die Seite bei den mobilen Größen außerdem ein Smar
 - Bei einem Projekt auf einem anderen Server meint `localhost` diesen Server. Service Worker sind dort deaktiviert.
 - In der Desktop-App teilen sich die Vorschauen Anmeldungen und Website-Speicher über Projekte und Unterhaltungen hinweg. Wenn Sie sich in einer Vorschau von einer Website abmelden, sind Sie auch in den anderen abgemeldet.
 - Zeigt ein anderer Tab die Vorschau derselben Unterhaltung, wählen Sie **Zur Registerkarte** oder **Hier öffnen**, um sie zu verschieben.
-- Ist die Vorschau auf einem anderen Computer geöffnet, nennt die Vorschau-Schaltfläche diesen Computer. Wählen Sie **Hier öffnen**, um die Seite zu sich zu holen: Dort wird sie geschlossen, und ihre Anmeldungen kommen nicht mit.
+- Auf einem anderen Gerät öffnet die Vorschau-Schaltfläche die Seite, die die CodeNomad-App auf dem Computer des Servers für diese Unterhaltung anzeigt, falls es eine gibt. Die Seite wird getrennt geladen: Was Sie auf einer Seite eingeben, erscheint nicht auf der anderen, und Anmeldungen kommen nicht mit.
 - Adressen mit Benutzername oder Passwort werden abgelehnt. Kamera, Mikrofon, Standort und Benachrichtigungen sind blockiert. Downloads am Desktop landen in Ihrem Downloads-Ordner, ohne Dateien zu überschreiben.
 - Im Browser muss eine Website, die das Einbetten in eine andere Seite verweigert, in einem eigenen Tab geöffnet werden.
 - Unter Linux braucht die Desktop-Vorschau ein X11-Fenster, kein Wayland-Fenster. Die App für iPhone und iPad hat keine Vorschau: [Verwenden Sie einen Browser](mobile.md#ios-app).
@@ -53,7 +53,7 @@ Bitten Sie einen Agenten, Ihre App zu testen, zum Beispiel: „Öffne http://loc
 - Ein Anhang stammt von dem Computer, auf dem OpenCode läuft: bis zu 8 Dateien und insgesamt 5 MiB, sofern die Berechtigung besteht, sie zu lesen.
 - Verweigert Windows eine Aktion in einer verborgenen Vorschau, blenden Sie die Vorschau ein und bitten Sie erneut.
 - Auf dem Desktop bekommen die Popups einer Website und zusätzliche Seiten, die ein Agent öffnet, eigene Fenster, bis zu acht pro Unterhaltung. Entfernte Vorschauen und SideCars bleiben in einer Ansicht.
-- Ein Agent behält die bereits geöffnete Seite. Eine neue `localhost`-Seite öffnet sich auf dem Computer, auf dem Sie die Unterhaltung verfolgen; andere Websites öffnen sich auf dem Computer, auf dem CodeNomad läuft, wenn dessen App das Projekt geöffnet hat, mit den dort gespeicherten Anmeldungen.
+- Ein Agent bleibt in der Vorschau, die er bereits verwendet, und bevorzugt sonst die auf dem Computer, auf dem CodeNomad läuft.
 
 ## Ein SideCar registrieren {#register-sidecar}
 

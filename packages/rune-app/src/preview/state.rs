@@ -121,6 +121,17 @@ impl SessionPreview {
         self.visit(url);
     }
 
+    /// Shows the page open on the server's computer instead of the one asked for. A preview that
+    /// never went anywhere forgets its default address.
+    pub(super) fn adopt_host_page(&mut self, url: String) {
+        if self.history.len() == 1
+            && self.history.current() == Some(codenomad_client::previews::DEFAULT_PREVIEW_URL)
+        {
+            self.history = BrowserHistory::new(url.clone());
+        }
+        self.record_location(url);
+    }
+
     fn set_location(&mut self, url: &str) {
         if !self.address.focused
             || (self.address.text == self.target_url && !self.address.is_composing())

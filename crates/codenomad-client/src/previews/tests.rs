@@ -164,7 +164,7 @@ fn create_and_delete_preview_round_trip() {
 
         let backend =
             Backend::unauthenticated(&format!("http://127.0.0.1:{}/", addr.port())).unwrap();
-        let created = create(&backend, "ses-1", "localhost:3000").await.unwrap();
+        let created = create(&backend, "ses-1", "localhost:3000", false).await.unwrap();
         assert_eq!(created.token, "tok-1");
         assert_eq!(
             created.resolved_proxy_url(&backend.base),
@@ -230,7 +230,7 @@ fn a_saved_server_preview_is_issued_and_released_as_a_host_capability() {
             base,
             ..host
         };
-        let created = create(&backend, "ses-1", "localhost:3000").await.unwrap();
+        let created = create(&backend, "ses-1", "localhost:3000", false).await.unwrap();
         // The remote token still names the content path; the capability releases it.
         assert_eq!(created.token, "tok-1");
         assert_eq!(created.resolved_proxy_url(&backend.base), content);
@@ -276,7 +276,8 @@ fn previews_kept_off_by_the_server_read_apart_from_a_lost_one() {
                 let reply = format!("{head}\r\nContent-Length: {}\r\n\r\n{body}", body.len());
                 socket.write_all(reply.as_bytes()).await.unwrap();
             };
-            let (created, ()) = tokio::join!(create(&backend, "ses-1", "localhost:3000"), answer);
+            let (created, ()) =
+                tokio::join!(create(&backend, "ses-1", "localhost:3000", false), answer);
             assert_eq!(created.unwrap_err(), expected);
         }
     });

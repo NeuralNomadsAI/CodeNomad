@@ -142,6 +142,8 @@ const MAIN_WINDOW_ID: &str = "main";
 
 struct ProxyFlight {
     request_id: u64,
+    /// The server may answer with the page its own computer shows.
+    host_page: bool,
     backend: Backend,
     rx: Receiver<Result<PreviewSession, PreviewError>>,
 }
@@ -178,10 +180,6 @@ pub(crate) struct Host {
     #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
     detached_bounds: Option<[f32; 4]>,
     pub(crate) owners: BrowserPreviewOwners,
-    /// Conversations showing the offer to take their preview over from another computer, with
-    /// the address a link asked for.
-    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
-    offers: HashMap<String, Option<String>>,
     pub(crate) window: Option<WindowHandle>,
     pub(crate) sessions: HashMap<String, SessionPreview>,
     pub(super) saved_histories: HashMap<String, (codenomad_client::previews::BrowserHistory, u64)>,
@@ -208,6 +206,8 @@ pub(crate) struct Host {
     ))]
     comment: comment::State,
     proxy_seq: u64,
+    /// Set while the preview button opens a preview: see [`ProxyFlight::host_page`].
+    host_page: bool,
     proxy_flights: HashMap<String, ProxyFlight>,
     draining_proxy_flights: Vec<(Backend, Receiver<Result<PreviewSession, PreviewError>>)>,
     platform: PlatformHost,
@@ -232,8 +232,6 @@ impl Host {
             #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
             detached_bounds: None,
             owners: Default::default(),
-            #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
-            offers: HashMap::new(),
             window: None,
             sessions: HashMap::new(),
             saved_histories: HashMap::new(),
@@ -254,6 +252,7 @@ impl Host {
             ))]
             comment: Default::default(),
             proxy_seq: 0,
+            host_page: false,
             proxy_flights: HashMap::new(),
             draining_proxy_flights: Vec::new(),
             platform: Default::default(),
@@ -445,17 +444,6 @@ pub(crate) fn conflict_for_active(s: &State) -> Option<PreviewOwner> {
     } else {
         None
     }
-}
-
-/// The conversation's preview open on another computer, while this one has none.
-#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
-fn elsewhere(s: &State, session: &str) -> Option<codenomad_client::native_browser::Elsewhere> {
-    s.preview
-        .owners
-        .get(session)
-        .is_none()
-        .then(|| s.preview.native_browser_hold.elsewhere(session))
-        .flatten()
 }
 
 /// True whenever any modal, menu, palette, drawer, popover, toast or system overlay could cover the preview.

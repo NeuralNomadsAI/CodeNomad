@@ -2732,7 +2732,6 @@
   "sessionPreview.open.placeholder": "https://staging.example.com",
   "sessionPreview.open.prompt": "यस सत्रमा पूर्वावलोकन गर्न विश्वासिलो स्थानीय वा स्टेजिंग URL प्रविष्ट गर्नुहोस्।",
   "sessionPreview.open.title": "वेब पूर्वावलोकन खोल्नुहोस्",
-  "sessionPreview.owner.computer": "पूर्वावलोकन {computer} मा खुला छ",
   "sessionPreview.owner.go": "ट्याबमा जानुहोस्",
   "sessionPreview.owner.otherTab": "पूर्वावलोकन अर्को ट्याबमा खुला छ",
   "sessionPreview.owner.transfer": "यहाँ खोल्नुहोस्",

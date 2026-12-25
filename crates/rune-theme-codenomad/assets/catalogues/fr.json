@@ -2732,7 +2732,6 @@
   "sessionPreview.open.placeholder": "https://staging.example.com",
   "sessionPreview.open.prompt": "Saisissez une URL locale ou de staging de confiance à prévisualiser dans cette session.",
   "sessionPreview.open.title": "Ouvrir l'aperçu web",
-  "sessionPreview.owner.computer": "Aperçu ouvert sur {computer}",
   "sessionPreview.owner.go": "Y aller",
   "sessionPreview.owner.otherTab": "Aperçu ouvert dans un autre onglet",
   "sessionPreview.owner.transfer": "L’ouvrir ici",

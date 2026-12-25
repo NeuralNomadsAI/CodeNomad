@@ -32,7 +32,7 @@ Masaüstü uygulamasında mobil boyutlarda sayfa bir telefonda açıldığını 
 - Başka bir sunucudaki proje için `localhost` o sunucu demektir. Orada service worker'lar kapalıdır.
 - Masaüstü uygulamasında önizlemeler, oturum açmaları ve site depolamasını projeler ve konuşmalar arasında paylaşır. Birinde bir siteden çıkış yapmak diğerlerinde de çıkış yaptırır.
 - Başka bir sekme aynı konuşmanın önizlemesini gösteriyorsa **Sekmeye git** seçeneğini veya onu taşımak için **Burada aç** seçeneğini seçin.
-- Önizleme başka bir bilgisayarda açıksa önizleme düğmesi o bilgisayarın adını gösterir. Sayfayı kendinize getirmek için **Burada aç** seçeneğini seçin: orada kapanır ve oturum açma bilgileri onunla gelmez.
+- Başka bir cihazda önizleme düğmesi, varsa, sunucunun bilgisayarındaki CodeNomad uygulamasının bu konuşma için gösterdiği sayfayı açar. Sayfa ayrı yüklenir: bir tarafta yazdığınız diğerinde görünmez ve oturumlar onunla gelmez.
 - Kullanıcı adı veya parola içeren adresler reddedilir. Kamera, mikrofon, konum ve bildirimler engellenir. Masaüstü indirmeleri, dosyaların üzerine yazmadan İndirilenler klasörünüze gider.
 - Tarayıcıda, başka bir sayfanın içinde gösterilmeyi reddeden bir site kendi sekmesinde açılmalıdır.
 - Linux'ta masaüstü önizlemesi Wayland değil, X11 penceresi gerektirir. iPhone ve iPad uygulamasında önizleme yoktur: [tarayıcı kullanın](mobile.md#ios-app).
@@ -53,7 +53,7 @@ Bir ajandan uygulamanızı test etmesini isteyin, örneğin: "http://localhost:3
 - Eklenen dosyalar OpenCode'u çalıştıran bilgisayardan gelir: en fazla 8 dosya ve toplam 5 MiB; onları okuma izni gerekir.
 - Windows, gizli bir önizlemede bir eylemi reddederse önizlemeyi gösterip yeniden isteyin.
 - Masaüstünde, bir sitenin açılır pencereleri ve ajanın açtığı ek sayfalar, konuşma başına en fazla sekiz olmak üzere kendi pencerelerini alır. Uzak önizlemeler ve SideCar'lar tek görünümde kalır.
-- Ajan zaten açık olan sayfayı kullanmayı sürdürür. Yeni bir `localhost` sayfası, konuşmayı izlediğiniz bilgisayarda açılır; diğer siteler, uygulamasında proje açıksa CodeNomad'i çalıştıran bilgisayarda, orada saklanan oturumlarla açılır.
+- Ajan zaten kullandığı önizlemede kalır; yoksa CodeNomad'i çalıştıran bilgisayardakini tercih eder.
 
 ## SideCar kaydedin {#register-sidecar}
 

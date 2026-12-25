@@ -32,7 +32,7 @@ En la aplicación de escritorio, los tamaños móviles además hacen que la pág
 - En un proyecto de otro servidor, `localhost` se refiere a ese servidor. Ahí los service workers están desactivados.
 - En la aplicación de escritorio, las vistas previas comparten los inicios de sesión y el almacenamiento de los sitios entre proyectos y conversaciones. Cerrar sesión en un sitio desde una la cierra en las demás.
 - Si otra pestaña muestra la vista previa de la misma conversación, elige **Ir a la pestaña**, o **Abrir aquí** para traerla.
-- Si la vista previa está abierta en otro equipo, el botón de vista previa indica cuál. Elige **Abrir aquí** para traer la página al tuyo: allí se cierra, y sus inicios de sesión no la acompañan.
+- Desde otro dispositivo, el botón de vista previa abre la página que la aplicación CodeNomad muestra para esta conversación en el equipo del servidor, si hay una. La página se carga por separado: lo que escribes en un lado no aparece en el otro, y los inicios de sesión no la acompañan.
 - Las direcciones con usuario o contraseña se rechazan. La cámara, el micrófono, la geolocalización y las notificaciones están bloqueados. Las descargas del escritorio van a tu carpeta de Descargas sin sobrescribir archivos.
 - En un navegador, un sitio que no permite mostrarse dentro de otra página hay que abrirlo en su propia pestaña.
 - En Linux, la vista previa de escritorio necesita una ventana X11, no Wayland. La aplicación de iPhone y iPad no tiene vista previa: [usa un navegador](mobile.md#ios-app).
@@ -53,7 +53,7 @@ Pide a un agente que pruebe tu aplicación, por ejemplo: «Abre http://localhost
 - Un adjunto sale del equipo que ejecuta OpenCode: hasta 8 archivos y 5 MiB en total, con permiso para leerlos.
 - Si Windows rechaza una acción en una vista previa oculta, muéstrala y vuelve a pedirlo.
 - En el escritorio, las ventanas emergentes de un sitio y las páginas adicionales que abre un agente tienen sus propias ventanas, hasta ocho por conversación. Las vistas previas remotas y los SideCars se quedan en una sola vista.
-- Un agente conserva la página que ya está abierta. Una página nueva de `localhost` se abre en el equipo donde sigues la conversación; los demás sitios se abren en el equipo que ejecuta CodeNomad si su aplicación tiene el proyecto abierto, con los inicios de sesión guardados allí.
+- Un agente permanece en la vista previa que ya usa y, si no, prefiere la del equipo que ejecuta CodeNomad.
 
 ## Registrar un SideCar {#register-sidecar}
 

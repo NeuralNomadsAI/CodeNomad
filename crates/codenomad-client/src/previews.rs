@@ -191,10 +191,13 @@ impl std::fmt::Display for PreviewError {
 
 impl std::error::Error for PreviewError {}
 
+/// Previews `url`. With `host_page`, the page the application on the server's computer shows for the
+/// conversation comes first; the answer's `target_url` tells which.
 pub async fn create(
     backend: &Backend,
     session_id: &str,
     url: &str,
+    host_page: bool,
 ) -> std::result::Result<PreviewSession, PreviewError> {
     let normalized = normalize_url(url).map_err(|_| PreviewError::InvalidUrl)?;
     let response = backend
@@ -203,6 +206,7 @@ pub async fn create(
         .json(&json!({
             "sessionId": session_id.trim(),
             "url": normalized,
+            "openPage": host_page,
         }))
         .send()
         .await

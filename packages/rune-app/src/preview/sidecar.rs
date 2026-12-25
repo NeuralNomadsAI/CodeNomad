@@ -166,7 +166,7 @@ fn request_sidecar_content(s: &mut State) {
     let wake = s.wake.clone();
     platform::spawn(async move {
         let _ = out
-            .send(previews::create(&backend, &session, &target).await)
+            .send(previews::create(&backend, &session, &target, false).await)
             .await;
         wake();
     });

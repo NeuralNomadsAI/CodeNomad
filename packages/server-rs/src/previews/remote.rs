@@ -53,6 +53,8 @@ struct Source {
 struct Create {
     session_id: String,
     url: String,
+    #[serde(default)]
+    open_page: bool,
 }
 struct Device {
     id: Uuid,
@@ -212,7 +214,7 @@ async fn create(State(app): State<Shared>, Path(id): Path<String>, request: Requ
             &generation,
             Method::POST,
             "/api/previews",
-            Some(json!({"sessionId":session,"url":url})),
+            Some(json!({"sessionId":session,"url":url,"openPage":body.open_page})),
         )
         .await?;
         if response.status() == Status::NOT_FOUND {

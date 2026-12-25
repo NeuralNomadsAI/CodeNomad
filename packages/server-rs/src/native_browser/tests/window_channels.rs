@@ -234,3 +234,72 @@ async fn channel_accepts_large_screenshot_reply_above_default_body_limit() {
     server.abort();
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[tokio::test]
+async fn a_preview_opened_from_another_computer_shows_this_ones_page_and_the_agent_stays_put() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let dir = crate::shared::test_dir("browser-holds-other-computer");
+    let app = app(&dir, addr.port(), addr);
+    let stop = CancellationToken::new();
+    let router = routes().layer(from_fn_with_state(app.clone(), crate::auth::admit)).with_state(app.clone());
+    let server = tokio::spawn(crate::shared::serve_local(listener, router, stop.clone(), || {}));
+    let http = reqwest::Client::builder().no_proxy().timeout(Duration::from_secs(8)).build().unwrap();
+    let (here, there) = (Uuid::new_v4(), Uuid::new_v4());
+    // The other computer's window is the latest.
+    for (id, workspace, local) in [(here, "here", true), (there, "there", false)] {
+        let target = Target { local, ..super::target(workspace, "ses_test") };
+        app.native_browser.acquire(&app, id, target, true).unwrap();
+    }
+    let answer = |id: Uuid, method: &'static str, reply: Value| {
+        let http = http.clone();
+        async move {
+            let address = format!("http://{addr}{PREFIX}{id}/channel");
+            let request: Value = http.get(&address).send().await.unwrap().json().await.unwrap();
+            assert_eq!(request["method"], method);
+            let sent = http.post(&address).json(&json!({"id":request["id"], "reply":reply})).send().await.unwrap();
+            assert_eq!(sent.status(), Status::NO_CONTENT);
+        }
+    };
+    let page = |url: &str, proxied: bool| {
+        json!({"type":"ok","value":{"owns":true,"hasPreview":true,"activePreview":proxied,"available":true,
+            "target":url,"registration":url,"url":url,"proxied":proxied}})
+    };
+    let preview = || async {
+        let request = axum::http::Request::post("/api/previews")
+            .header(axum::http::header::CONTENT_TYPE, "application/json")
+            .body(axum::body::Body::from(r#"{"sessionId":"ses_test","url":"http://localhost:3000/","openPage":true}"#))
+            .unwrap();
+        crate::previews::create(State(app.clone()), request).await.unwrap().0["targetUrl"].clone()
+    };
+    let (shown, ()) = tokio::join!(preview(), answer(here, "browser.probe", page("http://localhost:5173/cart", false)));
+    assert_eq!(shown, "http://localhost:5173/cart");
+    // A page this computer itself relays belongs to a third one.
+    let (shown, ()) = tokio::join!(preview(), answer(here, "browser.probe", page("http://localhost:5173/", true)));
+    assert_eq!(shown, "http://localhost:3000/");
+
+    let owners = ["here".to_owned(), "there".to_owned()];
+    let agent_page = || async {
+        let mut tab = tab::Tab::new("ses_test", &app.native_browser);
+        let (listed, (), ()) = tokio::join!(
+            tab.run(&json!({"action":{"type":"tabs.list"}}), &owners),
+            answer(here, "browser.probe", page("http://here.test/", false)),
+            answer(there, "browser.probe", page("http://there.test/", true)),
+        );
+        listed["result"]["value"]["tabs"][0]["url"].clone()
+    };
+    assert_eq!(agent_page().await, "http://here.test/");
+    // Once the agent worked in the other computer's window, it stays there.
+    let mut tab = tab::Tab::new("ses_test", &app.native_browser);
+    let (read, ()) = tokio::join!(tab.run(&json!({"action":{"type":"snapshot"}}), &owners[1..]), async {
+        answer(there, "browser.probe", page("http://there.test/", true)).await;
+        let snapshot = json!({"type":"ok","value":{"snapshot":"- heading","url":"http://there.test/"}});
+        answer(there, "browser.execute", snapshot).await;
+    });
+    assert_eq!(read["result"]["value"]["content"], "- heading");
+    assert_eq!(agent_page().await, "http://there.test/");
+    stop.cancel();
+    server.await.unwrap().unwrap();
+    drop(app);
+    std::fs::remove_dir_all(dir).unwrap();
+}

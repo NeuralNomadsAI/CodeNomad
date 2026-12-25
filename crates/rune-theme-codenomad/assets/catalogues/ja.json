@@ -2732,7 +2732,6 @@
   "sessionPreview.open.placeholder": "https://staging.example.com",
   "sessionPreview.open.prompt": "このセッションでプレビューする信頼済みのローカルまたはステージング URL を入力してください。",
   "sessionPreview.open.title": "Web プレビューを開く",
-  "sessionPreview.owner.computer": "プレビューは {computer} で開いています",
   "sessionPreview.owner.go": "タブに移動",
   "sessionPreview.owner.otherTab": "プレビューは別のタブで開いています",
   "sessionPreview.owner.transfer": "ここで開く",

@@ -37,7 +37,10 @@ pub(crate) fn toggle_active_session(s: &mut State, tx: &mut Tx) {
         close_active(s, tx);
         return;
     }
+    // On another computer, the button shows the page open on the server's.
+    s.preview.host_page = true;
     open_session_preview(s, &session_id, &tab_key, None, None, tx);
+    s.preview.host_page = false;
 }
 
 pub(crate) fn open_session_preview(
@@ -71,68 +74,8 @@ pub(crate) fn open_session_preview(
         s.preview.viewport_bounds = None;
         close_sidecar_platform(s);
     }
-    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
-    if super::elsewhere(s, session_id).is_some() {
-        s.preview
-            .offers
-            .insert(session_id.to_owned(), url.map(str::to_owned));
-        s.preview
-            .shown
-            .insert((tab_key.to_owned(), session_id.to_owned()));
-        sync(s);
-        tx.instant();
-        return;
-    }
     let backend = active_backend(s);
     open_docked_preview(s, session_id, tab_key, url, transfer_revision, backend, tx);
-}
-
-/// Takes the conversation's preview over from another computer, at the address a link asked for,
-/// else at the one shown there.
-#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
-pub(super) fn open_here(s: &mut State, tx: &mut Tx) {
-    let Some(session) = active_session_id(s) else {
-        return;
-    };
-    let Some(other) = super::elsewhere(s, &session) else {
-        return;
-    };
-    let asked = s.preview.offers.remove(&session).flatten();
-    let url = asked.unwrap_or(other.url);
-    let (tab, backend) = (active_tab_key(s), active_backend(s));
-    open_docked_preview(s, &session, &tab, Some(&url), None, backend, tx);
-}
-
-/// Closes the previews another computer took over, and the offers whose preview is gone.
-#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
-pub(super) fn follow_other_computer(s: &mut State) {
-    let mut changed = false;
-    for (session, opened) in s.preview.native_browser_hold.taken_over() {
-        if s.preview
-            .owners
-            .get(&session)
-            .is_some_and(|owner| owner.opened == opened)
-        {
-            if detached::is_detached(s, &session) {
-                detached::take(s);
-            }
-            s.preview.owners.release_session(&session);
-            close_session_content(s, &session);
-            changed = true;
-        }
-    }
-    for session in s.preview.offers.keys().cloned().collect::<Vec<_>>() {
-        if super::elsewhere(s, &session).is_none() {
-            s.preview.offers.remove(&session);
-            if s.preview.owners.get(&session).is_none() {
-                s.preview.shown.retain(|(_, shown)| *shown != session);
-                changed = true;
-            }
-        }
-    }
-    if changed {
-        sync(s);
-    }
 }
 
 /// The address of a link that names the computer of the conversation's server, not this one.
@@ -152,7 +95,8 @@ fn on_other_computer(backend: &Backend) -> bool {
     }
     #[cfg(not(target_arch = "wasm32"))]
     {
-        needs_backend_proxy(backend)
+        // The iOS app has no preview.
+        !cfg!(target_os = "ios") && needs_backend_proxy(backend)
     }
 }
 
@@ -391,8 +335,6 @@ pub(crate) fn close_active(s: &mut State, tx: &mut Tx) {
         s.preview
             .shown
             .remove(&(tab_key.clone(), session_id.clone()));
-        #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
-        s.preview.offers.remove(&session_id);
         release_session_owner(s, &session_id, &tab_key);
         s.preview.viewport_bounds = None;
         sync(s);
@@ -618,16 +560,18 @@ pub(super) fn start_proxy_preview_on(
     let target = url.to_owned();
     let wake = s.wake.clone();
     let flight_backend = backend.clone();
+    let host_page = s.preview.host_page;
     s.preview.proxy_flights.insert(
         sid.clone(),
         ProxyFlight {
             request_id,
+            host_page,
             backend: flight_backend,
             rx,
         },
     );
     platform::spawn(async move {
-        let result = previews::create(&backend, &sid, &target).await;
+        let result = previews::create(&backend, &sid, &target, host_page).await;
         let _ = out.send(result).await;
         wake();
     });
