@@ -4,7 +4,10 @@ import { getLogger } from "../lib/logger"
 const log = getLogger("api")
 
 const STORAGE_KEY = "codenomad:github:stars"
+const CHECKED_AT_KEY = "codenomad:github:stars:checkedAt"
 const REPO_API_URL = "https://api.github.com/repos/NeuralNomadsAI/CodeNomad"
+// Anonymous GitHub API calls are limited to 60/hour per IP, and VPN/WARP IPs are shared.
+const REFRESH_INTERVAL_MS = 24 * 60 * 60 * 1000
 
 function readStoredStars(): number | null {
   if (typeof window === "undefined") return null
@@ -20,6 +23,12 @@ function storeStars(value: number): void {
   window.localStorage.setItem(STORAGE_KEY, String(value))
 }
 
+function checkedRecently(): boolean {
+  if (typeof window === "undefined") return false
+  const age = Date.now() - Number(window.localStorage.getItem(CHECKED_AT_KEY))
+  return age >= 0 && age < REFRESH_INTERVAL_MS
+}
+
 const [githubStars, setGithubStars] = createSignal<number | null>(readStoredStars())
 
 let initialized = false
@@ -28,7 +37,12 @@ export async function initGithubStars(): Promise<void> {
   if (initialized) return
   initialized = true
 
+  if (checkedRecently()) return
+
   try {
+    // Recorded before the request so a 403 is not retried on every reload.
+    if (typeof window !== "undefined") window.localStorage.setItem(CHECKED_AT_KEY, String(Date.now()))
+
     const response = await fetch(REPO_API_URL, {
       headers: {
         Accept: "application/vnd.github+json",
