@@ -269,10 +269,12 @@ impl Speech {
             })
             .confirm_disabled(disabled)
             .confirm_key(format!("sound-confirm-{}", provider.id))
-            .confirm_danger(t("folderSelection.servers.remove"), move |s: &mut S| {
+            .confirm_danger_tx(t("folderSelection.servers.remove"), move |s: &mut S, tx| {
                 let sp = access(s);
                 sp.sound.confirm = None;
                 sp.save(&mut owner.borrow_mut(), Card::Sound, removal.patch(&target));
+                // The card goes away with its Edit button; the picker is back once this is saved.
+                tx.focus_when_shown("sound-connect-select-trigger", tx.focus_visible());
             });
         if self.voice_uses(&provider.id) {
             confirm = confirm.message(t("settings.sound.inUse"));

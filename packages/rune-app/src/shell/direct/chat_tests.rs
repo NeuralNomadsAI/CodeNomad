@@ -133,3 +133,25 @@ fn shift_enter_breaks_the_line_and_enter_sends_both() {
     enter(&mut rt, false);
     assert_eq!(rt.state.shell.direct.test_reply_requests[0].1.text, "a\nb");
 }
+
+#[test]
+fn a_choice_made_with_the_keyboard_leaves_it_in_the_reply() {
+    let choice = codenomad_client::direct::Choice {
+        id: "yes".into(),
+        label: "Yes".into(),
+    };
+    let question = agent_msg(
+        TID,
+        "dmsg_q",
+        MessageKind::Question,
+        "Go?",
+        vec![choice],
+        None,
+    );
+    let mut rt = opened(make_thread(TID, "Chat", 0, vec![question]));
+    rt.update(|_, tx| tx.focus("direct-choice-dmsg_q-yes", true));
+    settle(&mut rt);
+    enter(&mut rt, false);
+    assert_eq!(rt.state.shell.direct.test_reply_requests.len(), 1);
+    rt.update(|_, tx| assert_eq!(tx.focused(), Some(theme::REPLY_INPUT_KEY)));
+}

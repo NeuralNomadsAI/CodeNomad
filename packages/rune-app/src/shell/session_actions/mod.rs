@@ -211,6 +211,16 @@ enum DeleteOutcome {
     Unknown,
 }
 
+/// An archive or restore OpenCode has not answered yet.
+struct ArchiveWrite {
+    id: String,
+    archived: bool,
+    backend: Backend,
+    /// The list as it stood with this row in it.
+    visible: Vec<String>,
+    reply: Receiver<Result<(), bool>>,
+}
+
 #[derive(Default)]
 pub(crate) struct Host {
     scope_key: Option<(String, String, u64)>,
@@ -235,7 +245,7 @@ pub(crate) struct Host {
         Receiver<Result<SessionFavoritesSnapshot, bool>>,
     )>,
     archiving: HashSet<String>,
-    archive_writes: Vec<(String, bool, Backend, Receiver<Result<(), bool>>)>,
+    archive_writes: Vec<ArchiveWrite>,
     deletions: Vec<deletion::Deletion>,
     /// Bulk deletions confirmed so far, and what failed in those still under way.
     batches: u64,

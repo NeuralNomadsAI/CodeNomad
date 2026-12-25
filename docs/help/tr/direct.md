@@ -20,7 +20,7 @@ Görsel veya dosya göndermek için yapıştırın, sürükleyip bırakın ya da
 
 ### Ayrıntılar ve sınırlar {#reply-details}
 
-- Bir mesajda **Başarısız** yazıyorsa **Tekrar dene** seçeneğini seçin.
+- Bir mesajda **Başarısız** yazıyorsa **Tekrar dene** seçeneğini seçin. Bu düğme yoksa dosyaları yeniden ekleyip mesajı tekrar gönderin.
 - CodeNomad en fazla 128 konu ve konu başına 200 mesaj tutar. En eskileri silinir.
 - Telefonunuzda uyarı almak için [anlık bildirimler](settings.md#notifications) altındaki **Doğrudan mesajlar** seçeneğini açın.
 
