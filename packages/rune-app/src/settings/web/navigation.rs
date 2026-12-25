@@ -104,7 +104,7 @@ impl Panel {
         self.config_files.busy()
             || self.memory_editor.busy()
             || self.memory_editor.has_unsaved()
-            || prefs.memory.has_pending_entry_write()
+            || prefs.memory_entry_writing()
             || (target != self.section
                 && ((self.section == Section::Servers
                     && self.servers.has_active_draft_or_confirm())
@@ -227,7 +227,7 @@ pub(super) fn select_web_section(s: &mut State, section: Section, tx: Option<&mu
         && (panel.config_files.busy()
             || panel.memory_editor.busy()
             || panel.memory_editor.has_unsaved()
-            || prefs.memory.has_pending_entry_write())
+            || prefs.memory_entry_writing())
     {
         panel.sync_general_memory(&mut prefs);
         return;

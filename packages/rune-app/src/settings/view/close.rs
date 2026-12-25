@@ -56,7 +56,7 @@ impl Window {
         if self.config_files.busy()
             || self.memory_editor.busy()
             || self.sidecars.busy()
-            || self.shared.borrow().memory.has_pending_entry_write()
+            || self.shared.borrow().memory_entry_writing()
         {
             if self
                 .close_request
@@ -125,7 +125,7 @@ impl Window {
             let guarded = !self.closing
                 && (self.memory_editor.has_unsaved()
                     || self.memory_editor.busy()
-                    || prefs.memory.has_pending_entry_write()
+                    || prefs.memory_entry_writing()
                     || self.config_files.dirty()
                     || self.config_files.has_unconfirmed_write()
                     || self.providers.visibility_pending()

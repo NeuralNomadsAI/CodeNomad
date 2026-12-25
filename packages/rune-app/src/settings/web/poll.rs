@@ -140,7 +140,7 @@ impl Panel {
                 || self.memory_editor.busy()
                 || self.sidecars.busy()
                 || self.general.busy(prefs)
-                || prefs.memory.has_pending_entry_write()
+                || prefs.memory_entry_writing()
                 || self.config_files.dirty()
                 || self.general.dirty()
                 || self.memory_editor.has_unsaved()
@@ -183,6 +183,8 @@ impl Panel {
         if self.server_settings.destination().map(std::rc::Rc::as_ptr) != before {
             self.missions.close();
         }
+        self.server_settings
+            .sync_memory(prefs, &mut self.memory_editor);
         let visible = self.shown && paired && self.section == Section::Advanced;
         let environment = self
             .server_settings
@@ -198,9 +200,7 @@ impl Panel {
         } else {
             false
         };
-        let editor = prefs
-            .memory
-            .poll_editor(prefs.backend.as_ref(), &mut self.memory_editor);
+        let editor = prefs.poll_memory_editor(&mut self.memory_editor);
         let visible = self.shown && paired && self.section == Section::Missions;
         let missions = self
             .server_settings

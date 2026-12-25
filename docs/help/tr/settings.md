@@ -76,7 +76,8 @@ Bellek, ajanların yararlı bilgileri ve tercihleri bir konuşmadan diğerine ta
 - Hakkınızda en fazla 60, proje başına en fazla 200 kayıt; başlıklar en fazla 60, metin en fazla 2.000 karakter. Dolunca kayıtları birleştirin veya unutun.
 - **Yeni** ve **Değiştirildi**, son ziyaretinizden beri değişenleri gösterir.
 - Bellek CodeNomad sunucusunda kalır ve eşitlenmez. Orada Git yoksa salt okunurdur.
-- Kayıtlı bir sunucu üzerinden açılan projede kullanılamaz. Eşleştirilmiş bir tarayıcının sunucunun `config.yaml` dosyasında `ui.settings.multiBackend: true` ayarına ihtiyacı vardır.
+- Kayıtlı bir sunucu üzerinden açılan projede bu, o sunucunun belleğidir; sunucu izin vermiyorsa kart görünmez.
+- Eşleştirilmiş bir tarayıcının sunucunun `config.yaml` dosyasında `ui.settings.multiBackend: true` ayarına ihtiyacı vardır.
 
 ## Paneller ve Durum bölümleri {#panels-status}
 

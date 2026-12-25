@@ -151,7 +151,7 @@ compare three paths through Preferences:
 [`sync_general_memory`](../packages/rune-app/src/settings/web/navigation.rs)
 consumes the deferred flag once General can show Memory again.
 [`restore_general_memory`](../packages/rune-app/src/settings/connection.rs)
-skips relayed targets and already visible settings. On a new visit,
+skips already visible settings. On a new visit,
 [`Setting::show`](../packages/rune-app/src/settings/memory.rs) marks the
 setting for refresh. With a verified connection and no pending write or
 request in flight, `Setting::poll` can then start the read.

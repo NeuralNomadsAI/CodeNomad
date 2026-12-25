@@ -129,9 +129,7 @@ pub(in crate::settings) fn spec() -> AppSpec<Window> {
                 ) {
                     s.confirm_close = None;
                 }
-                let editor_changed = prefs
-                    .memory
-                    .poll_editor(prefs.backend.as_ref(), &mut s.memory_editor);
+                let editor_changed = prefs.poll_memory_editor(&mut s.memory_editor);
                 let mut config_changed = false;
                 if let Some(wake) = prefs.window_wake.clone() {
                     config_changed = s.host_support.poll(&prefs, &wake, !s.closing);
@@ -178,6 +176,8 @@ pub(in crate::settings) fn spec() -> AppSpec<Window> {
                     }
                     changed
                 });
+                s.server_settings
+                    .sync_memory(&mut prefs, &mut s.memory_editor);
                 let environment = s
                     .server_settings
                     .with_prefs(&mut prefs, |prefs| {
@@ -394,7 +394,7 @@ pub(in crate::settings) fn spec() -> AppSpec<Window> {
             } else if s.memory_editor.shown() {
                 s.memory_editor.dismiss();
             } else if s.section == Section::General
-                && (s.shared.borrow_mut().memory.dismiss_overlay()
+                && (s.shared.borrow_mut().dismiss_memory_overlay()
                     || s.data_profiles.dismiss_overlay())
             {
             } else if s.section == Section::Missions && s.missions.cancel_confirm() {
@@ -407,7 +407,7 @@ pub(in crate::settings) fn spec() -> AppSpec<Window> {
             } else if s.section == Section::ConfigFiles && s.config_files.dismiss_picker() {
             } else if s.section == Section::Info && s.info.dismiss_picker() {
             } else {
-                let cancelled = s.shared.borrow_mut().memory.cancel_cleanup_confirmation();
+                let cancelled = s.shared.borrow_mut().cancel_memory_cleanup_confirmation();
                 if !cancelled {
                     s.request_close(tx);
                 }

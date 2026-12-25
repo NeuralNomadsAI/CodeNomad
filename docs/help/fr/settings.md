@@ -76,7 +76,8 @@ La mémoire permet aux agents de garder d’une conversation à l’autre des in
 - Jusqu’à 60 entrées vous concernant et 200 par projet, avec des titres de 60 caractères au plus et un texte de 2 000 au plus. Quand c’est plein, fusionnez ou oubliez des entrées.
 - **Nouveau** et **Modifié** montrent ce qui a changé depuis votre dernière visite.
 - La mémoire reste sur le serveur CodeNomad et n’est pas synchronisée. Sans Git sur ce serveur, elle est en lecture seule.
-- Elle n’est pas disponible pour un projet ouvert à travers un serveur enregistré. Un navigateur appairé a besoin de `ui.settings.multiBackend: true` dans le `config.yaml` du serveur.
+- Dans un projet ouvert à travers un serveur enregistré, c’est la mémoire de ce serveur ; aucune carte ne s’affiche si le serveur ne le permet pas.
+- Un navigateur appairé a besoin de `ui.settings.multiBackend: true` dans le `config.yaml` du serveur.
 
 ## Panneaux et sections de Statut {#panels-status}
 

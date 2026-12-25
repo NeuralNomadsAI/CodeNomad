@@ -110,6 +110,26 @@ pub(super) fn body(
             panel
                 .general
                 .close_palette_on_slot_change(prefs.dark(system_dark));
+            let server = server_slot(s, prefs, layers);
+            let memory = super::super::memory::card(
+                &s.settings.shared,
+                panel.server_settings.memory_server(prefs),
+                &panel.memory_help,
+                layers,
+                |s: &mut State| {
+                    let paired = !pairing_required(s);
+                    let panel = &mut s.settings.web;
+                    (paired && panel.shown && panel.section == Section::General)
+                        .then_some(&mut panel.memory_help)
+                },
+                |s: &mut State| &mut s.settings.web.memory_editor,
+            );
+            // Below the server picker when there is one.
+            let (memory, server_memory) = if server.split(&s.settings.shared) {
+                (None, memory)
+            } else {
+                (memory, None)
+            };
             col()
                 .full_width()
                 .children(prefs.general_error().map(|error| {
@@ -135,32 +155,7 @@ pub(super) fn body(
                     Some("embedded-preferences"),
                     |s: &mut State| &mut s.settings.web.general,
                 ))
-                .children(prefs.memory.visible.then(|| {
-                    super::super::memory::view(
-                        prefs,
-                        &panel.memory_help,
-                        layers,
-                        |s: &mut State, desired| {
-                            super::super::memory::action(
-                                &mut s.settings.shared.borrow_mut(),
-                                desired,
-                            )
-                        },
-                        |s: &mut State| {
-                            let paired = !pairing_required(s);
-                            let panel = &mut s.settings.web;
-                            (paired && panel.shown && panel.section == Section::General)
-                                .then_some(&mut panel.memory_help)
-                        },
-                        |s: &mut State, edit| s.settings.web.memory_editor.open(edit),
-                        |s: &mut State, action| {
-                            super::super::memory::review_action(
-                                &mut s.settings.shared.borrow_mut(),
-                                action,
-                            );
-                        },
-                    )
-                }))
+                .children(memory)
                 .child(super::super::startup_state::view(
                     &s.settings.shared,
                     panel.general.startup_help,
@@ -171,10 +166,11 @@ pub(super) fn body(
                 ))
                 .children(panel.behavior.view(
                     &s.settings.shared,
-                    server_slot(s, prefs, layers),
+                    server,
                     false,
                     |s: &mut State| &mut s.settings.web.behavior,
                 ))
+                .children(server_memory)
         }
         Section::Providers => {
             let available =

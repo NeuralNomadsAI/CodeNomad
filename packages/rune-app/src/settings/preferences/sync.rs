@@ -476,7 +476,7 @@ impl Preferences {
             )
             | self.memory.poll_review(
                 &backend,
-                self.provider_target.as_ref(),
+                self.server_choices.project(&self.provider_target),
                 self.transport_lost,
                 &self.authority,
                 &main,

@@ -36,18 +36,12 @@ impl HostKind {
 }
 
 impl super::Preferences {
-    fn provider_relayed(&self) -> bool {
-        self.provider_target
-            .as_ref()
-            .is_some_and(|target| target.backend().client.relayed())
-    }
-
     pub(super) fn show_memory(&mut self, general: bool) {
-        self.memory.show(general && !self.provider_relayed());
+        self.memory.show(general);
     }
 
     pub(super) fn restore_general_memory(&mut self) -> bool {
-        if self.provider_relayed() || self.memory.visible {
+        if self.memory.visible {
             return false;
         }
         self.memory.show(true);

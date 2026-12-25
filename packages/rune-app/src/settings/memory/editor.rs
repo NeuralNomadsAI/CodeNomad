@@ -1,15 +1,19 @@
 use super::{
-    El, Layout, chrome, col, layout,
+    El, Layout, ServerPrefs, chrome, col, layout,
     review::{Action, Edit, Fields, Review},
     t,
 };
+use crate::settings::Preferences;
 use codenomad_client::settings::memory::{Kind, valid_title};
 use rune::{edit::TextEdit, text};
 use rune_theme_codenomad::{Space, TextRole, form_controls};
+use std::{cell::RefCell, rc::Rc};
 
 #[derive(Default)]
 pub(in crate::settings) struct Editor {
     edit: Option<Edit>,
+    /// Where the entry was opened: the draft is only ever written there.
+    server: ServerPrefs,
     owner_gen: Option<u64>,
     title: TextEdit,
     text: TextEdit,
@@ -37,6 +41,17 @@ impl Editor {
                 ..Self::default()
             };
         }
+    }
+
+    pub fn open_on(&mut self, server: ServerPrefs, edit: Edit) {
+        if !self.shown() {
+            self.open(edit);
+            self.server = server;
+        }
+    }
+
+    pub fn server(&self) -> Option<&Rc<RefCell<Preferences>>> {
+        self.server.as_ref()
     }
 
     pub fn shown(&self) -> bool {

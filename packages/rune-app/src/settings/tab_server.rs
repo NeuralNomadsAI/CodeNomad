@@ -3,6 +3,7 @@
 //! (General, Advanced, Voice, Missions).
 use super::{
     Preferences,
+    memory::{ServerPrefs, editor::Editor},
     opencode::remote::{ServerPicker, ServersSupport, State, Target},
     providers,
 };
@@ -125,7 +126,9 @@ impl Preferences {
     /// Settings no longer shows any saved server's pages.
     pub(in crate::settings) fn leave_destinations(&self) {
         for destination in &self.destinations {
-            destination.prefs.borrow_mut().leave_server();
+            let mut prefs = destination.prefs.borrow_mut();
+            prefs.leave_server();
+            prefs.memory.show(false);
         }
     }
 
@@ -221,6 +224,52 @@ impl ServerSettings {
             .as_ref()
             .filter(|_| !self.picker.is_local())
             .map(|bound| &bound.prefs)
+    }
+
+    /// Whose memory General shows; `None` while another server is not there yet.
+    pub(in crate::settings) fn memory_server(&self, home: &Preferences) -> Option<ServerPrefs> {
+        match self.destination() {
+            Some(prefs) => Some(Some(prefs.clone())),
+            None => (self.picker.is_local()
+                && home.server_choices.wanted(Self::KEY) == Target::Local)
+                .then_some(None),
+        }
+    }
+
+    /// Only the memory General shows is read, and the one an open draft belongs to.
+    pub(in crate::settings) fn sync_memory(&self, home: &mut Preferences, editor: &mut Editor) {
+        let card = self.memory_server(home);
+        let card = card.as_ref().map(|server| server.as_ref().map(Rc::as_ptr));
+        // A clean editor leaves with its server; a draft stays with the one it was opened on.
+        if editor.shown()
+            && !editor.has_unsaved()
+            && !editor.busy()
+            && card != Some(editor.server().map(Rc::as_ptr))
+        {
+            editor.close();
+        }
+        let editing = editor.shown().then(|| editor.server().map(Rc::as_ptr));
+        let live = |server: Option<*const _>| card == Some(server) || editing == Some(server);
+        let mut appeared = home.memory.park(!live(None));
+        let wanted = home.memory.visible;
+        #[cfg(not(target_arch = "wasm32"))]
+        let seen = home.memory.seen_store();
+        for destination in &home.destinations {
+            let show = wanted && live(Some(Rc::as_ptr(&destination.prefs)));
+            let mut prefs = destination.prefs.borrow_mut();
+            #[cfg(not(target_arch = "wasm32"))]
+            if seen.is_some() {
+                prefs.memory.bind_seen(seen.clone());
+            }
+            if prefs.memory.visible != show {
+                appeared |= prefs.memory.show(show);
+            }
+        }
+        if appeared {
+            for wake in [&home.main_wake, &home.window_wake].into_iter().flatten() {
+                wake();
+            }
+        }
     }
 
     /// Runs a page's poll on the preferences it shows: none while another server is not there yet.

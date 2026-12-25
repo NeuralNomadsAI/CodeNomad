@@ -215,9 +215,6 @@ fn open_window(s: &mut State, target_section: Option<Section>) {
             let mut prefs = host.shared.borrow_mut();
             prefs.missions.capture_opener(opener, target.as_ref());
             prefs.provider_target = target;
-            if prefs.memory.visible {
-                prefs.show_memory(true);
-            }
             prefs.open_section = Some(section);
             window.focus();
             if let Some(wake) = &prefs.window_wake {
