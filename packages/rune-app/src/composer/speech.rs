@@ -71,6 +71,13 @@ struct RecoveredTranscript {
     text: String,
 }
 
+/// Who turns a recording into text.
+enum Engine {
+    Hex,
+    /// The server, live while recording when it offers it.
+    Server(Option<LiveTranscription>),
+}
+
 struct PendingTranscription {
     occurrence: Rc<()>,
     scope: DictationScope,
@@ -88,9 +95,7 @@ enum DictationState {
         draft_snapshot: DraftSnapshot,
         started: bool,
         finishing: bool,
-        use_hex: bool,
-        /// The server also transcribes while recording, when it offers it.
-        live: Option<LiveTranscription>,
+        engine: Engine,
         handle: CaptureHandle,
         /// Send was asked: whether with the alternate delivery.
         send: Option<bool>,
