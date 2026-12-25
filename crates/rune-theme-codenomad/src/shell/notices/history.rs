@@ -13,7 +13,6 @@ const DESKTOP_WIDTH: f32 = 380.0;
 const INDICATOR_SIZE: f32 = 6.0;
 const ITEM_ACTION_ICON_SIZE: f32 = 12.0;
 const EMPTY_ICON_SIZE: f32 = 24.0;
-const BADGE_HEIGHT: f32 = 16.0;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Variant {
@@ -188,15 +187,10 @@ pub fn history<S: 'static>(
             crate::chip::Chip::new(count_text)
                 .key("notification-history-unread-badge")
                 .tone(crate::chip::ChipTone::AccentSolid)
-                .padding(xs, 0.0)
-                .square()
-                .font(TextStyle::new(10.0, t.number("font-weight-medium").px()).lh(10.0))
+                .compact()
                 .a11y_label(aria_label)
                 .hide_inner_text()
-                .build()
-                .min_w(BADGE_HEIGHT)
-                .h(BADGE_HEIGHT)
-                .justify_center(),
+                .build(),
         );
     }
 

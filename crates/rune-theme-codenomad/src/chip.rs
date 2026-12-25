@@ -9,6 +9,7 @@ use rune_kit::Badge as KitBadge;
 use std::rc::Rc;
 
 const METRIC_CHIP_HEIGHT: f32 = 22.0;
+const COMPACT_HEIGHT: f32 = 16.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum ChipTone {
@@ -134,11 +135,21 @@ enum TextFit {
     WrapAnywhere,
 }
 
+/// Every label takes one of these; `font` and `padding` are for the few which are not plain labels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ChipSize {
+    Normal,
+    /// Counts, and labels in dense rows.
+    Compact,
+    /// Attachments, which hold a button.
+    Comfortable,
+}
+
 pub struct Chip {
     label: String,
     tone: ChipTone,
     padding: Option<(f32, f32)>,
-    comfortable: bool,
+    size: ChipSize,
     min_height: Option<f32>,
     border_layout: bool,
     square: bool,
@@ -166,7 +177,7 @@ impl Chip {
             label: label.into(),
             tone: ChipTone::Neutral,
             padding: None,
-            comfortable: false,
+            size: ChipSize::Normal,
             min_height: None,
             border_layout: false,
             square: false,
@@ -200,7 +211,12 @@ impl Chip {
     }
 
     pub fn pad_comfortable(mut self) -> Self {
-        self.comfortable = true;
+        self.size = ChipSize::Comfortable;
+        self
+    }
+
+    pub fn compact(mut self) -> Self {
+        self.size = ChipSize::Compact;
         self
     }
 
@@ -315,12 +331,10 @@ impl Chip {
         let t = tokens(dark);
         let (bg, resolved_fg, border) = self.tone.resolve(t, dark);
         let fg = self.ink_override.unwrap_or(resolved_fg);
-        let (px, py) = self.padding.unwrap_or_else(|| {
-            if self.comfortable {
-                (t.space(Space::Sm).px(), t.space(Space::Xs).px())
-            } else {
-                (t.space(Space::Sm).px(), t.space(Space::Xxs).px())
-            }
+        let (px, py) = self.padding.unwrap_or_else(|| match self.size {
+            ChipSize::Normal => (t.space(Space::Sm).px(), t.space(Space::Xxs).px()),
+            ChipSize::Compact => (6.0, 0.0),
+            ChipSize::Comfortable => (t.space(Space::Sm).px(), t.space(Space::Xs).px()),
         });
         let radius = if self.square {
             0.0
@@ -362,6 +376,9 @@ impl Chip {
             .role(self.role);
         if let Some(font) = self.font {
             badge = badge.font(font);
+        } else if self.size == ChipSize::Compact {
+            badge = badge
+                .font(TextStyle::new(10.0, resolved.t.number("font-weight-medium").px()).lh(10.0));
         } else if let Some(role) = self.text_role {
             badge = badge.font(resolved.t.text(role));
         } else if self.fit == TextFit::WrapAnywhere {
@@ -414,6 +431,9 @@ impl Chip {
         }
         if let Some(min_h) = self.min_height {
             el = el.min_h(min_h);
+        }
+        if self.size == ChipSize::Compact {
+            el = el.h(COMPACT_HEIGHT).min_w(COMPACT_HEIGHT).justify_center();
         }
         if let Some(border_color) = resolved.border {
             el = el.border(1.0, border_color);
@@ -571,37 +591,29 @@ struct ResolvedChip {
 pub fn status_badge(label: &str) -> El {
     Chip::new(label)
         .tone(ChipTone::Neutral)
-        .pad_comfortable()
         .live_status()
         .build()
 }
 
 /// Neutral pill metadata chip (non-live roles, templates, agent/model tags).
 pub fn metadata(label: &str) -> El {
-    let t = tokens(layout::dark());
-    Chip::new(label)
-        .tone(ChipTone::Metadata)
-        .font(t.with_weight(t.text_tight(TextRole::Small), "font-weight-medium"))
-        .truncate()
-        .build()
+    Chip::new(label).tone(ChipTone::Metadata).truncate().build()
 }
 
-/// Compact pill counter for collapsible section headers (`gitSectionCount` metrics).
+/// Compact pill counter for collapsible section headers.
 pub fn section_counter(count: usize, a11y_hidden: bool) -> El {
     let t = tokens(layout::dark());
-    let m = |property| t.metric("gitSectionCount", property).px();
     let mut chip = Chip::new(count.to_string())
         .tone(ChipTone::InsetBordered)
         .ink(t.color("text-muted"))
-        .padding(m("paddingLeft"), m("paddingTop"))
-        .font(
-            TextStyle::new(m("fontSize"), t.number("font-weight-regular").px()).lh(m("lineHeight")),
-        )
+        .compact()
         .border_layout();
     if a11y_hidden {
         chip = chip.hide_inner_text();
     }
-    let mut counter = chip.build().opacity(m("opacity"));
+    let mut counter = chip
+        .build()
+        .opacity(t.metric("gitSectionCount", "opacity").px());
     if a11y_hidden {
         counter = counter.a11y_hidden();
     }

@@ -11,11 +11,7 @@ use crate::{
 use rune::{El, col, el, row, text};
 
 pub fn server_scope_badge(label: &str) -> El {
-    Chip::new(label)
-        .tone(ChipTone::AccentSoft)
-        .padding(8.0, 3.0)
-        .text_role(TextRole::Small)
-        .build()
+    Chip::new(label).tone(ChipTone::AccentSoft).build()
 }
 
 pub fn refresh_icon_button<S: 'static>(
