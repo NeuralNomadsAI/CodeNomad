@@ -35,7 +35,7 @@ pub(super) struct Sizes {
 struct Known {
     slot: u64,
     row: Option<Rc<str>>,
-    size: Option<[u32; 2]>,
+    pixels: Option<[u32; 2]>,
 }
 
 impl Sizes {
@@ -50,13 +50,17 @@ impl Sizes {
         let mut known = self.known.borrow_mut();
         if let Some(known) = known.iter_mut().find(|known| known.slot == slot) {
             known.row = row.or_else(|| known.row.take());
-            known.size = size.or(known.size);
-            return known.size;
+            known.pixels = size.or(known.pixels);
+            return known.pixels;
         }
         if known.len() == MAX_KNOWN {
             known.pop_front();
         }
-        known.push_back(Known { slot, row, size });
+        known.push_back(Known {
+            slot,
+            row,
+            pixels: size,
+        });
         size
     }
 
@@ -66,7 +70,7 @@ impl Sizes {
             .borrow()
             .iter()
             .filter(|known| known.row.as_deref() == Some(row))
-            .filter_map(|known| Some((known.slot, known.size?)))
+            .filter_map(|known| Some((known.slot, known.pixels?)))
             .take(MAX_SAVED)
             .collect()
     }
