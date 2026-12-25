@@ -1,30 +1,44 @@
-//! macOS `WKWebView` child-view implementation attached to Rune's parent AppKit `NSView`.
+//! `WKWebView` child view shared by macOS (inside Rune's parent AppKit `NSView`) and iOS
+//! (above Rune's view in its `UIWindow`).
 //!
-//! Uses `WKWebsiteDataStore::dataStoreForIdentifier:` (macOS 14+) with Tauri's exact 16-byte
-//! SHA-256 store identifier for `browser/shared-v1`, keeping SideCar views isolated under
-//! `sidecars/shared-v1`.
+//! macOS uses `WKWebsiteDataStore::dataStoreForIdentifier:` (macOS 14+) with Tauri's exact
+//! 16-byte SHA-256 store identifier for `browser/shared-v1`, keeping SideCar views isolated
+//! under `sidecars/shared-v1`.
 mod delegate;
+#[cfg(target_os = "ios")]
+mod ios;
 mod lifecycle;
+#[cfg(target_os = "macos")]
 mod page;
+#[cfg(target_os = "macos")]
 mod popup;
 mod support;
-#[cfg(test)]
+#[cfg(all(test, target_os = "macos"))]
 mod tests;
+#[cfg(target_os = "ios")]
+mod web_view;
 
 use crate::{
     ViewKind, Wake, WebViewError, WebViewEvent, extract_origin, sidecar_url_allowed,
     site_url_allowed,
 };
 use delegate::RuneWebViewDelegate;
+#[cfg(target_os = "ios")]
+pub(crate) use ios::set_dialog_labels;
 use objc2::rc::Retained;
 use objc2_core_foundation::CGRect;
+#[cfg(target_os = "macos")]
 use objc2_foundation::NSString;
+#[cfg(target_os = "macos")]
 use objc2_web_kit::WKWebView;
 use std::{cell::RefCell, collections::VecDeque, rc::Rc};
 use support::{ObservedLocation, load_url_on_webview, read_history_flags, webview_url_string};
+#[cfg(target_os = "ios")]
+use web_view::WKWebView;
 
 struct Inner {
     kind: ViewKind,
+    #[cfg(target_os = "macos")]
     direct: bool,
     disposed: bool,
     allow_next_offline_load: bool,
@@ -36,6 +50,15 @@ struct Inner {
     last_frame: Option<CGRect>,
     last_visible: Option<bool>,
     events: VecDeque<WebViewEvent>,
+    /// A page is on screen: `WKWebView` paints nothing when a load fails.
+    #[cfg(target_os = "ios")]
+    shows_page: bool,
+    /// Cookies to delete when a SideCar view closes.
+    #[cfg(target_os = "ios")]
+    seeded_cookies: Vec<Retained<objc2_foundation::NSHTTPCookie>>,
+    #[cfg(target_os = "ios")]
+    restricted: bool,
+    #[cfg(target_os = "macos")]
     popups: Vec<PlatformWebView>,
     wake: Wake,
 }
@@ -44,6 +67,18 @@ impl Inner {
     fn push_event(&mut self, event: WebViewEvent) {
         crate::queue_event(&mut self.events, event);
         (self.wake)();
+    }
+
+    /// Android's rule for new windows and downloads: only an unrestricted view hands a web
+    /// address, never a private preview one, to the system browser.
+    #[cfg(target_os = "ios")]
+    fn open_outside(&mut self, url: &str) {
+        if !self.restricted
+            && crate::is_allowed_navigation_url(url)
+            && !crate::is_private_preview_url(url)
+        {
+            self.push_event(WebViewEvent::NewWindowRequested(url.to_owned()));
+        }
     }
 
     fn url_allowed_for_view(&self, uri: &str) -> bool {
@@ -56,7 +91,9 @@ impl Inner {
 }
 
 pub(crate) struct PlatformWebView {
+    #[cfg(target_os = "macos")]
     mobile: Option<[u32; 2]>,
+    #[cfg(target_os = "macos")]
     history:
         RefCell<crate::webkit_history::History<Retained<objc2_web_kit::WKBackForwardListItem>>>,
     observed_location: ObservedLocation,
@@ -64,10 +101,12 @@ pub(crate) struct PlatformWebView {
     webview: Option<Retained<WKWebView>>,
     // Strong reference kept alive because `WKWebView`'s delegate properties are weak.
     _delegate: Option<Retained<RuneWebViewDelegate>>,
+    #[cfg(target_os = "macos")]
     popup_window: Option<Retained<objc2_app_kit::NSWindow>>,
 }
 
 impl PlatformWebView {
+    #[cfg(target_os = "macos")]
     pub(crate) fn load_html(&mut self, html: &str) -> Result<(), WebViewError> {
         let Some(webview) = self.webview.clone() else {
             return Ok(());
@@ -119,6 +158,7 @@ impl PlatformWebView {
         load_url_on_webview(&webview, url)
     }
 
+    #[cfg(target_os = "macos")]
     pub(crate) fn traverse_history(&self, forward: bool) -> Result<(), WebViewError> {
         let view = self
             .webview
@@ -183,16 +223,19 @@ impl PlatformWebView {
         events
     }
 
+    #[cfg(target_os = "macos")]
     pub(crate) fn supports_popups(&self) -> bool {
         self.inner
             .try_borrow()
             .is_ok_and(|g| !g.disposed && g.direct)
     }
 
+    #[cfg(target_os = "macos")]
     pub(crate) fn open_popup(&self, url: &str, focus: bool) -> Result<Self, WebViewError> {
         popup::open_agent_popup(self, url, focus)
     }
 
+    #[cfg(target_os = "macos")]
     pub(crate) fn take_popups(&self) -> Vec<Self> {
         self.inner
             .try_borrow_mut()
@@ -200,6 +243,7 @@ impl PlatformWebView {
             .unwrap_or_default()
     }
 
+    #[cfg(target_os = "macos")]
     pub(crate) fn popup_closed(&self) -> bool {
         self.inner.try_borrow().map_or(true, |g| g.disposed)
             || self
@@ -208,6 +252,7 @@ impl PlatformWebView {
                 .is_some_and(|w| w.contentView().is_none())
     }
 
+    #[cfg(target_os = "macos")]
     pub(crate) fn focus_popup(&self) {
         if let Some(window) = &self.popup_window {
             window.deminiaturize(None);

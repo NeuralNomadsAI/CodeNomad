@@ -1,34 +1,46 @@
-//! Objective-C WebKit/AppKit delegates (`WKNavigationDelegate`, `WKDownloadDelegate`,
-//! `NSWindowDelegate`, `WKUIDelegate`).
+//! Objective-C WebKit delegates (`WKNavigationDelegate`, `WKUIDelegate`, and on macOS
+//! `WKDownloadDelegate` and `NSWindowDelegate`).
+#[cfg(target_os = "ios")]
+use super::ios::{Dialog, Reply};
 use super::{
-    Inner,
+    Inner, WKWebView,
     support::{read_history_flags, webview_url_string},
 };
-use crate::{
-    ViewKind, WebViewEvent, download_destination, download_url_allowed, extract_origin,
-    site_url_allowed,
-};
+use crate::{ViewKind, WebViewEvent, extract_origin, site_url_allowed};
+#[cfg(target_os = "macos")]
+use crate::{download_destination, download_url_allowed};
 use block2::Block;
+#[cfg(target_os = "ios")]
+use objc2::runtime::AnyObject;
+#[cfg(target_os = "macos")]
+use objc2::runtime::ProtocolObject;
 use objc2::{
     DefinedClass, MainThreadOnly, define_class, msg_send,
     rc::Retained,
-    runtime::{Bool, NSObject, ProtocolObject},
+    runtime::{Bool, NSObject},
     sel,
 };
+#[cfg(target_os = "macos")]
 use objc2_app_kit::{NSWindow, NSWindowDelegate};
 use objc2_foundation::{
-    MainThreadMarker, NSError, NSHTTPURLResponse, NSObjectProtocol, NSString, NSURL, NSURLResponse,
-    ns_string,
+    MainThreadMarker, NSError, NSHTTPURLResponse, NSObjectProtocol, NSString, ns_string,
 };
+#[cfg(target_os = "macos")]
+use objc2_foundation::{NSURL, NSURLResponse};
+#[cfg(target_os = "macos")]
+use objc2_web_kit::{WKDownload, WKDownloadDelegate};
+#[cfg(target_os = "ios")]
+use objc2_web_kit::{WKMediaCaptureType, WKPermissionDecision};
 use objc2_web_kit::{
-    WKDownload, WKDownloadDelegate, WKNavigation, WKNavigationAction, WKNavigationActionPolicy,
-    WKNavigationDelegate, WKNavigationResponse, WKNavigationResponsePolicy, WKUIDelegate,
-    WKWebView, WKWebViewConfiguration, WKWindowFeatures,
+    WKNavigation, WKNavigationAction, WKNavigationActionPolicy, WKNavigationDelegate,
+    WKNavigationResponse, WKNavigationResponsePolicy, WKUIDelegate, WKWebViewConfiguration,
+    WKWindowFeatures,
 };
 use std::{cell::RefCell, rc::Weak};
 
 pub(super) struct DelegateIvars {
     pub(super) inner: Weak<RefCell<Inner>>,
+    #[cfg(target_os = "macos")]
     is_popup: bool,
 }
 
@@ -61,7 +73,10 @@ define_class!(
             // Only the UI delegate receives the window features that distinguish a popup.
             if target_frame.is_none() {
                 let allowed = inner_rc.try_borrow().is_ok_and(|g| {
-                    !g.disposed && g.kind != ViewKind::OfflineHtml && g.url_allowed_for_view(&uri)
+                    // An iOS new window leaves the view, so a SideCar's scope does not apply.
+                    !g.disposed
+                        && g.kind != ViewKind::OfflineHtml
+                        && (cfg!(target_os = "ios") || g.url_allowed_for_view(&uri))
                 });
                 decision_handler.call((if allowed {
                     WKNavigationActionPolicy::Allow
@@ -120,9 +135,17 @@ define_class!(
                             WKNavigationActionPolicy::Cancel
                         }
                     } else if should_download {
-                        if download_url_allowed(&uri, guard.current_origin.as_deref()) {
-                            WKNavigationActionPolicy::Download
-                        } else {
+                        #[cfg(target_os = "macos")]
+                        {
+                            if download_url_allowed(&uri, guard.current_origin.as_deref()) {
+                                WKNavigationActionPolicy::Download
+                            } else {
+                                WKNavigationActionPolicy::Cancel
+                            }
+                        }
+                        #[cfg(target_os = "ios")]
+                        {
+                            guard.open_outside(&uri);
                             WKNavigationActionPolicy::Cancel
                         }
                     } else if !guard.url_allowed_for_view(&uri) {
@@ -169,23 +192,37 @@ define_class!(
                     .and_then(|u| u.absoluteString())
                     .map(|s| s.to_string())
                     .unwrap_or_default();
-                let allowed = inner_rc
-                    .try_borrow()
-                    .map(|g| {
-                        !g.disposed
-                            && g.kind != ViewKind::OfflineHtml
-                            && download_url_allowed(&uri, g.current_origin.as_deref())
-                    })
-                    .unwrap_or(false);
-                if allowed {
-                    WKNavigationResponsePolicy::Download
-                } else {
+                #[cfg(target_os = "macos")]
+                {
+                    let allowed = inner_rc
+                        .try_borrow()
+                        .map(|g| {
+                            !g.disposed
+                                && g.kind != ViewKind::OfflineHtml
+                                && download_url_allowed(&uri, g.current_origin.as_deref())
+                        })
+                        .unwrap_or(false);
+                    if allowed {
+                        WKNavigationResponsePolicy::Download
+                    } else {
+                        WKNavigationResponsePolicy::Cancel
+                    }
+                }
+                #[cfg(target_os = "ios")]
+                {
+                    if let Ok(mut guard) = inner_rc.try_borrow_mut()
+                        && !guard.disposed
+                        && guard.kind != ViewKind::OfflineHtml
+                    {
+                        guard.open_outside(&uri);
+                    }
                     WKNavigationResponsePolicy::Cancel
                 }
             };
             decision_handler.call((policy,));
         }
 
+        #[cfg(target_os = "macos")]
         #[unsafe(method(webView:navigationAction:didBecomeDownload:))]
         fn action_became_download(
             &self,
@@ -197,6 +234,7 @@ define_class!(
             unsafe { download.setDelegate(Some(ProtocolObject::from_ref(self))) };
         }
 
+        #[cfg(target_os = "macos")]
         #[unsafe(method(webView:navigationResponse:didBecomeDownload:))]
         fn response_became_download(
             &self,
@@ -228,6 +266,11 @@ define_class!(
                 return;
             };
             let url = webview_url_string(web_view);
+            #[cfg(target_os = "ios")]
+            if let Ok(mut guard) = inner_rc.try_borrow_mut() {
+                guard.shows_page = true;
+            }
+            #[cfg(target_os = "macos")]
             if self.ivars().is_popup
                 && let Some(window) = web_view.window()
             {
@@ -272,6 +315,7 @@ define_class!(
                     can_go_forward,
                 });
             }
+            #[cfg(target_os = "macos")]
             if self.ivars().is_popup
                 && let Some(window) = web_view.window()
             {
@@ -300,12 +344,55 @@ define_class!(
             &self,
             web_view: &WKWebView,
             navigation: Option<&WKNavigation>,
-            _error: &NSError,
+            error: &NSError,
         ) {
             self.emit_load_failed(web_view, navigation);
+            #[cfg(target_os = "ios")]
+            {
+                // Neither a cancelled load (-999) nor one the policy interrupted (102) is a
+                // failure. Without a page to keep, show the application's error.
+                if !matches!(error.code(), -999 | 102)
+                    && let Some(inner) = self.ivars().inner.upgrade()
+                    && let Ok(mut guard) = inner.try_borrow_mut()
+                    && !guard.disposed
+                    && !guard.shows_page
+                {
+                    guard.push_event(WebViewEvent::InitFailed(
+                        crate::WebViewError::NavigationFailed,
+                    ));
+                }
+            }
+            #[cfg(target_os = "macos")]
+            let _ = error;
+        }
+
+        #[cfg(target_os = "ios")]
+        #[unsafe(method(webViewWebContentProcessDidTerminate:))]
+        fn content_process_ended(&self, web_view: &WKWebView) {
+            let Some(inner_rc) = self.ivars().inner.upgrade() else {
+                return;
+            };
+            let reload = match inner_rc.try_borrow_mut() {
+                Ok(mut guard) if !guard.disposed => {
+                    // A process that ends again before the reload shows a page does not loop.
+                    let reload = std::mem::replace(&mut guard.shows_page, false);
+                    if !reload {
+                        guard.push_event(WebViewEvent::InitFailed(
+                            crate::WebViewError::RuntimeInitFailed,
+                        ));
+                    }
+                    reload
+                }
+                _ => false,
+            };
+            if reload {
+                // SAFETY: live main-thread `WKWebView`; no RefCell borrow held.
+                let _ = unsafe { web_view.reload() };
+            }
         }
     }
 
+    #[cfg(target_os = "macos")]
     unsafe impl WKDownloadDelegate for RuneWebViewDelegate {
         /// Saves into the user's Downloads folder under a safe, unique name, never overwriting
         /// and never opening the file; without a home folder the download is cancelled.
@@ -333,6 +420,7 @@ define_class!(
         }
     }
 
+    #[cfg(target_os = "macos")]
     unsafe impl NSWindowDelegate for RuneWebViewDelegate {
         #[unsafe(method(windowWillClose:))]
         fn window_will_close(&self, notification: &objc2_foundation::NSNotification) {
@@ -362,6 +450,7 @@ define_class!(
     }
 
     unsafe impl WKUIDelegate for RuneWebViewDelegate {
+        #[cfg(target_os = "macos")]
         #[unsafe(method(webViewDidClose:))]
         fn web_view_did_close(&self, web_view: &WKWebView) {
             if self.ivars().is_popup
@@ -382,24 +471,136 @@ define_class!(
             // `method_id` converts only the final expression to the Objective-C return type.
             self.handle_new_window(web_view, configuration, action, features)
         }
+
+        // Android denies camera and microphone to previewed pages.
+        #[cfg(target_os = "ios")]
+        #[unsafe(method(webView:requestMediaCapturePermissionForOrigin:initiatedByFrame:type:decisionHandler:))]
+        fn deny_media_capture(
+            &self,
+            _web_view: &WKWebView,
+            _origin: &AnyObject,
+            _frame: &AnyObject,
+            _kind: WKMediaCaptureType,
+            decision: &Block<dyn Fn(WKPermissionDecision)>,
+        ) {
+            decision.call((WKPermissionDecision::Deny,));
+        }
+
+        // Like Android, only an unrestricted page gets dialogs; a restricted one is cancelled.
+        #[cfg(target_os = "ios")]
+        #[unsafe(method(webView:runJavaScriptAlertPanelWithMessage:initiatedByFrame:completionHandler:))]
+        fn alert_panel(
+            &self,
+            web_view: &WKWebView,
+            message: &NSString,
+            _frame: &AnyObject,
+            completion: &Block<dyn Fn()>,
+        ) {
+            let completion = completion.copy();
+            let reply = Reply::new(move |_| completion.call(()));
+            self.page_dialog(web_view, Dialog::Alert, message, reply);
+        }
+
+        #[cfg(target_os = "ios")]
+        #[unsafe(method(webView:runJavaScriptConfirmPanelWithMessage:initiatedByFrame:completionHandler:))]
+        fn confirm_panel(
+            &self,
+            web_view: &WKWebView,
+            message: &NSString,
+            _frame: &AnyObject,
+            completion: &Block<dyn Fn(Bool)>,
+        ) {
+            let completion = completion.copy();
+            let reply = Reply::new(move |answer| completion.call((Bool::new(answer.is_some()),)));
+            self.page_dialog(web_view, Dialog::Confirm, message, reply);
+        }
+
+        #[cfg(target_os = "ios")]
+        #[unsafe(method(webView:runJavaScriptTextInputPanelWithPrompt:defaultText:initiatedByFrame:completionHandler:))]
+        fn prompt_panel(
+            &self,
+            web_view: &WKWebView,
+            message: &NSString,
+            initial: Option<&NSString>,
+            _frame: &AnyObject,
+            completion: &Block<dyn Fn(*mut NSString)>,
+        ) {
+            let completion = completion.copy();
+            let reply = Reply::new(move |text| {
+                completion.call((text.map_or(std::ptr::null_mut(), |text| {
+                    std::ptr::from_ref(text).cast_mut()
+                }),));
+            });
+            self.page_dialog(web_view, Dialog::Prompt(initial), message, reply);
+        }
     }
 );
 
 impl RuneWebViewDelegate {
     pub(super) fn new(inner: Weak<RefCell<Inner>>, mtm: MainThreadMarker) -> Retained<Self> {
-        Self::with_role(inner, mtm, false)
+        let ivars = DelegateIvars {
+            inner,
+            #[cfg(target_os = "macos")]
+            is_popup: false,
+        };
+        Self::with_ivars(ivars, mtm)
     }
 
+    fn with_ivars(ivars: DelegateIvars, mtm: MainThreadMarker) -> Retained<Self> {
+        let alloc = mtm.alloc::<Self>().set_ivars(ivars);
+        // SAFETY: `NSObject::init` on a freshly allocated subclass instance on the main thread.
+        unsafe { msg_send![super(alloc), init] }
+    }
+
+    #[cfg(target_os = "ios")]
+    fn page_dialog(
+        &self,
+        web_view: &WKWebView,
+        kind: Dialog,
+        message: &NSString,
+        reply: std::rc::Rc<Reply>,
+    ) {
+        let asks = self.ivars().inner.upgrade().is_some_and(|inner| {
+            inner
+                .try_borrow()
+                .is_ok_and(|g| !g.disposed && !g.restricted && g.kind != ViewKind::OfflineHtml)
+        });
+        if asks {
+            let title = webview_url_string(web_view)
+                .as_deref()
+                .and_then(extract_origin)
+                .unwrap_or_default();
+            super::ios::present_dialog(kind, &title, message, reply);
+        }
+    }
+
+    /// Android opens no window: the system browser takes the address.
+    #[cfg(target_os = "ios")]
+    fn handle_new_window(
+        &self,
+        _web_view: &WKWebView,
+        _configuration: &WKWebViewConfiguration,
+        action: &WKNavigationAction,
+        _features: &WKWindowFeatures,
+    ) -> Option<Retained<WKWebView>> {
+        let inner = self.ivars().inner.upgrade()?;
+        let uri = unsafe { action.request().URL() }?
+            .absoluteString()?
+            .to_string();
+        let mut state = inner.try_borrow_mut().ok()?;
+        if !state.disposed && state.kind != ViewKind::OfflineHtml {
+            state.open_outside(&uri);
+        }
+        None
+    }
+
+    #[cfg(target_os = "macos")]
     pub(super) fn with_role(
         inner: Weak<RefCell<Inner>>,
         mtm: MainThreadMarker,
         is_popup: bool,
     ) -> Retained<Self> {
-        let alloc = mtm
-            .alloc::<Self>()
-            .set_ivars(DelegateIvars { inner, is_popup });
-        // SAFETY: `NSObject::init` on a freshly allocated subclass instance on the main thread.
-        unsafe { msg_send![super(alloc), init] }
+        Self::with_ivars(DelegateIvars { inner, is_popup }, mtm)
     }
 
     fn emit_load_failed(&self, web_view: &WKWebView, navigation: Option<&WKNavigation>) {

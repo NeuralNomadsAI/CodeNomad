@@ -49,7 +49,7 @@ A browser needs trusted HTTPS, matching the exact name or IP address, for the mi
 
 | | Android app | iPhone and iPad app | Mobile browser |
 | --- | --- | --- | --- |
-| [Web preview](browser-sidecars.md#session-browser) | Yes | No, use a browser | Yes, with limits |
+| [Web preview](browser-sidecars.md#session-browser) | Yes | Yes | Yes, with limits |
 | Dictation | Provider or **System** | Provider | Provider, over HTTPS |
 | Notifications | In the app only | In the app | Phone alerts possible |
 

@@ -64,6 +64,8 @@ pub enum ParentWindow {
     Wayland,
     /// Android Activity host attached via `WebViewHost`.
     Android,
+    /// iOS window holding Rune's view, found through `UIApplication`.
+    UiKit,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -138,7 +140,7 @@ pub struct CreateConfig {
     pub kind: ViewKind,
     /// File-backed storage directory (Windows WebView2 `user_data_folder` / Linux WebKitGTK data dir).
     pub storage_directory: PathBuf,
-    /// 16-byte persistent `WKWebsiteDataStore` identifier for macOS 14+.
+    /// 16-byte persistent `WKWebsiteDataStore` identifier for macOS 14+ and iOS 17+.
     pub data_store_identifier: [u8; 16],
     pub initial_url: String,
     /// Apply a mobile profile before loading the first page.

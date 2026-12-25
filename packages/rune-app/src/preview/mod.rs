@@ -1,10 +1,9 @@
 //! Session Web Preview and integrated SideCar host using Tauri's native child-webview technique.
-#[cfg(target_os = "android")]
-mod android;
 #[cfg(any(
     test,
     target_arch = "wasm32",
     target_os = "android",
+    target_os = "ios",
     target_os = "windows",
     target_os = "macos",
     target_os = "linux"
@@ -22,6 +21,8 @@ pub(crate) mod comment;
 pub(crate) mod detached;
 mod history;
 mod host_common;
+#[cfg(any(target_os = "android", target_os = "ios"))]
+mod mobile;
 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 pub(crate) mod native;
 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
@@ -45,16 +46,6 @@ mod poll;
 mod session;
 mod sidecar;
 pub(crate) mod state;
-#[cfg(all(
-    not(any(
-        target_os = "windows",
-        target_os = "macos",
-        target_os = "linux",
-        target_os = "android"
-    )),
-    not(target_arch = "wasm32")
-))]
-mod stub;
 mod sync;
 #[cfg(test)]
 mod tests;
@@ -65,21 +56,11 @@ pub(crate) mod viewport_picker;
 #[cfg(target_arch = "wasm32")]
 mod web;
 
-#[cfg(target_os = "android")]
-use android::PlatformHost;
 use host_common::{PreviewHost, ViewKind, WebViewEvent};
+#[cfg(any(target_os = "android", target_os = "ios"))]
+use mobile::PlatformHost;
 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 use native::PlatformHost;
-#[cfg(all(
-    not(any(
-        target_os = "windows",
-        target_os = "macos",
-        target_os = "linux",
-        target_os = "android"
-    )),
-    not(target_arch = "wasm32")
-))]
-use stub::PlatformHost;
 #[cfg(target_arch = "wasm32")]
 use web::PlatformHost;
 

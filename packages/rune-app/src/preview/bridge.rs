@@ -1,7 +1,7 @@
 //! Decode only the messages emitted by the current sandboxed preview document.
 #[cfg(any(test, target_arch = "wasm32"))]
 pub(super) use codenomad_client::previews::FrameHistoryAction as HistoryAction;
-#[cfg(any(test, not(target_os = "android")))]
+#[cfg(any(test, not(any(target_os = "android", target_os = "ios"))))]
 use serde_json::Value;
 use url::{Position, Url};
 
@@ -104,7 +104,7 @@ pub(super) fn frame_csp(
     Some((format!("frame-src {origin}{base}/"), None))
 }
 
-#[cfg(any(test, not(target_os = "android")))]
+#[cfg(any(test, not(any(target_os = "android", target_os = "ios"))))]
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct Element {
     pub(super) path: String,
@@ -114,12 +114,12 @@ pub(super) struct Element {
     pub(super) selector: Option<String>,
 }
 
-#[cfg(any(test, not(target_os = "android")))]
+#[cfg(any(test, not(any(target_os = "android", target_os = "ios"))))]
 fn field<'a>(data: &'a Value, key: &str, limit: usize) -> Option<&'a str> {
     data.get(key)?.as_str().filter(|s| s.len() <= limit)
 }
 
-#[cfg(any(test, not(target_os = "android")))]
+#[cfg(any(test, not(any(target_os = "android", target_os = "ios"))))]
 pub(super) fn element(value: &Value) -> Option<Element> {
     let path = field(value, "pagePath", 2048)?;
     let tag = field(value, "tagName", 128)?;
@@ -164,6 +164,7 @@ pub(super) fn proxy_location(resolved: &str, path: &str) -> Option<String> {
 #[cfg(any(
     test,
     target_os = "android",
+    target_os = "ios",
     target_os = "windows",
     target_os = "macos",
     target_os = "linux"

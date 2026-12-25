@@ -1,10 +1,11 @@
-//! Android `android.webkit.WebView` host adapter attached to `CodeNomadActivity` via JNI.
+//! Phone and tablet host adapter: the Android `WebView` on `CodeNomadActivity`, or the iOS
+//! `WKWebView` above Rune's view.
 //!
 //! Supports both `ViewKind::WebPreview` and `ViewKind::SideCar` with safe-area-aware physical
 //! bounds, occlusion hiding, cookie seeding for authenticated SideCars, and strict URL guards.
 use super::host_common::{EmbeddedHost, EmbeddedHostOwner, PreviewHost, create_config};
 use crate::backend::Backend;
-use codenomad_desktop_webview::{Bounds, ParentWindow, ViewKind, android_density};
+use codenomad_desktop_webview::{Bounds, ParentWindow, ViewKind};
 use rune::WindowHandle;
 use std::path::PathBuf;
 
@@ -38,11 +39,26 @@ impl PlatformHost {
             return;
         }
         self.close();
+        #[cfg(target_os = "android")]
+        let (parent, store) = (ParentWindow::Android, [0u8; 16]);
+        #[cfg(target_os = "ios")]
+        let (parent, store) = {
+            codenomad_desktop_webview::set_dialog_labels(
+                crate::strings::t("alertDialog.actions.ok"),
+                crate::strings::t("alertDialog.actions.cancel"),
+            );
+            // One application profile; previews and SideCars keep separate stores.
+            let identity = codenomad_desktop_webview::StorageIdentity::new(
+                codenomad_desktop_webview::DEFAULT_PROFILE_KEY,
+                "",
+            );
+            (ParentWindow::UiKit, identity.identifier(key.0.domain()))
+        };
         let config = create_config(
-            ParentWindow::Android,
+            parent,
             key.0,
             PathBuf::new(),
-            [0u8; 16],
+            store,
             url,
             None,
             restricted,
@@ -57,6 +73,8 @@ impl PlatformHost {
         logical_rect: Option<[f32; 4]>,
         visible: bool,
     ) {
+        // A failed page leaves the application's error in view.
+        let visible = visible && self.unavailable_key().is_none();
         let Some(view) = &mut self.embedded.view else {
             return;
         };
@@ -64,7 +82,11 @@ impl PlatformHost {
             view.set_visible(false);
             return;
         }
-        let scale = android_density()
+        #[cfg(target_os = "android")]
+        let density = codenomad_desktop_webview::android_density();
+        #[cfg(target_os = "ios")]
+        let density = None::<f64>;
+        let scale = density
             .filter(|s| s.is_finite() && *s > 0.0)
             .or_else(|| window.map(rune_theme_codenomad::web_preview::display_scale))
             .filter(|s| s.is_finite() && *s > 0.0)

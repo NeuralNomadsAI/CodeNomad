@@ -31,7 +31,8 @@ pub(super) trait PreviewHost {
     target_os = "windows",
     target_os = "macos",
     target_os = "linux",
-    target_os = "android"
+    target_os = "android",
+    target_os = "ios"
 ))]
 mod embedded {
     use super::PreviewHost;
@@ -308,7 +309,8 @@ pub(super) use embedded::error_to_i18n_key;
     target_os = "windows",
     target_os = "macos",
     target_os = "linux",
-    target_os = "android"
+    target_os = "android",
+    target_os = "ios"
 ))]
 pub(super) use embedded::{
     EmbeddedHost, EmbeddedHostOwner, ViewKind, WebViewEvent, create_config, event_init_error_key,
@@ -318,7 +320,8 @@ pub(super) use embedded::{
     target_os = "windows",
     target_os = "macos",
     target_os = "linux",
-    target_os = "android"
+    target_os = "android",
+    target_os = "ios"
 )))]
 mod fallback {
     #[allow(dead_code)]
@@ -358,6 +361,7 @@ mod fallback {
     target_os = "windows",
     target_os = "macos",
     target_os = "linux",
-    target_os = "android"
+    target_os = "android",
+    target_os = "ios"
 )))]
 pub(super) use fallback::{ViewKind, WebViewEvent, event_init_error_key};

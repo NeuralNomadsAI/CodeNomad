@@ -35,7 +35,7 @@ Masaüstü uygulamasında mobil boyutlarda sayfa bir telefonda açıldığını 
 - Başka bir cihazda önizleme düğmesi, varsa, sunucunun bilgisayarındaki CodeNomad uygulamasının bu konuşma için gösterdiği sayfayı açar. Sayfa ayrı yüklenir: bir tarafta yazdığınız diğerinde görünmez ve oturumlar onunla gelmez.
 - Kullanıcı adı veya parola içeren adresler reddedilir. Kamera, mikrofon, konum ve bildirimler engellenir. Masaüstü indirmeleri, dosyaların üzerine yazmadan İndirilenler klasörünüze gider.
 - Tarayıcıda, başka bir sayfanın içinde gösterilmeyi reddeden bir site kendi sekmesinde açılmalıdır.
-- Linux'ta masaüstü önizlemesi Wayland değil, X11 penceresi gerektirir. iPhone ve iPad uygulamasında önizleme yoktur: [tarayıcı kullanın](mobile.md#ios-app).
+- Linux'ta masaüstü önizlemesi Wayland değil, X11 penceresi gerektirir.
 - Eşleştirilmiş bir cihazdan önizlemeler, ana bilgisayarda **Ayarlar → Uzak Erişim → Uzaktan Kontrol** altındaki **Web önizlemeleri** açıkken çalışır. Varsayılan olarak açıktır. Önizlemenin iç adresini gizli tutun. Kapalıyken önizleme bunu belirtir ve **Uzak Erişim** ayarı açar.
 
 ## Ajanlar neler yapabilir {#signins-automation}

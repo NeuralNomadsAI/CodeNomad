@@ -35,7 +35,7 @@ Dans l’application de bureau, avec les tailles mobiles, la page croit aussi av
 - Depuis un autre appareil, le bouton d’aperçu ouvre la page que l’application CodeNomad affiche pour cette conversation sur l’ordinateur du serveur, s’il y en a une. La page est chargée séparément : ce que vous saisissez d’un côté n’apparaît pas de l’autre, et les connexions ne suivent pas.
 - Les adresses avec un nom d’utilisateur ou un mot de passe sont refusées. La caméra, le micro, la géolocalisation et les notifications sont bloqués. Sur ordinateur, les téléchargements vont dans votre dossier Téléchargements sans écraser de fichiers.
 - Dans un navigateur, un site qui refuse d’être affiché à l’intérieur d’une autre page doit s’ouvrir dans son propre onglet.
-- Sous Linux, l’aperçu de bureau a besoin d’une fenêtre X11, pas d’une fenêtre Wayland. L’application iPhone et iPad n’a pas d’aperçu : [utilisez un navigateur](mobile.md#ios-app).
+- Sous Linux, l’aperçu de bureau a besoin d’une fenêtre X11, pas d’une fenêtre Wayland.
 - Depuis un appareil appairé, les aperçus fonctionnent tant que **Aperçus web** est activé dans **Paramètres → Accès distant → Contrôle à distance** sur l’hôte. C’est le cas par défaut. Gardez privée l’adresse interne d’un aperçu. S’il est désactivé, l’aperçu le dit et **Accès distant** ouvre le réglage.
 
 ## Ce que les agents peuvent faire {#signins-automation}

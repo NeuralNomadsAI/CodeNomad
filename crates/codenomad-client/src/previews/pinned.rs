@@ -55,8 +55,9 @@ pub(super) async fn start(
     )
     .build()
     .ok()?;
-    let listener = TcpListener::bind("127.0.0.1:0").await.ok()?;
-    let host = listener.local_addr().ok()?.to_string();
+    let mut listener = TcpListener::bind("127.0.0.1:0").await.ok()?;
+    let address = listener.local_addr().ok()?;
+    let host = address.to_string();
     let url = format!("http://{host}{}", local_path(&target)?);
     let (owner, until) = watch::channel(());
     let bridge = Arc::new(Bridge {
@@ -69,8 +70,19 @@ pub(super) async fn start(
     tokio::spawn(scoped(until, async move {
         let slots = Arc::new(Semaphore::new(64));
         loop {
-            let Ok((socket, _)) = listener.accept().await else {
+            let accepted = listener.accept().await;
+            let Ok((socket, _)) = accepted else {
                 tokio::time::sleep(Duration::from_millis(100)).await;
+                // iOS reclaims a suspended application's listening sockets: take the port back.
+                if cfg!(target_os = "ios") {
+                    drop(listener);
+                    listener = loop {
+                        if let Ok(listener) = TcpListener::bind(address).await {
+                            break listener;
+                        }
+                        tokio::time::sleep(Duration::from_millis(100)).await;
+                    };
+                }
                 continue;
             };
             let Ok(slot) = slots.clone().try_acquire_owned() else {

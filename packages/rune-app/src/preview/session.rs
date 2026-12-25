@@ -95,8 +95,7 @@ fn on_other_computer(backend: &Backend) -> bool {
     }
     #[cfg(not(target_arch = "wasm32"))]
     {
-        // The iOS app has no preview.
-        !cfg!(target_os = "ios") && needs_backend_proxy(backend)
+        needs_backend_proxy(backend)
     }
 }
 

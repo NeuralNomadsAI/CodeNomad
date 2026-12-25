@@ -35,7 +35,7 @@ In the desktop app, the mobile sizes also make the page see a phone, and switchi
 - From another device, the preview button opens the page the CodeNomad app shows for this conversation on the server's computer, if there is one. The page loads separately: what you type on one side does not appear on the other, and sign-ins do not follow.
 - Addresses with a user name or password are refused. Camera, microphone, geolocation and notifications are blocked. Desktop downloads go to your Downloads folder without overwriting files.
 - In a browser, a site that refuses to be shown inside another page has to be opened in its own tab.
-- On Linux, the desktop preview needs an X11 window, not a Wayland one. The iPhone and iPad app has no preview: [use a browser](mobile.md#ios-app).
+- On Linux, the desktop preview needs an X11 window, not a Wayland one.
 - From a paired device, previews work while **Web previews** is on under **Settings → Remote Access → Remote Control** on the host. It is on by default. Keep a preview's internal address private. When it is off, the preview says so and **Remote Access** opens the setting.
 
 ## What agents can do {#signins-automation}

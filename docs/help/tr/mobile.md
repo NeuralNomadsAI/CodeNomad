@@ -49,7 +49,7 @@ Mikrofon ve diğer özellikler için tarayıcının, tam ad veya IP adresiyle e�
 
 | | Android uygulaması | iPhone ve iPad uygulaması | Mobil tarayıcı |
 | --- | --- | --- | --- |
-| [Web önizlemesi](browser-sidecars.md#session-browser) | Var | Yok, tarayıcı kullanın | Var, sınırlı |
+| [Web önizlemesi](browser-sidecars.md#session-browser) | Var | Var | Var, sınırlı |
 | Dikte | Sağlayıcı veya **Sistem** | Sağlayıcı | Sağlayıcı, HTTPS üzerinden |
 | Bildirimler | Yalnızca uygulama içinde | Uygulama içinde | Telefon uyarıları mümkün |
 
