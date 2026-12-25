@@ -791,3 +791,115 @@ fn a_dialog_sends_nothing_once_the_server_stays_away() {
         });
     }
 }
+
+/// The server dies and a process answers again, without waiting for the window to settle.
+async fn restart(local: &mut Local, gates: &Gates, replaced: bool) {
+    gates.restarted.store(replaced, Ordering::SeqCst);
+    gates.down.store(true, Ordering::SeqCst);
+    local.frames.send(serde_json::json!({})).await.unwrap();
+    if replaced && let Some((server, frames)) = local.next_server.take() {
+        (local._server, local.frames) = (server, frames);
+    }
+    (local.change)(replaced);
+    for _ in 0..20 {
+        frame(&mut local.rt, local.start).await;
+    }
+    gates.down.store(false, Ordering::SeqCst);
+}
+
+/// A new process gives each folder a new ID, and the window learns it after the connection.
+#[test]
+fn a_confirmation_waits_for_the_reopened_folder_and_goes_there_once() {
+    use crate::shell::session_actions::open_rename;
+    crate::platform::block_on(async {
+        let gates = Gates::default();
+        let mut local = on_local_server(gates.clone()).await;
+        local.rt.update(|s, tx| {
+            open_rename(s, "ses-cold".into(), "Title".into(), None, tx);
+        });
+        local.rt.frame(1.0 / 60.0);
+        type_text(&mut local.rt, "New");
+        let (release, held) = codenomad_client::bounded(1);
+        *gates.opening.lock().unwrap() = Some(held);
+        restart(&mut local, &gates, true).await;
+        let key = "session-rename-input";
+        for _ in 0..100 {
+            local.rt.key(Key::Enter.into());
+            frame(&mut local.rt, local.start).await;
+        }
+        let launcher = local.rt.state.screen.launcher().unwrap();
+        assert!(!launcher.signed_out(), "not reattached");
+        let connection = launcher.connection.as_ref().unwrap();
+        assert!(!connection.client.same_connection(&local.backend.client));
+        assert!(gates.changes.lock().unwrap().is_empty(), "sent too early");
+        assert!(local.rt.find(key).is_some(), "the dialog closed");
+        drop(release);
+        let deadline = Instant::now() + SETTLE_DEADLINE;
+        while local.rt.find(key).is_some() {
+            assert!(Instant::now() < deadline, "never ready");
+            local.rt.key(Key::Enter.into());
+            frame(&mut local.rt, local.start).await;
+        }
+        for _ in 0..30 {
+            frame(&mut local.rt, local.start).await;
+        }
+        let sent = gates.changes.lock().unwrap().clone();
+        let to = "PATCH /workspaces/reopened/instance/api/session/ses-cold ";
+        assert!(sent.len() == 1 && sent[0].starts_with(to), "{sent:?}");
+    });
+}
+
+/// After a reattachment the search is read again, and may not list every chosen conversation.
+#[test]
+fn a_bulk_deletion_is_never_dropped_by_a_reattachment() {
+    use crate::shell::session_actions::request_bulk_delete;
+    use rune_theme_codenomad::shell::dialogs::DELETE_CONFIRM;
+    let confirmed = |s: &State| {
+        let launcher = s.screen.launcher().unwrap();
+        crate::launcher::search::Search::confirmed(s, launcher)
+    };
+    for still_listed in [vec!["ses-cold", "ses-rich"], vec!["ses-cold"]] {
+        crate::platform::block_on(async {
+            let all = still_listed.len() == 2;
+            let gates = Gates::default();
+            *gates.listed.lock().unwrap() = vec!["ses-cold", "ses-rich"];
+            let mut local = on_local_server(gates.clone()).await;
+            session_search(&mut local.rt);
+            type_text(&mut local.rt, "ses-");
+            let deadline = Instant::now() + SETTLE_DEADLINE;
+            while !confirmed(&local.rt.state) {
+                assert!(Instant::now() < deadline, "no search result");
+                frame(&mut local.rt, local.start).await;
+            }
+            local.rt.update(|s, tx| {
+                let ids = vec!["ses-cold".to_owned(), "ses-rich".to_owned()];
+                request_bulk_delete(s, ids, None, tx);
+            });
+            local.rt.frame(1.0 / 60.0);
+            *gates.listed.lock().unwrap() = still_listed;
+            restart(&mut local, &gates, false).await;
+            let again = |s: &State| {
+                let launcher = s.screen.launcher().unwrap();
+                let now = launcher.connection.as_ref().unwrap();
+                !now.client.same_connection(&local.backend.client) && confirmed(s)
+            };
+            let deadline = Instant::now() + SETTLE_DEADLINE;
+            while !again(&local.rt.state) {
+                assert!(Instant::now() < deadline, "not read again");
+                frame(&mut local.rt, local.start).await;
+            }
+            click(&mut local.rt, DELETE_CONFIRM);
+            for _ in 0..30 {
+                frame(&mut local.rt, local.start).await;
+            }
+            let mut sent = gates.changes.lock().unwrap().clone();
+            sent.sort();
+            assert_eq!(local.rt.find(DELETE_CONFIRM).is_some(), !all, "{sent:?}");
+            assert_eq!(sent.len(), if all { 2 } else { 0 }, "{sent:?}");
+            let to = |id| format!("DELETE /workspaces/owned/instance/api/session/{id}");
+            for (request, id) in sent.iter().zip(["ses-cold", "ses-rich"]) {
+                assert!(request.starts_with(&to(id)), "{sent:?}");
+            }
+        });
+    }
+}

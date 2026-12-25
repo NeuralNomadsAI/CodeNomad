@@ -64,6 +64,10 @@ struct Gates {
     changes: Arc<Mutex<Vec<String>>>,
     /// The host gives up bringing a server back.
     gone: Arc<std::sync::atomic::AtomicBool>,
+    /// The conversations the server lists.
+    listed: Arc<Mutex<Vec<&'static str>>>,
+    /// Holds the folder a replaced server is asked to open again.
+    opening: Arc<Mutex<Option<codenomad_client::Receiver<()>>>>,
 }
 
 impl Gates {
@@ -242,9 +246,11 @@ async fn ux_fixture(
                 }
                 if path.ends_with("/instance/api/session") {
                     let reverted = gates.reverted.lock().unwrap().clone();
+                    let listed = gates.listed.lock().unwrap().clone();
                     let rows: Vec<_> = reverted
                         .iter()
                         .map(|(id, boundary)| session_record_with_revert(id, Some(boundary)))
+                        .chain(listed.iter().map(|id| session_record(id)))
                         .collect();
                     request
                         .reply(200, json!({"data": rows, "cursor": {}}))
@@ -601,6 +607,14 @@ async fn ux_fixture(
                 let restarted = gates.restarted.load(std::sync::atomic::Ordering::SeqCst);
                 let value = if path == "/api/workspaces" && restarted {
                     if request.header.starts_with("POST") {
+                        let gate = gates.opening.lock().unwrap().clone();
+                        if let Some(gate) = gate
+                            && codenomad_client::runtime::until_closed(&hold, gate.recv())
+                                .await
+                                .is_none()
+                        {
+                            return;
+                        }
                         json!({
                             "id": "reopened",
                             "location": { "directory": "/private" },
@@ -628,6 +642,8 @@ async fn ux_fixture(
                 {
                     json!({"workspaceId": workspace, "relativePath": "notes.txt",
                         "encoding": "base64", "contents": "", "version": "v1"})
+                } else if path.ends_with("/worktrees") && !gates.listed.lock().unwrap().is_empty() {
+                    json!({"worktrees": [], "isGitRepo": false})
                 } else if path.ends_with("/instance/api/location") {
                     json!({"directory": "/private", "project": {"id": "global"}})
                 } else if path.starts_with("/api/direct/threads") {

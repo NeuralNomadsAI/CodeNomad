@@ -81,15 +81,17 @@ const RENAME_CLOSE_KEY: &str = "session-rename-close";
 
 struct RenameDialog {
     scope: Rc<()>,
-    backend: Backend,
-    project: Project,
+    /// The server and folder it was opened on, to know another one. Nothing is sent from them.
+    server: Backend,
+    folder: String,
     session_id: String,
     label: String,
     input: TextEdit,
     submitting: bool,
     /// The last confirmation went nowhere.
     failed: bool,
-    flight: Option<Receiver<Result<String, bool>>>,
+    /// The request out, with the connection it left on.
+    flight: Option<(Backend, Receiver<Result<String, bool>>)>,
     return_focus: Option<String>,
 }
 
@@ -169,16 +171,14 @@ impl FilterBarState {
 
 struct DeleteDialog {
     scope: Rc<()>,
-    backend: Backend,
-    project: Project,
+    server: Backend,
+    folder: String,
     session_ids: Vec<String>,
     is_bulk: bool,
     label: String,
     favorite_warning: bool,
     /// The last confirmation went nowhere.
     failed: bool,
-    /// Another connection took over while it was open.
-    reattached: bool,
     return_focus: Option<String>,
 }
 

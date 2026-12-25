@@ -2,7 +2,10 @@ use super::{
     ArchiveWrite, DeleteDialog, RENAME_FOCUS, RenameDialog, active_scope, deletion, is_open,
 };
 use crate::{
-    State, launcher, platform,
+    State,
+    backend::Backend,
+    catalog::Project,
+    launcher, platform,
     shell::{blank_cleanup, blocked_by_higher_modal},
     workspace,
 };
@@ -131,8 +134,8 @@ pub(crate) fn open_rename(
     let scope = s.input_scope.clone();
     s.session_actions.rename = Some(Box::new(RenameDialog {
         scope,
-        backend,
-        project,
+        server: backend,
+        folder: project.path,
         session_id,
         label,
         input,
@@ -159,50 +162,63 @@ pub(crate) fn cancel_rename(s: &mut State, tx: &mut Tx) {
     tx.instant();
 }
 
-/// Whether a confirmation can be sent: not while the server is reattached, nor once it is gone.
-fn reachable(s: &State) -> bool {
-    active_scope(s).is_some() && s.screen.launcher().is_some_and(|l| !l.server_gone())
+/// Where a dialog's confirmation goes, worked out as it is given. `None` while not ready: server
+/// away or gone, folder being reopened, or a conversation of `read` not read on this connection.
+pub(super) fn destination(
+    s: &State,
+    server: &Backend,
+    folder: &str,
+    read: &[String],
+) -> Option<(Backend, Project)> {
+    let l = s.screen.launcher()?;
+    let (backend, project, _) = active_scope(s)?;
+    let ready = !l.server_gone()
+        && !l.lost_project(&project.id)
+        && folder == project.path
+        && (server.client.same_connection(&backend.client) || server.same_server(&backend))
+        && read
+            .iter()
+            .all(|id| backend.cached_session_directory(&project, id).is_some());
+    ready.then_some((backend, project))
 }
 
 pub(crate) fn commit_rename(s: &mut State, tx: &mut Tx) {
-    if !s
+    let Some(dialog) = s
         .session_actions
         .rename
         .as_ref()
-        .is_some_and(|d| s.current_scope(&d.scope) && !d.submitting)
-    {
+        .filter(|d| s.current_scope(&d.scope) && !d.submitting)
+    else {
+        return;
+    };
+    let title = dialog.input.text.trim().to_owned();
+    if title.is_empty() {
         return;
     }
-    let connected = reachable(s);
+    let to = destination(s, &dialog.server, &dialog.folder, &[]);
     let Some(dialog) = s.session_actions.rename.as_mut() else {
         return;
     };
-    let trimmed = dialog.input.text.trim().to_owned();
-    if trimmed.is_empty() {
+    // Nothing is sent later on the person's behalf: they confirm again once ready.
+    dialog.failed = to.is_none();
+    let Some((backend, project)) = to else {
         return;
-    }
-    // Nothing is sent later on the person's behalf: they confirm again once reconnected.
-    dialog.failed = !connected;
-    if !connected {
-        return;
-    }
+    };
     dialog.submitting = true;
-    let backend = dialog.backend.clone();
-    let project = dialog.project.clone();
+    let sent = backend.clone();
     let session_id = dialog.session_id.clone();
-    let next_title = trimmed.clone();
     let (done_tx, done_rx) = bounded(1);
     let wake = s.wake.clone();
     platform::spawn(async move {
-        let result = backend
-            .rename_session(&project, &session_id, &next_title)
+        let result = sent
+            .rename_session(&project, &session_id, &title)
             .await
-            .map(|()| next_title)
+            .map(|()| title)
             .map_err(|err| is_unauthorized(err.as_ref()));
         let _ = done_tx.send(result).await;
         wake();
     });
-    dialog.flight = Some(done_rx);
+    dialog.flight = Some((backend, done_rx));
     tx.instant();
 }
 
@@ -262,14 +278,13 @@ pub(crate) fn request_delete(
     let scope = s.input_scope.clone();
     s.session_actions.delete_confirm = Some(Box::new(DeleteDialog {
         scope,
-        backend,
-        project,
+        server: backend,
+        folder: project.path,
         session_ids: vec![session_id],
         is_bulk: false,
         label,
         favorite_warning,
         failed: false,
-        reattached: false,
         return_focus,
     }));
     tx.focus_when_shown(theme::DELETE_CANCEL, true);
@@ -300,14 +315,13 @@ pub(crate) fn request_bulk_delete(
     let scope = s.input_scope.clone();
     s.session_actions.delete_confirm = Some(Box::new(DeleteDialog {
         scope,
-        backend,
-        project,
+        server: backend,
+        folder: project.path,
         session_ids,
         is_bulk: true,
         label: String::new(),
         favorite_warning,
         failed: false,
-        reattached: false,
         return_focus,
     }));
     tx.focus_when_shown(theme::DELETE_CANCEL, true);
@@ -327,37 +341,34 @@ pub(crate) fn cancel_delete(s: &mut State, tx: &mut Tx) {
 }
 
 pub(crate) fn confirm_delete(s: &mut State, tx: &mut Tx) {
-    let connected = reachable(s);
-    if let Some(dialog) = s.session_actions.delete_confirm.as_mut() {
-        dialog.failed = !connected;
-    }
-    if !connected {
+    let Some(dialog) = s.session_actions.delete_confirm.as_ref() else {
         return;
-    }
-    let titles = if let Some(dialog) = &s.session_actions.delete_confirm
-        && dialog.is_bulk
-    {
+    };
+    let read: &[String] = if dialog.is_bulk {
+        &dialog.session_ids
+    } else {
+        &[]
+    };
+    let Some((backend, project)) = destination(s, &dialog.server, &dialog.folder, read) else {
+        if let Some(dialog) = s.session_actions.delete_confirm.as_mut() {
+            dialog.failed = true;
+        }
+        return;
+    };
+    let titles = if dialog.is_bulk {
         let visible = crate::shell::sidebar::visible_session_titles(s);
-        // A search still being read again after a reattachment can be confirmed once it is.
-        let rereading = dialog.reattached
-            && s.screen.launcher().is_some_and(|l| {
-                l.show_search && !crate::launcher::search::Search::confirmed(s, l)
-            });
-        if rereading {
-            if let Some(dialog) = s.session_actions.delete_confirm.as_mut() {
+        let listed = s
+            .screen
+            .launcher()
+            .is_some_and(|l| l.show_search && crate::launcher::search::Search::confirmed(s, l))
+            && dialog.session_ids.iter().all(|id| visible.contains_key(id));
+        if !listed {
+            // After a reattachment the search may not list them again yet.
+            if backend.client.same_connection(&dialog.server.client) {
+                cancel_delete(s, tx);
+            } else if let Some(dialog) = s.session_actions.delete_confirm.as_mut() {
                 dialog.failed = true;
             }
-            return;
-        }
-        if s.screen
-            .launcher()
-            .is_none_or(|l| !l.show_search || !crate::launcher::search::Search::confirmed(s, l))
-            || dialog
-                .session_ids
-                .iter()
-                .any(|id| !visible.contains_key(id))
-        {
-            cancel_delete(s, tx);
             return;
         }
         visible
@@ -373,8 +384,6 @@ pub(crate) fn confirm_delete(s: &mut State, tx: &mut Tx) {
     let Some(dialog) = s.session_actions.delete_confirm.take() else {
         return;
     };
-    let backend = dialog.backend;
-    let project = dialog.project;
     let is_bulk = dialog.is_bulk;
     let label = dialog.label;
     let return_focus = dialog.return_focus;

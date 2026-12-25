@@ -268,7 +268,7 @@ pub struct Ui {
     catalog_generation: u64,
     catalog_directory: Option<String>,
     /// The lists were carried through a reattachment and the new server has not placed them yet.
-    lists_kept: bool,
+    lists_kept: Option<String>,
     models_directory: Option<String>,
     agents_directory: Option<String>,
     providers_directory: Option<String>,
@@ -622,7 +622,7 @@ impl Ui {
             providers_reading: false,
             catalog_generation: 0,
             catalog_directory: None,
-            lists_kept: false,
+            lists_kept: None,
             models_directory: None,
             agents_directory: None,
             providers_directory: None,

@@ -271,12 +271,16 @@ untrusted connection. Unsent preference edits follow a new address only on the
 window's own server: elsewhere two addresses may share an identity.
 
 Whatever holds a folder ID, a base or a connection takes the new one. A rename or
-delete dialog stays through the outage and asks through it; confirmed without a
-connection, it shows an error and sends nothing. A cleanup confirmation closes, its
-plan being bound to the former one.
+delete dialog stays through the outage and keeps only which server and folder it
+was opened on. [Its destination](../packages/rune-app/src/shell/session_actions/actions.rs)
+is worked out on confirmation: while the server is away or gone, the folder is being
+reopened or the conversations of a bulk deletion are not read again, it shows an
+error and sends nothing. A cleanup confirmation closes, its plan being bound to the
+former connection.
 
 What came from the former connection dies with it: requests in flight, their
-answers and their busy states. A kept permission or question is
+answers and their busy states. A kept agent list shows under its own folder only and
+nothing is chosen from it before it is read again. A kept permission or question is
 [answered only once read again](../packages/rune-app/src/agent/reauthentication_tests.rs),
 in the dock and in Direct. A failed send gives the keyboard back only to a
 message field which had it, on the same screen, and never on touch.
