@@ -143,17 +143,21 @@ fn an_undo_older_than_the_last_messages_shows_none_of_them() {
 }
 
 #[test]
-fn an_empty_read_is_repeated_only_once_the_history_is_reset() {
-    let (mut state, lane, reads) = given_up_on(Bookmark::Latest, SESSION, &[EMPTY_TAIL, TAIL]);
-    poll_until(&mut state, answered);
+fn an_empty_read_is_made_once_more_then_again_when_the_history_is_reset() {
+    let (mut state, lane, reads) =
+        given_up_on(Bookmark::Latest, SESSION, &[EMPTY_TAIL, EMPTY_TAIL, TAIL]);
+    // The server counts a read late: wait for its answer too.
+    poll_until(&mut state, |state| {
+        reads.load(SeqCst) == 2 && answered(state)
+    });
     fail(&mut state, &lane);
-    assert_eq!(reads.load(SeqCst), 1);
+    assert!(answered(&state), "no third read");
 
     send(&mut state, &lane, Event::HistoryInvalidated);
     fail(&mut state, &lane);
     poll_until(&mut state, |state| !state.messages.is_empty());
     assert_eq!(shown(&state), ["u1", "a1"]);
-    assert_eq!(reads.load(SeqCst), 2);
+    assert_eq!(reads.load(SeqCst), 3);
 }
 
 #[test]
