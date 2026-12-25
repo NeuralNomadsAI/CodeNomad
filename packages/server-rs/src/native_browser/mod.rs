@@ -46,6 +46,8 @@ pub(crate) struct Holds {
     connections: Mutex<HashMap<Uuid, Arc<attachment::Controls>>>,
     wake: tokio::sync::Notify,
     viewed: tokio::sync::Notify,
+    /// The tab each conversation was last written to from.
+    pub(crate) last_tabs: crate::last_tab::LastTabs,
     #[cfg(test)]
     fixture_host: std::sync::atomic::AtomicBool,
 }
@@ -89,6 +91,7 @@ impl Drop for Hold {
 struct Candidate {
     id: Uuid,
     local: bool,
+    workspace: String,
     window: Arc<channel::Window>,
 }
 
@@ -365,7 +368,10 @@ impl Holds {
         let legacy = candidates.iter().any(|(_, hold)| hold.channel.is_none());
         let windows = candidates
             .into_iter()
-            .filter_map(|(id, hold)| Some(Candidate { id: *id, local: hold.local, window: hold.channel.clone()? }))
+            .filter_map(|(id, hold)| {
+                let workspace = hold.workspace.clone();
+                Some(Candidate { id: *id, local: hold.local, workspace, window: hold.channel.clone()? })
+            })
             .collect();
         (windows, legacy)
     }

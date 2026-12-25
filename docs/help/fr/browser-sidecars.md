@@ -53,7 +53,7 @@ Demandez à un agent de tester votre application, par exemple : « Ouvre http://
 - Une pièce jointe vient de l’ordinateur qui exécute OpenCode : jusqu’à 8 fichiers et 5 Mio au total, avec la permission de les lire.
 - Si Windows refuse une action sur un aperçu masqué, affichez l’aperçu et redemandez.
 - Sur ordinateur, les fenêtres surgissantes d’un site et les pages supplémentaires qu’un agent ouvre ont leurs propres fenêtres, jusqu’à huit par conversation. Les aperçus distants et les SideCars restent dans une seule vue.
-- Un agent reste dans l’aperçu qu’il utilise déjà ; sinon, il préfère celui de l’ordinateur qui exécute CodeNomad.
+- Un agent utilise l’aperçu de l’onglet d’où vient votre dernier message. Sinon, il préfère celui que vous avez sous les yeux, puis celui qu’il utilise déjà, puis celui de l’ordinateur qui exécute CodeNomad.
 
 ## Ajouter un SideCar {#register-sidecar}
 

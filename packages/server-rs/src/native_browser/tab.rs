@@ -27,6 +27,8 @@ pub(super) struct Tab<'a> {
     registration: Option<String>,
     target: Option<String>,
     window: Option<Uuid>,
+    /// The workspace of the tab the conversation's last message came from, as read when the current command began.
+    noted: Option<String>,
     // Outer None refuses open; Some(None) names the native parent channel.
     open_window: Option<Option<Uuid>>,
     details: Value,
@@ -53,6 +55,7 @@ impl<'a> Tab<'a> {
             registration: None,
             target: None,
             window: None,
+            noted: None,
             open_window: None,
             details: Value::Null,
             diagnostics: Diagnostics::default(),
@@ -65,27 +68,28 @@ impl<'a> Tab<'a> {
     pub(super) async fn refresh(&mut self, owners: &[String]) {
         let (windows, legacy) = self.holds.windows(self.session, owners);
         let session = self.session;
-        let order: Vec<_> = windows.iter().map(|window| window.id).collect();
+        let wrote = |workspace: &str| self.noted.as_deref() == Some(workspace);
+        let order: Vec<_> = windows.iter().map(|window| (window.id, wrote(&window.workspace))).collect();
         let parent = legacy;
         let mut probes: FuturesUnordered<_> = windows
             .into_iter()
-            .map(|candidate| (Some(candidate.id), candidate.local, Some(candidate.window)))
-            .chain(parent.then_some((None, true, None)))
+            .map(|candidate| (Some(candidate.id), wrote(&candidate.workspace), candidate.local, Some(candidate.window)))
+            .chain(parent.then_some((None, false, true, None)))
             .enumerate()
-            .map(|(rank, (id, local, window))| async move {
+            .map(|(rank, (id, noted, local, window))| async move {
                 let result = if let Some(window) = &window {
                     window.call("browser.probe", json!({"sessionID":session,"workspaceIDs":owners}), PROBE).await
                 } else {
                     native_preview("browser.probe", session, json!({"workspaceIDs":owners}), PROBE).await
                 };
-                (id, rank, (window.map_or(0, |window| window.last_used()), local), result)
+                (id, rank, noted, (window.map_or(0, |window| window.last_used()), local), result)
             })
             .collect();
         let mut next = None;
         let mut admitted = Vec::new();
         let mut missing_probe = false;
         let mut parent_admitted = false;
-        while let Some((id, rank, used, result)) = probes.next().await {
+        while let Some((id, rank, noted, used, result)) = probes.next().await {
             let Ok(value) = result else {
                 missing_probe = true;
                 continue;
@@ -98,20 +102,26 @@ impl<'a> Tab<'a> {
             if value["hasPreview"] == true || value["available"] == true {
                 let available = value["available"] == true
                     && value["target"].as_str().is_some_and(|target| !target.is_empty() && target.len() <= 512);
-                // The preview in front of the user first, on whichever computer; then where the agent
-                // last worked. This computer only breaks a tie.
-                let priority = (available, value["activePreview"] == true, used, Reverse(rank));
+                // The tab the user wrote from first, then the preview in front of the user, on whichever
+                // computer; then where the agent last worked. This computer only breaks a tie.
+                let priority = (available, noted, value["activePreview"] == true, used, Reverse(rank));
                 if next.as_ref().is_none_or(|(best, _, _)| priority > *best) {
                     next = Some((priority, id, value));
                 }
             }
         }
         drop(probes);
-        self.open_window = next.as_ref().map(|(_, id, _)| *id).or_else(|| {
+        // A page first opens in the tab the user wrote from, whatever the others already show.
+        let writer = match &next {
+            Some(((_, true, ..), id, _)) => Some(*id),
+            _ => order.iter().find(|(id, noted)| *noted && admitted.contains(id)).map(|(id, _)| Some(*id)),
+        };
+        self.open_window = writer.or_else(|| next.as_ref().map(|(_, id, _)| *id)).or_else(|| {
             if missing_probe {
                 return None;
             }
-            order.into_iter().find(|id| admitted.contains(id)).map(Some).or_else(|| parent_admitted.then_some(None))
+            let first = order.iter().map(|(id, _)| *id).find(|id| admitted.contains(id));
+            first.map(Some).or_else(|| parent_admitted.then_some(None))
         });
         let Some(((true, ..), window, next)) = next else {
             self.target = None;

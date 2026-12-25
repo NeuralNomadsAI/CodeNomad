@@ -168,6 +168,8 @@ impl<'a> Tab<'a> {
     }
 
     pub(in crate::native_browser) async fn run(&mut self, input: &Value, owners: &[String]) -> Value {
+        // Read once: a message sent while this command runs moves the next one only.
+        self.noted = self.holds.last_tabs.get(self.session);
         let action = &input["action"];
         let Some(kind) = action["type"].as_str() else {
             return failure("operation_failed", "Invalid browser command.");
@@ -220,7 +222,8 @@ impl<'a> Tab<'a> {
                 Some(Value::Bool(focus)) => *focus,
                 Some(_) => return failure("operation_failed", "focus must be a boolean."),
             };
-            if self.target.is_some() && self.details["popupCapable"] == true {
+            // A child window only of a page in the view that opens; elsewhere this is a first opening there.
+            if self.target.is_some() && self.details["popupCapable"] == true && self.open_window == Some(self.window) {
                 let mut open = match command(kind, action, &Value::Null) {
                     Ok(command) => command,
                     Err(err) => return err,

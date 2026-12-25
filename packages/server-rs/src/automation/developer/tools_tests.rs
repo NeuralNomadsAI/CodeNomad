@@ -193,8 +193,9 @@ async fn a_conversation_inspects_and_captures_the_window_it_chose() {
                 format!(
                     "    {{\n      \"target\": \"{target}\",\n      \"focused\": {focused},\n{rest}      \
                      \"state\": \"open\",\n{}      \"title\": \"{title}\",\n      \"windowId\": \"{id}\",\n      \
-                     \"windowInstance\": \"{instance}\"\n    }}",
-                    if id == "main" { "      \"tabId\": \"t1\",\n" } else { "" }
+                     \"windowInstance\": \"{instance}\"{}\n    }}",
+                    if id == "main" { "      \"tabId\": \"t1\",\n" } else { "" },
+                    if id == "main" { ",\n      \"workspaceId\": \"w1\"" } else { "" }
                 )
             };
             let main = row(MAIN, false, "      \"session\": \"visible\",\n", "CodeNomad", "main", "m1");
@@ -226,6 +227,29 @@ async fn a_conversation_inspects_and_captures_the_window_it_chose() {
             assert_eq!(words(&foreign), "no-window: No ready CodeNomad window for this session");
             let none = call(&app, "ses_foreign", "inspect", json!({ "targets": true })).await;
             assert_eq!(words(&none), " {\n  \"targets\": []\n}");
+        })
+        .await;
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[tokio::test]
+async fn a_message_from_another_tab_drops_the_inspection() {
+    let base = std::env::temp_dir().join(format!("cn-automation-last-tab-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&base).unwrap();
+    let base = crate::fs_util::paths::canonicalize(&base).unwrap();
+    REQUEST
+        .scope(Box::new(application), async {
+            let app = server(&base).await;
+            let wrote_from = |tab: &str| crate::last_tab::note(&app, "ses_shown", tab);
+            wrote_from("w1");
+            call(&app, "ses_shown", "inspect", json!({})).await;
+            wrote_from("w1");
+            let shot = call(&app, "ses_shown", "screenshot", json!({})).await;
+            assert_eq!(shot["content"][1]["data"], "main");
+
+            wrote_from("w2");
+            let blind = call(&app, "ses_shown", "act", json!({ "action": "click", "ref": "e1" })).await;
+            assert!(words(&blind).starts_with("inspect-required: "), "{blind}");
         })
         .await;
     let _ = std::fs::remove_dir_all(&base);

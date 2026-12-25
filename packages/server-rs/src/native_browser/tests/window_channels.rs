@@ -313,3 +313,75 @@ async fn a_preview_opened_from_another_computer_shows_this_ones_page_and_the_age
     drop(app);
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[tokio::test]
+async fn the_agent_follows_the_tab_the_last_message_came_from() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let dir = crate::shared::test_dir("browser-holds-last-tab");
+    let app = app(&dir, addr.port(), addr);
+    let stop = CancellationToken::new();
+    let router = routes().layer(from_fn_with_state(app.clone(), crate::auth::admit)).with_state(app.clone());
+    let server = tokio::spawn(crate::shared::serve_local(listener, router, stop.clone(), || {}));
+    let http = reqwest::Client::builder().no_proxy().timeout(Duration::from_secs(8)).build().unwrap();
+    let (pc, tablet) = (Uuid::new_v4(), Uuid::new_v4());
+    for (id, name, local) in [(pc, "pc", true), (tablet, "tablet", false)] {
+        let target = Target { local, ..super::target(name, "ses_test") };
+        app.native_browser.acquire(&app, id, target, true).unwrap();
+    }
+    let answer = |id: Uuid, value: Value| {
+        let http = http.clone();
+        async move {
+            let address = format!("http://{addr}{PREFIX}{id}/channel");
+            let request: Value = http.get(&address).send().await.unwrap().json().await.unwrap();
+            let reply = json!({"id":request["id"], "reply":{"type":"ok","value":value}});
+            assert_eq!(http.post(&address).json(&reply).send().await.unwrap().status(), Status::NO_CONTENT);
+            request
+        }
+    };
+    let page = |name: &str, active: bool| {
+        json!({"owns":true,"hasPreview":true,"available":true,"activePreview":active,"popupCapable":true,"proxied":false,
+            "target":format!("{name}:1"),"registration":name,"url":format!("http://{name}.test/")})
+    };
+    let empty = json!({"owns":true,"hasPreview":false,"available":false});
+    let owners = ["pc".to_owned(), "tablet".to_owned()];
+
+    for (writer, other, name, stranger) in [(tablet, pc, "tablet", "pc"), (pc, tablet, "pc", "tablet")] {
+        crate::last_tab::note(&app, "ses_test", name);
+        let url = format!("http://{name}.test/");
+
+        // The other page is in front of its user: the tab the message came from still wins.
+        let mut tab = tab::Tab::new("ses_test", &app.native_browser);
+        let list = json!({"action":{"type":"tabs.list"}});
+        let (listed, _, _) = tokio::join!(
+            tab.run(&list, &owners),
+            answer(writer, page(name, false)),
+            answer(other, page(stranger, true)),
+        );
+        assert_eq!(listed["result"]["value"]["tabs"][0]["url"], url);
+
+        // Without a page there, the opening is a first one in that tab, not a child of the other page.
+        let mut tab = tab::Tab::new("ses_test", &app.native_browser);
+        let open = json!({"action":{"type":"tabs.open", "url":"https://example.test/"}});
+        let (opened, command, _) = tokio::join!(
+            tab.run(&open, &owners),
+            async {
+                answer(writer, empty.clone()).await;
+                let done = json!({"registration":name,"target":format!("{name}:1")});
+                let command = answer(writer, done).await;
+                answer(writer, page(name, false)).await;
+                command
+            },
+            async {
+                answer(other, page(stranger, true)).await;
+                answer(other, page(stranger, true)).await;
+            },
+        );
+        assert_eq!(command["params"]["command"]["action"], "open");
+        assert_eq!(opened["result"]["value"]["url"], url);
+    }
+    stop.cancel();
+    server.await.unwrap().unwrap();
+    drop(app);
+    let _ = std::fs::remove_dir_all(dir);
+}

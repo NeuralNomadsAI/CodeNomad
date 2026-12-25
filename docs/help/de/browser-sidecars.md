@@ -53,7 +53,7 @@ Bitten Sie einen Agenten, Ihre App zu testen, zum Beispiel: „Öffne http://loc
 - Ein Anhang stammt von dem Computer, auf dem OpenCode läuft: bis zu 8 Dateien und insgesamt 5 MiB, sofern die Berechtigung besteht, sie zu lesen.
 - Verweigert Windows eine Aktion in einer verborgenen Vorschau, blenden Sie die Vorschau ein und bitten Sie erneut.
 - Auf dem Desktop bekommen die Popups einer Website und zusätzliche Seiten, die ein Agent öffnet, eigene Fenster, bis zu acht pro Unterhaltung. Entfernte Vorschauen und SideCars bleiben in einer Ansicht.
-- Ein Agent bleibt in der Vorschau, die er bereits verwendet, und bevorzugt sonst die auf dem Computer, auf dem CodeNomad läuft.
+- Ein Agent verwendet die Vorschau des Tabs, aus dem Ihre letzte Nachricht kam. Sonst bevorzugt er die, die Sie gerade vor sich haben, dann die, die er bereits verwendet, dann die auf dem Computer, auf dem CodeNomad läuft.
 
 ## Ein SideCar registrieren {#register-sidecar}
 
