@@ -334,7 +334,13 @@ async fn the_agent_follows_the_tab_the_last_message_came_from() {
         async move {
             let address = format!("http://{addr}{PREFIX}{id}/channel");
             let request: Value = http.get(&address).send().await.unwrap().json().await.unwrap();
-            let reply = json!({"id":request["id"], "reply":{"type":"ok","value":value}});
+            // A null value is a missed probe.
+            let reply = if value.is_null() {
+                json!({"type":"error","message":"busy"})
+            } else {
+                json!({"type":"ok","value":value})
+            };
+            let reply = json!({"id":request["id"], "reply":reply});
             assert_eq!(http.post(&address).json(&reply).send().await.unwrap().status(), Status::NO_CONTENT);
             request
         }
@@ -434,6 +440,15 @@ async fn the_agent_follows_the_tab_the_last_message_came_from() {
     assert_eq!(listed["result"]["value"]["tabs"][1]["id"], form);
     let (closed, _, _) = tokio::join!(tab.run(&click, &owners), answer(back, empty), answer(tablet, plain("tablet")));
     assert!(failed(closed));
+
+    // The written tab misses a probe: nothing opens elsewhere, and its page keeps its generation.
+    let (before, _, _) =
+        tokio::join!(tab.run(&list, &owners), answer(back, plain("pc")), answer(tablet, plain("tablet")));
+    let (opened, _, _) = tokio::join!(tab.run(&open, &owners), answer(back, plain("pc")), answer(tablet, Value::Null));
+    assert!(opened["message"].as_str().unwrap().starts_with("Could not verify"));
+    let (after, _, _) =
+        tokio::join!(tab.run(&list, &owners), answer(back, plain("pc")), answer(tablet, plain("tablet")));
+    assert_eq!(after["result"]["value"]["tabs"][0], before["result"]["value"]["tabs"][0]);
     stop.cancel();
     server.await.unwrap().unwrap();
     drop(app);

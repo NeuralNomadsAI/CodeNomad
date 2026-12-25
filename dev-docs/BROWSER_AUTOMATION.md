@@ -43,7 +43,8 @@ Browser previews are an ordinary desktop feature and must work in user projects 
   to that tab's main page, even while `focusedTabID` names one of its child windows.
   A command with a `tabID` runs on that page or fails. `tabs.open` goes to the tab the last message came from when it
   holds the conversation; otherwise it uses the chosen owner, even
-  when all previews are off-site, then the window that took the conversation last.
+  when all previews are off-site, then the window that took the conversation last. It
+  fails while the window of the last message's tab does not answer.
   Inventory
   publications and commands serialize per session (`PROBE = 5 s`, `COMMAND = 55 s`);
   different sessions can use different guests concurrently. Unsupported options and
@@ -473,7 +474,7 @@ closes that page and selects the destination server's history.
 [`Tab::refresh`](../packages/server-rs/src/native_browser/tab.rs) mints `tab_<uuid>`
 per `(opener registration, registration)`; each page keeps its own witness, generation,
 refs, uploads and diagnostics. A page whose window does not answer leaves the list and
-keeps its ID (eight at most), which it takes back when the window, or the reconnected
+keeps its ID (sixteen at most), which it takes back when the window, or the reconnected
 tab, reports the same registration. IDs live as long as the session's attachment.
 Manual close, `window.close()`, `tabs.close({tabID})`, `set_site` (proxied), or
 closing the owning tab or detached window drops the child and its `tabID`: stale

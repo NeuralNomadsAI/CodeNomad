@@ -40,7 +40,10 @@ struct Page<'a> {
     id: String,
     generation: u64,
     registration: Option<String>,
+    /// The page's witness while its window reports it; a page without one is not listed.
     target: Option<String>,
+    /// The witness of the document `generation` and `details` describe.
+    document: Option<String>,
     window: Option<Uuid>,
     details: Value,
     diagnostics: Diagnostics,
@@ -85,9 +88,11 @@ impl<'a> Tab<'a> {
             .collect();
         let mut replies = Vec::new();
         let mut missing_probe = false;
+        let mut writer_silent = false;
         while let Some((window, rank, wrote, used, result)) = probes.next().await {
             let Ok(value) = result else {
                 missing_probe = true;
+                writer_silent |= wrote;
                 continue;
             };
             // A window admits the conversation by saying so; the native parent, unless it says otherwise.
@@ -102,10 +107,12 @@ impl<'a> Tab<'a> {
         }
         drop(probes);
         replies.sort_by_key(|reply| Reverse(reply.0));
-        // A page first opens in the tab the user wrote from, whatever the others already show.
+        // A page first opens in the tab the user wrote from, whatever the others already show; nowhere else
+        // while its window is there and does not answer.
         self.open_window = replies
             .iter()
             .find(|((wrote, _, held, ..), _, admits, _)| *wrote || *held || *admits && !missing_probe)
+            .filter(|((wrote, ..), ..)| *wrote || !writer_silent)
             .map(|(_, window, ..)| *window);
         let mut previous = std::mem::take(&mut self.pages);
         for (_, window, _, value) in replies.iter().filter(|(.., value)| available(value)) {
@@ -122,14 +129,15 @@ impl<'a> Tab<'a> {
             }
         }
         // A page whose window did not answer keeps its ID, unlisted, until that window or the reconnected
-        // tab answers. Eight bounds what closed tabs leave behind.
+        // tab answers. Sixteen bounds what closed tabs leave behind; a page never reported leaves at once.
         let silent = |page: &Page| {
-            replies
-                .iter()
-                .find(|(_, window, ..)| *window == page.window)
-                .is_none_or(|(.., value)| !available(value) && value["hasPreview"] == true)
+            page.generation > 0
+                && replies
+                    .iter()
+                    .find(|(_, window, ..)| *window == page.window)
+                    .is_none_or(|(.., value)| !available(value) && value["hasPreview"] == true)
         };
-        self.pages.extend(previous.into_iter().filter(silent).take(8).map(|mut page| {
+        self.pages.extend(previous.into_iter().filter(silent).take(16).map(|mut page| {
             page.target = None;
             page
         }));
@@ -231,6 +239,7 @@ impl<'a> Page<'a> {
             generation: 0,
             registration: None,
             target: None,
+            document: None,
             window: None,
             details: Value::Null,
             diagnostics: Diagnostics::default(),
@@ -271,14 +280,15 @@ impl<'a> Page<'a> {
             // Diagnostic epochs and cursors are local to the preview process.
             self.diagnostics = Diagnostics::default();
             self.details = Value::Null;
-            self.target = None;
+            self.document = None;
         }
         self.registration = registration.map(str::to_owned);
         self.window = window;
         let target = next["target"].as_str().unwrap();
-        if self.target.as_deref() != Some(target) {
+        self.target = Some(target.to_owned());
+        if self.document != self.target {
             self.generation += 1;
-            self.target = Some(target.to_owned());
+            self.document.clone_from(&self.target);
             self.details = Value::Null;
         }
         self.details["loading"] = json!(next["loading"] == true);

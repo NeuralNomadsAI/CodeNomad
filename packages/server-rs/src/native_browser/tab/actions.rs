@@ -493,7 +493,8 @@ impl Page<'_> {
             Err(message) => return map_error(kind, &message),
         };
         if matches!(kind, "tabs.open" | "navigate" | "back" | "forward" | "reload") {
-            self.target = None;
+            // A navigation counts as a new document, even under the same witness.
+            self.document = None;
             self.refresh(owners).await;
             if self.target.is_none()
                 || done["registration"].as_str() != self.registration.as_deref()
