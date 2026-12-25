@@ -90,13 +90,14 @@ pub(in crate::settings) fn view(s: &Window, cx: &mut Cx<Window>) -> El {
                 (prefs.backend.is_none() && prefs.saved(Owner::Config).is_none())
                     .then_some("rune.connect_error")
             }) {
-                layout::action_row()
-                    .child(rune_theme_codenomad::feedback::inline_error(t(error)))
-                    .child(layout::button(
+                rune_theme_codenomad::feedback::retry_row(
+                    t(error),
+                    layout::button(
                         t("sessionList.loadError.retry"),
                         !prefs.can_retry(),
                         |s: &mut Window| s.shared.borrow_mut().retry_general(),
-                    ))
+                    ),
+                )
             } else if prefs.saved(Owner::Config).is_none() {
                 rune_theme_codenomad::loading::status(t("rune.loading"))
             } else {

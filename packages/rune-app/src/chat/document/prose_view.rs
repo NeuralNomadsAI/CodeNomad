@@ -331,7 +331,7 @@ fn prose_for(
                 let bare_resolve = |href: &str, inline: bool| bare.resolve(href, inline);
                 let bare_resolver: Option<&dyn Fn(&str, bool) -> Option<String>> =
                     bare.has_links().then_some(&bare_resolve);
-                markdown::prose_with_images_and_bare_paths(
+                markdown::prose_with_images(
                     shown,
                     table_width,
                     streaming,

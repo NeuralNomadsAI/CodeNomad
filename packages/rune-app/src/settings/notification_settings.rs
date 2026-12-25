@@ -168,15 +168,16 @@ pub(super) fn view<S: 'static>(
     col()
         .full_width()
         .children(prefs.notifications_error().map(|error| {
-            layout::action_row()
-                .child(rune_theme_codenomad::feedback::inline_error(t(error)))
-                .child(chrome::secondary_action(
+            rune_theme_codenomad::feedback::retry_row(
+                t(error),
+                chrome::secondary_action(
                     t("sessionList.loadError.retry"),
                     !prefs.can_retry(),
                     move |_: &mut S| {
                         retry.borrow_mut().retry_notifications();
                     },
-                ))
+                ),
+            )
         }))
         .child(chrome::card(table))
         // Mobile apps publish no icon badge.

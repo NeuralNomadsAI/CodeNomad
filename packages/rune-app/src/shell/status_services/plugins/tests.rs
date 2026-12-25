@@ -56,7 +56,6 @@ fn missions_snapshot(dir: &str, enabled: bool, rev: &str) -> Snapshot {
             effective: state,
             global: state,
             project: ScopeRuleState::Default,
-            controlling_rule: None,
             runtime: None,
         }],
         targets: vec![ControlTarget {

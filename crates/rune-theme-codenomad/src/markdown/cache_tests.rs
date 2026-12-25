@@ -15,6 +15,7 @@ use super::{
 use crate::palettes::{
     ColorField, ResolvedPalette, built_in, custom, increased_contrast, with_resolved,
 };
+use rune_kit::MissingImage;
 use std::{cell::RefCell, rc::Rc};
 
 #[derive(Debug, PartialEq)]
@@ -75,6 +76,7 @@ fn render_prose_snapshot(
             crate::layout::render_with_dark(cx, true, |_| {
                 prose_with_images(
                     src,
+                    None,
                     streaming,
                     false,
                     true,
@@ -112,6 +114,8 @@ fn render_prose_snapshot(
                     &|_| ImageSearch::Inline,
                     |_| None,
                     |el, _, _| el,
+                    None,
+                    MissingImage::default(),
                 )
             })
         },
@@ -732,6 +736,7 @@ fn streaming_prose_preserves_code_scroll_across_growth_and_settlement() {
             crate::layout::render_with_dark(cx, true, |_| {
                 rune::col().w(300.0).child(prose_with_images(
                     &s.text,
+                    None,
                     s.streaming,
                     false,
                     false,
@@ -746,6 +751,8 @@ fn streaming_prose_preserves_code_scroll_across_growth_and_settlement() {
                     &|_| ImageSearch::Inline,
                     |_| None,
                     |el, _, _| el,
+                    None,
+                    MissingImage::default(),
                 ))
             })
         },
@@ -832,6 +839,7 @@ fn code_wrap_toggle_preserves_selection() {
                     } else {
                         prose_with_images(
                             &s.text,
+                            None,
                             false,
                             false,
                             false,
@@ -848,6 +856,8 @@ fn code_wrap_toggle_preserves_selection() {
                             &|_| ImageSearch::Inline,
                             |_| None,
                             |el, _, _| el,
+                            None,
+                            MissingImage::default(),
                         )
                     };
                     rune::col().w(300.0).child(md.key("md"))

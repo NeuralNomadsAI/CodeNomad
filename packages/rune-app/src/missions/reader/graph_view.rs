@@ -5,12 +5,12 @@ use super::{
         detail::Snapshot,
         directory::Panel,
         graph::{GraphNodeState, classify_row_state},
-        task_rows::{role_label, title},
+        task_rows::title,
     },
     ReaderTarget, current_task_report,
     view::Scoped,
 };
-use crate::strings::{locale, t};
+use crate::strings::{locale, role_label, t};
 use codenomad_client::missions::Task;
 use rune::{El, col};
 use rune_theme_codenomad::{

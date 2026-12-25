@@ -3,7 +3,7 @@ use super::{
         detail::Snapshot,
         directory::{Panel, title},
         graph::classify_row_state,
-        task_rows::{OpenTask, role_label, task_conversation_with_actors},
+        task_rows::{OpenTask, task_conversation_with_actors},
         view::{mission_status_and_tone, template_label},
     },
     ReaderTarget,
@@ -12,7 +12,7 @@ use super::{
     playbook_view::render_playbook,
     task_view::task_body,
 };
-use crate::strings::{locale, t};
+use crate::strings::{locale, role_label, t};
 use rune::{El, Tx, col};
 use rune_theme_codenomad::{
     Space,

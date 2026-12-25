@@ -1,4 +1,3 @@
-use super::probes::permission_error_key;
 use super::*;
 use crate::platform;
 use codenomad_client::bounded;
@@ -120,16 +119,6 @@ fn poll_tests_recovers_from_closed_recording_transcribing_and_playback_channels(
 }
 
 #[test]
-fn permission_error_key_uses_macos_specific_copy_only_on_macos() {
-    let expected = if cfg!(target_os = "macos") {
-        "promptInput.voiceInput.error.permissionDenied"
-    } else {
-        "promptInput.voiceInput.error.permission"
-    };
-    assert_eq!(permission_error_key(), expected);
-}
-
-#[test]
 fn poll_tests_processes_buffered_finished_and_permission_denied_before_closed_channel() {
     let prefs = Preferences::default();
     let wake: Waker = Arc::new(|| {});
@@ -160,7 +149,10 @@ fn poll_tests_processes_buffered_finished_and_permission_denied_before_closed_ch
         drop(event_tx);
         assert!(sp.poll_tests(&prefs, &wake));
         assert!(matches!(sp.test_input, TestInputPhase::Idle));
-        assert_eq!(sp.test_input_error, Some(permission_error_key()));
+        assert_eq!(
+            sp.test_input_error,
+            Some(platform::speech::permission_error_key())
+        );
     }
 
     // 2. Buffered Finished(Err(Empty)) followed immediately by sender drop must report empty.

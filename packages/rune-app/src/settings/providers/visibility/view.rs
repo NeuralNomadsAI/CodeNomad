@@ -129,22 +129,13 @@ impl Visibility {
             ));
 
         if self.load_failed {
-            section = section.child(
-                layout::action_row()
-                    .child(rune_theme_codenomad::feedback::inline_error(t(
-                        "rune.connect_error",
-                    )))
-                    .child(
-                        layout::button(
-                            t("sessionList.loadError.retry"),
-                            false,
-                            move |s: &mut S| {
-                                access(s).visibility.retry_load();
-                            },
-                        )
-                        .key("provider-model-visibility-retry"),
-                    ),
-            );
+            section = section.child(rune_theme_codenomad::feedback::retry_row(
+                t("rune.connect_error"),
+                layout::button(t("sessionList.loadError.retry"), false, move |s: &mut S| {
+                    access(s).visibility.retry_load();
+                })
+                .key("provider-model-visibility-retry"),
+            ));
         } else if !self.loaded {
             section = section.child(
                 text(t("rune.loading"))

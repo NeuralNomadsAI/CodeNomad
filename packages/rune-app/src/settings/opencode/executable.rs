@@ -464,15 +464,14 @@ impl State {
 
         if let Some(error) = prefs.opencode_binary_failed() {
             let retry_shared = shared.clone();
-            body = body.child(
-                layout::action_row()
-                    .child(rune_theme_codenomad::feedback::inline_error(t(error)))
-                    .child(chrome::secondary_action(
-                        t("sessionList.loadError.retry"),
-                        !prefs.can_retry() || prefs.opencode_binary_pending(),
-                        move |_: &mut S| retry_shared.borrow_mut().retry_opencode_binary(),
-                    )),
-            );
+            body = body.child(rune_theme_codenomad::feedback::retry_row(
+                t(error),
+                chrome::secondary_action(
+                    t("sessionList.loadError.retry"),
+                    !prefs.can_retry() || prefs.opencode_binary_pending(),
+                    move |_: &mut S| retry_shared.borrow_mut().retry_opencode_binary(),
+                ),
+            ));
         }
         chrome::card(chrome::framed_panel(header, body))
     }

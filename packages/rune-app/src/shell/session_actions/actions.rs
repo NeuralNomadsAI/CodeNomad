@@ -11,6 +11,21 @@ use rune::{Tx, edit::TextEdit};
 use rune_theme_codenomad::shell::dialogs as theme;
 use std::collections::HashSet;
 
+/// The conversations above `id`, its parent first.
+fn ancestors(
+    backend: &crate::backend::Backend,
+    project: &crate::catalog::Project,
+    id: &str,
+) -> Vec<String> {
+    let mut above = Vec::new();
+    let mut parent = backend.session_parent_id(project, id);
+    while let Some(id) = parent.filter(|id| !above.contains(id)) {
+        parent = backend.session_parent_id(project, &id);
+        above.push(id);
+    }
+    above
+}
+
 pub(crate) fn favorite_disabled(s: &State, session_id: &str) -> bool {
     !s.session_actions.favorites_ready
         || s.session_actions.favorites_pending.contains(session_id)
@@ -331,17 +346,7 @@ pub(crate) fn confirm_delete(s: &mut State, tx: &mut Tx) {
     let return_focus = dialog.return_focus;
     let mut ids = dialog.session_ids;
     if is_bulk {
-        ids.sort_by_cached_key(|id| {
-            let mut seen = HashSet::new();
-            let mut parent = backend.session_parent_id(&project, id);
-            while let Some(id) = parent {
-                if !seen.insert(id.clone()) {
-                    break;
-                }
-                parent = backend.session_parent_id(&project, &id);
-            }
-            std::cmp::Reverse(seen.len())
-        });
+        ids.sort_by_cached_key(|id| std::cmp::Reverse(ancestors(&backend, &project, id).len()));
     }
     // The list as it stands tells which conversation comes next.
     let visible = crate::shell::sidebar::visible_session_ids(s);
@@ -379,18 +384,10 @@ pub(crate) fn confirm_delete(s: &mut State, tx: &mut Tx) {
             .map_or_else(|| label.clone(), |(_, title, _)| title.clone());
         // Selected conversations of one family keep their order.
         let batch = is_bulk.then(|| {
-            let mut family = session_id.clone();
-            let mut parent = backend.session_parent_id(&project, session_id);
-            let mut seen = HashSet::new();
-            while let Some(id) = parent {
-                if !seen.insert(id.clone()) {
-                    break;
-                }
-                parent = backend.session_parent_id(&project, &id);
-                if selected.contains(id.as_str()) {
-                    family = id;
-                }
-            }
+            let family = ancestors(&backend, &project, session_id)
+                .into_iter()
+                .rfind(|id| selected.contains(id.as_str()))
+                .unwrap_or_else(|| session_id.clone());
             deletion::Batch { number, family }
         });
         s.session_actions.deletions.push(deletion::Deletion {
