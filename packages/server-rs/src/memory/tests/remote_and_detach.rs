@@ -6,53 +6,20 @@ use serde_json::{Value, json};
 use std::{fs, path::Path};
 
 #[tokio::test]
-async fn remote_memory_settings_refuses_reads_and_writes_if_opt_in_is_revoked_while_waiting() {
-    let base = temp("remote-memory-opt-in-revocation");
+async fn memory_setting_disconnect_cleans_up_its_queued_lock() {
+    let base = temp("memory-settings-disconnect");
     let app = memory_app(&base, crate::opencode::Native::test_connection(([127, 0, 0, 1], 9).into()));
-    let configure = |value| {
-        assert!(
-            app.settings
-                .patch(crate::settings::Kind::Config, "ui", &json!({"settings":{"multiBackend":value}}))
-                .is_ok()
-        );
-    };
-    for read in [true, false] {
-        configure(true);
-        let lock = super::super::lock::acquire(&base.join("memory"), None).await.unwrap();
-        let task_app = app.clone();
-        let update = tokio::spawn(async move {
-            if read {
-                service::enabled_for_ui(&task_app, true, &tokio_util::sync::CancellationToken::new()).await
-            } else {
-                service::set_enabled(&task_app, false, true, None).await
-            }
-        });
-        wait_for_memory_lock_candidate(&base).await;
-        configure(false);
-        lock.release().await.unwrap();
-        assert_eq!(update.await.unwrap().unwrap_err().code.status(), 403);
-        assert!(service::enabled(&app).unwrap());
-    }
-    let _ = fs::remove_dir_all(&base);
-}
-
-#[tokio::test]
-async fn remote_memory_settings_disconnect_cleans_up_its_queued_lock() {
-    let base = temp("remote-memory-settings-disconnect");
-    let app = memory_app(&base, crate::opencode::Native::test_connection(([127, 0, 0, 1], 9).into()));
-    assert!(
-        app.settings.patch(crate::settings::Kind::Config, "ui", &json!({"settings":{"multiBackend":true}})).is_ok()
-    );
     let lock = super::super::lock::acquire(&base.join("memory"), None).await.unwrap();
     let cancel = tokio_util::sync::CancellationToken::new();
+    let mut headers = axum::http::HeaderMap::new();
+    headers.insert(axum::http::header::CONTENT_TYPE, axum::http::HeaderValue::from_static("application/json"));
     let handler = tokio::spawn(routes::settings(
         axum::extract::State(app),
         axum::Extension(crate::auth::Principal(cancel.clone())),
         None,
-        Some(axum::Extension(crate::auth::remote::MemoryOptInRequired)),
-        axum::http::Method::GET,
-        axum::http::HeaderMap::new(),
-        axum::body::Bytes::new(),
+        axum::http::Method::PUT,
+        headers,
+        axum::body::Bytes::from_static(br#"{"enabled":false}"#),
     ));
     wait_for_memory_lock_candidate(&base).await;
     handler.abort();
@@ -70,41 +37,6 @@ async fn remote_memory_settings_disconnect_cleans_up_its_queued_lock() {
     })
     .await
     .expect("disconnect must leave no repository lock or candidate");
-    let _ = fs::remove_dir_all(&base);
-}
-
-#[tokio::test]
-async fn remote_memory_post_refuses_queued_reads_and_writes_when_opt_in_is_revoked() {
-    let base = temp("remote-memory-post-opt-in");
-    let app = memory_app(&base, crate::opencode::Native::test_connection(([127, 0, 0, 1], 9).into()));
-    let configure = |value| {
-        assert!(
-            app.settings
-                .patch(crate::settings::Kind::Config, "ui", &json!({"settings":{"multiBackend":value}}))
-                .is_ok()
-        );
-    };
-    let directory = base.join("memory");
-    let file = directory.join("global/note-1.md");
-    fs::create_dir_all(file.parent().unwrap()).unwrap();
-    let saved = entry("note-1", "Note", "Fixture text");
-    let text = yaml::encode_entry(&saved).unwrap();
-    fs::write(&file, &text).unwrap();
-    for operation in [
-        json!({"action":"list","scope":"global"}),
-        json!({"action":"delete","scope":"global","id":"note-1","revision":model::revision(&saved)}),
-    ] {
-        configure(true);
-        let lock = super::super::lock::acquire(&directory, None).await.unwrap();
-        let task_app = app.clone();
-        let request = tokio::spawn(async move { service::execute_ui(&task_app, &operation, None, true, None).await });
-        wait_for_memory_lock_candidate(&base).await;
-        configure(false);
-        lock.release().await.unwrap();
-        assert_eq!(request.await.unwrap().unwrap_err().code, Code::Disabled);
-        assert_eq!(fs::read_to_string(&file).unwrap(), text);
-        assert!(!directory.join(".transaction.json").exists());
-    }
     let _ = fs::remove_dir_all(&base);
 }
 
@@ -147,7 +79,7 @@ async fn project_save_acknowledges_the_commit_and_retries_without_another_commit
     let save = json!({"action":"save","scope":"project",
         "content":{"title":"Build","type":"fact","text":"Run npm test."}});
     let send = async |command: Value| {
-        service::execute(&app, &command, service::Target::Session("ses_memory".into()), false, None).await
+        service::execute(&app, &command, service::Target::Session("ses_memory".into()), None).await
     };
     let result = send(save.clone()).await;
     let committed = fs::read_to_string(&head).expect("the project save reached the Git branch");
@@ -220,7 +152,6 @@ async fn dropped_operation_handler_completes_git_transaction_without_orphan_lock
     let handler = tokio::spawn(routes::operation(
         axum::extract::State(app.clone()),
         axum::Extension(principal),
-        None,
         None,
         headers,
         body,

@@ -17,7 +17,7 @@ use axum::{
     routing::put,
 };
 use serde::Deserialize;
-use serde_json::Value;
+use serde_json::{Value, json};
 use tokio::{sync::watch, task::JoinSet, time::Instant};
 use tokio_util::sync::{CancellationToken, DropGuard};
 use uuid::Uuid;
@@ -26,6 +26,8 @@ use crate::{Error, Shared, auth_types::BrowserHoldCaller, error, host::native_pa
 
 pub(crate) const CONTROL_EVENT: &str = "rpc.experimental.browser.control";
 const HOLD: Duration = Duration::from_secs(45);
+/// How long a preview opened from another device waits for this computer's page.
+const PAGE_WAIT: Duration = Duration::from_secs(2);
 const SWEEP: Duration = Duration::from_secs(5);
 /// How long a browser call waits for a view: a conversation that just began to run can call before its lease arrives.
 const LEASE_WAIT: Duration = Duration::from_secs(5);
@@ -70,6 +72,8 @@ struct Hold {
     sequence: u64,
     idle: bool,
     replaced: bool,
+    /// The window runs on this computer.
+    local: bool,
     channel: Option<Arc<channel::Window>>,
 }
 
@@ -79,6 +83,13 @@ impl Drop for Hold {
             channel.retire();
         }
     }
+}
+
+/// A window that can serve a session.
+struct Candidate {
+    id: Uuid,
+    local: bool,
+    window: Arc<channel::Window>,
 }
 
 impl Registry {
@@ -173,6 +184,7 @@ impl Registry {
         {
             previous.expires = now + HOLD;
             previous.idle = body.idle;
+            previous.local = body.local;
             if let (Some(channel), Some(has_preview)) = (&previous.channel, body.has_preview) {
                 channel.renew_preview(has_preview);
             }
@@ -223,6 +235,7 @@ impl Registry {
                 sequence: self.sequence,
                 idle: body.idle,
                 replaced: false,
+                local: body.local,
                 channel: rune.then(|| {
                     let channel = Arc::new(channel::Window::default());
                     channel.renew_preview(body.has_preview.unwrap_or(false));
@@ -303,7 +316,44 @@ impl Holds {
         hold.channel.clone()
     }
 
-    fn windows(&self, session: &str, owners: &[String]) -> (Vec<(Uuid, Arc<channel::Window>)>, bool) {
+    /// The page this computer's application shows for `session`, if it has one.
+    pub(crate) async fn open_page(&self, session: &str) -> Option<String> {
+        let windows: Vec<_> = {
+            let now = Instant::now();
+            let registry = self.registry.lock().unwrap();
+            let mut held: Vec<_> = registry
+                .views
+                .values()
+                .filter(|hold| hold.expires > now && hold.local && hold.session == session)
+                .collect();
+            held.sort_unstable_by_key(|hold| std::cmp::Reverse(hold.sequence));
+            held.into_iter().filter_map(|hold| Some((hold.workspace.clone(), hold.channel.clone()?))).collect()
+        };
+        let deadline = Instant::now() + PAGE_WAIT;
+        for (workspace, window) in windows {
+            let params = json!({"sessionID": session, "workspaceIDs": [workspace]});
+            // An agent's command may hold the window for a moment.
+            let shown = tokio::time::timeout_at(deadline, async {
+                loop {
+                    if let Ok(shown) = window.call("browser.probe", params.clone(), PAGE_WAIT).await {
+                        return shown;
+                    }
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                }
+            });
+            if let Ok(shown) = shown.await
+                && shown["available"] == true
+                && shown["proxied"] == false
+                && let Some(url) = shown["url"].as_str().filter(|url| url.starts_with("http"))
+            {
+                return Some(url.to_owned());
+            }
+        }
+        None
+    }
+
+    /// The session's windows, the latest first.
+    fn windows(&self, session: &str, owners: &[String]) -> (Vec<Candidate>, bool) {
         let now = Instant::now();
         let registry = self.registry.lock().unwrap();
         let mut candidates: Vec<_> = registry
@@ -313,7 +363,11 @@ impl Holds {
             .collect();
         candidates.sort_unstable_by_key(|(_, hold)| std::cmp::Reverse(hold.sequence));
         let legacy = candidates.iter().any(|(_, hold)| hold.channel.is_none());
-        (candidates.into_iter().filter_map(|(id, hold)| Some((*id, hold.channel.clone()?))).collect(), legacy)
+        let windows = candidates
+            .into_iter()
+            .filter_map(|(id, hold)| Some(Candidate { id: *id, local: hold.local, window: hold.channel.clone()? }))
+            .collect();
+        (windows, legacy)
     }
 
     fn release(&self, id: Uuid) {
@@ -383,6 +437,8 @@ struct Target {
     #[serde(default)]
     idle: bool,
     has_preview: Option<bool>,
+    #[serde(skip)]
+    local: bool,
 }
 
 fn hold_id(raw: &str) -> Result<Uuid, Error> {
@@ -417,7 +473,7 @@ async fn acquire(
         return Err(local_only());
     }
     let id = hold_id(&id)?;
-    let Json(body) = payload
+    let Json(mut body) = payload
         .ok()
         .filter(|Json(body)| {
             [&body.workspace_id, &body.session_id].into_iter().all(|id| (1..=256).contains(&id.encode_utf16().count()))
@@ -429,6 +485,7 @@ async fn acquire(
     if !available {
         return Err(error(Status::CONFLICT, UNAVAILABLE));
     }
+    body.local = caller.local;
     app.native_browser.acquire(&app, id, body, rune).map_err(|why| error(Status::CONFLICT, why))?;
     Ok(Status::NO_CONTENT)
 }

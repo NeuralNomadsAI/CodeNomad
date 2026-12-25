@@ -351,7 +351,7 @@ impl Shared {
         self.location_failed = None;
     }
 
-    pub(super) fn open_epoch(&self) -> u64 {
+    pub(in crate::settings) fn open_epoch(&self) -> u64 {
         self.open_epoch
     }
 
@@ -546,6 +546,11 @@ impl Shared {
     pub(in crate::settings) fn suspend_reads(&mut self) {
         self.location_flight = None;
         self.depth.suspend();
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub(in crate::settings) fn depth_saving(&self) -> bool {
+        self.depth.saving()
     }
 
     pub(in crate::settings) fn config_write_in_flight(&self) -> bool {

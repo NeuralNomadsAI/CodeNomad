@@ -38,7 +38,7 @@ async fn administrator_disable_blocks_start_pairings_and_resume_while_keeping_re
     app.remote_control.resume(&app).await;
     assert_eq!(calls.load(Ordering::SeqCst), 0);
 
-    let st = auth::devices::status(State(app.clone()), None).await.0;
+    let st = auth::devices::status(State(app.clone())).await.0;
     assert_eq!(st["disabledByAdministrator"], true);
     assert_eq!(st["startsOnLaunch"], false);
     assert_eq!(st["pairedDevices"], 1);
@@ -59,7 +59,7 @@ async fn administrator_disable_blocks_start_pairings_and_resume_while_keeping_re
 
     let revoke_resp = auth::devices::revoke(State(app.clone()), RoutePath(device_id.to_string())).await;
     assert_eq!(revoke_resp.status(), Status::NO_CONTENT);
-    assert_eq!(auth::devices::status(State(app.clone()), None).await.0["pairedDevices"], 0);
+    assert_eq!(auth::devices::status(State(app.clone())).await.0["pairedDevices"], 0);
 
     let _ = std::fs::remove_dir_all(&dir);
 }

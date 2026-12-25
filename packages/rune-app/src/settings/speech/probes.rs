@@ -115,7 +115,11 @@ impl Speech {
         }
     }
 
-    pub(in crate::settings) fn toggle_test_playback(&mut self, prefs: &Preferences) {
+    pub(in crate::settings) fn toggle_test_playback(
+        &mut self,
+        prefs: &Preferences,
+        device: &Preferences,
+    ) {
         use codenomad_client::settings::speech::{SpeechPlaybackSupport, speech_playback_support};
 
         if !matches!(self.test_playback, TestPlaybackPhase::Idle) {
@@ -133,7 +137,7 @@ impl Speech {
         }
         self.stop_test_input();
         self.test_playback_error = None;
-        let saved = normalize_speech_settings(prefs.saved(Owner::Server));
+        let saved = normalize_speech_settings(device.saved(Owner::Server));
         let mode = if self.loaded_capabilities().is_some_and(|caps| {
             speech_playback_support(saved.playback_mode, saved.tts_format, caps)
                 == SpeechPlaybackSupport::Available

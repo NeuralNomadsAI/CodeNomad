@@ -76,12 +76,8 @@ fn goal_line_inner<S: 'static>(
     standalone_chrome: bool,
 ) -> El {
     let t = tokens(layout::dark());
-    let mut badge_text = t.text(TextRole::Small);
-    badge_text.weight = t.number("font-weight-medium").px();
     let badge = crate::chip::Chip::new(line.status)
         .tone(line.tone.chip_tone())
-        .padding(6.0, 2.0)
-        .font(badge_text)
         .build();
     let summary_key = if prefix == "status-goal" {
         SUMMARY_KEY.to_owned()

@@ -108,7 +108,10 @@ impl Missions {
     pub fn poll(&mut self, prefs: &mut Preferences, wake: &Waker, active: bool) -> bool {
         self.wake = Some(wake.clone());
         let writes_changed = prefs.poll_missions_writes(wake);
-        let raw_target = prefs.provider_target.as_ref().filter(|_| prefs.can_retry());
+        let raw_target = prefs
+            .server_choices
+            .project(&prefs.provider_target)
+            .filter(|_| prefs.can_retry());
         let upstream_healthy = raw_target.is_none_or(|t| {
             t.backend()
                 .client
@@ -172,12 +175,15 @@ impl Missions {
         let prefs = shared.borrow();
         let has_target = prefs.can_retry()
             && !prefs.is_transport_lost()
-            && prefs.provider_target.as_ref().is_some_and(|t| {
-                t.online()
-                    && t.backend()
-                        .client
-                        .workspace_upstream_healthy(t.location().0)
-            });
+            && prefs
+                .server_choices
+                .project(&prefs.provider_target)
+                .is_some_and(|t| {
+                    t.online()
+                        && t.backend()
+                            .client
+                            .workspace_upstream_healthy(t.location().0)
+                });
 
         let toggle_info = move |s: &mut S, tip: InfoTip| {
             if let Some(m) = access(s) {

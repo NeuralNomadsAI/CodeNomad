@@ -52,7 +52,6 @@ impl DirectAccess {
         let loading = self.meta_flight.is_some();
         let applying = self.mutating(&shared.borrow());
         let locked = self.meta.as_ref().is_some_and(|m| m.listening_locked);
-        let local_request = self.meta.as_ref().is_none_or(|m| m.local_request);
         let mode = self.displayed_mode();
         let allow_external = mode == Some(ListeningMode::All);
         let read_failed = self.meta_verified
@@ -73,10 +72,10 @@ impl DirectAccess {
                 let Some(state) = access(s) else { return };
                 state.direct.password_error = None;
                 let prefs = refresh_shared.borrow();
-                if let Some(backend) = prefs.backend.as_ref().filter(|_| prefs.can_retry())
+                if let Some(backend) = state.active_backend(&prefs).cloned()
                     && let Some(wake) = prefs.window_wake.as_ref().or(prefs.main_wake.as_ref())
                 {
-                    state.direct.refresh(&prefs, backend, wake);
+                    state.direct.refresh(&prefs, &backend, wake);
                 }
             },
         )
@@ -104,7 +103,6 @@ impl DirectAccess {
             || loading
             || applying
             || locked
-            || !local_request
             || read_failed
             || !self.meta_verified
             || self.meta.is_none();
@@ -135,7 +133,7 @@ impl DirectAccess {
                 chrome::setting_row_with_info(t("remoteAccess.toggle.title"), info, switch)
             }))
             .children(
-                mode.filter(|_| local_request && !locked)
+                mode.filter(|_| !locked)
                     .map(|_| self.port_field(shared, disabled, access, edit)),
             );
 
@@ -178,13 +176,13 @@ impl DirectAccess {
                     .confirm_primary(t("alertDialog.actions.confirm"), move |s: &mut S| {
                         let Some(state) = access(s) else { return };
                         let prefs = confirm_shared.borrow();
-                        if let Some(backend) = prefs.backend.as_ref().filter(|_| prefs.can_retry())
+                        if let Some(backend) = state.active_backend(&prefs).cloned()
                             && let Some(wake) =
                                 prefs.window_wake.as_ref().or(prefs.main_wake.as_ref())
                         {
                             state.direct.start_setting(
                                 &prefs,
-                                backend,
+                                &backend,
                                 wake,
                                 DirectSetting::ListeningMode(target),
                             );
@@ -244,11 +242,10 @@ impl DirectAccess {
         let username = auth.username.as_deref().unwrap_or("codenomad");
         let saving = self.password_flight.is_some();
         let mutating = self.mutating(&shared.borrow());
-        let local_request = self.meta.as_ref().is_some_and(|m| m.local_request);
         let username_line = text(t("remoteAccess.username").replace("{username}", username))
             .text_role(TextRole::Small)
             .wrap();
-        let toggle_action = local_request.then(|| {
+        let toggle_action = {
             let toggle_label = t(if self.password_form_open {
                 "remoteAccess.password.actions.cancel"
             } else if auth.password_user_provided {
@@ -270,10 +267,13 @@ impl DirectAccess {
                 },
             )
             .key("remote-password-toggle")
-        });
-        card = card.child(chrome::remote_summary_row([username_line], toggle_action));
+        };
+        card = card.child(chrome::remote_summary_row(
+            [username_line],
+            Some(toggle_action),
+        ));
 
-        if local_request && self.password_form_open {
+        if self.password_form_open {
             let new_label = t("remoteAccess.password.form.newPassword");
             let confirm_label = t("remoteAccess.password.form.confirmPassword");
             let submit_shared = shared.clone();
@@ -298,11 +298,11 @@ impl DirectAccess {
                     .on_submit(move |s: &mut S, _| {
                         let Some(state) = access(s) else { return };
                         let prefs = submit_shared.borrow();
-                        if let Some(backend) = prefs.backend.as_ref().filter(|_| prefs.can_retry())
+                        if let Some(backend) = state.active_backend(&prefs).cloned()
                             && let Some(wake) =
                                 prefs.window_wake.as_ref().or(prefs.main_wake.as_ref())
                         {
-                            state.direct.submit_password(&prefs, backend, wake);
+                            state.direct.submit_password(&prefs, &backend, wake);
                         }
                     }),
             )
@@ -328,12 +328,11 @@ impl DirectAccess {
                             move |s: &mut S| {
                                 let Some(state) = access(s) else { return };
                                 let prefs = save_shared.borrow();
-                                if let Some(backend) =
-                                    prefs.backend.as_ref().filter(|_| prefs.can_retry())
+                                if let Some(backend) = state.active_backend(&prefs).cloned()
                                     && let Some(wake) =
                                         prefs.window_wake.as_ref().or(prefs.main_wake.as_ref())
                                 {
-                                    state.direct.submit_password(&prefs, backend, wake);
+                                    state.direct.submit_password(&prefs, &backend, wake);
                                 }
                             },
                         )

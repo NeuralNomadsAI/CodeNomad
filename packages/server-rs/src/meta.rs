@@ -20,7 +20,6 @@ async fn read(
     channel: Option<Extension<tls::Channel>>,
     browser: Option<Extension<crate::auth::remote::BrowserDevice>>,
     device: Option<Extension<crate::auth::remote::DeviceAdmission>>,
-    server_admin: Option<Extension<crate::auth::remote::ServerAdmin>>,
 ) -> Json<Value> {
     let mut meta = app.meta.clone();
     app.releases.update_feed(&app.settings);
@@ -61,9 +60,6 @@ async fn read(
             (json!(servers), json!(servers), json!(servers));
         if app.devices.as_ref().is_none_or(|devices| !devices.lock().unwrap().previews_allowed_for_remote()) {
             meta["previewsUnavailable"] = json!(true);
-        }
-        if server_admin.is_none() {
-            crate::auth::remote::strip_server_admin_meta(&mut meta);
         }
     }
     let device_approval = if let Some(channel) = channel.as_ref() {
@@ -526,7 +522,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn remote_tls_channel_denies_remote_server_management_and_advertises_false() {
+    async fn remote_tls_channel_without_a_paired_device_cannot_manage_saved_servers() {
         let dir = std::env::temp_dir().join(format!("codenomad-rs-meta-tls-{}", Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("config.yaml"), "ui:\n  settings:\n    multiBackend: true\n").unwrap();
@@ -562,7 +558,7 @@ mod tests {
         ));
         let channel = tls::Channel {
             origin: "https://remote.example".into(),
-            origins: std::sync::Arc::from([]),
+            origins: std::sync::Arc::from(["https://remote.example".to_owned()]),
             ingress: false,
             socket: tokio_util::sync::CancellationToken::new(),
             principal: std::sync::Arc::new(std::sync::Mutex::new(None)),
@@ -571,8 +567,8 @@ mod tests {
             .merge(routes())
             .merge(crate::settings::routes())
             .merge(crate::previews::routes())
+            .layer(axum::middleware::from_fn_with_state((app.clone(), None), crate::auth::remote::admit))
             .layer(axum::Extension(channel))
-            .layer(axum::Extension(crate::auth::Principal(tokio_util::sync::CancellationToken::new())))
             .with_state(app);
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
@@ -580,42 +576,22 @@ mod tests {
         let client = reqwest::Client::builder().no_proxy().build().unwrap();
         let base = format!("http://{addr}");
 
-        let meta_doc: Value = client.get(format!("{base}/api/meta")).send().await.unwrap().json().await.unwrap();
-        let remote_caps: Vec<&str> =
-            meta_doc["capabilities"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
-        assert!(remote_caps.contains(&"workspace-clone"), "remote /api/meta must advertise workspace-clone");
-        assert!(remote_caps.contains(&"previews"), "remote /api/meta must advertise previews");
-        assert_eq!(meta_doc["localRequest"], json!(false));
-        assert_eq!(meta_doc["sidecarsAllowed"], json!(false));
-        assert_eq!(meta_doc["previewsUnavailable"], json!(true));
-        assert_eq!(meta_doc["serversUsable"], json!(false));
-        assert_eq!(meta_doc["serversManageable"], json!(false));
-        assert_eq!(meta_doc["secretEntryAllowed"], json!(false));
-
-        let probe_resp = client
-            .post(format!("{base}/api/remote-servers/probe"))
-            .header(reqwest::header::ORIGIN, "https://remote.example")
-            .json(&json!({ "baseUrl": "http://127.0.0.1:9899" }))
-            .send()
-            .await
-            .unwrap();
-        assert_eq!(probe_resp.status(), reqwest::StatusCode::FORBIDDEN);
-
-        let ssh_resp = client
-            .get(format!("{base}/api/remote-servers/ssh-hosts"))
-            .header(reqwest::header::ORIGIN, "https://remote.example")
-            .send()
-            .await
-            .unwrap();
-        assert_eq!(ssh_resp.status(), reqwest::StatusCode::FORBIDDEN);
-
-        let save_tls_denied = client
-            .patch(format!("{base}/api/storage/state/ui"))
-            .json(&json!({ "remoteServers": [] }))
-            .send()
-            .await
-            .unwrap();
-        assert_eq!(save_tls_denied.status(), reqwest::StatusCode::NOT_IMPLEMENTED);
+        let send = |method: reqwest::Method, path: &str, body: Value| {
+            client
+                .request(method, format!("{base}{path}"))
+                .header(reqwest::header::HOST, "remote.example")
+                .header(reqwest::header::ORIGIN, "https://remote.example")
+                .json(&body)
+                .send()
+        };
+        for (method, path, body, refusal) in [
+            (reqwest::Method::GET, "/api/meta", json!({}), 401),
+            (reqwest::Method::PATCH, "/api/storage/state/ui", json!({ "remoteServers": [] }), 401),
+            (reqwest::Method::POST, "/api/remote-servers/probe", json!({ "baseUrl": "http://127.0.0.1:9899" }), 404),
+            (reqwest::Method::GET, "/api/remote-servers/ssh-hosts", json!({}), 404),
+        ] {
+            assert_eq!(send(method, path, body).await.unwrap().status(), refusal, "{path}");
+        }
 
         server.abort();
         let _ = std::fs::remove_dir_all(&dir);

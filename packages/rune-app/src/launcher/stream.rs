@@ -56,6 +56,22 @@ pub(super) fn spawn_detached_reconcile_with(
 }
 
 impl Launcher {
+    #[cfg(test)]
+    pub(crate) fn workspace_stream_online(&self) -> bool {
+        self.detached_reconcile.is_none()
+            && self.failed_detached_workspaces.is_empty()
+            && (self.catalogue_watch.is_none()
+                || self.workspace_stream_generation == 0
+                || self.workspace_stream_generation % 2 == 1)
+    }
+    pub(crate) fn workspace_stream_online_for(&self, workspace_id: &str) -> bool {
+        self.detached_reconcile.is_none()
+            && !self.failed_detached_workspaces.contains(workspace_id)
+            && (self.catalogue_watch.is_none()
+                || self.workspace_stream_generation == 0
+                || self.workspace_stream_generation % 2 == 1)
+    }
+
     pub(crate) fn can_retry_detached_workspace(&self, s: &State, workspace_id: &str) -> bool {
         crate::workspace::has_detached_panels(s)
             && self.failed_detached_workspaces.contains(workspace_id)
@@ -185,6 +201,7 @@ pub(super) fn poll_catalogue_stream(s: &mut State, tx: &mut Tx) -> bool {
                         temporary_retained,
                     } = event
                     {
+                        l.closed_projects.insert(workspace_id.clone());
                         if l.pending {
                             if l.stopped_during_pending.len() < 128
                                 || l.stopped_during_pending.contains_key(workspace_id)
@@ -248,6 +265,7 @@ pub(super) fn poll_catalogue_stream(s: &mut State, tx: &mut Tx) -> bool {
             }
             relayed |= crate::workspace::deliver_detached_events(s, &stopped);
         }
+        #[cfg(target_arch = "wasm32")]
         let relayed_server = s
             .screen
             .launcher()
@@ -292,9 +310,7 @@ pub(super) fn poll_catalogue_stream(s: &mut State, tx: &mut Tx) -> bool {
                 }
             }
         }
-        if let Some(folders) = temporary_folders
-            && !relayed_server
-        {
+        if let Some(folders) = temporary_folders {
             s.temporary.bump_reconcile_epoch();
             relayed |= crate::workspace::reconcile_temporary_folders(s, &folders);
         }
@@ -332,7 +348,22 @@ pub(super) fn poll_catalogue_stream(s: &mut State, tx: &mut Tx) -> bool {
                 overflow_reconcile = true;
             }
         }
-        if reconcile_temporary && !relayed_server {
+        // A saved server may have restarted while its stream was away or another server was shown.
+        #[cfg(not(target_arch = "wasm32"))]
+        if generation != previous && generation % 2 == 1 {
+            let server = s.screen.launcher().and_then(|l| l.saved_server.as_ref());
+            if let Some(id) = server.map(|server| server.profile.id.clone()) {
+                let ids = crate::workspace::server_project_ids(s, Some(&id));
+                if !ids.is_empty()
+                    && let Some(l) = s.screen.launcher_mut()
+                {
+                    l.unconfirmed_projects = ids;
+                    l.projects_refresh = None;
+                    super::connection::refresh_with_attempts(l, 5);
+                }
+            }
+        }
+        if reconcile_temporary {
             let reconcile = s.temporary.trigger_reconnect_reconcile_fn();
             reconcile(s);
         }

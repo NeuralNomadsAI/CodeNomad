@@ -21,7 +21,7 @@ use crate::{
 use super::{Harness, test_client};
 
 #[tokio::test]
-async fn remote_control_admits_speech_routes_and_blocks_local_only_and_removed_routes() {
+async fn remote_control_admits_speech_routes_with_the_hosts_voice_engine() {
     let upstream_router = Router::new().fallback(any(|req: Request| async move {
         match req.uri().path() {
             "/v1/audio/transcriptions" => Json(json!({"text": "remote transcript", "duration": 0.5})).into_response(),
@@ -121,12 +121,12 @@ async fn remote_control_admits_speech_routes_and_blocks_local_only_and_removed_r
             req.send()
         };
 
-        // Admitted routes: capabilities (desktopVoiceConversationEngine=false, no consent), transcribe, synthesize/stream.
+        // Admitted routes: capabilities (the host's engine and its consents), transcribe, synthesize/stream.
         let caps_res = send(Method::GET, "/api/speech/capabilities", None).await.unwrap();
         assert_eq!(caps_res.status(), Status::OK);
         let caps: Value = caps_res.json().await.unwrap();
-        assert_eq!(caps["desktopVoiceConversationEngine"], false);
-        assert!(caps.get("desktopLiveVoiceConsent").is_none());
+        assert_eq!(caps["desktopVoiceConversationEngine"], true);
+        assert_eq!(caps["desktopLiveVoiceConsent"], json!({}));
 
         let tr_res = send(
             Method::POST,
@@ -144,16 +144,9 @@ async fn remote_control_admits_speech_routes_and_blocks_local_only_and_removed_r
         assert_eq!(syn_res.headers()[header::CACHE_CONTROL], "no-store");
         assert_eq!(syn_res.bytes().await.unwrap().as_ref(), &[1u8, 2u8, 3u8]);
 
-        // Local-only and removed routes return 404 remotely.
-        for (method, path, body) in [
-            (Method::GET, "/api/speech/conversation/engine", None),
-            (Method::PATCH, "/api/speech/conversation/engine", Some(json!({"engine": "gemini-live"}))),
-            (Method::PUT, "/api/speech/conversation/consent", Some(json!({"engine": "gemini-live", "version": 2}))),
-            (Method::POST, "/api/speech/synthesize", Some(json!({"text": "Hello"}))),
-        ] {
-            let res = send(method.clone(), path, body).await.unwrap();
-            assert_eq!(res.status(), Status::NOT_FOUND, "remote ({ingress}, {is_server}) {method} {path}");
-        }
+        // Removed route.
+        let res = send(Method::POST, "/api/speech/synthesize", Some(json!({"text": "Hello"}))).await.unwrap();
+        assert_eq!(res.status(), Status::NOT_FOUND, "remote ({ingress}, {is_server}) synthesize");
 
         server.abort();
     }

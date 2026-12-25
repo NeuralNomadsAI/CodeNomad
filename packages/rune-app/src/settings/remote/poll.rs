@@ -7,6 +7,8 @@ use crate::{
 use codenomad_client::TryRecvError;
 use rune::Waker;
 
+const APPROVAL_POLL_DELAY: std::time::Duration = std::time::Duration::from_secs(5);
+
 /// The connection behind a client: any change makes what was read through it stale.
 struct Link<'a> {
     server: Option<&'a str>,
@@ -116,8 +118,9 @@ impl Remote {
             changed = true;
         }
         changed |= self.start_pending_refresh(prefs, backend, wake);
-        if self.server.is_local() {
-            changed |= self.direct.poll(prefs, backend, wake);
+        changed |= self.direct.poll(prefs, backend, wake);
+        if !self.server.is_local() {
+            changed |= self.poll_approval(prefs, backend, wake);
         }
         changed |= self.copy.poll();
         changed |= self.expire_pairing();
@@ -132,6 +135,29 @@ impl Remote {
         }
         self.sync_status_poll(wake);
         true
+    }
+
+    /// A saved server sends this window no events: its pairing requests are read on a timer.
+    fn poll_approval(
+        &mut self,
+        prefs: &Preferences,
+        backend: Option<&Backend>,
+        wake: &Waker,
+    ) -> bool {
+        if self
+            .approval_recheck
+            .as_ref()
+            .is_some_and(|(_, timer)| timer.try_recv().is_ok())
+        {
+            self.approval_recheck = None;
+            self.approval.reread(wake);
+        }
+        let online = prefs.can_retry() && !prefs.transport_lost();
+        let (changed, _) = self.approval.poll(backend, None, online, wake);
+        if self.approval.available() && self.approval_recheck.is_none() {
+            self.approval_recheck = Some(recheck_timer(APPROVAL_POLL_DELAY, wake));
+        }
+        changed
     }
 
     /// Drops everything read for the previous client and reads for the new one.
@@ -157,9 +183,7 @@ impl Remote {
             });
             self.drain_detached_mutations();
             self.start(prefs, backend, wake, Action::Refresh { explicit: false });
-            if self.server.is_local() {
-                self.direct.poll(prefs, Some(backend), wake);
-            }
+            self.direct.poll(prefs, Some(backend), wake);
         }
     }
 
@@ -193,14 +217,9 @@ impl Remote {
             self.direct_origin = None;
         }
         self.record_link(link);
-        let is_local = self.server.is_local();
-        if is_local {
-            self.direct.on_unverified();
-        }
+        self.direct.on_unverified();
         self.start(prefs, backend, wake, Action::Refresh { explicit: false });
-        if is_local {
-            self.direct.refresh(prefs, backend, wake);
-        }
+        self.direct.refresh(prefs, backend, wake);
     }
 
     fn start_pending_refresh(

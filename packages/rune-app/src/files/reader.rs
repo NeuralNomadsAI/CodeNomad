@@ -6,7 +6,7 @@ use codenomad_client::{
     Receiver, Sender, Wake,
     backend::Backend,
     bounded,
-    files::Preview,
+    files::{Preview, host_path},
     history::{Error, Result},
 };
 
@@ -217,7 +217,11 @@ impl Reader {
                 platform::spawn(async move {
                     let result = cancellable(&cancelled, async {
                         let _slot = reads.preview(&cancelled).await?;
-                        Some(backend.preview_file(&target.directory, &target.path).await)
+                        Some(if host_path(&target.directory, &target.path) {
+                            backend.preview_host_file(&target.path).await
+                        } else {
+                            backend.preview_file(&target.directory, &target.path).await
+                        })
                     })
                     .await
                     .flatten();

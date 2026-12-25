@@ -57,6 +57,34 @@ fn an_alert_waits_thirty_seconds_at_most_for_its_project() {
 }
 
 #[test]
+fn a_thread_link_to_the_servers_computer_opens_in_its_conversations_preview() {
+    let mut rt = restored_runtime();
+    rt.update(|s, tx| {
+        let launcher = s.screen.launcher_mut().unwrap();
+        let path = launcher.project.clone().unwrap().path;
+        launcher.connection =
+            Some(crate::backend::Backend::unauthenticated("https://office.test/").unwrap());
+        let mut thread = make_thread("dth_1", "Chat", 0, vec![]);
+        thread.target.directory = path.clone();
+        thread.target.session_id = "ses_thread".into();
+        s.shell.direct.details.insert("dth_1".into(), thread);
+        s.shell.direct.view = View::Thread("dth_1".into());
+        s.shell.direct.opened = true;
+
+        assert!(!super::open_host_link(s, "https://example.org/", tx));
+        assert!(s.shell.direct.opened);
+        assert!(super::open_host_link(s, "http://localhost:4100/shop", tx));
+        assert!(!s.shell.direct.opened);
+        let goal = s.shell.direct.push_conversation.as_ref().unwrap();
+        assert_eq!(goal.link.as_deref(), Some("http://localhost:4100/shop"));
+        assert_eq!(
+            (&goal.directory, goal.session.as_str()),
+            (&path, "ses_thread")
+        );
+    });
+}
+
+#[test]
 fn an_alert_without_a_thread_goes_to_its_conversation() {
     // The project has a tab: the conversation gets selected.
     let mut rt = restored_runtime();

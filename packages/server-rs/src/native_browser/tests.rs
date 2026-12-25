@@ -6,7 +6,7 @@ mod tab_contract;
 mod window_channels;
 
 fn target(workspace: &str, session: &str) -> Target {
-    Target { workspace_id: workspace.into(), session_id: session.into(), idle: false, has_preview: None }
+    Target { workspace_id: workspace.into(), session_id: session.into(), idle: false, has_preview: None, local: true }
 }
 
 fn app(dir: &std::path::Path, port: u16, native: std::net::SocketAddr) -> Shared {

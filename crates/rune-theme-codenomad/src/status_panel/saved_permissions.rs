@@ -51,8 +51,7 @@ pub fn saved_permissions_disclosure<S: 'static>(
     let count_chip = count.map(|n| {
         Chip::new(n.to_string())
             .tone(ChipTone::Metadata)
-            .padding(t.space(Space::Xs).px(), 1.0)
-            .text_role(TextRole::Small)
+            .compact()
             .build()
             .key("permission-saved-count")
     });

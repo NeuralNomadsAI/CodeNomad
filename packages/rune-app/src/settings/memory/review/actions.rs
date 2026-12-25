@@ -62,6 +62,11 @@ impl Review {
     }
 
     #[cfg(not(target_arch = "wasm32"))]
+    pub fn seen_store(&self) -> Option<crate::platform::storage::Store> {
+        self.seen.store()
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn take_seen_store(&mut self) -> Option<crate::platform::storage::Store> {
         self.seen.take_store()
     }

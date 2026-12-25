@@ -65,7 +65,7 @@ En una aplicación de CodeNomad, abre el formulario de conexión del servidor y 
 
 ## Qué está disponible y qué no {#remote-surface}
 
-Un dispositivo emparejado tiene un acceso amplio, no de solo lectura: puede enviar prompts, leer archivos y aprobar permisos.
+Un dispositivo emparejado tiene los mismos derechos que la aplicación en tu equipo: puede enviar prompts, leer archivos, aprobar permisos y cambiar la configuración.
 
 | Desde un dispositivo emparejado | |
 | --- | --- |
@@ -75,9 +75,7 @@ Un dispositivo emparejado tiene un acceso amplio, no de solo lectura: puede envi
 | [Servidores guardados](remote-access.md#saved-servers) | Sí, cuando el anfitrión lo permite |
 | **Reiniciar servidor** y **Detener servidor** en **Configuración → Info** | Sí. Desconectan todos los dispositivos. Tras detenerlo, vuelve a iniciar CodeNomad en su equipo. |
 | Páginas de [SideCar](browser-sidecars.md#register-sidecar) | No a través del control remoto. Un navegador emparejado por HTTPS directo sí puede, con **Abrir SideCars por HTTPS**. |
-| Inicio de sesión con contraseña, iniciar o detener el control remoto, enlaces de emparejamiento, revocar | Solo en el equipo, salvo lo que se indica abajo |
-
-Desde la aplicación de escritorio también puedes gestionar un servidor con el que está emparejada: registros de OpenCode, dispositivos emparejados y sus enlaces, archivos de configuración y, en un servidor independiente, las actualizaciones.
+| Control remoto, enlaces de emparejamiento, revocar dispositivos, cambiar la contraseña | Sí. Detener el control remoto a través de su propio túnel, o revocar este dispositivo, termina su acceso. |
 
 ## Servidor sin interfaz {#headless-server}
 

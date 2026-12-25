@@ -162,37 +162,14 @@ pub(super) fn sanitize_server(mut server: Doc) -> Doc {
     server
 }
 
-fn multi_backend_flag(doc: &Doc) -> Option<&Value> {
-    doc.get("ui")?.get("settings")?.get("multiBackend")
-}
-
-/// Check host-owned config fields against the complete document under the write lock.
+/// `server.serverId` is the installation's identity: checked against the complete document under
+/// the write lock for remote writes.
 pub(super) fn host_only(before: &Doc, after: &Doc) -> Result<(), Failure> {
-    if multi_backend_flag(before) != multi_backend_flag(after) {
-        return Err(Failure::HostOnly);
-    }
     let (before, after) = (before.get("server"), after.get("server"));
-    let sidecars = |server: Option<&Value>| {
-        server.and_then(|s| s.get("sidecarsOverDirectHttps")).and_then(Value::as_bool) == Some(true)
-    };
-    match before.and_then(|s| s.get("listeningMode")) == after.and_then(|s| s.get("listeningMode"))
-        && before.and_then(|s| s.get("httpsPort")) == after.and_then(|s| s.get("httpsPort"))
-        && before.and_then(|s| s.get("serverId")) == after.and_then(|s| s.get("serverId"))
-        && sidecars(before) == sidecars(after)
-    {
+    match before.and_then(|s| s.get("serverId")) == after.and_then(|s| s.get("serverId")) {
         true => Ok(()),
         false => Err(Failure::HostOnly),
     }
-}
-
-pub(crate) fn check_memory_patch(before: &Doc, patch: &Value, needs_opt_in: bool) -> Result<(), Failure> {
-    if needs_opt_in
-        && multi_backend_flag(before).and_then(Value::as_bool) != Some(true)
-        && patch.get("memoryEnabled").is_some()
-    {
-        return Err(Failure::HostOnly);
-    }
-    Ok(())
 }
 
 /// `enforceSpeechCredentialPairing`: a changed base URL saved without its key clears the stored key.

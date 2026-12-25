@@ -117,8 +117,9 @@ use poll::{needs_native_wake, should_wake_native};
 use rune::{Tx, WindowHandle};
 use session::navigate_session;
 pub(crate) use session::{
-    close_active, close_all, focus_active_owner, on_catalogue_session_deleted, on_session_deleted,
-    on_tab_closed, open_session_preview, toggle_active_session, transfer_active_ownership,
+    close_active, close_all, focus_active_owner, host_link, on_catalogue_session_deleted,
+    on_session_deleted, on_tab_closed, open_host_link, open_session_preview, toggle_active_session,
+    transfer_active_ownership,
 };
 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 use session::{open_docked_preview, release_session_owner, start_proxy_preview_on};
@@ -141,6 +142,8 @@ const MAIN_WINDOW_ID: &str = "main";
 
 struct ProxyFlight {
     request_id: u64,
+    /// The server may answer with the page its own computer shows.
+    host_page: bool,
     backend: Backend,
     rx: Receiver<Result<PreviewSession, PreviewError>>,
 }
@@ -203,6 +206,8 @@ pub(crate) struct Host {
     ))]
     comment: comment::State,
     proxy_seq: u64,
+    /// Set while the preview button opens a preview: see [`ProxyFlight::host_page`].
+    host_page: bool,
     proxy_flights: HashMap<String, ProxyFlight>,
     draining_proxy_flights: Vec<(Backend, Receiver<Result<PreviewSession, PreviewError>>)>,
     platform: PlatformHost,
@@ -247,6 +252,7 @@ impl Host {
             ))]
             comment: Default::default(),
             proxy_seq: 0,
+            host_page: false,
             proxy_flights: HashMap::new(),
             draining_proxy_flights: Vec::new(),
             platform: Default::default(),

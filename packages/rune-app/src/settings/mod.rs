@@ -43,6 +43,7 @@ mod snapshots;
 mod speech;
 pub(crate) mod startup_state;
 mod stats;
+mod tab_server;
 pub(crate) mod transcript_filters;
 mod transcript_preset;
 #[cfg(not(any(target_arch = "wasm32", mobile)))]
@@ -167,7 +168,7 @@ pub(crate) use window::titlebar_menu_hooks;
 pub(crate) use window::{
     can_open_palette_section, close, close_request, direct_entry, entries, is_preferences_open,
     open_info, open_notifications, open_opencode, open_palette_section, open_preferences,
-    open_providers, open_remote, open_sidecars, open_voice,
+    open_project_remote, open_providers, open_remote, open_sidecars, open_voice,
 };
 #[cfg(not(any(target_arch = "wasm32", mobile)))]
 use window::{settle_close, warn_save_failed};

@@ -30,7 +30,7 @@ fn transcript_scope_resolution_excludes_unc_roots() {
 
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
-fn clicking_non_ascii_and_confined_file_links_opens_only_checkout_files() {
+fn clicking_non_ascii_file_links_opens_checkout_files_and_ignores_scripts() {
     use crate::files::test_http::Http;
     use rune::{Env, Runtime};
     use serde_json::json;
@@ -44,7 +44,7 @@ fn clicking_non_ascii_and_confined_file_links_opens_only_checkout_files() {
         crate::git::connected_placed(&mut s, &bound, "linked");
         let row = crate::history::decode_message(&json!({
             "id":"links-nonascii", "type":"assistant", "text":"",
-            "content":[{"type":"text", "text":"[Spec](docs/2026-11-26-算法工作台-café.md#L10-L20) · [FileUrl](file:///linked/work/docs/r%C3%A9sum%C3%A9%20%E7%AE%97%E6%B3%95.md#L1-L5) · [Outside](file:///etc/passwd) · [Js](javascript:alert(1)) · [Data](data:text/html,hi)"}],
+            "content":[{"type":"text", "text":"[Spec](docs/2026-11-26-算法工作台-café.md#L10-L20) · [FileUrl](file:///linked/work/docs/r%C3%A9sum%C3%A9%20%E7%AE%97%E6%B3%95.md#L1-L5) · [Js](javascript:alert(1)) · [Data](data:text/html,hi)"}],
             "time":{"completed":1}
         }))
         .unwrap();
@@ -64,11 +64,7 @@ fn clicking_non_ascii_and_confined_file_links_opens_only_checkout_files() {
             rt.frame(0.02);
         };
 
-        for refused in [
-            "file:///etc/passwd",
-            "javascript:alert(1)",
-            "data:text/html,hi",
-        ] {
+        for refused in ["javascript:alert(1)", "data:text/html,hi"] {
             click_link(&mut rt, refused);
             assert!(rt.take_url_requests().is_empty(), "{refused}");
             assert!(
@@ -234,11 +230,12 @@ fn local_link_path_maps_wsl_service_paths_and_local_targets() {
         );
         assert_eq!(
             help_for_scope("./README.md", false, scope).as_deref(),
-            Some(
-                "Opens in the file preview. Ctrl+click (⌘-click on macOS) or middle-click opens it in your browser."
-            )
+            Some("Opens in the file preview.")
         );
-        assert_eq!(help_for_scope("../outside.md", false, scope), None);
+        assert_eq!(
+            help_for_scope("../outside.md", false, scope).as_deref(),
+            Some("/fixture-root/../outside.md\nOpens in the file preview.")
+        );
     });
 }
 
@@ -470,9 +467,10 @@ fn desktop_local_links_route_plain_and_modified_clicks_with_fallback_and_notices
 
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
-fn remote_tabs_never_open_local_paths_with_system() {
+fn a_remote_tab_reads_a_file_outside_the_project_from_its_server() {
     use crate::{
-        files::test_http::Http, platform::workspace_open::LocalPathResult,
+        files::test_http::{Http, wait},
+        platform::workspace_open::LocalPathResult,
         shell::workspace_open::set_local_open_hook_for_test,
     };
     use std::{cell::Cell, rc::Rc};
@@ -493,22 +491,40 @@ fn remote_tabs_never_open_local_paths_with_system() {
         });
 
         assert!(!can_open_local_paths(&s));
-        assert!(!open(&mut s, "../outside.md", false));
-        assert!(!open(&mut s, "file:///etc/passwd", false));
-        assert!(!open(&mut s, "./README.md", true));
+        assert!(open(&mut s, "file:///var/log/app.log", false));
         assert!(!called.get());
-        // Plain click on a worktree path still opens in the file reader.
-        assert!(open(&mut s, "./README.md", false));
-        assert!(!called.get());
-        assert_eq!(
-            s.files
-                .as_ref()
-                .unwrap()
-                .reader
-                .target()
-                .map(|t| t.path.as_str()),
-            Some("README.md")
+        s.files.as_mut().unwrap().poll(0.0);
+        let request = http.accept().await;
+        assert!(
+            request.header.starts_with(
+                "GET /api/filesystem/files/content?path=%2Fvar%2Flog%2Fapp.log&encoding=base64 "
+            ),
+            "{}",
+            request.header
         );
+        request
+            .reply(
+                200,
+                serde_json::json!({"path":"/var/log/app.log", "encoding":"base64",
+                    "contents":"cmVhZHk=", "version":"v1"}),
+            )
+            .await;
+        wait(async {
+            loop {
+                let ui = s.files.as_mut().unwrap();
+                ui.poll(0.1);
+                if ui.reader.preview().is_some() {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+        })
+        .await;
+        let ui = s.files.as_ref().unwrap();
+        assert_eq!(ui.reader.preview().unwrap().bytes, b"ready");
+        assert_eq!(ui.document.edit().text, "ready");
+        // The server writes project files only.
+        assert!(!ui.document.editable());
     });
 }
 
@@ -544,11 +560,7 @@ fn loopback_forwarded_remote_launcher_cannot_open_local_paths() {
 
         assert!(files::is_local(&s));
         assert!(!can_open_local_paths(&s));
-        assert!(!open(&mut s, "../outside.md", false));
-        assert!(!open(&mut s, "file:///etc/passwd", false));
-        assert!(!open(&mut s, "./README.md", true));
-        assert!(!called.get());
-        // Plain click on a worktree path still opens in the in-app reader.
+        // A plain click on a worktree path opens in the in-app reader.
         assert!(open(&mut s, "./README.md", false));
         assert!(!called.get());
         assert_eq!(

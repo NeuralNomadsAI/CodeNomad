@@ -464,8 +464,16 @@ fn general_behavior_renders_seven_checkboxes_natively_and_hides_keep_awake_on_we
         |s, cx| {
             let prefs = s.shared.borrow();
             render_with(cx, &prefs, false, false, |_| {
-                s.behavior
-                    .view(&s.shared, false, |s: &mut WebCard| &mut s.behavior)
+                let server = crate::settings::tab_server::Slot {
+                    selector: None,
+                    prefs: Ok(s.shared.clone()),
+                };
+                rune::col().children(s.behavior.view(
+                    &s.shared,
+                    server,
+                    false,
+                    |s: &mut WebCard| &mut s.behavior,
+                ))
             })
         },
         chrome::WINDOW_SIZE,

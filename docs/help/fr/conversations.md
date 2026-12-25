@@ -112,7 +112,7 @@ Pour libérer un agent bloqué par une longue commande, appuyez sur Ctrl+B (Cmd+
 
 ## Ouvrir les fichiers cités par un agent {#open-files-from-replies}
 
-Cliquez sur un nom de fichier dans une réponse pour le lire à côté de la conversation. Dans l’application de bureau, Ctrl+clic (Cmd+clic sur macOS) l’ouvre plutôt avec votre système, pour un projet de cet ordinateur. Les dossiers et les fichiers que CodeNomad ne sait pas afficher s’ouvrent aussi de cette façon.
+Cliquez sur un nom de fichier dans une réponse pour le lire à côté de la conversation. Dans l’application de bureau, Ctrl+clic (Cmd+clic sur macOS) l’ouvre plutôt avec votre système, pour un projet de cet ordinateur. Les dossiers et les fichiers que CodeNomad ne sait pas afficher s’ouvrent aussi de cette façon. Pour un projet d’un autre serveur, ou dans un navigateur, un fichier hors du projet s’y lit aussi, en lecture seule.
 
 ## Organiser ses conversations {#organize}
 

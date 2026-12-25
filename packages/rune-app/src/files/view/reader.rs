@@ -30,6 +30,7 @@ pub(super) fn content(s: &State, attach: super::AttachHooks) -> El {
     let wrap = s.shell.file_wrap;
     let scope = ui.document.scope();
     let view_width = ui.reader_width;
+    let outside = codenomad_client::files::host_path(&target.directory, &target.path);
     let mut actions = vec![reader_action(
         s,
         "file-refresh",
@@ -154,7 +155,7 @@ pub(super) fn content(s: &State, attach: super::AttachHooks) -> El {
                     )
                     .key("file-copy-content"),
                 );
-                if !s.screen.is_launcher() {
+                if !s.screen.is_launcher() && !outside {
                     let attach_dir = target.directory.clone();
                     let attach_path = target.path.clone();
                     actions.push(
@@ -313,7 +314,7 @@ pub(super) fn content(s: &State, attach: super::AttachHooks) -> El {
         })
         .child(theme::header(
             &target.path,
-            &target.directory,
+            if outside { "" } else { &target.directory },
             status.as_deref(),
             actions,
             (!ui.detached).then_some(close_btn),

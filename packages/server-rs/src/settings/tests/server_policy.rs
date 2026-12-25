@@ -50,20 +50,9 @@ fn speech_keys_follow_their_base_url() {
 }
 
 #[test]
-fn remote_writes_cannot_flip_host_only_settings() {
+fn remote_writes_cannot_change_the_installation_identity() {
     let doc = |value: Value| owner(Some(&value));
-    let (off, on) = (doc(json!({"server": {}})), doc(json!({"server": {"sidecarsOverDirectHttps": true}})));
-    assert!(matches!(host_only(&off, &on), Err(Failure::HostOnly)));
-    assert!(matches!(host_only(&on, &doc(json!({}))), Err(Failure::HostOnly)));
-    assert!(host_only(&on, &doc(json!({"server": {"sidecarsOverDirectHttps": true, "x": 1}}))).is_ok());
-
-    let local = doc(json!({"server": {"listeningMode": "local"}}));
-    let lan = doc(json!({"server": {"listeningMode": "all"}}));
-    for (before, after) in [(&off, &lan), (&local, &lan), (&lan, &local), (&lan, &doc(json!({})))] {
-        assert!(matches!(host_only(before, after), Err(Failure::HostOnly)));
-    }
-    assert!(host_only(&lan, &doc(json!({"server": {"listeningMode": "all", "x": 1}}))).is_ok());
-
+    let off = doc(json!({"server": {}}));
     let id_a = doc(json!({"server": {"serverId": "srv-a"}}));
     let id_b = doc(json!({"server": {"serverId": "srv-b", "logLevel": "WARN"}}));
     for (before, after) in [
@@ -75,34 +64,8 @@ fn remote_writes_cannot_flip_host_only_settings() {
         assert!(matches!(host_only(before, after), Err(Failure::HostOnly)));
     }
     assert!(host_only(&id_a, &doc(json!({"server": {"serverId": "srv-a", "logLevel": "WARN"}}))).is_ok());
-
-    let enabled = doc(json!({"ui": {"settings": {"multiBackend": true}}}));
-    for replacement in [json!({"multiBackend": false}), json!({"locale": "fr"}), Value::Null] {
-        let changed = doc(json!({"ui": {"settings": replacement}}));
-        assert!(matches!(host_only(&enabled, &changed), Err(Failure::HostOnly)));
-        assert!(matches!(host_only(&changed, &enabled), Err(Failure::HostOnly)));
-    }
-    let unrelated = doc(json!({"ui": {"settings": {"multiBackend": true, "locale": "fr"}}}));
-    assert!(host_only(&enabled, &unrelated).is_ok());
-}
-
-#[test]
-fn remote_memory_preference_is_protected_in_server_config() {
-    let before = |flag: Value| owner(Some(&json!({"ui": {"settings": flag}, "server": {"memoryEnabled": true}})));
-    for config in [json!({}), json!({"multiBackend": false}), json!({"multiBackend": "true"})] {
-        for value in [Value::Null, json!(true), json!(false), json!("arbitrary")] {
-            assert!(matches!(
-                normalize::check_memory_patch(&before(config.clone()), &json!({"memoryEnabled": value}), true),
-                Err(Failure::HostOnly)
-            ));
-        }
-    }
-    let memory_patch = json!({"memoryEnabled": false});
-    assert!(normalize::check_memory_patch(&before(json!({"multiBackend": true})), &memory_patch, true).is_ok());
-    assert!(normalize::check_memory_patch(&before(json!({})), &memory_patch, false).is_ok());
-    let server = json!({"memoryEnabled": true, "logLevel": "info"});
-    assert_eq!(sanitized("server", server.clone(), false), json!({"logLevel": "info"}));
-    assert_eq!(sanitized("server", server, true)["memoryEnabled"], true);
+    let exposed = json!({"server": {"listeningMode": "all", "httpsPort": 10443, "sidecarsOverDirectHttps": true}});
+    assert!(host_only(&off, &doc(exposed)).is_ok());
 }
 
 pub(super) fn assert_env_mask_and_voice_normalization(dir: &std::path::Path) -> Settings {

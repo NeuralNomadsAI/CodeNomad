@@ -30,7 +30,7 @@ Most changes apply at once. Custom colors, fonts, voice providers and **Config F
 ### Details and limits {#settings-scope}
 
 - Some sections and switches appear only where your server and device support them.
-- Project settings apply to the server of the selected project. Where there is a **Server** selector, you can manage another saved server.
+- From a project on a saved server, Settings opens on that server. Where there is a **Server** selector, you can choose another. Your device's choices, such as language, look, shortcuts and notifications, stay the same whatever the server.
 - **Stats** starts with everything on the connected OpenCode over the last 7 days. It is not your provider's bill or your plan's quota.
 
 ## Language and appearance {#language-appearance}
@@ -76,7 +76,7 @@ Memory lets agents keep useful facts and preferences from one conversation to th
 - Up to 60 entries about you and 200 per project, with titles up to 60 characters and text up to 2,000. When it is full, merge or forget entries.
 - **New** and **Modified** show what changed since your last visit.
 - Memory stays on the CodeNomad server and is not synchronized. Without Git there, it is read-only.
-- It is not available for a project opened through a saved server. A paired browser needs `ui.settings.multiBackend: true` in the server's `config.yaml`.
+- In a project opened through a saved server, it is that server's memory.
 
 ## Panels and Status sections {#panels-status}
 

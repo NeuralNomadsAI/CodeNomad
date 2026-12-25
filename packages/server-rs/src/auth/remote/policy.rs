@@ -32,11 +32,13 @@ pub(crate) fn is_no_store_account_path(path: &str) -> bool {
     percent_encoding::percent_decode_str(path).decode_utf8().ok().is_some_and(|decoded| matches_raw(&decoded))
 }
 
-pub(super) fn status(paired: bool) -> Response {
-    Json(if paired {
-        json!({"authenticated":true,"username":"codenomad","passwordUserProvided":true})
-    } else {
-        json!({"authenticated":false,"pairingRequired":true})
+/// `paired` is the host's `(username, passwordUserProvided)`.
+pub(super) fn status(paired: Option<(String, bool)>) -> Response {
+    Json(match paired {
+        Some((username, provided)) => {
+            json!({"authenticated":true,"username":username,"passwordUserProvided":provided})
+        }
+        None => json!({"authenticated":false,"pairingRequired":true}),
     })
     .into_response()
 }
@@ -92,47 +94,6 @@ pub(in crate::auth) fn cors(mut response: Response, origin: Option<HeaderValue>)
     response
 }
 
-pub(super) fn route_path(uri: &axum::http::Uri) -> Option<String> {
-    let path = uri.path();
-    if uri.scheme().is_some()
-        || uri.authority().is_some()
-        || !path.starts_with('/')
-        || path.starts_with("//")
-        || path.contains(['\\', ';', '#'])
-        || path.as_bytes().iter().enumerate().any(|(i, b)| {
-            *b == b'%' && !path.as_bytes().get(i + 1..i + 3).is_some_and(|x| x.iter().all(u8::is_ascii_hexdigit))
-        })
-    {
-        return None;
-    }
-    let mut output = String::new();
-    let media_route = path.starts_with("/api/workspaces/") && path[1..].split('/').nth(3) == Some("session-media");
-    for (index, segment) in path[1..].split('/').enumerate() {
-        let decoded = percent_encoding::percent_decode_str(segment).decode_utf8().ok()?;
-        // The instance storage route accepts encoded physical paths as its
-        // final key, and rechecks them against an open workspace.
-        let storage = index == 3 && path.starts_with("/api/storage/instances/");
-        let media_id = media_route && matches!(index, 4 | 5);
-        // The capability tail belongs to the upstream path, not to the app router.
-        let preview_tail = index >= 2 && path.starts_with("/previews/");
-        if decoded == "."
-            || decoded == ".."
-            || decoded.contains('\0')
-            || (!media_id && !preview_tail && decoded.contains([';', '#', '?']))
-            || (!storage && !media_id && decoded.contains('/'))
-            || (!storage && !media_id && decoded.contains('\\'))
-            || (!storage && !media_id && !preview_tail && decoded.contains('%'))
-        {
-            return None;
-        }
-        output.push('/');
-        // Axum matches static segments literally; never classify an encoded
-        // alias as a static security route it won't actually dispatch.
-        output.push_str(segment);
-    }
-    Some(output)
-}
-
 pub(super) fn strip_authority_headers(headers: &mut HeaderMap, keep_backend_proof: bool) {
     for name in crate::auth::AUTHORITY_HEADERS {
         if !keep_backend_proof || name != crate::previews::backend::PROOF {
@@ -151,15 +112,6 @@ pub(super) fn host_matches_origin(origin: &str, host: &str) -> bool {
     let has_port =
         if expected.starts_with('[') { expected.rsplit_once("]:").is_some() } else { expected.contains(':') };
     !has_port && host.strip_suffix(":443").is_some_and(|bare| expected.eq_ignore_ascii_case(bare))
-}
-
-pub(super) fn memory_relay_route(path: &str, method: &Method) -> bool {
-    (path == "/api/memory" && *method == Method::POST)
-        || (path == "/api/memory/settings" && matches!(*method, Method::GET | Method::HEAD | Method::PUT))
-}
-
-pub(super) fn server_memory_allowed(server_authenticated: bool, paired_server: bool, ingress: bool) -> bool {
-    server_authenticated && paired_server && !ingress
 }
 
 pub(super) fn preview_control(path: &str, method: &Method) -> bool {

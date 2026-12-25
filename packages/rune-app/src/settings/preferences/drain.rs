@@ -21,6 +21,11 @@ pub(in crate::settings) struct CloseDrain {
 impl Preferences {
     #[cfg(not(target_arch = "wasm32"))]
     fn prepare_all_drains(&mut self, check_revisions: bool, retry_failed: bool) {
+        for destination in self.destinations() {
+            destination
+                .borrow_mut()
+                .prepare_all_drains(check_revisions, retry_failed);
+        }
         let Some(backend) = &self.backend else {
             return;
         };
@@ -63,7 +68,10 @@ impl Preferences {
             || self.server.has_unconfirmed()
             || self.missions.has_unconfirmed()
             || self.speech.has_unconfirmed()
-            || self.memory.has_unconfirmed_write();
+            || self.memory.has_unconfirmed_write()
+            || self
+                .destinations()
+                .any(|destination| destination.borrow().has_unconfirmed_writes());
         #[cfg(mobile)]
         {
             base || self.opencode_install.has_unresolved_write() || self.refusal_restart_unconfirmed
@@ -128,6 +136,9 @@ impl Preferences {
                     }
                 });
             }
+        }
+        for destination in self.destinations() {
+            destination.borrow_mut().flush();
         }
         !self.has_unconfirmed_writes()
     }
@@ -237,6 +248,9 @@ impl Preferences {
                         .as_ref()
                         .is_some_and(crate::settings::ServerOwner::backend_verified)));
         self.config.draining()
+            || self
+                .destinations()
+                .any(|destination| destination.borrow().documents_draining())
             || self.visibility_draining()
             || self.state.draining()
             || self.server.draining()

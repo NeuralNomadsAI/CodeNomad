@@ -30,7 +30,7 @@ Die meisten Änderungen gelten sofort. Eigene Farben, Schriftarten, Sprachanbiet
 ### Details und Grenzen {#settings-scope}
 
 - Manche Abschnitte und Schalter erscheinen nur, wenn Ihr Server und Ihr Gerät sie unterstützen.
-- Projekteinstellungen gelten für den Server des ausgewählten Projekts. Wo es eine Auswahl **Server** gibt, können Sie einen anderen gespeicherten Server verwalten.
+- Aus einem Projekt auf einem gespeicherten Server geöffnet, zeigen die Einstellungen diesen Server. Wo es eine Auswahl **Server** gibt, können Sie einen anderen wählen. Die Einstellungen Ihres Geräts wie Sprache, Aussehen, Tastenkürzel und Benachrichtigungen bleiben bei jedem Server gleich.
 - **Statistik** zeigt zu Beginn alles auf dem verbundenen OpenCode aus den letzten 7 Tagen. Sie ist weder die Rechnung Ihres Anbieters noch das Kontingent Ihres Tarifs.
 
 ## Sprache und Aussehen {#language-appearance}
@@ -76,7 +76,7 @@ Mit dem Gedächtnis behalten Agenten nützliche Fakten und Vorlieben von einer U
 - Bis zu 60 Einträge über Sie und 200 pro Projekt, mit Titeln bis zu 60 Zeichen und Text bis zu 2.000. Ist es voll, führen Sie Einträge zusammen oder vergessen Sie welche.
 - **Neu** und **Geändert** zeigen, was sich seit Ihrem letzten Besuch geändert hat.
 - Das Gedächtnis bleibt auf dem CodeNomad-Server und wird nicht synchronisiert. Ohne Git dort ist es schreibgeschützt.
-- Für ein über einen gespeicherten Server geöffnetes Projekt ist es nicht verfügbar. Ein gekoppelter Browser braucht `ui.settings.multiBackend: true` in der `config.yaml` des Servers.
+- In einem über einen gespeicherten Server geöffneten Projekt ist es das Gedächtnis dieses Servers.
 
 ## Panels und Status-Abschnitte {#panels-status}
 

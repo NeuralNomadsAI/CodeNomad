@@ -219,7 +219,8 @@ Rendered Markdown links dispatch like transcript links
 `http`/`https`/`mailto` destinations in the system browser and workspace
 destinations inside the reader, resolved against the document's directory and
 confined to the browsed directory, whose containment root is the filesystem
-root, a drive or a UNC share, so `..` clamps at it. Middle or Ctrl/Cmd clicks
+root, a drive or a UNC share, so `..` clamps at it; a document outside the
+project resolves them within its own drive or filesystem. Middle or Ctrl/Cmd clicks
 open validated destinations externally, and relative links that stay in the
 browsed scope through the backend-resolved URL; Shift/Alt and other clicks,
 same-document anchors, `file:` URLs, rejected destinations and paths that
@@ -442,7 +443,11 @@ error state; never fall back to a path search.
   File requests validate the browsing root and keep request paths lexically
   under it. Symlinks and junctions inside that root can resolve to targets
   outside the checkout; paths into the browsing root's `.git` are refused
-  (`packages/server-rs/src/files/resolve.rs`, `packages/server-rs/src/fs_util/links.rs`). Local desktop Open/Reveal/Terminal
+  (`packages/server-rs/src/files/resolve.rs`, `packages/server-rs/src/fs_util/links.rs`).
+  A conversation's file link outside its project, where the computer cannot open
+  it with its system (saved server, browser, phone), reads it read-only through
+  the occurrence's `/api/filesystem/files/content`
+  (`packages/rune-app/src/chat/links/project.rs`). Local desktop Open/Reveal/Terminal
   actions first revalidate the target and are offered only for a local backend
   (`packages/rune-app/src/files/view/actions.rs`).
 - Listings attempt a nonrecursive watch on the resolved physical target before

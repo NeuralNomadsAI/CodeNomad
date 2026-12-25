@@ -2,7 +2,7 @@ use super::*;
 use serde_json::json;
 
 #[test]
-fn browser_device_approval_can_approve_and_refuse_without_host_authority() {
+fn a_paired_browser_can_approve_and_refuse_device_requests() {
     platform::block_on(async {
         let step = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let server_step = step.clone();
@@ -32,7 +32,6 @@ fn browser_device_approval_can_approve_and_refuse_without_host_authority() {
         backend.attest_server().await.unwrap();
         let mut rt = crate::settings::web_tests::inline_runtime((1150.0, 900.0));
         rt.update(|s, _| {
-            s.settings.web.browser_host_gate = true;
             let mut prefs = s.settings.shared.borrow_mut();
             prefs.bind(Some(backend.clone()));
             prefs.main_wake = Some(s.wake.clone());
@@ -58,13 +57,14 @@ fn browser_device_approval_can_approve_and_refuse_without_host_authority() {
             panic!("expected {key}");
         }
         wait_for(&mut rt, &backend, "device-approval-code-request-0").await;
-        assert!(rt.find("remote-control-start").is_none());
-        assert!(rt.find("remote-control-new-link").is_none());
         click(&mut rt, "device-approval-code-request-0");
         rt.paste("H6P3WD");
         rt.frame(0.02);
         click(&mut rt, "device-approve");
         wait_for(&mut rt, &backend, "device-approval-code-request-1").await;
+        // The section below slides over the button while the new card settles.
+        rt.settle_all();
+        rt.frame(0.02);
         click(&mut rt, "device-refuse");
         for _ in 0..100 {
             if step.load(std::sync::atomic::Ordering::Acquire) == 2 {
@@ -73,11 +73,6 @@ fn browser_device_approval_can_approve_and_refuse_without_host_authority() {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
         let requests = server.log.lock().unwrap();
-        assert!(
-            !requests
-                .iter()
-                .any(|(_, path, _)| path == "/api/remote-control/status")
-        );
         let decisions: Vec<Value> = requests
             .iter()
             .filter(|(method, path, _)| {

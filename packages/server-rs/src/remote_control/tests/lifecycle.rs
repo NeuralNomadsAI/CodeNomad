@@ -102,7 +102,7 @@ async fn start_pair_over_ingress_previews_and_stop_lifecycle() {
     assert!(!registry_path.exists(), "fresh host writes nothing before first Remote Control use");
 
     // Initial status is stopped and previews default to true.
-    let initial = auth::devices::status(State(app.clone()), None).await.0;
+    let initial = auth::devices::status(State(app.clone())).await.0;
     assert_eq!(initial["state"], "stopped");
     assert_eq!(initial["enabled"], false);
     assert_eq!(initial["startsOnLaunch"], false);
@@ -180,40 +180,26 @@ async fn start_pair_over_ingress_previews_and_stop_lifecycle() {
     let paired_body: Value = paired.json().await.unwrap();
     let device_id = Uuid::parse_str(paired_body["device"]["id"].as_str().unwrap()).unwrap();
 
-    // Authenticated remote status reports manageable: false and omits directOrigins.
-    let remote_status: Value = client
-        .get(format!("{base}/api/remote-control/status"))
-        .header(header::HOST, &host)
-        .header(header::COOKIE, &cookie)
-        .send()
-        .await
-        .unwrap()
-        .json()
-        .await
-        .unwrap();
-    assert_eq!(remote_status["manageable"], false);
-    assert_eq!(remote_status["state"], "connected");
-    assert_eq!(remote_status["pairedDevices"], 1);
-    assert!(remote_status.get("directOrigins").is_none());
-
-    // Host-only control routes are refused with 404 over ingress.
-    for (method, path) in [
-        (reqwest::Method::POST, "/api/remote-control/start"),
-        (reqwest::Method::POST, "/api/remote-control/local-pair"),
-        (reqwest::Method::POST, "/api/remote-control/stop"),
-        (reqwest::Method::DELETE, "/api/remote-control"),
-        (reqwest::Method::GET, "/api/remote-control/devices"),
-    ] {
-        let resp = client
+    // A paired browser reads the same status as the host and reaches its controls.
+    let remote = |method: reqwest::Method, path: &str| {
+        client
             .request(method, format!("{base}{path}"))
             .header(header::HOST, &host)
             .header(header::ORIGIN, &remote_url)
             .header(header::COOKIE, &cookie)
-            .send()
-            .await
-            .unwrap();
-        assert_eq!(resp.status(), Status::NOT_FOUND, "remote path {path} must be refused");
-    }
+    };
+    let status = remote(reqwest::Method::GET, "/api/remote-control/status").send().await.unwrap();
+    let remote_status: Value = status.json().await.unwrap();
+    assert_eq!(remote_status["manageable"], true);
+    assert_eq!(remote_status["state"], "connected");
+    assert_eq!(remote_status["pairedDevices"], 1);
+    // Only the host's own status names a pairing; this one is null, the code above being spent.
+    assert_eq!(remote_status.get("directPairingId"), Some(&Value::Null));
+    assert!(remote_status.get("tunnelPairingId").is_none());
+    let devices = remote(reqwest::Method::GET, "/api/remote-control/devices").send().await.unwrap();
+    assert_eq!(devices.status(), Status::OK);
+    let local_pair = remote(reqwest::Method::POST, "/api/remote-control/local-pair").send().await.unwrap();
+    assert_eq!(local_pair.status(), Status::NOT_FOUND, "the CLI pairing stays on loopback");
 
     // PUT /api/remote-control/previews returns the live connected status (never hardcoded stopped).
     let (pv_code, pv_status) = response_json(
@@ -272,7 +258,7 @@ async fn unexpected_tunnel_drop_sets_error_preserves_starts_on_launch_and_resume
     // The watcher reports the error before closing ingress and releasing the lease.
     let owner = dir.join("remote-control.owner");
     tokio::time::timeout(Duration::from_secs(5), async {
-        while auth::devices::status(State(app.clone()), None).await.0["state"] != "error"
+        while auth::devices::status(State(app.clone())).await.0["state"] != "error"
             || app.remote_control.ingress_port().is_some()
             || owner.try_exists().unwrap_or_else(|e| {
                 assert!(cfg!(windows) && e.kind() == std::io::ErrorKind::PermissionDenied, "lease path check: {e}");
@@ -284,7 +270,7 @@ async fn unexpected_tunnel_drop_sets_error_preserves_starts_on_launch_and_resume
     })
     .await
     .expect("tunnel drop must report an error, close ingress and release the lease");
-    let after_drop = auth::devices::status(State(app.clone()), None).await.0;
+    let after_drop = auth::devices::status(State(app.clone())).await.0;
     assert_eq!(after_drop["state"], "error");
     assert_eq!(after_drop["enabled"], false);
     assert_eq!(after_drop["startsOnLaunch"], true, "unexpected drop keeps startsOnLaunch");
@@ -296,7 +282,7 @@ async fn unexpected_tunnel_drop_sets_error_preserves_starts_on_launch_and_resume
     let app2 = build_test_app(&dir, vec![], false);
     app2.remote_control.set_opener(opener.clone());
     app2.remote_control.resume(&app2).await;
-    let resumed = auth::devices::status(State(app2.clone()), None).await.0;
+    let resumed = auth::devices::status(State(app2.clone())).await.0;
     assert_eq!(resumed["state"], "connected");
     assert_eq!(resumed["enabled"], true);
     assert_eq!(resumed["startsOnLaunch"], true);
@@ -320,14 +306,14 @@ async fn unexpected_tunnel_drop_sets_error_preserves_starts_on_launch_and_resume
     let refused = app3.remote_control.start_at_launch(&app3).await.unwrap_err();
     assert!(refused.contains("another backend may own it"), "{refused}");
     assert_eq!(calls3.load(Ordering::SeqCst), 0, "explicit CLI launch also respects the lease");
-    assert_eq!(auth::devices::status(State(app3.clone()), None).await.0["state"], "stopped");
+    assert_eq!(auth::devices::status(State(app3.clone())).await.0["state"], "stopped");
 
     // Shutdown preserves startsOnLaunch, releases lease, and blocks late resume/start calls.
     app2.remote_control.shutdown(&app2).await;
     assert!(app2.devices.as_ref().unwrap().lock().unwrap().starts_on_launch());
     assert!(!dir.join("remote-control.owner").exists());
     app2.remote_control.resume(&app2).await;
-    assert_eq!(auth::devices::status(State(app2.clone()), None).await.0["state"], "stopped");
+    assert_eq!(auth::devices::status(State(app2.clone())).await.0["state"], "stopped");
     let (after_shutdown_code, _) = response_json(start_route(State(app2.clone())).await).await;
     assert_eq!(after_shutdown_code, Status::BAD_GATEWAY);
     let _ = std::fs::remove_dir_all(&dir);

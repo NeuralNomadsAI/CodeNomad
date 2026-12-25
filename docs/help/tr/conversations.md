@@ -112,7 +112,7 @@ Uzun bir komutu bekleyen ajanı serbest bırakmak için Ctrl+B'ye basın (macOS'
 
 ## Ajanın andığı dosyaları açın {#open-files-from-replies}
 
-Bir yanıttaki dosya adına tıklayarak onu konuşmanın yanında okuyun. Masaüstü uygulamasında, bu bilgisayardaki bir proje için Ctrl+tıklama (macOS'ta Cmd+tıklama) dosyayı sisteminizle açar. Klasörler ve CodeNomad'ın gösteremediği dosyalar da böyle açılır.
+Bir yanıttaki dosya adına tıklayarak onu konuşmanın yanında okuyun. Masaüstü uygulamasında, bu bilgisayardaki bir proje için Ctrl+tıklama (macOS'ta Cmd+tıklama) dosyayı sisteminizle açar. Klasörler ve CodeNomad'ın gösteremediği dosyalar da böyle açılır. Başka bir sunucudaki projede veya tarayıcıda, proje dışındaki bir dosya da orada salt okunur olarak okunur.
 
 ## Konuşmalarınızı düzenleyin {#organize}
 
