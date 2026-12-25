@@ -303,5 +303,5 @@ async fn a_preview_opened_from_another_computer_shows_this_ones_page_and_the_age
     stop.cancel();
     server.await.unwrap().unwrap();
     drop(app);
-    std::fs::remove_dir_all(dir).unwrap();
+    let _ = std::fs::remove_dir_all(dir);
 }

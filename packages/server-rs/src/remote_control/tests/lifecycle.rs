@@ -193,7 +193,9 @@ async fn start_pair_over_ingress_previews_and_stop_lifecycle() {
     assert_eq!(remote_status["manageable"], true);
     assert_eq!(remote_status["state"], "connected");
     assert_eq!(remote_status["pairedDevices"], 1);
-    assert!(remote_status.get("tunnelPairingId").is_some());
+    // Only the host's own status names a pairing; this one is null, the code above being spent.
+    assert_eq!(remote_status.get("directPairingId"), Some(&Value::Null));
+    assert!(remote_status.get("tunnelPairingId").is_none());
     let devices = remote(reqwest::Method::GET, "/api/remote-control/devices").send().await.unwrap();
     assert_eq!(devices.status(), Status::OK);
     let local_pair = remote(reqwest::Method::POST, "/api/remote-control/local-pair").send().await.unwrap();

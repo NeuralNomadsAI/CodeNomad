@@ -62,6 +62,9 @@ fn a_paired_browser_can_approve_and_refuse_device_requests() {
         rt.frame(0.02);
         click(&mut rt, "device-approve");
         wait_for(&mut rt, &backend, "device-approval-code-request-1").await;
+        // The section below slides over the button while the new card settles.
+        rt.settle_all();
+        rt.frame(0.02);
         click(&mut rt, "device-refuse");
         for _ in 0..100 {
             if step.load(std::sync::atomic::Ordering::Acquire) == 2 {
