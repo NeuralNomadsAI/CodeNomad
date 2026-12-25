@@ -27,6 +27,7 @@ mock.module("../openai-realtime", () => ({
     }
   }),
   endVoiceSession: mock(() => {}),
+  executeTool: mock(async () => "{}"),
 }))
 
 mock.module("../deepgram-realtime", () => ({
@@ -102,7 +103,11 @@ mock.module("../voice-session-end", () => ({
 
 // ── Import After Mocks ─────────────────────────────────────────
 
-import {
+// The LLM chain reads these at load; a static import would be hoisted above them.
+process.env.OPENAI_API_KEY = "sk-test"
+process.env.OLLAMA_BASE_URL = "http://127.0.0.1:11434"
+
+const {
   createVoiceSession,
   createAndRegisterVoiceSession,
   getVoiceSession,
@@ -113,7 +118,7 @@ import {
   getAvailableEngines,
   buildProviderChain,
   callLLMWithFallback,
-} from "../voice-speech-orchestrator"
+} = await import("../voice-speech-orchestrator")
 
 // ── Tests ──────────────────────────────────────────────────────
 
@@ -335,13 +340,14 @@ describe("buildProviderChain", () => {
   })
 
   test("includes cloud provider when OPENAI_API_KEY is set", () => {
-    const origKey = process.env.OPENAI_API_KEY
-    process.env.OPENAI_API_KEY = "sk-test"
     const chain = buildProviderChain()
     const cloud = chain.find((p) => p.name === "cloud-openai")
     expect(cloud).toBeDefined()
     expect(cloud!.model).toBe("gpt-4o-mini")
-    process.env.OPENAI_API_KEY = origKey
+  })
+
+  test("never includes the cloud provider when cloud is not allowed", () => {
+    expect(buildProviderChain({ allowCloud: false }).map((p) => p.name)).toEqual(["ollama-primary", "ollama-fallback"])
   })
 
   test("chain always has at least 2 ollama providers", () => {
@@ -357,11 +363,8 @@ describe("buildProviderChain", () => {
   test("cloud provider uses gpt-4o-mini model when present", () => {
     const chain = buildProviderChain()
     const cloud = chain.find((p) => p.name === "cloud-openai")
-    // Cloud may or may not be present depending on env at module load time
-    if (cloud) {
-      expect(cloud.model).toBe("gpt-4o-mini")
-      expect(cloud.baseUrl).toContain("openai.com")
-    }
+    expect(cloud?.model).toBe("gpt-4o-mini")
+    expect(cloud?.baseUrl).toContain("openai.com")
   })
 })
 

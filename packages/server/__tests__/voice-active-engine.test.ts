@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "bun:test"
+import { afterEach, beforeEach, describe, expect, it } from "bun:test"
 import {
   clearActiveVoiceEngine,
   getActiveVoiceEngine,
@@ -16,13 +16,21 @@ import {
 
 const SESSION = "voice_test-user"
 
+// The default is Ultron unless the machine running the tests overrides it.
+beforeEach(() => {
+  delete process.env.VOICE_DEFAULT_ENGINE
+})
+
 afterEach(() => {
+  delete process.env.VOICE_DEFAULT_ENGINE
   clearActiveVoiceEngine(SESSION)
   delete process.env.OPENAI_REALTIME_NOISE_REDUCTION
 })
 
 describe("active voice engine", () => {
-  it("is openai before any voice_start", () => {
+  it("is the default engine before any voice_start", () => {
+    expect(getActiveVoiceEngine(SESSION)).toBe("ultron")
+    process.env.VOICE_DEFAULT_ENGINE = "openai"
     expect(getActiveVoiceEngine(SESSION)).toBe("openai")
   })
 
@@ -38,13 +46,13 @@ describe("active voice engine", () => {
 
   it("is per session", () => {
     setActiveVoiceEngine(SESSION, "deepgram")
-    expect(getActiveVoiceEngine("voice_someone-else")).toBe("openai")
+    expect(getActiveVoiceEngine("voice_someone-else")).toBe("ultron")
   })
 
   it("resets when the socket closes", () => {
     setActiveVoiceEngine(SESSION, "local")
     clearActiveVoiceEngine(SESSION)
-    expect(getActiveVoiceEngine(SESSION)).toBe("openai")
+    expect(getActiveVoiceEngine(SESSION)).toBe("ultron")
   })
 })
 

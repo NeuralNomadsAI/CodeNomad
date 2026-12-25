@@ -2,17 +2,20 @@ import assert from "node:assert/strict"
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { afterEach, before, describe, it } from "node:test"
+import { after, afterEach, before, describe, it } from "node:test"
 
 // resolveApiKey reads auth.json / opencode.json / config.yaml from HOME; keep
 // it away from the real ones. These must be set before the dynamic import below.
 const home = mkdtempSync(join(tmpdir(), "model-sync-provider-settings-"))
 process.env.HOME = home
 process.env.XDG_DATA_HOME = join(home, "data")
-delete process.env.CLI_CONFIG
+// Explicit, because Bun's os.homedir() keeps the HOME the process started with.
+process.env.CLI_CONFIG = join(home, ".config", "codenomad", "config.json")
 delete process.env.OPENCODE_API_KEY
 delete process.env.OPENCODE_GO_API_KEY
+const originalCwd = process.cwd()
 process.chdir(home)
+after(() => process.chdir(originalCwd))
 
 // auth.json holds a stale stored login key for both OpenCode providers.
 const dataHome = join(home, "data", "opencode")

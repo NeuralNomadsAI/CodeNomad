@@ -63,6 +63,12 @@ Behavior for agents:
 - When a change touches a file that exceeds the warning/limit, mention it in your final response and include the file path and approximate line count.
 - When creating new files, aim to stay under the thresholds unless there's a clear reason.
 
+## Server Tests
+
+- Run them with `npm test` in `packages/server`, or pass `--isolate` to `bun test`. Without it all files share one process, and `mock.module` or `fetch` mocks from one file break others.
+- Modules that read `process.env` at load need the env set before a dynamic `await import(...)`: static imports are hoisted above the assignments. `mock.module` factories must then list every export the loaded code imports.
+- Tests must not write to the repo's `tasks/`; work in a temp directory.
+
 ## Tooling Preferences
 - Use the `edit` tool for modifying existing files; prefer it over other editing methods.
 - Use the `write` tool only when creating new files from scratch.

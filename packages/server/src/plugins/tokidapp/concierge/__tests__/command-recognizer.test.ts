@@ -351,23 +351,31 @@ describe("threshold boundary — 0.7 cutoff", () => {
 describe("CommandRecognizer utility methods", () => {
   const r = createRecognizer(ALL_COMMANDS)
 
-  test("listCommands returns all 14 command ids", () => {
+  test("listCommands returns every command id", () => {
     const cmds = r.listCommands()
-    expect(cmds).toHaveLength(14)
-    expect(cmds).toContain("scan_member")
-    expect(cmds).toContain("pour_drink")
-    expect(cmds).toContain("check_balance")
-    expect(cmds).toContain("fulfill_order")
-    expect(cmds).toContain("door_entry")
-    expect(cmds).toContain("show_menu")
-    expect(cmds).toContain("deploy")
-    expect(cmds).toContain("run_tests")
-    expect(cmds).toContain("git_status")
-    expect(cmds).toContain("commit")
-    expect(cmds).toContain("check_deploy")
-    expect(cmds).toContain("approve")
-    expect(cmds).toContain("reject")
-    expect(cmds).toContain("escalate")
+    expect(cmds.toSorted()).toEqual([
+      "scan_member",
+      "pour_drink",
+      "check_balance",
+      "fulfill_order",
+      "door_entry",
+      "show_menu",
+      "deploy",
+      "run_tests",
+      "git_status",
+      "commit",
+      "check_deploy",
+      "approve",
+      "reject",
+      "escalate",
+      "understand",
+      "understand_dashboard",
+      "understand_chat",
+      "understand_domain",
+      "understand_explain",
+      "understand_diff",
+      "understand_onboard",
+    ].toSorted())
   })
 
   test("getCommand returns definition for known command", () => {

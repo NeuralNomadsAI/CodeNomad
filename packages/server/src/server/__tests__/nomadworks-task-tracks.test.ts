@@ -1,12 +1,25 @@
-import { afterEach, describe, expect, it, spyOn } from "bun:test"
+import { afterAll, afterEach, describe, expect, it, spyOn } from "bun:test"
 import crypto from "crypto"
 import fs from "fs"
 import os from "os"
 import path from "path"
-import { bridge, type CreateTaskParams } from "../routes/nomadworks-bridge.js"
-import { DEEP_RESEARCH_AGENT, resolveTaskRouting, TASK_TRACKS } from "../routes/nomadworks-task-tracks.js"
-import { findAgent, findCommand } from "../../plugins/tokidapp/concierge/command-registry.js"
-import { createTask, delegateToAgent } from "../../plugins/tokidapp/concierge/voice-orchestrator-tools.js"
+import type { CreateTaskParams } from "../routes/nomadworks-bridge.js"
+
+// The bridge resolves tasks/ from the working directory when it loads, so load it inside a
+// throwaway one: a static import would be hoisted, and tests would write to the real tasks/.
+const originalCwd = process.cwd()
+const testRoot = fs.mkdtempSync(path.join(os.tmpdir(), "nomadworks-tasks-"))
+delete process.env.CLI_WORKSPACE_ROOT
+process.chdir(testRoot)
+afterAll(() => {
+  process.chdir(originalCwd)
+  fs.rmSync(testRoot, { recursive: true, force: true })
+})
+
+const { bridge } = await import("../routes/nomadworks-bridge.js")
+const { DEEP_RESEARCH_AGENT, resolveTaskRouting, TASK_TRACKS } = await import("../routes/nomadworks-task-tracks.js")
+const { findAgent, findCommand } = await import("../../plugins/tokidapp/concierge/command-registry.js")
+const { createTask, delegateToAgent } = await import("../../plugins/tokidapp/concierge/voice-orchestrator-tools.js")
 
 const cleanup: string[] = []
 afterEach(() => {
@@ -103,11 +116,10 @@ describe("voice and chat entry points", () => {
 describe("task IDs", () => {
   it("draws again when an ID is taken, in any lane", async () => {
     const doneDir = path.join("tasks", "done")
-    const madeDir = !fs.existsSync(doneDir)
     fs.mkdirSync(doneDir, { recursive: true })
     const taken = path.join(doneDir, "TASK-idtaken-aaaaaaaa.md")
     fs.writeFileSync(taken, "finished work")
-    cleanup.push(madeDir ? doneDir : taken)
+    cleanup.push(taken)
     const uuid = spyOn(crypto, "randomUUID")
       .mockReturnValueOnce("aaaaaaaa-0000-4000-8000-000000000000")
       .mockReturnValueOnce("bbbbbbbb-0000-4000-8000-000000000000")

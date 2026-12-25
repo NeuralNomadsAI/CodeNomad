@@ -23,6 +23,8 @@ interface SideCarManagerOptions {
   settings: SettingsService
   eventBus: EventBus
   logger: Logger
+  /** How long a restart waits for the port to come back. Defaults to `restartListener`'s. */
+  respawnMs?: number
 }
 
 interface SideCarConfigRecord {
@@ -186,7 +188,7 @@ export class SideCarManager {
             if (action === "start") {
               await startListener(port, startCommand)
             } else {
-              await restartListener(port, { startCommand })
+              await restartListener(port, { startCommand, respawnMs: this.options.respawnMs })
             }
           }
         } catch (error) {

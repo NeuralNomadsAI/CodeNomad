@@ -8,18 +8,31 @@
  * - AC-5: Regression — existing terminal self-cleanup still works
  */
 
-import { afterEach, beforeEach, describe, expect, it } from "bun:test"
+import { afterAll, afterEach, beforeEach, describe, expect, it } from "bun:test"
 import fs from "fs"
+import os from "os"
 import path from "path"
-import {
+import type { TaskStatus } from "../routes/nomadworks-bridge.js"
+
+// The bridge resolves tasks/ from the working directory when it loads, so load it inside a
+// throwaway one: a static import would be hoisted, and tests would write to the real tasks/.
+const originalCwd = process.cwd()
+const testRoot = fs.mkdtempSync(path.join(os.tmpdir(), "nomadworks-tasks-"))
+delete process.env.CLI_WORKSPACE_ROOT
+process.chdir(testRoot)
+afterAll(() => {
+  process.chdir(originalCwd)
+  fs.rmSync(testRoot, { recursive: true, force: true })
+})
+
+const {
   bridge,
   getActiveWatcherCount,
   getLastProgressCount,
   getProcessedPromptCount,
   normalizeStatus,
   isTerminalStatus,
-  type TaskStatus,
-} from "../routes/nomadworks-bridge.js"
+} = await import("../routes/nomadworks-bridge.js")
 
 // ── Test State ─────────────────────────────────────────────────
 

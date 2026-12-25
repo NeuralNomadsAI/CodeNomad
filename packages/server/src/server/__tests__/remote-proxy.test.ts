@@ -38,7 +38,8 @@ afterEach(async () => {
 
 after(() => {
   fs.rmSync(sharedTempDir, { recursive: true, force: true })
-  httpsDispatcher.close().catch(() => {})
+  // Bun's built-in undici has no Agent.close()
+  httpsDispatcher.close?.().catch(() => {})
 })
 
 describe("RemoteProxySessionManager", () => {
@@ -205,7 +206,9 @@ function getSetCookie(response: Awaited<ReturnType<typeof fetch>>): string[] {
 }
 
 async function proxyFetch(url: string, init?: Parameters<typeof fetch>[1]) {
-  return fetch(url, { dispatcher: httpsDispatcher, ...init })
+  // Node trusts the self-signed certificate through the dispatcher; Bun ignores that and reads `tls`.
+  const options = { dispatcher: httpsDispatcher, tls: { rejectUnauthorized: false }, ...init }
+  return fetch(url, options)
 }
 
 async function disposeManager(manager: RemoteProxySessionManager) {

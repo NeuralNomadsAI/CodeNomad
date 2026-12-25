@@ -328,7 +328,10 @@ describe("start command working directory", () => {
 })
 
 describe("SideCarManager.control", () => {
-  function createManager(records: Array<{ id: string; name: string; port: number; startCommand?: string }>) {
+  function createManager(
+    records: Array<{ id: string; name: string; port: number; startCommand?: string }>,
+    options: { respawnMs?: number } = {},
+  ) {
     const patches: unknown[] = []
     const published: Array<{ type: string; sidecar?: SideCar }> = []
     const now = new Date().toISOString()
@@ -348,6 +351,7 @@ describe("SideCarManager.control", () => {
       } as never,
       eventBus: { publish: (event: { type: string; sidecar?: SideCar }) => published.push(event) } as never,
       logger: { warn: () => undefined, info: () => undefined, error: () => undefined, debug: () => undefined } as never,
+      ...options,
     })
     return { manager, published, patches }
   }
@@ -382,7 +386,7 @@ describe("SideCarManager.control", () => {
   it("reports a restart that nothing relaunched as a failure with the real status", async () => {
     const port = await freePort()
     await startListener(port)
-    const { manager } = createManager([{ id: "solo", name: "Solo", port }])
+    const { manager } = createManager([{ id: "solo", name: "Solo", port }], { respawnMs: 500 })
     await manager.list()
 
     const [result] = await manager.control("restart", ["solo"])

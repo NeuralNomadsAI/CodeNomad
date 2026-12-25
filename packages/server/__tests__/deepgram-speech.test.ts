@@ -107,16 +107,20 @@ if (!process.env.DEEPGRAM_TTS_VOICE) process.env.DEEPGRAM_TTS_VOICE = "aura-aste
 
 // ── Import after mock.module ─────────────────────────────────
 
-import {
+import type {
+  DeepgramSTTConnection,
+  DeepgramTTSConnection,
+  DeepgramVoiceId,
+} from "../src/plugins/tokidapp/concierge/deepgram-speech"
+
+// Dynamic: a static import is hoisted above the env assignments, which the module reads at load.
+const {
   createDeepgramSTTConnection,
   createDeepgramTTSConnection,
   isDeepgramEnabled,
   getDeepgramSTTModel,
   getDeepgramTTSVoice,
-  type DeepgramSTTConnection,
-  type DeepgramTTSConnection,
-  type DeepgramVoiceId,
-} from "../src/plugins/tokidapp/concierge/deepgram-speech"
+} = await import("../src/plugins/tokidapp/concierge/deepgram-speech")
 
 // ── Tests ─────────────────────────────────────────────────────
 

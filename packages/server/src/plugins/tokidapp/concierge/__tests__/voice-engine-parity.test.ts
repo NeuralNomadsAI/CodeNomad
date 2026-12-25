@@ -20,6 +20,7 @@ const DIR = join(import.meta.dir, "..")
 
 /** Engine → the file that owns its teardown call. */
 const ENGINE_SOURCES: Record<string, string> = {
+  ultron: "voice-speech-orchestrator-ultron.ts",
   openai: "openai-realtime.ts",
   deepgram: "deepgram-realtime.ts",
   ornith: "ornith-realtime.ts",
