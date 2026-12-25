@@ -52,7 +52,7 @@ Ask an agent to test your app, for example: "Open http://localhost:3000 and chec
 - An attachment comes from the computer running OpenCode: up to 8 files and 5 MiB in total, with permission to read them.
 - If Windows refuses an action on a hidden preview, show the preview and ask again.
 - On desktop, a site's popups and extra pages an agent opens get their own windows, up to eight per conversation. Remote previews and SideCars stay in one view.
-- An agent stays in the preview it already uses, and otherwise prefers the one on the computer running CodeNomad.
+- An agent uses the preview of the tab your last message came from. Otherwise it prefers the one in front of you, then the one it already uses, then the one on the computer running CodeNomad.
 
 ## Register a SideCar {#register-sidecar}
 

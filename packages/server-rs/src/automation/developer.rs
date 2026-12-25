@@ -377,6 +377,10 @@ fn inventory_row(
     row["focused"] = json!(focused);
     row["session"] = json!(match context {
         Some(c) if c["sessionId"] == session && ours(c) => {
+            // The workspace of the tab on screen, without a saved server's `~` prefix.
+            if let Some(workspace) = c["instanceId"].as_str().and_then(|id| id.rsplit('~').next()) {
+                row["workspaceId"] = json!(workspace);
+            }
             if let Some(tab) = c["tabId"].as_str().filter(|tab| !tab.is_empty()) {
                 row["tabId"] = json!(tab);
             }
@@ -429,7 +433,8 @@ mod tests {
         let row = |context: Option<Value>| inventory_row(&window, true, "caller", context.as_ref(), None);
         assert_eq!(
             row(Some(json!({"instanceId": "local", "sessionId": "caller", "tabId": "tab"}))),
-            json!({"windowId":"w", "windowInstance":"i", "focused":true, "session":"visible", "tabId":"tab"})
+            json!({"windowId":"w", "windowInstance":"i", "focused":true, "session":"visible", "tabId":"tab",
+                "workspaceId":"local"})
         );
         assert_eq!(row(Some(json!({"instanceId": "host~remote", "sessionId": "caller"})))["session"], "elsewhere");
         assert_eq!(row(Some(json!({"sessionId": "other", "sessionOpen": true})))["session"], "open");
