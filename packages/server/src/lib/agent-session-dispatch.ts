@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto"
 import { realpathSync } from "node:fs"
 import path from "node:path"
 import type { Logger } from "../logger.js"
+import { createOpenCodeClient, getServerAuthHeaders, type AuthHeaderResolver } from "../opencode-sdk/instance.js"
 import type { WorkspaceManager } from "../workspaces/manager.js"
 
 export type AgentSessionStatus = "queued" | "running" | "waiting_for_approval" | "done" | "error"
@@ -133,25 +134,27 @@ export class OpenCodeAgentAdapter implements OpenCodeAdapter {
     if (!workspace) {
       throw new AgentSessionError(folder ? "The requested project is not open in CodeNomad" : "No project is open in CodeNomad")
     }
-    const base = `http://127.0.0.1:${workspace.port}`
-    const headers: Record<string, string> = { "content-type": "application/json" }
-    const authorization = this.workspaceManager.getInstanceAuthorizationHeader(workspace.id)
-    if (authorization) headers.authorization = authorization
-    const read = async (route: string): Promise<unknown> => {
-      const response = await this.fetchImpl(`${base}${route}`, { headers })
-      if (!response.ok) throw new Error(`OpenCode ${route.split("/").pop()} failed (${response.status})`)
-      return response.json()
+    // Per-instance auth is resolved ONCE through the shared opencode-sdk helper and
+    // baked into a client scoped to this instance. The client can therefore never
+    // send another instance's header or a global/process default — see
+    // opencode-sdk/instance.ts (getServerAuthHeaders / createOpenCodeClient).
+    const resolver: AuthHeaderResolver = {
+      getInstanceAuthorizationHeader: (id) => this.workspaceManager.getInstanceAuthorizationHeader(id),
     }
-    const created = await this.fetchImpl(`${base}/session`, {
-      method: "POST", headers, body: JSON.stringify({ title: `Hyperagent ${agent}`, agent }),
+    const client = createOpenCodeClient(workspace, {
+      authorization: getServerAuthHeaders(workspace, resolver).authorization,
+      fetch: this.fetchImpl,
     })
+
+    const read = async (route: string): Promise<unknown> => client.getJson(route)
+    const created = await client.postJson("/session", { title: `Hyperagent ${agent}`, agent })
     if (!created.ok) throw new Error(`OpenCode session creation failed (${created.status})`)
-    const session = await created.json() as { id?: string }
+    const session = (await created.json()) as { id?: string }
     if (!session.id) throw new Error("OpenCode returned no session id")
     const id = session.id
-    const prompted = await this.fetchImpl(`${base}/session/${encodeURIComponent(id)}/prompt_async`, {
-      method: "POST", headers,
-      body: JSON.stringify({ parts: [{ type: "text", text: prompt }], agent }),
+    const prompted = await client.postJson(`/session/${encodeURIComponent(id)}/prompt_async`, {
+      parts: [{ type: "text", text: prompt }],
+      agent,
     })
     if (!prompted.ok) throw new Error(`OpenCode prompt failed (${prompted.status})`)
 

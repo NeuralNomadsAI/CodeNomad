@@ -14,7 +14,7 @@ internals:
   - path: packages/server/src/lib/agent-api-key-auth.ts
     description: Per-request salted scrypt API-key verification and scope helpers.
   - path: packages/server/src/lib/agent-session-dispatch.ts
-    description: Bounded async dispatch registry and fakeable OpenCode adapter.
+    description: Bounded async dispatch registry and fakeable OpenCode adapter; routes session/prompt/status calls through opencode-sdk createOpenCodeClient with per-instance auth.
   - path: packages/server/src/lib/db.ts
     description: Shared Kysely/pg helper with narrow AgentApiKey projection lookup.
   - path: packages/server/__tests__/agent-sessions.test.ts
@@ -41,6 +41,10 @@ internals:
     description: buildOpencodeConfigContent + mergeOpencodeConfigLayers — MERGE+APPEND plugin[] (not replace); parent plugins retained + codenomad.ts appended.
   - path: packages/server/src/opencode-plugin.test.ts
     description: Plugin regression tests (AC-9) — merge+append, no replacement, no duplicate, tunnel-profile merge path.
+  - path: packages/server/src/opencode-sdk/instance.ts
+    description: Per-instance OpenCode client — getServerAuthHeaders(instance, resolver) + createOpenCodeClient(instance, { authorization, fetch }); single source of truth for per-instance auth with NO global/process default, baked into every request.
+  - path: packages/server/src/opencode-sdk/opencode-sdk-auth.test.ts
+    description: Per-instance auth tests (AC-1/AC-2/AC-3) — instance carries own header, no global fallback when unconfigured, two instances never share headers; no-port throws.
   - path: packages/ui/src/lib/model-sync/capabilities.ts
     description: mergeCapabilities + engineCapabilitiesFromSdk + cacheCapabilitiesFromRecord (T1) — engine-primary, cache-additive, strict typing (I-1..I-5).
   - path: packages/ui/src/lib/model-sync/capabilities.test.ts
