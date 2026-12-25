@@ -455,15 +455,18 @@ fn check_extended_move(child: &str, alias: bool, revoke_before_hold: bool) {
     }
 }
 
-/// Moves `ses-1` once its event stream has ended; `/api/meta` then answers `server`.
+/// Moves `ses-1` once its event stream has ended; `/api/meta` then answers `server`. Until it is
+/// asked, the conversation reads as still at its old place.
 fn move_after_the_stream_ended(server: &'static str) -> launcher::placement::Placement {
     let moved = std::cell::Cell::new(false);
     let ended = Arc::new(AtomicBool::new(false));
     let answers_as_server = ended.clone();
+    let identified = std::cell::Cell::new(false);
     let (base, _, _guard) = mock_router(
         move |line| {
             if line.contains("/api/meta") {
                 let id = if answers_as_server.load(Ordering::SeqCst) {
+                    identified.set(true);
                     server
                 } else {
                     "server-a"
@@ -474,7 +477,13 @@ fn move_after_the_stream_ended(server: &'static str) -> launcher::placement::Pla
             if line.contains("/api/events") {
                 return ("200 OK", ": connected\n\n".into());
             }
-            ("200 OK", creation_reply(line, &moved).to_string())
+            let stale = !identified.get() && line.starts_with("GET ");
+            let place = if stale {
+                &std::cell::Cell::new(false)
+            } else {
+                &moved
+            };
+            ("200 OK", creation_reply(line, place).to_string())
         },
         16,
     );

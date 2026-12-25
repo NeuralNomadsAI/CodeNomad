@@ -147,18 +147,26 @@ pub(crate) async fn move_family(
             .downcast_ref::<codenomad_client::git::Refusal>()
             .is_some_and(codenomad_client::git::Refusal::placement_answered)
     });
-    if answered
-        && let Ok((bound, title, actual)) =
-            reconcile(backend, project, id, &native, &mut affected, protect).await
-        && vouched(&bound).await
-    {
-        return Ok(Placement::Verified {
-            bound,
-            title,
-            confirmed: moved.is_ok() && actual == target,
-            actual,
-            attempted: true,
-        });
+    // The move ends the conversation's event stream. If no other one vouched for the server meanwhile,
+    // the server says again who it is, then the reads are done again.
+    for _ in 0..if answered { 2 } else { 0 } {
+        if !can_reconcile(backend) && backend.attest_server().await.is_err() {
+            continue;
+        }
+        let Ok((bound, title, actual)) =
+            reconcile(backend, project, id, &native, &mut affected, &protect).await
+        else {
+            break;
+        };
+        if can_reconcile(&bound) {
+            return Ok(Placement::Verified {
+                bound,
+                title,
+                confirmed: moved.is_ok() && actual == target,
+                actual,
+                attempted: true,
+            });
+        }
     }
     Ok(Placement::Held(
         origin,
@@ -167,12 +175,6 @@ pub(crate) async fn move_family(
             answered,
         },
     ))
-}
-
-/// A move ends the conversation's event stream. When no other one vouches for the server, it is asked
-/// again who it is rather than leaving that to the user.
-async fn vouched(backend: &Backend) -> bool {
-    can_reconcile(backend) || backend.attest_server().await.is_ok() && can_reconcile(backend)
 }
 
 async fn inventory(backend: &Backend, project: &Project, native: &str) -> Result<Vec<Member>> {
