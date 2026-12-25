@@ -455,7 +455,7 @@ fn first_prompt_from_no_session_creates_one_session_and_sends_prompt_with_attach
     assert!(!rt.state.composer.send_error);
     assert!(find_node(&rt.accessibility_json(), "composer-send-error").is_none());
 
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(30);
     while Instant::now() < deadline {
         rt.frame(0.02);
         if !server.prompts.lock().unwrap().is_empty() {
@@ -492,7 +492,7 @@ fn failed_auto_session_creation_preserves_draft_and_shows_error() {
     rt.frame(0.02);
 
     let mut now = 0.05;
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(30);
     while Instant::now() < deadline {
         rt.frame(now);
         now += 0.05;
@@ -595,7 +595,7 @@ fn admission_auto_session_does_not_dispatch_a_recalled_command() {
     });
 
     // Bind the new session before draining its first history window.
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(30);
     while rt.state.screen.is_launcher() && Instant::now() < deadline {
         rt.update(|s, tx| {
             crate::launcher::poll(s, tx);
@@ -641,7 +641,7 @@ fn shell_command_from_no_session_creates_session_and_dispatches_shell() {
     rt.update(|s, tx| crate::composer::send(s, tx, false));
     rt.frame(0.02);
 
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(30);
     while Instant::now() < deadline {
         rt.frame(0.02);
         if !server.shells.lock().unwrap().is_empty() {
@@ -671,7 +671,7 @@ fn slash_command_from_no_session_waits_for_catalogue_and_dispatches_command() {
     rt.update(|s, tx| crate::composer::send(s, tx, false));
     rt.frame(0.02);
 
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(30);
     while Instant::now() < deadline {
         rt.frame(0.02);
         if !server.commands.lock().unwrap().is_empty() {

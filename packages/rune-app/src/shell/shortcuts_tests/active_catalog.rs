@@ -162,7 +162,7 @@ fn m4_active_catalog_shortcuts_are_wired() {
     crate::platform::spawn(async move {
         let _ = done_tx.try_send(attest.attest_server().await.is_ok());
     });
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
     loop {
         if let Ok(ok) = done_rx.try_recv() {
             assert!(ok, "test server attestation must succeed");

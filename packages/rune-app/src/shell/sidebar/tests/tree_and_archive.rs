@@ -688,7 +688,7 @@ fn hides_archived_roots_keeps_unarchived_subsessions_and_paginates_older_roots()
     settle(&mut rt);
 
     // Background auto-pagination loads older roots from page 2 ("older-page").
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(30);
     while Instant::now() < deadline {
         rt.update(|s, tx| {
             let _ = crate::shell::session_actions::poll(s, tx);

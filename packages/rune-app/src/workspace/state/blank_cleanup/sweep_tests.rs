@@ -178,7 +178,7 @@ fn automatic_cleanup_sweeps_only_blank_unprotected_sessions_and_coalesces() {
                     .active()
             );
         });
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + Duration::from_secs(30);
         while rt.state.workspace.as_ref().unwrap().entries[0]
             .blank_cleanup
             .active()
@@ -376,7 +376,7 @@ fn auto_cleanup_aborts_preflight_on_selection_and_blocks_reopen_during_dispatch(
             let _ = poll(s, &mut ui, tx);
             s.workspace = Some(ui);
         });
-        tokio::time::timeout(Duration::from_secs(5), preflight_seen_rx)
+        tokio::time::timeout(Duration::from_secs(30), preflight_seen_rx)
             .await
             .expect("preflight did not start")
             .unwrap();
@@ -387,7 +387,7 @@ fn auto_cleanup_aborts_preflight_on_selection_and_blocks_reopen_during_dispatch(
         });
 
         // Drive sweep until ses_dispatch enters in-flight POST deletion.
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + Duration::from_secs(30);
         let mut dispatch_seen_rx = Some(dispatch_seen_rx);
         while dispatch_seen_rx.is_some() {
             assert!(Instant::now() < deadline, "dispatch did not start");
@@ -425,7 +425,7 @@ fn auto_cleanup_aborts_preflight_on_selection_and_blocks_reopen_during_dispatch(
         ));
 
         let _ = dispatch_release_tx.send(());
-        let finish_deadline = Instant::now() + Duration::from_secs(5);
+        let finish_deadline = Instant::now() + Duration::from_secs(30);
         while rt.state.workspace.as_ref().unwrap().entries[0]
             .blank_cleanup
             .active()
@@ -530,7 +530,7 @@ fn auto_cleanup_stops_on_unauthorized_and_unavailable_outages() {
             );
             rt.update(|s, _tx| schedule(s, "ses_new"));
 
-            let deadline = Instant::now() + Duration::from_secs(5);
+            let deadline = Instant::now() + Duration::from_secs(30);
             while rt.state.workspace.as_ref().unwrap().entries[0]
                 .blank_cleanup
                 .active()

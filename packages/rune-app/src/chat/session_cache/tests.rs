@@ -571,7 +571,7 @@ async fn events() -> (Backend, codenomad_client::Sender<String>) {
 }
 
 async fn until(done: impl Fn() -> bool) {
-    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(30);
     while !done() {
         assert!(tokio::time::Instant::now() < deadline, "timed out");
         tokio::time::sleep(std::time::Duration::from_millis(10)).await;

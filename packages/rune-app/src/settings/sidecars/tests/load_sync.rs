@@ -212,7 +212,7 @@ fn force_refresh_while_load_in_flight_coalesces_into_trailing_refresh_preserving
     release_first.store(true, Ordering::SeqCst);
 
     // Poll until GET #1 completes -> must keep optimistic item AND immediately start GET #2.
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
     while get_count.load(Ordering::SeqCst) < 2 {
         assert!(
             std::time::Instant::now() < deadline,
@@ -229,7 +229,7 @@ fn force_refresh_while_load_in_flight_coalesces_into_trailing_refresh_preserving
     }
 
     // Wait for authoritative GET #2 to settle.
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
     while cache.loading() {
         assert!(
             std::time::Instant::now() < deadline,

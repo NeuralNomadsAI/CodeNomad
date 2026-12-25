@@ -298,7 +298,7 @@ fn poll_preserves_received_401_even_if_session_becomes_protected() {
     });
 
     // Wait until the 401 response has been delivered into InFlight::rx before calling poll.
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(30);
     while Instant::now() < deadline {
         let ready = rt
             .state

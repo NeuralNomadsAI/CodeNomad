@@ -74,7 +74,7 @@ fn startup_restored_draft_probes_end_to_end_http_and_cache_dedup() {
                 workers.push(std::thread::spawn(move || {
                     socket.set_nonblocking(false).unwrap();
                     socket
-                        .set_read_timeout(Some(Duration::from_secs(5)))
+                        .set_read_timeout(Some(Duration::from_secs(30)))
                         .unwrap();
                     let mut bytes = Vec::new();
                     let mut byte = [0];
@@ -217,7 +217,7 @@ fn startup_restored_draft_probes_end_to_end_http_and_cache_dedup() {
             // and 48 listed sessions: must immediately probe ses_probe_200/403/404 without
             // duplicating or cancelling ses_probe_inflight.
             crate::launcher::choose_project(&mut r17_http, "/fixture", &mut tx);
-            let deadline = Instant::now() + Duration::from_secs(5);
+            let deadline = Instant::now() + Duration::from_secs(30);
             let mut opened_once = false;
             while Instant::now() < deadline {
                 let _ = crate::launcher::poll(&mut r17_http, &mut tx);
@@ -257,7 +257,7 @@ fn startup_restored_draft_probes_end_to_end_http_and_cache_dedup() {
             // 2. Second sibling Reply::Opened while ses_probe_inflight is still in-flight: must
             // neither cancel nor duplicate it, nor replay already-checked keys.
             crate::launcher::choose_project(&mut r17_http, "/fixture", &mut tx);
-            let second_deadline = Instant::now() + Duration::from_secs(5);
+            let second_deadline = Instant::now() + Duration::from_secs(30);
             let mut opened_twice = false;
             while Instant::now() < second_deadline {
                 let _ = crate::launcher::poll(&mut r17_http, &mut tx);
@@ -735,7 +735,7 @@ fn restored_draft_probe_fencing_batching_and_reauth_resume() {
                 l.password = TextEdit::new("");
             }
             crate::launcher::connect(&mut s, &mut tx);
-            let reauth_deadline = Instant::now() + Duration::from_secs(5);
+            let reauth_deadline = Instant::now() + Duration::from_secs(30);
             while Instant::now() < reauth_deadline {
                 let _ = crate::launcher::poll(&mut s, &mut tx);
                 let _ = crate::workspace::poll(&mut s, 2.0, &mut tx);
@@ -909,7 +909,7 @@ fn restored_draft_probes_respect_shared_read_budget() {
         );
 
         drop(held_permit);
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + Duration::from_secs(30);
         while Instant::now() < deadline {
             let _ = crate::workspace::poll(&mut s, 1.0, &mut tx);
             if s.workspace

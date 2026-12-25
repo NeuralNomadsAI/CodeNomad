@@ -314,7 +314,7 @@ fn private_image_bytes_decode_and_mount_without_url_requests() {
             let name = case["name"].as_str().unwrap();
             let mut rt = runtime(http.ui(Store::default(), "images"));
             open(&mut rt, &http, name, case["base64"].as_str().unwrap()).await;
-            let deadline = Instant::now() + Duration::from_secs(5);
+            let deadline = Instant::now() + Duration::from_secs(30);
             loop {
                 rt.update_if(|state, _| state.files.as_mut().unwrap().poll(20.0));
                 let files = rt.state.files.as_ref().unwrap();

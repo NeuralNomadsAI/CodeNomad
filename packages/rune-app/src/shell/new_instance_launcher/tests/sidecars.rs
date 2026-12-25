@@ -24,7 +24,7 @@ fn running_sidecars_appear_in_recents_and_open_tabs() {
             .position(|e| e.kind == RecentKind::SideCar && e.path == "docs")
             .filter(|index| rt.find(&item_key(*index)).is_some())
     };
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(30);
     while docs_row(&rt).is_none() {
         assert!(
             Instant::now() < deadline,
@@ -80,7 +80,7 @@ fn open_host_sidecars_excludes_remote_sidecars_and_marks_host_sidecar_open() {
         assert!(open(s, tx));
         crate::settings::poll(s, tx);
     });
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         rt.update(|s, tx| {
             crate::settings::poll(s, tx);

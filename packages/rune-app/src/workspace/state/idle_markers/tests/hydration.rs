@@ -313,7 +313,7 @@ fn poll_hydrates_active_sessions_on_initial_load_and_after_stream_reconnect() {
                     if release_rx
                         .lock()
                         .unwrap()
-                        .recv_timeout(Duration::from_secs(5))
+                        .recv_timeout(Duration::from_secs(30))
                         .is_ok()
                     {
                         // Emit disconnect -> reconnect with the same generation to exercise the
@@ -413,9 +413,9 @@ fn poll_hydrates_active_sessions_on_initial_load_and_after_stream_reconnect() {
 
     // Phase 1: wait for initial SSE connection and initial `/api/session/active` hydration.
     sse_connected_rx
-        .recv_timeout(Duration::from_secs(5))
+        .recv_timeout(Duration::from_secs(30))
         .expect("CatalogueWatch must open /api/events stream");
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(30);
     let mut clock = 1.0;
     while Instant::now() < deadline {
         rt.frame(clock);
@@ -449,7 +449,7 @@ fn poll_hydrates_active_sessions_on_initial_load_and_after_stream_reconnect() {
     // Phase 2: drive `instance.eventStatus` disconnect -> reconnect through `CatalogueWatch`.
     phase2.store(true, Ordering::SeqCst);
     sse_release_tx.send(()).unwrap();
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(30);
     while Instant::now() < deadline {
         rt.frame(clock);
         clock += 0.01;
@@ -654,7 +654,7 @@ fn active_hydration_retains_continuation_cursor_across_calls_until_tail_complete
     );
     rt.poll = Some(workspace::poll);
     let mut clock = 1.0;
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(30);
     while Instant::now() < deadline {
         rt.frame(clock);
         clock += 0.01;

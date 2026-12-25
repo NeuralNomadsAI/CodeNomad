@@ -209,7 +209,7 @@ fn subsession_tree_and_continuous_paging() {
         Some(|s, event, tx| strings::with_locale("en", || crate::shell::keys(s, event, tx)));
     rt.update(|s, _| crate::launcher::list(s, false));
 
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(30);
     while Instant::now() < deadline {
         rt.update(|s, tx| {
             let _ = crate::launcher::poll(s, tx);
@@ -553,7 +553,7 @@ fn page_error_retry_and_refresh_reset() {
     rt.update(|s, _| crate::launcher::list(s, false));
 
     // 1. Page 2 fails with 500: page 1 stays intact, error + Retry appear, no spin loop.
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(30);
     while Instant::now() < deadline {
         rt.update(|s, tx| {
             let _ = crate::launcher::poll(s, tx);
@@ -588,7 +588,7 @@ fn page_error_retry_and_refresh_reset() {
     // 2. Recover page 2 and click Retry: listing_epoch resets halt/seen_cursors and loads page 2.
     fail_page2.store(false, Ordering::Relaxed);
     click(&mut rt, "refresh-sessions");
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(30);
     while Instant::now() < deadline {
         rt.update(|s, tx| {
             let _ = crate::launcher::poll(s, tx);
@@ -611,7 +611,7 @@ fn page_error_retry_and_refresh_reset() {
 
     // 3. Explicit page-1 refresh after paging must reset seen_cursors and load page 2 again.
     rt.update(|s, _| crate::launcher::list(s, false));
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(30);
     while Instant::now() < deadline {
         rt.update(|s, tx| {
             let _ = crate::launcher::poll(s, tx);

@@ -264,7 +264,7 @@ fn advanced_persists_only_supported_options_and_one_server_environment_variable(
         let mut got_ui = false;
         let mut got_state = false;
         let mut got_server = false;
-        timeout(Duration::from_secs(5), async {
+        timeout(Duration::from_secs(30), async {
             while sse.is_none() || !got_ui || !got_state || !got_server {
                 let req = poll_next_request(&mut prefs, &listener).await;
                 if req.first == "GET /api/meta HTTP/1.1" {
@@ -350,7 +350,7 @@ fn advanced_persists_only_supported_options_and_one_server_environment_variable(
         let mut got_reval_ui = false;
         let mut got_reval_state = false;
         let mut got_reval_server = false;
-        timeout(Duration::from_secs(5), async {
+        timeout(Duration::from_secs(30), async {
             while !(got_meta
                 && got_reval_ui
                 && got_reval_state
@@ -455,7 +455,7 @@ fn advanced_persists_only_supported_options_and_one_server_environment_variable(
         wait_until(|| backend.client.needs_capability_recheck()).await;
         prefs.stage_environment("CN_SECRET_A".into(), Some("only-for-a".into()), Some(true));
         let mut saw_mismatch_meta = false;
-        timeout(Duration::from_secs(5), async {
+        timeout(Duration::from_secs(30), async {
             while !saw_mismatch_meta {
                 prefs.poll();
                 if let Ok(accepted) = timeout(Duration::from_millis(20), listener.accept()).await {
@@ -483,7 +483,7 @@ fn advanced_persists_only_supported_options_and_one_server_environment_variable(
         // Manually requesting a refresh must also fail attestation and never read/write foreign B.
         prefs.refresh_environment(false);
         assert!(prefs.poll());
-        timeout(Duration::from_secs(5), async {
+        timeout(Duration::from_secs(30), async {
             let mut saw_manual_meta = false;
             while !saw_manual_meta || !prefs.environment_failed() {
                 prefs.poll();

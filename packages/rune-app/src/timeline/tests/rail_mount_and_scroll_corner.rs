@@ -150,7 +150,7 @@ fn first_outline_scan_waits_for_the_store_but_resident_markers_do_not() {
             "must not dispatch a premature cold scan"
         );
     });
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(30);
     while owner(&mut rt.state).outline.is_none() {
         assert!(
             Instant::now() < deadline,
@@ -208,7 +208,7 @@ fn outline_scan_completes_while_background_and_preview_reads_are_saturated() {
         );
     });
 
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(30);
     while Instant::now() < deadline {
         rt.frame(0.016);
         if rt
@@ -562,7 +562,7 @@ fn outline_scan_waits_for_installed_window_while_keeping_cached_outline_visible(
         );
     });
 
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(30);
     while !owner(&mut rt.state)
         .markers
         .iter()

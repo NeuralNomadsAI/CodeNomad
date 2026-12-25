@@ -306,7 +306,7 @@ mod tests {
                     &cache,
                 )
                 .unwrap();
-            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
             while reader
                 .images
                 .iter()

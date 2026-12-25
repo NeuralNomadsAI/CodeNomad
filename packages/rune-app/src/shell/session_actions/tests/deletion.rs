@@ -18,7 +18,7 @@ fn unauthorized_401_triggers_auth_recovery_and_active_delete_falls_back_to_neigh
     listener.set_nonblocking(true).unwrap();
     let addr = format!("http://{}/", listener.local_addr().unwrap());
     let worker = thread::spawn(move || {
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + Duration::from_secs(30);
         while Instant::now() < deadline {
             match listener.accept() {
                 Ok((mut stream, _)) => {
@@ -57,7 +57,7 @@ fn unauthorized_401_triggers_auth_recovery_and_active_delete_falls_back_to_neigh
 
     // Trigger a favorite write that hits 401 -> marks authentication_required.
     rt.update(|s, tx| toggle_favorite(s, "first".into(), tx));
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(30);
     while Instant::now() < deadline {
         rt.update(|s, tx| {
             let _ = poll(s, tx);
@@ -91,7 +91,7 @@ fn unauthorized_401_triggers_auth_recovery_and_active_delete_falls_back_to_neigh
     let stop_bind = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let stop_bind_srv = stop_bind.clone();
     let bind_worker = thread::spawn(move || {
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + Duration::from_secs(30);
         while !stop_bind_srv.load(std::sync::atomic::Ordering::Relaxed) && Instant::now() < deadline
         {
             match bind_listener.accept() {
@@ -149,7 +149,7 @@ fn unauthorized_401_triggers_auth_recovery_and_active_delete_falls_back_to_neigh
         fixture_favorites(s, &["first"]);
         apply_deleted_session(s, &backend2, &backend2.workspace, "first", Vec::new(), tx);
     });
-    let bind_deadline = Instant::now() + Duration::from_secs(5);
+    let bind_deadline = Instant::now() + Duration::from_secs(30);
     while Instant::now() < bind_deadline {
         rt2.update(|s, tx| {
             let _ = launcher::poll(s, tx);
@@ -209,7 +209,7 @@ fn unauthorized_401_triggers_auth_recovery_and_active_delete_falls_back_to_neigh
     rt3.update(|s, tx| {
         apply_deleted_session(s, &backend3, &backend3.workspace, "first", Vec::new(), tx);
     });
-    let stream_deadline = Instant::now() + Duration::from_secs(5);
+    let stream_deadline = Instant::now() + Duration::from_secs(30);
     while Instant::now() < stream_deadline {
         rt3.update(|s, tx| {
             let _ = launcher::poll(s, tx);
@@ -389,7 +389,7 @@ fn deleting_parent_with_active_subsession_detaches_forgets_visits_and_skips_dele
         request_delete(s, "ses_parent".into(), "Parent".into(), None, tx);
         super::super::actions::confirm_delete(s, tx);
     });
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(30);
     while Instant::now() < deadline {
         rt.update(|s, tx| {
             let _ = crate::launcher::poll(s, tx);

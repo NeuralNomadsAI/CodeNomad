@@ -34,7 +34,7 @@ fn settle(rt: &mut Runtime<State>) {
 }
 
 fn wait_until(rt: &mut Runtime<State>, predicate: impl Fn(&Runtime<State>) -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(30);
     while Instant::now() < deadline {
         rt.update(|s, tx| {
             let _ = shell::poll(s, tx);

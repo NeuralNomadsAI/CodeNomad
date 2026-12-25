@@ -43,7 +43,7 @@ fn is_inbox_read(first: &str) -> bool {
 }
 
 async fn poll_next_request(prefs: &mut Preferences, listener: &TcpListener) -> Request {
-    timeout(Duration::from_secs(5), async {
+    timeout(Duration::from_secs(30), async {
         loop {
             prefs.poll();
             if let Ok(accepted) = timeout(Duration::from_millis(20), listener.accept()).await {

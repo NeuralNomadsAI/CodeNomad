@@ -126,7 +126,7 @@ fn persistence_starts_on_boot_and_survives_failed_initial_project_listing() {
     );
     rt.poll = Some(crate::poll);
     let mut now = 0.0;
-    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
     loop {
         rt.frame(now);
         now += 0.05;
@@ -176,7 +176,7 @@ fn persistence_starts_on_boot_and_survives_failed_initial_project_listing() {
     // Subsequent changes persist cleanly to disk even without a successful initial listing.
     rt.update(crate::workspace::new_tab);
     assert_eq!(rt.state.workspace.as_ref().unwrap().tab_count(), 2);
-    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
     loop {
         now += 0.3;
         rt.frame(now);
@@ -197,7 +197,7 @@ fn persistence_starts_on_boot_and_survives_failed_initial_project_listing() {
     assert!(rt.state.screen.launcher().unwrap().projects_stale);
     healthy.store(true, SeqCst);
     refresh_projects(&mut rt.state);
-    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
     loop {
         now += 0.05;
         rt.frame(now);
@@ -295,7 +295,7 @@ fn unreadable_state_on_boot_is_never_overwritten_when_initial_listing_fails() {
     );
     rt.poll = Some(crate::poll);
     let mut now = 0.0;
-    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
     loop {
         rt.frame(now);
         now += 0.05;

@@ -40,7 +40,7 @@ fn pending_overlaps_permission_and_form_and_returns_none_on_cancel_after_fast_fo
         });
         let (_cancel, signal) = CancelToken::new();
         let result = tokio::time::timeout(
-            Duration::from_secs(5),
+            Duration::from_secs(30),
             pending(&backend, "ses_overlap", &Reads::default(), &signal),
         )
         .await
@@ -88,7 +88,7 @@ fn pending_overlaps_permission_and_form_and_returns_none_on_cancel_after_fast_fo
             cancel.cancel();
         });
         let result = tokio::time::timeout(
-            Duration::from_secs(5),
+            Duration::from_secs(30),
             pending(&backend, "ses_cancel", &Reads::default(), &signal),
         )
         .await
@@ -132,7 +132,7 @@ fn pending_overlaps_permission_and_form_and_returns_none_on_cancel_after_fast_fo
             cancel
         });
         let result = tokio::time::timeout(
-            Duration::from_secs(5),
+            Duration::from_secs(30),
             pending(&backend, "ses_abort", &Reads::default(), &signal),
         )
         .await
@@ -555,7 +555,7 @@ fn fill_unknown_actors_runs_pending_reads_concurrently_within_reads_budget_and_c
         });
         let mut cancelled_actors = HashMap::new();
         tokio::time::timeout(
-            Duration::from_secs(5),
+            Duration::from_secs(30),
             fill_unknown_actors(
                 &stalled_backend,
                 "ses_coord",

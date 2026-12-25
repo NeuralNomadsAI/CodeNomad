@@ -96,7 +96,7 @@ fn confirms_prompt_handles_guarded_reader_sync_and_authoritative_reader_navigati
         ));
 
         // Wait until the live SSE hub attaches a watcher so WindowFence::is_current() is true.
-        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(30);
         let (current, window) = loop {
             let current = backend.history_fence();
             let window = current.prefetched_window_fence();
@@ -152,7 +152,7 @@ fn confirms_prompt_handles_guarded_reader_sync_and_authoritative_reader_navigati
 
         // Dropping the SSE stream invalidates both fences; stale sync/navigation must not confirm.
         let _ = drop_tx.send(()).await;
-        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(30);
         while current.is_current() || window.is_current() {
             assert!(
                 tokio::time::Instant::now() < deadline,

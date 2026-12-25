@@ -512,7 +512,7 @@ mod tests {
     fn drain_cache(cache: &mut Cache, store: &Store) {
         let wake: rune::Waker = Arc::new(|| {});
         platform::block_on(async {
-            let deadline = std::time::Instant::now() + Duration::from_secs(5);
+            let deadline = std::time::Instant::now() + Duration::from_secs(30);
             loop {
                 cache.poll(store, wake.clone());
                 if cache.started

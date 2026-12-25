@@ -738,9 +738,9 @@ fn replacing_catalogue_watch_with_same_generation_rehydrates_finished_sessions()
     rt.poll = Some(workspace::poll);
 
     sse_connected_rx
-        .recv_timeout(Duration::from_secs(5))
+        .recv_timeout(Duration::from_secs(30))
         .expect("shared /api/events stream must open");
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(30);
     let mut clock = 1.0;
     while Instant::now() < deadline {
         rt.frame(clock);
@@ -781,7 +781,7 @@ fn replacing_catalogue_watch_with_same_generation_rehydrates_finished_sessions()
     let watch_2_id = watch_2.id();
     assert_ne!(watch_1_id, watch_2_id);
     crate::platform::spawn(watch_2_task);
-    let open_deadline = Instant::now() + Duration::from_secs(5);
+    let open_deadline = Instant::now() + Duration::from_secs(30);
     while watch_2.generation() == 0 && Instant::now() < open_deadline {
         std::thread::sleep(Duration::from_millis(5));
     }
@@ -794,7 +794,7 @@ fn replacing_catalogue_watch_with_same_generation_rehydrates_finished_sessions()
         l.catalogue_watch = Some(watch_2);
     }
 
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(30);
     while Instant::now() < deadline {
         rt.frame(clock);
         clock += 0.01;

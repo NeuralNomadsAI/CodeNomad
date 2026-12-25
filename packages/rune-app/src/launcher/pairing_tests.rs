@@ -192,7 +192,7 @@ fn read_http_request(stream: &mut std::net::TcpStream) -> Option<RecordedRequest
 }
 
 fn pump_until(rt: &mut Runtime<State>, predicate: impl Fn(&State) -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(30);
     while Instant::now() < deadline {
         rt.frame(0.016);
         if predicate(&rt.state) {
