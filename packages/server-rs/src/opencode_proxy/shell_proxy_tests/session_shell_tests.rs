@@ -23,6 +23,28 @@ use crate::{
 };
 
 #[tokio::test]
+async fn only_an_accepted_message_moves_its_conversation_to_its_tab() {
+    let _git = crate::git::test_git_serial().await;
+    let h = Harness::new("last-tab").await;
+    let send = || {
+        let body = br#"{"text":"hello"}"#.to_vec();
+        let path = "/api/session/ses_shell_owned/prompt";
+        let request = h.post_req(path, None, Some("application/json"), Some(body), None);
+        proxy::relay(State(h.app.clone()), request)
+    };
+    let noted = || h.app.native_browser.last_tabs.get("ses_shell_owned");
+    crate::last_tab::note(&h.app, "ses_shell_owned", "another-tab");
+
+    *h.native.upstream_error.lock().unwrap() = Some((Status::CONFLICT, json!({})));
+    assert_eq!(send().await.unwrap().status(), Status::CONFLICT);
+    assert_eq!(noted().as_deref(), Some("another-tab"));
+
+    *h.native.upstream_error.lock().unwrap() = None;
+    assert_eq!(send().await.unwrap().status(), Status::OK);
+    assert_eq!(noted(), Some(h.ws_id.to_string()));
+}
+
+#[tokio::test]
 async fn session_shell_dispatches_profile_temp_overrides_and_restores_inherited_values() {
     const CHILD: &str = "CNRS_TEST_SHELL_PROFILE_TEMP";
     const TEMP_KEYS: [&str; 3] = ["TEMP", "TMP", "TMPDIR"];

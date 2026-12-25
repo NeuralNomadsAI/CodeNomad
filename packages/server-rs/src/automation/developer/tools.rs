@@ -73,6 +73,12 @@ impl Selections {
         self.lock().inspected.retain(|(id, _)| id != session);
     }
 
+    /// The user moved to another tab: neither an inspection nor a choice under way allows an action any more.
+    pub(crate) fn follow(&self, session: &str) {
+        self.lock().choosing.remove(session);
+        self.forget(session);
+    }
+
     fn choose<'a>(&'a self, session: &'a str) -> Choice<'a> {
         let mut state = self.lock();
         state.sequence += 1;
@@ -358,12 +364,15 @@ async fn windows(app: &Shared, session: &str) -> Vec<(String, Value)> {
     .collect()
 }
 
-/// Where the conversation shows, else is open, on this computer before another.
+/// On the tab the last message came from; else where the conversation shows, else is open, on this computer
+/// before another.
 async fn best(app: &Shared, session: &str) -> Result<Target, String> {
     let windows = windows(app, session).await;
+    let noted = app.native_browser.last_tabs.get(session);
     let rank = |row: &Value| {
+        let elsewhere = noted.is_none() || row["workspaceId"].as_str() != noted.as_deref();
         let shown = RANKS.iter().position(|rank| row["session"] == *rank).unwrap_or(RANKS.len());
-        shown + if row["remote"] == true { RANKS.len() } else { 0 }
+        (elsewhere, shown + if row["remote"] == true { RANKS.len() } else { 0 })
     };
     let Some((selector, chosen)) = windows.iter().min_by_key(|(_, row)| rank(row)) else {
         return Err("no-window: No ready CodeNomad window for this session".into());

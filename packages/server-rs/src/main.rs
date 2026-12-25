@@ -19,6 +19,7 @@ mod git;
 mod git_exec;
 mod host;
 mod integrations;
+mod last_tab;
 mod memory;
 mod meta;
 mod mission_files;
