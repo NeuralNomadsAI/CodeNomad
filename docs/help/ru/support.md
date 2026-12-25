@@ -1,79 +1,35 @@
 # Сообщения об ошибках и сборка из исходников
 
-Используйте репозиторий для сообщений об ошибках, текущих релизов и вклада в проект. [Руководство по устранению неполадок](troubleshooting.md) описывает безопасное восстановление до сообщения о проблеме.
+Что-то не работает? Начните с раздела [Устранение неполадок](troubleshooting.md), затем сообщите об этом.
 
-## Сообщение об ошибке {#report-a-bug}
+## Сообщить об ошибке {#report-a-bug}
 
 1. Откройте **Настройки → Информация → Диагностика**.
-2. Выберите **Сообщить об ошибке** для открытия формы задачи GitHub.
-3. Проверьте предзаполненную информацию версии/клиента. Добавьте минимальное воспроизведение, ожидаемое поведение и фактический результат, затем отправьте через GitHub.
+2. Выберите **Сообщить об ошибке**, чтобы открыть форму на GitHub.
+3. Напишите, что вы делали, чего ожидали и что произошло, проверьте текст и отправьте.
 
-Действие заполняет версии CodeNomad и OpenCode (в том числе работающей службы, если она отличается), ОС и среду выполнения клиента, контекст окна, источник интерфейса, ОС и архитектуру сервера. В браузере также указывается user agent. Проверьте черновик перед отправкой на GitHub.
-
-Если нужна дополнительная диагностика, **Скопировать в буфер обмена** или **Скачать .txt** создаёт отдельный отчёт. Более полный отчёт может содержать локальные пути и сетевые адреса: проверьте и очистите перед прикреплением. Снимок экрана или фрагмент лога тоже может содержать секреты, даже если автоматический отчёт исключает секреты аутентификации.
+В форму подставляются ваши версии CodeNomad и OpenCode, сведения о системах и приложении. **Скопировать в буфер обмена** и **Скачать .txt** дают более полный отчёт, который может содержать локальные пути и сетевые адреса: уберите личное, прежде чем прикреплять его, и проверьте скриншоты и журналы на секреты.
 
 ## Сообщество и релизы {#community}
 
-| Ресурс | Применение |
+| Где | Для чего |
 | --- | --- |
-| [Репозиторий CodeNomad](https://github.com/NeuralNomadsAI/CodeNomad) | Исходники, активность проекта и документация. |
-| [Задачи](https://github.com/NeuralNomadsAI/CodeNomad/issues) | Поищите существующие отчёты перед воспроизводимой ошибкой или запросом функции. |
-| [Pull requests](https://github.com/NeuralNomadsAI/CodeNomad/pulls) | Проверяйте предлагаемые изменения или согласуйте вклад. |
-| [Страница загрузки](download.md) | Последние стабильные настольные сборки для вашей платформы. |
-| [Последний релиз](https://github.com/NeuralNomadsAI/CodeNomad/releases/latest) | Стабильные файлы загрузки. |
-| [Все релизы](https://github.com/NeuralNomadsAI/CodeNomad/releases) | Опубликованные предварительные версии и примечания. |
-| [Neural Nomads](https://github.com/NeuralNomadsAI) | Организация проекта. |
-| [Лицензия MIT](../../../LICENSE) | Условия лицензии. |
+| [Issues](https://github.com/NeuralNomadsAI/CodeNomad/issues) | Сначала поищите, затем сообщите об ошибке или попросите новую функцию. |
+| [Pull requests](https://github.com/NeuralNomadsAI/CodeNomad/pulls) | Следите за изменениями и предлагайте их. |
+| [Скачать](download.md) | Последняя стабильная версия. |
+| [Все релизы](https://github.com/NeuralNomadsAI/CodeNomad/releases) | Предварительные версии и примечания к релизам. |
+| [Исходный код](https://github.com/NeuralNomadsAI/CodeNomad) | [Лицензия MIT](../../../LICENSE). |
 
-По вопросам нативной конфигурации OpenCode, а не управления CodeNomad, обратитесь к [документации OpenCode](https://opencode.ai/v2/docs/) и [релизам upstream](https://github.com/anomalyco/opencode/releases).
+О конфигурации самого OpenCode см. [документацию OpenCode](https://opencode.ai/v2/docs/).
 
 ## Сборка из исходников {#build-from-source}
 
-В Windows установите Visual Studio Build Tools с инструментарием C++ MSVC и `nasm` (для сборки `codenomad-rs` / `aws-lc-sys`). В macOS установите инструменты командной строки Xcode (`xcode-select --install`). Используйте Rust `1.99.1` (`rustup`), Git, совместимый OpenCode CLI и встроенный Bun из OpenCode, закреплённый в `.opencode-bun` (для сценариев сборки бандлов и справки; Node.js не требуется). В Linux требуются заголовочные файлы разработки Vulkan, Wayland/X11, `libxkbcommon`, GTK 3, WebKitGTK 4.1 и `pkg-config`. Выполните команды из рабочей копии разработки:
-
-```sh
-git clone --branch dev https://github.com/NeuralNomadsAI/CodeNomad.git
-cd CodeNomad
-export PATH="$(bash scripts/setup-opencode-bun.sh):$PATH"
-bun install --frozen-lockfile --ignore-scripts
-cargo build --locked -p codenomad-rune-app --bin codenomad-rune
-cargo build --locked --manifest-path packages/server-rs/Cargo.toml
-```
-
-Для упаковки следуйте полным командам BUILD.md для [WebAssembly](../../../BUILD.md#web--webassembly-bundle) или [Android APK](../../../BUILD.md#android-apk-arm64). Укажите абсолютный `CARGO_TARGET_DIR`; веб-скрипту нужен `--wasm`, а Android-скрипту — `--lib` и `--abi`.
-
-Нативная упаковка требует соответствующих целевых инструментов; предпочитайте сборку на целевой ОС.
+Клонируйте ветку `dev` [репозитория](https://github.com/NeuralNomadsAI/CodeNomad), затем следуйте [BUILD.md](../../../BUILD.md): там указаны инструменты и команды для каждой платформы.
 
 ### Сборка и проверка {#build-and-validate}
 
-| Команда из корня репозитория | Назначение |
-| --- | --- |
-| `cargo build --locked -p codenomad-rune-app --bin codenomad-rune` | Собрать настольный клиент (`codenomad-rune`). |
-| `cargo build --locked --release --manifest-path packages/server-rs/Cargo.toml` | Собрать отдельный Rust-сервер (`codenomad-rs`). |
-| `cargo build --locked --target wasm32-unknown-unknown --profile wasm-dist --no-default-features -p codenomad-rune-app` | Собрать WebAssembly-клиент для браузера и мобильного доступа. |
-| `cargo build --locked --profile dist --target aarch64-linux-android --features android --example android -p codenomad-rune-app` | Собрать библиотеку Android arm64 (упаковывается через `scripts/rune/bundle-android.mjs`). |
-| `cargo test --locked --workspace` | Запустить тесты Rust-клиента и общих крейтов. |
-| `cargo test --locked --manifest-path packages/server-rs/Cargo.toml` | Запустить тесты Rust-сервера. |
-| `cargo fmt --all -- --check` | Проверить форматирование рабочего пространства Rust (`--manifest-path packages/server-rs/Cargo.toml` для сервера). |
-| `cargo clippy --locked --workspace --all-targets -- -D clippy::correctness -D clippy::suspicious` | Запустить проверки Clippy на корректность и подозрительный код. |
-| `cargo run --locked -p rune-style-policy` | Проверить соблюдение токенов темы и политики стилей. |
-| `bun run test:help` | Проверить все локали общедоступной справки и ссылки. |
-| `bun run build:help` | Собрать отдельную общедоступную справку в `dist/help`. |
+Проверки, которые нужно выполнить для изменения, описаны в [CONTRIBUTING.md](../../../CONTRIBUTING.md).
 
-Сборке справки не нужна работающая служба CodeNomad или OpenCode. Упаковка описана в [BUILD.md](../../../BUILD.md), проверки по областям и правила PR — в [CONTRIBUTING.md](../../../CONTRIBUTING.md).
+## Структура пакетов и участие в разработке {#contribute}
 
-## Карта пакетов и вклад {#contribute}
-
-| Пакет / крейт | Ответственность |
-| --- | --- |
-| `packages/rune-app` (`codenomad-rune-app`) | Клиенты для компьютера, WebAssembly, Android и iOS, элементы управления и адаптеры. |
-| `packages/server-rs` (`codenomad-rs`) | Rust-сервер: управление рабочими пространствами/API/Git, подключение OpenCode, аутентификация, удалённое управление, события и речь. |
-| `crates/rune-theme-codenomad` | Токены темы, общие UI-компоненты, отображение Markdown/формул и каталоги локализации на десяти языках. |
-| `crates/codenomad-*` | Клиентский протокол (`codenomad-client`), среда скриптов PsychoScript (`codenomad-panel-script`), настольные веб-представления, хост-процесс, средство обновления, установщики и уведомления. |
-| `crates/rune-style-policy` | Проверка токенов темы и политики стилей на этапе сборки. |
-
-1. Обсудите область в соответствующей задаче перед реализацией пересекающейся работы.
-2. Создайте ветку от `dev` и сохраняйте фокус изменения.
-3. Выполните проверки затронутой области, обновите справку вместе с поведением и направьте PR в `dev`.
-
-Исходники общедоступной справки находятся в `docs/help/<locale>/`. Сохраняйте явный ID, уровень и порядок каждого английского заголовка в переводах; переведённые заголовки не должны ломать глубокие ссылки. [Контракт сопровождения справки](../../../dev-docs/USER_HELP.md) описывает строгую полноту и конвейер статической публикации.
+Сначала обсудите идею в issue, затем откройте pull request в `dev`, обновив страницы справки, если поведение меняется. [CONTRIBUTING.md](../../../CONTRIBUTING.md) описывает устройство проекта.

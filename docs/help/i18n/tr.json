@@ -18,13 +18,17 @@
   "tagline": "Projeler, oturumlar ve worktree'ler için bir OpenCode çalışma alanı.",
   "sections": {
     "start": "Buradan başlayın",
-    "workflows": "İş akışları",
-    "opencode-setup": "OpenCode kurulumu",
-    "remote-access": "Uzaktan erişim",
-    "customize": "Özelleştir",
-    "extensions": "Eklentiler",
-    "desktop": "Masaüstü",
+    "work": "Ajanlarla çalışın",
+    "delegate": "Devredin",
+    "anywhere": "Her yerden",
+    "configure": "Kurulum",
+    "server": "Sunucu ve ağ",
     "help": "Yardım alın"
+  },
+  "copyPage": {
+    "label": "Sayfayı kopyala",
+    "copied": "Kopyalandı",
+    "failure": "Sayfa kopyalanamadı"
   },
   "onThisPage": "Bu sayfada",
   "skipToContent": "İçeriğe geç",

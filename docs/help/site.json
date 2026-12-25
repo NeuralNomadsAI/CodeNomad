@@ -1,13 +1,12 @@
 {
   "locales": ["en", "fr", "de", "es", "he", "ja", "ne", "ru", "tr", "zh-Hans"],
   "sections": [
-    { "id": "start", "pages": ["index", "download", "install", "server"] },
-    { "id": "workflows", "pages": ["projects", "conversations", "history", "files", "permissions", "missions", "playbooks"] },
-    { "id": "opencode-setup", "pages": ["opencode", "providers", "integrations"] },
-    { "id": "remote-access", "pages": ["remote-control", "remote-access", "security", "mobile"] },
-    { "id": "customize", "pages": ["settings", "shortcuts", "voice"] },
-    { "id": "extensions", "pages": ["extensions"] },
-    { "id": "desktop", "pages": ["desktop", "browser-sidecars", "updates"] },
+    { "id": "start", "pages": ["index", "concepts", "download", "install"] },
+    { "id": "work", "pages": ["conversations", "projects", "files", "permissions", "history", "browser-sidecars"] },
+    { "id": "delegate", "pages": ["missions", "playbooks"] },
+    { "id": "anywhere", "pages": ["direct", "remote-control", "mobile", "voice"] },
+    { "id": "configure", "pages": ["providers", "opencode", "integrations", "extensions", "settings", "shortcuts", "desktop", "updates"] },
+    { "id": "server", "pages": ["server", "remote-access", "security"] },
     { "id": "help", "pages": ["troubleshooting", "support", "sponsor"] }
   ]
 }

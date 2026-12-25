@@ -1,105 +1,90 @@
 # Desktop windows and data
 
+How to use several windows, close or quit, and manage what the desktop app saves.
+
 ## Windows, tabs and the shared service {#windows-tabs}
 
-On Windows and Linux, open a menu and move the pointer over another menu title to switch menus.
+Choose **Window → New Window**, or press Ctrl+Shift+N on Windows, Ctrl+Alt+N on Linux or Cmd+Option+N on macOS. To go back to the open window instead when you start CodeNomad again, turn on **Settings → Advanced → Focus existing window on second launch**.
 
-1. Use **New tab** to open an empty tab in the current window, then choose a project.
-2. Use **Window → New Window** for a separate application window: `Ctrl+Shift+N` on Windows, `Ctrl+Alt+N` on Linux, or `Cmd+Option+N` on macOS.
-3. In **Settings → Advanced**, enable **Focus existing window on second launch** to return to an existing window instead of opening a new one.
+Each window keeps its own tabs and layout. Conversations are shared: any window, and your terminal's OpenCode, can see them.
 
-For a local project, the **File** menu and the Command Palette can open the active checkout in your file manager, terminal, or a supported editor. Use the actions on a row in **Files → Workspace** to open a file or folder in your system.
+### Close or quit {#close-quit}
 
-Project tabs, selected conversations and layout belong to a window. OpenCode sessions/messages belong to the shared native OpenCode service: another window can see the same conversation. Closing a project tab closes that project in CodeNomad, not its OpenCode sessions; reopen it to find them again. Another window displaying the same project connection also closes its tab and shows a notification; separately opened tabs of the same folder are unaffected. When you close or reload a window or quit the app, CodeNomad releases its backend project connections once the window state is saved. Startup restore reconnects the saved tabs; see [Projects](projects.md). OpenCode work and scheduled Missions can continue after the window closes.
+| What you close | What keeps running |
+| --- | --- |
+| [A project tab](projects.md#close-stop) | Its conversations. If another window shows the same project connection, its tab closes too. |
+| A window, or **Quit CodeNomad** | The CodeNomad server, with conversations, Missions and connected phones. |
+| **File → Quit Completely** | OpenCode only. Missions and phone access wait until you open CodeNomad again, or until your next sign-in with [**Launch at startup**](opencode.md#login-start) on. |
 
-Desktop automation stays on the window the agent inspected, even when you switch windows. The agent can list eligible windows, including those of other computers connected to this server, with `codenomad.inspect({targets:true})` and inspect another by its returned identifier.
-
-An agent can open **Settings** from the main window, select the `settings` window, change preferences and close it. Unsaved changes use the same confirmations as manual input.
-Native pointer and keyboard input in the app window requires its main page. Use the separate browser-preview tools for a conversation's web preview.
-
-Application menus use CodeNomad's interface language once a window has loaded. **Help → About CodeNomad** opens **Settings → Info** with the version, updates and diagnostics. **Help → Support CodeNomad** opens the [Support CodeNomad](sponsor.md) page in your browser.
+Agents that have CodeNomad's desktop tools can read and use its windows, including **Settings**.
 
 ## Desktop launch arguments {#desktop-cli}
 
-Pass these arguments after the desktop executable (`CodeNomad`), in a terminal or the **Target** field of a Windows shortcut. Replace the example executable paths with yours.
-
 | Argument | Effect |
 | --- | --- |
-| `--new-window` | Request a new application window in the same profile (attaching to the running local backend), even when **Focus existing window on second launch** is enabled. |
-| `--uninstall` *(Windows)* | Remove a per-user Windows installation. Add `--quiet` for a silent uninstall. |
+| `--new-window` | Opens another window, even when **Focus existing window on second launch** is on. |
+| `--uninstall` (Windows) | Removes a per-user installation. Add `--quiet` to do it silently. |
 
-In **PowerShell**:
+In PowerShell:
 
 ```powershell
 & "$env:LOCALAPPDATA\Programs\CodeNomad\CodeNomad.exe" --new-window
 ```
 
-In a Windows shortcut’s **Target**, put `"C:\path\to\CodeNomad.exe" --new-window` (the `&` belongs to PowerShell). On Linux, use the AppImage executable, for example `./CodeNomad-linux-x64-<version>.AppImage --new-window`.
+In a Windows shortcut's **Target**, leave out the `&`. On Linux, add the argument after the AppImage name.
 
-To connect to another CodeNomad server or open local and remote projects in tabs, use **Browse** in an empty tab or **Settings → Servers**; see [saved servers](remote-access.md#saved-servers) and [remote project tabs](remote-access.md#remote-project-tabs).
-
-For desktop profiles and configuration, set `CODENOMAD_PROFILE` and `CLI_CONFIG` before launch; see [Data profiles](#data-profiles). Backend listening, TLS and authentication options are in the [server CLI reference](server.md#cli-reference).
+To open projects from other computers, see [saved servers](remote-access.md#saved-servers).
 
 ## Settings and startup restore {#preferences-startup}
 
-1. Open **Settings** from the desktop window you want to configure. The native window uses the active project's Location, including for a saved remote project.
-2. In **General**, turn **Restore previous state** on or off. If the switch is disabled while the window applies a change, wait for it to become available before quitting.
-3. Before choosing **Clear saved startup state**, back up important unsent drafts from every open window in this profile. The action resets the saved window list and clears saved startup data and window positions without asking for confirmation.
+**Settings → General → Restore previous state** brings back your tabs, open conversations, unsent messages, scroll positions, panels, window placement and zoom. Conversations are kept whether it is on or off.
 
-Restore can reopen workspace/SideCar tabs and active sessions, unsent text, scroll positions, panels, window placement and zoom. Tabs, drafts and layout are saved per window. Each open window applies the clear separately. CodeNomad settings and OpenCode conversations are preserved.
+Turning it off erases the saved windows, tabs and unsent drafts at once, without asking, and turning it back on does not bring them back. Save important drafts from every window first.
 
-Each project tab restores its own right-panel selection, Files mode and Mission reader/selection, including duplicate tabs for the same conversation.
+**Clear saved startup state** erases, without asking, the saved windows, tabs, positions and the history of closed [web previews](browser-sidecars.md#session-browser). Save important unsent drafts from every window first. CodeNomad settings stay.
 
-Clearing startup state or turning off restoration removes the history of closed [web previews](browser-sidecars.md#session-browser) across the profile’s open windows. Previews still open keep their pages and navigation history.
-
-Startup controls in **Settings** use the window that opened it, or the most recently used window if the opener is closed or unknown. The controls show the current window's values before applying edits. To configure a specific window or project's Location, open **Settings** from it. When **Settings** reopens at launch, project controls reconnect after the project opens. For an ambiguous folder open in several tabs, reopen **Settings** from the intended tab.
-
-Browser and mobile apps show settings inside the main view.
-
-[Restore remote tabs](projects.md#restore-remote-tabs).
+The **Settings** window shows the project settings of the window that opened it. In a browser and on mobile, settings appear inside the main view.
 
 ## Desktop data profiles {#data-profiles}
 
-1. In native **Settings → General**, under **Restore previous state**, unfold **Data profile**. It lists every profile on this computer with its size, creation date and last use, the open one first.
-2. Select the profile the next launch opens, or choose **New profile** and enter a name of 1–64 lowercase letters, digits, dots, dashes or underscores, starting with a letter or digit.
-3. Choose **Restart in** to switch now; otherwise the chosen profile opens at the next launch. Selecting the open profile again cancels the change.
+A data profile keeps a separate set of windows, tabs, drafts and preview sign-ins, for example to test something without touching your usual setup.
 
-Profiles from another configuration are listed but cannot be chosen there. Without a remembered choice, a packaged launch checks the default, `dev` and `dev-v2` profiles for restorable work and opens the most recently used one, or the default when none has any. Choosing a profile does not move, merge or delete profile data.
+1. Open **Settings → General** and unfold **Data profile**.
+2. Select a profile, or choose **New profile** and name it.
+3. Choose **Restart in …** to switch now. Otherwise it opens at the next start.
 
-`CODENOMAD_PROFILE` set before launching the executable overrides the choice; **Data profile** then shows the profiles without letting you choose one. `default` or `stable` selects the default profile, and an invalid name prevents launch instead of selecting another profile. For example, in PowerShell, before launching the desired desktop executable:
+| Separate for each profile | Shared by all profiles |
+| --- | --- |
+| Saved windows and tabs, unsent drafts | OpenCode conversations and provider sign-ins |
+| Web preview and SideCar storage (limited on macOS, see below) | CodeNomad settings, project files and remote servers' data |
+
+Do not rely on profiles to separate accounts or for security.
+
+### Choose a profile from outside the app {#profile-variables}
+
+Set these before you start CodeNomad:
+
+- `CODENOMAD_PROFILE` picks the profile; you then cannot choose one in **Settings**. An invalid name stops CodeNomad from starting.
+- `CLI_CONFIG` points to another CodeNomad configuration file. The default is `~/.config/codenomad/config.yaml`.
 
 ```powershell
 $env:CODENOMAD_PROFILE = "review"
 ```
 
-For an independent server configuration, set `CLI_CONFIG` to a separate configuration file before launch as well. The default is `~/.config/codenomad/config.yaml`. A profile name by itself does not change that file or the shared OpenCode service.
-
-| Isolated by a desktop data profile | Not automatically isolated |
-| --- | --- |
-| Window/tab restore state, unsent drafts and desktop singleton/backend scope | OpenCode sessions, messages, provider credentials and execution |
-| Embedded WebView preview and SideCar storage associated with that profile, subject to OS limits | CodeNomad configuration/preferences, speech keys, SideCars and extension activation when configuration is shared |
-| Native preview storage within its profile/configuration scope | Files in opened projects; remote servers' data |
-
-On macOS 14 and later, embedded WebKit previews and SideCars use per-profile `WKWebsiteDataStore` containers managed by macOS outside profile folders. On earlier versions, web previews use shared WebKit storage and SideCars use nonpersistent storage. Do not use profile names as account-security isolation. Installed version and **Update feed** never select another data profile. Unpackaged debug builds use the `dev` profile unless explicitly selected.
+On macOS, web storage is managed by macOS outside the profile. Before macOS 14, all profiles share web preview storage and SideCars keep none.
 
 ## Delete a saved profile {#delete-profiles}
 
-1. Unfold **Data profile** as above and refresh the list if needed.
-2. Choose the delete button on the profile to remove. The open profile has none.
-3. Confirm only after saving any drafts you need elsewhere and preserving any sign-ins you need. Deleting a profile permanently deletes its unsent drafts. Inspect any incomplete-removal report before retrying.
+1. Unfold **Data profile** and choose the delete button on a profile.
+2. Confirm.
 
-Deletion removes that profile’s saved tabs, drafts, layout and web data in its profile folders, including for a listed profile from another configuration. It preserves the open profile, OpenCode conversations and project files. A profile that is open or in an unknown state cannot be deleted; close the relevant CodeNomad windows, refresh the list and retry. Unrecognized content is retained and reported.
+This permanently deletes its drafts, tabs, layout and, on Windows and Linux, preview sign-ins, so save what you need first. OpenCode conversations and project files stay. On macOS, preview sign-ins and other website data stay too.
 
-On macOS, deleting a profile leaves its system-managed WebKit store and website data intact. To reset startup data for the open profile, see [**Clear saved startup state**](#preferences-startup).
+You cannot delete the open profile, or one that is in use: close its windows and refresh the list. If something could not be removed, CodeNomad says what is left.
 
 ## Zoom and panel geometry {#zoom-panels}
 
-Hover over overflowing content to reveal its scrollbar. For a wide Markdown table, drag the bar along the bottom to see the other columns without moving the conversation.
-
-1. Use **View → Zoom In**, **Zoom Out** or **Actual Size** (`Ctrl++`, `Ctrl+-`, `Ctrl+0` on Windows and Linux; `Cmd++`, `Cmd+-`, `Cmd+0` on macOS).
-2. Use **Left panel** and **Right panel** at the fixed outer header corners to toggle panels. Pin/unpin drawers when that layout permits it.
-3. If controls no longer fit, reduce zoom or widen the window; narrow layouts move controls into menus and close panels that no longer fit.
-
-Main desktop windows enforce a minimum content size (480 × 360 logical pixels), and application zoom scales between 50% and 200%. **Settings** and browser-preview windows have separate size rules.
-
-Panels keep a minimum conversation width (390 pixels). A docked panel that no longer fits closes, the right panel first, and returns when the window has room again unless you closed it while it was docked; a panel you open without room floats over the conversation. Below 420 pixels of conversation width, the timeline hides and its saved preference is preserved. Header actions always move into the overflow menu below 480 pixels of conversation width, and may move there at wider sizes if space is tight. These layout changes preserve your prompt draft and native session. See [Settings and layout](settings.md) and [Browser previews and SideCars](browser-sidecars.md).
+- Zoom from 50% to 200% with **View → Zoom In**, **Zoom Out** and **Actual Size** (Ctrl +, Ctrl -, Ctrl 0; Cmd on macOS).
+- Open and close the side panels with **Left panel** and **Right panel** in the corners of the header.
+- When a window gets narrow, panels close and buttons move into menus. A docked panel comes back when there is room. Your draft is kept.
+- To scroll a wide table, hover over it and drag the bar at its bottom.

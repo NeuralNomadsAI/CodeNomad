@@ -1,113 +1,76 @@
 # Extensions de panneau
 
-## Parcourir les extensions installées et en ligne {#browse}
+Une extension ajoute un onglet au panneau droit de CodeNomad, alors qu’une [intégration](integrations.md) donne de nouveaux outils aux agents d’OpenCode.
 
-1. Ouvrez **Personnaliser le panneau droit** dans la barre d’onglets du panneau droit.
-2. Développez **Extensions** sous le séparateur.
-3. Utilisez **Rechercher des extensions** pour chercher dans la liste unique des modules installés et du catalogue officiel en ligne. Survolez ou focalisez une entrée pour ses métadonnées.
+## Trouver une extension {#browse}
 
-Parcourir les métadonnées du catalogue ne télécharge ni n’exécute le code de panneau de l’auteur. Le catalogue est maintenu dans [CodeNomad Panels](https://github.com/NeuralNomadsAI/CodeNomad-Panels) ; la présence dans celui-ci et les noms d’auteur revendiqués ne sont ni des signatures ni des preuves de confiance.
+Ouvrez **Personnaliser le panneau droit**, dépliez **Extensions** et utilisez **Rechercher des extensions**. La liste contient vos extensions installées et le [catalogue en ligne](https://github.com/NeuralNomadsAI/CodeNomad-Panels).
 
-## Vérifier et installer {#install}
+## Installer une extension {#install}
 
-1. Choisissez **Installer…** sur une entrée du catalogue, ou **Installer depuis un ZIP…** pour un paquet obtenu séparément.
-2. Vérifiez l’ID du paquet, l’auteur, le dépôt, la version, l’API/les permissions et l’empreinte SHA-256. Développez les détails techniques au besoin.
-3. Vérifiez l’éditeur et, si possible, comparez l’empreinte par un canal de confiance.
-4. Seulement si vous faites confiance au code, sélectionnez **Je fais confiance à ce paquet et à son auteur**, puis **Installer**.
+1. Choisissez **Installer…** sur une entrée du catalogue, ou **Installer depuis un ZIP…** pour un paquet obtenu ailleurs.
+2. Vérifiez l’auteur, le dépôt et les permissions.
+3. Cochez **Je fais confiance à ce paquet et à son auteur**, puis choisissez **Installer**.
 
-L’inspection télécharge/revalide le paquet sélectionné ; elle n’exécute pas le code de l’auteur. Une empreinte identifie des octets exacts, pas l’identité de l’auteur. Les paquets du catalogue viennent de l’élément de version GitHub exact déclaré, pas d’une URL arbitraire. Les paquets manuels sont des archives ZIP contenant `manifest.json`, un module d’entrée (`init.js`, `init.ts`, `init.jsx` ou `init.tsx`) et les éventuels modules `.js`/`.ts`/`.jsx`/`.tsx`/`.json` associés ; les paquets invalides ou non pris en charge sont refusés.
+Une nouvelle extension est activée pour tous les projets.
 
-L’onglet est activé dès l’installation, sans redémarrer OpenCode.
+Une extension exécute le code de quelqu’un d’autre, et ni sa présence dans la liste ni le nom de l’auteur ne prouvent qui l’a écrite. Quand vous le pouvez, comparez son SHA-256 avec celui publié par une source à laquelle vous faites confiance.
 
-## Paquets d’extensions {#rune}
+## Sur ordinateur et sur le web {#rune}
 
-Installez et exécutez des paquets d’extensions, dont **Design**, depuis le catalogue en ligne ou un ZIP de confiance dans **Personnaliser le panneau droit**, dans le navigateur ou une application native.
+Les extensions fonctionnent dans l’application de bureau et dans le client web. Dans l’application de bureau, **Détacher en fenêtre flottante** en sort une du panneau droit, et **Rattacher au panneau** la ramène.
 
-## Activer et comprendre la portée {#activate-scope}
+## Activer ou désactiver {#activate-scope}
 
-1. Repérez la ligne du module au-dessus de **Extensions** dans **Personnaliser le panneau droit**. Les modules installés et désactivés y restent.
-2. Cochez sa case pour l’activer. Décochez cette même case pour le désactiver.
+Utilisez la case à cocher de l’extension dans **Personnaliser le panneau droit**. Le choix vaut pour tous les projets du serveur auquel vous êtes connecté, pas seulement pour votre appareil. **Réinitialiser** rétablit la disposition et laisse les extensions telles quelles.
 
-L’activation concerne tous les projets de la configuration, pas un dossier. Sur une connexion distante, elle affecte le stockage d’extensions du serveur, pas seulement votre appareil d’affichage.
+## Mettre à jour ou supprimer {#replace-remove}
 
-Les paquets d’extension et leur activation sont enregistrés dans `panel-scripts.json`, dans le répertoire de données du serveur connecté. Les clients qui partagent ce répertoire partagent l’activation des extensions. Voir [Fenêtres et données du bureau](desktop.md#data-profiles).
+- **Changer de version…**, ou un ZIP avec le même identifiant, remplace l’extension après une nouvelle vérification. Ses réglages sont conservés.
+- **Supprimer…**, puis **Confirmer la suppression**, efface l’extension avec ses réglages et ses notes.
 
-Dans la personnalisation, **Réinitialiser** restaure la disposition intégrée et conserve l’installation et l’activation des extensions.
+Un panneau fourni avec une intégration ou un plugin OpenCode se met à jour tout seul quand la nouvelle version a le même auteur et le même dépôt et ne demande aucune nouvelle permission. Si une extension se comporte de façon inattendue, désactivez-la d’abord.
 
-## Remplacer ou supprimer {#replace-remove}
+## Ce qu’une extension peut faire {#permissions-sandbox}
 
-1. Utilisez **Changer de version…** ou inspectez un autre ZIP de même ID pour remplacer un paquet installé.
-2. Vérifiez la nouvelle empreinte et les permissions, confirmez la confiance puis installez le paquet modifié.
-3. Le remplacement conserve l’état d’activation de l’extension et les réglages du panneau.
-4. Pour désinstaller, utilisez **Supprimer…** et **Confirmer la suppression** après vérification de la cible.
+Une extension s’exécute dans un bac à sable, sans accès direct à vos fichiers, au réseau, à vos identifiants ou à OpenCode. Elle n’obtient que ce que la vérification énumère, le tout d’un coup quand elle est activée. Les agents et les skills qu’elle ajoute sont différents : ils vont dans la configuration globale d’OpenCode et agissent hors du bac à sable, y compris dans les applications d’OpenCode.
 
-Réinstaller des octets identiques laisse l’enregistrement intact, y compris son activation. Un panneau livré avec une intégration OpenCode active suit ses mises à jour si la version est plus récente, qu’elle provient de la même intégration, du même auteur et du même dépôt, et qu’elle ne demande aucune permission supplémentaire ; il conserve son activation et ses réglages. Le retrait supprime le paquet, son activation et ses réglages. Si le code est indésirable, commencez par le désactiver ; ne réinstallez qu’un paquet vérifié et digne de confiance.
+Le bac à sable n’est pas une garantie : une extension hostile peut tout de même perturber l’application, ne lui confiez donc jamais de secrets. Une extension autorisée à lire les prompts d’images pourrait les transmettre.
 
-## Contexte, consentement aux ressources et limites du bac à sable {#permissions-sandbox}
+Ajouter du texte au champ de message ne l’envoie jamais.
 
-Les paquets d’extensions utilisent `apiVersion: 1` et déclarent `session.context`. La revue indique chaque permission supplémentaire demandée. L’activation accorde l’ensemble des permissions déclarées ; un remplacement manuel exige une nouvelle revue. **Design** utilise l’API 1 avec des permissions d’images, de composition, d’agent et de réglages du panneau.
+### Tickets, pull requests et notes {#work-items}
 
-| Contrat | Ce que l’activation permet |
-| --- | --- |
-| `session.context` | Identifiant de la conversation active (s’il existe), langue de l’interface et apparence. |
-| `session.images.read` | Lire les images renvoyées par l’outil read dans la conversation affichée, avec leur état de génération et leur filiation lorsqu’ils peuvent être vérifiés. |
-| `session.images.prompts` (nécessite `session.images.read`) | Lire le prompt et le modèle de chaque image générée dans la conversation Design du projet. |
-| `composer.prefill` | Ajouter du texte à la zone de saisie de la conversation affichée. N’envoie jamais de message. |
-| `images.conversation` | Ouvrir ou démarrer la conversation Design de ce projet. |
-| `opencode.agents` | Ajoute à OpenCode les agents et compétences que porte cette extension, comme l’agent Design et ses compétences d’image, tant qu’elle est activée. |
-| `panel.preferences` | Mémoriser les réglages propres à ce panneau. |
-| `panel.clipboard` | Copier du texte dans votre presse-papiers lorsque vous déclenchez une action du panneau. |
-| `panel.links` | Ouvrir des liens externes, des fichiers du projet, des aperçus web ou des SideCars configurés depuis le panneau. |
-| `panel.notes` | Garder une note par conversation de ce projet, les lister, les supprimer et ouvrir leurs conversations. Retirer l’extension efface les notes. |
-| `repository.workItems.read` | Lire le nom du dépôt de ce projet et ses issues et pull requests sur GitHub, GitLab ou Gitea/Forgejo (via votre gh, glab ou tea connecté, ou anonymement pour les dépôts publics), et les ouvrir dans votre navigateur. |
-| `repository.worktrees.read` (nécessite `repository.workItems.read`) | Voir quelles issues et pull requests ont une branche locale créée par CodeNomad, et si un worktree l’utilise. |
-| `repository.worktrees.write` (nécessite `repository.worktrees.read`) | Demander de créer une branche et un worktree pour une issue ou une pull request (en récupérant la pull request depuis le dépôt) et d’y déplacer la conversation affichée. CodeNomad vous le demande à chaque fois. |
-| `integration.viewport` | Afficher et piloter le viewport en direct d’une intégration OpenCode attachée. |
-| `plugin.data` | Lire les instantanés de données publiés par le plugin OpenCode de cette extension pour la session en cours ou globalement. |
-| `plugin.actions` | Appeler des actions déclarées sur le plugin OpenCode de cette extension. |
-
-Dans les applications de bureau, une extension de panneau active peut être sortie du panneau droit avec **Détacher en fenêtre flottante** et ramenée avec **Rattacher au panneau** ; les plugins et intégrations OpenCode actifs qui embarquent un panneau apparaissent dans **Extensions** pour la même vérification.
-
-L’accès aux ressources suit l’hôte/la session actuellement monté, pas une session choisie par l’auteur. Changer de session, déconnecter ou révoquer le consentement invalide l’ancien accès.
-
-Une extension disposant de `session.images.prompts` peut lire les prompts que vous ou l’agent avez écrits pour des images dans une conversation Design, et pourrait les transmettre malgré le bac à sable ; ne l’accordez donc qu’à des auteurs à qui vous les confiez. Le texte ajouté par `composer.prefill` reste dans la zone de saisie jusqu’à ce que vous le modifiiez ou sélectionniez **Envoyer le message** ; il ne commence jamais par une commande, ne se termine jamais par une mention `@` ouverte et cite les chemins d’images en texte brut. Le texte prérempli reste dans la zone de saisie après Ctrl+Z (Cmd+Z sur macOS).
-
-Les réglages du panneau (jusqu’à 4 Kio par extension) et les notes `panel.notes` sont enregistrés dans le répertoire de données du serveur connecté. Les notes sont classées par projet : les worktrees et les clones du même dépôt Git hébergé les partagent. Désactiver ou remplacer l’extension conserve les réglages et les notes ; la retirer les supprime. Les notes utilisent Git pour identifier leur projet.
-
-Les éléments viennent du remote `upstream` du dossier du projet, sinon d’`origin`. CodeNomad les lit avec la CLI GitHub, GitLab ou Gitea à laquelle vous êtes déjà connecté (`gh`, `glab`, `tea`), ou anonymement pour les dépôts publics, et ne stocke aucun jeton ; l’extension ne voit que le nom du dépôt et les éléments. La lecture anonyme couvre github.com, gitlab.com, codeberg.org et gitea.com ; une forge auto-hébergée n’est lue que via sa CLI connectée à elle. Ouvrir un élément demande à CodeNomad d’ouvrir sa page sur la même forge dans votre navigateur, au plus une fois par seconde ; l’extension ne peut pas ouvrir d’autres adresses.
-
-Une branche liée est une branche créée par CodeNomad pour un élément : `issue-N` depuis le commit actuel, ou `pr-N` à la tête de la pull request récupérée depuis le même remote, forks compris. Git garde le lien avec la branche et le supprime avec elle ; une branche du même nom que CodeNomad n’a pas créée n’est jamais réutilisée. Une extension peut seulement demander : CodeNomad affiche son propre dialogue nommant l’élément, puis crée la branche et le worktree si besoin et y déplace la conversation affichée et ses conversations de sous-agents. Une branche `pr-N` n’a pas d’upstream ; poussez-la avec votre commande Git habituelle.
-
-Le code de l’auteur s’exécute dans un environnement PsychoScript (JavaScript/TypeScript) confiné, sans privilèges d’application illimités. Les scripts n’accèdent à CodeNomad que via les méthodes exposées sur `@codenomad` par les permissions approuvées du manifeste, sans accès direct au système de fichiers, au réseau, aux identifiants ni au pont OpenCode. Les extensions sont des modules d’interface, pas des [plugins OpenCode](integrations.md).
-
-Le bac à sable n’est pas une isolation de processus/CPU ni une promesse d’innocuité du code approuvé. Une extension hostile peut perturber son moteur de rendu. N’installez que des auteurs de confiance, ne fournissez pas de secrets et désactivez/supprimez un module au comportement inattendu.
+- Les tickets et les pull requests viennent du dépôt distant `upstream` du projet, ou sinon d’`origin`, lus avec votre `gh`, `glab` ou `tea` connecté. Les dépôts publics de github.com, gitlab.com, codeberg.org et gitea.com peuvent être lus sans eux. CodeNomad ne stocke aucun jeton.
+- Quand une extension demande un worktree, CodeNomad vous interroge d’abord, puis y déplace la conversation et ses sous-agents. Une branche `pr-N` n’a pas de branche amont : envoyez-la avec votre commande Git habituelle.
+- Les notes sont conservées sur le serveur, par projet, et ont besoin de Git. Les clones et les worktrees d’un même dépôt les partagent.
 
 ## Créer des images avec l’extension Design {#design}
 
-L’extension **Design** est une table lumineuse pour les images que vous créez avec l’agent Design de CodeNomad dans la **conversation Design** d’un projet. Elle affiche les images, prépare des demandes dans la zone de message et laisse chaque génération aux messages que vous envoyez.
+**Design** est une extension pour créer des images avec un agent et les comparer côte à côte.
 
-1. Connectez un fournisseur qui propose un modèle d’image. La génération d’images est activée, sauf si elle a été désactivée dans **Paramètres → Fournisseurs → Images** ([Génération et stockage d'images](providers.md#images)).
-2. Ouvrez **Personnaliser le panneau droit → Extensions**. Vérifiez et [installez **Design**](#install).
-3. Ouvrez le panneau **Design** et choisissez **Ouvrir la conversation Design**.
+1. [Connectez un fournisseur](providers.md#images) qui propose un modèle d’image.
+2. [Installez **Design**](#install), ouvrez son onglet et choisissez **Ouvrir la conversation Design**.
+3. Décrivez ce qu’il vous faut et envoyez. L’agent pose quelques questions, annonce combien d’images il fera, puis les crée et les critique.
 
-Tant que l’extension est activée, CodeNomad ajoute à OpenCode son agent Design et ses compétences d’image. Ils restent dans le TUI et dans OpenCode Desktop quand CodeNomad est fermé ; désactivez l’extension pour les retirer. CodeNomad laisse tel quel un fichier que vous avez modifié et ne le met plus à jour. Votre propre agent `design` et vos propres compétences `design-*` restent toujours prioritaires ; quand vous fournissez votre propre agent `design`, le panneau affiche **Votre propre agent Design est utilisé.**
+Les images sont enregistrées dans `.codenomad/design/` du dossier du projet. Git peut les prendre en compte, vérifiez donc avant de valider.
+
+Annuler un tour ou écraser une image peut faire perdre des fichiers : copiez ailleurs ceux que vous voulez garder.
 
 ### Conversation Design {#design-conversation}
 
-Chaque dossier de projet ou worktree a sa propre conversation Design, intitulée **Design**. **Ouvrir la conversation Design** la retrouve, ou la crée avec l’agent Design et le modèle que CodeNomad choisit pour une nouvelle conversation avec cet agent, puis l’affiche avec le focus dans la zone de message ; l’ouvrir n’envoie rien. Une conversation Design existante garde son propre modèle. **Nouvelle conversation Design** en démarre une autre avec une table lumineuse vide, et le panneau la suggère dès qu’une conversation contient beaucoup d’images ; **Ouvrir** affiche ensuite la plus récente. Les conversations Design archivées ou supprimées sont ignorées.
-
-Décrivez votre besoin et envoyez-le : l’agent pose quelques questions de cadrage, annonce combien d’images il va générer, les génère, relit chacune et la critique. Les images sont enregistrées dans `.codenomad/design/` du dossier du projet. CodeNomad ajoute ce dossier aux exclusions Git locales du dépôt (`.git/info/exclude`) et laisse le `.gitignore` intact ; quand il ne le peut pas, le panneau affiche **Les images de cet emplacement peuvent apparaître dans Git.** Annuler un tour retire ses images de la table lumineuse mais garde leurs fichiers, et une image que l’agent a écrasée est irrécupérable.
-
-Si le modèle de chat de la conversation ne reçoit pas les images, le panneau avertit que l’agent ne peut pas les critiquer visuellement ; les images qu’il relit restent sur la table lumineuse.
+Chaque dossier de projet ou worktree a la sienne. L’ouvrir n’envoie rien. **Nouvelle conversation Design** repart avec une table lumineuse vide. Utilisez un modèle qui accepte les images, pour que l’agent voie ce qu’il a fait.
 
 ### Table lumineuse {#design-light-table}
 
-La **Table lumineuse** montre les images que l’agent a relues dans la conversation affichée, de la plus récente à la plus ancienne, groupées par réponse. Sélectionner une image l’agrandit avec des aperçus **Petites tailles** à 16, 32 et 64 px ; **Comparer** place deux images côte à côte, et **Voir en taille réelle** ouvre une visionneuse. Dans un panneau étroit, élargissez-le pour comparer. La lignée (**Créée à partir de**, **Utilisée pour**) et, dans la conversation Design, le prompt et le modèle n’apparaissent que si CodeNomad peut vérifier quelle génération a produit l’image ; sinon l’image garde ses pixels et indique **origine non vérifiable**. **Générations** liste chaque génération d’image avec son état ; suivez sa progression dans la conversation. Dans une autre conversation, le panneau montre les images relues de cette conversation, sans prompts ni demandes, et propose d’ouvrir la conversation Design.
+La **Table lumineuse** montre les images de la conversation affichée, les plus récentes d’abord. Sélectionnez-en une pour la voir en plus grand et en petites tailles, ou utilisez **Comparer** pour en mettre deux côte à côte.
 
-Dans la conversation Design, **Partir de** (une recette comme une icône d’app ou un logo), **Affiner**, **Variantes**, **Appliquer la direction**, **Enregistrer dans le projet…**, **Demander à l’agent de l’afficher** et **Réessayer** ajoutent seulement un texte modifiable à la zone de message : le panneau n’envoie jamais de message et ne génère jamais d’image. Les actions portant sur une image choisie citent son chemin relatif au projet, et seules les images du projet dont l’origine est vérifiable peuvent être citées. Modifiez la demande, puis envoyez-la vous-même. **Enregistrer dans le projet…** demande à l’agent de copier l’image vers la destination que vous tapez après la demande. **Images par tour** (1 à 4, 3 par défaut) est repris dans les demandes qui génèrent de nouvelles images et conservé dans les réglages enregistrés du panneau. Sur téléphone, le panneau flotte et se ferme quand il ajoute une demande.
+**Partir de**, **Affiner**, **Variantes**, **Enregistrer dans le projet…** et les autres actions ne font qu’écrire une demande dans le champ de message. Rien n’est généré tant que vous ne l’envoyez pas. **Images par tour** va de 1 à 4, 3 par défaut.
 
-### Utiliser l’agent Design sans CodeNomad {#design-without-codenomad}
+### L’utiliser sans CodeNomad {#design-without-codenomad}
 
-L’agent Design et ses compétences sont des fichiers OpenCode ordinaires. Tant que l’extension est activée, ils sont déjà dans votre dossier de configuration OpenCode globale, pour le TUI et les autres clients aussi, CodeNomad ouvert ou non. Sur un ordinateur sans CodeNomad, copiez le contenu du [dossier de contenu Design](https://github.com/NeuralNomadsAI/CodeNomad-Panels/tree/main/design/opencode) dans le dossier `.opencode/` d’un projet ou dans votre dossier de configuration OpenCode globale (`~/.config/opencode/`), en gardant `NOTICE.md` et la licence à côté. Sélectionnez ensuite l’agent **design** ; il charge ses compétences par leur nom, et les autres agents ne les utilisent que si vous les nommez.
+Tant que Design est activé, son agent et ses skills sont des fichiers ordinaires dans la configuration globale d’OpenCode : le terminal et l’application de bureau d’OpenCode les ont donc aussi, même quand CodeNomad est fermé. Désactivez Design pour les retirer. CodeNomad garde un fichier que vous avez modifié et cesse de le mettre à jour, et votre propre agent `design` ou vos skills `design-*` l’emportent.
 
-L’agent Design et ses compétences adaptent des éléments d’[Open Design](https://github.com/nexu-io/open-design) (Apache-2.0) et de [taste-skill](https://github.com/Leonxlnx/taste-skill) (MIT) ; `NOTICE.md` liste chaque fichier adapté. L’extension Design reprend du code de l’extension MCP Assets (MIT).
+Sur un ordinateur sans CodeNomad, copiez le [dossier de contenu Design](https://github.com/NeuralNomadsAI/CodeNomad-Panels/tree/main/design/opencode), avec son `NOTICE.md` et sa licence, dans le dossier `.opencode/` d’un projet ou dans `~/.config/opencode/`, puis choisissez l’agent **design**.
+
+L’agent et les skills adaptent [Open Design](https://github.com/nexu-io/open-design) (Apache-2.0) et [taste-skill](https://github.com/Leonxlnx/taste-skill) (MIT). L’extension réutilise du code de l’extension MCP Assets (MIT).

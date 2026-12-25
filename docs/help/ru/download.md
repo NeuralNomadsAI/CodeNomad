@@ -1,6 +1,6 @@
 # Скачать CodeNomad
 
-Бесплатное ПО с открытым кодом (MIT). Настольное приложение включает `codenomad-rs` и подключается к службе OpenCode; проверьте [требования](install.md#requirements).
+Бесплатное ПО с открытым кодом (MIT). Настольное приложение включает `codenomad-rs` и подключается к службе OpenCode; сначала проверьте [требования](install.md#requirements).
 
 ## Настольные и мобильные приложения {#desktop}
 
@@ -12,13 +12,13 @@
 
 | Платформа | Загрузка | Примечания |
 | --- | --- | --- |
-| Windows 10 или новее | [Установщик, x64](release:rune-windows-x64) | Пользовательский установщик (`setup.exe`); встроенные предпросмотры используют WebView2. |
+| Windows 10 или новее | [Установщик, x64](release:rune-windows-x64) | Установщик для текущего пользователя (`setup.exe`); встроенные предпросмотры используют WebView2. |
 | macOS 14 или новее (предпросмотры по профилям) | [Архив, Apple Silicon](release:rune-macos-arm64) · [Архив, Intel](release:rune-macos-x64) | Распаковывает `CodeNomad.app`; встроенные предпросмотры используют WKWebView. |
 | Linux (glibc 2.35+ x64 / 2.39+ arm64) | [AppImage, x64](release:rune-linux-x64) · [AppImage, arm64](release:rune-linux-arm64) | Требуются драйверы Vulkan/OpenGL и WebKitGTK 4.1 для встроенных предпросмотров. |
 | Android 8.0 (API 26) или новее | [Подписанный APK, arm64](release:rune-android-arm64) | Удалённый клиент для работающего хоста CodeNomad; см. [Мобильный доступ](mobile.md#android-app). |
 | iPhone и iPad | [Последний релиз](https://github.com/NeuralNomadsAI/CodeNomad/releases/latest) | Неподписанный `CodeNomad-ios-<version>-unsigned.ipa`; см. [Установка на iPhone и iPad](mobile.md#ios-app). |
 
-Настольные релизы включают нативное приложение, бэкенд `codenomad-rs` и браузерный пакет WebAssembly, поддерживают обновления внутри приложения и не требуют Node.js или npm. Нативная автоматизация браузера агентами поддерживается в Windows, macOS и Linux; macOS и Linux используют предпросмотры WebKit с ограничениями плотности пикселей и ввода, зависящими от движка. В Linux для встроенных предпросмотров нужно окно X11; нативные окна Wayland не поддерживаются. [Подробности по платформам](install.md#desktop-downloads).
+Настольные релизы включают нативное приложение, бэкенд `codenomad-rs` и браузерный пакет WebAssembly, поддерживают обновления внутри приложения и не требуют Node.js или npm. Агенты могут открывать и читать веб-страницы в предпросмотрах на всех системах; для [нажатий, ввода текста и снимков экрана](browser-sidecars.md#signins-automation) нужна Windows. В Linux для встроенных предпросмотров нужно окно X11; нативные окна Wayland не поддерживаются. [Подробности по платформам](install.md#desktop-downloads).
 
 ## Автономный Rust-сервер {#standalone-server}
 
@@ -50,7 +50,7 @@ irm https://raw.githubusercontent.com/NeuralNomadsAI/CodeNomad/main/scripts/inst
 codenomad-rs serve --generate-token
 ```
 
-В Windows после установки одной командой откройте терминал заново, чтобы загрузить пользовательский `PATH`. При необходимости вместо `codenomad-rs` используйте в PowerShell `& "$env:LOCALAPPDATA\Programs\CodeNomad Server\codenomad-rs.exe"`. В macOS и Linux символическая ссылка по умолчанию — `~/.local/bin/codenomad-rs`; используйте этот путь, если `~/.local/bin` отсутствует в `PATH`. В macOS и Linux установщик оставляет `PATH` без изменений.
+В Windows после установки одной командой откройте терминал заново, чтобы загрузить пользовательский `PATH`. При необходимости вместо `codenomad-rs` используйте в PowerShell `& "$env:LOCALAPPDATA\Programs\CodeNomad Server\codenomad-rs.exe"`. В macOS и Linux установщик не изменяет `PATH`. Если `~/.local/bin` отсутствует в `PATH`, используйте символическую ссылку по умолчанию `~/.local/bin/codenomad-rs`.
 
 Страница [отдельного сервера](server.md#run) описывает первый вход, размещение пакета интерфейса, адреса и аутентификацию; в [требованиях](install.md#requirements) перечислены Git и OpenCode (среда выполнения Node.js на сервере не требуется).
 

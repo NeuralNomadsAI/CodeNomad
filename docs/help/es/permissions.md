@@ -1,105 +1,87 @@
 # Preguntas y permisos
 
-Las preguntas nativas, los formularios y las solicitudes de permiso se responden en el panel de interrupciones justo encima del editor de mensajes, no dentro de las tarjetas de herramientas pendientes de la transcripción.
+Un agente se detiene cuando necesita tu respuesta: una pregunta, un formulario que rellenar o un permiso que aprobar. La solicitud aparece justo encima del campo de mensaje.
 
-## Buscar la solicitud y comprobar su origen {#request-dock}
+## Encontrar una solicitud {#request-dock}
 
-1. Selecciona una conversación con **Requiere entrada** / **Requiere permiso** o haz clic en el indicador de solicitudes del proyecto para abrir el panel sin navegar.
-2. Lee el tipo de solicitud, el título de la conversación y su procedencia antes de expandirla o responder.
-3. Cuando haya varias solicitudes pendientes, usa **Solicitud anterior** / **Solicitud siguiente**. Usa **Ver conversación** solo si quieres navegar a su origen.
+1. Selecciona una conversación marcada como **Requiere entrada** o **Requiere permiso**, o haz clic en las solicitudes pendientes del proyecto.
+2. Lee lo que se pide y qué conversación lo pide.
+3. Respóndela. Si hay varias, usa **Solicitud anterior** y **Solicitud siguiente**.
 
-| Procedencia | Significado y comportamiento |
-| --- | --- |
-| Conversación abierta | Su solicitud puede expandirse normalmente |
-| Subagente, con padre **De …** | Un descendiente recursivo de la conversación abierta es contexto local; la procedencia del padre permanece visible |
-| Otra conversación | Empieza como una vista previa compacta; expándela explícitamente para responder sin salir de la conversación actual |
-| Solicitud del proyecto / Solicitud del servicio | Un formulario puede no tener una conversación propietaria; no se muestra un enlace de conversación inventado |
+Una solicitud de otra conversación aparece plegada: despliégala para responder sin salir de la tuya, o elige **Ver conversación** para ir allí. **Contraer solicitudes** solo la oculta: no responde ni rechaza nada.
 
-**Contraer solicitudes** oculta el cuerpo; no deniega, cancela ni responde nada. Un editor expandido reduce temporalmente el editor de mensajes a su altura mínima sin cambiar su tamaño guardado ni el borrador. Su contenido se desplaza de forma independiente de las acciones fijas de respuesta.
+## Responder una pregunta o un formulario {#answer-questions-forms}
 
-## Responder preguntas y formularios {#answer-questions-forms}
+1. Rellena los campos o elige una opción. Algunas opciones te dejan escribir tu propia respuesta.
+2. Elige **Enviar**. **Cancelar** le dice al agente que no vas a responder.
 
-1. Expande la solicitud deseada y completa sus campos o selecciona las opciones ofrecidas.
-2. Cuando un campo de selección permite respuestas personalizadas, aparece un campo adicional para tu propia respuesta. En una pregunta nativa de selección simple se amplía en varias líneas y conserva los saltos de línea y las comas tal como se escriben. En un campo de selección múltiple, separa los valores personalizados con comas. Responde todas las preguntas obligatorias.
-3. Elige **Enviar**; usa **Cancelar** para una pregunta o formulario solo cuando quieras esa cancelación nativa.
+Las preguntas también aparecen en **Directo**, y en Telegram, Discord o Slack si están [conectados](direct.md#chat-apps). Al responder en un sitio se cierra en todos. Una pregunta hecha mientras el servidor CodeNomad estaba desconectado se queda solo en CodeNomad. Algunos formularios tienen **Abrir formulario externo**, que continúa en tu navegador.
 
-Las preguntas nativas de los agentes también aparecen en **Directo**, en el hilo de su conversación: completa allí los mismos campos y elige **Enviar**. Responder o cancelar en un lugar cierra la pregunta en ambos. Una pregunta hecha con el servidor de CodeNomad detenido aparece solo en el panel de solicitudes.
+### Atajos de teclado y detalles {#question-keys}
 
-Fuera de los campos de texto en una pregunta nativa expandida, `1`–`9` elige una opción: envía de inmediato en una única pregunta de selección simple, alterna opciones en selección múltiple o enfoca el campo personalizado con el número siguiente. `Mayús+Intro` selecciona o alterna sin enviar, e `Intro` avanza o envía cuando todas las preguntas tienen respuesta. En el campo personalizado de una pregunta de selección simple, `Intro` y `Mayús+Intro` insertan un salto de línea, y `Ctrl+Intro` / `Cmd+Intro` envía desde cualquier campo. El envío por teclado se ignora durante 800 ms tras llegar, reemplazarse o reabrirse una pregunta, salvo que interactúes antes en el panel. Los controles con puntero, los permisos y los demás formularios permanecen sin cambios.
-
-El enunciado de una pregunta nativa muestra Markdown sencillo de solo lectura (énfasis, listas, citas, código en línea y bloques de código simples) hasta 10.000 caracteres, con texto seleccionable para copiar como texto sin formato y sin enlaces interactivos, casillas editables ni contenido externo. Los enunciados con enlaces, imágenes, tablas, HTML sin procesar, diagramas o textos más largos se muestran completos como texto sin formato; los demás formularios permanecen en texto sin formato.
-
-Las respuestas parciales y los borradores de rechazo sobreviven a las actualizaciones de la cola y a la navegación entre conversaciones dentro del cliente en ejecución. No son una decisión enviada ni una garantía de recuperación después de borrar los datos del cliente.
-
-Algunos formularios ofrecen **Abrir formulario externo** para un flujo en el navegador. Sigue las instrucciones de la solicitud y vuelve a su estado en lugar de considerar una página abierta como una respuesta correcta. Los formularios arbitrarios de proveedor/autenticación no son necesariamente artefactos de una conversación.
-
-Las herramientas nativas de preguntas completadas muestran en el historial la pregunta, la respuesta seleccionada, las descripciones de las opciones y el texto personalizado literal. **Otras opciones** mantiene disponibles las alternativas no seleccionadas. Estos resultados completados son distintos del panel activo.
+- Fuera de un campo de texto, de `1` a `9` elige una opción. Si es una sola pregunta de opción única, además la envía.
+- `Shift+Enter` selecciona sin enviar. `Enter` avanza, o envía cuando todo está contestado.
+- En tu propia respuesta, `Enter` añade una línea y `Ctrl+Enter` (`Cmd+Enter` en macOS) envía.
+- Justo después de aparecer una pregunta, las teclas que envían esperan un momento, para que no respondas sin querer.
+- En las opciones múltiples, separa tus propios valores con comas.
 
 ## Aprobar o denegar un permiso {#permission-decisions}
 
-1. Lee la operación solicitada, los recursos y cualquier **Diff solicitado**. Comprueba qué conversación recibirá la decisión.
-2. Opcionalmente, introduce comentarios explicando una denegación o una alternativa más segura.
-3. Elige **Permitir una vez** o **Denegar**. **Permitir siempre** aparece si la solicitud permite guardar la aprobación.
+No puedes aprobar un permiso desde un hilo de Directo ni desde una aplicación de chat.
 
-| Opción | Efecto nativo | Límite de seguridad |
-| --- | --- | --- |
-| Permitir una vez | Aprueba esta solicitud de permiso | No es una aprobación general de futuras operaciones no relacionadas |
-| Permitir siempre | Envía la opción nativa de aprobación persistente para solicitudes coincidentes en su contexto de sesión aplicable | No es un interruptor de confianza de todo CodeNomad ni del sistema operativo; revisa el recurso/patrón autorizado |
-| Denegar | Rechaza la solicitud, con comentarios opcionales | No deshace el trabajo realizado antes de esta solicitud |
+1. Lee el comando o la acción y, si se cambia un archivo, el **Diff solicitado**.
+2. Elige **Permitir una vez** o **Denegar**. Con **Denegar**, puedes escribir qué hacer en su lugar.
 
-La aprobación puede permitir que la herramienta se ejecute de inmediato. Los límites de lectura o de diferencias y las comprobaciones de identidad del origen pueden impedir la aprobación si no se puede validar el contenido solicitado. Actualiza y revisa la solicitud real antes de aprobarla.
+| Opción | Qué hace |
+| --- | --- |
+| **Permitir una vez** | Aprueba solo esta solicitud. |
+| **Permitir siempre** | Aprueba también las solicitudes similares posteriores, tal como las guarda OpenCode. Solo aparece cuando es posible. Lee qué abarca. |
+| **Denegar** | Rechaza esta solicitud. No deshace lo que ya se ha hecho. |
 
-Si otro cliente resuelve una solicitud, puede desaparecer de aquí. Tras un tiempo de espera agotado o un fallo al responder, espera a que el panel actualice la solicitud pendiente antes de decidir si respondes de nuevo.
+Cuando la solicitud tiene el foco, `y` permite una vez, `Shift+A` permite siempre, y `n` o `Esc` deniegan.
 
-### Consultar detalles de automatizaciones y publicaciones protegidas {#protected-permission-details}
+Un diff largo tiene varias páginas: antes de poder aprobar, léelo hasta la última o cópialo entero. Si falla una respuesta, espera a que la solicitud se actualice antes de responder de nuevo.
 
-Las solicitudes protegidas de automatizaciones programadas sin supervisión y publicaciones de artefactos muestran solo su resumen (operación, recursos y cualquier **Alcance de Permitir siempre**) hasta que pides consultarlas. Despliega el panel y elige **Cargar detalles** (o **Reintentar** tras un error de carga) para obtener los detalles completos bajo demanda. Plegar el panel, cambiar de solicitud, actualizar, perder la conexión o denegar borra los detalles cargados.
+### Tareas programadas y publicaciones {#protected-permission-details}
 
-- **Automatizaciones sin supervisión**: muestran el indicador **Ejecución programada sin supervisión**, el nombre de **Automatización**, el **Disparador** (`at`, `every` o `cron`, con su zona horaria si está definida) y el **Comando shell** exacto o el **Código** exacto junto con todas las **Herramientas** declaradas. Los comandos o códigos largos se dividen en páginas (**Página anterior** / **Página siguiente**) con su propia acción **Copiar comando** / **Copiar código**, independiente de cualquier **Diff solicitado**. Pulsa `Tab` para enfocar el comando, el código, una lista larga de herramientas o el diff, y usa las teclas de flecha o `Page Up`/`Page Down` para desplazar la página mostrada.
-- **Publicaciones de artefactos**: muestran **Visibilidad** (**Local**, **Privado** o **Público**), **Título**, **Proveedor** y **Destino**.
+Algunas solicitudes muestran solo un resumen: las de una tarea programada que se ejecuta sin supervisión y las que publican un artefacto. Elige **Cargar detalles** y comprueba:
 
-Una vez cargados los detalles, **Permitir una vez** y **Permitir siempre** pasan a estar disponibles. Si el comando, el código o el diff ocupa varias páginas, vaya antes hasta la última o copie el texto completo. Cuando los detalles no están disponibles, solo puede **Denegar**, con comentarios opcionales.
+- en una tarea programada, su horario y el comando o código exacto con sus herramientas;
+- en una publicación, su **Visibilidad** (**Local**, **Privado** o **Público**), título, proveedor y destino.
 
-## Leer los comprobantes de permisos {#permission-receipts}
+Puedes aprobar cuando se carguen los detalles y tras llegar a la última página de un comando largo. Si no están disponibles, solo puedes **Denegar**.
 
-1. Busca **Decisiones de permisos** junto al contenido asociado de la transcripción, incluso cuando las tarjetas nativas de herramientas estén ocultas.
-2. Para decisiones sin mensaje de origen, abre **Decisiones de permisos de la sesión**.
-3. Sigue eligiendo **Cargar más decisiones** mientras aparezca el botón, aunque una página no añada comprobantes. Si falla la lectura, elige **Reintentar**.
+## Revisar decisiones anteriores {#permission-receipts}
 
-Los comprobantes registran las solicitudes y recursos conocidos, la decisión confirmada y el motivo y origen disponibles. **Decisión en CodeNomad** identifica las respuestas dadas allí; **Decisión automática** aparece en comprobantes antiguos. **Decisión nativa** registra una respuesta de permiso observada en OpenCode.
+Busca **Decisiones de permisos** junto a la respuesta correspondiente, o **Decisiones de permisos de la sesión** para las demás. Elige **Cargar más decisiones** mientras aparezca.
 
-Los comprobantes son anotaciones de solo lectura de CodeNomad, no mensajes nativos ni editores de reglas de permisos. Se excluyen de la búsqueda nativa en todo el historial, la copia de mensajes y la exportación. No pueden reconstruir decisiones perdidas mientras CodeNomad estaba sin conexión, y un resultado de herramienta correcto no sustituye un comprobante ausente. La eliminación de una sesión borra sus comprobantes.
+Estos registros son solo de lectura. La búsqueda, la copia y la exportación no los incluyen, y al eliminar la conversación se borran. Pueden faltar las decisiones tomadas mientras CodeNomad no estaba en ejecución.
 
-## Modo de permisos de la conversación {#conversation-mode}
+## Decidir cuánto se pregunta {#conversation-mode}
 
-Selecciona una conversación, abre **Estado → Permisos** y haz clic en un modo. La sección plegada muestra el último modo conocido.
+Abre **Estado → Permisos** y elige un modo para la conversación:
 
-- **Autónomo** — Aplica las reglas de permisos de OpenCode.
-- **Supervisado** — Pide confirmación antes de que el agente modifique archivos o ejecute comandos de shell. Para esas acciones, las prohibiciones globales, del proyecto y de la conversación siguen vigentes, y las reglas que las permiten pasan a requerir confirmación. Las aprobaciones de **Permitir siempre** guardadas por OpenCode siguen vigentes para las solicitudes que coincidan.
+- **Autónomo**: sigue las reglas de permisos de OpenCode.
+- **Supervisado**: además pregunta antes de que el agente edite archivos o ejecute comandos de shell.
 
-Ambos modos usan las reglas de sesión de OpenCode, también en su interfaz de terminal si abres la misma conversación en el mismo servicio. Volver a **Autónomo** solo quita las reglas añadidas para la supervisión. Los archivos de configuración de OpenCode no cambian. CodeNomad no aprueba solicitudes automáticamente en ninguno de los dos modos.
+El modo supervisado no es un entorno aislado. Leer archivos, acceder fuera del proyecto y las herramientas MCP conservan sus propias reglas, las reglas de denegación siguen aplicándose y las aprobaciones guardadas con **Permitir siempre** siguen valiendo.
 
-En el modo **Supervisado**, las lecturas, el acceso fuera del proyecto y las herramientas MCP conservan sus propias reglas. Las solicitudes abiertas mantienen las reglas con las que se crearon.
+El modo se aplica también en el terminal de OpenCode. Tus archivos de configuración de OpenCode no cambian.
 
-En un subagente, **Permisos** muestra y cambia el modo de la conversación raíz. Los subagentes existentes conservan sus reglas al cambiar el modo. Si un subagente inicia otro, el nuevo copia las reglas de su padre inmediato.
+- Los subagentes comparten el modo de su conversación principal. Los que ya están en ejecución conservan sus reglas.
+- Una bifurcación tiene su propio modo.
+- Si el modo no se confirma, elige **Volver a cargar los permisos**.
 
-Una bifurcación copia las reglas de su conversación de origen y tiene su propio modo. Si CodeNomad no puede verificar qué reglas quitar, la bifurcación las conserva y puedes seguir enviando mensajes.
+Para fijar el modo de las conversaciones nuevas, consulta [Configuración](settings.md#new-conversation-permissions).
 
-Si el modo está sin confirmar, selecciona **Volver a cargar los permisos**. Para elegir el modo inicial, consulta [Permisos autónomos para conversaciones nuevas](settings.md#new-conversation-permissions).
+## Ver tus reglas de Permitir siempre {#saved-rules}
 
-## Consultar las reglas de Permitir siempre guardadas {#saved-rules}
+En **Estado → Permisos**, abre **Reglas de Permitir siempre** para leer lo que has aprobado en el proyecto. La lista no se puede editar ahí. **Volver a cargar las reglas guardadas** la lee de nuevo. Funciona sin una conversación abierta y sigue el worktree de la que tengas.
 
-Abre **Estado → Permisos** y despliega **Reglas de Permitir siempre** para consultar en modo de solo lectura las aprobaciones **Permitir siempre** guardadas del proyecto. Esta vista funciona en cualquier proyecto abierto, incluso sin ninguna conversación seleccionada.
+## Cuando falta una solicitud {#request-recovery}
 
-- La lista solo se carga al desplegar **Reglas de Permitir siempre**. Plegarla cancela cualquier lectura en curso. Usa **Volver a cargar las reglas guardadas** (o **Reintentar** tras un error) para actualizarla.
-- Cuando una conversación está en un worktree vinculado, CodeNomad lee las reglas guardadas de ese worktree exacto en lugar de recurrir al checkout principal.
-- **No hay reglas guardadas para este proyecto.** solo aparece tras una respuesta vacía confirmada. El acceso denegado, los fallos de autenticación, la falta de compatibilidad del servidor, un proyecto cerrado, una lista demasiado grande y los errores de lectura muestran estados distintos y borran cualquier regla mostrada antes.
+1. Comprueba que CodeNomad está conectado al mismo servidor y proyecto.
+2. Espera: CodeNomad vuelve a pedir a OpenCode las solicitudes pendientes por su cuenta.
+3. Si aparece **Puede que falten preguntas pendientes**, reinicia CodeNomad.
 
-## Recuperar solicitudes ausentes u obsoletas {#request-recovery}
-
-1. Comprueba el indicador de conexión y reconecta al mismo backend/proyecto.
-2. Deja que la recuperación reconcilie las solicitudes nativas pendientes; las solicitudes conocidas y los borradores se conservan si la cobertura es incompleta.
-
-Los fallos temporales de recuperación se reintentan en segundo plano sin crear notificaciones.
-
-Una respuesta incompleta no es una cola vacía autoritativa. Recargar la configuración puede cancelar formularios/permisos nativos; no lo uses como botón habitual para actualizar solicitudes. Consulta [Solución de problemas](troubleshooting.md) y [configuración de OpenCode](opencode.md).
+Las solicitudes viven en OpenCode: reiniciarlo o recargarlo puede cancelarlas. Consulta [Solución de problemas](troubleshooting.md).
