@@ -30,7 +30,7 @@ Değişikliklerin çoğu hemen uygulanır. Özel renkler, yazı tipleri, ses sa�
 ### Ayrıntılar ve sınırlar {#settings-scope}
 
 - Bazı bölüm ve seçenekler yalnızca sunucunuz ve cihazınız destekliyorsa görünür.
-- Proje ayarları, seçili projenin sunucusuna uygulanır. **Sunucu** seçicisi olan yerlerde kayıtlı başka bir sunucuyu yönetebilirsiniz.
+- Kayıtlı bir sunucudaki projeden açıldığında Ayarlar o sunucuyu gösterir. **Sunucu** seçicisinin olduğu yerde başka birini seçebilirsiniz. Dil, görünüm, kısayollar ve bildirimler gibi cihazınıza ait tercihler sunucuya göre değişmez.
 - **İstatistikler**, bağlı OpenCode'daki son 7 günün tamamıyla başlar. Sağlayıcınızın faturası veya planınızın kotası değildir.
 
 ## Dil ve görünüm {#language-appearance}
@@ -76,6 +76,7 @@ Bellek, ajanların yararlı bilgileri ve tercihleri bir konuşmadan diğerine ta
 - Hakkınızda en fazla 60, proje başına en fazla 200 kayıt; başlıklar en fazla 60, metin en fazla 2.000 karakter. Dolunca kayıtları birleştirin veya unutun.
 - **Yeni** ve **Değiştirildi**, son ziyaretinizden beri değişenleri gösterir.
 - Bellek CodeNomad sunucusunda kalır ve eşitlenmez. Orada Git yoksa salt okunurdur.
+- Kayıtlı bir sunucu üzerinden açılan projede bu, o sunucunun belleğidir.
 
 ## Paneller ve Durum bölümleri {#panels-status}
 

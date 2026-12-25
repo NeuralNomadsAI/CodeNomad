@@ -72,10 +72,10 @@ impl DirectAccess {
                 let Some(state) = access(s) else { return };
                 state.direct.password_error = None;
                 let prefs = refresh_shared.borrow();
-                if let Some(backend) = prefs.backend.as_ref().filter(|_| prefs.can_retry())
+                if let Some(backend) = state.active_backend(&prefs).cloned()
                     && let Some(wake) = prefs.window_wake.as_ref().or(prefs.main_wake.as_ref())
                 {
-                    state.direct.refresh(&prefs, backend, wake);
+                    state.direct.refresh(&prefs, &backend, wake);
                 }
             },
         )
@@ -176,13 +176,13 @@ impl DirectAccess {
                     .confirm_primary(t("alertDialog.actions.confirm"), move |s: &mut S| {
                         let Some(state) = access(s) else { return };
                         let prefs = confirm_shared.borrow();
-                        if let Some(backend) = prefs.backend.as_ref().filter(|_| prefs.can_retry())
+                        if let Some(backend) = state.active_backend(&prefs).cloned()
                             && let Some(wake) =
                                 prefs.window_wake.as_ref().or(prefs.main_wake.as_ref())
                         {
                             state.direct.start_setting(
                                 &prefs,
-                                backend,
+                                &backend,
                                 wake,
                                 DirectSetting::ListeningMode(target),
                             );
@@ -298,11 +298,11 @@ impl DirectAccess {
                     .on_submit(move |s: &mut S, _| {
                         let Some(state) = access(s) else { return };
                         let prefs = submit_shared.borrow();
-                        if let Some(backend) = prefs.backend.as_ref().filter(|_| prefs.can_retry())
+                        if let Some(backend) = state.active_backend(&prefs).cloned()
                             && let Some(wake) =
                                 prefs.window_wake.as_ref().or(prefs.main_wake.as_ref())
                         {
-                            state.direct.submit_password(&prefs, backend, wake);
+                            state.direct.submit_password(&prefs, &backend, wake);
                         }
                     }),
             )
@@ -328,12 +328,11 @@ impl DirectAccess {
                             move |s: &mut S| {
                                 let Some(state) = access(s) else { return };
                                 let prefs = save_shared.borrow();
-                                if let Some(backend) =
-                                    prefs.backend.as_ref().filter(|_| prefs.can_retry())
+                                if let Some(backend) = state.active_backend(&prefs).cloned()
                                     && let Some(wake) =
                                         prefs.window_wake.as_ref().or(prefs.main_wake.as_ref())
                                 {
-                                    state.direct.submit_password(&prefs, backend, wake);
+                                    state.direct.submit_password(&prefs, &backend, wake);
                                 }
                             },
                         )

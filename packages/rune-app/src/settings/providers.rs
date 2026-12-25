@@ -21,6 +21,7 @@ use rune::{El, TextEdit, col};
 use rune_theme_codenomad::{Space, layout::Layout};
 use std::{cell::RefCell, rc::Rc};
 
+#[derive(Clone)]
 pub(super) struct Target {
     backend: Backend,
     workspace: String,

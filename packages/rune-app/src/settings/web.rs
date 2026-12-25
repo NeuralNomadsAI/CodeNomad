@@ -46,6 +46,8 @@ pub(super) struct Panel {
     catalog: Catalog,
     missions: super::missions::Missions,
     pub(super) speech: super::speech::Speech,
+    /// The picker of the pages without a server of their own.
+    server_settings: super::tab_server::ServerSettings,
     servers: super::servers::Servers,
     sidecars: super::sidecars::SideCarsSection,
     scope: super::host_support::HostSupport,

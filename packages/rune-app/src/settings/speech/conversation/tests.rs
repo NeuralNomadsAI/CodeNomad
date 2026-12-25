@@ -37,7 +37,7 @@ fn reading_and_conversation_follow_the_voice_in_use() {
                     crate::strings::with_locale("en", || {
                         type Harness = (Speech, std::rc::Rc<std::cell::RefCell<Preferences>>);
                         let speech: fn(&mut Harness) -> &mut Speech = |s| &mut s.0;
-                        s.0.view(&s.1, true, &mut Vec::new(), speech, |_, _| {})
+                        s.0.view(&s.1, &s.1, true, &mut Vec::new(), speech, |_, _| {})
                     })
                 })
             },

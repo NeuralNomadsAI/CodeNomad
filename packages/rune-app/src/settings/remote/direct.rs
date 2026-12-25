@@ -93,6 +93,10 @@ impl DirectAccess {
                     .load(std::sync::atomic::Ordering::SeqCst)
     }
 
+    pub(super) fn writing(&self) -> bool {
+        self.mode_flight.is_some() || self.password_flight.is_some()
+    }
+
     #[cfg(mobile)]
     pub(super) fn has_unresolved_write(&self) -> bool {
         self.mode_flight.is_some() || self.password_flight.is_some() || self.unconfirmed

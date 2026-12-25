@@ -82,22 +82,26 @@ impl Speech {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn view_dictation_card<S: 'static>(
         &self,
         shared: &Rc<RefCell<Preferences>>,
+        device: &Rc<RefCell<Preferences>>,
         prefs: &Preferences,
         active: bool,
         add: El,
         layers: &mut Vec<El>,
         access: fn(&mut S) -> &mut Self,
     ) -> El {
-        let config_unavailable = !active || !prefs.locale_ready() || !prefs.can_retry();
+        // The composer's microphone button is this device's choice.
+        let own = device.borrow();
+        let config_unavailable = !active || !own.locale_ready() || !own.can_retry();
         let toggle = GeneralToggle::PromptVoiceInput;
-        let checked = prefs
+        let checked = own
             .general_toggle(toggle)
             .unwrap_or_else(|| toggle.default_value());
-        let pending = prefs.general_toggle_pending(toggle);
-        let toggle_failed = prefs.general_toggle_failed(toggle);
+        let pending = own.general_toggle_pending(toggle);
+        let toggle_failed = own.general_toggle_failed(toggle);
         let title = t(toggle.title_key());
         let info_text = t("settings.behavior.promptVoiceInput.subtitle");
         let info = info_trigger::tip(
@@ -111,7 +115,7 @@ impl Speech {
             },
         )
         .key("speech-info-promptVoiceInput");
-        let owner = shared.clone();
+        let owner = device.clone();
         let control = rune_theme_codenomad::selection_controls::Switch::new(title, checked)
             .disabled(config_unavailable)
             .on_toggle(move |_: &mut S| {
@@ -211,12 +215,12 @@ impl Speech {
             notes.push(inline_error(t(err_key)).key("speech-test-input-error"));
         }
         let toggle_retry = toggle_failed.then(|| {
-            let owner = shared.clone();
+            let owner = device.clone();
             retry_row(
                 t("settings.preferenceSaveFailed"),
                 chrome::secondary_action(
                     t("settings.voice.retry"),
-                    !prefs.can_retry() || pending,
+                    !own.can_retry() || pending,
                     move |_: &mut S| {
                         owner.borrow_mut().retry_general_toggle(toggle);
                     },

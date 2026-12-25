@@ -35,7 +35,7 @@ pub(super) fn request_close_panel(panel: &mut Panel, prefs: &mut Preferences) {
     if panel.config_files.busy()
         || panel.memory_editor.busy()
         || panel.sidecars.busy()
-        || prefs.memory.has_pending_entry_write()
+        || prefs.memory_entry_writing()
     {
         panel.sync_general_memory(prefs);
         return;
@@ -71,7 +71,7 @@ pub(super) fn request_close_panel(panel: &mut Panel, prefs: &mut Preferences) {
     #[cfg(not(target_arch = "wasm32"))]
     if panel.save_warning {
         panel.save_warning = false;
-        prefs.memory.acknowledge_write_failure();
+        prefs.acknowledge_memory_write_failure();
         panel.config_files.acknowledge_unconfirmed_write();
         prefs.acknowledge_sidecar_writes();
         close_panel(panel, prefs);
@@ -120,7 +120,7 @@ pub(super) fn acknowledge_save_warning(s: &mut State) {
     let mut prefs = s.settings.shared.borrow_mut();
     #[cfg(not(target_arch = "wasm32"))]
     {
-        prefs.memory.acknowledge_write_failure();
+        prefs.acknowledge_memory_write_failure();
         panel.config_files.acknowledge_unconfirmed_write();
         prefs.acknowledge_sidecar_writes();
     }
@@ -167,6 +167,8 @@ pub(super) fn close_panel(panel: &mut Panel, prefs: &mut Preferences) {
     panel.info.close();
     panel.missions.close();
     panel.speech.close();
+    panel.server_settings = Default::default();
+    prefs.leave_destinations();
     panel.recording_shortcut = false;
     panel.shortcut_capture = Default::default();
     #[cfg(target_arch = "wasm32")]
@@ -227,6 +229,17 @@ fn dismiss_inline_overlay(s: &mut State, mut tx: Option<&mut rune::Tx>) -> bool 
     if panel.general.dismiss_overlay() {
         return true;
     }
+    if matches!(
+        panel.section,
+        Section::General
+            | Section::Advanced
+            | Section::Voice
+            | Section::Providers
+            | Section::Missions
+    ) && panel.server_settings.dismiss_picker()
+    {
+        return true;
+    }
     if panel.section == Section::OpenCode && panel.opencode.dismiss_overlays() {
         return true;
     }
@@ -252,7 +265,7 @@ fn dismiss_inline_overlay(s: &mut State, mut tx: Option<&mut rune::Tx>) -> bool 
         panel.memory_editor.dismiss();
         return true;
     }
-    if panel.section == Section::General && s.settings.shared.borrow_mut().memory.dismiss_overlay()
+    if panel.section == Section::General && s.settings.shared.borrow_mut().dismiss_memory_overlay()
     {
         return true;
     }
@@ -268,8 +281,7 @@ fn dismiss_inline_overlay(s: &mut State, mut tx: Option<&mut rune::Tx>) -> bool 
     s.settings
         .shared
         .borrow_mut()
-        .memory
-        .cancel_cleanup_confirmation()
+        .cancel_memory_cleanup_confirmation()
 }
 
 pub(super) fn handle_escape(s: &mut State, tx: &mut rune::Tx) {

@@ -2,7 +2,17 @@ use super::{
     Cx, El, Layout, Preferences, Section, Window, chrome, col, general, layout,
     notification_settings, opencode, providers, t,
 };
+use crate::settings::tab_server::Slot;
 use rune_theme_codenomad::Space;
+
+fn server_slot(s: &Window, prefs: &Preferences, layers: &mut Vec<El>) -> Slot {
+    s.server_settings.slot(
+        &s.shared,
+        s.servers_support(prefs),
+        layers,
+        |s: &mut Window| &mut *s.server_settings,
+    )
+}
 
 pub(super) fn content(
     s: &Window,
@@ -125,56 +135,81 @@ pub(super) fn content(
                 },
             ),
         ),
-        Section::Voice => (
-            "voice",
-            s.speech.view(
-                &s.shared,
-                !s.closing && s.confirm_close.is_none(),
+        Section::Voice => {
+            let server = server_slot(s, prefs, layers);
+            (
+                "voice",
+                col()
+                    .full_width()
+                    .separate(Space::Md)
+                    .children(server.page(|owner| {
+                        s.speech.view(
+                            owner,
+                            &s.shared,
+                            !s.closing && s.confirm_close.is_none(),
+                            layers,
+                            |s: &mut Window| &mut *s.speech,
+                            |s: &mut Window, tx| {
+                                s.select_nav_section(Section::Providers.nav_key(), Some(tx));
+                            },
+                        )
+                    })),
+            )
+        }
+        Section::Providers => {
+            let projects = providers::view(
+                s,
+                prefs.can_retry()
+                    && prefs
+                        .provider_target
+                        .as_ref()
+                        .is_some_and(providers::Target::online),
                 layers,
-                |s: &mut Window| &mut *s.speech,
-                |s: &mut Window, tx| {
-                    s.select_nav_section(Section::Providers.nav_key(), Some(tx));
-                },
-            ),
-        ),
-        Section::Providers => (
-            "providers",
-            col()
-                .full_width()
-                .separate(Space::Md)
-                .child(providers::view(
-                    s,
-                    prefs.can_retry()
-                        && prefs
-                            .provider_target
-                            .as_ref()
-                            .is_some_and(providers::Target::online),
-                    layers,
-                ))
-                // The server's own configuration: no project is needed.
-                .child(s.speech.sound_view(
-                    &s.shared,
-                    !s.closing && s.confirm_close.is_none(),
-                    layers,
-                    |s: &mut Window| &mut *s.speech,
-                )),
-        ),
-        Section::Missions => (
-            "missions",
-            s.missions.view(
-                &s.shared,
-                !s.closing && s.confirm_close.is_none(),
-                layers,
-                |s: &mut Window| {
-                    (s.section == Section::Missions && !s.closing && s.confirm_close.is_none())
-                        .then_some(&mut *s.missions)
-                },
-                |s: &mut Window| s.missions.model_search(),
-                Some(|s: &mut Window, _| {
-                    s.apply_requested_section(Section::Providers);
-                }),
-            ),
-        ),
+            );
+            let server = server_slot(s, prefs, layers);
+            (
+                "providers",
+                col()
+                    .full_width()
+                    .separate(Space::Md)
+                    .child(projects)
+                    // The server's own configuration: no project is needed.
+                    .children(server.page(|owner| {
+                        s.speech.sound_view(
+                            owner,
+                            !s.closing && s.confirm_close.is_none(),
+                            layers,
+                            |s: &mut Window| &mut *s.speech,
+                        )
+                    })),
+            )
+        }
+        Section::Missions => {
+            let server = server_slot(s, prefs, layers);
+            (
+                "missions",
+                col()
+                    .full_width()
+                    .separate(Space::Md)
+                    .children(server.page(|owner| {
+                        s.missions.view(
+                            owner,
+                            !s.closing && s.confirm_close.is_none(),
+                            layers,
+                            |s: &mut Window| {
+                                (s.section == Section::Missions
+                                    && !s.closing
+                                    && s.confirm_close.is_none())
+                                .then_some(&mut *s.missions)
+                            },
+                            |s: &mut Window| s.missions.model_search(),
+                            Some(|s: &mut Window, _| {
+                                s.apply_requested_section(Section::Providers);
+                            }),
+                        )
+                    })),
+            )
+        }
         Section::Servers => (
             "servers",
             s.servers.view(
@@ -268,27 +303,25 @@ pub(super) fn content(
                 rune_theme_codenomad::loading::status(t("rune.loading"))
             },
         ),
-        Section::Advanced => (
-            "advanced",
-            col()
-                .full_width()
-                .child(super::super::advanced::view(
-                    prefs,
+        Section::Advanced => {
+            let server = server_slot(s, prefs, layers);
+            (
+                "advanced",
+                col().full_width().children(super::super::advanced::page(
+                    &s.shared,
+                    server,
                     true,
                     s.advanced_help,
                     |s: &mut Window, choice| {
                         s.advanced_help = (s.advanced_help != Some(choice)).then_some(choice);
                     },
-                    |s: &mut Window, toggle, checked| {
-                        s.shared.borrow_mut().set_advanced_toggle(toggle, checked);
+                    |owner| {
+                        s.environment
+                            .view(&owner.borrow(), owner, |s: &mut Window| &mut *s.environment)
                     },
-                    |s: &mut Window| s.shared.borrow_mut().retry_advanced(),
-                ))
-                .child(
-                    s.environment
-                        .view(prefs, &s.shared, |s: &mut Window| &mut *s.environment),
-                ),
-        ),
+                )),
+            )
+        }
         Section::Info => (
             "info",
             s.info.view_with_servers(

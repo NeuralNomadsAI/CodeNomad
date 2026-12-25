@@ -43,9 +43,11 @@ impl Speech {
             },
         }
     }
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn view_playback_card<S: 'static>(
         &self,
         shared: &Rc<RefCell<Preferences>>,
+        device: &Rc<RefCell<Preferences>>,
         prefs: &Preferences,
         active: bool,
         add: El,
@@ -150,11 +152,11 @@ impl Speech {
                 (t("settings.speech.testPlayback.stop"), "stop", false, false)
             }
         };
-        let test_shared = shared.clone();
+        let (test_shared, test_device) = (shared.clone(), device.clone());
         let test =
             chrome::tool_icon_button(test_icon, test_label, test_disabled, move |s: &mut S, _| {
                 let prefs = test_shared.borrow();
-                access(s).toggle_test_playback(&prefs);
+                access(s).toggle_test_playback(&prefs, &test_device.borrow());
             })
             .busy(test_busy)
             .key("speech-test-playback");
@@ -195,7 +197,8 @@ impl Speech {
         }
         // The device's voices take neither.
         if !self.reads_with_system() {
-            rows.extend(self.playback_option_rows(shared, prefs, active, layers, access));
+            let own = device.borrow();
+            rows.extend(self.playback_option_rows(device, &own, active, layers, access));
         }
 
         let card = col()

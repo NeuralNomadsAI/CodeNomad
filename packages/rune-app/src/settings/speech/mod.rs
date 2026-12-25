@@ -70,7 +70,7 @@ pub(super) enum Card {
 #[derive(Default)]
 pub(super) struct Speech {
     owner: Option<String>,
-    binding_epoch: Option<u64>,
+    binding_epoch: Option<(usize, u64)>,
     cap_state: CapState,
     cached_caps: Option<SpeechCapabilities>,
     cap_error: bool,
@@ -211,7 +211,7 @@ impl Speech {
             .as_ref()
             .filter(|_| prefs.can_retry())
             .map(|b| b.client_id.as_str());
-        let epoch = prefs.binding_epoch();
+        let epoch = prefs.binding_identity();
         if owner != self.owner.as_deref() {
             match owner {
                 None => {

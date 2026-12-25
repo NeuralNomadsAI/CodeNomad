@@ -30,10 +30,9 @@ impl Remote {
             && self
                 .active_backend(&prefs)
                 .is_some_and(|backend| self.matches_backend(&prefs, backend));
-        let approval_available = is_local
-            && prefs.can_retry()
+        let approval_available = prefs.can_retry()
             && !prefs.transport_lost()
-            && prefs.device_approval.available();
+            && approval::shown(self, &prefs).available();
         let control = |label: &str, primary: bool, extra_disabled: bool, action: Action| {
             let shared = shared.clone();
             let cancel_start = starting && matches!(action, Action::Stop);
@@ -84,6 +83,8 @@ impl Remote {
                     if let Some(wake) = &prefs.main_wake {
                         wake();
                     }
+                } else if !is_local && let Some(state) = approval_access(s) {
+                    state.approval.invalidate();
                 }
                 let prefs = refresh_shared.borrow();
                 let Some(state) = access(s) else {
@@ -230,7 +231,7 @@ impl Remote {
 
                 let mut origins: Vec<_> =
                     status.direct_origins.iter().map(String::as_str).collect();
-                if is_local && let Some(recommended) = self.direct.recommended_origin() {
+                if let Some(recommended) = self.direct.recommended_origin() {
                     origins.sort_by_key(|origin| *origin != recommended);
                 }
                 if let Some(origin) = self.selected_direct_origin(status) {
@@ -326,7 +327,7 @@ impl Remote {
                             "shield-check",
                             t("remoteControl.devices.title"),
                         ));
-                if is_local && !prefs.device_approval.is_saved_server() {
+                if !approval::shown(self, &prefs).is_saved_server() {
                     list =
                         list.children(approval::inline_view(self, shared, approval_access, edit));
                 }
@@ -426,13 +427,11 @@ impl Remote {
             }))
             .children(devices_card)
             .children(
-                (is_local && (!has_devices_card || prefs.device_approval.is_saved_server()))
+                (!has_devices_card || approval::shown(self, &prefs).is_saved_server())
                     .then(|| approval::view(self, shared, approval_access, edit))
                     .flatten(),
             )
-            .children(
-                (is_local && available).then(|| self.direct.view(shared, available, access, edit)),
-            )
+            .children(available.then(|| self.direct.view(shared, available, access, edit)))
     }
 
     /// Settings -> Chat: the Telegram, Discord and Slack cards of the selected server, or the

@@ -14,7 +14,8 @@ pub(super) use render::view;
 mod tests;
 
 use super::{
-    info, notification_settings, opencode,
+    info, notification_settings,
+    opencode::{self, remote::ServerPicker},
     preferences::{Owner, Preferences},
     providers, remote, render_with,
     responsive::{NarrowState, Section},
@@ -71,6 +72,8 @@ pub(crate) struct Window {
     pub(super) providers: Box<providers::Catalog>,
     missions: Box<super::missions::Missions>,
     speech: Box<super::speech::Speech>,
+    /// The picker of the pages without a server of their own.
+    server_settings: Box<super::tab_server::ServerSettings>,
     servers: Box<super::servers::Servers>,
     sidecars: Box<super::sidecars::SideCarsSection>,
     data_profiles: Box<super::data_profiles::DataProfiles>,
