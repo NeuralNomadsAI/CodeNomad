@@ -68,12 +68,12 @@ export function useVoiceConversation(options: VoiceConversationOptions): VoiceCo
         options.instanceId,
         // onStateChange
         (newState) => {
+          // The server may still report on the reply that pausing cancelled
+          if (voiceConversationStore.state() === "paused") return
           // Map RealtimeVoiceState to our VoiceConversationState
           switch (newState) {
             case "idle":
-              if (voiceConversationStore.state() !== "paused") {
-                voiceConversationStore.setState("idle")
-              }
+              voiceConversationStore.setState("idle")
               break
             case "connected":
               // Agent done speaking — listening will re-trigger via playback callback
@@ -154,12 +154,8 @@ export function useVoiceConversation(options: VoiceConversationOptions): VoiceCo
   // ── Pause / Resume / Stop ──
 
   function pauseConversation() {
-    if (voiceConversationStore.state() === "speaking" && client) {
-      // Interrupt agent mid-speech
-      client.cancelResponse()
-      clearAudioQueue()
-    }
     voiceConversationStore.setState("paused")
+    client?.pause()
   }
 
   function resumeConversation() {

@@ -54,3 +54,14 @@ describe("tokidapp socket with the ultron engine", () => {
     expect(ws.sent.at(-1).type).toBe("voice_stream_complete")
   })
 })
+
+test("on the web app's voice socket, cancel stops ultron", async () => {
+  const { attachVoiceSocket } = await import("../routes/tokidapp-voice-socket")
+  const ws = new FakeSocket()
+  attachVoiceSocket(ws as any, "user-1")
+  setActiveVoiceEngine("voice_user-1", "ultron")
+  ultron.stop.mockClear()
+  ws.emit("message", JSON.stringify({ type: "cancel" }), false)
+  expect(ultron.stop).toHaveBeenCalledTimes(1)
+  expect(ws.sent.at(-1).type).toBe("voice_cancelled")
+})

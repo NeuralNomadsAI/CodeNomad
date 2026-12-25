@@ -101,6 +101,7 @@ export async function startPCM16Capture(
 
 let audioQueue: Float32Array[] = []
 let isPlaying = false
+let playingSource: AudioBufferSourceNode | null = null
 let audioCtx: AudioContext | null = null
 let onPlaybackQueueEmpty: (() => void) | null = null
 
@@ -130,7 +131,12 @@ async function scheduleNextChunk() {
 
   isPlaying = true
   const ctx = await ensureAudioContext()
-  const data = audioQueue.shift()!
+  const data = audioQueue.shift()
+  // The queue was cleared while the audio device was opening
+  if (!data) {
+    isPlaying = false
+    return
+  }
 
   const buffer = ctx.createBuffer(1, data.length, SAMPLE_RATE)
   buffer.getChannelData(0).set(data)
@@ -139,6 +145,7 @@ async function scheduleNextChunk() {
   source.buffer = buffer
   source.connect(ctx.destination)
   source.onended = () => scheduleNextChunk()
+  playingSource = source
   source.start()
 }
 
@@ -147,9 +154,15 @@ export function setOnPlaybackQueueEmpty(callback: (() => void) | null) {
   onPlaybackQueueEmpty = callback
 }
 
+/** Drop what is still to be played and fall silent at once. The queue-empty callback is not called. */
 export function clearAudioQueue() {
   audioQueue = []
   isPlaying = false
+  if (playingSource) {
+    playingSource.onended = null
+    playingSource.stop()
+    playingSource = null
+  }
 }
 
 // ── Format Conversion ────────────────────────────────────────
@@ -199,6 +212,9 @@ export class RealtimeVoiceClient {
   private onError: (message: string) => void
   private isRecording = false
   private voiceReady = false
+  /** Whether the microphone should be on once the server is ready. */
+  private wantsCapture = false
+  private paused = false
   private voiceReadyTimeout: ReturnType<typeof setTimeout> | null = null
   private activeEngine: RealtimeVoiceEngine | null = null
   private lastFallbackNotice: string | null = null
@@ -300,8 +316,8 @@ export class RealtimeVoiceClient {
               clearTimeout(this.voiceReadyTimeout)
               this.voiceReadyTimeout = null
             }
-            // A greeting that is already playing has stopped the recording; it goes on after that
-            if (this.isRecording) this.startCapture()
+            // Not if paused meanwhile, or while a greeting is already playing; recording goes on after that
+            if (this.wantsCapture) this.startCapture()
             break
           case "voice_fallback":
             this.activeEngine = typeof msg.to === "string" ? (msg.to as RealtimeVoiceEngine) : this.activeEngine
@@ -319,6 +335,8 @@ export class RealtimeVoiceClient {
             }
             break
           case "audio":
+            // The rest of a reply that was cancelled
+            if (this.paused) break
             enqueueAudioChunk(msg.data)
             this.onStateChange("speaking")
             break
@@ -371,6 +389,8 @@ export class RealtimeVoiceClient {
   }
 
   async startRecording(): Promise<void> {
+    this.wantsCapture = true
+    this.paused = false
     if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
       try {
         await this.connect()
@@ -381,6 +401,8 @@ export class RealtimeVoiceClient {
     }
 
     if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return
+    // Paused or stopped while connecting
+    if (!this.wantsCapture) return
 
     this.isRecording = true
     this.voiceReady = false
@@ -413,12 +435,18 @@ export class RealtimeVoiceClient {
   private async startCapture(): Promise<void> {
     if (this.capture) return
     try {
-      this.capture = await startPCM16Capture((base64) => {
+      const capture = await startPCM16Capture((base64) => {
         if (this.ws && this.ws.readyState === WebSocket.OPEN) {
           this.ws.send(JSON.stringify({ type: "audio", data: base64 }))
         }
         // Deepgram tells from the silence that a sentence has ended
       }, { dropSilence: this.engine !== "deepgram" })
+      // Paused, or started twice, while the microphone was opening
+      if (!this.wantsCapture || this.capture) {
+        capture.stop()
+        return
+      }
+      this.capture = capture
       this.onStateChange("recording")
     } catch {
       this.isRecording = false
@@ -439,6 +467,7 @@ export class RealtimeVoiceClient {
   }
 
   private cleanupCapture(): void {
+    this.wantsCapture = false
     if (this.capture) {
       this.capture.stop()
       this.capture = null
@@ -450,6 +479,14 @@ export class RealtimeVoiceClient {
     if (this.ws && this.ws.readyState === WebSocket.OPEN) {
       this.ws.send(JSON.stringify(msg))
     }
+  }
+
+  /** Microphone off and assistant silent until startRecording(); the connection stays open. */
+  pause(): void {
+    this.paused = true
+    this.cleanupCapture()
+    this.isRecording = false
+    this.cancelResponse()
   }
 
   /** Cancel the current agent response mid-speech and re-enter listening mode */

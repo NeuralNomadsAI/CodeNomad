@@ -19,7 +19,7 @@ import type { SocketContext } from "./socket-workspace-messages"
 
 const voiceSockets = new Map<string, VoiceRealtimeSocket>()
 
-function attachVoiceSocket(ws: WebSocket, userId: string) {
+export function attachVoiceSocket(ws: WebSocket, userId: string) {
   const sessionId = `voice_${userId}`
   // authenticateVoiceUpgrade lets nobody else in
   const isOwner = true
@@ -83,22 +83,8 @@ function attachVoiceSocket(ws: WebSocket, userId: string) {
       }
 
       if (msg.type === "cancel") {
-        // Cancel the in-progress response on the active engine
-        if (getActiveVoiceEngine(sessionId) === "deepgram") {
-          const dgSession = getDeepgramSession(sessionId)
-          if (dgSession?.connected && dgSession.responseInProgress) {
-            dgSession.responseInProgress = false
-          }
-        } else {
-          const sess = getRealtimeSession(sessionId)
-          if (sess?.connected && sess.responseInProgress) {
-            sess.ws.send(JSON.stringify({ type: "response.cancel" }))
-            sess.responseInProgress = false
-            // Drain queued responses
-            const next = sess.pendingResponseQueue.shift()
-            if (next) next()
-          }
-        }
+        interruptVoiceResponse(sessionId)
+        clearAudioBuffer(sessionId)
         socketRef.send(JSON.stringify({ type: "voice_cancelled" }))
         return
       }
