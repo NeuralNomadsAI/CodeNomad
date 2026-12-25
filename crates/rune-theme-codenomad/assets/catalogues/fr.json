@@ -3256,7 +3256,7 @@
   "settings.speech.device.api": "Fournisseur API",
   "settings.speech.device.busy": "La configuration vocale est occupée. Réessayez après l’opération en cours.",
   "settings.speech.device.cancel": "Annuler l’activation de Hex",
-  "settings.speech.device.chooseLocal": "Choisissez un moteur dans Préférences → Voix → Dictée de l’application locale.",
+  "settings.speech.device.chooseLocal": "Choisissez un moteur dans Paramètres → Voix → Dictée de l’application locale.",
   "settings.speech.device.component.engine": "Moteur Hex",
   "settings.speech.device.component.model": "Modèle vocal Parakeet",
   "settings.speech.device.component.vad": "Modèle de détection vocale Silero",
