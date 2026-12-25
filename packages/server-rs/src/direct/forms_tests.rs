@@ -1,9 +1,10 @@
 use super::{
+    form_chat::{self, Chat},
     forms,
     model::{DirectThread, FormStatus, MAX_STORE_BYTES},
     tests::{FakeOpenCodeState, call_route, fixture},
 };
-use crate::{Shared, auth::Principal, direct::voice::DirectTool};
+use crate::{Shared, auth::Principal, direct::voice::DirectTool, settings::Kind};
 use axum::http::{Method, StatusCode as Status};
 use serde_json::{Value, json};
 use std::time::Duration;
@@ -74,6 +75,21 @@ async fn a_native_question_is_answered_once_under_its_own_form() {
     let (code, _) = call_route(&app, Method::POST, &reply, principal, None, Some(answer.clone())).await;
     assert_eq!(code, Status::CONFLICT);
     assert_eq!(fake.form_calls.lock().unwrap().as_slice(), &[(Method::POST, "form_1".to_owned(), answer)]);
+    server.abort();
+}
+
+#[tokio::test]
+async fn a_messenger_form_is_drawn_in_the_language_saved_in_the_app() {
+    let (app, fake, _dir, server) = fixture().await;
+    observe(&app, &ask(&fake, "form_language"));
+    let thread = thread_where(&app, |t| status(t, "form_language") == Some(FormStatus::Pending)).await;
+    let form = thread.messages[0].form.as_ref().unwrap();
+    let chat = Chat { name: "telegram", text_limit: 4096 };
+    for (locale, skip) in [("fr", "Passer"), ("unknown", "Skip")] {
+        app.settings.patch(Kind::Config, "ui", &json!({ "settings": { "locale": locale } })).ok().unwrap();
+        let screen = form_chat::screen(&app, chat, &thread, form);
+        assert_eq!(screen.buttons.last().unwrap().label, skip);
+    }
     server.abort();
 }
 

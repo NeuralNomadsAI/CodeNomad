@@ -19,7 +19,10 @@ use super::{
 };
 use crate::{
     Shared,
-    direct::model::{DeliveryStatus, DirectMessage, DirectThread, MessageKind, Sender},
+    direct::{
+        bridge_text,
+        model::{DeliveryStatus, Sender},
+    },
 };
 
 pub(super) const CALLBACK_PREFIX: &str = "c:";
@@ -120,7 +123,7 @@ async fn mirror_direct_message(app: &Shared, thread_id: &str, message_id: &str, 
         return;
     }
 
-    let content = format_outbound_text(&thread, message);
+    let content = truncate_chars(&bridge_text::mirrored(app, &thread, message), DISCORD_TEXT_CHAR_LIMIT);
     let max_buttons = DISCORD_MAX_BUTTON_ROWS * DISCORD_BUTTONS_PER_ROW;
     let mut callbacks = Vec::new();
     let mut buttons = Vec::new();
@@ -189,16 +192,6 @@ async fn mirror_direct_message(app: &Shared, thread_id: &str, message_id: &str, 
             app.discord.set_last_error_for_epoch(target.epoch, Some(err.summary()));
         }
     }
-}
-
-fn format_outbound_text(thread: &DirectThread, message: &DirectMessage) -> String {
-    let header = match (message.sender, message.kind) {
-        (Sender::User, _) => format!("[{} · You]", thread.title),
-        (Sender::Agent, MessageKind::Question) => format!("[{} · Question]", thread.title),
-        (Sender::Agent, MessageKind::Decision) => format!("[{} · Decision]", thread.title),
-        (Sender::Agent, _) => format!("[{}]", thread.title),
-    };
-    truncate_chars(&format!("{header}\n{}", message.readable_text()), DISCORD_TEXT_CHAR_LIMIT)
 }
 
 fn backoff_duration(consecutive_errors: usize) -> Duration {

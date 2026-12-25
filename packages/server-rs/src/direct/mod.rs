@@ -1,6 +1,7 @@
 //! Direct channel (`Fil direct`, `dev-docs/DIRECT_CHANNEL.md`): short human-facing threads
 //! bound to canonical OpenCode session identities with idempotent round-trip delivery.
 pub mod bridge_common;
+pub(crate) mod bridge_text;
 #[cfg(test)]
 mod closed_window_tests;
 pub(crate) mod delivery;

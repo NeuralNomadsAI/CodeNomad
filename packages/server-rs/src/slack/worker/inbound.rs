@@ -8,6 +8,7 @@ use super::{emit_status_updated, forms};
 use crate::{
     Shared,
     direct::{
+        bridge_text,
         form_chat::latest_unanswered_question,
         model::{DeliveryStatus, MAX_TEXT_CHARS, Sender, sanitize_text},
         store::ReplyInput,
@@ -136,7 +137,7 @@ async fn handle_im_message(
                     PostMessageParams {
                         channel_id: &channel_id,
                         thread_ts: thread_ts.as_deref(),
-                        text: "Paired with CodeNomad Direct channel.",
+                        text: bridge_text::text(app, "bridges.paired"),
                         buttons: &[],
                     },
                     test_base.as_deref(),
@@ -151,7 +152,7 @@ async fn handle_im_message(
                     PostMessageParams {
                         channel_id: &channel_id,
                         thread_ts: thread_ts.as_deref(),
-                        text: "Pairing limit reached. Unpair an existing Slack DM in CodeNomad first.",
+                        text: bridge_text::text(app, "bridges.pairingLimit"),
                         buttons: &[],
                     },
                     test_base.as_deref(),
@@ -182,7 +183,7 @@ async fn handle_im_message(
                 PostMessageParams {
                     channel_id: &channel_id,
                     thread_ts: thread_ts.as_deref(),
-                    text: "Unpaired from CodeNomad Direct channel.",
+                    text: bridge_text::text(app, "bridges.unpaired"),
                     buttons: &[],
                 },
                 test_base.as_deref(),
@@ -193,7 +194,7 @@ async fn handle_im_message(
         return;
     }
     if is_threads_command(trimmed) {
-        let summary = format_thread_list(app);
+        let summary = truncate_chars(&bridge_text::thread_list(app), SLACK_TEXT_CHAR_LIMIT);
         let _ = api::post_message(
             &snap.bot_token,
             PostMessageParams {
@@ -227,7 +228,7 @@ async fn handle_im_message(
                 PostMessageParams {
                     channel_id: &channel_id,
                     thread_ts: thread_ts.as_deref(),
-                    text: "Reply inside the agent's Slack thread so your answer reaches the right Direct thread.",
+                    text: bridge_text::text(app, "bridges.replyInSlackThread"),
                     buttons: &[],
                 },
                 test_base.as_deref(),
@@ -256,7 +257,7 @@ async fn handle_im_message(
             PostMessageParams {
                 channel_id: &channel_id,
                 thread_ts: thread_ts.as_deref(),
-                text: "Message is empty or exceeds the maximum reply length.",
+                text: bridge_text::text(app, "bridges.badLength"),
                 buttons: &[],
             },
             test_base.as_deref(),
@@ -284,7 +285,7 @@ async fn handle_im_message(
                     PostMessageParams {
                         channel_id: &channel_id,
                         thread_ts: thread_ts.as_deref(),
-                        text: "Could not deliver reply to the session. Check CodeNomad and try again.",
+                        text: bridge_text::text(app, "bridges.notDelivered"),
                         buttons: &[],
                     },
                     test_base.as_deref(),
@@ -299,7 +300,7 @@ async fn handle_im_message(
                 PostMessageParams {
                     channel_id: &channel_id,
                     thread_ts: thread_ts.as_deref(),
-                    text: "Could not deliver reply to the thread.",
+                    text: bridge_text::text(app, "bridges.notAccepted"),
                     buttons: &[],
                 },
                 test_base.as_deref(),
@@ -418,29 +419,4 @@ fn verify_unique_active_target(
         .map(|s| s.id.as_str())
         .collect();
     if matching.len() == 1 && matching[0] == expected_tid { route } else { InboundRoute::Ambiguous }
-}
-
-fn format_thread_list(app: &Shared) -> String {
-    let Ok(threads) = app.direct.list_summaries() else {
-        return "Direct threads are unavailable.".to_owned();
-    };
-    if threads.is_empty() {
-        return "No active Direct threads.".to_owned();
-    }
-    let mut lines = vec!["Direct threads:".to_owned()];
-    for t in threads.iter().take(20) {
-        let marker = if t.needs_reply {
-            "[needs reply]"
-        } else if t.unread_count > 0 {
-            "[unread]"
-        } else {
-            ""
-        };
-        if marker.is_empty() {
-            lines.push(format!("- {}", t.title));
-        } else {
-            lines.push(format!("- {} {marker}", t.title));
-        }
-    }
-    truncate_chars(&lines.join("\n"), SLACK_TEXT_CHAR_LIMIT)
 }

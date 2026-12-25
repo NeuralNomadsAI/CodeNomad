@@ -81,7 +81,7 @@ Choisissez **Ouvrir Slack Apps** et créez une application avec le Socket Mode a
 
 Répondez au message de l’agent ou touchez ses boutons. Si le bot ne sait pas de quel fil vous parlez, répondez à l’un de ses messages (dans Slack, à l’intérieur du fil de l’agent). Les bots n’acceptent que du texte.
 
-Un formulaire est posé une question à la fois. Pour taper votre propre réponse, répondez au message de la question, ou choisissez **Other answer…** puis envoyez votre réponse. Certains formulaires, par exemple avec des champs conditionnels, doivent être remplis dans CodeNomad. Les permissions et les décisions de Mission qui vous attendent ne se traitent que dans CodeNomad.
+Un formulaire est posé une question à la fois. Pour taper votre propre réponse, répondez au message de la question, ou choisissez **Autre réponse…** puis envoyez votre réponse. Certains formulaires, par exemple avec des champs conditionnels, doivent être remplis dans CodeNomad. Les permissions et les décisions de Mission qui vous attendent ne se traitent que dans CodeNomad.
 
 ### Détails et limites {#chat-limits}
 

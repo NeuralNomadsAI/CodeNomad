@@ -1,7 +1,11 @@
+use serde_json::{Map, Value};
+use std::{fs, path::Path};
+
 fn main() {
     println!("cargo::rerun-if-env-changed=CNRS_BUILD_VERSION");
     println!("cargo::rerun-if-env-changed=TAURI_UPDATER_PUBKEY");
     pairing_page();
+    bridge_texts();
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         build_login_launcher();
         // The runtime works on the main thread, where a debug build needs more than the 1 MiB of Windows.
@@ -11,36 +15,62 @@ fn main() {
     }
 }
 
-fn pairing_page() {
-    use serde_json::{Map, Value};
-    use std::{fs, path::Path};
+fn read(path: impl AsRef<Path>) -> String {
+    let path = path.as_ref();
+    println!("cargo::rerun-if-changed={}", path.display());
+    fs::read_to_string(path).unwrap_or_else(|error| panic!("{}: {error}", path.display()))
+}
 
-    fn read(path: impl AsRef<Path>) -> String {
-        let path = path.as_ref();
-        println!("cargo::rerun-if-changed={}", path.display());
-        fs::read_to_string(path).unwrap_or_else(|error| panic!("{}: {error}", path.display()))
-    }
+fn write_out(name: &str, contents: String) {
+    fs::write(Path::new(&std::env::var_os("OUT_DIR").unwrap()).join(name), contents).unwrap();
+}
 
-    let catalogue = Path::new("../../crates/rune-theme-codenomad/assets");
+const CATALOGUE: &str = "../../crates/rune-theme-codenomad/assets";
+
+/// Each locale's text direction and `keys` (name, catalogue key). A missing message fails the build.
+fn localized(keys: &[(&str, &str)]) -> Map<String, Value> {
+    let catalogue = Path::new(CATALOGUE);
     let index: Value = serde_json::from_str(&read(catalogue.join("catalogues.json"))).unwrap();
-    let scripts = Path::new("../../scripts/rune");
-    let keys: Map<String, Value> = serde_json::from_str(&read(scripts.join("web-pair-keys.json"))).unwrap();
     let mut messages = Map::new();
     for locale in index["locales"].as_array().unwrap().iter().map(|locale| locale.as_str().unwrap()) {
         let strings: Value = serde_json::from_str(&read(catalogue.join(format!("catalogues/{locale}.json")))).unwrap();
-        let mut localized = Map::new();
-        localized.insert("direction".into(), index["directions"][locale].clone());
-        for (name, key) in &keys {
-            let key = key.as_str().unwrap();
-            let value = strings[key].as_str().unwrap_or_else(|| panic!("Missing {locale} message {key}"));
-            localized.insert(name.clone(), Value::String(value.to_owned()));
+        let mut entry = Map::new();
+        entry.insert("direction".into(), index["directions"][locale].clone());
+        for (name, key) in keys {
+            let value = strings[*key].as_str().unwrap_or_else(|| panic!("Missing {locale} message {key}"));
+            entry.insert((*name).to_owned(), Value::String(value.to_owned()));
         }
-        messages.insert(locale.to_owned(), Value::Object(localized));
+        messages.insert(locale.to_owned(), Value::Object(entry));
     }
+    messages
+}
+
+fn pairing_page() {
+    let scripts = Path::new("../../scripts/rune");
+    let keys: Map<String, Value> = serde_json::from_str(&read(scripts.join("web-pair-keys.json"))).unwrap();
+    let keys: Vec<_> = keys.iter().map(|(name, key)| (name.as_str(), key.as_str().unwrap())).collect();
     let script = read(scripts.join("web-pair.mjs"))
-        .replace("__RUNE_WEB_PAIR_MESSAGES__", &Value::Object(messages).to_string().replace('<', "\\u003c"));
+        .replace("__RUNE_WEB_PAIR_MESSAGES__", &Value::Object(localized(&keys)).to_string().replace('<', "\\u003c"));
     let html = read("src/auth/pages/remote-pair.html").replace("<!--PAIR_SCRIPT-->", &script);
-    fs::write(Path::new(&std::env::var_os("OUT_DIR").unwrap()).join("remote-pair.html"), html).unwrap();
+    write_out("remote-pair.html", html);
+}
+
+/// The messenger bridges' texts: every `bridges.` message and the app's own ones they reuse.
+fn bridge_texts() {
+    const REUSED: [&str; 7] = [
+        "direct.badge.decision",
+        "direct.badge.question",
+        "direct.reply.send",
+        "messageItem.speaker.you",
+        "rune.no",
+        "rune.yes",
+        "sidecars.back",
+    ];
+    let english: Map<String, Value> =
+        serde_json::from_str(&read(Path::new(CATALOGUE).join("catalogues/en.json"))).unwrap();
+    let own = english.keys().map(String::as_str).filter(|key| key.starts_with("bridges."));
+    let keys: Vec<_> = own.chain(REUSED).map(|key| (key, key)).collect();
+    write_out("bridge-texts.json", Value::Object(localized(&keys)).to_string());
 }
 
 fn build_login_launcher() {

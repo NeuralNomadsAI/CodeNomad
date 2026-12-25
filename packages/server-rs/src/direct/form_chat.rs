@@ -6,6 +6,7 @@ use axum::http::StatusCode as Status;
 use serde_json::{Value, json};
 
 use super::{
+    bridge_text::{self, Texts},
     form_drafts::Draft,
     forms,
     model::{DirectMessage, DirectThread, FormCard, FormStatus, Sender},
@@ -16,7 +17,6 @@ use crate::{Shared, auth::Principal};
 const MAX_OPTIONS: usize = 21;
 /// Telegram's limit for the notice of a button.
 const MAX_NOTICE: usize = 200;
-const OPEN_APP: &str = "Open CodeNomad to answer.";
 
 #[derive(Clone, Copy)]
 pub(crate) struct Chat {
@@ -55,7 +55,7 @@ enum Next {
 }
 
 pub(crate) fn screen(app: &Shared, chat: Chat, thread: &DirectThread, form: &FormCard) -> Screen {
-    draw(chat, thread, form, &app.direct.form_drafts.get(chat.name, form))
+    draw(chat, bridge_text::current(app), thread, form, &app.direct.form_drafts.get(chat.name, form))
 }
 
 pub(crate) async fn press(
@@ -133,7 +133,8 @@ async fn turn(
     form: &FormCard,
     input: &Input<'_>,
 ) -> Turn {
-    const CLOSED: &str = "This question is already closed.";
+    let texts = bridge_text::current(app);
+    let closed = texts.get("bridges.form.closed");
     let before = app.direct.form_drafts.get(chat.name, form);
     let done = |screen, notice: Option<&str>| Turn {
         screen,
@@ -141,27 +142,28 @@ async fn turn(
         before: before.clone(),
     };
     if form.status != FormStatus::Pending {
-        return done(Some(draw(chat, thread, form, &before)), Some(CLOSED));
+        return done(Some(draw(chat, texts, thread, form, &before)), Some(closed));
     }
     if !supported(form) {
-        return done(None, Some(OPEN_APP));
+        return done(None, Some(texts.get("bridges.form.openApp")));
     }
     let mut draft = before.clone();
     match advance(&form.fields, &mut draft, input) {
         Next::Show(notice) => {
-            let screen = draw(chat, thread, form, &draft);
+            let screen = draw(chat, texts, thread, form, &draft);
             save(app, chat, form, draft);
-            done(Some(screen), notice)
+            done(Some(screen), notice.map(|key| texts.get(key)))
         }
         // Until OpenCode takes the answer, the last question stays open.
         Next::Submit => {
             let answer = Value::Object(draft.values);
             match forms::respond(app, principal, &thread.id, &form.id, Some(answer)).await {
                 Ok(_) => done(None, None),
-                Err((Status::CONFLICT, _)) => done(None, Some(CLOSED)),
+                Err((Status::CONFLICT, _)) => done(None, Some(closed)),
                 Err((_, body)) => {
-                    let reason = body.0["error"].as_str().unwrap_or("Try again.");
-                    done(Some(draw(chat, thread, form, &before)), Some(&format!("Answer not sent. {reason}")))
+                    let reason = body.0["error"].as_str().unwrap_or_else(|| texts.get("bridges.form.tryAgain"));
+                    let notice = texts.format("bridges.form.notSent", &[("reason", reason)]);
+                    done(Some(draw(chat, texts, thread, form, &before)), Some(&notice))
                 }
             }
         }
@@ -177,14 +179,14 @@ fn advance(fields: &[Value], draft: &mut Draft, input: &Input<'_>) -> Next {
     match input {
         Input::Text(text) => {
             if !choices.is_empty() && field["custom"] != true {
-                return Next::Show(Some("Choose one of the options."));
+                return Next::Show(Some("bridges.form.chooseOne"));
             }
             let value = match field["type"].as_str() {
                 Some("integer") => text.parse::<i64>().map(Value::from).ok(),
                 Some("number") => text.parse::<f64>().ok().and_then(serde_json::Number::from_f64).map(Value::Number),
                 _ => Some(json!(text)),
             };
-            let Some(value) = value else { return Next::Show(Some("Send a number.")) };
+            let Some(value) = value else { return Next::Show(Some("bridges.form.sendNumber")) };
             draft.typing = false;
             if many {
                 let items = draft.values.entry(key).or_insert_with(|| json!([]));
@@ -215,7 +217,7 @@ fn advance(fields: &[Value], draft: &mut Draft, input: &Input<'_>) -> Next {
                 }
                 "n" => {
                     if !draft.values.contains_key(&key) {
-                        return Next::Show(Some("Choose at least one option."));
+                        return Next::Show(Some("bridges.form.chooseAtLeastOne"));
                     }
                 }
                 _ => {
@@ -259,10 +261,19 @@ fn supported(form: &FormCard) -> bool {
         })
 }
 
+/// `options` as shown: the labels of a yes/no question are ours, named by their message.
+fn shown_options(texts: Texts, field: &Value) -> Vec<(Value, String, String)> {
+    let mut rows = options(field);
+    if field["type"] == "boolean" {
+        rows.iter_mut().for_each(|row| row.1 = texts.get(&row.1).to_owned());
+    }
+    rows
+}
+
 /// `(value, label, description)` of each choice.
 fn options(field: &Value) -> Vec<(Value, String, String)> {
     if field["type"] == "boolean" {
-        return vec![(json!(true), "Yes".into(), String::new()), (json!(false), "No".into(), String::new())];
+        return vec![(json!(true), "rune.yes".into(), String::new()), (json!(false), "rune.no".into(), String::new())];
     }
     let rows = field["options"].as_array().into_iter().flatten();
     rows.filter_map(|row| {
@@ -273,12 +284,13 @@ fn options(field: &Value) -> Vec<(Value, String, String)> {
     .collect()
 }
 
-fn draw(chat: Chat, thread: &DirectThread, form: &FormCard, draft: &Draft) -> Screen {
+fn draw(chat: Chat, texts: Texts, thread: &DirectThread, form: &FormCard, draft: &Draft) -> Screen {
+    let label = texts.get("direct.badge.question");
     let header = match form.status {
         FormStatus::Pending if form.fields.len() > 1 && supported(form) => {
-            format!("[{} · Question {}/{}]", thread.title, draft.step + 1, form.fields.len())
+            format!("[{} · {label} {}/{}]", thread.title, draft.step + 1, form.fields.len())
         }
-        _ => format!("[{} · Question]", thread.title),
+        _ => format!("[{} · {label}]", thread.title),
     };
     let compose = |body: &str, tail: &str| {
         let spare = chat.text_limit.saturating_sub(units(&header) + units(tail) + 4);
@@ -296,22 +308,22 @@ fn draw(chat: Chat, thread: &DirectThread, form: &FormCard, draft: &Draft) -> Sc
             .fields
             .iter()
             .filter(|field| field["hidden"] != true)
-            .filter_map(|field| chosen(field, form.answer.as_ref()?.get(field["key"].as_str()?)))
+            .filter_map(|field| chosen(texts, field, form.answer.as_ref()?.get(field["key"].as_str()?)))
             .collect();
         let tail = match form.status {
-            FormStatus::Cancelled => "No answer.".to_owned(),
-            _ if answers.is_empty() => "Answered.".to_owned(),
+            FormStatus::Cancelled => texts.get("bridges.form.noAnswer").to_owned(),
+            _ if answers.is_empty() => texts.get("bridges.form.answered").to_owned(),
             _ => clip(&answers.join("\n"), chat.text_limit / 2),
         };
         return still(compose(&body.join("\n"), &tail));
     }
     if !supported(form) {
         let body: Vec<String> = form.fields.iter().filter(|f| f["hidden"] != true).map(question).collect();
-        return still(compose(&body.join("\n"), OPEN_APP));
+        return still(compose(&body.join("\n"), texts.get("bridges.form.openApp")));
     }
 
     let field = &form.fields[draft.step];
-    let (choices, many) = (options(field), field["type"] == "multiselect");
+    let (choices, many) = (shown_options(texts, field), field["type"] == "multiselect");
     let value = field["key"].as_str().and_then(|key| draft.values.get(key));
     let mut body = question(field);
     for (_, label, description) in &choices {
@@ -320,9 +332,10 @@ fn draw(chat: Chat, thread: &DirectThread, form: &FormCard, draft: &Draft) -> Sc
             body.push_str(&format!(": {}", description.trim()));
         }
     }
-    let mut tail: Vec<String> = chosen(field, value).map(|text| clip(&text, chat.text_limit / 2)).into_iter().collect();
+    let mut tail: Vec<String> =
+        chosen(texts, field, value).map(|text| clip(&text, chat.text_limit / 2)).into_iter().collect();
     if choices.is_empty() || draft.typing {
-        tail.push("Send your answer as a message.".to_owned());
+        tail.push(texts.get("bridges.form.sendAsMessage").to_owned());
     }
 
     let mut buttons = Vec::new();
@@ -332,16 +345,17 @@ fn draw(chat: Chat, thread: &DirectThread, form: &FormCard, draft: &Draft) -> Sc
         add(if picked { format!("✓ {label}") } else { label.clone() }, &format!("o{index}"));
     }
     if !choices.is_empty() && field["custom"] == true {
-        add("Other answer…".to_owned(), "w");
+        add(texts.get("bridges.form.otherAnswer").to_owned(), "w");
     }
     if many {
-        add(if draft.step + 1 == form.fields.len() { "Send" } else { "Next" }.to_owned(), "n");
+        let last = draft.step + 1 == form.fields.len();
+        add(texts.get(if last { "direct.reply.send" } else { "bridges.form.next" }).to_owned(), "n");
     }
     if field["required"] != true {
-        add("Skip".to_owned(), "s");
+        add(texts.get("bridges.form.skip").to_owned(), "s");
     }
     if draft.step > 0 {
-        add("Back".to_owned(), "b");
+        add(texts.get("sidecars.back").to_owned(), "b");
     }
     Screen { text: compose(&body, &tail.join("\n")), buttons }
 }
@@ -351,8 +365,8 @@ fn question(field: &Value) -> String {
     text("description").or_else(|| text("title")).unwrap_or("?").to_owned()
 }
 
-fn chosen(field: &Value, value: Option<&Value>) -> Option<String> {
-    let choices = options(field);
+fn chosen(texts: Texts, field: &Value, value: Option<&Value>) -> Option<String> {
+    let choices = shown_options(texts, field);
     let label = |value: &Value| match choices.iter().find(|(option, _, _)| option == value) {
         Some((_, label, _)) => label.clone(),
         None => value.as_str().map_or_else(|| value.to_string(), str::to_owned),

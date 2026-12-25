@@ -21,7 +21,10 @@ use super::{
 };
 use crate::{
     Shared,
-    direct::model::{DeliveryStatus, DirectMessage, DirectThread, MessageKind, Sender},
+    direct::{
+        bridge_text,
+        model::{DeliveryStatus, Sender},
+    },
 };
 
 const BACKOFF_SECS: &[u64] = &[1, 2, 5, 15, 30];
@@ -114,7 +117,7 @@ async fn mirror_direct_message(app: &Shared, thread_id: &str, message_id: &str, 
         return;
     }
 
-    let text = format_outbound_text(&thread, message);
+    let text = truncate_chars(&bridge_text::mirrored(app, &thread, message), SLACK_TEXT_CHAR_LIMIT);
     let mut callbacks = Vec::new();
     let mut buttons = Vec::new();
     if message.sender == Sender::Agent && message.kind.expects_reply() && !message.choices.is_empty() {
@@ -182,16 +185,6 @@ async fn mirror_direct_message(app: &Shared, thread_id: &str, message_id: &str, 
             }
         }
     }
-}
-
-fn format_outbound_text(thread: &DirectThread, message: &DirectMessage) -> String {
-    let header = match (message.sender, message.kind) {
-        (Sender::User, _) => format!("[{} · You]", thread.title),
-        (Sender::Agent, MessageKind::Question) => format!("[{} · Question]", thread.title),
-        (Sender::Agent, MessageKind::Decision) => format!("[{} · Decision]", thread.title),
-        (Sender::Agent, _) => format!("[{}]", thread.title),
-    };
-    truncate_chars(&format!("{header}\n{}", message.readable_text()), SLACK_TEXT_CHAR_LIMIT)
 }
 
 async fn socket_loop(
