@@ -81,7 +81,7 @@ Yeni konuları varsayılan sohbetinize veya kanalınıza otomatik göndermek iç
 
 Ajanın mesajını yanıtlayın veya düğmelerine dokunun. Bot hangi konuyu kastettiğinizi anlayamazsa onun mesajlarından birini yanıtlayın (Slack'te ajanın ileti dizisinin içinde). Botlar yalnızca metin alır.
 
-Soru formu her seferinde bir soru olarak sorulur. Kendi yanıtınızı yazmak için soru mesajına yanıt verin ya da **Other answer…** seçeneğini seçip ardından yanıtınızı gönderin. Koşullu alan içerenler gibi bazı formlar CodeNomad'da yanıtlanmalıdır. İzinler ve sizi bekleyen Görev kararları yalnızca CodeNomad'da yanıtlanır.
+Soru formu her seferinde bir soru olarak sorulur. Kendi yanıtınızı yazmak için soru mesajına yanıt verin ya da **Başka yanıt…** seçeneğini seçip ardından yanıtınızı gönderin. Koşullu alan içerenler gibi bazı formlar CodeNomad'da yanıtlanmalıdır. İzinler ve sizi bekleyen Görev kararları yalnızca CodeNomad'da yanıtlanır.
 
 ### Ayrıntılar ve sınırlar {#chat-limits}
 

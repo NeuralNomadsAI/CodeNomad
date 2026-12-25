@@ -81,7 +81,7 @@ Wählen Sie **Slack Apps öffnen** und erstellen Sie eine App mit aktiviertem So
 
 Antworten Sie auf die Nachricht des Agenten oder tippen Sie auf ihre Schaltflächen. Erkennt der Bot nicht, welchen Thread Sie meinen, antworten Sie auf eine seiner Nachrichten (in Slack innerhalb des Threads des Agenten). Die Bots verstehen nur Text.
 
-Ein Fragenformular wird Frage für Frage gestellt. Um eine eigene Antwort zu tippen, antworten Sie auf die Nachricht mit der Frage, oder wählen Sie **Other answer…** und senden Sie dann Ihre Antwort. Manche Formulare, etwa solche mit bedingten Feldern, müssen in CodeNomad beantwortet werden. Berechtigungen und Entscheidungen in Missionen, die auf Sie warten, beantworten Sie nur in CodeNomad.
+Ein Fragenformular wird Frage für Frage gestellt. Um eine eigene Antwort zu tippen, antworten Sie auf die Nachricht mit der Frage, oder wählen Sie **Andere Antwort…** und senden Sie dann Ihre Antwort. Manche Formulare, etwa solche mit bedingten Feldern, müssen in CodeNomad beantwortet werden. Berechtigungen und Entscheidungen in Missionen, die auf Sie warten, beantworten Sie nur in CodeNomad.
 
 ### Details und Grenzen {#chat-limits}
 
