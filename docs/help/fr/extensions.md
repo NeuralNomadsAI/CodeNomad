@@ -53,7 +53,7 @@ Ajouter du texte au champ de message ne l’envoie jamais.
 2. [Installez **Design**](#install), ouvrez son onglet et choisissez **Ouvrir la conversation Design**.
 3. Décrivez ce qu’il vous faut et envoyez. L’agent pose quelques questions, annonce combien d’images il fera, puis les crée et les critique.
 
-Les images sont enregistrées dans `.codenomad/design/` du dossier du projet. Git peut les prendre en compte, vérifiez donc avant de valider.
+Les images sont enregistrées dans `.codenomad/design/` du dossier du projet. CodeNomad les exclut de Git ; pour en valider une, utilisez `git add -f`.
 
 Annuler un tour ou écraser une image peut faire perdre des fichiers : copiez ailleurs ceux que vous voulez garder.
 

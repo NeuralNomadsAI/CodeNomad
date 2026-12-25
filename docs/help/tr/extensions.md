@@ -53,7 +53,7 @@ Mesaj kutusuna metin eklemek onu asla göndermez.
 2. [**Design** uzantısını kurun](#install), sekmesini açın ve **Design konuşmasını aç** seçeneğini seçin.
 3. İhtiyacınızı anlatıp gönderin. Ajan birkaç soru sorar, kaç görsel yapacağını söyler, sonra görselleri üretir ve inceler.
 
-Görseller proje klasörünün `.codenomad/design/` dizinine kaydedilir. Git bunları listeleyebilir, commitlemeden önce kontrol edin.
+Görseller proje klasörünün `.codenomad/design/` dizinine kaydedilir. CodeNomad bunları Git'in dışında tutar; birini commitlemek için `git add -f` kullanın.
 
 Bir turu geri almak veya bir görselin üzerine yazmak dosya kaybettirebilir: saklamak istediklerinizi başka yere kopyalayın.
 

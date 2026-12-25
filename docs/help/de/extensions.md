@@ -53,7 +53,7 @@ Das Einfügen von Text in das Nachrichtenfeld sendet ihn nie.
 2. [Installieren Sie **Design**](#install), öffnen Sie ihren Tab und wählen Sie **Design-Unterhaltung öffnen**.
 3. Beschreiben Sie, was Sie brauchen, und senden Sie es. Der Agent stellt ein paar Fragen, sagt, wie viele Bilder er erstellen wird, erzeugt sie und prüft sie.
 
-Bilder werden unter `.codenomad/design/` im Projektordner gespeichert. Git kann sie auflisten, prüfen Sie das also vor dem Commit.
+Bilder werden unter `.codenomad/design/` im Projektordner gespeichert. CodeNomad schließt sie von Git aus. Um eines zu committen, verwenden Sie `git add -f`.
 
 Das Rückgängigmachen einer Runde oder das Überschreiben eines Bildes kann Dateien vernichten: Kopieren Sie die, die Sie behalten möchten, woandershin.
 
