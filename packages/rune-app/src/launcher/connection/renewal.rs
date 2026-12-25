@@ -127,6 +127,13 @@ pub(in crate::launcher) fn start_managed_renewal(l: &mut Launcher, expired: &Bac
     true
 }
 
+impl Launcher {
+    /// The sign-in screen: the server refused this window and none is being renewed.
+    pub(crate) fn signed_out(&self) -> bool {
+        self.authentication_required && self.managed_renewal.is_none()
+    }
+}
+
 pub(in crate::launcher) fn poll_managed_renewal(
     s: &mut State,
     selected: Option<String>,

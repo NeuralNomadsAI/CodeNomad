@@ -77,7 +77,18 @@ pub fn bound_with_adopt_and_checkout(
         s.composer.voice.cancel_dictation();
         s.composer.live_voice.dismiss();
         s.composer.device.cancel();
+        // The conversation on screen bound again after a reattachment keeps its open menu.
+        let menu = (!s.surface_moved()).then(|| {
+            let composer = &mut s.composer;
+            let search = std::mem::take(&mut composer.agent_search);
+            (composer.agent_picker, search, composer.thinking_picker)
+        });
         s.composer = Default::default();
+        if let Some((agent, search, thinking)) = menu {
+            s.composer.agent_picker = agent;
+            s.composer.agent_search = search;
+            s.composer.thinking_picker = thinking;
+        }
     } else {
         s.composer.draft.literal_spans = crate::composer::literal::ranges(&s.draft).collect();
     }

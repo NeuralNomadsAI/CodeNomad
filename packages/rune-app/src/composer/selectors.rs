@@ -373,10 +373,11 @@ pub(super) fn agent_trigger(
 
 pub(super) fn agent_overlay(s: &State, layer: &mut Vec<El>) {
     let scope = s.input_scope.clone();
-    if s.composer.agent_picker.is_none() || !agent_menu_eligible(s) {
+    // An open menu stays through a reconnection: only the trigger waits for the conversation.
+    if s.composer.agent_picker.is_none() || s.composer.thinking_picker.is_some() {
         return;
     }
-    let Some(agent) = s.agent.as_ref() else {
+    let Some(agent) = s.agent.as_ref().filter(|agent| !agent.picker) else {
         return;
     };
     let items = filtered_agents(s, agent, &s.composer.agent_search.text);

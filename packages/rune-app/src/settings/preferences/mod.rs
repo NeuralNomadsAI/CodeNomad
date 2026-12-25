@@ -187,20 +187,16 @@ impl Preferences {
         {
             self.open_section = None;
         }
-        let same_address = self
+        // A restarted local server listens on another port: its identity says it is the same one.
+        let same_server = self
             .backend
             .as_ref()
             .zip(owner.as_ref())
-            .is_some_and(|(old, new)| {
-                old.base == new.base
-                    && !new.client.attestation_revoked()
-                    && old.client.server_identity().is_some()
-                    && old.client.server_identity() == new.client.server_identity()
-            });
+            .is_some_and(|(old, new)| old.same_server(new));
         self.unwatch();
         self.revoke_send_authority();
         self.park_sidecar_destination();
-        if !same_address {
+        if !same_server {
             if self.backend.is_some() {
                 self.local_locale = None;
             }
@@ -214,12 +210,12 @@ impl Preferences {
             self.binding_epoch = self.binding_epoch.wrapping_add(1);
             self.palette_preview = None;
         }
-        self.config.rebind(same_address);
-        self.state.rebind(same_address);
-        self.server.rebind(same_address);
-        self.memory.bind(same_address);
-        self.missions.rebind(same_address);
-        self.speech.rebind(same_address);
+        self.config.rebind(same_server);
+        self.state.rebind(same_server);
+        self.server.rebind(same_server);
+        self.memory.bind(same_server);
+        self.missions.rebind(same_server);
+        self.speech.rebind(same_server);
         self.opencode_install.cancel_check();
         self.backend = owner;
         self.seen_drop_generation = self
@@ -229,7 +225,7 @@ impl Preferences {
         self.authentication_required = false;
         self.home_auth_reopen_available = false;
         self.home_auth_reopen_requested = false;
-        self.transport_lost = same_address;
+        self.transport_lost = same_server;
         self.observed_clients.clear();
         self.native_stream_offline.clear();
         self.pending_native_outage = false;

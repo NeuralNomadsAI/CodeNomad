@@ -262,6 +262,19 @@ impl Ui {
             self.demand();
         }
     }
+    /// The conversation on screen under a new connection: its reader, editor and search stay.
+    pub(crate) fn reattach(&mut self, backend: &Backend) {
+        self.online(false);
+        self.backend = backend.clone();
+        self.tree.bind(&backend.client);
+        self.reader.rebind_session(backend);
+        self.document.rebind_session(backend);
+        self.content_search.rebind_backend(backend, true);
+        self.actions.revoke();
+        self.tree.invalidate_all();
+        self.pending = None;
+        self.demand();
+    }
     pub(crate) fn switch_session(&mut self, backend: &Backend) {
         let connection_changed = !self.uses_connection(backend);
         self.close_reader();

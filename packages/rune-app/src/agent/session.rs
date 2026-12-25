@@ -252,6 +252,12 @@ impl Ui {
             replacement.permissions = std::mem::take(&mut self.permissions);
             replacement.selected = std::mem::take(&mut self.selected);
             replacement.dock_collapsed = self.dock_collapsed;
+            // An open model picker keeps what is typed and listed until the new read.
+            replacement.picker = self.picker;
+            replacement.search = std::mem::take(&mut self.search);
+            replacement.models = std::mem::take(&mut self.models);
+            replacement.agents = std::mem::take(&mut self.agents);
+            replacement.provider_names = std::mem::take(&mut self.provider_names);
             replacement.mark_unread();
         } else {
             self.retain_edit_provenance();

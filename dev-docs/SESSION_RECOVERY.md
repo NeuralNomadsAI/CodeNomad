@@ -255,13 +255,18 @@ and [tab markers](../packages/rune-app/src/workspace/state/idle_markers/reconcil
 ## What stays on screen when the local server is killed or replaced?
 
 The same server, folder and conversation bound again keep their fields: focus,
-caret, menus, search panels, pending questions and Direct replies.
+caret, menus, pickers, search panels, the commit message, the file editor,
+Settings, pending questions and Direct replies.
 [`renew_scope_if_moved`](../packages/rune-app/src/screen.rs) and
-[`Backend::same_conversation`](../crates/codenomad-client/src/backend.rs) tell
-this apart from opening something else. A field's `TextEdit` is edited in place:
-replacing the object drops its focus. A
+[`Backend::same_server` and `same_conversation`](../crates/codenomad-client/src/backend.rs)
+tell this apart from opening something else. A restarted local server listens on
+another port, so compare server identities, never addresses. A field's `TextEdit`
+is edited in place: replacing the object drops its focus. A
 [real reattachment](../packages/rune-app/src/launcher/session_switch_ux_tests/reattach_fields.rs)
 checks each field.
+
+On the sign-in screen Direct closes. Replies being written stay in memory under
+their server's identity and return with that server only.
 
 What came from the former connection dies with it: requests in flight, their
 answers and their busy states. A kept permission or question is

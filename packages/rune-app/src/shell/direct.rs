@@ -128,6 +128,8 @@ pub(crate) struct Host {
     pub(super) unread: HashSet<String>,
     pub(super) thread_revisions: HashMap<String, u64>,
     pub(super) drafts: HashMap<String, TextEdit>,
+    /// Replies being written for a server which is away, by its identity.
+    kept: HashMap<String, HashMap<String, TextEdit>>,
     files: files::Files,
     images: images::Images,
     pub(crate) forms: forms::Forms,
@@ -181,6 +183,7 @@ impl Default for Host {
             details: HashMap::new(),
             unread: HashSet::new(),
             thread_revisions: HashMap::new(),
+            kept: HashMap::new(),
             drafts: HashMap::new(),
             files: files::Files::default(),
             images: images::Images::default(),
@@ -301,6 +304,11 @@ pub(crate) fn active_backend(s: &State) -> Option<Backend> {
 }
 
 impl Host {
+    #[cfg(test)]
+    pub(crate) fn kept_reply(&self, thread_id: &str) -> Option<&str> {
+        self.drafts.get(thread_id).map(|draft| draft.text.as_str())
+    }
+
     pub(super) fn active_draft(&self) -> Option<&TextEdit> {
         let View::Thread(id) = &self.view else {
             return None;
@@ -364,12 +372,21 @@ impl Host {
     fn reset_for_backend(&mut self, next: Option<Backend>) {
         let leaving_backend = self.bound.is_some();
         self.generation = self.generation.wrapping_add(1);
+        // A reply being written waits for its server, and is never offered to another one.
+        let server = |b: &Option<Backend>| b.as_ref()?.client.server_identity().map(str::to_owned);
+        let mut drafts = std::mem::take(&mut self.drafts);
+        drafts.retain(|_, draft| !draft.text.is_empty());
+        if let Some(former) = server(&self.bound).filter(|_| !drafts.is_empty()) {
+            self.kept.insert(former, drafts);
+        }
+        self.drafts = server(&next)
+            .and_then(|next| self.kept.remove(&next))
+            .unwrap_or_default();
         self.bound = next;
         self.view = View::Inbox;
         self.threads.clear();
         self.details.clear();
         self.thread_revisions.clear();
-        self.drafts.clear();
         self.files = files::Files::default();
         self.images.clear();
         self.forms = forms::Forms::default();

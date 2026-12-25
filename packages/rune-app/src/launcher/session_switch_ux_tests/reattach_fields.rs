@@ -55,18 +55,36 @@ struct Local {
     change: Box<dyn Fn(bool)>,
     backend: Backend,
     _server: codenomad_client::Receiver<()>,
-    _frames: codenomad_client::Sender<serde_json::Value>,
+    frames: codenomad_client::Sender<serde_json::Value>,
+    /// Where a replaced server listens.
+    next_server: Option<(
+        codenomad_client::Receiver<()>,
+        codenomad_client::Sender<serde_json::Value>,
+    )>,
 }
 
 async fn on_local_server(gates: Gates) -> Local {
-    let (backend, _server, _frames) = ux_fixture(gates).await;
+    let down = gates.down.clone();
+    let restarted = gates.restarted.clone();
+    let (next, next_server, _next_frames) = ux_fixture(gates.clone()).await;
+    let next = next.base.clone();
+    let (backend, _server, frames) = ux_fixture(gates).await;
     backend.attest_server().await.unwrap();
     let (mut state, initial) = ux_state(&backend);
     let base = backend.base.clone();
     let host = crate::platform::LocalHost::fixture(move || {
+        // The host answers once a server runs again.
+        while down.load(Ordering::SeqCst) {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
         let renewed = "renewed_session_token_012345678901234567890";
+        // A new process listens on another port.
+        let base = match restarted.load(Ordering::SeqCst) {
+            true => &next,
+            false => &base,
+        };
         crate::platform::ManagedRenewal::Renewed(
-            Backend::connect_with_session_cookie(&base, "codenomad_session_test", renewed).unwrap(),
+            Backend::connect_with_session_cookie(base, "codenomad_session_test", renewed).unwrap(),
         )
     });
     let signals = host.signals();
@@ -98,13 +116,31 @@ async fn on_local_server(gates: Gates) -> Local {
         change,
         backend,
         _server,
-        _frames,
+        frames,
+        next_server: Some((next_server, _next_frames)),
+    }
+}
+
+/// A frame, with the window still on screen: a blanked one forgets focus, menus and scroll.
+async fn drawn(rt: &mut Runtime<State>, start: Instant, server: Server) {
+    frame(rt, start).await;
+    if matches!(server, Server::Same | Server::Replaced) {
+        assert!(
+            rt.find("preferences-bootstrap").is_none(),
+            "the window blanked"
+        );
     }
 }
 
 async fn reattach(local: &mut Local, gates: &Gates, server: Server) {
     let Local {
-        rt, start, change, ..
+        rt,
+        start,
+        change,
+        frames,
+        _server,
+        next_server,
+        ..
     } = local;
     let start = *start;
     let former = rt
@@ -125,10 +161,21 @@ async fn reattach(local: &mut Local, gates: &Gates, server: Server) {
         .store(matches!(server, Server::Another), Ordering::SeqCst);
     let shown = crate::workspace::active_session(&rt.state).map(str::to_owned);
     let shown = shown.expect("no conversation on screen");
+    // The server dies, and the window goes on without one for a while.
+    gates.down.store(true, Ordering::SeqCst);
+    frames.send(serde_json::json!({})).await.unwrap();
+    if replaced && let Some((server, next_frames)) = next_server.take() {
+        *_server = server;
+        *frames = next_frames;
+    }
     change(replaced);
+    for _ in 0..100 {
+        drawn(rt, start, server).await;
+    }
+    gates.down.store(false, Ordering::SeqCst);
     let deadline = Instant::now() + SETTLE_DEADLINE;
     loop {
-        frame(rt, start).await;
+        drawn(rt, start, server).await;
         let launcher = rt.state.screen.launcher().unwrap();
         let renewed = launcher
             .connection
@@ -151,10 +198,10 @@ async fn reattach(local: &mut Local, gates: &Gates, server: Server) {
         && !(opened(rt, &shown) && rt.state.phase == crate::Phase::Ready)
     {
         assert!(Instant::now() < deadline, "the conversation was not bound");
-        frame(rt, start).await;
+        drawn(rt, start, server).await;
     }
     for _ in 0..10 {
-        frame(rt, start).await;
+        drawn(rt, start, server).await;
     }
 }
 
@@ -277,6 +324,126 @@ fn direct_reply(s: &State) -> String {
     crate::shell::direct::draft_text(s)
 }
 
+fn commit_message(rt: &mut Runtime<State>) {
+    rt.update(|s, _| crate::git::set_mode(s, crate::git::Mode::Changes));
+    rt.frame(1.0 / 60.0);
+    click(rt, "git-commit-message");
+}
+fn commit_text(s: &State) -> String {
+    let ui = s.git.owner.as_ref();
+    ui.map_or_else(String::new, |ui| ui.commit_message().to_owned())
+}
+fn file_editor(rt: &mut Runtime<State>) {
+    click(rt, "right-panel-tab-files");
+    rt.update(|s, _| s.files.as_mut().unwrap().open("notes.txt".into()));
+    let start = Instant::now();
+    while rt.find("file-editor").is_none() {
+        assert!(start.elapsed() < SETTLE_DEADLINE, "no file editor");
+        std::thread::yield_now();
+        rt.update_if(|s, tx| crate::poll(s, 1.0, tx));
+        rt.frame(1.0 / 60.0);
+    }
+    click(rt, "file-editor");
+}
+fn file_text(s: &State) -> String {
+    let document = s.files.as_ref().map(|ui| &ui.document);
+    document.map_or_else(String::new, |d| d.edit().text.clone())
+}
+fn model_picker(rt: &mut Runtime<State>) {
+    click(rt, "composer-model-selector");
+}
+fn model_query(s: &State) -> String {
+    s.agent.as_ref().unwrap().search.text.clone()
+}
+fn agent_picker(rt: &mut Runtime<State>) {
+    click(rt, "composer-agent-selector");
+}
+fn agent_query(s: &State) -> String {
+    s.composer.agent_search.text.clone()
+}
+
+#[test]
+fn the_commit_message_stays_as_typed() {
+    survives_both(commit_message, commit_text);
+}
+
+#[test]
+fn the_file_editor_stays_open() {
+    survives_both(file_editor, file_text);
+}
+
+#[test]
+fn a_setting_being_typed_stays() {
+    for server in [Server::Replaced, Server::Same] {
+        let window = std::cell::RefCell::new(None);
+        let typed = std::cell::RefCell::new(None);
+        reattaching(
+            server,
+            |rt, _| {
+                let mut settings = crate::settings::FixtureWindow::open(&rt.state);
+                settings.focus("font-family-ui");
+                for key in [Key::Text("a".into()), Key::Text("b".into()), Key::Left] {
+                    settings.key(key);
+                }
+                *typed.borrow_mut() = settings.focused();
+                *window.borrow_mut() = Some(settings);
+            },
+            |_| {
+                let mut settings = window.borrow_mut().take().unwrap();
+                settings.frame();
+                let field = typed.borrow().clone().expect("no font field");
+                assert_eq!(
+                    field.1.as_deref(),
+                    Some("ab"),
+                    "the field was not typed into"
+                );
+                assert_eq!(settings.focused(), Some(field.clone()), "the field changed");
+                settings.key(Key::Text("X".into()));
+                let next = settings.focused().expect("the keyboard left");
+                assert_eq!(next, (field.0, Some("aXb".into())));
+            },
+        );
+    }
+}
+
+#[test]
+fn a_direct_reply_is_only_offered_to_its_own_server() {
+    reattaching(
+        Server::Another,
+        |rt, _| {
+            direct(rt);
+            rt.frame(1.0 / 60.0);
+            type_text(rt, "ab");
+        },
+        |rt| {
+            let poll = |rt: &mut Runtime<State>| {
+                rt.update_if(|s, tx| crate::poll(s, 1.0, tx));
+                rt.frame(1.0 / 60.0);
+            };
+            let reply = rune_theme_codenomad::shell::direct::REPLY_INPUT_KEY;
+            poll(rt);
+            assert!(rt.find(reply).is_none(), "the former server stays usable");
+            assert_eq!(direct_reply(&rt.state), "");
+            // Its own server again, as its identity says.
+            let launcher = rt.state.screen.launcher_mut().unwrap();
+            launcher.authentication_required = false;
+            poll(rt);
+            let kept = rt.state.shell.direct.kept_reply("dth_a");
+            assert_eq!(kept, Some("ab"), "the reply was lost");
+        },
+    );
+}
+
+#[test]
+fn the_model_picker_stays_open() {
+    survives_both(model_picker, model_query);
+}
+
+#[test]
+fn the_agent_picker_stays_open() {
+    survives_both(agent_picker, agent_query);
+}
+
 fn survives_both(focus: fn(&mut Runtime<State>), read: fn(&State) -> String) {
     for server in [Server::Replaced, Server::Same] {
         survives(server, focus, read);
@@ -341,6 +508,26 @@ fn send_as_the_server_dies(server: Server) {
 #[test]
 fn a_send_a_replaced_server_never_took_gives_the_field_back() {
     send_as_the_server_dies(Server::Replaced);
+}
+
+#[test]
+fn a_click_on_the_conversation_keeps_the_keyboard_there_when_a_send_fails() {
+    reattaching(
+        Server::Replaced,
+        |rt, gates| {
+            composer(rt);
+            rt.frame(1.0 / 60.0);
+            type_text(rt, "ab");
+            gates.dead.store(true, Ordering::SeqCst);
+            rt.key(Key::Enter.into());
+            rt.frame(1.0 / 60.0);
+            click(rt, "history");
+        },
+        |rt| {
+            assert_eq!(rt.state.draft.text, "ab", "the text did not come back");
+            assert!(!rt.state.draft.focused, "the keyboard came back");
+        },
+    );
 }
 
 #[test]

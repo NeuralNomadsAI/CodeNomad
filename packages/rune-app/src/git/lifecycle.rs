@@ -80,6 +80,15 @@ impl Ui {
         &self.backend.workspace
     }
 
+    /// A new process of the same installation gives the folder a new ID and may listen
+    /// elsewhere: the conversation on screen keeps its panel and commit message.
+    pub(super) fn follow_server(&mut self, backend: &Backend) {
+        if self.backend.session == backend.session && self.backend.same_server(backend) {
+            self.backend.workspace.clone_from(&backend.workspace);
+            self.backend.base.clone_from(&backend.base);
+        }
+    }
+
     pub(crate) fn bind(&mut self, backend: &Backend) -> bool {
         self.bind_placed(backend, None)
     }

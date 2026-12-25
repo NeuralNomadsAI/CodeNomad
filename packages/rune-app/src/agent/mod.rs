@@ -701,6 +701,10 @@ impl Ui {
             || (!self.online && !stream_disconnected)
             || self.stopping
     }
+    /// A read is in flight, after which the conversation may say otherwise.
+    pub(crate) fn refreshing(&self) -> bool {
+        !self.online || self.busy || self.reading || self.catalog_reading
+    }
     pub fn model_locked(&self) -> bool {
         self.scope_missing
             || self.busy
