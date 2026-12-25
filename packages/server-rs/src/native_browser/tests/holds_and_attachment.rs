@@ -324,12 +324,14 @@ async fn a_failed_attachment_lookup_misses_without_a_diagnostic() {
 }
 
 #[tokio::test]
-async fn rpc_dispatch_deduplicates_and_retargets_only_while_an_owner_holds() {
+async fn one_connection_serves_whichever_tabs_stay_and_a_closed_tab_fails_its_own_commands() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let dir = crate::shared::test_dir("browser-holds-rpc");
     let root = dunce::canonicalize(&dir).unwrap();
-    let app = app(&root, addr.port(), addr);
+    let holds = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let holds_addr = holds.local_addr().unwrap();
+    let app = app(&root, holds_addr.port(), addr);
     let workspace = || crate::Workspace {
         id: Uuid::new_v4(),
         request_id: None,
@@ -347,6 +349,8 @@ async fn rpc_dispatch_deduplicates_and_retargets_only_while_an_owner_holds() {
     let (a, b) = (workspace(), workspace());
     app.inner.lock().unwrap().workspaces.extend([a.clone(), b.clone()]);
     let (calls, mut trace) = mpsc::unbounded_channel::<(String, Value)>();
+    let action = Arc::new(Mutex::new(json!({"type":"tabs.list"})));
+    let asked = action.clone();
     let daemon = Router::new()
         .route("/api/info", get(|| async { Json(json!({"version":crate::opencode::admission::MINIMUM_VERSION})) }))
         .route(
@@ -359,12 +363,12 @@ async fn rpc_dispatch_deduplicates_and_retargets_only_while_an_owner_holds() {
         .route(
             "/api/rpc/experimental.browser/{method}",
             post(move |Path(method): Path<String>, Json(body): Json<Value>| {
-                let calls = calls.clone();
+                let (calls, asked) = (calls.clone(), asked.clone());
                 async move {
                     calls.send((method.clone(), body["input"].clone())).unwrap();
                     match method.as_str() {
                         "attach" => std::future::pending::<Json<Value>>().await,
-                        "command" => Json(json!({"output":{"action":{"type":"tabs.list"}}})),
+                        "command" => Json(json!({"output":{"action":*asked.lock().unwrap()}})),
                         _ => Json(json!({})),
                     }
                 }
@@ -375,35 +379,97 @@ async fn rpc_dispatch_deduplicates_and_retargets_only_while_an_owner_holds() {
     let sweep = tokio::spawn(Holds::run(app.clone(), stop.clone()));
     let endpoint = app.native.endpoint().unwrap();
     let _source = app.native_browser.event_source(endpoint.clone());
-    let (first, second) = (Uuid::new_v4(), Uuid::new_v4());
-    app.native_browser.acquire(&app, first, target(&a.id.to_string(), "ses_browser"), false).unwrap();
-    app.native_browser.acquire(&app, second, target(&b.id.to_string(), "ses_browser"), false).unwrap();
+    let router = routes().layer(from_fn_with_state(app.clone(), crate::auth::admit)).with_state(app.clone());
+    let server = tokio::spawn(crate::shared::serve_local(holds, router, stop.clone(), || {}));
+    // Each window reports its page at once; a command it receives waits for `finish`.
+    let (executed, mut commands) = mpsc::unbounded_channel::<&str>();
+    let finish = Arc::new(tokio::sync::Notify::new());
+    let window = |workspace: &crate::Workspace, name: &'static str| {
+        let id = Uuid::new_v4();
+        app.native_browser.acquire(&app, id, target(&workspace.id.to_string(), "ses_browser"), true).unwrap();
+        let (executed, finish) = (executed.clone(), finish.clone());
+        let address = format!("http://{holds_addr}{PREFIX}{id}/channel");
+        tokio::spawn(async move {
+            let http = reqwest::Client::builder().no_proxy().build().unwrap();
+            loop {
+                let response = http.get(&address).send().await.unwrap();
+                if response.status() == Status::NO_CONTENT {
+                    continue;
+                }
+                if response.status() != Status::OK {
+                    break;
+                }
+                let request: Value = response.json().await.unwrap();
+                let value = if request["method"] == "browser.probe" {
+                    json!({"owns":true,"available":true,"target":format!("{name}:1"),"registration":name})
+                } else {
+                    executed.send(name).unwrap();
+                    finish.notified().await;
+                    json!({})
+                };
+                let reply = json!({"id":request["id"], "reply":{"type":"ok","value":value}});
+                http.post(&address).json(&reply).send().await.unwrap();
+            }
+        });
+        id
+    };
     let next = async |trace: &mut mpsc::UnboundedReceiver<(String, Value)>| {
         tokio::time::timeout(Duration::from_secs(8), trace.recv()).await.unwrap().unwrap()
     };
+    // The agent works in A; B, the latest, is the one the connection first leans on.
+    crate::last_tab::note(&app, "ses_browser", &a.id.to_string());
+    let (first, second) = (window(&a, "a"), window(&b, "b"));
     let (method, attach) = next(&mut trace).await;
     assert_eq!(method, "attach");
     assert_eq!(attach["version"], 4);
     let control = |kind, request| json!({"type":kind,"connectionID":attach["connectionID"],"requestID":request});
+    // The next call of each kind, all on the first connection.
+    let expect = async |trace: &mut mpsc::UnboundedReceiver<(String, Value)>, method: &str| {
+        let (called, input) = next(trace).await;
+        assert_eq!((called.as_str(), &input["connectionID"]), (method, &attach["connectionID"]));
+        input
+    };
     app.native_browser.control(&endpoint, &control("attached", ""));
     app.native_browser.control(&endpoint, &control("command", "r1"));
     app.native_browser.control(&endpoint, &control("command", "r1"));
-    for method in ["state", "command", "state", "result"] {
-        let call = next(&mut trace).await;
-        assert_eq!(call.0, method);
-        if method == "result" {
-            assert_eq!(call.1["outcome"]["result"]["value"], json!({"tabs":[],"focusedTabID":null}));
-        }
-    }
+    expect(&mut trace, "state").await;
+    expect(&mut trace, "command").await;
+    expect(&mut trace, "state").await;
+    let listed = expect(&mut trace, "result").await;
+    let form = listed["outcome"]["result"]["value"]["tabs"][0]["id"].clone();
+
+    // B closes while A runs a command: the answer arrives, then the pages are published again.
+    *action.lock().unwrap() = json!({"type":"click","tabID":form,"ref":"e1"});
+    app.native_browser.control(&endpoint, &control("command", "r2"));
+    expect(&mut trace, "command").await;
+    assert_eq!(commands.recv().await, Some("a"));
     app.native_browser.release(second);
-    let (method, retarget) = next(&mut trace).await;
-    assert_eq!(method, "attach");
-    assert_ne!(retarget["connectionID"], attach["connectionID"]);
+    finish.notify_one();
+    expect(&mut trace, "state").await;
+    assert_eq!(expect(&mut trace, "result").await["outcome"]["type"], "success");
+    expect(&mut trace, "state").await;
+
+    // A closes under the agent: its commands fail, and none reaches the tab that stays.
+    let third = window(&b, "b");
+    app.native_browser.control(&endpoint, &control("command", "r3"));
+    expect(&mut trace, "command").await;
+    assert_eq!(commands.recv().await, Some("a"));
     app.native_browser.release(first);
+    expect(&mut trace, "state").await;
+    assert_eq!(expect(&mut trace, "result").await["outcome"]["type"], "failure");
+    expect(&mut trace, "state").await;
+    app.native_browser.control(&endpoint, &control("command", "r4"));
+    expect(&mut trace, "command").await;
+    expect(&mut trace, "state").await;
+    let refused = expect(&mut trace, "result").await;
+    assert!(refused["outcome"]["message"].as_str().unwrap().starts_with("No matching tab"));
+    assert!(commands.try_recv().is_err());
+    app.native_browser.release(third);
     stop.cancel();
     sweep.await.unwrap();
     assert!(app.native_browser.connections.lock().unwrap().is_empty());
     assert!(app.native_browser.registry.lock().unwrap().sessions.is_empty());
+    server.abort();
     daemon.abort();
     let _ = daemon.await;
     drop(app);
