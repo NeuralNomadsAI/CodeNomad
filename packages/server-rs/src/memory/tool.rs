@@ -22,7 +22,7 @@ pub async fn call(app: &Shared, session: &str, input: &Value, cancel: Cancellati
     let (task_app, target) = (app.clone(), Target::Session(session.to_owned()));
     // Its own task: a link that closes must not stop Git halfway. Cancelled before its journal is written, a change
     // is not made; after that, it is.
-    let done = tokio::spawn(async move { service::execute(&task_app, &operation, target, false, Some(&cancel)).await });
+    let done = tokio::spawn(async move { service::execute(&task_app, &operation, target, Some(&cancel)).await });
     let result = done.await.unwrap_or_else(|_| Err(fail(Code::Unreadable, "Memory operation failed")));
     let text = result.map_err(|error| message(error, mutation))?.to_string();
     if text.len() > MAX_RESULT {

@@ -50,7 +50,7 @@ in **Needs reply** until the retry confirms delivery.
 
 ## User HTTP and SSE contract
 
-Authenticated local callers and paired remote clients (`auth_types::in_catalog`) consume:
+Authenticated local callers and paired remote clients (`auth_types::paired_server_path`) consume:
 
 - `GET /api/direct/threads`: returns thread summaries sorted by `needsReply`, unread state, and `updatedAt`.
 - `GET /api/direct/threads/{id}`: returns the thread and its bounded messages.

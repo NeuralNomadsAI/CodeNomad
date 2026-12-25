@@ -67,8 +67,6 @@ pub(super) struct Panel {
     opencode: opencode::Status,
     logging: opencode::logging::Logging,
     pub(super) remote: remote::Remote,
-    #[cfg(test)]
-    pub(super) browser_host_gate: bool,
     info: info::Info,
     recording_shortcut: bool,
     shortcut_capture: super::shortcuts::editor::Capture,
@@ -173,10 +171,6 @@ impl Panel {
             || self.remote.has_unresolved_write()
     }
 
-    fn local(&self, prefs: &Preferences) -> bool {
-        self.scope.is_local(prefs)
-    }
-
     fn servers_support(&self, prefs: &Preferences) -> opencode::ServersSupport {
         if !prefs.multi_backend() {
             opencode::ServersSupport::Unsupported
@@ -186,22 +180,6 @@ impl Panel {
             opencode::ServersSupport::Unsupported
         } else {
             opencode::ServersSupport::Pending
-        }
-    }
-
-    fn remote_ready(&self, prefs: &Preferences) -> bool {
-        #[cfg(target_arch = "wasm32")]
-        {
-            self.local(prefs)
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            #[cfg(test)]
-            if self.browser_host_gate {
-                return self.local(prefs);
-            }
-            let _ = prefs;
-            true
         }
     }
 
@@ -218,13 +196,6 @@ impl Panel {
         match section {
             Section::Servers => prefs.multi_backend() && self.scope.servers_usable(prefs),
             Section::Stats => super::stats::supported(prefs),
-            Section::Remote => {
-                self.remote_ready(prefs)
-                    || prefs.backend.as_ref().is_some_and(|backend| {
-                        backend.client.supports("remote-control")
-                            || (self.section == section && !self.scope.local_unsupported(prefs))
-                    })
-            }
             Section::ConfigFiles => {
                 self.scope.config_files(prefs)
                     || self.config_files.dirty()

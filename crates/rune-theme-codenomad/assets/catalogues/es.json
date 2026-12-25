@@ -2295,7 +2295,7 @@
   "remoteAccess.restart.errorManual": "Elige «Salir por completo» y vuelve a abrir la app para aplicar el cambio.",
   "remoteAccess.sections.addresses.label": "Direcciones accesibles",
   "remoteAccess.sections.listeningMode.label": "Modo de escucha",
-  "remoteAccess.sections.serverPassword.label": "Contraseña del servidor (solo en este equipo)",
+  "remoteAccess.sections.serverPassword.label": "Contraseña del servidor",
   "remoteAccess.subtitle": "Usa las direcciones de abajo para abrir CodeNomad desde otro dispositivo.",
   "remoteAccess.title": "Conectar a CodeNomad de forma remota",
   "remoteAccess.toggle.caption.locked": "Vinculado a {host}",

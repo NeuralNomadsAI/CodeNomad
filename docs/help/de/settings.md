@@ -76,7 +76,6 @@ Mit dem Gedächtnis behalten Agenten nützliche Fakten und Vorlieben von einer U
 - Bis zu 60 Einträge über Sie und 200 pro Projekt, mit Titeln bis zu 60 Zeichen und Text bis zu 2.000. Ist es voll, führen Sie Einträge zusammen oder vergessen Sie welche.
 - **Neu** und **Geändert** zeigen, was sich seit Ihrem letzten Besuch geändert hat.
 - Das Gedächtnis bleibt auf dem CodeNomad-Server und wird nicht synchronisiert. Ohne Git dort ist es schreibgeschützt.
-- Für ein über einen gespeicherten Server geöffnetes Projekt ist es nicht verfügbar. Ein gekoppelter Browser braucht `ui.settings.multiBackend: true` in der `config.yaml` des Servers.
 
 ## Panels und Status-Abschnitte {#panels-status}
 

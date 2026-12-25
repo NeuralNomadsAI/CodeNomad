@@ -78,15 +78,6 @@ fn abort() -> MemoryError {
 
 /// `atomicMemoryWrite`: same-directory temporary, fsync, rename over the target.
 pub fn atomic_write(file: &Path, content: &str, cancel: Option<&CancellationToken>) -> Result<()> {
-    atomic_write_checked(file, content, cancel, || Ok(()))
-}
-
-fn atomic_write_checked(
-    file: &Path,
-    content: &str,
-    cancel: Option<&CancellationToken>,
-    before_rename: impl FnOnce() -> Result<()>,
-) -> Result<()> {
     check(cancel)?;
     if content.len() > MAX_FILE_BYTES {
         return Err(fail(Code::Invalid, "Memory file is too large"));
@@ -101,7 +92,6 @@ fn atomic_write_checked(
         handle.write_all(content.as_bytes()).and_then(|_| handle.sync_all()).map_err(|_| storage())?;
         drop(handle);
         check(cancel)?;
-        before_rename()?;
         fs::rename(&temporary, file).map_err(|_| storage())
     })();
     if created {
@@ -161,7 +151,6 @@ pub struct Store {
     pub directory: PathBuf,
     git: MemoryGit,
     notify_commit: Option<Arc<dyn Fn() + Send + Sync>>,
-    access_check: Option<Arc<dyn Fn() -> Result<()> + Send + Sync>>,
 }
 
 impl Store {
@@ -172,7 +161,6 @@ impl Store {
             git: MemoryGit { directory: directory.clone() },
             directory,
             notify_commit: None,
-            access_check: None,
         }
     }
 
@@ -181,14 +169,6 @@ impl Store {
         self
     }
 
-    pub fn with_access_check(mut self, check: impl Fn() -> Result<()> + Send + Sync + 'static) -> Self {
-        self.access_check = Some(Arc::new(check));
-        self
-    }
-
-    pub(crate) fn check_access(&self) -> Result<()> {
-        self.access_check.as_ref().map_or(Ok(()), |check| check())
-    }
     fn journal(&self) -> PathBuf {
         self.directory.join(".transaction.json")
     }
@@ -413,7 +393,7 @@ impl Store {
                 ("content", content.as_ref().map_or(Value::Null, |c| json!(c))),
             ]);
             // Atomic journal publication admits the durable transaction.
-            atomic_write_checked(&store.journal(), &journal, cancel, || store.check_access())?;
+            atomic_write(&store.journal(), &journal, cancel)?;
             store.finish(&transaction, &file, content.as_deref(), true).await?;
             Ok(result)
         })
@@ -558,10 +538,8 @@ impl Store {
             let guard = lock::acquire(&store.directory, cancel.as_ref()).await?;
             let outcome = async {
                 check(cancel.as_ref())?;
-                store.check_access()?;
                 store.recover().await?;
                 check(cancel.as_ref())?;
-                store.check_access()?;
                 action(store.clone(), cancel.clone()).await
             }
             .await;

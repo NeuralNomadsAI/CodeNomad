@@ -65,7 +65,7 @@ Auf einem Server ohne Bildschirm führen Sie stattdessen `codenomad-rs pair` aus
 
 ## Was verfügbar ist und was nicht {#remote-surface}
 
-Ein gekoppeltes Gerät hat weitreichenden Zugriff, nicht nur Lesezugriff: Es kann Prompts senden, Dateien lesen und Berechtigungen erteilen.
+Ein gekoppeltes Gerät hat dieselben Rechte wie die App auf Ihrem Computer: Es kann Prompts senden, Dateien lesen, Berechtigungen erteilen und Einstellungen ändern.
 
 | Von einem gekoppelten Gerät | |
 | --- | --- |
@@ -75,9 +75,7 @@ Ein gekoppeltes Gerät hat weitreichenden Zugriff, nicht nur Lesezugriff: Es kan
 | [Gespeicherte Server](remote-access.md#saved-servers) | Ja, wenn der Host es erlaubt |
 | **Server neu starten** und **Server stoppen** unter **Einstellungen → Info** | Ja. Alle Geräte werden getrennt. Nach einem Stopp starten Sie CodeNomad auf seinem Computer erneut. |
 | Seiten eines [SideCar](browser-sidecars.md#register-sidecar) | Nicht über die Fernsteuerung. Ein über direktes HTTPS gekoppelter Browser kann sie mit **SideCars über HTTPS öffnen** nutzen. |
-| Passwortanmeldung, Starten oder Beenden der Fernsteuerung, Kopplungslinks, Widerrufen | Nur am Computer, außer wie unten beschrieben |
-
-Aus der Desktop-App können Sie auch einen damit gekoppelten Server verwalten: OpenCode-Logs, gekoppelte Geräte und deren Links, Konfigurationsdateien und bei einem eigenständigen Server Updates.
+| Fernsteuerung, Kopplungslinks, Geräte widerrufen, Passwort ändern | Ja. Wird die Fernsteuerung über ihren eigenen Tunnel beendet oder dieses Gerät widerrufen, endet sein Zugriff. |
 
 ## Server ohne Bildschirm {#headless-server}
 

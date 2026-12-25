@@ -23,12 +23,6 @@ pub(crate) fn multi_backend_enabled(settings: &Settings) -> bool {
         .is_ok_and(|x| x.get("settings").and_then(|s| s.get("multiBackend")).is_none_or(|value| value == true))
 }
 
-pub(crate) fn multi_backend_explicitly_enabled(settings: &Settings) -> bool {
-    settings
-        .raw_config_owner("ui")
-        .is_ok_and(|value| value.get("settings").is_some_and(|settings| settings["multiBackend"] == true))
-}
-
 /// Profile declarations may retain a pin at its origin, or remove the declaration.
 /// Only a verified pairing may install a pin or change one at the same origin.
 pub(crate) fn profile_pins_preserved(before: Option<&Value>, after: Option<&Value>) -> bool {

@@ -201,7 +201,6 @@ pub(super) fn content(
                 &s.shared,
                 s.servers_support(prefs),
                 layers,
-                s.host_support.is_local(prefs),
                 s.host_support.sidecars_allowed(prefs),
                 |s: &mut Window| &mut *s.sidecars,
             ),

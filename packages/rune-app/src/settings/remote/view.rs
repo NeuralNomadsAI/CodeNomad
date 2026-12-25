@@ -17,7 +17,6 @@ impl Remote {
     pub fn view_gated<S: 'static>(
         &self,
         shared: &Rc<RefCell<Preferences>>,
-        host_ready: bool,
         layers: &mut Vec<El>,
         access: fn(&mut S) -> Option<&mut Self>,
         approval_access: fn(&mut S) -> Option<&mut Self>,
@@ -27,8 +26,7 @@ impl Remote {
         let is_local = self.server.is_local();
         let busy = self.flight.is_some() || !self.detached_mutations.is_empty();
         let starting = self.starting.is_some();
-        let available = host_ready
-            && prefs.can_retry()
+        let available = prefs.can_retry()
             && self
                 .active_backend(&prefs)
                 .is_some_and(|backend| self.matches_backend(&prefs, backend));
@@ -88,7 +86,7 @@ impl Remote {
                     }
                 }
                 let prefs = refresh_shared.borrow();
-                let Some(state) = access(s).filter(|_| host_ready) else {
+                let Some(state) = access(s) else {
                     return;
                 };
                 let Some(backend) = state.active_backend(&prefs).cloned() else {
@@ -198,7 +196,7 @@ impl Remote {
             }
 
             if status.manageable && !status.disabled_by_administrator {
-                let can_manage_tunnel = is_local && status.can_manage_tunnel();
+                let can_manage_tunnel = status.can_manage_tunnel();
                 let mut actions = layout::action_row();
                 let mut has_action = false;
                 if status.enabled || starting {
@@ -396,15 +394,14 @@ impl Remote {
             if let Some(err) = &self.error {
                 rc = rc.child(rune_theme_codenomad::feedback::inline_error(err.as_str()));
             }
-        } else if host_ready
-            && (!prefs.can_retry()
-                || prefs.transport_lost()
-                || if is_local {
-                    prefs.backend.as_ref()
-                } else {
-                    self.server.backend()
-                }
-                .is_some_and(|b| !ServerOwner::backend_verified(b)))
+        } else if !prefs.can_retry()
+            || prefs.transport_lost()
+            || if is_local {
+                prefs.backend.as_ref()
+            } else {
+                self.server.backend()
+            }
+            .is_some_and(|b| !ServerOwner::backend_verified(b))
         {
             rc = rc.child(rune_theme_codenomad::feedback::inline_error(t(
                 "rune.connect_error",

@@ -144,16 +144,9 @@ async fn remote_control_admits_speech_routes_and_blocks_local_only_and_removed_r
         assert_eq!(syn_res.headers()[header::CACHE_CONTROL], "no-store");
         assert_eq!(syn_res.bytes().await.unwrap().as_ref(), &[1u8, 2u8, 3u8]);
 
-        // Local-only and removed routes return 404 remotely.
-        for (method, path, body) in [
-            (Method::GET, "/api/speech/conversation/engine", None),
-            (Method::PATCH, "/api/speech/conversation/engine", Some(json!({"engine": "gemini-live"}))),
-            (Method::PUT, "/api/speech/conversation/consent", Some(json!({"engine": "gemini-live", "version": 2}))),
-            (Method::POST, "/api/speech/synthesize", Some(json!({"text": "Hello"}))),
-        ] {
-            let res = send(method.clone(), path, body).await.unwrap();
-            assert_eq!(res.status(), Status::NOT_FOUND, "remote ({ingress}, {is_server}) {method} {path}");
-        }
+        // Removed route.
+        let res = send(Method::POST, "/api/speech/synthesize", Some(json!({"text": "Hello"}))).await.unwrap();
+        assert_eq!(res.status(), Status::NOT_FOUND, "remote ({ingress}, {is_server}) synthesize");
 
         server.abort();
     }

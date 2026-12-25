@@ -262,7 +262,7 @@ impl Panel {
             | (self.shown
                 && paired
                 && match self.section {
-                    Section::Remote => self.remote_ready(prefs) && self.remote.poll(prefs, wake),
+                    Section::Remote => self.remote.poll(prefs, wake),
                     Section::Conversation => {
                         let support = opencode::ServersSupport::Unsupported;
                         self.remote.poll_bridges(prefs, support, wake)
@@ -318,16 +318,6 @@ impl Panel {
                     changed = true;
                 }
             }
-        }
-        #[cfg(target_arch = "wasm32")]
-        if self.section == Section::Remote && !self.can_open_section(prefs, Section::Remote) {
-            prefs.hide_opencode();
-            self.logging.close();
-            self.remote.close();
-            self.opencode = super::super::opencode::Status::default();
-            self.section = Section::General;
-            prefs.show_memory(true);
-            changed = true;
         }
         let capable = self.scope.config_files(prefs);
         changed |= self.config_files.poll(

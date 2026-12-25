@@ -590,7 +590,6 @@ async fn config_verifies_both_tokens_masks_secrets_never_leaks_and_serves_paired
     assert!(crate::auth_types::is_slack_path("/api/slack/status"));
     assert!(crate::auth_types::is_slack_path("/api/%73lack/config;v=1"));
     assert!(!crate::auth_types::is_slack_path("/api/direct/threads"));
-    assert!(crate::auth::remote::in_catalog(&Method::GET, "/api/slack/status"));
 
     // 2. A paired server reads the status, never cached.
     let (st, cc, _) = call_slack_route(&h.app, Method::GET, "/api/slack/status", principal.clone(), true, None).await;
