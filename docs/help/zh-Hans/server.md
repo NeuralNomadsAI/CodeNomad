@@ -118,7 +118,7 @@ codenomad-rs upgrade
 
 不支持 `--launch`（`CLI_LAUNCH`），使用时会报错停止。
 
-`CLI_HTTPS` 和 `CLI_HTTP` 在值为 `1`、`true`、`yes`、`y` 或 `on` 时开启。`CLI_UNRESTRICTED_ROOT`、`CLI_UI_NO_UPDATE`、`CLI_LAUNCH`、`CLI_REMOTE_CONTROL`、`CODENOMAD_GENERATE_TOKEN` 和 `CODENOMAD_SKIP_AUTH` 在值为 `1`、`true`、`yes` 或 `on` 时开启，值为 `0`、`false`、`no`、`off`、空或未设置时关闭。忽略大小写和首尾空格；任何其他值都会导致服务器无法启动。
+`CLI_HTTPS` 和 `CLI_HTTP` 在值为 `1`、`true`、`yes`、`y` 或 `on` 时开启。`CLI_UNRESTRICTED_ROOT`、`CLI_UI_NO_UPDATE`、`CLI_LAUNCH`、`CLI_REMOTE_CONTROL`、`CODENOMAD_GENERATE_TOKEN` 和 `CODENOMAD_SKIP_AUTH` 在值为 `1`、`true`、`yes` 或 `on` 时开启，值为 `0`、`false`、`no`、`off`、空或未设置时关闭。忽略大小写和首尾空格。任何其他值都会关闭 `CLI_HTTPS` 或 `CLI_HTTP`；对其余六个变量，则会导致服务器无法启动。
 
 ### 其他部署环境变量 {#deployment-environment}
 

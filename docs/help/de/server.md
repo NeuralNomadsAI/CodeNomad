@@ -118,7 +118,7 @@ Ein Flag hat Vorrang vor seiner Umgebungsvariable. Schreiben Sie Werte als `--fl
 
 `--launch` (`CLI_LAUNCH`) wird nicht unterstützt und bricht mit einem Fehler ab.
 
-`CLI_HTTPS` und `CLI_HTTP` sind mit `1`, `true`, `yes`, `y` oder `on` eingeschaltet. `CLI_UNRESTRICTED_ROOT`, `CLI_UI_NO_UPDATE`, `CLI_LAUNCH`, `CLI_REMOTE_CONTROL`, `CODENOMAD_GENERATE_TOKEN` und `CODENOMAD_SKIP_AUTH` sind mit `1`, `true`, `yes` oder `on` eingeschaltet und mit `0`, `false`, `no`, `off`, leer oder nicht gesetzt ausgeschaltet. Groß-/Kleinschreibung und umgebende Leerzeichen werden ignoriert; jeder andere Wert verhindert den Start des Servers.
+`CLI_HTTPS` und `CLI_HTTP` sind mit `1`, `true`, `yes`, `y` oder `on` eingeschaltet. `CLI_UNRESTRICTED_ROOT`, `CLI_UI_NO_UPDATE`, `CLI_LAUNCH`, `CLI_REMOTE_CONTROL`, `CODENOMAD_GENERATE_TOKEN` und `CODENOMAD_SKIP_AUTH` sind mit `1`, `true`, `yes` oder `on` eingeschaltet und mit `0`, `false`, `no`, `off`, leer oder nicht gesetzt ausgeschaltet. Groß-/Kleinschreibung und umgebende Leerzeichen werden ignoriert. Jeder andere Wert schaltet `CLI_HTTPS` oder `CLI_HTTP` aus; bei den sechs übrigen verhindert er den Start des Servers.
 
 ### Zusätzliche Umgebung für die Bereitstellung {#deployment-environment}
 

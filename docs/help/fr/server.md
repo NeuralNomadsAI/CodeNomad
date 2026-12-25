@@ -118,7 +118,7 @@ Une option l’emporte sur sa variable d’environnement. Écrivez les valeurs `
 
 `--launch` (`CLI_LAUNCH`) n’est pas pris en charge : le programme s’arrête avec une erreur.
 
-`CLI_HTTPS` et `CLI_HTTP` sont activées avec `1`, `true`, `yes`, `y` ou `on`. `CLI_UNRESTRICTED_ROOT`, `CLI_UI_NO_UPDATE`, `CLI_LAUNCH`, `CLI_REMOTE_CONTROL`, `CODENOMAD_GENERATE_TOKEN` et `CODENOMAD_SKIP_AUTH` sont activées avec `1`, `true`, `yes` ou `on`, désactivées avec `0`, `false`, `no`, `off`, vides ou absentes. La casse et les espaces autour sont ignorés ; toute autre valeur empêche le serveur de démarrer.
+`CLI_HTTPS` et `CLI_HTTP` sont activées avec `1`, `true`, `yes`, `y` ou `on`. `CLI_UNRESTRICTED_ROOT`, `CLI_UI_NO_UPDATE`, `CLI_LAUNCH`, `CLI_REMOTE_CONTROL`, `CODENOMAD_GENERATE_TOKEN` et `CODENOMAD_SKIP_AUTH` sont activées avec `1`, `true`, `yes` ou `on`, désactivées avec `0`, `false`, `no`, `off`, vides ou absentes. La casse et les espaces autour sont ignorés. Toute autre valeur désactive `CLI_HTTPS` ou `CLI_HTTP` ; pour les six autres, elle empêche le serveur de démarrer.
 
 ### Variables de déploiement supplémentaires {#deployment-environment}
 

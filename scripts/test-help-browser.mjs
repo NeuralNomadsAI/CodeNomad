@@ -156,18 +156,19 @@ for (const locale of ["en", "he", "ne", "ja", "zh-Hans"]) for (const colorScheme
   } finally { await page.close() }
 })
 
-test("all English articles fit mobile and desktop widths", async (ctx) => {
+for (const locale of ["en", "fr", "de", "es", "he", "ja", "ne", "ru", "tr", "zh-Hans"]) test(`${locale}: every article fits its width`, async (ctx) => {
   const page = await browser.newPage({ colorScheme: "light" })
   try {
     let wideTables = 0
-    for (const width of [390, 1440]) {
+    for (const width of locale === "en" ? [390, 1440] : [390]) {
       await page.setViewportSize({ width, height: 900 })
       for (const slug of site.sections.flatMap(section => section.pages)) {
-        await page.goto(`${base}en/${slug}.html`)
+        await page.goto(`${base}${locale}/${slug}.html`)
         assert.equal(await page.locator("article h1").count(), 1, slug)
         assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${slug} overflows at ${width}px`)
         if (width === 390) wideTables += await page.locator('.table-scroll').evaluateAll((elements) => elements.filter((element) => element.scrollWidth > element.clientWidth).length)
-        // Table columns keep whole words: a word outside code never spans two lines.
+        // Table columns keep whole words: a word outside code never spans two lines. Chinese and Japanese wrap anywhere.
+        if (locale === "ja" || locale === "zh-Hans") continue
         const splitWords = await page.evaluate(() => {
           const split = []
           for (const cell of document.querySelectorAll("article th, article td")) {
@@ -185,6 +186,7 @@ test("all English articles fit mobile and desktop widths", async (ctx) => {
           return split
         })
         assert.deepEqual(splitWords, [], `${slug} splits table words at ${width}px`)
+        if (locale !== "en") continue
         if (slug === "server" && width === 390 || slug === "missions" && width === 1440) {
           const path = join(screenshots, `${slug}-${width}.png`)
           await page.screenshot({ path, fullPage: true })

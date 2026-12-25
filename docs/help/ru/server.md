@@ -118,7 +118,7 @@ codenomad-rs upgrade
 
 `--launch` (`CLI_LAUNCH`) не поддерживается и завершает работу с ошибкой.
 
-`CLI_HTTPS` и `CLI_HTTP` включаются значениями `1`, `true`, `yes`, `y` или `on`. `CLI_UNRESTRICTED_ROOT`, `CLI_UI_NO_UPDATE`, `CLI_LAUNCH`, `CLI_REMOTE_CONTROL`, `CODENOMAD_GENERATE_TOKEN` и `CODENOMAD_SKIP_AUTH` включаются значениями `1`, `true`, `yes` или `on`, выключаются значениями `0`, `false`, `no`, `off`, пустым или незаданным. Регистр и пробелы по краям игнорируются; любое другое значение не даёт серверу запуститься.
+`CLI_HTTPS` и `CLI_HTTP` включаются значениями `1`, `true`, `yes`, `y` или `on`. `CLI_UNRESTRICTED_ROOT`, `CLI_UI_NO_UPDATE`, `CLI_LAUNCH`, `CLI_REMOTE_CONTROL`, `CODENOMAD_GENERATE_TOKEN` и `CODENOMAD_SKIP_AUTH` включаются значениями `1`, `true`, `yes` или `on`, выключаются значениями `0`, `false`, `no`, `off`, пустым или незаданным. Регистр и пробелы по краям игнорируются. Любое другое значение выключает `CLI_HTTPS` или `CLI_HTTP`, а для остальных шести не даёт серверу запуститься.
 
 ### Дополнительные переменные развёртывания {#deployment-environment}
 

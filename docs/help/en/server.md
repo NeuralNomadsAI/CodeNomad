@@ -118,7 +118,7 @@ A flag overrides its environment variable. Write values as `--flag <value>` or `
 
 `--launch` (`CLI_LAUNCH`) is not supported and stops with an error.
 
-`CLI_HTTPS` and `CLI_HTTP` are on with `1`, `true`, `yes`, `y` or `on`. `CLI_UNRESTRICTED_ROOT`, `CLI_UI_NO_UPDATE`, `CLI_LAUNCH`, `CLI_REMOTE_CONTROL`, `CODENOMAD_GENERATE_TOKEN` and `CODENOMAD_SKIP_AUTH` are on with `1`, `true`, `yes` or `on`, off with `0`, `false`, `no`, `off`, empty or unset. Case and surrounding spaces are ignored; any other value stops the server from starting.
+`CLI_HTTPS` and `CLI_HTTP` are on with `1`, `true`, `yes`, `y` or `on`. `CLI_UNRESTRICTED_ROOT`, `CLI_UI_NO_UPDATE`, `CLI_LAUNCH`, `CLI_REMOTE_CONTROL`, `CODENOMAD_GENERATE_TOKEN` and `CODENOMAD_SKIP_AUTH` are on with `1`, `true`, `yes` or `on`, off with `0`, `false`, `no`, `off`, empty or unset. Case and surrounding spaces are ignored. Any other value turns `CLI_HTTPS` or `CLI_HTTP` off; for the other six, it stops the server from starting.
 
 ### Additional deployment environment {#deployment-environment}
 

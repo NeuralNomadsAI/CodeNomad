@@ -118,7 +118,7 @@ codenomad-rs upgrade
 
 `--launch` (`CLI_LAUNCH`) समर्थित छैन र त्रुटिसहित रोकिन्छ।
 
-`CLI_HTTPS` र `CLI_HTTP` `1`, `true`, `yes`, `y` वा `on` हुँदा सक्रिय हुन्छन्। `CLI_UNRESTRICTED_ROOT`, `CLI_UI_NO_UPDATE`, `CLI_LAUNCH`, `CLI_REMOTE_CONTROL`, `CODENOMAD_GENERATE_TOKEN` र `CODENOMAD_SKIP_AUTH` `1`, `true`, `yes` वा `on` हुँदा सक्रिय, र `0`, `false`, `no`, `off`, खाली वा सेट नगरिएको हुँदा निष्क्रिय हुन्छन्। अक्षरको आकार र वरिपरिका खाली ठाउँ बेवास्ता गरिन्छ; अरू कुनै मानले सर्भर सुरु हुन दिँदैन।
+`CLI_HTTPS` र `CLI_HTTP` `1`, `true`, `yes`, `y` वा `on` हुँदा सक्रिय हुन्छन्। `CLI_UNRESTRICTED_ROOT`, `CLI_UI_NO_UPDATE`, `CLI_LAUNCH`, `CLI_REMOTE_CONTROL`, `CODENOMAD_GENERATE_TOKEN` र `CODENOMAD_SKIP_AUTH` `1`, `true`, `yes` वा `on` हुँदा सक्रिय, र `0`, `false`, `no`, `off`, खाली वा सेट नगरिएको हुँदा निष्क्रिय हुन्छन्। अक्षरको आकार र वरिपरिका खाली ठाउँ बेवास्ता गरिन्छ। अरू कुनै मानले `CLI_HTTPS` वा `CLI_HTTP` लाई निष्क्रिय पार्छ; बाँकी छवटामा त्यसले सर्भर सुरु हुन दिँदैन।
 
 ### तैनातीका थप वातावरण चर {#deployment-environment}
 

@@ -118,7 +118,7 @@ Bayrak, ortam değişkenini geçersiz kılar. Değerleri `--flag <value>` veya `
 
 `--launch` (`CLI_LAUNCH`) desteklenmez ve hata verip durur.
 
-`CLI_HTTPS` ve `CLI_HTTP`, `1`, `true`, `yes`, `y` veya `on` ile açılır. `CLI_UNRESTRICTED_ROOT`, `CLI_UI_NO_UPDATE`, `CLI_LAUNCH`, `CLI_REMOTE_CONTROL`, `CODENOMAD_GENERATE_TOKEN` ve `CODENOMAD_SKIP_AUTH`; `1`, `true`, `yes` veya `on` ile açılır, `0`, `false`, `no`, `off`, boş veya ayarlanmamış ile kapanır. Büyük/küçük harf ve baştaki-sondaki boşluklar yok sayılır; başka bir değer sunucunun başlamasını engeller.
+`CLI_HTTPS` ve `CLI_HTTP`, `1`, `true`, `yes`, `y` veya `on` ile açılır. `CLI_UNRESTRICTED_ROOT`, `CLI_UI_NO_UPDATE`, `CLI_LAUNCH`, `CLI_REMOTE_CONTROL`, `CODENOMAD_GENERATE_TOKEN` ve `CODENOMAD_SKIP_AUTH`; `1`, `true`, `yes` veya `on` ile açılır, `0`, `false`, `no`, `off`, boş veya ayarlanmamış ile kapanır. Büyük/küçük harf ve baştaki-sondaki boşluklar yok sayılır. Başka bir değer `CLI_HTTPS` veya `CLI_HTTP` seçeneğini kapatır; diğer altısında sunucunun başlamasını engeller.
 
 ### Ek dağıtım ortam değişkenleri {#deployment-environment}
 

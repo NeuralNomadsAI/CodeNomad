@@ -118,7 +118,7 @@ codenomad-rs upgrade
 
 `--launch` ‏(`CLI_LAUNCH`) לא נתמך ועוצר עם שגיאה.
 
-`CLI_HTTPS` ו־`CLI_HTTP` מופעלים עם `1`, `true`, `yes`, `y` או `on`. `CLI_UNRESTRICTED_ROOT`, `CLI_UI_NO_UPDATE`, `CLI_LAUNCH`, `CLI_REMOTE_CONTROL`, `CODENOMAD_GENERATE_TOKEN` ו־`CODENOMAD_SKIP_AUTH` מופעלים עם `1`, `true`, `yes` או `on`, וכבויים עם `0`, `false`, `no`, `off`, ריק או לא מוגדר. אין חשיבות לרישיות ולרווחים מסביב; כל ערך אחר מונע מהשרת לעלות.
+`CLI_HTTPS` ו־`CLI_HTTP` מופעלים עם `1`, `true`, `yes`, `y` או `on`. `CLI_UNRESTRICTED_ROOT`, `CLI_UI_NO_UPDATE`, `CLI_LAUNCH`, `CLI_REMOTE_CONTROL`, `CODENOMAD_GENERATE_TOKEN` ו־`CODENOMAD_SKIP_AUTH` מופעלים עם `1`, `true`, `yes` או `on`, וכבויים עם `0`, `false`, `no`, `off`, ריק או לא מוגדר. אין חשיבות לרישיות ולרווחים מסביב. כל ערך אחר מכבה את `CLI_HTTPS` או את `CLI_HTTP`; בששת האחרים הוא מונע מהשרת לעלות.
 
 ### משתני סביבה נוספים לפריסה {#deployment-environment}
 

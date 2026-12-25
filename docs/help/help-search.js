@@ -47,7 +47,7 @@
       const row = document.createElement('li'), link = document.createElement('a')
       link.href = entry.href
       const title = document.createElement('strong'), context = document.createElement('span')
-      title.textContent = entry.heading ? `${entry.title} → ${entry.heading}` : entry.title
+      title.textContent = entry.heading ? `${entry.title} › ${entry.heading}` : entry.title
       context.textContent = excerpt(entry, words)
       link.append(title, context); row.append(link); list.append(row)
     }

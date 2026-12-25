@@ -118,7 +118,7 @@ codenomad-rs upgrade
 
 `--launch`（`CLI_LAUNCH`）は対応していないため、エラーで停止します。
 
-`CLI_HTTPS` と `CLI_HTTP` は、`1`、`true`、`yes`、`y`、`on` でオンになります。`CLI_UNRESTRICTED_ROOT`、`CLI_UI_NO_UPDATE`、`CLI_LAUNCH`、`CLI_REMOTE_CONTROL`、`CODENOMAD_GENERATE_TOKEN`、`CODENOMAD_SKIP_AUTH` は、`1`、`true`、`yes`、`on` でオン、`0`、`false`、`no`、`off`、空、未設定でオフになります。大文字小文字と前後の空白は無視します。ほかの値では、サーバーは起動しません。
+`CLI_HTTPS` と `CLI_HTTP` は、`1`、`true`、`yes`、`y`、`on` でオンになります。`CLI_UNRESTRICTED_ROOT`、`CLI_UI_NO_UPDATE`、`CLI_LAUNCH`、`CLI_REMOTE_CONTROL`、`CODENOMAD_GENERATE_TOKEN`、`CODENOMAD_SKIP_AUTH` は、`1`、`true`、`yes`、`on` でオン、`0`、`false`、`no`、`off`、空、未設定でオフになります。大文字小文字と前後の空白は無視します。ほかの値の場合、`CLI_HTTPS` と `CLI_HTTP` はオフになり、残りの 6 つではサーバーが起動しません。
 
 ### デプロイ用の追加の環境変数 {#deployment-environment}
 
