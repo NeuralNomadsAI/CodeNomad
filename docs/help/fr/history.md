@@ -86,7 +86,7 @@ La suppression est irréversible. Si un lot échoue, les suppressions précéden
 
 ## Supprimer et nettoyer les sessions {#delete-scrub}
 
-Supprimer une session parente supprime aussi ses sous-sessions descendantes et leur historique. Inspectez la famille avant de confirmer. Le nettoyage des spécialistes d’une Mission est différent : il conserve les sessions qui ont des enfants.
+Supprimer une session parente supprime aussi ses sous-sessions descendantes et leur historique. Inspectez la famille avant de confirmer.
 
 1. Préférez **Supprimer la session** sur une ligne précise lorsque vous savez exactement quelle conversation doit disparaître.
 2. Pour une maintenance plus large, exécutez **Nettoyer les sessions** et lisez la confirmation **Nettoyage approfondi des sessions**.
