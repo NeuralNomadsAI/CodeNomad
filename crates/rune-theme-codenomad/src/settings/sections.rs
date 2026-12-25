@@ -180,12 +180,8 @@ pub fn startup_state_card_with_profiles(
 
 /// Sober pill chip badge for memory status counts matching Solid `.agent-memory-badge`.
 pub fn memory_badge(label: &str, _warning: bool) -> El {
-    let t = tokens(layout::dark());
-    let style = rune::TextStyle::new(11.2, t.number("font-weight-medium").px()).lh(14.0);
     crate::chip::Chip::new(label)
         .tone(crate::chip::ChipTone::Inset)
-        .padding(6.0, 2.0)
-        .font(style)
         .build()
 }
 

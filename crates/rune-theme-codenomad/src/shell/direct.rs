@@ -16,7 +16,7 @@ use crate::{
     layout::{self, Layout},
     tokens,
 };
-use rune::{El, ScrollSpec, TextStyle, Tx, col, icon, row, text};
+use rune::{El, ScrollSpec, Tx, col, icon, row, text};
 
 pub const ANCHOR: &str = "direct-inbox-toggle";
 pub const BADGE_KEY: &str = "direct-inbox-badge";
@@ -37,7 +37,6 @@ pub const NATIVE_MIN_SIZE: (f32, f32) = (320.0, 400.0);
 pub const DESKTOP_MIN_WIDTH: f32 = 320.0;
 pub const DESKTOP_WIDTH: f32 = 400.0;
 pub const DESKTOP_MAX_WIDTH: f32 = 960.0;
-pub(super) const BADGE_HEIGHT: f32 = 16.0;
 
 pub fn is_mobile_viewport(width: f32) -> bool {
     width > 0.0 && width <= MOBILE_BREAKPOINT
@@ -290,14 +289,10 @@ pub fn panel<S: 'static>(
             Chip::new(count_text)
                 .key("direct-panel-unread-badge")
                 .tone(ChipTone::AccentSolid)
-                .padding(xs, 0.0)
-                .font(TextStyle::new(10.0, t.number("font-weight-medium").px()).lh(10.0))
+                .compact()
                 .a11y_label(aria_label)
                 .hide_inner_text()
-                .build()
-                .min_w(BADGE_HEIGHT)
-                .h(BADGE_HEIGHT)
-                .justify_center(),
+                .build(),
         );
     }
     let title_part = if mobile {

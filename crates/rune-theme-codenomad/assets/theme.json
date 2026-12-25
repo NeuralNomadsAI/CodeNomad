@@ -271,11 +271,7 @@
         "columnGap": 8
       },
       "gitSectionCount": {
-        "fontSize": 10,
-        "lineHeight": 15,
-        "opacity": 0.65,
-        "paddingLeft": 6,
-        "paddingTop": 2
+        "opacity": 0.65
       },
       "gitSectionTitle": {
         "fontSize": 11,

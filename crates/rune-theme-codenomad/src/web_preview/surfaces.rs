@@ -138,8 +138,6 @@ pub fn sidecar_status_badge(label: &str, running: bool) -> El {
     crate::chip::Chip::new(label)
         .tone(crate::chip::ChipTone::InsetBordered)
         .ink(ink)
-        .padding(t.space(Space::Sm).px(), 2.0)
-        .text_role(TextRole::Small)
         .live_status()
         .build()
 }
