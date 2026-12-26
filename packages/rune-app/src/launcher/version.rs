@@ -1,9 +1,12 @@
 pub(crate) use crate::workspace::saved_server::{UpdateOffer, VersionMeta};
 use crate::{State, backend::Backend};
 
+/// The server whose release feed updates this application: on desktop, this computer's own, even
+/// while the window shows a saved server.
 pub(crate) fn update_backend(s: &State) -> Option<Backend> {
     match s.screen.launcher() {
-        Some(l) => l.connection.clone(),
+        Some(l) if cfg!(mobile) => l.connection.clone(),
+        Some(l) => l.host().cloned(),
         None => crate::settings::bound_backend(s),
     }
 }
@@ -26,8 +29,7 @@ pub(crate) fn server_update_offer(s: &State) -> Option<UpdateOffer> {
 
 pub(super) fn update_meta(s: &State) -> Option<&VersionMeta> {
     match s.screen.launcher() {
-        Some(l) if l.project.is_none() => super::saved_server::host_version_meta(l),
-        Some(l) => l.version_meta.as_ref(),
+        Some(l) => super::saved_server::host_version_meta(l),
         None => s.version_refresh.direct.as_ref(),
     }
 }

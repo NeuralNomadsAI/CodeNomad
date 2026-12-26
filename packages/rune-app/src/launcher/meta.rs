@@ -1,5 +1,5 @@
-use super::{VersionMeta, update_backend};
-use crate::{State, platform};
+use super::VersionMeta;
+use crate::{State, backend::Backend, platform};
 use codenomad_client::{
     Receiver, Sender, TryRecvError, bounded,
     settings::{Owner, info::metadata},
@@ -39,6 +39,31 @@ impl Refresh {
     }
 }
 
+/// The server the window shows, which is not always the one that updates this application.
+fn shown_backend(s: &State) -> Option<Backend> {
+    match s.screen.launcher() {
+        Some(l) => l.connection.clone(),
+        None => crate::settings::bound_backend(s),
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn observe_feed(s: &mut State, client_id: &str, meta: Option<&VersionMeta>) -> bool {
+    let own = super::update_backend(s);
+    if own.as_ref().is_none_or(|own| own.client_id != client_id) {
+        return false;
+    }
+    let confirmed =
+        meta.is_some() && super::desktop_updates::install_allowed(s, own.as_ref(), meta);
+    s.desktop_updates
+        .observe_feed(meta.and_then(|m| m.update_feed.as_deref()), confirmed)
+}
+
+#[cfg(target_arch = "wasm32")]
+fn observe_feed(_: &mut State, _: &str, _: Option<&VersionMeta>) -> bool {
+    false
+}
+
 fn fetch(s: &mut State, backend: crate::backend::Backend, delay_ms: u64) {
     let (cancel, cancelled) = bounded(1);
     let (out, rx) = bounded(1);
@@ -73,7 +98,7 @@ pub(super) fn sync(s: &mut State) -> bool {
 }
 
 pub(super) fn sync_with_attested(s: &mut State, attested: Option<VersionMeta>) -> bool {
-    let backend = update_backend(s).filter(|_| {
+    let backend = shown_backend(s).filter(|_| {
         s.screen
             .launcher()
             .is_none_or(|l| l.connection_generation != 0)
@@ -114,12 +139,7 @@ pub(super) fn sync_with_attested(s: &mut State, attested: Option<VersionMeta>) -
                 let revision = backend.client.preferences_revision(Owner::Server);
                 s.version_refresh.server_revision = Some(revision);
                 s.version_refresh.confirmed_revision = Some(revision);
-                #[cfg(not(target_arch = "wasm32"))]
-                {
-                    let _ = s
-                        .desktop_updates
-                        .observe_feed(meta.update_feed.as_deref(), true);
-                }
+                observe_feed(s, &backend.client_id, Some(&meta));
                 if let Some(delay) =
                     next_refresh_delay_ms(Some(&meta), false, &mut s.version_refresh.retry_count)
                 {
@@ -168,14 +188,14 @@ fn fetch_home(s: &mut State, backend: crate::backend::Backend, delay_ms: u64) {
 
 fn poll_home_meta(s: &mut State) -> bool {
     let multi_backend = crate::settings::multi_backend(s);
-    let Some((home, missing, stale_multi)) = s
+    let Some((home, known, stale_multi)) = s
         .screen
         .launcher()
         .and_then(super::saved_server::home_connection)
         .map(|(backend, meta)| {
             (
                 backend.clone(),
-                meta.is_none(),
+                meta.cloned(),
                 multi_backend && meta.is_some_and(|m| !m.allows_servers()),
             )
         })
@@ -185,6 +205,7 @@ fn poll_home_meta(s: &mut State) -> bool {
         s.version_refresh.home_retry_count = 0;
         return false;
     };
+    let missing = known.is_none();
     let next_owner = (home.client_id.clone(), multi_backend);
     if s.version_refresh.home_owner.as_ref() != Some(&next_owner) {
         let had_owner = s.version_refresh.home_owner.is_some();
@@ -195,6 +216,14 @@ fn poll_home_meta(s: &mut State) -> bool {
             return true;
         }
         s.version_refresh.home_flight = None;
+        // Releases for this computer are announced while a saved server is shown.
+        if let Some(delay) = next_refresh_delay_ms(
+            known.as_ref(),
+            false,
+            &mut s.version_refresh.home_retry_count,
+        ) {
+            fetch_home(s, home, delay);
+        }
         return false;
     }
     let received = s
@@ -210,20 +239,29 @@ fn poll_home_meta(s: &mut State) -> bool {
         return false;
     };
     s.version_refresh.home_flight = None;
+    let feed_changed = observe_feed(s, &owner, meta.as_ref());
     if let Some(meta) = meta {
-        s.version_refresh.home_retry_count = 0;
+        if let Some(delay) =
+            next_refresh_delay_ms(Some(&meta), false, &mut s.version_refresh.home_retry_count)
+        {
+            fetch_home(s, home, delay);
+        }
         return s
             .screen
             .launcher_mut()
-            .is_some_and(|l| super::saved_server::set_home_version_meta(l, &owner, meta));
+            .is_some_and(|l| super::saved_server::set_home_version_meta(l, &owner, meta))
+            | feed_changed;
     }
-    if (missing || stale_multi)
-        && let Some(delay) = next_home_retry_delay_ms(&mut s.version_refresh.home_retry_count)
-    {
+    let delay = if missing || stale_multi {
+        next_home_retry_delay_ms(&mut s.version_refresh.home_retry_count)
+    } else {
+        Some(REFRESH_INTERVAL_MS)
+    };
+    if let Some(delay) = delay {
         fetch_home(s, home, delay);
         return true;
     }
-    false
+    feed_changed
 }
 
 fn next_refresh_delay_ms(
@@ -287,18 +325,10 @@ pub(super) fn poll(s: &mut State) -> bool {
         Err(TryRecvError::Empty) => return home_changed,
     };
     s.version_refresh.flight = None;
-    let backend = update_backend(s);
-    #[cfg(not(target_arch = "wasm32"))]
-    let feed_changed = {
-        let confirmed = next.is_some()
-            && super::desktop_updates::install_allowed(s, backend.as_ref(), next.as_ref());
-        s.desktop_updates.observe_feed(
-            next.as_ref().and_then(|next| next.update_feed.as_deref()),
-            confirmed,
-        )
-    };
-    #[cfg(target_arch = "wasm32")]
-    let feed_changed = false;
+    let backend = shown_backend(s);
+    let feed_changed = backend
+        .as_ref()
+        .is_some_and(|b| observe_feed(s, &b.client_id, next.as_ref()));
     let missing_meta = match s.screen.launcher() {
         Some(l) => {
             l.version_meta.is_none()
@@ -356,8 +386,13 @@ pub(super) fn flight_generation(s: &State) -> Option<u64> {
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 pub(super) fn fixture_reply(s: &mut State, value: Option<serde_json::Value>) {
-    let backend = update_backend(s).unwrap();
-    s.version_refresh.owner = Some((backend.client_id, None, crate::settings::multi_backend(s)));
+    let backend = shown_backend(s).unwrap();
+    let generation = s.screen.launcher().map(|l| l.connection_generation);
+    s.version_refresh.owner = Some((
+        backend.client_id,
+        generation,
+        crate::settings::multi_backend(s),
+    ));
     let (cancel, _cancelled) = bounded(1);
     let (send, reply) = bounded(1);
     send.try_send(value.as_ref().and_then(VersionMeta::from_json))
@@ -755,5 +790,34 @@ fn home_meta_retries_transient_failure_with_bounded_backoff_and_succeeds() {
     assert_eq!(
         super::saved_server::host_version_meta(s.screen.launcher().unwrap()),
         Some(&expected)
+    );
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+fn releases_for_this_computer_stay_followed_while_a_saved_server_is_shown() {
+    let mut s = crate::init();
+    let mut launcher = super::Launcher::fixture();
+    launcher.connection =
+        Some(crate::backend::Backend::unauthenticated("http://127.0.0.1:9/").unwrap());
+    launcher.server_id = Some("srv-home".into());
+    launcher.version_meta = Some(VersionMeta {
+        update_feed: Some("stable".into()),
+        ..VersionMeta::fixture_local_servers()
+    });
+    launcher.show_fixture_remote();
+    s.screen = crate::Screen::Launcher(Box::new(launcher));
+    poll_home_meta(&mut s);
+    assert!(s.version_refresh.home_flight.is_some());
+
+    let id = s.version_refresh.home_owner.clone().unwrap().0;
+    let (cancel, _cancelled) = bounded(1);
+    let (send, reply) = bounded(1);
+    send.try_send(None).unwrap();
+    s.version_refresh.home_flight = Some((id, cancel, reply));
+    poll_home_meta(&mut s);
+    assert!(
+        s.version_refresh.home_flight.is_some(),
+        "one failed read must not end the refresh"
     );
 }

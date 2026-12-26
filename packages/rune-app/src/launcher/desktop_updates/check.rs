@@ -14,7 +14,9 @@ pub(in crate::launcher) fn install_allowed(
     meta: Option<&VersionMeta>,
 ) -> bool {
     cfg!(mobile)
-        || s.screen.launcher().is_none_or(|l| l.saved_server.is_none())
+        || s.screen
+            .launcher()
+            .is_none_or(|l| l.saved_server.is_none() || l.home_server.is_some())
             && backend.is_none_or(|b| {
                 updater::install_source_allowed(
                     &b.base,
