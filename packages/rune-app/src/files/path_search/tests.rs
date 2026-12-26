@@ -362,7 +362,6 @@ fn target_tracks_selected_worktree_without_root_fallback_and_enforces_auth() {
             &mut state,
             crate::git::PlacementHold {
                 members: std::collections::HashSet::from([String::new()]),
-                answered: false,
             },
         );
         assert!(workspace_path_target(&state).is_none());
