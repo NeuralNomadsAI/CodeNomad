@@ -236,7 +236,8 @@ Track the two `/api/meta` requests separately:
   fixture, enabling `multiBackend` leaves the previous `servers_usable: false`
   visible while a new read runs. If metadata is missing or still disallows
   saved servers with `multiBackend` enabled, failed reads get only the four
-  short retries. Success resets the counter and updates the matching home client.
+  short retries. Success updates the matching home client and resets the counter,
+  unless an update is still pending.
   Once the home server names a feed or a release, it is read again every ten
   minutes, so its releases are announced while Studio is shown.
 
