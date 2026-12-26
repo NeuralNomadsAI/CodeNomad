@@ -833,6 +833,7 @@ fn rune_el_visual_and_semantic_apis_respect_boundary() {
         "fn v(mut el: rune::El) { let _ = el.cold_mut(); }",
         "fn v(el: rune::El) { let _ = el.layer_filter(filter); }",
         "fn v(el: rune::El) { let _ = el.layer_mips(true); }",
+        "fn v(el: rune::El) { let _ = el.origin(0.5, 0.5); }",
     ] {
         assert!(!check(rejected).unwrap().is_empty(), "accepted {rejected}");
     }
