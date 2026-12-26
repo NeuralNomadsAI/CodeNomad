@@ -270,8 +270,10 @@ no draft text to copy, the window still opens to report the save error
 
 The [reader](../packages/rune-app/src/files/reader.rs) owns playback for one file.
 Switch tabs to pause it. Closing, replacing the file or losing the connection
-drops the player and cancels outstanding reads. A desktop reader can move to
-the floating window with its playback position.
+drops the player and cancels outstanding reads. When the same reader reconnects
+or reloads after cache eviction, it restores the time and mute setting in pause
+only for the same file revision. Closing the reader clears that position.
+A desktop reader can move to the floating window with its playback position.
 
 The [media routes](../packages/server-rs/src/files/media.rs) use the document
 reader's workspace or host file checks. They stream from that open handle.

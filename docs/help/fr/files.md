@@ -47,7 +47,7 @@ Si le fichier a changé sur le disque entre-temps, CodeNomad demande avant de l�
 | Vidéo | Ouvrez le fichier depuis une réponse ou la liste des fichiers. Choisissez **Lire**, déplacez le curseur ou coupez le son. Les formats pris en charge dépendent de votre appareil. |
 | Autre fichier binaire | Pas d’aperçu. |
 
-Les vidéos se chargent au fil de la lecture, même depuis un autre ordinateur. Les autres aperçus sont limités à 5 Mio.
+Les vidéos se chargent au fil de la lecture, même depuis un autre ordinateur. Après une coupure, si la vidéo est inchangée, vous la retrouvez en pause au même endroit. Les autres aperçus sont limités à 5 Mio.
 
 ## Vérifier et valider les changements {#stage-commit}
 

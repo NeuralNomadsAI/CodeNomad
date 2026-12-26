@@ -47,7 +47,7 @@ Dosya bu arada diskte değiştiyse CodeNomad üzerine yazmadan önce sorar. Tasl
 | Video | Dosyayı bir yanıttan veya dosya listesinden açın. **Oynat** düğmesine basın, kaydırıcıyı sürükleyin veya sesi kapatın. Desteklenen biçimler cihazınıza bağlıdır. |
 | Diğer ikili dosyalar | Önizleme yok. |
 
-Videolar başka bir bilgisayarda olsa bile izledikçe yüklenir. Diğer önizlemeler için sınır 5 MiB'tır.
+Videolar başka bir bilgisayarda olsa bile izledikçe yüklenir. Bağlantı yeniden kurulduğunda video değişmemişse kaldığınız yerde duraklatılmış olarak açılır. Diğer önizlemeler için sınır 5 MiB'tır.
 
 ## Değişiklikleri inceleyip commitleyin {#stage-commit}
 

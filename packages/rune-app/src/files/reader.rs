@@ -33,6 +33,7 @@ pub struct Reader {
     target: Option<Target>,
     preview: Option<Preview>,
     pub(super) video: Option<super::video::Video>,
+    position: Option<super::video::Position>,
     error: Option<Error>,
     pending: Option<Pending>,
     sequence: u64,
@@ -55,6 +56,7 @@ impl Reader {
             target: None,
             preview: None,
             video: None,
+            position: None,
             error: None,
             pending: None,
             sequence: 0,
@@ -67,8 +69,13 @@ impl Reader {
         }
     }
     pub fn rebind_session(&mut self, backend: &Backend) {
-        self.video = None;
+        self.release_video();
         self.backend = backend.clone();
+    }
+    fn release_video(&mut self) {
+        if let Some(video) = self.video.take() {
+            self.position = Some(video.position());
+        }
     }
     pub fn target(&self) -> Option<&Target> {
         self.target.as_ref()
@@ -93,7 +100,7 @@ impl Reader {
             return 0;
         }
         self.cancel();
-        self.video = None;
+        self.release_video();
         self.preview = None;
         self.error = None;
         self.dirty = self.target.is_some();
@@ -141,6 +148,7 @@ impl Reader {
     pub fn close(&mut self) {
         self.cancel();
         self.video = None;
+        self.position = None;
         self.target = None;
         self.preview = None;
         self.error = None;
@@ -172,7 +180,7 @@ impl Reader {
         self.online = online;
         if !online {
             self.cancel();
-            self.video = None;
+            self.release_video();
         }
         self.refresh();
     }
@@ -212,7 +220,12 @@ impl Reader {
             match result {
                 Ok(Loaded::Video(file)) => {
                     if let Some(file) = file {
-                        self.video = Some(super::video::Video::new(file, &target.path, &self.wake));
+                        self.video = Some(super::video::Video::new(
+                            file,
+                            &target.path,
+                            &self.wake,
+                            self.position.take(),
+                        ));
                     }
                     self.error = None;
                 }
@@ -221,7 +234,7 @@ impl Reader {
                     self.error = None;
                 }
                 Err(error) => {
-                    self.video = None;
+                    self.release_video();
                     self.error = Some(error);
                 }
             }

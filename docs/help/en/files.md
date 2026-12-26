@@ -47,7 +47,7 @@ If the file changed on disk meanwhile, CodeNomad asks before overwriting it. Cho
 | Video | Open the file from a reply or the file list. Press **Play**, drag the playhead or mute the sound. Supported formats depend on your device. |
 | Other binary file | No preview. |
 
-Videos load as you watch, even from another computer. Other previews are limited to 5 MiB.
+Videos load as you watch, even from another computer. After a disconnect, the same video reopens paused where you left off. Other previews are limited to 5 MiB.
 
 ## Review and commit changes {#stage-commit}
 
