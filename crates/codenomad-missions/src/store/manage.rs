@@ -95,6 +95,16 @@ impl Store {
             .collect()
     }
 
+    /// How many steps `plan` holds at `revision`.
+    pub fn plan_size(&self, mission: &str, revision: i64) -> Result<i64> {
+        // With max(), SQLite takes the other columns from the row that holds it.
+        let count = "SELECT count(*) FROM (SELECT spec IS NOT NULL AS kept, max(plan) FROM step
+            WHERE mission = ?1 AND plan <= ?2 GROUP BY key) WHERE kept";
+        Ok(self
+            .db
+            .query_row(count, params![mission, revision], |r| r.get(0))?)
+    }
+
     /// When each step was added and last changed.
     pub fn step_times(&self, mission: &str) -> Result<HashMap<String, (i64, i64)>> {
         let mut statement = self
