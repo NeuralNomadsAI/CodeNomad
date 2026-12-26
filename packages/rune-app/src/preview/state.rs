@@ -138,7 +138,17 @@ impl SessionPreview {
             return None;
         }
         if self.resolved_url == self.target_url {
-            return Some(target.to_owned());
+            #[cfg(any(
+                target_os = "android",
+                target_os = "windows",
+                target_os = "macos",
+                target_os = "linux"
+            ))]
+            return self
+                .proxy_site
+                .as_ref()
+                .filter(|site| site.serves(target))
+                .map(|_| target.to_owned());
         }
         let resolved = Url::parse(&self.resolved_url).ok()?;
         let prefix = format!("/previews/{}", self.proxy_token.as_deref()?);

@@ -137,6 +137,7 @@ fn following_a_public_link_and_going_back_keeps_the_original_remote_site() {
     entry.proxy_token = Some("fixture".into());
     entry.resolved_url = content.into();
     entry.proxy_site = bridge::Site::new(content, start, "fixture");
+    entry.proxy_site.as_mut().unwrap().set_direct(public);
     entry.native_history_known = true;
     s.preview.sessions.insert(page.clone(), entry);
     let mut rt = Runtime::new(s, |_, _| rune::el(), (400.0, 300.0), Env::new(true, 1.0));

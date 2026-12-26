@@ -265,6 +265,9 @@ pub(super) fn confirm(s: &State, mut flight: Navigation) -> Option<Navigation> {
             .answer(Err("Browser preview target changed".into()));
         return None;
     }
+    if s.preview.site_links.contains_key(&flight.page) {
+        return Some(flight);
+    }
     let awaiting = awaits_content(s, &flight.page);
     if awaiting && flight.traversal.is_none() {
         return Some(flight);

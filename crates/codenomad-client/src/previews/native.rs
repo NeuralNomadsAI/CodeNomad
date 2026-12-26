@@ -23,7 +23,7 @@ fn internet(ip: IpAddr) -> bool {
 
 /// A link the native browser has followed outside the relay. Device-local destinations
 /// and the relay's own content addresses never become public pages.
-pub fn web_address(url: &Url) -> bool {
+fn web_address(url: &Url) -> bool {
     if !matches!(url.scheme(), "https" | "http")
         || !url.username().is_empty()
         || url.password().is_some()
@@ -44,7 +44,7 @@ pub fn web_address(url: &Url) -> bool {
 
 /// A private network can also use fully qualified names. When this device cannot
 /// resolve the name, or any answer is private, keep using the project's server.
-pub(super) async fn direct(target: &str) -> bool {
+pub async fn direct(target: &str) -> bool {
     let Ok(url) = Url::parse(target) else {
         return false;
     };

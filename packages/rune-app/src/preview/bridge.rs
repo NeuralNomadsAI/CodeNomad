@@ -167,6 +167,7 @@ pub(super) fn proxy_location(resolved: &str, path: &str) -> Option<String> {
 pub(super) struct Site {
     content: String,
     origin: String,
+    direct: Option<url::Origin>,
 }
 
 #[cfg(any(test, not(target_arch = "wasm32")))]
@@ -177,6 +178,7 @@ impl Site {
         Some(Self {
             content: format!("{}/previews/{token}", &resolved[..Position::BeforePath]),
             origin: target[..Position::BeforePath].to_owned(),
+            direct: None,
         })
     }
 
@@ -191,7 +193,15 @@ impl Site {
     #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn serves(&self, observed: &str) -> bool {
         self.served(observed).is_some()
-            || Url::parse(observed).is_ok_and(|url| codenomad_client::previews::web_address(&url))
+            || self
+                .direct
+                .as_ref()
+                .is_some_and(|origin| Url::parse(observed).is_ok_and(|url| url.origin() == *origin))
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn set_direct(&mut self, url: &str) {
+        self.direct = Url::parse(url).ok().map(|u| u.origin());
     }
 
     /// The address the page has for its reader. `None` withholds the content address of

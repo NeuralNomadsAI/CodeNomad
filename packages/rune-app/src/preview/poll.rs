@@ -73,7 +73,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                     target_os = "linux",
                     target_os = "android"
                 ))]
-                let site = bridge::Site::new(&resolved, &created.target_url, &created.token);
+                let mut site = bridge::Site::new(&resolved, &created.target_url, &created.token);
                 #[cfg(not(target_arch = "wasm32"))]
                 let resolved = if created.direct {
                     created.target_url.clone()
@@ -98,6 +98,11 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                         target_os = "android"
                     ))]
                     {
+                        if created.direct
+                            && let Some(site) = &mut site
+                        {
+                            site.set_direct(&created.target_url);
+                        }
                         entry.proxy_site = site;
                     }
                     entry.proxy_token = Some(created.token.clone());
@@ -195,11 +200,21 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         changed |= detached::poll(s, tx);
         changed |= native_browser_views::poll(s, tx);
     }
+    #[cfg(any(
+        target_os = "android",
+        target_os = "windows",
+        target_os = "macos",
+        target_os = "linux"
+    ))]
+    {
+        changed |= super::site_links::poll(s);
+    }
 
     #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
     if let Some(page) = active_page(s)
         && s.preview.is_target(ViewKind::WebPreview, &page)
         && is_showing_for_active_session(s)
+        && !s.preview.site_links.contains_key(&page)
         && let Some(entry) = s.preview.sessions.get(&page)
         && let Some(mut target) = s.preview.platform.poll_comment(&entry.resolved_url, tx)
     {
@@ -483,10 +498,17 @@ pub(super) fn apply_session_events(
                 target_os = "macos",
                 target_os = "linux"
             ))]
-            if let Some(site) = &entry.proxy_site
-                && site.serves(&url)
+            if !entry.loading
+                && let Some(site) = &entry.proxy_site
                 && let Some(logical) = site.logical(&url)
             {
+                s.preview.site_links.remove(page);
+                if !site.serves(&url) {
+                    s.preview.site_links.insert(
+                        page.clone(),
+                        super::site_links::Check::start(entry, &url, s.wake.clone()),
+                    );
+                }
                 url_changed = entry.target_url != logical;
                 entry.resolved_url = url;
                 entry.record_native_location(logical, previously_could_forward);

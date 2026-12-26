@@ -166,7 +166,10 @@ under that original generation.
 For remote projects the owning client requests a preview before loading the page.
 Desktop and Android [resolve the destination](../crates/codenomad-client/src/previews/native.rs)
 on the viewing device. Public sites load with their own origin and the device's
-site data. Private or unresolved destinations and Web frames use the relay.
+site data. [Links and redirects](../packages/rune-app/src/preview/site_links.rs)
+to a new origin go through the same lookup before the agent can read the page.
+Only the matching page, grant and address can use the answer.
+Private or unresolved destinations and Web frames use the relay.
 
 The [address bar](../packages/rune-app/src/preview/poll.rs) and
 [agent](../packages/rune-app/src/preview/native_browser_bridge/document.rs)
