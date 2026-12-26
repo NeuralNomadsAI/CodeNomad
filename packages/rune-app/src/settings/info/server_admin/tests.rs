@@ -14,6 +14,42 @@ fn poll(admin: &mut ServerAdmin, prefs: &Preferences, wake: &Waker) {
 }
 
 #[test]
+fn desktop_updates_follow_the_selected_computer_and_leave_local_installation_to_its_own_card() {
+    let (mut admin, prefs, _) = connected();
+    let mut meta = serde_json::json!({"localRequest":true, "capabilities":["desktop-update"]});
+    assert_eq!(admin.update_target(&meta), None);
+    meta["localRequest"] = false.into();
+    assert_eq!(admin.update_target(&meta), Some(UpdateTarget::Desktop));
+    meta["localRequest"] = true.into();
+    assert!(
+        admin
+            .picker
+            .preselect(&prefs, Target::Remote("studio".into()))
+    );
+    assert_eq!(admin.update_target(&meta), Some(UpdateTarget::Desktop));
+    meta["capabilities"] = serde_json::json!([]);
+    assert_eq!(admin.update_target(&meta), None);
+    meta["serverSelfUpdate"] = serde_json::json!({"supported":true});
+    assert_eq!(admin.update_target(&meta), Some(UpdateTarget::Server));
+}
+
+#[test]
+fn an_offer_on_one_connection_never_starts_an_install_on_another() {
+    let (mut admin, _, wake) = connected();
+    let other = Backend::unauthenticated("http://127.0.0.1:10/").unwrap();
+    admin.update_check = Some((
+        UpdateTarget::Desktop,
+        serde_json::from_value(serde_json::json!({
+            "supported":true, "status":"available", "feed":"stable", "nextVersion":"2.2.0"
+        }))
+        .unwrap(),
+    ));
+    admin.start_apply(other, UpdateTarget::Desktop, wake);
+    assert!(admin.flight.is_none());
+    assert!(admin.update_check.is_some());
+}
+
+#[test]
 fn a_stop_is_reported_even_when_the_connection_drops_before_its_reply() {
     let (mut admin, mut prefs, wake) = connected();
     let (out, rx) = bounded(1);

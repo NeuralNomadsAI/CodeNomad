@@ -1,14 +1,11 @@
 //! Verified update download, staging, launch options, and install orchestration.
 
-#[cfg(not(mobile))]
-use std::sync::atomic::Ordering;
-
 use crate::backend::Backend;
 use codenomad_client::{Receiver, Sender, bounded};
 
 use super::check::{CHECK_SERIAL, InstallReservation, checks};
 #[cfg(not(mobile))]
-use super::handoff::{PendingInstall, SHUTDOWN_REQUESTED, pending_install_slot, wake_main_window};
+use super::handoff::{PendingInstall, pending_install_slot, request_shutdown};
 #[cfg(not(mobile))]
 use super::{
     InstallLaunchOptions, PreparedInstall, UpdateError, default_staging_root, prepare_install,
@@ -88,6 +85,17 @@ pub fn install_and_restart_async(
     backend: Option<Backend>,
     wake: rune::Waker,
 ) -> Option<Receiver<InstallProgress>> {
+    start(offer, backend, wake, true)
+}
+
+pub(super) fn start(
+    offer: VerifiedOffer,
+    backend: Option<Backend>,
+    wake: rune::Waker,
+    restart_when_ready: bool,
+) -> Option<Receiver<InstallProgress>> {
+    #[cfg(mobile)]
+    let _ = restart_when_ready;
     let (tx, rx) = bounded(4);
     if !checks().lock().unwrap().reserve_install(&offer)? {
         let _ = tx.try_send(InstallProgress::Busy);
@@ -282,10 +290,11 @@ pub fn install_and_restart_async(
                         .await;
                         return;
                     }
-                    SHUTDOWN_REQUESTED.store(true, Ordering::Release);
                     let _ = tx.send(InstallProgress::Restarting).await;
+                    if restart_when_ready {
+                        request_shutdown();
+                    }
                     wake();
-                    wake_main_window();
                 }
                 Ok(Err(err)) => {
                     finish_install(

@@ -512,6 +512,21 @@ after an empty poll, [Info](../packages/rune-app/src/settings/info/updater.rs)
 discards the offer and requests new metadata and a new check. See also
 [the launcher's feed check](TAURI_UPDATER.md#the-feed-changes-before-a-download).
 
+### Which computer does Info update?
+
+The **Server** selector in Info follows the tab that opened Settings. The
+[server controls](../packages/rune-app/src/settings/info/server_admin.rs)
+show **Update CodeNomad** for a selected desktop advertising `desktop-update`,
+including the host of a paired browser or phone. The computer's name and version
+identify the destination. Its own native Updates card handles local installation.
+An independent server advertises `serverSelfUpdate.supported` for **Update server**.
+
+The [client](../crates/codenomad-client/src/settings/server_admin.rs) checks
+`GET /api/desktop/update` and sends the displayed feed and version back to the
+same connection. A changed offer starts another check. On restart or a lost
+installation reply, read the selected computer's version again before retrying.
+See [desktop handoff](TAURI_UPDATER.md#updating-the-computer-selected-in-info).
+
 ### Did the server restart?
 
 [Server controls](../packages/rune-app/src/settings/info/server_admin.rs)

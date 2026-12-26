@@ -2456,6 +2456,7 @@
   "settings.info.server.stop": "Остановить сервер",
   "settings.info.server.stop.confirm": "Остановить сервер? Все устройства будут отключены, пока CodeNomad снова не запустят на компьютере сервера.",
   "settings.info.server.update": "Обновить сервер",
+  "settings.info.server.updateApp": "Обновить CodeNomad",
   "settings.info.server.updateUnavailable": "Самообновление сервера недоступно",
   "settings.info.support.open": "Спонсировать или помочь",
   "settings.info.support.title": "Поддержать CodeNomad",

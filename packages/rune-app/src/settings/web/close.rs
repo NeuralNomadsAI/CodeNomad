@@ -246,6 +246,9 @@ fn dismiss_inline_overlay(s: &mut State, mut tx: Option<&mut rune::Tx>) -> bool 
     if panel.section == Section::SideCars && panel.sidecars.dismiss_picker() {
         return true;
     }
+    if panel.section == Section::Info && panel.info.dismiss_picker() {
+        return true;
+    }
     if matches!(panel.section, Section::Remote | Section::Conversation)
         && panel.remote.dismiss_picker()
     {

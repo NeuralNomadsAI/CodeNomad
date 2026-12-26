@@ -292,7 +292,9 @@ impl Panel {
                 paired,
                 self.shown && paired && self.section == Section::Notifications,
             )
-            | (self.shown && paired && self.section == Section::Info && self.info.poll(prefs, wake))
+            | (self.shown && paired && self.section == Section::Info && {
+                self.info.follow(prefs, support) | self.info.poll_with_servers(prefs, support, wake)
+            })
             | (self.shown
                 && paired
                 && match self.section {

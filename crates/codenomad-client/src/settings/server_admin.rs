@@ -1,5 +1,4 @@
-//! Client API for standalone server self-update (`GET/POST /api/server/update`), restart
-//! (`POST /api/server/restart`) and stop (`POST /api/host/shutdown`).
+//! Administration of the selected computer's desktop app or standalone server.
 use crate::backend::{Backend, read_json_limited};
 use serde::Deserialize;
 #[cfg(not(target_arch = "wasm32"))]
@@ -17,6 +16,21 @@ pub enum Error {
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UpdateTarget {
+    Desktop,
+    Server,
+}
+
+impl UpdateTarget {
+    fn path(self) -> &'static str {
+        match self {
+            Self::Desktop => "api/desktop/update",
+            Self::Server => "api/server/update",
+        }
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -81,10 +95,10 @@ async fn map_error(response: reqwest::Response) -> Error {
     }
 }
 
-pub async fn check_update(backend: &Backend) -> Result<UpdateCheck> {
+pub async fn check_update(backend: &Backend, target: UpdateTarget) -> Result<UpdateCheck> {
     let request = backend
         .client
-        .get(format!("{}api/server/update", backend.base));
+        .get(format!("{}{}", backend.base, target.path()));
     #[cfg(not(target_arch = "wasm32"))]
     let request = request.timeout(Duration::from_secs(30));
     #[cfg(target_arch = "wasm32")]
@@ -99,10 +113,28 @@ pub async fn check_update(backend: &Backend) -> Result<UpdateCheck> {
     serde_json::from_value(value).map_err(|_| Error::InvalidResponse)
 }
 
-pub async fn apply_update(backend: &Backend) -> Result<UpdateApply> {
+pub async fn apply_update(
+    backend: &Backend,
+    target: UpdateTarget,
+    offer: Option<&UpdateCheck>,
+) -> Result<UpdateApply> {
     let request = backend
         .client
-        .post(format!("{}api/server/update", backend.base));
+        .post(format!("{}{}", backend.base, target.path()));
+    let request = match target {
+        UpdateTarget::Server => request,
+        UpdateTarget::Desktop => {
+            let offer = offer
+                .filter(|o| o.supported && o.status.as_deref() == Some("available"))
+                .ok_or(Error::InvalidResponse)?;
+            let (feed, version) = offer
+                .feed
+                .as_deref()
+                .zip(offer.next_version.as_deref())
+                .ok_or(Error::InvalidResponse)?;
+            request.json(&serde_json::json!({"feed":feed, "version":version}))
+        }
+    };
     #[cfg(not(target_arch = "wasm32"))]
     let request = request.timeout(Duration::from_secs(180));
     let response = request.send().await.map_err(|_| Error::Transport)?;

@@ -245,12 +245,13 @@ async fn run_loop(
     let active = Arc::new(AtomicUsize::new(0));
     let mut backoff = RETRY;
     let computer = remote.then(this_computer);
+    let desktop_update = !remote && platform::updater::in_place_ready();
     loop {
         // Replaced: the last poll's command has started and the successor receives the next ones.
         if stop_rx.has_changed().is_err() {
             return;
         }
-        let poll = next_developer_request(&backend, &identity.run_id, computer);
+        let poll = next_developer_request(&backend, &identity.run_id, computer, desktop_update);
         let payload = match race_stop(&mut stop_rx, poll).await {
             None => return,
             Some(Ok(payload)) => payload,
@@ -293,6 +294,22 @@ async fn run_loop(
         };
         let params = payload["params"].clone();
         let worker_backend = backend.clone();
+        if desktop_update && method == "desktop.update" {
+            platform::spawn(async move {
+                let _permit = permit;
+                let result =
+                    platform::updater::remote::request(&worker_backend, &params, expires).await;
+                let restarting = result
+                    .as_ref()
+                    .is_ok_and(|value| value["restarting"] == true);
+                answer(worker_backend, &id, result, expires).await;
+                // Closing the window also detaches this channel. Deliver the receipt first.
+                if restarting {
+                    platform::updater::remote::restart();
+                }
+            });
+            continue;
+        }
         let worker_identity = identity.clone();
         let worker_handle = runtime_handle.clone();
         let worker_stop = stop_rx.clone();

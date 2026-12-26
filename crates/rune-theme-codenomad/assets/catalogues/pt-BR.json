@@ -2456,6 +2456,7 @@
   "settings.info.server.stop": "Parar servidor",
   "settings.info.server.stop.confirm": "Parar o servidor? Todos os dispositivos ficarão desconectados até o CodeNomad ser iniciado novamente no computador do servidor.",
   "settings.info.server.update": "Atualizar servidor",
+  "settings.info.server.updateApp": "Atualizar o CodeNomad",
   "settings.info.server.updateUnavailable": "Autoatualização do servidor indisponível",
   "settings.info.support.open": "Patrocinar ou contribuir",
   "settings.info.support.title": "Apoiar o CodeNomad",

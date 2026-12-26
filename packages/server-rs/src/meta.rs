@@ -70,6 +70,11 @@ async fn read(
     if device_approval && let Some(capabilities) = meta["capabilities"].as_array_mut() {
         capabilities.push(json!("device-approval"));
     }
+    if app.automation_pins.desktop_update_available()
+        && let Some(capabilities) = meta["capabilities"].as_array_mut()
+    {
+        capabilities.push(json!("desktop-update"));
+    }
     Json(meta)
 }
 
@@ -208,6 +213,7 @@ mod tests {
         "config-files",
         "settings-atomic-patches",
         "server-self-update",
+        "desktop-update",
         "server-restart",
         "server-shutdown",
     ];
