@@ -47,9 +47,8 @@
     "mobileDetail": "将手机与运行 CodeNomad 的电脑配对。"
   },
   "tour": {
-    "label": "CodeNomad 1.0 无声预览：并行子代理执行的任务、模型盲评对比、Git 差异、工作区历史搜索、项目标签页和配色方案",
-    "poster": "CodeNomad 1.0 窗口：任务、问题表单、差异、Git 更改和模型比较",
-    "caption": "在 YouTube 上观看完整的 90 秒 CodeNomad 1.x 导览"
+    "label": "CodeNomad 无声演示：任务、消息筛选、Git 更改、网页预览、设置和 Android",
+    "poster": "CodeNomad 中的 Trailcast 项目对话和子任务列表"
   },
   "funding": {
     "label": "赞助",
