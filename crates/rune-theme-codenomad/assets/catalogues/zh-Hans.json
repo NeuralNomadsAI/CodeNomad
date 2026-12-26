@@ -2061,6 +2061,7 @@
   "rune.attachments_unavailable": "此服务器不支持附件历史记录。",
   "rune.connect_error": "连接失败 · 检查地址和密码",
   "rune.control_error": "操作失败 · 刷新",
+  "rune.crashed": "CodeNomad 已停止运行",
   "rune.create": "创建",
   "rune.create_error": "创建结果不确定 · 刷新会话",
   "rune.details": "详情",

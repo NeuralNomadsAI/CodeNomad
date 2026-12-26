@@ -81,6 +81,10 @@ RUNE_CPU_FIRST=only ./CodeNomad-linux-x64-<version>.AppImage
 
 Start the AppImage from a terminal to read errors. Check that the file matches your processor. See [Install on Linux](install.md#linux-install).
 
+## CodeNomad stopped working in the browser {#web-crash}
+
+**CodeNomad stopped working** means that the web interface crashed. Choose **Reload**: work in progress continues on the server. If it happens again, report it with the error shown under the message. See [Logs and safe diagnostics](#diagnostics).
+
 ## A plugin, extension or timeline is missing {#providers-and-addons}
 
 | What you see | What to do |

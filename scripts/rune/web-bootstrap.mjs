@@ -20,6 +20,19 @@ const retry = document.querySelector('#rune-retry')
 status.textContent = t.loading
 retry.textContent = t.retry
 retry.addEventListener('click', () => location.reload())
+// After a panic Rune draws nothing more, so the page has to say it.
+addEventListener('runepanic', ({detail}) => {
+  const error = document.createElement('code')
+  error.textContent = [detail.location, detail.message].filter(Boolean).join(': ')
+  error.dir = 'ltr'
+  boot.append(error)
+  // The app can have changed the page direction since these texts were chosen.
+  Object.assign(boot, {lang: locale, dir: t.direction})
+  boot.dataset.state = 'crashed'
+  status.textContent = t.crashed
+  retry.textContent = t.reload
+  boot.hidden = retry.hidden = false
+}, {once: true})
 const observed = globalThis.__codenomadRuneBoot = {locale, state: 'loading', startedMs: performance.now()}
 // A 1.x Workbox service worker left at this bundle's scope intercepts fetches
 // and breaks boot. Limit cleanup to identifiable CodeNomad 1.x artifacts at
