@@ -49,6 +49,8 @@ Dosya bu arada diskte değiştiyse CodeNomad üzerine yazmadan önce sorar. Tasl
 
 Videolar başka bir bilgisayarda olsa bile izledikçe yüklenir. Bağlantı yeniden kurulduğunda video değişmemişse kaldığınız yerde duraklatılmış olarak açılır. Diğer önizlemeler için sınır 5 MiB'tır.
 
+Video oynatılamazsa **Yenile** seçeneğini, yerel dosyalar için de **Varsayılan uygulamayla aç** seçeneğini kullanabilirsiniz. Linux uygulaması GStreamer kullanır. Ubuntu’da H.264 ve AAC içeren MP4 dosyalarını oynatmak için `gstreamer1.0-plugins-base`, `gstreamer1.0-plugins-good` ve `gstreamer1.0-libav` paketlerini yükleyin.
+
 ## Değişiklikleri inceleyip commitleyin {#stage-commit}
 
 **Değişiklikler** ve **Commitler** için açık bir konuşma gerekir.

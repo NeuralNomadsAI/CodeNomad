@@ -49,6 +49,8 @@
 
 视频会边播放边加载，即使文件位于另一台电脑上也是如此。断线重连后，如果视频未变，会在原来的位置暂停。其他文件的预览上限为 5 MiB。
 
+如果播放失败，请点按**刷新**。对于本地文件，也可以选择**使用默认应用打开**。Linux 版使用 GStreamer。在 Ubuntu 上播放采用 H.264 和 AAC 的 MP4 文件时，请安装 `gstreamer1.0-plugins-base`、`gstreamer1.0-plugins-good` 和 `gstreamer1.0-libav`。
+
 ## 审查并提交更改 {#stage-commit}
 
 **更改** 和 **提交** 需要有打开的对话。

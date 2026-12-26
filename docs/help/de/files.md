@@ -49,6 +49,8 @@ Hat sich die Datei inzwischen auf dem Datenträger geändert, fragt CodeNomad, b
 
 Videos werden während der Wiedergabe geladen, auch von einem anderen Computer. Nach einem Verbindungsabbruch öffnet sich das unveränderte Video pausiert an derselben Stelle. Für andere Vorschauen gilt eine Grenze von 5 MiB.
 
+Wenn die Wiedergabe fehlschlägt, wählen Sie **Aktualisieren** oder bei lokalen Dateien **Mit Standardanwendung öffnen**. Die Linux-App verwendet GStreamer. Installieren Sie für MP4 mit H.264 und AAC unter Ubuntu `gstreamer1.0-plugins-base`, `gstreamer1.0-plugins-good` und `gstreamer1.0-libav`.
+
 ## Änderungen prüfen und committen {#stage-commit}
 
 **Änderungen** und **Commits** brauchen eine geöffnete Unterhaltung.

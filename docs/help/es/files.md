@@ -49,6 +49,8 @@ Si mientras tanto el archivo cambió en disco, CodeNomad pregunta antes de sobre
 
 Los vídeos se cargan durante la reproducción, incluso desde otro equipo. Si se corta la conexión y el vídeo no ha cambiado, se vuelve a abrir en pausa en el mismo punto. El límite para las demás vistas previas es de 5 MiB.
 
+Si falla la reproducción, elige **Actualizar** o, para un archivo local, **Abrir con la aplicación predeterminada**. La aplicación de Linux usa GStreamer. Para reproducir MP4 con H.264 y AAC en Ubuntu, instala `gstreamer1.0-plugins-base`, `gstreamer1.0-plugins-good` y `gstreamer1.0-libav`.
+
 ## Revisar y hacer commit de los cambios {#stage-commit}
 
 **Cambios** y **Commits** necesitan una conversación abierta.
