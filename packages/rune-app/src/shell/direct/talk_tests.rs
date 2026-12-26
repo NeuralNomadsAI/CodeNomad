@@ -5,11 +5,12 @@ use codenomad_client::{
     bounded,
     direct::MessageKind,
     live_voice::{LiveVoiceClientMessage, LiveVoiceEngine, LiveVoiceSocket},
+    speech::SpeechApiError,
 };
 use rune::Runtime;
 
 use super::{
-    read::{Piece, Source},
+    read::{Piece, Source, Synthesis},
     talk::{self, Talk},
     tests::{agent_msg, desktop_runtime, make_thread},
     *,
@@ -163,6 +164,7 @@ fn piece(message: &str) -> Piece {
     Piece {
         message: message.into(),
         pcm: vec![0; 96_000],
+        synthesis: None,
         sent: 0,
     }
 }
@@ -172,6 +174,37 @@ fn head(rt: &Runtime<State>) -> Option<(&str, bool)> {
     let talk = rt.state.shell.direct.talk.as_ref().unwrap();
     let current = talk.reading.current.as_ref();
     current.map(|piece| (piece.message.as_str(), piece.sent > 0))
+}
+
+#[test]
+fn a_message_is_heard_while_the_rest_of_it_is_synthesized() {
+    let (mut rt, _guard, _mock) = talking();
+    let (cancel, _cancelled) = bounded(1);
+    let (tx, audio) = bounded(4);
+    rt.update(|s, _| {
+        let reading = &mut s.shell.direct.talk.as_mut().unwrap().reading;
+        reading.queue.push_back(("first".into(), "the end".into()));
+        reading.current = Some(Piece {
+            pcm: Vec::new(),
+            synthesis: Some(Synthesis {
+                _cancel: cancel,
+                audio,
+            }),
+            ..piece("first")
+        });
+    });
+    rt.update_if(poll);
+    assert_eq!(head(&rt), Some(("first", false)));
+    tx.try_send(Ok(vec![0; 24_000])).unwrap();
+    rt.update_if(poll);
+    assert_eq!(head(&rt), Some(("first", true)));
+
+    // The rest is lost: what arrived is heard, and the message stops there.
+    tx.try_send(Err(SpeechApiError::Failed)).unwrap();
+    rt.update_if(poll);
+    let reading = &rt.state.shell.direct.talk.as_ref().unwrap().reading;
+    assert!(reading.queue.is_empty());
+    assert_eq!(head(&rt), Some(("first", true)));
 }
 
 #[test]
