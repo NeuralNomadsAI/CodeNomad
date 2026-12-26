@@ -2061,6 +2061,7 @@
   "rune.attachments_unavailable": "यो सर्भरले संलग्न फाइलको इतिहास समर्थन गर्दैन।",
   "rune.connect_error": "जडान असफल · ठेगाना र पासवर्ड जाँच्नुहोस्",
   "rune.control_error": "नियन्त्रण असफल · ताजा गर्नुहोस्",
+  "rune.crashed": "CodeNomad ले काम गर्न छोड्यो",
   "rune.create": "सिर्जना गर्नुहोस्",
   "rune.create_error": "सिर्जना अनिश्चित · सत्रहरू ताजा गर्नुहोस्",
   "rune.details": "विवरण",

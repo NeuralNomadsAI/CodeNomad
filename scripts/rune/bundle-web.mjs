@@ -88,7 +88,7 @@ try {
     pairing[locale] = {direction: index.directions[locale]}
     pushMessages[locale] = {}
     for (const [target, keys] of [
-      [messages, {title: 'window.title.main', loading: 'rune.loading', failed: 'rune.failed', retry: 'sessionList.loadError.retry'}],
+      [messages, {title: 'window.title.main', loading: 'rune.loading', failed: 'rune.failed', retry: 'sessionList.loadError.retry', crashed: 'rune.crashed', reload: 'window.menu.native.reload'}],
       [pairing, pairingKeys],
       [pushMessages, {title: 'window.title.main', directMessage: 'push.alert.directMessage', needsInput: 'push.alert.needsInput', sessionDone: 'push.alert.sessionDone'}],
     ]) {

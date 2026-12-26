@@ -2061,6 +2061,7 @@
   "rune.attachments_unavailable": "Ce serveur ne prend pas en charge l’historique des pièces jointes.",
   "rune.connect_error": "Connexion impossible · Vérifiez l’adresse et le mot de passe",
   "rune.control_error": "Échec du contrôle · actualiser",
+  "rune.crashed": "CodeNomad s’est arrêté",
   "rune.create": "Créer",
   "rune.create_error": "Création incertaine · Actualisez les sessions",
   "rune.details": "Détails",

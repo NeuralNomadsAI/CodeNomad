@@ -2061,6 +2061,7 @@
   "rune.attachments_unavailable": "Este servidor no admite el historial de archivos adjuntos.",
   "rune.connect_error": "Error de conexión · Revisa dirección y contraseña",
   "rune.control_error": "Error de control · actualizar",
+  "rune.crashed": "CodeNomad dejó de funcionar",
   "rune.create": "Crear",
   "rune.create_error": "Creación incierta · Actualiza las sesiones",
   "rune.details": "Detalles",

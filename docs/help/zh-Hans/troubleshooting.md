@@ -81,6 +81,10 @@ RUNE_CPU_FIRST=only ./CodeNomad-linux-x64-<version>.AppImage
 
 从终端启动 AppImage 可阅读错误。检查文件是否与你的处理器匹配。参阅[在 Linux 上安装](install.md#linux-install)。
 
+## CodeNomad 在浏览器中停止运行 {#web-crash}
+
+**CodeNomad 已停止运行** 表示网页界面已崩溃。请选择 **重新加载**：正在进行的工作会在服务器上继续。如果再次发生，请附上消息下方显示的错误进行反馈。参见[日志与诊断](#diagnostics)。
+
 ## 插件、扩展或时间线缺失 {#providers-and-addons}
 
 | 你看到的 | 处理方法 |

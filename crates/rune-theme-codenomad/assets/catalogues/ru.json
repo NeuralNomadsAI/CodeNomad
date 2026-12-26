@@ -2061,6 +2061,7 @@
   "rune.attachments_unavailable": "Этот сервер не поддерживает историю вложений.",
   "rune.connect_error": "Сбой подключения · Проверьте адрес и пароль",
   "rune.control_error": "Ошибка управления · обновить",
+  "rune.crashed": "CodeNomad перестал работать",
   "rune.create": "Создать",
   "rune.create_error": "Создание не подтверждено · Обновите сеансы",
   "rune.details": "Подробности",

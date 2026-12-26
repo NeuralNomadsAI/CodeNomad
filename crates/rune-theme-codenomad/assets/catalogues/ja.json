@@ -2061,6 +2061,7 @@
   "rune.attachments_unavailable": "このサーバーは添付ファイルの履歴に対応していません。",
   "rune.connect_error": "接続できません · アドレスとパスワードを確認",
   "rune.control_error": "操作失敗 · 更新",
+  "rune.crashed": "CodeNomad が動作を停止しました",
   "rune.create": "作成",
   "rune.create_error": "作成結果が不明 · セッションを更新",
   "rune.details": "詳細",

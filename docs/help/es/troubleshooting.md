@@ -81,6 +81,10 @@ RUNE_CPU_FIRST=only ./CodeNomad-linux-x64-<version>.AppImage
 
 Inicia la AppImage desde un terminal para leer los errores. Comprueba que el archivo corresponde a tu procesador. Consulta [Instalar en Linux](install.md#linux-install).
 
+## CodeNomad dejó de funcionar en el navegador {#web-crash}
+
+**CodeNomad dejó de funcionar** significa que la interfaz web ha fallado. Elige **Recargar**: el trabajo en curso continúa en el servidor. Si vuelve a ocurrir, comunícalo con el error que aparece debajo del mensaje. Consulta [Registros y diagnóstico](#diagnostics).
+
 ## Falta un plugin, una extensión o la línea de tiempo {#providers-and-addons}
 
 | Qué ves | Qué hacer |

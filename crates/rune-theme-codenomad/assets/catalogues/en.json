@@ -2061,6 +2061,7 @@
   "rune.attachments_unavailable": "This server does not support attachment history.",
   "rune.connect_error": "Connection failed · Check address and password",
   "rune.control_error": "Control failed · refresh",
+  "rune.crashed": "CodeNomad stopped working",
   "rune.create": "Create",
   "rune.create_error": "Creation uncertain · Refresh sessions",
   "rune.details": "Details",

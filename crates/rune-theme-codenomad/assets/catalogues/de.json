@@ -2061,6 +2061,7 @@
   "rune.attachments_unavailable": "Dieser Server unterstützt keinen Anhangsverlauf.",
   "rune.connect_error": "Verbindung fehlgeschlagen · Adresse und Passwort prüfen",
   "rune.control_error": "Steuerung fehlgeschlagen · aktualisieren",
+  "rune.crashed": "CodeNomad wurde unerwartet beendet",
   "rune.create": "Erstellen",
   "rune.create_error": "Erstellung ungewiss · Sitzungen aktualisieren",
   "rune.details": "Details",

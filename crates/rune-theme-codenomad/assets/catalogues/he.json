@@ -2061,6 +2061,7 @@
   "rune.attachments_unavailable": "שרת זה אינו תומך בהיסטוריית קבצים מצורפים.",
   "rune.connect_error": "החיבור נכשל · בדוק כתובת וסיסמה",
   "rune.control_error": "הפעולה נכשלה · רענון",
+  "rune.crashed": "CodeNomad הפסיק לפעול",
   "rune.create": "צור",
   "rune.create_error": "היצירה לא ודאית · רענן הפעלות",
   "rune.details": "פרטים",

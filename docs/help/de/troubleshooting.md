@@ -81,6 +81,10 @@ RUNE_CPU_FIRST=only ./CodeNomad-linux-x64-<version>.AppImage
 
 Starten Sie das AppImage aus einem Terminal, um Fehler zu lesen. Prüfen Sie, ob die Datei zu Ihrem Prozessor passt. Siehe [Unter Linux installieren](install.md#linux-install).
 
+## CodeNomad wurde im Browser unerwartet beendet {#web-crash}
+
+**CodeNomad wurde unerwartet beendet** bedeutet, dass die Weboberfläche abgestürzt ist. Wählen Sie **Neu laden**: Laufende Arbeit geht auf dem Server weiter. Wenn es erneut passiert, melden Sie es mit dem Fehler unter der Meldung. Siehe [Protokolle und Diagnose](#diagnostics).
+
 ## Ein Plugin, eine Erweiterung oder die Zeitleiste fehlt {#providers-and-addons}
 
 | Was Sie sehen | Was zu tun ist |

@@ -2061,6 +2061,7 @@
   "rune.attachments_unavailable": "Bu sunucu ek geçmişini desteklemiyor.",
   "rune.connect_error": "Bağlantı başarısız · Adresi ve parolayı kontrol edin",
   "rune.control_error": "Denetim başarısız · yenile",
+  "rune.crashed": "CodeNomad çalışmayı durdurdu",
   "rune.create": "Oluştur",
   "rune.create_error": "Oluşturma belirsiz · Oturumları yenileyin",
   "rune.details": "Ayrıntılar",

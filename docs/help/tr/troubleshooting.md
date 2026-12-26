@@ -81,6 +81,10 @@ RUNE_CPU_FIRST=only ./CodeNomad-linux-x64-<version>.AppImage
 
 Hataları okumak için AppImage'ı bir terminalden başlatın. Dosyanın işlemcinize uyduğunu kontrol edin. Bkz. [Linux'ta kurulum](install.md#linux-install).
 
+## CodeNomad tarayıcıda çalışmayı durdurdu {#web-crash}
+
+**CodeNomad çalışmayı durdurdu**, web arayüzünün çöktüğü anlamına gelir. **Yeniden yükle** seçeneğini kullanın: devam eden iş sunucuda sürer. Tekrar olursa iletinin altındaki hatayla birlikte bildirin. Bkz. [Günlükler ve tanılama](#diagnostics).
+
 ## Bir eklenti, uzantı veya zaman çizelgesi eksik {#providers-and-addons}
 
 | Gördüğünüz | Yapmanız gereken |
