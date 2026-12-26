@@ -1,6 +1,6 @@
 //! A link or redirect has already loaded in the native view. Keep that document
 //! for a public site. A project-network address needs the server's relay.
-use super::{PreviewKey, SessionPreview, session::start_proxy_preview_on};
+use super::{PreviewHost, PreviewKey, SessionPreview, session::start_proxy_preview_on};
 use crate::{State, platform};
 use codenomad_client::{Receiver, TryRecvError, Wake, bounded, previews};
 
@@ -69,6 +69,16 @@ fn finish(s: &mut State, page: &PreviewKey, direct: bool) {
     let url = entry.resolved_url.clone();
     if !direct {
         let backend = entry.proxy_backend.clone();
+        // The native history already contains the device-local URL. Restore the
+        // tab's logical history so Back skips it and cannot reissue this relay.
+        #[cfg(target_os = "android")]
+        if s.preview.is_target(super::ViewKind::WebPreview, page) {
+            s.preview.platform.close();
+        }
+        #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+        if let Some(host) = super::session::page_host(s, page) {
+            host.close();
+        }
         start_proxy_preview_on(s, page, &url, backend);
         return;
     }

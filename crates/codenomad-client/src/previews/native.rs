@@ -17,7 +17,14 @@ fn internet(ip: IpAddr) -> bool {
                     [0 | 240.., ..] | [100, 64..=127, ..] | [198, 18..=19, ..]
                 )
         }
-        IpAddr::V6(v6) => !v6.is_unique_local() && !v6.is_unicast_link_local(),
+        IpAddr::V6(v6) => match v6.segments() {
+            [0x64, 0xff9b, 0, 0, 0, 0, hi, lo] => {
+                internet(std::net::Ipv4Addr::from((u32::from(hi) << 16) | u32::from(lo)).into())
+            }
+            [0x2001, 0xdb8, ..] | [0x3fff, 0..=0x0fff, ..] => false,
+            [0x2000..=0x3fff, ..] => true,
+            _ => false,
+        },
     }
 }
 
@@ -83,6 +90,10 @@ mod tests {
             "http://[::ffff:127.0.0.1]/",
             "https://[fd00::1]/",
             "http://[fe80::1]/",
+            "http://[64:ff9b::127.0.0.1]/",
+            "http://[64:ff9b:1::1]/",
+            "http://[::10.0.0.1]/",
+            "http://[2001:db8::1]/",
             "https://user@example.com",
             "file:///example.com",
         ] {

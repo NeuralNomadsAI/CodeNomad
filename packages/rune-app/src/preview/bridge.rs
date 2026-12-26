@@ -214,7 +214,10 @@ impl Site {
         let content = Url::parse(&self.content).ok()?;
         let observed_url = Url::parse(observed).ok()?;
         let private = observed_url[..Position::BeforePath] == content[..Position::BeforePath]
-            || observed_url.path().starts_with(content.path())
+            || observed_url
+                .path()
+                .strip_prefix(content.path())
+                .is_some_and(|tail| tail.is_empty() || tail.starts_with('/'))
             || observed_url
                 .host_str()
                 .is_some_and(|host| host.trim_end_matches('.').ends_with(".preview.localhost"));
@@ -356,6 +359,8 @@ mod tests {
         ] {
             assert!(site.logical(observed).is_none());
         }
+        let public = "https://other.test/previews/token-suffix/";
+        assert_eq!(site.logical(public).as_deref(), Some(public));
     }
 
     #[test]
