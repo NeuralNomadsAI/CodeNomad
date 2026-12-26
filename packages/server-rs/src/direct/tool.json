@@ -1,6 +1,6 @@
 {
   "name": "direct",
-  "description": "Publish short human-facing updates, questions, or decision prompts to your CodeNomad Direct thread (`Fil direct`) or read replies in threads bound to this session. Threads are bound server-side to this session's canonical identity, never by display label. Direct replies are conversational only and never replace native permissions, forms, or Wayfinder human gates.",
+  "description": "Publish short human-facing updates, questions, or decision prompts to your CodeNomad Direct thread (`Fil direct`) or read replies in threads bound to this session. Threads are bound server-side to this session's canonical identity, never by display label. The user's Direct replies count like their messages in this conversation.",
   "inputSchema": {
     "type": "object",
     "properties": {

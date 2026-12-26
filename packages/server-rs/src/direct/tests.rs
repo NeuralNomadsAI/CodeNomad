@@ -401,11 +401,13 @@ async fn round_trip_publish_reply_and_idempotent_concurrent_retries_deliver_once
     assert_eq!(prompts[0].directory.as_deref(), Some(opened.to_str().unwrap()));
     assert_eq!(prompts[0].body["delivery"], "steer");
     let text = prompts[0].body["text"].as_str().unwrap();
-    assert!(text.contains(&thread_id));
-    assert!(text.contains("[Selected choice: Valider (approve)]"));
-    assert!(text.contains("[Source: workflow_visa:ORI_010_020@v3]"));
-    assert!(text.contains("does not grant permission approval"));
-    assert!(text.ends_with("OK pour moi sur la v3."));
+    assert_eq!(
+        text,
+        format!(
+            "[Direct {thread_id} · reply to {agent_msg_id} · choice: Valider (approve) \
+             · source: workflow_visa:ORI_010_020@v3]\n\nOK pour moi sur la v3."
+        )
+    );
 
     // SSE event emitted.
     let ev = app.events.pop(&sub);
