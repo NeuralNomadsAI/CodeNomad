@@ -91,6 +91,49 @@ fn offline_saved_server_cannot_confirm_a_desktop_install() {
 }
 
 #[cfg(not(mobile))]
+#[test]
+fn showing_a_saved_server_still_updates_this_computer() {
+    use crate::launcher::{Launcher, VersionMeta, update_backend, update_offer};
+
+    let mut s = crate::init();
+    let home = Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
+    let mut l = Launcher::fixture();
+    l.connection = Some(home.clone());
+    l.server_id = Some("home".into());
+    l.version_meta = Some(VersionMeta::fixture_local_servers());
+    l.show_fixture_remote();
+    s.screen = crate::Screen::Launcher(Box::new(l));
+    assert_eq!(update_backend(&s).unwrap().client_id, home.client_id);
+
+    let feed = updater::resolve_feed(None);
+    let offer = updater::fixture_offer("2.0.0", feed);
+    let (send, reply) = bounded(1);
+    s.desktop_updates.fixture = Some(reply);
+    let mut tx = Tx::default();
+    trigger_check(&mut s, &mut tx);
+    send.try_send((feed, true, CheckResult::Available(offer.clone())))
+        .unwrap();
+    assert!(poll(&mut s, &mut tx));
+
+    // What the shown server reports concerns that server only.
+    meta::fixture_reply(
+        &mut s,
+        Some(serde_json::json!({
+            "localRequest": false,
+            "updateFeed": "alpha",
+            "update": { "version": "9.0.0", "url": offer.release_url, "channel": "alpha" }
+        })),
+    );
+    assert!(meta::poll(&mut s));
+    poll(&mut s, &mut tx);
+    let shown = s.screen.launcher().unwrap().version_meta.as_ref().unwrap();
+    assert_eq!(shown.update.as_ref().unwrap().version, "9.0.0");
+    assert!(s.desktop_updates.installable_offer("2.0.0").is_some());
+    assert_eq!(remote_release_url(&s, "2.0.0"), None);
+    assert_eq!(update_offer(&s).unwrap().version, "2.0.0");
+}
+
+#[cfg(not(mobile))]
 fn connected_check(base: &str, confirmed: bool) -> State {
     let mut s = crate::init();
     crate::settings::notification_fixture_for(

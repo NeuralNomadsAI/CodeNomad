@@ -186,15 +186,18 @@ Start with the selected server. In the
 `offline_saved_server_cannot_confirm_a_desktop_install` supplies the same
 available release to two launchers. Both have an empty connection and both
 retain the offer. Only the launcher without a saved server selected retains
-an installable offer. A disconnected saved server still counts as a selection.
+an installable offer: the other has no server of its own to name the feed.
+`showing_a_saved_server_still_updates_this_computer` covers the usual case.
 
 Follow the decision in this order:
 
 1. **Which source started the check?** [`update_backend`](../packages/rune-app/src/launcher/version.rs)
-   reads the launcher connection or, outside the launcher, the bound backend.
+   reads this computer's own server, even while the launcher shows a saved
+   server; on mobile, the shown connection; outside the launcher, the bound backend.
    [`begin_check`](../packages/rune-app/src/launcher/desktop_updates/check.rs)
    records the client ID. With no backend it can check the default feed;
-   `install_allowed` also checks the launcher's saved-server selection.
+   `install_allowed` refuses when a saved server is selected and the launcher
+   has no server of its own.
 2. **Can this source confirm the feed?** For a connected desktop backend,
    [`install_source_allowed`](../packages/rune-app/src/platform/updater.rs)
    requires direct loopback HTTP and excludes `0.0.0.0`. In `reported_feed`,
@@ -221,8 +224,8 @@ Follow the decision in this order:
 
 Select the saved server `Studio` in the
 [metadata fixtures](../packages/rune-app/src/launcher/meta.rs).
-The [active connection](../packages/rune-app/src/launcher/version.rs)
-points to Studio. With no project open, `update_meta` still reads the
+The active connection points to Studio.
+[`update_meta`](../packages/rune-app/src/launcher/version.rs) still reads the
 [home server's metadata](../packages/rune-app/src/launcher/saved_server/host.rs).
 Track the two `/api/meta` requests separately:
 
@@ -233,7 +236,10 @@ Track the two `/api/meta` requests separately:
   fixture, enabling `multiBackend` leaves the previous `servers_usable: false`
   visible while a new read runs. If metadata is missing or still disallows
   saved servers with `multiBackend` enabled, failed reads get only the four
-  short retries. Success resets the counter and updates the matching home client.
+  short retries. Success updates the matching home client and resets the counter,
+  unless an update is still pending.
+  Once the home server names a feed or a release, it is read again every ten
+  minutes, so its releases are announced while Studio is shown.
 
 ### The feed changes before a download
 
@@ -252,7 +258,7 @@ clears the retained offer and requests a fresh check.
 
 ## Agent conventions
 
-- `server.updateFeed` (`stable`, `preview`, `alpha`) drives Settings → Info → Updates. Recheck the feed before installation and preserve profile and configuration scope through relaunch. `CODENOMAD_UPDATE_CHANNEL` is a profile selector; keep it separate from update selection. Use the platform updater for local, supported installs with a valid embedded key; remote views and unsupported desktop installations link to the release.
+- `server.updateFeed` (`stable`, `preview`, `alpha`) drives Settings → Info → Updates. Recheck the feed before installation and preserve profile and configuration scope through relaunch. `CODENOMAD_UPDATE_CHANNEL` is a profile selector; keep it separate from update selection. Use the platform updater for local, supported installs with a valid embedded key; a window showing a saved server updates its own computer; an application whose only server is remote and unsupported desktop installations link to the release.
 - Validation sources: `crates/codenomad-desktop-updater/src/tests.rs`, `crates/codenomad-desktop-updater/src/alpha_tests.rs`, `packages/rune-app/src/settings/info/update_tests.rs` and `scripts/rune/updater-artifacts.test.mjs`.
 - Free-source discovery helpers live per crate (`packages/server-rs/src/release_sources.rs`,
   `packages/server-rs/src/host/upgrade/free.rs`, `crates/codenomad-desktop-updater/src/free.rs`);
