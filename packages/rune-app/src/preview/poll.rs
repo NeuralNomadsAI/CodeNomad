@@ -67,6 +67,19 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
             Some(Ok(Ok(created))) => {
                 let flight = s.preview.proxy_flights.remove(&page).unwrap();
                 let resolved = created.resolved_proxy_url(&flight.backend.base);
+                #[cfg(any(
+                    target_os = "windows",
+                    target_os = "macos",
+                    target_os = "linux",
+                    target_os = "android"
+                ))]
+                let site = bridge::Site::new(&resolved, &created.target_url, &created.token);
+                #[cfg(not(target_arch = "wasm32"))]
+                let resolved = if created.direct {
+                    created.target_url.clone()
+                } else {
+                    resolved
+                };
                 let mut moved = false;
                 let accepted = if let Some(entry) = s.preview.sessions.get_mut(&page)
                     && entry.proxy_request_id == flight.request_id
@@ -77,6 +90,15 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                     entry.resolved_url = resolved.clone();
                     if let Some((old_token, old_backend)) = take_entry_proxy_token(entry) {
                         cleanup_proxy_token(old_backend, old_token);
+                    }
+                    #[cfg(any(
+                        target_os = "windows",
+                        target_os = "macos",
+                        target_os = "linux",
+                        target_os = "android"
+                    ))]
+                    {
+                        entry.proxy_site = site;
                     }
                     entry.proxy_token = Some(created.token.clone());
                     entry.proxy_capability = created.capability.clone();
@@ -182,6 +204,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         && let Some(mut target) = s.preview.platform.poll_comment(&entry.resolved_url, tx)
     {
         let valid = !entry.restricted
+            || entry.resolved_url == entry.target_url
             || entry.proxy_token.as_ref().is_some_and(|token| {
                 let prefix = format!("/previews/{token}");
                 if let Some(path) = target
@@ -460,13 +483,10 @@ pub(super) fn apply_session_events(
                 target_os = "macos",
                 target_os = "linux"
             ))]
-            if let Some(path) = entry
-                .proxy_token
-                .as_deref()
-                .and_then(|token| bridge::logical_path(&entry.resolved_url, &url, token))
-                && let Some(logical) = bridge::path_url(&entry.target_url, &path)
+            if let Some(site) = &entry.proxy_site
+                && site.serves(&url)
+                && let Some(logical) = site.logical(&url)
             {
-                let logical: String = logical.into();
                 url_changed = entry.target_url != logical;
                 entry.resolved_url = url;
                 entry.record_native_location(logical, previously_could_forward);

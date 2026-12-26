@@ -30,6 +30,7 @@ Masaüstü uygulamasında mobil boyutlarda sayfa bir telefonda açıldığını 
 ### Ayrıntılar ve sınırlar {#preview-details}
 
 - Başka bir sunucudaki proje için `localhost` o sunucu demektir. Orada service worker'lar kapalıdır.
+- Bilgisayarda ve Android’de herkese açık siteler doğrudan cihazınızda yüklenir. Başka bir siteye geçtiğinizde adres çubuğu güncellenir.
 - Masaüstü uygulamasında önizlemeler, oturum açmaları ve site depolamasını projeler ve konuşmalar arasında paylaşır. Birinde bir siteden çıkış yapmak diğerlerinde de çıkış yaptırır.
 - Başka bir cihazda önizleme düğmesi, varsa, sunucunun bilgisayarındaki CodeNomad uygulamasının bu konuşma için gösterdiği sayfayı açar. Sayfa ayrı yüklenir: bir tarafta yazdığınız diğerinde görünmez ve oturumlar onunla gelmez.
 - Kullanıcı adı veya parola içeren adresler reddedilir. Kamera, mikrofon, konum ve bildirimler engellenir. Masaüstü indirmeleri, dosyaların üzerine yazmadan İndirilenler klasörünüze gider.

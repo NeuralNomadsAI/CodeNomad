@@ -55,6 +55,7 @@ fn navigate_remote(floating: bool, url: &str) -> (Runtime<State>, TcpListener) {
     entry.proxy_token = Some("tok".into());
     entry.proxy_capability = Some("cap".into());
     entry.resolved_url = "http://cap.preview.localhost:4999/previews/tok/a".into();
+    entry.proxy_site = bridge::Site::new(&entry.resolved_url, START, "tok");
     s.preview.sessions.insert(direct(), entry);
     let mut rt = runtime(s);
     rt.update(toggle_active_session);
@@ -538,6 +539,7 @@ fn pinned_direct_sidecar_retires_late_content_on_endpoint_change() {
     assert!(s.preview.sidecar_flight.is_some());
     on_sidecar_updated(&mut s, Some(&backend.client_id), &saved);
     out.try_send(Ok(PreviewSession {
+        direct: false,
         token: "old".into(),
         capability: Some("old-cap".into()),
         bridge: None,
@@ -574,6 +576,7 @@ fn saved_sidecar_endpoint_rejects_late_content_before_registration_reply() {
         let n = list.read(&mut buf).await.unwrap();
         assert!(buf[..n].starts_with(b"GET /api/backends/fixture/api/sidecars "));
         out.try_send(Ok(PreviewSession {
+            direct: false,
             token: "old".into(),
             capability: Some("old-cap".into()),
             bridge: None,

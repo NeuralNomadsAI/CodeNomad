@@ -35,6 +35,13 @@ pub(crate) struct SessionPreview {
     pub(crate) target_url: String,
     pub(crate) resolved_url: String,
     pub(crate) proxy_token: Option<String>,
+    #[cfg(any(
+        target_os = "windows",
+        target_os = "macos",
+        target_os = "linux",
+        target_os = "android"
+    ))]
+    pub(super) proxy_site: Option<super::bridge::Site>,
     /// Released instead of the token when a saved server's host issued the preview.
     pub(super) proxy_capability: Option<String>,
     #[cfg(not(target_arch = "wasm32"))]
@@ -86,6 +93,13 @@ impl SessionPreview {
             },
             target_url: url,
             proxy_token: None,
+            #[cfg(any(
+                target_os = "windows",
+                target_os = "macos",
+                target_os = "linux",
+                target_os = "android"
+            ))]
+            proxy_site: None,
             proxy_capability: None,
             #[cfg(not(target_arch = "wasm32"))]
             bridge: None,
@@ -123,6 +137,9 @@ impl SessionPreview {
         if current[..BeforePath] != next[..BeforePath] {
             return None;
         }
+        if self.resolved_url == self.target_url {
+            return Some(target.to_owned());
+        }
         let resolved = Url::parse(&self.resolved_url).ok()?;
         let prefix = format!("/previews/{}", self.proxy_token.as_deref()?);
         resolved.path().strip_prefix(&prefix)?.strip_prefix('/')?;
@@ -134,10 +151,14 @@ impl SessionPreview {
     }
 
     /// The site a proxied preview's content address stands for.
-    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    #[cfg(any(
+        target_os = "windows",
+        target_os = "macos",
+        target_os = "linux",
+        target_os = "android"
+    ))]
     pub(super) fn site(&self) -> Option<super::bridge::Site> {
-        let token = self.proxy_token.as_deref().filter(|_| self.restricted)?;
-        super::bridge::Site::new(&self.resolved_url, &self.target_url, token)
+        self.proxy_site.clone()
     }
 
     pub(super) fn record_location(&mut self, url: String) {

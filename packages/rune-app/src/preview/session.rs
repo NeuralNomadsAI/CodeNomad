@@ -304,6 +304,15 @@ pub(super) fn close_page(s: &mut State, page: &PreviewKey) {
 
 /// Takes the entry's live preview as the key `cleanup_proxy_token` releases.
 pub(super) fn take_entry_proxy_token(entry: &mut SessionPreview) -> Option<(String, Backend)> {
+    #[cfg(any(
+        target_os = "windows",
+        target_os = "macos",
+        target_os = "linux",
+        target_os = "android"
+    ))]
+    {
+        entry.proxy_site = None;
+    }
     #[cfg(not(target_arch = "wasm32"))]
     drop(entry.bridge.take());
     let token = entry.proxy_token.take();
