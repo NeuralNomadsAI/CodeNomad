@@ -68,8 +68,8 @@ All `/api/direct/*` responses carry `Cache-Control: no-store`. Mutations publish
   requests by `(threadId, clientMessageId)`. Its detached task holds the lock
   through delivery and settlement even if the caller disconnects.
 - Direct replies use `delivery: "steer"` outside the [composer queue](PROMPT_DELIVERY.md).
-  The prompt framing reserves permission decisions, native Form answers and
-  Wayfinder gates for their dedicated controls.
+  They count like the user's messages in the conversation. Native permission
+  requests and Forms are still answered in their own controls.
 - Agent messages and human replies accept a typed `sourceRef` (`kind`, `id`, optional `version`) so downstream approval workflows can reference exact artifact versions without conflating conversational replies with formal approvals.
 
 ### Did the reply reach the session?
@@ -222,7 +222,7 @@ A microphone beside a thread's reply field ([`shell/direct/talk.rs`](../packages
 - **Windows voice typing.** The talk opens no microphone. The tap, in whichever window shows the thread, notes that window and focuses the reply field; Win+H then follows the composer's [voice typing](DESKTOP_SPEECH.md#windows-voice-typing) rule, and only goes to that window while it is in front. After two seconds without it, the talk ends with an error. Ending the talk first calls the shortcut off. Windows types into the field and the user sends with Enter.
 - **Reading.** [`read.rs`](../packages/rune-app/src/shell/direct/read.rs) reads the agent messages that arrive after the tap, without their Markdown signs, with their choice labels, in pieces of about 300 characters, with the [shared voice](DESKTOP_SPEECH.md#who-listens-and-who-reads-aloud) (the server's as buffered WAV); a failed piece drops the rest of its message. Without a live stream, nothing is synthesized when there is no audio output. Audio plays through the live stream so echo cancellation hears it. A sound pauses it at once: words drop the rest of the message being heard, and anything else restarts the piece. Messages not heard yet wait, and no piece starts while speech is being heard or transcribed, or words or a reply are on their way.
 - **Reading with voice typing.** Pieces go to the player. CodeNomad cannot close Win+H before reading, so voice typing may type what a loudspeaker says into the field; no piece starts while the field holds unsent text.
-- **Spoken replies.** While the microphone is on, replies are posted with `?spoken=true`: the server adds a note to the prompt header asking for a short answer to be read aloud. Older servers ignore the query.
+- **Spoken replies.** While the microphone is on, replies are posted with `?spoken=true`: the prompt's one-line header asks for a short answer to be read aloud. Older servers ignore the query.
 - **End.** A second tap, leaving the thread, closing Direct, a backend change, a device failure or another voice feature. Words transcribed and not sent stay in their thread's draft (a backend change clears drafts). A delivery takes out its own text only, also when the talk wrote words beside it. `Escape` first drops the words not sent yet, then stops the reading.
 
 ## Voice call
