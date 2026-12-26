@@ -44,9 +44,10 @@ Si le fichier a changé sur le disque entre-temps, CodeNomad demande avant de l�
 | HTML | Sur ordinateur et dans un navigateur, une page affichée hors ligne : elle ne charge aucun autre fichier et ses liens n’en sortent pas. |
 | Mermaid | Un diagramme, avec les [mêmes limites que dans les réponses](conversations.md#mermaid). |
 | Image | **+** et **-** zooment, faites glisser pour déplacer, **Ajuster à la fenêtre** réinitialise. |
+| Vidéo | Ouvrez le fichier depuis une réponse ou la liste des fichiers. Choisissez **Lire**, déplacez le curseur ou coupez le son. Les formats pris en charge dépendent de votre appareil. |
 | Autre fichier binaire | Pas d’aperçu. |
 
-Les fichiers de plus de 5 Mio ne peuvent pas être affichés.
+Les vidéos se chargent au fil de la lecture, même depuis un autre ordinateur. Les autres aperçus sont limités à 5 Mio.
 
 ## Vérifier et valider les changements {#stage-commit}
 

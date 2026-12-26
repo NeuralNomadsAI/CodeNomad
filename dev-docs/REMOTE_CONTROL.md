@@ -102,7 +102,7 @@ Metadata returns the proof after verifying the destination. Connect and relay lo
 
 For a current, non-legacy password profile, metadata can restore the session after a credential refusal. For a known direct destination it attests the installation identity before sending the saved password, then retries metadata after login. Connect can restore the saved password session after a negative auth-status result when called without fresh credentials or a pairing link (`packages/server-rs/src/previews/backend/endpoints.rs`).
 
-The host binds a relay proof to the destination generation and server identity. The business relay requires the exact live generation proof before upstream I/O: `X-CodeNomad-Backend-Authority`, or `__codenomad_authority` for EventSource and the live voice WebSocket.
+The host binds a relay proof to the destination generation and server identity. The business relay requires the exact live generation proof before upstream I/O: `X-CodeNomad-Backend-Authority`, or `__codenomad_authority` for EventSource, the live voice WebSocket and the [file reader's video element](FILES_PANEL.md#seeking-in-a-video). The relay consumes the proof locally.
 
 [`business`](../packages/server-rs/src/previews/backend/relay.rs) applies
 the same `paired_server_path` rule to the destination path. Device approval
@@ -202,7 +202,7 @@ For a different result, check the launch inputs in order:
 
 Before password-session admission, `packages/server-rs/src/auth/mod.rs` requires exactly one `Host`, `localhost:<port>` or `127.0.0.1:<port>` for the local listener. A supplied `Origin`, or the parsed `Referer` origin if Origin is absent, must equal `http://<Host>`; duplicate source headers fail. Local clients can omit both. A password cookie combined with `Sec-Fetch-Site: cross-site` or `same-site` is refused even when both source headers are absent. These source checks apply with `--dangerously-skip-auth`.
 
-The local gate rejects the forwarding and authority headers listed under [Admission](#admission), with `X-CodeNomad-Backend-Authority` reserved for `/api/backends/`. The `__codenomad_authority` query carrier is reserved for the relay's exact EventSource and live voice GET routes.
+The local gate rejects the forwarding and authority headers listed under [Admission](#admission), with `X-CodeNomad-Backend-Authority` reserved for `/api/backends/`. Only the [saved-profile relay](#saved-profile-relay) accepts the query form on its designated GET routes.
 
 A reverse proxy in front of loopback HTTP must enforce its own access boundary if it presents requests as local. A loopback `Host` with neither `Origin` nor `Referer` passes the local source check; with `--dangerously-skip-auth`, the backend also skips password authentication.
 

@@ -32,6 +32,7 @@ pub(super) struct WindowTransfer {
 pub enum Kind {
     Binary,
     Image,
+    Video,
     Text(Format),
 }
 

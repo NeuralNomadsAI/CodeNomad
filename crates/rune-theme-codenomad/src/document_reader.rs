@@ -24,7 +24,9 @@ pub use source_code::{
     SearchHighlights, hold_source, source, source_font, source_view, source_width,
     source_with_highlights,
 };
-pub use toolbar::{PAPERCLIP, attach_button, copy_button, search_bar, search_button, wrap_button};
+pub use toolbar::{
+    PAPERCLIP, attach_button, copy_button, playback, search_bar, search_button, wrap_button,
+};
 
 pub fn surface() -> El {
     let dark = crate::layout::dark();
