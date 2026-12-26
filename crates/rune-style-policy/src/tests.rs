@@ -841,6 +841,7 @@ fn rune_el_visual_and_semantic_apis_respect_boundary() {
         "fn v(el: rune::El) { let _ = el.keyboard_dismiss_mode(mode); }",
         "fn v(el: rune::El) { let _ = el.modal_exempt(true).indent_with_tab(false).writing_tools(mode); }",
         "fn v(el: rune::El) { let _ = el.a11y_text_actions(&[]); }",
+        "fn v(url: &url::Url) { let _ = url.origin(); }",
         "fn v<'a>(change: &'a rune::SelectionChange, tx: &'a rune::Tx) -> Option<&'a rune::TextSelection> { change.selection().or_else(|| tx.text_selection()) }",
     ] {
         assert!(check(allowed).unwrap().is_empty(), "rejected {allowed}");
