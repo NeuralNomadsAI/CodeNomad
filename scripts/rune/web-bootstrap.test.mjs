@@ -16,12 +16,12 @@ const messages = {
 const script = (await readFile(new URL('./web-bootstrap.mjs', import.meta.url), 'utf8'))
   .replaceAll('import.meta.url', "'https://example.test/boot.js'")
 
-const runBoot = async ({url, languages = ['en'], saved = null}) => {
+const runBoot = async ({url, languages = ['en'], saved = null, crash = null}) => {
   const boot = {dataset: {}, append(child) { this.child = child }}, listeners = {}, status = {}, retry = {addEventListener() {}}
   const storage = new Map(saved ? [['codenomad.locale', saved]] : [])
   const sandbox = {
     __RUNE_WEB_MESSAGES__: messages,
-    addEventListener: (type, listener) => { listeners[type] = listener },
+    addEventListener: (type, listener) => { listeners[type] = listener; if (crash) listener({detail: crash}) },
     URL, console: {error() {}}, performance: {now: () => 0},
     location: new URL(url),
     navigator: {languages, language: languages[0]},
@@ -56,6 +56,14 @@ test('a crash shows its error over the frozen page with a way to reload', async 
   assert.equal(retry.textContent, 'reload-en')
   assert.equal(panel.child.textContent, 'query.rs:69:21: index out of bounds')
   assert.equal(panel.hidden || retry.hidden, false)
+})
+
+test('a crash during start-up is not reported as a failed connection', async () => {
+  const {panel, status, retry} = await runBoot({url: 'https://example.test/', crash: {location: null, message: 'boom'}})
+  assert.equal(panel.dataset.state, 'crashed')
+  assert.equal(status.textContent, 'crashed-en')
+  assert.equal(retry.textContent, 'reload-en')
+  assert.equal(panel.child.textContent, 'boom')
 })
 
 test('the saved local choice beats the browser languages', async () => {

@@ -101,11 +101,13 @@ try {
   await init({module_or_path: new URL('./app_bg.wasm', import.meta.url)})
   observed.moduleReadyMs = performance.now()
   observed.state = 'ready'
-  boot.hidden = true
+  boot.hidden = boot.dataset.state !== 'crashed'
 } catch {
   observed.state = 'failed'
-  boot.dataset.state = 'failed'
-  status.textContent = t.failed
-  retry.hidden = false
+  if (boot.dataset.state !== 'crashed') {
+    boot.dataset.state = 'failed'
+    status.textContent = t.failed
+    retry.hidden = false
+  }
   console.error('Rune web bootstrap failed')
 }
