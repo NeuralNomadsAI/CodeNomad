@@ -15,6 +15,11 @@
   system.addEventListener('change', paint)
 
   addEventListener('DOMContentLoaded', () => {
+    const tour = document.querySelector('.tour video')
+    if (tour && matchMedia('(prefers-reduced-motion: no-preference) and (min-width: 721px)').matches) {
+      tour.play().catch(() => { /* The browser may require a press on Play. */ })
+    }
+
     const toggle = document.querySelector('.theme-toggle')
     toggle.hidden = false
     toggle.addEventListener('click', () => {

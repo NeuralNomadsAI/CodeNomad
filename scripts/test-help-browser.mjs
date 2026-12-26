@@ -383,7 +383,7 @@ test("funding buttons are square 44px targets that span narrow screens, in both 
   }
 })
 
-test("the home tour plays muted on wide screens, and narrow screens or reduced motion get only the poster", async (ctx) => {
+test("the help tour plays inline on demand and autoplays only on wide screens without reduced motion", async (ctx) => {
   for (const [name, viewport, reducedMotion, plays] of [
     ["wide", { width: 1440, height: 900 }, "no-preference", true],
     ["wide-reduced-motion", { width: 1440, height: 900 }, "reduce", false],
@@ -397,22 +397,18 @@ test("the home tour plays muted on wide screens, and narrow screens or reduced m
       page.on("pageerror", (error) => errors.push(error.message))
       page.on("request", (request) => { if (request.url().endsWith(".mp4")) videoRequests.push(request.url()) })
       await page.goto(`${base}en/`)
-      const video = page.locator(".tour video"), poster = page.locator(".tour img"), caption = page.locator(".tour figcaption a")
-      assert.equal(await caption.getAttribute("href"), "https://youtu.be/IGuOApJ6-Kc")
-      assert.ok(await caption.isVisible(), `${name}: the full tour stays one link away`)
-      if (plays) {
-        await page.waitForFunction(() => { const element = document.querySelector(".tour video"); return element.currentTime > 0.5 && !element.paused }, null, { timeout: 10000 })
-        assert.equal(await video.evaluate((element) => element.muted && element.loop), true)
-        assert.equal(await video.evaluate((element) => new URL(element.currentSrc).pathname), "/CodeNomad/assets/media/codenomad-tour.mp4")
-        assert.ok(await video.isVisible())
-        assert.equal(await poster.isVisible(), false)
-      } else {
-        assert.equal(await video.evaluate((element) => element.currentSrc), "", `${name}: no source applies`)
-        assert.equal(await video.isVisible(), false, `${name}: no player without a video`)
-        assert.ok(await poster.isVisible(), `${name}: the poster takes its place`)
-        assert.deepEqual(videoRequests, [], `${name}: the clip is never downloaded`)
+      const video = page.locator(".tour video")
+      assert.equal(await page.locator(".tour a").count(), 0)
+      assert.ok(await video.isVisible())
+      assert.equal(await video.evaluate(el => el.controls && el.muted && el.loop && el.playsInline), true)
+      if (!plays) {
+        assert.ok(await video.evaluate(el => el.paused && !el.autoplay))
+        assert.deepEqual(videoRequests, [], `${name}: no video download before play`)
+        await video.press("Space")
       }
-      const box = await (plays ? video : poster).boundingBox()
+      await page.waitForFunction(() => { const element = document.querySelector(".tour video"); return element.currentTime > 0.5 && !element.paused }, null, { timeout: 10000 })
+      assert.equal(await video.evaluate((element) => new URL(element.currentSrc).pathname), "/CodeNomad/assets/media/codenomad-tour.mp4")
+      const box = await video.boundingBox()
       assert.ok(Math.abs(box.width / box.height - 16 / 9) < 0.02, `${name}: 16:9 without distortion`)
       assert.ok(box.width <= (await page.locator("article").boundingBox()).width + 1)
       assert.equal(await page.locator(".action a").evaluate((element) => getComputedStyle(element).borderRadius), "0px")
