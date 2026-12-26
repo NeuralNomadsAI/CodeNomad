@@ -310,12 +310,15 @@ async fn run_loop(
                     async || {
                         let sent = Instant::now();
                         let current = current_backend(&worker_backend);
-                        if report_download(&current, &id, REFUSAL_TIMEOUT)
-                            .await
-                            .is_ok()
-                        {
-                            until = sent + INSTALL_TIMEOUT;
+                        match report_download(&current, &id, REFUSAL_TIMEOUT).await {
+                            Ok(()) => until = sent + INSTALL_TIMEOUT,
+                            Err(error) if matches!(status(&error), Some(404 | 410)) => {
+                                until = sent;
+                                return Err("Desktop update request expired".into());
+                            }
+                            Err(_) => {} // A renewed sign-in can restore the next report.
                         }
+                        Ok(())
                     },
                 )
                 .await;
@@ -367,10 +370,14 @@ async fn run_loop(
 }
 
 fn refused(error: &codenomad_client::history::Error) -> bool {
+    matches!(status(error), Some(401 | 403 | 404 | 410))
+}
+
+fn status(error: &codenomad_client::history::Error) -> Option<u16> {
     error
         .downcast_ref::<reqwest::Error>()
         .and_then(reqwest::Error::status)
-        .is_some_and(|status| matches!(status.as_u16(), 401 | 403 | 404 | 410))
+        .map(|code| code.as_u16())
 }
 
 async fn refuse(backend: Backend, id: String, message: &'static str) {

@@ -98,6 +98,21 @@ mod tests {
         assert!(!channel.deliver(id, Reply::Ok { value: json!({"restarting":true}) }));
     }
 
+    #[test]
+    fn an_expired_download_cannot_renew_even_before_the_timer_runs() {
+        let channel = Channel::default();
+        let (tx, mut rx) = oneshot::channel();
+        let id = Uuid::new_v4();
+        let download = Some((Instant::now(), Duration::from_secs(180)));
+        channel.inner.lock().unwrap().pending.insert(id, Pending { tx, download });
+        assert!(!channel.deliver(id, Reply::Downloading));
+        assert!(!channel.deliver(id, Reply::Ok { value: json!({"restarting":true}) }));
+        assert!(matches!(rx.try_recv(), Err(oneshot::error::TryRecvError::Empty)));
+        channel.detach();
+        assert_eq!(rx.try_recv().unwrap(), Err(DETACHED_ERROR.into()));
+        assert!(!channel.deliver(id, Reply::Downloading));
+    }
+
     #[tokio::test(start_paused = true)]
     async fn download_progress_keeps_only_the_live_installation_pending() {
         let channel = Channel::default();

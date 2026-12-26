@@ -10,11 +10,9 @@ use super::check::{CHECK_SERIAL, InstallReservation, checks};
 #[cfg(not(mobile))]
 use super::handoff::{PendingInstall, SHUTDOWN_REQUESTED, pending_install_slot, wake_main_window};
 #[cfg(not(mobile))]
+use super::{InstallLaunchOptions, PreparedInstall, default_staging_root, prepare_install};
 use super::{
-    InstallLaunchOptions, PreparedInstall, UpdateError, default_staging_root, prepare_install,
-};
-use super::{
-    InstallProgress, UpdateLease, UpdaterConfig, VerifiedOffer, acquire_update_lease,
+    InstallProgress, UpdateError, UpdateLease, UpdaterConfig, VerifiedOffer, acquire_update_lease,
     cleanup_staged, current_app_version, download_with_progress, embedded_public_key,
     offer_feed_matches, parse_public_key, release_fallback_url, supported_for_current_install,
 };
@@ -204,10 +202,16 @@ pub(super) fn start(
         let staging_root = default_staging_root();
         let mut last = std::time::Instant::now();
         let downloading = || {
+            if receipt.is_some() && tx.is_closed() {
+                return Err(UpdateError::Http {
+                    reason: "Desktop update request expired".into(),
+                });
+            }
             if receipt.is_some() && last.elapsed() >= std::time::Duration::from_secs(30) {
                 last = std::time::Instant::now();
                 let _ = tx.try_send(InstallProgress::Downloading);
             }
+            Ok(())
         };
         let staged =
             match download_with_progress(&cfg, &installable.info, &staging_root, downloading).await
