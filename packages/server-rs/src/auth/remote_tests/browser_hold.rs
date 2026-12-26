@@ -32,9 +32,10 @@ async fn a_paired_server_holds_a_browser_session_through_its_relayed_window() {
             let req = client.request(method, url).header(header::HOST, host).header(header::COOKIE, cookie);
             if is_server { req.header("x-codenomad-server-request", "1") } else { req.header(header::ORIGIN, &origin) }
         };
-        // This host's own window is a local view's: a relayed one brings its channel.
+        // A hold is a window's: it brings its channel.
         let borrowed = request(Method::PUT, &hold).json(&target).send().await.unwrap();
-        assert_eq!(borrowed.status(), Status::FORBIDDEN, "{label} hold without a channel");
+        let refusal = if is_server { Status::CONFLICT } else { Status::FORBIDDEN };
+        assert_eq!(borrowed.status(), refusal, "{label} hold without a channel");
         let held = request(Method::PUT, &hold).header("x-codenomad-preview-channel", "1").json(&target);
         let held = held.send().await.unwrap().status();
         if !is_server {

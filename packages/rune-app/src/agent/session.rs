@@ -298,6 +298,7 @@ impl Ui {
         next.agents_eager_failed = self.agents_eager_failed;
         next.agents_eager_retry_at = self.agents_eager_retry_at.take();
         next.catalog_error = self.catalog_error;
+        next.catalog_owed = self.catalog_owed;
         next.sync_error();
         *self = next;
     }
@@ -677,11 +678,13 @@ impl Ui {
     ) {
         if !session_known {
             if force_refresh {
+                self.catalog_owed = true;
                 self.catalog_error = true;
                 self.sync_error();
             }
             return;
         }
+        let force_refresh = std::mem::take(&mut self.catalog_owed) || force_refresh;
         let dir_changed = self.catalog_directory != catalog_dir;
         // Lists kept through a reattachment stay until the new read replaces them, under their
         // own folder only.

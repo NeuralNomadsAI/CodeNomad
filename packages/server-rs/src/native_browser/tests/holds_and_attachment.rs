@@ -15,10 +15,10 @@ fn renew_keeps_independent_holders_and_expiry_retargets() {
     let second = Uuid::new_v4();
     let now = Instant::now();
     let (tx, rx) = watch::channel(Vec::new());
-    registry.put(first, target("w-a", "s"), now, false).unwrap();
+    registry.put(first, target("w-a", "s"), now).unwrap();
     registry.sessions.insert("s".into(), tx);
-    registry.put(second, target("w-b", "s"), now, false).unwrap();
-    registry.put(first, target("w-a", "s"), now + Duration::from_secs(15), false).unwrap();
+    registry.put(second, target("w-b", "s"), now).unwrap();
+    registry.put(first, target("w-a", "s"), now + Duration::from_secs(15)).unwrap();
     registry.sync(now + Duration::from_secs(44));
     assert_eq!(&*rx.borrow(), &["w-b", "w-a"]);
     registry.sync(now + HOLD);
@@ -40,7 +40,7 @@ fn a_kept_attachment_gives_its_place_oldest_first_and_closes_with_its_project() 
         let id = Uuid::new_v4();
         let mut view = target("w", session);
         view.idle = idle;
-        registry.put(id, view, now, true).unwrap();
+        registry.put(id, view, now).unwrap();
         registry.sessions.entry(session.into()).or_insert_with(|| {
             let (tx, rx) = watch::channel(Vec::new());
             attached.push(rx);
@@ -133,7 +133,7 @@ async fn an_attachment_outlives_its_views_and_is_never_reopened_without_one() {
     };
     let view = || {
         let id = Uuid::new_v4();
-        app.native_browser.acquire(&app, id, target(&workspace_id, "ses_kept"), false).unwrap();
+        app.native_browser.acquire(&app, id, target(&workspace_id, "ses_kept")).unwrap();
         id
     };
     let first = view();
@@ -190,14 +190,14 @@ fn cap_counts_sessions_and_can_reuse_a_slot() {
     for index in 0..MAX_SESSIONS {
         let session = index.to_string();
         let id = if index == 0 { first } else { Uuid::new_v4() };
-        registry.put(id, target("workspace", &session), now, false).unwrap();
+        registry.put(id, target("workspace", &session), now).unwrap();
         registry.sessions.insert(session, watch::channel(Vec::new()).0);
     }
     let duplicate = Uuid::new_v4();
-    registry.put(duplicate, target("workspace", "0"), now, false).unwrap();
-    assert!(registry.put(first, target("workspace", "new"), now, false).is_err());
+    registry.put(duplicate, target("workspace", "0"), now).unwrap();
+    assert!(registry.put(first, target("workspace", "new"), now).is_err());
     registry.views.remove(&duplicate);
-    assert!(registry.put(first, target("workspace", "new"), now, false).is_ok());
+    assert!(registry.put(first, target("workspace", "new"), now).is_ok());
 }
 
 #[test]
@@ -208,22 +208,22 @@ fn active_work_can_displace_an_idle_session_from_another_window() {
     let mut idle = target("first-window", "idle");
     idle.idle = true;
     idle.has_preview = Some(true);
-    registry.put(idle_id, idle, now, true).unwrap();
+    registry.put(idle_id, idle, now).unwrap();
     registry.sessions.insert("idle".into(), watch::channel(Vec::new()).0);
     for index in 1..MAX_SESSIONS {
         let session = index.to_string();
-        registry.put(Uuid::new_v4(), target("first-window", &session), now, true).unwrap();
+        registry.put(Uuid::new_v4(), target("first-window", &session), now).unwrap();
         registry.sessions.insert(session, watch::channel(Vec::new()).0);
     }
     let mut other_idle = target("second-window", "new");
     other_idle.idle = true;
-    assert!(registry.put(Uuid::new_v4(), other_idle, now, true).is_err());
-    assert!(registry.put(Uuid::new_v4(), target("second-window", "new"), now, true).is_err());
+    assert!(registry.put(Uuid::new_v4(), other_idle, now).is_err());
+    assert!(registry.put(Uuid::new_v4(), target("second-window", "new"), now).is_err());
     let mut closed = target("first-window", "idle");
     closed.idle = true;
     closed.has_preview = Some(false);
-    registry.put(idle_id, closed, now, true).unwrap();
-    registry.put(Uuid::new_v4(), target("second-window", "new"), now, true).unwrap();
+    registry.put(idle_id, closed, now).unwrap();
+    registry.put(Uuid::new_v4(), target("second-window", "new"), now).unwrap();
     assert!(!registry.views.contains_key(&idle_id));
     assert!(!registry.sessions.contains_key("idle"));
 }
@@ -284,18 +284,16 @@ async fn http_admission_distinguishes_remote_invalid_unavailable_and_capacity() 
         assert_eq!(status(http.put(url(&id)).json(&body)).await, Status::BAD_REQUEST);
     }
     assert_eq!(status(http.put(url(&id)).json(&valid)).await, Status::CONFLICT);
-    app.native_browser.fixture_host.store(true, Ordering::Relaxed);
+    let hold_as_window = |url: &str| http.put(url).header(channel::HEADER, "1");
     for index in 0..MAX_SESSIONS {
         let hold = if index == 0 { id.clone() } else { Uuid::new_v4().to_string() };
-        assert_eq!(
-            status(http.put(url(&hold)).json(&json!({"workspaceId":"w", "sessionId":format!("s-{index}")}))).await,
-            Status::NO_CONTENT
-        );
+        let body = json!({"workspaceId":"w", "sessionId":format!("s-{index}")});
+        assert_eq!(status(hold_as_window(&url(&hold)).json(&body)).await, Status::NO_CONTENT);
     }
     let overflow = url(&Uuid::new_v4().to_string());
-    assert_eq!(status(http.put(&overflow).json(&valid)).await, Status::CONFLICT);
+    assert_eq!(status(hold_as_window(&overflow).json(&valid)).await, Status::CONFLICT);
     assert_eq!(status(http.delete(url(&id))).await, Status::NO_CONTENT);
-    assert_eq!(status(http.put(overflow).json(&valid)).await, Status::NO_CONTENT);
+    assert_eq!(status(hold_as_window(&overflow).json(&valid)).await, Status::NO_CONTENT);
     stop.cancel();
     sweep.await.unwrap();
     server.await.unwrap().unwrap();
@@ -386,7 +384,7 @@ async fn one_connection_serves_whichever_tabs_stay_and_a_closed_tab_fails_its_ow
     let finish = Arc::new(tokio::sync::Notify::new());
     let window = |workspace: &crate::Workspace, name: &'static str| {
         let id = Uuid::new_v4();
-        app.native_browser.acquire(&app, id, target(&workspace.id.to_string(), "ses_browser"), true).unwrap();
+        app.native_browser.acquire(&app, id, target(&workspace.id.to_string(), "ses_browser")).unwrap();
         let (executed, finish) = (executed.clone(), finish.clone());
         let address = format!("http://{holds_addr}{PREFIX}{id}/channel");
         tokio::spawn(async move {
@@ -539,7 +537,7 @@ async fn replaced_attachment_frees_session_slot_and_reattaches_on_new_hold() {
     let _source = app.native_browser.event_source(app.native.endpoint().unwrap());
 
     let hold1 = Uuid::new_v4();
-    app.native_browser.acquire(&app, hold1, target(&workspace_id, "ses_replaced"), true).unwrap();
+    app.native_browser.acquire(&app, hold1, target(&workspace_id, "ses_replaced")).unwrap();
     assert_eq!(tokio::time::timeout(Duration::from_secs(5), attach_rx.recv()).await.unwrap(), Some(1));
 
     // Wait briefly for the replaced worker to exit and retire its session slot.
@@ -554,7 +552,7 @@ async fn replaced_attachment_frees_session_slot_and_reattaches_on_new_hold() {
     assert!(retired, "replaced attachment worker must release its session slot");
 
     // A routine renewal of the same hold must not fight the new attacher in a respawn loop.
-    app.native_browser.acquire(&app, hold1, target(&workspace_id, "ses_replaced"), true).unwrap();
+    app.native_browser.acquire(&app, hold1, target(&workspace_id, "ses_replaced")).unwrap();
     tokio::time::sleep(Duration::from_millis(100)).await;
     assert_eq!(attach_calls.load(Ordering::SeqCst), 1, "routine renewal must not respawn a replaced worker");
 
@@ -563,14 +561,14 @@ async fn replaced_attachment_frees_session_slot_and_reattaches_on_new_hold() {
     for i in 0..MAX_SESSIONS {
         let id = Uuid::new_v4();
         app.native_browser
-            .acquire(&app, id, target(&workspace_id, &format!("ses_other_{i}")), true)
+            .acquire(&app, id, target(&workspace_id, &format!("ses_other_{i}")))
             .expect("replaced session must not consume a MAX_SESSIONS slot");
         extra_holds.push(id);
     }
     // Free one slot and verify a fresh window hold can re-attach `ses_replaced`.
     app.native_browser.release(extra_holds.pop().unwrap());
     let hold2 = Uuid::new_v4();
-    app.native_browser.acquire(&app, hold2, target(&workspace_id, "ses_replaced"), true).unwrap();
+    app.native_browser.acquire(&app, hold2, target(&workspace_id, "ses_replaced")).unwrap();
     assert_eq!(tokio::time::timeout(Duration::from_secs(5), attach_rx.recv()).await.unwrap(), Some(2));
 
     for id in extra_holds {

@@ -274,10 +274,10 @@ impl Tab<'_> {
                 "Could not verify the session's preview owner. Reconnect its project and retry.",
             );
         };
-        let found = self.pages.iter().position(|p| p.opener.is_none() && p.window == window);
+        let found = self.pages.iter().position(|p| p.opener.is_none() && p.window == Some(window));
         let at = found.unwrap_or_else(|| {
             let mut page = Page::new(self.session, self.holds);
-            page.window = window;
+            page.window = Some(window);
             self.pages.insert(0, page);
             0
         });

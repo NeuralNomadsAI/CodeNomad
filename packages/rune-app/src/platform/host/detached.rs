@@ -129,18 +129,6 @@ fn build_detached_command(config: &LaunchConfig) -> io::Result<Command> {
         .env("CODENOMAD_PROFILE", &config.profile)
         .env("CODENOMAD_UPDATE_CHANNEL", &config.profile)
         .env("CODENOMAD_PROFILE_CONFIG_IDENTITY", &config.config_identity)
-        .env(
-            "CODENOMAD_NATIVE_BROWSER_AUTOMATION",
-            if cfg!(any(
-                target_os = "windows",
-                target_os = "macos",
-                target_os = "linux"
-            )) {
-                "1"
-            } else {
-                "0"
-            },
-        )
         .env_remove("CODENOMAD_NATIVE_PARENT")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
