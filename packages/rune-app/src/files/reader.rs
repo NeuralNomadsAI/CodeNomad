@@ -70,6 +70,9 @@ impl Reader {
     }
     pub fn rebind_session(&mut self, backend: &Backend) {
         self.release_video();
+        if self.backend.session != backend.session || !self.backend.same_server(backend) {
+            self.position = None;
+        }
         self.backend = backend.clone();
     }
     fn release_video(&mut self) {
@@ -220,6 +223,8 @@ impl Reader {
             match result {
                 Ok(Loaded::Video(file)) => {
                     if let Some(file) = file {
+                        // A decoder can fail while the connection itself remains online.
+                        self.release_video();
                         self.video = Some(super::video::Video::new(
                             file,
                             &target.path,

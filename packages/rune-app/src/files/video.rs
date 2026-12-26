@@ -30,12 +30,13 @@ impl Video {
         };
         // Opening or reconnecting loads a frame. Play is an explicit user gesture.
         let resume = position.filter(|p| p.version == version);
+        player.set_waker(wake.clone());
         player.set_muted(resume.as_ref().is_some_and(|p| p.muted));
         if let Some(p) = resume {
             player.seek(p.seconds);
+        } else {
+            player.preload();
         }
-        player.set_waker(wake.clone());
-        player.preload();
         Self {
             player,
             retained,

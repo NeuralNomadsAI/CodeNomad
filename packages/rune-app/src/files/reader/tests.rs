@@ -150,6 +150,17 @@ fn video_reconnect_restores_position_and_mute_only_for_the_same_revision() {
         open(&mut reader, "clip.mp4");
         http.respond_media("first").await;
         poll(&mut reader, |r| !r.busy()).await;
+        // A refresh can replace the decoder without a connection change.
+        let player = &reader.video.as_ref().unwrap().player;
+        player.set_muted(true);
+        player.seek(8.0);
+        reader.reread();
+        reader.poll(reader.clock);
+        http.respond_media("first").await;
+        poll(&mut reader, |r| !r.busy()).await;
+        let player = &reader.video.as_ref().unwrap().player;
+        assert_eq!(player.time(), 8.0);
+        assert!(player.muted());
         for (version, expected) in [("first", 12.0), ("replacement", 0.0)] {
             let player = &reader.video.as_ref().unwrap().player;
             player.set_muted(true);
@@ -165,6 +176,13 @@ fn video_reconnect_restores_position_and_mute_only_for_the_same_revision() {
             assert_eq!(restored.time(), expected);
             assert_eq!(restored.muted(), version == "first");
         }
+        reader.video.as_ref().unwrap().player.seek(5.0);
+        reader.evict_preview();
+        reader.close();
+        open(&mut reader, "clip.mp4");
+        http.respond_media("replacement").await;
+        poll(&mut reader, |r| !r.busy()).await;
+        assert_eq!(reader.video.as_ref().unwrap().player.time(), 0.0);
     });
 }
 
