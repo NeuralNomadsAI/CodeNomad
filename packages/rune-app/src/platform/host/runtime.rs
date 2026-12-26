@@ -13,6 +13,7 @@ use std::{
 
 pub(crate) const RUNTIME_FILE: &str = "runtime.json";
 pub(crate) const LOCK_FILE: &str = "server.lock";
+const STOP_FILE: &str = "stop-request";
 const MAX_RUNTIME_BYTES: u64 = 8 * 1024;
 const MAX_HTTP_RESPONSE_BYTES: usize = 16 * 1024;
 const HTTP_TIMEOUT: Duration = Duration::from_secs(2);
@@ -316,10 +317,16 @@ pub(crate) fn request_graceful_shutdown_with_cookie(
             .attach_token
             .as_deref()
             .is_some_and(|token| shutdown_loopback_server(record.port, token, expected_id));
-    if !sent {
-        return !data_dir.join(RUNTIME_FILE).exists() && !is_server_lock_held(data_dir);
+    let stopped = if sent {
+        wait_for_daemon_exit(data_dir, grace)
+    } else {
+        !data_dir.join(RUNTIME_FILE).exists() && !is_server_lock_held(data_dir)
+    };
+    if !stopped {
+        // A server too hung to answer reads this on a thread of its own (server-rs `host/daemon.rs`).
+        let _ = fs::write(data_dir.join(STOP_FILE), &record.start_id);
     }
-    wait_for_daemon_exit(data_dir, grace)
+    stopped
 }
 
 /// Asks an autonomous desktop `codenomad-rs` daemon for `data_dir` to shut down cleanly via
@@ -564,6 +571,31 @@ mod tests {
         assert!(request_graceful_shutdown(&dir, Duration::from_secs(2)));
         assert!(!runtime_path.exists());
         server.join().unwrap();
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_server_that_answers_nothing_finds_the_stop_in_a_file() {
+        let dir = temp_dir("stop-file");
+        // Connections are queued and never answered, as by a hung server.
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let record = serde_json::json!({
+            "version": 1,
+            "pid": std::process::id(),
+            "startId": "start-hung",
+            "url": format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port()),
+            "serverId": "srv",
+            "serverVersion": "2.0.8",
+            "cookieName": "codenomad_session",
+            "attachToken": "tok"
+        });
+        fs::write(dir.join(RUNTIME_FILE), serde_json::to_vec(&record).unwrap()).unwrap();
+
+        assert!(!request_graceful_shutdown(&dir, Duration::ZERO));
+        assert_eq!(
+            fs::read_to_string(dir.join(STOP_FILE)).unwrap(),
+            "start-hung"
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 

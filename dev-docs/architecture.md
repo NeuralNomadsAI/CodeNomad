@@ -64,6 +64,11 @@ stops the server. OpenCode runs as a separate service and survives both.
    `POST /api/host/shutdown`. Any signed-in client can call
    `POST /api/host/shutdown` or `POST /api/server/restart`, paired devices and
    servers included.
+   A server that does not stop finds `<data>/stop-request`, naming its
+   `startId`, on a [thread of its own](../packages/server-rs/src/host/daemon.rs).
+   It ends itself only when no stop has started 30 s later, so a server that is
+   stopping is left to finish saving. No process is ended by its ID: one frozen
+   as a whole, or hung while it stops, stays until ended by hand.
 5. The `(Backend, LocalHost)` pair reaches
    [`poll_boot`](../packages/rune-app/src/launcher/connection/projects_refresh.rs).
    The launcher sets up the connection and requests metadata and projects. If
