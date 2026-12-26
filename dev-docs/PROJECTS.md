@@ -65,17 +65,15 @@ the conversation family.
    [`Refusal`](../crates/codenomad-client/src/git.rs) with a message (except
    `408`) marks the POST `answered`. A `408`, `5xx`, transport drop or truncated
    success body leaves `answered` false.
-3. **Reconcile or hold without replay.** After an answered reply, `reconcile`
-   verifies inventory, placement and activity via read-only calls and
-   [`Reply::Placed`](../packages/rune-app/src/launcher/reply.rs) rebinds. When
-   reconciliation or server attestation fails,
-   [`PlacementHold`](../packages/rune-app/src/git/binding.rs) (`answered: true`)
-   blocks family actions on that server. The composer shows
-   [**Retry**](../packages/rune-app/src/composer/view.rs) only when
+3. **Reconcile or hold without replay.** An answered reply triggers read-only
+   checks of inventory, placement and activity. An uncertain reply or a failed
+   check leaves the family on hold on that server. The composer shows
+   [**Retry**](../packages/rune-app/src/composer/view.rs) once
    [`can_reconcile_placement`](../packages/rune-app/src/git/placement.rs)
-   also passes. After a loss of server attestation, that check must recover
-   first. Retry repeats the reads. With `answered: false`, Rune keeps the
-   hold, hides Retry and blocks `release_placement`. Never automatically
+   passes. The button stays disabled while the launcher is busy, including
+   during the session list refresh after worktree creation. Retry reads the
+   family's actual placement and [releases the hold](../packages/rune-app/src/launcher/reply.rs)
+   even if the conversation stayed in its original checkout. Never automatically
    replay `POST .../worktree`. If another window receives
    `session.moved`, follow [rebinding](SESSION_RECOVERY.md#rebinding-after-a-worktree-move)
    separately from this request's outcome.

@@ -571,6 +571,8 @@ fn check_uncertain_move(rebind: bool) {
                 ("200 OK", r#"{"data":[{"id":"ses-1","location":{"directory":"/repo"}},{"id":"ses-unrelated","location":{"directory":"/repo"}}],"cursor":{"next":"next-page"}}"#.into())
             } else if line.contains("/instance/api/session?cursor=next-page") {
                 ("200 OK", r#"{"data":[{"id":"ses-unseen","parentID":"ses-1","location":{"directory":"/repo"}}],"cursor":{}}"#.into())
+            } else if line.contains("/instance/api/session?directory=") {
+                ("200 OK", r#"{"data":[{"id":"ses-1","title":"Root","location":{"directory":"/repo"}}],"cursor":{}}"#.into())
             } else if line.contains("/session/active?") {
                 ("200 OK", r#"{"data":{}}"#.into())
             } else if line.contains("/worktrees") {
@@ -584,6 +586,12 @@ fn check_uncertain_move(rebind: bool) {
     let mut s = ready_state_with_server(&base, sample_trees());
     let (l_wake, l_woken) = crate::files::test_http::wake_channel();
     s.screen.launcher_mut().unwrap().wake = l_wake;
+    let wait_launcher = |s: &mut State, tx: &mut Tx, label: &str| {
+        crate::files::test_http::wait_woken(&l_woken, Duration::from_secs(30), label, || {
+            launcher::poll(s, tx);
+            !s.screen.launcher().unwrap().pending
+        });
+    };
     let mut tx = Tx::default();
     assert!(crate::git::can_place(&s));
     assert!(open_create(&mut s, None, &mut tx));
@@ -619,10 +627,7 @@ fn check_uncertain_move(rebind: bool) {
         launcher::poll(&mut s, &mut tx);
         assert!(s.screen.launcher().unwrap().pending);
         release.send(()).unwrap();
-        crate::files::test_http::wait_woken(&l_woken, Duration::from_secs(30), "rebind", || {
-            launcher::poll(&mut s, &mut tx);
-            !s.screen.launcher().unwrap().pending
-        });
+        wait_launcher(&mut s, &mut tx, "rebind");
         assert!(!s.current_scope(&scope));
         assert_eq!(crate::git::placement(&s), Some("wt-new"));
         // The launcher has rebound before the dialog consumes the move receipt.
@@ -665,11 +670,11 @@ fn check_uncertain_move(rebind: bool) {
         hold.members,
         std::collections::HashSet::from(["ses-1".to_owned(), "ses-unseen".to_owned()])
     );
+    // The creation dialog refreshes the session list. Retry is disabled until it finishes.
+    wait_launcher(&mut s, &mut tx, "session list after creation");
     launcher::placement::retry(&mut s);
-    crate::files::test_http::wait_woken(&l_woken, Duration::from_secs(30), "retry", || {
-        launcher::poll(&mut s, &mut tx);
-        !s.screen.launcher().unwrap().pending
-    });
+    assert!(s.screen.launcher().unwrap().pending, "Retry did not start");
+    wait_launcher(&mut s, &mut tx, "retry");
     assert!(!crate::git::placement_unconfirmed(&s));
     assert_eq!(
         crate::git::placement(&s),
