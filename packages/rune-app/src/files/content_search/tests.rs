@@ -509,7 +509,7 @@ fn absent_capability_reports_typed_unavailable_without_fallback() {
 }
 
 #[test]
-fn all_typed_content_search_errors_localize_across_all_ten_locales_without_raw_leaks() {
+fn all_typed_content_search_errors_localize_across_all_locales_without_raw_leaks() {
     let variants = [
         ContentSearchError::QueryTooLong,
         ContentSearchError::MultilineQuery,
@@ -533,9 +533,7 @@ fn all_typed_content_search_errors_localize_across_all_ten_locales_without_raw_l
             })
             .collect()
     });
-    for locale in [
-        "en", "fr", "de", "es", "he", "ja", "ne", "ru", "tr", "zh-Hans",
-    ] {
+    for &locale in rune_theme_codenomad::catalogue::SUPPORTED_LOCALES {
         crate::strings::with_locale(locale, || {
             for (key, en_value) in &en_messages {
                 let localized = crate::strings::t(key);

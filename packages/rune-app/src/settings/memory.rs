@@ -1,7 +1,7 @@
 use super::Preferences;
 use crate::{
     platform,
-    strings::{locale, t},
+    strings::{help_url, locale, t},
 };
 use codenomad_client::{Receiver, TryRecvError, backend::Backend, bounded, settings::memory};
 use rune::{El, col};
@@ -630,10 +630,7 @@ pub(super) fn view<S: 'static>(
     let setting = &prefs.memory;
     let title = t("settings.memory.title");
     let hint = t("settings.memory.info");
-    let url = format!(
-        "https://codenomad.neuralnomadsai.org/{}/settings.html#agent-memory",
-        locale()
-    );
+    let url = help_url(locale(), "settings.html#agent-memory");
     let info = info_trigger::link(title, hint, move |s, tx| {
         if let Some(link) = help_link(s) {
             link.open(&url, tx, help_link);

@@ -1,5 +1,5 @@
 use super::{Preferences, preferences::behavior::GeneralToggle, tab_server::Slot};
-use crate::strings::{locale, t};
+use crate::strings::{help_url, locale, t};
 use rune::{El, col};
 use rune_theme_codenomad::{Space, info_trigger, layout::Layout, settings as chrome};
 use std::{cell::RefCell, rc::Rc};
@@ -123,7 +123,7 @@ fn toggle_row<S: 'static>(
         .unwrap_or_else(|| toggle.default_value());
     let pending = prefs.general_toggle_pending(toggle);
     let info = toggle.help().map(|(info_key, page)| {
-        let url = format!("https://codenomad.neuralnomadsai.org/{}/{page}", locale());
+        let url = help_url(locale(), page);
         info_trigger::link(title, t(info_key), move |s: &mut S, tx| {
             access(s)
                 .help_open
@@ -156,10 +156,7 @@ fn permissions_row<S: 'static>(
     let checked = prefs.new_conversation_permissions() == "autonomous";
     let pending = prefs.new_conversation_permissions_pending();
     let hint = t("settings.behavior.newConversationPermissions.info");
-    let help = format!(
-        "https://codenomad.neuralnomadsai.org/{}/permissions.html#conversation-mode",
-        locale()
-    );
+    let help = help_url(locale(), "permissions.html#conversation-mode");
     let info = info_trigger::link(title, hint, move |s: &mut S, tx| {
         access(s)
             .help_open

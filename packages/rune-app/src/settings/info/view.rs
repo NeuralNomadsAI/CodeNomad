@@ -2,7 +2,7 @@
 use super::{FEEDS, Info, Preferences, connectivity::connectivity, row, ui_version, value_text};
 use crate::{
     platform,
-    strings::{locale, t},
+    strings::{help_url, locale, t},
 };
 use rune::{El, col, text};
 use rune_theme_codenomad::{
@@ -188,10 +188,7 @@ impl Info {
                     t("settings.info.updates.feed.help"),
                     move |s: &mut S, tx| {
                         if let Some(info) = access(s) {
-                            let url = format!(
-                                "https://codenomad.neuralnomadsai.org/{}/updates.html#feed",
-                                locale()
-                            );
+                            let url = help_url(locale(), "updates.html#feed");
                             info.release_open
                                 .open(&url, tx, move |s| access(s).map(|i| &mut i.release_open));
                         }
@@ -244,10 +241,7 @@ impl Info {
             }))
             .build();
 
-        let sponsor = format!(
-            "https://codenomad.neuralnomadsai.org/{}/sponsor.html",
-            locale()
-        );
+        let sponsor = help_url(locale(), "sponsor.html");
         let support = rune_theme_codenomad::card::Card::section()
             .child(chrome::card_title(t("settings.info.support.title")))
             .maybe_child(self.support_open.failed().then(|| {

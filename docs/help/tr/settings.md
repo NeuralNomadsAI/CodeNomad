@@ -37,7 +37,7 @@ Değişikliklerin çoğu hemen uygulanır. Özel renkler, yazı tipleri, ses sa�
 
 **Genel** bölümünde:
 
-- **Dil**: İngilizce, İspanyolca, Fransızca, Rusça, Japonca, Basitleştirilmiş Çince, İbranice, Almanca, Nepalce veya Türkçe. Arayüzü değiştirir; mesajları veya ajanları değiştirmez.
+- **Dil**: İngilizce, İspanyolca, Fransızca, Rusça, Japonca, Basitleştirilmiş Çince, İbranice, Almanca, Nepalce, Türkçe veya Brezilya Portekizcesi. Yalnızca arayüzün dili değişir. Mesajların ve ajan yanıtlarının dili aynı kalır. Brezilya Portekizcesini seçtiğinizde yardım İngilizce açılır.
 - **Renk şeması**: **Otomatik** durumunda **Mod** sisteminizi izler. **Kontrast** da varsayılan olarak izler; renkleri okumak zorsa **Açık** seçeneğini seçin. Açık ve koyu tema kendi paletini korur.
 - Özel renkler ve **Yazı tipleri** (virgülle ayrılmış adlar) için **Kaydet** gerekir. **Sıfırla** bunları eski hâline getirir.
 

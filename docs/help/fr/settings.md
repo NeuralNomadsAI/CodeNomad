@@ -37,7 +37,7 @@ La plupart des changements s’appliquent aussitôt. Les couleurs personnalisée
 
 Dans **Général** :
 
-- **Langue** : anglais, espagnol, français, russe, japonais, chinois simplifié, hébreu, allemand, népalais ou turc. Cela change l’interface, pas les messages ni les agents.
+- **Langue** : anglais, espagnol, français, russe, japonais, chinois simplifié, hébreu, allemand, népalais, turc ou portugais du Brésil. Seule l’interface change. Les messages et les réponses des agents gardent leur langue. Avec le portugais du Brésil, l’aide s’ouvre en anglais.
 - **Palette de couleurs** : avec **Auto**, **Mode** suit votre système. **Contraste** le fait aussi par défaut ; choisissez **Activé** si les couleurs sont difficiles à lire. Le clair et le sombre gardent chacun leur palette.
 - Les couleurs personnalisées et les **Polices** (noms séparés par des virgules) demandent **Enregistrer**. **Réinitialiser** les rétablit.
 

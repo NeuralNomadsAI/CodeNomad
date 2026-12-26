@@ -37,7 +37,7 @@ Most changes apply at once. Custom colors, fonts, voice providers and **Config F
 
 In **General**:
 
-- **Language**: English, Spanish, French, Russian, Japanese, Simplified Chinese, Hebrew, German, Nepali or Turkish. It changes the interface, not messages or agents.
+- **Language**: English, Spanish, French, Russian, Japanese, Simplified Chinese, Hebrew, German, Nepali, Turkish or Brazilian Portuguese. This changes only the interface. Messages and agent replies keep their language. If you choose Português (Brasil), help opens in English.
 - **Color scheme**: on **Auto**, **Mode** follows your system. **Contrast** does too by default; choose **On** if colors are hard to read. Light and dark keep their own palette.
 - Custom colors and **Fonts** (comma-separated names) need **Save**. **Reset** restores them.
 

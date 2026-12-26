@@ -71,6 +71,14 @@
     "rune.servers.sshHostKey": "SSH होस्टको कुञ्जी प्रमाणित भएन। ज्ञात होस्टहरूको सूची जाँच्नुहोस्।",
     "rune.servers.sshAuth": "SSH कुञ्जी प्रमाणीकरण असफल भयो।"
   },
+  "pt-BR": {
+    "rune.servers.identityChanged": "Não foi possível verificar a identidade do servidor.",
+    "rune.servers.forgetConnection": "Esquecer login salvo",
+    "rune.servers.sshAliases": "Aliases SSH",
+    "rune.servers.sshUnavailable": "Cliente OpenSSH indisponível.",
+    "rune.servers.sshHostKey": "Falha ao verificar a chave SSH do host. Confira os hosts conhecidos.",
+    "rune.servers.sshAuth": "Falha na autenticação com chave SSH."
+  },
   "tr": {
     "rune.servers.identityChanged": "Sunucunun kimliği doğrulanamadı.",
     "rune.servers.forgetConnection": "Kayıtlı oturum bilgilerini unut",

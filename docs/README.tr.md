@@ -26,7 +26,7 @@
 - **🧩 Korumalı JS/TS panel uzantıları ve SideCars**: Sağ panel uzantıları kurun, pencereleri ayırın ve yerel veya uzak web araçlarını SideCar olarak açın.
 - **🔎 Ajan kontrollü tarayıcı önizlemeleri**: Windows (WebView2), macOS (WKWebView), Linux (X11/XWayland üzerinde WebKitGTK 4.1) ve Android WebView desteği.
 - **🎙️ Sesli giriş ve canlı konuşma**: Yerel ve uzak sunucularda sesli dikte, yanıt dinleme ve canlı sesli sohbet.
-- **⌨️ Esnek kullanım**: Çoklu pencere profilleri, komut paleti, kısayollar, 17 açık/koyu tema ve RTL dahil 10 arayüz dili.
+- **⌨️ Esnek kullanım**: Çoklu pencere profilleri, komut paleti, kısayollar, 17 açık/koyu tema ve RTL dahil 11 arayüz dili.
 
 ---
 

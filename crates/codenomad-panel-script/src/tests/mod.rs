@@ -11,9 +11,7 @@ fn every_permission_beyond_the_context_has_a_review_sentence() {
             continue;
         }
         let key = format!("panelExtensions.api4.{}", permission.name());
-        for locale in [
-            "en", "fr", "de", "es", "he", "ja", "ne", "ru", "tr", "zh-Hans",
-        ] {
+        for &locale in rune_theme_codenomad::catalogue::SUPPORTED_LOCALES {
             assert!(
                 rune_theme_codenomad::catalogue::message(locale, &key).is_some(),
                 "{locale}: {key}"

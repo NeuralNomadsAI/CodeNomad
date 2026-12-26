@@ -185,7 +185,7 @@ async function checkLinks(file, html) {
 
 test("declared help pages have translations, stable heading ids, links, images and standalone chrome", async (ctx) => {
   const site = await readSite(content)
-  assert.deepEqual(site.locales, LOCALES, "help must support the app's ten locales")
+  assert.deepEqual(site.locales, LOCALES, "all published help editions must remain available")
   assert.deepEqual(site.sections.map((section) => section.pages), [
     ["index", "concepts", "download", "install"], ["conversations", "projects", "files", "permissions", "history", "browser-sidecars"],
     ["missions", "playbooks"], ["direct", "remote-control", "mobile", "voice"],

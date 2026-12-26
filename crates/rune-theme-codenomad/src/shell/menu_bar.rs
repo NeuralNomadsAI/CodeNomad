@@ -1,7 +1,7 @@
 //! The window's titlebar menus as native top-level menus (the macOS system menu bar).
 //!
 //! Kept distinct from the in-window titlebar [`super::titlebar_menubar`] and context/action menus
-//! so native menus use CodeNomad's 10-locale catalogue while shortcut execution stays in the
+//! so native menus use CodeNomad's catalogue while shortcut execution stays in the
 //! guarded hotkey layer.
 use super::TitlebarMenuEntry;
 use rune::{AppHandle, MenuItem, Tx};

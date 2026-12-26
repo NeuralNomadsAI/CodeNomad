@@ -26,7 +26,7 @@
 - **🧩 Extensiones JS/TS en sandbox y SideCars**: instala paneles derechos, sepáralos en ventanas flotantes y abre herramientas web locales o remotas como SideCars.
 - **🔎 Vistas previas de navegador controladas por agentes**: WebView nativa en Windows (WebView2), macOS (WKWebView), Linux (WebKitGTK 4.1 en X11/XWayland) y Android WebView.
 - **🎙️ Dictado y voz en directo**: dicta prompts, escucha respuestas y mantén conversaciones de voz en local y remoto.
-- **⌨️ Adaptable**: perfiles multiventana, paleta de comandos, atajos configurables, 17 paletas claras/oscuras y 10 idiomas de interfaz (incluido RTL).
+- **⌨️ Adaptable**: perfiles multiventana, paleta de comandos, atajos configurables, 17 paletas claras/oscuras y 11 idiomas de interfaz (incluido RTL).
 
 ---
 

@@ -37,7 +37,7 @@ Die meisten Änderungen gelten sofort. Eigene Farben, Schriftarten, Sprachanbiet
 
 Unter **Allgemein**:
 
-- **Sprache**: Englisch, Spanisch, Französisch, Russisch, Japanisch, vereinfachtes Chinesisch, Hebräisch, Deutsch, Nepali oder Türkisch. Sie ändert die Oberfläche, nicht Nachrichten oder Agenten.
+- **Sprache**: Englisch, Spanisch, Französisch, Russisch, Japanisch, vereinfachtes Chinesisch, Hebräisch, Deutsch, Nepali, Türkisch oder brasilianisches Portugiesisch. Nur die Oberfläche ändert sich. Nachrichten und Antworten der Agenten behalten ihre Sprache. Bei brasilianischem Portugiesisch öffnet sich die Hilfe auf Englisch.
 - **Farbschema**: Steht es auf **Auto**, folgt **Modus** Ihrem System. **Kontrast** tut das standardmäßig auch; wählen Sie **Ein**, wenn Farben schlecht lesbar sind. Hell und Dunkel behalten jeweils ihre eigene Palette.
 - Eigene Farben und **Schriftarten** (durch Kommas getrennte Namen) müssen Sie mit **Speichern** sichern. **Zurücksetzen** stellt sie wieder her.
 

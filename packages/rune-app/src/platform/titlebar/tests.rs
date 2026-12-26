@@ -35,9 +35,7 @@ fn desktop_menus_construct_localized_items_with_platform_accelerators() {
             "zoom",
         ),
     ] {
-        for language in [
-            "en", "de", "es", "fr", "he", "ja", "ne", "ru", "tr", "zh-Hans",
-        ] {
+        for &language in rune_theme_codenomad::catalogue::SUPPORTED_LOCALES {
             crate::strings::with_locale(language, || {
                 for menu in Menu::ALL {
                     assert_ne!(t(menu.key()), menu.key());

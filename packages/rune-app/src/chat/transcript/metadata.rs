@@ -130,7 +130,7 @@ fn format_civil_timestamp(local: (i32, i32, i32, i32, i32), locale: &str) -> Str
             (hour + 11) % 12 + 1,
             if hour < 12 { "AM" } else { "PM" }
         ),
-        "es" => format!("{day:02}/{month:02}/{year:04}, {hour:02}:{minute:02}"),
+        "es" | "pt-BR" => format!("{day:02}/{month:02}/{year:04}, {hour:02}:{minute:02}"),
         "fr" => format!("{day:02}/{month:02}/{year:04} {hour:02}:{minute:02}"),
         "ru" | "he" | "de" => format!("{day:02}.{month:02}.{year:04}, {hour:02}:{minute:02}"),
         "tr" => format!("{day:02}.{month:02}.{year:04} {hour:02}:{minute:02}"),
@@ -195,6 +195,13 @@ fn message_timestamp_matches_solid_intl_in_all_app_locales() {
         ),
         (
             "es",
+            "05/01/2026, 00:07",
+            "09/03/2026, 08:05",
+            "15/06/2026, 12:00",
+            "28/11/2026, 17:37",
+        ),
+        (
+            "pt-BR",
             "05/01/2026, 00:07",
             "09/03/2026, 08:05",
             "15/06/2026, 12:00",

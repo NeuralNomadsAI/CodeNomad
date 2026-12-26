@@ -121,9 +121,7 @@ mod tests {
                 ),
             ]
         });
-        for locale in [
-            "en", "fr", "de", "es", "he", "ja", "ne", "ru", "tr", "zh-Hans",
-        ] {
+        for &locale in rune_theme_codenomad::catalogue::SUPPORTED_LOCALES {
             crate::strings::with_locale(locale, || {
                 if locale != "en" {
                     for (key, en_value) in en_new_keys {

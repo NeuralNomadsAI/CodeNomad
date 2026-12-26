@@ -252,6 +252,7 @@ fn tr26_multi_step_reasoning_group_uses_plural_fallback_across_all_locales() {
         ("fr", "Réflexions", "2 étapes", Some("Réflexion")),
         ("de", "Gedanken", "2 Schritte", Some("Denken")),
         ("es", "Pensamientos", "2 pasos", Some("Pensamiento")),
+        ("pt-BR", "Pensamentos", "2 etapas", Some("Pensamento")),
         ("he", "מחשבות", "2 שלבים", Some("חשיבה")),
         ("ja", "思考", "2 ステップ", None),
         ("ne", "विचारहरू", "2 चरणहरू", Some("सोच्दै")),

@@ -141,7 +141,7 @@ Then open a pull request on GitHub targeting `dev`.
 | `packages/rune-app` | Rune client for desktop, WebAssembly browsers, Android and iOS |
 | `packages/server-rs` | Rust server (`codenomad-rs`) — workspaces, OpenCode proxy and installer, Git, Missions, auth, TLS, OpenTunnel Remote Control, speech |
 | `crates/codenomad-client` | Shared asynchronous HTTP/SSE/WebSocket protocol client (native and `wasm32-unknown-unknown`) |
-| `crates/rune-theme-codenomad` | Design tokens, palettes, shared UI controls, Markdown/code/diff renderers, and ten-locale catalogues |
+| `crates/rune-theme-codenomad` | Design tokens, palettes, shared UI controls, Markdown/code/diff renderers, and message catalogues |
 | `crates/codenomad-desktop-webview` | Embedded native child webviews (Windows WebView2, macOS WKWebView, Linux WebKitGTK 4.1, Android WebView) |
 | `crates/codenomad-windows-webview` | Windows WebView2 integration crate |
 | `crates/codenomad-panel-script` | Sandboxed JavaScript/TypeScript right-panel extension runtime (`rune-psychoscript`) |
@@ -185,7 +185,7 @@ Then open a pull request on GitHub targeting `dev`.
 | `packages/rune-app/src/timeline/` | Conversation timeline rail and full-history search |
 | `packages/rune-app/src/platform/` | Desktop, WebAssembly and mobile adapters (host launch, profiles, titlebar, wake lock, notifications, updater) |
 | `packages/server-rs/src/` | Axum/Tokio backend modules (`opencode/`, `git/`, `files/`, `missions/`, `remote_control/`, `auth/`, `speech/`, `sidecars/`, `previews/`, `worktrees/`, `search/`, `settings/`) |
-| `crates/rune-theme-codenomad/assets/catalogues/` | Ten-locale message catalogues (`en`, `de`, `es`, `fr`, `he`, `ja`, `ne`, `ru`, `tr`, `zh-Hans`) |
+| `crates/rune-theme-codenomad/assets/catalogues/` | UI messages (`en`, `de`, `es`, `fr`, `he`, `ja`, `ne`, `pt-BR`, `ru`, `tr`, `zh-Hans`) |
 
 Read [AGENTS.md](AGENTS.md), [dev-docs/INDEX.md](dev-docs/INDEX.md), and [dev-docs/RUNE.md](dev-docs/RUNE.md) before changing code in a documented area.
 
@@ -198,7 +198,7 @@ Read [AGENTS.md](AGENTS.md), [dev-docs/INDEX.md](dev-docs/INDEX.md), and [dev-do
 ### Internationalization (i18n)
 
 - Never hardcode user-visible strings in Rust.
-- Add new keys to `crates/rune-theme-codenomad/assets/catalogues/en.json` first, then the same key to the nine other locale files, keeping keys sorted. Keys also in `assets/rune-panel-messages.json` keep the same text there.
+- Add new keys to `crates/rune-theme-codenomad/assets/catalogues/en.json` first, then the same key to every other locale file, keeping keys sorted. Keys also in `assets/rune-panel-messages.json` keep the same text there.
 - Placeholders use `{name}` syntax (word characters only).
 
 ## Code Principles

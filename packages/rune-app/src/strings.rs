@@ -66,6 +66,13 @@ pub fn locale() -> &'static str {
     static LOCALE: std::sync::OnceLock<&'static str> = std::sync::OnceLock::new();
     rune_theme_codenomad::catalogue::render_locale(|| LOCALE.get_or_init(detect_initial_locale))
 }
+
+/// Brazilian Portuguese has an app catalogue but no published help edition yet.
+pub(crate) fn help_url(locale: &str, page: &str) -> String {
+    let language = if locale == "pt-BR" { "en" } else { locale };
+    format!("https://codenomad.neuralnomadsai.org/{language}/{page}")
+}
+
 /// Scope a render and its text to an explicit locale without process-global environment changes.
 pub fn with_locale<T>(locale: &'static str, render: impl FnOnce() -> T) -> T {
     rune_theme_codenomad::catalogue::with_locale(locale, render)
