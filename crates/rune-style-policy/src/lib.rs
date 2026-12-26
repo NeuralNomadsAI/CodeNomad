@@ -600,8 +600,8 @@ impl<'ast> Visit<'ast> for Policy {
     }
     fn visit_expr_method_call(&mut self, node: &'ast ExprMethodCall) {
         let method = ident_name(&node.method);
-        // El::mirror_in_rtl takes no arguments and El::scale takes a float.
-        let semantic = (method == "contrast" && node.args.is_empty())
+        // El::mirror_in_rtl takes no arguments, El::scale a float and El::origin two (Url::origin none).
+        let semantic = (matches!(method.as_str(), "contrast" | "origin") && node.args.is_empty())
             || (matches!(method.as_str(), "truncate" | "mirror_in_rtl") && node.args.len() == 1)
             || (method == "scale"
                 && matches!(node.args.first(), Some(Expr::Path(p))

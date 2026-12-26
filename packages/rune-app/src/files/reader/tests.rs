@@ -32,12 +32,12 @@ fn replacing_a_held_target_fences_old_completion_and_uses_the_reserved_slot() {
             .try_send((
                 old_id,
                 old_target,
-                Ok(Preview {
+                Ok(Loaded::Document(Preview {
                     workspace_id: "owned".into(),
                     path: "first.txt".into(),
                     bytes: b"stale".to_vec(),
                     version: None,
-                }),
+                })),
             ))
             .unwrap();
         reader.poll(1.0);

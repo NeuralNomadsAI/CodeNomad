@@ -81,6 +81,10 @@ RUNE_CPU_FIRST=only ./CodeNomad-linux-x64-<version>.AppImage
 
 Démarrez l’AppImage depuis un terminal pour lire les erreurs. Vérifiez que le fichier correspond à votre processeur. Voir [Installer sous Linux](install.md#linux-install).
 
+## CodeNomad s’est arrêté dans le navigateur {#web-crash}
+
+**CodeNomad s’est arrêté** signifie que l’interface web a planté. Choisissez **Recharger** : le travail en cours continue sur le serveur. Si cela se reproduit, signalez-le avec l’erreur affichée sous le message. Voir [Journaux et diagnostics](#diagnostics).
+
 ## Un plugin, une extension ou la chronologie manque {#providers-and-addons}
 
 | Ce que vous voyez | Ce qu’il faut faire |

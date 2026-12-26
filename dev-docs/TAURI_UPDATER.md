@@ -220,6 +220,27 @@ Follow the decision in this order:
    If the source ID has changed by the time an eligible install starts, the
    launcher requests another check.
 
+## Updating the computer selected in Info
+
+The [desktop window](../packages/rune-app/src/platform/automation/http_channel.rs)
+advertises `desktopUpdate=true` when polling its own server with an eligible
+installation and a valid embedded key. While that window is attached,
+`/api/meta` reports `desktop-update`. Any signed-in client can check and
+install through [the desktop update routes](../packages/server-rs/src/host/upgrade/api/desktop.rs).
+`POST /api/desktop/update` holds the same lock as a server restart through
+the handoff, even if the requesting device disconnects.
+
+The [window selector](../packages/server-rs/src/automation/developer/windows.rs)
+delivers `desktop.update` to a window of that installation. An attached
+tablet can issue the request, but cannot take over the PC's installation.
+The [desktop updater](../packages/rune-app/src/platform/updater/remote.rs)
+reads its own feed, checks the requested version against its own verified
+offer and uses the ordinary install path. A different window can repeat the
+check if it has no offer. The window arms the normal exit handler only after the
+host accepts its reply on the window channel. If the command has expired or
+the reply fails, the window discards the staged files. `restarting: true`
+means the update is staged. Confirm the result from the next server version.
+
 ## Which server is the launcher checking?
 
 Select the saved server `Studio` in the

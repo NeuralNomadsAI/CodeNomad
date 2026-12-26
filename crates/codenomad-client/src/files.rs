@@ -1,6 +1,7 @@
 //! Scoped workspace files; directory ownership and physical paths stay with the server.
 mod content_search;
 pub mod images;
+mod media;
 use crate::{
     backend::{Backend, read_json, read_json_limited},
     history::{Result, valid_id},
@@ -9,6 +10,7 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 pub use content_search::{
     ContentMatch, ContentSearchResult, MAX_CONTENT_SEARCH_LIMIT, MAX_CONTENT_SEARCH_QUERY_BYTES,
 };
+pub use media::{MediaFile, video_mime};
 use serde_json::Value;
 use std::collections::HashSet;
 

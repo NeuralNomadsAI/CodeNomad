@@ -42,6 +42,7 @@ pub(crate) fn synthesize(
             let request = SynthesizeSpeechRequest {
                 text,
                 format: Some(format),
+                live: false,
             };
             let stream = synthesize_stream(&backend, request).await?;
             #[cfg(target_arch = "wasm32")]

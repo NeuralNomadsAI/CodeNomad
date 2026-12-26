@@ -44,9 +44,10 @@ Hat sich die Datei inzwischen auf dem Datenträger geändert, fragt CodeNomad, b
 | HTML | Auf dem Desktop und im Browser eine offline gerenderte Seite: Sie lädt keine weitere Datei, und ihre Links führen nicht aus ihr heraus. |
 | Mermaid | Ein Diagramm mit [denselben Grenzen wie in Antworten](conversations.md#mermaid). |
 | Bild | **+** und **-** zoomen, Ziehen verschiebt, **An Fenster anpassen** setzt zurück. |
+| Video | Öffnen Sie die Datei in einer Antwort oder in der Dateiliste. Wählen Sie **Abspielen**, verschieben Sie den Regler oder schalten Sie den Ton aus. Die unterstützten Formate hängen vom Gerät ab. |
 | Andere Binärdatei | Keine Vorschau. |
 
-Dateien über 5 MiB lassen sich nicht in der Vorschau anzeigen.
+Videos werden während der Wiedergabe geladen, auch von einem anderen Computer. Für andere Vorschauen gilt eine Grenze von 5 MiB.
 
 ## Änderungen prüfen und committen {#stage-commit}
 

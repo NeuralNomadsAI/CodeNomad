@@ -22,10 +22,15 @@ pub async fn next_developer_request(
     backend: &Backend,
     window: &str,
     computer: Option<&str>,
+    desktop_update: bool,
 ) -> Result<Option<Value>> {
+    let mut url = channel(backend, window, computer)?;
+    if desktop_update {
+        url.query_pairs_mut().append_pair("desktopUpdate", "true");
+    }
     let response = backend
         .client
-        .get(channel(backend, window, computer)?)
+        .get(url)
         .timeout(POLL_TIMEOUT)
         .send()
         .await?

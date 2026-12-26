@@ -281,7 +281,9 @@ fn desktop_local_links_route_plain_and_modified_clicks_with_fallback_and_notices
                     }
                     return Some(Ok(LocalPathResult::Kept));
                 }
-                if path.ends_with("/shot.png") && keep == LocalPathKeep::Files {
+                if (path.ends_with("/shot.png") || path.ends_with("/clip.mp4"))
+                    && keep == LocalPathKeep::Files
+                {
                     return Some(Ok(LocalPathResult::Kept));
                 }
                 if path.ends_with("/gone.md") {
@@ -348,10 +350,23 @@ fn desktop_local_links_route_plain_and_modified_clicks_with_fallback_and_notices
             });
         };
 
-        // Folders and non-text media files open with the system without opening the file reader.
+        // A folder opens with the system. A video uses the same scoped reader as an image.
         plain_click(&mut rt, "./docs");
-        plain_click(&mut rt, "./media/clip.mp4");
         assert!(rt.state.files.as_ref().unwrap().reader.target().is_none());
+        plain_click(&mut rt, "./media/clip.mp4");
+        assert_eq!(
+            rt.state
+                .files
+                .as_ref()
+                .unwrap()
+                .reader
+                .target()
+                .unwrap()
+                .path,
+            "media/clip.mp4"
+        );
+        rt.state.files.as_mut().unwrap().reader.close();
+        rt.frame(0.04);
 
         // Worktree text and image files fall back to the file reader; image-named folders open with the system.
         plain_click(&mut rt, "./README.md");
@@ -415,7 +430,7 @@ fn desktop_local_links_route_plain_and_modified_clicks_with_fallback_and_notices
             opened.borrow().as_slice(),
             &[
                 ("/fixture-root/docs".into(), LocalPathKeep::Text),
-                ("/fixture-root/media/clip.mp4".into(), LocalPathKeep::Text),
+                ("/fixture-root/media/clip.mp4".into(), LocalPathKeep::Files),
                 ("/fixture-root/README.md".into(), LocalPathKeep::Text),
                 ("/fixture-root/shot.png".into(), LocalPathKeep::Files),
                 ("/fixture-root/album.png".into(), LocalPathKeep::Files),

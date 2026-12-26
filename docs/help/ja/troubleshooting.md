@@ -81,6 +81,10 @@ RUNE_CPU_FIRST=only ./CodeNomad-linux-x64-<version>.AppImage
 
 エラーを読むには、ターミナルから AppImage を起動します。ファイルがプロセッサーに合っているか確認してください。[Linux にインストールする](install.md#linux-install) を参照してください。
 
+## ブラウザーで CodeNomad が動作を停止した {#web-crash}
+
+**CodeNomad が動作を停止しました** は、Web インターフェースがクラッシュしたことを示します。**再読み込み** を選んでください。進行中の作業はサーバーで続きます。再発する場合は、メッセージの下に表示されるエラーを添えて報告してください。[ログと診断](#diagnostics) を参照してください。
+
 ## プラグイン、拡張機能、タイムラインがない {#providers-and-addons}
 
 | 表示 | 対処 |

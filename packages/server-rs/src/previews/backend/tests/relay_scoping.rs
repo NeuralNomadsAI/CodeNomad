@@ -35,6 +35,14 @@ async fn saved_relay_forwards_a_paired_browsers_writes_except_saved_servers_and_
         .route("/api/meta", get(|| async { Json(json!({"serverId":"fake-ssh","capabilities":[]})) }))
         .route("/api/auth/status", get(|| async { Json(json!({"authenticated":true})) }))
         .route(
+            "/api/workspaces/fixture/files/media",
+            get(|req: Request<Body>| async move {
+                assert_eq!(req.uri().query(), Some("path=film.mp4"));
+                assert_eq!(req.headers()[header::RANGE], "bytes=6-9");
+                (Status::PARTIAL_CONTENT, [(header::CONTENT_RANGE, "bytes 6-9/10")], "tail")
+            }),
+        )
+        .route(
             "/api/storage/config/{owner}",
             patch(move |Path(owner): Path<String>, Json(body): Json<Value>| {
                 received.lock().unwrap().push((owner, body.clone()));
@@ -97,6 +105,20 @@ async fn saved_relay_forwards_a_paired_browsers_writes_except_saved_servers_and_
         .unwrap();
     let snapshot = remote.call(read).await.unwrap();
     assert_eq!(snapshot.headers()[REVISION], "snapshot");
+    // The browser's video element only carries the proof in its URL. Keep it on this hop.
+    let media = Request::get(format!(
+        "/api/backends/build/api/workspaces/fixture/files/media?path=film.mp4&__codenomad_authority={}",
+        proof.to_str().unwrap()
+    ))
+    .header(header::ORIGIN, origin)
+    .header(header::RANGE, "bytes=6-9")
+    .body(Body::empty())
+    .unwrap();
+    let media = remote.call(media).await.unwrap();
+    assert_eq!(media.status(), Status::PARTIAL_CONTENT);
+    assert_eq!(media.headers()[header::CONTENT_RANGE], "bytes 6-9/10");
+    assert_eq!(media.headers()[header::CONTENT_LENGTH], "4");
+    assert_eq!(to_bytes(media.into_body(), 4).await.unwrap().as_ref(), b"tail");
     for (target_path, body, status) in [
         ("/api/storage/config/ui", multi_backend.clone(), Status::OK),
         ("/api/storage/config/server", memory.clone(), Status::OK),

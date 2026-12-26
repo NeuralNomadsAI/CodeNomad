@@ -12,6 +12,10 @@ Android'de ilk seferde, Android'in açtığı sayfada CodeNomad'ın uygulama yü
 
 Masaüstü güncellemesi tüm pencereleri kapatır ve CodeNomad sunucusunu yeniden başlatır. OpenCode çalışmaya devam eder.
 
+### Başka bir bilgisayarı güncelleyin {#remote-update}
+
+O bilgisayarda CodeNomad’ı açık bırakın. Eşleştirilen cihazda **Ayarlar → Bilgi** bölümünü açın. **Sunucu** görünüyorsa bilgisayarı seçin. Adını ve önerilen sürümü kontrol edip **CodeNomad’ı güncelle** seçeneğine dokunun. Bilgisayardaki uygulama yeniden başlarken bağlantı kısa süreliğine kesilir.
+
 ### Ayrıntılar ve sınırlar {#update-details}
 
 - CodeNomad yüklediğinin imzasını kontrol eder.

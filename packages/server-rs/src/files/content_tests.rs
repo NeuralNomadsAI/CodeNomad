@@ -344,6 +344,9 @@ async fn workspace_listing_paths_preview_the_file_that_was_listed() {
     server.abort();
 }
 
+#[path = "media_tests.rs"]
+mod media;
+
 #[tokio::test]
 async fn workspace_content_reads_text_binary_and_rejects_invalid_requests() {
     let dir = crate::shared::test_dir("files-content-ws");

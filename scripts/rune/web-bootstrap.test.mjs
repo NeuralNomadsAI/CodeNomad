@@ -4,7 +4,7 @@ import {test} from 'node:test'
 import {runInNewContext} from 'node:vm'
 
 const messages = {
-  en: {direction: 'ltr', title: 'title-en', loading: 'loading-en', failed: 'failed-en', retry: 'retry-en'},
+  en: {direction: 'ltr', title: 'title-en', loading: 'loading-en', failed: 'failed-en', retry: 'retry-en', crashed: 'crashed-en', reload: 'reload-en'},
   he: {direction: 'rtl', title: 'title-he', loading: 'loading-he', failed: 'failed-he', retry: 'retry-he'},
   'zh-Hans': {direction: 'ltr', title: 'title-zh', loading: 'loading-zh', failed: 'failed-zh', retry: 'retry-zh'},
   de: {direction: 'ltr', title: 'title-de', loading: 'loading-de', failed: 'failed-de', retry: 'retry-de'},
@@ -16,23 +16,25 @@ const messages = {
 const script = (await readFile(new URL('./web-bootstrap.mjs', import.meta.url), 'utf8'))
   .replaceAll('import.meta.url', "'https://example.test/boot.js'")
 
-const runBoot = async ({url, languages = ['en'], saved = null}) => {
-  const boot = {dataset: {}}, status = {}, retry = {addEventListener() {}}
+const runBoot = async ({url, languages = ['en'], saved = null, crash = null}) => {
+  const boot = {dataset: {}, append(child) { this.child = child }}, listeners = {}, status = {}, retry = {addEventListener() {}}
   const storage = new Map(saved ? [['codenomad.locale', saved]] : [])
   const sandbox = {
     __RUNE_WEB_MESSAGES__: messages,
+    addEventListener: (type, listener) => { listeners[type] = listener; if (crash) listener({detail: crash}) },
     URL, console: {error() {}}, performance: {now: () => 0},
     location: new URL(url),
     navigator: {languages, language: languages[0]},
     localStorage: {getItem: key => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, String(value))},
     document: {
       documentElement: {},
+      createElement: () => ({}),
       title: '',
       querySelector: selector => ({'#rune-boot': boot, '#rune-status': status, '#rune-retry': retry})[selector],
     },
   }
   await runInNewContext(`(async () => {${script}\n})()`, sandbox)
-  return {boot: sandbox.__codenomadRuneBoot, document: sandbox.document, status, retry}
+  return {boot: sandbox.__codenomadRuneBoot, document: sandbox.document, status, retry, panel: boot, listeners}
 }
 
 test('an explicit ?locale= query wins over the saved choice and the browser languages and drives RTL', async () => {
@@ -44,6 +46,24 @@ test('an explicit ?locale= query wins over the saved choice and the browser lang
   assert.equal(boot.state, 'failed')
   assert.equal(status.textContent, 'failed-he')
   assert.equal(retry.hidden, false)
+})
+
+test('a crash shows its error over the frozen page with a way to reload', async () => {
+  const {listeners, panel, status, retry} = await runBoot({url: 'https://example.test/'})
+  panel.hidden = retry.hidden = true
+  listeners.runepanic({detail: {location: 'query.rs:69:21', message: 'index out of bounds'}})
+  assert.equal(status.textContent, 'crashed-en')
+  assert.equal(retry.textContent, 'reload-en')
+  assert.equal(panel.child.textContent, 'query.rs:69:21: index out of bounds')
+  assert.equal(panel.hidden || retry.hidden, false)
+})
+
+test('a crash during start-up is not reported as a failed connection', async () => {
+  const {panel, status, retry} = await runBoot({url: 'https://example.test/', crash: {location: null, message: 'boom'}})
+  assert.equal(panel.dataset.state, 'crashed')
+  assert.equal(status.textContent, 'crashed-en')
+  assert.equal(retry.textContent, 'reload-en')
+  assert.equal(panel.child.textContent, 'boom')
 })
 
 test('the saved local choice beats the browser languages', async () => {

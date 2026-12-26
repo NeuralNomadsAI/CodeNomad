@@ -363,39 +363,34 @@ pub fn validate_choices(raw: Vec<Choice>) -> Result<Vec<Choice>, &'static str> {
     Ok(out)
 }
 
-/// Frames a human direct-thread reply for delivery into the target OpenCode session.
-/// Explicitly distinguishes direct messages from permission approvals, forms, and Wayfinder gates.
+/// Frames a human direct-thread reply for delivery into the target OpenCode session: one line, shown
+/// above the user's words in the conversation, then these words.
 pub fn format_session_prompt(
     thread: &DirectThread,
     reply: &DirectMessage,
     choice_label: Option<&str>,
     spoken: bool,
 ) -> String {
-    let mut header = format!("[CodeNomad Direct Reply · thread={} · message={}]", thread.id, reply.id);
+    let mut header = format!("[Direct {}", thread.id);
     if let Some(target_msg) = reply.in_reply_to.as_deref() {
-        header.push_str(&format!("\n[In reply to: {target_msg}]"));
+        header.push_str(&format!(" · reply to {target_msg}"));
     }
     if let Some(choice_id) = reply.choice_id.as_deref() {
         match choice_label {
-            Some(label) => header.push_str(&format!("\n[Selected choice: {label} ({choice_id})]")),
-            None => header.push_str(&format!("\n[Selected choice: {choice_id}]")),
+            Some(label) => header.push_str(&format!(" · choice: {label} ({choice_id})")),
+            None => header.push_str(&format!(" · choice: {choice_id}")),
         }
     }
     if let Some(src) = reply.source_ref.as_ref() {
-        match src.version.as_deref() {
-            Some(ver) => header.push_str(&format!("\n[Source: {}:{}@{}]", src.kind, src.id, ver)),
-            None => header.push_str(&format!("\n[Source: {}:{}]", src.kind, src.id)),
+        header.push_str(&format!(" · source: {}:{}", src.kind, src.id));
+        if let Some(version) = src.version.as_deref() {
+            header.push_str(&format!("@{version}"));
         }
     }
-    header.push_str(
-        "\n[Note: Direct-thread user reply. This does not grant permission approval, answer a native form, or record a Wayfinder human gate.]",
-    );
     if spoken {
-        header.push_str(
-            "\n[Note: The user hears your answer read aloud. Answer in this Direct thread in a few plain spoken sentences, without code, lists or IDs.]",
-        );
+        header.push_str(" · read aloud: answer there in a few plain sentences");
     }
-    header.push_str("\n\n");
+    header.push_str("]\n\n");
     header.push_str(&reply.text);
     header
 }

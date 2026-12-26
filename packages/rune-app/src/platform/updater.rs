@@ -12,6 +12,8 @@ use codenomad_client::settings::info::metadata;
 mod check;
 mod handoff;
 mod install;
+#[cfg(not(mobile))]
+pub(crate) mod remote;
 
 pub use check::check_async;
 pub(crate) use check::known_offer;

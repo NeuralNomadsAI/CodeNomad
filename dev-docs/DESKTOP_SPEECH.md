@@ -38,6 +38,8 @@ Providers → **Voice** registers them and the Voice page chooses among them. Th
 
 `voice` serves Direct threads, **Speak message** and Classic conversation: the server's voice when speech synthesis is configured there and supports the playback mode and output format, else the [device's](#system-voices). Choosing **System** under **Playback** makes this device use its own voices whatever the server offers: the choice is the marker file `device-speech/read-with-system`, and the server's `ttsProvider` stays as it is for other clients. While no provider can read aloud, Settings → Voice shows **System**. Speak message and Classic wait while the capabilities are loading or unreadable; a thread whose read failed uses the device's voice.
 
+A Direct thread asks for `live` synthesis: a `gpt-realtime-*` voice is then sent as raw PCM while OpenAI makes it, and heard after 400 ms of audio. Other providers, and servers that ignore the field, answer with a whole WAV.
+
 ## Where a late dictation result goes
 
 Start dictation in conversation A. While transcription is pending, type a

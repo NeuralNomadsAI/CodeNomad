@@ -43,6 +43,24 @@ pub(super) fn content(s: &State, attach: super::AttachHooks) -> El {
     let kind = ui.document_kind();
     if let Some(kind) = kind {
         content_view = match kind {
+            Kind::Video => {
+                let owner = s.input_scope.clone();
+                let detached = ui.detached;
+                let Some(video) = &ui.reader.video else {
+                    return rune::el();
+                };
+                theme::playback(&video.player, crate::strings::locale(), move |s: &State| {
+                    s.files
+                        .as_ref()
+                        .filter(|ui| {
+                            s.current_scope(&owner)
+                                && ui.document.scope() == scope
+                                && ui.detached == detached
+                        })
+                        .and_then(|ui| ui.reader.video.as_ref())
+                        .map(|video| video.player.clone())
+                })
+            }
             Kind::Binary => feedback::status_note(t("filesPanel.binary")),
             Kind::Image => match ui.presentation.image.as_ref() {
                 Some(image) if image.error().is_some() => {
@@ -338,7 +356,7 @@ pub(super) fn content(s: &State, attach: super::AttachHooks) -> El {
                 .then(|| feedback::error_note(t("filesPanel.draftLimit"))),
         )
         .children(
-            (ui.reader.busy() && ui.reader.preview().is_none())
+            (ui.reader.busy() && ui.reader.preview().is_none() && ui.reader.video.is_none())
                 .then(|| feedback::status_note(t("instanceInfo.loading"))),
         )
         .child(content_view.remaining())

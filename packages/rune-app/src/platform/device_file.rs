@@ -81,16 +81,6 @@ pub fn mime(path: &Path) -> &'static str {
         "aac" => "audio/aac",
         "aif" | "aiff" => "audio/aiff",
         "weba" => "audio/webm",
-        "mp4" | "m4v" => "video/mp4",
-        "webm" => "video/webm",
-        "mov" => "video/quicktime",
-        "mpg" | "mpeg" => "video/mpeg",
-        "avi" => "video/x-msvideo",
-        "flv" => "video/x-flv",
-        "wmv" => "video/x-ms-wmv",
-        "3gp" | "3gpp" => "video/3gpp",
-        "ogv" => "video/ogg",
-        "mkv" => "video/x-matroska",
         "pdf" => "application/pdf",
         "json" => "application/json",
         "csv" => "text/csv",
@@ -112,7 +102,11 @@ pub fn mime(path: &Path) -> &'static str {
         "ts" | "tsx" => "text/typescript",
         "xml" => "application/xml",
         "yaml" | "yml" => "application/yaml",
-        _ => "application/octet-stream",
+        _ => path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .and_then(codenomad_client::files::video_mime)
+            .unwrap_or("application/octet-stream"),
     }
 }
 

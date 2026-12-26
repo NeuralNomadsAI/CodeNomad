@@ -13,6 +13,7 @@ pub mod request;
 pub mod search;
 pub mod state;
 mod ui;
+mod video;
 pub(crate) mod view;
 pub(crate) use path_search::{
     WorkspacePathTarget, open_workspace_path, path_search_query, workspace_path_matches,

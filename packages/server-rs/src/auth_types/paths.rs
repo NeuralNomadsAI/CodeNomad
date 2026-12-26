@@ -118,6 +118,8 @@ fn a_paired_computer_reaches_the_hosts_administration() {
         (Method::DELETE, "/api/remote-control"),
         (Method::GET, "/api/server/update"),
         (Method::POST, "/api/server/update"),
+        (Method::GET, "/api/desktop/update"),
+        (Method::POST, "/api/desktop/update"),
     ] {
         assert!(paired_server_path(path, &method), "{method} {path}");
     }

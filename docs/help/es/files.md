@@ -44,9 +44,10 @@ Si mientras tanto el archivo cambió en disco, CodeNomad pregunta antes de sobre
 | HTML | En el escritorio y en un navegador, una página mostrada sin conexión: no carga ningún otro archivo y sus enlaces no salen de ella. |
 | Mermaid | Un diagrama, con los [mismos límites que en las respuestas](conversations.md#mermaid). |
 | Imagen | **+** y **-** hacen zoom, arrastra para moverla y **Ajustar a la ventana** la restablece. |
+| Vídeo | Abre el archivo desde una respuesta o desde la lista de archivos. Pulsa **Reproducir**, arrastra el cursor o silencia el sonido. Los formatos compatibles dependen del dispositivo. |
 | Otro archivo binario | Sin vista previa. |
 
-Los archivos de más de 5 MiB no se pueden previsualizar.
+Los vídeos se cargan durante la reproducción, incluso desde otro equipo. El límite para las demás vistas previas es de 5 MiB.
 
 ## Revisar y hacer commit de los cambios {#stage-commit}
 

@@ -12,6 +12,10 @@ On Android, the first time, allow CodeNomad to install apps on the page Android 
 
 A desktop update closes all windows and restarts the CodeNomad server. OpenCode keeps running.
 
+### Update another computer {#remote-update}
+
+Leave CodeNomad open on that computer. On the paired device, open **Settings → Info**. If **Server** appears, select the computer. Check its name and the offered version, then choose **Update CodeNomad**. The connection drops briefly while the computer’s app restarts.
+
 ### Details and limits {#update-details}
 
 - CodeNomad checks the signature of what it installs.
