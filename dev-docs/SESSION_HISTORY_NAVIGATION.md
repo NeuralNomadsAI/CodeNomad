@@ -277,8 +277,13 @@ For a missed tap after reconnection, check [when the floating Latest button move
 The reading position is kept with the
 [saved copy](CACHE_REFRESH_CONVENTIONS.md#returning-to-a-visited-conversation).
 In memory the copy holds the older page itself; the disk keeps the last messages
-and the position. The position is recorded once the view settles: closing the
-application sends nothing. Reopening reads the window around it; one which
+and the position, with the sizes of the pictures in its message so that they keep
+their room before being decoded. The file is written once the view has been still
+for two seconds, and when the desktop application closes
+(`packages/rune-app/src/chat/session_cache/disk.rs`). The position is only read
+under a current placement proof: at startup, a proof outdated on arrival is asked
+once more (`packages/rune-app/src/launcher/sessions/select.rs`).
+Reopening reads the window around the position; one which
 reaches the latest message is admitted while the answer is still streaming. An
 older page shown before its read keeps that read owed, through failures and
 reconnections, until a read replaces it or the end is asked for; live messages
