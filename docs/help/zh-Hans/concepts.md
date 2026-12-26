@@ -14,6 +14,8 @@ CodeNomad 是一款运行编程智能体的应用：在电脑或手机上，查�
 
 ## 需要了解的四个词 {#four-words}
 
+{{concept-map}}
+
 ### 项目 {#project}
 
 你在 CodeNomad 标签页中打开的文件夹。可以同时打开多个，甚至来自其他电脑。参阅[项目](projects.md)。

@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-115.47 -115.47 230.94 230.94" fill="#292820">
+  <title>NeuralNomadsAI</title>
+  <!-- Adapted from CodeNomad-Icon.svg, (c) 2025-2026 CodeNomad contributors, MIT. See codenomad-license.txt. -->
+  <path fill="#f9f7f1" d="M0 -104.973 90.909 -52.486V52.486L0 104.973 -90.909 52.486V-52.486Z"/>
+  <path fill-rule="evenodd" d="M0 -115.47 100 -57.735V57.735L0 115.47 -100 57.735V-57.735ZM-81.818 -47.238V47.238L0 94.475 81.818 47.238V-47.238L0 -94.475Z"/>
+  <path id="n" d="M9.091 -68.232 63.636 -36.74V36.74L45.455 47.238V-26.243L27.273 -36.74V57.735L9.091 68.232Z"/>
+  <use href="#n" transform="scale(-1 1)"/>
+</svg>

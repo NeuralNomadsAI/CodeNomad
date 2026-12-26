@@ -14,16 +14,15 @@
     "unavailable": "版本详情请见最新发布页面。"
   },
   "siteTitle": "CodeNomad 帮助",
-  "brand": "帮助",
   "tagline": "连接项目、会话和工作树的 OpenCode 工作区。",
   "sections": {
-    "start": "从这里开始",
-    "work": "与智能体协作",
-    "delegate": "委派任务",
-    "anywhere": "随时随地",
-    "configure": "设置",
-    "server": "服务器与网络",
-    "help": "获取帮助"
+    "start": "入门",
+    "work": "日常工作",
+    "delegate": "委派工作",
+    "anywhere": "远程使用",
+    "configure": "配置",
+    "server": "服务器",
+    "help": "帮助"
   },
   "copyPage": {
     "label": "复制页面",
@@ -56,11 +55,57 @@
     "label": "赞助",
     "action": "通过 {channel} 赞助"
   },
-  "github": "GitHub",
   "languageLabel": "语言",
-  "projectLinks": "项目链接",
   "helpTopics": "帮助主题",
-  "scope": "当前 CodeNomad · OpenCode V2",
-  "findHint": "使用 {keys} 查找文本。",
-  "untranslated": "此页尚未翻译成简体中文。下方显示的是英文版。"
+  "untranslated": "此页尚未翻译成简体中文。下方显示的是英文版。",
+  "pages": {
+    "index": "概览",
+    "concepts": "CodeNomad 是什么",
+    "download": "下载",
+    "install": "安装",
+    "conversations": "对话",
+    "projects": "项目和工作树",
+    "files": "文件与 Git",
+    "permissions": "权限",
+    "history": "历史记录",
+    "browser-sidecars": "网页预览",
+    "missions": "任务",
+    "playbooks": "剧本",
+    "direct": "直通",
+    "remote-control": "远程控制",
+    "mobile": "移动设备",
+    "voice": "语音",
+    "providers": "提供商",
+    "opencode": "OpenCode",
+    "integrations": "集成",
+    "extensions": "扩展",
+    "settings": "设置",
+    "shortcuts": "快捷键",
+    "desktop": "桌面端",
+    "updates": "更新",
+    "server": "独立服务器",
+    "remote-access": "网络与 TLS",
+    "security": "安全",
+    "troubleshooting": "故障排查",
+    "support": "报告错误",
+    "sponsor": "赞助"
+  },
+  "concepts": {
+    "project": {
+      "name": "项目",
+      "text": "这台或另一台计算机上的文件夹"
+    },
+    "worktree": {
+      "name": "工作树",
+      "text": "独立分支上的文件副本，方便并行工作"
+    },
+    "conversation": {
+      "name": "对话",
+      "text": "一个智能体，有自己的模型和草稿"
+    },
+    "mission": {
+      "name": "任务",
+      "text": "协调者将工作分配给多个智能体"
+    }
+  }
 }

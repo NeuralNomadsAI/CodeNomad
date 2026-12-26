@@ -2,13 +2,15 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 import { mkdtemp, mkdir, readFile, readdir, rm, symlink, writeFile, lstat, realpath, unlink } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { dirname, join, resolve } from "node:path"
+import { basename, dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { runInNewContext } from "node:vm"
 import { execFile } from "node:child_process"
 import { promisify } from "node:util"
 import { parse as parseYaml } from "yaml"
-import { buildHelp, HELP_BASE_URL, languageRedirectScript, readDownloads, readFunding, readSite, readChromeStrings, SECTION_IDS, TOUR_MEDIA, TOUR_URL, TRANSLATION_PROBLEMS, validateFunding, validateRelease } from "./build-help.mjs"
+import { buildHelp, readDownloads, readFunding, readSite, readChromeStrings, SECTION_IDS, TOUR_MEDIA, TOUR_URL, TRANSLATION_PROBLEMS, validateFunding, validateRelease } from "./build-help.mjs"
+import { HELP_BASE_URL, homePath, languageRedirectScript } from "./help-site.mjs"
+import { createHash } from "node:crypto"
 import { fetchReleases, nextPage, run as resolveRelease, selectRelease } from "./resolve-help-release.mjs"
 import "./test-help-download.mjs"
 
@@ -68,13 +70,13 @@ async function fixture(ctx) {
 
 const unescape = (value) => value.replace(/&(?:amp|quot|#39|lt|gt);/g, (entity) => ({ "&amp;": "&", "&quot;": '"', "&#39;": "'", "&lt;": "<", "&gt;": ">" })[entity])
 const escapeHtml = (value) => value.replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char])
-const CSP = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; media-src 'self'; style-src 'self'; script-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'">`
+const CSP = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; media-src 'self'; font-src 'self'; style-src 'self'; script-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'">`
 const funding = JSON.parse(await readFile(resolve(root, "docs/help/funding.json"), "utf8"))
 const SPONSORSHIP = /github\.com\/sponsors|opencollective\.com|liberapay\.com|polar\.sh|thanks\.dev|paypal\.|patreon\.com|buymeacoffee\.com|ko-fi\.com/i
 // The {{funding}} block: one link per channel, in funding.json order.
 const fundingBlock = (chrome, channels) => `<ul class="funding">${channels.map((entry) => `<li><a href="${escapeHtml(entry.url)}">${escapeHtml(chrome.funding.action).replace("{channel}", `<bdi>${escapeHtml(entry.name)}</bdi>`)}</a></li>`).join("")}</ul>`
 
-// The one media element of the site: the home page's silent tour, whose source applies only to
+// The help overview's silent tour, whose source applies only to
 // wide screens without reduced motion, with the poster as the image everywhere else.
 function checkTour(html, chrome) {
   assert.equal(TOUR_MEDIA, "(prefers-reduced-motion: no-preference) and (min-width: 721px)")
@@ -122,6 +124,7 @@ async function checkHtml(output, locale, page, locales, channels = funding) {
   assert.match(html, new RegExp(`href="${page}\.html" aria-current="page"`))
   assert.ok(!/\{#[^}]*\}/.test(html), "heading suffixes must not be visible")
   const scripts = ["help-search", "help-copy", ...(page === "download" ? ["help-download"] : [])].map((name) => `<script src="../assets/${name}.js" defer></script>`)
+  scripts.unshift('<script src="../assets/site.js"></script>')
   // HTML tag names are case-insensitive: every script start counts, and only the exact owned tags pass.
   assert.deepEqual(html.match(/<script\b[^>]*>[\s\S]*?<\/script>|<script\b/gi) ?? [], scripts, "only the owned scripts, plus the download script on the download page")
   assert.ok(!/<(?:iframe|audio|embed|object|track)\b|\bon\w+\s*=/i.test(html), "page content must be static")
@@ -135,7 +138,8 @@ async function checkHtml(output, locale, page, locales, channels = funding) {
   assert.ok(html.includes(CSP), "media, like images, scripts and styles, only from the site itself")
   assert.equal(html.split("Content-Security-Policy").length, 2)
   assert.ok(!/<[a-z][^>]*\sstyle\s*=/i.test(html), "no inline styles")
-  assert.match(html, /<nav class="site-links" aria-label="[^"]*"><a href="download\.html">/, "the header Download link opens the download page")
+  assert.ok(html.split('</header>')[0].includes('href="download.html"'), "the header Download link opens the download page")
+  assert.ok(html.includes(`class="brand" href="../${homePath(locale)}"`))
   assert.match(html, /class="help-search" hidden/)
   assert.match(html, /class="page-actions" hidden/, "Copy page is hidden without JavaScript")
   assert.ok(html.includes(`<link rel="alternate" type="text/markdown" href="${page}.md">`), "the page links its Markdown")
@@ -150,7 +154,7 @@ async function checkHtml(output, locale, page, locales, channels = funding) {
   assert.ok(!SPONSORSHIP.test(blocks.reduce((rest, block) => rest.replace(block, ""), html)), `${locale}/${page}: sponsorship URLs only inside the {{funding}} block`)
   assert.ok(!html.includes('id="support-development"'), `${locale}/${page}: no support-development section`)
   const sponsorPage = await readFile(join(output, locale, "sponsor.html")).then(() => true, () => false)
-  assert.equal(html.includes(`<nav class="site-links" aria-label="${escapeHtml(chrome.projectLinks)}"><a href="download.html">${escapeHtml(chrome.download.label)}</a><a href="sponsor.html">${escapeHtml(chrome.funding.label)}</a><a href="https://github.com/NeuralNomadsAI/CodeNomad">`), channels.length > 0 && sponsorPage, "the header Sponsor link follows Download only with channels and a sponsor page")
+  assert.equal(html.split('<nav class="footer-links"')[1].includes(`<a href="sponsor.html">${escapeHtml(chrome.funding.label)}</a>`), channels.length > 0 && sponsorPage, "the footer Sponsor link needs channels and a sponsor page")
   const ids = [...html.matchAll(/\bid="([^"]+)"/g)].map((match) => match[1])
   assert.equal(ids.length, new Set(ids).size, `duplicate anchors in ${file}`)
   for (const heading of html.matchAll(/<h[2-6]\b([^>]*)>/g)) assert.match(heading[1], /\bid="[a-z0-9]+(?:-[a-z0-9]+)*"/, file)
@@ -160,6 +164,10 @@ async function checkHtml(output, locale, page, locales, channels = funding) {
     assert.ok(html.includes(`href="../${other}/${page}.html" hreflang="${other}" lang="${other}"`), "switching language preserves the page")
   }
   assert.ok(html.includes(`hreflang="x-default" href="${HELP_BASE_URL}en/${page === "index" ? "" : `${page}.html`}"`))
+  await checkLinks(file, html)
+}
+
+async function checkLinks(file, html) {
   for (const [, attribute, encoded] of html.matchAll(/\b(href|src|poster)="([^"]+)"/g)) {
     const url = unescape(encoded)
     if (/^[a-z][a-z0-9+.-]*:/i.test(url) || url.startsWith("//")) {
@@ -167,11 +175,11 @@ async function checkHtml(output, locale, page, locales, channels = funding) {
       continue
     }
     assert.ok(!url.startsWith("/"), `project Pages links must stay relative: ${url}`)
-    assert.ok(url === `${page}.md` || !url.includes(".md"), `Markdown link not converted: ${url}`)
+    assert.ok(url === `${basename(file, ".html")}.md` || !url.includes(".md"), `Markdown link not converted: ${url}`)
     const [path, fragment] = url.split("#")
     const target = path ? resolve(dirname(file), decodeURIComponent(path)) : file
     const bytes = await readFile(target)
-    if (fragment) assert.ok(bytes.toString().includes(`id="${decodeURIComponent(fragment)}"`), `broken anchor: ${locale}/${page} → ${url}`)
+    if (fragment) assert.ok(bytes.toString().includes(`id="${decodeURIComponent(fragment)}"`), `broken anchor: ${file} → ${url}`)
   }
 }
 
@@ -208,11 +216,28 @@ test("declared help pages have translations, stable heading ids, links, images a
     const block = fundingBlock(JSON.parse(await readFile(resolve(root, `docs/help/i18n/${locale}.json`), "utf8")), funding)
     assert.ok((await readFile(join(output, locale, "sponsor.html"), "utf8")).split("<article")[1]?.split(/<h2\b/)[0].includes(block), `${locale}: the sponsor page lists the channels before its first section`)
   }
-  const chooser = await readFile(join(output, "index.html"), "utf8")
-  assert.equal((chooser.match(/<script>/g) ?? []).length, 1, "only the root chooser needs JavaScript")
-  for (const locale of site.locales) assert.ok(chooser.includes(`href="${locale}/"`), "chooser works with JavaScript disabled")
-  const css = await readFile(join(output, "assets/help.css"), "utf8")
-  assert.ok(!/@import|https?:\/\//.test(css), "no remote styles or fonts")
+  for (const locale of locales) {
+    const file = join(output, homePath(locale))
+    const html = await readFile(file, "utf8")
+    const base = locale === "en" ? "" : "../"
+    const scripts = [`<script src="${base}assets/site.js"></script>`, ...["help-download", "home"].map(name => `<script src="${base}assets/${name}.js" defer></script>`)]
+    let csp = CSP
+    if (locale === "en") {
+      const redirect = languageRedirectScript(site.locales.filter(other => !built.problems.some(p => p.page === "home" && p.locale === other)))
+      scripts.unshift(`<script>${redirect}</script>`)
+      csp = CSP.replace("script-src 'self'", `script-src 'self' 'sha256-${createHash("sha256").update(redirect).digest("base64")}'`)
+    }
+    assert.ok(html.includes(csp))
+    assert.deepEqual(html.match(/<script\b[^>]*>[\s\S]*?<\/script>|<script\b/gi), scripts)
+    assert.ok(!/<(?:iframe|audio|embed|object|track)\b|\bon\w+\s*=|\sstyle\s*=|\{\{|undefined|release:/.test(html))
+    assert.ok(!SPONSORSHIP.test(html))
+    assert.ok(html.includes(`<html lang="${locale}" dir="${locale === "he" ? "rtl" : "ltr"}">`))
+    assert.ok(html.includes(`href="${base}${locale}/index.html"`))
+    assert.equal(html.split(`href="${base}${locale}/download.html" data-download`).length, 3)
+    for (const other of site.locales) assert.ok(html.includes(`href="${base}${homePath(other)}" hreflang="${other}"`))
+    await checkLinks(file, html)
+  }
+  for (const name of ["site", "home", "help"]) assert.ok(!/@import|https?:\/\//.test(await readFile(join(output, `assets/${name}.css`), "utf8")), "no remote styles or fonts")
   for (const locale of locales) await checkSearch(output, locale)
   ctx.diagnostic(`Validated ${built.pages.length} pages × ${locales.length} locale(s)`)
 })
@@ -240,7 +265,7 @@ test("the page check rejects extra, duplicate and inline scripts in any letter c
   }
 })
 
-test("generic media is shared, H1 titles label translated navigation, and Markdown links keep anchors", async (ctx) => {
+test("generic media is shared, short translated labels name pages, and Markdown links keep anchors", async (ctx) => {
   const { source, output } = await fixture(ctx)
   const built = await buildHelp({ content: source, output })
   assert.deepEqual(built.problems, [])
@@ -248,7 +273,7 @@ test("generic media is shared, H1 titles label translated navigation, and Markdo
   for (const locale of LOCALES) {
     await checkHtml(output, locale, "index", LOCALES)
     const html = await readFile(join(output, locale, "index.html"), "utf8")
-    assert.ok(html.includes(`<a href="conversations.html">${locale} conversations</a>`))
+    assert.ok(html.includes(`<a href="conversations.html">${escapeHtml((await chromeFor(locale)).pages.conversations)}</a>`))
     assert.ok(html.includes('href="conversations.html#requests"'))
     assert.ok(html.includes('href="https://opencode.ai/v2/docs/"'))
     assert.ok(html.includes(`<h2 id="start">Start</h2>`))
@@ -300,7 +325,7 @@ test("each page serves its Markdown with absolute links and without ids or direc
   await buildHelp({ content: source, output })
   assert.equal(await readFile(join(output, "en/index.md"), "utf8"), `# Guide\n\n[Talk](${HELP_BASE_URL}en/conversations.html#requests), [here](${HELP_BASE_URL}en/#start), [OpenCode](https://opencode.ai/v2/docs/) and [Windows](${LATEST_RELEASE}).\n\n![Logo](${HELP_BASE_URL}assets/media/CodeNomad-Icon.png)\n\n## Start\n\n${sample}`)
   const llms = await readFile(join(output, "llms.txt"), "utf8")
-  assert.match(llms, /^# CodeNomad help\n\n> [^\n]+\n\n## Get started\n\n- \[Guide\]\(https:\/\/[^)]+\/en\/index\.md\)\n- \[en concepts\]/)
+  assert.match(llms, /^# CodeNomad help\n\n> [^\n]+\n\n## Start\n\n- \[Guide\]\(https:\/\/[^)]+\/en\/index\.md\)\n- \[en concepts\]/)
   const listed = [...llms.matchAll(/\]\(([^)]+)\)/g)].map((match) => match[1])
   const pages = (await readSite(source)).sections.flatMap((section) => section.pages)
   assert.deepEqual(listed, pages.map((page) => `${HELP_BASE_URL}en/${page}.md`))
@@ -357,8 +382,9 @@ test("root chooser finds the best supported language including regions, Chinese 
     [["pt-BR"], "en"], [[], "en"], [["fr-../../"], "en"], [["zh-https://evil.example"], "en"], [["he-_/%"], "en"],
   ]) {
     let redirect
-    runInNewContext(languageRedirectScript(LOCALES), { navigator: { languages, language: languages[0] ?? "en" }, location: { replace: (path) => { redirect = path } } })
-    assert.equal(redirect, `${expected}/`, languages.join(","))
+    const location = { pathname: "/", search: "?ref=docs", hash: "#missions", replace: path => { redirect = path } }
+    runInNewContext(languageRedirectScript(LOCALES), { navigator: { languages, language: languages[0] ?? "en" }, location })
+    assert.equal(redirect, expected === "en" ? undefined : `home/${expected}.html?ref=docs#missions`, languages.join(","))
   }
 })
 
@@ -397,6 +423,7 @@ test("rebuild removes owned stale pages, locale files and media but preserves un
   await assert.rejects(readFile(join(output, "en/support.md")))
   assert.ok(!(await readFile(join(output, "llms.txt"), "utf8")).includes("support.md"))
   await assert.rejects(readFile(join(output, "he/index.html")))
+  await assert.rejects(readFile(join(output, "home/he.html")))
   assert.deepEqual(await readdir(join(output, "assets/media")), [])
   assert.ok((await readFile(join(output, "assets/help-download.js"), "utf8")).includes("detectDownloadPlatform"), "the rebuild copies the download script again")
   assert.equal(await readFile(join(output, "user-file.txt"), "utf8"), "preserve")
@@ -449,8 +476,11 @@ function mp4Boxes(bytes, start = 0, end = bytes.length) {
   return boxes
 }
 
-test("the tour clip is a silent faststart H.264 4:2:0 loop of 40-50 s at 1280x720 within 3.5 MB, and its poster a 1280x720 JPEG within 200 KB", async () => {
-  const video = await readFile(resolve(root, "docs/screenshots/codenomad-tour.mp4"))
+for (const [clip, image, min, max] of [
+  ["docs/screenshots/codenomad-tour.mp4", "docs/screenshots/codenomad-tour-poster.jpg", 40, 50],
+  ["docs/help/home/assets/codenomad-evergreen.mp4", "docs/help/home/assets/video-poster.jpg", 24, 26],
+]) test(`${clip}: silent faststart H.264 4:2:0, 1280x720, with a matching JPEG poster`, async () => {
+  const video = await readFile(resolve(root, clip))
   assert.ok(video.length <= 3_500_000, `clip is ${video.length} bytes`)
   const boxes = mp4Boxes(video)
   assert.equal(boxes[0].type, "ftyp")
@@ -470,9 +500,9 @@ test("the tour clip is a silent faststart H.264 4:2:0 loop of 40-50 s at 1280x72
   const mvhd = video.indexOf("mvhd", moov.start) + 4
   assert.equal(video[mvhd], 0)
   const seconds = video.readUInt32BE(mvhd + 16) / video.readUInt32BE(mvhd + 12)
-  assert.ok(seconds >= 40 && seconds <= 50, `clip lasts ${seconds} s`)
+  assert.ok(seconds >= min && seconds <= max, `clip lasts ${seconds} s`)
 
-  const poster = await readFile(resolve(root, "docs/screenshots/codenomad-tour-poster.jpg"))
+  const poster = await readFile(resolve(root, image))
   assert.ok(poster.length <= 200_000, `poster is ${poster.length} bytes`)
   assert.equal(poster.readUInt16BE(0), 0xffd8, "JPEG")
   let offset = 2
@@ -636,7 +666,7 @@ async function fundingFixturePages(ctx) {
   return paths
 }
 
-test("funding channels render in order and escaped on the sponsor page, with the header Sponsor link", async (ctx) => {
+test("funding channels render in order and escaped on the sponsor page, with the footer Sponsor link", async (ctx) => {
   const { source, output } = await fundingFixturePages(ctx)
   const channels = [...funding, { id: "second", name: `Fund <b>&</b> "x"`, url: "https://github.com/sponsors/Shantur-R" }]
   assert.deepEqual((await buildHelp({ content: source, output, funding: channels })).problems, [])
@@ -718,7 +748,7 @@ test("the page check rejects sponsorship URLs outside the funding block, blocks 
     ["sponsor", sponsor, sponsor.replace("</article>", '<p><a href="https://www.paypal.com/donate">Donate</a></p></article>'), /sponsorship URLs only inside/],
     ["sponsor", sponsor, sponsor.replace("https://github.com/sponsors/pascalandr", "https://github.com/sponsors/someone"), /exactly the funding channels/],
     ["sponsor", sponsor, sponsor.replace("</article>", `${block}</article>`), /exactly the funding channels/],
-    ["install", install, install.replace(/<a href="sponsor\.html">[^<]*<\/a>/, ""), /header Sponsor link/],
+    ["install", install, install.replace(/<a href="sponsor\.html">[^<]*<\/a>/g, ""), /footer Sponsor link/],
     ["download", download, download.replace("</article>", '<h2 id="support-development">Support</h2></article>'), /no support-development section/],
   ]) {
     assert.notEqual(changed, original, `${page}: the mutation applies`)

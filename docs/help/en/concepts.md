@@ -14,6 +14,8 @@ Because OpenCode keeps the conversations, you find the same ones in CodeNomad an
 
 ## Four words to know {#four-words}
 
+{{concept-map}}
+
 ### Project {#project}
 
 A folder you opened in a CodeNomad tab. You can keep several open, even from other computers. See [Projects](projects.md).

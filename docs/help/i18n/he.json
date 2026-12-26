@@ -14,16 +14,15 @@
     "unavailable": "פרטי הגרסה מופיעים בדף הגרסה האחרונה."
   },
   "siteTitle": "עזרה עבור CodeNomad",
-  "brand": "עזרה",
   "tagline": "סביבת עבודה של OpenCode לפרויקטים, שיחות ועצי עבודה.",
   "sections": {
-    "start": "מתחילים כאן",
-    "work": "עבודה עם סוכנים",
-    "delegate": "האצלה",
-    "anywhere": "מכל מקום",
+    "start": "מתחילים",
+    "work": "עבודה",
+    "delegate": "האצלת משימות",
+    "anywhere": "מחוץ למשרד",
     "configure": "הגדרה",
-    "server": "שרת ורשת",
-    "help": "קבלת עזרה"
+    "server": "שרת",
+    "help": "עזרה"
   },
   "copyPage": {
     "label": "העתקת העמוד",
@@ -56,11 +55,57 @@
     "label": "חסות",
     "action": "מתן חסות דרך {channel}"
   },
-  "github": "GitHub",
   "languageLabel": "שפה",
-  "projectLinks": "קישורי הפרויקט",
   "helpTopics": "נושאי עזרה",
-  "scope": "CodeNomad הנוכחי · OpenCode V2",
-  "findHint": "חיפוש טקסט באמצעות {keys}.",
-  "untranslated": "העמוד הזה עדיין לא תורגם לעברית. הגרסה באנגלית מוצגת למטה."
+  "untranslated": "העמוד הזה עדיין לא תורגם לעברית. הגרסה באנגלית מוצגת למטה.",
+  "pages": {
+    "index": "סקירה",
+    "concepts": "מה זה CodeNomad",
+    "download": "הורדה",
+    "install": "התקנה",
+    "conversations": "שיחות",
+    "projects": "פרויקטים ו־worktrees",
+    "files": "קבצים ו־Git",
+    "permissions": "הרשאות",
+    "history": "היסטוריה",
+    "browser-sidecars": "תצוגה מקדימה בדפדפן",
+    "missions": "משימות",
+    "playbooks": "מדריכים",
+    "direct": "ישיר",
+    "remote-control": "שליטה מרחוק",
+    "mobile": "נייד",
+    "voice": "קול",
+    "providers": "ספקים",
+    "opencode": "OpenCode",
+    "integrations": "אינטגרציות",
+    "extensions": "הרחבות",
+    "settings": "הגדרות",
+    "shortcuts": "קיצורי מקלדת",
+    "desktop": "שולחן העבודה",
+    "updates": "עדכונים",
+    "server": "שרת עצמאי",
+    "remote-access": "רשת ו־TLS",
+    "security": "אבטחה",
+    "troubleshooting": "פתרון בעיות",
+    "support": "דיווח על באג",
+    "sponsor": "חסות"
+  },
+  "concepts": {
+    "project": {
+      "name": "פרויקט",
+      "text": "תיקייה במחשב הזה או במחשב אחר"
+    },
+    "worktree": {
+      "name": "Worktree",
+      "text": "עותק בענף נפרד לעבודה במקביל"
+    },
+    "conversation": {
+      "name": "שיחה",
+      "text": "סוכן עם מודל וטיוטה משלו"
+    },
+    "mission": {
+      "name": "משימה",
+      "text": "סוכן מתאם מחלק את העבודה בין כמה סוכנים"
+    }
+  }
 }

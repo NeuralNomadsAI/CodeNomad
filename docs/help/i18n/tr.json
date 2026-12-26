@@ -14,16 +14,15 @@
     "unavailable": "Sürüm ayrıntıları en son sürüm sayfasındadır."
   },
   "siteTitle": "CodeNomad yardımı",
-  "brand": "Yardım",
   "tagline": "Projeler, oturumlar ve worktree'ler için bir OpenCode çalışma alanı.",
   "sections": {
-    "start": "Buradan başlayın",
-    "work": "Ajanlarla çalışın",
-    "delegate": "Devredin",
-    "anywhere": "Her yerden",
-    "configure": "Kurulum",
-    "server": "Sunucu ve ağ",
-    "help": "Yardım alın"
+    "start": "Başlangıç",
+    "work": "Çalışma",
+    "delegate": "İş devri",
+    "anywhere": "Uzaktan çalışma",
+    "configure": "Yapılandırma",
+    "server": "Sunucu",
+    "help": "Yardım"
   },
   "copyPage": {
     "label": "Sayfayı kopyala",
@@ -56,11 +55,57 @@
     "label": "Sponsor ol",
     "action": "{channel} ile sponsor ol"
   },
-  "github": "GitHub",
   "languageLabel": "Dil",
-  "projectLinks": "Proje bağlantıları",
   "helpTopics": "Yardım konuları",
-  "scope": "Güncel CodeNomad · OpenCode V2",
-  "findHint": "{keys} ile metin arayın.",
-  "untranslated": "Bu sayfa henüz Türkçeye çevrilmedi. Aşağıda İngilizce sürüm gösteriliyor."
+  "untranslated": "Bu sayfa henüz Türkçeye çevrilmedi. Aşağıda İngilizce sürüm gösteriliyor.",
+  "pages": {
+    "index": "Genel bakış",
+    "concepts": "CodeNomad nedir",
+    "download": "İndir",
+    "install": "Kurulum",
+    "conversations": "Konuşmalar",
+    "projects": "Projeler ve worktree'ler",
+    "files": "Dosyalar ve Git",
+    "permissions": "İzinler",
+    "history": "Geçmiş",
+    "browser-sidecars": "Web önizlemesi",
+    "missions": "Görevler",
+    "playbooks": "Rehberler",
+    "direct": "Doğrudan",
+    "remote-control": "Uzaktan Kontrol",
+    "mobile": "Mobil",
+    "voice": "Ses",
+    "providers": "Sağlayıcılar",
+    "opencode": "OpenCode",
+    "integrations": "Entegrasyonlar",
+    "extensions": "Uzantılar",
+    "settings": "Ayarlar",
+    "shortcuts": "Kısayollar",
+    "desktop": "Masaüstü",
+    "updates": "Güncellemeler",
+    "server": "Bağımsız sunucu",
+    "remote-access": "Ağ ve TLS",
+    "security": "Güvenlik",
+    "troubleshooting": "Sorun giderme",
+    "support": "Hata bildir",
+    "sponsor": "Sponsor ol"
+  },
+  "concepts": {
+    "project": {
+      "name": "Proje",
+      "text": "Bu bilgisayardaki veya başka bir bilgisayardaki klasörünüz"
+    },
+    "worktree": {
+      "name": "Worktree",
+      "text": "Paralel çalışma için ayrı bir daldaki kopya"
+    },
+    "conversation": {
+      "name": "Konuşma",
+      "text": "Kendi modeli ve taslağı olan bir ajan"
+    },
+    "mission": {
+      "name": "Görev",
+      "text": "Koordinatör işi ajanlar arasında paylaştırır"
+    }
+  }
 }
