@@ -27,7 +27,7 @@
   "copyPage": {
     "label": "ページをコピー",
     "copied": "コピーしました",
-    "failure": "ページをコピーできませんでした"
+    "failure": "コピーできませんでした"
   },
   "onThisPage": "このページの内容",
   "skipToContent": "本文へスキップ",

@@ -27,7 +27,7 @@
   "copyPage": {
     "label": "Sayfayı kopyala",
     "copied": "Kopyalandı",
-    "failure": "Sayfa kopyalanamadı"
+    "failure": "Kopyalanamadı"
   },
   "onThisPage": "Bu sayfada",
   "skipToContent": "İçeriğe geç",

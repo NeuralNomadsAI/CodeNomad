@@ -27,7 +27,7 @@
   "copyPage": {
     "label": "复制页面",
     "copied": "已复制",
-    "failure": "无法复制页面"
+    "failure": "复制失败"
   },
   "onThisPage": "本页内容",
   "skipToContent": "跳到正文",

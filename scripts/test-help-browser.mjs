@@ -283,7 +283,9 @@ test("the product page keeps the four previews, the video and the theme usable i
           assert.equal(await tab.getAttribute("id"), `tab-${name}`)
           assert.ok(await page.locator(`#panel-${name}`).isVisible())
           assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${locale}, ${width}, ${name}`)
-          if (width === 1440 && name === "missions") assert.ok(await page.locator("#edge-layer path").count())
+          const shots = page.locator(`#panel-${name} img:visible`)
+          assert.ok(await shots.count(), `${locale}, ${width}, ${name}: no screenshot`)
+          await shots.evaluateAll(images => Promise.all(images.map(image => image.decode())))
           await tab.press(locale === "he" ? "ArrowLeft" : "ArrowRight")
         }
         const box = await page.locator('video').boundingBox()
@@ -302,17 +304,24 @@ test("the product page keeps the four previews, the video and the theme usable i
   }
 })
 
-test("home download links target the same Linux build as the download page", async () => {
-  const page = await browser.newPage({ locale: "en" })
-  try {
-    await page.addInitScript(() => Object.defineProperty(navigator, "userAgentData", { value: { platform: "Linux" } }))
-    await page.goto(`${base}home/fr.html`)
-    const targets = await page.locator("[data-download]").evaluateAll(links => links.map(link => link.href))
-    await page.goto(`${base}fr/download.html`)
-    const asset = await page.locator('[data-download-os="linux"] .download-main').getAttribute("href")
-    assert.ok(asset.endsWith(".AppImage"))
-    assert.deepEqual(targets, [asset, asset])
-  } finally { await page.close() }
+test("home download links offer suitable release files or the localized download page", async () => {
+  const { assets } = JSON.parse(await readFile(resolve(root, "scripts/fixtures/help-release.json"), "utf8"))
+  for (const [platform, arch, id] of [
+    ["Windows", "Win32", "rune-windows-x64"], ["Linux", "Linux x86_64", "rune-linux-x64"],
+    ["Linux", "Linux aarch64"], ["macOS", "MacIntel"], ["iOS", "iPhone"], ["Android", "Linux armv8l"],
+  ]) {
+    const page = await browser.newPage()
+    try {
+      await page.addInitScript(({ platform, arch }) => {
+        Object.defineProperty(navigator, "userAgentData", { value: { platform } })
+        Object.defineProperty(navigator, "platform", { value: arch })
+      }, { platform, arch })
+      await page.goto(`${base}home/fr.html`)
+      const targets = await page.locator("[data-download]").evaluateAll(links => links.map(link => link.href))
+      const expected = id ? assets[id].url : `${base}fr/download.html`
+      assert.deepEqual(targets, [expected, expected], `${platform} ${arch}`)
+    } finally { await page.close() }
+  }
 })
 
 test("the download button reveals one platform, fits narrow screens, and stays hidden without JavaScript", async (ctx) => {

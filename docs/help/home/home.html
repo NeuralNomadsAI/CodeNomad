@@ -28,336 +28,46 @@
           <button type="button" class="cap-tab" role="tab" id="tab-direct" aria-controls="panel-direct" aria-selected="false">{{tabs.direct}}</button>
         </div>
 
-        <div class="app-frame">
-          <div class="app-topbar">
-            <div class="app-win-brand" aria-hidden="true">
-              <img src="{base}assets/home/codenomad-icon.svg" alt="" width="15" height="15">
-            </div>
-            <div class="app-tabs-strip">
-              <span class="win-tab is-current">pocket-notes</span>
-              <span class="win-tab">api-gateway</span>
-              <span class="win-tab">design-tokens</span>
-            </div>
-            <div class="app-topbar-right">
-              <span class="demo-pill">{{demo.badge}}</span>
-              <div class="win-controls" aria-hidden="true">
-                <span>−</span>
-                <span>□</span>
-                <span>×</span>
-              </div>
-            </div>
+        <figure class="app-bezel" id="panel-workspaces" role="tabpanel" aria-labelledby="tab-workspaces">
+          <a class="capture" href="{base}assets/home/workspace.webp">
+            <picture>
+              <source media="(max-width: 600px)" srcset="{base}assets/home/workspace-mobile.webp" width="780" height="1688">
+              <img src="{base}assets/home/workspace.webp" width="2720" height="1560" fetchpriority="high" alt="{{ws.shot}}">
+            </picture>
+          </a>
+          <figcaption class="bezel-caption">{{ws.footer}}</figcaption>
+        </figure>
+
+        <figure class="app-bezel" id="panel-missions" role="tabpanel" aria-labelledby="tab-missions" hidden>
+          <a class="capture" href="{base}assets/home/mission-running.webp">
+            <img src="{base}assets/home/mission-running.webp" width="2560" height="1440" loading="lazy" alt="{{ms.shot}}">
+          </a>
+          <figcaption class="bezel-caption">{{ms.footer}}</figcaption>
+        </figure>
+
+        <figure class="app-bezel" id="panel-phone" role="tabpanel" aria-labelledby="tab-phone" hidden>
+          <div class="capture-pair">
+            <a class="capture" href="{base}assets/home/phone-approval.png">
+              <img src="{base}assets/home/phone-approval.png" width="720" height="1558" loading="lazy" alt="{{b3.shotLeft}}">
+            </a>
+            <a class="capture" href="{base}assets/home/mission-review.webp">
+              <img src="{base}assets/home/mission-review.webp" width="1920" height="1080" loading="lazy" alt="{{ph.shot}}">
+            </a>
           </div>
+          <figcaption class="bezel-caption">{{ph.footer}}</figcaption>
+        </figure>
 
-          <div id="panel-workspaces" role="tabpanel" tabindex="0" aria-labelledby="tab-workspaces">
-            <div class="workspace-grid">
-              <aside class="ws-sidebar" aria-label="{{ws.sidebar.sessions}}">
-                <p class="pane-label">{{ws.sidebar.sessions}}</p>
-                <ul class="session-list">
-                  <li class="session-item is-selected">
-                    <span class="status-dot is-working" aria-hidden="true"></span>
-                    <div class="session-copy">
-                      <span class="session-title">{{ws.s1.title}}</span>
-                      <span class="session-meta"><bdi>wt/offline-sync</bdi> · {{status.working}}</span>
-                    </div>
-                  </li>
-                  <li class="session-item">
-                    <span class="status-dot is-done" aria-hidden="true"></span>
-                    <div class="session-copy">
-                      <span class="session-title">{{ws.s2.title}}</span>
-                      <span class="session-meta"><bdi>wt/offline-banner</bdi> · {{status.review}}</span>
-                    </div>
-                  </li>
-                  <li class="session-item">
-                    <span class="status-dot is-done" aria-hidden="true"></span>
-                    <div class="session-copy">
-                      <span class="session-title">{{ws.s3.title}}</span>
-                      <span class="session-meta"><bdi>main</bdi> · {{status.done}}</span>
-                    </div>
-                  </li>
-                  <li class="session-item">
-                    <span class="status-dot is-input" aria-hidden="true"></span>
-                    <div class="session-copy">
-                      <span class="session-title">{{ws.s4.title}}</span>
-                      <span class="session-meta"><bdi>wt/push-sw</bdi> · {{status.input}}</span>
-                    </div>
-                  </li>
-                </ul>
-              </aside>
-
-              <div class="ws-main">
-                <div class="ws-main-bar">
-                  <span class="branch-badge">wt/offline-sync</span>
-                  <span class="agent-badge">{{ws.main.agent}}</span>
-                </div>
-
-                <div class="transcript">
-                  <div class="msg msg-user">
-                    <p>{{ws.msg.user}}</p>
-                  </div>
-
-                  <div class="tool-stack">
-                    <div class="tool-row">
-                      <span class="tool-mark is-done" aria-hidden="true">✓</span>
-                      <code>{{ws.edit}} src/sync/queue.ts (+84 -12)</code>
-                    </div>
-                    <div class="tool-row">
-                      <span class="tool-mark is-done" aria-hidden="true">✓</span>
-                      <code>{{ws.edit}} src/storage/notesDb.ts (+58 -6)</code>
-                    </div>
-                    <div class="tool-row">
-                      <span class="tool-mark is-done" aria-hidden="true">✓</span>
-                      <code>npm test: {{ws.passed}}</code>
-                    </div>
-                  </div>
-
-                  <div class="msg msg-agent">
-                    <p>{{ws.msg.assistant}}</p>
-                  </div>
-                </div>
-
-                <div class="composer-bar" aria-hidden="true">
-                  <span>{{ws.composer}}</span>
-                </div>
-              </div>
-
-              <aside class="ws-right" aria-label="{{ws.right.changes}}">
-                <div class="right-tabs">
-                  <span class="right-tab">{{ws.right.files}}</span>
-                  <span class="right-tab is-active">{{ws.right.changes}}</span>
-                  <span class="right-tab">{{tabs.missions}}</span>
-                </div>
-                <p class="diff-summary">{{ws.diff.summary}}</p>
-                <ul class="diff-list">
-                  <li class="diff-row">
-                    <code class="diff-file">src/sync/queue.ts</code>
-                    <span class="diff-stat"><span class="stat-add">+84</span> <span class="stat-del">-12</span></span>
-                  </li>
-                  <li class="diff-row">
-                    <code class="diff-file">src/storage/notesDb.ts</code>
-                    <span class="diff-stat"><span class="stat-add">+58</span> <span class="stat-del">-6</span></span>
-                  </li>
-                  <li class="diff-row">
-                    <code class="diff-file">src/ui/OfflineBanner.tsx</code>
-                    <span class="diff-stat"><span class="stat-add">+31</span> <span class="stat-del">-4</span></span>
-                  </li>
-                  <li class="diff-row">
-                    <code class="diff-file">tests/sync.spec.ts</code>
-                    <span class="diff-stat"><span class="stat-add">+62</span> <span class="stat-del">-0</span></span>
-                  </li>
-                </ul>
-                <div class="diff-footer">
-                  <span class="diff-action">{{ws.diff.action}}</span>
-                </div>
-              </aside>
-            </div>
-            <div class="panel-caption">{{ws.footer}}</div>
+        <figure class="app-bezel" id="panel-direct" role="tabpanel" aria-labelledby="tab-direct" hidden>
+          <div class="capture-pair">
+            <a class="capture" href="{base}assets/home/direct-reply.webp">
+              <img src="{base}assets/home/direct-reply.webp" width="780" height="1688" loading="lazy" alt="{{dc.shot}}">
+            </a>
+            <a class="capture" href="{base}assets/home/direct-result-page.png">
+              <img src="{base}assets/home/direct-result-page.png" width="1080" height="720" loading="lazy" alt="{{b5.shotResult}}">
+            </a>
           </div>
-
-          <div id="panel-missions" role="tabpanel" tabindex="0" aria-labelledby="tab-missions" hidden>
-            <div class="mission-bar">
-              <div class="mission-title-group">
-                <span class="app-dot" aria-hidden="true"></span>
-                <span class="app-project">pocket-notes</span>
-                <span class="app-slash" aria-hidden="true">/</span>
-                <span class="app-mission">{{ms.mission}}</span>
-              </div>
-              <div class="app-mode-switch" aria-hidden="true">
-                <span class="mode-tab">{{ms.tabSummary}}</span>
-                <span class="mode-tab is-active">{{ms.tabNodeView}}</span>
-              </div>
-            </div>
-
-            <div class="graph-canvas" id="graph-canvas">
-              <svg class="graph-edges" id="graph-edges" aria-hidden="true" focusable="false">
-                <defs>
-                  <marker id="edge-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-                    <path d="M 0 1 L 7 4 L 0 7 z" class="edge-arrow-fill"/>
-                  </marker>
-                  <marker id="edge-arrow-accent" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-                    <path d="M 0 1 L 7 4 L 0 7 z" class="edge-arrow-accent-fill"/>
-                  </marker>
-                </defs>
-                <g id="edge-layer"></g>
-              </svg>
-
-              <div class="graph-rows">
-                <div class="graph-row">
-                  <article class="node-card" data-node="t1" data-state="done">
-                    <span class="node-glyph" aria-hidden="true"></span>
-                    <div>
-                      <p class="node-title">{{node.t1.title}}</p>
-                      <p class="node-meta"><span class="node-status">{{status.done}}</span> · <span>{{node.role.planner}}</span></p>
-                    </div>
-                  </article>
-                </div>
-
-                <div class="graph-row row-4">
-                  <article class="node-card" data-node="t2" data-state="done">
-                    <span class="node-glyph" aria-hidden="true"></span>
-                    <div>
-                      <p class="node-title">{{node.t2.title}}</p>
-                      <p class="node-meta"><span class="node-status">{{status.done}}</span> · <span>{{ws.main.agent}}</span></p>
-                    </div>
-                  </article>
-                  <article class="node-card" data-node="t3" data-state="done">
-                    <span class="node-glyph" aria-hidden="true"></span>
-                    <div>
-                      <p class="node-title">{{node.t3.title}}</p>
-                      <p class="node-meta"><span class="node-status">{{status.done}}</span> · <span>{{node.role.planner}}</span></p>
-                    </div>
-                  </article>
-                  <article class="node-card" data-node="t4" data-state="done">
-                    <span class="node-glyph" aria-hidden="true"></span>
-                    <div>
-                      <p class="node-title">{{node.t4.title}}</p>
-                      <p class="node-meta"><span class="node-status">{{status.done}}</span> · <span>{{node.role.planner}}</span></p>
-                    </div>
-                  </article>
-                  <article class="node-card" data-node="t5" data-state="done">
-                    <span class="node-glyph" aria-hidden="true"></span>
-                    <div>
-                      <p class="node-title">{{node.t5.title}}</p>
-                      <p class="node-meta"><span class="node-status">{{status.done}}</span> · <span>{{node.role.tester}}</span></p>
-                    </div>
-                  </article>
-                </div>
-
-                <div class="graph-row">
-                  <article class="node-card" data-node="t6" data-state="done">
-                    <span class="node-glyph" aria-hidden="true"></span>
-                    <div>
-                      <p class="node-title">{{node.t6.title}}</p>
-                      <p class="node-meta"><span class="node-status">{{status.done}}</span> · <span>{{ws.main.agent}}</span></p>
-                    </div>
-                  </article>
-                  <article class="node-card" data-node="t7" data-state="done">
-                    <span class="node-glyph" aria-hidden="true"></span>
-                    <div>
-                      <p class="node-title">{{node.t7.title}}</p>
-                      <p class="node-meta"><span class="node-status">{{status.done}}</span> · <span>{{ws.main.agent}}</span></p>
-                    </div>
-                  </article>
-                </div>
-
-                <div class="graph-row">
-                  <article class="node-card" data-node="t8" data-state="done">
-                    <span class="node-glyph" aria-hidden="true"></span>
-                    <div>
-                      <p class="node-title">{{node.t8.title}}</p>
-                      <p class="node-meta"><span class="node-status">{{status.done}}</span> · <span>{{node.role.reviewer}}</span></p>
-                    </div>
-                  </article>
-                  <article class="node-card" data-node="t9" data-state="done">
-                    <span class="node-glyph" aria-hidden="true"></span>
-                    <div>
-                      <p class="node-title">{{node.t9.title}}</p>
-                      <p class="node-meta"><span class="node-status">{{status.done}}</span> · <span>{{node.role.tester}}</span></p>
-                    </div>
-                  </article>
-                </div>
-
-                <div class="graph-row row-1 row-fix">
-                  <article class="node-card is-added" data-node="t10" data-state="assigned">
-                    <span class="node-glyph" aria-hidden="true"></span>
-                    <div>
-                      <p class="node-title">{{node.t10.title}}</p>
-                      <p class="node-meta">
-                        <span class="node-status">{{node.status.assigned}}</span> · <span>{{ws.main.agent}}</span>
-                        <span class="node-new-tag">{{ms.newTag}}</span>
-                      </p>
-                    </div>
-                  </article>
-                </div>
-
-                <div class="graph-row row-1 row-final">
-                  <article class="node-card" data-node="t11" data-state="waiting">
-                    <span class="node-glyph" aria-hidden="true"></span>
-                    <div>
-                      <p class="node-title">{{node.t11.title}}</p>
-                      <p class="node-meta"><span class="node-status">{{node.status.waiting}}</span> · <span>{{node.role.reviewer}}</span></p>
-                    </div>
-                  </article>
-                </div>
-              </div>
-            </div>
-            <div class="panel-caption">{{ms.footer}}</div>
-          </div>
-
-          <div id="panel-phone" role="tabpanel" tabindex="0" aria-labelledby="tab-phone" hidden>
-            <div class="split-scene">
-              <div>
-                <p class="pane-label">{{ph.desktopTitle}}</p>
-                <p class="scene-intro">{{ph.desktopLine}}</p>
-                <div class="status-cards">
-                  <div class="status-card">
-                    <span class="status-dot is-working" aria-hidden="true"></span>
-                    <div>
-                      <p class="sc-title"><bdi>pocket-notes</bdi> · <bdi>wt/offline-sync</bdi></p>
-                      <p class="sc-meta">{{node.t6.title}} · {{status.running}}</p>
-                    </div>
-                  </div>
-                  <div class="status-card is-highlight">
-                    <span class="status-dot is-input" aria-hidden="true"></span>
-                    <div>
-                      <p class="sc-title"><bdi>pocket-notes</bdi> · <bdi>wt/offline-banner</bdi></p>
-                      <p class="sc-meta">{{status.approval}} · <bdi>npm run preview</bdi></p>
-                    </div>
-                  </div>
-                  <div class="status-card">
-                    <span class="status-dot is-done" aria-hidden="true"></span>
-                    <div>
-                      <p class="sc-title"><bdi>api-gateway</bdi> · <bdi>main</bdi></p>
-                      <p class="sc-meta">{{status.passed}} · {{status.review}}</p>
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              <div class="phone-shell">
-                <div class="phone-bar">{{ph.phoneHeader}}</div>
-                <div class="phone-body">
-                  <div class="phone-alert">
-                    <p class="alert-title">{{status.input}}</p>
-                    <p class="alert-sub"><bdi>pocket-notes</bdi> · {{node.t7.title}}</p>
-                  </div>
-                  <code class="perm-cmd">npm run preview</code>
-                  <div class="perm-actions">
-                    <span class="perm-btn is-allow">{{ph.permAllow}}</span>
-                    <span class="perm-btn">{{ph.permDeny}}</span>
-                  </div>
-                </div>
-              </div>
-            </div>
-            <div class="panel-caption">{{ph.footer}}</div>
-          </div>
-
-          <div id="panel-direct" role="tabpanel" tabindex="0" aria-labelledby="tab-direct" hidden>
-            <div class="split-scene">
-              <div class="chat-card">
-                <p class="pane-label">{{tabs.direct}} · <bdi>pocket-notes</bdi></p>
-                <div class="chat-bubble is-user">
-                  <span class="attach-chip">{{dc.userPhoto}}</span>
-                  <p>{{dc.userMsg}}</p>
-                </div>
-                <div class="chat-bubble is-agent">
-                  <p>{{dc.agentMsg}}</p>
-                </div>
-              </div>
-
-              <div class="chat-card">
-                <p class="pane-label">{{dc.chatTitle}}</p>
-                <p class="chat-q">{{dc.chatQ}}</p>
-                <div class="chat-options">
-                  <span class="opt-btn">{{dc.chatOpt1}}</span>
-                  <span class="opt-btn is-chosen">{{dc.chatOpt2}}</span>
-                  <span class="opt-btn">{{dc.chatOpt3}}</span>
-                </div>
-                <p class="chat-note">{{b5.note}}</p>
-              </div>
-            </div>
-            <div class="panel-caption">{{dc.footer}}</div>
-          </div>
-        </div>
+          <figcaption class="bezel-caption">{{dc.footer}}</figcaption>
+        </figure>
       </section>
     </div>
 
@@ -422,39 +132,9 @@
               <span class="bezel-title"><bdi>pocket-notes</bdi></span>
               <span class="bezel-tag">{{ws.right.changes}}</span>
             </div>
-            <div class="wt-stage">
-              <div class="wt-col">
-                <p class="wt-head">{{b4.running}}</p>
-                <div class="wt-card is-focus">
-                  <span class="wt-branch">wt/offline-sync</span>
-                  <p class="wt-name">{{ws.s1.title}}</p>
-                  <p class="wt-stat">{{b4.files1}} · {{status.review}}</p>
-                </div>
-                <div class="wt-card">
-                  <span class="wt-branch">wt/offline-banner</span>
-                  <p class="wt-name">{{b4.title2}}</p>
-                  <p class="wt-stat">{{b4.files2}} · {{b4.testing}}</p>
-                </div>
-              </div>
-              <div class="wt-col">
-                <p class="wt-head">{{b4.review}}</p>
-                <div class="diff-code" dir="ltr">
-                  <div class="diff-file-hdr">
-                    <span>src/sync/merge.js</span>
-                    <span>+2 -1</span>
-                  </div>
-                  <span class="diff-line">  if (remote.deletedAt) {</span>
-                  <span class="diff-line is-del">-   return keepLocal(id);</span>
-                  <span class="diff-line is-add">+   if (remote.deletedAt &gt; editedAt)</span>
-                  <span class="diff-line is-add">+     return deleteLocal(id);</span>
-                  <span class="diff-line">  }</span>
-                </div>
-                <div class="wt-commit-row">
-                  <span class="wt-commit-meta"><bdi>wt/offline-sync</bdi> · {{b4.tests}}</span>
-                  <span class="wt-commit-btn">{{ws.diff.action}}</span>
-                </div>
-              </div>
-            </div>
+            <a class="capture" href="{base}assets/home/worktree-diff.webp">
+              <img src="{base}assets/home/worktree-diff.webp" alt="{{b4.shot}}" width="2116" height="676" loading="lazy">
+            </a>
             <figcaption class="bezel-caption">{{b4.caption}}</figcaption>
           </figure>
         </div>
@@ -569,7 +249,7 @@
 
         <div class="bench-grid">
           <article class="bench-card">
-            <p class="bench-val">{{b8.m1.val}}</p>
+            <p class="bench-val" dir="auto">{{b8.m1.val}}</p>
             <h3 class="bench-label">{{b8.m1.label}}</h3>
             <p class="bench-detail">{{b8.m1.detail}}</p>
             <div class="bench-bar-track" aria-hidden="true">
@@ -579,7 +259,7 @@
           </article>
 
           <article class="bench-card">
-            <p class="bench-val">{{b8.m2.val}}</p>
+            <p class="bench-val" dir="auto">{{b8.m2.val}}</p>
             <h3 class="bench-label">{{b8.m2.label}}</h3>
             <p class="bench-detail">{{b8.m2.detail}}</p>
             <div class="bench-bar-track" aria-hidden="true">
@@ -589,17 +269,17 @@
           </article>
 
           <article class="bench-card">
-            <p class="bench-val">{{b8.m3.val}}</p>
+            <p class="bench-val" dir="auto">{{b8.m3.val}}</p>
             <h3 class="bench-label">{{b8.m3.label}}</h3>
             <p class="bench-detail">{{b8.m3.detail}}</p>
             <div class="bench-bar-track" aria-hidden="true">
               <div class="bench-bar-row"><div class="bench-bar-fill w-14"></div><span>{{b8.median}} {{b8.m3.val}}</span></div>
-              <div class="bench-bar-row"><div class="bench-bar-fill is-ref w-100"></div><span>{{b8.p99}}</span></div>
+              <div class="bench-bar-row"><div class="bench-bar-fill is-ref w-100"></div><span dir="ltr">{{b8.p99}}</span></div>
             </div>
           </article>
 
           <article class="bench-card">
-            <p class="bench-val">{{b8.m4.val}}</p>
+            <p class="bench-val" dir="auto">{{b8.m4.val}}</p>
             <h3 class="bench-label">{{b8.m4.label}}</h3>
             <p class="bench-detail">{{b8.m4.detail}}</p>
             <div class="bench-bar-track" aria-hidden="true">

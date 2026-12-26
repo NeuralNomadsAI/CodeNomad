@@ -27,7 +27,7 @@
   "copyPage": {
     "label": "Copiar página",
     "copied": "Copiado",
-    "failure": "No se pudo copiar la página"
+    "failure": "Error al copiar"
   },
   "onThisPage": "En esta página",
   "skipToContent": "Saltar al contenido",
