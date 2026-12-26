@@ -464,5 +464,15 @@ pub async fn download_and_verify(
     info: &UpdateInfo,
     staging_root: &Path,
 ) -> Result<UpdateStageOutcome, UpdateError> {
-    stage::download_and_verify(config, info, staging_root).await
+    stage::download_and_verify(config, info, staging_root, || {}).await
+}
+
+/// As [`download_and_verify`], reporting each nonempty write to the staging file.
+pub async fn download_with_progress(
+    config: &UpdaterConfig,
+    info: &UpdateInfo,
+    staging_root: &Path,
+    progress: impl FnMut(),
+) -> Result<UpdateStageOutcome, UpdateError> {
+    stage::download_and_verify(config, info, staging_root, progress).await
 }

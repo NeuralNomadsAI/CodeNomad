@@ -15,7 +15,7 @@ use super::{
 };
 use super::{
     InstallProgress, UpdateLease, UpdaterConfig, VerifiedOffer, acquire_update_lease,
-    cleanup_staged, current_app_version, download_and_verify, embedded_public_key,
+    cleanup_staged, current_app_version, download_with_progress, embedded_public_key,
     offer_feed_matches, parse_public_key, release_fallback_url, supported_for_current_install,
 };
 
@@ -97,8 +97,6 @@ pub(super) fn start(
     wake: rune::Waker,
     receipt: Option<tokio::sync::oneshot::Receiver<()>>,
 ) -> Option<Receiver<InstallProgress>> {
-    #[cfg(mobile)]
-    let _ = receipt;
     let (tx, rx) = bounded(4);
     if !checks().lock().unwrap().reserve_install(&offer)? {
         let _ = tx.try_send(InstallProgress::Busy);
@@ -204,23 +202,32 @@ pub(super) fn start(
         };
         #[cfg(not(mobile))]
         let staging_root = default_staging_root();
-        let staged = match download_and_verify(&cfg, &installable.info, &staging_root).await {
-            Ok(staged) => staged,
-            Err(err) => {
-                finish_install(
-                    Some(lease),
-                    reservation,
-                    tx,
-                    InstallProgress::Failed {
-                        reason: err.to_string(),
-                        release_url,
-                    },
-                    wake,
-                )
-                .await;
-                return;
+        let mut last = std::time::Instant::now();
+        let downloading = || {
+            if receipt.is_some() && last.elapsed() >= std::time::Duration::from_secs(30) {
+                last = std::time::Instant::now();
+                let _ = tx.try_send(InstallProgress::Downloading);
             }
         };
+        let staged =
+            match download_with_progress(&cfg, &installable.info, &staging_root, downloading).await
+            {
+                Ok(staged) => staged,
+                Err(err) => {
+                    finish_install(
+                        Some(lease),
+                        reservation,
+                        tx,
+                        InstallProgress::Failed {
+                            reason: err.to_string(),
+                            release_url,
+                        },
+                        wake,
+                    )
+                    .await;
+                    return;
+                }
+            };
 
         // Android replaces the app and ends this process; only a failure comes back.
         #[cfg(mobile)]

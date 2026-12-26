@@ -54,12 +54,15 @@ fn read_meta(
                     {
                         return Some(meta);
                     }
-                    // A lost receipt can precede the download. Wait out its budget
-                    // before offering Retry for an installation that never closed.
-                    if unchanged >= INSTALL_TIMEOUT {
+                    // A lost receipt can precede a long download. Only count answers
+                    // from an idle host before offering a manual retry.
+                    if meta["updateInProgress"] == true {
+                        unchanged = std::time::Duration::ZERO;
+                    } else if unchanged >= INSTALL_TIMEOUT {
                         return None;
+                    } else {
+                        unchanged += std::time::Duration::from_secs(delay);
                     }
-                    unchanged += std::time::Duration::from_secs(delay);
                 } else {
                     unchanged = std::time::Duration::ZERO;
                 }

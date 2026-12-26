@@ -35,6 +35,7 @@ pub(crate) async fn request(
     params: &Value,
     expires: Instant,
     receipt: tokio::sync::oneshot::Receiver<()>,
+    mut downloading: impl AsyncFnMut(),
 ) -> Result<Value, String> {
     let feed = reported_feed(backend)
         .await?
@@ -58,7 +59,7 @@ pub(crate) async fn request(
         .ok_or(CHANGED)?;
     loop {
         match progress.recv().await {
-            Ok(InstallProgress::Downloading) => continue,
+            Ok(InstallProgress::Downloading) => downloading().await,
             Ok(InstallProgress::Restarting) => {
                 return Ok(json!({
                     "outcome":"installing", "from":current_app_version(), "to":params["version"], "restarting":true

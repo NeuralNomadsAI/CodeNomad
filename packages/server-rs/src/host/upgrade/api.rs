@@ -24,6 +24,10 @@ use crate::{
 
 static UPDATE_LOCK: LazyLock<Arc<Mutex<()>>> = LazyLock::new(|| Arc::new(Mutex::new(())));
 
+pub(crate) fn update_in_progress() -> bool {
+    UPDATE_LOCK.try_lock().is_err()
+}
+
 fn dir_writable(dir: &Path) -> bool {
     #[cfg(unix)]
     {
@@ -457,6 +461,7 @@ mod tests {
 
                     // 1. Update in progress refuses restart with 409 update_in_progress.
                     let update_guard = UPDATE_LOCK.clone().lock_owned().await;
+                    assert!(update_in_progress());
                     let busy = client.post(format!("{base}/api/server/restart")).send().await.unwrap();
                     assert_eq!(busy.status(), Status::CONFLICT);
                     let busy_body: Value = busy.json().await.unwrap();

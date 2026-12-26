@@ -14,7 +14,7 @@ mod free_tests;
 mod minisign;
 #[cfg(test)]
 mod tests;
-pub(crate) use api::{capability, restart_supported, routes};
+pub(crate) use api::{capability, restart_supported, routes, update_in_progress};
 
 use std::{
     env, fs,

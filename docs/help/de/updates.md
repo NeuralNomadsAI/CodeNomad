@@ -16,6 +16,8 @@ Ein Desktop-Update schließt alle Fenster und startet den CodeNomad-Server neu. 
 
 Lassen Sie CodeNomad auf diesem Computer geöffnet. Öffnen Sie auf dem gekoppelten Gerät **Einstellungen → Info**. Wenn **Server** angezeigt wird, wählen Sie den Computer aus. Prüfen Sie seinen Namen und die angebotene Version und wählen Sie **CodeNomad aktualisieren**. Beim Neustart der Anwendung auf dem Computer wird die Verbindung kurz unterbrochen.
 
+Lassen Sie den Computer bei einer langsamen Verbindung den Download abschließen. Prüfen Sie nach einem Verbindungsabbruch die installierte Version, bevor Sie es erneut versuchen.
+
 ### Details und Grenzen {#update-details}
 
 - CodeNomad prüft die Signatur dessen, was es installiert.

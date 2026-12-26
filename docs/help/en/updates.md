@@ -16,6 +16,8 @@ A desktop update closes all windows and restarts the CodeNomad server. OpenCode 
 
 Leave CodeNomad open on that computer. On the paired device, open **Settings → Info**. If **Server** appears, select the computer. Check its name and the offered version, then choose **Update CodeNomad**. The connection drops briefly while the computer’s app restarts.
 
+On a slow connection, let the computer finish downloading. If the connection drops, check the installed version before trying again.
+
 ### Details and limits {#update-details}
 
 - CodeNomad checks the signature of what it installs.

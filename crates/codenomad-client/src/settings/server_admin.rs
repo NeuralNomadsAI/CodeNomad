@@ -139,11 +139,25 @@ pub async fn apply_update(
             request.json(&serde_json::json!({"feed":feed, "version":version}))
         }
     };
-    #[cfg(not(target_arch = "wasm32"))]
-    let request = request.timeout(INSTALL_TIMEOUT);
+    let request = request.timeout(match target {
+        // The saved-server relay may wait this long for a response. After a lost
+        // response, Info follows the host's own progress without another POST.
+        UpdateTarget::Desktop => Duration::from_secs(30 * 60),
+        UpdateTarget::Server => INSTALL_TIMEOUT,
+    });
     let response = request.send().await.map_err(|_| Error::Transport)?;
     if !response.status().is_success() {
-        return Err(map_error(response).await);
+        let status = response.status();
+        let error = map_error(response).await;
+        // A saved server or an intermediate proxy can give up before the PC replies.
+        // A definite update_failed from the PC still reaches the user immediately.
+        if target == UpdateTarget::Desktop
+            && status.is_server_error()
+            && error != Error::UpdateFailed
+        {
+            return Err(Error::Transport);
+        }
+        return Err(error);
     }
     let value = read_json_limited(response, MAX_BODY_BYTES)
         .await

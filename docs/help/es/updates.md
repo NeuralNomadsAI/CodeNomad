@@ -16,6 +16,8 @@ Una actualización de escritorio cierra todas las ventanas y reinicia el servido
 
 Deja CodeNomad abierto en ese ordenador. En el dispositivo emparejado, abre **Configuración → Info**. Si aparece **Servidor**, selecciona el ordenador. Comprueba su nombre y la versión ofrecida y elige **Actualizar CodeNomad**. La conexión se interrumpe brevemente mientras se reinicia la aplicación en el ordenador.
 
+Si la conexión es lenta, deja que el equipo termine la descarga. Si se corta, comprueba la versión instalada antes de volver a intentarlo.
+
 ### Detalles y límites {#update-details}
 
 - CodeNomad comprueba la firma de lo que instala.
