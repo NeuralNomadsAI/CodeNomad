@@ -36,10 +36,17 @@ fn video_error(s: &State, ui: &Ui) -> El {
             return;
         };
         if s.workspace_open.can_open_worktree(s) {
-            let path = std::path::Path::new(&target.directory).join(&target.path);
+            let path = if codenomad_client::files::host_path(&target.directory, &target.path) {
+                target.path.clone()
+            } else {
+                std::path::Path::new(&target.directory)
+                    .join(&target.path)
+                    .to_string_lossy()
+                    .into_owned()
+            };
             (s.workspace_open.open_local_path_fn())(
                 s,
-                path.to_string_lossy().into_owned(),
+                path,
                 crate::platform::workspace_open::LocalPathKeep::None,
                 None,
             );
