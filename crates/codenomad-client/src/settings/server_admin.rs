@@ -10,6 +10,7 @@ const MAX_BODY_BYTES: usize = 16 * 1024;
 pub enum Error {
     Unavailable(Option<String>),
     InProgress,
+    UpdateFailed,
     Server(String),
     Transport,
     InvalidResponse,
@@ -88,6 +89,9 @@ async fn map_error(response: reqwest::Response) -> Error {
         reqwest::StatusCode::NOT_FOUND | reqwest::StatusCode::METHOD_NOT_ALLOWED
     ) {
         return Error::Unavailable(code);
+    }
+    if code.as_deref() == Some("update_failed") {
+        return Error::UpdateFailed;
     }
     match msg {
         Some(message) if !message.trim().is_empty() => Error::Server(message),

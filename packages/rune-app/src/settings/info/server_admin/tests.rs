@@ -69,7 +69,7 @@ fn a_stop_is_reported_even_when_the_connection_drops_before_its_reply() {
 fn a_server_that_returns_unnoticed_ends_the_stopped_notice_once_it_answers() {
     let (mut admin, prefs, wake) = connected();
     admin.notice = Some(AdminNotice::Stopped);
-    admin.server_answered();
+    admin.metadata_finished(true);
     assert_eq!(
         admin.notice,
         Some(AdminNotice::Stopped),
@@ -82,6 +82,42 @@ fn a_server_that_returns_unnoticed_ends_the_stopped_notice_once_it_answers() {
     poll(&mut admin, &prefs, &wake);
     assert!(admin.take_local_refresh());
     assert_eq!(admin.notice, Some(AdminNotice::Stopped));
-    admin.server_answered();
+    admin.metadata_finished(true);
     assert_eq!(admin.notice, None);
+}
+
+#[test]
+fn losing_the_connection_before_an_install_reply_still_refreshes_the_host() {
+    let (mut admin, mut prefs, wake) = connected();
+    let (_out, rx) = bounded(1);
+    admin.flight = Some(AdminFlight::Update(rx));
+    admin.notice = Some(AdminNotice::Updating);
+    prefs.mark_transport_lost();
+    poll(&mut admin, &prefs, &wake);
+    assert!(admin.restart_wait.is_some() && admin.flight.is_none());
+}
+
+#[test]
+fn a_paired_client_waits_for_new_metadata_before_checking_for_another_update() {
+    let stale = serde_json::json!({"localRequest":false,"capabilities":["desktop-update"]});
+    for notice in [AdminNotice::Restarting, AdminNotice::Checking] {
+        let (mut admin, prefs, wake) = connected();
+        admin.notice = Some(notice);
+        let (out, rx) = bounded(1);
+        admin.restart_wait = Some(rx);
+        out.try_send(()).unwrap();
+        admin.poll(&prefs, ServersSupport::Unsupported, &wake, Some(&stale));
+        assert!(admin.take_local_refresh());
+        assert!(admin.flight.is_none());
+        admin.poll(&prefs, ServersSupport::Unsupported, &wake, Some(&stale));
+        assert!(admin.flight.is_none());
+        admin.metadata_finished(true);
+        admin.poll(
+            &prefs,
+            ServersSupport::Unsupported,
+            &wake,
+            Some(&serde_json::json!({})),
+        );
+        assert!(admin.notice.is_none() && admin.flight.is_none());
+    }
 }

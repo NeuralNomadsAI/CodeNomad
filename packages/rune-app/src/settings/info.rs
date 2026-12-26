@@ -26,6 +26,37 @@ mod update_tests;
 
 const FEEDS: [&str; 3] = ["stable", "preview", "alpha"];
 
+fn read_meta(
+    backend: &crate::backend::Backend,
+    wake: &Waker,
+    restarting: bool,
+) -> (Sender<()>, Receiver<Option<Value>>) {
+    let (cancel, cancelled) = bounded(1);
+    let (out, reply) = bounded(1);
+    let (backend, wake) = (backend.clone(), wake.clone());
+    platform::spawn(async move {
+        let read = async {
+            let mut value = metadata(&backend).await.ok();
+            if restarting {
+                for delay in [2, 4, 8, 16] {
+                    if value.is_some() {
+                        break;
+                    }
+                    platform::sleep(std::time::Duration::from_secs(delay)).await;
+                    value = metadata(&backend).await.ok();
+                }
+            }
+            value
+        };
+        if let Some(value) = platform::reads::cancellable(&cancelled, read).await
+            && out.send(value).await.is_ok()
+        {
+            wake();
+        }
+    });
+    (cancel, reply)
+}
+
 #[derive(Default)]
 pub(super) struct Info {
     owner: Option<String>,
@@ -131,6 +162,8 @@ impl Info {
             .server_admin
             .poll(prefs, servers_support, wake, local_meta.as_ref());
         if self.server_admin.take_local_refresh() {
+            // A read already in flight can still be from before the restart.
+            self.flight = None;
             self.refresh = true;
             changed = true;
         }
@@ -142,8 +175,10 @@ impl Info {
             };
             self.flight = None;
             self.failed = value.is_none();
+            if self.server_admin.is_local() {
+                self.server_admin.metadata_finished(value.is_some());
+            }
             if let Some(value) = value {
-                self.server_admin.server_answered();
                 self.feed_unconfirmed = !has_reported_feed(&value)
                     && (value.get("updateFeed").is_some()
                         || self.feed_unconfirmed
@@ -158,18 +193,8 @@ impl Info {
         if let Some(backend) = backend
             && std::mem::take(&mut self.refresh)
         {
-            let (cancel, cancelled) = bounded(1);
-            let (out, reply) = bounded(1);
-            self.flight = Some((cancel, reply));
-            let (backend, wake) = (backend.clone(), wake.clone());
-            platform::spawn(async move {
-                if let Some(result) =
-                    platform::reads::cancellable(&cancelled, metadata(&backend)).await
-                    && out.send(result.ok()).await.is_ok()
-                {
-                    wake();
-                }
-            });
+            let restarting = self.server_admin.is_local() && self.server_admin.awaiting_restart;
+            self.flight = Some(read_meta(backend, wake, restarting));
             changed = true;
         }
         #[cfg(not(target_arch = "wasm32"))]

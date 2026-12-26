@@ -6,10 +6,7 @@ use super::super::{
 use crate::{backend::Backend, platform, strings::t};
 use codenomad_client::{
     Receiver, Sender, TryRecvError, bounded,
-    settings::{
-        info::metadata,
-        server_admin::{self, UpdateApply, UpdateCheck, UpdateTarget},
-    },
+    settings::server_admin::{self, UpdateApply, UpdateCheck, UpdateTarget},
 };
 use rune::{El, Waker, col, text};
 use rune_theme_codenomad::{
@@ -59,6 +56,7 @@ pub(super) struct ServerAdmin {
     remote_meta_refresh: bool,
     local_meta_refresh: bool,
     restart_wait: Option<Receiver<()>>,
+    pub(super) awaiting_restart: bool,
     admin_owner: Option<String>,
     update_check: Option<(UpdateTarget, UpdateCheck)>,
     flight: Option<AdminFlight>,
@@ -97,6 +95,9 @@ impl ServerAdmin {
         self.remote_meta_failed = false;
         self.remote_meta_refresh = true;
         self.restart_wait = None;
+        self.awaiting_restart = false;
+        self.stop_probe = false;
+        self.local_meta_refresh = false;
         self.admin_owner = None;
         self.update_check = None;
         self.flight = None;
@@ -104,9 +105,14 @@ impl ServerAdmin {
         self.confirm_stop = false;
     }
 
-    /// Fresh metadata arrived from the local server.
-    pub(super) fn server_answered(&mut self) {
-        if std::mem::take(&mut self.stop_probe) && self.notice == Some(AdminNotice::Stopped) {
+    pub(super) fn metadata_finished(&mut self, success: bool) {
+        if std::mem::take(&mut self.awaiting_restart) {
+            self.notice = (!success)
+                .then(|| AdminNotice::Error(t("settings.info.connectivity.loadFailed").into()));
+        } else if success
+            && std::mem::take(&mut self.stop_probe)
+            && self.notice == Some(AdminNotice::Stopped)
+        {
             self.notice = None;
             self.restart_wait = None;
         }
@@ -148,11 +154,13 @@ impl ServerAdmin {
                     self.schedule_post_restart_refresh(wake);
                 }
             } else {
-                self.notice = None;
+                self.awaiting_restart = true;
                 self.update_check = None;
                 if self.is_local() {
                     self.local_meta_refresh = true;
                 } else {
+                    self.remote_meta = None;
+                    self.remote_meta_flight = None;
                     self.remote_meta_refresh = true;
                 }
             }
@@ -169,45 +177,34 @@ impl ServerAdmin {
                 self.restart_wait = None;
                 changed = true;
             }
-            if let Some((_, rx)) = &self.remote_meta_flight {
-                match rx.try_recv() {
-                    Ok(value) => {
-                        self.remote_meta_flight = None;
-                        self.remote_meta_failed = value.is_none();
-                        if let Some(value) = value {
-                            self.remote_meta = Some(value);
-                        }
-                        changed = true;
-                    }
-                    Err(TryRecvError::Closed) => {
-                        self.remote_meta_flight = None;
-                        self.remote_meta_failed = true;
-                        changed = true;
-                    }
-                    Err(TryRecvError::Empty) => {}
+            if let Some((_, rx)) = &self.remote_meta_flight
+                && let result @ (Ok(_) | Err(TryRecvError::Closed)) = rx.try_recv()
+            {
+                self.remote_meta_flight = None;
+                let value = result.ok().flatten();
+                self.remote_meta_failed = value.is_none();
+                self.metadata_finished(value.is_some());
+                if let Some(value) = value {
+                    self.remote_meta = Some(value);
                 }
+                changed = true;
             }
             if let Some(backend) = target_backend.as_ref()
                 && self.remote_meta_flight.is_none()
                 && std::mem::take(&mut self.remote_meta_refresh)
             {
-                let (cancel, cancelled) = bounded(1);
-                let (out, rx) = bounded(1);
-                self.remote_meta_flight = Some((cancel, rx));
-                let (backend, wake) = (backend.clone(), wake.clone());
-                platform::spawn(async move {
-                    if let Some(result) =
-                        platform::reads::cancellable(&cancelled, metadata(&backend)).await
-                        && out.send(result.ok()).await.is_ok()
-                    {
-                        wake();
-                    }
-                });
+                self.remote_meta_flight =
+                    Some(super::read_meta(backend, wake, self.awaiting_restart));
                 changed = true;
             }
         }
 
         if target_id != self.admin_owner.as_deref() {
+            if target_id.is_none() && self.is_local() && self.notice == Some(AdminNotice::Updating)
+            {
+                // The event stream can disconnect before the install reply.
+                self.schedule_post_restart_refresh(wake);
+            }
             self.admin_owner = target_id.map(str::to_owned);
             self.update_check = None;
             self.confirm_stop = false;
@@ -266,9 +263,7 @@ impl ServerAdmin {
                             Err(server_admin::Error::Transport)
                                 if self.notice == Some(AdminNotice::Updating) =>
                             {
-                                self.notice = Some(AdminNotice::Error(
-                                    t("settings.info.actions.failed").into(),
-                                ));
+                                self.notice = Some(AdminNotice::Checking);
                                 self.schedule_post_restart_refresh(wake);
                             }
                             Err(server_admin::Error::Unavailable(_)) => {
@@ -342,6 +337,7 @@ impl ServerAdmin {
         };
         if self.flight.is_none()
             && self.restart_wait.is_none()
+            && !self.awaiting_restart
             && self.update_check.is_none()
             && self.notice.is_none()
             && let Some(meta) = active_meta
@@ -452,6 +448,8 @@ impl ServerAdmin {
             return None;
         }
         let busy = self.flight.is_some()
+            || self.restart_wait.is_some()
+            || self.awaiting_restart
             || matches!(
                 self.notice,
                 Some(AdminNotice::Restarting | AdminNotice::Stopped)
