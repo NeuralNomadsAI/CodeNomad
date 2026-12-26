@@ -522,7 +522,7 @@ Info shows **Stop server** only when the selected server reports it.
 Any signed-in client (local caller, paired browser or paired server) can call
 `POST /api/server/restart` and `GET`/`POST /api/server/update`
 ([path rules and their test](../packages/server-rs/src/auth_types/paths.rs)). When the
-server cannot update itself (a desktop server, or an executable folder it cannot
+server cannot update itself (for example a desktop server, or an executable folder it cannot
 write to), the `GET` answers `supported: false` with a `reason` and the `POST`
 answers `409` with that reason as `code`.
 
