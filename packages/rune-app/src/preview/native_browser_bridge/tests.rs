@@ -62,7 +62,11 @@ fn a_proxied_document_tells_the_agent_its_site_address() {
         preview.text(&format!(r#"{{"href":"{content}/b"}}"#)),
         r#"{"href":"http://localhost:3000/b"}"#
     );
-    // A page of this machine or of the wider web is not the saved server's to read.
+    let public = "https://example.org/results?q=1#item";
+    preview.observe(&WebViewEvent::SourceChanged(public.into()));
+    assert!(preview.off_site);
+    preview.confirm_link(public);
+    assert!(preview.observes(public));
     assert!(!preview.off_site);
     preview.observe(&WebViewEvent::SourceChanged("http://127.0.0.1:631/".into()));
     assert!(preview.off_site);

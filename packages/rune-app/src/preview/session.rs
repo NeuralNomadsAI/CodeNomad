@@ -222,11 +222,7 @@ pub(super) fn navigate_session(
     }
     cancel_session_proxy_flight(s, page);
     #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
-    let host = if detached::is_detached(s, page) {
-        s.preview.detached.as_mut().map(|d| &mut d.platform)
-    } else {
-        native_browser_views::platform_mut(s, page)
-    };
+    let host = page_host(s, page);
     #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
     let host = s
         .preview
@@ -241,6 +237,18 @@ pub(super) fn navigate_session(
         if let Some(entry) = s.preview.sessions.get_mut(page) {
             entry.error = Some(error);
         }
+    }
+}
+
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+pub(super) fn page_host<'a>(
+    s: &'a mut State,
+    page: &PreviewKey,
+) -> Option<&'a mut super::PlatformHost> {
+    if detached::is_detached(s, page) {
+        s.preview.detached.as_mut().map(|d| &mut d.platform)
+    } else {
+        native_browser_views::platform_mut(s, page)
     }
 }
 
@@ -304,6 +312,15 @@ pub(super) fn close_page(s: &mut State, page: &PreviewKey) {
 
 /// Takes the entry's live preview as the key `cleanup_proxy_token` releases.
 pub(super) fn take_entry_proxy_token(entry: &mut SessionPreview) -> Option<(String, Backend)> {
+    #[cfg(any(
+        target_os = "windows",
+        target_os = "macos",
+        target_os = "linux",
+        target_os = "android"
+    ))]
+    {
+        entry.proxy_site = None;
+    }
     #[cfg(not(target_arch = "wasm32"))]
     drop(entry.bridge.take());
     let token = entry.proxy_token.take();

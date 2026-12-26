@@ -30,6 +30,7 @@ Dans l’application de bureau, avec les tailles mobiles, la page croit aussi av
 ### Détails et limites {#preview-details}
 
 - Pour un projet situé sur un autre serveur, `localhost` désigne ce serveur. Les service workers y sont désactivés.
+- Sur ordinateur et Android, les sites publics s’ouvrent directement sur votre appareil. La barre d’adresse se met à jour quand vous changez de site.
 - Dans l’application de bureau, les aperçus partagent les connexions et le stockage des sites entre projets et conversations. Vous déconnecter d’un site dans l’un vous déconnecte dans les autres.
 - Depuis un autre appareil, le bouton d’aperçu ouvre la page que l’application CodeNomad affiche pour cette conversation sur l’ordinateur du serveur, s’il y en a une. La page est chargée séparément : ce que vous saisissez d’un côté n’apparaît pas de l’autre, et les connexions ne suivent pas.
 - Les adresses avec un nom d’utilisateur ou un mot de passe sont refusées. La caméra, le micro, la géolocalisation et les notifications sont bloqués. Sur ordinateur, les téléchargements vont dans votre dossier Téléchargements sans écraser de fichiers.

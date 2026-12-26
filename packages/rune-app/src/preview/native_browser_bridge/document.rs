@@ -26,12 +26,20 @@ pub(in super::super) struct Document {
     pub(super) uploads: Vec<tempfile::TempDir>,
     /// Set while the view shows a proxied preview: the agent reads the site's own addresses.
     pub(in super::super) site: Option<super::super::bridge::Site>,
-    /// A proxied view left its site: the agent of another machine does not read what this
-    /// one can reach.
+    /// A link outside the relay stays unreadable until its origin resolves publicly.
     pub(super) off_site: bool,
 }
 
 impl Document {
+    pub(in super::super) fn confirm_link(&mut self, url: &str) {
+        if self.url == url
+            && let Some(site) = &mut self.site
+        {
+            site.set_direct(url);
+            self.off_site = false;
+        }
+    }
+
     pub(in super::super) fn geometry_held(&self) -> bool {
         std::rc::Rc::strong_count(&self.geometry) > 1
     }

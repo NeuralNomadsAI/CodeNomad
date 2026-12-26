@@ -85,6 +85,7 @@ fn restricted_native_navigation_records_only_the_logical_site_address() {
     let mut entry = SessionPreview::new("https://app.test/a".into(), true);
     entry.proxy_token = Some("fixture".into());
     entry.resolved_url = "https://host.test/previews/fixture/a".into();
+    entry.proxy_site = bridge::Site::new(&entry.resolved_url, &entry.target_url, "fixture");
     let page = direct();
     s.preview.sessions.insert(page.clone(), entry);
     let mut rt = Runtime::new(s, |_, _| rune::el(), (400.0, 300.0), Env::new(true, 1.0));
@@ -117,6 +118,54 @@ fn restricted_native_navigation_records_only_the_logical_site_address() {
     }
     let entry = rt.state.preview.sessions.get_mut(&page).unwrap();
     assert_eq!(entry.history.back(), Some("https://app.test/a"));
+}
+
+#[test]
+#[cfg(any(
+    target_os = "android",
+    target_os = "windows",
+    target_os = "macos",
+    target_os = "linux"
+))]
+fn following_a_public_link_and_going_back_keeps_the_original_remote_site() {
+    let mut s = test_state();
+    let page = direct();
+    let start = "http://localhost:4100/shop";
+    let content = "http://cap.preview.localhost:4000/previews/fixture/shop";
+    let public = "https://example.org/news?q=one#two";
+    let mut entry = SessionPreview::new(start.into(), true);
+    entry.proxy_token = Some("fixture".into());
+    entry.resolved_url = content.into();
+    entry.proxy_site = bridge::Site::new(content, start, "fixture");
+    entry.proxy_site.as_mut().unwrap().set_direct(public);
+    entry.native_history_known = true;
+    s.preview.sessions.insert(page.clone(), entry);
+    let mut rt = Runtime::new(s, |_, _| rune::el(), (400.0, 300.0), Env::new(true, 1.0));
+    for (url, expected, back) in [
+        (public, public, true),
+        (content, start, false),
+        (public, public, true),
+    ] {
+        rt.update(|s, tx| {
+            apply_session_events(
+                s,
+                &page,
+                vec![
+                    WebViewEvent::SourceChanged(url.into()),
+                    WebViewEvent::HistoryChanged {
+                        can_go_back: back,
+                        can_go_forward: !back,
+                    },
+                ],
+                tx,
+            );
+        });
+        let entry = &rt.state.preview.sessions[&page];
+        assert_eq!(entry.address.text, expected);
+        assert_eq!(entry.resolved_url, url);
+        assert_eq!(entry.history.current(), Some(expected));
+        assert_eq!(entry.history.urls(), [start, public]);
+    }
 }
 
 #[test]

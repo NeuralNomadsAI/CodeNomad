@@ -43,6 +43,13 @@ pub(crate) mod persistence;
 mod poll;
 mod session;
 mod sidecar;
+#[cfg(any(
+    target_os = "android",
+    target_os = "windows",
+    target_os = "macos",
+    target_os = "linux"
+))]
+mod site_links;
 pub(crate) mod state;
 #[cfg(all(
     not(any(
@@ -202,6 +209,13 @@ pub(crate) struct Host {
     /// Set while the preview button opens a preview: see [`ProxyFlight::host_page`].
     host_page: bool,
     proxy_flights: HashMap<PreviewKey, ProxyFlight>,
+    #[cfg(any(
+        target_os = "android",
+        target_os = "windows",
+        target_os = "macos",
+        target_os = "linux"
+    ))]
+    site_links: HashMap<PreviewKey, site_links::Check>,
     draining_proxy_flights: Vec<(Backend, Receiver<Result<PreviewSession, PreviewError>>)>,
     platform: PlatformHost,
     #[cfg(test)]
@@ -246,6 +260,13 @@ impl Host {
             proxy_seq: 0,
             host_page: false,
             proxy_flights: HashMap::new(),
+            #[cfg(any(
+                target_os = "android",
+                target_os = "windows",
+                target_os = "macos",
+                target_os = "linux"
+            ))]
+            site_links: HashMap::new(),
             draining_proxy_flights: Vec::new(),
             platform: Default::default(),
             #[cfg(test)]

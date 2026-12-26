@@ -6,6 +6,10 @@ use crate::{
 use serde_json::json;
 
 #[cfg(not(target_arch = "wasm32"))]
+mod native;
+#[cfg(not(target_arch = "wasm32"))]
+pub use native::direct;
+#[cfg(not(target_arch = "wasm32"))]
 mod pinned;
 #[cfg(not(target_arch = "wasm32"))]
 pub use pinned::Lease;
@@ -24,6 +28,9 @@ pub struct PreviewSession {
     pub created_at: String,
     /// The relay capability issued for a saved server's preview.
     pub capability: Option<String>,
+    /// The device can load the site itself after the project server admits the preview.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub direct: bool,
     #[cfg(not(target_arch = "wasm32"))]
     pub bridge: Option<Lease>,
 }
@@ -258,7 +265,9 @@ pub async fn create(
         (token.to_owned(), proxy_url.to_owned(), None)
     };
     #[cfg(not(target_arch = "wasm32"))]
-    let (proxy_url, bridge) = if let Some(pin) = backend.client.tls_pin() {
+    let direct = native::direct(target_url).await;
+    #[cfg(not(target_arch = "wasm32"))]
+    let (proxy_url, bridge) = if !direct && let Some(pin) = backend.client.tls_pin() {
         match pinned::start(&backend.base, pin, &token, &proxy_url).await {
             Some((url, lease)) => (url, Some(lease)),
             None => {
@@ -270,6 +279,8 @@ pub async fn create(
         (proxy_url, None)
     };
     Ok(PreviewSession {
+        #[cfg(not(target_arch = "wasm32"))]
+        direct,
         #[cfg(not(target_arch = "wasm32"))]
         bridge,
         token,

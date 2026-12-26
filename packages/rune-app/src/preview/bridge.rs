@@ -161,36 +161,16 @@ pub(super) fn proxy_location(resolved: &str, path: &str) -> Option<String> {
     ))
 }
 
-#[cfg(any(
-    test,
-    target_os = "android",
-    target_os = "windows",
-    target_os = "macos",
-    target_os = "linux"
-))]
-pub(super) fn logical_path(resolved: &str, observed: &str, token: &str) -> Option<String> {
-    let expected = Url::parse(resolved).ok()?;
-    let observed = Url::parse(observed).ok()?;
-    if expected[..Position::BeforePath] != observed[..Position::BeforePath]
-        || !observed.username().is_empty()
-        || observed.password().is_some()
-    {
-        return None;
-    }
-    let prefix = format!("/previews/{token}");
-    let path = observed[Position::BeforePath..].strip_prefix(&prefix)?;
-    path.starts_with('/').then(|| path.to_owned())
-}
-
-/// A proxied preview's content address and the site it stands for, both without a trailing slash.
-#[cfg(any(test, target_os = "windows", target_os = "macos", target_os = "linux"))]
+/// Keep the grant's two origins together even while the user visits another site.
+#[cfg(any(test, not(target_arch = "wasm32")))]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Site {
     content: String,
     origin: String,
+    direct: Option<url::Origin>,
 }
 
-#[cfg(any(test, target_os = "windows", target_os = "macos", target_os = "linux"))]
+#[cfg(any(test, not(target_arch = "wasm32")))]
 impl Site {
     pub(super) fn new(resolved: &str, target: &str, token: &str) -> Option<Self> {
         let resolved = Url::parse(resolved).ok()?;
@@ -198,6 +178,7 @@ impl Site {
         Some(Self {
             content: format!("{}/previews/{token}", &resolved[..Position::BeforePath]),
             origin: target[..Position::BeforePath].to_owned(),
+            direct: None,
         })
     }
 
@@ -208,9 +189,19 @@ impl Site {
             .filter(|rest| rest.is_empty() || rest.starts_with(['/', '?', '#']))
     }
 
-    /// True for a page of the site, as opposed to one the view wandered to.
+    /// The project's own content, or a public site the browser opened directly.
+    #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn serves(&self, observed: &str) -> bool {
         self.served(observed).is_some()
+            || self
+                .direct
+                .as_ref()
+                .is_some_and(|origin| Url::parse(observed).is_ok_and(|url| url.origin() == *origin))
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn set_direct(&mut self, url: &str) {
+        self.direct = Url::parse(url).ok().map(|u| u.origin());
     }
 
     /// The address the page has for its reader. `None` withholds the content address of
@@ -218,18 +209,23 @@ impl Site {
     pub(super) fn logical(&self, observed: &str) -> Option<String> {
         if let Some(rest) = self.served(observed) {
             let slash = if rest.starts_with('/') { "" } else { "/" };
-            return Some(format!("{}{slash}{rest}", self.origin));
+            return path_url(&self.origin, &format!("{slash}{rest}")).map(String::from);
         }
         let content = Url::parse(&self.content).ok()?;
         let observed_url = Url::parse(observed).ok()?;
         let private = observed_url[..Position::BeforePath] == content[..Position::BeforePath]
             || observed_url
+                .path()
+                .strip_prefix(content.path())
+                .is_some_and(|tail| tail.is_empty() || tail.starts_with('/'))
+            || observed_url
                 .host_str()
-                .is_some_and(|host| host.ends_with(".preview.localhost"));
+                .is_some_and(|host| host.trim_end_matches('.').ends_with(".preview.localhost"));
         (!private).then(|| observed.to_owned())
     }
 
     /// Page output with every content address rewritten to the site's.
+    #[cfg(any(test, not(target_os = "android")))]
     pub(super) fn text<'a>(&self, raw: &'a str) -> std::borrow::Cow<'a, str> {
         if raw.contains(&self.content) {
             raw.replace(&self.content, &self.origin).into()
@@ -351,21 +347,20 @@ mod tests {
             proxy_location(current, "/items#top").as_deref(),
             Some("https://app.test/previews/token/items#top")
         );
+        let site = Site::new(current, "http://localhost:3000/", "token").unwrap();
         assert_eq!(
-            logical_path(
-                current,
-                "https://app.test/previews/token/items#top",
-                "token"
-            )
-            .as_deref(),
-            Some("/items#top")
+            site.logical("https://app.test/previews/token/items#top")
+                .as_deref(),
+            Some("http://localhost:3000/items#top")
         );
         for observed in [
             "https://other.test/previews/token/",
             "https://app.test/previews/token-suffix/",
         ] {
-            assert!(logical_path(current, observed, "token").is_none());
+            assert!(site.logical(observed).is_none());
         }
+        let public = "https://other.test/previews/token-suffix/";
+        assert_eq!(site.logical(public).as_deref(), Some(public));
     }
 
     #[test]
