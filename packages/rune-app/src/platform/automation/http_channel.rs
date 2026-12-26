@@ -297,15 +297,12 @@ async fn run_loop(
         if desktop_update && method == "desktop.update" {
             platform::spawn(async move {
                 let _permit = permit;
+                let (accepted, receipt) = tokio::sync::oneshot::channel();
                 let result =
-                    platform::updater::remote::request(&worker_backend, &params, expires).await;
-                let restarting = result
-                    .as_ref()
-                    .is_ok_and(|value| value["restarting"] == true);
-                answer(worker_backend, &id, result, expires).await;
-                // Closing the window also detaches this channel. Deliver the receipt first.
-                if restarting {
-                    platform::updater::remote::restart();
+                    platform::updater::remote::request(&worker_backend, &params, expires, receipt)
+                        .await;
+                if Instant::now() < expires && answer(worker_backend, &id, result, expires).await {
+                    let _ = accepted.send(());
                 }
             });
             continue;
@@ -352,7 +349,12 @@ async fn refuse(backend: Backend, id: String, message: &'static str) {
 }
 
 /// Replies over the server's current connection, which may have replaced the command's own.
-async fn answer(backend: Backend, id: &str, result: Result<Value, String>, expires: Instant) {
+async fn answer(
+    backend: Backend,
+    id: &str,
+    result: Result<Value, String>,
+    expires: Instant,
+) -> bool {
     let current = lock_recover(&ATTACHMENTS)
         .iter()
         .find(|window| window.backend.base == backend.base)
@@ -364,7 +366,9 @@ async fn answer(backend: Backend, id: &str, result: Result<Value, String>, expir
         .is_err()
     {
         refuse(backend, id.to_owned(), UNSENT).await;
+        return false;
     }
+    true
 }
 
 #[cfg(test)]

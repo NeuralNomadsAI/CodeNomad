@@ -236,9 +236,10 @@ tablet can issue the request, but cannot take over the PC's installation.
 The [desktop updater](../packages/rune-app/src/platform/updater/remote.rs)
 reads its own feed, checks the requested version against its own verified
 offer and uses the ordinary install path. A different window can repeat the
-check if it has no offer. The window answers before asking the application to
-close, since closing also detaches the channel. `restarting: true` means the
-update is staged. Confirm the result from the next server version.
+check if it has no offer. The window arms the normal exit handler only after the
+host accepts its reply on the window channel. If the command has expired or
+the reply fails, the window discards the staged files. `restarting: true`
+means the update is staged. Confirm the result from the next server version.
 
 ## Which server is the launcher checking?
 

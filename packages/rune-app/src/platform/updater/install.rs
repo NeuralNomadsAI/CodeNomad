@@ -1,11 +1,14 @@
 //! Verified update download, staging, launch options, and install orchestration.
 
+#[cfg(not(mobile))]
+use std::sync::atomic::Ordering;
+
 use crate::backend::Backend;
 use codenomad_client::{Receiver, Sender, bounded};
 
 use super::check::{CHECK_SERIAL, InstallReservation, checks};
 #[cfg(not(mobile))]
-use super::handoff::{PendingInstall, pending_install_slot, request_shutdown};
+use super::handoff::{PendingInstall, SHUTDOWN_REQUESTED, pending_install_slot, wake_main_window};
 #[cfg(not(mobile))]
 use super::{
     InstallLaunchOptions, PreparedInstall, UpdateError, default_staging_root, prepare_install,
@@ -85,17 +88,17 @@ pub fn install_and_restart_async(
     backend: Option<Backend>,
     wake: rune::Waker,
 ) -> Option<Receiver<InstallProgress>> {
-    start(offer, backend, wake, true)
+    start(offer, backend, wake, None)
 }
 
 pub(super) fn start(
     offer: VerifiedOffer,
     backend: Option<Backend>,
     wake: rune::Waker,
-    restart_when_ready: bool,
+    receipt: Option<tokio::sync::oneshot::Receiver<()>>,
 ) -> Option<Receiver<InstallProgress>> {
     #[cfg(mobile)]
-    let _ = restart_when_ready;
+    let _ = receipt;
     let (tx, rx) = bounded(4);
     if !checks().lock().unwrap().reserve_install(&offer)? {
         let _ = tx.try_send(InstallProgress::Busy);
@@ -267,6 +270,21 @@ pub(super) fn start(
 
             match prepared {
                 Ok(Ok(prepared)) => {
+                    let discard = |prepared: PreparedInstall| {
+                        let stage_dir = prepared.stage_directory().to_path_buf();
+                        drop(prepared);
+                        let _ = std::fs::remove_dir_all(stage_dir);
+                    };
+                    // Closing detaches the channel. Keep the staged files out of the
+                    // exit handler until the host has accepted the pending reply.
+                    let remote = receipt.is_some();
+                    if let Some(receipt) = receipt
+                        && (tx.send(InstallProgress::Restarting).await.is_err()
+                            || receipt.await.is_err())
+                    {
+                        discard(prepared);
+                        return;
+                    }
                     if let Ok(mut slot) = pending_install_slot().lock() {
                         *slot = Some(PendingInstall {
                             prepared,
@@ -274,9 +292,7 @@ pub(super) fn start(
                             _reservation: reservation,
                         });
                     } else {
-                        let stage_dir = prepared.stage_directory().to_path_buf();
-                        drop(prepared);
-                        let _ = std::fs::remove_dir_all(stage_dir);
+                        discard(prepared);
                         finish_install(
                             Some(lease),
                             reservation,
@@ -290,11 +306,12 @@ pub(super) fn start(
                         .await;
                         return;
                     }
-                    let _ = tx.send(InstallProgress::Restarting).await;
-                    if restart_when_ready {
-                        request_shutdown();
+                    SHUTDOWN_REQUESTED.store(true, Ordering::Release);
+                    if !remote {
+                        let _ = tx.send(InstallProgress::Restarting).await;
                     }
                     wake();
+                    wake_main_window();
                 }
                 Ok(Err(err)) => {
                     finish_install(

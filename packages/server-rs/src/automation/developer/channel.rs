@@ -206,8 +206,7 @@ impl Channel {
             Reply::Ok { value } => Ok(value),
             Reply::Error { message } => Err(message),
         };
-        let _ = tx.send(value);
-        true
+        tx.send(value).is_ok()
     }
 }
 
@@ -392,6 +391,16 @@ mod tests {
             None,
             files::watch::Watches::new(tx),
         ))
+    }
+
+    #[test]
+    fn a_late_install_reply_cannot_acknowledge_an_expired_request() {
+        let channel = Channel::default();
+        let (sender, receiver) = oneshot::channel();
+        let id = Uuid::new_v4();
+        channel.inner.lock().unwrap().pending.insert(id, sender);
+        drop(receiver);
+        assert!(!channel.deliver(id, Reply::Ok { value: json!({"restarting":true}) }));
     }
 
     #[tokio::test]

@@ -7,8 +7,6 @@ use crate::backend::Backend;
 use serde_json::{Value, json};
 use std::{sync::Arc, time::Instant};
 
-pub(crate) use super::handoff::request_shutdown as restart;
-
 const BUSY: &str = "update_in_progress";
 const CHANGED: &str = "offer_changed";
 const UNAVAILABLE: &str = "desktop_unavailable";
@@ -36,6 +34,7 @@ pub(crate) async fn request(
     backend: &Backend,
     params: &Value,
     expires: Instant,
+    receipt: tokio::sync::oneshot::Receiver<()>,
 ) -> Result<Value, String> {
     let feed = reported_feed(backend)
         .await?
@@ -55,8 +54,8 @@ pub(crate) async fn request(
     if Instant::now() >= expires || !matches(&offer, params) {
         return Err(CHANGED.into());
     }
-    let progress =
-        install::start(offer, Some(backend.clone()), Arc::new(|| {}), false).ok_or(CHANGED)?;
+    let progress = install::start(offer, Some(backend.clone()), Arc::new(|| {}), Some(receipt))
+        .ok_or(CHANGED)?;
     loop {
         match progress.recv().await {
             Ok(InstallProgress::Downloading) => continue,

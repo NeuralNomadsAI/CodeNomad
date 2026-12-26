@@ -576,9 +576,11 @@ to the [server](../packages/server-rs/src/host/upgrade/api.rs):
    port when the requested one is unchanged.
    Servers with `CODENOMAD_NATIVE_PARENT=1` omit `server-restart`. Info waits
    three seconds after acknowledgement before requesting fresh metadata. The
-   [read](../packages/rune-app/src/settings/info.rs) retries after 2, 4, 8 and 16
-   seconds while the computer is unavailable. Update checks resume once the
-   selected computer has answered that read. Check
+   [read](../packages/rune-app/src/settings/info.rs) retries after 2, 4, 8 and then
+   every 16 seconds while the computer is unavailable and Info stays open.
+   After an installation the requested version ends the wait. Five consecutive
+   answers with the old version leave a manual retry, since a window can cancel
+   closing. Check
    the returned server version to confirm the upgrade, especially if the
    original response was lost.
 

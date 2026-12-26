@@ -57,6 +57,7 @@ pub(super) struct ServerAdmin {
     local_meta_refresh: bool,
     restart_wait: Option<Receiver<()>>,
     pub(super) awaiting_restart: bool,
+    pub(super) expected_version: Option<String>,
     admin_owner: Option<String>,
     update_check: Option<(UpdateTarget, UpdateCheck)>,
     flight: Option<AdminFlight>,
@@ -96,6 +97,7 @@ impl ServerAdmin {
         self.remote_meta_refresh = true;
         self.restart_wait = None;
         self.awaiting_restart = false;
+        self.expected_version = None;
         self.stop_probe = false;
         self.local_meta_refresh = false;
         self.admin_owner = None;
@@ -107,6 +109,7 @@ impl ServerAdmin {
 
     pub(super) fn metadata_finished(&mut self, success: bool) {
         if std::mem::take(&mut self.awaiting_restart) {
+            self.expected_version = None;
             self.notice = (!success)
                 .then(|| AdminNotice::Error(t("settings.info.connectivity.loadFailed").into()));
         } else if success
@@ -193,8 +196,12 @@ impl ServerAdmin {
                 && self.remote_meta_flight.is_none()
                 && std::mem::take(&mut self.remote_meta_refresh)
             {
-                self.remote_meta_flight =
-                    Some(super::read_meta(backend, wake, self.awaiting_restart));
+                self.remote_meta_flight = Some(super::read_meta(
+                    backend,
+                    wake,
+                    self.awaiting_restart,
+                    self.expected_version.clone(),
+                ));
                 changed = true;
             }
         }
@@ -203,6 +210,7 @@ impl ServerAdmin {
             if target_id.is_none() && self.is_local() && self.notice == Some(AdminNotice::Updating)
             {
                 // The event stream can disconnect before the install reply.
+                self.notice = Some(AdminNotice::Checking);
                 self.schedule_post_restart_refresh(wake);
             }
             self.admin_owner = target_id.map(str::to_owned);
@@ -214,7 +222,9 @@ impl ServerAdmin {
                 || self.notice == Some(AdminNotice::Stopped);
             if target_id.is_some() || !stopping {
                 self.flight = None;
-                self.notice = None;
+                if stopping || (!self.awaiting_restart && self.restart_wait.is_none()) {
+                    self.notice = None;
+                }
             }
             changed = true;
         }
@@ -238,6 +248,8 @@ impl ServerAdmin {
                             }
                             Ok(UpdateReply::Apply(outcome)) => {
                                 if outcome.restarting {
+                                    self.expected_version =
+                                        outcome.to.or(self.expected_version.take());
                                     self.notice = Some(AdminNotice::Restarting);
                                     if !self.is_local() {
                                         self.remote_meta = None;
@@ -326,6 +338,9 @@ impl ServerAdmin {
             };
             if done {
                 self.flight = None;
+                if self.restart_wait.is_none() {
+                    self.expected_version = None;
+                }
                 changed = true;
             }
         }
@@ -389,6 +404,7 @@ impl ServerAdmin {
             .take()
             .filter(|(checked, _)| *checked == target)
             .map(|(_, check)| check);
+        self.expected_version = offer.as_ref().and_then(|check| check.next_version.clone());
         let (out, rx) = bounded(1);
         self.flight = Some(AdminFlight::Update(rx));
         self.notice = Some(AdminNotice::Updating);
@@ -455,50 +471,40 @@ impl ServerAdmin {
                 Some(AdminNotice::Restarting | AdminNotice::Stopped)
             );
         let mut rows = col().full_width().separate(Space::Sm);
-        if !self.is_local() || desktop {
-            if let Some(version) = meta["serverVersion"]
-                .as_str()
-                .filter(|s| !s.trim().is_empty())
-            {
+        if !self.is_local() {
+            if let Some(version) = super::value_text(&meta["serverVersion"]) {
                 rows = rows.child(chrome::info_row(
                     t("settings.info.version.server"),
                     version,
                     false,
                 ));
             }
-            if let Some(host) = meta["system"]["hostname"]
-                .as_str()
-                .filter(|s| !s.trim().is_empty())
-            {
-                rows = rows.child(chrome::info_row(
-                    t("settings.info.server.hostname"),
-                    host,
-                    false,
-                ));
-            }
             if let Some(os) = super::connectivity::server_os(meta) {
                 rows = rows.child(chrome::info_row(t("settings.info.server.os"), os, false));
             }
-            if let Some(arch) = meta["system"]["arch"]
-                .as_str()
-                .filter(|s| !s.trim().is_empty())
-            {
+            if let Some(arch) = super::value_text(&meta["system"]["arch"]) {
                 rows = rows.child(chrome::info_row(
                     t("settings.info.server.arch"),
                     arch,
                     false,
                 ));
             }
-            if let Some(root) = meta["workspaceRoot"]
-                .as_str()
-                .filter(|s| !s.trim().is_empty())
-            {
+            if let Some(root) = super::value_text(&meta["workspaceRoot"]) {
                 rows = rows.child(chrome::info_row(
                     t("settings.info.server.root"),
                     root,
                     false,
                 ));
             }
+        }
+        if (!self.is_local() || desktop)
+            && let Some(host) = super::value_text(&meta["system"]["hostname"])
+        {
+            rows = rows.child(chrome::info_row(
+                t("settings.info.server.hostname"),
+                host,
+                false,
+            ));
         }
         if let Some(notice) = &self.notice {
             let line = match notice {

@@ -57,14 +57,6 @@ pub(super) fn wake_main_window() {
     }
 }
 
-#[cfg(not(mobile))]
-pub(crate) fn request_shutdown() {
-    if has_pending_install() {
-        SHUTDOWN_REQUESTED.store(true, Ordering::Release);
-        wake_main_window();
-    }
-}
-
 /// Consumes a pending graceful shutdown request armed by [`super::install_and_restart_async`].
 pub(crate) fn take_shutdown_request() -> bool {
     SHUTDOWN_REQUESTED.swap(false, Ordering::AcqRel)

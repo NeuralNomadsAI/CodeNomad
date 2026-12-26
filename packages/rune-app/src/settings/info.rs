@@ -30,23 +30,39 @@ fn read_meta(
     backend: &crate::backend::Backend,
     wake: &Waker,
     restarting: bool,
+    expected: Option<String>,
 ) -> (Sender<()>, Receiver<Option<Value>>) {
     let (cancel, cancelled) = bounded(1);
     let (out, reply) = bounded(1);
     let (backend, wake) = (backend.clone(), wake.clone());
     platform::spawn(async move {
         let read = async {
-            let mut value = metadata(&backend).await.ok();
-            if restarting {
-                for delay in [2, 4, 8, 16] {
-                    if value.is_some() {
-                        break;
-                    }
-                    platform::sleep(std::time::Duration::from_secs(delay)).await;
-                    value = metadata(&backend).await.ok();
+            let mut delay = 2;
+            let mut unchanged = 0;
+            loop {
+                let value = metadata(&backend).await.ok();
+                if !restarting {
+                    return value;
                 }
+                if let Some(meta) = value {
+                    if expected
+                        .as_ref()
+                        .is_none_or(|version| meta["serverVersion"] == *version)
+                    {
+                        return Some(meta);
+                    }
+                    // Closing can be cancelled in Preferences. Leave Retry available
+                    // if the old installation keeps answering throughout the restart.
+                    unchanged += 1;
+                    if unchanged == 5 {
+                        return None;
+                    }
+                } else {
+                    unchanged = 0;
+                }
+                platform::sleep(std::time::Duration::from_secs(delay)).await;
+                delay = (delay * 2).min(16);
             }
-            value
         };
         if let Some(value) = platform::reads::cancellable(&cancelled, read).await
             && out.send(value).await.is_ok()
@@ -194,7 +210,12 @@ impl Info {
             && std::mem::take(&mut self.refresh)
         {
             let restarting = self.server_admin.is_local() && self.server_admin.awaiting_restart;
-            self.flight = Some(read_meta(backend, wake, restarting));
+            self.flight = Some(read_meta(
+                backend,
+                wake,
+                restarting,
+                self.server_admin.expected_version.clone(),
+            ));
             changed = true;
         }
         #[cfg(not(target_arch = "wasm32"))]
