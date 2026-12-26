@@ -1,0 +1,664 @@
+  <main id="content" class="hero" tabindex="-1">
+    <div class="wrap">
+      <section class="hero-copy" aria-labelledby="hero-title">
+        <p class="eyebrow">{{hero.eyebrow}}</p>
+
+        <h1 class="hero-title" id="hero-title">
+          <span class="title-line">{{hero.titleLine1}}</span>
+          <span class="title-line title-accent">{{hero.titleLine2}}</span>
+        </h1>
+
+        <p class="hero-lead">{{hero.lead}}</p>
+
+        <div class="hero-actions">
+          <a class="btn btn-primary" {download}>
+            <span>{{hero.cta.downloadDefault}}</span>
+            <span class="btn-arrow" aria-hidden="true">→</span>
+          </a>
+          <a class="btn btn-secondary" href="{docs}">{{hero.cta.docs}}</a>
+        </div>
+        <p class="hero-meta">{{hero.meta.platforms}}</p>
+      </section>
+
+      <section class="showcase" aria-label="{{tabs.aria}}">
+        <div class="cap-tabs" role="tablist" aria-label="{{tabs.aria}}" hidden>
+          <button type="button" class="cap-tab" role="tab" id="tab-workspaces" aria-controls="panel-workspaces" aria-selected="true">{{tabs.workspaces}}</button>
+          <button type="button" class="cap-tab" role="tab" id="tab-missions" aria-controls="panel-missions" aria-selected="false">{{tabs.missions}}</button>
+          <button type="button" class="cap-tab" role="tab" id="tab-phone" aria-controls="panel-phone" aria-selected="false">{{tabs.phone}}</button>
+          <button type="button" class="cap-tab" role="tab" id="tab-direct" aria-controls="panel-direct" aria-selected="false">{{tabs.direct}}</button>
+        </div>
+
+        <div class="app-frame">
+          <div class="app-topbar">
+            <div class="app-win-brand" aria-hidden="true">
+              <img src="{base}assets/home/codenomad-icon.svg" alt="" width="15" height="15">
+            </div>
+            <div class="app-tabs-strip">
+              <span class="win-tab is-current">pocket-notes</span>
+              <span class="win-tab">api-gateway</span>
+              <span class="win-tab">design-tokens</span>
+            </div>
+            <div class="app-topbar-right">
+              <span class="demo-pill">{{demo.badge}}</span>
+              <div class="win-controls" aria-hidden="true">
+                <span>−</span>
+                <span>□</span>
+                <span>×</span>
+              </div>
+            </div>
+          </div>
+
+          <div id="panel-workspaces" role="tabpanel" tabindex="0" aria-labelledby="tab-workspaces">
+            <div class="workspace-grid">
+              <aside class="ws-sidebar" aria-label="{{ws.sidebar.sessions}}">
+                <p class="pane-label">{{ws.sidebar.sessions}}</p>
+                <ul class="session-list">
+                  <li class="session-item is-selected">
+                    <span class="status-dot is-working" aria-hidden="true"></span>
+                    <div class="session-copy">
+                      <span class="session-title">{{ws.s1.title}}</span>
+                      <span class="session-meta"><bdi>wt/offline-sync</bdi> · {{status.working}}</span>
+                    </div>
+                  </li>
+                  <li class="session-item">
+                    <span class="status-dot is-done" aria-hidden="true"></span>
+                    <div class="session-copy">
+                      <span class="session-title">{{ws.s2.title}}</span>
+                      <span class="session-meta"><bdi>wt/offline-banner</bdi> · {{status.review}}</span>
+                    </div>
+                  </li>
+                  <li class="session-item">
+                    <span class="status-dot is-done" aria-hidden="true"></span>
+                    <div class="session-copy">
+                      <span class="session-title">{{ws.s3.title}}</span>
+                      <span class="session-meta"><bdi>main</bdi> · {{status.done}}</span>
+                    </div>
+                  </li>
+                  <li class="session-item">
+                    <span class="status-dot is-input" aria-hidden="true"></span>
+                    <div class="session-copy">
+                      <span class="session-title">{{ws.s4.title}}</span>
+                      <span class="session-meta"><bdi>wt/push-sw</bdi> · {{status.input}}</span>
+                    </div>
+                  </li>
+                </ul>
+              </aside>
+
+              <div class="ws-main">
+                <div class="ws-main-bar">
+                  <span class="branch-badge">wt/offline-sync</span>
+                  <span class="agent-badge">{{ws.main.agent}}</span>
+                </div>
+
+                <div class="transcript">
+                  <div class="msg msg-user">
+                    <p>{{ws.msg.user}}</p>
+                  </div>
+
+                  <div class="tool-stack">
+                    <div class="tool-row">
+                      <span class="tool-mark is-done" aria-hidden="true">✓</span>
+                      <code>{{ws.edit}} src/sync/queue.ts (+84 -12)</code>
+                    </div>
+                    <div class="tool-row">
+                      <span class="tool-mark is-done" aria-hidden="true">✓</span>
+                      <code>{{ws.edit}} src/storage/notesDb.ts (+58 -6)</code>
+                    </div>
+                    <div class="tool-row">
+                      <span class="tool-mark is-done" aria-hidden="true">✓</span>
+                      <code>npm test: {{ws.passed}}</code>
+                    </div>
+                  </div>
+
+                  <div class="msg msg-agent">
+                    <p>{{ws.msg.assistant}}</p>
+                  </div>
+                </div>
+
+                <div class="composer-bar" aria-hidden="true">
+                  <span>{{ws.composer}}</span>
+                </div>
+              </div>
+
+              <aside class="ws-right" aria-label="{{ws.right.changes}}">
+                <div class="right-tabs">
+                  <span class="right-tab">{{ws.right.files}}</span>
+                  <span class="right-tab is-active">{{ws.right.changes}}</span>
+                  <span class="right-tab">{{tabs.missions}}</span>
+                </div>
+                <p class="diff-summary">{{ws.diff.summary}}</p>
+                <ul class="diff-list">
+                  <li class="diff-row">
+                    <code class="diff-file">src/sync/queue.ts</code>
+                    <span class="diff-stat"><span class="stat-add">+84</span> <span class="stat-del">-12</span></span>
+                  </li>
+                  <li class="diff-row">
+                    <code class="diff-file">src/storage/notesDb.ts</code>
+                    <span class="diff-stat"><span class="stat-add">+58</span> <span class="stat-del">-6</span></span>
+                  </li>
+                  <li class="diff-row">
+                    <code class="diff-file">src/ui/OfflineBanner.tsx</code>
+                    <span class="diff-stat"><span class="stat-add">+31</span> <span class="stat-del">-4</span></span>
+                  </li>
+                  <li class="diff-row">
+                    <code class="diff-file">tests/sync.spec.ts</code>
+                    <span class="diff-stat"><span class="stat-add">+62</span> <span class="stat-del">-0</span></span>
+                  </li>
+                </ul>
+                <div class="diff-footer">
+                  <span class="diff-action">{{ws.diff.action}}</span>
+                </div>
+              </aside>
+            </div>
+            <div class="panel-caption">{{ws.footer}}</div>
+          </div>
+
+          <div id="panel-missions" role="tabpanel" tabindex="0" aria-labelledby="tab-missions" hidden>
+            <div class="mission-bar">
+              <div class="mission-title-group">
+                <span class="app-dot" aria-hidden="true"></span>
+                <span class="app-project">pocket-notes</span>
+                <span class="app-slash" aria-hidden="true">/</span>
+                <span class="app-mission">{{ms.mission}}</span>
+              </div>
+              <div class="app-mode-switch" aria-hidden="true">
+                <span class="mode-tab">{{ms.tabSummary}}</span>
+                <span class="mode-tab is-active">{{ms.tabNodeView}}</span>
+              </div>
+            </div>
+
+            <div class="graph-canvas" id="graph-canvas">
+              <svg class="graph-edges" id="graph-edges" aria-hidden="true" focusable="false">
+                <defs>
+                  <marker id="edge-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                    <path d="M 0 1 L 7 4 L 0 7 z" class="edge-arrow-fill"/>
+                  </marker>
+                  <marker id="edge-arrow-accent" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                    <path d="M 0 1 L 7 4 L 0 7 z" class="edge-arrow-accent-fill"/>
+                  </marker>
+                </defs>
+                <g id="edge-layer"></g>
+              </svg>
+
+              <div class="graph-rows">
+                <div class="graph-row">
+                  <article class="node-card" data-node="t1" data-state="done">
+                    <span class="node-glyph" aria-hidden="true"></span>
+                    <div>
+                      <p class="node-title">{{node.t1.title}}</p>
+                      <p class="node-meta"><span class="node-status">{{status.done}}</span> · <span>{{node.role.planner}}</span></p>
+                    </div>
+                  </article>
+                </div>
+
+                <div class="graph-row row-4">
+                  <article class="node-card" data-node="t2" data-state="done">
+                    <span class="node-glyph" aria-hidden="true"></span>
+                    <div>
+                      <p class="node-title">{{node.t2.title}}</p>
+                      <p class="node-meta"><span class="node-status">{{status.done}}</span> · <span>{{ws.main.agent}}</span></p>
+                    </div>
+                  </article>
+                  <article class="node-card" data-node="t3" data-state="done">
+                    <span class="node-glyph" aria-hidden="true"></span>
+                    <div>
+                      <p class="node-title">{{node.t3.title}}</p>
+                      <p class="node-meta"><span class="node-status">{{status.done}}</span> · <span>{{node.role.planner}}</span></p>
+                    </div>
+                  </article>
+                  <article class="node-card" data-node="t4" data-state="done">
+                    <span class="node-glyph" aria-hidden="true"></span>
+                    <div>
+                      <p class="node-title">{{node.t4.title}}</p>
+                      <p class="node-meta"><span class="node-status">{{status.done}}</span> · <span>{{node.role.planner}}</span></p>
+                    </div>
+                  </article>
+                  <article class="node-card" data-node="t5" data-state="done">
+                    <span class="node-glyph" aria-hidden="true"></span>
+                    <div>
+                      <p class="node-title">{{node.t5.title}}</p>
+                      <p class="node-meta"><span class="node-status">{{status.done}}</span> · <span>{{node.role.tester}}</span></p>
+                    </div>
+                  </article>
+                </div>
+
+                <div class="graph-row">
+                  <article class="node-card" data-node="t6" data-state="done">
+                    <span class="node-glyph" aria-hidden="true"></span>
+                    <div>
+                      <p class="node-title">{{node.t6.title}}</p>
+                      <p class="node-meta"><span class="node-status">{{status.done}}</span> · <span>{{ws.main.agent}}</span></p>
+                    </div>
+                  </article>
+                  <article class="node-card" data-node="t7" data-state="done">
+                    <span class="node-glyph" aria-hidden="true"></span>
+                    <div>
+                      <p class="node-title">{{node.t7.title}}</p>
+                      <p class="node-meta"><span class="node-status">{{status.done}}</span> · <span>{{ws.main.agent}}</span></p>
+                    </div>
+                  </article>
+                </div>
+
+                <div class="graph-row">
+                  <article class="node-card" data-node="t8" data-state="done">
+                    <span class="node-glyph" aria-hidden="true"></span>
+                    <div>
+                      <p class="node-title">{{node.t8.title}}</p>
+                      <p class="node-meta"><span class="node-status">{{status.done}}</span> · <span>{{node.role.reviewer}}</span></p>
+                    </div>
+                  </article>
+                  <article class="node-card" data-node="t9" data-state="done">
+                    <span class="node-glyph" aria-hidden="true"></span>
+                    <div>
+                      <p class="node-title">{{node.t9.title}}</p>
+                      <p class="node-meta"><span class="node-status">{{status.done}}</span> · <span>{{node.role.tester}}</span></p>
+                    </div>
+                  </article>
+                </div>
+
+                <div class="graph-row row-1 row-fix">
+                  <article class="node-card is-added" data-node="t10" data-state="assigned">
+                    <span class="node-glyph" aria-hidden="true"></span>
+                    <div>
+                      <p class="node-title">{{node.t10.title}}</p>
+                      <p class="node-meta">
+                        <span class="node-status">{{node.status.assigned}}</span> · <span>{{ws.main.agent}}</span>
+                        <span class="node-new-tag">{{ms.newTag}}</span>
+                      </p>
+                    </div>
+                  </article>
+                </div>
+
+                <div class="graph-row row-1 row-final">
+                  <article class="node-card" data-node="t11" data-state="waiting">
+                    <span class="node-glyph" aria-hidden="true"></span>
+                    <div>
+                      <p class="node-title">{{node.t11.title}}</p>
+                      <p class="node-meta"><span class="node-status">{{node.status.waiting}}</span> · <span>{{node.role.reviewer}}</span></p>
+                    </div>
+                  </article>
+                </div>
+              </div>
+            </div>
+            <div class="panel-caption">{{ms.footer}}</div>
+          </div>
+
+          <div id="panel-phone" role="tabpanel" tabindex="0" aria-labelledby="tab-phone" hidden>
+            <div class="split-scene">
+              <div>
+                <p class="pane-label">{{ph.desktopTitle}}</p>
+                <p class="scene-intro">{{ph.desktopLine}}</p>
+                <div class="status-cards">
+                  <div class="status-card">
+                    <span class="status-dot is-working" aria-hidden="true"></span>
+                    <div>
+                      <p class="sc-title"><bdi>pocket-notes</bdi> · <bdi>wt/offline-sync</bdi></p>
+                      <p class="sc-meta">{{node.t6.title}} · {{status.running}}</p>
+                    </div>
+                  </div>
+                  <div class="status-card is-highlight">
+                    <span class="status-dot is-input" aria-hidden="true"></span>
+                    <div>
+                      <p class="sc-title"><bdi>pocket-notes</bdi> · <bdi>wt/offline-banner</bdi></p>
+                      <p class="sc-meta">{{status.approval}} · <bdi>npm run preview</bdi></p>
+                    </div>
+                  </div>
+                  <div class="status-card">
+                    <span class="status-dot is-done" aria-hidden="true"></span>
+                    <div>
+                      <p class="sc-title"><bdi>api-gateway</bdi> · <bdi>main</bdi></p>
+                      <p class="sc-meta">{{status.passed}} · {{status.review}}</p>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="phone-shell">
+                <div class="phone-bar">{{ph.phoneHeader}}</div>
+                <div class="phone-body">
+                  <div class="phone-alert">
+                    <p class="alert-title">{{status.input}}</p>
+                    <p class="alert-sub"><bdi>pocket-notes</bdi> · {{node.t7.title}}</p>
+                  </div>
+                  <code class="perm-cmd">npm run preview</code>
+                  <div class="perm-actions">
+                    <span class="perm-btn is-allow">{{ph.permAllow}}</span>
+                    <span class="perm-btn">{{ph.permDeny}}</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div class="panel-caption">{{ph.footer}}</div>
+          </div>
+
+          <div id="panel-direct" role="tabpanel" tabindex="0" aria-labelledby="tab-direct" hidden>
+            <div class="split-scene">
+              <div class="chat-card">
+                <p class="pane-label">{{tabs.direct}} · <bdi>pocket-notes</bdi></p>
+                <div class="chat-bubble is-user">
+                  <span class="attach-chip">{{dc.userPhoto}}</span>
+                  <p>{{dc.userMsg}}</p>
+                </div>
+                <div class="chat-bubble is-agent">
+                  <p>{{dc.agentMsg}}</p>
+                </div>
+              </div>
+
+              <div class="chat-card">
+                <p class="pane-label">{{dc.chatTitle}}</p>
+                <p class="chat-q">{{dc.chatQ}}</p>
+                <div class="chat-options">
+                  <span class="opt-btn">{{dc.chatOpt1}}</span>
+                  <span class="opt-btn is-chosen">{{dc.chatOpt2}}</span>
+                  <span class="opt-btn">{{dc.chatOpt3}}</span>
+                </div>
+                <p class="chat-note">{{b5.note}}</p>
+              </div>
+            </div>
+            <div class="panel-caption">{{dc.footer}}</div>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <section class="band" id="missions" aria-labelledby="b2-title">
+      <div class="wrap feature-grid">
+        <div class="feature-copy">
+          <p class="band-eyebrow">{{tabs.missions}}</p>
+          <h2 class="band-title" id="b2-title">{{b2.title}}</h2>
+          <p class="band-body">{{b2.body}}</p>
+        </div>
+        <div class="feature-media">
+          <figure class="app-bezel">
+            <div class="bezel-bar">
+              <span class="bezel-title"><bdi>pocket-notes</bdi> · {{ms.mission}}</span>
+              <span class="bezel-tag">{{ms.tabNodeView}}</span>
+            </div>
+            <img class="bezel-img" src="{base}assets/home/mission-graph-final.png" alt="{{b2.shot}}" width="1344" height="920" loading="lazy">
+            <figcaption class="bezel-caption">{{b2.caption}}</figcaption>
+          </figure>
+        </div>
+      </div>
+    </section>
+
+    <section class="band band-tinted" id="remote" aria-labelledby="b3-title">
+      <div class="wrap feature-grid is-reversed">
+        <div class="feature-copy">
+          <p class="band-eyebrow">{{b3.eyebrow}}</p>
+          <h2 class="band-title" id="b3-title">{{b3.title}}</h2>
+          <p class="band-body">{{b3.body}}</p>
+          <p class="band-note">{{b3.note}}</p>
+        </div>
+        <div class="feature-media">
+          <div class="app-bezel">
+            <div class="bezel-bar">
+              <span class="bezel-title">{{ph.phoneHeader}}</span>
+            </div>
+            <div class="phone-duo">
+              <figure class="phone-shot-card">
+                <img src="{base}assets/home/phone-approval.png" alt="{{b3.shotLeft}}" width="720" height="1558" loading="lazy">
+                <figcaption class="phone-shot-cap">{{b3.capLeft}}</figcaption>
+              </figure>
+              <figure class="phone-shot-card">
+                <img src="{base}assets/home/phone-approved.png" alt="{{b3.shotRight}}" width="720" height="1558" loading="lazy">
+                <figcaption class="phone-shot-cap">{{b3.capRight}}</figcaption>
+              </figure>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="band" id="worktrees" aria-labelledby="b4-title">
+      <div class="wrap feature-grid">
+        <div class="feature-copy">
+          <p class="band-eyebrow">{{b4.eyebrow}}</p>
+          <h2 class="band-title" id="b4-title">{{b4.title}}</h2>
+          <p class="band-body">{{b4.body}}</p>
+        </div>
+        <div class="feature-media">
+          <figure class="app-bezel">
+            <div class="bezel-bar">
+              <span class="bezel-title"><bdi>pocket-notes</bdi></span>
+              <span class="bezel-tag">{{ws.right.changes}}</span>
+            </div>
+            <div class="wt-stage">
+              <div class="wt-col">
+                <p class="wt-head">{{b4.running}}</p>
+                <div class="wt-card is-focus">
+                  <span class="wt-branch">wt/offline-sync</span>
+                  <p class="wt-name">{{ws.s1.title}}</p>
+                  <p class="wt-stat">{{b4.files1}} · {{status.review}}</p>
+                </div>
+                <div class="wt-card">
+                  <span class="wt-branch">wt/offline-banner</span>
+                  <p class="wt-name">{{b4.title2}}</p>
+                  <p class="wt-stat">{{b4.files2}} · {{b4.testing}}</p>
+                </div>
+              </div>
+              <div class="wt-col">
+                <p class="wt-head">{{b4.review}}</p>
+                <div class="diff-code" dir="ltr">
+                  <div class="diff-file-hdr">
+                    <span>src/sync/merge.js</span>
+                    <span>+2 -1</span>
+                  </div>
+                  <span class="diff-line">  if (remote.deletedAt) {</span>
+                  <span class="diff-line is-del">-   return keepLocal(id);</span>
+                  <span class="diff-line is-add">+   if (remote.deletedAt &gt; editedAt)</span>
+                  <span class="diff-line is-add">+     return deleteLocal(id);</span>
+                  <span class="diff-line">  }</span>
+                </div>
+                <div class="wt-commit-row">
+                  <span class="wt-commit-meta"><bdi>wt/offline-sync</bdi> · {{b4.tests}}</span>
+                  <span class="wt-commit-btn">{{ws.diff.action}}</span>
+                </div>
+              </div>
+            </div>
+            <figcaption class="bezel-caption">{{b4.caption}}</figcaption>
+          </figure>
+        </div>
+      </div>
+    </section>
+
+    <section class="band band-tinted" id="direct" aria-labelledby="b5-title">
+      <div class="wrap feature-grid is-reversed">
+        <div class="feature-copy">
+          <p class="band-eyebrow">{{b5.eyebrow}}</p>
+          <h2 class="band-title" id="b5-title">{{b5.title}}</h2>
+          <p class="band-body">{{b5.body}}</p>
+          <p class="band-note">{{b5.note}}</p>
+        </div>
+        <div class="feature-media">
+          <div class="app-bezel">
+            <div class="bezel-bar">
+              <span class="bezel-title">{{tabs.direct}} · Telegram</span>
+            </div>
+            <div class="direct-trio">
+              <figure class="phone-shot-card">
+                <img src="{base}assets/home/direct-sketch-phone.png" alt="{{b5.shotSketch}}" width="720" height="1558" loading="lazy">
+                <figcaption class="phone-shot-cap">{{b5.capSketch}}</figcaption>
+              </figure>
+              <div class="direct-right-stack">
+                <figure class="phone-shot-card">
+                  <img src="{base}assets/home/direct-result-page.png" alt="{{b5.shotResult}}" width="1080" height="720" loading="lazy">
+                  <figcaption class="phone-shot-cap">{{b5.capResult}}</figcaption>
+                </figure>
+                <div class="tg-dark-card">
+                  <p class="tg-dark-head">{{dc.chatTitle}}</p>
+                  <p class="tg-dark-q">{{dc.chatQ}}</p>
+                  <div class="tg-dark-opts">
+                    <span class="tg-dark-opt">{{dc.chatOpt1}}</span>
+                    <span class="tg-dark-opt is-picked">{{dc.chatOpt2}}</span>
+                    <span class="tg-dark-opt">{{dc.chatOpt3}}</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="band" id="opencode" aria-labelledby="b6-title">
+      <div class="wrap feature-grid">
+        <div class="feature-copy">
+          <p class="band-eyebrow">{{b6.eyebrow}}</p>
+          <h2 class="band-title" id="b6-title">{{b6.title}}</h2>
+          <p class="band-body">{{b6.body}}</p>
+        </div>
+        <div class="feature-media">
+          <div class="app-bezel">
+            <div class="bezel-bar">
+              <span class="bezel-title">OpenCode</span>
+              <span class="bezel-tag">{{b6.noPlugin}}</span>
+            </div>
+            <div class="compat-stage">
+              <div class="compat-pane">
+                <p class="wt-head">{{b6.termLabel}}</p>
+                <div class="term-body" dir="ltr">
+                  <div><span class="term-prompt">$</span> cd ~/work/pocket-notes</div>
+                  <div><span class="term-prompt">$</span> opencode</div>
+                  <div class="term-accent">&gt; <bdi>{{b6.prompt}}</bdi></div>
+                  <div>✓ src/sync/queue.ts</div>
+                  <div><bdi>{{b4.tests}}</bdi></div>
+                </div>
+              </div>
+              <div class="compat-pane">
+                <p class="wt-head">{{b6.appLabel}}</p>
+                <div class="sync-list">
+                  <div class="sync-row">
+                    <strong>{{ws.sidebar.sessions}}</strong>
+                    {{b6.conversationsText}}
+                  </div>
+                  <div class="sync-row">
+                    <strong>{{b6.providers}}</strong>
+                    {{b6.providersText}}
+                  </div>
+                  <div class="sync-row">
+                    <strong>{{b6.config}}</strong>
+                    {{b6.configText}}
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="band band-tinted band-centered" id="video" aria-labelledby="b7-title">
+      <div class="wrap">
+        <p class="band-eyebrow">{{b7.eyebrow}}</p>
+        <h2 class="band-title" id="b7-title">{{b7.title}}</h2>
+        <p class="band-body">{{b7.lead}}</p>
+        <div class="video-shell app-bezel">
+          <div class="bezel-bar">
+            <span class="bezel-title">CodeNomad</span>
+          </div>
+          <video class="video-el" controls playsinline preload="none" width="1280" height="720" poster="{base}assets/home/video-poster.jpg" aria-label="{{b7.video}}"><source src="{base}assets/home/codenomad-evergreen.mp4" type="video/mp4"></video>
+        </div>
+      </div>
+    </section>
+
+    <section class="band" id="performance" aria-labelledby="b8-title">
+      <div class="wrap">
+        <p class="band-eyebrow">{{b8.eyebrow}}</p>
+        <h2 class="band-title" id="b8-title">{{b8.title}}</h2>
+        <p class="band-body">{{b8.lead}}</p>
+
+        <div class="bench-grid">
+          <article class="bench-card">
+            <p class="bench-val">{{b8.m1.val}}</p>
+            <h3 class="bench-label">{{b8.m1.label}}</h3>
+            <p class="bench-detail">{{b8.m1.detail}}</p>
+            <div class="bench-bar-track" aria-hidden="true">
+              <div class="bench-bar-row"><div class="bench-bar-fill w-11"></div><span>{{b8.now}}</span></div>
+              <div class="bench-bar-row"><div class="bench-bar-fill is-ref w-100"></div><span>{{b8.before}}</span></div>
+            </div>
+          </article>
+
+          <article class="bench-card">
+            <p class="bench-val">{{b8.m2.val}}</p>
+            <h3 class="bench-label">{{b8.m2.label}}</h3>
+            <p class="bench-detail">{{b8.m2.detail}}</p>
+            <div class="bench-bar-track" aria-hidden="true">
+              <div class="bench-bar-row"><div class="bench-bar-fill w-52"></div><span>{{b8.now}}</span></div>
+              <div class="bench-bar-row"><div class="bench-bar-fill is-ref w-92"></div><span>{{b8.before}}</span></div>
+            </div>
+          </article>
+
+          <article class="bench-card">
+            <p class="bench-val">{{b8.m3.val}}</p>
+            <h3 class="bench-label">{{b8.m3.label}}</h3>
+            <p class="bench-detail">{{b8.m3.detail}}</p>
+            <div class="bench-bar-track" aria-hidden="true">
+              <div class="bench-bar-row"><div class="bench-bar-fill w-14"></div><span>{{b8.median}} {{b8.m3.val}}</span></div>
+              <div class="bench-bar-row"><div class="bench-bar-fill is-ref w-100"></div><span>{{b8.p99}}</span></div>
+            </div>
+          </article>
+
+          <article class="bench-card">
+            <p class="bench-val">{{b8.m4.val}}</p>
+            <h3 class="bench-label">{{b8.m4.label}}</h3>
+            <p class="bench-detail">{{b8.m4.detail}}</p>
+            <div class="bench-bar-track" aria-hidden="true">
+              <div class="bench-bar-row"><div class="bench-bar-fill w-70"></div><span>CodeNomad</span></div>
+              <div class="bench-bar-row"><div class="bench-bar-fill is-ref w-66"></div><span>OpenCode Desktop</span></div>
+            </div>
+          </article>
+        </div>
+
+        <p class="bench-method">{{b8.method}}</p>
+      </div>
+    </section>
+
+    <section class="band band-tinted" id="faq" aria-labelledby="b9-title">
+      <div class="wrap">
+        <p class="band-eyebrow">{{b9.eyebrow}}</p>
+        <h2 class="band-title" id="b9-title">{{b9.title}}</h2>
+
+        <div class="faq-list">
+          <details class="faq-item" open>
+            <summary class="faq-q">{{b9.q1}}</summary>
+            <p class="faq-a">{{b9.a1}}</p>
+          </details>
+          <details class="faq-item">
+            <summary class="faq-q">{{b9.q2}}</summary>
+            <p class="faq-a">{{b9.a2}}</p>
+          </details>
+          <details class="faq-item">
+            <summary class="faq-q">{{b9.q3}}</summary>
+            <p class="faq-a">{{b9.a3}}</p>
+          </details>
+          <details class="faq-item">
+            <summary class="faq-q">{{b9.q4}}</summary>
+            <p class="faq-a">{{b9.a4}}</p>
+          </details>
+          <details class="faq-item">
+            <summary class="faq-q">{{b9.q5}}</summary>
+            <p class="faq-a">{{b9.a5}}</p>
+          </details>
+        </div>
+      </div>
+    </section>
+
+    <section class="band band-centered cta-band" id="download" aria-labelledby="b10-title">
+      <div class="wrap">
+        <p class="band-eyebrow">{{b10.eyebrow}}</p>
+        <h2 class="band-title" id="b10-title">{{b10.title}}</h2>
+        <p class="band-body">{{b10.body}}</p>
+
+        <div class="cta-actions">
+          <a class="btn btn-primary" {download}>
+            <span>{{hero.cta.downloadDefault}}</span>
+            <span class="btn-arrow" aria-hidden="true">→</span>
+          </a>
+          <a class="btn btn-secondary" href="https://github.com/NeuralNomadsAI/CodeNomad/releases">{{b10.releases}}</a>
+          <a class="btn btn-secondary" href="{docs}">{{hero.cta.docs}}</a>
+        </div>
+
+        <div class="cmd-strip code-block"><code dir="ltr">winget install NeuralNomadsAI.CodeNomad</code></div>
+      </div>
+    </section>
+  </main>

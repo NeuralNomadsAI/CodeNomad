@@ -1,4 +1,4 @@
-# Public user help
+# Product site and public user help
 
 The guide covers CodeNomad with OpenCode V2. Most readers already use OpenCode, some
 are new to it: open each page with the common case in plain words, then give experienced
@@ -23,18 +23,34 @@ readers the details. Link to the official V2 docs for OpenCode's own configurati
 
 ## Sources and navigation
 
+- `/` serves the English product page. Its translated versions live at
+  `/home/<locale>.html`. Keep `/<locale>/` for help: the app links there directly.
+  The root selects a language from the visitor's choice, then browser preferences
+  (`zh-*` → `zh-Hans`, `iw` → `he`). Explicit `index.html` links open English
+  even when the browser blocks storage. Language links keep the current page.
+- `docs/help/home/home.html` is a static template. Use `{{key}}` for text and
+  accessible labels, `{base}` for site-relative assets, `{docs}` for the help
+  overview and `{download}` for the primary link's attributes. Keep
+  `docs/help/home/i18n/<locale>.json` in sync with the template and
+  `BUILDER_KEYS` in `scripts/help-site.mjs`. The builder escapes these strings.
+  Keep the product page independent of release announcements.
+- `docs/help/home/assets/` holds the fonts and licences, logos, images and
+  silent product demo (1280×720, 25 s). List files in `HOME_ASSETS`. The demo
+  loads on request. The help overview has a separate tour with its own playback rules.
 - `docs/help/site.json`: the ten app locales and the ordered section/page list.
   Section ids are `start`, `work`, `delegate`, `anywhere`, `configure`, `server`,
   `help`. Each page appears once and `index` comes first. The header **Download** link
-  (`download.label`) opens `download` on every page. The `help`
+  opens `download` on every page. The `help`
   section ends with `support` (bug reports and source builds) and `sponsor` (**Support CodeNomad**:
   why and how to fund development).
-- `docs/help/<locale>/<page>.md`: one H1 supplies the title and navigation label.
+- `docs/help/<locale>/<page>.md`: one H1 supplies the article and search title.
   Locales are `en`, `fr`, `de`, `es`, `he`, `ja`, `ne`, `ru`, `tr`, `zh-Hans`.
-- `docs/help/i18n/<locale>.json`: translated site chrome, section labels, release strings, download-button and funding labels.
-  Keep the same non-empty keys in every language. Page titles belong in Markdown, not here.
-- `docs/help/help.css`: square, responsive chrome, light/dark palettes and
-  logical properties for Hebrew RTL. Never import application styles/runtime.
+- `docs/help/i18n/<locale>.json`: short navigation labels (`pages`), section names,
+  concept summaries, search, download and funding strings. Add each page slug to
+  `pages` in every language.
+- `docs/help/site.css` supplies the two themes, header and footer. Page styles
+  live in `docs/help/home/home.css` and `docs/help/help.css`. Use logical properties
+  for Hebrew RTL. Never import application styles or runtime.
 
 Every H2/H3 (and deeper heading, if used) needs an explicit ASCII kebab-case id:
 
@@ -91,6 +107,9 @@ with a detail line and size, a secondary Intel Mac link (macOS x64), and
 `mobile.html` for phones and tablets. Without release data the desktop targets
 open `releases/latest`.
 Labels are the `download.*` chrome strings; the search index omits the hidden block.
+`{{concept-map}}` belongs on `concepts.md`. It renders the four short definitions
+from `concepts` in reading order. Keep the detailed definitions in the article
+so they also appear in its Markdown export.
 `{{tour-video}}` is allowed only on `index.md` and renders `figure.tour`: a silent
 `<video autoplay muted loop playsinline controls preload="metadata">` (`tour.label` as
 `aria-label`) whose poster and single `<source>` are `docs/screenshots/codenomad-tour-poster.jpg`
@@ -138,7 +157,7 @@ canonical form, currently `https://github.com/sponsors/<login>` (a valid GitHub 
 no `www`, credentials, port, query, fragment or trailing path; add a pattern to
 `FUNDING_URLS` in `scripts/build-help.mjs`, with tests, before listing another platform.
 Adding a channel needs no retranslation: pages reach channels only through `{{funding}}`.
-Tests may inject channels with `buildHelp({ funding })`, validated like the file. The header
+Tests may inject channels with `buildHelp({ funding })`, validated like the file. The footer
 **Sponsor** link (`funding.label`, after **Download**) opens `sponsor.html` on every page only
 when at least one channel exists and the `sponsor` page is built. Tests allow sponsorship URLs
 (GitHub Sponsors, Open Collective, Liberapay, Polar, thanks.dev, PayPal, Patreon, Buy Me a
@@ -202,9 +221,9 @@ and validation. Rebuilds delete only paths recorded by the previous build in
 `.help-output.json`, preserving unrelated files in a caller-supplied output directory.
 Tests create and remove only their own temporary directories.
 
-The optional Playwright check renders English, Hebrew, Nepali, Japanese and Chinese
-at desktop/intermediate/mobile widths in light/dark mode with all four header items
-(Download, Sponsor, GitHub, language) inside the viewport, checks project-site links,
+The optional Playwright check exercises the four product previews and theme choice
+in every language. It renders English, Hebrew, Nepali, Japanese and Chinese help pages
+at desktop/intermediate/mobile widths in light/dark mode, checks project-site links,
 the funding buttons (exact label, square 44px targets spanning 390px screens, English and Hebrew),
 the Copy page button (clipboard content, announced states, hidden without JavaScript),
 search states/keyboard/IME, skip-link focus and the script-free fallback, the home tour
@@ -212,17 +231,17 @@ search states/keyboard/IME, skip-link focus and the script-free fallback, the ho
 no clip request and the visible poster; 16:9 boxes without overflow), and writes captures to `%TEMP%/codenomad-help/` (the OS
 temporary directory on other systems). It accepts the same `--content` override.
 
-Locale navigation and articles need no JavaScript. The root chooser has a tiny inline script,
-hash-authorized by its CSP, to select the best supported `navigator.languages`
-match (including `zh-*` → `zh-Hans` and `iw` → `he`). Plain language links work
-with scripting disabled. Never add analytics, remote fonts or remote runtime
-requests. Navigation/alternate links work under the GitHub project-site path.
+The product page, navigation and articles work without JavaScript. Use only
+first-party assets. Never add analytics, remote fonts or remote runtime requests.
+Keep relative links working under a GitHub project-site path.
 
-Article pages load first-party scripts only, copied unchanged to assets and allowed
-by article CSP (`script-src 'self'`). Tests require exactly `help-search.js` and
-`help-copy.js` on every page plus `help-download.js` on `download.html` alone, and reject
-any other, inline or remote script, `on*` attributes and inline styles. The build records
-the scripts in `.help-output.json` like every owned output file.
+The root's language script is authorized by its CSP hash. Every page loads
+`site.js` before first paint for the theme, language choice, command copying
+and current section. Product pages add `help-download.js` and `home.js` for
+device links and interactive previews. With release data Windows and x64 Linux
+link to the file; the download page offers the other choices, including both Mac builds.
+Articles add `help-search.js` and `help-copy.js`, plus `help-download.js` on
+`download.html`. Tests check the script list, local resources and CSP.
 
 The article CSP permits same-origin media. Tests allow exactly the home tour's
 `<video>` and `<source>` on `index.html`, reject media elsewhere and any iframe, audio,
@@ -258,7 +277,7 @@ composition and browser Ctrl/Cmd+F are untouched. Empty/no-results/load-failure
 states are localized. Search is hidden without JS. Desktop navigation and outline
 use CSS-exclusive wide views; narrow layouts use native collapsed disclosures,
 so responsive defaults require no extra script. Tables/code scroll locally, inline
-code/key chords isolate LTR, and selected rows follow the app's 40%/50% accent-ink tint.
+code/key chords isolate LTR, and the concept map stacks when the article narrows.
 
 ## Application entry points
 

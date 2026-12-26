@@ -14,16 +14,15 @@
     "unavailable": "Details zur Version finden Sie auf der Seite der neuesten Version."
   },
   "siteTitle": "CodeNomad-Hilfe",
-  "brand": "Hilfe",
   "tagline": "Ein OpenCode-Arbeitsbereich für Projekte, Sitzungen und Worktrees.",
   "sections": {
-    "start": "Hier beginnen",
-    "work": "Mit Agenten arbeiten",
+    "start": "Einstieg",
+    "work": "Arbeiten",
     "delegate": "Delegieren",
-    "anywhere": "Von überall",
+    "anywhere": "Unterwegs",
     "configure": "Einrichten",
-    "server": "Server und Netzwerk",
-    "help": "Hilfe erhalten"
+    "server": "Server",
+    "help": "Hilfe"
   },
   "copyPage": {
     "label": "Seite kopieren",
@@ -56,11 +55,57 @@
     "label": "Sponsern",
     "action": "Über {channel} sponsern"
   },
-  "github": "GitHub",
   "languageLabel": "Sprache",
-  "projectLinks": "Projektlinks",
   "helpTopics": "Hilfethemen",
-  "scope": "Aktuelles CodeNomad · OpenCode V2",
-  "findHint": "Text mit {keys} suchen.",
-  "untranslated": "Diese Seite wurde noch nicht ins Deutsche übersetzt. Unten wird die englische Version angezeigt."
+  "untranslated": "Diese Seite wurde noch nicht ins Deutsche übersetzt. Unten wird die englische Version angezeigt.",
+  "pages": {
+    "index": "Überblick",
+    "concepts": "Was ist CodeNomad?",
+    "download": "Download",
+    "install": "Installation",
+    "conversations": "Unterhaltungen",
+    "projects": "Projekte und Worktrees",
+    "files": "Dateien und Git",
+    "permissions": "Berechtigungen",
+    "history": "Verlauf",
+    "browser-sidecars": "Webvorschau",
+    "missions": "Missionen",
+    "playbooks": "Playbooks",
+    "direct": "Direkt",
+    "remote-control": "Fernsteuerung",
+    "mobile": "Mobilgeräte",
+    "voice": "Spracheingabe",
+    "providers": "Anbieter",
+    "opencode": "OpenCode",
+    "integrations": "Integrationen",
+    "extensions": "Erweiterungen",
+    "settings": "Einstellungen",
+    "shortcuts": "Tastenkürzel",
+    "desktop": "Desktop",
+    "updates": "Updates",
+    "server": "Eigenständiger Server",
+    "remote-access": "Netzwerk und TLS",
+    "security": "Sicherheit",
+    "troubleshooting": "Fehlerbehebung",
+    "support": "Fehler melden",
+    "sponsor": "Sponsern"
+  },
+  "concepts": {
+    "project": {
+      "name": "Projekt",
+      "text": "Ihr Ordner auf diesem oder einem anderen Computer"
+    },
+    "worktree": {
+      "name": "Worktree",
+      "text": "Eine eigene Kopie auf einem separaten Branch"
+    },
+    "conversation": {
+      "name": "Unterhaltung",
+      "text": "Ein Agent mit eigenem Modell und Entwurf"
+    },
+    "mission": {
+      "name": "Mission",
+      "text": "Ein Koordinator verteilt die Arbeit auf mehrere Agenten"
+    }
+  }
 }

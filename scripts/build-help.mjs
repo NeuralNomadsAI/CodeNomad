@@ -1,27 +1,29 @@
-import { createHash } from "node:crypto"
 import { realpathSync, statSync } from "node:fs"
 import { copyFile, mkdir, readFile, writeFile, rm } from "node:fs/promises"
 import { basename, dirname, extname, isAbsolute, relative, resolve, sep } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 import { Marked } from "marked"
-export const HELP_BASE_URL = "https://codenomad.neuralnomadsai.org/"
+import {
+  escape, HELP_BASE_URL, HOME_ASSETS, homeDocument, homePath, languageMenu,
+  readHome, REPO as repo, RTL_LOCALES, siteCsp, siteFooter, siteHeader,
+} from "./help-site.mjs"
 
 const root = fileURLToPath(new URL("../", import.meta.url))
 const chrome = resolve(root, "docs/help")
-const repo = "https://github.com/NeuralNomadsAI/CodeNomad"
+const LATEST_RELEASE = `${repo}/releases/latest`
 export const SECTION_IDS = ["start", "work", "delegate", "anywhere", "configure", "server", "help"]
 // First-party scripts, copied unchanged; pageDocument decides which pages load which.
-const SCRIPTS = ["help-search.js", "help-copy.js", "help-download.js"]
+const SCRIPTS = ["site.js", "help-search.js", "help-copy.js", "help-download.js"]
+const STYLES = ["site.css", "help.css"]
 // Translation gaps still build (English fallback); every other problem is a broken page.
 export const TRANSLATION_PROBLEMS = new Set(["missing-translation"])
-const RTL_LOCALES = new Set(["he"])
 const ID_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
 const RESERVED_IDS = new Set(["content", "help-query", "help-results"])
 const SCHEME = /^[a-z][a-z0-9+.-]*:/i
 // Generated blocks, each written as a top-level paragraph of its own: `{{release}}`.
-export const DIRECTIVES = new Set(["release", "download-button", "tour-video", "funding"])
+export const DIRECTIVES = new Set(["release", "download-button", "tour-video", "funding", "concept-map"])
 // Directives restricted to some pages; download-button also makes its page load help-download.js.
-const DIRECTIVE_PAGES = new Map([["download-button", ["download"]], ["tour-video", ["index"]], ["funding", ["sponsor"]]])
+const DIRECTIVE_PAGES = new Map([["download-button", ["download"]], ["tour-video", ["index"]], ["funding", ["sponsor"]], ["concept-map", ["concepts"]]])
 // Funding channels accepted in docs/help/funding.json: exact canonical URLs, no credentials, port, query or fragment.
 const FUNDING_URLS = [
   /^https:\/\/github\.com\/sponsors\/(?=[A-Za-z0-9-]{1,39}$)[A-Za-z0-9](?:-?[A-Za-z0-9])*$/,
@@ -39,9 +41,7 @@ const DIRECTIVE = /^\{\{([a-z0-9-]+)\}\}$/
 const RELEASE_TAG = /^(?:rune-)?v(\d+\.\d+\.\d+)$/
 const RELEASE_DATE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/
 const ASSET_NAME = /^[A-Za-z0-9._-]+$/
-const LATEST_RELEASE = `${repo}/releases/latest`
 
-const escape = (value) => String(value).replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char])
 const stripTags = (html) => html.replace(/<\/(?:p|div|h[1-6]|li|ul|ol|td|th|tr|table|blockquote|pre)\b[^>]*>|<(?:br|hr)\b[^>]*>/gi, " ").replace(/<[^>]*>/g, "").replace(/&(?:amp|lt|gt|quot|#39|#\d+|#x[\da-f]+);/gi, (entity) => {
   const named = { "&amp;": "&", "&lt;": "<", "&gt;": ">", "&quot;": '"', "&#39;": "'" }[entity.toLowerCase()]
   if (named) return named
@@ -90,12 +90,26 @@ function flatKeys(value, prefix = "") {
   }).sort()
 }
 
+// The concept map, in reading order.
+const CONCEPTS = ["project", "worktree", "conversation", "mission"]
 const DOWNLOAD_KEYS = ["label", "windows", "windowsDetail", "macos", "macosDetail", "intel", "linux", "linuxDetail", "mobile", "mobileDetail"]
 
 export async function readChromeStrings(locales, directory = chrome) {
   const strings = {}
   for (const locale of locales) strings[locale] = await readJson(resolve(directory, `i18n/${locale}.json`))
-  const expected = ["language", "siteTitle", "brand", "tagline", "onThisPage", "skipToContent", "editPage", "translatePage", "reportProblem", "github", ...DOWNLOAD_KEYS.map((key) => `download.${key}`), "languageLabel", "projectLinks", "helpTopics", "scope", "findHint", "untranslated", ...SECTION_IDS.map((id) => `sections.${id}`), ...["label", "clear", "empty", "noResults", "failure", "loading", "count"].map((key) => `search.${key}`), ...["label", "copied", "failure"].map((key) => `copyPage.${key}`), ...["published", "unavailable"].map((key) => `release.${key}`), ...["label", "poster", "caption"].map((key) => `tour.${key}`), ...["label", "action"].map((key) => `funding.${key}`)].sort().join()
+  const expected = [
+    "language", "siteTitle", "tagline", "onThisPage", "skipToContent", "editPage", "translatePage", "reportProblem",
+    "languageLabel", "helpTopics", "untranslated",
+    ...DOWNLOAD_KEYS.map((key) => `download.${key}`),
+    ...SECTION_IDS.map((id) => `sections.${id}`),
+    ...["label", "clear", "empty", "noResults", "failure", "loading", "count"].map((key) => `search.${key}`),
+    ...["label", "copied", "failure"].map((key) => `copyPage.${key}`),
+    ...["published", "unavailable"].map((key) => `release.${key}`),
+    ...["label", "poster", "caption"].map((key) => `tour.${key}`),
+    ...["label", "action"].map((key) => `funding.${key}`),
+    ...CONCEPTS.flatMap((id) => [`concepts.${id}.name`, `concepts.${id}.text`]),
+    ...Object.keys(strings.en.pages).map((page) => `pages.${page}`),
+  ].sort().join()
   for (const locale of locales) {
     if (flatKeys(strings[locale]).join() !== expected) throw new Error(`docs/help/i18n/${locale}.json: keys differ from en.json`)
     if (Object.keys(strings[locale].sections).join() !== SECTION_IDS.join()) throw new Error(`docs/help/i18n/${locale}.json: section labels must follow site.json order`)
@@ -308,6 +322,7 @@ function renderMarkdown(markdown, file, media, report, { locale, page, strings, 
     "download-button": downloadButton,
     "tour-video": tourVideo,
     funding: fundingList,
+    "concept-map": () => `<ol class="concept-map">${CONCEPTS.map((id) => `<li><strong>${escape(strings.concepts[id].name)}</strong> ${escape(strings.concepts[id].text)}</li>`).join("")}</ol>\n`,
   }
   // Directives are replaced at token level so list items, cells and quotes never qualify and the
   // generated block never becomes the meta description; any remaining {{ in rendered text is a problem.
@@ -325,7 +340,7 @@ function renderMarkdown(markdown, file, media, report, { locale, page, strings, 
     report("unknown-directive", `${match} is not a known directive on a paragraph of its own`)
   }
   if (title === null) report("missing-h1", "page has no H1 title")
-  return { html: html.replace(/<table>/g, '<div class="table-scroll" tabindex="0"><table>').replace(/<\/table>/g, '</table></div>'), title: title ?? "", description, headings, links, directives, source: pageMarkdown(markdown, targets) }
+  return { html: html.replace(/<table>/g, '<div class="table-scroll" tabindex="0"><table>').replace(/<\/table>/g, '</table></div>').replace(/<pre>/g, '<div class="code-block"><pre>').replace(/<\/pre>/g, '</pre></div>'), title: title ?? "", description, headings, links, directives, source: pageMarkdown(markdown, targets) }
 }
 
 // Shared screenshots are copied once; distinct files with the same name get a suffix.
@@ -340,34 +355,29 @@ function mediaName(media, path) {
   return name
 }
 
-function languageMenu(site, strings, locale, href) {
-  const items = site.locales.map((other) => `<li><a href="${href(other)}" hreflang="${other}" lang="${other}"${RTL_LOCALES.has(other) ? ' dir="rtl"' : ""}${other === locale ? ' aria-current="true"' : ""}>${escape(strings[other].language)}</a></li>`).join("")
-  return `<details class="language-menu"><summary><svg aria-hidden="true" viewBox="0 0 16 16" width="16" height="16"><path fill="none" stroke="currentColor" d="M8 .5a7.5 7.5 0 1 0 0 15 7.5 7.5 0 0 0 0-15ZM.5 8h15M8 .5c-2 2-3 4.5-3 7.5s1 5.5 3 7.5c2-2 3-4.5 3-7.5S10 2.5 8 .5Z"/></svg><span class="visually-hidden">${escape(strings[locale].languageLabel)}: </span>${escape(strings[locale].language)}</summary><ul>${items}</ul></details>`
-}
-
-function pageDocument({ site, strings, locale, page, rendered, fallback, available, sponsor }) {
+function pageDocument({ site, strings, home, locale, page, rendered, fallback, available, sponsor }) {
   const t = strings[locale]
+  const shared = home.strings[locale] ?? home.strings.en
   const rtl = RTL_LOCALES.has(locale)
-   const pageTitle = rendered.title === t.siteTitle ? escape(t.siteTitle) : `${escape(rendered.title)} - ${escape(t.siteTitle)}`
+  const pageTitle = rendered.title === t.siteTitle ? escape(t.siteTitle) : `${escape(rendered.title)} - ${escape(t.siteTitle)}`
   const description = rendered.description.length > 160 ? `${rendered.description.slice(0, 157).replace(/\s+\S*$|&[^;\s]*$/, "")}...` : rendered.description
   const alternates = [...site.locales.map((other) => [other, other]), ["x-default", "en"]]
     .map(([hreflang, other]) => `<link rel="alternate" hreflang="${hreflang}" href="${pageUrl(other, page)}">`).join("\n  ")
   const nav = site.sections.map((section) => {
     const pages = section.pages.filter((name) => available.has(name))
     if (!pages.length) return ""
-    const items = pages.map((name) => `<li><a href="${name}.html"${name === page ? ' aria-current="page"' : ""}>${escape(available.get(name))}</a></li>`).join("")
+    const items = pages.map((name) => `<li><a href="${name}.html"${name === page ? ' aria-current="page"' : ""}>${escape(t.pages[name] ?? available.get(name))}</a></li>`).join("")
     return `<p class="nav-section">${escape(t.sections[section.id])}</p><ul>${items}</ul>`
   }).join("")
   const outline = rendered.headings.filter((heading) => heading.level === 2)
     .map((heading) => `<li><a href="#${heading.id}">${escape(heading.text)}</a></li>`).join("")
   const source = fallback ? `${repo}/new/dev/docs/help/${locale}?filename=${page}.md` : `${repo}/edit/dev/docs/help/${locale}/${page}.md`
-  const keys = '<span dir="ltr"><kbd>Ctrl</kbd> / <kbd>⌘</kbd> + <kbd>F</kbd></span>'
   return `<!doctype html>
 <html lang="${locale}" dir="${rtl ? "rtl" : "ltr"}">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; media-src 'self'; style-src 'self'; script-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'">
+  ${siteCsp()}
   <meta name="description" content="${escape(description)}">
   <meta name="color-scheme" content="light dark">
   <title>${pageTitle}</title>
@@ -375,73 +385,34 @@ function pageDocument({ site, strings, locale, page, rendered, fallback, availab
   ${alternates}
   <link rel="alternate" type="text/markdown" href="${page}.md">
   <link rel="icon" href="../assets/logo.png">
+  <link rel="stylesheet" href="../assets/site.css">
   <link rel="stylesheet" href="../assets/help.css">
+  <script src="../assets/site.js"></script>
   <script src="../assets/help-search.js" defer></script>
   <script src="../assets/help-copy.js" defer></script>${rendered.directives.includes("download-button") ? `\n  <script src="../assets/help-download.js" defer></script>` : ""}
 </head>
-<body>
+<body data-copy="${escape(shared["b10.copy"])}" data-copied="${escape(t.copyPage.copied)}" data-failure="${escape(t.copyPage.failure)}">
   <a class="skip-link" href="#content">${escape(t.skipToContent)}</a>
-  <header class="site-header">
-    <a class="brand" href="index.html"><img src="../assets/logo.png" alt="" width="36" height="36">CodeNomad <span>${escape(t.brand)}</span></a>
-    <div class="help-search" hidden data-strings="${escape(JSON.stringify(t.search))}">
-      <label for="help-query">${escape(t.search.label)}</label>
-      <div class="search-controls"><input id="help-query" type="search" autocomplete="off" aria-controls="help-results"><button type="button">${escape(t.search.clear)}</button></div>
-      <div class="search-results" hidden><p class="search-status" role="status" aria-live="polite"></p><ul id="help-results"></ul></div>
-    </div>
-    <nav class="site-links" aria-label="${escape(t.projectLinks)}"><a href="download.html">${escape(t.download.label)}</a>${sponsor ? `<a href="sponsor.html">${escape(t.funding.label)}</a>` : ""}<a href="${repo}">${escape(t.github)}</a>${languageMenu(site, strings, locale, (other) => `../${other}/${page}.html`)}</nav>
-  </header>
-  <div class="layout">
+  ${siteHeader({ t: shared, locale, root: "../", docs: "", current: page === "download" ? "download" : "docs", languages: languageMenu(site, strings, locale, (other) => `../${other}/${page}.html`) })}
+  <div class="layout wrap">
     <aside class="sidebar">
+      <div class="help-search" hidden data-strings="${escape(JSON.stringify(t.search))}">
+        <label class="visually-hidden" for="help-query">${escape(t.search.label)}</label>
+        <div class="search-controls"><input id="help-query" type="search" autocomplete="off" placeholder="${escape(t.search.label)}" aria-controls="help-results"><button type="button">${escape(t.search.clear)}</button></div>
+        <div class="search-results" hidden><p class="search-status" role="status" aria-live="polite"></p><ul id="help-results"></ul></div>
+      </div>
       <nav class="topics-wide" aria-label="${escape(t.helpTopics)}">${nav}</nav>
       <details class="topics"><summary>${escape(t.helpTopics)}</summary><nav aria-label="${escape(t.helpTopics)}">${nav}</nav></details>
-      <p class="scope">${escape(t.scope)}</p>
     </aside>
     <main id="content" tabindex="-1">
       ${fallback ? `<p class="translation-notice" role="note">${escape(t.untranslated)}</p>` : ""}
-      <div class="page-actions" hidden data-copied="${escape(t.copyPage.copied)}" data-failure="${escape(t.copyPage.failure)}"><span role="status"></span><button type="button">${escape(t.copyPage.label)}</button></div>
+      <div class="page-head"><p class="crumb">${escape(t.sections[site.sections.find((section) => section.pages.includes(page)).id])}</p><div class="page-actions" hidden data-copied="${escape(t.copyPage.copied)}" data-failure="${escape(t.copyPage.failure)}"><span role="status"></span><button type="button">${escape(t.copyPage.label)}</button></div></div>
       <article${fallback ? ` lang="en" dir="ltr"` : ""}>${rendered.html}</article>
-      <footer><a href="${source}">${escape(fallback ? t.translatePage : t.editPage)}</a><a href="${repo}/issues/new/choose">${escape(t.reportProblem)}</a></footer>
+      <footer class="page-footer"><a href="${source}">${escape(fallback ? t.translatePage : t.editPage)}</a><a href="${repo}/issues/new/choose">${escape(t.reportProblem)}</a></footer>
     </main>
-    <aside class="outline">${outline ? `<nav class="outline-wide" aria-label="${escape(t.onThisPage)}"><strong>${escape(t.onThisPage)}</strong><ul>${outline}</ul></nav><details><summary>${escape(t.onThisPage)}</summary><ul>${outline}</ul></details>` : ""}<p>${format(t.findHint, { keys })}</p></aside>
+    <aside class="outline">${outline ? `<nav class="outline-wide" aria-label="${escape(t.onThisPage)}"><strong>${escape(t.onThisPage)}</strong><ul>${outline}</ul></nav><details><summary>${escape(t.onThisPage)}</summary><ul>${outline}</ul></details>` : ""}</aside>
   </div>
-</body>
-</html>
-`
-}
-
-export function languageRedirectScript(locales) {
-  const known = Object.fromEntries(locales.map((locale) => [locale.toLowerCase(), locale]))
-  return `(()=>{const k=${JSON.stringify(known)};const m=(t)=>{if(typeof t!=="string"||!/^[a-z]{2,3}(?:[-_][a-z0-9]{2,8})*$/i.test(t))return; t=t.toLowerCase().replace(/_/g,"-");const b=t.split("-")[0];return k[t]||(b==="zh"?k["zh-hans"]:b==="iw"?k.he:k[b])};for(const t of navigator.languages&&navigator.languages.length?navigator.languages:[navigator.language]){const l=m(t);if(l){location.replace(l+"/");return}}location.replace("en/")})()`
-}
-
-function chooserDocument(site, strings) {
-  const script = languageRedirectScript(site.locales)
-  const hash = createHash("sha256").update(script).digest("base64")
-  const alternates = [...site.locales.map((locale) => [locale, `${HELP_BASE_URL}${locale}/`]), ["x-default", HELP_BASE_URL]]
-    .map(([hreflang, href]) => `<link rel="alternate" hreflang="${hreflang}" href="${href}">`).join("\n  ")
-  const items = site.locales.map((locale) => `<li><a href="${locale}/" hreflang="${locale}" lang="${locale}"${RTL_LOCALES.has(locale) ? ' dir="rtl"' : ""}><strong>${escape(strings[locale].language)}</strong><span>${escape(strings[locale].siteTitle)}</span></a></li>`).join("\n      ")
-  return `<!doctype html>
-<html lang="en" dir="ltr">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; script-src 'sha256-${hash}'; base-uri 'none'; form-action 'none'">
-  <meta name="description" content="${escape(strings.en.tagline)}">
-  <meta name="color-scheme" content="light dark">
-  <title>${escape(strings.en.siteTitle)}</title>
-  ${alternates}
-  <link rel="icon" href="assets/logo.png">
-  <link rel="stylesheet" href="assets/help.css">
-  <script>${script}</script>
-</head>
-<body class="chooser">
-  <main id="content">
-    <h1><img src="assets/logo.png" alt="" width="48" height="48">${escape(strings.en.siteTitle)}</h1>
-    <p>${escape(strings.en.tagline)}</p>
-    <ul class="language-list" aria-label="${escape(strings.en.languageLabel)}">
-      ${items}
-    </ul>
-  </main>
+  ${siteFooter({ t: shared, docs: "", sponsor: sponsor && t.funding.label })}
 </body>
 </html>
 `
@@ -474,10 +445,11 @@ function llmsText(site, strings, rendered) {
 export async function buildHelp({ content = chrome, output = resolve(root, "dist/help"), release, funding } = {}) {
   const site = await readSite(content)
   const strings = await readChromeStrings(site.locales)
+  const home = await readHome(site.locales)
   const downloads = await readDownloads()
   const channels = funding === undefined ? await readFunding() : validateFunding(funding)
   const releaseData = release === undefined ? null : validateRelease(release, downloads)
-  const problems = []
+  const problems = site.locales.filter((locale) => !home.strings[locale]).map((locale) => ({ kind: "missing-translation", locale, page: "home", message: `docs/help/home/i18n/${locale}.json is missing; English is shown` }))
   const media = new Map()
   const rendered = new Map()
   const pages = site.sections.flatMap((section) => section.pages)
@@ -536,19 +508,22 @@ export async function buildHelp({ content = chrome, output = resolve(root, "dist
   const ownership = resolve(output, ".help-output.json")
   if (isFile(ownership)) {
     for (const name of await readJson(ownership)) {
-      if (!/^(?:[a-zA-Z-]+\/[a-z0-9-]+\.(?:html|md)|assets\/(?:media\/[^/\\]+|help\.css|help-(?:search|copy|download)\.js|logo\.png)|[a-zA-Z-]+\/search-index\.json|index\.html|llms\.txt|\.nojekyll)$/.test(name)) throw new Error("invalid help output ownership record")
+      if (!/^(?:[a-zA-Z-]+\/[a-zA-Z0-9-]+\.(?:html|md)|assets\/(?:(?:media|home)\/[^/\\]+|(?:site|home|help)\.css|(?:site|home|help-(?:search|copy|download))\.js|logo\.png)|[a-zA-Z-]+\/search-index\.json|index\.html|llms\.txt|\.nojekyll)$/.test(name)) throw new Error("invalid help output ownership record")
       const target = resolve(output, name)
       if (isFile(target) && relative(realpathSync(output), realpathSync(target)).startsWith("..")) throw new Error("help output symlink escape")
       await rm(target, { force: true })
     }
   }
-  await mkdir(resolve(output, "assets/media"), { recursive: true })
+  for (const directory of ["assets/media", "assets/home", "home"]) await mkdir(resolve(output, directory), { recursive: true })
   await Promise.all([
-    ...["help.css", ...SCRIPTS].map((name) => copyFile(resolve(chrome, name), resolve(output, "assets", name))),
+    ...[...STYLES, ...SCRIPTS].map((name) => copyFile(resolve(chrome, name), resolve(output, "assets", name))),
+    ...["home.css", "home.js"].map((name) => copyFile(resolve(chrome, "home", name), resolve(output, "assets", name))),
+    ...HOME_ASSETS.map((name) => copyFile(resolve(chrome, "home/assets", name), resolve(output, "assets/home", name))),
+    copyFile(resolve(root, "images/CodeNomad-Icon.svg"), resolve(output, "assets/home/codenomad-icon.svg")),
     copyFile(resolve(root, "images/CodeNomad-Icon.png"), resolve(output, "assets/logo.png")),
     ...[...media].map(([path, name]) => copyFile(path, resolve(output, "assets/media", name))),
     writeFile(resolve(output, ".nojekyll"), ""),
-    writeFile(resolve(output, "index.html"), chooserDocument(site, strings)),
+    ...site.locales.map((locale) => writeFile(resolve(output, homePath(locale)), homeDocument({ site, strings, home, locale, release: releaseData, sponsor }))),
     writeFile(resolve(output, "llms.txt"), llmsText(site, strings, rendered)),
   ])
   for (const locale of site.locales) {
@@ -558,12 +533,18 @@ export async function buildHelp({ content = chrome, output = resolve(root, "dist
     const labels = new Map([...available.keys()].map((page) => [page, rendered.get(`${locale}/${page}`).title]))
     for (const page of available.keys()) {
       const result = rendered.get(`${locale}/${page}`)
-      const html = pageDocument({ site, strings, locale, page, rendered: result, fallback: result.fallback, available: labels, sponsor })
+      const html = pageDocument({ site, strings, home, locale, page, rendered: result, fallback: result.fallback, available: labels, sponsor })
       await writeFile(resolve(output, locale, `${page}.html`), html)
       await writeFile(resolve(output, locale, `${page}.md`), result.source)
     }
   }
-  await writeFile(ownership, JSON.stringify(["index.html", ".nojekyll", "llms.txt", ...["help.css", ...SCRIPTS, "logo.png"].map((name) => `assets/${name}`), ...[...media.values()].map((name) => `assets/media/${name}`), ...site.locales.flatMap((locale) => [`${locale}/search-index.json`, ...[...available.keys()].flatMap((page) => [`${locale}/${page}.html`, `${locale}/${page}.md`])])]))
+  await writeFile(ownership, JSON.stringify([
+    ".nojekyll", "llms.txt", ...site.locales.map(homePath),
+    ...[...STYLES, "home.css", "home.js", ...SCRIPTS, "logo.png"].map((name) => `assets/${name}`),
+    ...["codenomad-icon.svg", ...HOME_ASSETS].map((name) => `assets/home/${name}`),
+    ...[...media.values()].map((name) => `assets/media/${name}`),
+    ...site.locales.flatMap((locale) => [`${locale}/search-index.json`, ...[...available.keys()].flatMap((page) => [`${locale}/${page}.html`, `${locale}/${page}.md`])]),
+  ]))
   return { site, problems, pages: [...available.keys()] }
 }
 

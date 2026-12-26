@@ -14,6 +14,8 @@ Weil OpenCode die Unterhaltungen speichert, finden Sie in CodeNomad und in Ihrem
 
 ## Vier Begriffe {#four-words}
 
+{{concept-map}}
+
 ### Projekt {#project}
 
 Ein Ordner, den Sie in einem CodeNomad-Tab geöffnet haben. Sie können mehrere offen halten, auch von anderen Computern. Siehe [Projekte](projects.md).

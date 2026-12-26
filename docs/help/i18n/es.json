@@ -14,16 +14,15 @@
     "unavailable": "Los detalles de la versión están en la página de la última versión."
   },
   "siteTitle": "Ayuda de CodeNomad",
-  "brand": "Ayuda",
   "tagline": "Un espacio de trabajo OpenCode para proyectos, sesiones y worktrees.",
   "sections": {
-    "start": "Empieza aquí",
-    "work": "Trabajar con agentes",
+    "start": "Primeros pasos",
+    "work": "Trabajar",
     "delegate": "Delegar",
     "anywhere": "Desde cualquier lugar",
     "configure": "Configurar",
-    "server": "Servidor y red",
-    "help": "Obtener ayuda"
+    "server": "Servidor",
+    "help": "Ayuda"
   },
   "copyPage": {
     "label": "Copiar página",
@@ -56,11 +55,57 @@
     "label": "Patrocinar",
     "action": "Patrocinar a través de {channel}"
   },
-  "github": "GitHub",
   "languageLabel": "Idioma",
-  "projectLinks": "Enlaces del proyecto",
   "helpTopics": "Temas de ayuda",
-  "scope": "CodeNomad actual · OpenCode V2",
-  "findHint": "Busca texto con {keys}.",
-  "untranslated": "Esta página aún no está traducida al español. A continuación se muestra la versión en inglés."
+  "untranslated": "Esta página aún no está traducida al español. A continuación se muestra la versión en inglés.",
+  "pages": {
+    "index": "Resumen",
+    "concepts": "Qué es CodeNomad",
+    "download": "Descarga",
+    "install": "Instalación",
+    "conversations": "Conversaciones",
+    "projects": "Proyectos y worktrees",
+    "files": "Archivos y Git",
+    "permissions": "Permisos",
+    "history": "Historial",
+    "browser-sidecars": "Vista previa web",
+    "missions": "Misiones",
+    "playbooks": "Guiones",
+    "direct": "Directo",
+    "remote-control": "Control remoto",
+    "mobile": "Móvil",
+    "voice": "Voz",
+    "providers": "Proveedores",
+    "opencode": "OpenCode",
+    "integrations": "Integraciones",
+    "extensions": "Extensiones",
+    "settings": "Configuración",
+    "shortcuts": "Atajos",
+    "desktop": "Escritorio",
+    "updates": "Actualizaciones",
+    "server": "Servidor independiente",
+    "remote-access": "Red y TLS",
+    "security": "Seguridad",
+    "troubleshooting": "Solución de problemas",
+    "support": "Informar de un error",
+    "sponsor": "Patrocinar"
+  },
+  "concepts": {
+    "project": {
+      "name": "Proyecto",
+      "text": "Tu carpeta, en este equipo o en otro"
+    },
+    "worktree": {
+      "name": "Worktree",
+      "text": "Una copia en su propia rama para trabajar en paralelo"
+    },
+    "conversation": {
+      "name": "Conversación",
+      "text": "Un agente con su modelo y su borrador"
+    },
+    "mission": {
+      "name": "Misión",
+      "text": "Un coordinador reparte el trabajo entre varios agentes"
+    }
+  }
 }

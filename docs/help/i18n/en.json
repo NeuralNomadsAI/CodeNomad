@@ -14,16 +14,15 @@
     "unavailable": "Version details are on the latest release page."
   },
   "siteTitle": "CodeNomad help",
-  "brand": "Help",
   "tagline": "An OpenCode workspace, across projects, sessions, and worktrees.",
   "sections": {
-    "start": "Get started",
-    "work": "Work with agents",
+    "start": "Start",
+    "work": "Work",
     "delegate": "Delegate",
-    "anywhere": "From anywhere",
+    "anywhere": "Away from your desk",
     "configure": "Set up",
-    "server": "Server and network",
-    "help": "Get help"
+    "server": "Server",
+    "help": "Help"
   },
   "copyPage": {
     "label": "Copy page",
@@ -56,11 +55,57 @@
     "label": "Sponsor",
     "action": "Sponsor through {channel}"
   },
-  "github": "GitHub",
   "languageLabel": "Language",
-  "projectLinks": "Project links",
   "helpTopics": "Help topics",
-  "scope": "Current CodeNomad · OpenCode V2",
-  "findHint": "Find text with {keys}.",
-  "untranslated": "This page is not yet translated. The English version is shown below."
+  "untranslated": "This page is not yet translated. The English version is shown below.",
+  "pages": {
+    "index": "Overview",
+    "concepts": "What is CodeNomad",
+    "download": "Download",
+    "install": "Install",
+    "conversations": "Conversations",
+    "projects": "Projects and worktrees",
+    "files": "Files and Git",
+    "permissions": "Permissions",
+    "history": "History",
+    "browser-sidecars": "Web preview",
+    "missions": "Missions",
+    "playbooks": "Playbooks",
+    "direct": "Direct",
+    "remote-control": "Remote Control",
+    "mobile": "Mobile",
+    "voice": "Voice",
+    "providers": "Providers",
+    "opencode": "OpenCode",
+    "integrations": "Integrations",
+    "extensions": "Extensions",
+    "settings": "Settings",
+    "shortcuts": "Shortcuts",
+    "desktop": "Desktop",
+    "updates": "Updates",
+    "server": "Standalone server",
+    "remote-access": "Network and TLS",
+    "security": "Security",
+    "troubleshooting": "Troubleshooting",
+    "support": "Report a bug",
+    "sponsor": "Sponsor"
+  },
+  "concepts": {
+    "project": {
+      "name": "Project",
+      "text": "Your folder, on this computer or another"
+    },
+    "worktree": {
+      "name": "Worktree",
+      "text": "A copy on its own branch, so agents never collide"
+    },
+    "conversation": {
+      "name": "Conversation",
+      "text": "One agent, with its own model and draft"
+    },
+    "mission": {
+      "name": "Mission",
+      "text": "A coordinator shares one goal between agents"
+    }
+  }
 }

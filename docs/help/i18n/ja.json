@@ -14,16 +14,15 @@
     "unavailable": "バージョンの詳細は最新リリースのページにあります。"
   },
   "siteTitle": "CodeNomad ヘルプ",
-  "brand": "ヘルプ",
   "tagline": "プロジェクト、セッション、ワークツリーをつなぐ OpenCode ワークスペース。",
   "sections": {
     "start": "はじめに",
-    "work": "エージェントと作業する",
-    "delegate": "任せる",
-    "anywhere": "どこからでも",
-    "configure": "セットアップ",
-    "server": "サーバーとネットワーク",
-    "help": "ヘルプを利用する"
+    "work": "日々の作業",
+    "delegate": "作業を任せる",
+    "anywhere": "外出先から",
+    "configure": "設定",
+    "server": "サーバー",
+    "help": "ヘルプ"
   },
   "copyPage": {
     "label": "ページをコピー",
@@ -56,11 +55,57 @@
     "label": "スポンサー",
     "action": "{channel} でスポンサーになる"
   },
-  "github": "GitHub",
   "languageLabel": "言語",
-  "projectLinks": "プロジェクトのリンク",
   "helpTopics": "ヘルプの目次",
-  "scope": "現在の CodeNomad · OpenCode V2",
-  "findHint": "{keys} でテキストを検索できます。",
-  "untranslated": "このページはまだ日本語に翻訳されていません。以下に英語版を表示しています。"
+  "untranslated": "このページはまだ日本語に翻訳されていません。以下に英語版を表示しています。",
+  "pages": {
+    "index": "概要",
+    "concepts": "CodeNomad とは",
+    "download": "ダウンロード",
+    "install": "インストール",
+    "conversations": "会話",
+    "projects": "プロジェクトとワークツリー",
+    "files": "ファイルと Git",
+    "permissions": "権限",
+    "history": "履歴",
+    "browser-sidecars": "Web プレビュー",
+    "missions": "ミッション",
+    "playbooks": "プレイブック",
+    "direct": "ダイレクト",
+    "remote-control": "リモートコントロール",
+    "mobile": "モバイル",
+    "voice": "音声",
+    "providers": "プロバイダー",
+    "opencode": "OpenCode",
+    "integrations": "連携",
+    "extensions": "拡張機能",
+    "settings": "設定",
+    "shortcuts": "ショートカット",
+    "desktop": "デスクトップ",
+    "updates": "更新",
+    "server": "スタンドアロンサーバー",
+    "remote-access": "ネットワークと TLS",
+    "security": "セキュリティ",
+    "troubleshooting": "トラブルシューティング",
+    "support": "バグを報告",
+    "sponsor": "スポンサー"
+  },
+  "concepts": {
+    "project": {
+      "name": "プロジェクト",
+      "text": "このコンピューターや別のコンピューターにあるフォルダー"
+    },
+    "worktree": {
+      "name": "ワークツリー",
+      "text": "並行作業用に別のブランチに用意したコピー"
+    },
+    "conversation": {
+      "name": "会話",
+      "text": "エージェントごとにモデルと下書きを管理"
+    },
+    "mission": {
+      "name": "ミッション",
+      "text": "コーディネーターが複数のエージェントに作業を割り振る"
+    }
+  }
 }

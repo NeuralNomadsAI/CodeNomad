@@ -14,6 +14,8 @@ Comme OpenCode conserve les conversations, vous retrouvez les mêmes dans CodeNo
 
 ## Quatre mots à connaître {#four-words}
 
+{{concept-map}}
+
 ### Projet {#project}
 
 Un dossier que vous avez ouvert dans un onglet de CodeNomad. Vous pouvez en garder plusieurs ouverts, même d’autres ordinateurs. Voir [Projets](projects.md).

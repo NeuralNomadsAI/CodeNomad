@@ -14,6 +14,8 @@ Konuşmaları OpenCode sakladığı için CodeNomad'da ve terminalinizde aynı k
 
 ## Bilmeniz gereken dört kavram {#four-words}
 
+{{concept-map}}
+
 ### Proje {#project}
 
 CodeNomad sekmesinde açtığınız bir klasör. Başka bilgisayarlardakiler dahil birkaçını açık tutabilirsiniz. Bkz. [Projeler](projects.md).

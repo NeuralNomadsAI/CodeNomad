@@ -14,16 +14,15 @@
     "unavailable": "Les détails de la version figurent sur la page de la dernière version."
   },
   "siteTitle": "Aide CodeNomad",
-  "brand": "Aide",
   "tagline": "Un espace de travail OpenCode, entre projets, sessions et worktrees.",
   "sections": {
-    "start": "Commencer ici",
-    "work": "Travailler avec les agents",
+    "start": "Premiers pas",
+    "work": "Travailler",
     "delegate": "Déléguer",
-    "anywhere": "Depuis n’importe où",
+    "anywhere": "À distance",
     "configure": "Configurer",
-    "server": "Serveur et réseau",
-    "help": "Obtenir de l’aide"
+    "server": "Serveur",
+    "help": "Aide"
   },
   "copyPage": {
     "label": "Copier la page",
@@ -56,11 +55,57 @@
     "label": "Parrainer",
     "action": "Parrainer via {channel}"
   },
-  "github": "GitHub",
   "languageLabel": "Langue",
-  "projectLinks": "Liens du projet",
   "helpTopics": "Rubriques d’aide",
-  "scope": "CodeNomad actuel · OpenCode V2",
-  "findHint": "Rechercher du texte avec {keys}.",
-  "untranslated": "Cette page n’est pas encore traduite en français. La version anglaise est affichée ci-dessous."
+  "untranslated": "Cette page n’est pas encore traduite en français. La version anglaise est affichée ci-dessous.",
+  "pages": {
+    "index": "Vue d’ensemble",
+    "concepts": "Qu’est-ce que CodeNomad ?",
+    "download": "Téléchargement",
+    "install": "Installation",
+    "conversations": "Conversations",
+    "projects": "Projets et worktrees",
+    "files": "Fichiers et Git",
+    "permissions": "Permissions",
+    "history": "Historique",
+    "browser-sidecars": "Aperçu web",
+    "missions": "Missions",
+    "playbooks": "Scénarios",
+    "direct": "Fil direct",
+    "remote-control": "Contrôle à distance",
+    "mobile": "Mobile",
+    "voice": "Voix",
+    "providers": "Fournisseurs",
+    "opencode": "OpenCode",
+    "integrations": "Intégrations",
+    "extensions": "Extensions",
+    "settings": "Paramètres",
+    "shortcuts": "Raccourcis",
+    "desktop": "Bureau",
+    "updates": "Mises à jour",
+    "server": "Serveur autonome",
+    "remote-access": "Réseau et TLS",
+    "security": "Sécurité",
+    "troubleshooting": "Dépannage",
+    "support": "Signaler un bug",
+    "sponsor": "Parrainer"
+  },
+  "concepts": {
+    "project": {
+      "name": "Projet",
+      "text": "Votre dossier, sur cet ordinateur ou un autre"
+    },
+    "worktree": {
+      "name": "Worktree",
+      "text": "Une copie sur sa propre branche pour travailler en parallèle"
+    },
+    "conversation": {
+      "name": "Conversation",
+      "text": "Un agent, son modèle et son brouillon"
+    },
+    "mission": {
+      "name": "Mission",
+      "text": "Un coordinateur répartit le travail entre plusieurs agents"
+    }
+  }
 }
