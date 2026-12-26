@@ -198,7 +198,7 @@ tab to the last change or commit and verify which item a click selects.
 ## Central reader
 
 The reader above the composer shows editable source, rendered Markdown or
-Mermaid, offline HTML where supported, images, binary fallback, or a read-only
+Mermaid, offline HTML where supported, images, video, binary fallback, or a read-only
 Git diff. Row selection and opening the reader are separate actions.
 
 | Change | Reader lifetime |
@@ -265,6 +265,21 @@ dirty file drafts it cannot retain. If a file-draft checkpoint fails with
 no draft text to copy, the window still opens to report the save error
 (`packages/rune-app/src/workspace/persistence.rs`,
 `packages/rune-app/src/files/document/recovery.rs`).
+
+### Seeking in a video
+
+The [reader](../packages/rune-app/src/files/reader.rs) owns playback for one file.
+Switch tabs to pause it. Closing, replacing the file or losing the connection
+drops the player and cancels outstanding reads. A desktop reader can move to
+the floating window with its playback position.
+
+The [media routes](../packages/server-rs/src/files/media.rs) use the document
+reader's workspace or host file checks. They stream from that open handle.
+The [client](../crates/codenomad-client/src/files/media.rs) requests byte
+ranges for native decoders. In the browser, Rune's video element makes the
+requests itself. Both carry the version from the first range so a seek after
+a file replacement fails instead of mixing two films.
+See the [range and replacement cases](../packages/server-rs/src/files/media_tests.rs).
 
 ### Detaching a reader with unsaved edits
 

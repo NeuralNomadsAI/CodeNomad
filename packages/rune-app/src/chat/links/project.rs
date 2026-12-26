@@ -71,17 +71,18 @@ pub(super) fn open(s: &mut State, href: &str, external: bool) -> bool {
         return names_file;
     };
     let is_file_url = local_file_url_path(href).is_some();
-    let fallback = (!external && !is_file_url)
+    let video = codenomad_client::files::video_mime(&local_path).is_some();
+    let fallback = (!external && (!is_file_url || video))
         .then(|| {
             let (backend, _, host) = scope?;
-            let path = worktree_path?;
+            let path = worktree_path.or_else(|| video.then(|| local_path.clone()))?;
             let can_preview = files::can_preview_backend(s, &backend);
             can_preview.then_some((backend, host, path, line_target))
         })
         .flatten();
     let keep = match &fallback {
         None => LocalPathKeep::None,
-        Some((_, _, path, _)) if is_preview_image(path) => LocalPathKeep::Files,
+        Some((_, _, path, _)) if video || is_preview_image(path) => LocalPathKeep::Files,
         Some(_) => LocalPathKeep::Text,
     };
     (s.workspace_open.open_local_path_fn())(s, local_path, keep, fallback);
@@ -246,7 +247,9 @@ pub(super) fn help_for_scope(
     use crate::strings::t;
     if local_enabled {
         let local = local_link_path(href, scope)?;
-        let suffix = if local_file_url_path(href).is_some() {
+        let suffix = if local_file_url_path(href).is_some()
+            && codenomad_client::files::video_mime(&local).is_none()
+        {
             t("markdown.link.systemOpens")
         } else {
             t("markdown.link.pathOpens")

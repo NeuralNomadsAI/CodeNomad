@@ -40,6 +40,7 @@ codenomad-client = { path = "../../crates/codenomad-client" }
 codenomad-panel-script = { path = "../../crates/codenomad-panel-script" }
 percent-encoding = "2"
 rune = { workspace = true }
+rune-media-av = { workspace = true }
 rune-theme-codenomad = { workspace = true }
 serde_json = "1"
 unicode-normalization = "0.1"
@@ -69,6 +70,7 @@ sonora = "0.3"
 tempfile = "3"
 
 [target.'cfg(target_os = "windows")'.dependencies]
+rune = { workspace = true, features = ["windows-media"] }
 codenomad-windows-notifications = { path = "../../crates/codenomad-windows-notifications" }
 codenomad-windows-install = { path = "../../crates/codenomad-windows-install" }
 # Renamed: the application has its own modules called `windows`.
@@ -78,10 +80,15 @@ windows-media = { package = "windows", version = "0.62.2", features = ["Media_Co
 libc = "0.2"
 
 [target.'cfg(target_os = "macos")'.dependencies]
+rune = { workspace = true, features = ["macos-media"] }
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSApplication", "NSDockTile", "NSResponder"] }
 objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSString"] }
 rune-notify = { workspace = true }
+
+[target.'cfg(target_os = "ios")'.dependencies]
+# The Rune facade only forwards macos-media to the Apple player.
+rune-media-av = { workspace = true, features = ["ios-media"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 rune = { workspace = true, features = ["dbus"] }
@@ -94,6 +101,7 @@ zbus = "5"
 codenomad-desktop-webview = { path = "../../crates/codenomad-desktop-webview" }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
+rune = { workspace = true, features = ["web-video"] }
 wasm-bindgen = "0.2"
 js-sys = "0.3"
 wasm-bindgen-futures = "0.4"

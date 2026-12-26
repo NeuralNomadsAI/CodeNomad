@@ -102,7 +102,7 @@ Metadata returns the proof after verifying the destination. Connect and relay lo
 
 For a current, non-legacy password profile, metadata can restore the session after a credential refusal. For a known direct destination it attests the installation identity before sending the saved password, then retries metadata after login. Connect can restore the saved password session after a negative auth-status result when called without fresh credentials or a pairing link (`packages/server-rs/src/previews/backend/endpoints.rs`).
 
-The host binds a relay proof to the destination generation and server identity. The business relay requires the exact live generation proof before upstream I/O: `X-CodeNomad-Backend-Authority`, or `__codenomad_authority` for EventSource and the live voice WebSocket.
+The host binds a relay proof to the destination generation and server identity. The business relay requires the exact live generation proof before upstream I/O: `X-CodeNomad-Backend-Authority`, or `__codenomad_authority` for EventSource, the live voice WebSocket and the [file reader's video element](FILES_PANEL.md#seeking-in-a-video). The relay consumes the proof locally.
 
 [`business`](../packages/server-rs/src/previews/backend/relay.rs) applies
 the same `paired_server_path` rule to the destination path. Device approval

@@ -526,6 +526,7 @@ dependencies = [
  "percent-encoding",
  "reqwest",
  "rune",
+ "rune-media-av",
  "rune-notify",
  "rune-theme-codenomad",
  "serde_json",
@@ -2722,6 +2723,7 @@ dependencies = [
  "rune-host",
  "rune-image",
  "rune-json",
+ "rune-media-av",
  "rune-motion",
  "rune-preview",
  "rune-runtime",
@@ -2941,6 +2943,7 @@ version = "0.0.1"
 source = "git+https://github.com/NeuralNomadsAI/rune?rev=9ae5def0866db70779862031c3494c6123f8ef02#9ae5def0866db70779862031c3494c6123f8ef02"
 dependencies = [
  "bytemuck",
+ "js-sys",
  "libc",
  "rune-core",
  "rune-dbus",
@@ -2950,6 +2953,8 @@ dependencies = [
  "rune-objc",
  "rune-staging",
  "rune-win32",
+ "wasm-bindgen",
+ "web-sys",
 ]
 
 [[package]]
@@ -2958,6 +2963,7 @@ version = "0.0.1"
 source = "git+https://github.com/NeuralNomadsAI/rune?rev=9ae5def0866db70779862031c3494c6123f8ef02#9ae5def0866db70779862031c3494c6123f8ef02"
 dependencies = [
  "bytemuck",
+ "js-sys",
  "libc",
  "rune-core",
  "rune-gpu",
@@ -2965,6 +2971,8 @@ dependencies = [
  "rune-objc",
  "rune-staging",
  "rune-win32",
+ "wasm-bindgen",
+ "web-sys",
 ]
 
 [[package]]
@@ -3106,6 +3114,7 @@ dependencies = [
  "rune-image",
  "rune-json",
  "rune-layout",
+ "rune-media-surface",
  "rune-motion",
  "rune-paint",
  "rune-present",
@@ -3142,6 +3151,7 @@ dependencies = [
  "rune-el",
  "rune-image",
  "rune-layout",
+ "rune-media-surface",
  "rune-motion",
  "rune-paint",
  "rune-present",

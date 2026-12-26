@@ -68,10 +68,17 @@ fn event_proof(req: &Request) -> Option<String> {
             .uri()
             .path()
             .strip_prefix("/api/backends/")
-            // A browser's EventSource and WebSocket cannot carry the proof header.
+            // EventSource, WebSocket and the browser's video element cannot set the proof header.
             .is_some_and(|tail| {
                 tail.split_once('/').is_some_and(|(id, path)| {
-                    id_ok(id) && matches!(path, "api/events" | "api/speech/conversation/live")
+                    id_ok(id)
+                        && (matches!(
+                            path,
+                            "api/events" | "api/speech/conversation/live" | "api/filesystem/files/media"
+                        ) || path
+                            .strip_prefix("api/workspaces/")
+                            .and_then(|p| p.split_once('/'))
+                            .is_some_and(|(workspace, rest)| id_ok(workspace) && rest == "files/media"))
                 })
             })
     {

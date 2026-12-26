@@ -44,9 +44,10 @@ If the file changed on disk meanwhile, CodeNomad asks before overwriting it. Cho
 | HTML | On desktop and in a browser, a page rendered offline: it loads no other file and its links do not leave it. |
 | Mermaid | A diagram, with the [same limits as in replies](conversations.md#mermaid). |
 | Image | **+** and **-** zoom, drag to move, **Fit to window** resets. |
+| Video | Open the file from a reply or the file list. Press **Play**, drag the playhead or mute the sound. Supported formats depend on your device. |
 | Other binary file | No preview. |
 
-Files over 5 MiB cannot be previewed.
+Videos load as you watch, even from another computer. Other previews are limited to 5 MiB.
 
 ## Review and commit changes {#stage-commit}
 

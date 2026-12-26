@@ -62,6 +62,141 @@ pub fn attach_button<S: 'static>(label: &str, press: impl Fn(&mut S, &mut Tx) + 
         .build_for(dark)
 }
 
+pub fn playback<S: 'static>(
+    player: &rune::Player,
+    locale: &str,
+    current: impl Fn(&S) -> Option<rune::Player> + Clone + 'static,
+) -> El {
+    use crate::{composer::icons::SEND_PLAY, layout::Layout, live_voice::icons};
+    let label = |key| crate::catalogue::message(locale, key).expect("video control label");
+    if matches!(player.state(), rune::PlayerState::Failed(_)) {
+        return crate::feedback::error_note(label("filesPanel.video.failed"));
+    }
+    let playing = player.is_playing();
+    let play = label(if playing {
+        "filesPanel.video.pause"
+    } else {
+        "filesPanel.video.play"
+    });
+    let muted = player.muted();
+    let sound = label(if muted {
+        "filesPanel.video.unmute"
+    } else {
+        "filesPanel.video.mute"
+    });
+    let lookup = current.clone();
+    let toggle = move |s: &mut S, _: &mut Tx| {
+        if let Some(p) = lookup(s) {
+            if p.is_playing() {
+                p.pause();
+            } else {
+                p.play();
+            }
+        }
+    };
+    let slider = current.clone();
+    let position = seek(
+        player.time(),
+        player.duration(),
+        label("filesPanel.video.position"),
+        move |s: &mut S, time, done| {
+            if let Some(p) = slider(s) {
+                if done {
+                    p.seek(time.into());
+                } else {
+                    p.seek_fast(time.into());
+                }
+            }
+        },
+    );
+    let dark = crate::layout::dark();
+    let button = |icon, title| header_icon_button(dark, IconButton::<S>::action(icon, title));
+    let controls = rune::row()
+        .full_width()
+        .center_y()
+        .separate(Space::Sm)
+        .pad(Space::Sm)
+        .child(
+            button(if playing { &icons::PAUSE } else { &SEND_PLAY }, play)
+                .key("file-video-play")
+                .on_press_tx(toggle.clone())
+                .build_for(dark),
+        )
+        .child(position)
+        .child(
+            button(
+                if muted {
+                    &icons::VOLUME_X
+                } else {
+                    &icons::VOLUME_2
+                },
+                sound,
+            )
+            .key("file-video-sound")
+            .disabled(player.has_sound() == Some(false))
+            .on_press_tx(move |s, _| {
+                if let Some(p) = current(s) {
+                    p.set_muted(!p.muted());
+                }
+            })
+            .build_for(dark),
+        );
+    rune::col()
+        .full_width()
+        .child(
+            rune::el()
+                .key("file-video")
+                .full_width()
+                .remaining()
+                .video(player, rune::SurfaceFit::Fit)
+                .label(play)
+                .on_press(toggle),
+        )
+        .child(controls)
+}
+
+fn seek<S: 'static>(
+    time: f64,
+    duration: Option<f64>,
+    label: &str,
+    change: impl Fn(&mut S, f32, bool) + 'static,
+) -> El {
+    use crate::{TextRole, layout::Layout};
+    let clock = |sec: f64| {
+        let s = sec as u64;
+        if s >= 3600 {
+            format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60)
+        } else {
+            format!("{}:{:02}", s / 60, s % 60)
+        }
+    };
+    let duration = duration.filter(|d| d.is_finite() && *d > 0.0);
+    let end = duration.unwrap_or(1.0) as f32;
+    let value = format!(
+        "{} / {}",
+        clock(time),
+        duration.map(clock).unwrap_or_else(|| "--:--".into())
+    );
+    let slider = rune_kit::Slider::new("file-video-position", (time as f32).clamp(0.0, end))
+        .range(0.0..=end)
+        .keyboard_step(5.0)
+        .label(label)
+        .value_text(&value)
+        .hide_label()
+        .fill()
+        .disabled(duration.is_none())
+        .on_change(change)
+        .build(&crate::kit(crate::layout::dark()));
+    rune::row()
+        .grow(1.0)
+        .w(0.0)
+        .min_w(0.0)
+        .center_y()
+        .separate(Space::Sm)
+        .child(rune::col().grow(1.0).w(0.0).min_w(0.0).child(slider))
+        .child(rune::text(value).text_role(TextRole::Mono).a11y_hidden())
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn search_bar<S: 'static>(
     query: &TextEdit,

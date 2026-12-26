@@ -44,9 +44,10 @@ Dosya bu arada diskte değiştiyse CodeNomad üzerine yazmadan önce sorar. Tasl
 | HTML | Masaüstünde ve tarayıcıda, çevrimdışı işlenmiş bir sayfa: başka dosya yüklemez ve bağlantıları sayfadan dışarı çıkmaz. |
 | Mermaid | [Yanıtlardakiyle aynı sınırlara](conversations.md#mermaid) sahip bir diyagram. |
 | Görsel | **+** ve **-** yakınlaştırır, sürüklemek taşır, **Pencereye sığdır** sıfırlar. |
+| Video | Dosyayı bir yanıttan veya dosya listesinden açın. **Oynat** düğmesine basın, kaydırıcıyı sürükleyin veya sesi kapatın. Desteklenen biçimler cihazınıza bağlıdır. |
 | Diğer ikili dosyalar | Önizleme yok. |
 
-5 MiB'tan büyük dosyalar önizlenemez.
+Videolar başka bir bilgisayarda olsa bile izledikçe yüklenir. Diğer önizlemeler için sınır 5 MiB'tır.
 
 ## Değişiklikleri inceleyip commitleyin {#stage-commit}
 
