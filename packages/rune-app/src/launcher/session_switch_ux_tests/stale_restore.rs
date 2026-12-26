@@ -18,10 +18,10 @@ enum Meanwhile {
     Moved,
 }
 
-fn place(rt: &Runtime<State>) -> Bookmark {
-    let bounds = rt.state.tool_diff_preferences.history_bounds.get();
-    let reading = rt.state.transcript_display.reading();
-    reading.live_bookmark(bounds, rt.state.history_detached)
+fn place(s: &State) -> Bookmark {
+    let bounds = s.tool_diff_preferences.history_bounds.get();
+    let reading = s.transcript_display.reading();
+    reading.live_bookmark(bounds, s.history_detached)
 }
 
 fn placements(gates: &Gates, since: Instant) -> usize {
@@ -46,7 +46,7 @@ fn restored(outdated: bool, meanwhile: Meanwhile) {
             run(&mut rt, start, 100, 0.0).await;
         }
         run(&mut rt, start, 500, 0.0).await;
-        place(&rt)
+        place(&rt.state)
     });
     assert!(matches!(left, Bookmark::Message { .. }), "{left:?}");
     // Closing waits for the write, outside the runtime.
@@ -91,24 +91,27 @@ fn restored(outdated: bool, meanwhile: Meanwhile) {
         *gates.placement.lock().unwrap() = None;
         // Fails when the second read has not come yet: it then finds no gate.
         let _ = release.send(()).await;
+        let opened = |s: &State| !crate::launcher::selection_pending(s);
+        pump_until(&mut rt, start, "still opening", opened).await;
         run(&mut rt, start, 1_500, 0.0).await;
 
-        assert!(!crate::launcher::selection_pending(&rt.state));
         let shown = crate::workspace::active_session(&rt.state).map(str::to_owned);
         match meanwhile {
             Meanwhile::Nothing => {
                 assert_eq!(shown.as_deref(), Some("ses-cold"));
-                assert_eq!(place(&rt), left);
+                let back = |s: &State| place(s) == left;
+                pump_until(&mut rt, start, "place not restored", back).await;
                 assert_eq!(placements(&gates, since), 1 + usize::from(outdated));
                 // The visit is recorded again.
                 rt.wheel(700.0, 420.0, 180.0);
                 run(&mut rt, start, 1_000, 0.0).await;
-                assert!(crate::chat::session_cache::place_recorded(&rt.state));
+                let recorded = crate::chat::session_cache::place_recorded;
+                pump_until(&mut rt, start, "visit not recorded", recorded).await;
             }
             Meanwhile::OutdatedAgain => {
                 assert_eq!(placements(&gates, since), 2);
                 assert_eq!(shown.as_deref(), Some("ses-cold"));
-                assert_eq!(place(&rt), Bookmark::Latest);
+                assert_eq!(place(&rt.state), Bookmark::Latest);
             }
             Meanwhile::Click => assert_eq!(shown.as_deref(), Some("ses-warm")),
             Meanwhile::Deleted | Meanwhile::Moved => {
