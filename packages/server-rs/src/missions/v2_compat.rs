@@ -197,13 +197,6 @@ pub(super) async fn read_document(
     Ok((opened, doc))
 }
 
-fn ensure_affected(out: &Value, id: &str) -> Result<(), Error> {
-    if !out["affectedIDs"].as_array().is_some_and(|ids| ids.iter().any(|v| v == id)) {
-        return Err(error(Status::BAD_GATEWAY, "Mission operation unconfirmed"));
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 use super::v2_compat_calendars::{calendar_view_id, project_calendar_view};
 #[cfg(test)]
