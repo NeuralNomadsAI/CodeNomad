@@ -178,6 +178,12 @@ fn video_reconnect_restores_position_and_mute_only_for_the_same_revision() {
         }
         reader.video.as_ref().unwrap().player.seek(5.0);
         reader.evict_preview();
+        assert!(reader.video.is_none());
+        reader.poll(reader.clock);
+        http.respond_media("replacement").await;
+        poll(&mut reader, |r| !r.busy()).await;
+        assert_eq!(reader.video.as_ref().unwrap().player.time(), 5.0);
+        reader.evict_preview();
         reader.close();
         open(&mut reader, "clip.mp4");
         http.respond_media("replacement").await;
