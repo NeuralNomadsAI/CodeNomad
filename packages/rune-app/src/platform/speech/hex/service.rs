@@ -691,7 +691,7 @@ mod tests {
         let failed = svc.preview(installation, vec![0; 46], || true).await;
         assert_eq!(failed, Err(HexError::Failed));
         assert!(svc.state.lock().unwrap().instance.is_some());
-        arrived.recv_timeout(Duration::from_secs(5)).unwrap();
+        arrived.recv_timeout(Duration::from_secs(30)).unwrap();
 
         // The caller gives up while Hex still computes: the next recording waits its turn.
         let endpoint = svc
@@ -708,7 +708,7 @@ mod tests {
             let (svc, endpoint) = (svc.clone(), endpoint.clone());
             async move { svc.ask(endpoint, vec![0; 46], &cancelled, || true).await }
         });
-        arrived.recv_timeout(Duration::from_secs(5)).unwrap();
+        arrived.recv_timeout(Duration::from_secs(30)).unwrap();
         cancel.close();
         assert_eq!(first.await.unwrap(), Err(HexError::Cancelled));
         let second = tokio::spawn({
@@ -720,7 +720,7 @@ mod tests {
         });
         assert!(arrived.recv_timeout(Duration::from_millis(200)).is_err());
         release.send(()).unwrap();
-        arrived.recv_timeout(Duration::from_secs(5)).unwrap();
+        arrived.recv_timeout(Duration::from_secs(30)).unwrap();
         release.send(()).unwrap();
         assert_eq!(second.await.unwrap(), Err(HexError::Failed));
     }

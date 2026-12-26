@@ -21,7 +21,7 @@ and `pkg/app` are distinct paths.
 `packages/server-rs/src/worktrees/linked/create.rs` takes shared deletion
 permits for the registered checkouts and the creation parent. Under those
 permits it rereads the inventory and refuses a changed or unavailable source.
-It uses the repository-local `info/exclude` for the default worktree parent
+It uses the repository-local `info/exclude` (`worktrees/exclude.rs`) for the default worktree parent
 and calls native creation with the explicit source, commit and parent.
 It verifies the new checkout's identity and starting commit. For detached
 HEAD it runs `git switch`, respecting Git's refusal for a branch checked out
@@ -430,6 +430,12 @@ and checks its resolved path (`packages/server-rs/src/worktrees/inventory.rs`,
 `codenomad.voice-mode` update is best-effort
 (`crates/codenomad-client/src/session_instructions.rs`,
 `crates/codenomad-client/src/recovery/receipts.rs`).
+
+The entry is short: one project, a move as a separate action, the default
+parent when known, and the call to make before creating a worktree or moving a
+conversation. `tools.codenomad.help({topic: "worktrees"})`, which the server
+[gives in Code Mode](AGENT_MEMORY.md#native-tool), answers the full rules
+(`packages/server-rs/src/help/mod.rs`).
 
 Create a checkout and move the conversation as separate actions. A request to
 continue the conversation's task in the worktree authorizes a move unless

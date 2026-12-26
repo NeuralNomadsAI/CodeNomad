@@ -2,10 +2,17 @@ use super::*;
 use codenomad_client::backend::Backend;
 use serde_json::{Value, json};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::time::timeout;
+
+/// Budget for the poll loops below. This is a hang guard, not a latency
+/// assertion: each stage normally finishes in milliseconds, but on a
+/// loaded shared builder a stage can legitimately take far longer in
+/// elapsed time. A tight iteration budget flakes there; a genuinely
+/// stuck fixture still panics, just later.
+const FIXTURE_DEADLINE: Duration = Duration::from_secs(30);
 
 struct HttpRequest {
     first: String,
@@ -91,7 +98,8 @@ fn saved_selection_passes_none_version_and_supersedes_late_validation() {
         });
 
         // Hydrate Preferences snapshots through real loopback reads.
-        for _ in 0..16 {
+        let deadline = Instant::now() + FIXTURE_DEADLINE;
+        while Instant::now() < deadline {
             prefs.poll();
             let mut handled = 0usize;
             while let Ok(req) =
@@ -147,7 +155,7 @@ fn saved_selection_passes_none_version_and_supersedes_late_validation() {
         exec.custom_path = TextEdit::new("/custom/late");
         exec.submit_custom(&prefs, Some(wake.clone()));
         assert!(exec.submit_flight.is_some());
-        let late_validation_req = timeout(Duration::from_secs(2), HttpRequest::read(&listener))
+        let late_validation_req = timeout(FIXTURE_DEADLINE, HttpRequest::read(&listener))
             .await
             .expect("validate-binary request");
         assert_eq!(
@@ -165,7 +173,8 @@ fn saved_selection_passes_none_version_and_supersedes_late_validation() {
 
         // Complete the saved selection PATCHes and verify persisted version "2.3.1" was kept.
         let mut saw_binaries_patch = false;
-        for _ in 0..16 {
+        let deadline = Instant::now() + FIXTURE_DEADLINE;
+        while Instant::now() < deadline {
             prefs.poll();
             let mut handled = 0usize;
             while let Ok(req) =

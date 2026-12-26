@@ -174,11 +174,12 @@ fn confirmed_cleanup_deletes_verified_blank_sessions_protects_work_and_emits_toa
         ("ses_blank_1", "other-server"),
         ("ses_blank_2", origin.as_str()),
     ] {
-        rt.state.preview.owners.request(id, "main", tab, None);
-        rt.state.preview.sessions.insert(
-            id.into(),
-            crate::preview::SessionPreview::new("https://example.test/".into(), false),
-        );
+        let mut page = crate::preview::SessionPreview::new("https://example.test/".into(), false);
+        page.open = true;
+        rt.state
+            .preview
+            .sessions
+            .insert(crate::preview::PreviewKey::new(tab, id), page);
     }
 
     // Trigger via shortcut, Tab to Continue, press Enter.
@@ -195,18 +196,14 @@ fn confirmed_cleanup_deletes_verified_blank_sessions_protects_work_and_emits_toa
 
     drive_cleanup(&mut rt);
 
+    let pages: Vec<_> = rt.state.preview.sessions.keys().cloned().collect();
     assert_eq!(
-        rt.state
-            .preview
-            .owners
-            .get("ses_blank_1")
-            .unwrap()
-            .instance_id,
-        "other-server"
+        pages,
+        [crate::preview::PreviewKey::new(
+            "other-server",
+            "ses_blank_1"
+        )]
     );
-    assert!(rt.state.preview.sessions.contains_key("ses_blank_1"));
-    assert!(rt.state.preview.owners.get("ses_blank_2").is_none());
-    assert!(!rt.state.preview.sessions.contains_key("ses_blank_2"));
 
     let remaining: Vec<_> = rt
         .state

@@ -40,7 +40,7 @@ Bir worktree açılamıyorsa klasörünü doğrudan açın. Bunu düzeltmek içi
 | **CodeNomad’a yeniden giriş yapın** | Kullanıcı adını ve parolayı girin, sonra **Giriş yap**. Taslaklarınızı korumak için sayfayı açık bırakın. |
 | **Bu cihazı yeniden eşleştirin** | [Eşleştirme](#pairing) bölümüne bakın. |
 | **Örnek Bağlantısı Kesildi** | **Sekmeyi Kapat** seçeneğini seçin, sunucuyu kontrol edin, sonra klasörü yeniden açın. |
-| Sertifika adı veya güven hatası | Adresi sertifikayla karşılaştırın ve sertifikayı veren kuruma güvenin. CodeNomad'ın ürettiği sertifika değiştiyse yeniden eşleştirin. Bkz. [sertifikalar](remote-access.md#generated-certificates). |
+| Sertifika adı veya güven hatası | Adresi sertifikayla karşılaştırın ve sertifikayı veren kuruma güvenin. CodeNomad'ın ürettiği sertifikanın anahtarı değiştirildiyse yeniden eşleştirin. Bkz. [sertifikalar](remote-access.md#generated-certificates). |
 | Bağlantı reddedildi | Adresi, portu, HTTP veya HTTPS ayarını ve güvenlik duvarını kontrol edin. |
 
 ## Uzaktan Kontrol eşleştirmesi {#pairing}

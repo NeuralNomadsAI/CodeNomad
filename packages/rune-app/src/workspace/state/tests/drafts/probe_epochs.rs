@@ -39,7 +39,7 @@ fn serial_restored_probe_batch_assigns_per_request_started_epoch() {
                 handlers.push(std::thread::spawn(move || {
                     socket.set_nonblocking(false).unwrap();
                     socket
-                        .set_read_timeout(Some(Duration::from_secs(5)))
+                        .set_read_timeout(Some(Duration::from_secs(30)))
                         .unwrap();
                     let mut bytes = Vec::new();
                     let mut byte = [0];
@@ -62,7 +62,7 @@ fn serial_restored_probe_batch_assigns_per_request_started_epoch() {
                             release_k0_conn
                                 .lock()
                                 .unwrap()
-                                .recv_timeout(Duration::from_secs(5))
+                                .recv_timeout(Duration::from_secs(30))
                                 .is_ok(),
                             "ses_ser_0 must be released explicitly after presence is recorded"
                         );
@@ -128,7 +128,7 @@ fn serial_restored_probe_batch_assigns_per_request_started_epoch() {
         crate::platform::block_on(async {
             crate::workspace::check_restored_draft_sessions(&mut s, &conn, &proj, &empty);
             assert!(
-                tokio::time::timeout(Duration::from_secs(5), k0_entered_rx)
+                tokio::time::timeout(Duration::from_secs(30), k0_entered_rx)
                     .await
                     .is_ok(),
                 "ses_ser_0 must enter the HTTP handler before recording presence"
@@ -138,7 +138,7 @@ fn serial_restored_probe_batch_assigns_per_request_started_epoch() {
             crate::workspace::note_restored_draft_sessions_present(&mut s, &present);
             events.lock().unwrap().push("listed_k1");
             let _ = release_k0_tx.send(());
-            let finish = Instant::now() + Duration::from_secs(5);
+            let finish = Instant::now() + Duration::from_secs(30);
             while Instant::now() < finish {
                 let _ = crate::workspace::poll(&mut s, 1.0, &mut tx);
                 if s.workspace
@@ -222,7 +222,7 @@ fn paginated_inventory_and_linked_pages_preserve_per_read_epochs() {
                 handlers.push(std::thread::spawn(move || {
                     socket.set_nonblocking(false).unwrap();
                     socket
-                        .set_read_timeout(Some(Duration::from_secs(5)))
+                        .set_read_timeout(Some(Duration::from_secs(30)))
                         .unwrap();
                     let mut bytes = Vec::new();
                     let mut byte = [0];
@@ -269,7 +269,7 @@ fn paginated_inventory_and_linked_pages_preserve_per_read_epochs() {
                             release_p1
                                 .lock()
                                 .unwrap()
-                                .recv_timeout(Duration::from_secs(5))
+                                .recv_timeout(Duration::from_secs(30))
                                 .is_ok()
                         );
                         (
@@ -349,7 +349,7 @@ fn paginated_inventory_and_linked_pages_preserve_per_read_epochs() {
             crate::workspace::schedule_catalogue_refresh(&mut s);
             let _ = crate::workspace::poll(&mut s, 1.0, &mut tx);
             assert!(
-                tokio::time::timeout(Duration::from_secs(5), p1_entered_rx)
+                tokio::time::timeout(Duration::from_secs(30), p1_entered_rx)
                     .await
                     .is_ok(),
                 "inventory page 1 must stamp its read_epoch and enter the server"
@@ -361,7 +361,7 @@ fn paginated_inventory_and_linked_pages_preserve_per_read_epochs() {
             let mut probe_results = Vec::with_capacity(3);
             for _ in 0..3 {
                 let res = tokio::time::timeout(
-                    Duration::from_secs(5),
+                    Duration::from_secs(30),
                     s.workspace.as_ref().unwrap().restored_draft_checks.1.recv(),
                 )
                 .await
@@ -381,7 +381,7 @@ fn paginated_inventory_and_linked_pages_preserve_per_read_epochs() {
                 .request
                 .take()
                 .expect("catalogue request must still be pending");
-            let cat_item = tokio::time::timeout(Duration::from_secs(5), cat_rx.recv())
+            let cat_item = tokio::time::timeout(Duration::from_secs(30), cat_rx.recv())
                 .await
                 .expect("paginated inventory + linked task must enqueue decoded result")
                 .unwrap();

@@ -75,7 +75,7 @@ fn isolated_bridge(wake: Wake) -> Bridge {
     Bridge {
         delivery: Delivery(sender, wake),
         inbox,
-        sessions: HashMap::new(),
+        pages: HashMap::new(),
         next_lease: 0,
     }
 }
@@ -95,36 +95,22 @@ fn parked_held_session(
     s.preview
         .native_browser_hold
         .seed_passive_hold_for_test(tab, session_backend.clone());
-    s.preview.sessions.insert(
-        session.to_owned(),
-        super::super::SessionPreview::new(url.to_owned(), false),
-    );
-    let host = s.preview.parked.ensure_slot(session);
-    host.ensure(
-        None,
-        (ViewKind::WebPreview, session.to_owned()),
-        url,
-        false,
-        None,
-        Default::default(),
-        s.wake.clone(),
-    );
-    let doc = host.document_mut();
+    let page = PreviewKey::new(tab, session);
+    let closes = parked_host_with_close_counter(s, &page, url);
+    let doc = s.preview.parked.get_mut(&page).unwrap().document_mut();
     doc.registration = format!("reg-{session}");
     doc.ready = true;
     doc.url = url.to_owned();
     let witness = doc.witness();
-    let closes = std::rc::Rc::new(std::cell::Cell::new(0));
-    host.track_close_for_test(std::rc::Rc::clone(&closes));
 
     bridge.next_lease += 1;
     let lease_id = bridge.next_lease;
     let lease = Lease {
         id: lease_id,
         params: json!({ "sessionID": session }),
-        binding: session_backend,
+        holder: (tab.to_owned(), session_backend),
         view: View::Main,
-        session: session.to_owned(),
+        page: page.clone(),
         registration: format!("reg-{session}"),
         document: witness,
         expires: Instant::now() + Duration::from_secs(60),
@@ -134,8 +120,8 @@ fn parked_held_session(
         inflight: None,
     };
     assert!(lease_valid(s, &lease, false));
-    bridge.sessions.insert(
-        session.to_owned(),
+    bridge.pages.insert(
+        page,
         Work {
             flight: None,
             lease: Some(lease),
@@ -146,17 +132,16 @@ fn parked_held_session(
 
 fn parked_host_with_close_counter(
     s: &mut State,
-    session: &str,
+    page: &PreviewKey,
     url: &str,
 ) -> std::rc::Rc<std::cell::Cell<usize>> {
-    s.preview.sessions.insert(
-        session.to_owned(),
-        super::super::SessionPreview::new(url.to_owned(), false),
-    );
-    let host = s.preview.parked.ensure_slot(session);
+    let mut entry = super::super::SessionPreview::new(url.to_owned(), false);
+    entry.open = true;
+    s.preview.sessions.insert(page.clone(), entry);
+    let host = s.preview.parked.ensure_slot(page);
     host.ensure(
         None,
-        (ViewKind::WebPreview, session.to_owned()),
+        (ViewKind::WebPreview, page.clone()),
         url,
         false,
         None,
@@ -199,7 +184,7 @@ fn connected_project_state() -> (State, Backend, String) {
 
 #[test]
 fn a_live_agent_lease_follows_detach_and_redock_behind_another_conversation() {
-    use super::super::{MAIN_WINDOW_ID, detached, native_browser_views};
+    use super::super::{detached, native_browser_views};
     let (mut s, backend, tab) = connected_project_state();
     let mut bridge = isolated_bridge(s.wake.clone());
     let session = &backend.session;
@@ -211,11 +196,9 @@ fn a_live_agent_lease_follows_detach_and_redock_behind_another_conversation() {
         session,
         "https://example.test/one",
     );
-    s.preview
-        .owners
-        .request(session, MAIN_WINDOW_ID, &tab, None);
-    s.preview.shown.insert((tab.clone(), session.clone()));
-    native_browser_views::select(&mut s, ViewKind::WebPreview, session);
+    let page = PreviewKey::new(&*tab, &**session);
+    s.preview.shown.insert(page.clone());
+    native_browser_views::select(&mut s, ViewKind::WebPreview, &page);
     s.preview.native_browser_bridge = Some(bridge);
     let mut rt = rune::Runtime::new(
         s,
@@ -225,7 +208,7 @@ fn a_live_agent_lease_follows_detach_and_redock_behind_another_conversation() {
     );
     let check = |s: &State, view: View| {
         let bridge = s.preview.native_browser_bridge.as_ref().unwrap();
-        let lease = bridge.sessions[session].lease.as_ref().unwrap();
+        let lease = bridge.pages[&page].lease.as_ref().unwrap();
         assert_eq!(lease.id, lease_id);
         assert!(lease.view == view && lease_valid(s, lease, false));
         assert_eq!(closes.get(), 0);
@@ -242,18 +225,18 @@ fn a_live_agent_lease_follows_detach_and_redock_behind_another_conversation() {
     crate::workspace::bound(&mut rt.state, &other);
     rt.state.composer.picker.bind(other.clone());
     rt.update(|s, tx| {
-        super::super::open_session_preview(s, &other.session, &tab, None, None, tx);
+        super::super::open_session_preview(s, &other.session, &tab, None, tx);
         detached::redock(s, tx);
         poll(s, tx);
     });
     assert!(
         rt.state
             .preview
-            .is_target(ViewKind::WebPreview, &other.session)
+            .is_target(ViewKind::WebPreview, &PreviewKey::new(&*tab, "ses_other"))
     );
-    assert!(rt.state.preview.parked.contains_key(session));
+    assert!(rt.state.preview.parked.contains_key(&page));
     check(&rt.state, View::Main);
-    native_browser_views::select(&mut rt.state, ViewKind::WebPreview, session);
+    native_browser_views::select(&mut rt.state, ViewKind::WebPreview, &page);
     check(&rt.state, View::Main);
 }
 
@@ -276,7 +259,7 @@ fn bridge_poll_protects_held_parked_views_during_open_on_fifth_session() {
     };
     s.preview
         .native_browser_hold
-        .seed_passive_hold_for_test(&tab, fifth_backend);
+        .seed_passive_hold_for_test(&tab, fifth_backend.clone());
     let (reply_tx, reply_rx) = bounded(1);
     bridge
         .delivery
@@ -287,7 +270,7 @@ fn bridge_poll_protects_held_parked_views_during_open_on_fifth_session() {
                 "sessionID": "ses_4",
                 "command": { "action": "open", "url": "https://example.test/4" },
             }),
-            binding: None,
+            holder: (tab.clone(), fifth_backend),
             expires: Instant::now() + Duration::from_secs(30),
             cancelled: Arc::new(|| false),
             reply: reply_tx,
@@ -315,7 +298,10 @@ fn bridge_poll_protects_held_parked_views_during_open_on_fifth_session() {
     for (i, count) in closes.iter().enumerate() {
         let session = format!("ses_{i}");
         assert!(
-            rt.state.preview.parked.contains_key(&session),
+            rt.state
+                .preview
+                .parked
+                .contains_key(&PreviewKey::new(&*tab, &*session)),
             "Bridge-held {session} must not be evicted while Bridge is extracted during poll()"
         );
         assert_eq!(count.get(), 0);
@@ -330,10 +316,10 @@ fn history_fixture() -> (State, Backend) {
         .native_browser_hold
         .seed_passive_hold_for_test(&tab, backend.clone());
     s.preview.sessions.insert(
-        session.clone(),
+        PreviewKey::new(&*tab, &**session),
         super::super::SessionPreview::new(url.into(), false),
     );
-    s.preview.platform = PlatformHost::preview_for_test(session);
+    s.preview.platform = PlatformHost::preview_for_test(&tab, session);
     let doc = s.preview.platform.document_mut();
     doc.observe(&WebViewEvent::Ready);
     doc.observe(&WebViewEvent::NavigationStarting(url.into()));
@@ -357,16 +343,17 @@ fn start_history(
     let request = Request {
         method: "browser.execute".into(),
         params: json!({"sessionID":backend.session, "target":s.preview.platform.document().witness(), "command":{"action":action}}),
-        binding: Some(backend.clone()),
+        holder: (super::super::active_tab_key(s), backend.clone()),
         expires: Instant::now() + Duration::from_secs(30),
         cancelled: Arc::new(|| false),
         reply,
     };
     from["url"] = json!(s.preview.platform.document().url);
     s.preview.platform.history_for_test = Some(from);
-    let mut work = Work::default();
-    assert!(dispatch(s, tx, &mut work, request));
-    let pending = confirm(s, work.flight.unwrap()).expect("wait for the native move");
+    let mut bridge = isolated_bridge(s.wake.clone());
+    assert!(dispatch(s, tx, &mut bridge, request));
+    let work = bridge.pages.values_mut().next().unwrap();
+    let pending = confirm(s, work.flight.take().unwrap()).expect("wait for the native move");
     (pending, result)
 }
 
@@ -675,9 +662,10 @@ fn background_open_keeps_its_page_for_the_next_probe_under_cache_pressure() {
     s.preview
         .native_browser_hold
         .seed_passive_hold_for_test(&tab, backend.clone());
-    let closes = parked_host_with_close_counter(&mut s, session, "https://example.test/old");
-    s.preview.sessions.get_mut(session).unwrap().source = Some((&backend).into());
-    let doc = s.preview.parked.get_mut(session).unwrap().document_mut();
+    let page = PreviewKey::new(&*tab, &**session);
+    let closes = parked_host_with_close_counter(&mut s, &page, "https://example.test/old");
+    s.preview.sessions.get_mut(&page).unwrap().source = Some((&backend).into());
+    let doc = s.preview.parked.get_mut(&page).unwrap().document_mut();
     doc.registration = "background-view".into();
     doc.ready = true;
     doc.url = "https://example.test/old".into();
@@ -689,7 +677,7 @@ fn background_open_keeps_its_page_for_the_next_probe_under_cache_pressure() {
         .try_send(Message::Request(Request {
             method: "browser.execute".into(),
             params: json!({"sessionID":session, "command":{"action":"open","url":url}}),
-            binding: Some(backend.clone()),
+            holder: (tab.clone(), backend.clone()),
             expires: Instant::now() + Duration::from_secs(30),
             cancelled: Arc::new(|| false),
             reply,
@@ -705,7 +693,7 @@ fn background_open_keeps_its_page_for_the_next_probe_under_cache_pressure() {
     rt.update(|s, tx| {
         poll(s, tx);
         assert_eq!(closes.get(), 0);
-        let doc = s.preview.parked.get_mut(session).unwrap().document_mut();
+        let doc = s.preview.parked.get_mut(&page).unwrap().document_mut();
         doc.observe(&WebViewEvent::NavigationStarting(url.into()));
         doc.observe(&WebViewEvent::SourceChanged(url.into()));
         doc.observe(&WebViewEvent::NavigationCompleted {
@@ -715,7 +703,7 @@ fn background_open_keeps_its_page_for_the_next_probe_under_cache_pressure() {
         });
         // End only the temporary flight protection; this fixture has no native window.
         let bridge = s.preview.native_browser_bridge.as_mut().unwrap();
-        let work = bridge.sessions.get_mut(session).unwrap();
+        let work = bridge.pages.get_mut(&page).unwrap();
         assert!(work.flight.take().is_some());
         let (reply, probe) = bounded(1);
         bridge
@@ -724,7 +712,7 @@ fn background_open_keeps_its_page_for_the_next_probe_under_cache_pressure() {
             .try_send(Message::Request(Request {
                 method: "browser.probe".into(),
                 params: json!({"sessionID":session}),
-                binding: Some(backend.clone()),
+                holder: (tab.clone(), backend.clone()),
                 expires: Instant::now() + Duration::from_secs(5),
                 cancelled: Arc::new(|| false),
                 reply,
@@ -740,6 +728,94 @@ fn background_open_keeps_its_page_for_the_next_probe_under_cache_pressure() {
             closes.get()
         );
     });
+}
+
+#[test]
+fn an_open_without_address_reveals_the_page_there_else_the_last_address() {
+    let (mut s, mut backend, tab) = connected_project_state();
+    let last = "https://example.test/last";
+    backend.session = "shown".into();
+    let shown = backend.clone();
+    let page = PreviewKey::new(&*tab, &*shown.session);
+    parked_host_with_close_counter(&mut s, &page, last);
+    let doc = s.preview.parked.get_mut(&page).unwrap().document_mut();
+    doc.registration = "view".into();
+    doc.navigation = 1;
+    doc.ready = true;
+    doc.url = last.into();
+    let witness = doc.witness();
+    backend.session = "closed".into();
+    let closed = backend.clone();
+    let gone = PreviewKey::new(&*tab, &*closed.session);
+    s.preview.sessions.insert(
+        gone.clone(),
+        super::super::SessionPreview::new(last.to_owned(), false),
+    );
+    let mut rt = rune::Runtime::new(
+        s,
+        |_, _| rune::el(),
+        (800.0, 600.0),
+        rune::Env::new(true, 1.0),
+    );
+    rt.update(|s, tx| {
+        let mut bridge = isolated_bridge(s.wake.clone());
+        for (backend, page) in [(&shown, &page), (&closed, &gone)] {
+            s.preview
+                .native_browser_hold
+                .seed_passive_hold_for_test(&tab, backend.clone());
+            s.preview.sessions.get_mut(page).unwrap().source = Some(backend.into());
+            let (reply, _result) = bounded(1);
+            let request = Request {
+                method: "browser.execute".into(),
+                params: json!({"sessionID":backend.session, "command":{"action":"open"}}),
+                holder: (tab.clone(), backend.clone()),
+                expires: Instant::now() + Duration::from_secs(30),
+                cancelled: Arc::new(|| false),
+                reply,
+            };
+            dispatch(s, tx, &mut bridge, request);
+            assert!(s.preview.shown.contains(page));
+            assert_eq!(s.preview.sessions[page].target_url, last);
+        }
+        let flight = bridge.pages[&page].flight.as_ref().unwrap();
+        assert!(flight.expected_url.is_none());
+        assert_eq!(flight.first_navigation, 1);
+        let doc = s.preview.parked.get_mut(&page).unwrap().document();
+        assert_eq!(doc.witness(), witness);
+    });
+}
+
+#[test]
+fn an_open_without_address_succeeds_with_what_did_not_load() {
+    let (mut s, backend) = history_fixture();
+    s.preview.platform.document_mut().success = false;
+    let tab = super::super::active_tab_key(&s);
+    let page = PreviewKey::new(&*tab, &*backend.session);
+    let (reply, result) = bounded(1);
+    let doc = s.preview.platform.document();
+    let flight = Navigation {
+        request: Request {
+            method: "browser.execute".into(),
+            params: json!({"sessionID":backend.session, "command":{"action":"open"}}),
+            holder: (tab, backend.clone()),
+            expires: Instant::now() + Duration::from_secs(30),
+            cancelled: Arc::new(|| false),
+            reply,
+        },
+        kind: NavKind::Open,
+        view: View::Main,
+        page,
+        registration: doc.registration.clone(),
+        first_navigation: doc.navigation,
+        initial_revision: doc.revision,
+        traversal: None,
+        expected_url: None,
+    };
+    assert!(confirm(&s, flight).is_none());
+    assert_eq!(
+        result.try_recv().unwrap().unwrap()["loadError"],
+        "https://same.test/step did not load"
+    );
 }
 
 #[test]
@@ -785,38 +861,44 @@ fn preview_poll_reaps_overflow_in_same_tick_when_bridge_flight_or_lease_ends() {
         rt.state.preview.parked.len(),
         super::super::native_browser_views::MAX_PARKED_VIEWS
     );
-    assert!(!rt.state.preview.parked.contains_key("ses_0"));
+    assert!(
+        !rt.state
+            .preview
+            .parked
+            .contains_key(&PreviewKey::new(&*tab, "ses_0"))
+    );
     assert_eq!(closes[0].get(), 1);
     for i in 1..=super::super::native_browser_views::MAX_PARKED_VIEWS {
         assert_eq!(closes[i].get(), 0);
     }
 
     // Now add a 5th parked view held by an expired Navigation flight and verify preview::poll reaps it in the same tick.
+    let flight_page = PreviewKey::new(&*tab, "ses_flight");
     let flight_closes =
-        parked_host_with_close_counter(&mut rt.state, "ses_flight", "https://example.test/flight");
+        parked_host_with_close_counter(&mut rt.state, &flight_page, "https://example.test/flight");
     let (reply_tx, _reply_rx) = bounded(1);
     rt.state
         .preview
         .native_browser_bridge
         .as_mut()
         .unwrap()
-        .sessions
+        .pages
         .insert(
-            "ses_flight".into(),
+            flight_page.clone(),
             Work {
                 flight: Some(Navigation {
                     traversal: None,
                     request: Request {
                         method: "browser.execute".into(),
                         params: json!({ "sessionID": "ses_flight" }),
-                        binding: None,
+                        holder: (tab.clone(), backend.clone()),
                         expires: Instant::now() - Duration::from_secs(1),
                         cancelled: Arc::new(|| false),
                         reply: reply_tx,
                     },
                     kind: NavKind::Open,
                     view: View::Main,
-                    session: "ses_flight".into(),
+                    page: flight_page.clone(),
                     registration: "reg-flight".into(),
                     first_navigation: 1,
                     initial_revision: 0,
@@ -840,7 +922,7 @@ fn preview_poll_reaps_overflow_in_same_tick_when_bridge_flight_or_lease_ends() {
         rt.state.preview.parked.len(),
         super::super::native_browser_views::MAX_PARKED_VIEWS
     );
-    assert!(!rt.state.preview.parked.contains_key("ses_flight"));
+    assert!(!rt.state.preview.parked.contains_key(&flight_page));
     assert_eq!(flight_closes.get(), 1);
     for i in 1..=super::super::native_browser_views::MAX_PARKED_VIEWS {
         assert_eq!(closes[i].get(), 0);
@@ -857,11 +939,12 @@ fn child_window_routing_never_falls_back_to_parent_and_closes_with_owner() {
     child.document_mut().url = "https://child.test/".into();
     let child_target = child.document().witness();
     s.preview.platform.popups.push(child);
+    let holder = (super::super::active_tab_key(&s), backend.clone());
 
     let routed = route(
         &s,
         &json!({ "sessionID": backend.session, "target": child_target }),
-        Some(&backend),
+        &holder,
     );
     assert!(matches!(
         routed,
@@ -872,7 +955,7 @@ fn child_window_routing_never_falls_back_to_parent_and_closes_with_owner() {
     let malformed = route(
         &s,
         &json!({ "sessionID": backend.session, "target": "malformed-without-colon" }),
-        Some(&backend),
+        &holder,
     );
     assert_eq!(malformed.err(), Some("Browser preview target changed"));
 
@@ -881,7 +964,7 @@ fn child_window_routing_never_falls_back_to_parent_and_closes_with_owner() {
     let missing = route(
         &s,
         &json!({ "sessionID": backend.session, "target": child_target }),
-        Some(&backend),
+        &holder,
     );
     assert_eq!(missing.err(), Some("Browser preview target changed"));
 
@@ -899,7 +982,7 @@ fn child_window_routing_never_falls_back_to_parent_and_closes_with_owner() {
     let proxied_child = route(
         &s,
         &json!({ "sessionID": backend.session, "target": second_target }),
-        Some(&backend),
+        &holder,
     );
     assert_eq!(proxied_child.err(), Some("Browser preview target changed"));
 

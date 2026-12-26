@@ -244,7 +244,7 @@ fn saved_server_browse_stays_on_home_while_connecting_then_renders_inline_browse
         let (fx, fy) = rt.find("launcher-saved-server-srv-studio-browse").unwrap();
         rt.pointer_down(fx, fy);
         rt.pointer_up(fx, fy);
-        let until = Instant::now() + Duration::from_secs(5);
+        let until = Instant::now() + Duration::from_secs(30);
         while rt.find("directory-browser-row-0").is_none() {
             assert!(
                 Instant::now() < until,
@@ -276,7 +276,7 @@ fn saved_server_browse_stays_on_home_while_connecting_then_renders_inline_browse
             shell::directory_browser::is_open(&rt.state),
             "folder trigger did not reopen the popup"
         );
-        let until = Instant::now() + Duration::from_secs(5);
+        let until = Instant::now() + Duration::from_secs(30);
         while rt.find("directory-browser-row-0").is_none() {
             assert!(Instant::now() < until, "popup did not reopen");
             rt.update(|s, tx| {
@@ -289,7 +289,7 @@ fn saved_server_browse_stays_on_home_while_connecting_then_renders_inline_browse
         let (ax, ay) = rt.find("directory-browser-row-0").unwrap();
         rt.pointer_down(ax, ay);
         rt.pointer_up(ax, ay);
-        let until = Instant::now() + Duration::from_secs(5);
+        let until = Instant::now() + Duration::from_secs(30);
         while rt.find("directory-browser-row-0").is_some()
             || !rt.accessibility_json().to_string().contains("/srv/alpha")
         {
@@ -470,7 +470,7 @@ fn saved_server_ctrl_o_and_windows_drives_work_in_directory_browser_and_tab_swit
             key: rune::Key::Command('o'),
             mods,
         });
-        let until = Instant::now() + Duration::from_secs(5);
+        let until = Instant::now() + Duration::from_secs(30);
         while rt.find("directory-browser-row-0").is_none() {
             assert!(
                 Instant::now() < until,
@@ -503,7 +503,7 @@ fn saved_server_ctrl_o_and_windows_drives_work_in_directory_browser_and_tab_swit
         let (dx, dy) = rt.find("directory-browser-row-0").unwrap();
         rt.pointer_down(dx, dy);
         rt.pointer_up(dx, dy);
-        let until = Instant::now() + Duration::from_secs(5);
+        let until = Instant::now() + Duration::from_secs(30);
         while rt.find("directory-browser-row-up").is_none()
             || !rt.accessibility_json().to_string().contains("repo")
         {

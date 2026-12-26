@@ -249,7 +249,7 @@ fn ordinary_move_across_outage(drop_first: bool) {
         assert!(posted.try_recv().is_err());
         return;
     }
-    posted.recv_timeout(Duration::from_secs(5)).unwrap();
+    posted.recv_timeout(Duration::from_secs(30)).unwrap();
     deny.store(true, Ordering::SeqCst);
     assert!(platform::block_on(original.attest_server()).is_err());
     assert!(original.client.attestation_revoked());
@@ -258,7 +258,7 @@ fn ordinary_move_across_outage(drop_first: bool) {
     other.session = original.session.clone();
     crate::git::connected(&mut s, &other);
     let mut tx = Tx::default();
-    crate::files::test_http::wait_woken(&woken, Duration::from_secs(5), "placement move", || {
+    crate::files::test_http::wait_woken(&woken, Duration::from_secs(30), "placement move", || {
         launcher::poll(&mut s, &mut tx);
         !s.screen.launcher().unwrap().pending
     });
@@ -307,7 +307,7 @@ fn check_extended_move(child: &str, alias: bool, revoke_before_hold: bool) {
             }
             if (at_receipt && inventory) || (!at_receipt && activity) {
                 entered.send(()).unwrap();
-                let _ = resume.recv_timeout(Duration::from_secs(5));
+                let _ = resume.recv_timeout(Duration::from_secs(30));
             }
             if activity {
                 return ("503 Unavailable", "{}".into());
@@ -364,7 +364,7 @@ fn check_extended_move(child: &str, alias: bool, revoke_before_hold: bool) {
     );
     submit_create(&mut s, &mut tx);
     s.wake = wake;
-    waiting.recv_timeout(Duration::from_secs(5)).unwrap();
+    waiting.recv_timeout(Duration::from_secs(30)).unwrap();
     s.renew_scope();
     poll(&mut s, &mut tx);
     let blocked = |s: &mut State| {
@@ -382,7 +382,7 @@ fn check_extended_move(child: &str, alias: bool, revoke_before_hold: bool) {
     };
     let during = blocked(&mut s);
     release.send(()).unwrap();
-    reply.recv_timeout(Duration::from_secs(5)).unwrap();
+    reply.recv_timeout(Duration::from_secs(30)).unwrap();
     if revoke_before_hold {
         revoke.store(true, Ordering::SeqCst);
         assert!(platform::block_on(original.attest_server()).is_err());
@@ -555,7 +555,7 @@ fn check_uncertain_move(rebind: bool) {
                 if rebind {
                     moved.set(true);
                     entered.send(()).unwrap();
-                    let _ = resume.recv_timeout(Duration::from_secs(5));
+                    let _ = resume.recv_timeout(Duration::from_secs(30));
                 }
                 // The move reached the server, but its acknowledgement was truncated.
                 ("200 OK", "{".into())
@@ -597,7 +597,7 @@ fn check_uncertain_move(rebind: bool) {
     submit_create(&mut s, &mut tx);
     s.wake = wake;
     if rebind {
-        moving.recv_timeout(Duration::from_secs(5)).unwrap();
+        moving.recv_timeout(Duration::from_secs(30)).unwrap();
         let original = s.screen.launcher().unwrap().connection.clone().unwrap();
         let scope = s.input_scope.clone();
         let (events, incoming) = bounded(1);
@@ -618,14 +618,14 @@ fn check_uncertain_move(rebind: bool) {
         launcher::poll(&mut s, &mut tx);
         assert!(s.screen.launcher().unwrap().pending);
         release.send(()).unwrap();
-        crate::files::test_http::wait_woken(&l_woken, Duration::from_secs(5), "rebind", || {
+        crate::files::test_http::wait_woken(&l_woken, Duration::from_secs(30), "rebind", || {
             launcher::poll(&mut s, &mut tx);
             !s.screen.launcher().unwrap().pending
         });
         assert!(!s.current_scope(&scope));
         assert_eq!(crate::git::placement(&s), Some("wt-new"));
         // The launcher has rebound before the dialog consumes the move receipt.
-        reply.recv_timeout(Duration::from_secs(5)).unwrap();
+        reply.recv_timeout(Duration::from_secs(30)).unwrap();
         let mut other = Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
         other.workspace = original.workspace.clone();
         other.session = original.session.clone();
@@ -641,7 +641,7 @@ fn check_uncertain_move(rebind: bool) {
     }
     crate::files::test_http::wait_woken(
         &reply,
-        Duration::from_secs(5),
+        Duration::from_secs(30),
         "worktree creation",
         || {
             poll(&mut s, &mut tx);

@@ -92,7 +92,11 @@ pub(crate) fn reconcile_preview(s: &mut State) -> bool {
 }
 
 pub(in crate::chat) fn poll_in_view(s: &mut State) -> bool {
-    run_preview_pass(s, true)
+    let changed = run_preview_pass(s, true);
+    for slot in s.transcript_display.pictures.take_unusable() {
+        s.session_snapshots.forget_size(slot);
+    }
+    changed
 }
 
 pub(super) fn decode_full_res(
@@ -247,12 +251,13 @@ impl Pictures {
         let mut changed = false;
         self.access_tick = self.access_tick.wrapping_add(1);
         let tick = self.access_tick;
-        for entry in self.images.values_mut() {
+        for (key, entry) in &mut self.images {
             if entry_in_view(entry, view) {
                 entry.last_seen = tick;
             } else if entry.request.is_some() {
                 entry.request = None;
             }
+            let mut settled_now = false;
             if let Some(bytes) = entry
                 .request
                 .as_ref()
@@ -266,6 +271,7 @@ impl Pictures {
                 entry.frames = frames;
                 entry.settled = settled;
                 entry.image = image;
+                settled_now = settled;
                 changed = true;
             }
             if !entry.settled && entry.image.as_ref().is_some_and(Image::is_ready) {
@@ -279,9 +285,21 @@ impl Pictures {
                     entry.last_size = None;
                 } else if let Some(size) = decoded {
                     entry.last_size = Some(size);
+                    // The entry goes with its element: the size stays.
+                    self.sizes.note(key, Some(size));
                 }
                 entry.settled = true;
+                settled_now = true;
                 changed = true;
+            }
+            if settled_now
+                && entry
+                    .image
+                    .as_ref()
+                    .is_none_or(|image| image.error().is_some())
+            {
+                entry.last_size = None;
+                self.unusable.push(self.sizes.forget(key));
             }
         }
         if self.poll_preview_pending(reads, wake, view, stamp, epochs_ok, verify_item) {

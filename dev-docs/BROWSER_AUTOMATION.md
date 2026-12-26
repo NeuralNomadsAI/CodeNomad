@@ -2,9 +2,12 @@
 
 CodeNomad serves OpenCode's native browser tools (`tools.browser.*` and the built-in `browser` skill from `opencode.browser`) through the session's desktop web preview, including while its conversation is in the background. The backend checks the daemon's version before attaching the tools; the minimum is OpenCode 2.6.7 (`packages/server-rs/src/native_browser/attachment.rs`, `packages/server-rs/src/opencode/admission.rs`).
 
+Native automation instrumentation starts automatically. Do not configure a fixed CDP port or a manual WebView2 profile.
+
 ## Browser session instructions
 
-The server writes the instruction entry `codenomad.browser`, the preview's guide
+The server writes the instruction entry `codenomad.browser`, the short entry of the
+preview's guide
 ([`browser-guide.json`](../packages/server-rs/src/browser-guide.json)), while a
 preview can be driven (`preview_available`, `packages/server-rs/src/automation/mod.rs`)
 and where OpenCode has the instruction-entry routes: before the sends it makes or
@@ -12,8 +15,14 @@ forwards, and when a conversation of a folder it serves starts working, in an op
 project only while another running server advertises an automation bridge
 ([how it writes](AGENT_MEMORY.md#session-instruction-synchronization)). It writes
 it once per conversation and server run and never removes it, so a user's removal
-stands. A turn of OpenCode's TUI, of a subagent or of a schedule reads the guide
+stands. A turn of OpenCode's TUI, of a subagent or of a schedule reads the entry
 from its second model request.
+
+The entry starts with the one call that opens a page, so an agent asked for the
+preview neither loads the skill nor inspects windows first. Keep that call first
+and the entry within 600 characters: add notes to the guide's other parts, which
+[`tools.codenomad.help({topic: "browser"})`](AGENT_MEMORY.md#native-tool) answers
+in full ([`help/`](../packages/server-rs/src/help/mod.rs)).
 
 `tabs.list({})` returns an empty inventory until the session has a preview.
 `tabs.open({url, focus?})` creates the primary preview without selecting its project
@@ -23,26 +32,59 @@ without switching conversations; see
 [Preserving a live form across windows](#preserving-a-live-form-across-windows) for
 subsequent opens, `tabs.close` and child-window rules.
 
+`tabs.open({})` (or `url: "about:blank"`) opens the preview as the preview button does, in the
+tab of the last message. A page already there, docked or floating, is shown as it is, with the
+same `tabID` and `generation`. Otherwise it is the conversation's last address, else
+`http://localhost:3000`, and on another computer the page shown on the host. When that address
+does not load, the call succeeds and the returned page carries `loadError`.
+
 ## Integration and shared bridge
 
 Browser previews are an ordinary desktop feature and must work in user projects outside the CodeNomad source checkout.
 
 - Rune holds selected sessions, sessions with a live or pending preview, and sessions observed working in connected project tabs (`packages/rune-app/src/preview/native_browser_hold.rs`). A background turn can acquire a hold before it has a preview. After selection moves away, a session without a preview or live work retains its hold for up to 60 seconds after its last page command, then releases it; its attachment stays (below). At the 16-session cap, a non-idle hold needing a new slot can displace a session only if every hold for it is an idle Rune channel with no pending command or preview; without an eligible session the server rejects the new hold (`packages/server-rs/src/native_browser/mod.rs`, `packages/server-rs/src/native_browser/channel.rs`). Holds (`PUT/DELETE /api/native-browser/holds/:holdId`) renew every 15 seconds and expire after 45 seconds.
-- A hold naming the Rune preview channel (`X-CodeNomad-Preview-Channel: 1`) admits local UI requests and paired servers via the local relay. A hold without that header is served by the host's own window and requires the local-caller flag. The local gate checks the immediate peer is loopback and rejects a device cookie, `X-CodeNomad-Server-Request` or `Via` (`packages/server-rs/src/auth/mod.rs`). For channel polls and replies, the server checks the caller class, then resolves the channel by live hold UUID (`packages/server-rs/src/native_browser/channel.rs`, `packages/server-rs/src/native_browser/mod.rs`). Rune checks the owning window and exact backend binding before dispatching to the preview (`packages/rune-app/src/preview/native_browser_hold.rs`, `packages/rune-app/src/preview/native_browser_bridge/`).
-- `packages/server-rs/src/native_browser/` (`mod.rs`, `attachment.rs`, `tab.rs`, `channel.rs`) keeps one attachment per session across holding views. The attachment of a session that ran or had a preview outlives its last hold, so OpenCode keeps listing the browser to it between two turns. It closes when its place is needed (16 attachments per server, the longest without a view first), when its projects close, after 45 seconds without any hold on the server, or when it ends for any reason (OpenCode closes it for a deleted or moved session); it is opened again only for a new hold. A command arriving without a hold waits up to 5 seconds for one, then is refused. The attachment requires a server-local Location for all browser operations, including reads: a native `location.workspaceID` is rejected before checkout ownership lookup. The server verifies ownership with `worktrees::ownership::resolve_checked` and rechecks it before every command. Probes name verified owners so only their project occurrences can serve the session. Internal `rpc.experimental.browser.control` events stay on the server bus. Cancellation and attachment closure abort the server-side command wait. Commands already dispatched to the native view may take effect.
-- The server exposes the owned primary preview plus direct desktop child windows
+- **Previews across computers.** A preview opened from another computer, a phone or a browser is its own view of the address, through the relayed preview. The preview button sends `openPage: true` with `POST /api/previews` (and the relay's `preview-capabilities`): the server probes the host's own window for the conversation and previews the page it shows, when that page is direct and answers within 2 seconds; otherwise the requested `url`. The answer's `targetUrl` names the page. Restoring a preview or changing tabs keeps the address of that device. `Tab::refresh` lists the available pages: that of the tab [the last message came from](#following-the-user) first, then the preview displayed in front of the user on whichever computer, then the window the agent used last, then the host's. A relayed copy has no `evaluate`, selector wait, child windows or sign-ins.
+- A hold naming the Rune preview channel (`X-CodeNomad-Preview-Channel: 1`) admits local UI requests and paired servers via the local relay. A hold without that header requires the local-caller flag, and the server sends its commands to its native parent. Rune takes preview commands from its hold channels only. The local gate checks the immediate peer is loopback and rejects a device cookie, `X-CodeNomad-Server-Request` or `Via` (`packages/server-rs/src/auth/mod.rs`). For channel polls and replies, the server checks the caller class, then resolves the channel by live hold UUID (`packages/server-rs/src/native_browser/channel.rs`, `packages/server-rs/src/native_browser/mod.rs`). Rune checks the owning window and exact backend binding before dispatching to the preview (`packages/rune-app/src/preview/native_browser_hold.rs`, `packages/rune-app/src/preview/native_browser_bridge/`).
+- `packages/server-rs/src/native_browser/` (`mod.rs`, `attachment.rs`, `tab.rs`, `channel.rs`) keeps one attachment per session across holding views. The attachment of a session that ran or had a preview outlives its last hold, so OpenCode keeps listing the browser to it between two turns. It closes when its place is needed (16 attachments per server, the longest without a view first), when its projects close, after 45 seconds without any hold on the server, or when it ends for any reason (OpenCode closes it for a deleted or moved session); it is opened again only for a new hold. A command arriving without a hold waits up to 5 seconds for one, then is refused. The attachment requires a server-local Location for all browser operations, including reads: a native `location.workspaceID` is rejected before checkout ownership lookup. The server verifies ownership with `worktrees::ownership::resolve_checked` and rechecks it before every command. Probes name verified owners so only their project occurrences can serve the session. No tab owns the attachment: while one verified tab remains, it keeps its connection and the command in progress, and publishes the pages again. Internal `rpc.experimental.browser.control` events stay on the server bus. Cancellation and attachment closure abort the server-side command wait. Commands already dispatched to the native view may take effect.
+- The server exposes the primary preview of every tab holding the conversation, each
+  followed by its direct desktop child windows
   ([`tab.rs`](../packages/server-rs/src/native_browser/tab.rs),
   [`actions.rs`](../packages/server-rs/src/native_browser/tab/actions.rs); see
   [Preserving a live form across windows](#preserving-a-live-form-across-windows)).
   Probes and hold renewals report preview ownership separately from page
-  availability. When multiple windows own a preview, the server prefers an available
-  page, then an active preview, then the last window used by a browser command.
-  Opening a URL uses the chosen owner even when all previews are off-site. Inventory
+  availability. The first page, `focusedTabID` and the target of commands without a
+  `tabID` belong to the tab the last message came from, then to an active preview,
+  then to the last window used by a browser command. Commands without a `tabID` go
+  to that tab's main page, even while `focusedTabID` names one of its child windows.
+  A command with a `tabID` runs on that page or fails. `tabs.open` goes to the tab the last message came from when it
+  holds the conversation; otherwise it uses the chosen owner, even
+  when all previews are off-site, then the window that took the conversation last. It
+  fails while the window of the last message's tab does not answer.
+  Inventory
   publications and commands serialize per session (`PROBE = 5 s`, `COMMAND = 55 s`);
   different sessions can use different guests concurrently. Unsupported options and
   operations name a supported alternative where available.
 - The server gives `tools.codenomad.inspect`, `act` and `screenshot` over `client-mcp` while a preview can be driven (`packages/server-rs/src/automation/developer/tools.rs`, definitions in `developer/tools.json`): the three are listed together. `preview_available` holds for the desktop server (`--desktop-daemon`), for a child backend started with `CODENOMAD_NATIVE_PARENT=1`, and for any other server once a window has attached.
-- Developer inspection ranks the windows attached to the server by the invoking session's presence: visible, open in another tab or listed in the local launcher, elsewhere, then unknown, with remote windows after all of these. `inspect({targets:true})` lists eligible windows; `inspect({target})` selects an exact returned identifier. A plain inspection keeps its selected window. Presence ranks discovery; actions use the invoking session's inspection pin for the exact window, run and document (`packages/server-rs/src/automation/developer.rs`). Document changes require a fresh inspection; a lost window requires a new selection.
+- Developer inspection takes a window on the tab [the last message came from](#following-the-user) first, then ranks the windows attached to the server by the invoking session's presence: visible, open in another tab or listed in the local launcher, elsewhere, then unknown, with remote windows after all of these. `inspect({targets:true})` lists eligible windows; `inspect({target})` selects an exact returned identifier. A plain inspection keeps its selected window. Presence ranks discovery; actions use the invoking session's inspection pin for the exact window, run and document (`packages/server-rs/src/automation/developer.rs`). Document changes require a fresh inspection; a lost window requires a new selection.
+
+## Following the user
+
+The agent works in the tab the user last wrote from. For each conversation, the server
+keeps the workspace UUID of the tab whose prompt, slash command or shell line was
+accepted on `/workspaces/{id}/instance`
+(`packages/server-rs/src/last_tab.rs`), in memory, for 128 conversations. Each tab of
+each device owns its workspace ([Projects and tabs](PROJECTS.md)). Messages the server
+or OpenCode send by themselves take other paths and leave it as it is.
+
+That tab orders the choices above: its page comes first, and `tabs.open` goes to it.
+Without it, or while it holds no preview lease, they keep their usual order. A command
+reads it when it starts, and a `tabID` keeps naming its own tab's page. While that tab
+has no page, the agent can still list and use the page of another tab.
+
+In `developer.targets`, a window showing the conversation carries the tab's
+`workspaceId`. When the conversation moves to another tab, its inspection is
+forgotten, so `act` and `screenshot` answer `inspect-required`; an
+`inspect({target})` made afterwards stands until the next move.
 
 Each running server registers itself in `automation-bridges/`, one file per server with its loopback address and a per-process 256-bit token, removed on graceful shutdown; `plugins: false` marks one that installs no plugin in OpenCode, and servers read it to see each other (`packages/server-rs/src/automation/registry.rs`).
 
@@ -52,7 +94,7 @@ Native instrumentation prepares the current Rune desktop process at startup in `
 
 - Rune drives its own native windows directly through `AutomationCompositor` / `LiveChannel` (`rune_theme_codenomad::automation`) without opening a debugging port. It serves `developer.targets`, `developer.status`, `developer.execute`, `developer.restartScope`, and `developer.reconnect` through `packages/server-rs/src/automation/developer.rs`, cohabiting under `automation-bridges/`.
 - Each window long-polls `/api/native-developer/channel?window=<runId>` on its own PC's desktop server and on every other computer's server it is connected to, over that connection's own transport: the local relay for a saved server, or a direct paired HTTPS connection (`platform/automation/http_channel.rs`, `crates/codenomad-client/src/native_developer.rs`). The local listener requires a signed-in session and the remote gate a paired device. Remote attachments add `computer=<name>`, share the scope `rune:remote` and a `runId` per process. They cover the selected server, the home server and each open project tab's server, except those waiting for a sign-in, and stay while a server is unreachable. When a connection to the same server is replaced, the old one finishes its current poll and runs the command it returns; replies use the current connection. A server that refuses the route is asked again at most every ten seconds.
-- `packages/server-rs/src/automation/developer/windows.rs` keeps one channel per `runId` (queue, liveness and pending commands). `developer.targets` merges every attached window, the server PC's own first; rows from another computer carry `remote: true` and `computer`, and its inspections name that computer. A command goes to the window whose `runId` it names. Without an explicit choice, any window of the server's PC wins over a remote one, whatever its presence; equally ranked windows of different runs return `ambiguous-target`. Commands carry their remaining time (`timeoutMs`), so clocks may differ between computers. A reply upload may use all of it; if it fails or exceeds 16 MiB, the window posts a short error instead.
+- `packages/server-rs/src/automation/developer/windows.rs` keeps one channel per `runId` (queue, liveness and pending commands). `developer.targets` merges every attached window, the server PC's own first; rows from another computer carry `remote: true` and `computer`, and its inspections name that computer. A command goes to the window whose `runId` it names. Without an explicit choice, a window on the tab [the last message came from](#following-the-user) comes first, then any window of the server's PC wins over a remote one, whatever its presence; equally ranked windows of different runs return `ambiguous-target`. Commands carry their remaining time (`timeoutMs`), so clocks may differ between computers. A reply upload may use all of it; if it fails or exceeds 16 MiB, the window posts a short error instead.
 - Rune registers `main`, Settings (`settings`) and Developer Tools (`developer-tools`) when ready and removes each on close (`platform/automation/windows.rs`). Each row carries an exact target identifier, a title in the opening locale and `state: "open"`. Hiding or minimizing a window keeps the same incarnation; reopening after close issues a new one. On Wayland, a hidden Settings window whose native surface Rune has destroyed is unavailable until it is shown again. The native default is `main`, also the target for relaunch. Inspect an exact target before using its refs or taking a screenshot; an explicit target on the Rust bridge must match the inspection receipt for those operations.
 - Rune services window automation on the window thread's app wake, including when the OS withholds redraws (`SNAPSHOT_WAIT_TIMEOUT = 600 ms`, `COVERED_DRAW_RETRY_BUDGET = 1500 ms`, `LIVE_ACTION_TIMEOUT = 2500 ms`, `SCREENSHOT_TIMEOUT = 10 s`). Inspection and gestures use the window's live layout; captures render that layout at the last nonzero size and scale. Inspection preserves native focus. Automated gestures run the same application commands and confirmations as user input, including window controls and opening Settings. After opening Settings, use `inspect({targets:true})` then `inspect({target})` for the `settings` window; select `main` again after closing. Pointer actions respect overlays. OS popup menus and file dialogs require a native presenter.
 - Runtime diagnostics retain the latest 32 entries in memory (512 characters per entry in `platform/automation/mod.rs`), exposed via `developer.status` and `codenomad.inspect`.
@@ -71,7 +113,7 @@ For agent Back and Forward, `preview/native_browser_bridge/traversal.rs` capture
 
 WebKit can move its cursor before the page cancels a traversal. Each preview registers `crates/codenomad-desktop-webview/src/webkit_history.js` at document start in every frame, keeping its isolated world alive through the view's user content controller. Within a document, confirmation also requires a fresh trusted `popstate` from the main frame or a same-origin child, counted in the same top document. A different document requires successful native load completion.
 
-Rune serves `browser.probe` and `browser.execute` on a request channel per hold (`packages/rune-app/src/preview/native_browser_hold.rs` → `native_browser_bridge/`; window inbox `CAPACITY = 32`, 55-second command deadline). A saved server's conversation polls through the relay. The agent's location view maps the current preview's capability to its logical site and withholds other content addresses on that origin or on any `*.preview.localhost` origin (`Site::logical` in `packages/rune-app/src/preview/bridge.rs`). A proxied view that leaves its site reports no target until it returns. `open` and `navigate` wait for the capability before loading. Snapshots and page operations use the exact owned preview registration. Desktop adapters can take snapshots and run supported page operations on the retained guest while it is hidden. WebView2 also supports background diagnostics. Rune prompts the agent to show the preview if hidden input or capture is refused. Never grant guest pages application or native capabilities through this channel.
+Rune serves `browser.probe` and `browser.execute` on a request channel per hold (`packages/rune-app/src/preview/native_browser_hold.rs` → `native_browser_bridge/`; window inbox `CAPACITY = 32`, 55-second command deadline). A command acts on the page of the tab whose hold received it, floating or docked, and fails when that page cannot serve it. A saved server's conversation polls through the relay. The agent's location view maps the current preview's capability to its logical site and withholds other content addresses on that origin or on any `*.preview.localhost` origin (`Site::logical` in `packages/rune-app/src/preview/bridge.rs`). A proxied view that leaves its site reports no target until it returns. `open` and `navigate` wait for the capability before loading. Snapshots and page operations use the exact owned preview registration. Desktop adapters can take snapshots and run supported page operations on the retained guest while it is hidden. WebView2 also supports background diagnostics. Rune prompts the agent to show the preview if hidden input or capture is refused. Never grant guest pages application or native capabilities through this channel.
 
 On Windows WebView2, `browser.evaluate({ tabID, script, ref? })` accepts an expression or a statement body with `return` and `await` in a direct session preview. Capability-backed previews refuse evaluation to keep their internal loading addresses private. With a snapshot `ref`, pass a function that receives the element. `frameID` is unsupported; omit it for the main frame or use a live element ref. The closed `PageOp::Evaluate` uses `Runtime.evaluate` in the main document and `DOM.resolveNode` / `Runtime.callFunctionOn` for an element, under the same preview lease and document checks as other page actions. It awaits promises and returns a JSON value: `undefined` becomes `null`, and unpaired UTF-16 surrogates in string values become U+FFFD. Scripts run with page-level browser permissions and `userGesture: false`; server files use the separately authorized upload path. Source is limited to 100,000 UTF-16 code units, JSON results to 100 KiB, and exception detail to 800 characters.
 
@@ -115,13 +157,13 @@ and its transfers (`packages/server-rs/src/previews/remote.rs`,
 `packages/server-rs/src/auth/mod.rs`).
 `DELETE /api/backends/:id/preview-capabilities/:capability` revokes one capability
 and its HTTP/WS transfers. Collection `DELETE /api/backends/:id/preview-capabilities`
-is local-only and detaches the generation's previews across listeners. Both
+detaches the generation's previews across listeners. Both
 operations require its current authority header (`packages/server-rs/src/previews/remote.rs`).
 Retargeting, removal, Forget, observed identity change and
 backend shutdown also revoke transfers. Remote token deletion is best-effort
 under that original generation.
 
-`packages/rune-app/src/preview/` (`mod.rs`, `native.rs`, `web.rs`, `owners.rs`) uses the owning client's capability API for remote
+`packages/rune-app/src/preview/` (`mod.rs`, `native.rs`, `web.rs`) uses the owning client's capability API for remote
 projects. Same-application navigation reuses its capability; changing application
 origins creates a replacement. The preview separates the loaded source from
 the displayed application address and maps native history entries before storing
@@ -247,11 +289,11 @@ Linux requires an X11 parent handle, including under XWayland. Rune passes a nat
 - `crates/codenomad-desktop-webview/` (`lib.rs`, `policy.rs`, `storage.rs`, `windows_impl.rs`, `macos_impl.rs`, `linux_impl.rs`, `android_impl.rs`) owns native child WebView creation, parent-window attachment (`Win32`, `AppKit`, `X11`, Android JNI), geometry, visibility, closure, cookie seeding for SideCars, isolated storage and mandatory navigation/permission/download protections. WKWebView saves downloads (including `Content-Disposition: attachment` responses) in `~/Downloads` under `policy::download_destination`: one safe file name, a ` (n)` suffix instead of overwriting, never opened. WebView2 and WebKitGTK keep their own destinations; WebKitGTK refuses to overwrite.
 - Native views follow the preview bounds and hide whenever overlays or modals occlude the preview (`packages/rune-app/src/shell/shortcuts.rs` `occludes_preview`). A session switching out of the preview slot keeps the same hidden native guest (`packages/rune-app/src/preview/native_browser_views.rs`); showing it applies the latest bounds before revealing the retained document. On Android, Rune opens allowed new-window URLs in the system browser (`packages/rune-app/src/preview/mod.rs`).
 - **Floating window** ([`detached.rs`](../packages/rune-app/src/preview/detached.rs))
-  moves one session's preview into a shared-state window owned by the main window
+  moves one tab's page into a shared-state window owned by the main window
   (Win32 owner, X11 `transient_for`; independent on macOS), leaving the conversation
-  in the main window. The floating guest serves its session's hold through the owning
-  tab's connection, including when minimized. Another tab takes it only via the
-  revision-checked **Open here** (which closes the window); **Go to tab** raises it.
+  in the main window. The floating guest serves its conversation's hold through its
+  tab's connection, including when minimized. The application has one floating window:
+  floating another page first docks this one back into its tab.
   **Dock in conversation** or the header's preview button docks it back (returning an
   inactive session to its parked slot). One window (`keep_running`) serves the run,
   so hiding keeps it open. The [floating toolbar](../packages/rune-app/src/preview/detached/view.rs)
@@ -263,23 +305,25 @@ Linux requires an X11 parent handle, including under XWayland. Rune passes a nat
 - `ViewKind::WebPreview` (`browser/shared-v1`) and `ViewKind::SideCar` (`sidecars/shared-v1`) use separate stores scoped to the `(profile, configIdentity)` pair on Windows/Linux and on macOS with WebKit's identified-store API (macOS 14+; `crates/codenomad-desktop-webview/src/storage.rs`). Without that API, previews use WebKit's default persistent store and SideCars use a nonpersistent store (`crates/codenomad-desktop-webview/src/macos_impl.rs`).
 - Rune's Web preview (`packages/rune-app/src/preview/web.rs`, `web/bridge.rs`) accepts messages only from the active guest's window proxy, issued proxy path and expected origin (`null` on the application host or the exact `http://<capability>.preview.localhost:<port>` origin), restricting guest navigation with `frame-src`. Address and history retain logical site URLs.
 - Native WebViews read Comment mode selections with a fixed main-frame program in an isolated world (`packages/rune-app/src/preview/comment.rs`, `crates/codenomad-desktop-webview/src/lib.rs`). For WebAssembly previews the proxy injects the comment handler into the guest page (`packages/server-rs/src/previews/rewrite.rs`, `packages/server-rs/src/previews/runtime.html`); Rune checks the active guest's window, expected origin, issued proxy base and current document ID before accepting its messages (`packages/rune-app/src/preview/web/bridge.rs`). Confirmed comments enter the current conversation's draft.
-- `packages/rune-app/src/preview/owners.rs` coordinates ownership across tabs within each desktop window, allowing at most one primary native preview per session in that window (plus its direct floating child windows). Closing the owning tab or window releases the preview and its child windows.
+- A loopback link in a conversation or a Direct thread of a project on another computer opens in the conversation's preview (`open_host_link` in `packages/rune-app/src/preview/session.rs`).
+- A preview page belongs to the tab it was opened in (`PreviewKey` in [`state.rs`](../packages/rune-app/src/preview/state.rs)): two tabs on one conversation each have their page, address, viewport and history, each with its own primary preview and direct child windows. A tab without a page starts at the conversation's last address. Closing a tab closes its pages and their child windows; deleting the conversation closes it in every tab of its server.
 
-### The preview owner during blank-session cleanup
+### Which pages a deleted conversation closes
 
 Two servers can each list a conversation with the same ID. After
-[cleanup succeeds](SESSION_RECOVERY.md#blank-session-cleanup), compare
-the [owner's tab key](../packages/rune-app/src/preview/owners.rs) with
-the tabs on the server that confirmed deletion.
-
-In the [Scrub Sessions fixture](../packages/rune-app/src/shell/blank_cleanup/tests/confirm_and_sweep.rs),
-both rows disappear. The preview for `ses_blank_2` closes with its session;
-the other tab keeps the preview for `ses_blank_1`. The
+[cleanup succeeds](SESSION_RECOVERY.md#blank-session-cleanup), the
 [catalogue handler](../packages/rune-app/src/preview/session.rs) releases
 the [native hold](../packages/rune-app/src/preview/native_browser_hold.rs)
-by connection and closes a live page only for its owning tab. The
+by connection and closes the pages recorded for the server that confirmed
+deletion, in every tab. A page without a recorded server follows its tab: it
+closes for the reporting tab, or, for a deletion from the server itself, for a
+tab using that server.
+
+In the [Scrub Sessions fixture](../packages/rune-app/src/shell/blank_cleanup/tests/confirm_and_sweep.rs),
+both rows disappear. The page of `ses_blank_2` closes with its session;
+the other tab keeps the page of `ses_blank_1`. The
 [parked preview fixture](../packages/rune-app/src/preview/tests/ownership_and_proxy.rs)
-delivers the same deletion first to another tab, then to the owner.
+delivers the same deletion first to another tab, then to the page's tab.
 
 ### A deletion arrives after switching servers
 
@@ -290,11 +334,11 @@ keeps the backend that performed the write. If a project switch
 look for the [catalogue event](../packages/rune-app/src/workspace/state/idle_markers/hints.rs).
 A [reader event](../packages/rune-app/src/chat/transport.rs)
 captures its [source](../crates/codenomad-client/src/http/mod.rs) when the
-stream starts. Both compare that source with the [owner's tab](../packages/rune-app/src/workspace/state/cleanup.rs)
+stream starts. Both compare that source with the [tab's connection](../packages/rune-app/src/workspace/state/cleanup.rs)
 before closing an open preview.
 
 In the [late event fixture](../packages/rune-app/src/workspace/state/tests/drafts/recovery.rs),
-the second tab owns `ses_copy` when the first tab's deletion arrives.
+the second tab has a page of `ses_copy` when the first tab's deletion arrives.
 The page closes on the original connection and stays open on another
 server. Check [browser holds](../packages/rune-app/src/preview/native_browser_hold/tests.rs)
 separately: two connections can share a URL before their identities are
@@ -315,7 +359,7 @@ With startup restoration enabled, open a page in conversation A and choose
 captures the outgoing tab. [Quitting](../packages/rune-app/src/lifecycle.rs)
 captures the active tab before releasing the pages. Each
 [capture](../packages/rune-app/src/workspace/state/panel_state.rs) asks whether
-the tab [owns an open preview](../packages/rune-app/src/preview/mod.rs) for
+the tab [has an open preview](../packages/rune-app/src/preview/mod.rs) for
 its selected conversation. A can [stay live while B is selected](../packages/rune-app/src/preview/detached/authority.rs).
 The [address and history](#a-closed-preview-reopens-at-an-unexpected-address)
 are saved separately.
@@ -336,12 +380,11 @@ Visit `/a` and `/a/next` on A, close the preview, then open a session
 with the same ID on B. B starts at the default URL. After saving and
 restarting A on another port, A can still go Back to `/a`.
 
-- **In memory**, [opening the page](../packages/rune-app/src/preview/session.rs)
-  first resolves the owner. A change of server releases the old guest and
-  proxy, then [retains logical navigation](../packages/rune-app/src/preview/history.rs)
-  separately. The [transfer fixture](../packages/rune-app/src/preview/tests/server_history.rs)
-  keeps A's page until **Open here** supplies the owner's revision. A
-  deletion can remove A's saved list while B owns the page.
+- **In memory**, a change of server in a tab
+  [releases the old guest and proxy](../packages/rune-app/src/preview/session.rs),
+  then [retains logical navigation](../packages/rune-app/src/preview/history.rs)
+  separately. A second tab on B leaves A's page and history alone. A
+  deletion can remove A's saved list while a page of B stays open.
 - **At restart**, the [storage key](../packages/rune-app/src/preview/persistence.rs)
   combines the server identity, saved-server route and session ID. The
   [route](../crates/codenomad-client/src/http/mod.rs) excludes the host's
@@ -357,9 +400,9 @@ restarting A on another port, A can still go Back to `/a`.
 ### The page returns now but opens elsewhere after restart
 
 Close and reopen the preview in one tab. This can use the
-[session entry](../packages/rune-app/src/preview/session.rs).
-Closing the owning tab instead [evicts that entry](../packages/rune-app/src/preview/tests/ownership_and_proxy.rs)
-unless [another tab still has the preview selected](../packages/rune-app/src/preview/tests/lifecycle.rs).
+[tab's page entry](../packages/rune-app/src/preview/session.rs). The history of
+each page, open or closed, [outlives its tab](../packages/rune-app/src/preview/tests/lifecycle.rs).
+Each conversation has one saved entry, written by the tab that navigated last.
 Before restarting, compare the history revision with `saved_preview_history`
 and `attempted_preview_history` in the
 [window writer](../packages/rune-app/src/workspace/persistence/preview_history.rs).
@@ -431,21 +474,21 @@ page's `tabID` from `tabs.list({})`. Which actions keep this form alive?
    `tabID`s and leases survive (`View::same_target_class`), and failed transfers keep
    the old parent. Re-docking hides the window and returns the live guest to its tab
    (or parked slot). Closing the detached window closes the primary and its
-   children and releases ownership.
+   children.
 
-[**Open here**](../packages/rune-app/src/preview/session.rs) transfers
-ownership to the requesting tab. If the preview was detached, the transfer
-closes the floating guest and its children and opens a docked preview.
-On the same server, an already docked direct preview can keep the live
-form and its children. A [proxy](../packages/rune-app/src/preview/state.rs)
+Another tab on the same conversation opens
+[its own page](../packages/rune-app/src/preview/session.rs) and leaves this
+form alone. A [proxy](../packages/rune-app/src/preview/state.rs)
 needs the same connection to reuse its content address.
 [Changing servers](#a-closed-preview-reopens-at-an-unexpected-address)
 closes that page and selects the destination server's history.
 
 **`tabID`, invalidation and isolation.**
 [`Tab::refresh`](../packages/server-rs/src/native_browser/tab.rs) mints `tab_<uuid>`
-per `(window, opener registration, child registration)` until registration or window
-changes; each child keeps its own witness, generation, refs, uploads and diagnostics.
+per `(opener registration, registration)`; each page keeps its own witness, generation,
+refs, uploads and diagnostics. A page whose window does not answer leaves the list and
+keeps its ID (sixteen at most), which it takes back when the window, or the reconnected
+tab, reports the same registration. IDs live as long as the session's attachment.
 Manual close, `window.close()`, `tabs.close({tabID})`, `set_site` (proxied), or
 closing the owning tab or detached window drops the child and its `tabID`: stale
 `tabID`s and targets fail in `Tab::run` and `route`

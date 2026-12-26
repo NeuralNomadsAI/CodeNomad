@@ -1,5 +1,5 @@
-//! Docked guests keep their renderer when another conversation occupies the preview slot.
-use super::{PlatformHost, PreviewHost, SessionPreview, ViewKind};
+//! Docked guests keep their renderer when another page occupies the preview slot.
+use super::{PlatformHost, PreviewHost, PreviewKey, SessionPreview, ViewKind};
 use crate::State;
 use rune::Tx;
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -10,26 +10,26 @@ pub(super) const MAX_PARKED_VIEWS: usize = 4;
 /// Bounded-recency store of parked native preview hosts (`order` is LRU at front, MRU at back).
 #[derive(Default)]
 pub(super) struct ParkedViews {
-    hosts: HashMap<String, PlatformHost>,
-    order: VecDeque<String>,
+    hosts: HashMap<PreviewKey, PlatformHost>,
+    order: VecDeque<PreviewKey>,
     /// Set while `native_browser_bridge::poll` has temporarily extracted `Bridge` from `State`.
     eviction_suspended: bool,
     /// One returning guest can wait behind a full set of busy agent views.
-    returned: Option<String>,
+    returned: Option<PreviewKey>,
 }
 
 impl ParkedViews {
-    pub(super) fn get(&self, session: &str) -> Option<&PlatformHost> {
-        self.hosts.get(session)
+    pub(super) fn get(&self, page: &PreviewKey) -> Option<&PlatformHost> {
+        self.hosts.get(page)
     }
 
-    pub(super) fn get_mut(&mut self, session: &str) -> Option<&mut PlatformHost> {
-        self.hosts.get_mut(session)
+    pub(super) fn get_mut(&mut self, page: &PreviewKey) -> Option<&mut PlatformHost> {
+        self.hosts.get_mut(page)
     }
 
     #[cfg(test)]
-    pub(super) fn contains_key(&self, session: &str) -> bool {
-        self.hosts.contains_key(session)
+    pub(super) fn contains_key(&self, page: &PreviewKey) -> bool {
+        self.hosts.contains_key(page)
     }
 
     pub(super) fn len(&self) -> usize {
@@ -41,11 +41,11 @@ impl ParkedViews {
         self.hosts.is_empty()
     }
 
-    pub(super) fn keys(&self) -> impl Iterator<Item = &String> {
+    pub(super) fn keys(&self) -> impl Iterator<Item = &PreviewKey> {
         self.hosts.keys()
     }
 
-    pub(super) fn iter_mut(&mut self) -> impl Iterator<Item = (&String, &mut PlatformHost)> {
+    pub(super) fn iter_mut(&mut self) -> impl Iterator<Item = (&PreviewKey, &mut PlatformHost)> {
         self.hosts.iter_mut()
     }
 
@@ -57,49 +57,49 @@ impl ParkedViews {
         self.eviction_suspended
     }
 
-    pub(super) fn insert(&mut self, session: String, host: PlatformHost) {
+    pub(super) fn insert(&mut self, page: PreviewKey, host: PlatformHost) {
         self.returned = None;
-        self.remove_from_order(&session);
+        self.remove_from_order(&page);
         // Dropping any replaced PlatformHost runs PlatformHost::drop -> close() once.
-        drop(self.hosts.insert(session.clone(), host));
-        self.order.push_back(session);
+        drop(self.hosts.insert(page.clone(), host));
+        self.order.push_back(page);
     }
 
-    pub(super) fn redock(&mut self, session: String, host: PlatformHost) {
-        self.insert(session, host);
+    pub(super) fn redock(&mut self, page: PreviewKey, host: PlatformHost) {
+        self.insert(page, host);
         if self.len() > MAX_PARKED_VIEWS {
             self.returned = self.order.back().cloned();
         }
     }
 
-    pub(super) fn touch(&mut self, session: &str) {
-        if self.hosts.contains_key(session) {
-            self.remove_from_order(session);
-            self.order.push_back(session.to_owned());
+    pub(super) fn touch(&mut self, page: &PreviewKey) {
+        if self.hosts.contains_key(page) {
+            self.remove_from_order(page);
+            self.order.push_back(page.clone());
         }
     }
 
-    pub(super) fn ensure_slot(&mut self, session: &str) -> &mut PlatformHost {
-        if !self.hosts.contains_key(session) {
+    pub(super) fn ensure_slot(&mut self, page: &PreviewKey) -> &mut PlatformHost {
+        if !self.hosts.contains_key(page) {
             self.returned = None;
         }
-        self.remove_from_order(session);
-        self.order.push_back(session.to_owned());
-        self.hosts.entry(session.to_owned()).or_default()
+        self.remove_from_order(page);
+        self.order.push_back(page.clone());
+        self.hosts.entry(page.clone()).or_default()
     }
 
-    pub(super) fn remove(&mut self, session: &str) -> Option<PlatformHost> {
-        self.remove_from_order(session);
-        let host = self.hosts.remove(session);
-        if self.len() <= MAX_PARKED_VIEWS || self.returned.as_deref() == Some(session) {
+    pub(super) fn remove(&mut self, page: &PreviewKey) -> Option<PlatformHost> {
+        self.remove_from_order(page);
+        let host = self.hosts.remove(page);
+        if self.len() <= MAX_PARKED_VIEWS || self.returned.as_ref() == Some(page) {
             self.returned = None;
         }
         host
     }
 
-    pub(super) fn close_and_remove(&mut self, session: &str) -> bool {
+    pub(super) fn close_and_remove(&mut self, page: &PreviewKey) -> bool {
         // Dropping the removed PlatformHost invokes PlatformHost::drop -> close() once.
-        self.remove(session).is_some()
+        self.remove(page).is_some()
     }
 
     pub(super) fn clear(&mut self) {
@@ -109,13 +109,17 @@ impl ParkedViews {
         self.hosts.clear();
     }
 
-    fn remove_from_order(&mut self, session: &str) {
-        if let Some(pos) = self.order.iter().position(|id| id == session) {
+    fn remove_from_order(&mut self, page: &PreviewKey) {
+        if let Some(pos) = self.order.iter().position(|id| id == page) {
             self.order.remove(pos);
         }
     }
 
-    fn evict_lru(&mut self, max_len: usize, is_protected: impl Fn(&str) -> bool) -> Vec<String> {
+    fn evict_lru(
+        &mut self,
+        max_len: usize,
+        is_protected: impl Fn(&PreviewKey) -> bool,
+    ) -> Vec<PreviewKey> {
         let mut evicted = Vec::new();
         while self.hosts.len() > max_len {
             let Some(pos) = self
@@ -125,12 +129,12 @@ impl ParkedViews {
             else {
                 break;
             };
-            let Some(session) = self.order.remove(pos) else {
+            let Some(page) = self.order.remove(pos) else {
                 break;
             };
             // Dropping the evicted PlatformHost invokes PlatformHost::drop -> close() once.
-            drop(self.hosts.remove(&session));
-            evicted.push(session);
+            drop(self.hosts.remove(&page));
+            evicted.push(page);
         }
         if self.len() <= max_len {
             self.returned = None;
@@ -140,39 +144,39 @@ impl ParkedViews {
 
     #[cfg(test)]
     pub(super) fn order(&self) -> Vec<&str> {
-        self.order.iter().map(String::as_str).collect()
+        self.order.iter().map(|id| id.session.as_str()).collect()
     }
 }
 
-fn is_eviction_protected(s: &State, session: &str) -> bool {
+fn is_eviction_protected(s: &State, page: &PreviewKey) -> bool {
     s.preview
         .native_browser_bridge
         .as_ref()
-        .is_some_and(|bridge| bridge.holds_session(session))
-        || s.preview.native_browser_hold.has_recent_activity(session)
-        || s.preview.proxy_flights.contains_key(session)
+        .is_some_and(|bridge| bridge.holds_page(page))
+        || s.preview.native_browser_hold.has_recent_activity(page)
+        || s.preview.proxy_flights.contains_key(page)
 }
 
-fn evict_overflow(s: &mut State, exempt: Option<&str>) -> bool {
+fn evict_overflow(s: &mut State, exempt: Option<&PreviewKey>) -> bool {
     if s.preview.parked.is_eviction_suspended() || s.preview.parked.len() <= MAX_PARKED_VIEWS {
         return false;
     }
-    let protected: HashSet<String> = s
+    let protected: HashSet<PreviewKey> = s
         .preview
         .parked
         .keys()
-        .filter(|session| exempt == Some(session.as_str()) || is_eviction_protected(s, session))
+        .filter(|page| exempt == Some(*page) || is_eviction_protected(s, page))
         .cloned()
         .collect();
     let evicted = s
         .preview
         .parked
-        .evict_lru(MAX_PARKED_VIEWS, |session| protected.contains(session));
+        .evict_lru(MAX_PARKED_VIEWS, |page| protected.contains(page));
     if evicted.is_empty() {
         return false;
     }
-    for session in evicted {
-        if let Some(entry) = s.preview.sessions.get_mut(&session) {
+    for page in evicted {
+        if let Some(entry) = s.preview.sessions.get_mut(&page) {
             entry.loading = false;
             entry.native_can_back = false;
             entry.native_can_forward = false;
@@ -187,52 +191,50 @@ pub(super) fn reap(s: &mut State) -> bool {
 }
 
 /// A claim can outlive a renderer error so the UI can still show it.
-pub(super) fn retains_target(s: &State, session: &str) -> bool {
-    if s.preview.proxy_flights.contains_key(session) {
+pub(super) fn retains_target(s: &State, page: &PreviewKey) -> bool {
+    if s.preview.proxy_flights.contains_key(page) {
         return true;
     }
-    if let Some(detached) = s
-        .preview
-        .detached
-        .as_ref()
-        .filter(|d| d.session_id == session)
-    {
+    if let Some(detached) = s.preview.detached.as_ref().filter(|d| d.page == *page) {
         return detached.platform.is_native_active()
             || detached.waiting_for_window()
                 && s.preview
                     .sessions
-                    .get(session)
+                    .get(page)
                     .is_some_and(SessionPreview::can_navigate_resolved);
     }
-    platform(s, session).is_some_and(PlatformHost::is_native_active)
+    platform(s, page).is_some_and(PlatformHost::is_native_active)
 }
 
-pub(super) fn platform<'a>(s: &'a State, session: &str) -> Option<&'a PlatformHost> {
-    if s.preview.is_target(ViewKind::WebPreview, session) {
+pub(super) fn platform<'a>(s: &'a State, page: &PreviewKey) -> Option<&'a PlatformHost> {
+    if s.preview.is_target(ViewKind::WebPreview, page) {
         Some(&s.preview.platform)
     } else {
-        s.preview.parked.get(session)
+        s.preview.parked.get(page)
     }
 }
 
-pub(super) fn platform_mut<'a>(s: &'a mut State, session: &str) -> Option<&'a mut PlatformHost> {
-    if s.preview.is_target(ViewKind::WebPreview, session) {
+pub(super) fn platform_mut<'a>(
+    s: &'a mut State,
+    page: &PreviewKey,
+) -> Option<&'a mut PlatformHost> {
+    if s.preview.is_target(ViewKind::WebPreview, page) {
         Some(&mut s.preview.platform)
     } else {
-        s.preview.parked.touch(session);
-        s.preview.parked.get_mut(session)
+        s.preview.parked.touch(page);
+        s.preview.parked.get_mut(page)
     }
 }
 
-/// Move the host, not the page, between the visible slot and its session's parked slot.
-pub(super) fn select(s: &mut State, kind: ViewKind, id: &str) {
+/// Move the host, not the page, between the visible slot and the page's parked slot.
+pub(super) fn select(s: &mut State, kind: ViewKind, id: &PreviewKey) {
     if s.preview.is_target(kind, id) {
         return;
     }
-    if let Some((ViewKind::WebPreview, session)) = s.preview.platform.active_key().cloned() {
+    if let Some((ViewKind::WebPreview, page)) = s.preview.platform.active_key().cloned() {
         s.preview.platform.hide();
         let host = std::mem::take(&mut s.preview.platform);
-        s.preview.parked.insert(session, host);
+        s.preview.parked.insert(page, host);
     }
     if kind == ViewKind::WebPreview
         && let Some(host) = s.preview.parked.remove(id)
@@ -242,35 +244,35 @@ pub(super) fn select(s: &mut State, kind: ViewKind, id: &str) {
     evict_overflow(s, None);
 }
 
-pub(super) fn prepare(s: &mut State, session: &str) {
-    if s.preview.is_target(ViewKind::WebPreview, session) {
+pub(super) fn prepare(s: &mut State, page: &PreviewKey) {
+    if s.preview.is_target(ViewKind::WebPreview, page) {
         let preset = s
             .preview
             .sessions
-            .get(session)
+            .get(page)
             .map(|entry| entry.viewport)
             .unwrap_or_default();
         s.preview.platform.ensure_hidden_bounds(preset);
     } else {
-        s.preview.parked.ensure_slot(session);
-        evict_overflow(s, Some(session));
-        sync(s, session);
+        s.preview.parked.ensure_slot(page);
+        evict_overflow(s, Some(page));
+        sync(s, page);
     }
 }
 
-pub(super) fn sync(s: &mut State, session: &str) {
-    let Some(host) = s.preview.parked.get_mut(session) else {
+pub(super) fn sync(s: &mut State, page: &PreviewKey) {
+    let Some(host) = s.preview.parked.get_mut(page) else {
         return;
     };
     let Some(entry) = s
         .preview
         .sessions
-        .get_mut(session)
+        .get_mut(page)
         .filter(|entry| entry.can_navigate_resolved())
     else {
         return;
     };
-    let key = (ViewKind::WebPreview, session.to_owned());
+    let key = (ViewKind::WebPreview, page.clone());
     if host.active_key() != Some(&key) {
         entry.native_history_known = false;
         entry.native_restore = Some(entry.history.clone());
@@ -288,17 +290,13 @@ pub(super) fn sync(s: &mut State, session: &str) {
     host.ensure_hidden_bounds(entry.viewport);
 }
 
-pub(super) fn proxy_ready(s: &mut State, session: &str, url: &str) {
-    let site = s
-        .preview
-        .sessions
-        .get(session)
-        .and_then(SessionPreview::site);
-    if let Some(host) = platform_mut(s, session).filter(|host| host.is_native_active()) {
+pub(super) fn proxy_ready(s: &mut State, page: &PreviewKey, url: &str) {
+    let site = s.preview.sessions.get(page).and_then(SessionPreview::site);
+    if let Some(host) = platform_mut(s, page).filter(|host| host.is_native_active()) {
         host.set_site(site);
         let _ = host.navigate(url);
     } else {
-        sync(s, session);
+        sync(s, page);
     }
 }
 
@@ -330,15 +328,19 @@ mod tests {
         time::{Duration, Instant},
     };
 
+    fn key(session: &str) -> PreviewKey {
+        PreviewKey::new("direct", session)
+    }
+
     fn activate(s: &mut State, session: &str, url: &str) -> Rc<Cell<usize>> {
         s.preview
             .sessions
-            .entry(session.to_owned())
+            .entry(key(session))
             .or_insert_with(|| SessionPreview::new(url.to_owned(), false));
-        select(s, ViewKind::WebPreview, session);
+        select(s, ViewKind::WebPreview, &key(session));
         s.preview.platform.ensure(
             None,
-            (ViewKind::WebPreview, session.to_owned()),
+            (ViewKind::WebPreview, key(session)),
             url,
             false,
             None,
@@ -355,16 +357,16 @@ mod tests {
         let mut s = crate::init();
         for i in 0..MAX_PARKED_VIEWS {
             let id = format!("ses_busy_{i}");
-            s.preview.parked.ensure_slot(&id);
+            s.preview.parked.ensure_slot(&key(&id));
             s.preview
                 .native_browser_hold
                 .set_recent_activity_for_test(&id, Some(Instant::now() + Duration::from_secs(60)));
         }
         let mut returning = PlatformHost::default();
         returning.document_mut().registration = "original".into();
-        s.preview.parked.redock("ses_return".into(), returning);
+        s.preview.parked.redock(key("ses_return"), returning);
         reap(&mut s);
-        select(&mut s, ViewKind::WebPreview, "ses_return");
+        select(&mut s, ViewKind::WebPreview, &key("ses_return"));
         assert_eq!(s.preview.platform.document().registration, "original");
         assert_eq!(s.preview.parked.len(), MAX_PARKED_VIEWS);
     }
@@ -373,16 +375,22 @@ mod tests {
     fn a_redocked_guest_returns_to_normal_eviction_when_the_cache_fits() {
         let mut parked = ParkedViews::default();
         for id in ["a", "b", "c", "d"] {
-            parked.ensure_slot(id);
+            parked.ensure_slot(&key(id));
         }
-        parked.redock("returning".into(), PlatformHost::default());
-        assert_eq!(parked.evict_lru(MAX_PARKED_VIEWS, |id| id != "a"), ["a"]);
-        parked.ensure_slot("new");
+        parked.redock(key("returning"), PlatformHost::default());
         assert_eq!(
-            parked.evict_lru(MAX_PARKED_VIEWS, |id| matches!(id, "b" | "c" | "d")),
-            ["returning"]
+            parked.evict_lru(MAX_PARKED_VIEWS, |id| id.session != "a"),
+            [key("a")]
         );
-        assert!(parked.contains_key("new"));
+        parked.ensure_slot(&key("new"));
+        assert_eq!(
+            parked.evict_lru(MAX_PARKED_VIEWS, |id| matches!(
+                id.session.as_str(),
+                "b" | "c" | "d"
+            )),
+            [key("returning")]
+        );
+        assert!(parked.contains_key(&key("new")));
     }
 
     #[test]
@@ -402,7 +410,7 @@ mod tests {
         );
         assert_eq!(
             s.preview.platform.active_key(),
-            Some(&(ViewKind::WebPreview, "ses_9".to_owned()))
+            Some(&(ViewKind::WebPreview, key("ses_9")))
         );
         // Evicted sessions 0..=4 were closed cleanly; retained parked sessions 5..=8 and active 9 were not.
         for (i, count) in close_counts.iter().enumerate() {
@@ -435,7 +443,7 @@ mod tests {
         );
 
         // Reactivate oldest parked session ses_0: must restore its live document without evicting anyone.
-        select(&mut s, ViewKind::WebPreview, "ses_0");
+        select(&mut s, ViewKind::WebPreview, &key("ses_0"));
         assert_eq!(s.preview.platform.document().registration, "reg-0");
         assert_eq!(s.preview.platform.document().revision, 1);
         assert_eq!(
@@ -467,16 +475,9 @@ mod tests {
         entry.loading = true;
         entry.native_history_known = true;
         entry.native_can_back = true;
-        s.preview.sessions.insert("direct-session".into(), entry);
-        s.preview
-            .shown
-            .insert(("direct".into(), "direct-session".into()));
-        s.preview.owners.request(
-            "direct-session",
-            super::super::MAIN_WINDOW_ID,
-            "direct",
-            None,
-        );
+        entry.open = true;
+        s.preview.sessions.insert(key("direct-session"), entry);
+        s.preview.shown.insert(key("direct-session"));
 
         let evicted_closes = activate(&mut s, "direct-session", "https://example.test/page2");
         for i in 1..=5 {
@@ -489,8 +490,8 @@ mod tests {
 
         // direct-session was evicted and closed, but its SessionPreview URL & history remain intact.
         assert_eq!(evicted_closes.get(), 1);
-        assert!(!s.preview.parked.contains_key("direct-session"));
-        let entry = &s.preview.sessions["direct-session"];
+        assert!(!s.preview.parked.contains_key(&key("direct-session")));
+        let entry = &s.preview.sessions[&key("direct-session")];
         assert_eq!(entry.target_url, "https://example.test/page2");
         assert_eq!(entry.resolved_url, "https://example.test/page2");
         assert!(!entry.loading);
@@ -502,9 +503,9 @@ mod tests {
         super::super::sync(&mut s);
         assert_eq!(
             s.preview.platform.active_key(),
-            Some(&(ViewKind::WebPreview, "direct-session".to_owned()))
+            Some(&(ViewKind::WebPreview, key("direct-session")))
         );
-        let restored = &s.preview.sessions["direct-session"];
+        let restored = &s.preview.sessions[&key("direct-session")];
         assert!(restored.native_restore.is_some());
         assert!(restored.can_back(true));
         assert_eq!(restored.target_url, "https://example.test/page2");
@@ -526,8 +527,8 @@ mod tests {
 
         // Parking ses_4 while opening ses_5 must spare ses_0 and evict ses_1 instead.
         activate(&mut s, "ses_5", "https://example.test/5");
-        assert!(s.preview.parked.contains_key("ses_0"));
-        assert!(!s.preview.parked.contains_key("ses_1"));
+        assert!(s.preview.parked.contains_key(&key("ses_0")));
+        assert!(!s.preview.parked.contains_key(&key("ses_1")));
         assert_eq!(close_counts[0].get(), 0);
         assert_eq!(close_counts[1].get(), 1);
         assert_eq!(
@@ -561,7 +562,7 @@ mod tests {
             assert!(super::super::poll(s, tx));
         });
         assert_eq!(rt.state.preview.parked.len(), MAX_PARKED_VIEWS);
-        assert!(!rt.state.preview.parked.contains_key("ses_0"));
+        assert!(!rt.state.preview.parked.contains_key(&key("ses_0")));
         assert_eq!(close_counts[0].get(), 1);
     }
 
@@ -574,12 +575,12 @@ mod tests {
             let url = format!("https://example.test/bg/{i}");
             s.preview
                 .sessions
-                .insert(session.clone(), SessionPreview::new(url, false));
-            prepare(&mut s, &session);
+                .insert(key(&session), SessionPreview::new(url, false));
+            prepare(&mut s, &key(&session));
             let count = Rc::new(Cell::new(0));
             s.preview
                 .parked
-                .get_mut(&session)
+                .get_mut(&key(&session))
                 .unwrap()
                 .track_close_for_test(Rc::clone(&count));
             closes.push(count);
@@ -594,14 +595,14 @@ mod tests {
         assert_eq!(closes[1].get(), 1);
 
         // Touching via platform_mut moves bg_2 to MRU.
-        assert!(platform_mut(&mut s, "bg_2").is_some());
+        assert!(platform_mut(&mut s, &key("bg_2")).is_some());
         assert_eq!(
             s.preview.parked.order(),
             vec!["bg_3", "bg_4", "bg_5", "bg_2"]
         );
 
         // Explicit close_and_remove closes host and leaves no phantom order entry.
-        assert!(s.preview.parked.close_and_remove("bg_4"));
+        assert!(s.preview.parked.close_and_remove(&key("bg_4")));
         assert_eq!(closes[4].get(), 1);
         assert_eq!(s.preview.parked.order(), vec!["bg_3", "bg_5", "bg_2"]);
 
@@ -624,12 +625,12 @@ mod tests {
             let url = format!("https://example.test/held/{i}");
             s.preview
                 .sessions
-                .insert(session.clone(), SessionPreview::new(url, false));
-            prepare(&mut s, &session);
+                .insert(key(&session), SessionPreview::new(url, false));
+            prepare(&mut s, &key(&session));
             let count = Rc::new(Cell::new(0));
             s.preview
                 .parked
-                .get_mut(&session)
+                .get_mut(&key(&session))
                 .unwrap()
                 .track_close_for_test(Rc::clone(&count));
             closes.push(count);
@@ -640,11 +641,11 @@ mod tests {
 
         // Preparing a 5th background session must exempt it from self-eviction and spare all 4 held slots.
         s.preview.sessions.insert(
-            "ses_new".into(),
+            key("ses_new"),
             SessionPreview::new("https://example.test/new".into(), false),
         );
-        prepare(&mut s, "ses_new");
-        assert!(s.preview.parked.contains_key("ses_new"));
+        prepare(&mut s, &key("ses_new"));
+        assert!(s.preview.parked.contains_key(&key("ses_new")));
         assert_eq!(s.preview.parked.len(), MAX_PARKED_VIEWS + 1);
         for (i, count) in closes.iter().enumerate() {
             assert_eq!(count.get(), 0, "protected held_{i} must not be evicted");

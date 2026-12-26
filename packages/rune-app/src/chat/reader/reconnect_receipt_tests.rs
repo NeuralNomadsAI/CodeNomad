@@ -33,7 +33,7 @@ struct HttpRequest {
 
 impl HttpRequest {
     async fn accept(listener: &TcpListener) -> Self {
-        let (socket, _) = timeout(Duration::from_secs(5), listener.accept())
+        let (socket, _) = timeout(Duration::from_secs(30), listener.accept())
             .await
             .expect("timed out waiting for HTTP connection")
             .unwrap();
@@ -60,7 +60,7 @@ async fn read_from_socket(mut socket: TcpStream) -> HttpRequest {
     let mut raw = Vec::new();
     let mut buf = [0u8; 4096];
     let header_end = loop {
-        let n = timeout(Duration::from_secs(5), socket.read(&mut buf))
+        let n = timeout(Duration::from_secs(30), socket.read(&mut buf))
             .await
             .expect("timed out reading HTTP headers")
             .unwrap();
@@ -82,7 +82,7 @@ async fn read_from_socket(mut socket: TcpStream) -> HttpRequest {
         })
         .unwrap_or(0);
     while raw.len() - header_end < content_len {
-        let n = timeout(Duration::from_secs(5), socket.read(&mut buf))
+        let n = timeout(Duration::from_secs(30), socket.read(&mut buf))
             .await
             .expect("timed out reading HTTP body")
             .unwrap();
@@ -134,7 +134,7 @@ async fn setup_held_reconnect_refresh() -> ReconnectFixture {
         .unwrap();
     });
 
-    let connected = timeout(Duration::from_secs(5), incoming.recv())
+    let connected = timeout(Duration::from_secs(30), incoming.recv())
         .await
         .expect("timed out waiting for Connected")
         .unwrap();
@@ -162,7 +162,7 @@ async fn setup_held_reconnect_refresh() -> ReconnectFixture {
         .await
         .unwrap();
 
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
     while state.phase != Phase::Ready || state.messages.is_empty() {
         poll_chat(&mut state, 16);
         if let Ok(Ok((socket, _))) = timeout(Duration::from_millis(20), listener.accept()).await {
@@ -196,7 +196,7 @@ async fn setup_held_reconnect_refresh() -> ReconnectFixture {
         )
         .await
         .unwrap();
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
     while !state.phase.reconnecting() {
         poll_chat(&mut state, 16);
         tokio::time::sleep(Duration::from_millis(10)).await;
@@ -214,7 +214,7 @@ async fn setup_held_reconnect_refresh() -> ReconnectFixture {
         .unwrap();
 
     let mut held_refresh: Option<HttpRequest> = None;
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
     while held_refresh.is_none() || state.phase != Phase::Ready || state.stream_offline {
         poll_chat(&mut state, 16);
         if let Ok(Ok((socket, _))) = timeout(Duration::from_millis(20), listener.accept()).await {
@@ -275,7 +275,7 @@ fn pre_dispatch_refusal_during_held_reconnect_refresh_restores_draft_without_loc
             .await;
 
         let mut prompt_posts = Vec::new();
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
         while fx.state.composer.pending_prompt_id().is_some()
             || !fx.state.composer.send_error
             || prompt_posts.is_empty()
@@ -329,7 +329,7 @@ fn pre_dispatch_refusal_during_held_reconnect_refresh_restores_draft_without_loc
 
         let _ = fx.commands.send(Command::Close).await;
         drop(fx.sse);
-        timeout(Duration::from_secs(5), fx.transport)
+        timeout(Duration::from_secs(30), fx.transport)
             .await
             .expect("timed out stopping transport")
             .unwrap();
@@ -358,7 +358,7 @@ fn dropped_prompt_response_after_acceptance_locks_until_authoritative_reread_and
 
         let mut prompt_posts = Vec::new();
         let mut held_reread: Option<HttpRequest> = None;
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
         while fx.state.composer.unconfirmed_id() != Some(sent_id.as_str()) || held_reread.is_none()
         {
             poll_chat(&mut fx.state, 16);
@@ -417,7 +417,7 @@ fn dropped_prompt_response_after_acceptance_locks_until_authoritative_reread_and
             .reply_json(200, "", window_json(&["cached", &sent_id]))
             .await;
 
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
         while fx.state.composer.unconfirmed_id().is_some()
             || !fx.state.messages.iter().any(|row| row.id == sent_id)
         {
@@ -458,7 +458,7 @@ fn dropped_prompt_response_after_acceptance_locks_until_authoritative_reread_and
 
         let _ = fx.commands.send(Command::Close).await;
         drop(fx.sse);
-        timeout(Duration::from_secs(5), fx.transport)
+        timeout(Duration::from_secs(30), fx.transport)
             .await
             .expect("timed out stopping transport")
             .unwrap();

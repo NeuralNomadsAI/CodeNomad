@@ -313,3 +313,37 @@ fn no_second_commit_until_status_reconciles_and_possible_new_selection_survives(
     );
     assert!(ui.changes.bulk.is_empty());
 }
+
+/// The browser recovery (`launcher::reopen::apply`) keeps the connection and gets a new folder ID.
+#[test]
+fn a_reopened_folder_takes_the_commit_to_its_new_id() {
+    use crate::files::test_http::Http;
+    let http = Http::attested("installation", &[]);
+    crate::platform::block_on(async {
+        let mut ui = ui();
+        ui.backend = http.backend.clone();
+        ui.requests = Requests::new(
+            ui.backend.clone(),
+            Reads::default(),
+            std::sync::Arc::new(|| {}),
+        );
+        let mut reopened = http.backend.clone();
+        reopened.workspace = "reopened".into();
+        ui.follow_server(&reopened);
+        assert!(ui.bind_placed(&reopened, Some("root")));
+        assert!(ui.worktrees_fresh, "the cached inventory would do");
+        let tree = ui.tree().unwrap().clone();
+        let commit = Mutation::Commit {
+            message: "fixture".into(),
+            draft: "fixture".into(),
+        };
+        ui.requests.mutate(ui.tree_epoch, tree, commit);
+        let request = http.accept().await;
+        assert!(
+            request.header.starts_with("POST /api/workspaces/reopened/")
+                && request.header.contains("/git-commit HTTP/"),
+            "{}",
+            request.header
+        );
+    });
+}

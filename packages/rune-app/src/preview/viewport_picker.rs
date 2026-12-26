@@ -198,8 +198,8 @@ pub(super) fn strip(s: &crate::State, entry: &super::SessionPreview) -> Option<r
             if !s.current_scope(&select_scope) || !super::viewport_picker_open(s) {
                 return;
             }
-            if let Some(session) = super::active_session_id(s)
-                && let Some(entry) = s.preview.sessions.get_mut(&session)
+            if let Some(page) = super::active_page(s)
+                && let Some(entry) = s.preview.sessions.get_mut(&page)
             {
                 entry.viewport = preset;
             }
@@ -234,13 +234,13 @@ pub(super) fn strip_detached(entry: &super::SessionPreview, open: bool) -> Optio
             tx.instant();
         },
         |s, preset, tx| {
-            let Some(session_id) = s.preview.detached.as_mut().map(|detached| {
+            let Some(page) = s.preview.detached.as_mut().map(|detached| {
                 detached.viewport_picker_open = false;
-                detached.session_id.clone()
+                detached.page.clone()
             }) else {
                 return;
             };
-            if let Some(entry) = s.preview.sessions.get_mut(&session_id) {
+            if let Some(entry) = s.preview.sessions.get_mut(&page) {
                 entry.viewport = preset;
             }
             super::sync(s);

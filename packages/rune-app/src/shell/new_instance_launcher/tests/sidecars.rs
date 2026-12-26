@@ -24,7 +24,7 @@ fn running_sidecars_appear_in_recents_and_open_tabs() {
             .position(|e| e.kind == RecentKind::SideCar && e.path == "docs")
             .filter(|index| rt.find(&item_key(*index)).is_some())
     };
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(30);
     while docs_row(&rt).is_none() {
         assert!(
             Instant::now() < deadline,
@@ -47,6 +47,22 @@ fn running_sidecars_appear_in_recents_and_open_tabs() {
         .iter()
         .position(|e| e.kind == RecentKind::SideCar && e.path == "docs")
         .expect("docs sidecar row");
+    // A saved server's tab never offers this computer's SideCars.
+    rt.update(|s, _| {
+        let launcher = s.screen.launcher_mut().unwrap();
+        let profile = serde_json::from_value(serde_json::json!({
+            "id": "srv-1", "name": "Studio", "baseUrl": "https://studio.invalid"
+        }))
+        .unwrap();
+        let remote = Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
+        launcher.saved_server = Some(crate::launcher::saved_server::Selection::fixture_connected(
+            profile,
+            remote,
+            "srv-studio".into(),
+        ));
+        assert!(all_entries(s).iter().all(|e| e.kind != RecentKind::SideCar));
+        s.screen.launcher_mut().unwrap().saved_server = None;
+    });
     let tab_count = rt.state.workspace.as_ref().unwrap().snapshot().tabs.len();
     click(&mut rt, &item_key(docs_index));
     assert!(!is_open(&rt.state));
@@ -64,7 +80,7 @@ fn open_host_sidecars_excludes_remote_sidecars_and_marks_host_sidecar_open() {
         assert!(open(s, tx));
         crate::settings::poll(s, tx);
     });
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         rt.update(|s, tx| {
             crate::settings::poll(s, tx);

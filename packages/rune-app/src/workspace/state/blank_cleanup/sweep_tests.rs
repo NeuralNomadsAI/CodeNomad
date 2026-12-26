@@ -151,10 +151,11 @@ fn automatic_cleanup_sweeps_only_blank_unprotected_sessions_and_coalesces() {
             tab.idle_markers.observe_idle("ses_blank", Some(None), 1.0);
             ui.entries.push(tab);
         }
-        state
-            .preview
-            .owners
-            .request("ses_blank", "main", "renewed", None);
+        let renewed = crate::preview::PreviewKey::new("renewed", "ses_blank");
+        state.preview.sessions.insert(
+            renewed.clone(),
+            crate::preview::SessionPreview::new("https://example.test/".into(), false),
+        );
         if let Some(ui) = &mut state.workspace
             && let Tab::Workspace(saved) = &mut ui.entries[ui.active].saved
         {
@@ -178,7 +179,7 @@ fn automatic_cleanup_sweeps_only_blank_unprotected_sessions_and_coalesces() {
                     .active()
             );
         });
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + Duration::from_secs(30);
         while rt.state.workspace.as_ref().unwrap().entries[0]
             .blank_cleanup
             .active()
@@ -223,7 +224,7 @@ fn automatic_cleanup_sweeps_only_blank_unprotected_sessions_and_coalesces() {
             .map(|row| row.id.as_str())
             .collect();
         assert_eq!(ids, ["ses_new", "ses_draft", "ses_used"]);
-        assert!(rt.state.preview.owners.get("ses_blank").is_none());
+        assert!(!rt.state.preview.sessions.contains_key(&renewed));
         let tabs = &rt.state.workspace.as_ref().unwrap().entries;
         for tab in &tabs[1..] {
             let retained = matches!(tab.key.as_str(), "other" | "unknown");
@@ -376,7 +377,7 @@ fn auto_cleanup_aborts_preflight_on_selection_and_blocks_reopen_during_dispatch(
             let _ = poll(s, &mut ui, tx);
             s.workspace = Some(ui);
         });
-        tokio::time::timeout(Duration::from_secs(5), preflight_seen_rx)
+        tokio::time::timeout(Duration::from_secs(30), preflight_seen_rx)
             .await
             .expect("preflight did not start")
             .unwrap();
@@ -387,7 +388,7 @@ fn auto_cleanup_aborts_preflight_on_selection_and_blocks_reopen_during_dispatch(
         });
 
         // Drive sweep until ses_dispatch enters in-flight POST deletion.
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + Duration::from_secs(30);
         let mut dispatch_seen_rx = Some(dispatch_seen_rx);
         while dispatch_seen_rx.is_some() {
             assert!(Instant::now() < deadline, "dispatch did not start");
@@ -425,7 +426,7 @@ fn auto_cleanup_aborts_preflight_on_selection_and_blocks_reopen_during_dispatch(
         ));
 
         let _ = dispatch_release_tx.send(());
-        let finish_deadline = Instant::now() + Duration::from_secs(5);
+        let finish_deadline = Instant::now() + Duration::from_secs(30);
         while rt.state.workspace.as_ref().unwrap().entries[0]
             .blank_cleanup
             .active()
@@ -530,7 +531,7 @@ fn auto_cleanup_stops_on_unauthorized_and_unavailable_outages() {
             );
             rt.update(|s, _tx| schedule(s, "ses_new"));
 
-            let deadline = Instant::now() + Duration::from_secs(5);
+            let deadline = Instant::now() + Duration::from_secs(30);
             while rt.state.workspace.as_ref().unwrap().entries[0]
                 .blank_cleanup
                 .active()

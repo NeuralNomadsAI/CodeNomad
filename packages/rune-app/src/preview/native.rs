@@ -1,6 +1,7 @@
 //! Desktop native child-webview adapter attached to Rune's window handle
 //! (Windows WebView2, macOS `WKWebView`, Linux `WebKitGTK`).
 use super::{
+    PreviewKey,
     bridge::{self, Element},
     host_common::{EmbeddedHost, EmbeddedHostOwner, PreviewHost, create_config, error_to_i18n_key},
     native_browser_bridge::Document,
@@ -290,7 +291,7 @@ impl PlatformHost {
     pub(super) fn ensure(
         &mut self,
         window: Option<&WindowHandle>,
-        key: (ViewKind, String),
+        key: (ViewKind, PreviewKey),
         url: &str,
         restricted: bool,
         sidecar_auth: Option<(&Backend, &str)>,
@@ -518,19 +519,21 @@ fn fit_native_viewport(canvas: Bounds, dpi: f64, preset: Preset) -> Option<(Boun
 #[test]
 fn parking_a_session_preserves_its_native_document_across_selection() {
     let mut s = crate::init();
-    s.preview.platform.embedded.active_key = Some((ViewKind::WebPreview, "ses_mission".into()));
+    let mission = PreviewKey::new("direct", "ses_mission");
+    let second = PreviewKey::new("direct", "ses_second");
+    s.preview.platform.embedded.active_key = Some((ViewKind::WebPreview, mission.clone()));
     let doc = s.preview.platform.document_mut();
     doc.registration = "mission-document".into();
     doc.ready = true;
     doc.url = "https://example.test/filled-form".into();
     doc.revision = 3;
-    super::native_browser_views::select(&mut s, ViewKind::WebPreview, "ses_second");
-    let parked = super::native_browser_views::platform(&s, "ses_mission")
+    super::native_browser_views::select(&mut s, ViewKind::WebPreview, &second);
+    let parked = super::native_browser_views::platform(&s, &mission)
         .unwrap()
         .document();
     assert_eq!(parked.url, "https://example.test/filled-form");
     assert!(!parked.visible);
-    super::native_browser_views::select(&mut s, ViewKind::WebPreview, "ses_mission");
+    super::native_browser_views::select(&mut s, ViewKind::WebPreview, &mission);
     assert_eq!(
         s.preview.platform.document().registration,
         "mission-document"
@@ -566,9 +569,9 @@ fn native_fixed_viewport_preserves_the_css_breakpoint_at_fractional_zoom() {
 
 #[cfg(test)]
 impl PlatformHost {
-    pub(super) fn preview_for_test(session: &str) -> Self {
+    pub(super) fn preview_for_test(tab: &str, session: &str) -> Self {
         let mut host = Self::default();
-        host.embedded.active_key = Some((ViewKind::WebPreview, session.to_owned()));
+        host.embedded.active_key = Some((ViewKind::WebPreview, PreviewKey::new(tab, session)));
         host.document = Document::new();
         host
     }

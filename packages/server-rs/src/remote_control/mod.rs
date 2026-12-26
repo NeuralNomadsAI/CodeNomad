@@ -235,7 +235,7 @@ impl Manager {
         d.origins.iter().any(|o| o == &origin) && direct_origin(&origin) && d.is_paired(id, Some(&origin))
     }
 
-    pub fn status(&self, app: &crate::App, local: bool) -> Value {
+    pub fn status(&self, app: &crate::App) -> Value {
         let state = self.state.lock().unwrap();
         let (disabled_by_admin, starts_on_launch, previews, paired, origins, tunnel_id, direct_id) = match &app.devices
         {
@@ -286,7 +286,7 @@ impl Manager {
             )
         };
         let mut out = json!({
-            "manageable": local,
+            "manageable": true,
             "enabled": enabled,
             "startsOnLaunch": !disabled_by_admin && starts_on_launch,
             "previews": previews,
@@ -305,20 +305,18 @@ impl Manager {
         if let Some(err) = error {
             out["error"] = json!(err);
         }
-        if local {
-            if let Some(server) = app.meta.get("serverId") {
-                out["serverId"] = server.clone();
-            }
-            out["directPairingId"] = json!(direct_id);
-            if !origins.is_empty() {
-                out["directOrigins"] = json!(origins);
-            }
-            if !disabled_by_admin
-                && enabled
-                && let Some(id) = tunnel_id
-            {
-                out["tunnelPairingId"] = json!(id);
-            }
+        if let Some(server) = app.meta.get("serverId") {
+            out["serverId"] = server.clone();
+        }
+        out["directPairingId"] = json!(direct_id);
+        if !origins.is_empty() {
+            out["directOrigins"] = json!(origins);
+        }
+        if !disabled_by_admin
+            && enabled
+            && let Some(id) = tunnel_id
+        {
+            out["tunnelPairingId"] = json!(id);
         }
         out
     }

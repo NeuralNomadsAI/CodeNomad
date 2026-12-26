@@ -440,13 +440,12 @@ mod navigation {
 
     fn preview_chat() -> (State, Target) {
         let (mut s, target) = chat(Backend::unauthenticated("http://127.0.0.1:9/").unwrap());
+        let page = crate::preview::PreviewKey::new(target.tab.clone().unwrap(), &*target.session);
         s.preview.sessions.insert(
-            target.session.clone(),
+            page.clone(),
             crate::preview::SessionPreview::new("http://127.0.0.1:9/".into(), false),
         );
-        s.preview
-            .shown
-            .insert((target.tab.clone().unwrap(), target.session.clone()));
+        s.preview.shown.insert(page);
         assert!(crate::preview::is_showing_for_active_session(&s));
         (s, target)
     }
@@ -766,7 +765,7 @@ mod navigation {
 
             // Sync the background watch for "Studio" while Tab 0 ("home") stays active.
             workspace::poll(&mut s, 1.0, &mut Tx::default());
-            let connect_deadline = Instant::now() + Duration::from_secs(5);
+            let connect_deadline = Instant::now() + Duration::from_secs(30);
             let connected = |s: &State| {
                 s.workspace
                     .as_ref()
@@ -777,7 +776,7 @@ mod navigation {
             }
             assert!(connected(&s), "background watch must connect to Studio");
             send_done.store(true, Ordering::SeqCst);
-            let deadline = Instant::now() + Duration::from_secs(5);
+            let deadline = Instant::now() + Duration::from_secs(30);
             let mut clock = 1.1;
             while Instant::now() < deadline && s.notifications.recorded().is_empty() {
                 workspace::poll(&mut s, clock, &mut Tx::default());

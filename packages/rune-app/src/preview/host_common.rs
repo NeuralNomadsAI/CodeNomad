@@ -1,11 +1,13 @@
 //! Shared types and helpers for embedded preview platform hosts.
 
+use super::PreviewKey;
+
 pub(super) trait PreviewHost {
     fn is_native_active(&self) -> bool {
         false
     }
 
-    fn active_key(&self) -> Option<&(ViewKind, String)> {
+    fn active_key(&self) -> Option<&(ViewKind, PreviewKey)> {
         None
     }
 
@@ -34,7 +36,7 @@ pub(super) trait PreviewHost {
     target_os = "android"
 ))]
 mod embedded {
-    use super::PreviewHost;
+    use super::{PreviewHost, PreviewKey};
     use crate::backend::Backend;
     use codenomad_desktop_webview::{
         CookieSeed, CreateConfig, EmbeddedWebView, ParentWindow, WebViewError,
@@ -44,9 +46,9 @@ mod embedded {
 
     #[derive(Default)]
     pub struct EmbeddedHost {
-        pub active_key: Option<(ViewKind, String)>,
+        pub active_key: Option<(ViewKind, PreviewKey)>,
         active_restricted: bool,
-        failed_key: Option<(ViewKind, String)>,
+        failed_key: Option<(ViewKind, PreviewKey)>,
         pub view: Option<EmbeddedWebView>,
         unavailable_key: Option<&'static str>,
     }
@@ -56,7 +58,7 @@ mod embedded {
             self.view.is_some() && self.unavailable_key.is_none()
         }
 
-        fn active_key(&self) -> Option<&(ViewKind, String)> {
+        fn active_key(&self) -> Option<&(ViewKind, PreviewKey)> {
             self.active_key.as_ref()
         }
 
@@ -64,7 +66,7 @@ mod embedded {
             self.unavailable_key
         }
 
-        pub fn is_ready_or_failed(&self, key: &(ViewKind, String), restricted: bool) -> bool {
+        pub fn is_ready_or_failed(&self, key: &(ViewKind, PreviewKey), restricted: bool) -> bool {
             (self.active_key.as_ref() == Some(key)
                 && self.active_restricted == restricted
                 && self.view.is_some())
@@ -73,7 +75,7 @@ mod embedded {
 
         pub fn record_failure(
             &mut self,
-            key: (ViewKind, String),
+            key: (ViewKind, PreviewKey),
             restricted: bool,
             unavailable_key: &'static str,
         ) {
@@ -87,7 +89,7 @@ mod embedded {
         pub fn create_view(
             &mut self,
             config: CreateConfig,
-            key: (ViewKind, String),
+            key: (ViewKind, PreviewKey),
             restricted: bool,
             wake: codenomad_client::Wake,
         ) -> bool {
@@ -179,7 +181,7 @@ mod embedded {
             self.embedded().is_native_active()
         }
 
-        fn active_key(&self) -> Option<&(ViewKind, String)> {
+        fn active_key(&self) -> Option<&(ViewKind, PreviewKey)> {
             self.embedded().active_key()
         }
 

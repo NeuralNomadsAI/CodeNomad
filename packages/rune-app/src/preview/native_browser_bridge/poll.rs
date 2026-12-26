@@ -6,7 +6,7 @@ use codenomad_desktop_webview::{PageOp, WebViewError};
 use rune::Tx;
 use serde_json::{Value, json};
 
-use super::super::{PlatformHost, PreviewHost, native_browser_snapshot};
+use super::super::{PlatformHost, PreviewHost, PreviewKey, native_browser_snapshot};
 use super::{
     CAPACITY, InFlightKind, Lease, Message, NavKind, Navigation, Reply, View,
     dispatch::{dispatch, dispatch_step},
@@ -27,12 +27,11 @@ pub(in super::super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         host.poll_popups();
     }
     s.preview.parked.set_eviction_suspended(true);
-    for work in bridge.sessions.values_mut() {
+    for work in bridge.pages.values_mut() {
         // The native guest can move during an outstanding page operation or navigation.
         // Routing still checks the binding, registration and document at completion.
         if let Some(mut flight) = work.flight.take() {
-            if let Ok((_, view, _)) =
-                route(s, &flight.request.params, flight.request.binding.as_ref())
+            if let Ok((_, view, _)) = route(s, &flight.request.params, &flight.request.holder)
                 && view.same_target_class(&flight.view)
             {
                 flight.view = view;
@@ -43,7 +42,7 @@ pub(in super::super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
             }
         }
         if let Some(mut lease) = work.lease.take() {
-            if let Ok((_, view, _)) = route(s, &lease.params, Some(&lease.binding))
+            if let Ok((_, view, _)) = route(s, &lease.params, &lease.holder)
                 && view.same_target_class(&lease.view)
             {
                 lease.view = view;
@@ -62,12 +61,11 @@ pub(in super::super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                     request.answer(Err("Browser preview request expired".into()));
                     continue;
                 }
-                let Some(session) = request.params["sessionID"].as_str() else {
+                if request.params["sessionID"].as_str().is_none() {
                     request.answer(Err("Browser session is missing".into()));
                     continue;
-                };
-                let work = bridge.sessions.entry(session.to_owned()).or_default();
-                changed |= dispatch(s, tx, work, request);
+                }
+                changed |= dispatch(s, tx, &mut bridge, request);
             }
             Message::Step(step) => {
                 dispatch_step(s, tx, &mut bridge, step);
@@ -75,7 +73,7 @@ pub(in super::super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         }
     }
     bridge
-        .sessions
+        .pages
         .retain(|_, work| work.flight.is_some() || work.lease.is_some());
     s.preview.native_browser_bridge = Some(bridge);
     s.preview.parked.set_eviction_suspended(false);
@@ -92,8 +90,8 @@ pub(super) fn release_lease(s: &State, lease: Lease) {
             .reply
             .try_send(Err("Browser preview target changed".into()));
     }
-    if is_target(s, &lease.view, &lease.session)
-        && let Some(webview) = platform(s, &lease.view, &lease.session)
+    if is_target(s, &lease.view, &lease.page)
+        && let Some(webview) = platform(s, &lease.view, &lease.page)
             .filter(|host| host.document().registration == lease.registration)
             .and_then(PlatformHost::webview)
     {
@@ -109,15 +107,15 @@ pub(super) fn release_lease(s: &State, lease: Lease) {
 }
 
 pub(super) fn lease_valid(s: &State, lease: &Lease, allow_changed: bool) -> bool {
-    let owned = route(s, &lease.params, Some(&lease.binding)).is_ok_and(|(backend, view, _)| {
+    let owned = route(s, &lease.params, &lease.holder).is_ok_and(|(backend, view, page)| {
         view == lease.view
-            && is_target(s, &view, &backend.session)
-            && preview_connection_matches(s, &backend)
+            && is_target(s, &view, &page)
+            && preview_connection_matches(s, &page, &backend)
     });
     if !lease.live() || !owned {
         return false;
     }
-    platform(s, &lease.view, &lease.session)
+    platform(s, &lease.view, &lease.page)
         .map(PlatformHost::document)
         .is_some_and(|doc| {
             if allow_changed {
@@ -126,7 +124,7 @@ pub(super) fn lease_valid(s: &State, lease: &Lease, allow_changed: bool) -> bool
                 doc.ready
                     && !doc.loading
                     && !doc.off_site
-                    && !awaits_content(s, &lease.session)
+                    && !awaits_content(s, &lease.page)
                     && doc.witness() == lease.document
             }
         })
@@ -144,7 +142,7 @@ pub(super) fn poll_lease(s: &mut State, tx: &mut Tx, mut lease: Lease) -> Option
     if let Some(inflight) = lease.inflight.take() {
         match inflight.content.try_recv() {
             Ok(Ok(raw)) => {
-                let result = finish_inflight(s, &lease.view, &lease.session, inflight.kind, &raw);
+                let result = finish_inflight(s, &lease.view, &lease.page, inflight.kind, &raw);
                 let _ = inflight.reply.try_send(result);
             }
             Ok(Err(WebViewError::UnsupportedPlatform)) => {
@@ -169,12 +167,12 @@ pub(super) fn poll_lease(s: &mut State, tx: &mut Tx, mut lease: Lease) -> Option
 pub(super) fn finish_inflight(
     s: &mut State,
     view: &View,
-    session: &str,
+    page: &PreviewKey,
     kind: InFlightKind,
     raw: &str,
 ) -> Reply {
     match kind {
-        InFlightKind::Snapshot(command) => match platform_mut(s, view, session) {
+        InFlightKind::Snapshot(command) => match platform_mut(s, view, page) {
             Some(platform) => {
                 native_browser_snapshot::receive(raw, &command, platform.document_mut())
             }
@@ -187,13 +185,13 @@ pub(super) fn finish_inflight(
                 .as_str()
                 .filter(|data| !data.is_empty() && data.len() <= 16 * 1024 * 1024)
                 .ok_or_else(|| "Browser screenshot is unavailable or too large".to_string())?;
-            let url = platform(s, view, session)
+            let url = platform(s, view, page)
                 .map(|p| p.document().url.clone())
                 .unwrap_or_default();
             Ok(json!({ "image": { "mime": "image/png", "data": data }, "url": url }))
         }
         InFlightKind::Op { .. } => {
-            let parsed: Value = serde_json::from_str(&doc_text(s, view, session, raw))
+            let parsed: Value = serde_json::from_str(&doc_text(s, view, page, raw))
                 .map_err(|_| "Invalid browser page response".to_string())?;
             if cfg!(target_os = "windows") {
                 return Ok(parsed);
@@ -203,7 +201,7 @@ pub(super) fn finish_inflight(
                 .as_str()
                 .filter(|t| !t.is_empty() && t.len() <= 128)
                 .ok_or_else(|| "Browser preview target changed".to_string())?;
-            let Some(platform) = platform_mut(s, view, session) else {
+            let Some(platform) = platform_mut(s, view, page) else {
                 return Err("Browser preview target changed".into());
             };
             let doc = platform.document_mut();
@@ -234,15 +232,15 @@ pub(super) fn allows_workspace(params: &Value, workspace: &str) -> bool {
 }
 
 /// A proxied page is hidden until its content address is issued.
-pub(super) fn awaits_content(s: &State, session: &str) -> bool {
+pub(super) fn awaits_content(s: &State, page: &PreviewKey) -> bool {
     s.preview
         .sessions
-        .get(session)
+        .get(page)
         .is_some_and(|entry| entry.loading)
 }
 
-pub(super) fn preview_connection_matches(s: &State, backend: &Backend) -> bool {
-    let Some(entry) = s.preview.sessions.get(&backend.session) else {
+pub(super) fn preview_connection_matches(s: &State, page: &PreviewKey, backend: &Backend) -> bool {
+    let Some(entry) = s.preview.sessions.get(page) else {
         return false;
     };
     if backend.client.relayed() {
@@ -256,7 +254,7 @@ pub(super) fn preview_connection_matches(s: &State, backend: &Backend) -> bool {
 }
 
 pub(super) fn confirm(s: &State, mut flight: Navigation) -> Option<Navigation> {
-    let current = route(s, &flight.request.params, flight.request.binding.as_ref()).ok();
+    let current = route(s, &flight.request.params, &flight.request.holder).ok();
     if !flight.request.live()
         || !current
             .as_ref()
@@ -267,11 +265,11 @@ pub(super) fn confirm(s: &State, mut flight: Navigation) -> Option<Navigation> {
             .answer(Err("Browser preview target changed".into()));
         return None;
     }
-    let awaiting = awaits_content(s, &flight.session);
+    let awaiting = awaits_content(s, &flight.page);
     if awaiting && flight.traversal.is_none() {
         return Some(flight);
     }
-    let Some(platform) = platform(s, &flight.view, &flight.session) else {
+    let Some(platform) = platform(s, &flight.view, &flight.page) else {
         flight
             .request
             .answer(Err("Browser preview target changed".into()));
@@ -280,15 +278,16 @@ pub(super) fn confirm(s: &State, mut flight: Navigation) -> Option<Navigation> {
     let doc = platform.document();
     if flight.registration.is_empty()
         && matches!(flight.kind, NavKind::Open | NavKind::Navigate)
-        && is_target(s, &flight.view, &flight.session)
+        && is_target(s, &flight.view, &flight.page)
     {
         flight.registration.clone_from(&doc.registration);
     }
-    let connected = current.as_ref().is_some_and(|(backend, _, _)| {
-        doc.site.is_some() == backend.client.relayed() && preview_connection_matches(s, backend)
+    let connected = current.as_ref().is_some_and(|(backend, _, page)| {
+        doc.site.is_some() == backend.client.relayed()
+            && preview_connection_matches(s, page, backend)
     });
     if doc.registration != flight.registration
-        || !is_target(s, &flight.view, &flight.session)
+        || !is_target(s, &flight.view, &flight.page)
         || (flight.traversal.is_some() && (awaiting || !connected || doc.registration.is_empty()))
         || (flight.traversal.as_ref().is_some_and(Traversal::preparing)
             && (!doc.ready
@@ -308,7 +307,10 @@ pub(super) fn confirm(s: &State, mut flight: Navigation) -> Option<Navigation> {
             .request
             .answer(Err("Browser preview navigation changed".into()));
     } else if !doc.loading && doc.ready {
-        if doc.navigation == flight.first_navigation && (!doc.success || doc.off_site) {
+        // An open without address succeeds like the preview button, and says what did not load.
+        let reveal = flight.kind == NavKind::Open && flight.expected_url.is_none();
+        let failed = reveal && !doc.success;
+        if doc.navigation == flight.first_navigation && (!doc.success && !reveal || doc.off_site) {
             flight
                 .request
                 .answer(Err("Browser preview navigation did not complete".into()));
@@ -328,9 +330,15 @@ pub(super) fn confirm(s: &State, mut flight: Navigation) -> Option<Navigation> {
         let ok = flight.request.live()
             && !doc.off_site
             && connected
-            && previews::is_allowed_url(&doc.url);
+            && (failed || previews::is_allowed_url(&doc.url));
         let result = if ok {
-            Ok(json!({"url": doc.url, "registration": doc.registration, "target": doc.witness()}))
+            let mut result =
+                json!({"url": doc.url, "registration": doc.registration, "target": doc.witness()});
+            if failed && let Some(entry) = s.preview.sessions.get(&flight.page) {
+                let url: String = entry.target_url.chars().take(2_000).collect();
+                result["loadError"] = json!(format!("{url} did not load"));
+            }
+            Ok(result)
         } else {
             Err("Browser preview navigation did not complete".into())
         };

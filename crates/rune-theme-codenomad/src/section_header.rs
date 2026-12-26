@@ -395,7 +395,6 @@ impl SectionHeader {
             right_items.push(
                 Chip::new(counter)
                     .tone(ChipTone::InsetBordered)
-                    .text_role(TextRole::Small)
                     .build_for(is_dark),
             );
         }

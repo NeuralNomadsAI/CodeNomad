@@ -26,8 +26,6 @@ pub(crate) use config::{discover_sibling_server, profile_name};
 use control::{Control, PendingRenewal};
 #[cfg(test)]
 use control::{RenewalWait, request_managed_session, write_control_loop};
-#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
-pub(crate) use dispatch::register_browser_bridge;
 #[cfg(test)]
 use dispatch::{MAX_CONCURRENT_SERVICE_STARTS, dispatch_service_start};
 #[cfg(not(mobile))]

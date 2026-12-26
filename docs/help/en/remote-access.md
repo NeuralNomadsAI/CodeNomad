@@ -73,6 +73,7 @@ After you update the server, reload open tabs and windows. If you host the web i
 - Separate several addresses with commas. Give the scheme, host and any non-default port, without paths, credentials or wildcards. An invalid entry stops the server from starting.
 - Only HTTPS addresses work for direct access.
 - With a generated certificate, add the name or IP the proxy uses to `CLI_TLS_SANS` if needed.
+- A proxy that sends no ALPN protocol, such as nginx, receives the same certificate as the CodeNomad apps: the first one, which expires. To have it verify the server, [supply your own certificate](#custom-certificates).
 
 ## Configure trusted TLS {#tls}
 
@@ -98,7 +99,9 @@ Without your own certificate, CodeNomad creates one in the `tls/` folder of its 
 
 Never share `tls/ca-key.pem` or `tls/server-key.pem`.
 
-The server certificate lasts 30 days and is renewed at a startup when three days or fewer remain. CodeNomad apps paired over direct HTTPS must then be [paired again](remote-control.md#re-pair); browsers that trust the authority need nothing. The authority lasts 365 days and is replaced at the first startup after it expires: every browser must then trust the new one.
+The server certificate lasts 820 days and is renewed, with the same key, at a startup when three days or fewer remain. CodeNomad apps paired over direct HTTPS stay paired, and browsers that trust the authority need nothing. The authority lasts ten years. CodeNomad issues a new one, with the same key, before it expires: copy the new `tls/ca-cert.pem` to each browser before the one it holds expires.
+
+If a key may have leaked, delete `tls/server-key.pem` and `tls/ca-key.pem` and restart. Then [pair the apps again](remote-control.md#re-pair) and replace the old authority on each browser.
 
 ## Save a remote server {#saved-servers}
 

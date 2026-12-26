@@ -1,8 +1,9 @@
-use super::Preferences;
+use super::{Preferences, tab_server::Slot};
 use crate::platform::Desktop;
 use crate::strings::t;
 use rune::{El, col};
 use rune_theme_codenomad::{Space, info_trigger, layout::Layout, settings as chrome};
+use std::{cell::RefCell, rc::Rc};
 pub(super) mod environment;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -99,13 +100,54 @@ fn second_launch_is_supported_on_desktop_and_defaults_to_opening_a_window() {
     assert!(!Toggle::SecondLaunch.default_value());
 }
 
-pub(super) fn view<S: 'static>(
-    prefs: &Preferences,
+/// The whole page: the toggles, with those the server applies and its environment variables below
+/// the picker when there is one.
+pub(super) fn page<S: 'static>(
+    shared: &Rc<RefCell<Preferences>>,
+    server: Slot,
     native: bool,
     help_open: Option<Toggle>,
     info: fn(&mut S, Toggle),
-    toggle: fn(&mut S, Toggle, bool),
-    retry: fn(&mut S),
+    environment: impl FnOnce(&Rc<RefCell<Preferences>>) -> El,
+) -> Vec<El> {
+    let split = server.split(shared);
+    let toggles = |owner: &Rc<RefCell<Preferences>>, of_server: Option<bool>| {
+        let (edit, again) = (owner.clone(), owner.clone());
+        view(
+            &owner.borrow(),
+            native,
+            help_open,
+            of_server,
+            info,
+            move |_: &mut S, toggle, checked| {
+                edit.borrow_mut().set_advanced_toggle(toggle, checked)
+            },
+            move |_: &mut S| again.borrow_mut().retry_advanced(),
+        )
+    };
+    let mut cards = vec![toggles(shared, split.then_some(false))];
+    cards.extend(server.selector);
+    match server.prefs {
+        Ok(owner) => {
+            if split {
+                cards.push(toggles(&owner, Some(true)));
+            }
+            cards.push(environment(&owner));
+        }
+        Err(status) => cards.push(status),
+    }
+    cards
+}
+
+/// `of_server` keeps only the toggles the server applies, or only this device's.
+fn view<S: 'static>(
+    prefs: &Preferences,
+    native: bool,
+    help_open: Option<Toggle>,
+    of_server: Option<bool>,
+    info: fn(&mut S, Toggle),
+    toggle: impl Fn(&mut S, Toggle, bool) + Clone + 'static,
+    retry: impl Fn(&mut S) + 'static,
 ) -> El {
     let read_failed = prefs.config_read_failed();
     chrome::card(
@@ -130,8 +172,14 @@ pub(super) fn view<S: 'static>(
                 Toggle::ALL
                     .into_iter()
                     .filter(|choice| native || *choice != Toggle::SecondLaunch)
+                    .filter(|choice| {
+                        // The server applies it to the files it lists and searches.
+                        of_server
+                            .is_none_or(|server| server == (*choice == Toggle::RespectGitignore))
+                    })
                     .map(|choice| {
                         let (title, help) = choice.labels();
+                        let toggle = toggle.clone();
                         let value = prefs.advanced_toggle(choice);
                         let checked = value.unwrap_or_else(|| choice.default_value());
                         let explanation = if !choice.supported() {
@@ -187,6 +235,7 @@ fn audit_prefs_advanced_offers_retry_when_config_read_fails() {
                     view(
                         prefs,
                         true,
+                        None,
                         None,
                         |_, _| {},
                         |_, _, _| {},

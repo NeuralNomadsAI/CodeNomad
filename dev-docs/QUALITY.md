@@ -21,6 +21,12 @@ comparison. Drop a repeated walkthrough when it adds no decision or evidence.
 
 After moving code or changing scripts, run `bun run check:dev-docs` with the locked dependencies installed. It checks local Markdown file targets in `dev-docs/*.md`, literal repository paths to `.rs`, `.ts` and `.mjs` sources under `packages/`, `crates/` and `scripts/` outside `dist/`, and standalone inline `test:`, `build:` and `check:` script names. Review anchors, abbreviated paths and the actual behavior of the linked code separately.
 
+Document new conventions where agents will find them: rules that apply everywhere belong in [AGENTS.md](../AGENTS.md); an area's contract belongs in that area's document, under **Agent conventions** when it fits nowhere else in the body (create the document and add it to [AREAS.md](AREAS.md) when none fits).
+
+`AGENTS.md` is loaded into every conversation. Add a rule there only when breaking it causes harm in any area; everything else is read on demand from its document.
+
+Documentation (`AGENTS.md`, `dev-docs/`, skills) describes the current state only. Keep no history: removed features and their names, former behavior ("formerly", "no longer", "replaced by"), PR/commit/date provenance, dated validation logs or abandoned designs; Git holds them. Code that reads older data is described as current behavior. Do not add sentences denying something ("X is not Y", "this does not prove…"); when one would counter a statement elsewhere, correct or delete that statement instead. Prohibitions that tell an agent what never to do remain instructions.
+
 ## Check a change without compiling
 
 These tools read the source only and answer in seconds. Run the ones that match the change before opening the pull request.
@@ -49,6 +55,10 @@ cargo +1.99.1 check --locked --all-targets --keep-going --workspace
 ```
 
 The [Rune workflow](../.github/workflows/rune-native.yml) then builds `dev` and runs its tests on Windows, macOS and Linux. The author of the change repairs what it breaks. Any other local build reproduces a bug, measures a cost or tries the application, once per attempt.
+
+## File length
+
+File size is a refactoring signal, never by itself a reason to refactor. When a change touches a source file over ~500 lines (target limit ~800) or a test file over ~1000, mention its path and approximate line count in your final response; keep new files under these thresholds unless there is a clear reason.
 
 ## What the structure check counts
 

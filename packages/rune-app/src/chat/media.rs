@@ -18,6 +18,7 @@ mod budget;
 mod full_res;
 mod gallery;
 mod poll;
+mod sizes;
 pub(crate) mod standalone;
 mod view;
 mod visibility;
@@ -27,6 +28,7 @@ pub(in crate::chat) use gallery::GalleryScope;
 use gallery::{Gallery, PictureFetch, PreviewItem, PreviewSession};
 pub(in crate::chat) use poll::poll_in_view;
 pub(crate) use poll::reconcile_preview;
+pub(in crate::chat) use sizes::{MAX_SAVED, slot};
 pub use view::attachment_chip;
 pub(in crate::chat) use view::presentation_active;
 pub(super) use view::{preview, tool, tool_file_owner};
@@ -66,6 +68,9 @@ pub(crate) struct Pictures {
     local_rects: RefCell<HashMap<String, Weak<DrawnRect>>>,
     gallery_stack: RefCell<Vec<Option<Gallery>>>,
     images: HashMap<String, Entry>,
+    sizes: sizes::Sizes,
+    /// Slots whose picture could not be drawn: their saved size goes too.
+    unusable: Vec<u64>,
     waiting: VecDeque<String>,
     preview: Option<PreviewSession>,
     zoom: attachment::ImageZoom,
@@ -224,6 +229,26 @@ impl Pictures {
             self.bind_gen = self.bind_gen.wrapping_add(1);
             self.state_revision = self.state_revision.wrapping_add(1);
         }
+    }
+
+    fn reserved_size(&self, key: &str) -> Option<[u32; 2]> {
+        let kept = self.sizes.note(key, None);
+        let live = self.images.get(key).and_then(|entry| entry.last_size);
+        live.or(kept)
+    }
+
+    pub(in crate::chat) fn take_unusable(&mut self) -> Vec<u64> {
+        std::mem::take(&mut self.unusable)
+    }
+
+    /// The message row whose pictures are drawn next, `None` once it is built.
+    pub(in crate::chat) fn drawing(&self, row: Option<&str>) {
+        self.sizes.drawing(row);
+    }
+
+    /// The sizes of the pictures of the message row `row`, by slot.
+    pub(in crate::chat) fn sizes_of(&self, row: &str) -> Vec<(u64, [u32; 2])> {
+        self.sizes.of(row)
     }
 
     pub(crate) fn clear(&mut self) {

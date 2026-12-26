@@ -8,7 +8,7 @@ Web uygulamanızı konuşmanın yanında görün, ajanlara test ettirin ve kendi
 2. **Önizleme URL'si** alanına bir `http` veya `https` adresi girin, sonra **Git** seçeneğini seçin.
 3. Konuşmaya dönmek için **Önizlemeyi kapat** seçeneğini seçin. Aynı adresi yeniden yüklemek için tekrar açın.
 
-Konuşmada tıkladığınız bağlantılar kendi tarayıcınızda açılır. Birini önizlemek için adresini **Önizleme URL'si** alanına kopyalayın.
+Konuşmada tıkladığınız bağlantılar kendi tarayıcınızda açılır. Birini önizlemek için adresini **Önizleme URL'si** alanına kopyalayın. Başka bir sunucudaki projede `localhost` bağlantısı önizlemede açılır.
 
 Önce sayfadaki çalışmanızı kaydedin: önizlemeyi veya sekmesini kapatmak ya da yeniden yüklemek gönderilmemiş girdiyi kaybettirebilir. Masaüstü uygulamasında **Kayan pencere** önizlemeyi kenara alır, **Konuşmaya yerleştir** geri getirir. O pencereyi kapatmak önizlemeyi kapatır.
 
@@ -31,11 +31,11 @@ Masaüstü uygulamasında mobil boyutlarda sayfa bir telefonda açıldığını 
 
 - Başka bir sunucudaki proje için `localhost` o sunucu demektir. Orada service worker'lar kapalıdır.
 - Masaüstü uygulamasında önizlemeler, oturum açmaları ve site depolamasını projeler ve konuşmalar arasında paylaşır. Birinde bir siteden çıkış yapmak diğerlerinde de çıkış yaptırır.
-- Başka bir sekme aynı konuşmanın önizlemesini gösteriyorsa **Sekmeye git** seçeneğini veya onu taşımak için **Burada aç** seçeneğini seçin.
+- Başka bir cihazda önizleme düğmesi, varsa, sunucunun bilgisayarındaki CodeNomad uygulamasının bu konuşma için gösterdiği sayfayı açar. Sayfa ayrı yüklenir: bir tarafta yazdığınız diğerinde görünmez ve oturumlar onunla gelmez.
 - Kullanıcı adı veya parola içeren adresler reddedilir. Kamera, mikrofon, konum ve bildirimler engellenir. Masaüstü indirmeleri, dosyaların üzerine yazmadan İndirilenler klasörünüze gider.
 - Tarayıcıda, başka bir sayfanın içinde gösterilmeyi reddeden bir site kendi sekmesinde açılmalıdır.
 - Linux'ta masaüstü önizlemesi Wayland değil, X11 penceresi gerektirir. iPhone ve iPad uygulamasında önizleme yoktur: [tarayıcı kullanın](mobile.md#ios-app).
-- Eşleştirilmiş bir cihazdan önizlemeler, ana bilgisayarda **Ayarlar → Uzak Erişim → Uzaktan Kontrol** altındaki **Web önizlemeleri** açıkken çalışır. Varsayılan olarak açıktır. Önizlemenin iç adresini gizli tutun.
+- Eşleştirilmiş bir cihazdan önizlemeler, ana bilgisayarda **Ayarlar → Uzak Erişim → Uzaktan Kontrol** altındaki **Web önizlemeleri** açıkken çalışır. Varsayılan olarak açıktır. Önizlemenin iç adresini gizli tutun. Kapalıyken önizleme bunu belirtir ve **Uzak Erişim** ayarı açar.
 
 ## Ajanlar neler yapabilir {#signins-automation}
 
@@ -52,6 +52,7 @@ Bir ajandan uygulamanızı test etmesini isteyin, örneğin: "http://localhost:3
 - Eklenen dosyalar OpenCode'u çalıştıran bilgisayardan gelir: en fazla 8 dosya ve toplam 5 MiB; onları okuma izni gerekir.
 - Windows, gizli bir önizlemede bir eylemi reddederse önizlemeyi gösterip yeniden isteyin.
 - Masaüstünde, bir sitenin açılır pencereleri ve ajanın açtığı ek sayfalar, konuşma başına en fazla sekiz olmak üzere kendi pencerelerini alır. Uzak önizlemeler ve SideCar'lar tek görünümde kalır.
+- Ajan, son mesajınızın geldiği sekmenin önizlemesini kullanır. Yoksa önünüzdekini, sonra zaten kullandığını, sonra da CodeNomad'i çalıştıran bilgisayardakini tercih eder.
 
 ## SideCar kaydedin {#register-sidecar}
 

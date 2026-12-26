@@ -168,7 +168,7 @@ impl Manager {
             let mut d = devices.lock().unwrap();
             d.issue_tunnel(&tunnel.url).map_err(|e| StartError::Failed(e.to_string()))?
         };
-        Ok(json!({ "status": self.status(app, true), "pairing": pairing }))
+        Ok(json!({ "status": self.status(app), "pairing": pairing }))
     }
 
     /// Reconnects at launch when the user left Remote Control on. Issues no pairing code.
@@ -268,7 +268,7 @@ impl Manager {
                 let Some((_, receipt)) = state.pending_start_request.as_ref().filter(|(pending, _)| *pending == id)
                 else {
                     drop(state);
-                    return Ok(self.status(app, true));
+                    return Ok(self.status(app));
                 };
                 rollback = Some(receipt.clone());
             }
@@ -278,7 +278,7 @@ impl Manager {
             if let Some(err) = receipt.get() {
                 return Err(crate::error(Status::SERVICE_UNAVAILABLE, err));
             }
-            return Ok(self.status(app, true));
+            return Ok(self.status(app));
         }
         let (close_tx, close_rx) = watch::channel(false);
         let app_task = app.clone();
@@ -326,7 +326,7 @@ impl Manager {
         .await
         .map_err(|_| crate::error(Status::SERVICE_UNAVAILABLE, "Remote Control stop failed"))?;
         let Some(persist_err) = outcome else {
-            return Ok(self.status(app, true));
+            return Ok(self.status(app));
         };
         let closed = completed(close_rx, Duration::from_secs(15)).await;
         if let Some(err) = persist_err {
@@ -335,7 +335,7 @@ impl Manager {
         if !closed {
             return Err(crate::error(Status::SERVICE_UNAVAILABLE, "Remote Control tunnel is still closing"));
         }
-        Ok(self.status(app, true))
+        Ok(self.status(app))
     }
 
     /// Stops the tunnel and ingress on server exit without clearing `startsOnLaunch`.

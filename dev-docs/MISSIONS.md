@@ -2,6 +2,8 @@
 
 The CodeNomad server runs Missions: its [engine](MISSIONS_ENGINE.md) records and drives them, and `packages/server-rs/src/missions/` serves them to the application. Their calendars are described in [schedules](MISSIONS_RECURRING.md).
 
+Never modify OpenCode for Missions autonomy: use and qualify existing native service/plugin mechanisms, and never infer an upstream-extension requirement from the absence of a named scheduling API.
+
 ## Playbooks
 - `missions/one_time_view/` shares one form for creation and editing. A Mission detail header carries editable metadata at its revision; the controller reads full objective and notes through the bounded content reader. Changing the parent uses the same cycle-checked store operation as the `update` tool of agents.
 - `crates/codenomad-missions/playbooks/playbooks.json` is the single source of the five playbooks (`custom`, `debug`, `wayfinder`, `delivery`, `compare`): sequence, coordinator contract, roles (purpose, instructions, deliverable, and an `objective` override such as the Compare judge's neutral one), plus shared rules. `crates/codenomad-missions/src/playbook.rs` writes what a coordinator and its subagents receive from the sequence, contract, roles and the `worker` and `safety` rules, and adds its own tool rules.

@@ -1,4 +1,5 @@
 //! Non-desktop native fallback (e.g. iOS without embedded WebView).
+use super::PreviewKey;
 use super::host_common::{PreviewHost, ViewKind};
 use crate::backend::Backend;
 use rune::WindowHandle;
@@ -23,7 +24,7 @@ impl PlatformHost {
     pub(super) fn ensure(
         &mut self,
         _window: Option<&WindowHandle>,
-        _key: (ViewKind, String),
+        _key: (ViewKind, PreviewKey),
         _url: &str,
         _restricted: bool,
         _sidecar_auth: Option<(&Backend, &str)>,

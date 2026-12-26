@@ -1,7 +1,6 @@
 //! Floating preview window lifecycle, dock/redock transfers, sync, and polling.
 use super::super::{
-    PreviewHost, ViewKind, active_backend, active_session_id, active_tab_key, native_browser_hold,
-    release_session_owner,
+    PreviewHost, ViewKind, active_backend, active_page, close_page, native_browser_hold,
 };
 use super::{Detached, Transfer, window_shown};
 use crate::{State, strings::t};
@@ -12,33 +11,28 @@ const WINDOW_KEY: &str = "session-web-preview";
 const DEFAULT_SIZE: (f32, f32) = (1024.0, 768.0);
 const MIN_SIZE: (f32, f32) = (480.0, 360.0);
 
-/// The main toolbar's toggle: moves the active session's preview into its own window.
+/// The main toolbar's toggle: moves the active page into its own window.
 pub(crate) fn detach_active(s: &mut State, tx: &mut Tx) {
-    let Some(session_id) = active_session_id(s) else {
+    let Some(page) = active_page(s) else {
         return;
     };
-    let tab_key = active_tab_key(s);
-    if super::super::conflict_for_active(s).is_some()
-        || !s.preview.sessions.contains_key(&session_id)
-    {
+    if !s.preview.sessions.contains_key(&page) {
         return;
     }
     redock(s, tx);
     if let Some(previous) = &mut s.preview.detached {
         if previous.pending == Some(Transfer::Redock) {
-            previous.next_detach = Some((tab_key, session_id));
+            previous.next_detach = Some(page);
         }
         return;
     }
-    let backend = native_browser_hold::target(s).filter(|b| b.session == session_id);
-    s.preview
-        .shown
-        .remove(&(tab_key.clone(), session_id.clone()));
+    let backend = native_browser_hold::target(s).filter(|b| b.session == page.session);
+    s.preview.shown.remove(&page);
     s.preview.viewport_picker_scope = None;
-    let mut platform = if s.preview.is_target(ViewKind::WebPreview, &session_id) {
+    let mut platform = if s.preview.is_target(ViewKind::WebPreview, &page) {
         std::mem::take(&mut s.preview.platform)
     } else {
-        s.preview.parked.remove(&session_id).unwrap_or_default()
+        s.preview.parked.remove(&page).unwrap_or_default()
     };
     platform.hide();
     let docked_bounds = s.preview.viewport_bounds.take();
@@ -85,8 +79,7 @@ pub(crate) fn detach_active(s: &mut State, tx: &mut Tx) {
         }
     };
     s.preview.detached = Some(Detached {
-        session_id,
-        tab_key,
+        page,
         workspace_id,
         window,
         visible: true,
@@ -114,7 +107,7 @@ pub(crate) fn redock(s: &mut State, tx: &mut Tx) {
         if detached.platform.unavailable_key().is_some() {
             // Initialization failed: there is no live document to transfer.
             detached.platform.close();
-            if let Some(entry) = s.preview.sessions.get_mut(&detached.session_id) {
+            if let Some(entry) = s.preview.sessions.get_mut(&detached.page) {
                 entry.error = None;
             }
         } else if !detached.platform.document().ready
@@ -142,7 +135,7 @@ pub(crate) fn redock(s: &mut State, tx: &mut Tx) {
     tx.instant();
 }
 
-/// Park by owner, not by whatever session happens to be selected. Main-window
+/// Park by the page's tab, not by whatever happens to be selected. Main-window
 /// sync promotes the guest immediately only when its tab is actually showing.
 fn return_to_tab(s: &mut State) {
     let Some(detached) = s.preview.detached.take() else {
@@ -152,25 +145,20 @@ fn return_to_tab(s: &mut State) {
     // A failed or cancelled detach may precede the next frame, in which
     // case the unchanged docked rectangle will not be measured again.
     if detached.pending == Some(Transfer::Detach)
-        && active_tab_key(s) == detached.tab_key
-        && active_session_id(s).as_deref() == Some(&detached.session_id)
+        && active_page(s).as_ref() == Some(&detached.page)
         && s.preview.viewport_bounds.is_none()
     {
         s.preview.viewport_bounds = detached.docked_bounds;
     }
-    s.preview
-        .shown
-        .insert((detached.tab_key, detached.session_id.clone()));
+    s.preview.shown.insert(detached.page.clone());
     // A pending or failed proxy load may have only a logical history entry.
     // Keep that entry in sessions without evicting a live page for an empty slot.
     if detached.platform.is_native_active() || detached.platform.document().ready {
-        s.preview
-            .parked
-            .redock(detached.session_id, detached.platform);
+        s.preview.parked.redock(detached.page, detached.platform);
     }
 }
 
-/// Removes the floating preview without touching ownership, and hides its window.
+/// Removes the floating view, and hides its window.
 pub(in crate::preview) fn take(s: &mut State) -> Option<Detached> {
     let mut detached = s.preview.detached.take()?;
     detached.window.hide();
@@ -188,7 +176,7 @@ pub(in crate::preview) fn closed(s: &mut State, tx: &mut Tx) {
         // Rune reports an unsuccessful first open through on_close before the next poll.
         return_to_tab(s);
     } else if let Some(detached) = take(s) {
-        release_session_owner(s, &detached.session_id, &detached.tab_key);
+        close_page(s, &detached.page);
     }
     super::super::sync(s);
     tx.instant();
@@ -209,16 +197,16 @@ pub(in crate::preview) fn sync(s: &mut State) {
     let target = s
         .preview
         .sessions
-        .get(&detached.session_id)
+        .get(&detached.page)
         .filter(|entry| entry.can_navigate_resolved())
         .map(|entry| (entry.resolved_url.clone(), entry.restricted));
     let (Some((url, restricted)), true) = (target, detached.window.is_ready()) else {
         detached.platform.hide();
         return;
     };
-    let key = (ViewKind::WebPreview, detached.session_id.clone());
+    let key = (ViewKind::WebPreview, detached.page.clone());
     if detached.platform.active_key() != Some(&key)
-        && let Some(entry) = s.preview.sessions.get_mut(&detached.session_id)
+        && let Some(entry) = s.preview.sessions.get_mut(&detached.page)
     {
         entry.native_history_known = false;
         entry.native_restore = Some(entry.history.clone());
@@ -226,7 +214,7 @@ pub(in crate::preview) fn sync(s: &mut State) {
     let preset = s
         .preview
         .sessions
-        .get(&detached.session_id)
+        .get(&detached.page)
         .map(|entry| entry.viewport)
         .unwrap_or_default();
     detached.platform.ensure(
@@ -238,7 +226,7 @@ pub(in crate::preview) fn sync(s: &mut State) {
         preset,
         wake,
     );
-    let entry = s.preview.sessions.get(&detached.session_id);
+    let entry = s.preview.sessions.get(&detached.page);
     detached
         .platform
         .set_site(entry.and_then(super::super::SessionPreview::site));
@@ -258,7 +246,7 @@ pub(in crate::preview) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     let Some(detached) = &mut s.preview.detached else {
         return false;
     };
-    let session_id = detached.session_id.clone();
+    let page = detached.page.clone();
     let mut events = detached.platform.poll_events();
     let mut changed = !events.is_empty();
     if detached.pending.is_some() && detached.platform.unavailable_key().is_some() {
@@ -278,9 +266,8 @@ pub(in crate::preview) fn poll(s: &mut State, tx: &mut Tx) -> bool {
             let next = detached.next_detach.take();
             redock(s, tx);
             if s.preview.detached.is_none()
-                && let Some((tab, session)) = next
-                && active_tab_key(s) == tab
-                && active_session_id(s).as_deref() == Some(&session)
+                && next.is_some()
+                && active_page(s) == next
                 && super::super::is_showing_for_active_session(s)
             {
                 detach_active(s, tx);
@@ -314,6 +301,6 @@ pub(in crate::preview) fn poll(s: &mut State, tx: &mut Tx) -> bool {
             tx.wake_after(std::time::Duration::from_millis(50));
         }
     }
-    super::super::apply_session_events(s, &session_id, events, tx);
+    super::super::apply_session_events(s, &page, events, tx);
     changed
 }

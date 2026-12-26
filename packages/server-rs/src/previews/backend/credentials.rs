@@ -63,6 +63,9 @@ pub(super) struct Credential {
     pub(super) skip_tls_verify: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) tls_pin: Option<TlsPin>,
+    /// The server's public key, learned from the pinned leaf: later certificates of that key match.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) tls_key: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) server_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -78,6 +81,7 @@ impl Credential {
             origin: dest.scope(),
             skip_tls_verify: dest.skip,
             tls_pin: dest.tls_pin.clone(),
+            tls_key: None,
             server_id: None,
             ssh_key: None,
             legacy_identity: false,
@@ -118,6 +122,44 @@ pub(super) fn saved_origin(app: &crate::App, id: &str) -> Option<Destination> {
         return None;
     }
     destination(&app.settings.private_state_owner("ui").ok()?, id)
+}
+
+/// [`saved_origin`] with the server key already learned for it, to open a connection.
+pub(super) fn connecting_origin(app: &crate::App, id: &str) -> Option<Destination> {
+    let dest = saved_origin(app, id)?;
+    if let Some(pin) = &dest.tls_pin {
+        recall_key(app, Some(id), pin);
+    }
+    Some(dest)
+}
+
+/// Gives `pin` the server key already learned for it, by the record of the server `id` before any
+/// other of the same pin.
+pub(super) fn recall_key(app: &crate::App, id: Option<&str>, pin: &TlsPin) {
+    let Ok(stored) = read_credential_file(app) else { return };
+    let Some(servers) = stored["servers"].as_object() else { return };
+    let records = id.and_then(|id| servers.get(id)).into_iter().chain(servers.values());
+    // The first usable key stays.
+    for record in records.filter(|record| record["tlsPin"] == pin.as_str()) {
+        if let Some(key) = record["tlsKey"].as_str() {
+            pin.learn(key);
+        }
+    }
+}
+
+/// Stores the key a verified connection taught beside the pin of an already saved server, when the
+/// stored one differs.
+pub(super) fn remember_key(app: &crate::App, id: &str, dest: &Destination) {
+    let Some(pin) = &dest.tls_pin else { return };
+    let Some(key) = pin.key() else { return };
+    let _locked = app.previews.owners.credentials.lock().unwrap();
+    let Ok(mut stored) = read_credential_file(app) else { return };
+    let Some(record) = stored["servers"].get_mut(id) else { return };
+    if record["tlsPin"] != pin.as_str() || record["tlsKey"] == key.as_str() {
+        return;
+    }
+    record["tlsKey"] = json!(key);
+    let _ = crate::fs_util::private_io::write_private(&credentials_path(app), stored.to_string().as_bytes());
 }
 
 pub(super) fn destination(ui: &serde_json::Map<String, Value>, id: &str) -> Option<Destination> {

@@ -339,6 +339,7 @@ fn build_window(
                 boundary,
                 split,
                 cancelled,
+                skipped: Default::default(),
             },
             reference_files: req.reference_files,
             older,

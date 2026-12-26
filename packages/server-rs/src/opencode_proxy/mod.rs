@@ -91,27 +91,17 @@ fn instruction_entries_suffix(route: &str) -> Option<&str> {
     (!session.is_empty() && !session.contains('/')).then_some(suffix)
 }
 
-pub(crate) fn instruction_collection(route: &str, method: &Method) -> bool {
-    *method == Method::GET && instruction_entries_suffix(route) == Some("")
-}
-
-pub(crate) fn memory_instruction_mutation(route: &str, method: &Method) -> bool {
+fn memory_instruction_mutation(route: &str, method: &Method) -> bool {
     matches!(*method, Method::PUT | Method::DELETE)
         && instruction_entries_suffix(route).and_then(|suffix| suffix.strip_prefix('/'))
             == Some(crate::memory::INSTRUCTION_KEY)
 }
 
-pub(crate) fn without_memory_instruction(mut listing: serde_json::Value) -> Option<serde_json::Value> {
-    let entries = listing.get_mut("data")?.as_array_mut()?;
-    entries.retain(|entry| {
-        entry.get("key").and_then(serde_json::Value::as_str).is_some_and(|key| key != crate::memory::INSTRUCTION_KEY)
-    });
-    Some(serde_json::json!({"data": entries}))
-}
-
 async fn relay_inner(app: Shared, request: Request) -> Result<Response, Error> {
-    let send_input = is_send_input_request(request.method(), request.uri().path());
-    match Box::pin(prepare_relay(app, request, send_input)).await {
+    let target = send_input_target(request.method(), request.uri().path());
+    let send_input = target.is_some();
+    let sent = target.map(|target| (app.clone(), target));
+    let response = match Box::pin(prepare_relay(app, request, send_input)).await {
         Ok(PreparedRelay::Response(mut response)) => {
             if send_input && !response.status().is_success() {
                 response.headers_mut().insert("x-codenomad-before-dispatch", header::HeaderValue::from_static("1"));
@@ -121,26 +111,29 @@ async fn relay_inner(app: Shared, request: Request) -> Result<Response, Error> {
         Ok(PreparedRelay::Dispatch(ctx)) => Box::pin(dispatch::dispatch_upstream(*ctx)).await,
         Err(err) if send_input => Ok(before_dispatch_error(err)),
         Err(err) => Err(err),
+    };
+    // Only an accepted message moves its conversation to the tab it came from.
+    if let Some((app, (workspace, session))) = sent
+        && response.as_ref().is_ok_and(|response| response.status().is_success())
+    {
+        crate::last_tab::note(&app, &session, &workspace);
     }
+    response
 }
 
+#[cfg(test)]
 fn is_send_input_request(method: &Method, path: &str) -> bool {
+    send_input_target(method, path).is_some()
+}
+
+/// The workspace and conversation a request sends a message, command or shell line to.
+fn send_input_target(method: &Method, path: &str) -> Option<(String, String)> {
     if *method != Method::POST {
-        return false;
+        return None;
     }
     let path = path.split(';').next().unwrap_or(path);
-    let Some(tail) = path.strip_prefix("/workspaces/") else {
-        return false;
-    };
-    let Some((_, suffix)) = tail.split_once('/') else {
-        return false;
-    };
-    let Some(suffix) = suffix.strip_prefix("instance") else {
-        return false;
-    };
-    let Some(route) = safe_route(suffix) else {
-        return false;
-    };
+    let (workspace, suffix) = path.strip_prefix("/workspaces/")?.split_once('/')?;
+    let route = safe_route(suffix.strip_prefix("instance")?)?;
     let route = route.strip_suffix('/').unwrap_or(&route);
     route
         .strip_prefix("/api/session/")
@@ -149,7 +142,8 @@ fn is_send_input_request(method: &Method, path: &str) -> bool {
                 .or_else(|| rest.strip_suffix("/command"))
                 .or_else(|| rest.strip_suffix("/shell"))
         })
-        .is_some_and(|sid| !sid.is_empty() && !sid.contains('/'))
+        .filter(|sid| !sid.is_empty() && !sid.contains('/'))
+        .map(|sid| (workspace.to_owned(), sid.to_owned()))
 }
 
 #[cfg(test)]
@@ -157,22 +151,6 @@ mod tests {
     use super::is_send_input_request;
     use super::prepare::allow_global_directory_session_list;
     use axum::http::Method;
-
-    #[test]
-    fn remote_memory_instruction_routes_cover_the_collection_and_only_the_memory_key() {
-        use super::{instruction_collection, memory_instruction_mutation, without_memory_instruction};
-        use serde_json::json;
-        let collection = "/api/experimental/session/ses_1/instructions/entries";
-        assert!(instruction_collection(collection, &Method::GET));
-        for method in [Method::PUT, Method::DELETE] {
-            assert!(memory_instruction_mutation(&format!("{collection}/codenomad.memory"), &method));
-            assert!(!memory_instruction_mutation(&format!("{collection}/codenomad.voice-mode"), &method));
-        }
-        let voice = json!({"key": "codenomad.voice-mode", "value": "fixture voice"});
-        let memory = json!({"key": "codenomad.memory", "value": "fixture memory"});
-        assert_eq!(without_memory_instruction(json!({"data": [voice, memory]})), Some(json!({"data": [voice]})));
-        assert!(without_memory_instruction(json!({"unrecognized": [memory]})).is_none());
-    }
 
     #[test]
     fn global_directory_session_list_requires_literal_directory_without_subpath_or_cursor() {

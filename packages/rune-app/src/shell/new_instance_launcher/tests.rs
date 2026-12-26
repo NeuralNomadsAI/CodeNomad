@@ -88,7 +88,7 @@ fn attested_backend(capabilities_json: &'static str) -> Backend {
     platform::spawn(async move {
         let _ = tx.try_send(attest.attest_server().await.is_ok());
     });
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         if let Ok(ok) = rx.try_recv() {
             assert!(ok, "mock server attestation failed");

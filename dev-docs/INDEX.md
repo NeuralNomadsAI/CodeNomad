@@ -2,7 +2,9 @@
 
 [README](../README.md): installation and usage.
 [architecture](architecture.md): ownership and code locations.
-[AGENTS.md](../AGENTS.md): global rules and binding area-document index.
+[AGENTS.md](../AGENTS.md): the rules that apply everywhere.
+[AREAS.md](AREAS.md): the binding document of each area.
+[UI_RULES.md](UI_RULES.md): text, corners, surfaces and translations.
 
 ## Where to start an investigation
 

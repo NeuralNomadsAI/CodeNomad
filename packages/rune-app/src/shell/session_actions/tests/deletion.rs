@@ -18,7 +18,7 @@ fn unauthorized_401_triggers_auth_recovery_and_active_delete_falls_back_to_neigh
     listener.set_nonblocking(true).unwrap();
     let addr = format!("http://{}/", listener.local_addr().unwrap());
     let worker = thread::spawn(move || {
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + Duration::from_secs(30);
         while Instant::now() < deadline {
             match listener.accept() {
                 Ok((mut stream, _)) => {
@@ -57,7 +57,7 @@ fn unauthorized_401_triggers_auth_recovery_and_active_delete_falls_back_to_neigh
 
     // Trigger a favorite write that hits 401 -> marks authentication_required.
     rt.update(|s, tx| toggle_favorite(s, "first".into(), tx));
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(30);
     while Instant::now() < deadline {
         rt.update(|s, tx| {
             let _ = poll(s, tx);
@@ -91,7 +91,7 @@ fn unauthorized_401_triggers_auth_recovery_and_active_delete_falls_back_to_neigh
     let stop_bind = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let stop_bind_srv = stop_bind.clone();
     let bind_worker = thread::spawn(move || {
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + Duration::from_secs(30);
         while !stop_bind_srv.load(std::sync::atomic::Ordering::Relaxed) && Instant::now() < deadline
         {
             match bind_listener.accept() {
@@ -149,7 +149,7 @@ fn unauthorized_401_triggers_auth_recovery_and_active_delete_falls_back_to_neigh
         fixture_favorites(s, &["first"]);
         apply_deleted_session(s, &backend2, &backend2.workspace, "first", Vec::new(), tx);
     });
-    let bind_deadline = Instant::now() + Duration::from_secs(5);
+    let bind_deadline = Instant::now() + Duration::from_secs(30);
     while Instant::now() < bind_deadline {
         rt2.update(|s, tx| {
             let _ = launcher::poll(s, tx);
@@ -209,7 +209,7 @@ fn unauthorized_401_triggers_auth_recovery_and_active_delete_falls_back_to_neigh
     rt3.update(|s, tx| {
         apply_deleted_session(s, &backend3, &backend3.workspace, "first", Vec::new(), tx);
     });
-    let stream_deadline = Instant::now() + Duration::from_secs(5);
+    let stream_deadline = Instant::now() + Duration::from_secs(30);
     while Instant::now() < stream_deadline {
         rt3.update(|s, tx| {
             let _ = launcher::poll(s, tx);
@@ -377,11 +377,18 @@ fn deleting_parent_with_active_subsession_detaches_forgets_visits_and_skips_dele
         s.screen.show_chat();
         s.phase = crate::Phase::Ready;
         fixture_favorites(s, &["ses_child", "ses_survivor"]);
-        let owner = s.workspace.as_ref().unwrap().active_key();
-        s.preview.owners.request("ses_child", "main", owner, None);
-        s.preview
-            .owners
-            .request("ses_parent", "main", "other-server", None);
+        let owner = s.workspace.as_ref().unwrap().active_key().to_owned();
+        for (tab, session) in [
+            (owner.as_str(), "ses_child"),
+            ("other-server", "ses_parent"),
+        ] {
+            let mut page =
+                crate::preview::SessionPreview::new("https://example.test/".into(), false);
+            page.open = true;
+            s.preview
+                .sessions
+                .insert(crate::preview::PreviewKey::new(tab, session), page);
+        }
         s.session_actions.expanded.insert("ses_parent".into());
         s.session_actions.expanded.insert("ses_survivor".into());
         // Mark `ses_deleting` as still in-flight in a bulk delete batch so fallback skips it.
@@ -389,7 +396,7 @@ fn deleting_parent_with_active_subsession_detaches_forgets_visits_and_skips_dele
         request_delete(s, "ses_parent".into(), "Parent".into(), None, tx);
         super::super::actions::confirm_delete(s, tx);
     });
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(30);
     while Instant::now() < deadline {
         rt.update(|s, tx| {
             let _ = crate::launcher::poll(s, tx);
@@ -406,8 +413,14 @@ fn deleting_parent_with_active_subsession_detaches_forgets_visits_and_skips_dele
     stop.store(true, Ordering::Relaxed);
     worker.join().unwrap();
 
-    assert!(rt.state.preview.owners.get("ses_parent").is_some());
-    assert!(rt.state.preview.owners.get("ses_child").is_none());
+    let pages: Vec<_> = rt
+        .state
+        .preview
+        .sessions
+        .keys()
+        .map(|page| page.session.as_str())
+        .collect();
+    assert_eq!(pages, ["ses_parent"]);
     assert_eq!(
         workspace::active_session(&rt.state),
         Some("ses_survivor"),

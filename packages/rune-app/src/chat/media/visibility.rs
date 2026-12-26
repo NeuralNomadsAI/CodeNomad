@@ -84,7 +84,7 @@ impl Pictures {
         {
             LocalImageState::Failed
         } else {
-            LocalImageState::Pending(entry.and_then(|entry| entry.last_size))
+            LocalImageState::Pending(self.reserved_size(&key))
         };
         (key, lease, drawn, state)
     }

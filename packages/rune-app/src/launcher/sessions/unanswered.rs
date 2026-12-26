@@ -107,20 +107,7 @@ pub(in crate::launcher) fn await_answer(
                 .map(|row| row.title.clone())
                 .or_else(|| b.session_child_title(&p, &id))
                 .unwrap_or_default();
-            ColdSelection {
-                id: id.clone(),
-                title,
-                stamp: bounded(1).1,
-                window: None,
-                fast_tail: None,
-                warm: None,
-                warm_from_cache: false,
-                preview_suppressed: false,
-                undo: None,
-                fence: candidate.history_fence(),
-                candidate,
-                retried: false,
-            }
+            ColdSelection::unread(candidate, id.clone(), title)
         }
     };
     let (answered_out, answered) = bounded(1);

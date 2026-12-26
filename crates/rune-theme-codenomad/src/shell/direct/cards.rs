@@ -1,5 +1,5 @@
 //! Direct channel cards, thread rows, filter bar, reply composer, and empty/status states.
-use super::{BADGE_HEIGHT, REPLY_SEND_KEY};
+use super::REPLY_SEND_KEY;
 use crate::{
     Length, Space, TextRole,
     button::{Button, ButtonSurface},
@@ -13,7 +13,7 @@ use crate::{
     timeline::icons as timeline_icons,
     tokens,
 };
-use rune::{El, TextStyle, Tx, col, icon, row, text};
+use rune::{El, Tx, col, icon, row, text};
 use std::rc::Rc;
 
 /// A prompt taller than this scrolls.
@@ -99,25 +99,14 @@ pub fn thread_row<S: 'static>(
             .min_w(0.0),
     );
     if let Some(lbl) = item.label {
-        top = top.child(
-            Chip::new(lbl)
-                .tone(ChipTone::Neutral)
-                .padding(xs, 0.0)
-                .font(TextStyle::new(10.0, t.number("font-weight-medium").px()).lh(10.0))
-                .build()
-                .h(BADGE_HEIGHT)
-                .justify_center(),
-        );
+        top = top.child(Chip::new(lbl).tone(ChipTone::Neutral).compact().build());
     }
     if item.needs_reply {
         top = top.child(
             Chip::new(item.needs_reply_label)
                 .tone(ChipTone::AccentSolid)
-                .padding(xs, 0.0)
-                .font(TextStyle::new(10.0, t.number("font-weight-medium").px()).lh(10.0))
-                .build()
-                .h(BADGE_HEIGHT)
-                .justify_center(),
+                .compact()
+                .build(),
         );
     }
     if item.unread_count > 0 {
@@ -126,20 +115,11 @@ pub fn thread_row<S: 'static>(
         } else {
             item.unread_count.to_string()
         };
-        let mut badge = Chip::new(count_text)
-            .tone(ChipTone::AccentSoft)
-            .padding(xs, 0.0)
-            .font(TextStyle::new(10.0, t.number("font-weight-medium").px()).lh(10.0));
+        let mut badge = Chip::new(count_text).tone(ChipTone::AccentSoft).compact();
         if let Some(aria) = item.unread_aria {
             badge = badge.a11y_label(aria).hide_inner_text();
         }
-        top = top.child(
-            badge
-                .build()
-                .min_w(BADGE_HEIGHT)
-                .h(BADGE_HEIGHT)
-                .justify_center(),
-        );
+        top = top.child(badge.build());
     }
 
     let bottom = row()
@@ -243,26 +223,10 @@ pub fn message_card<S: 'static>(card: MessageCard<'_, S>) -> El {
         .wrap()
         .child(author_icon);
     if let Some(kind) = card.kind_badge {
-        meta = meta.child(
-            Chip::new(kind)
-                .tone(ChipTone::AccentSoft)
-                .padding(xs, 0.0)
-                .font(TextStyle::new(10.0, t.number("font-weight-medium").px()).lh(10.0))
-                .build()
-                .h(BADGE_HEIGHT)
-                .justify_center(),
-        );
+        meta = meta.child(Chip::new(kind).tone(ChipTone::AccentSoft).compact().build());
     }
     if let Some(src) = card.source_badge {
-        meta = meta.child(
-            Chip::new(src)
-                .tone(ChipTone::Neutral)
-                .padding(xs, 0.0)
-                .font(TextStyle::new(10.0, t.number("font-weight-medium").px()).lh(10.0))
-                .build()
-                .h(BADGE_HEIGHT)
-                .justify_center(),
-        );
+        meta = meta.child(Chip::new(src).tone(ChipTone::Neutral).compact().build());
     }
     if let Some((tone, label)) = card.delivery {
         let chip_tone = match tone {
@@ -272,11 +236,8 @@ pub fn message_card<S: 'static>(card: MessageCard<'_, S>) -> El {
             Chip::new(label)
                 .key(format!("direct-delivery-{}", card.id))
                 .tone(chip_tone)
-                .padding(xs, 0.0)
-                .font(TextStyle::new(10.0, t.number("font-weight-medium").px()).lh(10.0))
-                .build()
-                .h(BADGE_HEIGHT)
-                .justify_center(),
+                .compact()
+                .build(),
         );
     }
     meta = meta.child(

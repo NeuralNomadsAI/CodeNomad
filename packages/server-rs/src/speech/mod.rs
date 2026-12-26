@@ -10,7 +10,7 @@ mod realtime_tts;
 mod tests;
 
 use axum::{
-    Extension, Json, Router,
+    Json, Router,
     body::Body,
     extract::{DefaultBodyLimit, Request, State},
     http::{HeaderValue, StatusCode as Status, header},
@@ -22,7 +22,7 @@ use serde_json::{Value, json};
 
 use crate::{
     Error, Shared,
-    auth_types::{Channel, Principal},
+    auth_types::Principal,
     error,
     opencode::proxy_body,
     shared::{CancelWrite, fastify},
@@ -78,17 +78,13 @@ async fn read_fastify_json(request: Request, limit: usize, principal: &Principal
     }
 }
 
-async fn capabilities(State(app): State<Shared>, channel: Option<Extension<Channel>>) -> Result<Json<Value>, Error> {
-    let is_local = channel.is_none();
-    let payload = capabilities_json(&app.settings, is_local)
+async fn capabilities(State(app): State<Shared>) -> Result<Json<Value>, Error> {
+    let payload = capabilities_json(&app.settings)
         .map_err(|_| error(Status::SERVICE_UNAVAILABLE, "Speech capabilities unavailable"))?;
     Ok(Json(payload))
 }
 
-async fn get_engine(State(app): State<Shared>, channel: Option<Extension<Channel>>) -> Result<Response, Error> {
-    if channel.is_some() {
-        return Ok(Status::NOT_FOUND.into_response());
-    }
+async fn get_engine(State(app): State<Shared>) -> Result<Response, Error> {
     match read_desktop_engine(&app.settings) {
         Ok(Some(engine)) => Ok(Json(json!({ "engine": engine })).into_response()),
         Ok(None) => Ok(Status::NOT_FOUND.into_response()),
@@ -96,14 +92,7 @@ async fn get_engine(State(app): State<Shared>, channel: Option<Extension<Channel
     }
 }
 
-async fn patch_engine(
-    State(app): State<Shared>,
-    channel: Option<Extension<Channel>>,
-    request: Request,
-) -> Result<Response, Error> {
-    if channel.is_some() {
-        return Ok(Status::NOT_FOUND.into_response());
-    }
+async fn patch_engine(State(app): State<Shared>, request: Request) -> Result<Response, Error> {
     let principal = request.extensions().get::<Principal>().cloned().ok_or_else(crate::auth_types::unauthorized)?;
     let value = read_fastify_json(request, CONTROL_BODY_LIMIT, &principal).await?;
     let engine = value
@@ -121,14 +110,7 @@ async fn patch_engine(
     }
 }
 
-async fn put_consent(
-    State(app): State<Shared>,
-    channel: Option<Extension<Channel>>,
-    request: Request,
-) -> Result<Response, Error> {
-    if channel.is_some() {
-        return Ok(Status::NOT_FOUND.into_response());
-    }
+async fn put_consent(State(app): State<Shared>, request: Request) -> Result<Response, Error> {
     let principal = request.extensions().get::<Principal>().cloned().ok_or_else(crate::auth_types::unauthorized)?;
     let value = read_fastify_json(request, CONTROL_BODY_LIMIT, &principal).await?;
     let invalid = || error(Status::BAD_REQUEST, "Invalid voice notice");

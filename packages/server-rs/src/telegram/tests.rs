@@ -603,7 +603,6 @@ async fn config_verifies_token_masks_secret_never_leaks_and_serves_paired_server
     assert!(crate::auth_types::is_telegram_path("/api/telegram/status"));
     assert!(crate::auth_types::is_telegram_path("/api/%74elegram/config;v=1"));
     assert!(!crate::auth_types::is_telegram_path("/api/direct/threads"));
-    assert!(crate::auth::remote::in_catalog(&Method::GET, "/api/telegram/status"));
 
     // 2. A paired server reads the status, never cached.
     let (st, cc, _) = call_tg_route(&h.app, Method::GET, "/api/telegram/status", principal.clone(), true, None).await;

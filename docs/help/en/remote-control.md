@@ -35,7 +35,7 @@ On a server without a screen, run `codenomad-rs pair` instead: see [Headless ser
 ### Details and limits {#direct-https-details}
 
 - The link follows the same one-use, five-minute rule and replaces any unused link.
-- The CodeNomad apps check a generated certificate using the link. If the certificate changes, pair again. Browsers need a [trusted certificate](remote-access.md#tls) or show a warning.
+- The CodeNomad apps check a generated certificate using the link. They stay paired when it is renewed; if the server's key is replaced, pair again. Browsers need a [trusted certificate](remote-access.md#tls) or show a warning.
 - These devices use only their HTTPS address. **Stop Remote Control** does not disconnect them.
 - One browser keeps one pairing per host name: pairing another port on the same name replaces it.
 
@@ -65,7 +65,7 @@ In a CodeNomad app, open the server's connection form and paste the link in **Ne
 
 ## Available and unavailable surfaces {#remote-surface}
 
-A paired device has wide access, not read-only access: it can send prompts, read files and approve permissions.
+A paired device has the same rights as the app on your computer: it can send prompts, read files, approve permissions and change settings.
 
 | From a paired device | |
 | --- | --- |
@@ -75,9 +75,7 @@ A paired device has wide access, not read-only access: it can send prompts, read
 | [Saved servers](remote-access.md#saved-servers) | Yes, when the host allows it |
 | **Restart server** and **Stop server** in **Settings → Info** | Yes. They disconnect every device. After a stop, start CodeNomad again on its computer. |
 | [SideCar](browser-sidecars.md#register-sidecar) pages | Not through Remote Control. A browser paired over direct HTTPS can, with **Open SideCars over HTTPS**. |
-| Password sign-in, starting or stopping Remote Control, pairing links, revoking | Only on the computer, except as below |
-
-From the desktop app, you can also manage a server it is paired with: OpenCode logs, paired devices and their links, config files and, for a standalone server, updates.
+| Remote Control, pairing links, revoking devices, password change | Yes. Stopping Remote Control through its own tunnel, or revoking this device, ends its access. |
 
 ## Headless server {#headless-server}
 

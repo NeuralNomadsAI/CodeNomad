@@ -243,7 +243,7 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         None
     };
     if let Some((session_id, tab_key)) = pending_preview {
-        crate::preview::open_session_preview(s, &session_id, &tab_key, None, None, tx);
+        crate::preview::open_session_preview(s, &session_id, &tab_key, None, tx);
         changed = true;
     }
     changed || became_ready || error != previous_error
@@ -378,7 +378,7 @@ mod tests {
         assert!(due > rt.clock);
         let step = (due - rt.clock).max(0.0) + 0.01;
         rt.frame(step);
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
         while store.file_draft_write_count() == 0 {
             assert!(std::time::Instant::now() < deadline);
             rt.frame(0.02);

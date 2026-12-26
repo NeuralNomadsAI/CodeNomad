@@ -233,3 +233,10 @@ mod discard_amend_tests;
 mod tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod worktree_menu_and_staging_tests;
+
+#[cfg(test)]
+impl Ui {
+    pub(crate) fn commit_message(&self) -> &str {
+        &self.changes.draft.text
+    }
+}

@@ -255,16 +255,32 @@ and [tab markers](../packages/rune-app/src/workspace/state/idle_markers/reconcil
 ## What stays on screen when the local server is killed or replaced?
 
 The same server, folder and conversation bound again keep their fields: focus,
-caret, menus, search panels, pending questions and Direct replies.
+caret, menus, pickers, search panels, the commit message, the file editor,
+Settings, pending questions and Direct replies.
 [`renew_scope_if_moved`](../packages/rune-app/src/screen.rs) and
-[`Backend::same_conversation`](../crates/codenomad-client/src/backend.rs) tell
-this apart from opening something else. A field's `TextEdit` is edited in place:
-replacing the object drops its focus. A
+[`Backend::same_server` and `same_conversation`](../crates/codenomad-client/src/backend.rs)
+tell this apart from opening something else. A restarted local server listens on
+another port, so compare server identities, never addresses. A field's `TextEdit`
+is edited in place: replacing the object drops its focus. A
 [real reattachment](../packages/rune-app/src/launcher/session_switch_ux_tests/reattach_fields.rs)
 checks each field.
 
+On the sign-in screen Direct closes. Replies being written stay in memory under
+their server's identity and return with that server only, never through an
+untrusted connection. Unsent preference edits follow a new address only on the
+window's own server: elsewhere two addresses may share an identity.
+
+Whatever holds a folder ID, a base or a connection takes the new one. A rename or
+delete dialog stays through the outage and keeps only which server and folder it
+was opened on. [Its destination](../packages/rune-app/src/shell/session_actions/actions.rs)
+is worked out on confirmation: while the server is away or gone, the folder is being
+reopened or the conversations of a bulk deletion are not read again, it shows an
+error and sends nothing. A cleanup confirmation closes, its plan being bound to the
+former connection.
+
 What came from the former connection dies with it: requests in flight, their
-answers and their busy states. A kept permission or question is
+answers and their busy states. A kept agent list shows under its own folder only and
+nothing is chosen from it before it is read again. A kept permission or question is
 [answered only once read again](../packages/rune-app/src/agent/reauthentication_tests.rs),
 in the dock and in Direct. A failed send gives the keyboard back only to a
 message field which had it, on the same screen, and never on touch.
@@ -491,7 +507,7 @@ attestation; an identity mismatch blocks it. Unbound tabs use the
 In the [sweep fixture](../packages/rune-app/src/workspace/state/blank_cleanup/sweep_tests.rs),
 `peer` and `renewed` lose `ses_blank`. A different server and a separate
 connection with only the URL in common keep their rows, activity markers
-and visit history. Check the [preview owner](BROWSER_AUTOMATION.md#the-preview-owner-during-blank-session-cleanup)
+and visit history. Check [which pages close](BROWSER_AUTOMATION.md#which-pages-a-deleted-conversation-closes)
 separately.
 
 ### Cleanup stops before the first POST
@@ -777,7 +793,7 @@ to see which draft appears first and where to find the other.
 An active editor can defer transfer until leaving the conversation.
 The [window queue](../packages/rune-app/src/workspace/state/drafts/deletion.rs)
 keeps the originating project for draft recovery and the stream's server
-for [preview ownership](BROWSER_AUTOMATION.md#a-deletion-arrives-after-switching-servers).
+for [preview pages](BROWSER_AUTOMATION.md#a-deletion-arrives-after-switching-servers).
 When unselecting or switching conversations, or closing a tab and keeping
 its drafts, Rune drains queued confirmations and captures the draft state
 before processing deletion recovery. This keeps a confirmed prompt from

@@ -133,7 +133,7 @@ pub(in crate::panel_scripts) fn open_panel_link(
                 return;
             }
             let tab_key = crate::preview::active_tab_key(s);
-            crate::preview::open_session_preview(s, &sid, &tab_key, Some(&url), None, tx);
+            crate::preview::open_session_preview(s, &sid, &tab_key, Some(&url), tx);
             done.complete(if crate::preview::is_open_for_session(s, &sid, &tab_key) {
                 "opened"
             } else {

@@ -80,6 +80,27 @@ impl Ui {
         &self.backend.workspace
     }
 
+    /// A new process of the same installation gives the folder a new ID and may listen
+    /// elsewhere: the conversation on screen keeps its panel and commit message.
+    pub(super) fn follow_server(&mut self, backend: &Backend) {
+        if self.backend.session == backend.session
+            && (self.backend.workspace != backend.workspace || self.backend.base != backend.base)
+            && self.backend.same_server(backend)
+        {
+            self.backend.workspace.clone_from(&backend.workspace);
+            self.backend.base.clone_from(&backend.base);
+            // The connection may be the bound one, which `bind_placed` then has nothing to renew for.
+            self.renew_requests(backend);
+        }
+    }
+
+    fn renew_requests(&mut self, backend: &Backend) {
+        self.requests.renew(backend.clone());
+        // A new process has no inventory worth caching.
+        self.dirty(&[Lane::Worktrees]);
+        self.invalidate_index();
+    }
+
     pub(crate) fn bind(&mut self, backend: &Backend) -> bool {
         self.bind_placed(backend, None)
     }
@@ -97,8 +118,7 @@ impl Ui {
             }
             self.backend.client = backend.client.clone();
             self.backend.client_id.clone_from(&backend.client_id);
-            self.requests.renew(backend.clone());
-            self.invalidate_index();
+            self.renew_requests(backend);
         }
         let keep_checkout = self.backend.same_checkout(backend)
             && placement.is_none_or(|slug| self.session_slug == slug);

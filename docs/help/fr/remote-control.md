@@ -35,7 +35,7 @@ Sur un serveur sans écran, lancez plutôt `codenomad-rs pair` : voir [Serveur s
 ### Détails et limites {#direct-https-details}
 
 - Le lien suit la même règle, un seul usage pendant cinq minutes, et remplace tout lien non utilisé.
-- Les applications CodeNomad vérifient un certificat généré à l’aide du lien. Si le certificat change, appairez de nouveau. Les navigateurs ont besoin d’un [certificat de confiance](remote-access.md#tls), sinon ils affichent un avertissement.
+- Les applications CodeNomad vérifient un certificat généré à l’aide du lien. Elles restent appairées quand il est renouvelé ; si la clé du serveur est remplacée, appairez de nouveau. Les navigateurs ont besoin d’un [certificat de confiance](remote-access.md#tls), sinon ils affichent un avertissement.
 - Ces appareils n’utilisent que leur adresse HTTPS. **Arrêter le contrôle à distance** ne les déconnecte pas.
 - Un navigateur garde un seul appairage par nom d’hôte : appairer un autre port sur le même nom le remplace.
 
@@ -65,7 +65,7 @@ Dans une application CodeNomad, ouvrez le formulaire de connexion du serveur et 
 
 ## Ce qui est disponible à distance {#remote-surface}
 
-Un appareil appairé a un accès large, pas un accès en lecture seule : il peut envoyer des prompts, lire des fichiers et accorder des permissions.
+Un appareil appairé a les mêmes droits que l’application sur votre ordinateur : il peut envoyer des prompts, lire des fichiers, accorder des permissions et changer les réglages.
 
 | Depuis un appareil appairé | |
 | --- | --- |
@@ -75,9 +75,7 @@ Un appareil appairé a un accès large, pas un accès en lecture seule : il peut
 | [Serveurs enregistrés](remote-access.md#saved-servers) | Oui, quand l’hôte l’autorise |
 | **Redémarrer le serveur** et **Arrêter le serveur** dans **Paramètres → Info** | Oui. Ils déconnectent tous les appareils. Après un arrêt, relancez CodeNomad sur son ordinateur. |
 | Pages des [SideCars](browser-sidecars.md#register-sidecar) | Pas par le Contrôle à distance. Un navigateur appairé en HTTPS direct le peut, avec **Ouvrir les SideCars en HTTPS**. |
-| Connexion par mot de passe, démarrage ou arrêt du Contrôle à distance, liens d’appairage, révocation | Seulement sur l’ordinateur, sauf ci-dessous |
-
-Depuis l’application de bureau, vous pouvez aussi gérer un serveur avec lequel elle est appairée : journaux d’OpenCode, appareils appairés et leurs liens, fichiers de configuration et, pour un serveur autonome, mises à jour.
+| Contrôle à distance, liens d’appairage, révocation d’appareils, changement de mot de passe | Oui. Arrêter le Contrôle à distance par son propre tunnel, ou révoquer cet appareil, met fin à son accès. |
 
 ## Serveur sans écran {#headless-server}
 

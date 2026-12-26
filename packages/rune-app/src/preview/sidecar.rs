@@ -1,6 +1,6 @@
 //! Integrated SideCar preview lifecycle, remote registration polling, and content capabilities.
 use super::{
-    PreviewHost, SideCarPreview, ViewKind, active_backend, close_active,
+    PreviewHost, PreviewKey, SideCarPreview, ViewKind, active_backend, close_active,
     session::cleanup_proxy_token, sync,
 };
 use crate::{State, backend::Backend, platform, strings};
@@ -46,7 +46,9 @@ fn install_sidecar(s: &mut State, preview: SideCarPreview) {
     }
     release_sidecar(s.preview.active_sidecar.replace(preview));
     request_sidecar_content(s);
-    if s.preview.platform.active_key() == Some(&(ViewKind::SideCar, key)) {
+    if s.preview
+        .is_target(ViewKind::SideCar, &PreviewKey::sidecar(key))
+    {
         if url.is_empty() {
             // Same SideCar, new capability: ensure must not reuse the revoked page.
             s.preview.platform.close();
@@ -166,7 +168,7 @@ fn request_sidecar_content(s: &mut State) {
     let wake = s.wake.clone();
     platform::spawn(async move {
         let _ = out
-            .send(previews::create(&backend, &session, &target).await)
+            .send(previews::create(&backend, &session, &target, false).await)
             .await;
         wake();
     });

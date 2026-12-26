@@ -36,18 +36,12 @@ impl HostKind {
 }
 
 impl super::Preferences {
-    fn provider_relayed(&self) -> bool {
-        self.provider_target
-            .as_ref()
-            .is_some_and(|target| target.backend().client.relayed())
-    }
-
     pub(super) fn show_memory(&mut self, general: bool) {
-        self.memory.show(general && !self.provider_relayed());
+        self.memory.show(general);
     }
 
     pub(super) fn restore_general_memory(&mut self) -> bool {
-        if self.provider_relayed() || self.memory.visible {
+        if self.memory.visible {
             return false;
         }
         self.memory.show(true);
@@ -116,6 +110,7 @@ pub(crate) fn connected(s: &mut State, backend: &crate::backend::Backend) {
 pub(crate) fn rebind_home_server(s: &mut State, backend: &crate::backend::Backend) {
     let clients = conversation_stream_clients_for(s, backend);
     let mut prefs = s.settings.shared.borrow_mut();
+    prefs.own_server = true;
     prefs.bind(Some(backend.clone()));
     prefs.observe_conversation_clients(&clients);
 }

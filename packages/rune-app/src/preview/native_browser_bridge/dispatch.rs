@@ -6,7 +6,7 @@ use codenomad_desktop_webview::{EmbeddedWebView, PageOp, WebViewError};
 use rune::Tx;
 use serde_json::json;
 
-use super::super::{PlatformHost, PreviewHost, native_browser_page::PageBegin};
+use super::super::{PlatformHost, PreviewHost, PreviewKey, native_browser_page::PageBegin};
 use super::{
     Bridge, Document, InFlight, InFlightKind, Lease, NavKind, Navigation, PageStep, Request, View,
     Work, doc_text, is_target, platform, platform_mut,
@@ -19,19 +19,17 @@ use crate::State;
 pub(super) fn dispatch_step(s: &mut State, tx: &mut Tx, bridge: &mut Bridge, step: PageStep) {
     let mut stale = Work::default();
     let work = match &step {
-        PageStep::Begin { params, .. } => {
-            let Some(session) = params["sessionID"].as_str() else {
-                return;
-            };
-            Some(bridge.sessions.entry(session.to_owned()).or_default())
-        }
+        // A refused request keeps the stale slot and is answered below.
+        PageStep::Begin { params, holder, .. } => route(s, params, holder)
+            .ok()
+            .map(|(_, _, page)| bridge.pages.entry(page).or_default()),
         PageStep::Check { lease, .. }
         | PageStep::ResolveRef { lease, .. }
         | PageStep::Op { lease, .. }
         | PageStep::Snapshot { lease, .. }
         | PageStep::Diagnostics { lease, .. }
         | PageStep::End { lease } => bridge
-            .sessions
+            .pages
             .values_mut()
             .find(|work| work.lease.as_ref().is_some_and(|l| l.id == *lease)),
     }
@@ -39,7 +37,7 @@ pub(super) fn dispatch_step(s: &mut State, tx: &mut Tx, bridge: &mut Bridge, ste
     match step {
         PageStep::Begin {
             params,
-            binding,
+            holder,
             expires,
             cancelled,
             reply,
@@ -48,26 +46,26 @@ pub(super) fn dispatch_step(s: &mut State, tx: &mut Tx, bridge: &mut Bridge, ste
                 let _ = reply.try_send(Err("Browser preview request expired".into()));
                 return;
             }
-            let (backend, view, _) = match route(s, &params, binding.as_ref()) {
+            let (backend, view, page) = match route(s, &params, &holder) {
                 Ok(target) => target,
                 Err(message) => {
                     let _ = reply.try_send(Err(message.into()));
                     return;
                 }
             };
-            let Some(doc) = platform(s, &view, &backend.session).map(PlatformHost::document) else {
+            let Some(doc) = platform(s, &view, &page).map(PlatformHost::document) else {
                 let _ = reply.try_send(Err("Browser preview target changed".into()));
                 return;
             };
             if work.flight.is_some()
                 || work.lease.is_some()
-                || !is_target(s, &view, &backend.session)
+                || !is_target(s, &view, &page)
                 || !doc.ready
                 || doc.loading
                 || doc.off_site
                 || doc.site.is_some() != backend.client.relayed()
-                || awaits_content(s, &backend.session)
-                || !preview_connection_matches(s, &backend)
+                || awaits_content(s, &page)
+                || !preview_connection_matches(s, &page, &backend)
                 || params["target"] != doc.witness()
             {
                 let _ = reply.try_send(Err("Browser preview target changed or is busy".into()));
@@ -84,12 +82,15 @@ pub(super) fn dispatch_step(s: &mut State, tx: &mut Tx, bridge: &mut Bridge, ste
             if reply.try_send(Ok((id, info))).is_err() {
                 return;
             }
+            s.preview
+                .native_browser_hold
+                .note_activity(&backend, &page, tx);
             work.lease = Some(Lease {
                 id,
                 params,
-                binding: backend.clone(),
+                holder,
                 view,
-                session: backend.session.clone(),
+                page,
                 registration,
                 document,
                 expires,
@@ -98,7 +99,6 @@ pub(super) fn dispatch_step(s: &mut State, tx: &mut Tx, bridge: &mut Bridge, ste
                 measured_input: None,
                 inflight: None,
             });
-            s.preview.native_browser_hold.note_activity(&backend, tx);
             tx.wake_after(expires.saturating_duration_since(Instant::now()));
         }
         PageStep::Check { lease: id, reply } => {
@@ -113,7 +113,7 @@ pub(super) fn dispatch_step(s: &mut State, tx: &mut Tx, bridge: &mut Bridge, ste
                 let _ = reply.try_send(Err("Browser preview target changed".into()));
                 return;
             }
-            let url = platform(s, &lease.view, &lease.session)
+            let url = platform(s, &lease.view, &lease.page)
                 .map(|p| p.document().url.clone())
                 .unwrap_or_default();
             let _ = reply.try_send(Ok(url));
@@ -134,7 +134,7 @@ pub(super) fn dispatch_step(s: &mut State, tx: &mut Tx, bridge: &mut Bridge, ste
                 let _ = reply.try_send(Err("Browser preview target changed".into()));
                 return;
             }
-            let resolved = platform(s, &lease.view, &lease.session)
+            let resolved = platform(s, &lease.view, &lease.page)
                 .and_then(|p| p.document().refs.resolve(&reference))
                 .ok_or_else(|| "Unknown or stale ref in this preview".to_string());
             let _ = reply.try_send(resolved);
@@ -155,20 +155,18 @@ pub(super) fn dispatch_step(s: &mut State, tx: &mut Tx, bridge: &mut Bridge, ste
                 let _ = reply.try_send(Err("Browser preview target changed".into()));
                 return;
             }
-            let result =
-                match platform(s, &lease.view, &lease.session).and_then(PlatformHost::webview) {
-                    Some(webview) => match webview.read_diagnostics(after) {
-                        Ok(raw) => {
-                            serde_json::from_str(&doc_text(s, &lease.view, &lease.session, &raw))
-                                .map_err(|_| "Browser diagnostics are unavailable".to_string())
-                        }
-                        Err(WebViewError::UnsupportedPlatform) => {
-                            Err("Browser diagnostics are unavailable in WebKit previews".into())
-                        }
-                        Err(_) => Err("Browser diagnostics are unavailable".into()),
-                    },
-                    None => Err("Browser preview target changed".into()),
-                };
+            let result = match platform(s, &lease.view, &lease.page).and_then(PlatformHost::webview)
+            {
+                Some(webview) => match webview.read_diagnostics(after) {
+                    Ok(raw) => serde_json::from_str(&doc_text(s, &lease.view, &lease.page, &raw))
+                        .map_err(|_| "Browser diagnostics are unavailable".to_string()),
+                    Err(WebViewError::UnsupportedPlatform) => {
+                        Err("Browser diagnostics are unavailable in WebKit previews".into())
+                    }
+                    Err(_) => Err("Browser diagnostics are unavailable".into()),
+                },
+                None => Err("Browser preview target changed".into()),
+            };
             let _ = reply.try_send(result);
         }
         PageStep::Snapshot {
@@ -189,7 +187,7 @@ pub(super) fn dispatch_step(s: &mut State, tx: &mut Tx, bridge: &mut Bridge, ste
             }
             let (sender, content) = bounded(1);
             let wake = s.wake.clone();
-            let started = platform(s, &lease.view, &lease.session).map(|p| {
+            let started = platform(s, &lease.view, &lease.page).map(|p| {
                 p.snapshot(move |result| {
                     let _ = sender.try_send(result);
                     wake();
@@ -231,7 +229,7 @@ pub(super) fn dispatch_step(s: &mut State, tx: &mut Tx, bridge: &mut Bridge, ste
                 let _ = reply.try_send(Err("Browser preview target changed".into()));
                 return;
             }
-            let Some(host) = platform(s, &lease.view, &lease.session) else {
+            let Some(host) = platform(s, &lease.view, &lease.page) else {
                 let _ = reply.try_send(Err("Browser preview target changed".into()));
                 return;
             };
@@ -279,7 +277,7 @@ pub(super) fn dispatch_step(s: &mut State, tx: &mut Tx, bridge: &mut Bridge, ste
                 Some(Ok(())) => {
                     // Only a dispatched batch can back the input's files; a refused one is dropped here.
                     if let Some(directory) = upload
-                        && let Some(host) = platform_mut(s, &lease.view, &lease.session)
+                        && let Some(host) = platform_mut(s, &lease.view, &lease.page)
                     {
                         host.document_mut().uploads.push(directory);
                     }
@@ -328,32 +326,27 @@ fn describe(host: &PlatformHost) -> serde_json::Value {
         "fileUpload":cfg!(target_os = "windows"), "proxied":doc.site.is_some()})
 }
 
-pub(super) fn dispatch(s: &mut State, tx: &mut Tx, work: &mut Work, mut request: Request) -> bool {
-    let (backend, view, tab) = match route(s, &request.params, request.binding.as_ref()) {
+pub(super) fn dispatch(s: &mut State, tx: &mut Tx, bridge: &mut Bridge, request: Request) -> bool {
+    let (backend, view, page) = match route(s, &request.params, &request.holder) {
         Ok(target) => target,
         Err(message) => {
             request.answer(Err(message.into()));
             return false;
         }
     };
-    request.binding = Some(backend.clone());
-    let session = &backend.session;
+    let work = bridge.pages.entry(page.clone()).or_default();
     let empty = Document::default();
-    let doc = platform(s, &view, session).map_or(&empty, PlatformHost::document);
-    let current = is_target(s, &view, session)
-        && !awaits_content(s, session)
+    let doc = platform(s, &view, &page).map_or(&empty, PlatformHost::document);
+    let current = is_target(s, &view, &page)
+        && !awaits_content(s, &page)
         && doc.site.is_some() == backend.client.relayed()
-        && preview_connection_matches(s, &backend);
+        && preview_connection_matches(s, &page, &backend);
     if request.method == "browser.probe" {
-        let has_preview = super::super::native_browser_views::retains_target(s, session)
-            && s.preview
-                .owners
-                .get(session)
-                .is_some_and(|owner| owner.instance_id == tab);
+        let has_preview = super::super::native_browser_views::retains_target(s, &page);
         let active =
             doc.visible && (view == View::Floating || s.notifications.main_window_focused());
         let available = current && doc.ready && !doc.off_site && !doc.registration.is_empty();
-        let result = if let Some(host) = platform(s, &view, session).filter(|_| available) {
+        let result = if let Some(host) = platform(s, &view, &page).filter(|_| available) {
             let mut value = describe(host);
             value["owns"] = json!(true);
             value["hasPreview"] = json!(true);
@@ -409,7 +402,7 @@ pub(super) fn dispatch(s: &mut State, tx: &mut Tx, work: &mut Work, mut request:
             request.answer(Err("Browser preview target changed or is busy".into()));
             return false;
         }
-        return popup_action(s, tx, work, request, &backend, view);
+        return popup_action(s, tx, work, request, &backend, view, page);
     }
     let nav_kind = match command["action"].as_str() {
         Some("open") => NavKind::Open,
@@ -425,10 +418,12 @@ pub(super) fn dispatch(s: &mut State, tx: &mut Tx, work: &mut Work, mut request:
         }
     };
     let opening = nav_kind == NavKind::Open;
+    // No address: the preview button's opening, which leaves an existing document alone.
+    let reveal = opening && command["url"].is_null();
     if work.flight.is_some()
         || work.lease.is_some()
-        || awaits_content(s, session)
-        || (current && doc.loading)
+        || awaits_content(s, &page)
+        || (current && doc.loading && !reveal)
         || (!opening
             && (!current
                 || !doc.ready
@@ -448,8 +443,10 @@ pub(super) fn dispatch(s: &mut State, tx: &mut Tx, work: &mut Work, mut request:
             request.answer(Err("No next page in browser history".into()));
             return false;
         }
-        s.preview.native_browser_hold.note_activity(&backend, tx);
-        let Some(host) = platform_mut(s, &view, session) else {
+        s.preview
+            .native_browser_hold
+            .note_activity(&backend, &page, tx);
+        let Some(host) = platform_mut(s, &view, &page) else {
             request.answer(Err("Browser preview target changed".into()));
             return false;
         };
@@ -465,7 +462,7 @@ pub(super) fn dispatch(s: &mut State, tx: &mut Tx, work: &mut Work, mut request:
             first_navigation: old.1 + 1,
             initial_revision: old.2,
             expected_url: None,
-            session: backend.session,
+            page,
         };
         work.flight = confirm(s, flight);
         if let Some(pending) = &work.flight {
@@ -474,22 +471,27 @@ pub(super) fn dispatch(s: &mut State, tx: &mut Tx, work: &mut Work, mut request:
         return true;
     }
 
-    let Some(url) = command["url"]
+    let url = command["url"]
         .as_str()
         .filter(|url| previews::is_allowed_url(url))
-        .and_then(|url| previews::normalize_url(url).ok())
-    else {
+        .and_then(|url| previews::normalize_url(url).ok());
+    if url.is_none() && !reveal {
         request.answer(Err("Browser preview requires an HTTP(S) URL".into()));
         return false;
-    };
-    if opening && let Some(webview) = platform(s, &view, session).and_then(PlatformHost::webview) {
+    }
+    if opening
+        && !reveal
+        && let Some(webview) = platform(s, &view, &page).and_then(PlatformHost::webview)
+    {
         // Drop old-page diagnostics on explicit open dispatch, including fragment-only opens (#1742).
         webview.restart_diagnostics();
     }
-    if current && !doc.off_site && doc.url == url {
+    if current && !doc.off_site && url.as_deref() == Some(doc.url.as_str()) {
         if doc.success {
-            s.preview.native_browser_hold.note_activity(&backend, tx);
-            let Some(host) = platform_mut(s, &view, session) else {
+            s.preview
+                .native_browser_hold
+                .note_activity(&backend, &page, tx);
+            let Some(host) = platform_mut(s, &view, &page) else {
                 request.answer(Err("Browser preview target changed".into()));
                 return false;
             };
@@ -508,20 +510,22 @@ pub(super) fn dispatch(s: &mut State, tx: &mut Tx, work: &mut Work, mut request:
     }
     match &view {
         View::Main => {
-            super::super::open_docked_preview(
-                s,
-                session,
-                &tab,
-                Some(&url),
-                None,
-                Some(backend.clone()),
-                tx,
-            );
-            super::super::native_browser_views::prepare(s, session);
+            // As the button, show on another computer the page open on the server's.
+            s.preview.host_page = reveal;
+            super::super::open_docked_preview(s, &page, url.as_deref(), Some(backend.clone()), tx);
+            s.preview.host_page = false;
+            super::super::native_browser_views::prepare(s, &page);
         }
-        View::Floating => super::super::detached::navigate(s, &url, tx),
+        View::Floating => match &url {
+            Some(url) => super::super::detached::navigate(s, url, tx),
+            None => tx.instant(),
+        },
         View::Popup { .. } => {
-            if !platform_mut(s, &view, session).is_some_and(|p| p.navigate(&url).is_ok()) {
+            if !url
+                .as_deref()
+                .zip(platform_mut(s, &view, &page))
+                .is_some_and(|(url, p)| p.navigate(url).is_ok())
+            {
                 request.answer(Err("Browser popup navigation failed".into()));
                 return false;
             }
@@ -529,17 +533,21 @@ pub(super) fn dispatch(s: &mut State, tx: &mut Tx, work: &mut Work, mut request:
     }
     // The view of a proxied page is created once its content address is issued: `confirm`
     // adopts its registration then.
-    let registration = platform(s, &view, session)
-        .filter(|_| is_target(s, &view, &backend.session))
+    let registration = platform(s, &view, &page)
+        .filter(|_| is_target(s, &view, &page))
         .map(|platform| platform.document().registration.clone())
         .unwrap_or_default();
-    if registration.is_empty() && !awaits_content(s, &backend.session) {
+    if registration.is_empty() && !awaits_content(s, &page) {
         request.answer(Err("Browser preview is unavailable".into()));
         return true;
     }
-    s.preview.native_browser_hold.note_activity(&backend, tx);
+    s.preview
+        .native_browser_hold
+        .note_activity(&backend, &page, tx);
     let first_navigation = if registration.is_empty() || registration != old.0 {
         1
+    } else if reveal && !awaits_content(s, &page) {
+        old.1.max(1)
     } else {
         old.1 + 1
     };
@@ -552,8 +560,8 @@ pub(super) fn dispatch(s: &mut State, tx: &mut Tx, work: &mut Work, mut request:
         registration,
         first_navigation,
         initial_revision: old.2,
-        expected_url: Some(url),
-        session: backend.session,
+        expected_url: url,
+        page,
     });
     true
 }
@@ -565,10 +573,12 @@ fn popup_action(
     mut request: Request,
     backend: &crate::backend::Backend,
     view: View,
+    page: PreviewKey,
 ) -> bool {
-    let session = &backend.session;
     let command = &request.params["command"];
-    s.preview.native_browser_hold.note_activity(backend, tx);
+    s.preview
+        .native_browser_hold
+        .note_activity(backend, &page, tx);
     if let View::Popup {
         floating,
         registration,
@@ -584,7 +594,7 @@ fn popup_action(
             if let Some(lease) = work.lease.take() {
                 release_lease(s, lease);
             }
-            let Some(root) = platform_mut(s, &owner, session) else {
+            let Some(root) = platform_mut(s, &owner, &page) else {
                 request.answer(Err("Browser preview target changed".into()));
                 return false;
             };
@@ -593,7 +603,7 @@ fn popup_action(
                 return false;
             }
         } else if command["action"] == "focus-popup" {
-            let Some(root) = platform_mut(s, &owner, session) else {
+            let Some(root) = platform_mut(s, &owner, &page) else {
                 request.answer(Err("Browser preview target changed".into()));
                 return false;
             };
@@ -612,7 +622,7 @@ fn popup_action(
         return true;
     }
     let floating = view == View::Floating;
-    let Some(root) = platform_mut(s, &view, session) else {
+    let Some(root) = platform_mut(s, &view, &page) else {
         request.answer(Err("Browser preview target changed".into()));
         return false;
     };
@@ -653,7 +663,7 @@ fn popup_action(
             floating,
             registration: registration.clone(),
         },
-        session: session.clone(),
+        page,
         registration,
         first_navigation: 1,
         initial_revision: 0,

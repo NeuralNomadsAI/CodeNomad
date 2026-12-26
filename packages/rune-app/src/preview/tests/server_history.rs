@@ -14,7 +14,7 @@ fn runtime(bytes: &[u8]) -> Runtime<State> {
 
 fn open(rt: &mut Runtime<State>, backend: &Backend, url: Option<&str>) {
     rt.update(|s, tx| {
-        open_docked_preview(s, SESSION, "direct", url, None, Some(backend.clone()), tx);
+        open_docked_preview(s, &direct(), url, Some(backend.clone()), tx);
     });
 }
 
@@ -32,10 +32,10 @@ fn each_server_recovers_its_own_back_list_after_restart() {
     rt.update(close_active);
     open(&mut rt, &b.backend, None);
     assert_eq!(
-        rt.state.preview.sessions[SESSION].target_url,
+        rt.state.preview.sessions[&direct()].target_url,
         DEFAULT_PREVIEW_URL
     );
-    assert!(!rt.state.preview.sessions[SESSION].history.can_back());
+    assert!(!rt.state.preview.sessions[&direct()].history.can_back());
     open(&mut rt, &b.backend, Some(B));
     rt.update(close_active);
 
@@ -43,13 +43,13 @@ fn each_server_recovers_its_own_back_list_after_restart() {
     let restarted = Http::attested("server-a", &[]);
     open(&mut restored, &restarted.backend, None);
     assert_eq!(
-        restored.state.preview.sessions[SESSION].history.urls(),
+        restored.state.preview.sessions[&direct()].history.urls(),
         [A, NEXT]
     );
     restored.update(close_active);
     open(&mut restored, &b.backend, None);
     assert_eq!(
-        restored.state.preview.sessions[SESSION].history.urls(),
+        restored.state.preview.sessions[&direct()].history.urls(),
         [DEFAULT_PREVIEW_URL, B]
     );
 }
@@ -62,51 +62,42 @@ fn deletion_keeps_the_other_servers_closed_and_saved_history() {
     open(&mut rt, &a.backend, Some(A));
     rt.update(close_active);
     on_catalogue_session_deleted(&mut rt.state, SESSION, "other", &b.backend);
-    assert_eq!(rt.state.preview.sessions[SESSION].target_url, A);
+    assert_eq!(rt.state.preview.sessions[&direct()].target_url, A);
     open(&mut rt, &b.backend, Some(B));
-    assert_eq!(rt.state.preview.sessions[SESSION].history.urls(), [B]);
+    assert_eq!(rt.state.preview.sessions[&direct()].history.urls(), [B]);
     let mut restored = runtime(&save(&rt.state));
     open(&mut restored, &b.backend, None);
     on_session_deleted(&mut restored.state, SESSION, &(&a.backend).into());
-    assert_eq!(restored.state.preview.sessions[SESSION].target_url, B);
+    assert_eq!(restored.state.preview.sessions[&direct()].target_url, B);
     let mut last = runtime(&save(&restored.state));
     open(&mut last, &a.backend, None);
     assert_eq!(
-        last.state.preview.sessions[SESSION].target_url,
+        last.state.preview.sessions[&direct()].target_url,
         DEFAULT_PREVIEW_URL
     );
     last.update(close_active);
     open(&mut last, &b.backend, None);
-    assert_eq!(last.state.preview.sessions[SESSION].target_url, B);
+    assert_eq!(last.state.preview.sessions[&direct()].target_url, B);
 }
 
 #[test]
-fn a_conflicting_tab_only_switches_histories_after_explicit_transfer() {
+fn a_second_tab_on_another_server_keeps_both_histories() {
     let a = Http::attested("server-a", &[]);
     let b = Http::attested("server-b", &[]);
     let mut rt = runtime(&[]);
     open(&mut rt, &a.backend, Some(A));
-    let revision = rt.state.preview.owners.get(SESSION).unwrap().revision;
-    for (transfer, expected) in [(None, A), (Some(revision), B)] {
-        rt.update(|s, tx| {
-            open_docked_preview(
-                s,
-                SESSION,
-                "second",
-                Some(B),
-                transfer,
-                Some(b.backend.clone()),
-                tx,
-            );
-        });
-        assert_eq!(
-            rt.state.preview.sessions[SESSION].history.urls(),
-            [expected]
-        );
-    }
+    let second = PreviewKey::new("second", SESSION);
+    rt.update(|s, tx| {
+        open_docked_preview(s, &second, Some(B), Some(b.backend.clone()), tx);
+    });
+    assert_eq!(rt.state.preview.sessions[&direct()].history.urls(), [A]);
+    assert_eq!(rt.state.preview.sessions[&second].history.urls(), [B]);
     let mut restored = runtime(&save(&rt.state));
     open(&mut restored, &a.backend, None);
-    assert_eq!(restored.state.preview.sessions[SESSION].history.urls(), [A]);
+    assert_eq!(
+        restored.state.preview.sessions[&direct()].history.urls(),
+        [A]
+    );
 }
 
 #[test]
@@ -121,7 +112,7 @@ fn a_server_cannot_claim_an_unattributed_address() {
     let mut rt = runtime(&bytes);
     open(&mut rt, &b.backend, None);
     assert_eq!(
-        rt.state.preview.sessions[SESSION].target_url,
+        rt.state.preview.sessions[&direct()].target_url,
         DEFAULT_PREVIEW_URL
     );
     assert!(

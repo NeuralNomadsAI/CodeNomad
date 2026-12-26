@@ -43,12 +43,15 @@ impl Missions {
         let entry = shown.iter().find(|item| item.template == scope);
         let has_target = prefs.can_retry()
             && !prefs.is_transport_lost()
-            && prefs.provider_target.as_ref().is_some_and(|t| {
-                t.online()
-                    && t.backend()
-                        .client
-                        .workspace_upstream_healthy(t.location().0)
-            });
+            && prefs
+                .server_choices
+                .project(&prefs.provider_target)
+                .is_some_and(|t| {
+                    t.online()
+                        && t.backend()
+                            .client
+                            .workspace_upstream_healthy(t.location().0)
+                });
 
         let header = SectionHeader::new(t("missions.defaults.title"))
             .scale(HeaderScale::Title)

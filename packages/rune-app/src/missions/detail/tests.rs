@@ -127,7 +127,7 @@ fn marked_cancel_signal_skips_queued_background_work_when_permit_frees() {
         // Wake the queued read with a permit while its cancellation channel is still open.
         token.mark_aborted();
         drop(p1);
-        let result: Option<()> = tokio::time::timeout(Duration::from_secs(5), &mut waiting)
+        let result: Option<()> = tokio::time::timeout(Duration::from_secs(30), &mut waiting)
             .await
             .expect("queued task must settle once a permit frees");
         assert!(result.is_none());

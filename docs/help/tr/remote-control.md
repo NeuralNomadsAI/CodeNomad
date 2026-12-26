@@ -35,7 +35,7 @@ Ekransız bir sunucuda bunun yerine `codenomad-rs pair` çalıştırın: bkz. [Y
 ### Ayrıntılar ve sınırlar {#direct-https-details}
 
 - Bağlantı aynı tek kullanımlık, beş dakikalık kurala uyar ve kullanılmamış bağlantının yerini alır.
-- CodeNomad uygulamaları, üretilen sertifikayı bağlantıyla kontrol eder. Sertifika değişirse yeniden eşleştirin. Tarayıcılar [güvenilir bir sertifika](remote-access.md#tls) ister veya uyarı gösterir.
+- CodeNomad uygulamaları, üretilen sertifikayı bağlantıyla kontrol eder. Sertifika yenilendiğinde eşleşmiş kalırlar; sunucunun anahtarı değiştirilirse yeniden eşleştirin. Tarayıcılar [güvenilir bir sertifika](remote-access.md#tls) ister veya uyarı gösterir.
 - Bu cihazlar yalnızca HTTPS adreslerini kullanır. **Uzaktan Kontrolü durdur** onların bağlantısını kesmez.
 - Bir tarayıcı ana bilgisayar adı başına tek eşleştirme tutar: aynı addaki başka bir portu eşleştirmek onun yerini alır.
 
@@ -65,7 +65,7 @@ CodeNomad uygulamasında sunucunun bağlantı formunu açın ve bağlantıyı **
 
 ## Kullanılabilen ve kullanılamayan yüzeyler {#remote-surface}
 
-Eşleştirilmiş bir cihazın erişimi salt okunur değil, geniştir: istem gönderebilir, dosya okuyabilir ve izin onaylayabilir.
+Eşleştirilmiş bir cihaz, bilgisayarınızdaki uygulamayla aynı haklara sahiptir: istem gönderebilir, dosya okuyabilir, izin onaylayabilir ve ayarları değiştirebilir.
 
 | Eşleştirilmiş bir cihazdan | |
 | --- | --- |
@@ -75,9 +75,7 @@ Eşleştirilmiş bir cihazın erişimi salt okunur değil, geniştir: istem gön
 | [Kayıtlı sunucular](remote-access.md#saved-servers) | Ana bilgisayar izin verdiğinde var |
 | **Ayarlar → Bilgi** içinde **Sunucuyu yeniden başlat** ve **Sunucuyu durdur** | Var. Her cihazın bağlantısını keserler. Durdurduktan sonra CodeNomad'ı bilgisayarında yeniden başlatın. |
 | [SideCar](browser-sidecars.md#register-sidecar) sayfaları | Uzaktan Kontrol üzerinden yok. Doğrudan HTTPS ile eşleştirilmiş tarayıcı, **SideCars'ı HTTPS üzerinden aç** ile kullanabilir. |
-| Parolayla oturum açma, Uzaktan Kontrol'ü başlatma veya durdurma, eşleştirme bağlantıları, iptal etme | Aşağıdaki durum dışında yalnızca bilgisayarda |
-
-Masaüstü uygulamasından, eşleştirildiği bir sunucuyu da yönetebilirsiniz: OpenCode logları, eşleştirilmiş cihazlar ve bağlantıları, yapılandırma dosyaları ve bağımsız sunucuda güncellemeler.
+| Uzaktan Kontrol, eşleştirme bağlantıları, cihaz iptali, parola değiştirme | Var. Uzaktan Kontrol’ü kendi tüneli üzerinden durdurmak veya bu cihazı iptal etmek erişimini sonlandırır. |
 
 ## Ekransız sunucu {#headless-server}
 

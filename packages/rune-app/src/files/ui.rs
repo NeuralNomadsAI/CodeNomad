@@ -138,11 +138,6 @@ impl Ui {
         self.backend.client.same_connection(&backend.client)
     }
 
-    pub(crate) fn same_server_identity(&self, backend: &Backend) -> bool {
-        let previous = self.backend.client.server_identity();
-        previous.is_some() && previous == backend.client.server_identity()
-    }
-
     pub fn new(backend: Backend, directory: String, reads: Reads, wake: Wake) -> Self {
         let (out, incoming) = bounded(16);
         let content_search = Box::new(super::content_search::ContentSearch::new(
@@ -261,6 +256,19 @@ impl Ui {
             self.pending = None;
             self.demand();
         }
+    }
+    /// The conversation on screen under a new connection: its reader, editor and search stay.
+    pub(crate) fn reattach(&mut self, backend: &Backend) {
+        self.online(false);
+        self.backend = backend.clone();
+        self.tree.bind(&backend.client);
+        self.reader.rebind_session(backend);
+        self.document.rebind_session(backend);
+        self.content_search.rebind_backend(backend, true);
+        self.actions.revoke();
+        self.tree.invalidate_all();
+        self.pending = None;
+        self.demand();
     }
     pub(crate) fn switch_session(&mut self, backend: &Backend) {
         let connection_changed = !self.uses_connection(backend);
@@ -610,6 +618,10 @@ impl Ui {
                     for (directory, path) in changes {
                         reader_changed |= self.reader.target().is_some_and(|target| {
                             codenomad_client::same_server_path(&directory, &target.directory)
+                                && !codenomad_client::files::host_path(
+                                    &target.directory,
+                                    &target.path,
+                                )
                         });
                         self.tree.invalidate(&directory, Some(&path));
                     }

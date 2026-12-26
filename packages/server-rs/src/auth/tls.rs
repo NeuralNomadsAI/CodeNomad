@@ -3,16 +3,17 @@
 use axum::Router;
 use hyper::server::conn::http1;
 use hyper_util::rt::{TokioIo, TokioTimer};
-use rcgen::{
-    BasicConstraints, CertificateParams, DnType, ExtendedKeyUsagePurpose, IsCa, Issuer, KeyPair, KeyUsagePurpose,
+use rustls::{
+    server::{ClientHello, ResolvesServerCert},
+    sign::CertifiedKey,
 };
 use rustls_pki_types::{CertificateDer, PrivateKeyDer, pem::PemObject};
 use sha2::{Digest, Sha256};
-use std::{fs, io, net::IpAddr, sync::Arc, time::Duration};
+use std::{io, net::IpAddr, sync::Arc, time::Duration};
 use tokio::net::TcpListener;
 use tokio_util::sync::CancellationToken;
 
-use super::tls_admission::ActiveRequests;
+use super::{tls_admission::ActiveRequests, tls_material};
 
 pub type Failure = Box<dyn std::error::Error>;
 /// Handshake, then request headers, must arrive within these.
@@ -28,12 +29,13 @@ pub struct Listener {
     pub direct_origins: Vec<String>,
     pub addresses: Vec<crate::host::addresses::NetworkAddress>,
     pub fingerprint: String,
-    generated_certificate: bool,
+    /// What a pairing link pins, for a generated certificate.
+    pin: Option<String>,
     pub ingress: bool,
 }
 pub use crate::auth_types::{Channel, https_only};
+pub use crate::fs_util::private_io::write_private;
 pub(super) use crate::fs_util::private_io::write_private_with;
-pub use crate::fs_util::private_io::{private_directory, write_private};
 
 #[derive(Clone)]
 pub(super) struct ProxyAliases {
@@ -41,115 +43,21 @@ pub(super) struct ProxyAliases {
     pub requests: ActiveRequests,
 }
 
-fn leaf(pem: &str) -> Result<CertificateDer<'static>, Failure> {
-    Ok(CertificateDer::pem_slice_iter(pem.as_bytes()).next().transpose()?.ok_or("Certificate missing")?)
-}
-fn fresh(pem: &str, days: i64, names: &[String]) -> bool {
-    use x509_parser::prelude::*;
-    let Ok(der) = leaf(pem) else { return false };
-    let Ok((_, cert)) = parse_x509_certificate(&der) else { return false };
-    cert.validity().is_valid()
-        && cert.validity().not_after.timestamp() > ::time::OffsetDateTime::now_utc().unix_timestamp() + days * 86400
-        && cert.raw_serial().first().is_some_and(|b| b & 0x80 == 0)
-        && cert.raw_serial().iter().any(|b| *b != 0)
-        && (names.is_empty()
-            || cert.subject_alternative_name().ok().flatten().is_some_and(|san| {
-                names.iter().all(|name| {
-                    san.value.general_names.iter().any(|entry| match entry {
-                        GeneralName::DNSName(s) => s.eq_ignore_ascii_case(name),
-                        GeneralName::IPAddress(bytes) => match name.parse::<IpAddr>() {
-                            Ok(IpAddr::V4(ip)) => *bytes == ip.octets(),
-                            Ok(IpAddr::V6(ip)) => *bytes == ip.octets(),
-                            _ => false,
-                        },
-                        _ => false,
-                    })
-                })
-            }))
-}
-fn params(names: Vec<String>, cn: &str, days: i64) -> Result<CertificateParams, Failure> {
-    let mut params = CertificateParams::new(names)?;
-    let now = time::OffsetDateTime::now_utc();
-    params.not_before = now - time::Duration::minutes(1);
-    params.not_after = now + time::Duration::days(days);
-    params.distinguished_name.push(DnType::CommonName, cn);
-    Ok(params)
-}
 pub use crate::host::TlsSettings as Settings;
 
-fn material(s: &Settings) -> Result<(String, String), Failure> {
-    let (dir, host) = (s.dir.as_path(), s.name.as_str());
-    let [key, cert, ca] = s.files.clone();
-    if key.is_some() || cert.is_some() || ca.is_some() {
-        let cert = fs::read_to_string(cert.ok_or("TLS certificate missing")?)?;
-        let chain = ca.map(fs::read_to_string).transpose()?.unwrap_or_default();
-        return Ok((fs::read_to_string(key.ok_or("TLS key missing")?)?, format!("{}\n{}", cert.trim_end(), chain)));
-    }
-    private_directory(dir)?;
-    let mut names = vec!["localhost".into(), "127.0.0.1".into()];
-    if s.bind.ip.is_unspecified() {
-        names.push(if s.bind.ip.is_ipv6() { "::1".into() } else { "0.0.0.0".into() });
-    } else {
-        names.push(host.trim_matches(['[', ']']).into());
-    }
-    names.extend(
-        s.sans
-            .split(',')
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(|s| s.trim_matches(['[', ']']).split('%').next().unwrap_or(s).to_ascii_lowercase()),
-    );
-    names.sort();
-    names.dedup();
-    // The folder is shared with the reference (`server/tls.ts`), whose `node-forge` reads RSA keys only:
-    // its authority is reused as is, and what this server issues is what the reference issues.
-    let (ca_path, ca_key_path) = (dir.join("ca-cert.pem"), dir.join("ca-key.pem"));
-    let (leaf_path, key_path) = (dir.join("server-cert.pem"), dir.join("server-key.pem"));
-    let mut ca = fs::read_to_string(&ca_path).unwrap_or_default();
-    let mut ca_key = fs::read_to_string(&ca_key_path).ok().and_then(|pem| KeyPair::from_pem(&pem).ok());
-    let rotate = !fresh(&ca, 0, &[]) || ca_key.is_none();
-    if rotate {
-        let key = rsa()?;
-        let mut p = params(vec![], "CodeNomad Local CA", 365)?;
-        p.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
-        p.key_usages = vec![KeyUsagePurpose::KeyCertSign, KeyUsagePurpose::CrlSign, KeyUsagePurpose::DigitalSignature];
-        ca = p.self_signed(&key)?.pem();
-        write_private(&ca_key_path, pkcs1_pem(&key)?.as_bytes())?;
-        write_private(&ca_path, ca.as_bytes())?;
-        ca_key = Some(key);
-    }
-    let ca_key = ca_key.ok_or("TLS authority key missing")?;
-    let mut certificate = fs::read_to_string(&leaf_path).unwrap_or_default();
-    if rotate || !fresh(&certificate, 3, &names) || !key_path.is_file() {
-        let key = rsa()?;
-        let issuer = Issuer::from_ca_cert_pem(&ca, ca_key)?;
-        let cn = if host == "127.0.0.1" || s.bind.ip.is_unspecified() { "localhost" } else { host };
-        let mut p = params(names, cn, 30)?;
-        p.is_ca = IsCa::ExplicitNoCa;
-        p.key_usages = vec![KeyUsagePurpose::DigitalSignature, KeyUsagePurpose::KeyEncipherment];
-        p.extended_key_usages = vec![ExtendedKeyUsagePurpose::ServerAuth];
-        certificate = p.signed_by(&key, &issuer)?.pem();
-        write_private(&key_path, pkcs1_pem(&key)?.as_bytes())?;
-        write_private(&leaf_path, certificate.as_bytes())?;
-    }
-    Ok((fs::read_to_string(key_path)?, format!("{certificate}{ca}")))
+/// Applications paired with a generated certificate check the leaf they know, whatever its date,
+/// and offer no ALPN protocol; browsers always offer one and require a valid certificate.
+#[derive(Debug)]
+struct Certificates {
+    current: Arc<CertifiedKey>,
+    paired: Arc<CertifiedKey>,
 }
 
-/// RSA-2048 signing with SHA-256, as `forge.pki.rsa.generateKeyPair(2048)` and `md.sha256`.
-fn rsa() -> Result<KeyPair, Failure> {
-    Ok(KeyPair::generate_rsa_for(&rcgen::PKCS_RSA_SHA256, rcgen::RsaKeySize::_2048)?)
+impl ResolvesServerCert for Certificates {
+    fn resolve(&self, hello: ClientHello<'_>) -> Option<Arc<CertifiedKey>> {
+        Some(if hello.alpn().is_some() { &self.current } else { &self.paired }.clone())
+    }
 }
-
-/// `RSA PRIVATE KEY` (PKCS#1), as `forge.pki.privateKeyToPem` writes: the key inside the PKCS#8 wrapper.
-fn pkcs1_pem(key: &KeyPair) -> Result<String, Failure> {
-    use base64::{Engine, engine::general_purpose::STANDARD};
-    let (_, pkcs8) = x509_parser::der_parser::parse_der(key.serialized_der()).map_err(|_| "Invalid PKCS#8 key")?;
-    let inner = pkcs8.as_sequence()?.get(2).ok_or("Invalid PKCS#8 key")?.as_slice()?;
-    let body = STANDARD.encode(inner);
-    let lines: Vec<_> = body.as_bytes().chunks(64).map(|l| std::str::from_utf8(l).unwrap_or_default()).collect();
-    Ok(format!("-----BEGIN RSA PRIVATE KEY-----\n{}\n-----END RSA PRIVATE KEY-----\n", lines.join("\n")))
-}
-
 impl Listener {
     pub async fn open(settings: Settings, allowed_origins: &[String]) -> Result<Self, Failure> {
         let ip = settings.bind.ip;
@@ -202,12 +110,28 @@ impl Listener {
                 }
             }
         }
-        let (key, cert) = material(&settings)?;
-        let certs = CertificateDer::pem_slice_iter(cert.as_bytes()).collect::<Result<Vec<_>, _>>()?;
-        let fingerprint = format!("{:x}", Sha256::digest(certs.first().ok_or("TLS chain empty")?.as_ref()));
-        let private =
-            PrivateKeyDer::pem_slice_iter(key.as_bytes()).next().transpose()?.ok_or("TLS private key missing")?;
-        let config = rustls::ServerConfig::builder().with_no_client_auth().with_single_cert(certs, private)?;
+        let material = tls_material::material(&settings)?;
+        let private = PrivateKeyDer::pem_slice_iter(material.key.as_bytes())
+            .next()
+            .transpose()?
+            .ok_or("TLS private key missing")?;
+        let digest = |der: &CertificateDer| format!("{:x}", Sha256::digest(der.as_ref()));
+        let fingerprint = digest(&tls_material::leaf(&material.chain)?);
+        let pin = match &material.paired {
+            Some(chain) => Some(digest(&tls_material::leaf(chain)?)),
+            None => None,
+        };
+        let builder = rustls::ServerConfig::builder();
+        let provider = builder.crypto_provider().clone();
+        let certified = |chain: &str| -> Result<Arc<CertifiedKey>, Failure> {
+            let certs = CertificateDer::pem_slice_iter(chain.as_bytes()).collect::<Result<Vec<_>, _>>()?;
+            Ok(Arc::new(CertifiedKey::from_der(certs, private.clone_key(), &provider)?))
+        };
+        let resolver = Certificates {
+            current: certified(&material.chain)?,
+            paired: certified(material.paired.as_deref().unwrap_or(&material.chain))?,
+        };
+        let config = builder.with_no_client_auth().with_cert_resolver(Arc::new(resolver));
         Ok(Self {
             socket: listener,
             acceptor: tokio_rustls::TlsAcceptor::from(Arc::new(config)),
@@ -217,15 +141,15 @@ impl Listener {
             direct_origins,
             addresses,
             fingerprint,
-            generated_certificate: settings.files.iter().all(Option::is_none),
+            pin,
             ingress,
         })
     }
     pub(super) fn pairing_pin(&self) -> Option<(String, Vec<String>)> {
-        self.generated_certificate.then(|| {
+        self.pin.clone().map(|pin| {
             let origins =
                 self.direct_origins.iter().filter(|origin| !self.proxy_origins.contains(origin)).cloned().collect();
-            (self.fingerprint.clone(), origins)
+            (pin, origins)
         })
     }
 
@@ -320,42 +244,8 @@ impl Listener {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-
-    /// The reference's layout: RSA PKCS#1 keys, an authority reused as is, the leaf alone renewed.
-    #[test]
-    fn issues_and_keeps_the_reference_authority() {
-        let dir = std::env::temp_dir().join(format!("cnrs-tls-{}", uuid::Uuid::new_v4()));
-        let settings = |sans: &str| Settings {
-            bind: crate::host::Bind { ip: [127, 0, 0, 1].into(), port: 0, fallback: false },
-            name: "localhost".into(),
-            dir: dir.clone(),
-            files: Default::default(),
-            sans: sans.into(),
-        };
-        material(&settings("")).unwrap();
-        let read = |name: &str| fs::read_to_string(dir.join(name)).unwrap();
-        let (ca, ca_key, leaf) = (read("ca-cert.pem"), read("ca-key.pem"), read("server-cert.pem"));
-        for key in [&ca_key, &read("server-key.pem")] {
-            assert!(key.starts_with("-----BEGIN RSA PRIVATE KEY-----\n") && KeyPair::from_pem(key).is_ok());
-        }
-        let names = ["localhost".to_owned(), "127.0.0.1".to_owned()];
-        assert!(fresh(&ca, 300, &[]) && fresh(&leaf, 20, &names));
-        material(&settings("")).unwrap();
-        assert_eq!(
-            (read("ca-cert.pem"), read("ca-key.pem"), read("server-cert.pem")),
-            (ca.clone(), ca_key.clone(), leaf.clone())
-        );
-        material(&settings("extra.example")).unwrap();
-        assert_eq!((read("ca-cert.pem"), read("ca-key.pem")), (ca.clone(), ca_key));
-        let renewed = read("server-cert.pem");
-        assert!(renewed != leaf && fresh(&renewed, 20, &["extra.example".to_owned()]));
-        let (issued, authority) = (super::leaf(&renewed).unwrap(), super::leaf(&ca).unwrap());
-        let parse = |der: &CertificateDer| x509_parser::parse_x509_certificate(der).unwrap().1.issuer().to_string();
-        let subject = x509_parser::parse_x509_certificate(&authority).unwrap().1.subject().to_string();
-        assert_eq!(parse(&issued), subject);
-        let _ = fs::remove_dir_all(&dir);
-    }
+    use super::{super::tls_material::fresh, *};
+    use std::fs;
 
     #[tokio::test]
     async fn wildcard_listener_opens_and_issues_localhost_cert() {

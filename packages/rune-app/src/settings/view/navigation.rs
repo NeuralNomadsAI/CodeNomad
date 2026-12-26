@@ -84,9 +84,7 @@ impl Window {
 
     pub(super) fn apply_requested_section(&mut self, requested: Section) -> bool {
         self.deferred_open = None;
-        if self.confirmation_or_write_blocked()
-            || self.shared.borrow().memory.has_pending_entry_write()
-        {
+        if self.confirmation_or_write_blocked() || self.shared.borrow().memory_entry_writing() {
             self.sync_general_memory();
             return false;
         }
@@ -131,7 +129,7 @@ impl Window {
         }
         let outcome = {
             let prefs = self.shared.borrow();
-            if prefs.memory.has_pending_entry_write() || prefs.window_wake.is_none() {
+            if prefs.memory_entry_writing() || prefs.window_wake.is_none() {
                 DeferredOutcome::Invalid
             } else {
                 let can_open = self.can_open_section(&prefs, target);
@@ -186,7 +184,7 @@ impl Window {
             && (self.config_files.busy()
                 || self.memory_editor.busy()
                 || self.memory_editor.has_unsaved()
-                || self.shared.borrow().memory.has_pending_entry_write())
+                || self.shared.borrow().memory_entry_writing())
         {
             self.sync_general_memory();
             return;

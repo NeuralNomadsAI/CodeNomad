@@ -4,9 +4,8 @@ use super::{Transfer, detach_active, redock};
 fn rollback_before_layout_restores_the_original_docked_rectangle() {
     let mut s = crate::init();
     s.screen = crate::Screen::Chat { launcher: None };
-    let id = "direct-session";
     s.preview.sessions.insert(
-        id.into(),
+        super::super::PreviewKey::new("direct", "direct-session"),
         super::super::SessionPreview::new(super::super::DEFAULT_PREVIEW_URL.into(), false),
     );
     let bounds = [20.0, 60.0, 800.0, 500.0];

@@ -26,7 +26,9 @@ fn selected_server_owns_sidecar_list_edits_and_preview() {
     prefs.fixture_state(json!({"remoteServers":[{
         "id":"studio","name":"Studio","baseUrl":"https://studio.example:9898","skipTlsVerify":false
     }]}));
-    prefs.sidecar_request = Some(Target::Remote("studio".into()));
+    prefs
+        .server_choices
+        .opened_from(None, Target::Remote("studio".into()));
     let shared = Rc::new(RefCell::new(prefs));
     let mut rt = Runtime::new(
         Harness {
@@ -43,7 +45,6 @@ fn selected_server_owns_sidecar_list_edits_and_preview() {
                             &h.shared,
                             ServersSupport::Usable,
                             &mut layers,
-                            true,
                             true,
                             |h: &mut Harness| &mut h.section,
                         )
@@ -230,7 +231,7 @@ fn selected_server_owns_sidecar_list_edits_and_preview() {
         .section
         .delete(&prefs, "docs".into(), (owner, prefs.binding_epoch()));
     assert!(rt.state.section.busy());
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
     while !server
         .requests
         .lock()

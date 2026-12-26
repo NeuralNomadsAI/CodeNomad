@@ -12,7 +12,7 @@ use uuid::Uuid;
 use super::{
     Failure, Kind, conditional, config_files, device_tabs,
     document::Doc,
-    normalize::{self, assert_voice_conversation_patch, check_conversation_default, host_only, normalize_server},
+    normalize::{assert_voice_conversation_patch, check_conversation_default, host_only, normalize_server},
     patch_owner,
     publish::{publish, publish_with_order, sanitized},
     remote_project_history, remote_servers,
@@ -23,7 +23,7 @@ use crate::{App, Error, Shared, error, shared::fastify, unavailable};
 const SERVER_PROFILES: &[&str] = &["remoteServers"];
 
 pub(super) const SERVER_PROFILES_REVISION: &str = "x-codenomad-server-profiles-revision";
-pub(crate) const RECENT_FOLDERS_REVISION: &str = "x-codenomad-recent-folders-revision";
+pub(super) const RECENT_FOLDERS_REVISION: &str = "x-codenomad-recent-folders-revision";
 
 pub fn routes() -> Router<Shared> {
     let unavailable = || async { unavailable() };
@@ -37,7 +37,6 @@ async fn read_config(
     State(app): State<Shared>,
     Path(name): Path<String>,
     Query(query): Query<Vec<(String, String)>>,
-    memory_opt_in: Option<Extension<crate::auth_types::MemoryOptInRequired>>,
 ) -> Result<Response, Error> {
     let authoritative = query.iter().any(|(key, value)| key == "authoritative" && value == "1");
     Ok(match name.as_str() {
@@ -48,9 +47,7 @@ async fn read_config(
             } else {
                 app.settings.owner(Kind::Config, "server")
             };
-            let include_memory =
-                memory_opt_in.is_none() || remote_servers::multi_backend_explicitly_enabled(&app.settings);
-            Json(sanitized(&name, Value::Object(server), include_memory)).into_response()
+            Json(sanitized(&name, Value::Object(server))).into_response()
         }
         _ => unavailable(),
     })
@@ -62,7 +59,6 @@ async fn patch_config(
     Path(name): Path<String>,
     Query(query): Query<Vec<(String, String)>>,
     channel: Option<Extension<crate::auth_types::Channel>>,
-    memory_opt_in: Option<Extension<crate::auth_types::MemoryOptInRequired>>,
     headers: HeaderMap,
     bytes: Bytes,
 ) -> Result<Response, Error> {
@@ -71,13 +67,6 @@ async fn patch_config(
         Some(fastify::Body::Json(value)) => value,
         Some(fastify::Body::Text(text)) => Value::String(text),
     };
-    if name == "server"
-        && memory_opt_in.is_some()
-        && patch.get("memoryEnabled").is_some()
-        && !remote_servers::multi_backend_explicitly_enabled(&app.settings)
-    {
-        return Err(Failure::HostOnly.response());
-    }
     let mut conditionals = query.into_iter().filter_map(|(key, mode)| (key == "conditional").then_some(mode));
     let conditional = match (conditionals.next(), conditionals.next()) {
         (None, _) => None,
@@ -110,7 +99,6 @@ async fn patch_config(
                             check_conversation_default(before, after)?;
                         }
                         if name == "server" {
-                            normalize::check_memory_patch(before, &patch, memory_opt_in.is_some())?;
                             let before_bin = before.get("server").and_then(|s| s.get("opencodeBinary"));
                             let after_bin = after.get("server").and_then(|s| s.get("opencodeBinary"));
                             binary_changed = before_bin != after_bin;
@@ -132,9 +120,7 @@ async fn patch_config(
         })
         .await;
     }
-    let include_memory =
-        name != "server" || memory_opt_in.is_none() || remote_servers::multi_backend_explicitly_enabled(&app.settings);
-    Ok(Json(sanitized(&name, saved, include_memory)).into_response())
+    Ok(Json(sanitized(&name, saved)).into_response())
 }
 
 fn state_revision(value: Option<&Value>) -> String {
@@ -203,7 +189,6 @@ pub(super) async fn read_state(
 
 pub(super) async fn patch_state(State(app): State<Shared>, request: axum::extract::Request) -> Result<Response, Error> {
     let local = crate::auth_types::https_only(&request).is_none();
-    let browser = request.extensions().get::<crate::auth_types::BrowserDevice>().is_some();
     let principal = request.extensions().get::<crate::auth_types::Principal>().map(|p| p.0.clone());
     let (head, body) = request.into_parts();
     let bytes = axum::body::to_bytes(body, 1024 * 1024)
@@ -233,10 +218,7 @@ pub(super) async fn patch_state(State(app): State<Shared>, request: axum::extrac
         }
     }
     let profiles = patch.get("remoteServers").is_some();
-    let allow_profiles = || {
-        principal.as_ref().is_some_and(|p| !p.is_cancelled())
-            && (local || browser && remote_servers::multi_backend_enabled(&app.settings))
-    };
+    let allow_profiles = || principal.as_ref().is_some_and(|p| !p.is_cancelled());
     if patch.as_object().is_some_and(|ui| SERVER_PROFILES.iter().any(|key| ui.contains_key(*key))) && !allow_profiles()
     {
         return Ok(unavailable());

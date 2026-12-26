@@ -97,10 +97,15 @@ async fn prove(h: &RouteHarness) {
 }
 
 async fn panel_call(h: &RouteHarness, method: &str) -> Value {
+    panel_call_in(h, method, None).await
+}
+
+/// `panel_call` with `session` displayed.
+async fn panel_call_in(h: &RouteHarness, method: &str, session: Option<&str>) -> Value {
     let workspace = h.app.inner.lock().unwrap().workspaces[0].id;
     let origin = h.base.split("/api/").next().unwrap();
     let body = json!({
-        "instanceId": workspace.to_string(), "digest": "a".repeat(64), "method": method, "sessionID": null,
+        "instanceId": workspace.to_string(), "digest": "a".repeat(64), "method": method, "sessionID": session,
         "input": null
     });
     let request = h.client.post(format!("{origin}/api/panel-scripts/fixture.images/call")).json(&body);
@@ -155,6 +160,34 @@ async fn a_database_that_cannot_be_proven_is_unknown_and_creates_nothing() {
         assert_eq!(panel_call(&h, method).await["opened"], false, "{method}");
     }
     assert!(h.state.created.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn the_opened_design_conversation_keeps_its_images_out_of_git() {
+    let _pool_guard = super::super::super::WINDOW_POOL_TEST_LOCK.lock().await;
+    let h = start("images-excluded", seed_sessions).await;
+    let root = std::path::Path::new(&h.state.root);
+    assert_eq!(crate::git_exec::run(root, &["init", "-q"], 1024).await.unwrap().code, 0);
+    let exclude = root.join(".git/info/exclude");
+    prove(&h).await;
+
+    assert_eq!(panel_call(&h, "conversation.startNew").await["created"], true);
+    // The opening does not wait for Git.
+    let listed = || fs::read_to_string(&exclude).unwrap().lines().any(|line| line == ".codenomad/design/");
+    tokio::time::timeout(Duration::from_secs(20), async {
+        while !listed() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the opening lists the folder");
+    let status = panel_call_in(&h, "conversation.status", Some("ses_design_1")).await;
+    assert_eq!(status["gitExclusion"], "excluded", "{status}");
+
+    fs::remove_file(&exclude).unwrap();
+    fs::create_dir(&exclude).unwrap();
+    let status = panel_call_in(&h, "conversation.status", Some("ses_design_1")).await;
+    assert_eq!(status["gitExclusion"], "unavailable", "{status}");
 }
 
 /// `start`, with new conversations Supervised and the database proven.

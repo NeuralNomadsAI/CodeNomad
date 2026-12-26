@@ -1,4 +1,4 @@
-use super::{ViewKind, active_session_id, bridge::Element, conflict_for_active, is_occluded};
+use super::{PreviewKey, ViewKind, active_page, bridge::Element, is_occluded};
 use crate::{State as App, screen, strings::t};
 use rune::{El, Key, Mods, Tx, edit::TextEdit};
 use rune_theme_codenomad::{
@@ -14,7 +14,7 @@ pub(super) const BUTTON: &str = "web-preview-comment";
 #[derive(Default)]
 pub(super) struct State {
     scope: Option<Rc<()>>,
-    pending: Option<(String, Element)>,
+    pending: Option<(PreviewKey, Element)>,
     draft: TextEdit,
     #[cfg(target_arch = "wasm32")]
     document: Option<String>,
@@ -39,17 +39,16 @@ pub(super) fn is_open(s: &App) -> bool {
             .comment
             .pending
             .as_ref()
-            .is_some_and(|(session, target)| {
-                active_session_id(s).as_ref() == Some(session)
+            .is_some_and(|(page, target)| {
+                active_page(s).as_ref() == Some(page)
                     && super::is_showing_for_active_session(s)
-                    && s.preview.is_target(ViewKind::WebPreview, session)
-                    && conflict_for_active(s).is_none()
-                    && current_page(s, session, &target.path)
+                    && s.preview.is_target(ViewKind::WebPreview, page)
+                    && current_page(s, page, &target.path)
             })
 }
 
-fn current_page(s: &App, session: &str, path: &str) -> bool {
-    s.preview.sessions.get(session).is_some_and(|entry| {
+fn current_page(s: &App, page: &PreviewKey, path: &str) -> bool {
+    s.preview.sessions.get(page).is_some_and(|entry| {
         entry.error.is_none()
             && !entry.loading
             && super::bridge::path_url(&entry.target_url, path)
@@ -62,12 +61,12 @@ pub(super) fn is_composing(s: &App) -> bool {
 }
 
 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
-pub(super) fn navigated(s: &mut App, session: &str) {
+pub(super) fn navigated(s: &mut App, page: &PreviewKey) {
     if s.preview
         .comment
         .pending
         .as_ref()
-        .is_some_and(|(current, _)| current == session)
+        .is_some_and(|(current, _)| current == page)
     {
         s.preview.comment.pending = None;
     }
@@ -89,18 +88,18 @@ pub(super) fn toggle(s: &mut App, tx: &mut Tx) {
     tx.instant();
 }
 
-pub(super) fn select(s: &mut App, session: &str, target: Element, tx: &mut Tx) -> bool {
+pub(super) fn select(s: &mut App, page: &PreviewKey, target: Element, tx: &mut Tx) -> bool {
     if !enabled(s)
         || is_open(s)
         || is_occluded(s)
         || super::viewport_picker_open(s)
         || s.composer.shell_mode
         || s.preview.viewport_bounds.is_none()
-        || !current_page(s, session, &target.path)
+        || !current_page(s, page, &target.path)
     {
         return false;
     }
-    s.preview.comment.pending = Some((session.to_owned(), target));
+    s.preview.comment.pending = Some((page.clone(), target));
     #[cfg(target_arch = "wasm32")]
     {
         s.preview.comment.document = s.preview.platform.document();
@@ -112,21 +111,14 @@ pub(super) fn select(s: &mut App, session: &str, target: Element, tx: &mut Tx) -
 
 #[cfg(target_arch = "wasm32")]
 pub(super) fn poll_frame(s: &mut App, tx: &mut Tx) -> bool {
-    use super::{
-        PreviewHost,
-        bridge::{Message, accepts_session},
-    };
-    let active = active_session_id(s);
-    let Some((ViewKind::WebPreview, id)) = s.preview.platform.active_key().cloned() else {
+    use super::{PreviewHost, bridge::Message};
+    let Some((ViewKind::WebPreview, page)) = s.preview.platform.active_key().cloned() else {
         return false;
     };
+    // Only the active tab's shown page may publish.
     if s.preview.active_sidecar.is_some()
-        || !accepts_session(
-            &id,
-            active.as_deref(),
-            super::is_showing_for_active_session(s),
-            conflict_for_active(s).is_some(),
-        )
+        || active_page(s).as_ref() != Some(&page)
+        || !super::is_showing_for_active_session(s)
     {
         return false;
     }
@@ -136,12 +128,12 @@ pub(super) fn poll_frame(s: &mut App, tx: &mut Tx) -> bool {
     for event in events {
         match event {
             Message::Location(path, key, action) => {
-                if let Some(entry) = s.preview.sessions.get_mut(&id)
+                if let Some(entry) = s.preview.sessions.get_mut(&page)
                     && let Some(updated) = entry.record_frame_location(&path, key, action)
                 {
                     s.preview.platform.record_location(&entry.resolved_url);
                     if updated {
-                        s.preview.note_history_changed(&id);
+                        s.preview.note_history_changed(&page);
                     }
                     changed |= updated;
                 }
@@ -154,7 +146,7 @@ pub(super) fn poll_frame(s: &mut App, tx: &mut Tx) -> bool {
         changed = true;
     }
     if let Some(target) = selection {
-        changed |= select(s, &id, target, tx);
+        changed |= select(s, &page, target, tx);
     }
     changed
 }
@@ -176,13 +168,12 @@ fn confirm(s: &mut App, tx: &mut Tx) {
     if text.is_empty() || !is_open(s) || s.composer.shell_mode || s.composer_editing_locked() {
         return;
     }
-    let Some((session, target)) = &s.preview.comment.pending else {
+    let Some((page, target)) = &s.preview.comment.pending else {
         return;
     };
-    if active_session_id(s).as_ref() != Some(session)
+    if active_page(s).as_ref() != Some(page)
         || !super::is_showing_for_active_session(s)
-        || !s.preview.is_target(ViewKind::WebPreview, session)
-        || conflict_for_active(s).is_some()
+        || !s.preview.is_target(ViewKind::WebPreview, page)
     {
         return;
     }
@@ -300,15 +291,15 @@ mod tests {
         let mut s = crate::init();
         s.screen = crate::Screen::Chat { launcher: None };
         let url = "http://localhost:3000/page";
-        let session = "direct-session";
+        let page = PreviewKey::new("direct", "direct-session");
         s.preview.sessions.insert(
-            session.into(),
+            page.clone(),
             super::super::SessionPreview::new(url.into(), false),
         );
-        s.preview.shown.insert(("direct".into(), session.into()));
+        s.preview.shown.insert(page.clone());
         s.preview.platform.ensure(
             None,
-            (ViewKind::WebPreview, session.into()),
+            (ViewKind::WebPreview, page.clone()),
             url,
             false,
             None,
@@ -327,8 +318,8 @@ mod tests {
                 role: None,
                 selector: Some("button#save".into()),
             };
-            assert!(!select(s, session, target("/old-page"), tx));
-            assert!(select(s, session, target("/page"), tx));
+            assert!(!select(s, &page, target("/old-page"), tx));
+            assert!(select(s, &page, target("/page"), tx));
             assert_eq!(s.draft.text, "Keep this draft");
             s.preview
                 .comment
@@ -347,15 +338,15 @@ mod tests {
         let mut s = crate::init();
         s.screen = crate::Screen::Chat { launcher: None };
         let url = "http://localhost:3000/page";
-        let session = "direct-session";
+        let page = PreviewKey::new("direct", "direct-session");
         s.preview.sessions.insert(
-            session.into(),
+            page.clone(),
             super::super::SessionPreview::new(url.into(), false),
         );
-        s.preview.shown.insert(("direct".into(), session.into()));
+        s.preview.shown.insert(page.clone());
         s.preview.platform.ensure(
             None,
-            (ViewKind::WebPreview, session.into()),
+            (ViewKind::WebPreview, page.clone()),
             url,
             false,
             None,
@@ -393,7 +384,7 @@ mod tests {
                 role: None,
                 selector: Some("button#save".into()),
             };
-            assert!(select(s, session, target, tx));
+            assert!(select(s, &page, target, tx));
         });
         rt.frame(0.01);
         rt.frame(0.02);

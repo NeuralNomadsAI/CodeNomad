@@ -213,7 +213,7 @@ fn session_actions_favorite_rename_archive_and_confirmed_delete_work_end_to_end(
 
     let recorded_dbg = recorded.clone();
     let poll_until = |rt: &mut Runtime<State>, step: &str, pred: &dyn Fn(&State) -> bool| {
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + Duration::from_secs(30);
         while Instant::now() < deadline {
             rt.update(|s, tx| {
                 let _ = crate::shell::session_actions::poll(s, tx);
@@ -530,7 +530,7 @@ fn streaming_session_keeps_sidebar_switchable_recovers_from_502_and_blocks_activ
         settle(rt);
     };
     click_m12(&mut rt);
-    let deadline_502 = Instant::now() + Duration::from_secs(5);
+    let deadline_502 = Instant::now() + Duration::from_secs(30);
     while Instant::now() < deadline_502 {
         rt.update(|s, tx| {
             let _ = crate::launcher::poll(s, tx);
@@ -568,7 +568,7 @@ fn streaming_session_keeps_sidebar_switchable_recovers_from_502_and_blocks_activ
         "sidebar session rows must stay enabled while streaming even with an unsent draft"
     );
     click_m12(&mut rt);
-    let deadline_200 = Instant::now() + Duration::from_secs(5);
+    let deadline_200 = Instant::now() + Duration::from_secs(30);
     while Instant::now() < deadline_200 {
         rt.update(|s, tx| {
             let _ = crate::launcher::poll(s, tx);

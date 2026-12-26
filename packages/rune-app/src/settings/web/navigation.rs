@@ -39,6 +39,7 @@ pub(in crate::settings) fn open(s: &mut State) {
 
 fn open_panel(s: &mut State) {
     s.shell.leave_project();
+    super::super::tab_server::opened(s);
     let target = Target::capture(s);
     let opener = super::super::missions::opener_directory(s);
     #[cfg(mobile)]
@@ -103,7 +104,7 @@ impl Panel {
         self.config_files.busy()
             || self.memory_editor.busy()
             || self.memory_editor.has_unsaved()
-            || prefs.memory.has_pending_entry_write()
+            || prefs.memory_entry_writing()
             || (target != self.section
                 && ((self.section == Section::Servers
                     && self.servers.has_active_draft_or_confirm())
@@ -206,10 +207,8 @@ pub(super) fn select_web_section(s: &mut State, section: Section, tx: Option<&mu
     }
     panel.deferred_open = None;
     if (section == Section::Stats && !super::super::stats::supported(&prefs))
-        || (matches!(
-            section,
-            Section::OpenCode | Section::Remote | Section::Servers
-        ) && !panel.can_open_section(&prefs, section))
+        || (matches!(section, Section::OpenCode | Section::Servers)
+            && !panel.can_open_section(&prefs, section))
         || (section == Section::ConfigFiles
             && !panel.can_open_section(&prefs, Section::ConfigFiles))
     {
@@ -226,7 +225,7 @@ pub(super) fn select_web_section(s: &mut State, section: Section, tx: Option<&mu
         && (panel.config_files.busy()
             || panel.memory_editor.busy()
             || panel.memory_editor.has_unsaved()
-            || prefs.memory.has_pending_entry_write())
+            || prefs.memory_entry_writing())
     {
         panel.sync_general_memory(&mut prefs);
         return;
@@ -290,13 +289,8 @@ pub(super) fn apply_web_section(panel: &mut Panel, prefs: &mut Preferences, sect
 }
 
 pub(super) fn open_remote_from_info(s: &mut State) {
-    let prefs = s.settings.shared.borrow();
     let panel = &mut s.settings.web;
-    if panel.shown
-        && !panel.is_closing()
-        && panel.section == Section::Info
-        && panel.remote_ready(&prefs)
-    {
+    if panel.shown && !panel.is_closing() && panel.section == Section::Info {
         panel.deferred_open = None;
         panel.info.close();
         panel.section = Section::Remote;

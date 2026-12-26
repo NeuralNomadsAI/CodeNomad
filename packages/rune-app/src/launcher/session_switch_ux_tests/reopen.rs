@@ -68,7 +68,22 @@ fn reopened(in_background: bool) {
             let reader = rt.state.reader.as_ref().unwrap();
             reader.bookmark_at(rt.state.transcript_display.reading(), bounds)
         };
-        let saved = place(&rt);
+        // The wheel glide and layout settle can lag the frames above on a
+        // loaded builder. Capture the place only once it stops moving, as
+        // the reopened bind recaptures it at that later point.
+        let settle_deadline = Instant::now() + SETTLE_DEADLINE;
+        let mut saved = place(&rt);
+        let mut stable = 0;
+        while stable < 3 {
+            assert!(
+                Instant::now() < settle_deadline,
+                "the reading place did not settle"
+            );
+            frame(&mut rt, start).await;
+            let current = place(&rt);
+            stable = if current == saved { stable + 1 } else { 0 };
+            saved = current;
+        }
         let tab = crate::workspace::active_workspace(&rt.state)
             .unwrap()
             .0
@@ -126,11 +141,67 @@ fn reopened(in_background: bool) {
             assert!(Instant::now() < deadline, "the folder was not opened again");
             frame(&mut rt, start).await;
         }
-        for _ in 0..10 {
+        // `opened` is already true while the restored scroll is still
+        // deferred (`pending_scroll`); poll until the reader is back at the
+        // saved place and stays there, so a later jump still fails.
+        let deadline = Instant::now() + SETTLE_DEADLINE;
+        let mut steady = 0;
+        while steady < 10 {
+            assert!(
+                Instant::now() < deadline,
+                "the reader did not stay at the saved place"
+            );
             frame(&mut rt, start).await;
+            steady = if place(&rt) == saved { steady + 1 } else { 0 };
         }
         assert_eq!(rt.scroll_at_bottom("history"), Some(false));
         assert_eq!(place(&rt), saved);
+        assert_eq!(rt.state.draft.text, "typed before the restart");
+    });
+}
+
+/// The connection to a saved server survives its restart: the panels move to the folder's new ID.
+#[test]
+fn a_restarted_saved_server_moves_the_panels_to_the_reopened_folder() {
+    crate::platform::block_on(async {
+        let gates = Gates::default();
+        let (backend, _server, _frames) = ux_fixture(gates.clone()).await;
+        backend.attest_server().await.unwrap();
+        let (mut state, initial) = ux_state(&backend);
+        let launcher = state.screen.launcher_mut().unwrap();
+        launcher.server_id = Some("ux-switch-fixture".into());
+        launcher.saved_server = Some(saved_server::Selection::fixture_connected(
+            serde_json::from_value(serde_json::json!({
+                "id": "studio", "name": "Studio", "baseUrl": "https://studio.example",
+            }))
+            .unwrap(),
+            backend.clone(),
+            "ux-switch-fixture".into(),
+        ));
+        let project = launcher.project.clone().unwrap();
+        let mut ui = crate::workspace::Ui::new();
+        ui.fixture_ready();
+        state.workspace = Some(ui);
+        crate::workspace::opened(&mut state, &project);
+        crate::workspace::bound_with_adopt(&mut state, &initial, false);
+        crate::git::connected_placed(&mut state, &initial, "root");
+        crate::transport::start_bound_at(&mut state, initial, None, false, None, None);
+        let mut rt = Runtime::new(state, crate::view, (1400.0, 900.0), Env::new(false, 1.0));
+        let start = Instant::now();
+        open(&mut rt, start, "ses-warm").await;
+
+        rt.state.draft = TextEdit::new("typed before the restart");
+        gates.restarted.store(true, Ordering::SeqCst);
+        rt.update(|s, _| {
+            let launcher = s.screen.launcher_mut().unwrap();
+            launcher.lose_saved_server_project();
+        });
+        let deadline = Instant::now() + SETTLE_DEADLINE;
+        while folder(&rt) != Some("reopened") || !opened(&rt, "ses-warm") {
+            assert!(Instant::now() < deadline, "the folder was not opened again");
+            frame(&mut rt, start).await;
+        }
+        assert_eq!(rt.state.files.as_ref().unwrap().workspace_id(), "reopened");
         assert_eq!(rt.state.draft.text, "typed before the restart");
     });
 }

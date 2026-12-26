@@ -2,6 +2,7 @@
 use super::web;
 use super::{
     Preferences, ServerOwner,
+    opencode::remote::ServerPicker,
     responsive::{PaletteSection, Section},
 };
 #[cfg(not(any(target_arch = "wasm32", mobile)))]
@@ -158,17 +159,31 @@ pub(crate) fn open_remote(s: &mut State) {
 }
 
 pub(crate) fn open_sidecars(s: &mut State) {
-    use super::opencode::remote::Target;
-    let target = s
-        .screen
-        .launcher()
-        .filter(|l| l.project.is_some())
-        .and_then(|l| l.saved_server.as_ref())
-        .map_or(Target::Local, |server| {
-            Target::Remote(server.profile.id.clone())
-        });
-    s.settings.shared.borrow_mut().sidecar_request = Some(target);
-    open_section(s, Section::SideCars);
+    open_for_project(
+        s,
+        Section::SideCars,
+        <super::sidecars::SideCarsSection as ServerPicker>::KEY,
+    );
+}
+
+/// Remote Access of the server the project is on.
+pub(crate) fn open_project_remote(s: &mut State) {
+    // A browser or a phone shows its own server's Remote Access, without a choice of server.
+    if cfg!(any(target_arch = "wasm32", mobile)) {
+        open_remote(s);
+    } else {
+        open_for_project(
+            s,
+            Section::Remote,
+            <super::remote::Remote as ServerPicker>::KEY,
+        );
+    }
+}
+
+/// A page asked about the tab's server shows it, whatever was picked there.
+fn open_for_project(s: &mut State, section: Section, picker: &str) {
+    s.settings.shared.borrow_mut().server_choices.forget(picker);
+    open_section(s, section);
 }
 
 pub(crate) fn open_opencode(s: &mut State) {
@@ -194,14 +209,12 @@ fn open_window(s: &mut State, target_section: Option<Section>) {
         && Rc::strong_count(token) > 1
     {
         if let Some(section) = target_section {
+            super::tab_server::opened(s);
             let target = providers::Target::capture(s);
             let opener = super::missions::opener_directory(s);
             let mut prefs = host.shared.borrow_mut();
             prefs.missions.capture_opener(opener, target.as_ref());
             prefs.provider_target = target;
-            if prefs.memory.visible {
-                prefs.show_memory(true);
-            }
             prefs.open_section = Some(section);
             window.focus();
             if let Some(wake) = &prefs.window_wake {
@@ -228,6 +241,7 @@ fn open_window(s: &mut State, target_section: Option<Section>) {
     {
         return;
     }
+    super::tab_server::opened(s);
     let target = providers::Target::capture(s);
     let opener = super::missions::opener_directory(s);
     {

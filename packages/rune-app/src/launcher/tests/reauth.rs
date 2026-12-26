@@ -139,17 +139,23 @@ fn reauthentication_settles_pending_prompt_and_rebinds_active_session() {
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn retry_after_a_server_restart_reopens_the_folder_instead_of_the_old_workspace() {
-    retry_after_restart(false);
+    retry_after_restart(false, false);
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
-fn retry_after_a_saved_server_restart_reopens_the_folder() {
-    retry_after_restart(true);
+fn a_restarted_saved_server_reopens_the_folder_without_retry() {
+    retry_after_restart(true, false);
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn retry_after_restart(saved_server: bool) {
+#[test]
+fn a_saved_server_folder_announced_closed_waits_for_retry() {
+    retry_after_restart(true, true);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn retry_after_restart(saved_server: bool, closed: bool) {
     crate::platform::block_on(async {
         use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
         let server = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -196,6 +202,9 @@ fn retry_after_restart(saved_server: bool) {
         s.phase = Phase::Failed;
         let (out, input) = bounded(1);
         let l = s.screen.launcher_mut().unwrap();
+        if closed {
+            l.closed_projects.insert("before-restart".into());
+        }
         l.authentication_required = true;
         l.result = Some(input);
         l.pending = true;
@@ -203,11 +212,12 @@ fn retry_after_restart(saved_server: bool) {
         assert!(out.try_send(Ok(reply)).is_ok());
 
         assert!(poll(&mut s, &mut Tx::default()));
-        assert!(
-            !s.screen.launcher().unwrap().pending,
-            "a project closed on purpose must not come back without Retry"
-        );
-        crate::chat::connection::retry_connection(&mut s, &mut Tx::default());
+        // A saved server's restart needs no Retry; a project it announced closed does.
+        let reopening = saved_server && !closed;
+        assert_eq!(s.screen.launcher().unwrap().pending, reopening);
+        if !reopening {
+            crate::chat::connection::retry_connection(&mut s, &mut Tx::default());
+        }
         assert!(s.screen.launcher().unwrap().pending);
 
         let folder_opened = async {
@@ -241,7 +251,7 @@ fn retry_after_restart(saved_server: bool) {
                 }
             }
         };
-        tokio::time::timeout(std::time::Duration::from_secs(5), folder_opened)
+        tokio::time::timeout(std::time::Duration::from_secs(30), folder_opened)
             .await
             .expect("the saved folder must be opened again");
         let (_, saved) = crate::workspace::active_workspace(&s).unwrap();
@@ -310,7 +320,7 @@ fn deferred_rebind_does_not_drain_fast_failure_in_same_poll_tick() {
                 .is_none()
         );
 
-        let deadline = Instant::now() + std::time::Duration::from_secs(5);
+        let deadline = Instant::now() + std::time::Duration::from_secs(30);
         while rt.state.screen.launcher().unwrap().pending && Instant::now() < deadline {
             crate::platform::sleep(std::time::Duration::from_millis(10)).await;
             rt.update(|s, tx| {

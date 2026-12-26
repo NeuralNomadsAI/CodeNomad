@@ -5,7 +5,7 @@ use super::*;
 fn floating_preview_leaves_the_conversation_returns_on_toggle_and_closing_it_closes_the_preview() {
     let mut s = test_state();
     s.preview.sessions.insert(
-        "direct-session".into(),
+        direct(),
         SessionPreview::new(DEFAULT_PREVIEW_URL.into(), false),
     );
     let mut rt = Runtime::new(
@@ -16,16 +16,16 @@ fn floating_preview_leaves_the_conversation_returns_on_toggle_and_closing_it_clo
     );
     rt.update(toggle_active_session);
     rt.update(detached::detach_active);
-    assert!(detached::is_detached(&rt.state, "direct-session"));
+    assert!(detached::is_detached(&rt.state, &direct()));
     assert!(
         !is_showing_for_active_session(&rt.state),
         "the main window shows the conversation"
     );
-    assert!(rt.state.preview.owners.get("direct-session").is_some());
+    assert!(rt.state.preview.sessions[&direct()].open);
 
     // The session header's preview toggle brings it back into the main window.
     rt.update(toggle_active_session);
-    assert!(!detached::is_detached(&rt.state, "direct-session"));
+    assert!(!detached::is_detached(&rt.state, &direct()));
     assert!(is_showing_for_active_session(&rt.state));
 
     // Closing the floating window closes the preview.
@@ -41,24 +41,17 @@ fn floating_preview_leaves_the_conversation_returns_on_toggle_and_closing_it_clo
     let tree = floating.accessibility_json().to_string();
     assert!(tree.contains("Dock in conversation"), "{tree}");
     floating.update(detached::closed);
-    assert!(!detached::is_detached(&floating.state, "direct-session"));
-    assert!(
-        floating
-            .state
-            .preview
-            .owners
-            .get("direct-session")
-            .is_none()
-    );
+    assert!(!detached::is_detached(&floating.state, &direct()));
+    assert!(!floating.state.preview.sessions[&direct()].open);
     assert!(!is_showing_for_active_session(&floating.state));
 }
 
 #[test]
 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
-fn another_tab_takes_a_floating_preview_only_through_the_revision_checked_transfer() {
+fn closing_a_tab_closes_its_page_only_floating_included() {
     let mut s = test_state();
     s.preview.sessions.insert(
-        "direct-session".into(),
+        direct(),
         SessionPreview::new(DEFAULT_PREVIEW_URL.into(), false),
     );
     let mut rt = Runtime::new(
@@ -67,35 +60,19 @@ fn another_tab_takes_a_floating_preview_only_through_the_revision_checked_transf
         (960.0, 640.0),
         Env::new(true, 1.0),
     );
+    let other = PreviewKey::new("other", "direct-session");
     rt.update(toggle_active_session);
     rt.update(detached::detach_active);
-    let revision = rt
-        .state
-        .preview
-        .owners
-        .get("direct-session")
-        .unwrap()
-        .revision;
+    rt.update(|s, tx| open_session_preview(s, "direct-session", "other", None, tx));
+    rt.update(|s, _| on_tab_closed(s, "other"));
+    assert!(detached::is_detached(&rt.state, &direct()));
+    assert!(!rt.state.preview.sessions.contains_key(&other));
 
-    // Without the owner's revision another tab neither navigates nor takes the floating view.
-    rt.update(|s, tx| open_session_preview(s, "direct-session", "other", None, None, tx));
-    assert!(detached::is_detached(&rt.state, "direct-session"));
-    let owner = |s: &State| {
-        s.preview
-            .owners
-            .get("direct-session")
-            .unwrap()
-            .instance_id
-            .clone()
-    };
-    assert_eq!(owner(&rt.state), "direct");
-
-    // "Open here" transfers ownership and retires the floating window.
-    rt.update(move |s, tx| {
-        open_session_preview(s, "direct-session", "other", None, Some(revision), tx)
-    });
-    assert!(!detached::is_detached(&rt.state, "direct-session"));
-    assert_eq!(owner(&rt.state), "other");
+    rt.update(|s, tx| open_session_preview(s, "direct-session", "other", None, tx));
+    rt.update(|s, _| on_tab_closed(s, "direct"));
+    assert!(!detached::is_detached(&rt.state, &direct()));
+    assert!(!rt.state.preview.sessions.contains_key(&direct()));
+    assert!(rt.state.preview.sessions[&other].open);
 }
 
 #[test]
@@ -112,7 +89,7 @@ fn hidden_or_minimized_previews_do_not_request_idle_native_wake() {
     // Detached preview with a hidden/unready window never triggers native idle wake.
     let mut s = test_state();
     s.preview.sessions.insert(
-        "direct-session".into(),
+        direct(),
         SessionPreview::new(DEFAULT_PREVIEW_URL.into(), false),
     );
     let mut rt = Runtime::new(
@@ -123,7 +100,7 @@ fn hidden_or_minimized_previews_do_not_request_idle_native_wake() {
     );
     rt.update(toggle_active_session);
     rt.update(detached::detach_active);
-    assert!(detached::is_detached(&rt.state, "direct-session"));
+    assert!(detached::is_detached(&rt.state, &direct()));
     assert!(!detached::is_native_visible(&rt.state));
     assert!(!needs_native_wake(&rt.state));
 }
@@ -143,7 +120,7 @@ fn detached_preview_follows_project_lifetime_and_localizes_errors() {
         launcher: Some(Box::new(l)),
     };
     s.preview.sessions.insert(
-        "direct-session".into(),
+        direct(),
         SessionPreview::new(DEFAULT_PREVIEW_URL.into(), false),
     );
     let mut rt = Runtime::new(
@@ -154,7 +131,7 @@ fn detached_preview_follows_project_lifetime_and_localizes_errors() {
     );
     rt.update(toggle_active_session);
     rt.update(detached::detach_active);
-    assert!(detached::is_detached(&rt.state, "direct-session"));
+    assert!(detached::is_detached(&rt.state, &direct()));
 
     // Invalid URL errors on a detached preview follow app_locale rather than English fallback.
     let fr_invalid = strings::with_locale("fr", || {
@@ -166,19 +143,17 @@ fn detached_preview_follows_project_lifetime_and_localizes_errors() {
     assert_ne!(fr_invalid, en_invalid);
     crate::settings::fixture_settings(&rt.state, serde_json::json!({ "locale": "fr" }));
     assert_eq!(crate::settings::app_locale(&rt.state), "fr");
-    rt.update(|s, tx| {
-        open_session_preview(s, "direct-session", "direct", Some("ftp://bad"), None, tx)
-    });
+    rt.update(|s, tx| open_session_preview(s, "direct-session", "direct", Some("ftp://bad"), tx));
     assert_eq!(
         rt.state
             .preview
             .sessions
-            .get("direct-session")
+            .get(&direct())
             .and_then(|entry| entry.error.as_deref()),
         Some(fr_invalid.as_str())
     );
 
-    // Switching the owning tab to a different project closes the detached preview and releases ownership.
+    // Switching the owning tab to a different project closes the detached preview.
     rt.state.screen.launcher_mut().unwrap().project = Some(crate::catalog::Project {
         id: "ws-2".into(),
         path: "/repo-2".into(),
@@ -186,10 +161,10 @@ fn detached_preview_follows_project_lifetime_and_localizes_errors() {
     });
     detached::sync_authority(&mut rt.state);
     assert!(
-        !detached::is_detached(&rt.state, "direct-session"),
+        !detached::is_detached(&rt.state, &direct()),
         "switching project on the owning tab must close its detached preview"
     );
-    assert!(rt.state.preview.owners.get("direct-session").is_none());
+    assert!(!rt.state.preview.sessions[&direct()].open);
 
     // The empty conversation in the same project keeps the detached preview.
     rt.state.screen.launcher_mut().unwrap().project = Some(crate::catalog::Project {
@@ -199,20 +174,20 @@ fn detached_preview_follows_project_lifetime_and_localizes_errors() {
     });
     rt.update(toggle_active_session);
     rt.update(detached::detach_active);
-    assert!(detached::is_detached(&rt.state, "direct-session"));
+    assert!(detached::is_detached(&rt.state, &direct()));
     if let crate::Screen::Chat { launcher: Some(l) } =
         std::mem::replace(&mut rt.state.screen, crate::Screen::Chat { launcher: None })
     {
         rt.state.screen = crate::Screen::Launcher(l);
     }
     detached::sync_authority(&mut rt.state);
-    assert!(detached::is_detached(&rt.state, "direct-session"));
-    assert!(rt.state.preview.owners.get("direct-session").is_some());
+    assert!(detached::is_detached(&rt.state, &direct()));
+    assert!(rt.state.preview.sessions[&direct()].open);
 
     rt.state.screen.launcher_mut().unwrap().project = None;
     detached::sync_authority(&mut rt.state);
     assert!(
-        !detached::is_detached(&rt.state, "direct-session"),
+        !detached::is_detached(&rt.state, &direct()),
         "leaving the owning project must close the detached preview"
     );
 }

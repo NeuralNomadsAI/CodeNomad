@@ -53,7 +53,7 @@ Añadir texto al cuadro de mensaje nunca lo envía.
 2. [Instala **Design**](#install), abre su pestaña y elige **Abrir la conversación Design**.
 3. Describe lo que necesitas y envíalo. El agente hace algunas preguntas, dice cuántas imágenes va a hacer, y después las crea y las revisa.
 
-Las imágenes se guardan en `.codenomad/design/` dentro de la carpeta del proyecto. Git puede incluirlas, así que revísalo antes de hacer commit.
+Las imágenes se guardan en `.codenomad/design/` dentro de la carpeta del proyecto. CodeNomad las excluye de Git; para hacer commit de una, usa `git add -f`.
 
 Deshacer un turno o sobrescribir una imagen puede hacer que pierdas archivos: copia en otro sitio los que quieras conservar.
 

@@ -2,6 +2,7 @@
 //!
 //! Supports both `ViewKind::WebPreview` and `ViewKind::SideCar` with safe-area-aware physical
 //! bounds, occlusion hiding, cookie seeding for authenticated SideCars, and strict URL guards.
+use super::PreviewKey;
 use super::host_common::{EmbeddedHost, EmbeddedHostOwner, PreviewHost, create_config};
 use crate::backend::Backend;
 use codenomad_desktop_webview::{Bounds, ParentWindow, ViewKind, android_density};
@@ -28,7 +29,7 @@ impl PlatformHost {
     pub(super) fn ensure(
         &mut self,
         _window: Option<&WindowHandle>,
-        key: (ViewKind, String),
+        key: (ViewKind, PreviewKey),
         url: &str,
         restricted: bool,
         sidecar_auth: Option<(&Backend, &str)>,

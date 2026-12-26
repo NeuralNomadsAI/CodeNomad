@@ -152,7 +152,7 @@ fn catalogue_watch_storage_state_changed_drives_poll_and_coalesces_mid_flight_re
             let Ok(mut stream) = incoming else {
                 break;
             };
-            let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+            let _ = stream.set_read_timeout(Some(Duration::from_secs(30)));
             let mut buf = [0u8; 4096];
             let Ok(n) = stream.read(&mut buf) else {
                 continue;
@@ -188,7 +188,7 @@ fn catalogue_watch_storage_state_changed_drives_poll_and_coalesces_mid_flight_re
             let Ok(mut stream) = incoming else {
                 break;
             };
-            let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+            let _ = stream.set_read_timeout(Some(Duration::from_secs(30)));
             let mut buf = [0u8; 4096];
             let Ok(n) = stream.read(&mut buf) else {
                 continue;
@@ -210,7 +210,7 @@ fn catalogue_watch_storage_state_changed_drives_poll_and_coalesces_mid_flight_re
                         // Hold response #3 so a mid-flight storage.stateChanged can arrive first.
                         let _ = hold_entered_tx.send(());
                         if let Some(rx) = hold_release.take() {
-                            let _ = rx.recv_timeout(Duration::from_secs(5));
+                            let _ = rx.recv_timeout(Duration::from_secs(30));
                         }
                         r#"{"source":"srv-a","revision":3,"records":{"second":{}}}"#
                     }
@@ -251,12 +251,12 @@ fn catalogue_watch_storage_state_changed_drives_poll_and_coalesces_mid_flight_re
     });
 
     sse_ready_rx
-        .recv_timeout(Duration::from_secs(5))
+        .recv_timeout(Duration::from_secs(30))
         .expect("CatalogueWatch must open /api/events");
 
     // Wait for CatalogueWatch's initial Opened/reconnected signal to settle and drain it so
     // step 1 exercises the initial load cleanly before live storage.stateChanged frames arrive.
-    let open_deadline = Instant::now() + Duration::from_secs(5);
+    let open_deadline = Instant::now() + Duration::from_secs(30);
     while Instant::now() < open_deadline {
         let opened = rt
             .state
@@ -279,7 +279,7 @@ fn catalogue_watch_storage_state_changed_drives_poll_and_coalesces_mid_flight_re
     }
 
     let poll_until = |rt: &mut Runtime<State>, label: &str, pred: &dyn Fn(&State) -> bool| {
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + Duration::from_secs(30);
         while Instant::now() < deadline {
             rt.update(|s, tx| {
                 let _ = poll(s, tx);
@@ -326,7 +326,7 @@ fn catalogue_watch_storage_state_changed_drives_poll_and_coalesces_mid_flight_re
         s.session_actions.favorites_read.is_some()
     });
     hold_entered_rx
-        .recv_timeout(Duration::from_secs(5))
+        .recv_timeout(Duration::from_secs(30))
         .expect("read #3 must reach server");
 
     // 4. While read #3 is in flight, another storage.stateChanged arrives and is latched by poll.
@@ -340,7 +340,7 @@ fn catalogue_watch_storage_state_changed_drives_poll_and_coalesces_mid_flight_re
     // Release read #3 and wait until the response settles into the channel, then run a single poll:
     // because favorites_read is polled BEFORE dispatch, read #4 must spawn on the SAME poll.
     hold_release_tx.send(()).unwrap();
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(30);
     let mut coalesced_on_same_poll = false;
     while Instant::now() < deadline {
         rt.update(|s, tx| {

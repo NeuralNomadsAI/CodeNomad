@@ -11,10 +11,10 @@ fn connection(s: &State) -> Option<Backend> {
 
 /// Navigates the floating view, as `open_session_preview` does for the main window.
 pub(in crate::preview) fn navigate(s: &mut State, url: &str, tx: &mut Tx) {
-    let Some(session_id) = s.preview.detached.as_ref().map(|d| d.session_id.clone()) else {
+    let Some(page) = s.preview.detached.as_ref().map(|d| d.page.clone()) else {
         return;
     };
-    super::super::navigate_session(s, &session_id, Some(url), connection(s));
+    super::super::navigate_session(s, &page, Some(url), connection(s));
     if let Some(detached) = &mut s.preview.detached {
         detached.viewport_picker_open = false;
     }
@@ -23,13 +23,13 @@ pub(in crate::preview) fn navigate(s: &mut State, url: &str, tx: &mut Tx) {
 }
 
 fn submit_address(s: &mut State, tx: &mut Tx) {
-    let Some(session_id) = s.preview.detached.as_ref().map(|d| d.session_id.clone()) else {
+    let Some(page) = s.preview.detached.as_ref().map(|d| d.page.clone()) else {
         return;
     };
     let raw = s
         .preview
         .sessions
-        .get(&session_id)
+        .get(&page)
         .map(|p| p.address.text.clone())
         .unwrap_or_default();
     match previews::normalize_url(&raw) {
@@ -37,7 +37,7 @@ fn submit_address(s: &mut State, tx: &mut Tx) {
         Err(key) => {
             let message =
                 crate::strings::with_locale(crate::settings::app_locale(s), || t(key).to_owned());
-            if let Some(entry) = s.preview.sessions.get_mut(&session_id) {
+            if let Some(entry) = s.preview.sessions.get_mut(&page) {
                 entry.error = Some(message);
             }
             tx.instant();
@@ -50,8 +50,8 @@ fn step(s: &mut State, forward: bool, tx: &mut Tx) {
         return;
     };
     let native = detached.platform.is_native_active();
-    let session_id = detached.session_id.clone();
-    let Some(entry) = s.preview.sessions.get_mut(&session_id) else {
+    let page = detached.page.clone();
+    let Some(entry) = s.preview.sessions.get_mut(&page) else {
         return;
     };
     let url = if native && entry.native_history_known {
@@ -71,7 +71,7 @@ fn step(s: &mut State, forward: bool, tx: &mut Tx) {
                 entry.history.back().is_some()
             };
             if moved {
-                s.preview.note_history_changed(&session_id);
+                s.preview.note_history_changed(&page);
             }
             super::super::sync(s);
             tx.instant();
@@ -99,10 +99,10 @@ fn step(s: &mut State, forward: bool, tx: &mut Tx) {
 }
 
 fn reload(s: &mut State, tx: &mut Tx) {
-    let Some(session_id) = s.preview.detached.as_ref().map(|d| d.session_id.clone()) else {
+    let Some(page) = s.preview.detached.as_ref().map(|d| d.page.clone()) else {
         return;
     };
-    let Some(entry) = s.preview.sessions.get_mut(&session_id) else {
+    let Some(entry) = s.preview.sessions.get_mut(&page) else {
         return;
     };
     if entry.loading {
@@ -114,7 +114,7 @@ fn reload(s: &mut State, tx: &mut Tx) {
     }
     if entry.restricted && !entry.can_navigate_resolved() {
         let target = entry.target_url.clone();
-        start_proxy_preview_on(s, &session_id, &target, connection(s));
+        start_proxy_preview_on(s, &page, &target, connection(s));
     } else if let Some(detached) = &mut s.preview.detached {
         detached.platform.reload();
     }
@@ -151,10 +151,10 @@ pub(in crate::preview) fn view(s: &State, cx: &mut Cx<State>) -> El {
 }
 
 fn open_external(s: &mut State, tx: &mut Tx) {
-    let Some(session_id) = s.preview.detached.as_ref().map(|d| d.session_id.clone()) else {
+    let Some(page) = s.preview.detached.as_ref().map(|d| d.page.clone()) else {
         return;
     };
-    if let Some(entry) = s.preview.sessions.get(&session_id)
+    if let Some(entry) = s.preview.sessions.get(&page)
         && !entry.restricted
         && previews::is_allowed_url(&entry.target_url)
     {
@@ -166,7 +166,7 @@ fn body(s: &State) -> El {
     let Some(detached) = &s.preview.detached else {
         return rune::el();
     };
-    let Some(entry) = s.preview.sessions.get(&detached.session_id) else {
+    let Some(entry) = s.preview.sessions.get(&detached.page) else {
         return rune::el();
     };
     let native = detached.platform.is_native_active();
@@ -190,7 +190,7 @@ fn body(s: &State) -> El {
     use rune_theme_codenomad::window_control::{CloseKind, close_button};
     let close = close_button(CloseKind::Window, t("sessionPreview.close"), super::closed)
         .key("web-preview-close");
-    let session_id = detached.session_id.clone();
+    let page = detached.page.clone();
     let toolbar = theme::toolbar(
         t("sessionPreview.title"),
         compact,
@@ -211,7 +211,7 @@ fn body(s: &State) -> El {
         |s: &mut State, tx: &mut Tx| step(s, true, tx),
         reload,
         move |s: &mut State| {
-            if let Some(preview) = s.preview.sessions.get_mut(&session_id) {
+            if let Some(preview) = s.preview.sessions.get_mut(&page) {
                 &mut preview.address
             } else {
                 &mut s.rejected_edit
@@ -222,7 +222,7 @@ fn body(s: &State) -> El {
         close,
     );
     let content = if let Some(error) = entry.error.as_deref() {
-        rune_theme_codenomad::feedback::error_banner("web-preview-error", error)
+        super::super::view::failure(error)
     } else if entry.loading {
         theme::status_card(t("rune.loading"), Some(&entry.target_url), Vec::new())
     } else if !entry.can_navigate_resolved() {

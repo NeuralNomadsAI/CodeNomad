@@ -30,7 +30,6 @@ mod pairing;
 #[cfg(test)]
 mod pairing_tests;
 mod relay;
-mod relay_admin;
 mod relay_cache;
 #[cfg(test)]
 mod tests;
@@ -192,9 +191,6 @@ pub fn routes() -> Router<Shared> {
 }
 pub fn enabled(app: &crate::App) -> bool {
     crate::settings::remote_servers::multi_backend_enabled(&app.settings)
-}
-pub(crate) fn explicitly_enabled(app: &crate::App) -> bool {
-    crate::settings::remote_servers::multi_backend_explicitly_enabled(&app.settings)
 }
 pub fn id_ok(id: &str) -> bool {
     !id.is_empty() && id.len() <= 64 && id.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))

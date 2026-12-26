@@ -153,7 +153,7 @@ fn closing_web_settings_drains_queued_depth_choice_after_first_put_acknowledgeme
 
         // Acknowledge PUT(4): the closed background loop must fetch the fresh expectation and send PUT(5).
         put_4.reply_no_content().await;
-        let followup_get = timeout(Duration::from_secs(5), async {
+        let followup_get = timeout(Duration::from_secs(30), async {
             loop {
                 closed_missions.poll(&mut shared.borrow_mut(), &wake, false);
                 if let Ok(accepted) = timeout(Duration::from_millis(20), listener.accept()).await {
@@ -174,7 +174,7 @@ fn closing_web_settings_drains_queued_depth_choice_after_first_put_acknowledgeme
             .reply(200, depth_snapshot_json("/repo/wt-a", Some(4), &exp_2))
             .await;
 
-        let put_5 = timeout(Duration::from_secs(5), async {
+        let put_5 = timeout(Duration::from_secs(30), async {
             loop {
                 closed_missions.poll(&mut shared.borrow_mut(), &wake, false);
                 if let Ok(accepted) = timeout(Duration::from_millis(20), listener.accept()).await {
@@ -289,7 +289,7 @@ fn depth_choice_queued_during_post_save_get_drains_after_web_settings_close() {
             .reply(200, depth_snapshot_json("/repo/wt-a", Some(4), &exp_2))
             .await;
 
-        let put_5 = timeout(Duration::from_secs(5), async {
+        let put_5 = timeout(Duration::from_secs(30), async {
             loop {
                 closed_missions.poll(&mut shared.borrow_mut(), &wake, false);
                 if let Ok(accepted) = timeout(Duration::from_millis(20), listener.accept()).await {

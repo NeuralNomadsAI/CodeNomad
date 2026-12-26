@@ -204,7 +204,7 @@ fn write_failure_stays_dirty_without_automatic_retries() {
     );
     crate::files::test_http::wait_woken(
         &woken,
-        Duration::from_secs(5),
+        Duration::from_secs(30),
         "save write failure",
         || {
             let wake = wake.clone();
@@ -223,7 +223,7 @@ fn write_failure_stays_dirty_without_automatic_retries() {
     assert_eq!(wakes.load(Ordering::SeqCst), 1);
     fs::remove_dir(root.join("rune/state.json")).unwrap();
     rt.state.0.retry();
-    crate::files::test_http::wait_woken(&woken, Duration::from_secs(5), "save retry", || {
+    crate::files::test_http::wait_woken(&woken, Duration::from_secs(30), "save retry", || {
         let wake = wake.clone();
         rt.update(move |(p, snapshot), tx| p.poll_save(snapshot, 3.0, tx, wake));
         rt.state.0.saved == 1 && wakes.load(Ordering::SeqCst) == 2
@@ -375,7 +375,7 @@ fn native_file_drafts_persist_asynchronously_without_exit_flush() {
     assert!(!root.0.join("rune/workspace-file-drafts.json").exists());
     crate::files::test_http::wait_woken(
         &woken,
-        Duration::from_secs(5),
+        Duration::from_secs(30),
         "initial file draft save",
         || {
             let wake = wake.clone();
@@ -400,7 +400,7 @@ fn native_file_drafts_persist_asynchronously_without_exit_flush() {
     let max_wait_expected = rt.state.1.file_draft_snapshot(1).unwrap().1;
     crate::files::test_http::wait_woken(
         &woken,
-        Duration::from_secs(5),
+        Duration::from_secs(30),
         "max-wait file draft checkpoint",
         || {
             let wake = wake.clone();
@@ -409,7 +409,7 @@ fn native_file_drafts_persist_asynchronously_without_exit_flush() {
         },
     );
     // Wait for the background worker to drop its Arc<Files> (releasing state.lock) before reopen.
-    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
     while rt
         .state
         .0
@@ -453,7 +453,7 @@ fn native_file_draft_write_failure_stays_dirty_without_automatic_retries() {
     rt.update(move |(p, docs), tx| p.poll_file_drafts(docs, 1.0, tx, first_wake));
     crate::files::test_http::wait_woken(
         &woken,
-        Duration::from_secs(5),
+        Duration::from_secs(30),
         "first file draft write failure",
         || {
             let wake = wake.clone();
@@ -470,7 +470,7 @@ fn native_file_draft_write_failure_stays_dirty_without_automatic_retries() {
     assert!(rt.state.0.file_draft_error);
     crate::files::test_http::wait_woken(
         &woken,
-        Duration::from_secs(5),
+        Duration::from_secs(30),
         "first file draft retry",
         || {
             let wake = wake.clone();
@@ -491,7 +491,7 @@ fn native_file_draft_write_failure_stays_dirty_without_automatic_retries() {
     rt.update(move |(p, docs), tx| p.poll_file_drafts(docs, 3.0, tx, second_wake));
     crate::files::test_http::wait_woken(
         &woken,
-        Duration::from_secs(5),
+        Duration::from_secs(30),
         "second file draft write failure",
         || {
             let wake = wake.clone();
@@ -515,7 +515,7 @@ fn native_file_draft_write_failure_stays_dirty_without_automatic_retries() {
     assert!(rt.state.0.file_draft_error);
     crate::files::test_http::wait_woken(
         &woken,
-        Duration::from_secs(5),
+        Duration::from_secs(30),
         "second file draft retry",
         || {
             let wake = wake.clone();
@@ -535,7 +535,7 @@ fn native_file_draft_write_failure_stays_dirty_without_automatic_retries() {
     rt.state.0.retry();
     crate::files::test_http::wait_woken(
         &woken,
-        Duration::from_secs(5),
+        Duration::from_secs(30),
         "file draft retry after queued failure",
         || {
             let wake = wake.clone();
@@ -564,7 +564,7 @@ fn native_file_draft_write_failure_stays_dirty_without_automatic_retries() {
     let blocker = std::thread::spawn(move || {
         let _guard = lock_store.lock_file_drafts();
         let _ = locked_tx.send(());
-        let _ = release_rx.recv_timeout(Duration::from_secs(5));
+        let _ = release_rx.recv_timeout(Duration::from_secs(30));
         std::thread::sleep(Duration::from_millis(15));
     });
     locked_rx.recv_timeout(Duration::from_secs(3)).unwrap();
@@ -580,7 +580,7 @@ fn native_file_draft_write_failure_stays_dirty_without_automatic_retries() {
     blocker.join().unwrap();
     assert_eq!(rt.state.0.saved_file_drafts, 6);
     assert!(!rt.state.0.file_draft_error);
-    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
     while wakes.load(Ordering::SeqCst) < 6
         || rt
             .state

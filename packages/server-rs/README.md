@@ -63,7 +63,7 @@ Rune client ─HTTP + SSE─▶ codenomad-rs ──HTTP, basic auth, loopback─
 | `src/worktrees/` | Owned checkouts, linked worktrees, location ownership, deletion fence |
 | `src/sessions/` | Pending requests, permission receipts, permission modes, favorites, history navigation |
 | `src/memory/` | Agent memory: private Git store, Preferences routes, native tool bridge |
-| `src/tool_link.rs`, `src/agent_tools.rs` | Tools given to OpenCode over `client-mcp`: the links the Mission tools share, the wait of a send for them, [`codenomad.memory`](../../dev-docs/AGENT_MEMORY.md#native-tool), [`codenomad.direct`](../../dev-docs/DIRECT_CHANNEL.md#the-agent-tool) and [`codenomad.session_search`](../../dev-docs/SESSION_HISTORY_QUERIES.md#agent-search-tool) |
+| `src/tool_link.rs`, `src/agent_tools.rs`, `src/help/` | Tools given to OpenCode over `client-mcp`: the links the Mission tools share, the wait of a send for them, [`codenomad.memory`](../../dev-docs/AGENT_MEMORY.md#native-tool), [`codenomad.direct`](../../dev-docs/DIRECT_CHANNEL.md#the-agent-tool), [`codenomad.session_search`](../../dev-docs/SESSION_HISTORY_QUERIES.md#agent-search-tool) and [`codenomad.help`](../../dev-docs/AGENT_MEMORY.md#native-tool) |
 | `src/extensions/` | Panel extensions |
 | `src/opencode_folder.rs`, `older_install.rs` | OpenCode's configuration folder; removal of the plugin entries an older CodeNomad installed |
 | `src/subagent_depth/` | `subagent-depth` settings and JSONC edits |

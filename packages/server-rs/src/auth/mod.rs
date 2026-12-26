@@ -12,6 +12,7 @@ pub mod password;
 pub mod remote;
 pub mod tls;
 pub mod tls_admission;
+mod tls_material;
 
 use crate::shared::panic_guard::Lock;
 use axum::{
@@ -36,14 +37,18 @@ pub fn routes() -> Router<Shared> {
         .route("/api/auth/status", get(status))
         .route("/api/auth/login", post(login).layer(DefaultBodyLimit::max(24 * 1024)))
         .route("/api/auth/logout", post(logout).fallback(|| async { error(Status::NOT_FOUND, "Not found") }))
-        .route("/api/remote-control/status", get(devices::status_route))
+        .route("/api/remote-control/status", get(devices::status))
+        .route("/api/remote-control/start", post(remote_control_start))
+        .route("/api/remote-control/stop", post(remote_control_cancel))
+        .route("/api/remote-control", delete(remote_control_stop))
+        .route("/api/auth/password", post(set_password).layer(DefaultBodyLimit::max(24 * 1024)))
         .route("/api/remote-control/pairings", post(devices::issue).layer(DefaultBodyLimit::max(4096)))
         .route("/api/remote-control/devices", get(devices::list))
         .route(
             "/api/remote-control/devices/{id}",
             delete(devices::revoke).patch(devices::rename).layer(DefaultBodyLimit::max(4096)),
         )
-        .route("/api/remote-control/previews", put(devices::set_previews_route).layer(DefaultBodyLimit::max(4096)))
+        .route("/api/remote-control/previews", put(devices::set_previews).layer(DefaultBodyLimit::max(4096)))
         .merge(devices::approval::routes())
 }
 /// Pairing, served on the HTTPS listener only.
@@ -63,14 +68,10 @@ async fn remote_control_stop(State(app): State<Shared>) -> Response {
     app.stop_remote_control().await
 }
 
-/// Device management, bootstrap and password pages, served on the loopback listener only.
+/// Bootstrap and login pages, served on the loopback listener only.
 pub fn local_routes() -> Router<Shared> {
     Router::new()
-        .route("/api/remote-control/start", post(remote_control_start))
-        .route("/api/remote-control/stop", post(remote_control_cancel))
-        .route("/api/remote-control", delete(remote_control_stop))
         .route("/api/auth/token", post(token).layer(DefaultBodyLimit::max(4096)))
-        .route("/api/auth/password", post(set_password).layer(DefaultBodyLimit::max(24 * 1024)))
         .route("/login", get(login_page))
         .route("/auth/token", get(token_page))
 }

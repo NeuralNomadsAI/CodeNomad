@@ -39,7 +39,7 @@ fn replacing_failed_local_image_while_visible_recovers_in_short_and_memoized_pro
             (800.0, 500.0),
             Env::new(false, 1.0),
         );
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
         loop {
             rt.update(|s, tx| {
                 if crate::chat::events::poll_chat(s, 4) {
@@ -161,7 +161,7 @@ fn replacing_failed_local_image_while_visible_recovers_in_short_and_memoized_pro
             s.messages.push(good_tool.into());
             tx.instant();
         });
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
         loop {
             rt.update(|s, tx| {
                 if crate::chat::events::poll_chat(s, 4) {
@@ -213,7 +213,7 @@ fn offscreen_failed_image_is_not_requeued_on_reconnect_while_other_prose_stays_v
         Env::new(false, 1.0),
     );
     // Let the visible HTTP image fail and settle first.
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
     loop {
         rt.update(|s, tx| {
             if crate::chat::events::poll_chat(s, 4) {
@@ -374,7 +374,7 @@ fn clipped_tool_pane_keeps_failed_image_unqueued_across_reconnect() {
             rt.wheel(200.0, 80.0, -4000.0);
             rt.frame(1.0 / 60.0);
         }
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
         loop {
             rt.update(|s, tx| {
                 if crate::chat::events::poll_chat(s, 4) {

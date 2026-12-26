@@ -53,7 +53,7 @@ Adding text to the message box never sends it.
 2. [Install **Design**](#install), open its tab and choose **Open the Design conversation**.
 3. Describe what you need and send it. The agent asks a few questions, says how many images it will make, then makes and reviews them.
 
-Images are saved in `.codenomad/design/` of the project folder. Git can list them, so check before you commit.
+Images are saved in `.codenomad/design/` of the project folder. CodeNomad keeps them out of Git; to commit one, use `git add -f`.
 
 Undoing a turn or overwriting an image can lose files: copy the ones you want to keep elsewhere.
 

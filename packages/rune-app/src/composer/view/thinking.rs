@@ -104,8 +104,7 @@ fn thinking_selector_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     if event.mods != rune::Mods::default() {
         return false;
     }
-    if !thinking_can_open(s) {
-        s.composer.thinking_picker = None;
+    if s.composer.thinking_picker.is_none() && !thinking_can_open(s) {
         return false;
     }
     let Some(agent) = s.agent.as_ref() else {
@@ -167,7 +166,8 @@ fn apply_thinking(s: &mut State, chosen_ref: Option<serde_json::Value>) {
 }
 
 fn commit_thinking_variant(s: &mut State, chosen: Option<serde_json::Value>, tx: &mut Tx) -> bool {
-    if !tx.key_repeat() {
+    // While locked, the menu stays and nothing is chosen.
+    if !tx.key_repeat() && thinking_can_open(s) {
         s.composer.thinking_picker = None;
         apply_thinking(s, chosen);
         tx.focus("composer-thinking-selector", true);
@@ -404,13 +404,11 @@ pub(super) fn thinking_overlay(s: &State, scope: &Rc<()>, layer: &mut Vec<El>) {
                     is_highlighted,
                     false,
                     move |s: &mut State, tx| {
-                        if !s.current_scope(&press_scope) {
+                        if !s.current_scope(&press_scope) || !thinking_can_open(s) {
                             return;
                         }
                         s.composer.thinking_picker = None;
-                        if thinking_can_open(s) {
-                            apply_thinking(s, chosen_ref.clone());
-                        }
+                        apply_thinking(s, chosen_ref.clone());
                         tx.focus("composer-thinking-selector", false);
                     },
                     move |s: &mut State, inside, tx| {

@@ -13,22 +13,6 @@ use std::{
 pub(super) const MAX_CONCURRENT_SERVICE_STARTS: usize = 4;
 const MAX_CONCURRENT_DEVELOPER_REQUESTS: usize = 8;
 
-#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
-pub(crate) type BrowserBridgeHandler = fn(
-    &str,
-    serde_json::Value,
-    Instant,
-    Arc<dyn Fn() -> bool + Send + Sync>,
-) -> Result<serde_json::Value, String>;
-
-#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
-static BROWSER_BRIDGE: std::sync::OnceLock<BrowserBridgeHandler> = std::sync::OnceLock::new();
-
-#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
-pub(crate) fn register_browser_bridge(handler: BrowserBridgeHandler) {
-    let _ = BROWSER_BRIDGE.set(handler);
-}
-
 struct ConcurrencyPermit(Arc<AtomicUsize>);
 
 impl ConcurrencyPermit {
@@ -143,26 +127,16 @@ pub(super) fn dispatch_developer(
         .name("codenomad-developer-automation".into())
         .spawn(move || {
             let _permit = permit;
-            let is_cancelled = Arc::new(move || {
+            let is_cancelled = move || {
                 shutdown.load(Ordering::SeqCst) || authority.load(Ordering::SeqCst) != generation
-            });
-            let run = || {
-                #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
-                if matches!(method.as_str(), "browser.probe" | "browser.execute") {
-                    let Some(accept) = BROWSER_BRIDGE.get() else {
-                        return Err("Browser preview window is unavailable".into());
-                    };
-                    return accept(&method, params, expires, is_cancelled.clone());
-                }
-                crate::platform::automation::handle_native_request(
-                    &method,
-                    &params,
-                    &identity,
-                    expires,
-                    &*is_cancelled,
-                )
             };
-            let response = match run() {
+            let response = match crate::platform::automation::handle_native_request(
+                &method,
+                &params,
+                &identity,
+                expires,
+                &is_cancelled,
+            ) {
                 Ok(result) => protocol::native_ok(&worker_id, result),
                 Err(message) => protocol::native_error(&worker_id, &message),
             };

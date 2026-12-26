@@ -242,7 +242,10 @@ pub(crate) fn load_in(dir: &Path) -> Option<SavedPairing> {
     }
     let origin = value["origin"].as_str()?.to_owned();
     let credential = value["credential"].as_str()?.to_owned();
-    let tls_pin = serde_json::from_value(value["tlsPin"].take()).ok()?;
+    let tls_pin: Option<TlsPin> = serde_json::from_value(value["tlsPin"].take()).ok()?;
+    if let (Some(pin), Some(key)) = (&tls_pin, value["tlsKey"].as_str()) {
+        pin.learn(key);
+    }
     SavedPairing::new(origin, credential, tls_pin)
 }
 
@@ -261,6 +264,12 @@ fn mutation_lock(dir: &Path) -> io::Result<File> {
 
 pub(crate) fn save_in(dir: &Path, saved: &SavedPairing) -> io::Result<()> {
     ensure_dir(dir)?;
+    let _lock = mutation_lock(dir)?;
+    publish(dir, saved)
+}
+
+/// Replaces the data file; the caller holds [`mutation_lock`].
+fn publish(dir: &Path, saved: &SavedPairing) -> io::Result<()> {
     // The credential names this device: a backup restored on another iPhone would share it. The
     // directory's mark covers every file in it, the temporary copy included.
     #[cfg(target_os = "ios")]
@@ -285,6 +294,9 @@ pub(crate) fn save_in(dir: &Path, saved: &SavedPairing) -> io::Result<()> {
             "tlsPin".into(),
             serde_json::Value::String(pin.as_str().to_owned()),
         );
+        if let Some(key) = pin.key() {
+            map.insert("tlsKey".into(), serde_json::Value::String(key.to_owned()));
+        }
     }
     let payload = serde_json::to_vec(&serde_json::Value::Object(map)).map_err(io::Error::other)?;
     let mut opts = OpenOptions::new();
@@ -304,9 +316,29 @@ pub(crate) fn save_in(dir: &Path, saved: &SavedPairing) -> io::Result<()> {
         let _ = fs::remove_file(&tmp);
         return Err(err);
     }
-    if let Err(err) = mutation_lock(dir).and_then(|_lock| fs::rename(&tmp, &dest)) {
+    if let Err(err) = fs::rename(&tmp, &dest) {
         let _ = fs::remove_file(&tmp);
         return Err(err);
+    }
+    Ok(())
+}
+
+/// Keeps the server key a verified connection taught, when the stored one differs; a pairing
+/// changed or removed meanwhile is left alone.
+pub(crate) fn remember_key(override_dir: Option<&Path>, verified: &SavedPairing) -> io::Result<()> {
+    let Some(key) = verified.tls_pin.as_ref().and_then(TlsPin::key) else {
+        return Ok(());
+    };
+    let Some(dir) = resolve_dir(override_dir) else {
+        return Ok(());
+    };
+    plain(&dir, true)?;
+    let _lock = mutation_lock(&dir)?;
+    let differs = load_in(&dir).is_some_and(|stored| {
+        &stored == verified && stored.tls_pin.and_then(|pin| pin.key()).as_ref() != Some(&key)
+    });
+    if differs {
+        publish(&dir, verified)?;
     }
     Ok(())
 }
@@ -468,6 +500,42 @@ mod tests {
         );
 
         clear(Some(&temp.0), &saved).unwrap();
+        assert_eq!(load(Some(&temp.0)), None);
+    }
+
+    #[test]
+    fn a_learned_key_survives_a_restart_and_older_files_load() {
+        let temp = TempDir::new();
+        let pin = TlsPin::try_from("a".repeat(64)).unwrap();
+        let saved = SavedPairing::new(
+            "https://192.168.1.20:9898".into(),
+            "secretDeviceToken_0123456789_abcdef".into(),
+            Some(pin.clone()),
+        )
+        .unwrap();
+        save(Some(&temp.0), &saved).unwrap();
+        let key_of = |dir: &Path| load(Some(dir)).and_then(|saved| saved.tls_pin?.key());
+        assert_eq!(key_of(&temp.0), None);
+        pin.learn(&"b".repeat(64));
+        remember_key(Some(&temp.0), &saved).unwrap();
+        assert_eq!(key_of(&temp.0), Some("b".repeat(64)));
+        // The same key writes nothing; a wrong or null stored one is replaced.
+        let file = temp.0.join(FILE_NAME);
+        let written = fs::read_to_string(&file).unwrap();
+        let spaced = format!("{written}\n");
+        fs::write(&file, &spaced).unwrap();
+        remember_key(Some(&temp.0), &saved).unwrap();
+        assert_eq!(fs::read_to_string(&file).unwrap(), spaced);
+        for stored in [format!("\"{}\"", "c".repeat(64)), "null".to_owned()] {
+            let wrong = written.replace(&format!("\"{}\"", "b".repeat(64)), &stored);
+            assert_ne!(wrong, written);
+            fs::write(&file, wrong).unwrap();
+            remember_key(Some(&temp.0), &saved).unwrap();
+            assert_eq!(key_of(&temp.0), Some("b".repeat(64)));
+        }
+        // A pairing removed meanwhile stays removed.
+        clear(Some(&temp.0), &saved).unwrap();
+        remember_key(Some(&temp.0), &saved).unwrap();
         assert_eq!(load(Some(&temp.0)), None);
     }
 

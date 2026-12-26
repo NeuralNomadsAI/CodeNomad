@@ -44,10 +44,10 @@ pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
             s.settings.contrast = web_contrast::Watch::new(s.wake.clone());
         }
     }
-    let bound = s
-        .screen
-        .launcher()
-        .is_some_and(|launcher| shared.bind(launcher.host().cloned()));
+    let bound = s.screen.launcher().is_some_and(|launcher| {
+        shared.own_server = launcher.has_local_host();
+        shared.bind(launcher.host().cloned())
+    });
     let expired_backend = shared.observe_authentication_backend();
     let expired_sidecar_owner = expired_backend.as_ref().map(|b| b.client_id.clone());
     let mut expired = false;

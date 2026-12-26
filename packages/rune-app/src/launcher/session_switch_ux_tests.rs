@@ -10,15 +10,18 @@ mod after_a_turn;
 mod cold_progressive;
 mod kept_page;
 mod live_return;
+mod picture_return;
 mod reading_position;
 mod reattach_fields;
 mod reconnect;
 mod reopen;
 mod selection;
 mod send_from_older_page;
+mod stale_restore;
 mod undone_place;
 mod warm_disk_and_prefetch;
 mod warm_preview;
+mod writes;
 
 /// Hang guard for one fixture settle loop (matches `files::test_http::FIXTURE_DEADLINE`).
 /// Settling finishes in milliseconds locally, but loaded shared CI builders can exceed 20 s
@@ -36,6 +39,8 @@ struct Gates {
     events: Arc<Mutex<Vec<(&'static str, Instant)>>>,
     /// The history comes in pages: the last twelve messages, or those around an anchor.
     paged: Arc<std::sync::atomic::AtomicBool>,
+    /// The preferences show `read` tool blocks open.
+    reads_open: Arc<std::sync::atomic::AtomicBool>,
     /// The history around an anchor cannot be read.
     unreadable_around: Arc<std::sync::atomic::AtomicBool>,
     /// The answer of a conversation still being written.
@@ -50,6 +55,8 @@ struct Gates {
     restarted: Arc<std::sync::atomic::AtomicBool>,
     /// ses-warm asks one question.
     question: Arc<std::sync::atomic::AtomicBool>,
+    /// The server is gone: nothing answers, and the open event stream ends.
+    down: Arc<std::sync::atomic::AtomicBool>,
     /// The server dies before it answers a send.
     dead: Arc<std::sync::atomic::AtomicBool>,
     /// Another installation answers.
@@ -58,6 +65,16 @@ struct Gates {
     permission: Arc<std::sync::atomic::AtomicBool>,
     /// Someone closed the project: the same server lists no folder.
     closed: Arc<std::sync::atomic::AtomicBool>,
+    /// The renames and deletions it received, by request line.
+    changes: Arc<Mutex<Vec<String>>>,
+    /// The host gives up bringing a server back.
+    gone: Arc<std::sync::atomic::AtomicBool>,
+    /// The server refuses the sign-in of what would change a conversation.
+    refusing: Arc<std::sync::atomic::AtomicBool>,
+    /// The conversations the server lists.
+    listed: Arc<Mutex<Vec<&'static str>>>,
+    /// Holds the folder a replaced server is asked to open again.
+    opening: Arc<Mutex<Option<codenomad_client::Receiver<()>>>>,
 }
 
 impl Gates {
@@ -208,6 +225,9 @@ async fn ux_fixture(
                 let Some(mut request) = Http::read_until_closed(socket, &hold).await else {
                     return;
                 };
+                if gates.down.load(std::sync::atomic::Ordering::SeqCst) {
+                    return;
+                }
                 let line = request.header.lines().next().unwrap();
                 let target = line.split_whitespace().nth(1).unwrap();
                 let (path, query) = target.split_once('?').unwrap_or((target, ""));
@@ -222,6 +242,9 @@ async fn ux_fixture(
                     while let Some(Ok(frame)) =
                         codenomad_client::runtime::until_closed(&hold, incoming.recv()).await
                     {
+                        if gates.down.load(std::sync::atomic::Ordering::SeqCst) {
+                            return;
+                        }
                         request
                             .send_open("", format!("data: {frame}\n\n").as_bytes())
                             .await;
@@ -230,9 +253,11 @@ async fn ux_fixture(
                 }
                 if path.ends_with("/instance/api/session") {
                     let reverted = gates.reverted.lock().unwrap().clone();
+                    let listed = gates.listed.lock().unwrap().clone();
                     let rows: Vec<_> = reverted
                         .iter()
                         .map(|(id, boundary)| session_record_with_revert(id, Some(boundary)))
+                        .chain(listed.iter().map(|id| session_record(id)))
                         .collect();
                     request
                         .reply(200, json!({"data": rows, "cursor": {}}))
@@ -581,9 +606,26 @@ async fn ux_fixture(
                     request.reply(200, data).await;
                     return;
                 }
+                if (header.starts_with("patch ") || header.starts_with("delete "))
+                    && path.contains("/instance/api/session/")
+                {
+                    gates.changes.lock().unwrap().push(line.into());
+                    if gates.refusing.load(std::sync::atomic::Ordering::SeqCst) {
+                        request.reply(401, json!({})).await;
+                        return;
+                    }
+                }
                 let restarted = gates.restarted.load(std::sync::atomic::Ordering::SeqCst);
                 let value = if path == "/api/workspaces" && restarted {
                     if request.header.starts_with("POST") {
+                        let gate = gates.opening.lock().unwrap().clone();
+                        if let Some(gate) = gate
+                            && codenomad_client::runtime::until_closed(&hold, gate.recv())
+                                .await
+                                .is_none()
+                        {
+                            return;
+                        }
                         json!({
                             "id": "reopened",
                             "location": { "directory": "/private" },
@@ -605,6 +647,16 @@ async fn ux_fixture(
                     && gates.closed.load(std::sync::atomic::Ordering::SeqCst)
                 {
                     json!([])
+                } else if let Some(workspace) = path
+                    .strip_prefix("/api/workspaces/")
+                    .and_then(|rest| rest.strip_suffix("/files/preview"))
+                {
+                    json!({"workspaceId": workspace, "relativePath": "notes.txt",
+                        "encoding": "base64", "contents": "", "version": "v1"})
+                } else if path.ends_with("/worktrees") && !gates.listed.lock().unwrap().is_empty() {
+                    json!({"worktrees": [], "isGitRepo": false})
+                } else if path.ends_with("/instance/api/location") {
+                    json!({"directory": "/private", "project": {"id": "global"}})
                 } else if path.starts_with("/api/direct/threads") {
                     let thread = json!({
                         "id": "dth_a", "target": {"sessionId": "ses-a", "directory": "/private"},
@@ -628,6 +680,10 @@ async fn ux_fixture(
                     })
                 } else if path == "/api/panel-scripts" {
                     json!([])
+                } else if path == "/api/storage/config/ui"
+                    && gates.reads_open.load(std::sync::atomic::Ordering::SeqCst)
+                {
+                    json!({"settings": {"toolCallExpansionDefaults": {"tools": {"read": "expanded"}}}})
                 } else if path.ends_with("/instance/api/session") {
                     let rows = [
                         "ses-a",

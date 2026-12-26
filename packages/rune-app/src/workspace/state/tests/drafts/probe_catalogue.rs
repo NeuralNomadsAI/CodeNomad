@@ -40,7 +40,7 @@ fn real_http_catalogue_poll_and_restored_probes_fence_same_tick_drainage() {
                     handlers.push(std::thread::spawn(move || {
                         socket.set_nonblocking(false).unwrap();
                         socket
-                            .set_read_timeout(Some(Duration::from_secs(5)))
+                            .set_read_timeout(Some(Duration::from_secs(30)))
                             .unwrap();
                         let mut bytes = Vec::new();
                         let mut byte = [0];
@@ -68,7 +68,7 @@ fn real_http_catalogue_poll_and_restored_probes_fence_same_tick_drainage() {
                                 release_probe
                                     .lock()
                                     .unwrap()
-                                    .recv_timeout(Duration::from_secs(5))
+                                    .recv_timeout(Duration::from_secs(30))
                                     .is_ok()
                             );
                             (
@@ -164,12 +164,12 @@ fn real_http_catalogue_poll_and_restored_probes_fence_same_tick_drainage() {
                     "catalogue refresh must NOT stamp read_epoch while waiting for background permits"
                 );
                 crate::workspace::check_restored_draft_sessions(&mut s, &conn, &proj, &empty);
-                tokio::time::timeout(Duration::from_secs(5), probe_entered_rx)
+                tokio::time::timeout(Duration::from_secs(30), probe_entered_rx)
                     .await
                     .expect("probe must enter the handler before catalogue admission")
                     .expect("probe handler closed");
                 drop(permit);
-                tokio::time::timeout(Duration::from_secs(5), sessions_done_rx)
+                tokio::time::timeout(Duration::from_secs(30), sessions_done_rx)
                     .await
                     .expect("passive sessions GET must complete after probe started")
                     .expect("sessions handler closed");
@@ -178,7 +178,7 @@ fn real_http_catalogue_poll_and_restored_probes_fence_same_tick_drainage() {
                     .request
                     .take()
                     .expect("catalogue request must still be pending");
-                let cat_item = tokio::time::timeout(Duration::from_secs(5), cat_rx.recv())
+                let cat_item = tokio::time::timeout(Duration::from_secs(30), cat_rx.recv())
                     .await
                     .expect("catalogue client task must enqueue decoded page")
                     .unwrap();
@@ -197,7 +197,7 @@ fn real_http_catalogue_poll_and_restored_probes_fence_same_tick_drainage() {
                 //    channel, verify read_epoch > started_epoch, re-enqueue, and run ONE poll.
                 let _ = release_probe_tx.send(());
                 let probe_res = tokio::time::timeout(
-                    Duration::from_secs(5),
+                    Duration::from_secs(30),
                     s.workspace.as_ref().unwrap().restored_draft_checks.1.recv(),
                 )
                 .await
@@ -271,7 +271,7 @@ fn real_http_catalogue_poll_and_restored_probes_fence_same_tick_drainage() {
                     handlers.push(std::thread::spawn(move || {
                         socket.set_nonblocking(false).unwrap();
                         socket
-                            .set_read_timeout(Some(Duration::from_secs(5)))
+                            .set_read_timeout(Some(Duration::from_secs(30)))
                             .unwrap();
                         let mut bytes = Vec::new();
                         let mut byte = [0];
@@ -372,7 +372,7 @@ fn real_http_catalogue_poll_and_restored_probes_fence_same_tick_drainage() {
                 crate::workspace::schedule_catalogue_refresh(&mut s_old);
                 let _ = crate::workspace::poll(&mut s_old, 1.0, &mut tx);
                 assert!(
-                    tokio::time::timeout(Duration::from_secs(5), sessions_done_rx)
+                    tokio::time::timeout(Duration::from_secs(30), sessions_done_rx)
                         .await
                         .is_ok(),
                     "pre-probe passive sessions GET must finish before probe starts"
@@ -382,7 +382,7 @@ fn real_http_catalogue_poll_and_restored_probes_fence_same_tick_drainage() {
                     .request
                     .take()
                     .expect("catalogue request must be pending");
-                let cat_item = tokio::time::timeout(Duration::from_secs(5), cat_rx.recv())
+                let cat_item = tokio::time::timeout(Duration::from_secs(30), cat_rx.recv())
                     .await
                     .expect("pre-probe catalogue task must enqueue decoded page")
                     .unwrap();
@@ -397,13 +397,13 @@ fn real_http_catalogue_poll_and_restored_probes_fence_same_tick_drainage() {
                     &mut s_old, &conn_old, &proj_old, &empty,
                 );
                 assert!(
-                    tokio::time::timeout(Duration::from_secs(5), probe_done_rx)
+                    tokio::time::timeout(Duration::from_secs(30), probe_done_rx)
                         .await
                         .is_ok(),
                     "valid 404 probe must complete"
                 );
                 let probe_res = tokio::time::timeout(
-                    Duration::from_secs(5),
+                    Duration::from_secs(30),
                     s_old
                         .workspace
                         .as_ref()

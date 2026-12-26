@@ -136,7 +136,7 @@ mod tests {
 
         let mut host = preview::Host::new(crate::workspace::preview_hooks());
         host.sessions.insert(
-            "ses_1".into(),
+            preview::PreviewKey::new("direct", "ses_1"),
             SessionPreview::new("http://localhost:3000/".into(), false),
         );
         host.mark_history_dirty_if_nonempty();

@@ -1,0 +1,18 @@
+# UI rules
+
+Rules for everything users see. Shared components and their ownership are in [RUNE.md](RUNE.md#ui-rules).
+
+## Text, corners and surfaces
+
+- Rune's code style, UI rules and component ownership are in [RUNE.md](RUNE.md): style values come from the theme crate (`crates/rune-theme-codenomad`), and `crates/rune-style-policy` rejects style literals in application code.
+- User-visible copy stays terse. Never paste explanatory comment/hint prose across UI surfaces (panels, extension frames, dialogs): a label, its states and an actionable error are enough. Genuinely necessary supplementary information is revealed on demand behind an "i"-style info button or a hover tooltip, accessible and keyboard-openable; never as inline prose. Every string ships through the catalogues in every supported locale.
+- Corners are square unless the user explicitly requests otherwise for a specific change. Round exceptions: activation switches (MCP, plugins, a lone-setting switch), radio indicators, status dots, scrollbar thumbs, floating message scroll buttons, icon-button background plates (`-4px` inset on controls larger than `26px`, full size on compact controls `<= 26px`, `6px` radius / `4px` up to `20px`, borderless, with active toggles using `accent-primary` at 80% opacity / `accent-hover` at 90% on hover; composer footer controls and timeline start/end corner buttons stay square), and tags and numeric/context/token labels (the theme's chip radius). Other chrome stays square.
+- Pick backgrounds by surface role (theme tokens), never by a colour that merely looks close: `surface-field` (the base colour) is reserved for what users type into (composer, inputs, text areas, search rows); `surface-canvas` for reading areas (transcript, read-only viewers, diffs, main panel bodies); `surface-overlay` for floating windows, dialogs, popovers, tooltips and every menu or list picker; `surface-inset` for the editable source editor, code, shell, log and diagnostics output and status cards; `surface-control` for buttons, segmented controls and select triggers; icon controls that rest flush on a canvas (Files panel toolbars, session header buttons) take the canvas they sit on.
+
+## Translations
+
+Never hardcode user-visible strings.
+- Rune reads its strings with `strings::t("flat.dot.key")` from the ten catalogues `crates/rune-theme-codenomad/assets/catalogues/<locale>.json`: flat JSON objects with sorted keys. Add a string to `en.json` and the same key to every other locale's file. `catalogue::message` tries the selected catalogue, the overlays and built-in translations, then the English catalogue. `strings::t` panics only when that full lookup fails. The overlays `assets/ssh-messages.json` and `assets/rune-panel-messages.json` hold keys per locale too: an SSH key lives only there (each locale needs it), and a panel key keeps the same text as the catalogues (a test compares them).
+- `catalogue::format` supports simple `{name}` replacements (word characters only; never `{file-name}`); plurals use separate keys such as `something.one`/`something.other`, chosen in code.
+- A new language needs its `<locale>.json` and an entry wherever an existing locale is listed or the ten locales are counted: `git grep -n 'zh-Hans' -- ':!docs'` finds the lists (catalogue index, `src/catalogue_locales.rs`, the overlays, per-locale formats and their tests, the server's Missions language allowlist); `src/catalogue.rs`, `src/shell.rs` and `scripts/rune/bundle-web.mjs` assert the count. Translate every key (a test rejects an English Alpha feed label).
+- The selected locale is the `locale` app preference, persisted via the server config (default `~/.config/codenomad/config.yaml`; `config.json` is migration input only).

@@ -34,6 +34,8 @@ pub(super) async fn run(
 ) {
     let mut unavailable = 0;
     let mut first = true;
+    // Outlives each attempt: a tab ID survives a change of owner.
+    let mut tab = Tab::new(&session, &app.native_browser);
     loop {
         // An attachment no view holds is never opened again: the conversation may have been deleted or moved, or
         // another window or host may have taken it.
@@ -62,7 +64,7 @@ pub(super) async fn run(
                 }
                 continue;
             },
-            result = attempt(&app, &session, &source, holders.clone(), projects) => result,
+            result = attempt(&app, &session, &source, &mut tab, holders.clone(), projects) => result,
         };
         let retry = match result {
             Attempt::Replaced => {
@@ -99,6 +101,7 @@ async fn attempt(
     app: &App,
     session: &str,
     source: &Arc<EventSource>,
+    tab: &mut Tab<'_>,
     mut holders: watch::Receiver<Vec<String>>,
     projects: Vec<String>,
 ) -> Attempt {
@@ -114,7 +117,7 @@ async fn attempt(
         _ = holders.changed() => return Attempt::Retarget,
         owners = verified(app, &projects, &directory) => owners,
     };
-    let Some(owner) = owners.first() else { return retry };
+    let Some(mut owner) = owners.into_iter().next() else { return retry };
     // Older daemons attach but their blanket grant overrides a configured browser deny.
     let info = async {
         let response = app
@@ -141,16 +144,28 @@ async fn attempt(
     if crate::meta::releases::compare_versions(version, crate::opencode::admission::MINIMUM_VERSION).is_lt() {
         return Attempt::Incompatible;
     }
-    let connection = Connection { app, session, source, id: Uuid::new_v4(), directory: &directory, owner };
+    let connection = Connection { app, session, source, id: Uuid::new_v4(), directory: &directory };
     let (entry, mut inbox) = Controls::new(source.clone());
     app.native_browser.connections.lock().unwrap().insert(connection.id, entry.clone());
     let _registration = Registration(&app.native_browser, connection.id);
-    let mut tab = Tab::new(session, &app.native_browser);
     let mut live_holders = holders.clone();
     tokio::select! {
         biased;
         _ = entry.overflow.cancelled() => retry,
-        _ = async { while holders.changed().await.is_ok() && holders.borrow().contains(owner) {} } => Attempt::Retarget,
+        // No tab owns the connection: when the one it leans on leaves, another verified one takes over, and the
+        // pages are published again after the command in progress.
+        _ = async {
+            while holders.changed().await.is_ok() {
+                if holders.borrow().contains(&owner) {
+                    continue;
+                }
+                let Some(next) = current(app, &mut holders, &directory).await.into_iter().next() else { break };
+                owner = next;
+                if entry.queue.try_send(Control::Attached).is_err() {
+                    entry.overflow.cancel();
+                }
+            }
+        } => Attempt::Retarget,
         outcome = connection.rpc("attach", json!({ "version": 4 })) => match outcome {
             Ok(value) if value == "replaced" => Attempt::Replaced,
             Err(error) => Attempt::Retry { missing: error == "rpc.unavailable" },
@@ -161,14 +176,14 @@ async fn attempt(
                 match control {
                     Control::Attached => {
                         if let Some(owners) = connection.owners(&mut live_holders).await {
-                            let _ = connection.publish(&mut tab, &owners).await;
+                            let _ = connection.publish(tab, &owners).await;
                         } else { break; }
                     }
                     Control::Command(id, cancelled) => {
                         let keep = tokio::select! {
                             biased;
                             _ = cancelled.cancelled() => true,
-                            keep = connection.command(&mut tab, &id, &mut live_holders) => keep,
+                            keep = connection.command(tab, &id, &mut live_holders) => keep,
                         };
                         entry.pending.lock().unwrap().active.remove(&id);
                         if !keep { break; }
@@ -204,12 +219,23 @@ async fn verified(app: &App, holders: &[String], directory: &str) -> Vec<String>
     owners
 }
 
+/// The verified owners of the list as it is now: a change during the check starts it again.
+async fn current(app: &App, holders: &mut watch::Receiver<Vec<String>>, directory: &str) -> Vec<String> {
+    loop {
+        let projects = holders.borrow_and_update().clone();
+        tokio::select! {
+            biased;
+            Ok(()) = holders.changed() => continue,
+            owners = verified(app, &projects, directory) => return owners,
+        }
+    }
+}
+
 struct Connection<'a> {
     app: &'a App,
     session: &'a str,
     source: &'a EventSource,
     directory: &'a str,
-    owner: &'a str,
     id: Uuid,
 }
 
@@ -219,18 +245,7 @@ impl Connection<'_> {
             if directory(self.app, self.source, self.session).await.as_deref() != Some(self.directory) {
                 return None;
             }
-            loop {
-                let projects = holders.borrow_and_update().clone();
-                if !projects.iter().any(|holder| holder == self.owner) {
-                    return None;
-                }
-                let owners = tokio::select! {
-                    biased;
-                    _ = holders.changed() => continue,
-                    owners = verified(self.app, &projects, self.directory) => owners,
-                };
-                return owners.iter().any(|owner| owner == self.owner).then_some(owners);
-            }
+            Some(current(self.app, holders, self.directory).await).filter(|owners| !owners.is_empty())
         })
         .await
         .ok()

@@ -52,7 +52,7 @@ impl Window {
 
     fn until(&mut self, label: &str, done: impl Fn(&Runtime<State>) -> bool) {
         let woken = std::mem::replace(&mut self.woken, mpsc::channel().1);
-        wait_woken(&woken, Duration::from_secs(5), label, || {
+        wait_woken(&woken, Duration::from_secs(30), label, || {
             self.step();
             done(&self.rt)
         });

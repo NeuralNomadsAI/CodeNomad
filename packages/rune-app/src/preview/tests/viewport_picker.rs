@@ -3,11 +3,9 @@ use super::*;
 #[test]
 fn viewport_picker_applies_a_landscape_preset_and_retains_its_localized_value() {
     let mut s = test_state();
-    s.preview
-        .shown
-        .insert(("direct".into(), "direct-session".into()));
+    s.preview.shown.insert(direct());
     s.preview.sessions.insert(
-        "direct-session".into(),
+        direct(),
         SessionPreview::new(DEFAULT_PREVIEW_URL.into(), true),
     );
     let mut rt = Runtime::new(
@@ -30,7 +28,7 @@ fn viewport_picker_applies_a_landscape_preset_and_retains_its_localized_value() 
     rt.click_by_role_in("web-preview-viewport-picker-content", "option", label);
     assert!(!viewport_picker_open(&rt.state));
     assert_eq!(
-        rt.state.preview.sessions["direct-session"].viewport,
+        rt.state.preview.sessions[&direct()].viewport,
         super::super::viewport_picker::Preset::MobileLandscape
     );
     let tree = rt.accessibility_json().to_string();
@@ -40,14 +38,9 @@ fn viewport_picker_applies_a_landscape_preset_and_retains_its_localized_value() 
 #[test]
 fn native_preview_stays_visible_while_inline_viewport_strip_is_open() {
     let mut s = test_state();
-    s.preview
-        .owners
-        .request("direct-session", MAIN_WINDOW_ID, "direct", None);
-    s.preview
-        .shown
-        .insert(("direct".into(), "direct-session".into()));
+    s.preview.shown.insert(direct());
     s.preview.sessions.insert(
-        "direct-session".into(),
+        direct(),
         SessionPreview::new("http://localhost:3000/".into(), false),
     );
     s.preview.viewport_bounds = Some([20.0, 60.0, 800.0, 500.0]);
@@ -69,7 +62,7 @@ fn native_preview_stays_visible_while_inline_viewport_strip_is_open() {
 fn detached_preview_exposes_viewport_picker_and_tracks_compact_width() {
     let mut s = test_state();
     s.preview.sessions.insert(
-        "direct-session".into(),
+        direct(),
         SessionPreview::new(DEFAULT_PREVIEW_URL.into(), false),
     );
     let mut rt = Runtime::new(
@@ -109,7 +102,7 @@ fn detached_preview_exposes_viewport_picker_and_tracks_compact_width() {
     let label = with_locale("en", || crate::strings::t("browserFrame.viewport.mobile"));
     floating.click_by_role_in("web-preview-viewport-picker-content", "option", label);
     assert_eq!(
-        floating.state.preview.sessions["direct-session"].viewport,
+        floating.state.preview.sessions[&direct()].viewport,
         super::super::viewport_picker::Preset::Mobile
     );
     assert!(
@@ -126,7 +119,7 @@ fn detached_preview_exposes_viewport_picker_and_tracks_compact_width() {
 fn detaching_or_toggling_comment_closes_open_inline_viewport_strip() {
     let mut s = test_state();
     s.preview.sessions.insert(
-        "direct-session".into(),
+        direct(),
         SessionPreview::new(DEFAULT_PREVIEW_URL.into(), false),
     );
     let mut rt = Runtime::new(

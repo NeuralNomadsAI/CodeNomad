@@ -165,6 +165,11 @@ pub(crate) fn defer_panel_reads(s: &mut State) {
 }
 
 fn connect(s: &mut State, backend: &Backend, placement: Option<&str>) {
+    if !s.surface_moved()
+        && let Some(owner) = &mut s.git.owner
+    {
+        owner.follow_server(backend);
+    }
     if s.git.owner.as_mut().is_some_and(|owner| match placement {
         Some(slug) => owner.bind_placed(backend, Some(slug)),
         None => owner.bind(backend),

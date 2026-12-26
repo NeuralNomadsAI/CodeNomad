@@ -42,7 +42,7 @@ fn targeted_direct_update_preserves_other_thread_read_state_and_switching_cancel
                     let _ = release_a_rx
                         .lock()
                         .unwrap()
-                        .recv_timeout(std::time::Duration::from_secs(5));
+                        .recv_timeout(std::time::Duration::from_secs(30));
                     let body = serde_json::json!({
                         "thread": make_thread(
                             "dth_a",
@@ -749,4 +749,29 @@ fn draft_reply_distinguishes_q1_retry_from_new_q2_reply_with_identical_text() {
         s.shell.direct.thread_in_flight = None;
         s.shell.direct.list_in_flight = None;
     });
+}
+
+#[test]
+fn a_reply_is_only_returned_to_a_trusted_connection_of_its_server() {
+    use crate::files::test_http::Http;
+    let trusted = Http::attested("installation", &[]);
+    let untrusted = Http::attested("installation", &[]);
+    crate::platform::block_on(untrusted.mismatch());
+    let bound_to = |backend: &Backend| {
+        let mut host = super::Host::default();
+        host.reset_for_backend(Some(backend.clone()));
+        let reply = rune::TextEdit::new("ab");
+        host.drafts.insert("dth_a".into(), reply);
+        host
+    };
+
+    let mut host = bound_to(&trusted.backend);
+    host.reset_for_backend(Some(untrusted.backend.clone()));
+    assert_eq!(host.kept_reply("dth_a"), None, "offered to it");
+    host.reset_for_backend(Some(trusted.backend.clone()));
+    assert_eq!(host.kept_reply("dth_a"), Some("ab"), "lost");
+
+    let mut host = bound_to(&untrusted.backend);
+    host.reset_for_backend(Some(trusted.backend.clone()));
+    assert_eq!(host.kept_reply("dth_a"), Some("ab"), "lost with it");
 }

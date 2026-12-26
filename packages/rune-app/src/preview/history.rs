@@ -1,5 +1,5 @@
 use super::{
-    Host,
+    Host, PreviewKey,
     persistence::{MAX_SESSIONS, history_key},
 };
 use codenomad_client::{http::ServerSource, previews::BrowserHistory};
@@ -14,7 +14,7 @@ impl Host {
         let live: HashSet<_> = self
             .sessions
             .iter()
-            .filter_map(|(id, entry)| history_key(id, entry.source.as_ref()))
+            .filter_map(|(page, entry)| history_key(&page.session, entry.source.as_ref()))
             .collect();
         for (key, history, updated_at) in entries {
             if !live.contains(&key) {
@@ -33,10 +33,10 @@ impl Host {
     pub(crate) fn discard_saved_histories(&mut self) {
         self.saved_histories.clear();
         // Closing a preview leaves its navigation in sessions for a quick reopen.
-        // Only pages with an owner are still open when the clear succeeds.
-        self.sessions.retain(|id, _| self.owners.get(id).is_some());
+        // Only open pages survive a successful clear.
+        self.sessions.retain(|_, entry| entry.open);
         self.history_touched
-            .retain(|id, _| self.sessions.contains_key(id));
+            .retain(|page, _| self.sessions.contains_key(page));
     }
 
     pub(crate) fn mark_history_dirty_if_nonempty(&mut self) {
@@ -45,28 +45,34 @@ impl Host {
         }
     }
 
-    pub(super) fn note_history_changed(&mut self, session_id: &str) {
+    pub(super) fn note_history_changed(&mut self, page: &PreviewKey) {
         self.history_revision = self.history_revision.saturating_add(1);
-        self.history_touched.insert(
-            session_id.to_owned(),
-            crate::platform::storage::unix_millis(),
-        );
+        self.history_touched
+            .insert(page.clone(), crate::platform::storage::unix_millis());
     }
 
-    pub(super) fn note_history_removed(&mut self, session_id: &str) {
-        self.history_touched.remove(session_id);
+    pub(super) fn note_history_removed(&mut self, page: &PreviewKey) {
+        self.history_touched.remove(page);
         self.history_revision = self.history_revision.saturating_add(1);
     }
 
-    /// Keep only logical navigation when another server takes the same session slot.
-    pub(super) fn stash_history(&mut self, session: &str, requested: Option<&str>) {
-        let updated_at = self.history_touched.remove(session).unwrap_or(0);
-        let Some(entry) = self.sessions.remove(session) else {
+    /// Keep only logical navigation once the page leaves its slot.
+    pub(super) fn stash_history(&mut self, page: &PreviewKey, requested: Option<&str>) {
+        let updated_at = self.history_touched.remove(page).unwrap_or(0);
+        let Some(entry) = self.sessions.remove(page) else {
             return;
         };
-        let Some(key) = history_key(session, entry.source.as_ref()) else {
+        let Some(key) = history_key(&page.session, entry.source.as_ref()) else {
             return;
         };
+        // The tab that navigated last writes the conversation's entry.
+        if self
+            .saved_histories
+            .get(&key)
+            .is_some_and(|(_, saved)| *saved > updated_at)
+        {
+            return;
+        }
         let Some(history) = BrowserHistory::from_urls(entry.history.urls(), entry.history.index())
         else {
             return;
@@ -84,9 +90,34 @@ impl Host {
         }
     }
 
-    pub(super) fn take_history(&mut self, session: &str, key: &str) -> Option<BrowserHistory> {
-        let (history, updated_at) = self.saved_histories.remove(key)?;
-        self.history_touched.insert(session.to_owned(), updated_at);
+    /// Where a tab without a page of this conversation starts: where the tab that navigated
+    /// last is, or the saved entry.
+    pub(super) fn starting_history(
+        &mut self,
+        page: &PreviewKey,
+        key: &str,
+    ) -> Option<BrowserHistory> {
+        let live = self
+            .sessions
+            .iter()
+            .filter(|(other, entry)| {
+                other.session == page.session
+                    && history_key(&other.session, entry.source.as_ref()).as_deref() == Some(key)
+            })
+            .map(|(other, entry)| (self.history_touched.get(other).copied().unwrap_or(0), entry))
+            .max_by_key(|(updated_at, _)| *updated_at);
+        let saved = self
+            .saved_histories
+            .get(key)
+            .map(|(_, updated_at)| *updated_at);
+        let (history, updated_at) = match live {
+            Some((updated_at, entry)) if saved.is_none_or(|saved| saved <= updated_at) => (
+                BrowserHistory::from_urls(entry.history.urls(), entry.history.index())?,
+                updated_at,
+            ),
+            _ => self.saved_histories.remove(key)?,
+        };
+        self.history_touched.insert(page.clone(), updated_at);
         Some(history)
     }
 

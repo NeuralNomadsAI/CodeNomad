@@ -5,12 +5,8 @@
 //! - Customize trigger beside right-panel tabs, customization popover, section drag handles
 //! - Compact small-caps token metric chips
 
-use crate::{
-    Space,
-    chip::{Chip, ChipTone},
-    layout, tokens,
-};
-use rune::{El, Icon, TextStyle};
+use crate::chip::{Chip, ChipTone};
+use rune::{El, Icon};
 
 mod automations;
 mod customize;
@@ -62,13 +58,7 @@ const SCOPE_COL_WIDTH: f32 = 48.0;
 
 /// The small status pill of job, automation and Goal rows.
 pub(crate) fn compact_badge(label: &str, tone: ChipTone) -> El {
-    let t = tokens(layout::dark());
-    let badge_font = TextStyle::new(10.0, t.number("font-weight-medium").px());
-    Chip::new(label)
-        .tone(tone)
-        .padding(t.space(Space::Xs).px() + 2.0, 2.0)
-        .font(badge_font)
-        .build()
+    Chip::new(label).tone(tone).compact().build()
 }
 
 pub static SETTINGS_2: Icon = Icon {

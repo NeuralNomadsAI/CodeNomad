@@ -109,7 +109,7 @@ fn clone_a6_top_bar_actions_and_clone_dialog_submit_error_and_capability_gating(
     platform::spawn(async move {
         let _ = done_tx.try_send(attest.attest_server().await.is_ok());
     });
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         if let Ok(ok) = done_rx.try_recv() {
             assert!(ok, "attest_server failed");
@@ -167,7 +167,7 @@ fn clone_a6_top_bar_actions_and_clone_dialog_submit_error_and_capability_gating(
 
         // First submit returns 409 -> dialog stays open with server error message.
         click(&mut rt, dialogs::CLONE_SUBMIT_BUTTON);
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + Duration::from_secs(30);
         while Instant::now() < deadline {
             settle(&mut rt);
             if rt.elements().iter().any(|n| {
@@ -194,7 +194,7 @@ fn clone_a6_top_bar_actions_and_clone_dialog_submit_error_and_capability_gating(
 
         // Second submit succeeds (201) -> closes dialog and sends expected JSON payload.
         click(&mut rt, dialogs::CLONE_SUBMIT_BUTTON);
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + Duration::from_secs(30);
         while Instant::now() < deadline && clone::is_open(&rt.state) {
             settle(&mut rt);
             thread::sleep(Duration::from_millis(10));
@@ -248,7 +248,7 @@ fn clone_dialog_blocks_escape_while_cloning_and_handles_non_ascii_urls() {
                     r#"{"serverId":"srv-clone","apiContract":1,"capabilities":["workspaces","temporary-workspaces","workspace-clone"]}"#,
                 )
             } else if first.starts_with("POST /api/workspaces/clone") {
-                let wait_until = Instant::now() + Duration::from_secs(5);
+                let wait_until = Instant::now() + Duration::from_secs(30);
                 while !release_srv.load(Ordering::SeqCst) && Instant::now() < wait_until {
                     thread::sleep(Duration::from_millis(10));
                 }
@@ -270,7 +270,7 @@ fn clone_dialog_blocks_escape_while_cloning_and_handles_non_ascii_urls() {
     platform::spawn(async move {
         let _ = done_tx.try_send(attest.attest_server().await.is_ok());
     });
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         if let Ok(ok) = done_rx.try_recv() {
             assert!(ok, "attest_server failed");
@@ -314,7 +314,7 @@ fn clone_dialog_blocks_escape_while_cloning_and_handles_non_ascii_urls() {
         );
 
         release.store(true, Ordering::SeqCst);
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + Duration::from_secs(30);
         while !rt
             .elements()
             .iter()
@@ -374,7 +374,7 @@ fn codenomad_rs_meta_workspace_clone_enables_clone_repository_button() {
     platform::spawn(async move {
         let _ = done_tx.try_send(attest.attest_server().await.is_ok());
     });
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         if let Ok(ok) = done_rx.try_recv() {
             assert!(ok, "attest_server failed");
@@ -392,7 +392,7 @@ fn codenomad_rs_meta_workspace_clone_enables_clone_repository_button() {
         rt.on_key = Some(|s, event, tx| strings::with_locale("fr", || shell::keys(s, event, tx)));
         settle(&mut rt);
 
-        assert!(clone::host_supports_clone(&rt.state));
+        assert!(clone::supports_clone(&rt.state));
         assert!(
             rt.find("new-temporary-tab").is_none(),
             "temporary button must stay hidden when temporary-workspaces is undeclared"

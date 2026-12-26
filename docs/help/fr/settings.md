@@ -30,7 +30,7 @@ La plupart des changements s’appliquent aussitôt. Les couleurs personnalisée
 ### Détails et limites {#settings-scope}
 
 - Certaines sections et options n’apparaissent que là où votre serveur et votre appareil les prennent en charge.
-- Les réglages de projet s’appliquent au serveur du projet sélectionné. Là où il y a un sélecteur **Serveur**, vous pouvez gérer un autre serveur enregistré.
+- Depuis un projet d'un serveur enregistré, les réglages s'ouvrent sur ce serveur. Là où il y a un sélecteur **Serveur**, vous pouvez en choisir un autre. Les choix propres à votre appareil, comme la langue, l'apparence, les raccourcis et les notifications, restent les mêmes quel que soit le serveur.
 - **Stats** commence avec tout ce qui concerne l’OpenCode connecté sur les 7 derniers jours. Ce n’est ni la facture de votre fournisseur ni le quota de votre formule.
 
 ## Langue et apparence {#language-appearance}
@@ -76,7 +76,7 @@ La mémoire permet aux agents de garder d’une conversation à l’autre des in
 - Jusqu’à 60 entrées vous concernant et 200 par projet, avec des titres de 60 caractères au plus et un texte de 2 000 au plus. Quand c’est plein, fusionnez ou oubliez des entrées.
 - **Nouveau** et **Modifié** montrent ce qui a changé depuis votre dernière visite.
 - La mémoire reste sur le serveur CodeNomad et n’est pas synchronisée. Sans Git sur ce serveur, elle est en lecture seule.
-- Elle n’est pas disponible pour un projet ouvert à travers un serveur enregistré. Un navigateur appairé a besoin de `ui.settings.multiBackend: true` dans le `config.yaml` du serveur.
+- Dans un projet ouvert à travers un serveur enregistré, c’est la mémoire de ce serveur.
 
 ## Panneaux et sections de Statut {#panels-status}
 

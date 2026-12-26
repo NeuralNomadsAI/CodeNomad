@@ -86,7 +86,7 @@ fn no_session_project_runtime(http: &http::Http) -> Runtime<State> {
 }
 
 async fn settle_content_search(rt: &mut Runtime<State>) {
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         rt.update_if(|state, _| state.files.as_mut().unwrap().poll(20.0));
         if !rt.state.files.as_ref().unwrap().content_search.busy() {

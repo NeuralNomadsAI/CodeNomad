@@ -3,7 +3,7 @@ use std::time::Instant;
 
 use codenomad_client::http::is_loopback_http_url;
 
-use super::{ViewHold, same_target};
+use super::{PreviewKey, ViewHold, same_target};
 use crate::{State, backend::Backend};
 
 // Match the backend's native_browser::MAX_SESSIONS attachment budget.
@@ -49,38 +49,35 @@ fn scoped_backend(project: &Backend, session: &str) -> Backend {
     }
 }
 
-/// Recheck the live occurrence, including between hold reconciliation and command dispatch.
+/// The binding of the hold serving a docked page. Rechecks the live occurrence, including
+/// between hold reconciliation and command dispatch.
 pub(in crate::preview) fn docked_target(
     s: &State,
-    session: &str,
+    page: &PreviewKey,
     accepts: impl Fn(&Backend) -> bool,
-) -> Option<(Backend, String)> {
-    if super::super::detached::is_detached(s, session)
-        || (super::super::active_session_id(s).as_deref() == Some(session) && s.placement_pending())
-    {
+) -> Option<Backend> {
+    let session = page.session.as_str();
+    if super::super::active_session_id(s).as_deref() == Some(session) && s.placement_pending() {
         return None;
     }
-    let owner = s.preview.owners.get(session);
-    if owner.is_some_and(|owner| owner.window != super::super::MAIN_WINDOW_ID) {
-        return None;
-    }
-    for (tab, hold) in &s.preview.native_browser_hold.0 {
-        let Some(active) = &hold.0 else { continue };
-        if active.backend.session != session || !accepts(&active.backend) {
-            continue;
-        }
-        let chosen = owner.map_or(tab.as_str(), |owner| owner.instance_id.as_str());
-        if s.workspace
-            .iter()
-            .flat_map(|ui| ui.browser_projects(s))
-            .any(|(key, backend)| {
-                key == chosen && same_target(&scoped_backend(&backend, session), &active.backend)
-            })
-        {
-            return Some((active.backend.clone(), chosen.to_owned()));
-        }
-    }
-    None
+    s.preview
+        .native_browser_hold
+        .0
+        .iter()
+        .filter(|(tab, _)| *tab == page.tab)
+        .filter_map(|(_, hold)| hold.0.as_ref())
+        .map(|active| &active.backend)
+        .find(|held| {
+            held.session == session
+                && accepts(held)
+                && s.workspace
+                    .iter()
+                    .flat_map(|ui| ui.browser_projects(s))
+                    .any(|(key, project)| {
+                        key == page.tab && same_target(&scoped_backend(&project, session), held)
+                    })
+        })
+        .cloned()
 }
 
 pub(crate) fn sync(s: &mut State) {
@@ -97,20 +94,20 @@ pub(crate) fn sync(s: &mut State) {
     let mut desired: Vec<(String, Backend, bool)> = Vec::new();
     let floating = super::super::detached::hold_target(s);
     let mut admit = |tab: &str, backend: Backend, idle: bool| {
-        if let Some(detached) = s
-            .preview
+        if s.preview
             .detached
             .as_ref()
-            .filter(|d| d.session_id == backend.session)
-            && (detached.tab_key != tab
-                || floating
-                    .as_ref()
-                    .is_none_or(|bound| !same_target(bound, &backend)))
+            .is_some_and(|d| d.page.tab == tab && d.page.session == backend.session)
+            && floating
+                .as_ref()
+                .is_none_or(|bound| !same_target(bound, &backend))
         {
             return;
         }
         if !backend.session.is_empty()
-            && !desired.iter().any(|(_, b, _)| same_target(b, &backend))
+            && !desired
+                .iter()
+                .any(|(t, b, _)| t == tab && same_target(b, &backend))
             && desired
                 .iter()
                 .filter(|(_, b, _)| b.base == backend.base)
@@ -123,9 +120,9 @@ pub(crate) fn sync(s: &mut State) {
     };
     if let Some(backend) = &floating
         && let Some(detached) = &s.preview.detached
-        && super::super::native_browser_views::retains_target(s, &backend.session)
+        && super::super::native_browser_views::retains_target(s, &detached.page)
     {
-        admit(&detached.tab_key, backend.clone(), false);
+        admit(&detached.page.tab, backend.clone(), false);
     }
     let projects: Vec<_> = s
         .workspace
@@ -145,11 +142,17 @@ pub(crate) fn sync(s: &mut State) {
         }
     }
     for (tab, project) in &projects {
-        let mut sessions: Vec<_> = s.preview.owners.sessions_in(tab).collect();
-        sessions.sort_unstable();
-        for session in sessions {
-            if super::super::native_browser_views::retains_target(s, session) {
-                admit(tab, scoped_backend(project, session), false);
+        let mut pages: Vec<_> = s
+            .preview
+            .sessions
+            .iter()
+            .filter(|(page, entry)| page.tab == *tab && entry.open)
+            .map(|(page, _)| page)
+            .collect();
+        pages.sort_unstable_by(|a, b| a.session.cmp(&b.session));
+        for page in pages {
+            if super::super::native_browser_views::retains_target(s, page) {
+                admit(tab, scoped_backend(project, &page.session), false);
             }
         }
     }
@@ -172,21 +175,20 @@ pub(crate) fn sync(s: &mut State) {
     for (tab, backend, idle) in desired {
         let mut hold = previous
             .iter_mut()
-            .find(|(_, hold)| {
-                hold.0
-                    .as_ref()
-                    .is_some_and(|active| same_target(&active.backend, &backend))
+            .find(|(key, hold)| {
+                *key == tab
+                    && hold
+                        .0
+                        .as_ref()
+                        .is_some_and(|active| same_target(&active.backend, &backend))
             })
             .map_or_else(ViewHold::default, |(_, hold)| std::mem::take(hold));
-        let has_preview = super::super::native_browser_views::retains_target(s, &backend.session)
-            && s.preview.owners.get(&backend.session).is_some_and(|owner| {
-                owner.instance_id == tab
-                    || projects.iter().any(|(key, project)| {
-                        *key == owner.instance_id
-                            && same_target(&scoped_backend(project, &backend.session), &backend)
-                    })
-            });
-        hold.sync(Some(backend), delivery.clone(), (idle, has_preview));
+        let has_preview = super::super::native_browser_views::retains_target(
+            s,
+            &PreviewKey::new(tab.as_str(), backend.session.as_str()),
+        );
+        let served = delivery.clone().map(|delivery| (tab.clone(), delivery));
+        hold.sync(Some(backend), served, (idle, has_preview));
         next.push((tab, hold));
     }
     s.preview.native_browser_hold.0 = next;

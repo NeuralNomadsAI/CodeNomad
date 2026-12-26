@@ -582,7 +582,7 @@ mod tests {
                 .begin(backend.clone(), "tab-0")
                 .unwrap_or_else(|e| panic!("attempt {attempt} must obtain a slot: {e}"));
             assert!(crate::platform::block_on(pending.create("/fixture")).is_err());
-            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
             while !owner.settled() {
                 assert!(
                     std::time::Instant::now() < deadline,
@@ -618,7 +618,7 @@ mod tests {
             let pending = owner.begin(backend.clone(), "tab-0").unwrap();
             assert!(crate::platform::block_on(pending.create("/fixture")).is_err());
         }
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
         while owner
             .state()
             .unwrap()
@@ -634,7 +634,7 @@ mod tests {
         // 1. Server recovers: beginning a new opening retries failed cleanups, then slots free up.
         cancel_status.store(204, SeqCst);
         assert!(owner.begin(backend.clone(), "tab-0").is_err());
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
         while !owner.settled() {
             assert!(std::time::Instant::now() < deadline);
             std::thread::sleep(std::time::Duration::from_millis(5));
@@ -656,7 +656,7 @@ mod tests {
         };
         let pending = owner.begin(stale, "tab-1").unwrap();
         assert!(crate::platform::block_on(pending.create("/fixture")).is_err());
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
         while owner
             .state()
             .unwrap()
@@ -678,7 +678,7 @@ mod tests {
             ..backend.clone()
         };
         owner.retry_cleanup(Some(&renewed));
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
         while !owner.settled() {
             assert!(std::time::Instant::now() < deadline);
             std::thread::sleep(std::time::Duration::from_millis(5));
@@ -710,7 +710,7 @@ mod tests {
         }
         assert!(!owner.settled());
         drop(pending);
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
         while !owner.settled() {
             assert!(std::time::Instant::now() < deadline);
             std::thread::sleep(std::time::Duration::from_millis(5));

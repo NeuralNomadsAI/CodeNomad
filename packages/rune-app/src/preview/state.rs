@@ -6,8 +6,31 @@ use codenomad_client::{
 };
 use rune::edit::TextEdit;
 
+/// A preview page belongs to the tab it was opened in: each tab has its own page of a conversation.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct PreviewKey {
+    pub(crate) tab: String,
+    pub(crate) session: String,
+}
+
+impl PreviewKey {
+    pub(crate) fn new(tab: impl Into<String>, session: impl Into<String>) -> Self {
+        Self {
+            tab: tab.into(),
+            session: session.into(),
+        }
+    }
+
+    /// A SideCar belongs to no conversation: its own key stands in for one.
+    pub(super) fn sidecar(key: String) -> Self {
+        Self::new("", key)
+    }
+}
+
 #[derive(Clone)]
 pub(crate) struct SessionPreview {
+    /// The tab has the page: shown, behind the chat or floating. Otherwise only its history is kept.
+    pub(crate) open: bool,
     pub(super) source: Option<codenomad_client::http::ServerSource>,
     pub(crate) target_url: String,
     pub(crate) resolved_url: String,
@@ -52,6 +75,7 @@ impl SessionPreview {
             .unwrap_or(codenomad_client::previews::DEFAULT_PREVIEW_URL)
             .to_owned();
         Self {
+            open: false,
             source: None,
             address: TextEdit::new(&url),
             history,
@@ -119,6 +143,17 @@ impl SessionPreview {
     pub(super) fn record_location(&mut self, url: String) {
         self.set_location(&url);
         self.visit(url);
+    }
+
+    /// Shows the page open on the server's computer instead of the one asked for. A preview that
+    /// never went anywhere forgets its default address.
+    pub(super) fn adopt_host_page(&mut self, url: String) {
+        if self.history.len() == 1
+            && self.history.current() == Some(codenomad_client::previews::DEFAULT_PREVIEW_URL)
+        {
+            self.history = BrowserHistory::new(url.clone());
+        }
+        self.record_location(url);
     }
 
     fn set_location(&mut self, url: &str) {

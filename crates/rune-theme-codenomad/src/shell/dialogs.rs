@@ -30,6 +30,7 @@ fn rename_dialog_card<S: 'static>(
     confirm_label: &str,
     confirm_disabled: bool,
     submitting: bool,
+    error: Option<&str>,
     viewport: (f32, f32),
     on_cancel: Rc<dyn Fn(&mut S, &mut Tx)>,
     on_confirm: impl Fn(&mut S, &mut Tx) + 'static,
@@ -64,6 +65,7 @@ fn rename_dialog_card<S: 'static>(
                 .wrap(),
         )
         .child(crate::form_controls::labeled_field(field_label, input))
+        .children(error.map(crate::feedback::inline_error))
         .child(confirm_footer(cancel_btn, confirm_btn));
     let dialog = WindowFrame::new(title)
         .key(RENAME_DIALOG)
@@ -86,6 +88,7 @@ pub fn rename_dialog<S: 'static>(
     confirm_label: &str,
     confirm_disabled: bool,
     submitting: bool,
+    error: Option<&str>,
     viewport: (f32, f32),
     on_key: impl Fn(&mut S, &KeyEvent, &mut Tx) -> bool + 'static,
     on_cancel: impl Fn(&mut S, &mut Tx) + 'static,
@@ -102,6 +105,7 @@ pub fn rename_dialog<S: 'static>(
         confirm_label,
         confirm_disabled,
         submitting,
+        error,
         viewport,
         on_cancel.clone(),
         on_confirm,
@@ -161,6 +165,7 @@ fn delete_dialog_card<S: 'static>(
     title: &str,
     message: &str,
     detail: Option<&str>,
+    error: Option<&str>,
     cancel_label: &str,
     confirm_label: &str,
     viewport: (f32, f32),
@@ -202,7 +207,8 @@ fn delete_dialog_card<S: 'static>(
         .pad(Space::Md)
         .separate(Space::Md)
         .child(paragraph(message))
-        .children(detail.filter(|s| !s.is_empty()).map(paragraph));
+        .children(detail.filter(|s| !s.is_empty()).map(paragraph))
+        .children(error.map(crate::feedback::inline_error));
     // Solid opens the delete confirmation with dismissible: false, so outside clicks stay inert.
     let dialog = WindowFrame::new(title)
         .alert()
@@ -222,6 +228,7 @@ pub fn delete_dialog<S: 'static>(
     title: &str,
     message: &str,
     detail: Option<&str>,
+    error: Option<&str>,
     cancel_label: &str,
     confirm_label: &str,
     viewport: (f32, f32),
@@ -233,6 +240,7 @@ pub fn delete_dialog<S: 'static>(
         title,
         message,
         detail,
+        error,
         cancel_label,
         confirm_label,
         viewport,
@@ -262,6 +270,7 @@ mod tests {
                     col().w_full().h_full().child(delete_dialog(
                         "Delete session",
                         &s.0,
+                        None,
                         None,
                         "Cancel",
                         "Delete",
@@ -447,6 +456,7 @@ mod tests {
                         "Save",
                         s.submitting,
                         s.submitting,
+                        None,
                         (800.0, 600.0),
                         |_, _, _| false,
                         |s, _| s.cancelled += 1,

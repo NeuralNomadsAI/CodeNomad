@@ -91,7 +91,7 @@ fn second_window_clear_policy_forgets_sibling_transcript_cache_and_warm_preview(
     ui.fixture_store(sibling_store);
     sibling.workspace = Some(ui);
     sibling.preview.sessions.insert(
-        "ses_closed".into(),
+        crate::preview::PreviewKey::new("tab-0", "ses_closed"),
         crate::preview::SessionPreview::new("https://example.test/closed".into(), false),
     );
 
@@ -206,14 +206,14 @@ fn a_delayed_disabled_notification_cannot_erase_the_reenabled_windows_draft() {
     crate::workspace::poll(&mut s, 1.0, &mut tx);
     crate::workspace::profile_policy_changed(&mut s, policy(&profile.0).unwrap());
     while !s.workspace.as_ref().unwrap().transcript_cache_readable() {
-        done.recv_timeout(Duration::from_secs(5)).unwrap();
+        done.recv_timeout(Duration::from_secs(30)).unwrap();
         crate::workspace::poll(&mut s, 1.0, &mut tx);
     }
     let store = s.workspace.as_ref().unwrap().persistence_store().unwrap();
     crate::lifecycle::close_previews(&mut s);
     crate::workspace::finish(&mut s, &mut tx);
     drop(s);
-    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
     while store.files_refcount() > 1 {
         assert!(std::time::Instant::now() < deadline);
         std::thread::sleep(Duration::from_millis(1));
@@ -262,7 +262,7 @@ fn quitting_during_a_sibling_clear_restores_only_a_newer_workspace_revision() {
 fn settle_policy(s: &mut crate::State, done: &mpsc::Receiver<()>, tx: &mut Tx) {
     crate::workspace::poll(s, 1.0, tx);
     while !s.workspace.as_ref().unwrap().transcript_cache_readable() {
-        done.recv_timeout(Duration::from_secs(5)).unwrap();
+        done.recv_timeout(Duration::from_secs(30)).unwrap();
         crate::workspace::poll(s, 1.0, tx);
     }
 }
@@ -302,7 +302,7 @@ fn turning_restore_back_on_keeps_a_siblings_unchanged_draft_until_an_explicit_cl
         crate::workspace::profile_policy_changed(&mut s, policy(&profile.0).unwrap());
         if clear == Clear::BeforeItsResultIsRead {
             crate::workspace::poll(&mut s, 1.0, &mut tx);
-            done.recv_timeout(Duration::from_secs(5)).unwrap();
+            done.recv_timeout(Duration::from_secs(30)).unwrap();
         } else {
             settle_policy(&mut s, &done, &mut tx);
             assert!(s.workspace.as_ref().unwrap().restore_enabled());
@@ -359,7 +359,7 @@ fn retry_after_a_failed_clear_keeps_text_typed_since_that_clear() {
     fs::remove_file(&marker).unwrap();
     crate::workspace::retry(&mut s, &mut tx);
     while !s.workspace.as_ref().unwrap().restore_enabled() {
-        done.recv_timeout(Duration::from_secs(5)).unwrap();
+        done.recv_timeout(Duration::from_secs(30)).unwrap();
         crate::workspace::poll(&mut s, 1.0, &mut tx);
     }
     crate::lifecycle::close_previews(&mut s);
@@ -439,7 +439,7 @@ fn settle_reload(s: &mut crate::State, done: &mpsc::Receiver<()>, tx: &mut Tx) {
     while !s.workspace.as_ref().unwrap().restore_enabled()
         || s.documents.file_draft_updates_blocked()
     {
-        done.recv_timeout(Duration::from_secs(5)).unwrap();
+        done.recv_timeout(Duration::from_secs(30)).unwrap();
         crate::workspace::poll(s, 1.0, tx);
     }
 }

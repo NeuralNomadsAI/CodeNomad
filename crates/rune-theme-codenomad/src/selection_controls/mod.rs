@@ -1,6 +1,6 @@
 //! Shared kit-backed switches, checkboxes, and radio controls for CodeNomad Rune.
 //!
-//! Geometry follows AGENTS.md:
+//! Geometry follows dev-docs/UI_RULES.md:
 //! - Activation switches use a rounded capsule track and circular thumb (`rune_kit::Switch`).
 //! - Radio indicators are circular (`16×16` ring, `8×8` inner dot).
 //! - Checkbox indicators are square (`16×16`, `kit.radius.sm == 0.0`).

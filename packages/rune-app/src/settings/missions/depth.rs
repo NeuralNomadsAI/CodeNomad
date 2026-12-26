@@ -282,7 +282,6 @@ impl State {
         }
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn saving(&self) -> bool {
         self.save_flight.is_some()
             || (self.pending_save && self.save_target.is_some())

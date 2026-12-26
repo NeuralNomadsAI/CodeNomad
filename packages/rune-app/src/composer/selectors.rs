@@ -246,21 +246,21 @@ fn commit_agent_choice(
     focus_visible: bool,
     tx: &mut Tx,
 ) -> bool {
-    if !tx.key_repeat() {
+    // While locked, or before the list is read again, the menu stays and nothing is chosen.
+    let unread = s
+        .agent
+        .as_ref()
+        .is_some_and(crate::agent::Ui::agents_unread);
+    if !tx.key_repeat() && agent_can_open(s) && !unread {
         s.composer.agent_picker = None;
         s.composer.agent_search = TextEdit::new("");
-        if let Some(id) = chosen
-            && matches!(s.phase, Phase::Ready | Phase::Streaming)
-        {
+        if let Some(id) = chosen {
             let is_child = s.active_is_child(s.agent.as_ref());
             let target_model = s
                 .agent
                 .as_ref()
-                .filter(|agent| !agent.model_locked())
                 .and_then(|agent| default_model_for_agent(s, agent, &id));
-            if let Some(agent) = s.agent.as_mut()
-                && !agent.model_locked()
-            {
+            if let Some(agent) = s.agent.as_mut() {
                 if is_child {
                     agent.is_child = true;
                 }
@@ -283,9 +283,7 @@ pub(super) fn agent_selector_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -
     if event.mods != rune::Mods::default() {
         return false;
     }
-    if !agent_can_open(s) {
-        s.composer.agent_picker = None;
-        s.composer.agent_search = TextEdit::new("");
+    if s.composer.agent_picker.is_none() && !agent_can_open(s) {
         return false;
     }
     let is_space = matches!(&event.key, Key::Text(ch) if ch == " ");
@@ -373,10 +371,11 @@ pub(super) fn agent_trigger(
 
 pub(super) fn agent_overlay(s: &State, layer: &mut Vec<El>) {
     let scope = s.input_scope.clone();
-    if s.composer.agent_picker.is_none() || !agent_menu_eligible(s) {
+    // An open menu stays through a reconnection: only the trigger waits for the conversation.
+    if s.composer.agent_picker.is_none() || s.composer.thinking_picker.is_some() {
         return;
     }
-    let Some(agent) = s.agent.as_ref() else {
+    let Some(agent) = s.agent.as_ref().filter(|agent| !agent.picker) else {
         return;
     };
     let items = filtered_agents(s, agent, &s.composer.agent_search.text);

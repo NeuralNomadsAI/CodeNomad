@@ -16,8 +16,6 @@ fn profile_tag(label: &str, accent: bool) -> El {
         } else {
             ChipTone::InsetBordered
         })
-        .padding(6.0, 1.0)
-        .text_role(TextRole::Small)
         .build()
 }
 

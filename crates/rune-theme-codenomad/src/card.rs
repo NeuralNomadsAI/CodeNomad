@@ -11,7 +11,7 @@ pub(crate) fn subtle_border_color(dark: bool) -> Color {
     tokens(dark).color("border-base").alpha(0.5)
 }
 
-/// Semantic surface role for a card container (`AGENTS.md` surface rules).
+/// Semantic surface role for a card container (`dev-docs/UI_RULES.md`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CardSurface {
     /// Reading areas (transcript, editors, diffs, main panel bodies, launcher cards).

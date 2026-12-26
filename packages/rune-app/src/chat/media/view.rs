@@ -608,7 +608,11 @@ fn view_on_platform_with_owner(
     });
     let ready = image.filter(|image| is_valid_ready_image(image));
     let placeholder_size = (!unavailable)
-        .then(|| entry.and_then(|entry| entry.last_size))
+        .then(|| {
+            pictures
+                .reserved_size(&storage_key)
+                .or_else(|| crate::chat::session_cache::saved_size(s, &storage_key))
+        })
         .flatten();
     let external = external_url(source, unavailable, web);
     let error_text = (unavailable && external.is_none()).then(|| t("toolCall.image.unavailable"));
@@ -719,7 +723,8 @@ fn view_on_platform_with_owner(
     let child = child.map(Rc::from);
     content
         .key(obs_key)
-        .on_visible(move |s: &mut State, visible, tx| {
+        // Its whole height is reserved: it loads as soon as any of it shows, not half of it.
+        .on_intersection(Default::default(), move |s: &mut State, entry, tx| {
             if s.current_scope(&scope)
                 && s.transcript_display.pictures.bind_gen() == bind_gen
                 && presentation_active(s)
@@ -729,7 +734,7 @@ fn view_on_platform_with_owner(
                     &mime,
                     child.as_ref(),
                     &lease,
-                    visible,
+                    entry.is_intersecting,
                 )
             {
                 tx.wake_after(std::time::Duration::ZERO);
