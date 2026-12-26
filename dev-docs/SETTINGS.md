@@ -519,11 +519,12 @@ use the selected server. Its [metadata](../packages/server-rs/src/meta.rs)
 reports `serverSelfUpdate.supported` and `server-restart` separately.
 `server-shutdown` announces `POST /api/host/shutdown` to every signed-in client;
 Info shows **Stop server** only when the selected server reports it.
-In the [access tests](../packages/server-rs/src/auth/remote_admin.rs), any
-signed-in client (local caller, paired browser or paired server, including
-browsers relayed through a paired host) can see `server-restart` and call
-`POST /api/server/restart`, while `GET`/`POST /api/server/update` remain
-standalone and paired-server only (`404` for paired browsers).
+Any signed-in client (local caller, paired browser or paired server) can call
+`POST /api/server/restart` and `GET`/`POST /api/server/update`
+([path rules and their test](../packages/server-rs/src/auth_types/paths.rs)). When the
+server cannot update itself (for example a desktop server, or an executable folder it cannot
+write to), the `GET` answers `supported: false` with a `reason` and the `POST`
+answers `409` with that reason as `code`.
 
 Follow the [requests](../crates/codenomad-client/src/settings/server_admin.rs)
 to the [server](../packages/server-rs/src/host/upgrade/api.rs):
