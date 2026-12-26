@@ -2759,7 +2759,7 @@
   "settings.speech.device.api": "API sağlayıcısı",
   "settings.speech.device.busy": "Konuşma ayarları kullanılıyor. İşlem bitince yeniden deneyin.",
   "settings.speech.device.cancel": "Hex etkinleştirmesini iptal et",
-  "settings.speech.device.chooseLocal": "Yerel uygulamada Tercihler → Ses → Dikte bölümünden bir motor seçin.",
+  "settings.speech.device.choose": "Bir dikte motoru seçin.",
   "settings.speech.device.component.engine": "Hex motoru",
   "settings.speech.device.component.model": "Parakeet konuşma modeli",
   "settings.speech.device.component.vad": "Silero konuşma etkinliği modeli",

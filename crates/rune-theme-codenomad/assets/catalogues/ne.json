@@ -2759,7 +2759,7 @@
   "settings.speech.device.api": "API प्रदायक",
   "settings.speech.device.busy": "वाणी सेटिङ प्रयोगमा छ। चलिरहेको काम सकिएपछि फेरि प्रयास गर्नुहोस्।",
   "settings.speech.device.cancel": "Hex सक्रिय गर्ने काम रद्द गर्नुहोस्",
-  "settings.speech.device.chooseLocal": "स्थानीय एपको प्राथमिकताहरू → आवाज → श्रुतलेखनमा इन्जिन छान्नुहोस्।",
+  "settings.speech.device.choose": "श्रुतलेखन इन्जिन छान्नुहोस्।",
   "settings.speech.device.component.engine": "Hex इन्जिन",
   "settings.speech.device.component.model": "Parakeet वाणी मोडेल",
   "settings.speech.device.component.vad": "Silero वाणी गतिविधि मोडेल",

@@ -143,8 +143,13 @@ impl DeviceSpeech {
 
     #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn can_change(&self) -> bool {
-        // An unknown engine still has a valid revision for an explicit replacement.
-        self.loaded && !self.busy() && (!self.read_failed || !self.revision.is_empty())
+        self.loaded && !self.busy() && (!self.read_failed || self.must_choose())
+    }
+
+    /// The saved engine no longer exists. Its valid revision allows an explicit replacement.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn must_choose(&self) -> bool {
+        self.read_failed && !self.revision.is_empty()
     }
 
     #[cfg(not(target_arch = "wasm32"))]

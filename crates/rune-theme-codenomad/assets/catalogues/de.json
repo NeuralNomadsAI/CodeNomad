@@ -2759,7 +2759,7 @@
   "settings.speech.device.api": "API-Anbieter",
   "settings.speech.device.busy": "Die Spracheinstellungen werden gerade geändert. Versuche es nach Abschluss erneut.",
   "settings.speech.device.cancel": "Hex-Aktivierung abbrechen",
-  "settings.speech.device.chooseLocal": "Wählen Sie in der lokalen App unter Einstellungen → Sprachfunktionen → Diktat eine Engine.",
+  "settings.speech.device.choose": "Wählen Sie eine Diktat-Engine.",
   "settings.speech.device.component.engine": "Hex-Engine",
   "settings.speech.device.component.model": "Parakeet-Sprachmodell",
   "settings.speech.device.component.vad": "Silero-Modell zur Spracherkennung",

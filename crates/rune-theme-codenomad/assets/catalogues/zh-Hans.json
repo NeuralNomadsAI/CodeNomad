@@ -2757,7 +2757,7 @@
   "settings.speech.device.api": "API 提供商",
   "settings.speech.device.busy": "正在处理语音设置。请在当前操作结束后重试。",
   "settings.speech.device.cancel": "取消启用 Hex",
-  "settings.speech.device.chooseLocal": "请在本地应用的偏好设置 → 语音 → 听写中选择引擎。",
+  "settings.speech.device.choose": "请选择听写引擎。",
   "settings.speech.device.component.engine": "Hex 引擎",
   "settings.speech.device.component.model": "Parakeet 语音模型",
   "settings.speech.device.component.vad": "Silero 语音活动检测模型",
