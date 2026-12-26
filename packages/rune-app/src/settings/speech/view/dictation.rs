@@ -53,6 +53,9 @@ impl Speech {
         };
         #[cfg(not(target_arch = "wasm32"))]
         {
+            if self.device.must_choose() {
+                return Some("settings.speech.device.choose");
+            }
             // A failed read has its own row, and nothing is known before the read ends.
             if self.device.read_failed || !self.device.loaded {
                 return None;
@@ -168,7 +171,7 @@ impl Speech {
         let mut notes = Vec::new();
         notes.extend(self.dictation_problem().map(|key| inline_error(t(key))));
         #[cfg(not(target_arch = "wasm32"))]
-        if self.device.read_failed {
+        if self.device.read_failed && !self.device.must_choose() {
             notes.push(retry_row(
                 t("settings.speech.device.readFailed"),
                 chrome::secondary_action(
@@ -416,6 +419,8 @@ impl Speech {
         let labels: Vec<&str> = options.iter().map(|option| option.1.as_str()).collect();
         let flags: Vec<bool> = options.iter().map(|option| option.2).collect();
         let current_index = options.iter().position(|option| option.0 == current);
+        #[cfg(not(target_arch = "wasm32"))]
+        let current_index = current_index.filter(|_| !self.device.must_choose());
         let disabled = !active || !device_ready || prefs.speech.saving() || options.is_empty();
         let open = self.open_picker == Some(Picker::DeviceEngine) && !disabled;
         let owner = shared.clone();

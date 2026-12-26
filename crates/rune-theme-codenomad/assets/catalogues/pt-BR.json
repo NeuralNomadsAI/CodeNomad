@@ -2759,7 +2759,7 @@
   "settings.speech.device.api": "Provedor de API",
   "settings.speech.device.busy": "A configuração de voz está ocupada. Tente novamente quando a operação atual terminar.",
   "settings.speech.device.cancel": "Cancelar ativação do Hex",
-  "settings.speech.device.chooseLocal": "Escolha um mecanismo nas Preferências locais → Voz → Ditado.",
+  "settings.speech.device.choose": "Escolha um mecanismo de ditado.",
   "settings.speech.device.component.engine": "Mecanismo Hex",
   "settings.speech.device.component.model": "Modelo de voz Parakeet",
   "settings.speech.device.component.vad": "Modelo de detecção de voz Silero",

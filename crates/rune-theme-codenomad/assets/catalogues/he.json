@@ -2761,7 +2761,7 @@
   "settings.speech.device.api": "ספק API",
   "settings.speech.device.busy": "הגדרות הקול בשימוש. יש לנסות שוב בסיום הפעולה הנוכחית.",
   "settings.speech.device.cancel": "ביטול הפעלת Hex",
-  "settings.speech.device.chooseLocal": "בחרו מנוע בהגדרות → קול → הכתבה ביישום המקומי.",
+  "settings.speech.device.choose": "בחרו מנוע הכתבה.",
   "settings.speech.device.component.engine": "מנוע Hex",
   "settings.speech.device.component.model": "מודל הדיבור Parakeet",
   "settings.speech.device.component.vad": "מודל זיהוי פעילות קולית Silero",

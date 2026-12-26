@@ -144,7 +144,7 @@ fn audit_prefs_voice_unknown_saved_engine_can_be_replaced_explicitly() {
         device.can_change(),
         "the engine picker is disabled even for API"
     );
-    assert!(device.read_failed);
+    assert!(device.must_choose());
     assert!(device.can_select(DeviceEngine::Api));
     write_choice_preference(&path, DeviceEngine::Api, &device.revision).unwrap();
     assert_eq!(

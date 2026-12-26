@@ -2757,7 +2757,7 @@
   "settings.speech.device.api": "API プロバイダー",
   "settings.speech.device.busy": "音声設定を処理中です。現在の操作が終わってから再試行してください。",
   "settings.speech.device.cancel": "Hex の有効化をキャンセル",
-  "settings.speech.device.chooseLocal": "ローカルアプリの環境設定 → 音声 → 音声入力でエンジンを選んでください。",
+  "settings.speech.device.choose": "音声入力エンジンを選んでください。",
   "settings.speech.device.component.engine": "Hex エンジン",
   "settings.speech.device.component.model": "Parakeet 音声モデル",
   "settings.speech.device.component.vad": "Silero 音声区間検出モデル",

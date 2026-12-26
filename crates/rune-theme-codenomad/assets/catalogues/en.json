@@ -2759,7 +2759,7 @@
   "settings.speech.device.api": "API provider",
   "settings.speech.device.busy": "Voice configuration is busy. Try again when the current operation ends.",
   "settings.speech.device.cancel": "Cancel Hex activation",
-  "settings.speech.device.chooseLocal": "Choose an engine in local Preferences → Voice → Dictation.",
+  "settings.speech.device.choose": "Choose a dictation engine.",
   "settings.speech.device.component.engine": "Hex engine",
   "settings.speech.device.component.model": "Parakeet voice model",
   "settings.speech.device.component.vad": "Silero voice activity model",

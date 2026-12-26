@@ -2763,7 +2763,7 @@
   "settings.speech.device.api": "Поставщик API",
   "settings.speech.device.busy": "Настройки речи заняты. Повторите попытку после завершения текущей операции.",
   "settings.speech.device.cancel": "Отменить активацию Hex",
-  "settings.speech.device.chooseLocal": "Выберите движок в разделе Настройки → Голос → Диктовка локального приложения.",
+  "settings.speech.device.choose": "Выберите движок диктовки.",
   "settings.speech.device.component.engine": "Движок Hex",
   "settings.speech.device.component.model": "Речевая модель Parakeet",
   "settings.speech.device.component.vad": "Модель обнаружения речи Silero",
