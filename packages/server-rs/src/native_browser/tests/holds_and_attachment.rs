@@ -134,6 +134,8 @@ async fn an_attachment_outlives_its_views_and_is_never_reopened_without_one() {
     let view = || {
         let id = Uuid::new_v4();
         app.native_browser.acquire(&app, id, target(&workspace_id, "ses_kept")).unwrap();
+        let window = app.native_browser.channel(id).unwrap();
+        tokio::spawn(async move { window.serve(|_, _| Ok(json!({"owns":true, "available":false}))).await });
         id
     };
     let first = view();
