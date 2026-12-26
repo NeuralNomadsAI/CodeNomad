@@ -112,9 +112,13 @@ async fn realtime_tts_streams_pcm_over_websocket_and_wraps_canonical_wav() {
 
     let settings = sample_settings(Some(format!("http://{addr}/v1")), DEFAULT_STT_MODEL, DEFAULT_TTS_MODEL, "coral");
     let cancel = CancellationToken::new();
-    let res = synthesize_stream(&settings, SynthesizeInput { text: "Hello realtime".into(), format: None }, &cancel)
-        .await
-        .unwrap();
+    let res = synthesize_stream(
+        &settings,
+        SynthesizeInput { text: "Hello realtime".into(), format: None, live: false },
+        &cancel,
+    )
+    .await
+    .unwrap();
     assert_eq!(res.mime_type, "audio/wav");
     let SynthesizeBody::Buffered(wav) = res.body else {
         panic!("expected buffered WAV from realtime TTS");
@@ -128,6 +132,49 @@ async fn realtime_tts_streams_pcm_over_websocket_and_wraps_canonical_wav() {
     assert_eq!(u32::from_le_bytes(wav[40..44].try_into().unwrap()), 8);
     assert_eq!(&wav[44..], &[1, 2, 3, 4, 5, 6, 7, 8]);
     server.await.unwrap();
+}
+
+#[tokio::test]
+async fn live_synthesis_hands_over_audio_before_the_text_is_finished() {
+    for status in ["completed", "failed"] {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let heard = Arc::new(tokio::sync::Notify::new());
+        let heard_srv = Arc::clone(&heard);
+        let server = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut ws = tokio_tungstenite::accept_async(stream).await.unwrap();
+            let delta = json!({
+                "type": "response.output_audio.delta",
+                "delta": base64::engine::general_purpose::STANDARD.encode([1u8, 2]),
+            });
+            ws.send(WsMessage::Text(json!({ "type": "session.created" }).to_string().into())).await.unwrap();
+            let _ = next_ws_json(&mut ws).await;
+            ws.send(WsMessage::Text(json!({ "type": "session.updated" }).to_string().into())).await.unwrap();
+            let _ = next_ws_json(&mut ws).await;
+            let _ = next_ws_json(&mut ws).await;
+            ws.send(WsMessage::Text(delta.to_string().into())).await.unwrap();
+            // The text ends only once its beginning was handed over.
+            heard_srv.notified().await;
+            let done = json!({ "type": "response.done", "response": { "status": status } });
+            ws.send(WsMessage::Text(done.to_string().into())).await.unwrap();
+        });
+        let settings =
+            sample_settings(Some(format!("http://{addr}/v1")), DEFAULT_STT_MODEL, DEFAULT_TTS_MODEL, "alloy");
+        let cancel = CancellationToken::new();
+        let input = SynthesizeInput { text: "Test".into(), format: None, live: true };
+        let res = synthesize_stream(&settings, input, &cancel).await.unwrap();
+        assert_eq!(res.mime_type, "audio/pcm;rate=24000");
+        let SynthesizeBody::Live(mut audio) = res.body else {
+            panic!("expected live audio");
+        };
+        let first = tokio::time::timeout(Duration::from_secs(5), audio.next(&cancel)).await.unwrap();
+        assert_eq!(first.unwrap(), Some(vec![1, 2]));
+        heard.notify_one();
+        let end = audio.next(&cancel).await;
+        assert_eq!(matches!(end, Ok(None)), status == "completed");
+        server.await.unwrap();
+    }
 }
 
 #[tokio::test]
@@ -165,7 +212,7 @@ async fn realtime_tts_rejects_upstream_errors_empty_audio_and_honors_cancellatio
             sample_settings(Some(format!("http://{addr}/v1")), DEFAULT_STT_MODEL, DEFAULT_TTS_MODEL, "alloy");
         let err = synthesize_stream(
             &settings,
-            SynthesizeInput { text: "Test".into(), format: None },
+            SynthesizeInput { text: "Test".into(), format: None, live: false },
             &CancellationToken::new(),
         )
         .await
@@ -192,10 +239,11 @@ async fn realtime_tts_rejects_upstream_errors_empty_audio_and_honors_cancellatio
         entered.notified().await;
         cancel_bg.cancel();
     });
-    let err = synthesize_stream(&settings, SynthesizeInput { text: "Cancel".into(), format: None }, &cancel)
-        .await
-        .err()
-        .unwrap();
+    let err =
+        synthesize_stream(&settings, SynthesizeInput { text: "Cancel".into(), format: None, live: false }, &cancel)
+            .await
+            .err()
+            .unwrap();
     assert!(matches!(err, ProviderError::Cancelled));
     server.await.unwrap();
 }

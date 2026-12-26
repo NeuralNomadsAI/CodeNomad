@@ -180,7 +180,11 @@ fn parse_synthesize_input(value: &Value) -> Result<SynthesizeInput, Error> {
         Some(Value::String(s)) => Some(parse_tts_format(s).ok_or_else(invalid)?),
         Some(_) => return Err(invalid()),
     };
-    Ok(SynthesizeInput { text, format })
+    let live = match obj.get("live") {
+        None => false,
+        Some(live) => live.as_bool().ok_or_else(invalid)?,
+    };
+    Ok(SynthesizeInput { text, format, live })
 }
 
 fn map_provider_error(err: ProviderError, fallback: &str) -> Error {
@@ -232,6 +236,18 @@ async fn synthesize_stream(State(app): State<Shared>, request: Request) -> Resul
     let cancel = principal.0.clone();
     let body = match stream_res.body {
         SynthesizeBody::Buffered(bytes) => Body::from(bytes),
+        SynthesizeBody::Live(mut audio) => Body::from_stream(async_stream::stream! {
+            loop {
+                match audio.next(&cancel).await {
+                    Ok(Some(chunk)) => yield Ok(chunk),
+                    Ok(None) => return,
+                    Err(_) => {
+                        yield Err(std::io::Error::other("speech synthesis stream failed"));
+                        return;
+                    }
+                }
+            }
+        }),
         SynthesizeBody::Http(response) => {
             let mut upstream = response.bytes_stream();
             Body::from_stream(async_stream::stream! {

@@ -36,11 +36,14 @@ pub(super) struct TranscribeInput {
 pub(super) struct SynthesizeInput {
     pub text: String,
     pub format: Option<&'static str>,
+    /// Raw PCM as it is made, from a provider that can.
+    pub live: bool,
 }
 
 pub(super) enum SynthesizeBody {
     Http(reqwest::Response),
     Buffered(Vec<u8>),
+    Live(Box<super::realtime_tts::RealtimeAudio>),
 }
 
 pub(super) struct SynthesizeStream {
@@ -404,6 +407,13 @@ pub(super) async fn synthesize_stream(
         return Err(ProviderError::Cancelled);
     }
     if super::realtime_tts::uses_realtime_tts(&settings.tts_model) {
+        if input.live {
+            let audio = super::realtime_tts::start_realtime(settings, &input, cancel).await?;
+            return Ok(SynthesizeStream {
+                body: SynthesizeBody::Live(Box::new(audio)),
+                mime_type: HeaderValue::from_static("audio/pcm;rate=24000"),
+            });
+        }
         let wav = super::realtime_tts::synthesize_realtime(settings, &input, cancel).await?;
         return Ok(SynthesizeStream {
             body: SynthesizeBody::Buffered(wav),
