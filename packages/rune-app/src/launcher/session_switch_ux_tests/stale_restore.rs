@@ -89,7 +89,8 @@ fn restored(outdated: bool, meanwhile: Meanwhile) {
             }
         }
         *gates.placement.lock().unwrap() = None;
-        release.send(()).await.unwrap();
+        // Fails when the second read has not come yet: it then finds no gate.
+        let _ = release.send(()).await;
         run(&mut rt, start, 1_500, 0.0).await;
 
         assert!(!crate::launcher::selection_pending(&rt.state));
