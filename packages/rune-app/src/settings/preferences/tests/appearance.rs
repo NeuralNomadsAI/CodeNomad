@@ -305,6 +305,9 @@ fn locale_selection_works_locally_when_disconnected_or_unauthenticated() {
     prefs.select_locale("zh-Hans");
     assert_eq!(prefs.locale(), Some("zh-Hans"));
     assert_eq!(prefs.locale_display(), Some("zh-Hans"));
+    prefs.select_locale("pt-BR");
+    assert_eq!(prefs.locale(), Some("pt-BR"));
+    assert_eq!(prefs.locale_display(), Some("pt-BR"));
     assert_eq!(prefs.config.requested(Choice::Locale), None);
 
     // Server config takes precedence once loaded.

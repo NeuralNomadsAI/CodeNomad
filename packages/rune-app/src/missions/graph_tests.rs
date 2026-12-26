@@ -264,11 +264,8 @@ fn duplicate_keys_and_blocked_by_entries_are_deduplicated() {
 }
 
 #[test]
-fn omitted_text_covers_all_10_locales() {
-    let locales = [
-        "en", "fr", "de", "es", "he", "ja", "ne", "ru", "tr", "zh-Hans",
-    ];
-    for lang in locales {
+fn omitted_text_covers_all_locales() {
+    for &lang in rune_theme_codenomad::catalogue::SUPPORTED_LOCALES {
         let one = omitted_text(lang, 1, 0).expect("singular omitted dep");
         let both = omitted_text(lang, 2, 3).expect("plural deps and dependents");
         assert!(one.contains('1'), "locale {lang} omitted dep: {one}");

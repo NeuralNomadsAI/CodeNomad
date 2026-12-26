@@ -30,14 +30,11 @@ fn matched_index(locale: &str) -> Option<usize> {
         .position(|(tag, _, _)| tag.eq_ignore_ascii_case(locale))
         .or_else(|| {
             let language = locale.split(['-', '_']).next().unwrap_or_default();
-            let tag = if language.eq_ignore_ascii_case("zh") {
-                "zh-Hans"
-            } else {
-                language
-            };
-            SOURCES
-                .iter()
-                .position(|(id, _, _)| id.eq_ignore_ascii_case(tag))
+            SOURCES.iter().position(|(id, _, _)| {
+                id.split('-')
+                    .next()
+                    .is_some_and(|base| base.eq_ignore_ascii_case(language))
+            })
         })
 }
 
@@ -137,6 +134,12 @@ fn rune_overlay(locale: &str, key: &str) -> Option<&'static str> {
                 "सबै खुम्च्याउनुहोस्",
                 "सबै फुकाउनुहोस्",
             ],
+            "pt-BR" => [
+                "Recolher linha {line}",
+                "Expandir linha {line}",
+                "Recolher tudo",
+                "Expandir tudo",
+            ],
             "ru" => [
                 "Свернуть строку {line}",
                 "Развернуть строку {line}",
@@ -176,6 +179,7 @@ fn rune_overlay(locale: &str, key: &str) -> Option<&'static str> {
         "he" => "גרסאות אלפא (Rune)",
         "de" => "Alpha-Releases (Rune)",
         "ne" => "अल्फा रिलिजहरू (Rune)",
+        "pt-BR" => "Versões alfa (Rune)",
         "tr" => "Alfa sürümler (Rune)",
         _ => "Alpha releases (Rune)",
     })
@@ -252,7 +256,7 @@ mod tests {
 
     #[test]
     fn shared_catalogues_keep_locale_direction_and_fallback() {
-        assert_eq!(SUPPORTED_LOCALES.len(), 10);
+        assert_eq!(SUPPORTED_LOCALES.len(), 11);
         assert_eq!(direction("he"), "rtl");
         assert_eq!(direction("fr"), "ltr");
         assert_eq!(
@@ -279,6 +283,9 @@ mod tests {
         assert_eq!(canonical_locale(" zh_HaNS "), "zh-Hans");
         assert_eq!(canonical_locale(" HE_il "), "he");
         assert_eq!(canonical_locale("fr-CA"), "fr");
+        assert_eq!(canonical_locale(" PT_br "), "pt-BR");
+        assert_eq!(match_locale("pt"), Some("pt-BR"));
+        assert_eq!(message("pt-BR", "settings.title"), Some("Configurações"));
         assert_eq!(canonical_locale("xx_YY"), "en");
         assert_eq!(match_locale("zh-TW"), Some("zh-Hans"));
         assert_eq!(match_locale("fr-CA"), Some("fr"));
@@ -295,7 +302,7 @@ mod tests {
     }
 
     #[test]
-    fn alpha_feed_label_is_localized_across_all_ten_locales() {
+    fn alpha_feed_label_is_localized_across_all_locales() {
         let en = message("en", "settings.info.updates.feed.alpha").expect("en alpha label");
         assert_eq!(en, "Alpha releases (Rune)");
         for &locale in SUPPORTED_LOCALES {

@@ -26,7 +26,7 @@
 - **🧩 Sandboxed JS/TS panel extensions and SideCars**: install right-panel extensions (including **Design**) from the `CodeNomad-Panels` catalogue or a local dev folder across both native desktop and browser clients, detach panels into floating windows, expose third-party OpenCode plugin UIs via `panelBundle` and `plugin.data`/`plugin.actions`, stream binary 3D viewports, and open trusted local or remote web tools as SideCars.
 - **🔎 Agent-driven browser previews**: let agents open, inspect, script, and upload files to an embedded native WebView on Windows (WebView2), macOS (WKWebView), Linux (WebKitGTK 4.1 on X11/XWayland), and Android WebView, including pinned HTTPS servers.
 - **🎙️ Voice input and live speech**: dictate prompts, listen to responses, and hold live voice conversations on local and saved remote servers.
-- **⌨️ Built to adapt**: multi-window profiles with per-window tabs and drafts, command palette, configurable shortcuts, built-in and custom light/dark palettes, optional conversation status on the app icon, and ten interface languages.
+- **⌨️ Built to adapt**: multi-window profiles with per-window tabs and drafts, command palette, configurable shortcuts, built-in and custom light/dark palettes, optional conversation status on the app icon, and eleven interface languages.
 
 ---
 
@@ -199,7 +199,7 @@ CodeNomad is built primarily in Rust with supporting tooling on OpenCode's embed
 | **[packages/rune-app](packages/rune-app)** | Native UI client built on Rune for desktop, WebAssembly browsers, Android, and iOS |
 | **[packages/server-rs](packages/server-rs)** | Rust backend server (`codenomad-rs`): workspaces, OpenCode proxy and installer, Git, Missions, auth, TLS, OpenTunnel Remote Control, speech |
 | **[crates/codenomad-client](crates/codenomad-client)** | Typed asynchronous HTTP/SSE/WebSocket client shared by native and `wasm32-unknown-unknown` builds |
-| **[crates/rune-theme-codenomad](crates/rune-theme-codenomad)** | Design tokens, palettes, shared UI controls, Markdown/code/diff renderers, and ten-locale catalogues |
+| **[crates/rune-theme-codenomad](crates/rune-theme-codenomad)** | Design tokens, palettes, shared UI controls, Markdown/code/diff renderers, and message catalogues |
 | **[crates/codenomad-desktop-webview](crates/codenomad-desktop-webview)** | Native child webviews (Windows WebView2, macOS WKWebView, Linux WebKitGTK 4.1, Android WebView) |
 | **[crates/codenomad-panel-script](crates/codenomad-panel-script)** | Sandboxed JavaScript/TypeScript right-panel extension runtime (`rune-psychoscript`) |
 | **[crates/codenomad-desktop-updater](crates/codenomad-desktop-updater)** | Signed desktop and Android updater (`latest-rune.json` + minisign verification) |

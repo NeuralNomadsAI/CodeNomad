@@ -129,9 +129,7 @@ fn empty_query_keeps_commands_only_and_non_empty_query_adds_localized_sessions_g
         assert!(visible_entries(&s).is_empty());
     });
 
-    for loc in [
-        "en", "de", "es", "fr", "he", "ja", "ne", "ru", "tr", "zh-Hans",
-    ] {
+    for &loc in rune_theme_codenomad::catalogue::SUPPORTED_LOCALES {
         strings::with_locale(loc, || {
             let sessions_heading = Group::Sessions.label();
             let session_cmd_heading = super::commands::Category::Session.label();

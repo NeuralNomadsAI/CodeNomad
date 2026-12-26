@@ -682,12 +682,13 @@ pub(super) fn open_sponsor_page(s: &mut State, tx: &mut Tx) {
 
 fn open_help_page(s: &mut State, tx: &mut Tx, page: HelpPage) {
     let locale = settings::app_locale(s);
-    let url = match page {
-        HelpPage::Home => format!("https://codenomad.neuralnomadsai.org/{locale}/"),
-        HelpPage::Sponsor => {
-            format!("https://codenomad.neuralnomadsai.org/{locale}/sponsor.html")
-        }
-    };
+    let url = crate::strings::help_url(
+        locale,
+        match page {
+            HelpPage::Home => "",
+            HelpPage::Sponsor => "sponsor.html",
+        },
+    );
     let report_failure = move |s: &mut State, url: &str| {
         let locale = settings::app_locale(s);
         crate::strings::with_locale(locale, || {

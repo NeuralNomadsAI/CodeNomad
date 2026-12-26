@@ -8,6 +8,7 @@ const messages = {
   he: {direction: 'rtl', title: 'title-he', loading: 'loading-he', failed: 'failed-he', retry: 'retry-he'},
   'zh-Hans': {direction: 'ltr', title: 'title-zh', loading: 'loading-zh', failed: 'failed-zh', retry: 'retry-zh'},
   de: {direction: 'ltr', title: 'title-de', loading: 'loading-de', failed: 'failed-de', retry: 'retry-de'},
+  'pt-BR': {direction: 'ltr', title: 'CodeNomad', loading: 'Carregando', failed: 'Falha', retry: 'Tentar novamente'},
 }
 // `import.meta.url` is the one expression a classic vm script cannot parse; the sandbox
 // supplies its value and the dynamic import after it still rejects into the script's
@@ -59,6 +60,15 @@ test('without a query or saved choice the browser language resolves through the 
   assert.equal(document.documentElement.lang, 'zh-Hans')
   assert.equal(document.documentElement.dir, 'ltr')
   assert.equal(boot.state, 'failed')
+})
+
+test('Portuguese browser preferences resolve to the Brazilian catalogue', async () => {
+  for (const tag of ['pt', 'PT_br', 'pt-BR']) {
+    const {boot, document, status} = await runBoot({url: 'https://example.test/', languages: [tag, 'en']})
+    assert.equal(boot.locale, 'pt-BR')
+    assert.equal(document.documentElement.lang, 'pt-BR')
+    assert.equal(status.textContent, 'Falha')
+  }
 })
 
 test('an unmatched browser language falls back to English', async () => {

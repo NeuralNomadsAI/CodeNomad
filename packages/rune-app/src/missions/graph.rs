@@ -129,7 +129,7 @@ impl RailLayout {
     }
 }
 
-/// Format Solid's exact 10-locale omitted dependencies/dependents summary (`mission-task-tree.tsx`).
+/// Localized summary of omitted dependencies and dependents.
 pub(super) fn omitted_text(
     lang: &str,
     omitted_dependencies: usize,

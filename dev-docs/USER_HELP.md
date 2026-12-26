@@ -39,7 +39,7 @@ readers the details. Link to the official V2 docs for OpenCode's own configurati
   demo project, with localized descriptions. The header uses `images/CodeNomad-Icon.svg`.
   List product assets in `HOME_ASSETS`. The demo
   loads on request. The help overview has a separate tour with its own playback rules.
-- `docs/help/site.json`: the ten app locales and the ordered section/page list.
+- `docs/help/site.json`: the ten published help locales and the ordered section/page list.
   Section ids are `start`, `work`, `delegate`, `anywhere`, `configure`, `server`,
   `help`. Each page appears once and `index` comes first. The header **Download** link
   opens `download` on every page. The `help`
@@ -283,7 +283,7 @@ code/key chords isolate LTR, and the concept map stacks when the article narrows
 
 ## Application entry points
 
-In `codenomad-rune` (`packages/rune-app`), the desktop Help menu (`platform/titlebar.rs`) puts **CodeNomad Help** first, then **Support CodeNomad**, before **Get updates** and **About**. Command Palette commands and configurable shortcuts (`open-help`, `open-sponsor` in `shell/command_palette/commands.rs` and `shell/shortcuts.rs`) open `https://codenomad.neuralnomadsai.org/<locale>/` and `https://codenomad.neuralnomadsai.org/<locale>/sponsor.html` in the system browser (desktop/Android) or a new browser tab (WebAssembly), using the active UI locale. The launcher (`launcher/view.rs`) exposes **Support CodeNomad**, and **Preferences → Info** (`settings/info.rs`) provides the Support CodeNomad card.
+In `codenomad-rune` (`packages/rune-app`), the desktop Help menu (`platform/titlebar.rs`) puts **CodeNomad Help** first, then **Support CodeNomad**, before **Get updates** and **About**. Command Palette commands and configurable shortcuts (`open-help`, `open-sponsor` in `shell/command_palette/commands.rs` and `shell/shortcuts.rs`) open `https://codenomad.neuralnomadsai.org/<locale>/` and `https://codenomad.neuralnomadsai.org/<locale>/sponsor.html` in the system browser (desktop/Android) or a new browser tab (WebAssembly). `strings::help_url` selects the active UI language for all help links, including Settings, with English for `pt-BR` until that edition is published. The launcher (`launcher/view.rs`) exposes **Support CodeNomad**, and **Preferences → Info** (`settings/info.rs`) provides the Support CodeNomad card.
 
 Search suppresses Chromium/WebKit's native search-cancel affordance; the single
 labelled Clear button retains its 44px touch target.

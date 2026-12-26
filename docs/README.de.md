@@ -26,7 +26,7 @@
 - **🧩 Sandboxed JS/TS-Panel-Erweiterungen und SideCars**: rechte Panel-Erweiterungen, schwebende Fenster und lokale oder entfernte Web-Tools als SideCars.
 - **🔎 Agentengesteuerte Browser-Vorschauen**: native WebViews unter Windows (WebView2), macOS (WKWebView), Linux (WebKitGTK 4.1 unter X11/XWayland) und Android WebView.
 - **🎙️ Spracheingabe und Live-Sprache**: Prompts diktieren, Antworten anhören und direkte Sprachgespräche lokal und remote führen.
-- **⌨️ Anpassbar**: Mehr-Fenster-Profile, Befehlspalette, konfigurierbare Tastenkürzel, 17 helle/dunkle Paletten und 10 Sprachen (inkl. RTL).
+- **⌨️ Anpassbar**: Mehr-Fenster-Profile, Befehlspalette, konfigurierbare Tastenkürzel, 17 helle/dunkle Paletten und 11 Sprachen (inkl. RTL).
 
 ---
 

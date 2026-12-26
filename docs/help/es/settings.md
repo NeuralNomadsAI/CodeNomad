@@ -37,7 +37,7 @@ La mayoría de los cambios se aplican al momento. Los colores personalizados, la
 
 En **General**:
 
-- **Idioma**: inglés, español, francés, ruso, japonés, chino simplificado, hebreo, alemán, nepalí o turco. Cambia la interfaz, no los mensajes ni los agentes.
+- **Idioma**: inglés, español, francés, ruso, japonés, chino simplificado, hebreo, alemán, nepalí, turco o portugués de Brasil. Solo cambia la interfaz. Los mensajes y las respuestas de los agentes conservan su idioma. Si eliges portugués de Brasil, la ayuda se abre en inglés.
 - **Esquema de color**: en **Auto**, **Modo** sigue a tu sistema. **Contraste** también lo hace de forma predeterminada; elige **Activado** si cuesta leer los colores. El claro y el oscuro conservan cada uno su paleta.
 - Los colores personalizados y las **Fuentes** (nombres separados por comas) necesitan **Guardar**. **Restablecer** los recupera.
 

@@ -73,7 +73,7 @@ Install locked build dependencies first (required by `bundle-web.mjs`):
 bun install --frozen-lockfile --ignore-scripts
 ```
 
-Theme tokens (`assets/theme.json`), palettes (`assets/palettes.json`), hotkey definitions (`assets/hotkeys.json`) and the ten locale catalogues (`assets/catalogues/`) are edited directly in `crates/rune-theme-codenomad`.
+Theme tokens (`assets/theme.json`), palettes (`assets/palettes.json`), hotkey definitions (`assets/hotkeys.json`) and the locale catalogues (`assets/catalogues/`) are edited directly in `crates/rune-theme-codenomad`.
 
 ## Building targets
 

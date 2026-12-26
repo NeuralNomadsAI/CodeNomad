@@ -62,6 +62,13 @@ fn fold_direction_label(locale: &str, kind: FoldDirectionLabel, count: u32) -> S
         }
         ("es", FoldDirectionLabel::Hidden) => format!("Mostrar {count} líneas ocultas"),
 
+        ("pt-BR", FoldDirectionLabel::Above) if singular => "Mostrar mais 1 linha acima".into(),
+        ("pt-BR", FoldDirectionLabel::Above) => format!("Mostrar mais {count} linhas acima"),
+        ("pt-BR", FoldDirectionLabel::Below) if singular => "Mostrar mais 1 linha abaixo".into(),
+        ("pt-BR", FoldDirectionLabel::Below) => format!("Mostrar mais {count} linhas abaixo"),
+        ("pt-BR", FoldDirectionLabel::Hidden) if singular => "Mostrar 1 linha oculta".into(),
+        ("pt-BR", FoldDirectionLabel::Hidden) => format!("Mostrar {count} linhas ocultas"),
+
         ("he", FoldDirectionLabel::Above) if singular => "הצג עוד שורה אחת למעלה".to_owned(),
         ("he", FoldDirectionLabel::Above) => format!("הצג עוד {count} שורות למעלה"),
         ("he", FoldDirectionLabel::Below) if singular => "הצג עוד שורה אחת למטה".to_owned(),

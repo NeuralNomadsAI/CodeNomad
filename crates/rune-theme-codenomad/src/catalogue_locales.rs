@@ -2,7 +2,7 @@
 // compressed by `build.rs`). A new locale also needs its entry in `assets/catalogues.json`.
 #[rustfmt::skip]
 pub const SUPPORTED_LOCALES: &[&str] = &[
-    "en", "es", "fr", "ru", "ja", "zh-Hans", "he", "de", "ne", "tr",
+    "en", "es", "fr", "ru", "ja", "zh-Hans", "he", "de", "ne", "tr", "pt-BR",
 ];
 #[rustfmt::skip]
 pub const LANGUAGE_NAMES: &[(&str, &str)] = &[
@@ -16,6 +16,7 @@ pub const LANGUAGE_NAMES: &[(&str, &str)] = &[
     ("de", "Deutsch"),
     ("ne", "नेपाली"),
     ("tr", "Türkçe"),
+    ("pt-BR", "Português (Brasil)"),
 ];
 #[rustfmt::skip]
 pub(super) const SOURCES: &[(&str, &[u8], bool)] = &[
@@ -29,4 +30,5 @@ pub(super) const SOURCES: &[(&str, &[u8], bool)] = &[
     ("de", include_bytes!(concat!(env!("OUT_DIR"), "/de.deflate")), false),
     ("ne", include_bytes!(concat!(env!("OUT_DIR"), "/ne.deflate")), false),
     ("tr", include_bytes!(concat!(env!("OUT_DIR"), "/tr.deflate")), false),
+    ("pt-BR", include_bytes!(concat!(env!("OUT_DIR"), "/pt-BR.deflate")), false),
 ];

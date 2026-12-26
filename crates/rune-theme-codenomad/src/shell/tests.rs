@@ -7,7 +7,6 @@ static LOCALE_LOCK: Mutex<()> = Mutex::new(());
 fn caption_labels_match_solid_in_every_locale() {
     use rune::labels::Label;
     let locales = crate::catalogue::SUPPORTED_LOCALES;
-    assert_eq!(locales.len(), 10);
     for locale in locales {
         for (label, suffix) in [
             (Label::Minimize, "minimize"),

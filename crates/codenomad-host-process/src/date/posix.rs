@@ -423,7 +423,7 @@ pub(super) fn civil([y, m, d, h, min, s]: [i32; 6], locale: &str) -> String {
         "en" => format!("{m}/{d}/{y}"),
         "de" | "he" => format!("{d}.{m}.{y}"),
         "ru" | "tr" => format!("{d:02}.{m:02}.{y}"),
-        "fr" => format!("{d:02}/{m:02}/{y}"),
+        "fr" | "pt-BR" => format!("{d:02}/{m:02}/{y}"),
         "ja" | "zh-Hans" => format!("{y}/{m}/{d}"),
         "ne" => format!("{y}-{m:02}-{d:02}"),
         _ => format!("{d}/{m}/{y}"),
@@ -440,7 +440,7 @@ pub(super) fn civil([y, m, d, h, min, s]: [i32; 6], locale: &str) -> String {
     } else {
         format!("{h:02}")
     };
-    let separator = if matches!(locale, "de" | "es" | "he" | "ne" | "ru") {
+    let separator = if matches!(locale, "de" | "es" | "he" | "ne" | "pt-BR" | "ru") {
         ", "
     } else {
         " "
@@ -520,6 +520,12 @@ fn civil_date_medium_ascii([y, m, d]: [i32; 3], locale: &str) -> String {
                 "डिसेम्बर"
             ][i]
         ),
+        ("pt-BR", Some(i)) => format!(
+            "{d} de {}. de {y}",
+            [
+                "jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"
+            ][i]
+        ),
         ("ru", Some(i)) => format!(
             "{d} {} {y} г.",
             [
@@ -563,7 +569,7 @@ pub(super) fn civil_medium([y, m, d, h, min]: [i32; 5], locale: &str) -> String 
     } else {
         format!("{h:02}")
     };
-    let separator = if matches!(locale, "de" | "es" | "fr" | "he" | "ne" | "ru") {
+    let separator = if matches!(locale, "de" | "es" | "fr" | "he" | "ne" | "pt-BR" | "ru") {
         ", "
     } else {
         " "
@@ -611,6 +617,7 @@ mod tests {
             ("de", "4.3.2026, 08:07:06"),
             ("es", "4/3/2026, 8:07:06"),
             ("fr", "04/03/2026 08:07:06"),
+            ("pt-BR", "04/03/2026, 08:07:06"),
             ("he", "4.3.2026, 8:07:06"),
             ("ja", "2026/3/4 8:07:06"),
             ("ne", "२०२६-०३-०४, ०८:०७:०६"),
@@ -629,6 +636,7 @@ mod tests {
             ("de", "04.03.2026, 08:07"),
             ("es", "4 mar 2026, 8:07"),
             ("fr", "4 mars 2026, 08:07"),
+            ("pt-BR", "4 de mar. de 2026, 08:07"),
             ("he", "4 במרץ 2026, 8:07"),
             ("ja", "2026/03/04 8:07"),
             ("ne", "२०२६ मार्च ४, ०८:०७"),
@@ -655,6 +663,7 @@ mod tests {
             ("de", "01.12.2026"),
             ("es", "1 dic 2026"),
             ("fr", "1 déc. 2026"),
+            ("pt-BR", "1 de dez. de 2026"),
             ("he", "1 בדצמ׳ 2026"),
             ("ja", "2026/12/01"),
             ("ne", "२०२६ डिसेम्बर १"),

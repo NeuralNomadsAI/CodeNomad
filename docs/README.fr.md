@@ -26,7 +26,7 @@
 - **🧩 Extensions de panneau JS/TS et SideCars** : installez des extensions dans le panneau droit, détachez des fenêtres flottantes et ouvrez vos outils web locaux ou distants comme SideCars.
 - **🔎 Aperçus navigateur pilotés par les agents** : WebView native intégrée sur Windows (WebView2), macOS (WKWebView), Linux (WebKitGTK 4.1 sur X11/XWayland) et Android WebView.
 - **🎙️ Dictée et voix en direct** : dictez vos prompts, écoutez les réponses et échangez en voix directe en local comme à distance.
-- **⌨️ Conçu pour s'adapter** : profils multi-fenêtres, palette de commandes, raccourcis configurables, 17 palettes claires/sombres et 10 langues d'interface (dont RTL).
+- **⌨️ Conçu pour s'adapter** : profils multi-fenêtres, palette de commandes, raccourcis configurables, 17 palettes claires/sombres et 11 langues d'interface (dont RTL).
 
 ---
 

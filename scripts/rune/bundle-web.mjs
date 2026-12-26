@@ -80,7 +80,7 @@ try {
   const catalogueRoot = path.join(root, 'crates/rune-theme-codenomad/assets/catalogues')
   const index = JSON.parse(await readFile(`${catalogueRoot}.json`, 'utf8'))
   const pairingKeys = JSON.parse(await readFile(new URL('./web-pair-keys.json', import.meta.url), 'utf8'))
-  assert.equal(index.locales.length, 10, 'Bundle must preserve all supported catalogues')
+  assert.equal(index.locales.length, 11, 'Bundle must preserve all supported catalogues')
   const messages = {}, pairing = {}, pushMessages = {}
   for (const locale of index.locales) {
     const catalogue = JSON.parse(await readFile(path.join(catalogueRoot, `${locale}.json`), 'utf8'))
