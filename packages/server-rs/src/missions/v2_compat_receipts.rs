@@ -48,6 +48,10 @@ pub(super) fn creation(opened: &OpenedWorkspace, request: &str) -> Option<(Value
 }
 
 pub(super) fn controlled(opened: &OpenedWorkspace, doc: &Value, receipt: &Value, ack_coordinator: Option<&str>) {
+    // Pausing a paused Mission changes nothing: the receipt that gave this revision stays.
+    if doc["revision"].as_u64() <= receipt["expectedRevision"].as_u64() {
+        return;
+    }
     let mut control = json!({
         "action": receipt["action"],
         "expectedRevision": receipt["expectedRevision"],

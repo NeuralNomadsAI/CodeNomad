@@ -875,6 +875,12 @@ async fn the_application_creates_controls_and_deletes_a_mission_of_the_server() 
     f.tick().await;
     assert_eq!(f.sends(), 1);
 
+    // Paused again, it shows the pause that counted.
+    let (status, again) = control("pause", &paused["mission"]["revision"]).await;
+    assert_eq!((status, &again["mission"]["revision"]), (Status::OK, &paused["mission"]["revision"]), "{again}");
+    let map = http(Method::GET, format!("/v3/{id}/map"), json!({})).await.1;
+    assert_eq!(map["control"]["expectedRevision"], mission["revision"], "{map}");
+
     // The interruption came from the pause: resuming must not stop on it.
     let (status, resumed) = control("resume", &paused["mission"]["revision"]).await;
     assert_eq!((status, &resumed["mission"]["runState"]), (Status::OK, &json!("running")), "{resumed}");
