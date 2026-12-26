@@ -202,7 +202,7 @@ For a different result, check the launch inputs in order:
 
 Before password-session admission, `packages/server-rs/src/auth/mod.rs` requires exactly one `Host`, `localhost:<port>` or `127.0.0.1:<port>` for the local listener. A supplied `Origin`, or the parsed `Referer` origin if Origin is absent, must equal `http://<Host>`; duplicate source headers fail. Local clients can omit both. A password cookie combined with `Sec-Fetch-Site: cross-site` or `same-site` is refused even when both source headers are absent. These source checks apply with `--dangerously-skip-auth`.
 
-The local gate rejects the forwarding and authority headers listed under [Admission](#admission), with `X-CodeNomad-Backend-Authority` reserved for `/api/backends/`. The `__codenomad_authority` query carrier is reserved for the relay's exact EventSource and live voice GET routes.
+The local gate rejects the forwarding and authority headers listed under [Admission](#admission), with `X-CodeNomad-Backend-Authority` reserved for `/api/backends/`. Only the [saved-profile relay](#saved-profile-relay) accepts the query form on its designated GET routes.
 
 A reverse proxy in front of loopback HTTP must enforce its own access boundary if it presents requests as local. A loopback `Host` with neither `Origin` nor `Referer` passes the local source check; with `--dangerously-skip-auth`, the backend also skips password authentication.
 
