@@ -47,9 +47,8 @@
     "mobileDetail": "CodeNomad を実行しているコンピューターとスマートフォンをペアリングします。"
   },
   "tour": {
-    "label": "CodeNomad 1.0 の無音プレビュー：並列サブエージェントによるミッション、モデルのブラインド比較、Git の差分、ワークスペース履歴の検索、プロジェクトタブ、カラーパレット",
-    "poster": "CodeNomad 1.0 のウィンドウ：ミッション、質問フォーム、差分、Git の変更、モデル比較",
-    "caption": "CodeNomad 1.x の 90 秒ツアー全編を YouTube で見る"
+    "label": "CodeNomad の無音デモ：ミッション、メッセージの絞り込み、Git の変更、Web プレビュー、設定、Android",
+    "poster": "CodeNomad に表示された Trailcast プロジェクトの会話とミッションのタスク一覧"
   },
   "funding": {
     "label": "スポンサー",

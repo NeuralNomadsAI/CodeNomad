@@ -29,12 +29,9 @@ const FUNDING_URLS = [
   /^https:\/\/github\.com\/sponsors\/(?=[A-Za-z0-9-]{1,39}$)[A-Za-z0-9](?:-?[A-Za-z0-9])*$/,
   /^https:\/\/ko-fi\.com\/[A-Za-z0-9_]{1,50}$/,
 ]
-// The home tour: a silent loop that plays only on wide screens without reduced motion; elsewhere
-// the poster image replaces it (help.css) and no video is downloaded.
+// The help tour is playable at every width. site.js enables autoplay on wide screens.
 const TOUR_VIDEO = resolve(root, "docs/screenshots/codenomad-tour.mp4")
 const TOUR_POSTER = resolve(root, "docs/screenshots/codenomad-tour-poster.jpg")
-export const TOUR_MEDIA = "(prefers-reduced-motion: no-preference) and (min-width: 721px)"
-export const TOUR_URL = "https://youtu.be/IGuOApJ6-Kc"
 // A paragraph holding nothing but one link to another help page is a call to action.
 const ACTION = /^<a href="[a-z0-9-]+\.html(?:#[a-z0-9-]+)?">[^<]+<\/a>$/
 const DIRECTIVE = /^\{\{([a-z0-9-]+)\}\}$/
@@ -105,7 +102,7 @@ export async function readChromeStrings(locales, directory = chrome) {
     ...["label", "clear", "empty", "noResults", "failure", "loading", "count"].map((key) => `search.${key}`),
     ...["label", "copied", "failure"].map((key) => `copyPage.${key}`),
     ...["published", "unavailable"].map((key) => `release.${key}`),
-    ...["label", "poster", "caption"].map((key) => `tour.${key}`),
+    "tour.label", "tour.poster",
     ...["label", "action"].map((key) => `funding.${key}`),
     ...CONCEPTS.flatMap((id) => [`concepts.${id}.name`, `concepts.${id}.text`]),
     ...Object.keys(strings.en.pages).map((page) => `pages.${page}`),
@@ -292,8 +289,7 @@ function renderMarkdown(markdown, file, media, report, { locale, page, strings, 
       block("mobile", "mobile.html", t.mobile, [detail(t.mobileDetail)]),
     ].join("")}</div>\n`
   }
-  // The poster doubles as an image for narrow screens, reduced motion and print, where the
-  // source's media condition fails, so no player without a video is ever shown.
+  // The separate poster image is for printing.
   const tourVideo = () => {
     const asset = (path) => {
       if (isFile(path)) return `../assets/media/${mediaName(media, realpathSync(path))}`
@@ -302,7 +298,7 @@ function renderMarkdown(markdown, file, media, report, { locale, page, strings, 
     }
     const video = asset(TOUR_VIDEO), poster = asset(TOUR_POSTER)
     const t = strings.tour
-    return `<figure class="tour"><video autoplay muted loop playsinline controls preload="metadata" width="1280" height="720" poster="${poster}" aria-label="${escape(t.label)}"><source src="${video}" type="video/mp4" media="${TOUR_MEDIA}"></video><img src="${poster}" alt="${escape(t.poster)}" width="1280" height="720"><figcaption><a href="${TOUR_URL}">${escape(t.caption)}</a></figcaption></figure>\n`
+    return `<figure class="tour"><video muted loop playsinline controls preload="none" width="1280" height="720" poster="${poster}" aria-label="${escape(t.label)}"><source src="${video}" type="video/mp4"></video><img src="${poster}" alt="${escape(t.poster)}" width="1280" height="720"></figure>\n`
   }
   // One outlined button per funding.json channel.
   const fundingList = () => {

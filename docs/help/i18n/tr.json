@@ -47,9 +47,8 @@
     "mobileDetail": "Telefonunuzu CodeNomad'ı çalıştıran bilgisayarla eşleştirin."
   },
   "tour": {
-    "label": "Sessiz CodeNomad 1.0 önizlemesi: paralel alt ajanlarla bir görev, modellerin kör karşılaştırması, bir Git farkı, çalışma alanı geçmişinde arama, proje sekmeleri ve renk paletleri",
-    "poster": "CodeNomad 1.0 pencereleri: görevler, soru formu, fark görünümü, Git değişiklikleri ve model karşılaştırması",
-    "caption": "CodeNomad 1.x için 90 saniyelik turun tamamını YouTube'da izleyin"
+    "label": "Sessiz CodeNomad tanıtımı: Görevler, mesaj filtreleri, Git değişiklikleri, web önizlemesi, ayarlar ve Android",
+    "poster": "CodeNomad'da Trailcast projesindeki bir konuşma ve Görevin adımları"
   },
   "funding": {
     "label": "Sponsor ol",
