@@ -749,6 +749,13 @@ async fn telegram_round_trip_delivers_and_mirrors_answer_with_no_open_projects()
     let tid = q1["result"]["thread"]["id"].as_str().unwrap().to_owned();
     let sent1 = h.tg.wait_sent_count(1).await;
     assert!(sent1[0].text.contains("Proceed?"));
+    // A reply to a message not recorded yet is refused.
+    let mid = q1["result"]["message"]["id"].as_str().unwrap();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    while !h.app.telegram.is_direct_message_mirrored(&tid, mid) {
+        assert!(tokio::time::Instant::now() < deadline);
+        tokio::task::yield_now().await;
+    }
 
     // 2. Human replies from Telegram -> reaches OpenCode once without opening a workspace.
     h.tg.push_update(json!({
