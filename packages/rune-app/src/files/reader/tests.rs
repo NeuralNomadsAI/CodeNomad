@@ -143,6 +143,56 @@ fn tab_suspension_and_disconnect_cancel_bodies_preserve_target_and_revalidate() 
 }
 
 #[test]
+fn video_reconnect_restores_position_and_mute_only_for_the_same_revision() {
+    platform::block_on(async {
+        let http = Http::new().await;
+        let mut reader = http.reader(Reads::default());
+        open(&mut reader, "clip.mp4");
+        http.respond_media("first").await;
+        poll(&mut reader, |r| !r.busy()).await;
+        // A refresh can replace the decoder without a connection change.
+        let player = &reader.video.as_ref().unwrap().player;
+        player.set_muted(true);
+        player.seek(8.0);
+        reader.reread();
+        reader.poll(reader.clock);
+        http.respond_media("first").await;
+        poll(&mut reader, |r| !r.busy()).await;
+        let player = &reader.video.as_ref().unwrap().player;
+        assert_eq!(player.time(), 8.0);
+        assert!(player.muted());
+        for (version, expected) in [("first", 12.0), ("replacement", 0.0)] {
+            let player = &reader.video.as_ref().unwrap().player;
+            player.set_muted(true);
+            player.seek(12.0);
+            reader.online(false);
+            assert!(reader.video.is_none());
+            reader.online(true);
+            reader.poll(reader.clock);
+            http.respond_media(version).await;
+            poll(&mut reader, |r| !r.busy()).await;
+            let restored = &reader.video.as_ref().unwrap().player;
+            assert!(!restored.is_playing());
+            assert_eq!(restored.time(), expected);
+            assert_eq!(restored.muted(), version == "first");
+        }
+        reader.video.as_ref().unwrap().player.seek(5.0);
+        reader.evict_preview();
+        assert!(reader.video.is_none());
+        reader.poll(reader.clock);
+        http.respond_media("replacement").await;
+        poll(&mut reader, |r| !r.busy()).await;
+        assert_eq!(reader.video.as_ref().unwrap().player.time(), 5.0);
+        reader.evict_preview();
+        reader.close();
+        open(&mut reader, "clip.mp4");
+        http.respond_media("replacement").await;
+        poll(&mut reader, |r| !r.busy()).await;
+        assert_eq!(reader.video.as_ref().unwrap().player.time(), 0.0);
+    });
+}
+
+#[test]
 fn queued_read_and_dropped_occurrence_cannot_dispatch_after_cancellation() {
     platform::block_on(async {
         let http = Http::new().await;

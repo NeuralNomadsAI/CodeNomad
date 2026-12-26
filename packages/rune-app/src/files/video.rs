@@ -1,6 +1,13 @@
 use codenomad_client::{Wake, files::MediaFile};
 use rune_media_av::{Player, PlayerState};
 
+// Keep only the viewing position across a lost connection, never its media URL or bytes.
+pub(super) struct Position {
+    version: String,
+    seconds: f64,
+    muted: bool,
+}
+
 pub(super) struct Video {
     pub player: Player,
     pub retained: usize,
@@ -11,7 +18,7 @@ pub(super) struct Video {
 }
 
 impl Video {
-    pub fn new(file: MediaFile, path: &str, wake: &Wake) -> Self {
+    pub fn new(file: MediaFile, path: &str, wake: &Wake, position: Option<Position>) -> Self {
         let version = file.version.clone();
         let retained = file.first.len();
         #[cfg(not(target_arch = "wasm32"))]
@@ -21,10 +28,15 @@ impl Video {
             let _ = path;
             Player::url(file.playback_url())
         };
-        // Opening a file only loads its poster. Play is an explicit user gesture.
-        player.set_muted(false);
+        // Opening or reconnecting loads a frame. Play is an explicit user gesture.
+        let resume = position.filter(|p| p.version == version);
         player.set_waker(wake.clone());
-        player.preload();
+        player.set_muted(resume.as_ref().is_some_and(|p| p.muted));
+        if let Some(p) = resume {
+            player.seek(p.seconds);
+        } else {
+            player.preload();
+        }
         Self {
             player,
             retained,
@@ -32,6 +44,14 @@ impl Video {
             observed: None,
             #[cfg(not(target_arch = "wasm32"))]
             cancel,
+        }
+    }
+
+    pub fn position(&self) -> Position {
+        Position {
+            version: self.version.clone(),
+            seconds: self.player.time(),
+            muted: self.player.muted(),
         }
     }
 

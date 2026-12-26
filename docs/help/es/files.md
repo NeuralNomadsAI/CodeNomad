@@ -47,7 +47,7 @@ Si mientras tanto el archivo cambió en disco, CodeNomad pregunta antes de sobre
 | Vídeo | Abre el archivo desde una respuesta o desde la lista de archivos. Pulsa **Reproducir**, arrastra el cursor o silencia el sonido. Los formatos compatibles dependen del dispositivo. |
 | Otro archivo binario | Sin vista previa. |
 
-Los vídeos se cargan durante la reproducción, incluso desde otro equipo. El límite para las demás vistas previas es de 5 MiB.
+Los vídeos se cargan durante la reproducción, incluso desde otro equipo. Si se corta la conexión y el vídeo no ha cambiado, se vuelve a abrir en pausa en el mismo punto. El límite para las demás vistas previas es de 5 MiB.
 
 ## Revisar y hacer commit de los cambios {#stage-commit}
 

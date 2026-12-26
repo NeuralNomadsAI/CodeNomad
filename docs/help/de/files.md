@@ -47,7 +47,7 @@ Hat sich die Datei inzwischen auf dem Datenträger geändert, fragt CodeNomad, b
 | Video | Öffnen Sie die Datei in einer Antwort oder in der Dateiliste. Wählen Sie **Abspielen**, verschieben Sie den Regler oder schalten Sie den Ton aus. Die unterstützten Formate hängen vom Gerät ab. |
 | Andere Binärdatei | Keine Vorschau. |
 
-Videos werden während der Wiedergabe geladen, auch von einem anderen Computer. Für andere Vorschauen gilt eine Grenze von 5 MiB.
+Videos werden während der Wiedergabe geladen, auch von einem anderen Computer. Nach einem Verbindungsabbruch öffnet sich das unveränderte Video pausiert an derselben Stelle. Für andere Vorschauen gilt eine Grenze von 5 MiB.
 
 ## Änderungen prüfen und committen {#stage-commit}
 
