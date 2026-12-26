@@ -10,9 +10,42 @@ use std::collections::HashMap;
 const PASSES: usize = 30;
 const PAST_RESULTS: usize = 50;
 
+/// What a list shows of a Mission: `document` also reads every step and result, which takes far longer.
+pub fn listed(store: &Store, mission: &Mission, canonical: &str) -> Result<Value> {
+    let mut listed = header(mission, &store.passes(&mission.id)?, canonical);
+    listed["taskCount"] = json!(store.plan_size(&mission.id, mission.plan)?);
+    listed["scheduled"] = json!(!store.calendar(&mission.id)?.is_empty());
+    Ok(listed)
+}
+
+fn header(mission: &Mission, passes: &[Pass], canonical: &str) -> Value {
+    let last = passes.last();
+    let runs = passes.iter().skip(passes.len().saturating_sub(PASSES));
+    let mut header = json!({
+        "id": mission.id,
+        "projectID": mission.project,
+        "projectCanonical": canonical,
+        "parentID": mission.parent,
+        "title": mission.title,
+        "objective": mission.objective,
+        "status": mission.status,
+        "launches": last.map_or(0, |pass| pass.number),
+        "runs": runs.map(run).collect::<Vec<_>>(),
+        "revision": mission.revision,
+        "updatedAt": mission.updated,
+    });
+    let open = last.filter(|pass| pass.ended.is_none());
+    let coordinator = mission.session.clone();
+    if let Some(session) = coordinator.or_else(|| open.map(|pass| session_id(&pass.id))) {
+        header["sessionID"] = json!(session);
+    }
+    header
+}
+
 /// `canonical` is the folder of the project, which the record does not hold.
 pub fn document(store: &Store, mission: &Mission, canonical: &str) -> Result<Value> {
     let passes = store.passes(&mission.id)?;
+    let mut document = header(mission, &passes, canonical);
     let last = passes.last();
     let open = last.filter(|pass| pass.ended.is_none());
     let attempts = match last {
@@ -35,53 +68,30 @@ pub fn document(store: &Store, mission: &Mission, canonical: &str) -> Result<Val
         }
         nodes.push(node);
     }
-    let coordinator = mission
-        .session
-        .clone()
-        .or_else(|| open.map(|pass| session_id(&pass.id)));
+    let coordinator = document["sessionID"].as_str();
     let past = store.past_attempts(&mission.id, &attempts, PAST_RESULTS)?;
     // Views join results to steps by key: one of an earlier launch must not land on the step of this one.
     let past = past.iter().map(|attempt| {
-        let mut report = report(attempt, coordinator.as_deref());
+        let mut report = report(attempt, coordinator);
         report["nodeKey"] = json!(format!("att_{}:{}", attempt.id, attempt.step));
         report
     });
     let settled = attempts
         .iter()
         .filter(|attempt| attempt.state != AttemptState::Running)
-        .map(|attempt| report(attempt, coordinator.as_deref()));
+        .map(|attempt| report(attempt, coordinator));
     let reports: Vec<_> = past.chain(settled).collect();
-    let runs: Vec<_> = passes
-        .iter()
-        .skip(passes.len().saturating_sub(PASSES))
-        .map(run)
-        .collect();
-    let mut document = json!({
-        "version": 3,
-        "id": mission.id,
-        "projectID": mission.project,
-        "projectCanonical": canonical,
-        "parentID": mission.parent,
-        "rootID": store.root(&mission.id)?,
-        "title": mission.title,
-        "objective": mission.objective,
-        "notes": mission.notes,
-        "template": mission.playbook,
-        "status": mission.status,
-        "profiles": mission.profiles,
-        "autoReport": mission.parent.is_some(),
-        "nodes": nodes,
-        "schedules": store.calendar(&mission.id)?.iter().map(schedule).collect::<Result<Vec<_>>>()?,
-        "launches": last.map_or(0, |pass| pass.number),
-        "runs": runs,
-        "reports": reports,
-        "revision": mission.revision,
-        "createdAt": mission.created,
-        "updatedAt": mission.updated,
-    });
-    if let Some(session) = coordinator {
-        document["sessionID"] = json!(session);
-    }
+    document["version"] = json!(3);
+    document["rootID"] = json!(store.root(&mission.id)?);
+    document["notes"] = json!(mission.notes);
+    document["template"] = json!(mission.playbook);
+    document["profiles"] = json!(mission.profiles);
+    document["autoReport"] = json!(mission.parent.is_some());
+    document["nodes"] = json!(nodes);
+    let calendar = store.calendar(&mission.id)?;
+    document["schedules"] = calendar.iter().map(schedule).collect::<Result<_>>()?;
+    document["reports"] = json!(reports);
+    document["createdAt"] = json!(mission.created);
     if let Some(summary) = last.and_then(|pass| pass.summary.as_ref()) {
         document["summary"] = json!(summary);
     }

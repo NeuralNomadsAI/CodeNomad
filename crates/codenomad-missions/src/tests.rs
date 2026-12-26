@@ -855,6 +855,12 @@ fn only_a_scheduled_pass_starts_the_plan_again() {
         let mission = store.mission(&mission.id).unwrap();
         let read = document(store, &mission, "/project").unwrap();
         let nodes = read["nodes"].as_array().unwrap();
+        let mut row = listed(store, &mission, "/project").unwrap();
+        assert_eq!(row["taskCount"].take(), nodes.len());
+        assert_eq!(row["scheduled"].take(), false);
+        for (field, value) in row.as_object().unwrap() {
+            assert_eq!(*value, read[field], "{field}");
+        }
         nodes
             .iter()
             .map(|node| node["status"].as_str().unwrap().to_owned())

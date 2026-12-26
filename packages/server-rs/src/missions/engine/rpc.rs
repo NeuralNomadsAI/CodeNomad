@@ -2,7 +2,7 @@
 use axum::http::{Method, StatusCode as Status};
 use codenomad_missions::{
     Edit, Mission, NewMission, Owed, PauseReason, Profiles, Rule, Store, Trigger, check, continue_text, document,
-    session_id,
+    listed, session_id,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -79,15 +79,14 @@ impl Request<'_> {
     async fn answer(&self, method: &str, input: Value) -> Reply {
         match method {
             "inventory" => self.inventory(&input).await,
-            // Whole: each page of an inventory builds every Mission again.
             "summaries" => {
-                let documents = self.documents().await?;
+                let mut missions = self.all(listed).await?;
                 // The newest first.
-                let missions: Vec<_> = documents.into_iter().rev().map(row).collect();
+                missions.reverse();
                 Ok(json!({ "missions": missions }))
             }
             "list" => {
-                let documents = self.documents().await?;
+                let documents = self.all(document).await?;
                 let missions: Vec<_> = documents
                     .iter()
                     .map(|mission| json!({ "mission": mission, "rollup": rollup(&mission["id"], &documents) }))
@@ -102,7 +101,7 @@ impl Request<'_> {
                 match method {
                     "document" => self.told(mission).await,
                     "get" => {
-                        let documents = self.documents().await?;
+                        let documents = self.all(document).await?;
                         let tree = tree(&mission.id, &documents);
                         Ok(json!({
                             "mission": self.read(mission.id.clone()).await?,
@@ -156,13 +155,17 @@ impl Request<'_> {
         self.with(move |store| document(store, &store.mission(&id)?, &canonical)).await
     }
 
-    async fn documents(&self) -> Result<Vec<Value>, Error> {
+    /// Every Mission of the project, the oldest first.
+    async fn all(
+        &self,
+        read: fn(&Store, &Mission, &str) -> codenomad_missions::Result<Value>,
+    ) -> Result<Vec<Value>, Error> {
         let (project, canonical, ours) =
             (self.opened.project.clone(), self.opened.canonical.clone(), ours(self.opened));
         self.with(move |store| {
             let missions = store.missions(&project)?;
             let missions = missions.iter().filter(|mission| ours(&mission.project, &mission.directory));
-            missions.map(|mission| document(store, mission, &canonical)).collect()
+            missions.map(|mission| read(store, mission, &canonical)).collect()
         })
         .await
     }
@@ -196,25 +199,40 @@ impl Request<'_> {
     }
 
     async fn inventory(&self, input: &Value) -> Reply {
+        use codenomad_missions::Status::{Completed, Failed, Stopped};
         let calendars = input["view"] == "calendars";
-        let mut documents = self.documents().await?;
-        documents.retain(|mission| {
-            input["missionID"].as_str().is_none_or(|id| mission["id"] == id)
-                && !(calendars
-                    && (mission["schedules"].as_array().is_none_or(Vec::is_empty)
-                        || matches!(mission["status"].as_str(), Some("completed" | "failed" | "stopped"))))
-        });
-        // The newest first.
-        documents.reverse();
-        let order: Vec<_> = documents.iter().map(|mission| json!([mission["id"], mission["revision"]])).collect();
+        let wanted = input["missionID"].as_str().map(str::to_owned);
         let offset = input["offset"].as_u64().unwrap_or(0) as usize;
-        let total = documents.len();
-        let missions: Vec<_> = documents.into_iter().skip(offset).take(PAGE).map(row).collect();
-        Ok(json!({
-            "order": crate::missions::v2_compat::utf16_digest(&json!(order).to_string()),
-            "total": total,
-            "missions": missions,
-        }))
+        let (project, canonical, ours) =
+            (self.opened.project.clone(), self.opened.canonical.clone(), ours(self.opened));
+        self.with(move |store| {
+            let mut missions = store.missions(&project)?;
+            missions.retain(|mission| {
+                ours(&mission.project, &mission.directory)
+                    && wanted.as_ref().is_none_or(|id| mission.id == *id)
+                    && !(calendars && matches!(mission.status, Completed | Failed | Stopped))
+            });
+            if calendars {
+                let mut scheduled = Vec::new();
+                for mission in missions {
+                    if !store.calendar(&mission.id)?.is_empty() {
+                        scheduled.push(mission);
+                    }
+                }
+                missions = scheduled;
+            }
+            // The newest first.
+            missions.reverse();
+            let order: Vec<_> = missions.iter().map(|mission| json!([mission.id, mission.revision])).collect();
+            let page = missions.iter().skip(offset).take(PAGE);
+            let page = page.map(|mission| Ok(row(document(store, mission, &canonical)?)));
+            Ok(json!({
+                "order": crate::missions::v2_compat::utf16_digest(&json!(order).to_string()),
+                "total": missions.len(),
+                "missions": page.collect::<codenomad_missions::Result<Vec<_>>>()?,
+            }))
+        })
+        .await
     }
 
     async fn create(&self, input: Create) -> Reply {
@@ -503,7 +521,7 @@ fn rollup(root: &Value, documents: &[Value]) -> Value {
     })
 }
 
-/// What a list shows: no body of a step, no report.
+/// What a page of the inventory shows: no body of a step, no report.
 fn row(mut mission: Value) -> Value {
     let nodes = mission["nodes"].as_array().map(Vec::as_slice).unwrap_or_default();
     let sessions: std::collections::HashSet<&str> =

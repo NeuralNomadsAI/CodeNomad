@@ -829,6 +829,18 @@ async fn the_application_creates_controls_and_deletes_a_mission_of_the_server() 
     assert_eq!(list["missions"].as_array().unwrap().len(), 1);
     assert_eq!(http(Method::GET, format!("/v3/{}", f.mission), json!({})).await.0, Status::NOT_FOUND);
 
+    // The lists show the newest first, and the calendars only the Missions that have one.
+    let planned = http(Method::POST, String::new(), json!({ "objective": "O" })).await.1["missionID"].clone();
+    let rule = json!({ "name": "D", "kind": "mission", "trigger": { "type": "cron", "cron": "0 4 * * *" } });
+    let path = format!("/{}", planned.as_str().unwrap());
+    http(Method::PATCH, path, json!({ "schedules": [rule] })).await;
+    let (_, list) = http(Method::GET, "/v3/summaries".into(), json!({})).await;
+    let rows: Vec<_> = list["missions"].as_array().unwrap().iter().map(|row| (&row["id"], &row["scheduled"])).collect();
+    assert_eq!(rows, [(&planned, &json!(true)), (&json!(id), &json!(false))], "{list}");
+    let (_, list) = http(Method::GET, "/calendars".into(), json!({})).await;
+    let shown: Vec<_> = list["calendars"].as_array().unwrap().iter().map(|row| &row["missionID"]).collect();
+    assert_eq!(shown, [&planned], "{list}");
+
     // Stopped before its conversation exists.
     let body = json!({ "objective": "O", "start": true, "requestId": "req-early" });
     let early = http(Method::POST, String::new(), body).await.1;

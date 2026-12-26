@@ -12,7 +12,7 @@ mod turn;
 
 pub use agent::{Action, act, tools};
 pub use calendar::{Rule, RuleKind, When};
-pub use document::document;
+pub use document::{document, listed};
 pub use model::{
     Attempt, AttemptState, Edit, Execution, Mission, Model, NewMission, Owed, Pass, PassOutcome,
     PauseReason, Profiles, Running, Settlement, Status, Step, StepKind, Trigger, Turn,
