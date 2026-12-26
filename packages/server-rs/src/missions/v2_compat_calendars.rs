@@ -361,7 +361,6 @@ pub(super) fn project_launch_when(schedules: &[Value], default_directory: Option
     let mut when = cron_items;
     when.extend(event_items);
     // An opaque policy makes the client display rules instead of launch.when.
-    // Only a decodable plan can carry a missing registration on its own.
     if !when.iter().all(criteria::decodable) {
         return None;
     }
@@ -494,89 +493,6 @@ fn project_last_state(
     Some(last)
 }
 
-fn valid_rule_trigger(trigger: &Value) -> bool {
-    match trigger["type"].as_str() {
-        Some("cron") => trigger["cron"].as_str().is_some_and(|s| !s.trim().is_empty()),
-        Some("every") => trigger["every"].as_str().is_some_and(|s| !s.trim().is_empty()),
-        Some("at") => trigger["at"].as_str().is_some_and(|s| !s.trim().is_empty()),
-        Some("event") => {
-            trigger["server"].as_str().is_some_and(|s| !s.trim().is_empty())
-                && trigger["event"].as_str().is_some_and(|s| !s.trim().is_empty())
-        }
-        _ => false,
-    }
-}
-
-fn spent_one_shot(schedule: &Value, now: i64) -> bool {
-    let trigger = &schedule["trigger"];
-    if trigger["type"] != "at" {
-        return false;
-    }
-    if schedule["lastTickAt"].is_number() {
-        return true;
-    }
-    // Relative deadlines belong to the plugin's private registration record.
-    let Some(at) = trigger["at"].as_str() else { return false };
-    if let Ok(instant) = at.parse::<jiff::Timestamp>() {
-        return instant.as_millisecond() <= now;
-    }
-    let Ok(local) = jiff::civil::DateTime::strptime("%Y-%m-%dT%H:%M", at)
-        .or_else(|_| jiff::civil::DateTime::strptime("%Y-%m-%dT%H:%M:%S%.f", at))
-    else {
-        return false;
-    };
-    let zone = trigger["tz"].as_str().unwrap_or("UTC");
-    if zone.starts_with(['+', '-']) && super::time_zone::valid(zone) {
-        return format!("{local}{zone}")
-            .parse::<jiff::Timestamp>()
-            .is_ok_and(|instant| instant.as_millisecond() <= now);
-    }
-    super::time_zone::parse(zone)
-        .and_then(|tz| {
-            // Match the engine's forward shift across DST gaps and later occurrence across folds.
-            tz.to_ambiguous_timestamp(local).later().ok()
-        })
-        .is_some_and(|instant| instant.as_millisecond() <= now)
-}
-
-#[test]
-fn one_shot_in_the_spring_gap_expires_at_the_shifted_local_minute() {
-    let schedule = json!({"trigger":{"type":"at","at":"2026-03-29T02:30","tz":"Europe/Paris"}});
-    let due = "2026-03-29T01:30:00Z".parse::<jiff::Timestamp>().unwrap().as_millisecond();
-    assert!(!spent_one_shot(&schedule, due - 1));
-    assert!(spent_one_shot(&schedule, due));
-}
-
-#[test]
-fn one_shot_expiration_respects_the_calendar_time_zone() {
-    let now = "2026-12-24T09:00:00Z".parse::<jiff::Timestamp>().unwrap().as_millisecond();
-    for (tz, spent) in [("Asia/Tokyo", true), ("America/New_York", false), ("+01:00", true), ("-01:00", false)] {
-        let schedule = json!({"trigger":{"type":"at","at":"2026-12-24T09:30","tz":tz}});
-        assert_eq!(spent_one_shot(&schedule, now), spent, "{tz}");
-    }
-}
-
-fn failed_registration(schedule: &Value, now: i64) -> bool {
-    schedule["enabled"] == true
-        && schedule.get("automationID").is_none()
-        && schedule["lastOutcome"] == "failed"
-        && matches!(schedule["trigger"]["type"].as_str(), Some("cron" | "every" | "at"))
-        && !spent_one_shot(schedule, now)
-}
-
-fn partial_calendar(doc: &Value, now: i64) -> bool {
-    matches!(doc["status"].as_str(), Some("idle" | "running"))
-        && doc["schedules"].as_array().is_some_and(|schedules| schedules.iter().any(|s| failed_registration(s, now)))
-}
-
-// Mutation receipts cover the requested plan, including rows omitted from display.
-pub(super) fn incomplete_registration(doc: &Value, now: i64) -> bool {
-    partial_calendar(doc, now)
-        || doc["schedules"]
-            .as_array()
-            .is_some_and(|rules| rules.iter().any(|s| s["enabled"] == true && !valid_rule_trigger(&s["trigger"])))
-}
-
 pub(super) fn project_calendar_view(doc: &Value, automations: &HashMap<String, AutomationLive>) -> Option<Value> {
     if matches!(doc["status"].as_str(), Some("completed" | "failed" | "stopped")) {
         return None;
@@ -597,39 +513,17 @@ pub(super) fn project_calendar_view(doc: &Value, automations: &HashMap<String, A
     let default_dir = doc["projectCanonical"].as_str().map(str::trim).filter(|s| !s.is_empty());
     let launch_when = project_launch_when(schedules, default_dir);
 
-    let now = jiff::Timestamp::now().as_millisecond();
-    let partial = partial_calendar(doc, now);
-    // launch.when can stand in for failed triggers only if the client still receives a nonempty rule list.
-    let omit_failed = partial && launch_when.is_some() && schedules.iter().any(|s| !failed_registration(s, now));
-    let mut seen_rule_ids: HashSet<String> = HashSet::new();
     let mut rules = Vec::with_capacity(schedules.len());
     for (index, sched) in schedules.iter().enumerate() {
         let trigger = &sched["trigger"];
-        let failed = partial && failed_registration(sched, now);
-        let pending = sched.get("automationID").is_none()
-            && (paused
-                || doc["status"] == "draft"
-                || sched["enabled"] == false
-                || spent_one_shot(sched, now)
-                || failed);
-        let displayable = valid_rule_trigger(trigger);
-        let automation_id = if pending {
-            if !displayable || failed && omit_failed {
-                continue;
-            }
-            Some(format!("pending:{index}"))
-        } else {
-            if !displayable {
-                return None;
-            }
-            sched["automationID"].as_str().filter(|s| valid_id(s, 240)).map(str::to_owned)
-        };
-        if let Some(id) = &automation_id
-            && !seen_rule_ids.insert(id.clone())
-        {
-            return None;
+        // A disabled rule is saved unchecked, and clients refuse a blank trigger. Its type names its field.
+        let value = &trigger[trigger["type"].as_str().unwrap_or_default()];
+        if value.as_str().is_none_or(|s| s.trim().is_empty()) {
+            continue;
         }
-        let live = sched["automationID"].as_str().and_then(|id| automations.get(id));
+        // A rule with no launch left has no automation.
+        let automation_id = sched["automationID"].as_str().map_or_else(|| format!("pending:{index}"), str::to_owned);
+        let live = automations.get(&automation_id);
         let tz = trigger["tz"]
             .as_str()
             .map(str::trim)

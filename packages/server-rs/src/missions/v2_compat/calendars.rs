@@ -3,14 +3,12 @@
 //! `packages/rune-app/src/missions/{calendars,lifecycle}/`, and `packages/server-rs/src/previews/backend/relay.rs`.
 use super::super::engine;
 use super::super::inventory;
-use super::super::v2_compat_calendars::{calendar_view_id, incomplete_registration, project_calendar_view};
+use super::super::v2_compat_calendars::{calendar_view_id, project_calendar_view};
 use super::super::v3_rpc::{OpenedWorkspace, acquire_slot, call_opened_rpc, call_rpc, valid_id};
 use super::actions::dispatch_control;
 use super::calendar_schedules::{CalendarSchedulesUpdate, extract_calendar_schedules};
 use super::projection::normalize_template;
-use super::{
-    JS_MAX, conflict, document_revision, ensure_affected, ensure_owned, expected_revision, receipts, truncate_utf16,
-};
+use super::{conflict, document_revision, expected_revision, receipts, truncate_utf16};
 use crate::{Error, Shared};
 use axum::{
     Json,
@@ -75,8 +73,8 @@ fn calendar_unavailable() -> Error {
     )
 }
 
-async fn list_calendars_response(app: &Shared, wid: &str, confirm: Option<&Value>) -> Result<Json<Value>, Error> {
-    calendar_window(app, wid, 0, None, None, confirm).await
+async fn list_calendars_response(app: &Shared, wid: &str) -> Result<Json<Value>, Error> {
+    calendar_window(app, wid, 0, None, None).await
 }
 
 async fn calendar_window(
@@ -85,14 +83,7 @@ async fn calendar_window(
     offset: usize,
     expected_order: Option<&str>,
     mission: Option<&str>,
-    confirm: Option<&Value>,
 ) -> Result<Json<Value>, Error> {
-    // A readable partial calendar cannot acknowledge creation, edits or Resume.
-    // Check the mutation itself even when its row is outside the first page.
-    let now = jiff::Timestamp::now().as_millisecond();
-    if confirm.is_some_and(|target| incomplete_registration(target, now)) {
-        return Err(calendar_unavailable());
-    }
     let (opened, page) = inventory::read(app, wid, "calendars", offset, mission).await?;
     if (offset > 0 && offset >= page.total) || expected_order.is_some_and(|order| order != page.order) {
         return Err(calendar_unavailable());
@@ -105,13 +96,7 @@ async fn calendar_window(
     // Launch criteria can expand during projection. Reserve room for the window and array delimiters.
     let mut bytes = 1024;
     for doc in &page.missions {
-        if confirm.is_some_and(|target| target["id"] == doc["id"]) && incomplete_registration(doc, now) {
-            return Err(calendar_unavailable());
-        }
         let view = project_calendar_view(doc, &automations).ok_or_else(calendar_unavailable)?;
-        if view["rules"].as_array().into_iter().flatten().any(|rule| rule["automationID"].is_null()) {
-            return Err(calendar_unavailable());
-        }
         bytes += view.to_string().len() + 1;
         if bytes > 4 * 1024 * 1024 {
             if calendars.is_empty() {
@@ -152,7 +137,7 @@ pub(super) async fn calendars_list(
     if (offset > 0) != order.is_some() || offset > 0 && mission.is_some() {
         return Err(invalid());
     }
-    let result = calendar_window(&app, &wid, offset, order, mission.as_deref(), None).await?;
+    let result = calendar_window(&app, &wid, offset, order, mission.as_deref()).await?;
     Ok(([("cache-control", "no-store")], result).into_response())
 }
 
@@ -217,20 +202,9 @@ async fn pause_created_calendar_if_requested(app: &Shared, wid: &str, raw: &Valu
     if raw.get("paused").and_then(Value::as_bool) != Some(true) {
         return Ok(());
     }
-    let Some(mission_id) = doc["id"].as_str().filter(|s| valid_id(s, 240)) else {
-        return Ok(());
-    };
-    let (opened, out) = call_rpc(
-        app,
-        wid,
-        "control",
-        json!({ "missionID": mission_id, "action": "pause", "graceful": true, "expectedRevision": doc["revision"] }),
-        true,
-    )
-    .await?;
-    if let Some(mission) = out.get("mission").filter(|v| v.is_object()) {
-        ensure_owned(&opened, mission)?;
-    }
+    let input =
+        json!({ "missionID": doc["id"], "action": "pause", "graceful": true, "expectedRevision": doc["revision"] });
+    call_rpc(app, wid, "control", input, true).await?;
     Ok(())
 }
 
@@ -240,10 +214,9 @@ pub(super) async fn calendars_create(
     Json(raw): Json<Value>,
 ) -> Result<Json<Value>, Error> {
     let input = build_calendar_create_input(&raw, None)?;
-    let (opened, doc) = call_rpc(&app, &wid, "create", input, true).await?;
-    ensure_owned(&opened, &doc)?;
+    let (_, doc) = call_rpc(&app, &wid, "create", input, true).await?;
     pause_created_calendar_if_requested(&app, &wid, &raw, &doc).await?;
-    list_calendars_response(&app, &wid, Some(&doc)).await
+    list_calendars_response(&app, &wid).await
 }
 
 pub(super) fn build_calendar_save_input(
@@ -323,26 +296,22 @@ pub(super) async fn calendars_save(
     }
     let existing = resolve_calendar_mission(&app, &wid, &calendar_id, None).await?;
     let plan = plan_calendar_save(&calendar_id, &raw, existing.as_ref().map(|(_, id, doc)| (id.as_str(), doc)))?;
-    let saved = match plan {
-        CalendarSavePlan::Noop => existing.map(|(_, _, doc)| doc),
+    match plan {
+        CalendarSavePlan::Noop => {}
         CalendarSavePlan::Update(mut input) => {
             // The plan reuses rule identities from this inventory snapshot.
             let (opened, _, before) = existing.ok_or_else(calendar_missing)?;
             input["expectedRevision"] = json!(document_revision(&before)?);
             input["compact"] = json!(true);
             let _slot = acquire_slot(&app.mission_control_slot).await?;
-            let doc = call_opened_rpc(&app, &wid, &opened, "update", input, true).await?;
-            ensure_owned(&opened, &doc)?;
-            Some(doc)
+            call_opened_rpc(&app, &wid, &opened, "update", input, true).await?;
         }
         CalendarSavePlan::Create(create_input) => {
-            let (opened, doc) = call_rpc(&app, &wid, "create", create_input, true).await?;
-            ensure_owned(&opened, &doc)?;
+            let (_, doc) = call_rpc(&app, &wid, "create", create_input, true).await?;
             pause_created_calendar_if_requested(&app, &wid, &raw, &doc).await?;
-            Some(doc)
         }
-    };
-    list_calendars_response(&app, &wid, saved.as_ref()).await
+    }
+    list_calendars_response(&app, &wid).await
 }
 
 pub(super) async fn calendars_delete(
@@ -355,8 +324,9 @@ pub(super) async fn calendars_delete(
     let slot = acquire_slot(&app.mission_control_slot).await?;
     let (opened, mission_id, before) =
         resolve_calendar_mission(&app, &wid, &calendar_id, None).await?.ok_or_else(calendar_missing)?;
-    let expected = document_revision(&before)?;
-    let mut input = json!({ "missionID": mission_id, "expectedRevision": expected, "schedules": [], "compact": true });
+    let mut input = json!({
+        "missionID": mission_id, "expectedRevision": document_revision(&before)?, "schedules": [], "compact": true,
+    });
     // Keep the branch suspended until the revision-bound Stop. A manual
     // conversion instead releases the branch when it removes the rules.
     let stop = before["status"] == "paused"
@@ -365,23 +335,11 @@ pub(super) async fn calendars_delete(
         input["scheduleEnabled"] = json!(false);
     }
     let doc = call_opened_rpc(&app, &wid, &opened, "update", input, true).await?;
-    ensure_owned(&opened, &doc)?;
-    if doc["id"] != mission_id
-        || !doc["revision"].as_u64().is_some_and(|r| r > expected && r <= JS_MAX)
-        || !doc["schedules"].as_array().is_some_and(Vec::is_empty)
-    {
-        return Err(calendar_unavailable());
-    }
     if stop {
-        if doc["status"] != "paused"
-            || !doc["runs"].as_array().is_some_and(|runs| runs.iter().all(|run| run["status"] != "running"))
-        {
-            return Err(calendar_unavailable());
-        }
         dispatch_control(&app, &wid, &opened, &doc, "stop", false).await?;
     }
     drop(slot);
-    list_calendars_response(&app, &wid, None).await
+    list_calendars_response(&app, &wid).await
 }
 
 fn calendar_condition(body: &[u8]) -> Result<Option<(String, u64)>, Error> {
@@ -408,7 +366,7 @@ pub(super) async fn calendars_action(
         return Err(calendar_invalid_input("Invalid calendar action"));
     }
     let condition = calendar_condition(&body)?;
-    let _slot = acquire_slot(&app.mission_control_slot).await?;
+    let slot = acquire_slot(&app.mission_control_slot).await?;
     let bound = condition.as_ref().map(|(id, _)| id.as_str());
     let (opened, mission_id, before) = resolve_calendar_mission(&app, &wid, &calendar_id, bound)
         .await?
@@ -418,33 +376,15 @@ pub(super) async fn calendars_action(
     {
         return Err(conflict("revision-conflict"));
     }
-    let confirmation = if action == "pause" {
-        let out = dispatch_control(&app, &wid, &opened, &before, "pause", true).await?;
+    let pausing = action == "pause";
+    let out = dispatch_control(&app, &wid, &opened, &before, &action, pausing).await?;
+    if pausing {
         let pause = json!({ "action": "pause", "graceful": true, "expectedRevision": before["revision"] });
         receipts::controlled(&opened, &out["mission"], &pause, None);
-        None
-    } else {
-        let input = json!({ "missionID": mission_id, "action": action, "expectedRevision": before["revision"], "compact": true });
-        let out = call_opened_rpc(&app, &wid, &opened, "control", input, true).await?;
-        let resumed = &out["mission"];
-        ensure_owned(&opened, resumed)?;
-        ensure_affected(&out, &mission_id)?;
-        // The Mission step can already have resumed the pass at this revision.
-        if resumed["id"] != mission_id || !matches!(resumed["status"].as_str(), Some("running" | "idle")) {
-            return Err(calendar_unavailable());
-        }
-        Some(out)
-    };
-    drop(_slot);
-    let confirm = confirmation.as_ref().map(|out| &out["mission"]);
-    let target = calendar_window(&app, &wid, 0, None, Some(&mission_id), confirm).await?;
-    if !target["calendars"].as_array().is_some_and(|rows| {
-        rows.iter().any(|row| row["missionID"] == mission_id && row["paused"] == (action == "pause"))
-    }) {
-        return Err(calendar_unavailable());
     }
+    drop(slot);
     if condition.is_some() {
-        return Ok(target);
+        return calendar_window(&app, &wid, 0, None, Some(&mission_id)).await;
     }
-    list_calendars_response(&app, &wid, confirm).await
+    list_calendars_response(&app, &wid).await
 }

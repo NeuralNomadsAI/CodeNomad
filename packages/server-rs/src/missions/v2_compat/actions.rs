@@ -8,8 +8,8 @@ use super::calendar_schedules::{CalendarSchedulesUpdate, extract_calendar_schedu
 use super::calendars::calendar_invalid_input;
 use super::projection::{coordinator_session_id, project_created_mission, project_summary};
 use super::{
-    JS_MAX, conflict, document_revision, ensure_affected, ensure_owned, expected_revision, read_document, read_target,
-    receipts, request_id, utf16_digest,
+    JS_MAX, conflict, document_revision, ensure_owned, expected_revision, read_document, read_target, receipts,
+    request_id, utf16_digest,
 };
 use crate::{App, Error, Shared, error};
 use axum::{
@@ -68,9 +68,6 @@ pub(super) async fn create(
         return Ok(Json(response));
     }
     let doc = call_opened_rpc(&app, &wid, &opened, "create", input, true).await?;
-    if !opened.owns_doc(&doc) {
-        return Err(error(Status::BAD_GATEWAY, "Mission ownership mismatch"));
-    }
     let response = build_create_response(&doc, &opened.project, &opened.canonical, &opened.dir);
     if let Some(id) = request_id {
         receipts::created(&opened, id, &digest, response.clone());
@@ -182,7 +179,6 @@ pub(super) async fn delete_mission(
         "deleteManagedSessions": managed, "deleteSessions": false,
     });
     let out = call_opened_rpc(&app, &wid, &opened, "delete", input, true).await?;
-    ensure_affected(&out, &mission_id)?;
     Ok(Json(json!({ "deleted": true, "affectedIDs": out["affectedIDs"] })))
 }
 
@@ -254,26 +250,7 @@ pub(super) async fn dispatch_control(
     if graceful {
         input["graceful"] = json!(true);
     }
-    let out = call_opened_rpc(app, wid, opened, "control", input, true).await?;
-    ensure_affected(&out, id)?;
-    let doc = &out["mission"];
-    ensure_owned(opened, doc)?;
-    let applied = match action {
-        "pause" => doc["status"] == "paused",
-        "stop" => doc["status"] == "stopped",
-        "start" => receipts::started_pass(before, doc),
-        "resume" => receipts::resumed_pass(before, doc),
-        _ => false,
-    };
-    if !applied
-        || doc["id"] != id
-        // One stopped before its conversation was created has none.
-        || before["sessionID"].is_string() && doc["sessionID"].is_string() && doc["sessionID"] != before["sessionID"]
-        || !doc["revision"].as_u64().is_some_and(|r| r > revision && r <= JS_MAX)
-    {
-        return Err(error(Status::BAD_GATEWAY, "Mission control unconfirmed"));
-    }
-    Ok(out)
+    call_opened_rpc(app, wid, opened, "control", input, true).await
 }
 
 pub(super) async fn control(
