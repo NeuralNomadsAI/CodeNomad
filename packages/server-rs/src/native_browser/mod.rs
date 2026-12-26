@@ -22,7 +22,7 @@ use tokio::{sync::watch, task::JoinSet, time::Instant};
 use tokio_util::sync::{CancellationToken, DropGuard};
 use uuid::Uuid;
 
-use crate::{Error, Shared, auth_types::BrowserHoldCaller, error, host::native_parent, opencode::Endpoint};
+use crate::{Error, Shared, auth_types::BrowserHoldCaller, error, opencode::Endpoint};
 
 pub(crate) const CONTROL_EVENT: &str = "rpc.experimental.browser.control";
 const HOLD: Duration = Duration::from_secs(45);
@@ -48,8 +48,6 @@ pub(crate) struct Holds {
     viewed: tokio::sync::Notify,
     /// The tab each conversation was last written to from.
     pub(crate) last_tabs: crate::last_tab::LastTabs,
-    #[cfg(test)]
-    fixture_host: std::sync::atomic::AtomicBool,
 }
 
 #[derive(Default)]
@@ -76,14 +74,12 @@ struct Hold {
     replaced: bool,
     /// The window runs on this computer.
     local: bool,
-    channel: Option<Arc<channel::Window>>,
+    channel: Arc<channel::Window>,
 }
 
 impl Drop for Hold {
     fn drop(&mut self) {
-        if let Some(channel) = &self.channel {
-            channel.retire();
-        }
+        self.channel.retire();
     }
 }
 
@@ -175,7 +171,7 @@ impl Registry {
         }
     }
 
-    fn put(&mut self, id: Uuid, body: Target, now: Instant, rune: bool) -> Result<bool, &'static str> {
+    fn put(&mut self, id: Uuid, body: Target, now: Instant) -> Result<bool, &'static str> {
         if self.closed {
             return Err(UNAVAILABLE);
         }
@@ -183,13 +179,12 @@ impl Registry {
         if let Some(previous) = self.views.get_mut(&id)
             && previous.session == body.session_id
             && previous.workspace == body.workspace_id
-            && previous.channel.is_some() == rune
         {
             previous.expires = now + HOLD;
             previous.idle = body.idle;
             previous.local = body.local;
-            if let (Some(channel), Some(has_preview)) = (&previous.channel, body.has_preview) {
-                channel.renew_preview(has_preview);
+            if let Some(has_preview) = body.has_preview {
+                previous.channel.renew_preview(has_preview);
             }
             if !body.idle {
                 self.lasting.entry(body.session_id).or_default();
@@ -208,19 +203,21 @@ impl Registry {
             && !replaces_session
             && !self.evict()
         {
-            let victim =
-                self.views
-                    .values()
-                    .filter(|hold| !body.idle && hold.idle)
-                    .filter(|candidate| {
-                        self.sessions.contains_key(&candidate.session)
-                            && self.views.values().filter(|hold| hold.session == candidate.session).all(|hold| {
-                                hold.idle && hold.channel.as_ref().is_some_and(|window| window.can_preempt())
-                            })
-                    })
-                    .min_by_key(|hold| hold.sequence)
-                    .map(|hold| hold.session.clone())
-                    .ok_or("Too many attached browser sessions")?;
+            let victim = self
+                .views
+                .values()
+                .filter(|hold| !body.idle && hold.idle)
+                .filter(|candidate| {
+                    self.sessions.contains_key(&candidate.session)
+                        && self
+                            .views
+                            .values()
+                            .filter(|hold| hold.session == candidate.session)
+                            .all(|hold| hold.idle && hold.channel.can_preempt())
+                })
+                .min_by_key(|hold| hold.sequence)
+                .map(|hold| hold.session.clone())
+                .ok_or("Too many attached browser sessions")?;
             self.views.retain(|_, hold| hold.session != victim);
             self.lasting.remove(&victim);
             self.sync(now);
@@ -229,6 +226,8 @@ impl Registry {
         if !body.idle {
             self.lasting.entry(body.session_id.clone()).or_default();
         }
+        let channel = Arc::new(channel::Window::default());
+        channel.renew_preview(body.has_preview.unwrap_or(false));
         self.views.insert(
             id,
             Hold {
@@ -239,11 +238,7 @@ impl Registry {
                 idle: body.idle,
                 replaced: false,
                 local: body.local,
-                channel: rune.then(|| {
-                    let channel = Arc::new(channel::Window::default());
-                    channel.renew_preview(body.has_preview.unwrap_or(false));
-                    channel
-                }),
+                channel,
             },
         );
         Ok(true)
@@ -251,11 +246,11 @@ impl Registry {
 }
 
 impl Holds {
-    fn acquire(&self, app: &Shared, id: Uuid, body: Target, rune: bool) -> Result<(), &'static str> {
+    fn acquire(&self, app: &Shared, id: Uuid, body: Target) -> Result<(), &'static str> {
         let mut registry = self.registry.lock().unwrap();
         let now = Instant::now();
         let session = body.session_id.clone();
-        let attach = registry.put(id, body, now, rune)?;
+        let attach = registry.put(id, body, now)?;
         if attach && !registry.sessions.contains_key(&session) {
             for hold in registry.views.values_mut().filter(|hold| hold.session == session) {
                 hold.replaced = false;
@@ -315,8 +310,7 @@ impl Holds {
     fn channel(&self, id: Uuid) -> Option<Arc<channel::Window>> {
         let registry = self.registry.lock().unwrap();
         let hold = registry.views.get(&id)?;
-        (hold.expires > Instant::now()).then_some(())?;
-        hold.channel.clone()
+        (hold.expires > Instant::now()).then(|| hold.channel.clone())
     }
 
     /// The page this computer's application shows for `session`, if it has one.
@@ -330,7 +324,7 @@ impl Holds {
                 .filter(|hold| hold.expires > now && hold.local && hold.session == session)
                 .collect();
             held.sort_unstable_by_key(|hold| std::cmp::Reverse(hold.sequence));
-            held.into_iter().filter_map(|hold| Some((hold.workspace.clone(), hold.channel.clone()?))).collect()
+            held.into_iter().map(|hold| (hold.workspace.clone(), hold.channel.clone())).collect()
         };
         let deadline = Instant::now() + PAGE_WAIT;
         for (workspace, window) in windows {
@@ -356,7 +350,7 @@ impl Holds {
     }
 
     /// The session's windows, the latest first.
-    fn windows(&self, session: &str, owners: &[String]) -> (Vec<Candidate>, bool) {
+    fn windows(&self, session: &str, owners: &[String]) -> Vec<Candidate> {
         let now = Instant::now();
         let registry = self.registry.lock().unwrap();
         let mut candidates: Vec<_> = registry
@@ -365,15 +359,13 @@ impl Holds {
             .filter(|(_, hold)| hold.expires > now && hold.session == session && owners.contains(&hold.workspace))
             .collect();
         candidates.sort_unstable_by_key(|(_, hold)| std::cmp::Reverse(hold.sequence));
-        let legacy = candidates.iter().any(|(_, hold)| hold.channel.is_none());
-        let windows = candidates
+        candidates
             .into_iter()
-            .filter_map(|(id, hold)| {
+            .map(|(id, hold)| {
                 let workspace = hold.workspace.clone();
-                Some(Candidate { id: *id, local: hold.local, workspace, window: hold.channel.clone()? })
+                Candidate { id: *id, local: hold.local, workspace, window: hold.channel.clone() }
             })
-            .collect();
-        (windows, legacy)
+            .collect()
     }
 
     fn release(&self, id: Uuid) {
@@ -473,11 +465,6 @@ async fn acquire(
     payload: Result<Json<Target>, JsonRejection>,
 ) -> Result<Status, Error> {
     let caller = admitted(caller)?;
-    let rune = headers.get(channel::HEADER).is_some_and(|header| header == "1");
-    // Without a window of its own, a hold is served by this host's: a local view's privilege.
-    if !caller.local && !rune {
-        return Err(local_only());
-    }
     let id = hold_id(&id)?;
     let Json(mut body) = payload
         .ok()
@@ -485,14 +472,12 @@ async fn acquire(
             [&body.workspace_id, &body.session_id].into_iter().all(|id| (1..=256).contains(&id.encode_utf16().count()))
         })
         .ok_or_else(|| error(Status::BAD_REQUEST, "Invalid browser hold"))?;
-    let available = rune || native_parent::available() && !crate::config::native_browser_automation_unavailable();
-    #[cfg(test)]
-    let available = available || app.native_browser.fixture_host.load(std::sync::atomic::Ordering::Relaxed);
-    if !available {
+    // A hold is served by the window that takes it, over its own channel.
+    if headers.get(channel::HEADER).is_none_or(|header| header != "1") {
         return Err(error(Status::CONFLICT, UNAVAILABLE));
     }
     body.local = caller.local;
-    app.native_browser.acquire(&app, id, body, rune).map_err(|why| error(Status::CONFLICT, why))?;
+    app.native_browser.acquire(&app, id, body).map_err(|why| error(Status::CONFLICT, why))?;
     Ok(Status::NO_CONTENT)
 }
 

@@ -210,6 +210,11 @@ pauses the watchdog. A reconnect revalidates authoritative data
 (`packages/server-rs/src/events/mod.rs`,
 `crates/codenomad-client/src/stream/staleness.rs`).
 
+When the stream reopens, the conversation reads its worktree inventory
+(`packages/rune-app/src/git/lifecycle.rs`) and model list again. The model list
+follows the session read; if that one fails, the next successful one reads the
+list, once (`packages/rune-app/src/agent/session.rs`).
+
 ## Initial session hydration
 
 Rune resolves the selected conversation and its placement independently of

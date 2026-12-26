@@ -29,8 +29,7 @@ const env = await privateEnvironment(profile)
 const config = path.join(profile, 'config/config.yaml')
 const blockedCli = path.join(profile, 'disabled-opencode-cli.exe')
 await writeFile(config, JSON.stringify({server: {opencodeBinary: blockedCli}}, null, 2))
-Object.assign(env, {CLI_CONFIG: config, CODENOMAD_PROFILE: 'trial-rune-web', CODENOMAD_UPDATE_CHANNEL: 'trial-rune-web',
-  CODENOMAD_NATIVE_BROWSER_AUTOMATION: '0'})
+Object.assign(env, {CLI_CONFIG: config, CODENOMAD_PROFILE: 'trial-rune-web', CODENOMAD_UPDATE_CHANNEL: 'trial-rune-web'})
 assert(!Object.keys(env).some(key => /^CNRS_|^OPENCODE_/i.test(key)), 'Fixture must not inherit upstream discovery or credentials')
 await assert.rejects(access(blockedCli), {code: 'ENOENT'})
 const args = ['serve', '--host', '127.0.0.1', '--http', 'true', '--https', 'false', '--http-port', '0',

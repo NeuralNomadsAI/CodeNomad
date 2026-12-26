@@ -153,6 +153,21 @@ impl Window {
     }
 }
 
+#[cfg(test)]
+impl Window {
+    /// Answers every request with `host`, as the application does over its channel.
+    pub(super) async fn serve(&self, host: impl Fn(&str, &Value) -> Result<Value, String>) {
+        while !self.ended.is_cancelled() {
+            let Some(request) = self.next().await else { continue };
+            let reply = match host(request["method"].as_str().unwrap(), &request["params"]) {
+                Ok(value) => Reply::Ok { value },
+                Err(message) => Reply::Error { message },
+            };
+            self.answer(request["id"].as_str().unwrap().parse().unwrap(), reply);
+        }
+    }
+}
+
 struct Remove<'a>(&'a Window, Uuid);
 impl Drop for Remove<'_> {
     fn drop(&mut self) {

@@ -9,6 +9,14 @@ fn target(workspace: &str, session: &str) -> Target {
     Target { workspace_id: workspace.into(), session_id: session.into(), idle: false, has_preview: None, local: true }
 }
 
+/// Holds a window for `target`'s conversation, which answers as `host` says.
+fn window(holds: &Holds, target: Target, host: impl Fn(&str, &Value) -> Result<Value, String> + Send + 'static) {
+    let id = Uuid::new_v4();
+    holds.registry.lock().unwrap().put(id, target, Instant::now()).unwrap();
+    let window = holds.channel(id).unwrap();
+    tokio::spawn(async move { window.serve(host).await });
+}
+
 fn app(dir: &std::path::Path, port: u16, native: std::net::SocketAddr) -> Shared {
     let auth = crate::auth::Auth::new(crate::auth::Settings {
         username: "fixture".into(),

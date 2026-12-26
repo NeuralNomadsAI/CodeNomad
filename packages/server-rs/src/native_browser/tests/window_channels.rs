@@ -2,7 +2,6 @@ use super::super::*;
 use super::app;
 use axum::middleware::from_fn_with_state;
 use serde_json::json;
-use std::sync::atomic::Ordering;
 use tokio::net::TcpListener;
 
 #[tokio::test]
@@ -11,7 +10,6 @@ async fn leased_secondary_window_serves_the_session_after_the_first_leaves() {
     let addr = listener.local_addr().unwrap();
     let dir = crate::shared::test_dir("browser-holds-secondary-window");
     let app = app(&dir, addr.port(), addr);
-    app.native_browser.fixture_host.store(true, Ordering::Relaxed);
     let stop = CancellationToken::new();
     let router = routes().layer(from_fn_with_state(app.clone(), crate::auth::admit)).with_state(app.clone());
     let server = tokio::spawn(crate::shared::serve_local(listener, router, stop.clone(), || {}));
@@ -249,7 +247,7 @@ async fn a_preview_opened_from_another_computer_shows_this_ones_page_and_the_age
     // The other computer's window is the latest.
     for (id, workspace, local) in [(here, "here", true), (there, "there", false)] {
         let target = Target { local, ..super::target(workspace, "ses_test") };
-        app.native_browser.acquire(&app, id, target, true).unwrap();
+        app.native_browser.acquire(&app, id, target).unwrap();
     }
     let answer = |id: Uuid, method: &'static str, reply: Value| {
         let http = http.clone();
@@ -327,7 +325,7 @@ async fn the_agent_follows_the_tab_the_last_message_came_from() {
     let (pc, tablet) = (Uuid::new_v4(), Uuid::new_v4());
     for (id, name, local) in [(pc, "pc", true), (tablet, "tablet", false)] {
         let target = Target { local, ..super::target(name, "ses_test") };
-        app.native_browser.acquire(&app, id, target, true).unwrap();
+        app.native_browser.acquire(&app, id, target).unwrap();
     }
     let answer = |id: Uuid, value: Value| {
         let http = http.clone();
@@ -434,7 +432,7 @@ async fn the_agent_follows_the_tab_the_last_message_came_from() {
     assert!(failed(cut));
     // Reconnected, the same page keeps its ID; closed, it is gone.
     let back = Uuid::new_v4();
-    app.native_browser.acquire(&app, back, super::target("back", "ses_test"), true).unwrap();
+    app.native_browser.acquire(&app, back, super::target("back", "ses_test")).unwrap();
     let (listed, _, _) =
         tokio::join!(tab.run(&list, &owners), answer(back, plain("pc")), answer(tablet, plain("tablet")));
     assert_eq!(listed["result"]["value"]["tabs"][1]["id"], form);

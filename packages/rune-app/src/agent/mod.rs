@@ -254,6 +254,8 @@ pub struct Ui {
     /// The last plain session read failed; cleared by the next one.
     session_read_failed: bool,
     catalog_error: bool,
+    /// Lists asked for with a session read that failed: the next one that answers reads them.
+    catalog_owed: bool,
     stop_error: bool,
     pub known: bool,
     pub running: bool,
@@ -609,6 +611,7 @@ impl Ui {
             session_error: false,
             session_read_failed: false,
             catalog_error: false,
+            catalog_owed: false,
             stop_error: false,
             known: false,
             running: false,

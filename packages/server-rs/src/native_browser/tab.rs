@@ -12,7 +12,6 @@ use uuid::Uuid;
 
 pub(super) use self::protocol::{check_state, failure, key_refusal, matches_url};
 use super::{channel::Window, diagnostics::Diagnostics};
-use crate::automation::browser::{native_preview, preview_command};
 
 const PROBE: Duration = Duration::from_secs(5);
 const COMMAND: Duration = Duration::from_secs(55);
@@ -28,8 +27,8 @@ pub(super) struct Tab<'a> {
     /// The agent's tab first, each page followed by its child windows; then, unlisted, the pages whose window
     /// did not answer.
     pages: Vec<Page<'a>>,
-    // Outer None refuses open; Some(None) names the native parent channel.
-    open_window: Option<Option<Uuid>>,
+    /// Where a page may open; none refuses it.
+    open_window: Option<Uuid>,
     focused: Option<String>,
 }
 
@@ -57,11 +56,8 @@ fn tab_id() -> String {
     format!("tab_{}", Uuid::new_v4())
 }
 
-async fn probe(session: &str, owners: &[String], window: Option<&Window>) -> Result<Value, String> {
-    match window {
-        Some(window) => window.call("browser.probe", json!({"sessionID":session,"workspaceIDs":owners}), PROBE).await,
-        None => native_preview("browser.probe", session, json!({"workspaceIDs":owners}), PROBE).await,
-    }
+async fn probe(session: &str, owners: &[String], window: &Window) -> Result<Value, String> {
+    window.call("browser.probe", json!({"sessionID":session,"workspaceIDs":owners}), PROBE).await
 }
 
 impl<'a> Tab<'a> {
@@ -70,20 +66,19 @@ impl<'a> Tab<'a> {
     }
 
     pub(super) async fn refresh(&mut self, owners: &[String]) {
-        let (windows, legacy) = self.holds.windows(self.session, owners);
+        let windows = self.holds.windows(self.session, owners);
         let noted = self.holds.last_tabs.get(self.session);
         let session = self.session;
         let mut probes: FuturesUnordered<_> = windows
             .into_iter()
-            .map(|candidate| {
-                let wrote = noted.as_deref() == Some(candidate.workspace.as_str());
-                (Some(candidate.id), wrote, candidate.local, Some(candidate.window))
-            })
-            .chain(legacy.then_some((None, false, true, None)))
             .enumerate()
-            .map(|(rank, (id, wrote, local, window))| async move {
-                let result = probe(session, owners, window.as_deref()).await;
-                (id, rank, wrote, (window.map_or(0, |window| window.last_used()), local), result)
+            .map(|(rank, candidate)| {
+                let wrote = noted.as_deref() == Some(candidate.workspace.as_str());
+                async move {
+                    let super::Candidate { id, local, window, .. } = candidate;
+                    let result = probe(session, owners, &window).await;
+                    (id, rank, wrote, (window.last_used(), local), result)
+                }
             })
             .collect();
         let mut replies = Vec::new();
@@ -95,8 +90,8 @@ impl<'a> Tab<'a> {
                 writer_silent |= wrote;
                 continue;
             };
-            // A window admits the conversation by saying so; the native parent, unless it says otherwise.
-            let admits = window.map_or(value["owns"] != false, |_| value["owns"] == true);
+            // A window admits the conversation by saying so.
+            let admits = value["owns"] == true;
             let shown = available(&value);
             let held = shown || value["hasPreview"] == true;
             // The tab the user wrote from first, then the preview in front of the user, on whichever
@@ -116,15 +111,16 @@ impl<'a> Tab<'a> {
             .map(|(_, window, ..)| *window);
         let mut previous = std::mem::take(&mut self.pages);
         for (_, window, _, value) in replies.iter().filter(|(.., value)| available(value)) {
+            let window = Some(*window);
             let capable = value["popupCapable"] == true && value["proxied"] == false;
-            let Some(page) = self.adopt(&mut previous, *window, None, value) else { continue };
+            let Some(page) = self.adopt(&mut previous, window, None, value) else { continue };
             page.details["popupCapable"] = json!(capable);
             if capable
                 && let Some(opener) = page.registration.clone().filter(|r| !r.is_empty())
                 && let Some(children) = value["popups"].as_array()
             {
                 for child in children.iter().take(8).filter(|child| valid_popup(child)) {
-                    self.adopt(&mut previous, *window, Some(&opener), child);
+                    self.adopt(&mut previous, window, Some(&opener), child);
                 }
             }
         }
@@ -134,7 +130,7 @@ impl<'a> Tab<'a> {
             page.generation > 0
                 && replies
                     .iter()
-                    .find(|(_, window, ..)| *window == page.window)
+                    .find(|(_, window, ..)| Some(*window) == page.window)
                     .is_none_or(|(.., value)| !available(value) && value["hasPreview"] == true)
         };
         self.pages.extend(previous.into_iter().filter(silent).take(16).map(|mut page| {
@@ -249,11 +245,10 @@ impl<'a> Page<'a> {
 
     /// Reads this page again from its own window.
     async fn refresh(&mut self, owners: &[String]) {
-        let (windows, legacy) = self.holds.windows(self.session, owners);
-        let channel = windows.into_iter().find(|c| Some(c.id) == self.window).map(|c| c.window);
-        let reply = match channel {
-            None if self.window.is_some() || !legacy => None,
-            channel => probe(self.session, owners, channel.as_deref()).await.ok(),
+        let windows = self.holds.windows(self.session, owners);
+        let reply = match windows.into_iter().find(|c| Some(c.id) == self.window) {
+            Some(candidate) => probe(self.session, owners, &candidate.window).await.ok(),
+            None => None,
         };
         let found = reply.as_ref().filter(|reply| available(reply)).and_then(|reply| match &self.opener {
             None => Some(reply),
@@ -314,20 +309,16 @@ impl<'a> Page<'a> {
     }
 
     async fn dispatch(&self, command: Value, owners: &[String]) -> Result<Value, String> {
-        let (windows, legacy) = self.holds.windows(self.session, owners);
-        let chosen = windows.iter().find(|candidate| Some(candidate.id) == self.window);
-        if let Some(super::Candidate { window, .. }) = chosen {
-            let opening = command["action"] == "open";
-            let mut params = json!({"sessionID":self.session,"workspaceIDs":owners,"command": command});
-            if !opening {
-                params["target"] = json!(self.target);
-            }
-            return window.call("browser.execute", params, COMMAND).await;
-        }
-        if self.window.is_some() || !legacy {
+        let windows = self.holds.windows(self.session, owners);
+        let Some(chosen) = windows.iter().find(|candidate| Some(candidate.id) == self.window) else {
             return Err("The owning browser window changed".into());
+        };
+        let opening = command["action"] == "open";
+        let mut params = json!({"sessionID":self.session,"workspaceIDs":owners,"command": command});
+        if !opening {
+            params["target"] = json!(self.target);
         }
-        preview_command(self.session, command, self.target.as_deref(), owners, COMMAND).await
+        chosen.window.call("browser.execute", params, COMMAND).await
     }
 
     fn tab(&self) -> Value {
