@@ -45,6 +45,7 @@ pub(super) struct Channel {
 #[derive(Default)]
 struct ChannelState {
     active_polls: usize,
+    desktop_update: bool,
     last_seen: Option<Instant>,
     epoch: u64,
     detached: bool,
@@ -75,6 +76,8 @@ struct Caller {
     window: Option<String>,
     /// Names the computer of a remote window.
     computer: Option<String>,
+    #[serde(default, rename = "desktopUpdate")]
+    desktop_update: bool,
 }
 
 #[derive(Deserialize)]
@@ -120,6 +123,11 @@ impl Drop for PollGuard<'_> {
 }
 
 impl Channel {
+    pub(super) fn updates_desktop(&self) -> bool {
+        let state = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        state.desktop_update && state.attached()
+    }
+
     pub(super) fn attached(&self) -> bool {
         self.inner.lock().unwrap_or_else(|e| e.into_inner()).attached()
     }
@@ -198,8 +206,7 @@ impl Channel {
             Reply::Ok { value } => Ok(value),
             Reply::Error { message } => Err(message),
         };
-        let _ = tx.send(value);
-        true
+        tx.send(value).is_ok()
     }
 }
 
@@ -244,6 +251,8 @@ async fn poll_with_timeout(app: Shared, req: Request, wait: Duration) -> Respons
         Ok(admitted) => admitted,
         Err(res) => return res,
     };
+    let desktop_update =
+        caller.desktop_update && caller.computer.is_none() && req.extensions().get::<RemoteChannel>().is_none();
     let Some(window) = app.automation_pins.windows.join(caller.window, caller.computer) else {
         return no_store(Status::GONE.into_response());
     };
@@ -254,6 +263,7 @@ async fn poll_with_timeout(app: Shared, req: Request, wait: Duration) -> Respons
             return no_store(Status::GONE.into_response());
         }
         state.detached = false;
+        state.desktop_update = desktop_update;
         state.active_polls += 1;
         state.last_seen = Some(Instant::now());
         state.epoch
@@ -383,6 +393,16 @@ mod tests {
         ))
     }
 
+    #[test]
+    fn a_late_install_reply_cannot_acknowledge_an_expired_request() {
+        let channel = Channel::default();
+        let (sender, receiver) = oneshot::channel();
+        let id = Uuid::new_v4();
+        channel.inner.lock().unwrap().pending.insert(id, sender);
+        drop(receiver);
+        assert!(!channel.deliver(id, Reply::Ok { value: json!({"restarting":true}) }));
+    }
+
     #[tokio::test]
     async fn developer_channel_refuses_callers_without_a_session() {
         let dir = crate::shared::test_dir("dev-channel-guards");
@@ -420,7 +440,7 @@ mod tests {
                 .unwrap()
         };
         loop {
-            let path = format!("{CHANNEL_PATH}?window={run}&computer=Studio%20PC");
+            let path = format!("{CHANNEL_PATH}?window={run}&computer=Studio%20PC&desktopUpdate=true");
             let polled = poll(State(app.clone()), request(Method::GET, path, Value::Null)).await;
             assert_eq!(polled.status(), Status::OK);
             let bytes = axum::body::to_bytes(polled.into_body(), 4096).await.unwrap();
@@ -442,13 +462,14 @@ mod tests {
         while app.automation_pins.windows.count() < 2 {
             tokio::task::yield_now().await;
         }
+        assert!(!app.automation_pins.desktop_update_available());
         for run in ["remote-1", "remote-2"] {
             assert_eq!(ask(json!({"runId": run})).await, Ok(json!({"run": run, "computer": "Studio PC"})));
         }
         assert!(ask(json!({"runId": "gone"})).await.is_err());
 
         let own = app.automation_pins.windows.join(Some("own".into()), None).unwrap();
-        let polled = Request::get(format!("{CHANNEL_PATH}?window=own"))
+        let polled = Request::get(format!("{CHANNEL_PATH}?window=own&desktopUpdate=true"))
             .extension(Principal(CancellationToken::new()))
             .body(axum::body::Body::empty())
             .unwrap();
@@ -456,6 +477,7 @@ mod tests {
         while !own.channel.attached() {
             tokio::task::yield_now().await;
         }
+        assert!(app.automation_pins.desktop_update_available());
         let asked = ask(json!({}));
         let answered = async {
             let bytes = axum::body::to_bytes(polled.await.unwrap().into_body(), 4096).await.unwrap();
@@ -463,6 +485,24 @@ mod tests {
             assert!(own.channel.deliver(id, Reply::Ok { value: json!("own") }));
         };
         assert_eq!(tokio::join!(asked, answered).0, Ok(json!("own")));
+        let next = Request::get(format!("{CHANNEL_PATH}?window=own&desktopUpdate=true"))
+            .extension(Principal(CancellationToken::new()))
+            .body(axum::body::Body::empty())
+            .unwrap();
+        let params = json!({"feed":"preview","version":"2.2.0"});
+        let update = app.automation_pins.desktop_update(params.clone(), Duration::from_secs(2));
+        let answer = async {
+            let polled = poll(State(app.clone()), next).await;
+            let bytes = axum::body::to_bytes(polled.into_body(), 4096).await.unwrap();
+            let job = serde_json::from_slice::<Value>(&bytes).unwrap();
+            assert_eq!(job["method"], "desktop.update");
+            assert_eq!(job["params"], params);
+            let id = job["id"].as_str().unwrap().parse().unwrap();
+            assert!(own.channel.deliver(id, Reply::Ok { value: json!("installing") }));
+        };
+        assert_eq!(tokio::join!(update, answer).0, Ok(json!("installing")));
+        own.channel.detach();
+        assert!(app.automation_pins.desktop_update(params, Duration::from_secs(2)).await.is_err());
         first.abort();
         second.abort();
         let _ = std::fs::remove_dir_all(&dir);

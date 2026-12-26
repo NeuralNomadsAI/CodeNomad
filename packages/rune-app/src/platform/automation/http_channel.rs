@@ -245,12 +245,13 @@ async fn run_loop(
     let active = Arc::new(AtomicUsize::new(0));
     let mut backoff = RETRY;
     let computer = remote.then(this_computer);
+    let desktop_update = !remote && platform::updater::in_place_ready();
     loop {
         // Replaced: the last poll's command has started and the successor receives the next ones.
         if stop_rx.has_changed().is_err() {
             return;
         }
-        let poll = next_developer_request(&backend, &identity.run_id, computer);
+        let poll = next_developer_request(&backend, &identity.run_id, computer, desktop_update);
         let payload = match race_stop(&mut stop_rx, poll).await {
             None => return,
             Some(Ok(payload)) => payload,
@@ -293,6 +294,30 @@ async fn run_loop(
         };
         let params = payload["params"].clone();
         let worker_backend = backend.clone();
+        if desktop_update && method == "desktop.update" {
+            platform::spawn(async move {
+                let _permit = permit;
+                let (accepted, receipt) = tokio::sync::oneshot::channel();
+                let result =
+                    platform::updater::remote::request(&worker_backend, &params, expires, receipt)
+                        .await;
+                // The server expires the pending ID. A reply started on time still
+                // needs enough time to read its acknowledgement over loopback.
+                let now = Instant::now();
+                if now < expires
+                    && answer(
+                        worker_backend,
+                        &id,
+                        result,
+                        expires.max(now + REFUSAL_TIMEOUT),
+                    )
+                    .await
+                {
+                    let _ = accepted.send(());
+                }
+            });
+            continue;
+        }
         let worker_identity = identity.clone();
         let worker_handle = runtime_handle.clone();
         let worker_stop = stop_rx.clone();
@@ -335,7 +360,12 @@ async fn refuse(backend: Backend, id: String, message: &'static str) {
 }
 
 /// Replies over the server's current connection, which may have replaced the command's own.
-async fn answer(backend: Backend, id: &str, result: Result<Value, String>, expires: Instant) {
+async fn answer(
+    backend: Backend,
+    id: &str,
+    result: Result<Value, String>,
+    expires: Instant,
+) -> bool {
     let current = lock_recover(&ATTACHMENTS)
         .iter()
         .find(|window| window.backend.base == backend.base)
@@ -347,7 +377,9 @@ async fn answer(backend: Backend, id: &str, result: Result<Value, String>, expir
         .is_err()
     {
         refuse(backend, id.to_owned(), UNSENT).await;
+        return false;
     }
+    true
 }
 
 #[cfg(test)]

@@ -12,6 +12,10 @@ Sur Android, la première fois, autorisez CodeNomad à installer des application
 
 Une mise à jour sur ordinateur ferme toutes les fenêtres et redémarre le serveur CodeNomad. OpenCode continue de tourner.
 
+### Mettre à jour un autre ordinateur {#remote-update}
+
+Laissez CodeNomad ouvert sur cet ordinateur. Sur l’appareil jumelé, ouvrez **Paramètres → Info**. Si **Serveur** apparaît, sélectionnez l’ordinateur. Vérifiez son nom et la version proposée, puis choisissez **Mettre à jour CodeNomad**. La connexion s’interrompt brièvement pendant le redémarrage de l’application sur l’ordinateur.
+
 ### Détails et limites {#update-details}
 
 - CodeNomad vérifie la signature de ce qu’il installe.

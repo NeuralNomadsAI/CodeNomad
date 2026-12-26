@@ -2456,6 +2456,7 @@
   "settings.info.server.stop": "Detener servidor",
   "settings.info.server.stop.confirm": "¿Detener el servidor? Todos los dispositivos se desconectarán hasta que se vuelva a iniciar CodeNomad en el equipo del servidor.",
   "settings.info.server.update": "Actualizar servidor",
+  "settings.info.server.updateApp": "Actualizar CodeNomad",
   "settings.info.server.updateUnavailable": "Actualización automática del servidor no disponible",
   "settings.info.support.open": "Patrocinar o contribuir",
   "settings.info.support.title": "Apoyar a CodeNomad",

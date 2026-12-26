@@ -320,14 +320,16 @@ pub(super) fn body(
                 },
             ))
         }
-        Section::Info => panel.info.view(
+        Section::Info => panel.info.view_with_servers(
             &s.settings.shared,
+            panel.servers_support(prefs),
             layers,
             |s: &mut State| {
                 let paired = !pairing_required(s);
                 let panel = &mut s.settings.web;
                 (paired && panel.shown && panel.section == Section::Info).then_some(&mut panel.info)
             },
+            |s: &mut State| &mut s.settings.web.info,
             Some(open_remote_from_info),
         ),
     }

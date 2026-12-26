@@ -2456,6 +2456,7 @@
   "settings.info.server.stop": "サーバーを停止",
   "settings.info.server.stop.confirm": "サーバーを停止しますか？サーバーのコンピューターで CodeNomad を再び起動するまで、すべてのデバイスが切断されます。",
   "settings.info.server.update": "サーバーを更新",
+  "settings.info.server.updateApp": "CodeNomad を更新",
   "settings.info.server.updateUnavailable": "サーバーの自己更新は利用できません",
   "settings.info.support.open": "スポンサーになる・貢献する",
   "settings.info.support.title": "CodeNomad を支援する",

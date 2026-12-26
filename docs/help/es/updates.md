@@ -12,6 +12,10 @@ En Android, la primera vez, permite que CodeNomad instale aplicaciones en la pá
 
 Una actualización de escritorio cierra todas las ventanas y reinicia el servidor CodeNomad. OpenCode sigue funcionando.
 
+### Actualizar otro ordenador {#remote-update}
+
+Deja CodeNomad abierto en ese ordenador. En el dispositivo emparejado, abre **Configuración → Info**. Si aparece **Servidor**, selecciona el ordenador. Comprueba su nombre y la versión ofrecida y elige **Actualizar CodeNomad**. La conexión se interrumpe brevemente mientras se reinicia la aplicación en el ordenador.
+
 ### Detalles y límites {#update-details}
 
 - CodeNomad comprueba la firma de lo que instala.

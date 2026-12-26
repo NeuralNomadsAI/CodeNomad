@@ -1,22 +1,37 @@
-//! Client API for standalone server self-update (`GET/POST /api/server/update`), restart
-//! (`POST /api/server/restart`) and stop (`POST /api/host/shutdown`).
+//! Administration of the selected computer's desktop app or standalone server.
 use crate::backend::{Backend, read_json_limited};
 use serde::Deserialize;
-#[cfg(not(target_arch = "wasm32"))]
 use std::time::Duration;
 
 const MAX_BODY_BYTES: usize = 16 * 1024;
+pub const INSTALL_TIMEOUT: Duration = Duration::from_secs(180);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Error {
     Unavailable(Option<String>),
     InProgress,
+    UpdateFailed,
     Server(String),
     Transport,
     InvalidResponse,
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UpdateTarget {
+    Desktop,
+    Server,
+}
+
+impl UpdateTarget {
+    fn path(self) -> &'static str {
+        match self {
+            Self::Desktop => "api/desktop/update",
+            Self::Server => "api/server/update",
+        }
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -75,16 +90,19 @@ async fn map_error(response: reqwest::Response) -> Error {
     ) {
         return Error::Unavailable(code);
     }
+    if code.as_deref() == Some("update_failed") {
+        return Error::UpdateFailed;
+    }
     match msg {
         Some(message) if !message.trim().is_empty() => Error::Server(message),
         _ => Error::Transport,
     }
 }
 
-pub async fn check_update(backend: &Backend) -> Result<UpdateCheck> {
+pub async fn check_update(backend: &Backend, target: UpdateTarget) -> Result<UpdateCheck> {
     let request = backend
         .client
-        .get(format!("{}api/server/update", backend.base));
+        .get(format!("{}{}", backend.base, target.path()));
     #[cfg(not(target_arch = "wasm32"))]
     let request = request.timeout(Duration::from_secs(30));
     #[cfg(target_arch = "wasm32")]
@@ -99,12 +117,30 @@ pub async fn check_update(backend: &Backend) -> Result<UpdateCheck> {
     serde_json::from_value(value).map_err(|_| Error::InvalidResponse)
 }
 
-pub async fn apply_update(backend: &Backend) -> Result<UpdateApply> {
+pub async fn apply_update(
+    backend: &Backend,
+    target: UpdateTarget,
+    offer: Option<&UpdateCheck>,
+) -> Result<UpdateApply> {
     let request = backend
         .client
-        .post(format!("{}api/server/update", backend.base));
+        .post(format!("{}{}", backend.base, target.path()));
+    let request = match target {
+        UpdateTarget::Server => request,
+        UpdateTarget::Desktop => {
+            let offer = offer
+                .filter(|o| o.supported && o.status.as_deref() == Some("available"))
+                .ok_or(Error::InvalidResponse)?;
+            let (feed, version) = offer
+                .feed
+                .as_deref()
+                .zip(offer.next_version.as_deref())
+                .ok_or(Error::InvalidResponse)?;
+            request.json(&serde_json::json!({"feed":feed, "version":version}))
+        }
+    };
     #[cfg(not(target_arch = "wasm32"))]
-    let request = request.timeout(Duration::from_secs(180));
+    let request = request.timeout(INSTALL_TIMEOUT);
     let response = request.send().await.map_err(|_| Error::Transport)?;
     if !response.status().is_success() {
         return Err(map_error(response).await);

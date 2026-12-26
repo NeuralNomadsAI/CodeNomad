@@ -1,5 +1,4 @@
-//! Server selector, server stop and standalone server self-update / restart controls for
-//! Settings -> Info.
+//! Updates and process controls for the computer selected in Settings → Info.
 use super::super::{
     Preferences,
     opencode::remote::{ServerPicker, ServersSupport, State as RemotePicker, Target},
@@ -7,10 +6,7 @@ use super::super::{
 use crate::{backend::Backend, platform, strings::t};
 use codenomad_client::{
     Receiver, Sender, TryRecvError, bounded,
-    settings::{
-        info::metadata,
-        server_admin::{self, UpdateApply, UpdateCheck},
-    },
+    settings::server_admin::{self, UpdateApply, UpdateCheck, UpdateTarget},
 };
 use rune::{El, Waker, col, text};
 use rune_theme_codenomad::{
@@ -22,10 +18,20 @@ use serde_json::Value;
 use std::{cell::RefCell, rc::Rc};
 
 enum AdminFlight {
-    Check(Receiver<server_admin::Result<UpdateCheck>>),
-    Apply(Receiver<server_admin::Result<UpdateApply>>),
+    Update(Receiver<server_admin::Result<UpdateReply>>),
     Restart(Receiver<server_admin::Result<()>>),
     Shutdown(Receiver<server_admin::Result<()>>),
+}
+
+enum UpdateReply {
+    Check(UpdateTarget, UpdateCheck),
+    Apply(UpdateApply),
+}
+
+fn capable(meta: &Value, name: &str) -> bool {
+    meta["capabilities"]
+        .as_array()
+        .is_some_and(|caps| caps.iter().any(|c| c == name))
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -46,13 +52,14 @@ pub(super) struct ServerAdmin {
     remote_owner: Option<String>,
     remote_meta: Option<Value>,
     remote_meta_flight: Option<(Sender<()>, Receiver<Option<Value>>)>,
-    #[cfg(any(test, not(any(target_arch = "wasm32", mobile))))]
     remote_meta_failed: bool,
     remote_meta_refresh: bool,
     local_meta_refresh: bool,
     restart_wait: Option<Receiver<()>>,
+    pub(super) awaiting_restart: bool,
+    pub(super) expected_version: Option<String>,
     admin_owner: Option<String>,
-    update_check: Option<UpdateCheck>,
+    update_check: Option<(UpdateTarget, UpdateCheck)>,
     flight: Option<AdminFlight>,
     notice: Option<AdminNotice>,
     confirm_stop: bool,
@@ -68,16 +75,31 @@ impl ServerAdmin {
         self.picker.is_local()
     }
 
+    fn update_target(&self, meta: &Value) -> Option<UpdateTarget> {
+        // A desktop's own update is already in its Updates card. The same
+        // selector position in a paired app names the computer it connects to.
+        if capable(meta, "desktop-update")
+            && (!self.is_local()
+                || cfg!(any(mobile, target_arch = "wasm32"))
+                || meta["localRequest"] == false)
+        {
+            Some(UpdateTarget::Desktop)
+        } else {
+            (meta["serverSelfUpdate"]["supported"] == true).then_some(UpdateTarget::Server)
+        }
+    }
+
     pub(super) fn reset_target(&mut self) {
         self.remote_owner = None;
         self.remote_meta = None;
         self.remote_meta_flight = None;
-        #[cfg(any(test, not(any(target_arch = "wasm32", mobile))))]
-        {
-            self.remote_meta_failed = false;
-        }
+        self.remote_meta_failed = false;
         self.remote_meta_refresh = true;
         self.restart_wait = None;
+        self.awaiting_restart = false;
+        self.expected_version = None;
+        self.stop_probe = false;
+        self.local_meta_refresh = false;
         self.admin_owner = None;
         self.update_check = None;
         self.flight = None;
@@ -85,9 +107,15 @@ impl ServerAdmin {
         self.confirm_stop = false;
     }
 
-    /// Fresh metadata arrived from the local server.
-    pub(super) fn server_answered(&mut self) {
-        if std::mem::take(&mut self.stop_probe) && self.notice == Some(AdminNotice::Stopped) {
+    pub(super) fn metadata_finished(&mut self, success: bool) {
+        if std::mem::take(&mut self.awaiting_restart) {
+            self.expected_version = None;
+            self.notice = (!success)
+                .then(|| AdminNotice::Error(t("settings.info.connectivity.loadFailed").into()));
+        } else if success
+            && std::mem::take(&mut self.stop_probe)
+            && self.notice == Some(AdminNotice::Stopped)
+        {
             self.notice = None;
             self.restart_wait = None;
         }
@@ -129,11 +157,13 @@ impl ServerAdmin {
                     self.schedule_post_restart_refresh(wake);
                 }
             } else {
-                self.notice = None;
+                self.awaiting_restart = true;
                 self.update_check = None;
                 if self.is_local() {
                     self.local_meta_refresh = true;
                 } else {
+                    self.remote_meta = None;
+                    self.remote_meta_flight = None;
                     self.remote_meta_refresh = true;
                 }
             }
@@ -145,59 +175,44 @@ impl ServerAdmin {
                 self.remote_owner = target_id.map(str::to_owned);
                 self.remote_meta = None;
                 self.remote_meta_flight = None;
-                #[cfg(any(test, not(any(target_arch = "wasm32", mobile))))]
-                {
-                    self.remote_meta_failed = false;
-                }
+                self.remote_meta_failed = false;
                 self.remote_meta_refresh = true;
                 self.restart_wait = None;
                 changed = true;
             }
-            if let Some((_, rx)) = &self.remote_meta_flight {
-                match rx.try_recv() {
-                    Ok(value) => {
-                        self.remote_meta_flight = None;
-                        #[cfg(any(test, not(any(target_arch = "wasm32", mobile))))]
-                        {
-                            self.remote_meta_failed = value.is_none();
-                        }
-                        if let Some(value) = value {
-                            self.remote_meta = Some(value);
-                        }
-                        changed = true;
-                    }
-                    Err(TryRecvError::Closed) => {
-                        self.remote_meta_flight = None;
-                        #[cfg(any(test, not(any(target_arch = "wasm32", mobile))))]
-                        {
-                            self.remote_meta_failed = true;
-                        }
-                        changed = true;
-                    }
-                    Err(TryRecvError::Empty) => {}
+            if let Some((_, rx)) = &self.remote_meta_flight
+                && let result @ (Ok(_) | Err(TryRecvError::Closed)) = rx.try_recv()
+            {
+                self.remote_meta_flight = None;
+                let value = result.ok().flatten();
+                self.remote_meta_failed = value.is_none();
+                self.metadata_finished(value.is_some());
+                if let Some(value) = value {
+                    self.remote_meta = Some(value);
                 }
+                changed = true;
             }
             if let Some(backend) = target_backend.as_ref()
                 && self.remote_meta_flight.is_none()
                 && std::mem::take(&mut self.remote_meta_refresh)
             {
-                let (cancel, cancelled) = bounded(1);
-                let (out, rx) = bounded(1);
-                self.remote_meta_flight = Some((cancel, rx));
-                let (backend, wake) = (backend.clone(), wake.clone());
-                platform::spawn(async move {
-                    if let Some(result) =
-                        platform::reads::cancellable(&cancelled, metadata(&backend)).await
-                        && out.send(result.ok()).await.is_ok()
-                    {
-                        wake();
-                    }
-                });
+                self.remote_meta_flight = Some(super::read_meta(
+                    backend,
+                    wake,
+                    self.awaiting_restart,
+                    self.expected_version.clone(),
+                ));
                 changed = true;
             }
         }
 
         if target_id != self.admin_owner.as_deref() {
+            if target_id.is_none() && self.is_local() && self.notice == Some(AdminNotice::Updating)
+            {
+                // The event stream can disconnect before the install reply.
+                self.notice = Some(AdminNotice::Checking);
+                self.schedule_post_restart_refresh(wake);
+            }
             self.admin_owner = target_id.map(str::to_owned);
             self.update_check = None;
             self.confirm_stop = false;
@@ -207,17 +222,19 @@ impl ServerAdmin {
                 || self.notice == Some(AdminNotice::Stopped);
             if target_id.is_some() || !stopping {
                 self.flight = None;
-                self.notice = None;
+                if stopping || (!self.awaiting_restart && self.restart_wait.is_none()) {
+                    self.notice = None;
+                }
             }
             changed = true;
         }
 
         if let Some(flight) = &self.flight {
             let done = match flight {
-                AdminFlight::Check(rx) => match rx.try_recv() {
+                AdminFlight::Update(rx) => match rx.try_recv() {
                     Ok(res) => {
                         match res {
-                            Ok(check) => {
+                            Ok(UpdateReply::Check(target, check)) => {
                                 self.notice = if !check.supported {
                                     Some(AdminNotice::Unavailable)
                                 } else if check.status.as_deref() == Some("available")
@@ -227,38 +244,12 @@ impl ServerAdmin {
                                 } else {
                                     Some(AdminNotice::UpToDate)
                                 };
-                                self.update_check = Some(check);
+                                self.update_check = Some((target, check));
                             }
-                            Err(server_admin::Error::InProgress) => {
-                                self.notice = Some(AdminNotice::Updating);
-                            }
-                            Err(server_admin::Error::Unavailable(_)) => {
-                                self.notice = Some(AdminNotice::Unavailable);
-                            }
-                            Err(server_admin::Error::Server(msg)) => {
-                                self.notice = Some(AdminNotice::Error(msg));
-                            }
-                            Err(_) => {
-                                self.notice = Some(AdminNotice::Error(
-                                    t("settings.info.actions.failed").to_owned(),
-                                ));
-                            }
-                        }
-                        true
-                    }
-                    Err(TryRecvError::Closed) => {
-                        self.notice = Some(AdminNotice::Error(
-                            t("settings.info.actions.failed").to_owned(),
-                        ));
-                        true
-                    }
-                    Err(TryRecvError::Empty) => false,
-                },
-                AdminFlight::Apply(rx) => match rx.try_recv() {
-                    Ok(res) => {
-                        match res {
-                            Ok(outcome) => {
+                            Ok(UpdateReply::Apply(outcome)) => {
                                 if outcome.restarting {
+                                    self.expected_version =
+                                        outcome.to.or(self.expected_version.take());
                                     self.notice = Some(AdminNotice::Restarting);
                                     if !self.is_local() {
                                         self.remote_meta = None;
@@ -273,7 +264,19 @@ impl ServerAdmin {
                                 }
                             }
                             Err(server_admin::Error::InProgress) => {
-                                self.notice = Some(AdminNotice::Updating);
+                                self.notice =
+                                    Some(AdminNotice::Error(t("releases.desktop.busy").into()));
+                            }
+                            Err(server_admin::Error::Unavailable(Some(code)))
+                                if code == "offer_changed" =>
+                            {
+                                self.notice = None;
+                            }
+                            Err(server_admin::Error::Transport)
+                                if self.notice == Some(AdminNotice::Updating) =>
+                            {
+                                self.notice = Some(AdminNotice::Checking);
+                                self.schedule_post_restart_refresh(wake);
                             }
                             Err(server_admin::Error::Unavailable(_)) => {
                                 self.notice = Some(AdminNotice::Unavailable);
@@ -335,6 +338,9 @@ impl ServerAdmin {
             };
             if done {
                 self.flight = None;
+                if self.restart_wait.is_none() {
+                    self.expected_version = None;
+                }
                 changed = true;
             }
         }
@@ -346,13 +352,14 @@ impl ServerAdmin {
         };
         if self.flight.is_none()
             && self.restart_wait.is_none()
+            && !self.awaiting_restart
             && self.update_check.is_none()
             && self.notice.is_none()
             && let Some(meta) = active_meta
-            && meta["serverSelfUpdate"]["supported"] == true
+            && let Some(target) = self.update_target(meta)
             && let Some(backend) = target_backend
         {
-            self.start_check(backend, wake.clone());
+            self.start_check(backend, target, wake.clone());
             changed = true;
         }
         changed
@@ -370,30 +377,41 @@ impl ServerAdmin {
         });
     }
 
-    fn start_check(&mut self, backend: Backend, wake: Waker) {
+    fn start_check(&mut self, backend: Backend, target: UpdateTarget, wake: Waker) {
         if self.flight.is_some() {
             return;
         }
         let (out, rx) = bounded(1);
-        self.flight = Some(AdminFlight::Check(rx));
+        self.update_check = None;
+        self.flight = Some(AdminFlight::Update(rx));
         self.notice = Some(AdminNotice::Checking);
         platform::spawn(async move {
-            let res = server_admin::check_update(&backend).await;
+            let res = server_admin::check_update(&backend, target)
+                .await
+                .map(|check| UpdateReply::Check(target, check));
             if out.send(res).await.is_ok() {
                 wake();
             }
         });
     }
 
-    fn start_apply(&mut self, backend: Backend, wake: Waker) {
-        if self.flight.is_some() {
+    fn start_apply(&mut self, backend: Backend, target: UpdateTarget, wake: Waker) {
+        if self.flight.is_some() || self.admin_owner.as_deref() != Some(&backend.client_id) {
             return;
         }
+        let offer = self
+            .update_check
+            .take()
+            .filter(|(checked, _)| *checked == target)
+            .map(|(_, check)| check);
+        self.expected_version = offer.as_ref().and_then(|check| check.next_version.clone());
         let (out, rx) = bounded(1);
-        self.flight = Some(AdminFlight::Apply(rx));
+        self.flight = Some(AdminFlight::Update(rx));
         self.notice = Some(AdminNotice::Updating);
         platform::spawn(async move {
-            let res = server_admin::apply_update(&backend).await;
+            let res = server_admin::apply_update(&backend, target, offer.as_ref())
+                .await
+                .map(UpdateReply::Apply);
             if out.send(res).await.is_ok() {
                 wake();
             }
@@ -438,67 +456,55 @@ impl ServerAdmin {
         layers: &mut Vec<El>,
         access: fn(&mut S) -> Option<&mut super::Info>,
     ) -> Option<El> {
-        let can_update = meta["serverSelfUpdate"]["supported"] == true;
-        let capable = |name: &str| {
-            meta["capabilities"]
-                .as_array()
-                .is_some_and(|caps| caps.iter().any(|c| c == name))
-        };
-        let can_restart = capable("server-restart");
-        let can_stop = capable("server-shutdown");
-        if !can_update && !can_restart && !can_stop && self.is_local() {
+        let update = self.update_target(meta);
+        let desktop = update == Some(UpdateTarget::Desktop);
+        let can_restart = capable(meta, "server-restart");
+        let can_stop = capable(meta, "server-shutdown");
+        if update.is_none() && !can_restart && !can_stop && self.is_local() {
             return None;
         }
         let busy = self.flight.is_some()
+            || self.restart_wait.is_some()
+            || self.awaiting_restart
             || matches!(
                 self.notice,
                 Some(AdminNotice::Restarting | AdminNotice::Stopped)
             );
         let mut rows = col().full_width().separate(Space::Sm);
         if !self.is_local() {
-            if let Some(version) = meta["serverVersion"]
-                .as_str()
-                .filter(|s| !s.trim().is_empty())
-            {
+            if let Some(version) = super::value_text(&meta["serverVersion"]) {
                 rows = rows.child(chrome::info_row(
                     t("settings.info.version.server"),
                     version,
                     false,
                 ));
             }
-            if let Some(host) = meta["system"]["hostname"]
-                .as_str()
-                .filter(|s| !s.trim().is_empty())
-            {
-                rows = rows.child(chrome::info_row(
-                    t("settings.info.server.hostname"),
-                    host,
-                    false,
-                ));
-            }
             if let Some(os) = super::connectivity::server_os(meta) {
                 rows = rows.child(chrome::info_row(t("settings.info.server.os"), os, false));
             }
-            if let Some(arch) = meta["system"]["arch"]
-                .as_str()
-                .filter(|s| !s.trim().is_empty())
-            {
+            if let Some(arch) = super::value_text(&meta["system"]["arch"]) {
                 rows = rows.child(chrome::info_row(
                     t("settings.info.server.arch"),
                     arch,
                     false,
                 ));
             }
-            if let Some(root) = meta["workspaceRoot"]
-                .as_str()
-                .filter(|s| !s.trim().is_empty())
-            {
+            if let Some(root) = super::value_text(&meta["workspaceRoot"]) {
                 rows = rows.child(chrome::info_row(
                     t("settings.info.server.root"),
                     root,
                     false,
                 ));
             }
+        }
+        if (!self.is_local() || desktop)
+            && let Some(host) = super::value_text(&meta["system"]["hostname"])
+        {
+            rows = rows.child(chrome::info_row(
+                t("settings.info.server.hostname"),
+                host,
+                false,
+            ));
         }
         if let Some(notice) = &self.notice {
             let line = match notice {
@@ -517,6 +523,12 @@ impl ServerAdmin {
                 AdminNotice::UpToDate => text(t("releases.desktop.current"))
                     .text_role(TextRole::Small)
                     .role("status"),
+                AdminNotice::Available { next } if desktop => {
+                    text(t("releases.desktop.available").replace("{version}", next))
+                        .text_role(TextRole::Small)
+                        .wrap()
+                        .role("status")
+                }
                 AdminNotice::Available { next } => {
                     text(format!("{}: {next}", t("settings.info.updates.latest")))
                         .text_role(TextRole::Small)
@@ -528,7 +540,7 @@ impl ServerAdmin {
                 AdminNotice::Error(msg) => rune_theme_codenomad::feedback::inline_error(msg),
             };
             rows = rows.child(line);
-        } else if !can_update && !self.is_local() {
+        } else if update.is_none() && !self.is_local() {
             rows = rows.child(
                 text(t("settings.info.server.updateUnavailable"))
                     .text_role(TextRole::Small)
@@ -537,21 +549,31 @@ impl ServerAdmin {
         }
 
         let mut actions = layout::action_row();
-        if can_update {
+        if let Some(target) = update {
             let update_shared = shared.clone();
-            let update_disabled = busy || matches!(self.notice, Some(AdminNotice::UpToDate));
+            let owner = self.admin_owner.clone();
+            let shown = self.update_check.clone();
+            let update_disabled = busy
+                || matches!(self.notice, Some(AdminNotice::UpToDate))
+                || desktop && !matches!(self.notice, Some(AdminNotice::Available { .. }));
             actions = actions.child(
                 chrome::primary_action(
-                    t("settings.info.server.update"),
+                    t(if desktop {
+                        "settings.info.server.updateApp"
+                    } else {
+                        "settings.info.server.update"
+                    }),
                     update_disabled,
                     move |s: &mut S| {
                         let Some(info) = access(s) else { return };
                         let prefs = update_shared.borrow();
-                        if let Some(backend) = info.server_admin.active_backend(&prefs).cloned()
+                        if info.server_admin.admin_owner == owner
+                            && info.server_admin.update_check == shown
+                            && let Some(backend) = info.server_admin.active_backend(&prefs).cloned()
                             && let Some(wake) =
                                 prefs.window_wake.clone().or(prefs.main_wake.clone())
                         {
-                            info.server_admin.start_apply(backend, wake);
+                            info.server_admin.start_apply(backend, target, wake);
                         }
                     },
                 )
@@ -569,7 +591,7 @@ impl ServerAdmin {
                             && let Some(wake) =
                                 prefs.window_wake.clone().or(prefs.main_wake.clone())
                         {
-                            info.server_admin.start_check(backend, wake);
+                            info.server_admin.start_check(backend, target, wake);
                         }
                     },
                 )
@@ -606,7 +628,7 @@ impl ServerAdmin {
                 .key("info-server-stop"),
             );
         }
-        if can_update || can_restart || can_stop {
+        if update.is_some() || can_restart || can_stop {
             rows = rows.child(actions);
         }
         if can_stop && self.confirm_stop {
@@ -631,7 +653,6 @@ impl ServerAdmin {
         Some(chrome::card(rows))
     }
 
-    #[cfg(any(test, not(any(target_arch = "wasm32", mobile))))]
     pub(super) fn remote_view<S: 'static>(
         &self,
         prefs: &Preferences,
@@ -694,17 +715,16 @@ impl ServerAdmin {
 }
 
 impl super::Info {
-    #[cfg(any(test, target_arch = "wasm32", mobile))]
+    #[cfg(test)]
     pub fn poll(&mut self, prefs: &Preferences, wake: &Waker) -> bool {
         self.poll_with_servers(prefs, ServersSupport::Unsupported, wake)
     }
 
-    #[cfg(any(test, not(any(target_arch = "wasm32", mobile))))]
     pub fn dismiss_picker(&mut self) -> bool {
         self.server_admin.picker.dismiss_picker()
     }
 
-    #[cfg(any(test, target_arch = "wasm32", mobile))]
+    #[cfg(test)]
     pub fn view<S: 'static>(
         &self,
         shared: &Rc<RefCell<Preferences>>,
@@ -715,7 +735,6 @@ impl super::Info {
         self.local_view(shared, layers, access, remote)
     }
 
-    #[cfg(any(test, not(any(target_arch = "wasm32", mobile))))]
     pub(in crate::settings) fn view_with_servers<S: 'static>(
         &self,
         shared: &Rc<RefCell<Preferences>>,

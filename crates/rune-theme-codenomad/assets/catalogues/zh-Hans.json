@@ -2456,6 +2456,7 @@
   "settings.info.server.stop": "停止服务器",
   "settings.info.server.stop.confirm": "要停止服务器吗？所有设备都将断开连接，直到在服务器所在的电脑上重新启动 CodeNomad。",
   "settings.info.server.update": "更新服务器",
+  "settings.info.server.updateApp": "更新 CodeNomad",
   "settings.info.server.updateUnavailable": "服务器自动更新不可用",
   "settings.info.support.open": "赞助或贡献",
   "settings.info.support.title": "赞助 CodeNomad",

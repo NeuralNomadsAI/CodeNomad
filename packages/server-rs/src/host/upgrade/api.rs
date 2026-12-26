@@ -132,11 +132,16 @@ fn no_store_json(status: Status, body: Value) -> Response {
 }
 
 pub fn routes(shutdown: CancellationToken, intent: ShutdownIntent) -> Router<Shared> {
+    let desktop_intent = intent.clone();
     let update_shutdown = shutdown.clone();
     let update_intent = intent.clone();
     let restart_shutdown = shutdown;
     let restart_intent = intent;
     Router::new()
+        .route(
+            "/api/desktop/update",
+            get(desktop::check).post(move |state, offer| desktop::apply(state, offer, desktop_intent.clone())),
+        )
         .route(
             "/api/server/update",
             get(check).post(move |state: State<Shared>| apply(state, update_shutdown.clone(), update_intent.clone())),
@@ -146,6 +151,8 @@ pub fn routes(shutdown: CancellationToken, intent: ShutdownIntent) -> Router<Sha
             post(move |state: State<Shared>| restart(state, restart_shutdown.clone(), restart_intent.clone())),
         )
 }
+
+mod desktop;
 
 async fn check(State(app): State<Shared>) -> Response {
     if let Err(reason) = capability_check() {
@@ -214,6 +221,28 @@ async fn check(State(app): State<Shared>) -> Response {
     }
 }
 
+fn reserve_update(intent: &ShutdownIntent) -> Result<tokio::sync::OwnedMutexGuard<()>, Response> {
+    let Ok(guard) = UPDATE_LOCK.clone().try_lock_owned() else {
+        return Err(no_store_json(
+            Status::CONFLICT,
+            json!({ "error": "Server update is already in progress", "code": "update_in_progress" }),
+        ));
+    };
+    if intent.shutdown_requested() {
+        return Err(no_store_json(
+            Status::CONFLICT,
+            json!({ "error": "Server shutdown is already in progress", "code": "shutdown_in_progress" }),
+        ));
+    }
+    if intent.restart_requested() {
+        return Err(no_store_json(
+            Status::CONFLICT,
+            json!({ "error": "Server restart is already in progress", "code": "restart_in_progress" }),
+        ));
+    }
+    Ok(guard)
+}
+
 async fn apply(State(app): State<Shared>, shutdown: CancellationToken, intent: ShutdownIntent) -> Response {
     if let Err(reason) = capability_check() {
         return no_store_json(
@@ -221,24 +250,10 @@ async fn apply(State(app): State<Shared>, shutdown: CancellationToken, intent: S
             json!({ "error": "Server self-update is unavailable", "code": reason }),
         );
     }
-    let Ok(guard) = UPDATE_LOCK.clone().try_lock_owned() else {
-        return no_store_json(
-            Status::CONFLICT,
-            json!({ "error": "Server update is already in progress", "code": "update_in_progress" }),
-        );
+    let guard = match reserve_update(&intent) {
+        Ok(guard) => guard,
+        Err(response) => return response,
     };
-    if intent.shutdown_requested() {
-        return no_store_json(
-            Status::CONFLICT,
-            json!({ "error": "Server shutdown is already in progress", "code": "shutdown_in_progress" }),
-        );
-    }
-    if intent.restart_requested() {
-        return no_store_json(
-            Status::CONFLICT,
-            json!({ "error": "Server restart is already in progress", "code": "restart_in_progress" }),
-        );
-    }
     let ctx = match build_context(&app, false) {
         Ok(ctx) => ctx,
         Err(reason) => {

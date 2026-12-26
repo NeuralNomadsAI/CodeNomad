@@ -512,6 +512,21 @@ after an empty poll, [Info](../packages/rune-app/src/settings/info/updater.rs)
 discards the offer and requests new metadata and a new check. See also
 [the launcher's feed check](TAURI_UPDATER.md#the-feed-changes-before-a-download).
 
+### Which computer does Info update?
+
+The **Server** selector in Info follows the tab that opened Settings. The
+[server controls](../packages/rune-app/src/settings/info/server_admin.rs)
+show **Update CodeNomad** for a selected desktop advertising `desktop-update`,
+including the host of a paired browser or phone. The computer's name and version
+identify the destination. Its own native Updates card handles local installation.
+An independent server advertises `serverSelfUpdate.supported` for **Update server**.
+
+The [client](../crates/codenomad-client/src/settings/server_admin.rs) checks
+`GET /api/desktop/update` and sends the displayed feed and version back to the
+same connection. A changed offer starts another check. On restart or a lost
+installation reply, read the selected computer's version again before retrying.
+See [desktop handoff](TAURI_UPDATER.md#updating-the-computer-selected-in-info).
+
 ### Did the server restart?
 
 [Server controls](../packages/rune-app/src/settings/info/server_admin.rs)
@@ -560,7 +575,12 @@ to the [server](../packages/server-rs/src/host/upgrade/api.rs):
    it holds `server.lock`), ignores it after five minutes, and keeps a bound
    port when the requested one is unchanged.
    Servers with `CODENOMAD_NATIVE_PARENT=1` omit `server-restart`. Info waits
-   three seconds after acknowledgement before requesting fresh metadata. Check
+   three seconds after acknowledgement before requesting fresh metadata. The
+   [read](../packages/rune-app/src/settings/info.rs) retries after 2, 4, 8 and then
+   every 16 seconds while the computer is unavailable and Info stays open.
+   After an installation the requested version ends the wait. If the old version
+   keeps answering throughout the download budget, Info offers a manual retry,
+   since a window can cancel closing. Check
    the returned server version to confirm the upgrade, especially if the
    original response was lost.
 

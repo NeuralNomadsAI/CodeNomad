@@ -12,6 +12,10 @@ Unter Android erlauben Sie CodeNomad beim ersten Mal auf der Seite, die Android 
 
 Ein Desktop-Update schließt alle Fenster und startet den CodeNomad-Server neu. OpenCode läuft weiter.
 
+### Einen anderen Computer aktualisieren {#remote-update}
+
+Lassen Sie CodeNomad auf diesem Computer geöffnet. Öffnen Sie auf dem gekoppelten Gerät **Einstellungen → Info**. Wenn **Server** angezeigt wird, wählen Sie den Computer aus. Prüfen Sie seinen Namen und die angebotene Version und wählen Sie **CodeNomad aktualisieren**. Beim Neustart der Anwendung auf dem Computer wird die Verbindung kurz unterbrochen.
+
 ### Details und Grenzen {#update-details}
 
 - CodeNomad prüft die Signatur dessen, was es installiert.

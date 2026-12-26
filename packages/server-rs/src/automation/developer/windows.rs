@@ -39,6 +39,23 @@ impl Attachment {
     }
 }
 
+impl super::Pins {
+    // A connected tablet can request an update, but only the installation on this
+    // computer can perform it. The usual window fallback would update the tablet.
+    fn updater(&self) -> Option<Arc<Attachment>> {
+        self.windows.lock().windows.iter().find(|w| w.channel.updates_desktop()).cloned()
+    }
+
+    pub(crate) fn desktop_update_available(&self) -> bool {
+        self.updater().is_some()
+    }
+
+    pub(crate) async fn desktop_update(&self, params: Value, timeout: Duration) -> Result<Value, String> {
+        let window = self.updater().ok_or(super::channel::DETACHED_ERROR)?;
+        window.channel.request("desktop.update", params, timeout).await
+    }
+}
+
 impl Windows {
     fn lock(&self) -> MutexGuard<'_, State> {
         self.0.lock().unwrap_or_else(|e| e.into_inner())
