@@ -71,6 +71,9 @@ fn serve(mut file: File, path: &str, version: Option<String>, headers: &HeaderMa
     if version.is_some_and(|expected| expected != tag) {
         return Ok(Status::PRECONDITION_FAILED.into_response());
     }
+    if headers.get(header::IF_NONE_MATCH).is_some_and(|value| value == tag.as_str()) {
+        return Ok((Status::NOT_MODIFIED, [(header::ETAG, tag)]).into_response());
+    }
     let mut response = Response::builder()
         .header(header::ETAG, tag)
         .header(header::ACCEPT_RANGES, "bytes")

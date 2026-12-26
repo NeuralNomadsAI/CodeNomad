@@ -41,7 +41,13 @@ const BLOCK: usize = if cfg!(target_arch = "wasm32") {
 };
 
 impl Backend {
-    pub async fn open_media(&self, directory: &str, path: &str) -> Result<MediaFile> {
+    /// `None` keeps the player and its position after an unrelated filesystem change.
+    pub async fn open_media(
+        &self,
+        directory: &str,
+        path: &str,
+        current: Option<&str>,
+    ) -> Result<Option<MediaFile>> {
         let route = if host_path(directory, path) {
             "api/filesystem/files/media".to_owned()
         } else {
@@ -52,18 +58,20 @@ impl Backend {
         url.query_pairs_mut()
             .append_pair("path", path)
             .append_pair("directory", directory);
-        let (version, size, first) = block(self, &url, 0).await?;
+        let Some((version, size, first)) = block(self, &url, 0, current).await? else {
+            return Ok(None);
+        };
         url.query_pairs_mut().append_pair("version", &version);
         #[cfg(target_arch = "wasm32")]
         self.client.event_authority(&mut url);
-        Ok(MediaFile {
+        Ok(Some(MediaFile {
             url,
             version,
             length: size,
             first,
             #[cfg(not(target_arch = "wasm32"))]
             backend: self.clone(),
-        })
+        }))
     }
 }
 
@@ -75,7 +83,9 @@ impl MediaFile {
 
     #[cfg(not(target_arch = "wasm32"))]
     pub async fn block_at(&self, offset: u64) -> Result<Vec<u8>> {
-        let (version, size, bytes) = block(&self.backend, &self.url, offset).await?;
+        let (version, size, bytes) = block(&self.backend, &self.url, offset, None)
+            .await?
+            .ok_or(FileError::UnexpectedResponse)?;
         if size != self.length || version != self.version {
             return Err(FileError::Conflict.into());
         }
@@ -83,15 +93,26 @@ impl MediaFile {
     }
 }
 
-async fn block(backend: &Backend, url: &Url, start: u64) -> Result<(String, u64, Vec<u8>)> {
+async fn block(
+    backend: &Backend,
+    url: &Url,
+    start: u64,
+    current: Option<&str>,
+) -> Result<Option<(String, u64, Vec<u8>)>> {
     let end = start.saturating_add(BLOCK as u64 - 1);
-    let request = backend
+    let mut request = backend
         .client
         .get(url.clone())
         .header(header::RANGE, format!("bytes={start}-{end}"));
+    if let Some(tag) = current {
+        request = request.header(header::IF_NONE_MATCH, tag);
+    }
     #[cfg(not(target_arch = "wasm32"))]
     let request = request.timeout(std::time::Duration::from_secs(30));
     let response = request.send().await.map_err(|_| FileError::Transport)?;
+    if current.is_some() && response.status() == StatusCode::NOT_MODIFIED {
+        return Ok(None);
+    }
     if !response.status().is_success() {
         return Err(classify_http_error(response, false).await);
     }
@@ -120,5 +141,5 @@ async fn block(backend: &Backend, url: &Url, start: u64) -> Result<(String, u64,
     if bytes.len() != expected {
         return Err(invalid.into());
     }
-    Ok((version, size, bytes))
+    Ok(Some((version, size, bytes)))
 }

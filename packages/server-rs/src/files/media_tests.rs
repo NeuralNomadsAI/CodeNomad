@@ -25,6 +25,14 @@ async fn media_seeks_past_the_preview_limit_without_splicing_different_files() {
         assert_eq!(r.headers()[header::CONTENT_RANGE], format!("bytes {MAX}-{}/{}", MAX + 3, MAX + 4));
         let version = r.headers()[header::ETAG].to_str().unwrap().to_owned();
         assert_eq!(r.bytes().await.unwrap().as_ref(), b"tail");
+        let unchanged = file(url, name)
+            .header(header::RANGE, "bytes=0-524287")
+            .header(header::IF_NONE_MATCH, &version)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(unchanged.status(), Status::NOT_MODIFIED);
+        assert!(unchanged.bytes().await.unwrap().is_empty());
         let seek =
             || file(url, name).query(&[("version", &version)]).header(header::RANGE, format!("bytes={}-", MAX + 2));
         assert_eq!(seek().send().await.unwrap().bytes().await.unwrap().as_ref(), b"il");

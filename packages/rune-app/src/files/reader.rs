@@ -22,7 +22,7 @@ struct Pending {
 }
 enum Loaded {
     Document(Preview),
-    Video(MediaFile),
+    Video(Option<MediaFile>),
 }
 pub struct Reader {
     backend: Backend,
@@ -211,7 +211,7 @@ impl Reader {
             self.settled = (id, result.is_ok());
             match result {
                 Ok(Loaded::Video(file)) => {
-                    if self.video.as_ref().is_none_or(|v| v.needs_reload(&file)) {
+                    if let Some(file) = file {
                         self.video = Some(super::video::Video::new(file, &target.path, &self.wake));
                     }
                     self.error = None;
@@ -244,12 +244,13 @@ impl Reader {
                     self.out.clone(),
                     self.wake.clone(),
                 );
+                let version = self.video.as_ref().and_then(|v| v.current_version());
                 platform::spawn(async move {
                     let result = cancellable(&cancelled, async {
                         let _slot = reads.preview(&cancelled).await?;
                         Some(if video_mime(&target.path).is_some() {
                             backend
-                                .open_media(&target.directory, &target.path)
+                                .open_media(&target.directory, &target.path, version.as_deref())
                                 .await
                                 .map(Loaded::Video)
                         } else if host_path(&target.directory, &target.path) {

@@ -72,7 +72,7 @@ pub(super) fn open(s: &mut State, href: &str, external: bool) -> bool {
     };
     let is_file_url = local_file_url_path(href).is_some();
     let video = codenomad_client::files::video_mime(&local_path).is_some();
-    let fallback = (!external && (!is_file_url || video))
+    let fallback = (!external && !is_file_url)
         .then(|| {
             let (backend, _, host) = scope?;
             let path = worktree_path.or_else(|| video.then(|| local_path.clone()))?;
@@ -247,9 +247,7 @@ pub(super) fn help_for_scope(
     use crate::strings::t;
     if local_enabled {
         let local = local_link_path(href, scope)?;
-        let suffix = if local_file_url_path(href).is_some()
-            && codenomad_client::files::video_mime(&local).is_none()
-        {
+        let suffix = if local_file_url_path(href).is_some() {
             t("markdown.link.systemOpens")
         } else {
             t("markdown.link.pathOpens")

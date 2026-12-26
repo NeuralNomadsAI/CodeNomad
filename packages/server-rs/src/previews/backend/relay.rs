@@ -360,6 +360,13 @@ pub(super) async fn business(
     for (name, value) in response.headers().iter().filter(|(name, _)| feature_header(name.as_str())) {
         headers.append(name.clone(), value.clone());
     }
+    // Keep the length of the requested slice for media decoders seeking through a saved server.
+    if status == Status::PARTIAL_CONTENT
+        && headers.contains_key(header::CONTENT_RANGE)
+        && let Some(length) = response.headers().get(header::CONTENT_LENGTH)
+    {
+        headers.insert(header::CONTENT_LENGTH, length.clone());
+    }
     headers.insert(header::CACHE_CONTROL, "no-store".parse().unwrap());
     headers.insert(header::CONTENT_SECURITY_POLICY, "default-src 'none'; sandbox".parse().unwrap());
     headers.insert("x-content-type-options", "nosniff".parse().unwrap());
@@ -383,6 +390,7 @@ pub(super) async fn business(
             },
         };
         for name in [
+            header::CONTENT_LENGTH,
             header::CONTENT_ENCODING,
             header::CONTENT_DISPOSITION,
             header::CONTENT_RANGE,

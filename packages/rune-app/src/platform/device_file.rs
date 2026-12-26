@@ -103,7 +103,8 @@ pub fn mime(path: &Path) -> &'static str {
         "xml" => "application/xml",
         "yaml" | "yml" => "application/yaml",
         _ => path
-            .to_str()
+            .file_name()
+            .and_then(|name| name.to_str())
             .and_then(codenomad_client::files::video_mime)
             .unwrap_or("application/octet-stream"),
     }

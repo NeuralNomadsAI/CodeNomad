@@ -21,6 +21,8 @@ impl Video {
             let _ = path;
             Player::url(file.playback_url())
         };
+        // Opening a file only loads its poster. Play is an explicit user gesture.
+        player.set_muted(false);
         player.set_waker(wake.clone());
         player.preload();
         Self {
@@ -33,8 +35,8 @@ impl Video {
         }
     }
 
-    pub fn needs_reload(&self, file: &MediaFile) -> bool {
-        self.version != file.version || matches!(self.player.state(), PlayerState::Failed(_))
+    pub fn current_version(&self) -> Option<String> {
+        (!matches!(self.player.state(), PlayerState::Failed(_))).then(|| self.version.clone())
     }
 
     pub fn poll(&mut self) -> bool {
