@@ -269,7 +269,7 @@ fn ordinary_move_across_outage(drop_first: bool) {
     platform::block_on(original.attest_server()).unwrap();
     crate::git::connected(&mut s, &original);
     let hold = crate::git::placement_hold(&s).expect("reattestation lost the ordinary move hold");
-    assert!(!hold.answered && hold.members.contains("ses-child"));
+    assert!(hold.members.contains("ses-child"));
     assert!(
         protected_before_reattestation,
         "ordinary move unprotected during outage"
@@ -404,7 +404,7 @@ fn check_extended_move(child: &str, alias: bool, revoke_before_hold: bool) {
         crate::git::connected(&mut s, &original);
         assert!(
             crate::git::placement_hold(&s).is_some_and(|hold| {
-                hold.answered && hold.members.contains("ses-1") && hold.members.contains(child)
+                hold.members.contains("ses-1") && hold.members.contains(child)
             }),
             "reattestation lost the original family hold"
         );
@@ -421,7 +421,6 @@ fn check_extended_move(child: &str, alias: bool, revoke_before_hold: bool) {
         "{child}: in flight, then failed activity read"
     );
     let hold = crate::git::placement_hold(&s).unwrap();
-    assert!(hold.answered);
     if let Some(((same, _), (other, _))) = &profiles {
         assert!(platform::block_on(same.attest_server()).is_err());
         assert!(same.client.attestation_revoked());
@@ -438,7 +437,6 @@ fn check_extended_move(child: &str, alias: bool, revoke_before_hold: bool) {
             launcher::placement::server(&independent),
             crate::git::PlacementHold {
                 members: HashSet::from([independent.session.clone()]),
-                answered: true,
             },
         );
         s.git
@@ -526,17 +524,17 @@ fn a_move_that_ended_its_event_stream_is_confirmed_by_the_same_server_alone() {
     ));
     assert!(matches!(
         move_after_the_stream_ended("server-b"),
-        Placement::Held(_, hold) if hold.answered
+        Placement::Held(..)
     ));
 }
 
 #[test]
-fn projects_create_uncertain_move_holds_session() {
+fn projects_create_uncertain_move_holds_session_until_retried() {
     check_uncertain_move(false);
 }
 
 #[test]
-fn projects_session_moved_before_reply_keeps_original_family_hold() {
+fn projects_session_moved_before_reply_keeps_its_hold_until_retried() {
     check_uncertain_move(true);
 }
 
@@ -552,11 +550,12 @@ fn check_uncertain_move(rebind: bool) {
                     r#"{"slug":"wt-new","directory":"/repo/wt-new"}"#.into(),
                 )
             } else if line.starts_with("POST ") && line.contains("/worktree ") {
-                if rebind {
-                    moved.set(true);
-                    entered.send(()).unwrap();
-                    let _ = resume.recv_timeout(Duration::from_secs(30));
+                if !rebind {
+                    return ("502 Bad Gateway", r#"{"error":"not verified"}"#.into());
                 }
+                moved.set(true);
+                entered.send(()).unwrap();
+                let _ = resume.recv_timeout(Duration::from_secs(30));
                 // The move reached the server, but its acknowledgement was truncated.
                 ("200 OK", "{".into())
             } else if line.contains("/instance/api/location?") {
@@ -572,6 +571,8 @@ fn check_uncertain_move(rebind: bool) {
                 ("200 OK", r#"{"data":[{"id":"ses-1","location":{"directory":"/repo"}},{"id":"ses-unrelated","location":{"directory":"/repo"}}],"cursor":{"next":"next-page"}}"#.into())
             } else if line.contains("/instance/api/session?cursor=next-page") {
                 ("200 OK", r#"{"data":[{"id":"ses-unseen","parentID":"ses-1","location":{"directory":"/repo"}}],"cursor":{}}"#.into())
+            } else if line.contains("/session/active?") {
+                ("200 OK", r#"{"data":{}}"#.into())
             } else if line.contains("/worktrees") {
                 ("200 OK", r#"{"gitAvailable":true,"isGitRepo":true,"worktrees":[{"slug":"root","directory":"/repo"},{"slug":"wt-new","directory":"/repo/wt-new"}]}"#.into())
             } else {
@@ -660,10 +661,19 @@ fn check_uncertain_move(rebind: bool) {
     );
     assert!(crate::git::placement_unconfirmed(&s));
     let hold = crate::git::placement_hold(&s).unwrap();
-    assert!(!hold.answered);
     assert_eq!(
         hold.members,
         std::collections::HashSet::from(["ses-1".to_owned(), "ses-unseen".to_owned()])
+    );
+    launcher::placement::retry(&mut s);
+    crate::files::test_http::wait_woken(&l_woken, Duration::from_secs(30), "retry", || {
+        launcher::poll(&mut s, &mut tx);
+        !s.screen.launcher().unwrap().pending
+    });
+    assert!(!crate::git::placement_unconfirmed(&s));
+    assert_eq!(
+        crate::git::placement(&s),
+        Some(if rebind { "wt-new" } else { "root" })
     );
     let requests = seen.lock().unwrap();
     let mut moves = requests

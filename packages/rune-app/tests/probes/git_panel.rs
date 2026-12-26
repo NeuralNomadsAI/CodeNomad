@@ -955,7 +955,6 @@ mod tests {
                 state,
                 crate::git::PlacementHold {
                     members: std::collections::HashSet::from(["session".into()]),
-                    answered: true,
                 },
             );
         });

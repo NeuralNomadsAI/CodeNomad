@@ -91,7 +91,7 @@ pub fn view(
                 compact,
             ));
     }
-    if crate::git::placement_hold(s).is_some_and(|hold| hold.answered) {
+    if crate::git::placement_hold(s).is_some() {
         if has_context {
             context = context.child(theme_composer::context_divider());
         }

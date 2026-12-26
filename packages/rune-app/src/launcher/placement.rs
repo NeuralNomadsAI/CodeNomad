@@ -170,10 +170,7 @@ pub(crate) async fn move_family(
     }
     Ok(Placement::Held(
         origin,
-        git::PlacementHold {
-            members: affected,
-            answered,
-        },
+        git::PlacementHold { members: affected },
     ))
 }
 
@@ -262,11 +259,13 @@ async fn reconcile(
     Ok((bound, info.title, actual))
 }
 
+/// Reads where the family is and releases it, even when the move's reply was lost: the server
+/// refuses requests for these conversations while it is still moving them.
 pub(crate) fn retry(s: &mut State) {
     let Some(id) = workspace::active_session(s).map(str::to_owned) else {
         return;
     };
-    let Some(hold) = git::placement_hold(s).filter(|hold| hold.answered) else {
+    let Some(hold) = git::placement_hold(s) else {
         return;
     };
     let Some(l) = s.screen.launcher_mut().filter(|l| !l.pending) else {
@@ -291,10 +290,7 @@ pub(crate) fn retry(s: &mut State) {
             }
             Err(_) if affected.len() > hold.members.len() => Ok(Reply::PlacementUnconfirmed(
                 origin,
-                git::PlacementHold {
-                    members: affected,
-                    answered: true,
-                },
+                git::PlacementHold { members: affected },
             )),
             Err(error) => Err(error),
         }
