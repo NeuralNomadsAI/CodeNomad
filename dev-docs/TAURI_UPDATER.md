@@ -223,7 +223,7 @@ Follow the decision in this order:
 ## Which server is the launcher checking?
 
 Select the saved server `Studio` in the
-[metadata fixtures](../packages/rune-app/src/launcher/meta.rs).
+[metadata fixtures](../packages/rune-app/src/launcher/meta/tests.rs).
 The active connection points to Studio.
 [`update_meta`](../packages/rune-app/src/launcher/version.rs) still reads the
 [home server's metadata](../packages/rune-app/src/launcher/saved_server/host.rs).
