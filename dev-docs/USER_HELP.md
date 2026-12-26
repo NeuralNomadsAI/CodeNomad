@@ -113,15 +113,12 @@ Labels are the `download.*` chrome strings; the search index omits the hidden bl
 from `concepts` in reading order. Keep the detailed definitions in the article
 so they also appear in its Markdown export.
 `{{tour-video}}` is allowed only on `index.md` and renders `figure.tour`: a silent
-`<video autoplay muted loop playsinline controls preload="metadata">` (`tour.label` as
+`<video muted loop playsinline controls preload="none">` (`tour.label` as
 `aria-label`) whose poster and single `<source>` are `docs/screenshots/codenomad-tour-poster.jpg`
-and `codenomad-tour.mp4`, copied to `assets/media/` like images; an `<img>` of the same
-poster (`tour.poster` alt); and a caption linking `tour.caption` to the full YouTube tour.
-The source's `media` is `(prefers-reduced-motion: no-preference) and (min-width: 721px)`,
-so narrow screens and reduced motion download no video; `help.css` hides the player and
-shows the image under the exact complement of that condition and in print, so no
-player without a video appears. A browser that loads a narrow page and is then widened
-keeps that sourceless player until reload. Keep the clip silent H.264 4:2:0, 1280x720,
+and `codenomad-tour.mp4`, copied to `assets/media/` like images. Print uses the
+poster (`tour.poster` alt). The player works without JavaScript. `site.js` enables
+autoplay only at 721px and above with `prefers-reduced-motion: no-preference`.
+Keep the clip silent H.264 4:2:0, 1280x720,
 40-50 s, faststart and at most 3.5 MB, and the poster a 1280x720 JPEG of at most 200 KB;
 provenance and encoding live in `docs/screenshots/README.md`.
 `{{funding}}` is allowed only on `sponsor.md` and renders `ul.funding`: one outlined
@@ -229,8 +226,8 @@ at desktop/intermediate/mobile widths in light/dark mode, checks project-site li
 the funding buttons (exact label, square 44px targets spanning 390px screens, English and Hebrew),
 the Copy page button (clipboard content, announced states, hidden without JavaScript),
 search states/keyboard/IME, skip-link focus and the script-free fallback, the home tour
-(muted playback at 1440px; at 720px, 390px and with reduced motion an empty `currentSrc`,
-no clip request and the visible poster; 16:9 boxes without overflow), and writes captures to `%TEMP%/codenomad-help/` (the OS
+(muted playback at 1440px; at 720px, 390px and with reduced motion, playback on
+request only; 16:9 boxes without overflow), and writes captures to `%TEMP%/codenomad-help/` (the OS
 temporary directory on other systems). It accepts the same `--content` override.
 
 The product page, navigation and articles work without JavaScript. Use only

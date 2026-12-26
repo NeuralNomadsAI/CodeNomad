@@ -8,7 +8,7 @@ import { runInNewContext } from "node:vm"
 import { execFile } from "node:child_process"
 import { promisify } from "node:util"
 import { parse as parseYaml } from "yaml"
-import { buildHelp, readDownloads, readFunding, readSite, readChromeStrings, SECTION_IDS, TOUR_MEDIA, TOUR_URL, TRANSLATION_PROBLEMS, validateFunding, validateRelease } from "./build-help.mjs"
+import { buildHelp, readDownloads, readFunding, readSite, readChromeStrings, SECTION_IDS, TRANSLATION_PROBLEMS, validateFunding, validateRelease } from "./build-help.mjs"
 import { HELP_BASE_URL, homePath, languageRedirectScript } from "./help-site.mjs"
 import { createHash } from "node:crypto"
 import { fetchReleases, nextPage, run as resolveRelease, selectRelease } from "./resolve-help-release.mjs"
@@ -76,11 +76,9 @@ const SPONSORSHIP = /github\.com\/sponsors|opencollective\.com|liberapay\.com|po
 // The {{funding}} block: one link per channel, in funding.json order.
 const fundingBlock = (chrome, channels) => `<ul class="funding">${channels.map((entry) => `<li><a href="${escapeHtml(entry.url)}">${escapeHtml(chrome.funding.action).replace("{channel}", `<bdi>${escapeHtml(entry.name)}</bdi>`)}</a></li>`).join("")}</ul>`
 
-// The help overview's silent tour, whose source applies only to
-// wide screens without reduced motion, with the poster as the image everywhere else.
+// The player works without scripts. Print uses the poster.
 function checkTour(html, chrome) {
-  assert.equal(TOUR_MEDIA, "(prefers-reduced-motion: no-preference) and (min-width: 721px)")
-  assert.deepEqual(html.match(/<figure class="tour">[\s\S]*?<\/figure>/g), [`<figure class="tour"><video autoplay muted loop playsinline controls preload="metadata" width="1280" height="720" poster="../assets/media/codenomad-tour-poster.jpg" aria-label="${escapeHtml(chrome.tour.label)}"><source src="../assets/media/codenomad-tour.mp4" type="video/mp4" media="${TOUR_MEDIA}"></video><img src="../assets/media/codenomad-tour-poster.jpg" alt="${escapeHtml(chrome.tour.poster)}" width="1280" height="720"><figcaption><a href="${TOUR_URL}">${escapeHtml(chrome.tour.caption)}</a></figcaption></figure>`])
+  assert.deepEqual(html.match(/<figure class="tour">[\s\S]*?<\/figure>/g), [`<figure class="tour"><video muted loop playsinline controls preload="none" width="1280" height="720" poster="../assets/media/codenomad-tour-poster.jpg" aria-label="${escapeHtml(chrome.tour.label)}"><source src="../assets/media/codenomad-tour.mp4" type="video/mp4"></video><img src="../assets/media/codenomad-tour-poster.jpg" alt="${escapeHtml(chrome.tour.poster)}" width="1280" height="720"></figure>`])
 }
 
 // Runs the real help-search.js on a built index with just enough DOM to type a query and read its results.
@@ -132,8 +130,8 @@ async function checkHtml(output, locale, page, locales, channels = funding) {
   if (media.length) {
     assert.equal(page, "index", "only the home page shows media")
     assert.equal(media.length, 2, "one video with one source")
-    assert.match(media[0], /^<video autoplay muted loop playsinline controls preload="metadata" width="1280" height="720" poster="\.\.\/assets\/media\/codenomad-tour-poster\.jpg" aria-label="[^"]+">$/)
-    assert.equal(media[1], `<source src="../assets/media/codenomad-tour.mp4" type="video/mp4" media="${TOUR_MEDIA}">`)
+    assert.match(media[0], /^<video muted loop playsinline controls preload="none" width="1280" height="720" poster="\.\.\/assets\/media\/codenomad-tour-poster\.jpg" aria-label="[^"]+">$/)
+    assert.equal(media[1], '<source src="../assets/media/codenomad-tour.mp4" type="video/mp4">')
   }
   assert.ok(html.includes(CSP), "media, like images, scripts and styles, only from the site itself")
   assert.equal(html.split("Content-Security-Policy").length, 2)

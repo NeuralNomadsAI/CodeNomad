@@ -47,9 +47,8 @@
     "mobileDetail": "Appairez votre téléphone avec l’ordinateur qui exécute CodeNomad."
   },
   "tour": {
-    "label": "Aperçu muet de CodeNomad 1.0 : une mission avec des sous-agents en parallèle, une comparaison de modèles à l'aveugle, un diff Git, la recherche dans l'historique du workspace, les onglets de projets et les palettes de couleurs",
-    "poster": "Fenêtres de CodeNomad 1.0 : missions, formulaire de question, diff, modifications Git et comparaison de modèles",
-    "caption": "Voir la visite complète de 90 secondes de CodeNomad 1.x sur YouTube"
+    "label": "Démonstration sans son de CodeNomad : Missions, filtres de messages, changements Git, aperçu web, paramètres et Android",
+    "poster": "Dans CodeNomad, une conversation du projet Trailcast et la liste des tâches de la Mission"
   },
   "funding": {
     "label": "Parrainer",
