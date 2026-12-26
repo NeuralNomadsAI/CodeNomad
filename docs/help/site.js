@@ -30,14 +30,17 @@
       button.type = 'button'
       button.className = 'copy-mini'
       button.textContent = document.body.dataset.copy
+      button.setAttribute('aria-live', 'polite')
+      let reset
       button.addEventListener('click', async () => {
+        clearTimeout(reset)
         try {
           await navigator.clipboard.writeText(block.querySelector('code').textContent.trimEnd())
           button.textContent = document.body.dataset.copied
         } catch {
           button.textContent = document.body.dataset.failure
         }
-        setTimeout(() => { button.textContent = document.body.dataset.copy }, 1600)
+        reset = setTimeout(() => { button.textContent = document.body.dataset.copy }, 1600)
       })
       block.append(button)
     }
@@ -45,8 +48,10 @@
     const topics = document.querySelector('.topics-wide')
     if (!topics) return
     const selected = topics.querySelector('[aria-current]')
-    if (selected.getBoundingClientRect().bottom > topics.getBoundingClientRect().bottom) {
-      topics.scrollTop = selected.offsetTop - topics.clientHeight / 2
+    const bounds = topics.getBoundingClientRect()
+    const item = selected?.getBoundingClientRect()
+    if (item && item.bottom > bounds.bottom) {
+      topics.scrollTop += item.top - bounds.top - bounds.height / 2
     }
 
     // Anchor jumps and upward scrolling can skip the heading itself.
