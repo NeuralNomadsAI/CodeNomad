@@ -47,6 +47,7 @@ main:focus { outline: none; }
 .cap-tab:hover { border-color: var(--bronze); color: var(--ink); }
 .cap-tab[aria-selected="true"] { background: var(--ink); color: var(--paper); border-color: var(--ink); }
 .capture { display: block; cursor: zoom-in; }
+.capture.narrow { display: none; }
 .capture:focus-visible { outline-offset: -3px; }
 .capture img { width: 100%; height: auto; display: block; }
 .capture-pair {
@@ -70,8 +71,9 @@ main:focus { outline: none; }
 }
 
 @media (max-width: 600px) {
-  .capture-pair { display: block; padding: 0; }
-  .capture-pair .capture + .capture { display: none; }
+  .capture.wide { display: none; }
+  .capture.narrow { display: block; }
+  .capture-pair { grid-template-columns: 1fr; gap: 12px; padding: 12px; }
 }
 
 @media (prefers-reduced-motion: reduce) {

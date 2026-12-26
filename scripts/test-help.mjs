@@ -168,7 +168,7 @@ async function checkHtml(output, locale, page, locales, channels = funding) {
 }
 
 async function checkLinks(file, html) {
-  for (const [, attribute, encoded] of html.matchAll(/\b(href|src|srcset|poster)="([^"]+)"/g)) {
+  for (const [, attribute, encoded] of html.matchAll(/\b(href|src|poster)="([^"]+)"/g)) {
     const url = unescape(encoded)
     if (/^[a-z][a-z0-9+.-]*:/i.test(url) || url.startsWith("//")) {
       assert.equal(attribute, "href", `no remote requests: ${url}`)

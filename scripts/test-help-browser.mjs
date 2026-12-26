@@ -250,6 +250,7 @@ test("root language links and page navigation work without JavaScript", async (c
     assert.equal(await page.locator(".language-menu a").count(), site.locales.length)
     assert.ok(await page.locator("main h1").isVisible())
     assert.ok(await page.locator(".cap-tabs").isHidden())
+    assert.equal(await page.locator(".showcase a:visible").getAttribute("href"), "assets/home/workspace-mobile.webp")
     assert.equal(await page.locator("[data-download]").first().getAttribute("href"), "en/download.html")
     const path = join(screenshots, "home-mobile.png")
     await page.screenshot({ path, fullPage: true })
@@ -284,7 +285,7 @@ test("the product page keeps the four previews, the video and the theme usable i
           assert.ok(await page.locator(`#panel-${name}`).isVisible())
           assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${locale}, ${width}, ${name}`)
           const shots = page.locator(`#panel-${name} img:visible`)
-          assert.ok(await shots.count(), `${locale}, ${width}, ${name}: no screenshot`)
+          assert.equal(await shots.count(), ["phone", "direct"].includes(name) ? 2 : 1, `${locale}, ${width}, ${name}`)
           await shots.evaluateAll(images => Promise.all(images.map(image => image.decode())))
           await tab.press(locale === "he" ? "ArrowLeft" : "ArrowRight")
         }

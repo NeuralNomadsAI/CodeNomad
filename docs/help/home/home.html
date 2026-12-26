@@ -28,24 +28,24 @@
           <button type="button" class="cap-tab" role="tab" id="tab-direct" aria-controls="panel-direct" aria-selected="false">{{tabs.direct}}</button>
         </div>
 
-        <figure class="app-bezel" id="panel-workspaces" role="tabpanel" aria-labelledby="tab-workspaces">
-          <a class="capture" href="{base}assets/home/workspace.webp">
-            <picture>
-              <source media="(max-width: 600px)" srcset="{base}assets/home/workspace-mobile.webp" width="780" height="1688">
-              <img src="{base}assets/home/workspace.webp" width="2720" height="1560" fetchpriority="high" alt="{{ws.shot}}">
-            </picture>
+        <figure class="app-bezel" id="panel-workspaces" aria-labelledby="tab-workspaces">
+          <a class="capture wide" href="{base}assets/home/workspace.webp">
+            <img src="{base}assets/home/workspace.webp" width="2720" height="1560" loading="lazy" fetchpriority="high" alt="{{ws.shot}}">
+          </a>
+          <a class="capture narrow" href="{base}assets/home/workspace-mobile.webp">
+            <img src="{base}assets/home/workspace-mobile.webp" width="780" height="1688" loading="lazy" fetchpriority="high" alt="{{ws.shot}}">
           </a>
           <figcaption class="bezel-caption">{{ws.footer}}</figcaption>
         </figure>
 
-        <figure class="app-bezel" id="panel-missions" role="tabpanel" aria-labelledby="tab-missions" hidden>
+        <figure class="app-bezel" id="panel-missions" aria-labelledby="tab-missions" hidden>
           <a class="capture" href="{base}assets/home/mission-running.webp">
             <img src="{base}assets/home/mission-running.webp" width="2560" height="1440" loading="lazy" alt="{{ms.shot}}">
           </a>
           <figcaption class="bezel-caption">{{ms.footer}}</figcaption>
         </figure>
 
-        <figure class="app-bezel" id="panel-phone" role="tabpanel" aria-labelledby="tab-phone" hidden>
+        <figure class="app-bezel" id="panel-phone" aria-labelledby="tab-phone" hidden>
           <div class="capture-pair">
             <a class="capture" href="{base}assets/home/phone-approval.png">
               <img src="{base}assets/home/phone-approval.png" width="720" height="1558" loading="lazy" alt="{{b3.shotLeft}}">
@@ -57,7 +57,7 @@
           <figcaption class="bezel-caption">{{ph.footer}}</figcaption>
         </figure>
 
-        <figure class="app-bezel" id="panel-direct" role="tabpanel" aria-labelledby="tab-direct" hidden>
+        <figure class="app-bezel" id="panel-direct" aria-labelledby="tab-direct" hidden>
           <div class="capture-pair">
             <a class="capture" href="{base}assets/home/direct-reply.webp">
               <img src="{base}assets/home/direct-reply.webp" width="780" height="1688" loading="lazy" alt="{{dc.shot}}">
