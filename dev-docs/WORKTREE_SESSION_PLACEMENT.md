@@ -412,11 +412,13 @@ session, and activity reads covering the directories of both the surviving
 affected members and the current family. When the move left no event stream
 vouching for the server, the client attests it again, then repeats those
 reads; only a failed attestation or read asks the user to retry. After a lost
-acknowledgement or a server error (5xx), the family stays held and **Retry**
-does the same reads, then releases it where it is found. If the server is still
-moving the family, it refuses requests for its conversations
-(`packages/server-rs/src/worktrees/fence.rs`). Never replay the move to infer its
-outcome (`packages/rune-app/src/launcher/placement.rs`,
+acknowledgement or a server error (5xx), the family stays held. Once an event
+stream vouches for the server again, **Retry** does the same reads, then releases
+the family where it is found. If the server is still moving it, it refuses to
+change its conversations
+(`fence::try_block` in `packages/server-rs/src/worktrees/linked/placement.rs`).
+Never replay the move to infer its outcome
+(`packages/rune-app/src/launcher/placement.rs`,
 `packages/rune-app/src/git/binding.rs`).
 
 ## Session placement instructions

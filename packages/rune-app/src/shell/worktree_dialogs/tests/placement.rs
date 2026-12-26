@@ -534,7 +534,7 @@ fn projects_create_uncertain_move_holds_session_until_retried() {
 }
 
 #[test]
-fn projects_session_moved_before_reply_keeps_original_family_hold() {
+fn projects_session_moved_before_reply_keeps_its_hold_until_retried() {
     check_uncertain_move(true);
 }
 
@@ -550,11 +550,12 @@ fn check_uncertain_move(rebind: bool) {
                     r#"{"slug":"wt-new","directory":"/repo/wt-new"}"#.into(),
                 )
             } else if line.starts_with("POST ") && line.contains("/worktree ") {
-                if rebind {
-                    moved.set(true);
-                    entered.send(()).unwrap();
-                    let _ = resume.recv_timeout(Duration::from_secs(30));
+                if !rebind {
+                    return ("502 Bad Gateway", r#"{"error":"not verified"}"#.into());
                 }
+                moved.set(true);
+                entered.send(()).unwrap();
+                let _ = resume.recv_timeout(Duration::from_secs(30));
                 // The move reached the server, but its acknowledgement was truncated.
                 ("200 OK", "{".into())
             } else if line.contains("/instance/api/location?") {
