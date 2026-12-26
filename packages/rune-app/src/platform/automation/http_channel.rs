@@ -301,7 +301,18 @@ async fn run_loop(
                 let result =
                     platform::updater::remote::request(&worker_backend, &params, expires, receipt)
                         .await;
-                if Instant::now() < expires && answer(worker_backend, &id, result, expires).await {
+                // The server expires the pending ID. A reply started on time still
+                // needs enough time to read its acknowledgement over loopback.
+                let now = Instant::now();
+                if now < expires
+                    && answer(
+                        worker_backend,
+                        &id,
+                        result,
+                        expires.max(now + REFUSAL_TIMEOUT),
+                    )
+                    .await
+                {
                     let _ = accepted.send(());
                 }
             });

@@ -1,6 +1,9 @@
 use super::{ExternalLink, Preferences};
 use crate::{platform, strings::t};
-use codenomad_client::{Receiver, Sender, TryRecvError, bounded, settings::info::metadata};
+use codenomad_client::{
+    Receiver, Sender, TryRecvError, bounded,
+    settings::{info::metadata, server_admin::INSTALL_TIMEOUT},
+};
 use rune::{El, Waker};
 #[cfg(any(target_arch = "wasm32", mobile, test))]
 use rune_theme_codenomad::layout;
@@ -38,7 +41,7 @@ fn read_meta(
     platform::spawn(async move {
         let read = async {
             let mut delay = 2;
-            let mut unchanged = 0;
+            let mut unchanged = std::time::Duration::ZERO;
             loop {
                 let value = metadata(&backend).await.ok();
                 if !restarting {
@@ -51,14 +54,14 @@ fn read_meta(
                     {
                         return Some(meta);
                     }
-                    // Closing can be cancelled in Preferences. Leave Retry available
-                    // if the old installation keeps answering throughout the restart.
-                    unchanged += 1;
-                    if unchanged == 5 {
+                    // A lost receipt can precede the download. Wait out its budget
+                    // before offering Retry for an installation that never closed.
+                    if unchanged >= INSTALL_TIMEOUT {
                         return None;
                     }
+                    unchanged += std::time::Duration::from_secs(delay);
                 } else {
-                    unchanged = 0;
+                    unchanged = std::time::Duration::ZERO;
                 }
                 platform::sleep(std::time::Duration::from_secs(delay)).await;
                 delay = (delay * 2).min(16);
@@ -173,22 +176,12 @@ impl Info {
             self.refresh = true;
         }
         changed |= self.diagnostics.poll(backend, wake);
-        let local_meta = self.current(prefs).cloned();
-        changed |= self
-            .server_admin
-            .poll(prefs, servers_support, wake, local_meta.as_ref());
-        if self.server_admin.take_local_refresh() {
-            // A read already in flight can still be from before the restart.
-            self.flight = None;
-            self.refresh = true;
-            changed = true;
-        }
-        if let Some((_, reply)) = &self.flight {
-            let value = match reply.try_recv() {
-                Ok(value) => value,
-                Err(TryRecvError::Closed) => None,
-                Err(TryRecvError::Empty) => return changed,
-            };
+        // Consume a completed read before polling the controls. An idle browser
+        // may have no further frame in which to check that computer's offer.
+        if let Some((_, reply)) = &self.flight
+            && let result @ (Ok(_) | Err(TryRecvError::Closed)) = reply.try_recv()
+        {
+            let value = result.ok().flatten();
             self.flight = None;
             self.failed = value.is_none();
             if self.server_admin.is_local() {
@@ -203,7 +196,18 @@ impl Info {
             }
             changed = true;
         }
-        if prefs.update_feed_pending() {
+        let local_meta = self.current(prefs).cloned();
+        changed |= self
+            .server_admin
+            .poll(prefs, servers_support, wake, local_meta.as_ref());
+        if self.server_admin.take_local_refresh() {
+            if self.server_admin.awaiting_restart {
+                self.flight = None;
+            }
+            self.refresh = true;
+            changed = true;
+        }
+        if self.flight.is_some() || prefs.update_feed_pending() {
             return changed;
         }
         if let Some(backend) = backend

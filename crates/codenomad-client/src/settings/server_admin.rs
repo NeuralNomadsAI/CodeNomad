@@ -1,10 +1,10 @@
 //! Administration of the selected computer's desktop app or standalone server.
 use crate::backend::{Backend, read_json_limited};
 use serde::Deserialize;
-#[cfg(not(target_arch = "wasm32"))]
 use std::time::Duration;
 
 const MAX_BODY_BYTES: usize = 16 * 1024;
+pub const INSTALL_TIMEOUT: Duration = Duration::from_secs(180);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Error {
@@ -140,7 +140,7 @@ pub async fn apply_update(
         }
     };
     #[cfg(not(target_arch = "wasm32"))]
-    let request = request.timeout(Duration::from_secs(180));
+    let request = request.timeout(INSTALL_TIMEOUT);
     let response = request.send().await.map_err(|_| Error::Transport)?;
     if !response.status().is_success() {
         return Err(map_error(response).await);

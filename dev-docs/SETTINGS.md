@@ -578,9 +578,9 @@ to the [server](../packages/server-rs/src/host/upgrade/api.rs):
    three seconds after acknowledgement before requesting fresh metadata. The
    [read](../packages/rune-app/src/settings/info.rs) retries after 2, 4, 8 and then
    every 16 seconds while the computer is unavailable and Info stays open.
-   After an installation the requested version ends the wait. Five consecutive
-   answers with the old version leave a manual retry, since a window can cancel
-   closing. Check
+   After an installation the requested version ends the wait. If the old version
+   keeps answering throughout the download budget, Info offers a manual retry,
+   since a window can cancel closing. Check
    the returned server version to confirm the upgrade, especially if the
    original response was lost.
 
