@@ -12,6 +12,7 @@ const HOME = fileURLToPath(new URL("../docs/help/home/", import.meta.url))
 export const HOME_ASSETS = [
   "manrope.woff2", "newsreader.woff2", "newsreader-italic.woff2", "manrope-license.txt", "newsreader-license.txt",
   "nn.svg", "mission-graph-final.png", "phone-approval.png", "phone-approved.png",
+  "workspace.webp", "workspace-mobile.webp", "worktree-diff.webp", "mission-running.webp", "mission-review.webp", "direct-reply.webp",
   "direct-sketch-phone.png", "direct-result-page.png", "codenomad-evergreen.mp4", "video-poster.jpg",
 ]
 // Strings the builder and the header use; every other key of home/i18n belongs to home.html.
@@ -29,7 +30,7 @@ export const siteCsp = (inlineScript) => {
 export const homePath = (locale) => locale === "en" ? "index.html" : `home/${locale}.html`
 const homeUrl = (locale) => `${HELP_BASE_URL}${locale === "en" ? "" : homePath(locale)}`
 
-/** The home page's template and strings; a language without a file is null and shows English. */
+/** The home page's template and strings. Missing translations fall back to English. */
 export async function readHome(locales, directory = HOME) {
   const template = await readFile(resolve(directory, "home.html"), "utf8")
   const expected = [...new Set([...BUILDER_KEYS, ...[...template.matchAll(/\{\{([\w.]+)\}\}/g)].map((match) => match[1])])].sort().join()
@@ -107,6 +108,7 @@ export function homeDocument({ site, strings, home, locale, release, sponsor }) 
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
   ${siteCsp(script)}
   <title>${escape(t["meta.title"])}</title>
   <meta name="description" content="${escape(t["meta.description"])}">

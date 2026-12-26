@@ -382,6 +382,11 @@ pre {
   .footer-links a {
     min-block-size: 44px;
   }
+
+  .theme-toggle {
+    min-inline-size: 44px;
+    justify-content: center;
+  }
 }
 
 @media (max-width: 360px) {

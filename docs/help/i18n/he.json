@@ -27,7 +27,7 @@
   "copyPage": {
     "label": "העתקת העמוד",
     "copied": "הועתק",
-    "failure": "העתקת העמוד נכשלה"
+    "failure": "ההעתקה נכשלה"
   },
   "onThisPage": "בעמוד הזה",
   "skipToContent": "דילוג לתוכן",
