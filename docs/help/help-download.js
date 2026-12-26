@@ -1,4 +1,4 @@
-// First-party, download page only. Reveals the build-time link for this device; no requests.
+// Shared by the home and download pages. Reveals the build-time link for this device; no requests.
 // Returns "windows", "macos", "linux", "mobile" or null (no offered build: the table remains the path).
 function detectDownloadPlatform(nav) {
   const data = nav.userAgentData || {}
@@ -22,14 +22,22 @@ function detectDownloadPlatform(nav) {
 
 (() => {
   try {
+    const platform = detectDownloadPlatform(navigator)
+    if (!platform) return
     const host = document.querySelector('.download-primary')
-    const platform = host && detectDownloadPlatform(navigator)
-    const choice = platform && host.querySelector(`[data-download-os="${platform}"]`)
+    if (!host) {
+      for (const link of document.querySelectorAll('[data-download]')) {
+        if (link.dataset[platform]) link.firstElementChild.textContent = link.dataset[platform]
+        if (link.dataset[`${platform}Href`]) link.href = link.dataset[`${platform}Href`]
+      }
+      return
+    }
+    const choice = host.querySelector(`[data-download-os="${platform}"]`)
     const link = choice && choice.querySelector('a.download-main')
     if (!link || !link.getAttribute('href') || !link.textContent.trim()) return
     choice.hidden = false
     host.hidden = false
   } catch {
-    // The full download table is always rendered; a failure leaves the button hidden.
+    // The static link and full download table still work without device information.
   }
 })()

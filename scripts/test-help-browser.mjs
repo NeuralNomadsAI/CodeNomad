@@ -23,7 +23,8 @@ before(async () => {
   output = await mkdtemp(join(temporaryRoot, "codenomad-help-browser-"))
   await mkdir(screenshotRoot, { recursive: true })
   screenshots = await mkdtemp(join(screenshotRoot, "captures-"))
-  const built = await buildHelp({ content, output })
+  const release = JSON.parse(await readFile(resolve(root, "scripts/fixtures/help-release.json"), "utf8"))
+  const built = await buildHelp({ content, output, release })
   assert.deepEqual(built.problems.filter((problem) => !TRANSLATION_PROBLEMS.has(problem.kind)), [])
   site = built.site
   const types = { ".md": "text/markdown; charset=utf-8", ".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".json": "application/json", ".png": "image/png", ".svg": "image/svg+xml", ".jpg": "image/jpeg", ".webp": "image/webp", ".mp4": "video/mp4" }
@@ -67,8 +68,8 @@ for (const locale of ["en", "he", "ne", "ja", "zh-Hans"]) for (const colorScheme
     assert.equal(await page.locator(".sidebar a[aria-current=page]").first().getAttribute("href"), "index.html")
     assert.ok(await page.locator("article h1").isVisible())
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, "no page-wide horizontal overflow")
-    assert.equal(await page.locator(".site-links > *").count(), 4, "Download, Sponsor, GitHub and the language menu")
-    assert.deepEqual(await page.locator(".site-links > *").evaluateAll((elements) => elements.filter((element) => {
+    assert.ok(await page.locator(".footer-links a[href='sponsor.html']").isVisible())
+    assert.deepEqual(await page.locator(".header-inner a:visible, .header-tools > :visible").evaluateAll((elements) => elements.filter((element) => {
       const box = element.getBoundingClientRect()
       return box.left < 0 || box.right > document.documentElement.clientWidth
     }).map((element) => element.textContent)), [], "every header item stays inside the viewport")
@@ -205,10 +206,40 @@ test("root redirects to browser language with regional Chinese and legacy Hebrew
     try {
       const page = await context.newPage()
       await page.goto(base)
-      await page.waitForURL(`${base}${expected}/`)
+      await page.waitForURL(`${base}home/${expected}.html`)
       assert.equal(await page.locator("html").getAttribute("lang"), expected)
+      await page.locator(".language-menu summary").click()
+      await page.locator('a[hreflang="en"]').click()
+      await page.goto(base)
+      assert.equal(await page.locator("html").getAttribute("lang"), "en", "explicit language choice survives a return to the site")
     } finally { await context.close() }
   }
+})
+
+test("English is reachable even when storage is disabled and the browser prefers French", async () => {
+  const page = await browser.newPage({ locale: "fr-CA" })
+  try {
+    await page.addInitScript(() => Object.defineProperty(window, "localStorage", { get() { throw new Error("storage disabled") } }))
+    await page.goto(`${base}#missions`)
+    await page.waitForURL(`${base}home/fr.html#missions`)
+    await page.locator(".language-menu summary").click()
+    await page.locator('a[hreflang="en"]').click()
+    assert.equal(await page.locator("html").getAttribute("lang"), "en")
+  } finally { await page.close() }
+})
+
+test("the selected topic stays in view and the outline follows jumps in either direction", async () => {
+  const page = await browser.newPage({ viewport: { width: 1440, height: 800 } })
+  try {
+    await page.goto(`${base}en/server.html`)
+    const current = await page.locator(".topics-wide [aria-current]").boundingBox()
+    assert.ok(current.y >= 0 && current.y + current.height <= 800)
+    for (const index of [2, 0]) {
+      const link = page.locator(".outline-wide a").nth(index)
+      await link.click()
+      await page.locator('.outline-wide a[aria-current="location"]').and(link).waitFor({ timeout: 2000 })
+    }
+  } finally { await page.close() }
 })
 
 test("root language links and page navigation work without JavaScript", async (ctx) => {
@@ -216,18 +247,72 @@ test("root language links and page navigation work without JavaScript", async (c
   try {
     const page = await context.newPage()
     await page.goto(base)
-    assert.equal(await page.locator(".language-list a").count(), site.locales.length)
-    const path = join(screenshots, "language-chooser-mobile.png")
+    assert.equal(await page.locator(".language-menu a").count(), site.locales.length)
+    assert.ok(await page.locator("main h1").isVisible())
+    assert.ok(await page.locator(".cap-tabs").isHidden())
+    assert.equal(await page.locator("[data-download]").first().getAttribute("href"), "en/download.html")
+    const path = join(screenshots, "home-mobile.png")
     await page.screenshot({ path, fullPage: true })
     ctx.diagnostic(path)
+    await page.locator(".language-menu summary").click()
     await page.locator('a[hreflang="he"]').click()
-    assert.equal(page.url(), `${base}he/`)
+    assert.equal(page.url(), `${base}home/he.html`)
+    await page.locator('main a[href="../he/index.html"]').first().click()
+    assert.equal(page.url(), `${base}he/index.html`)
     assert.ok(await page.locator("article h1").isVisible())
     assert.equal(await page.locator('.help-search').isVisible(), false)
     await page.locator(".language-menu summary").click()
     await page.locator('.language-menu a[hreflang="en"]').click()
     assert.equal(page.url(), `${base}en/index.html`)
   } finally { await context.close() }
+})
+
+test("the product page keeps the four previews, the video and the theme usable in each language", async () => {
+  for (const locale of site.locales) {
+    const page = await browser.newPage({ locale: "en", colorScheme: "light" })
+    const errors = []
+    page.on("pageerror", error => errors.push(error.message))
+    page.on("request", request => { if (!request.url().startsWith(base)) errors.push(request.url()) })
+    try {
+      await page.goto(base + (locale === "en" ? "" : `home/${locale}.html`))
+      await page.evaluate(() => document.fonts.ready)
+      const tab = page.locator('[role="tab"][aria-selected="true"]')
+      for (const width of [1440, 800, 390]) {
+        await page.setViewportSize({ width, height: 900 })
+        for (const name of ["workspaces", "missions", "phone", "direct"]) {
+          assert.equal(await tab.getAttribute("id"), `tab-${name}`)
+          assert.ok(await page.locator(`#panel-${name}`).isVisible())
+          assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${locale}, ${width}, ${name}`)
+          if (width === 1440 && name === "missions") assert.ok(await page.locator("#edge-layer path").count())
+          await tab.press(locale === "he" ? "ArrowLeft" : "ArrowRight")
+        }
+        const box = await page.locator('video').boundingBox()
+        assert.ok(Math.abs(box.width / box.height - 16 / 9) < 0.02)
+      }
+      if (locale === "en") {
+        await page.locator("video").evaluate(video => video.play())
+        await page.waitForFunction(() => document.querySelector("video").currentTime > 0.1)
+      }
+      await page.locator(".theme-toggle").click()
+      await page.locator('main a[href$="/index.html"]').first().click()
+      assert.equal(await page.locator("html").getAttribute("data-theme"), "dark")
+      assert.equal(await page.locator("html").getAttribute("lang"), locale)
+      assert.deepEqual(errors, [])
+    } finally { await page.close() }
+  }
+})
+
+test("home download links target the same Linux build as the download page", async () => {
+  const page = await browser.newPage({ locale: "en" })
+  try {
+    await page.addInitScript(() => Object.defineProperty(navigator, "userAgentData", { value: { platform: "Linux" } }))
+    await page.goto(`${base}home/fr.html`)
+    const targets = await page.locator("[data-download]").evaluateAll(links => links.map(link => link.href))
+    await page.goto(`${base}fr/download.html`)
+    const asset = await page.locator('[data-download-os="linux"] .download-main').getAttribute("href")
+    assert.ok(asset.endsWith(".AppImage"))
+    assert.deepEqual(targets, [asset, asset])
+  } finally { await page.close() }
 })
 
 test("the download button reveals one platform, fits narrow screens, and stays hidden without JavaScript", async (ctx) => {

@@ -14,6 +14,8 @@ Como OpenCode guarda las conversaciones, encuentras las mismas en CodeNomad y en
 
 ## Cuatro palabras que conviene conocer {#four-words}
 
+{{concept-map}}
+
 ### Proyecto {#project}
 
 Una carpeta que has abierto en una pestaña de CodeNomad. Puedes tener varias abiertas, incluso de otros equipos. Consulta [Proyectos](projects.md).
