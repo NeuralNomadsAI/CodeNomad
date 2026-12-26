@@ -34,8 +34,10 @@ readers the details. Link to the official V2 docs for OpenCode's own configurati
   `docs/help/home/i18n/<locale>.json` in sync with the template and
   `BUILDER_KEYS` in `scripts/help-site.mjs`. The builder escapes these strings.
   Keep the product page independent of release announcements.
-- `docs/help/home/assets/` holds the fonts and licences, logos, images and
-  silent product demo (1280×720, 25 s). List files in `HOME_ASSETS`. The demo
+- `docs/help/home/assets/` holds the fonts and licences, NeuralNomadsAI mark, screenshots and
+  silent product demo (1280×720, 25 s). Use real CodeNomad captures from an isolated
+  demo project, with localized descriptions. The header uses `images/CodeNomad-Icon.svg`.
+  List product assets in `HOME_ASSETS`. The demo
   loads on request. The help overview has a separate tour with its own playback rules.
 - `docs/help/site.json`: the ten app locales and the ordered section/page list.
   Section ids are `start`, `work`, `delegate`, `anywhere`, `configure`, `server`,

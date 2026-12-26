@@ -340,7 +340,10 @@ function renderMarkdown(markdown, file, media, report, { locale, page, strings, 
     report("unknown-directive", `${match} is not a known directive on a paragraph of its own`)
   }
   if (title === null) report("missing-h1", "page has no H1 title")
-  return { html: html.replace(/<table>/g, '<div class="table-scroll" tabindex="0"><table>').replace(/<\/table>/g, '</table></div>').replace(/<pre>/g, '<div class="code-block"><pre>').replace(/<\/pre>/g, '</pre></div>'), title: title ?? "", description, headings, links, directives, source: pageMarkdown(markdown, targets) }
+  const article = html
+    .replace(/<table>/g, '<div class="table-scroll" tabindex="0"><table>').replace(/<\/table>/g, '</table></div>')
+    .replace(/<pre><code\b[^>]*>[\s\S]*?<\/code><\/pre>/g, '<div class="code-block">$&</div>')
+  return { html: article, title: title ?? "", description, headings, links, directives, source: pageMarkdown(markdown, targets) }
 }
 
 // Shared screenshots are copied once; distinct files with the same name get a suffix.
