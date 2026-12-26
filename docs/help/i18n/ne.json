@@ -14,16 +14,15 @@
     "unavailable": "संस्करणको विवरण नवीनतम रिलिज पृष्ठमा छ।"
   },
   "siteTitle": "CodeNomad मद्दत",
-  "brand": "मद्दत",
   "tagline": "परियोजना, सत्र र वर्कट्रीहरू समेट्ने OpenCode कार्यक्षेत्र।",
   "sections": {
-    "start": "यहाँबाट सुरु गर्नुहोस्",
-    "work": "एजेन्टहरूसँग काम गर्नुहोस्",
-    "delegate": "काम सुम्पनुहोस्",
-    "anywhere": "जहाँबाट पनि",
+    "start": "सुरुवात",
+    "work": "काम",
+    "delegate": "काम सुम्पने तरिका",
+    "anywhere": "टाढाबाट",
     "configure": "सेटअप",
-    "server": "सर्भर र नेटवर्क",
-    "help": "मद्दत लिनुहोस्"
+    "server": "सर्भर",
+    "help": "मद्दत"
   },
   "copyPage": {
     "label": "पृष्ठ प्रतिलिपि गर्नुहोस्",
@@ -56,11 +55,57 @@
     "label": "प्रायोजन",
     "action": "{channel} मार्फत प्रायोजन गर्नुहोस्"
   },
-  "github": "GitHub",
   "languageLabel": "भाषा",
-  "projectLinks": "परियोजनाका लिङ्कहरू",
   "helpTopics": "मद्दतका विषयहरू",
-  "scope": "हालको CodeNomad · OpenCode V2",
-  "findHint": "{keys} प्रयोग गरेर पाठ खोज्नुहोस्।",
-  "untranslated": "यो पृष्ठ अझै नेपालीमा अनुवाद गरिएको छैन। तल अङ्ग्रेजी संस्करण देखाइएको छ।"
+  "untranslated": "यो पृष्ठ अझै नेपालीमा अनुवाद गरिएको छैन। तल अङ्ग्रेजी संस्करण देखाइएको छ।",
+  "pages": {
+    "index": "परिचय",
+    "concepts": "CodeNomad के हो",
+    "download": "डाउनलोड",
+    "install": "स्थापना",
+    "conversations": "कुराकानी",
+    "projects": "परियोजना र वर्कट्री",
+    "files": "फाइल र Git",
+    "permissions": "अनुमति",
+    "history": "इतिहास",
+    "browser-sidecars": "वेब पूर्वावलोकन",
+    "missions": "मिसन",
+    "playbooks": "प्लेबुक",
+    "direct": "सिधा",
+    "remote-control": "रिमोट कन्ट्रोल",
+    "mobile": "मोबाइल",
+    "voice": "आवाज",
+    "providers": "प्रदायक",
+    "opencode": "OpenCode",
+    "integrations": "एकीकरण",
+    "extensions": "विस्तार",
+    "settings": "सेटिङहरू",
+    "shortcuts": "सर्टकट",
+    "desktop": "डेस्कटप",
+    "updates": "अद्यावधिक",
+    "server": "स्वतन्त्र सर्भर",
+    "remote-access": "नेटवर्क र TLS",
+    "security": "सुरक्षा",
+    "troubleshooting": "समस्या समाधान",
+    "support": "त्रुटि रिपोर्ट गर्नुहोस्",
+    "sponsor": "प्रायोजन"
+  },
+  "concepts": {
+    "project": {
+      "name": "परियोजना",
+      "text": "यो वा अर्को कम्प्युटरमा रहेको तपाईंको फोल्डर"
+    },
+    "worktree": {
+      "name": "वर्कट्री",
+      "text": "सँगसँगै काम गर्न छुट्टै शाखामा राखिएको प्रतिलिपि"
+    },
+    "conversation": {
+      "name": "कुराकानी",
+      "text": "आफ्नै मोडेल र मस्यौदा भएको एउटा एजेन्ट"
+    },
+    "mission": {
+      "name": "मिसन",
+      "text": "संयोजकले धेरै एजेन्टलाई काम बाँड्छ"
+    }
+  }
 }
