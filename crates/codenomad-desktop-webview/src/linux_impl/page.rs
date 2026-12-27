@@ -1,6 +1,6 @@
 //! Linux `WebKitGTK` page automation operations, snapshots, scripts, title, and diagnostics.
 use super::PlatformWebView;
-use crate::{ViewKind, WebViewError};
+use crate::{PageOp, ViewKind, WebViewError};
 use gtk::{cairo, gdk, gio, glib};
 use javascriptcore::ValueExt;
 use webkit2gtk::{
@@ -31,12 +31,24 @@ impl PlatformWebView {
         if state.disposed || state.kind != ViewKind::WebPreview {
             return Err(WebViewError::RuntimeInitFailed);
         }
+        let activation = state.agent_activation.clone();
         drop(state);
         let view = self
             .webview
             .as_ref()
             .ok_or(WebViewError::RuntimeInitFailed)?;
-        if matches!(op, crate::PageOp::Screenshot) {
+        if matches!(
+            op,
+            PageOp::Viewport
+                | PageOp::Geometry { .. }
+                | PageOp::ScrollIntoView { .. }
+                | PageOp::Pointer(_)
+                | PageOp::Wheel(_)
+                | PageOp::Screenshot
+        ) {
+            self.prepare_hidden_input();
+        }
+        if matches!(op, PageOp::Screenshot) {
             view.snapshot(
                 SnapshotRegion::Visible,
                 SnapshotOptions::NONE,
@@ -48,6 +60,17 @@ impl PlatformWebView {
             );
             return Ok(());
         }
+        let armed = if crate::webkit_pointer::activates(&op) {
+            op.validate()?;
+            !activation.replace(true)
+        } else {
+            false
+        };
+        let op = crate::webkit_pointer::dispatch(view, op).inspect_err(|_| {
+            if armed {
+                activation.set(false);
+            }
+        })?;
         let (script, callback) = if let crate::PageOp::History { capture } = op {
             let list = view
                 .back_forward_list()

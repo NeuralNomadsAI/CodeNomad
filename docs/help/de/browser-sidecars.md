@@ -54,7 +54,8 @@ Bitten Sie einen Agenten, Ihre App zu testen, zum Beispiel: „Öffne http://loc
 | Seiten öffnen und lesen, in Auswahllisten wählen | Ja | Ja | Ja |
 | Textfelder ausfüllen | Ja | Ja | Ja |
 | Screenshot der Vorschau machen | Ja | Ja | Ja |
-| Klicken, Tasten drücken, scrollen | Ja | Nein | Nein |
+| Klicken, mit der Maus zeigen und scrollen | Ja | Ja | Nein |
+| Tasten drücken | Ja | Nein | Nein |
 | Konsolen- und Netzwerkmeldungen lesen | Ja | Nein | Nein |
 | Dateien an ein Formular anhängen | Ja | Nein | Nein |
 | JavaScript ausführen | Ja, außer auf den eigenen Seiten eines entfernten Servers | Nein | Nein |

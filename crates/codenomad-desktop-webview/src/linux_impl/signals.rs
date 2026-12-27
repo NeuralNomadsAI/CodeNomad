@@ -7,12 +7,12 @@ use std::{
     rc::{Rc, Weak},
 };
 use webkit2gtk::{
-    DeviceInfoPermissionRequest, DownloadExt, GeolocationPermissionRequest, LoadEvent,
-    NavigationPolicyDecision, NavigationPolicyDecisionExt, NotificationPermissionRequest,
-    PermissionRequestExt, PolicyDecisionExt, PolicyDecisionType, ResponsePolicyDecision,
-    ResponsePolicyDecisionExt, ScriptDialogType, URIRequestExt, URIResponseExt,
-    UserMediaPermissionRequest, UserMediaPermissionRequestExt, WebContext, WebContextExt, WebView,
-    WebViewExt,
+    DeviceInfoPermissionRequest, DownloadExt, FileChooserRequestExt, GeolocationPermissionRequest,
+    LoadEvent, NavigationPolicyDecision, NavigationPolicyDecisionExt,
+    NotificationPermissionRequest, PermissionRequestExt, PolicyDecisionExt, PolicyDecisionType,
+    ResponsePolicyDecision, ResponsePolicyDecisionExt, ScriptDialogType, URIRequestExt,
+    URIResponseExt, UserMediaPermissionRequest, UserMediaPermissionRequestExt, WebContext,
+    WebContextExt, WebView, WebViewExt,
 };
 
 pub(super) fn load_tab_in_place(view: &WebView, inner: &Rc<RefCell<Inner>>, uri: &str) {
@@ -24,12 +24,39 @@ pub(super) fn load_tab_in_place(view: &WebView, inner: &Rc<RefCell<Inner>>, uri:
     }
 }
 
+/// A site can ask for a file after its click handler has returned. GTK routes
+/// physical input through `event` before the widget signal; agent steps go directly
+/// to the signal. The release of an agent press never supersedes a new user gesture.
+fn guard_chooser(view: &WebView, agent: Rc<Cell<bool>>) {
+    use gtk::gdk::EventType;
+    let input = agent.clone();
+    view.connect_event(move |_, event| {
+        if matches!(
+            event.event_type(),
+            EventType::ButtonPress | EventType::TouchBegin | EventType::KeyPress
+        ) {
+            input.set(false);
+        }
+        gtk::glib::Propagation::Proceed
+    });
+    view.connect_run_file_chooser(move |_, request| {
+        if !agent.get() {
+            return false;
+        }
+        request.cancel();
+        true
+    });
+}
+
 pub(super) fn connect_signals(
     inner: &Rc<RefCell<Inner>>,
     web_context: &WebContext,
     webview: &WebView,
     direct: bool,
 ) {
+    if inner.borrow().kind == ViewKind::WebPreview {
+        guard_chooser(webview, inner.borrow().agent_activation.clone());
+    }
     // `window.open` reaches `create` instead of a `NewWindowAction` policy decision.
     let create_weak: Weak<RefCell<Inner>> = Rc::downgrade(inner);
     webview.connect_create(move |view, action| {

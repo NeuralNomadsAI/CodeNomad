@@ -450,10 +450,10 @@ impl EmbeddedWebView {
         self.inner.reload();
     }
 
-    /// Keep polling GLib for related GTK windows and their final replies, even with a hidden opener.
+    /// Keep polling GLib for related windows and input in a hidden preview.
     #[cfg(target_os = "linux")]
-    pub fn needs_popup_pump(&self) -> bool {
-        self.inner.needs_popup_pump()
+    pub fn needs_background_pump(&self) -> bool {
+        self.inner.needs_background_pump()
     }
 
     pub fn poll_events(&mut self) -> Vec<WebViewEvent> {

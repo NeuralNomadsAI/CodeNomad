@@ -250,6 +250,8 @@ pub(super) fn dispatch_step(s: &mut State, tx: &mut Tx, bridge: &mut Bridge, ste
                 lease.file_chooser_intercepted = false;
             }
             let is_screenshot = matches!(op, PageOp::Screenshot);
+            let native_press = cfg!(any(target_os = "linux", target_os = "macos"))
+                && matches!(&op, PageOp::Pointer(event) if event.kind == "mousePressed");
             if matches!(op, PageOp::Geometry { .. } | PageOp::Viewport) {
                 lease.measured_input = Some(doc.geometry.clone());
             }
@@ -291,12 +293,18 @@ pub(super) fn dispatch_step(s: &mut State, tx: &mut Tx, bridge: &mut Bridge, ste
                     lease.inflight = Some(InFlight {
                         kind: if is_screenshot {
                             InFlightKind::Screenshot
+                        } else if native_press {
+                            InFlightKind::NativePress
                         } else {
                             InFlightKind::Op { is_cleanup }
                         },
                         content,
                         reply,
-                        failure,
+                        failure: if native_press {
+                            "The press was sent, but its result could not be confirmed. Inspect the page before retrying."
+                        } else {
+                            failure
+                        },
                     });
                 }
                 Some(Err(WebViewError::UnsupportedPlatform)) => {

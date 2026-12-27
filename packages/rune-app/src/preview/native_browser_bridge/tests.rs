@@ -186,6 +186,9 @@ pub(super) fn connected_project_state() -> (State, Backend, String) {
     (s, backend, tab)
 }
 
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod press;
+
 #[test]
 fn a_live_agent_lease_follows_detach_and_redock_behind_another_conversation() {
     use super::super::{detached, native_browser_views};

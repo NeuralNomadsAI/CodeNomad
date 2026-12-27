@@ -319,7 +319,8 @@ pub(super) fn needs_native_wake(s: &State) -> bool {
             !host.popups.is_empty() || {
                 #[cfg(target_os = "linux")]
                 {
-                    host.webview().is_some_and(|view| view.needs_popup_pump())
+                    host.webview()
+                        .is_some_and(|view| view.needs_background_pump())
                 }
                 #[cfg(not(target_os = "linux"))]
                 {

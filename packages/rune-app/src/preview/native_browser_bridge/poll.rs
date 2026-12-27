@@ -91,10 +91,19 @@ pub(super) fn release_lease(s: &State, lease: Lease) {
     if lease.measured_input.is_some() {
         (s.wake)(); // apply any deferred destination geometry on the next sync
     }
-    if let Some(inflight) = lease.inflight {
-        let _ = inflight
-            .reply
-            .try_send(Err("Browser preview target changed".into()));
+    if let Some(inflight) = &lease.inflight {
+        // A WebKit press has already reached the view. Navigation on mousedown
+        // can retire its lease before the reply. The release needs a live lease.
+        let result = if matches!(inflight.kind, InFlightKind::NativePress)
+            && lease_valid(s, &lease, true)
+            && platform(s, &lease.view, &lease.page)
+                .is_some_and(|host| host.document().witness() != lease.document)
+        {
+            Ok(Value::Null)
+        } else {
+            Err("Browser preview target changed".into())
+        };
+        let _ = inflight.reply.try_send(result);
     }
     if is_target(s, &lease.view, &lease.page)
         && let Some(webview) = platform(s, &lease.view, &lease.page)
@@ -196,7 +205,7 @@ pub(super) fn finish_inflight(
                 .unwrap_or_default();
             Ok(json!({ "image": { "mime": "image/png", "data": data }, "url": url }))
         }
-        InFlightKind::Op { .. } => {
+        InFlightKind::NativePress | InFlightKind::Op { .. } => {
             let parsed: Value = serde_json::from_str(&doc_text(s, view, page, raw))
                 .map_err(|_| "Invalid browser page response".to_string())?;
             if cfg!(target_os = "windows") {
@@ -216,6 +225,11 @@ pub(super) fn finish_inflight(
                     doc.revision += 1;
                     doc.read_token = Some(token.to_owned());
                     doc.refs = Default::default();
+                    // Replacing the document root can retire the token without a navigation.
+                    // The press arrived, but its release must not reach the replacement.
+                    if matches!(kind, InFlightKind::NativePress) {
+                        return Ok(Value::Null);
+                    }
                     return Err("Browser page document changed; inspect again".into());
                 }
                 None => doc.read_token = Some(token.to_owned()),

@@ -35,6 +35,8 @@ mod linux_impl;
     all(test, target_os = "windows")
 ))]
 mod webkit_history;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod webkit_pointer;
 #[cfg(target_os = "windows")]
 mod windows_impl;
 

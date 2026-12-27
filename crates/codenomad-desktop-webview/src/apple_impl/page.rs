@@ -81,6 +81,22 @@ impl PlatformWebView {
             unsafe { view.takeSnapshotWithConfiguration_completionHandler(None, &capture) };
             return Ok(());
         }
+        #[cfg(target_os = "macos")]
+        use crate::PageOp;
+        // A label or a click handler can focus a field only on mouse-up.
+        #[cfg(target_os = "macos")]
+        let callback = if matches!(
+            op,
+            PageOp::Pointer(_) | PageOp::Wheel(_) | PageOp::Call { .. } | PageOp::InsertText { .. }
+        ) {
+            op.validate()?;
+            self.park_for_input(view);
+            crate::webkit_pointer::keep_keyboard(view, callback)
+        } else {
+            callback
+        };
+        #[cfg(target_os = "macos")]
+        let op = crate::webkit_pointer::dispatch(view, op)?;
         let (script, callback) = if let crate::PageOp::History { capture } = op {
             // SAFETY: live main-thread WKWebView. Retain the items for identity comparison.
             let items = unsafe {

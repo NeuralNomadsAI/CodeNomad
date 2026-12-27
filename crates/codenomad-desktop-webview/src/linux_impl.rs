@@ -33,6 +33,7 @@ struct Inner {
     disposed: bool,
     allow_next_offline_load: bool,
     load_failed: bool,
+    agent_activation: Rc<Cell<bool>>,
     history_flags: (bool, bool),
     popup_pump: Rc<popup::Pump>,
     allowed_sidecar_scope: Option<(String, String)>,
@@ -78,6 +79,7 @@ struct X11Host {
     x11_display: *mut c_void,
     child_window: c_ulong,
     gtk_window: gtk::Window,
+    hidden_input: Cell<Option<std::time::Instant>>,
 }
 
 pub(crate) struct PlatformWebView {
@@ -184,13 +186,29 @@ impl PlatformWebView {
         }
     }
 
-    pub(crate) fn needs_popup_pump(&self) -> bool {
-        let state = self.inner.borrow();
-        !state.disposed && state.popup_pump.active()
+    pub(crate) fn needs_background_pump(&self) -> bool {
+        let Ok(state) = self.inner.try_borrow() else {
+            return true;
+        };
+        !state.disposed
+            && (state.popup_pump.active()
+                || self
+                    .x11
+                    .as_ref()
+                    .is_some_and(|host| host.hidden_input.get().is_some()))
     }
 
     pub(crate) fn poll_events(&mut self) -> Vec<WebViewEvent> {
         pump_glib_nonblocking(64);
+        // Keep the frame clock running through WebKitGTK's animated wheel movement.
+        if self
+            .x11
+            .as_ref()
+            .and_then(|host| host.hidden_input.get())
+            .is_some_and(|last| last.elapsed() >= std::time::Duration::from_millis(500))
+        {
+            self.end_hidden_input();
+        }
         // A same-URL pushState or traversal can change the bounds without notify::uri.
         if let Some(view) = &self.webview {
             let flags = (view.can_go_back(), view.can_go_forward());

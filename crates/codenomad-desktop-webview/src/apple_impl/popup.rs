@@ -78,6 +78,7 @@ fn build_popup_view(
         webview: Some(child.clone()),
         _delegate: Some(delegate),
         popup_window: Some(window),
+        parked_parent: RefCell::default(),
     };
     (host, child)
 }

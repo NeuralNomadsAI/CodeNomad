@@ -130,6 +130,26 @@ Native instrumentation prepares the current Rune desktop process at startup in `
 
 ### Guarded preview channel
 
+For a click, [the page engine](../packages/rune-app/src/preview/native_browser_page/pointer.rs)
+checks which element receives the pointer, moves it and checks again. A menu
+that opens on hover can cover the original button. Keep the second check
+before the press. [WebKit pointer input](../crates/codenomad-desktop-webview/src/webkit_pointer.rs)
+uses the measured guest's zoom and delivers events directly to that view.
+When `mousedown` navigates or replaces the document root, acknowledge the
+press and retire the release. Test [both callback orders](../packages/rune-app/src/preview/native_browser_bridge/tests/press.rs):
+the new document token and the host's navigation event can each arrive first.
+Losing the original preview or connection still invalidates the action.
+
+On macOS a hidden web view can still become the window's first responder.
+Keep it outside the responder chain during hidden input and attach the
+same view on return. With the page visible, type in the composer before
+and after an agent clicks a field, its label and a button that focuses the
+field on release. The following keystrokes must still reach the composer.
+On GTK a hidden widget needs its frame clock for wheel movement. Keep its X11
+child outside the parent's clip while processing input, then unmap it before
+restoring its position. Verify a nested scroll area with and without
+`preventDefault()` before returning to the tab.
+
 For `type`, the [page engine](../packages/rune-app/src/preview/native_browser_page/input.rs)
 resolves a field, prepares its selection and passes that field's handle with
 the text. WebView2 uses `Input.insertText`. The [WebKit reader](../crates/codenomad-desktop-webview/page/webkit/read.ts)
