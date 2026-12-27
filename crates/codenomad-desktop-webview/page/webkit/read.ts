@@ -311,8 +311,9 @@ function editText(state: State, prepared: State["prepared"], handle: string | un
   if (prepared && prepared.handle === handle) {
     const end = control ? field.value.length : field.childNodes.length
     const start = prepared.clear ? 0 : end
+    // Email and number fields expose null offsets, so select again before replacing.
     const lost = control
-      ? field.selectionStart === null ? !prepared.clear : field.selectionStart !== start || field.selectionEnd !== end
+      ? field.selectionStart !== start || field.selectionEnd !== end
       : range?.startContainer !== field || range.endContainer !== field || range.startOffset !== start || range.endOffset !== end
     if (lost || !doc.queryCommandEnabled(command)) {
       try {

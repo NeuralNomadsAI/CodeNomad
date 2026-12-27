@@ -23,7 +23,7 @@ for (const engine of [chromium, webkit]) {
     await page.setContent(`<input aria-label="Name" value="old"><textarea aria-label="Note" contenteditable></textarea>
       <section tabindex="-1"><div role="textbox" aria-label="Draft" contenteditable>old</div></section>
       <div contenteditable>prefix <span aria-label="Part" role="textbox" contenteditable>old</span> suffix</div>
-      <input aria-label="Secret" type="password"><aside></aside>
+      <input aria-label="Secret" type="password"><input aria-label="Contact" type="email" value="old@example.org"><aside></aside>
       <iframe srcdoc="<input aria-label='Child'><div aria-label='Child draft' role='textbox' contenteditable>before</div>"></iframe>`)
     await page.locator("aside").evaluate(el => {
       const nested = el.attachShadow({ mode: "open" }).appendChild(document.createElement("section"))
@@ -55,6 +55,10 @@ for (const engine of [chromium, webkit]) {
     assert.equal((await type("Shadow", "日")).value, "日")
     assert.equal((await type("Child", "enfant")).value, "enfant")
     assert.equal((await type("Secret", "privé")).value, "•••••")
+    // Email inputs expose no selection offsets, even with an active caret.
+    beforeInsert = () => page.keyboard.press("ArrowRight")
+    assert.equal((await type("Contact", "new@example.org")).value, "new@example.org")
+    assert.equal((await type("Contact", "")).value, "")
     // The host can take back the keyboard without changing the DOM's active field.
     beforeInsert = () => page.evaluate(() => {
       const doc = document.querySelector("iframe") === document.activeElement

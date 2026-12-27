@@ -153,7 +153,7 @@ pub(super) fn exercise(parent: ParentWindow, check_focus: impl Fn()) {
     edit(&view, &proof["result"], token, true, "", "");
     check_focus();
     for (index, visible) in [false, false, true, true].into_iter().enumerate() {
-        eprintln!("visible={visible}: zoom, hover, click and wheel");
+        eprintln!("visible={visible}: hover, click and wheel at 75% zoom");
         view.set_visible(visible);
         let step = |op_code| op(&view, op_code, Some(token));
         for kind in ["mouseMoved", "mousePressed", "mouseReleased"] {
