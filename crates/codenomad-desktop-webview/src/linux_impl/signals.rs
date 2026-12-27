@@ -24,6 +24,41 @@ pub(super) fn load_tab_in_place(view: &WebView, inner: &Rc<RefCell<Inner>>, uri:
     }
 }
 
+/// A site button can open a chooser indirectly. The next physical gesture belongs to
+/// the user, even if the agent's renderer reply is still outstanding.
+pub(super) fn guard_chooser(
+    view: &WebView,
+    reply: crate::SnapshotCallback,
+) -> crate::SnapshotCallback {
+    use gtk::gdk::EventType;
+    let manual = Rc::new(Cell::new(false));
+    let input = manual.clone();
+    let user = view.connect_event(move |_, event| {
+        if matches!(
+            event.event_type(),
+            EventType::ButtonPress | EventType::TouchBegin | EventType::KeyPress
+        ) {
+            input.set(true);
+        }
+        gtk::glib::Propagation::Proceed
+    });
+    let chooser = view.connect_run_file_chooser(move |_, request| {
+        if manual.get() {
+            return false;
+        }
+        request.cancel();
+        true
+    });
+    let weak = view.downgrade();
+    Box::new(move |result| {
+        if let Some(view) = weak.upgrade() {
+            view.disconnect(user);
+            view.disconnect(chooser);
+        }
+        reply(result);
+    })
+}
+
 pub(super) fn connect_signals(
     inner: &Rc<RefCell<Inner>>,
     web_context: &WebContext,
@@ -249,18 +284,6 @@ pub(super) fn connect_signals(
         }
         request.deny();
         true
-    });
-
-    // A site button can open a file chooser indirectly during an agent click.
-    let chooser = Rc::downgrade(inner);
-    webview.connect_run_file_chooser(move |_, request| {
-        let agent = chooser
-            .upgrade()
-            .is_some_and(|inner| inner.try_borrow().is_ok_and(|s| s.agent_press));
-        if agent {
-            request.cancel();
-        }
-        agent
     });
 
     // 4. Restricted-view context menu & script dialog privacy.

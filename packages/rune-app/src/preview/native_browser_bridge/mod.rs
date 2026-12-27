@@ -275,17 +275,25 @@ impl PageRunner for BridgeRunner {
 
     async fn op(&mut self, op: PageOp) -> Result<Value, String> {
         let lease = self.lease.ok_or("Browser preview target changed")?;
-        let (reply, rx) = bounded(1);
-        self.round_trip(
-            PageStep::Op {
-                lease,
-                op,
-                upload: None,
-                reply,
-            },
-            rx,
-        )
-        .await
+        let send = |op| {
+            let (reply, rx) = bounded(1);
+            self.round_trip(
+                PageStep::Op {
+                    lease,
+                    op,
+                    upload: None,
+                    reply,
+                },
+                rx,
+            )
+        };
+        // A renderer can replace the document before the host hears about navigation.
+        // Check its token first, then let dispatch recheck the lease on the UI thread.
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        if matches!(op, PageOp::Pointer(_) | PageOp::Wheel(_)) {
+            send(PageOp::Checkpoint).await?;
+        }
+        send(op).await
     }
 
     async fn set_files(&mut self, node: u64, files: Value) -> Result<Value, String> {

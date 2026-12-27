@@ -24,17 +24,12 @@ impl PlatformWebView {
         expected_document: Option<&str>,
         callback: crate::SnapshotCallback,
     ) -> Result<(), WebViewError> {
-        let mut state = self
+        let state = self
             .inner
-            .try_borrow_mut()
+            .try_borrow()
             .map_err(|_| WebViewError::RuntimeInitFailed)?;
         if state.disposed || state.kind != ViewKind::WebPreview {
             return Err(WebViewError::RuntimeInitFailed);
-        }
-        match &op {
-            PageOp::Pointer(event) if event.kind == "mousePressed" => state.agent_press = true,
-            PageOp::ReleaseHandles => state.agent_press = false,
-            _ => {}
         }
         drop(state);
         let view = self
@@ -64,6 +59,14 @@ impl PlatformWebView {
             );
             return Ok(());
         }
+        let click = matches!(&op, PageOp::Pointer(e) if matches!(e.kind, "mousePressed" | "mouseReleased"))
+            || matches!(
+                op,
+                PageOp::Call {
+                    function: "programmatic-click",
+                    ..
+                }
+            );
         let op = crate::webkit_pointer::dispatch(view, op)?;
         let (script, callback) = if let crate::PageOp::History { capture } = op {
             let list = view
@@ -82,6 +85,13 @@ impl PlatformWebView {
                 crate::page::webkit_script(&op, expected_document)?,
                 callback,
             )
+        };
+        // The chooser request arrives asynchronously from the web process. Keep the
+        // interception local to this event, independent of how the page lease ends.
+        let callback = if click {
+            super::signals::guard_chooser(view, callback)
+        } else {
+            callback
         };
         view.run_javascript_in_world(
             &script,

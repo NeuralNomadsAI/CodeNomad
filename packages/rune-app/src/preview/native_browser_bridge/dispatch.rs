@@ -244,6 +244,8 @@ pub(super) fn dispatch_step(s: &mut State, tx: &mut Tx, bridge: &mut Bridge, ste
                 lease.file_chooser_intercepted = false;
             }
             let is_screenshot = matches!(op, PageOp::Screenshot);
+            let native_press = cfg!(any(target_os = "linux", target_os = "macos"))
+                && matches!(&op, PageOp::Pointer(event) if event.kind == "mousePressed");
             if matches!(op, PageOp::Geometry { .. } | PageOp::Viewport) {
                 lease.measured_input = Some(doc.geometry.clone());
             }
@@ -274,6 +276,11 @@ pub(super) fn dispatch_step(s: &mut State, tx: &mut Tx, bridge: &mut Bridge, ste
                 })
             });
             match started {
+                // WebKit dispatches the press synchronously. A mousedown handler can navigate
+                // before the renderer replies. Record delivery before checking the release.
+                Some(Ok(())) if native_press => {
+                    let _ = reply.try_send(Ok(json!({})));
+                }
                 Some(Ok(())) => {
                     // Only a dispatched batch can back the input's files; a refused one is dropped here.
                     if let Some(directory) = upload
