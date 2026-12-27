@@ -93,6 +93,8 @@ fn restored(outdated: bool, meanwhile: Meanwhile) {
         let _ = release.send(()).await;
         let opened = |s: &State| !crate::launcher::selection_pending(s);
         pump_until(&mut rt, start, "still opening", opened).await;
+        // A folder change announced while the event stream opens has it read once more.
+        let reads = placements(&gates, since);
         run(&mut rt, start, 1_500, 0.0).await;
 
         let shown = crate::workspace::active_session(&rt.state).map(str::to_owned);
@@ -101,7 +103,7 @@ fn restored(outdated: bool, meanwhile: Meanwhile) {
                 assert_eq!(shown.as_deref(), Some("ses-cold"));
                 let back = |s: &State| place(s) == left;
                 pump_until(&mut rt, start, "place not restored", back).await;
-                assert_eq!(placements(&gates, since), 1 + usize::from(outdated));
+                assert_eq!(reads, 1 + usize::from(outdated));
                 // The visit is recorded again.
                 rt.wheel(700.0, 420.0, 180.0);
                 run(&mut rt, start, 1_000, 0.0).await;
@@ -109,7 +111,7 @@ fn restored(outdated: bool, meanwhile: Meanwhile) {
                 pump_until(&mut rt, start, "visit not recorded", recorded).await;
             }
             Meanwhile::OutdatedAgain => {
-                assert_eq!(placements(&gates, since), 2);
+                assert_eq!(reads, 2);
                 assert_eq!(shown.as_deref(), Some("ses-cold"));
                 assert_eq!(place(&rt.state), Bookmark::Latest);
             }
