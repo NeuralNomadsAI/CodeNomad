@@ -49,6 +49,8 @@ If the file changed on disk meanwhile, CodeNomad asks before overwriting it. Cho
 
 Videos load as you watch, even from another computer. After a disconnect, an unchanged video reopens paused where you left off. Other previews are limited to 5 MiB.
 
+If playback fails, choose **Refresh** or, for a local file, **Open with default application**. The Linux app uses GStreamer. For MP4 with H.264 and AAC on Ubuntu, install `gstreamer1.0-plugins-base`, `gstreamer1.0-plugins-good` and `gstreamer1.0-libav`.
+
 ## Review and commit changes {#stage-commit}
 
 **Changes** and **Commits** need an open conversation.

@@ -49,6 +49,8 @@ Si le fichier a changé sur le disque entre-temps, CodeNomad demande avant de l�
 
 Les vidéos se chargent au fil de la lecture, même depuis un autre ordinateur. Après une coupure, si la vidéo est inchangée, vous la retrouvez en pause au même endroit. Les autres aperçus sont limités à 5 Mio.
 
+Si la lecture échoue, choisissez **Actualiser** ou, pour un fichier local, **Ouvrir avec l'application par défaut**. Sous Linux, l’application utilise GStreamer. Pour lire un MP4 en H.264 et AAC sous Ubuntu, installez `gstreamer1.0-plugins-base`, `gstreamer1.0-plugins-good` et `gstreamer1.0-libav`.
+
 ## Vérifier et valider les changements {#stage-commit}
 
 **Changements** et **Commits** demandent une conversation ouverte.

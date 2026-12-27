@@ -275,10 +275,18 @@ or reloads after cache eviction, it restores the time and mute setting in pause
 only for the same file revision. Closing the reader clears that position.
 A desktop reader can move to the floating window with its playback position.
 
+File notifications revalidate even a failed decoder's revision. An unchanged
+file returns 304 and keeps the error visible. **Refresh** in the reader retries
+the failed decoder, as does a reconnect or a changed revision. On a local
+desktop the error also offers the same system opener as a modified file link.
+
 The [media routes](../packages/server-rs/src/files/media.rs) use the document
 reader's workspace or host file checks. They stream from that open handle.
 The [client](../crates/codenomad-client/src/files/media.rs) requests byte
-ranges for native decoders. In the browser, Rune's video element makes the
+ranges for native decoders. A decoder can probe the last few bytes twice
+before returning to the header. The [stream](../packages/rune-app/src/files/video.rs)
+keeps its current block when a read consumes the entire tail.
+In the browser, Rune's video element makes the
 requests itself. Both carry the version from the first range so a seek after
 a file replacement fails instead of mixing two films.
 See the [range and replacement cases](../packages/server-rs/src/files/media_tests.rs).

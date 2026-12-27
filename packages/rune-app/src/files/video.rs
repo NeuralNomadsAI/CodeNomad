@@ -11,7 +11,7 @@ pub(super) struct Position {
 pub(super) struct Video {
     pub player: Player,
     pub retained: usize,
-    version: String,
+    pub version: String,
     observed: Option<(PlayerState, u64)>,
     #[cfg(not(target_arch = "wasm32"))]
     cancel: codenomad_client::Sender<()>,
@@ -55,8 +55,8 @@ impl Video {
         }
     }
 
-    pub fn current_version(&self) -> Option<String> {
-        (!matches!(self.player.state(), PlayerState::Failed(_))).then(|| self.version.clone())
+    pub fn failed(&self) -> bool {
+        matches!(self.player.state(), PlayerState::Failed(_))
     }
 
     pub fn poll(&mut self) -> bool {
@@ -142,6 +142,12 @@ mod native {
                 ))
                 .ok_or(io::ErrorKind::BrokenPipe)?
                 .map_err(io::Error::other)?;
+                // A probe that consumes the entire tail has no read-ahead to keep.
+                // Preserve the block the decoder will return to after probing.
+                if self.file.length - offset <= dst.len() as u64 {
+                    dst[..bytes.len()].copy_from_slice(&bytes);
+                    return Ok(bytes.len());
+                }
                 *cached = (offset, bytes);
             }
             let bytes = &cached.1[(offset - cached.0) as usize..];

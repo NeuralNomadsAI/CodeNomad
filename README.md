@@ -56,6 +56,8 @@ chmod +x "$appimage"
 
 Without FUSE (for example in a container), start the AppImage with `--appimage-extract-and-run`.
 
+The Linux video player uses your system’s GStreamer 1.0 codecs. See [video playback](docs/help/en/files.md#preview-limits) for the Ubuntu packages.
+
 On Arch Linux, you can also install the community-maintained [`codenomad-bin`](https://aur.archlinux.org/packages/codenomad-bin) package from the AUR (x86_64).
 
 Desktop packages bundle `CodeNomad`, `codenomad-rs`, and the WebAssembly UI bundle (`public/`), and run without Node.js or npm. CodeNomad looks for OpenCode automatically and offers setup when needed.

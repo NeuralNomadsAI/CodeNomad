@@ -136,6 +136,10 @@ impl Reader {
     }
     pub fn reread(&mut self) -> u64 {
         self.cancel();
+        // Only a deliberate retry should rebuild a failed decoder for an unchanged file.
+        if self.video.as_ref().is_some_and(super::video::Video::failed) {
+            self.release_video();
+        }
         self.refresh();
         self.sequence + 1
     }
@@ -262,7 +266,7 @@ impl Reader {
                     self.out.clone(),
                     self.wake.clone(),
                 );
-                let version = self.video.as_ref().and_then(|v| v.current_version());
+                let version = self.video.as_ref().map(|v| v.version.clone());
                 platform::spawn(async move {
                     let result = cancellable(&cancelled, async {
                         let _slot = reads.preview(&cancelled).await?;

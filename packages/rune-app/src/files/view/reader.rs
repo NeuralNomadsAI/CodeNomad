@@ -5,6 +5,7 @@ use super::{
 use crate::{
     State,
     files::{
+        Ui,
         document::{self, Format},
         errors, html_preview,
         presentation::Kind,
@@ -19,6 +20,49 @@ use rune_theme_codenomad::{
 };
 
 const COPY_FEEDBACK_SECONDS: f64 = 2.0;
+
+fn video_error(s: &State, ui: &Ui) -> El {
+    let message = feedback::error_note(t("filesPanel.video.failed"));
+    if !ui.local || !s.workspace_open.can_open_worktree(s) {
+        return message;
+    }
+    let open = document_state_action_tx(s, |s, _| {
+        let Some(target) = s
+            .files
+            .as_ref()
+            .filter(|ui| ui.local && ui.reader.video.as_ref().is_some_and(|v| v.failed()))
+            .and_then(|ui| ui.reader.target())
+        else {
+            return;
+        };
+        if s.workspace_open.can_open_worktree(s) {
+            let path = if codenomad_client::files::host_path(&target.directory, &target.path) {
+                target.path.clone()
+            } else {
+                std::path::Path::new(&target.directory)
+                    .join(&target.path)
+                    .to_string_lossy()
+                    .into_owned()
+            };
+            (s.workspace_open.open_local_path_fn())(
+                s,
+                path,
+                crate::platform::workspace_open::LocalPathKeep::None,
+                None,
+            );
+        }
+    });
+    rune::col().full_width().child(message).child(
+        layout::action_row().pad(Space::Md).child(
+            rune_theme_codenomad::button::toolbar_button(
+                t("instanceShell.filesShell.actions.openDefault"),
+                false,
+                open,
+            )
+            .key("file-video-open-default"),
+        ),
+    )
+}
 
 pub(super) fn content(s: &State, attach: super::AttachHooks) -> El {
     let Some(ui) = &s.files else {
@@ -43,6 +87,9 @@ pub(super) fn content(s: &State, attach: super::AttachHooks) -> El {
     let kind = ui.document_kind();
     if let Some(kind) = kind {
         content_view = match kind {
+            Kind::Video if ui.reader.video.as_ref().is_some_and(|v| v.failed()) => {
+                video_error(s, ui)
+            }
             Kind::Video => {
                 let owner = s.input_scope.clone();
                 let detached = ui.detached;

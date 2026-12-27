@@ -69,9 +69,6 @@ pub fn playback<S: 'static>(
 ) -> El {
     use crate::{composer::icons::SEND_PLAY, layout::Layout, live_voice::icons};
     let label = |key| crate::catalogue::message(locale, key).expect("video control label");
-    if matches!(player.state(), rune::PlayerState::Failed(_)) {
-        return crate::feedback::error_note(label("filesPanel.video.failed"));
-    }
     let playing = player.is_playing();
     let play = label(if playing {
         "filesPanel.video.pause"

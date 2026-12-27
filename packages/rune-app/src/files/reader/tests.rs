@@ -142,6 +142,36 @@ fn tab_suspension_and_disconnect_cancel_bodies_preserve_target_and_revalidate() 
     });
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn file_notifications_keep_a_failed_decoder_until_refresh_or_a_new_revision() {
+    platform::block_on(async {
+        let http = Http::new().await;
+        let mut reader = http.reader(Reads::default());
+        open(&mut reader, "clip.mp4");
+        http.respond_media("first").await;
+        poll(&mut reader, |r| !r.busy()).await;
+        // Linux rejects the empty path synchronously without opening a GStreamer pipeline.
+        reader.video.as_mut().unwrap().player = rune_media_av::Player::file("");
+        assert!(reader.video.as_ref().unwrap().failed());
+        reader.invalidate();
+        reader.poll(reader.clock + 1.0);
+        assert!(!http.media("first", true).await);
+        poll(&mut reader, |r| !r.busy()).await;
+        assert!(reader.video.as_ref().unwrap().failed());
+        reader.reread();
+        reader.poll(reader.clock);
+        assert!(http.media("first", true).await);
+        poll(&mut reader, |r| !r.busy()).await;
+        reader.video.as_mut().unwrap().player = rune_media_av::Player::file("");
+        reader.invalidate();
+        reader.poll(reader.clock + 1.0);
+        assert!(http.media("replacement", true).await);
+        poll(&mut reader, |r| !r.busy()).await;
+        assert_eq!(reader.video.as_ref().unwrap().version, "\"replacement\"");
+    });
+}
+
 #[test]
 fn video_reconnect_restores_position_and_mute_only_for_the_same_revision() {
     platform::block_on(async {
