@@ -52,7 +52,7 @@ Demandez à un agent de tester votre application, par exemple : « Ouvre http://
 | Action de l’agent | Windows | macOS et Linux | Android, iPhone et iPad |
 | --- | --- | --- | --- |
 | Ouvrir des pages, les lire, choisir dans des listes déroulantes | Oui | Oui | Oui |
-| Remplir des champs de texte | Oui | Oui | Oui |
+| Remplir ou vider des champs de texte | Oui | Oui | Oui |
 | Faire une capture de l’aperçu | Oui | Oui | Oui |
 | Cliquer, survoler et faire défiler | Oui | Oui | Oui |
 | Appuyer sur des touches | Oui | Non | Non |

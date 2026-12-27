@@ -22,7 +22,9 @@ for (const engine of [chromium, webkit]) {
   domTest(`WebKit reader on ${engine.name()}: only the prepared field receives the text`, async page => {
     await page.setContent(`<input aria-label="Name" value="old"><textarea aria-label="Note" contenteditable></textarea>
       <section tabindex="-1"><div role="textbox" aria-label="Draft" contenteditable>old</div></section>
-      <input aria-label="Secret" type="password"><aside></aside><iframe srcdoc="<input aria-label='Child'>"></iframe>`)
+      <div contenteditable>prefix <span aria-label="Part" role="textbox" contenteditable>old</span> suffix</div>
+      <input aria-label="Secret" type="password"><input aria-label="Contact" type="email" value="old@example.org"><aside></aside>
+      <iframe srcdoc="<input aria-label='Child'><div aria-label='Child draft' role='textbox' contenteditable>before</div>"></iframe>`)
     await page.locator("aside").evaluate(el => {
       const nested = el.attachShadow({ mode: "open" }).appendChild(document.createElement("section"))
       nested.attachShadow({ mode: "open" }).innerHTML = `<div role="textbox" aria-label="Shadow" contenteditable>old</div>`
@@ -31,7 +33,8 @@ for (const engine of [chromium, webkit]) {
     let expectedDocument: string | undefined
     let beforeInsert: (() => Promise<unknown>) | undefined
     const driver = operationDriver("webkit", async operation => {
-      if (operation.op === "insert-text") await beforeInsert?.()
+      if (operation.op === "insert-text" || (operation.op === "call" && operation.function === "delete-selection"))
+        await beforeInsert?.()
       const reply = await page.evaluate(({ src, request }) => JSON.parse(new Function("request", src)(request)),
         { src: reader, request: JSON.stringify({ ...operation, expectedDocument }) })
       expectedDocument ??= reply.document
@@ -52,17 +55,56 @@ for (const engine of [chromium, webkit]) {
     assert.equal((await type("Shadow", "日")).value, "日")
     assert.equal((await type("Child", "enfant")).value, "enfant")
     assert.equal((await type("Secret", "privé")).value, "•••••")
+    // Email inputs expose no selection offsets, even with an active caret.
+    beforeInsert = () => page.keyboard.press("ArrowRight")
+    assert.equal((await type("Contact", "new@example.org")).value, "new@example.org")
+    assert.equal((await type("Contact", "")).value, "")
+    // The host can take back the keyboard without changing the DOM's active field.
+    beforeInsert = () => page.evaluate(() => {
+      const doc = document.querySelector("iframe") === document.activeElement
+        ? document.querySelector("iframe")!.contentDocument! : document
+      const field = doc.activeElement
+      if (field?.matches("input,textarea")) (field as HTMLInputElement).setSelectionRange(0, 0)
+      else if (field?.getAttribute("aria-label") === "Draft") doc.getSelection()!.collapse(field, 0)
+      else doc.getSelection()!.removeAllRanges()
+    })
+    assert.equal((await type("Name", "remplacé")).value, "remplacé")
+    assert.equal((await type("Name", " à la fin", false)).value, "remplacé à la fin")
+    assert.equal((await type("Note", "")).value, "")
+    assert.equal((await type("Note", "un\ndeux")).value, "un\ndeux")
+    assert.equal((await type("Draft", "été")).value, "été")
+    assert.equal((await type("Draft", " !", false)).value, "été !")
+    assert.equal((await type("Draft", "été")).value, "été")
+    assert.equal((await type("Shadow", "月")).value, "月")
+    assert.equal((await type("Child", " !", false)).value, "enfant !")
+    assert.equal((await type("Child draft", "après")).value, "après")
+    await page.focus("body > div")
+    assert.equal((await type("Part", "ici")).value, "ici")
+    assert.equal(await page.locator("body > div").textContent(), "prefix ici suffix")
+    // Both engines remove the empty span during deletion. Its neighbours must survive.
+    await assert.rejects(type("Part", ""), /field value could not be read/)
+    assert.match(await page.locator("body > div").textContent() ?? "", /^prefix\s+suffix$/)
     beforeInsert = () => page.focus("section")
     await assert.rejects(type("Draft", "wrong field"), /cannot take focus/)
     assert.equal(await page.innerText("section"), "été")
     beforeInsert = () => page.focus("textarea")
     await assert.rejects(type("Name", "wrong field"), /cannot take focus/)
+    await assert.rejects(type("Name", ""), /cannot take focus/)
     assert.equal(await page.inputValue("textarea"), "un\ndeux")
-    assert.equal(await page.inputValue("input:first-of-type"), "café 漢🙂")
+    assert.equal(await page.inputValue("input:first-of-type"), "remplacé à la fin")
+    beforeInsert = () => page.locator("input[type=password]").evaluate(el => el.setAttribute("disabled", ""))
+    await assert.rejects(type("Secret", "too late"), /disabled/)
+    assert.equal(await page.inputValue("input[type=password]"), "privé")
     beforeInsert = () => page.locator("textarea").evaluate(el => el.setAttribute("readonly", ""))
     await assert.rejects(type("Note", "too late"), /read-only/)
+    beforeInsert = () => page.locator("input:first-of-type").evaluate(el => el.setAttribute("type", "email"))
+    await assert.rejects(type("Name", "too late", false), /not a text field|cannot take focus/)
+    assert.equal(await page.inputValue("input:first-of-type"), "remplacé à la fin")
     beforeInsert = () => page.locator("input:first-of-type").evaluate(el => el.setAttribute("type", "checkbox"))
     await assert.rejects(type("Name", "too late"), /not a text field/)
+    beforeInsert = () => page.locator("[aria-label=Draft]").evaluate(el => el.replaceWith(el.cloneNode(true)))
+    await assert.rejects(type("Draft", "replaced"), /no longer in the page/)
+    assert.equal(await page.innerText("section"), "été")
   }, engine)
 }
 

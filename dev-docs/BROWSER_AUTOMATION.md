@@ -160,8 +160,12 @@ For `type`, the [page engine](../packages/rune-app/src/preview/native_browser_pa
 resolves a field, prepares its selection and passes that field's handle with
 the text. WebView2 uses `Input.insertText`. The [WebKit reader](../crates/codenomad-desktop-webview/page/webkit/read.ts)
 checks the document, live field, focus and editable selection immediately
-before `insertText` in the field's own document. A focus change must leave
-the other field untouched. Rebuild the embedded reader with
+before insertion or deletion in the field's own document. A focus change must leave
+the other field untouched. AppKit can discard the selection while returning
+the keyboard to the composer. If the selection is lost or the editing
+command is unavailable, restore the requested range only on
+the same focused field. Check the first edit without clicking in the page.
+Rebuild the embedded reader with
 `bun scripts/build-webkit-read.ts` and run the [page programs](TEST_CONVENTIONS.md#diagnosing-a-chromium-preview-failure).
 
 `screenshot` takes a PNG of the guest viewport. WebView2 uses its page surface,

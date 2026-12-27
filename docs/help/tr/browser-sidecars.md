@@ -52,7 +52,7 @@ Bir ajandan uygulamanızı test etmesini isteyin, örneğin: "http://localhost:3
 | Ajan eylemi | Windows | macOS ve Linux | Android, iPhone ve iPad |
 | --- | --- | --- | --- |
 | Sayfa açma, okuma, açılır listeden seçme | Var | Var | Var |
-| Metin alanlarını doldurma | Var | Var | Var |
+| Metin alanlarını doldurma veya temizleme | Var | Var | Var |
 | Önizlemenin ekran görüntüsünü alma | Var | Var | Var |
 | Tıklama, işaretçiyi üzerine getirme ve kaydırma | Var | Var | Var |
 | Tuşlara basma | Var | Yok | Yok |

@@ -52,7 +52,7 @@ Ask an agent to test your app, for example: "Open http://localhost:3000 and chec
 | Agent action | Windows | macOS and Linux | Android, iPhone and iPad |
 | --- | --- | --- | --- |
 | Open pages, read them, choose in drop-down lists | Yes | Yes | Yes |
-| Fill in text fields | Yes | Yes | Yes |
+| Fill or clear text fields | Yes | Yes | Yes |
 | Take a screenshot of the preview | Yes | Yes | Yes |
 | Click, hover and scroll | Yes | Yes | Yes |
 | Press keys | Yes | No | No |

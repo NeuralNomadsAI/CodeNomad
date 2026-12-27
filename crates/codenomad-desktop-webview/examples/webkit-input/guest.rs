@@ -1,6 +1,6 @@
 use codenomad_desktop_webview::{
-    Bounds, CreateConfig, EmbeddedWebView, PageOp, ParentWindow, PointerEvent, StorageIdentity,
-    ViewKind, WebViewEvent, WheelEvent,
+    Bounds, CreateConfig, EmbeddedWebView, PageArg, PageOp, ParentWindow, PointerEvent,
+    StorageIdentity, ViewKind, WebViewEvent, WheelEvent,
 };
 use serde_json::Value;
 use std::{
@@ -63,6 +63,50 @@ fn op(view: &EmbeddedWebView, step: PageOp, token: Option<&str>) -> Value {
     reply
 }
 
+fn edit(
+    view: &EmbeddedWebView,
+    tree: &Value,
+    token: &str,
+    clear: bool,
+    text: &str,
+    expected: &str,
+) {
+    let node = tree["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["name"] == "Note")
+        .unwrap()["node"]
+        .as_u64()
+        .unwrap();
+    let step = |code| op(view, code, Some(token))["result"].clone();
+    let handle = step(PageOp::Resolve { node })["handle"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let call = |function, args| {
+        step(PageOp::Call {
+            function,
+            handle: Some(handle.clone()),
+            args,
+        })
+    };
+    assert_eq!(
+        call("prepare", vec![PageArg::Bool(clear)])["value"],
+        "insert"
+    );
+    let result = if text.is_empty() {
+        call("delete-selection", vec![])
+    } else {
+        step(PageOp::InsertText {
+            handle: handle.clone(),
+            text: text.into(),
+        })
+    };
+    assert!(result["exception"].is_null(), "{result}");
+    assert_eq!(call("read-value", vec![])["value"], expected);
+}
+
 pub(super) fn exercise(parent: ParentWindow, check_focus: impl Fn()) {
     let store = tempfile::tempdir().unwrap();
     let config = CreateConfig {
@@ -96,14 +140,22 @@ pub(super) fn exercise(parent: ParentWindow, check_focus: impl Fn()) {
     });
     let proof = op(&view, PageOp::Tree, None);
     let token = proof["document"].as_str().unwrap();
+    edit(&view, &proof["result"], token, true, "été", "été");
+    check_focus();
+    // Like the application, fit the visible page before parking it for hidden input.
+    assert!(view.set_preview_profile(None, 0.75));
+    until("zoomed viewport", || {
+        let viewport = op(&view, PageOp::Viewport, Some(token));
+        (viewport["result"]["width"].as_f64()? > 600.).then_some(())
+    });
+    view.set_visible(false);
+    edit(&view, &proof["result"], token, false, " 42", "été 42");
+    edit(&view, &proof["result"], token, true, "", "");
+    check_focus();
     for (index, visible) in [false, false, true, true].into_iter().enumerate() {
-        eprintln!("visible={visible}: zoom, hover, click and wheel");
+        eprintln!("visible={visible}: hover, click and wheel at 75% zoom");
         view.set_visible(visible);
-        assert!(view.set_preview_profile(None, 0.75));
         let step = |op_code| op(&view, op_code, Some(token));
-        until("zoomed viewport", || {
-            (step(PageOp::Viewport)["result"]["width"].as_f64()? > 600.).then_some(())
-        });
         for kind in ["mouseMoved", "mousePressed", "mouseReleased"] {
             let moving = kind == "mouseMoved";
             step(PageOp::Pointer(PointerEvent {
