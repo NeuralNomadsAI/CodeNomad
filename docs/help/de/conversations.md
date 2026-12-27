@@ -13,7 +13,7 @@ Unterhaltungen, die eine Mission oder ein anderes Gerät in diesem Ordner starte
 
 Schreiben Sie in das Eingabefeld und drücken Sie Enter, um zu senden. Mit Shift+Enter beginnen Sie eine neue Zeile. Beim Wechseln bleibt Ihr Entwurf bei seiner Unterhaltung.
 
-- **Dateien und Bilder von diesem Gerät**: Fügen Sie sie ein, ziehen Sie sie hinein oder wählen Sie **Weitere Aktionen → Datei anhängen…**. Bis zu 10 Dateien und insgesamt 20 MiB.
+- **Dateien und Bilder von diesem Gerät**: Fügen Sie sie ein, ziehen Sie sie auf das Nachrichtenfeld (auch im Browser) oder wählen Sie **Weitere Aktionen → Datei anhängen…**. Bis zu 10 Dateien und insgesamt 20 MiB.
 - **Dateien des Projekts**: Tippen Sie `@` und einen Teil des Namens. Mit `#10-25` hängen Sie nur diese Zeilen an.
 - **Ein Agent oder ein Skill**: Tippen Sie `@` und seinen Namen.
 - **Teil einer Nachricht**: Markieren Sie den Text, klicken Sie mit der rechten Maustaste und wählen Sie **Als Zitat hinzufügen** oder **Als Code hinzufügen**.

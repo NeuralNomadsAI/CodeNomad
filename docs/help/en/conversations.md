@@ -13,7 +13,7 @@ When a Mission or another device starts a conversation in this folder, it appear
 
 Write in the message field and press Enter to send. Use Shift+Enter for a new line. Your draft stays with its conversation when you switch.
 
-- **Files and images from this device**: paste them, drop them, or choose **More actions → Attach file…**. Up to 10 files and 20 MiB in total.
+- **Files and images from this device**: paste them, drop them on the message field (also in a browser), or choose **More actions → Attach file…**. Up to 10 files and 20 MiB in total.
 - **Files of the project**: type `@` and part of the name. Add `#10-25` to attach only those lines.
 - **An agent or a skill**: type `@` and its name.
 - **Part of a message**: select the text, right-click, then choose **Add as quote** or **Add as code**.

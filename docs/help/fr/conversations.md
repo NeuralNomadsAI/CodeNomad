@@ -13,7 +13,7 @@ Une conversation lancée dans ce dossier par une Mission ou depuis un autre appa
 
 Écrivez dans le champ de message et appuyez sur Entrée pour envoyer. Maj+Entrée va à la ligne. Votre brouillon reste avec sa conversation quand vous en changez.
 
-- **Fichiers et images de cet appareil** : collez-les, déposez-les, ou choisissez **Plus d’actions → Joindre un fichier…**. Jusqu’à 10 fichiers et 20 Mio au total.
+- **Fichiers et images de cet appareil** : collez-les, déposez-les sur le champ du message (dans un navigateur aussi), ou choisissez **Plus d’actions → Joindre un fichier…**. Jusqu’à 10 fichiers et 20 Mio au total.
 - **Fichiers du projet** : tapez `@` et une partie du nom. Ajoutez `#10-25` pour ne joindre que ces lignes.
 - **Un agent ou un skill** : tapez `@` et son nom.
 - **Une partie d’un message** : sélectionnez le texte, faites un clic droit, puis choisissez **Ajouter en citation** ou **Ajouter en code**.

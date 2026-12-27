@@ -13,7 +13,7 @@ Si una Misión inicia una conversación en esta carpeta o la inicias desde otro 
 
 Escribe en el campo de mensaje y pulsa Intro para enviar. Usa Mayús+Intro para una línea nueva. Tu borrador se queda con su conversación cuando cambias a otra.
 
-- **Archivos e imágenes de este dispositivo**: pégalos, arrástralos o elige **Más acciones → Adjuntar archivo…**. Hasta 10 archivos y 20 MiB en total.
+- **Archivos e imágenes de este dispositivo**: pégalos, arrástralos al campo del mensaje (también en un navegador) o elige **Más acciones → Adjuntar archivo…**. Hasta 10 archivos y 20 MiB en total.
 - **Archivos del proyecto**: escribe `@` y parte del nombre. Añade `#10-25` para adjuntar solo esas líneas.
 - **Un agente o una skill**: escribe `@` y su nombre.
 - **Parte de un mensaje**: selecciona el texto, haz clic derecho y elige **Añadir como cita** o **Añadir como código**.

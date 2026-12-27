@@ -151,14 +151,17 @@ export async function longPaste(page, messages) {
     await pointer(group.x + group.width / 2, (group.y + action.y) / 2)
     await field.waitFor({state: 'attached'})
   }
-  const dispatchPaste = payload => field.evaluate((el, {text, png}) => {
+  const dispatchPaste = payload => field.evaluate((el, {text, png, files = []}) => {
     const clipboardData = new DataTransfer()
     if (text !== undefined) clipboardData.setData('text/plain', text)
     if (png !== undefined) {
       clipboardData.items.add(new File([Uint8Array.from(atob(png), c => c.charCodeAt(0))], 'capture.png', {type: 'image/png'}))
     }
+    for (const [name, type, content] of files) clipboardData.items.add(new File([content], name, {type}))
     return !el.dispatchEvent(new ClipboardEvent('paste', {clipboardData, bubbles: true, cancelable: true}))
   }, payload)
+  const deviceChip = (name, content) => composer.getByText(messages['promptInput.attachFiles.deviceDetail']
+    .replace('{name}', name).replace('{bytes}', String(Buffer.byteLength(content))), {exact: true})
   const click = async locator => {
     await locator.waitFor({state: 'attached'})
     await present()
@@ -260,7 +263,28 @@ export async function longPaste(page, messages) {
   await expectComposerText('nouveau brouillon')
   await focusComposer()
   await expectFocusedDraft('nouveau brouillon')
+
+  // Pasted and dropped files become chips; the draft text stays, nothing is inserted or sent.
+  const pasted = ['colle.pdf', 'application/pdf', '%PDF-1.4 fixture']
+  assert(await dispatchPaste({files: [pasted]}), 'Rune must handle a file-only browser paste event')
+  await deviceChip(pasted[0], pasted[2]).waitFor({state: 'attached'})
+  const dropped = ['depose.txt', 'text/plain', 'contenu depose']
+  // Without a focused field Rune has no paste to fall back to: only the composer's target attaches.
+  await page.keyboard.press('Tab')
+  await page.waitForFunction(() => document.activeElement?.tagName !== 'TEXTAREA')
+  await present()
+  const box = await composer.getByRole('textbox', {name: promptLabel, exact: true}).boundingBox()
+  assert(box, 'Composer field must expose its drawn bounds')
+  await page.locator('canvas[data-rune-canvas]').drop({
+    files: {name: dropped[0], mimeType: dropped[1], buffer: Buffer.from(dropped[2])},
+  }, {position: {x: box.x + box.width / 2, y: box.y + box.height / 2}})
+  await deviceChip(dropped[0], dropped[2]).waitFor({state: 'attached'})
+  await present()
+  await expectComposerText('nouveau brouillon')
+  assert.equal(await deviceChip(dropped[0], dropped[2]).count(), 1, 'A drop must attach its file once')
+  assert.equal(await composer.getByRole('alert').count(), 0, 'File transfers must not raise a device notice')
   return {
+    browserFiles: true,
     insertedAtSelection: true,
     ignoredMixedBitmap: true,
     undo: true,

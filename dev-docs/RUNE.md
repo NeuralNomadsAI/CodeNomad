@@ -670,6 +670,25 @@ The Web picker supplies its result through a
 [browser input](../packages/rune-app/src/platform/device_picker.rs);
 `poll` checks the saved scope before queuing those files.
 
+### When is a browser's file attached?
+
+The composer and the [Direct reply field](DIRECT_CHANNEL.md#files-in-a-reply) take
+browser drops as handles (`El::on_drop_file_handles`) while they can attach.
+A browser paste lists its files in `ClipboardContent::web_files`, a dropped one
+also in its text or image. [`attaches_web_files`](../packages/rune-app/src/composer/device_picker.rs)
+decides:
+
+| Pasted content | Result |
+|---|---|
+| A file other than a raster image | Every file is attached |
+| Images with blank text | One decoded image follows the `clipboard.png` path; several, or one the browser can't decode, are attached as files |
+| Images with their names as text | The files are attached |
+| Images beside any other text | The text is pasted |
+
+A drop that no target claims reaches the focused field as such a paste. While
+the composer can't attach, it registers no target and a dropped text file's
+content is pasted.
+
 ### Pasting into a changing draft
 
 Start a paste with the caret after `hello`. Type `x`, delete it and start
