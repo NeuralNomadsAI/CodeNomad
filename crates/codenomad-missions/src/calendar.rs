@@ -62,6 +62,14 @@ pub enum When {
 }
 
 impl When {
+    /// Only a disabled rule can be saved without its dates.
+    pub fn blank(&self) -> bool {
+        let (Self::Cron { cron: text, .. }
+        | Self::Every { every: text, .. }
+        | Self::At { at: text, .. }) = self;
+        text.trim().is_empty()
+    }
+
     /// The first launch of a rule saved at `now`.
     pub fn first(&self, now: i64) -> Result<i64> {
         match self {

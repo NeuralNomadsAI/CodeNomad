@@ -837,6 +837,12 @@ async fn the_application_creates_controls_and_deletes_a_mission_of_the_server() 
     let (_, list) = http(Method::GET, "/v3/summaries".into(), json!({})).await;
     let rows: Vec<_> = list["missions"].as_array().unwrap().iter().map(|row| (&row["id"], &row["scheduled"])).collect();
     assert_eq!(rows, [(&planned, &json!(true)), (&json!(id), &json!(false))], "{list}");
+    // A disabled rule without dates does not hide the calendars of the others.
+    let blank = http(Method::POST, String::new(), json!({ "objective": "O" })).await.1["missionID"].clone();
+    let rule = json!({ "name": "B", "kind": "mission", "enabled": false, "trigger": { "type": "cron", "cron": "" } });
+    let path = format!("/{}", blank.as_str().unwrap());
+    let (status, saved) = http(Method::PATCH, path, json!({ "schedules": [rule] })).await;
+    assert_eq!(status, Status::OK, "{saved}");
     let (_, list) = http(Method::GET, "/calendars".into(), json!({})).await;
     let shown: Vec<_> = list["calendars"].as_array().unwrap().iter().map(|row| &row["missionID"]).collect();
     assert_eq!(shown, [&planned], "{list}");

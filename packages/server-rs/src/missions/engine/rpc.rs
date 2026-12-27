@@ -215,7 +215,8 @@ impl Request<'_> {
             if calendars {
                 let mut scheduled = Vec::new();
                 for mission in missions {
-                    if !store.calendar(&mission.id)?.is_empty() {
+                    // A calendar of blank rules has nothing to show.
+                    if store.calendar(&mission.id)?.iter().any(|line| !line.rule.trigger.blank()) {
                         scheduled.push(mission);
                     }
                 }
