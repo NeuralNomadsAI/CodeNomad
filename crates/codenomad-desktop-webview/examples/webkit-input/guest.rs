@@ -4,7 +4,7 @@ use codenomad_desktop_webview::{
 };
 use serde_json::Value;
 use std::{
-    io::{Read, Write},
+    io::{BufRead, BufReader, Write},
     net::TcpListener,
     sync::{Arc, mpsc},
     time::{Duration, Instant},
@@ -24,7 +24,11 @@ fn serve() -> String {
             connection
                 .set_read_timeout(Some(Duration::from_secs(2)))
                 .unwrap();
-            if connection.read(&mut [0; 4096]).is_ok_and(|n| n > 0) {
+            if BufReader::new(&connection)
+                .lines()
+                .map_while(Result::ok)
+                .any(|line| line.is_empty())
+            {
                 let _ = write!(
                     connection,
                     "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
@@ -60,14 +64,13 @@ fn op(view: &EmbeddedWebView, step: PageOp, token: Option<&str>) -> Value {
 }
 
 pub(super) fn exercise(parent: ParentWindow, check_focus: impl Fn()) {
-    let store = std::env::temp_dir().join(format!("cn-webkit-{}", std::process::id()));
-    std::fs::create_dir(&store).unwrap();
+    let store = tempfile::tempdir().unwrap();
     let config = CreateConfig {
         parent,
         kind: ViewKind::WebPreview,
-        data_store_identifier: StorageIdentity::new("trial-webkit", store.to_string_lossy())
+        data_store_identifier: StorageIdentity::new("trial-webkit", "webkit-input")
             .identifier("preview"),
-        storage_directory: store.clone(),
+        storage_directory: store.path().to_owned(),
         initial_url: serve(),
         initial_mobile: None,
         restricted: false,
@@ -94,6 +97,7 @@ pub(super) fn exercise(parent: ParentWindow, check_focus: impl Fn()) {
     let proof = op(&view, PageOp::Tree, None);
     let token = proof["document"].as_str().unwrap();
     for (index, visible) in [false, true].into_iter().enumerate() {
+        eprintln!("visible={visible}: zoom, hover, click and wheel");
         view.set_visible(visible);
         assert!(view.set_preview_profile(None, 0.75));
         let step = |op_code| op(&view, op_code, Some(token));
@@ -104,7 +108,7 @@ pub(super) fn exercise(parent: ParentWindow, check_focus: impl Fn()) {
             let moving = kind == "mouseMoved";
             step(PageOp::Pointer(PointerEvent {
                 kind,
-                x: 180.,
+                x: if visible { 188. } else { 180. },
                 y: 55.,
                 button: (!moving).then_some("left"),
                 buttons: (!moving).then_some(u32::from(kind == "mousePressed")),
@@ -119,8 +123,17 @@ pub(super) fn exercise(parent: ParentWindow, check_focus: impl Fn()) {
             delta_y: 120.,
             modifiers: 0,
         }));
-        until("trusted click and nested scroll", || {
+        // The wheel listener runs before the compositor applies a default scroll.
+        // Require the final positions to hold while WebKit keeps processing frames.
+        let mut last = String::new();
+        let mut since = Instant::now();
+        until("trusted click and stable nested scroll", || {
             let title = view.title()?;
+            if title != last {
+                eprintln!("visible={visible}: {title}");
+                last = title.clone();
+                since = Instant::now();
+            }
             let values: Value = serde_json::from_str(&title).ok()?;
             let clicks = index + 1;
             (values["clicks"] == clicks
@@ -129,15 +142,15 @@ pub(super) fn exercise(parent: ParentWindow, check_focus: impl Fn()) {
                 && values["trusted"] == true
                 && values["cancelled"] == visible
                 && values["outer"] == 0
-                && (values["inner"].as_f64()? - 120.).abs() < 3.)
-                .then_some(())
+                && (values["inner"].as_f64()? - 120.).abs() < 3.
+                && since.elapsed() >= Duration::from_millis(200))
+            .then_some(())
         });
         check_focus();
         let shot = op(&view, PageOp::Screenshot, None);
         assert!(shot["data"].as_str().unwrap().starts_with("iVBORw0KGgo"));
         step(PageOp::ReleaseHandles);
-        println!("visible={visible}: {}", view.title().unwrap());
+        assert_eq!(view.title().as_deref(), Some(last.as_str()));
     }
     view.close();
-    std::fs::remove_dir_all(store).unwrap();
 }

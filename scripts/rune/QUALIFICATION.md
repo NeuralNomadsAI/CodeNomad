@@ -17,7 +17,7 @@ Le lanceur retire les variables `RUNE_*` héritées et impose la scène synthét
 
 ## Gestes dans les aperçus WebKit
 
-La [sonde native](../../crates/codenomad-desktop-webview/examples/webkit-input/guest.rs) ouvre une page locale dans la vue intégrée. Elle compare la même page masquée puis visible, avec un zoom de 75 %. Un seul clic doit atteindre le champ à chaque passage. La première impulsion de la molette fait défiler la liste ; la page annule la seconde. Les deux captures doivent aboutir. Sur Mac, la fenêtre conserve le destinataire des frappes.
+La [sonde native](../../crates/codenomad-desktop-webview/examples/webkit-input/guest.rs) ouvre une page locale dans la vue intégrée. Elle compare la même page masquée puis visible, avec un zoom de 75 %. Un survol et un seul clic doivent atteindre le champ à chaque passage. La première impulsion de la molette fait défiler la liste ; la page annule la seconde. Les positions doivent rester stables et les deux captures doivent aboutir. Le champ de la fenêtre hôte conserve le focus, son brouillon et sa sélection.
 
 Pour reproduire un échec de **Exercise native WebKit input behind another tab**, dans une session de test graphique :
 

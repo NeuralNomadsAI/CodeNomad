@@ -10,16 +10,19 @@
 <section><div>List</div></section>
 <script>
   const field = document.querySelector("input"), list = document.querySelector("section")
-  const state = { clicks: 0, wheels: 0, hover: false, trusted: true }
+  const state = { clicks: 0, wheels: 0, hover: true, trusted: true }
+  let moved = false
   function record() {
     document.title = JSON.stringify({ ...state, outer: scrollY, inner: list.scrollTop })
   }
   field.onpointermove = event => {
-    state.hover = field.matches(":hover")
+    moved = field.matches(":hover")
     state.trusted &&= event.isTrusted && event.buttons === 0
   }
   field.onclick = event => {
     state.clicks++
+    state.hover &&= moved && field.matches(":hover")
+    moved = false
     state.trusted &&= event.isTrusted
     record()
   }
