@@ -292,8 +292,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
             theme::single_column(connect::card(s, l, busy)),
             status,
             version_footer,
-        )
-        .on_key(launcher::saved_server::escape);
+        );
     }
 
     let remote = l.saved_server.as_ref();
