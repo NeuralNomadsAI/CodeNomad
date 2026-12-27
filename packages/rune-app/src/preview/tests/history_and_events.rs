@@ -76,6 +76,7 @@ fn replacing_the_first_native_page_updates_the_address_restored_on_reopen() {
 #[test]
 #[cfg(any(
     target_os = "android",
+    target_os = "ios",
     target_os = "windows",
     target_os = "macos",
     target_os = "linux"
@@ -123,6 +124,7 @@ fn restricted_native_navigation_records_only_the_logical_site_address() {
 #[test]
 #[cfg(any(
     target_os = "android",
+    target_os = "ios",
     target_os = "windows",
     target_os = "macos",
     target_os = "linux"

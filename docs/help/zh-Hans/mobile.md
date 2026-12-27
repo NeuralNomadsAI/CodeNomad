@@ -49,7 +49,7 @@
 
 | | Android 应用 | iPhone 和 iPad 应用 | 移动浏览器 |
 | --- | --- | --- | --- |
-| [网页预览](browser-sidecars.md#session-browser) | 支持 | 不支持，请使用浏览器 | 支持，有限制 |
+| [网页预览](browser-sidecars.md#session-browser) | 支持 | 支持 | 支持，有限制 |
 | 听写 | 提供商或 **系统** | 提供商 | 提供商，需通过 HTTPS |
 | 通知 | 仅应用内 | 应用内 | 可接收手机提醒 |
 

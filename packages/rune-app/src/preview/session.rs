@@ -284,7 +284,8 @@ pub(super) fn take_entry_proxy_token(entry: &mut SessionPreview) -> Option<(Stri
         target_os = "windows",
         target_os = "macos",
         target_os = "linux",
-        target_os = "android"
+        target_os = "android",
+        target_os = "ios"
     ))]
     {
         entry.proxy_site = None;

@@ -39,7 +39,8 @@ pub(crate) struct SessionPreview {
         target_os = "windows",
         target_os = "macos",
         target_os = "linux",
-        target_os = "android"
+        target_os = "android",
+        target_os = "ios"
     ))]
     pub(super) proxy_site: Option<super::bridge::Site>,
     /// Released instead of the token when a saved server's host issued the preview.
@@ -97,7 +98,8 @@ impl SessionPreview {
                 target_os = "windows",
                 target_os = "macos",
                 target_os = "linux",
-                target_os = "android"
+                target_os = "android",
+                target_os = "ios"
             ))]
             proxy_site: None,
             proxy_capability: None,
@@ -140,6 +142,7 @@ impl SessionPreview {
         if self.resolved_url == self.target_url {
             #[cfg(any(
                 target_os = "android",
+                target_os = "ios",
                 target_os = "windows",
                 target_os = "macos",
                 target_os = "linux"
@@ -161,12 +164,7 @@ impl SessionPreview {
     }
 
     /// The site a proxied preview's content address stands for.
-    #[cfg(any(
-        target_os = "windows",
-        target_os = "macos",
-        target_os = "linux",
-        target_os = "android"
-    ))]
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
     pub(super) fn site(&self) -> Option<super::bridge::Site> {
         self.proxy_site.clone()
     }

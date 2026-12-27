@@ -1,7 +1,14 @@
-//! Native child WebView host for CodeNomad Rune on Windows (WebView2), macOS (`WKWebView`)
-//! and Linux (`WebKitGTK`), aligned with Tauri's `browser/shared-v1` storage layout.
+//! Native child WebView host for CodeNomad Rune on Windows (WebView2), macOS and iOS
+//! (`WKWebView`), Linux (`WebKitGTK`) and Android, aligned with Tauri's `browser/shared-v1`
+//! storage layout.
 mod embedded;
-#[cfg(any(test, target_os = "windows", target_os = "linux", target_os = "macos"))]
+#[cfg(any(
+    test,
+    target_os = "windows",
+    target_os = "linux",
+    target_os = "macos",
+    target_os = "ios"
+))]
 mod events;
 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 pub mod page;
@@ -13,12 +20,12 @@ mod types;
 mod android_impl;
 #[cfg(target_os = "android")]
 mod android_install_impl;
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+mod apple_impl;
 #[cfg(target_os = "ios")]
 mod ios_backup_impl;
 #[cfg(target_os = "linux")]
 mod linux_impl;
-#[cfg(target_os = "macos")]
-mod macos_impl;
 #[cfg(any(
     target_os = "macos",
     target_os = "linux",
@@ -41,6 +48,12 @@ pub mod android_jni {
         LocalRef, jni_clear_exception, jni_method, new_jstring, read_jstring, with_jni_env,
     };
     pub use jni_sys;
+}
+
+/// Labels of the page dialogs an iOS preview shows.
+#[cfg(target_os = "ios")]
+pub fn set_dialog_labels(ok: &'static str, cancel: &'static str) {
+    apple_impl::set_dialog_labels(ok, cancel);
 }
 
 /// Files kept out of iOS device backups.
@@ -75,7 +88,12 @@ pub use types::{
 #[cfg(target_os = "windows")]
 pub use windows_impl::TAURI_SHARED_BROWSER_ARGS;
 
-#[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
+#[cfg(any(
+    target_os = "windows",
+    target_os = "linux",
+    target_os = "macos",
+    target_os = "ios"
+))]
 pub(crate) use events::queue_event;
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]

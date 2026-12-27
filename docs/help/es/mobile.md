@@ -49,7 +49,7 @@ Un navegador necesita HTTPS de confianza, que coincida con el nombre o la direcc
 
 | | Aplicación de Android | Aplicación para iPhone y iPad | Navegador móvil |
 | --- | --- | --- | --- |
-| [Vista previa web](browser-sidecars.md#session-browser) | Sí | No, usa un navegador | Sí, con límites |
+| [Vista previa web](browser-sidecars.md#session-browser) | Sí | Sí | Sí, con límites |
 | Dictado | Proveedor o **Sistema** | Proveedor | Proveedor, por HTTPS |
 | Notificaciones | Solo en la aplicación | En la aplicación | Avisos en el teléfono posibles |
 

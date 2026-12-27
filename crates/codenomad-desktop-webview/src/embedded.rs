@@ -23,8 +23,8 @@ pub fn set_window_owner(window: ParentWindow, owner: ParentWindow) -> Result<(),
 pub struct EmbeddedWebView {
     #[cfg(target_os = "windows")]
     inner: crate::windows_impl::PlatformWebView,
-    #[cfg(target_os = "macos")]
-    inner: crate::macos_impl::PlatformWebView,
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    inner: crate::apple_impl::PlatformWebView,
     #[cfg(target_os = "linux")]
     inner: crate::linux_impl::PlatformWebView,
     #[cfg(target_os = "android")]
@@ -138,7 +138,16 @@ impl EmbeddedWebView {
         {
             match config.parent {
                 ParentWindow::AppKit(ns_view) if ns_view != 0 => Ok(Self {
-                    inner: crate::macos_impl::PlatformWebView::create(config, wake)?,
+                    inner: crate::apple_impl::PlatformWebView::create(config, wake)?,
+                }),
+                _ => Err(WebViewError::InvalidWindowHandle),
+            }
+        }
+        #[cfg(target_os = "ios")]
+        {
+            match config.parent {
+                ParentWindow::UiKit => Ok(Self {
+                    inner: crate::apple_impl::PlatformWebView::create(config, wake)?,
                 }),
                 _ => Err(WebViewError::InvalidWindowHandle),
             }
@@ -166,7 +175,8 @@ impl EmbeddedWebView {
             target_os = "windows",
             target_os = "macos",
             target_os = "linux",
-            target_os = "android"
+            target_os = "android",
+            target_os = "ios"
         )))]
         {
             let _ = wake;
@@ -203,7 +213,8 @@ impl EmbeddedWebView {
             target_os = "windows",
             target_os = "macos",
             target_os = "linux",
-            target_os = "android"
+            target_os = "android",
+            target_os = "ios"
         ))]
         {
             self.inner.set_bounds(bounds, scale)
@@ -212,7 +223,8 @@ impl EmbeddedWebView {
             target_os = "windows",
             target_os = "macos",
             target_os = "linux",
-            target_os = "android"
+            target_os = "android",
+            target_os = "ios"
         )))]
         {
             let _ = (bounds, scale);
@@ -225,14 +237,16 @@ impl EmbeddedWebView {
             target_os = "windows",
             target_os = "macos",
             target_os = "linux",
-            target_os = "android"
+            target_os = "android",
+            target_os = "ios"
         ))]
         self.inner.set_visible(visible);
         #[cfg(not(any(
             target_os = "windows",
             target_os = "macos",
             target_os = "linux",
-            target_os = "android"
+            target_os = "android",
+            target_os = "ios"
         )))]
         let _ = visible;
     }
@@ -286,7 +300,7 @@ impl EmbeddedWebView {
             let _ = storage_directory;
             match parent {
                 ParentWindow::AppKit(ns_view) if ns_view != 0 => Ok(Self {
-                    inner: crate::macos_impl::PlatformWebView::create_offline_html(
+                    inner: crate::apple_impl::PlatformWebView::create_offline_html(
                         ns_view,
                         initial_html,
                         wake,
@@ -310,7 +324,7 @@ impl EmbeddedWebView {
                 _ => Err(WebViewError::InvalidWindowHandle),
             }
         }
-        #[cfg(target_os = "android")]
+        #[cfg(any(target_os = "android", target_os = "ios"))]
         {
             let _ = (parent, storage_directory, initial_html, wake);
             Err(WebViewError::UnsupportedPlatform)
@@ -319,7 +333,8 @@ impl EmbeddedWebView {
             target_os = "windows",
             target_os = "macos",
             target_os = "linux",
-            target_os = "android"
+            target_os = "android",
+            target_os = "ios"
         )))]
         {
             let _ = (parent, storage_directory, initial_html, wake);
@@ -347,7 +362,8 @@ impl EmbeddedWebView {
             target_os = "windows",
             target_os = "macos",
             target_os = "linux",
-            target_os = "android"
+            target_os = "android",
+            target_os = "ios"
         ))]
         {
             self.inner.navigate(url)
@@ -356,7 +372,8 @@ impl EmbeddedWebView {
             target_os = "windows",
             target_os = "macos",
             target_os = "linux",
-            target_os = "android"
+            target_os = "android",
+            target_os = "ios"
         )))]
         {
             let _ = url;
@@ -369,7 +386,8 @@ impl EmbeddedWebView {
             target_os = "windows",
             target_os = "macos",
             target_os = "linux",
-            target_os = "android"
+            target_os = "android",
+            target_os = "ios"
         ))]
         self.inner.go_back();
     }
@@ -379,7 +397,8 @@ impl EmbeddedWebView {
             target_os = "windows",
             target_os = "macos",
             target_os = "linux",
-            target_os = "android"
+            target_os = "android",
+            target_os = "ios"
         ))]
         self.inner.go_forward();
     }
@@ -389,7 +408,8 @@ impl EmbeddedWebView {
             target_os = "windows",
             target_os = "macos",
             target_os = "linux",
-            target_os = "android"
+            target_os = "android",
+            target_os = "ios"
         ))]
         self.inner.reload();
     }
@@ -405,7 +425,8 @@ impl EmbeddedWebView {
             target_os = "windows",
             target_os = "macos",
             target_os = "linux",
-            target_os = "android"
+            target_os = "android",
+            target_os = "ios"
         ))]
         {
             self.inner.poll_events()
@@ -414,7 +435,8 @@ impl EmbeddedWebView {
             target_os = "windows",
             target_os = "macos",
             target_os = "linux",
-            target_os = "android"
+            target_os = "android",
+            target_os = "ios"
         )))]
         {
             Vec::new()
@@ -426,7 +448,8 @@ impl EmbeddedWebView {
             target_os = "windows",
             target_os = "macos",
             target_os = "linux",
-            target_os = "android"
+            target_os = "android",
+            target_os = "ios"
         ))]
         self.inner.close();
     }

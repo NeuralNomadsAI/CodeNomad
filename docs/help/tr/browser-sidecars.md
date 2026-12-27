@@ -12,7 +12,7 @@ Web uygulamanızı konuşmanın yanında görün, ajanlara test ettirin ve kendi
 
 ### Bağlantıların nerede açılacağını seçin {#links}
 
-Yüklü uygulamalarda, konuşmadaki bir web veya dosya bağlantısına tıklayınca ya da dokununca bağlantı CodeNomad'da açılır. Ctrl+tıklama (Mac'te Cmd+tıklama) veya orta tuş bağlantıyı dışarıda açar. İki işlemi değiştirmek için **Ayarlar → Genel → Bağlantıları varsayılan olarak CodeNomad dışında aç** seçeneğini etkinleştirin. Sağ tıklayarak veya basılı tutarak açılacağı yeri seçebilir ya da bağlantıyı kopyalayabilirsiniz. iPhone ve iPad'de web sayfaları tarayıcıda, dosyalar okuyucuda veya paylaşım menüsüyle açılır.
+Yüklü uygulamalarda, konuşmadaki bir web veya dosya bağlantısına tıklayınca ya da dokununca bağlantı CodeNomad'da açılır. Ctrl+tıklama (Mac'te Cmd+tıklama) veya orta tuş bağlantıyı dışarıda açar. İki işlemi değiştirmek için **Ayarlar → Genel → Bağlantıları varsayılan olarak CodeNomad dışında aç** seçeneğini etkinleştirin. Sağ tıklayarak veya basılı tutarak açılacağı yeri seçebilir ya da bağlantıyı kopyalayabilirsiniz. iPhone ve iPad'de bir dosya dışarıda paylaşım menüsüyle açılır.
 
 CodeNomad Web'de web bağlantılarına tıklamayı ve sağ tıklamayı tarayıcı yönetir. Bu ayar burada geçerli değildir.
 
@@ -36,12 +36,12 @@ Masaüstü uygulamasında mobil boyutlarda sayfa bir telefonda açıldığını 
 ### Ayrıntılar ve sınırlar {#preview-details}
 
 - Başka bir sunucudaki proje için `localhost` o sunucu demektir. Orada service worker'lar kapalıdır.
-- Bilgisayarda ve Android’de herkese açık siteler doğrudan cihazınızda yüklenir. Başka bir siteye geçtiğinizde adres çubuğu güncellenir.
+- Bilgisayarda, Android’de, iPhone ve iPad’de herkese açık siteler doğrudan cihazınızda yüklenir. Başka bir siteye geçtiğinizde adres çubuğu güncellenir.
 - Masaüstü uygulamasında önizlemeler, oturum açmaları ve site depolamasını projeler ve konuşmalar arasında paylaşır. Birinde bir siteden çıkış yapmak diğerlerinde de çıkış yaptırır.
 - Başka bir cihazda önizleme düğmesi, varsa, sunucunun bilgisayarındaki CodeNomad uygulamasının bu konuşma için gösterdiği sayfayı açar. Sayfa ayrı yüklenir: bir tarafta yazdığınız diğerinde görünmez ve oturumlar onunla gelmez.
 - Kullanıcı adı veya parola içeren adresler reddedilir. Kamera, mikrofon, konum ve bildirimler engellenir. Masaüstü indirmeleri, dosyaların üzerine yazmadan İndirilenler klasörünüze gider.
 - Tarayıcıda, başka bir sayfanın içinde gösterilmeyi reddeden bir site kendi sekmesinde açılmalıdır.
-- Linux'ta masaüstü önizlemesi Wayland değil, X11 penceresi gerektirir. iPhone ve iPad uygulamasında önizleme yoktur: [tarayıcı kullanın](mobile.md#ios-app).
+- Linux'ta masaüstü önizlemesi Wayland değil, X11 penceresi gerektirir.
 - Eşleştirilmiş bir cihazdan önizlemeler, ana bilgisayarda **Ayarlar → Uzak Erişim → Uzaktan Kontrol** altındaki **Web önizlemeleri** açıkken çalışır. Varsayılan olarak açıktır. Önizlemenin iç adresini gizli tutun. Kapalıyken önizleme bunu belirtir ve **Uzak Erişim** ayarı açar.
 
 ## Ajanlar neler yapabilir {#signins-automation}

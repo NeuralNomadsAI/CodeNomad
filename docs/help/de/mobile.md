@@ -49,7 +49,7 @@ Für das Mikrofon und andere Funktionen braucht ein Browser vertrauenswürdiges 
 
 | | Android-App | App für iPhone und iPad | Mobiler Browser |
 | --- | --- | --- | --- |
-| [Webvorschau](browser-sidecars.md#session-browser) | Ja | Nein, verwenden Sie einen Browser | Ja, mit Einschränkungen |
+| [Webvorschau](browser-sidecars.md#session-browser) | Ja | Ja | Ja, mit Einschränkungen |
 | Diktat | Anbieter oder **System** | Anbieter | Anbieter, über HTTPS |
 | Benachrichtigungen | Nur in der App | In der App | Meldungen auf dem Smartphone möglich |
 
