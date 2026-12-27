@@ -7,12 +7,12 @@ use std::{
     rc::{Rc, Weak},
 };
 use webkit2gtk::{
-    DeviceInfoPermissionRequest, DownloadExt, GeolocationPermissionRequest, LoadEvent,
-    NavigationPolicyDecision, NavigationPolicyDecisionExt, NotificationPermissionRequest,
-    PermissionRequestExt, PolicyDecisionExt, PolicyDecisionType, ResponsePolicyDecision,
-    ResponsePolicyDecisionExt, ScriptDialogType, URIRequestExt, URIResponseExt,
-    UserMediaPermissionRequest, UserMediaPermissionRequestExt, WebContext, WebContextExt, WebView,
-    WebViewExt,
+    DeviceInfoPermissionRequest, DownloadExt, FileChooserRequestExt, GeolocationPermissionRequest,
+    LoadEvent, NavigationPolicyDecision, NavigationPolicyDecisionExt,
+    NotificationPermissionRequest, PermissionRequestExt, PolicyDecisionExt, PolicyDecisionType,
+    ResponsePolicyDecision, ResponsePolicyDecisionExt, ScriptDialogType, URIRequestExt,
+    URIResponseExt, UserMediaPermissionRequest, UserMediaPermissionRequestExt, WebContext,
+    WebContextExt, WebView, WebViewExt,
 };
 
 pub(super) fn load_tab_in_place(view: &WebView, inner: &Rc<RefCell<Inner>>, uri: &str) {
@@ -249,6 +249,18 @@ pub(super) fn connect_signals(
         }
         request.deny();
         true
+    });
+
+    // A site button can open a file chooser indirectly during an agent click.
+    let chooser = Rc::downgrade(inner);
+    webview.connect_run_file_chooser(move |_, request| {
+        let agent = chooser
+            .upgrade()
+            .is_some_and(|inner| inner.try_borrow().is_ok_and(|s| s.agent_press));
+        if agent {
+            request.cancel();
+        }
+        agent
     });
 
     // 4. Restricted-view context menu & script dialog privacy.

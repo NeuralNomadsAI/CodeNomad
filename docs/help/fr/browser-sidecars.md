@@ -54,7 +54,8 @@ Demandez à un agent de tester votre application, par exemple : « Ouvre http://
 | Ouvrir des pages, les lire, choisir dans des listes déroulantes | Oui | Oui |
 | Remplir des champs de texte | Oui | Oui |
 | Faire une capture de l’aperçu | Oui | Oui |
-| Cliquer, appuyer sur des touches, faire défiler | Oui | Non |
+| Cliquer, survoler et faire défiler | Oui | Oui |
+| Appuyer sur des touches | Oui | Non |
 | Lire les messages de la console et du réseau | Oui | Non |
 | Joindre des fichiers à un formulaire | Oui | Non |
 | Exécuter du JavaScript | Oui, sauf sur les pages propres à un serveur distant | Non |

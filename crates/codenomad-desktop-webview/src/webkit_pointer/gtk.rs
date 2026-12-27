@@ -1,5 +1,9 @@
 use super::{Action, WebViewError};
-use gtk::{gdk, glib, glib::translate::ToGlibPtr, prelude::*};
+use gtk::{
+    gdk, glib,
+    glib::translate::{ToGlibPtr, from_glib_full},
+    prelude::*,
+};
 pub(super) use webkit2gtk::WebView as View;
 use webkit2gtk::WebViewExt;
 
@@ -20,12 +24,14 @@ pub(super) fn send(view: &View, x: f64, y: f64, action: Action) -> Result<(), We
     let (_, left, top) = window.origin();
     let (root_x, root_y) = (x + f64::from(left), y + f64::from(top));
     let time = (glib::monotonic_time() / 1000) as u32;
-    let mut event = gdk::Event::new(match action {
-        Action::Move | Action::Drag => gdk::EventType::MotionNotify,
-        Action::Down => gdk::EventType::ButtonPress,
-        Action::Up => gdk::EventType::ButtonRelease,
-        Action::Wheel(..) => gdk::EventType::Scroll,
-    });
+    let kind = match action {
+        Action::Move | Action::Drag => gdk::ffi::GDK_MOTION_NOTIFY,
+        Action::Down => gdk::ffi::GDK_BUTTON_PRESS,
+        Action::Up => gdk::ffi::GDK_BUTTON_RELEASE,
+        Action::Wheel(..) => gdk::ffi::GDK_SCROLL,
+    };
+    // SAFETY: gdk_event_new transfers ownership. gdk 0.18's Event::new copies the allocation.
+    let mut event: gdk::Event = unsafe { from_glib_full(gdk::ffi::gdk_event_new(kind)) };
     event.as_mut().window = window.to_glib_full();
     event.set_device(Some(&device));
     event.set_source_device(Some(&device));

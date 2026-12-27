@@ -1,6 +1,6 @@
 //! Linux `WebKitGTK` page automation operations, snapshots, scripts, title, and diagnostics.
 use super::PlatformWebView;
-use crate::{ViewKind, WebViewError};
+use crate::{PageOp, ViewKind, WebViewError};
 use gtk::{cairo, gdk, gio, glib};
 use javascriptcore::ValueExt;
 use webkit2gtk::{
@@ -24,19 +24,35 @@ impl PlatformWebView {
         expected_document: Option<&str>,
         callback: crate::SnapshotCallback,
     ) -> Result<(), WebViewError> {
-        let state = self
+        let mut state = self
             .inner
-            .try_borrow()
+            .try_borrow_mut()
             .map_err(|_| WebViewError::RuntimeInitFailed)?;
         if state.disposed || state.kind != ViewKind::WebPreview {
             return Err(WebViewError::RuntimeInitFailed);
+        }
+        match &op {
+            PageOp::Pointer(event) if event.kind == "mousePressed" => state.agent_press = true,
+            PageOp::ReleaseHandles => state.agent_press = false,
+            _ => {}
         }
         drop(state);
         let view = self
             .webview
             .as_ref()
             .ok_or(WebViewError::RuntimeInitFailed)?;
-        if matches!(op, crate::PageOp::Screenshot) {
+        if matches!(
+            op,
+            PageOp::Viewport
+                | PageOp::Geometry { .. }
+                | PageOp::ScrollIntoView { .. }
+                | PageOp::Pointer(_)
+                | PageOp::Wheel(_)
+                | PageOp::Screenshot
+        ) {
+            self.prepare_hidden_input();
+        }
+        if matches!(op, PageOp::Screenshot) {
             view.snapshot(
                 SnapshotRegion::Visible,
                 SnapshotOptions::NONE,

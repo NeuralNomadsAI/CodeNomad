@@ -130,6 +130,16 @@ Native instrumentation prepares the current Rune desktop process at startup in `
 
 ### Guarded preview channel
 
+For a click, [the page engine](../packages/rune-app/src/preview/native_browser_page/pointer.rs)
+checks which element receives the pointer, moves it and checks again. A menu
+that opens on hover can cover the original button. Keep the second check
+before the press. [WebKit pointer input](../crates/codenomad-desktop-webview/src/webkit_pointer.rs)
+uses the measured guest's zoom and delivers events directly to that view.
+On GTK a hidden widget needs its frame clock for wheel movement. Keep its X11
+child outside the parent's clip while processing input, then unmap it before
+restoring its position. Verify a nested scroll area with and without
+`preventDefault()` before returning to the tab.
+
 For `type`, the [page engine](../packages/rune-app/src/preview/native_browser_page/input.rs)
 resolves a field, prepares its selection and passes that field's handle with
 the text. WebView2 uses `Input.insertText`. The [WebKit reader](../crates/codenomad-desktop-webview/page/webkit/read.ts)

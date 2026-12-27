@@ -58,6 +58,7 @@ fn new_popup_inner(pump: Rc<Pump>, origin: Option<String>, wake: Wake) -> Rc<Ref
         disposed: false,
         allow_next_offline_load: false,
         load_failed: false,
+        agent_press: false,
         history_flags: (false, false),
         popup_pump: pump,
         allowed_sidecar_scope: None,

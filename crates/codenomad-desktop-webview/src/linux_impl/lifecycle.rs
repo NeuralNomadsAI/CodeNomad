@@ -161,6 +161,7 @@ impl PlatformWebView {
             disposed: false,
             allow_next_offline_load: false,
             load_failed: false,
+            agent_press: false,
             history_flags: (false, false),
             popup_pump: Rc::default(),
             allowed_sidecar_scope,
@@ -235,6 +236,7 @@ impl PlatformWebView {
                 x11_display: x11_display as *mut c_void,
                 child_window,
                 gtk_window,
+                hidden_input: Cell::new(None),
             }),
             popup_window: None,
             _web_context: Some(web_context),
@@ -250,6 +252,7 @@ impl PlatformWebView {
         };
         let host = self.x11.as_ref().ok_or(WebViewError::RuntimeInitFailed)?;
         let display = ensure_gtk_x11()?;
+        self.end_hidden_input();
         // Move the entire GTK container, keeping WebKit's widget tree intact.
         // X errors are asynchronous: wait for the server before committing ownership.
         display.error_trap_push();
@@ -279,6 +282,7 @@ impl PlatformWebView {
         if unchanged {
             return Ok(());
         }
+        self.end_hidden_input();
         // SAFETY: `x11_display` and `child_window` are owned by `self.x11` and live until `close()`.
         unsafe {
             (x11.xlib.XMoveResizeWindow)(
@@ -314,6 +318,61 @@ impl PlatformWebView {
         true
     }
 
+    pub(super) fn prepare_hidden_input(&self) {
+        let Some(host) = &self.x11 else { return };
+        if !self
+            .inner
+            .try_borrow()
+            .is_ok_and(|s| s.last_visible == Some(false))
+        {
+            return;
+        }
+        let window = &host.gtk_window;
+        if host
+            .hidden_input
+            .replace(Some(std::time::Instant::now()))
+            .is_some()
+        {
+            return;
+        }
+        // An unmapped GTK view can have a zero viewport and defer scrolling until shown.
+        // The entire child stays to the left of the parent's clip, even on a scaled display.
+        // SAFETY: this display owns the realized child. X11 positions use physical pixels.
+        unsafe {
+            (host.xlib.XMoveWindow)(
+                host.x11_display.cast(),
+                host.child_window,
+                -(Bounds::MAX_EXTENT as i32),
+                0,
+            );
+        }
+        let focus = window.gets_focus_on_map();
+        window.set_focus_on_map(false);
+        window.show_all();
+        window.set_focus_on_map(focus);
+    }
+
+    pub(super) fn end_hidden_input(&self) {
+        let Some(host) = &self.x11 else { return };
+        if host.hidden_input.take().is_none() {
+            return;
+        }
+        host.gtk_window.hide();
+        // SAFETY: unmap the GTK-owned child before restoring its physical position.
+        unsafe {
+            (host.xlib.XUnmapWindow)(host.x11_display.cast(), host.child_window);
+            if let Some((bounds, _, _)) = self.inner.borrow().last_bounds {
+                (host.xlib.XMoveWindow)(
+                    host.x11_display.cast(),
+                    host.child_window,
+                    bounds.x,
+                    bounds.y,
+                );
+            }
+            (host.xlib.XFlush)(host.x11_display.cast());
+        }
+    }
+
     pub(crate) fn set_visible(&mut self, visible: bool) {
         let (Some(x11), Some(webview)) = (&self.x11, &self.webview) else {
             return;
@@ -327,6 +386,7 @@ impl PlatformWebView {
             return;
         }
         if visible {
+            self.end_hidden_input();
             // SAFETY: `x11_display` and `child_window` are live until `close()`.
             unsafe {
                 (x11.xlib.XMapWindow)(x11.x11_display as *mut _, x11.child_window);
@@ -413,6 +473,7 @@ impl PlatformWebView {
             disposed: false,
             allow_next_offline_load: true,
             load_failed: false,
+            agent_press: false,
             history_flags: (false, false),
             popup_pump: Rc::default(),
             allowed_sidecar_scope: None,
@@ -441,6 +502,7 @@ impl PlatformWebView {
                 x11_display: x11_display as *mut c_void,
                 child_window,
                 gtk_window,
+                hidden_input: Cell::new(None),
             }),
             popup_window: None,
             _web_context: Some(web_context),
