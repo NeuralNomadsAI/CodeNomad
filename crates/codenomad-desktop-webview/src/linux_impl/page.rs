@@ -48,6 +48,7 @@ impl PlatformWebView {
             );
             return Ok(());
         }
+        let op = crate::webkit_pointer::dispatch(view, op)?;
         let (script, callback) = if let crate::PageOp::History { capture } = op {
             let list = view
                 .back_forward_list()

@@ -81,6 +81,8 @@ impl PlatformWebView {
             unsafe { view.takeSnapshotWithConfiguration_completionHandler(None, &capture) };
             return Ok(());
         }
+        #[cfg(target_os = "macos")]
+        let op = crate::webkit_pointer::dispatch(view, op)?;
         let (script, callback) = if let crate::PageOp::History { capture } = op {
             // SAFETY: live main-thread WKWebView. Retain the items for identity comparison.
             let items = unsafe {
