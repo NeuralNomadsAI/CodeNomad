@@ -407,6 +407,9 @@ impl Reader {
             // An older page shown before its read still has to be read.
             historical: self.historical && self.anchored.is_none(),
         })
-        .then_some(self.quiet)
+        .then(|| {
+            wire.hello_by()
+                .map_or(self.quiet, |hello| self.quiet.max(hello))
+        })
     }
 }

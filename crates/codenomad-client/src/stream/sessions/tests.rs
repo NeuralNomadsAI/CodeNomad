@@ -323,3 +323,37 @@ fn revert_staged_and_cleared_bump_history_revision_while_normal_deltas_do_not() 
             );
         });
 }
+
+#[test]
+fn only_a_reconnection_waits_for_the_hello_before_reading() {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(async {
+            let mut backend = Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
+            backend.workspace = "project".into();
+            backend.session = "session".into();
+            let (out, _inbox) = crate::bounded(32);
+            let state = State::default();
+            let status = |status| {
+                json!({"type":"instance.eventStatus","instanceId":"project",
+                    "status":status})
+            };
+            let hello = json!({"type":"instance.event","instanceId":"project",
+                "event":{"type":"server.connected","data":{}}});
+            // A subscriber's first status may be replayed, with no hello behind it.
+            relay(&backend, 1, &out, &state, &status("connected"), 0)
+                .await
+                .unwrap();
+            assert!(state.hello_by().is_none());
+            for next in ["error", "connecting", "connected"] {
+                relay(&backend, 1, &out, &state, &status(next), 0)
+                    .await
+                    .unwrap();
+            }
+            assert!(state.hello_by().is_some());
+            relay(&backend, 1, &out, &state, &hello, 0).await.unwrap();
+            assert!(state.hello_by().is_none());
+        });
+}

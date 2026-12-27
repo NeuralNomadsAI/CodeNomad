@@ -22,6 +22,45 @@ use tokio_util::sync::CancellationToken;
 use super::super::lanes::ROUTING_JOBS;
 use super::{build_bridge_test_app, drain_hub};
 
+/// Clients read a conversation again on `connected` and ask nothing more of the hello which follows:
+/// OpenCode registers a subscriber before it greets it, so no earlier announcement would do.
+#[tokio::test]
+async fn connected_is_never_announced_before_opencode_greets() {
+    let dir = crate::shared::test_dir("bridge-greeting-first");
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let (app, _workspace) = build_bridge_test_app(&dir, &dir, listener.local_addr().unwrap());
+    // A stream which opens and says something else than the hello.
+    let native = Router::new().route(
+        "/api/event",
+        get(|| async {
+            Sse::new(async_stream::stream! {
+                yield Ok::<_, Infallible>(Event::default().data(r#"{"type":"config.updated","data":{}}"#));
+                std::future::pending::<()>().await;
+            })
+        }),
+    );
+    let http = tokio::spawn(async move { axum::serve(listener, native).await.unwrap() });
+    let sub = app.events.subscribe();
+    let shutdown = CancellationToken::new();
+    let bridge = tokio::spawn(crate::events::bridge(app.clone(), shutdown.clone()));
+    timeout(Duration::from_secs(15), async {
+        loop {
+            for frame in drain_hub(&app, &sub) {
+                assert_ne!(frame["status"], "connected");
+                if frame["status"] == "error" {
+                    return;
+                }
+            }
+            sub.ready.notified().await;
+        }
+    })
+    .await
+    .unwrap();
+    shutdown.cancel();
+    bridge.await.unwrap();
+    http.abort();
+}
+
 #[tokio::test]
 async fn lane_refusal_discards_buffered_frames_before_resubscribing() {
     let dir = crate::shared::test_dir("bridge-reconnect-backlog");

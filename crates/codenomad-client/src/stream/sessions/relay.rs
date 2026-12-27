@@ -266,6 +266,9 @@ pub(in crate::stream) async fn relay(
         if (ready && apply_ready != was_ready) || (!ready && was_ready) {
             state.bump_history_revision();
         }
+        if !ready || apply_ready {
+            state.opencode_status(ready);
+        }
         if apply_ready && !was_ready {
             out.send(Input::Workspace(
                 epoch,
@@ -352,6 +355,10 @@ pub(in crate::stream) async fn relay(
         }
         out.send(Input::Native(epoch, version, inbox_mark, native.clone()))
             .await?;
+        // Once queued, so that whoever stops waiting finds it ahead of the read.
+        if native["type"] == "server.connected" {
+            state.greeted();
+        }
     } else if own
         && value["type"] == "instance.event"
         && native["data"]["sessionID"]
