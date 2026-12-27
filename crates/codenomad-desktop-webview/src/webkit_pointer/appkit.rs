@@ -6,8 +6,8 @@ use objc2_core_graphics::{CGDisplayBounds, CGEvent, CGMainDisplayID, CGScrollEve
 use objc2_foundation::NSProcessInfo;
 pub(super) use objc2_web_kit::WKWebView as View;
 
-/// A visible preview can be beside an active composer. WebKit asks for keyboard
-/// focus asynchronously on a field press. Only undo a transfer to this guest.
+/// WebKit can request focus asynchronously during any part of a gesture.
+/// Only undo a transfer from another control to this guest.
 pub(crate) fn keep_keyboard(
     view: &View,
     reply: crate::SnapshotCallback,

@@ -40,6 +40,7 @@ pub(crate) fn dispatch(view: &platform::View, op: PageOp) -> Result<PageOp, WebV
     Ok(PageOp::Checkpoint)
 }
 
+#[cfg(target_os = "linux")]
 pub(crate) fn activates(op: &PageOp) -> bool {
     matches!(op, PageOp::Pointer(e) if e.kind == "mousePressed" && e.button == Some("left"))
         || matches!(
