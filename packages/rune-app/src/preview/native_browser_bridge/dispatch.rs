@@ -1,5 +1,5 @@
 //! Native preview page-step and navigation/request dispatch handlers.
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use codenomad_client::{bounded, previews};
 use codenomad_desktop_webview::{EmbeddedWebView, PageOp, WebViewError};
@@ -9,12 +9,17 @@ use serde_json::json;
 use super::super::{PlatformHost, PreviewHost, PreviewKey, native_browser_page::PageBegin};
 use super::{
     Bridge, Document, InFlight, InFlightKind, Lease, NavKind, Navigation, PageStep, Request, View,
-    Work, doc_text, is_target, platform, platform_mut,
+    Work, doc_text,
+    document::requires_visible,
+    is_target, platform, platform_mut,
     poll::{awaits_content, confirm, lease_valid, preview_connection_matches, release_lease},
     route,
     traversal::Traversal,
 };
 use crate::State;
+
+/// A shown view can still draw no frame, behind other windows for instance.
+const STEP_TIMEOUT: Duration = Duration::from_secs(10);
 
 pub(super) fn dispatch_step(s: &mut State, tx: &mut Tx, bridge: &mut Bridge, step: PageStep) {
     let mut stale = Work::default();
@@ -201,6 +206,7 @@ pub(super) fn dispatch_step(s: &mut State, tx: &mut Tx, bridge: &mut Bridge, ste
                         content,
                         reply,
                         failure: "Browser preview snapshot is unavailable",
+                        deadline: None,
                     });
                 }
                 _ => {
@@ -248,19 +254,9 @@ pub(super) fn dispatch_step(s: &mut State, tx: &mut Tx, bridge: &mut Bridge, ste
                 lease.measured_input = Some(doc.geometry.clone());
             }
             let expected_doc = doc.read_token.as_deref();
-            let failure = if !doc.visible
-                && matches!(
-                    op,
-                    PageOp::Pointer(_)
-                        | PageOp::Wheel(_)
-                        | PageOp::Keyboard(_)
-                        | PageOp::InsertText { .. }
-                        | PageOp::Screenshot
-                ) {
-                "The hidden preview could not send input or capture the page. Show the session's Web preview and inspect the page before retrying."
-            } else {
-                "Browser preview operation failed"
-            };
+            let failure = "Browser preview operation failed";
+            let deadline =
+                requires_visible(&op).then(|| lease.expires.min(Instant::now() + STEP_TIMEOUT));
             if upload.is_some() && doc.uploads.len() >= 16 {
                 let _ = reply.try_send(Err("This preview has reached its temporary upload limit. Close and reopen the preview to upload more files.".into()));
                 return;
@@ -281,7 +277,8 @@ pub(super) fn dispatch_step(s: &mut State, tx: &mut Tx, bridge: &mut Bridge, ste
                     {
                         host.document_mut().uploads.push(directory);
                     }
-                    tx.wake_after(lease.expires.saturating_duration_since(Instant::now()));
+                    let wake_at = deadline.unwrap_or(lease.expires);
+                    tx.wake_after(wake_at.saturating_duration_since(Instant::now()));
                     lease.inflight = Some(InFlight {
                         kind: if is_screenshot {
                             InFlightKind::Screenshot
@@ -291,6 +288,7 @@ pub(super) fn dispatch_step(s: &mut State, tx: &mut Tx, bridge: &mut Bridge, ste
                         content,
                         reply,
                         failure,
+                        deadline,
                     });
                 }
                 Some(Err(WebViewError::UnsupportedPlatform)) => {

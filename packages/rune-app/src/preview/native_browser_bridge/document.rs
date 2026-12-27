@@ -5,6 +5,20 @@ use codenomad_desktop_webview::PageOp;
 use super::super::{WebViewEvent, native_browser_snapshot};
 use super::HistoryPosition;
 
+pub(super) const HIDDEN_REFUSAL: &str = "The hidden preview could not send input or capture the page. Show the session's Web preview and inspect the page before retrying.";
+
+/// Chromium queues these on a view that draws no frame, and answers only once it does.
+pub(super) fn requires_visible(op: &PageOp) -> bool {
+    matches!(
+        op,
+        PageOp::Pointer(_)
+            | PageOp::Wheel(_)
+            | PageOp::Keyboard(_)
+            | PageOp::InsertText { .. }
+            | PageOp::Screenshot
+    )
+}
+
 #[derive(Default)]
 pub(in super::super) struct Document {
     // A coordinate-based operation retains this token from measurement to release.
@@ -45,6 +59,10 @@ impl Document {
     }
 
     pub(super) fn page_op_refusal(&self, op: &PageOp) -> Option<&'static str> {
+        // WebKit has none of these operations and says so itself.
+        if cfg!(target_os = "windows") && !self.visible && requires_visible(op) {
+            return Some(HIDDEN_REFUSAL);
+        }
         (self.site.is_some() && matches!(op, PageOp::Evaluate { .. }))
             .then_some("JavaScript evaluation is not supported in proxied previews")
     }

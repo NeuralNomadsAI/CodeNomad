@@ -74,7 +74,7 @@ fn a_proxied_document_tells_the_agent_its_site_address() {
     assert!(!preview.off_site);
 }
 
-fn isolated_bridge(wake: Wake) -> Bridge {
+pub(super) fn isolated_bridge(wake: Wake) -> Bridge {
     let (sender, inbox) = bounded(CAPACITY);
     Bridge {
         delivery: Delivery(sender, wake),
@@ -84,7 +84,7 @@ fn isolated_bridge(wake: Wake) -> Bridge {
     }
 }
 
-fn parked_held_session(
+pub(super) fn parked_held_session(
     s: &mut State,
     bridge: &mut Bridge,
     tab: &str,
@@ -157,7 +157,7 @@ fn parked_host_with_close_counter(
     closes
 }
 
-fn connected_project_state() -> (State, Backend, String) {
+pub(super) fn connected_project_state() -> (State, Backend, String) {
     let mut s = crate::init();
     let mut l = crate::launcher::Launcher::fixture();
     l.set_fixture_host(crate::platform::LocalHost::fixture(|| {
