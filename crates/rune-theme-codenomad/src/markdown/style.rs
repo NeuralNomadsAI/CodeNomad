@@ -184,11 +184,6 @@ fn codenomad_markdown_links(
     // Rune's table rules are half-point hairlines; a stronger divider keeps the
     // grid legible against the canvas in both appearances.
     let table_rule = t.color("border-divider");
-    let table_fill = if dark {
-        t.color("markdown-table-row-odd")
-    } else {
-        t.color("surface-canvas")
-    };
     Box::new(
         (*style)
             .strong_weight(t.number("font-weight-regular").px())
@@ -207,7 +202,7 @@ fn codenomad_markdown_links(
                 t.color("border-strong"),
             )
             .table_column_align(true)
-            .table_frame(table_fill, t.color("border-base"), 0.5)
+            .table_outline(Some(t.color("border-base")))
             .table_rules(table_rule)
             .table_column_rules(Some(table_rule))
             .table_header_fill(t.color("surface-secondary"))
@@ -248,8 +243,7 @@ pub(crate) fn prose_style(kit: &rune_kit::Kit, dark: bool, highlight: bool) -> B
     let style = Box::new(
         (*style)
             .paragraph_margin(0.0, paragraph_gap)
-            .list(24.0, 4.0)
-            .table_outline(Some(tokens(dark).color("border-base"))),
+            .list(24.0, 4.0),
     );
     match accent {
         ProseAccent::Assistant => style,

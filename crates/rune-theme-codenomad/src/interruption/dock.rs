@@ -122,7 +122,7 @@ pub fn dock_header<S: 'static>(spec: DockHeader<'_, S>) -> El {
                     .min_w(0.0)
                     .gap(2.0)
                     .child(
-                        rune::text(format!("{kind_label} · "))
+                        rune::text(format!("{kind_label} ·"))
                             .key("pending-origin-kind")
                             .font(heading_style)
                             .color(t.color("text-primary"))

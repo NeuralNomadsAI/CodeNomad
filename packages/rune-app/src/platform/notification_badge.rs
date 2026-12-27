@@ -7,7 +7,7 @@ impl Count {
         std::mem::replace(self, next) != next
     }
 
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(any(target_arch = "wasm32", test))]
     pub(crate) fn get(self) -> u32 {
         self.0
     }
@@ -64,7 +64,10 @@ impl Drop for Favicon {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(
+    test,
+    any(target_os = "macos", target_os = "windows", target_os = "linux")
+))]
 #[test]
 fn the_taskbar_gets_the_exact_count_and_zero_clears_it() {
     let mut count = Count::default();
