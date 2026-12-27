@@ -2081,6 +2081,7 @@
   "rune.latest": "Latest",
   "rune.list_error": "Loading failed · Refresh sessions",
   "rune.loading": "Loading",
+  "rune.local_server_error": "This computer's server is not responding · Choose File → Quit Completely, then open CodeNomad again",
   "rune.no": "No",
   "rune.open_error": "Opening failed · Check folder or session",
   "rune.opencode_installed": "OpenCode {version} is installed",

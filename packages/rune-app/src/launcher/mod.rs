@@ -515,7 +515,6 @@ impl Launcher {
     pub fn has_owned_server(&self) -> bool {
         self.host.is_some()
     }
-    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn booting(&self) -> bool {
         self.boot.is_some()
     }

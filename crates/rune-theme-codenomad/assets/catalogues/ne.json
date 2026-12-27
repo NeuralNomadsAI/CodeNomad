@@ -2081,6 +2081,7 @@
   "rune.latest": "पछिल्लो",
   "rune.list_error": "लोड असफल · सत्रहरू ताजा गर्नुहोस्",
   "rune.loading": "लोड हुँदैछ",
+  "rune.local_server_error": "यो कम्प्युटरको सर्भरले जवाफ दिइरहेको छैन · फाइल → पूर्ण रूपमा बन्द गर्नुहोस् छान्नुहोस्, त्यसपछि CodeNomad फेरि खोल्नुहोस्",
   "rune.no": "होइन",
   "rune.open_error": "खोल्न असफल · फोल्डर वा सत्र जाँच्नुहोस्",
   "rune.opencode_installed": "OpenCode {version} स्थापना भइसकेको छ",

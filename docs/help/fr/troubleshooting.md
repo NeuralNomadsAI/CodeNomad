@@ -37,6 +37,7 @@ Si un worktree ne peut pas s’ouvrir, ouvrez directement son dossier. Ne forcez
 | Ce que vous voyez | Ce qu’il faut faire |
 | --- | --- |
 | **Connexion impossible · Vérifiez l’adresse et le mot de passe** | Vérifiez l’adresse et le mot de passe du serveur, et qu’il est en marche. |
+| **Le serveur de cet ordinateur ne répond pas · Choisissez Fichier → Quitter complètement, puis relancez CodeNomad** | Faites ce qu’il indique. Le démarrage suivant peut prendre environ 30 secondes. Si le message revient, redémarrez l’ordinateur. |
 | **Se reconnecter à CodeNomad** | Saisissez le nom d’utilisateur et le mot de passe, puis **Se connecter**. Laissez la page ouverte pour garder vos brouillons. |
 | **Appairer à nouveau cet appareil** | Voir [l’appairage](#pairing). |
 | **Instance déconnectée** | Choisissez **Fermer l’onglet**, vérifiez le serveur, puis rouvrez le dossier. |

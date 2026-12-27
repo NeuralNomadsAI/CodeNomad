@@ -37,6 +37,7 @@ If a worktree cannot be opened, open its folder directly. Do not force-delete it
 | What you see | What to do |
 | --- | --- |
 | **Connection failed · Check address and password** | Check the server's address and password, and that the server is running. |
+| **This computer's server is not responding · Choose File → Quit Completely, then open CodeNomad again** | Do as it says. The next start can take about 30 seconds. If the message comes back, restart the computer. |
 | **Sign in to CodeNomad again** | Enter the username and password, then **Sign in**. Leave the page open to keep your drafts. |
 | **Pair this device again** | See [pairing](#pairing). |
 | **Instance Disconnected** | Choose **Close Tab**, check the server, then open the folder again. |

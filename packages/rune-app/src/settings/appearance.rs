@@ -65,15 +65,39 @@ pub(crate) fn render(s: &State, cx: &mut Cx<State>, view: impl FnOnce(&mut Cx<St
 }
 
 pub(super) fn awaiting_appearance(s: &State, prefs: &Preferences) -> bool {
-    prefs.awaiting_appearance()
-        || prefs.backend.is_none()
-            && (s
-                .screen
-                .launcher()
-                .is_some_and(|launcher| launcher.pending && !launcher.authentication_required)
-                || s.screen.launcher().is_none()
-                    && s.incoming.is_some()
-                    && s.phase == crate::Phase::Loading)
+    !(s.settings.blank_over && matches!(s.screen, crate::Screen::Launcher(_)))
+        && (prefs.awaiting_appearance()
+            || prefs.backend.is_none()
+                && (s
+                    .screen
+                    .launcher()
+                    .is_some_and(|launcher| launcher.pending && !launcher.authentication_required)
+                    || s.screen.launcher().is_none()
+                        && s.incoming.is_some()
+                        && s.phase == crate::Phase::Loading))
+}
+
+/// The blank first frame avoids showing the home in the wrong theme. A desktop's own server that
+/// takes longer than this to answer must not leave its window blank: the home is then drawn,
+/// loading. Other waits (Web, Android, another server) stay blank: a second is ordinary there.
+const BLANK_SECONDS: f64 = 1.0;
+
+pub(crate) fn limit_blank(s: &mut State, now: f64, tx: &mut rune::Tx) -> bool {
+    let local_server_awaited =
+        matches!(&s.screen, crate::Screen::Launcher(launcher) if launcher.booting());
+    if s.settings.blank_over
+        || !local_server_awaited
+        || !awaiting_appearance(s, &s.settings.shared.borrow())
+    {
+        return false;
+    }
+    let deadline = *s.settings.blank_deadline.get_or_insert(now + BLANK_SECONDS);
+    if now < deadline {
+        tx.wake_after(std::time::Duration::from_secs_f64(deadline - now));
+        return false;
+    }
+    s.settings.blank_over = true;
+    true
 }
 
 pub(crate) fn render_with<S>(

@@ -2081,6 +2081,7 @@
   "rune.latest": "Neueste",
   "rune.list_error": "Laden fehlgeschlagen · Sitzungen aktualisieren",
   "rune.loading": "Laden",
+  "rune.local_server_error": "Der Server auf diesem Computer antwortet nicht · Wählen Sie Datei → Vollständig beenden und öffnen Sie CodeNomad erneut",
   "rune.no": "Nein",
   "rune.open_error": "Öffnen fehlgeschlagen · Ordner oder Sitzung prüfen",
   "rune.opencode_installed": "OpenCode {version} ist installiert",

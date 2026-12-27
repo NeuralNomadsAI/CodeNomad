@@ -267,6 +267,141 @@ fn session_choices_remain_visible_in_the_scrolling_launcher() {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn slow_local_server_shows_the_loading_home_then_its_theme() {
+    use std::{
+        io::{Read, Write},
+        sync::{
+            Arc,
+            atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst},
+        },
+        time::{Duration, Instant},
+    };
+
+    // Answers the listing at once and holds the two appearance reads until released.
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let base = format!("http://{}/", listener.local_addr().unwrap());
+    let (stop, release) = (
+        Arc::new(AtomicBool::new(false)),
+        Arc::new(AtomicBool::new(false)),
+    );
+    let reads = Arc::new(AtomicUsize::new(0));
+    let (stopped, released, held_reads) = (stop.clone(), release.clone(), reads.clone());
+    let server = std::thread::spawn(move || {
+        let reply = |mut socket: std::net::TcpStream, status: &str, body: &str| {
+            let response = format!(
+                "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = socket.write_all(response.as_bytes());
+        };
+        let mut held = Vec::new();
+        while !stopped.load(SeqCst) {
+            if let Ok((mut socket, _)) = listener.accept() {
+                let _ = socket.set_nonblocking(false);
+                let _ = socket.set_read_timeout(Some(Duration::from_secs(2)));
+                let mut buffer = [0; 2048];
+                let read = socket.read(&mut buffer).unwrap_or(0);
+                let request = String::from_utf8_lossy(&buffer[..read]);
+                if request.starts_with("GET /api/meta ") {
+                    let body = r#"{"apiContract":1,"serverId":"srv-slow","capabilities":[]}"#;
+                    reply(socket, "200 OK", body);
+                } else if request.starts_with("GET /api/workspaces ") {
+                    reply(socket, "200 OK", "[]");
+                } else if request.starts_with("GET /api/storage/config/ui") {
+                    held.push((socket, r#"{"settings":{"highContrast":"on"}}"#));
+                    held_reads.fetch_add(1, SeqCst);
+                } else if request.starts_with("GET /api/storage/state/ui") {
+                    held.push((socket, r#"{"appearancePreferences":{"mode":"dark"}}"#));
+                    held_reads.fetch_add(1, SeqCst);
+                } else {
+                    reply(socket, "404 Not Found", "");
+                }
+            }
+            if released.load(SeqCst) {
+                for (socket, body) in held.drain(..) {
+                    reply(socket, "200 OK", body);
+                }
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    });
+
+    let (boot, input) = bounded(1);
+    let mut state = crate::init();
+    state.screen =
+        crate::Screen::Launcher(Box::new(Launcher::with_boot(Arc::new(|| {}), Some(input))));
+    let mut runtime = rune::Runtime::new(
+        state,
+        crate::view,
+        (640.0, 800.0),
+        rune::Env::new(false, 1.0),
+    );
+    runtime.poll = Some(crate::poll);
+    runtime.frame(0.0);
+    // Blank at first, so that a server that answers at once shows the home in its theme only.
+    assert!(runtime.find("preferences-bootstrap").is_some());
+    runtime.frame(2.0);
+    assert!(runtime.find("preferences-bootstrap").is_none());
+    let tree = runtime.accessibility_json().to_string();
+    assert!(tree.contains(crate::strings::t("rune.loading")));
+
+    let backend = Backend {
+        client: codenomad_client::http::Http::new().unwrap(),
+        base,
+        workspace: String::new(),
+        session: String::new(),
+        client_id: "fixture".into(),
+        session_directory: None,
+        fresh_mode: false,
+    };
+    let host = crate::platform::LocalHost::fixture(|| crate::platform::ManagedRenewal::Denied);
+    boot.try_send(Ok((backend, host))).unwrap();
+
+    let mut now = 2.0;
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        now += 0.05;
+        runtime.frame(now);
+        assert!(runtime.find("preferences-bootstrap").is_none());
+        if reads.load(SeqCst) >= 2 {
+            release.store(true, SeqCst);
+        }
+        let themed = {
+            let prefs = runtime.state.settings.shared.borrow();
+            prefs.mode() == "dark" && prefs.contrast() == "on"
+        };
+        if themed {
+            break;
+        }
+        assert!(Instant::now() < deadline, "the appearance was not applied");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    stop.store(true, SeqCst);
+    server.join().unwrap();
+}
+
+// Web, Android and another server's sign-in: more than a second is ordinary there.
+#[test]
+fn a_wait_other_than_the_local_server_keeps_the_window_blank() {
+    let mut launcher = Launcher::with_boot(std::sync::Arc::new(|| {}), None);
+    launcher.pending = true;
+    let mut state = crate::init();
+    state.screen = crate::Screen::Launcher(Box::new(launcher));
+    let mut runtime = rune::Runtime::new(
+        state,
+        crate::view,
+        (640.0, 800.0),
+        rune::Env::new(false, 1.0),
+    );
+    runtime.poll = Some(crate::poll);
+    runtime.frame(0.0);
+    runtime.frame(2.0);
+    assert!(runtime.find("preferences-bootstrap").is_some());
+}
+
 #[test]
 fn bootstrap_failure_reaches_the_rendered_launcher() {
     let (out, input) = bounded(1);
@@ -287,10 +422,10 @@ fn bootstrap_failure_reaches_the_rendered_launcher() {
     runtime.frame(0.0);
     assert_eq!(
         runtime.state.screen.launcher().unwrap().error,
-        Some("rune.connect_error")
+        Some("rune.local_server_error")
     );
     let tree = runtime.accessibility_json().to_string();
-    assert!(tree.contains(crate::strings::t("rune.connect_error")));
+    assert!(tree.contains(crate::strings::t("rune.local_server_error")));
     assert!(!tree.contains("private backend startup detail"));
 }
 
