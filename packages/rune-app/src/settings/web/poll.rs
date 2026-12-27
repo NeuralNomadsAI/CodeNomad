@@ -52,9 +52,10 @@ impl Panel {
         apk_changed
             | (self.shown
                 && self.section == Section::Shortcuts
-                && self
-                    .shortcut_capture
-                    .poll(&mut self.recording_shortcut, prefs, tx))
+                && (crate::platform::keyboard::poll(true, tx)
+                    | self
+                        .shortcut_capture
+                        .poll(&mut self.recording_shortcut, prefs, tx)))
     }
 
     pub fn poll_stats(

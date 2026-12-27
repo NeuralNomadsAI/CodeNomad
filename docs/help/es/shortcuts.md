@@ -76,6 +76,6 @@ En una pestaña del navegador, este se reserva algunas teclas, como `Mod+N`, `Mo
 
 ## Distribuciones de teclado y entrada de texto {#layouts-ime}
 
-Los atajos con números y corchetes siguen la posición de la tecla, así que funcionan en teclados AZERTY y QWERTZ. En Windows, la configuración muestra tu distribución y el carácter de cada tecla, como `Ctrl+&` para la primera pestaña en un AZERTY francés.
+Los atajos con números y corchetes siguen la posición de la tecla, así que funcionan en teclados AZERTY y QWERTZ. Las aplicaciones de Windows y macOS, Chrome y Edge muestran el carácter de cada tecla, como `Ctrl+&` para la primera pestaña en un AZERTY francés. En los demás casos, ves el carácter estadounidense.
 
 Con el foco en la conversación o en nada, lo que escribes va al campo de mensaje. Mientras compones caracteres con un método de entrada, las teclas escriben texto.
