@@ -77,6 +77,9 @@ struct Inner {
     /// The file chooser last shown, to dismiss with the view.
     #[cfg(target_os = "macos")]
     file_panel: Option<objc2::rc::Weak<objc2_app_kit::NSOpenPanel>>,
+    /// An agent activated the page since the person last did: its file chooser stays shut.
+    #[cfg(target_os = "macos")]
+    agent_activation: Rc<std::cell::Cell<bool>>,
     /// The page's sign-in window, one at a time.
     #[cfg(target_os = "ios")]
     popup: Option<PlatformWebView>,
@@ -142,6 +145,8 @@ pub(crate) struct PlatformWebView {
     webview: Option<Retained<WKWebView>>,
     // Strong reference kept alive because `WKWebView`'s delegate properties are weak.
     _delegate: Option<Retained<RuneWebViewDelegate>>,
+    #[cfg(target_os = "macos")]
+    input_monitor: Option<file_panel::InputMonitor>,
     #[cfg(target_os = "macos")]
     popup_window: Option<Retained<objc2_app_kit::NSWindow>>,
     #[cfg(target_os = "macos")]

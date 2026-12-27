@@ -40,7 +40,8 @@ pub(crate) fn dispatch(view: &platform::View, op: PageOp) -> Result<PageOp, WebV
     Ok(PageOp::Checkpoint)
 }
 
-#[cfg(target_os = "linux")]
+/// The steps after which a page's file chooser is the agent's, not the person's.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(crate) fn activates(op: &PageOp) -> bool {
     matches!(op, PageOp::Pointer(e) if e.kind == "mousePressed" && e.button == Some("left"))
         || matches!(

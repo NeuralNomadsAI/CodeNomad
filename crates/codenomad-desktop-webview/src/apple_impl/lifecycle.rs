@@ -81,6 +81,8 @@ impl PlatformWebView {
             popups: Vec::new(),
             #[cfg(target_os = "macos")]
             file_panel: None,
+            #[cfg(target_os = "macos")]
+            agent_activation: Rc::default(),
             #[cfg(target_os = "ios")]
             shows_page: false,
             #[cfg(target_os = "ios")]
@@ -243,7 +245,20 @@ impl PlatformWebView {
             guard.push_event(WebViewEvent::Ready);
         }
 
+        // Only a preview takes agent steps.
+        #[cfg(target_os = "macos")]
+        let input_monitor = (config.kind == ViewKind::WebPreview)
+            .then(|| {
+                super::file_panel::InputMonitor::new(
+                    &webview,
+                    inner.borrow().agent_activation.clone(),
+                )
+            })
+            .flatten();
+
         Ok(Self {
+            #[cfg(target_os = "macos")]
+            input_monitor,
             #[cfg(target_os = "macos")]
             mobile: config.initial_mobile,
             observed_location: ObservedLocation::default(),
@@ -437,6 +452,7 @@ impl PlatformWebView {
                 .unwrap_or_default();
             drop(popups);
             super::file_panel::cancel_file_panel(&self.inner);
+            self.input_monitor = None;
         }
         #[cfg(target_os = "ios")]
         {

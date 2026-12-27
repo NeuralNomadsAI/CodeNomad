@@ -2,14 +2,81 @@
 use super::{Inner, WKWebView, delegate::RuneWebViewDelegate};
 use crate::ViewKind;
 use block2::{Block, RcBlock};
-use objc2::{DefinedClass, MainThreadOnly, msg_send, rc::Retained};
-use objc2_app_kit::{NSModalResponse, NSModalResponseOK, NSOpenPanel};
-use objc2_foundation::{NSArray, NSURL};
+use objc2::{DefinedClass, MainThreadOnly, class, msg_send, rc::Retained, runtime::AnyObject};
+use objc2_app_kit::{
+    NSEvent, NSEventMask, NSEventType, NSModalResponse, NSModalResponseOK, NSOpenPanel, NSView,
+};
+use objc2_foundation::{MainThreadMarker, NSArray, NSURL};
 use objc2_web_kit::WKOpenPanelParameters;
 use std::{
     cell::{Cell, RefCell},
-    ptr,
+    ptr::{self, NonNull},
+    rc::Rc,
 };
+
+/// Hands the chooser back to the person at their first click or key aimed at the view. Agent
+/// steps call the view directly, so `NSApplication` never shows them to this monitor.
+pub(super) struct InputMonitor(Retained<AnyObject>);
+
+impl InputMonitor {
+    pub(super) fn new(view: &WKWebView, agent: Rc<Cell<bool>>) -> Option<Self> {
+        let mtm = view.mtm();
+        let view = objc2::rc::Weak::new(view);
+        let handler = RcBlock::new(move |event: NonNull<NSEvent>| -> *mut NSEvent {
+            // SAFETY: AppKit passes a live event to the handler.
+            let input = unsafe { event.as_ref() };
+            if agent.get() && view.load().is_some_and(|view| aims_at(&view, input, mtm)) {
+                agent.set(false);
+            }
+            event.as_ptr()
+        });
+        let mask = NSEventMask::LeftMouseDown
+            | NSEventMask::RightMouseDown
+            | NSEventMask::OtherMouseDown
+            | NSEventMask::KeyDown;
+        // Sent by hand, like the sheet below.
+        // SAFETY: the block matches `NSEvent *(^)(NSEvent *)` and returns the event it was given.
+        let monitor: Option<Retained<AnyObject>> = unsafe {
+            msg_send![
+                class!(NSEvent),
+                addLocalMonitorForEventsMatchingMask: mask,
+                handler: &*handler
+            ]
+        };
+        monitor.map(Self)
+    }
+}
+
+impl Drop for InputMonitor {
+    fn drop(&mut self) {
+        // SAFETY: the token of a monitor added above, removed only here.
+        unsafe { NSEvent::removeMonitor(&self.0) };
+    }
+}
+
+/// A click inside the view, or a key while it holds the keyboard: typing elsewhere in the
+/// window says nothing about the page.
+fn aims_at(view: &WKWebView, event: &NSEvent, mtm: MainThreadMarker) -> bool {
+    let Some(window) = view.window() else {
+        return false;
+    };
+    if event.window(mtm).as_deref() != Some(&*window) {
+        return false;
+    }
+    if event.r#type() == NSEventType::KeyDown {
+        window.firstResponder().is_some_and(|responder| {
+            responder
+                .downcast_ref::<NSView>()
+                .is_some_and(|v| v.isDescendantOf(view))
+        })
+    } else {
+        !view.isHiddenOrHasHiddenAncestor()
+            && view.mouse_inRect(
+                view.convertPoint_fromView(event.locationInWindow(), None),
+                view.bounds(),
+            )
+    }
+}
 
 /// WebKit raises an exception for a completion handler released unanswered: dropping this
 /// cancels.
@@ -53,10 +120,11 @@ impl RuneWebViewDelegate {
         let Some(inner) = self.ivars().inner.upgrade() else {
             return;
         };
-        if !inner
-            .try_borrow()
-            .is_ok_and(|g| !g.disposed && g.kind != ViewKind::OfflineHtml)
-        {
+        // A site can ask for a file well after its click handler returned: an agent's click
+        // stays the last word until the person's next one.
+        if !inner.try_borrow().is_ok_and(|g| {
+            !g.disposed && g.kind != ViewKind::OfflineHtml && !g.agent_activation.get()
+        }) {
             return;
         }
         cancel_file_panel(&inner);
