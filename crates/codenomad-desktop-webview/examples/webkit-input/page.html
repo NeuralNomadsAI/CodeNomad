@@ -1,0 +1,33 @@
+<!doctype html>
+<meta charset="utf-8">
+<style>
+  body { margin: 0; height: 2000px }
+  input, section { position: absolute; left: 164px; top: 38px; width: 96px; height: 35px }
+  section { left: 200px; top: 170px; width: 130px; height: 92px; overflow: auto }
+  div { height: 1200px }
+</style>
+<input aria-label="Name">
+<section><div>List</div></section>
+<script>
+  const field = document.querySelector("input"), list = document.querySelector("section")
+  const state = { clicks: 0, wheels: 0, hover: false, trusted: true }
+  function record() {
+    document.title = JSON.stringify({ ...state, outer: scrollY, inner: list.scrollTop })
+  }
+  field.onpointermove = event => {
+    state.hover = field.matches(":hover")
+    state.trusted &&= event.isTrusted && event.buttons === 0
+  }
+  field.onclick = event => {
+    state.clicks++
+    state.trusted &&= event.isTrusted
+    record()
+  }
+  list.addEventListener("wheel", event => {
+    if (++state.wheels === 2) event.preventDefault()
+    state.cancelled = event.defaultPrevented
+    state.trusted &&= event.isTrusted
+    record()
+  }, { passive: false })
+  list.onscroll = window.onscroll = record
+</script>

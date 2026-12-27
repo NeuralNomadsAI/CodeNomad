@@ -83,6 +83,14 @@ appear before the earlier `400 POST /api/session/ses_short/prompt`.
 Compare complete lines: a rejected session creation and a rejected prompt
 share the prefix `400 POST /api/session`.
 
+## Diagnosing a native WebKit input failure
+
+The [native probe](../scripts/rune/QUALIFICATION.md#gestes-dans-les-aperçus-webkit)
+exercises the macOS and Linux adapters on the same form. Check which of the
+hidden and visible steps failed. A wheel event with an unchanged inner scroll
+position on the first step points to the hidden view's frame clock. A changed
+outer position points to the coordinates sent to the view.
+
 ## Diagnosing a Chromium preview failure
 
 The [native workflow](../.github/workflows/rune-native.yml) groups two suites
