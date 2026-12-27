@@ -87,10 +87,7 @@
     "text-on-success": "#ffffffff",
     "text-primary": "#cfd4dcff",
     "text-secondary": "#999999ff",
-    "text-tertiary": "#999999ff",
-    "transcript-search-active": "#facc15ff",
-    "transcript-search-active-ink": "#111827ff",
-    "transcript-search-mark": "#fde04794"
+    "text-tertiary": "#999999ff"
   },
   "light": {
     "accent-hover": "#0052ccff",
@@ -171,10 +168,7 @@
     "text-on-success": "#ffffffff",
     "text-primary": "#111827ff",
     "text-secondary": "#334155ff",
-    "text-tertiary": "#475569ff",
-    "transcript-search-active": "#facc15ff",
-    "transcript-search-active-ink": "#111827ff",
-    "transcript-search-mark": "#fde04794"
+    "text-tertiary": "#475569ff"
   },
   "metrics": {
     "shared": {

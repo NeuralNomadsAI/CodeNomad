@@ -79,10 +79,7 @@ pub(super) fn layer_search_spans(
             })
             .collect();
     };
-    let t = tokens(dark);
-    let match_bg = t.color("transcript-search-mark");
-    let active_bg = t.color("transcript-search-active");
-    let active_ink = t.color("transcript-search-active-ink");
+    let found = crate::kit(dark).find_highlight_colors();
     let mut cuts: Vec<usize> = syntax
         .iter()
         .flat_map(|(r, _)| [r.start, r.end])
@@ -94,7 +91,7 @@ pub(super) fn layer_search_spans(
     let mut out: Vec<rune::Span> = Vec::new();
     for w in cuts.windows(2) {
         let (a, b) = (w[0], w[1]);
-        let syntax_color = syntax
+        let color = syntax
             .get(syntax.partition_point(|(r, _)| r.end <= a))
             .filter(|(r, _)| r.start <= a)
             .map(|(_, c)| *c);
@@ -104,12 +101,11 @@ pub(super) fn layer_search_spans(
             .get(match_idx)
             .is_some_and(|r| r.start <= a);
         let is_active = matched && highlights.active == Some(match_idx);
-        let bg = matched.then_some(if is_active { active_bg } else { match_bg });
-        let color = if is_active {
-            Some(active_ink)
+        let bg = matched.then_some(if is_active {
+            found.current_bg
         } else {
-            syntax_color
-        };
+            found.bg
+        });
         if color.is_none() && bg.is_none() {
             continue;
         }

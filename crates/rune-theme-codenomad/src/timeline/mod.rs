@@ -509,7 +509,7 @@ struct MarkerStyle {
     focus_inset: f32,
     separator_fraction: f32,
     separator_height: f32,
-    match_fill: std::cell::OnceCell<rune::Color>,
+    found: rune_kit::FindHighlightColors,
 }
 
 impl MarkerStyle {
@@ -526,7 +526,7 @@ impl MarkerStyle {
             focus_inset: -t.metric("timelineFocus", "extent").px(),
             separator_fraction: metric("separatorFraction"),
             separator_height: metric("separatorHeight"),
-            match_fill: Default::default(),
+            found: crate::kit(dark).find_highlight_colors(),
         }
     }
 }
@@ -536,22 +536,8 @@ fn button(style: &MarkerStyle, marker: Marker<'_>) -> El {
     let color = t.color(marker.tone.color_token());
     let border = style.border;
     let (icon_color, icon_opacity, hover_fill) = match marker.search {
-        SearchMark::Active => (
-            t.color("transcript-search-active-ink"),
-            1.0,
-            t.color("transcript-search-active"),
-        ),
-        SearchMark::Match => (
-            t.color("transcript-search-active-ink"),
-            1.0,
-            *style.match_fill.get_or_init(|| {
-                crate::palettes::mix_oklab_color(
-                    t.color("transcript-search-mark").alpha(1.0),
-                    0.62,
-                    t.color("surface-secondary"),
-                )
-            }),
-        ),
+        SearchMark::Active => (t.color("text-primary"), 1.0, style.found.current_bg),
+        SearchMark::Match => (t.color("text-primary"), 1.0, style.found.bg),
         SearchMark::None => (
             color,
             if marker.active { 1.0 } else { style.opacity },
@@ -584,32 +570,12 @@ fn button(style: &MarkerStyle, marker: Marker<'_>) -> El {
     }
     match marker.search {
         SearchMark::Active => {
-            let search_active_border = rune::Color::srgb(0xca8a04);
-            button = button
-                .fill(hover_fill)
-                .border(border.max(1.0), search_active_border)
-                .box_shadow(rune::Shadow {
-                    spread: 4.0,
-                    color: hover_fill.alpha(0.34),
-                    ..rune::Shadow::default()
-                })
-                .box_shadow(rune::Shadow {
-                    spread: 2.0,
-                    color: search_active_border,
-                    ..rune::Shadow::default()
-                });
+            button = button.fill(hover_fill);
+            if let Some((ring, width)) = style.found.current_ring {
+                button = button.border(width, ring);
+            }
         }
-        SearchMark::Match => {
-            let search_match_border = rune::Color::srgb(0xeab308);
-            button = button
-                .fill(hover_fill)
-                .border(border.max(1.0), search_match_border)
-                .box_shadow(rune::Shadow {
-                    spread: 1.0,
-                    color: search_match_border.alpha(0.72),
-                    ..rune::Shadow::default()
-                });
-        }
+        SearchMark::Match => button = button.fill(hover_fill),
         SearchMark::None if marker.active => {
             button = button.fill(hover_fill).border(border, color);
         }
