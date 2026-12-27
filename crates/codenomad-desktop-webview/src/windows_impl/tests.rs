@@ -270,8 +270,9 @@ fn supports_popups_only_for_live_direct_web_preview() {
     assert!(view.take_popups().is_empty());
     assert!(!view.popup_closed());
 
+    // Another computer's preview too: the application decides which of its pages may use it.
     inner.borrow_mut().restricted = true;
-    assert!(!view.supports_popups());
+    assert!(view.supports_popups());
     inner.borrow_mut().restricted = false;
 
     inner.borrow_mut().allowed_sidecar_scope = Some(("https://sidecar.test".into(), "/app".into()));

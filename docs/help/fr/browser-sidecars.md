@@ -48,11 +48,11 @@ Demandez à un agent de tester votre application, par exemple : « Ouvre http://
 | Cliquer, taper, faire des captures d’écran | Oui | Non |
 | Lire les messages de la console et du réseau | Oui | Non |
 | Joindre des fichiers à un formulaire | Oui | Non |
-| Exécuter du JavaScript | Oui, sauf sur les aperçus distants | Non |
+| Exécuter du JavaScript | Oui, sauf sur les pages propres à un serveur distant | Non |
 
 - Une pièce jointe vient de l’ordinateur qui exécute OpenCode : jusqu’à 8 fichiers et 5 Mio au total, avec la permission de les lire.
 - Si Windows refuse une action sur un aperçu masqué, affichez l’aperçu et redemandez.
-- Sur ordinateur, les fenêtres ouvertes par un site ou un agent sont limitées à huit par conversation. Sous Windows, un site peut aussi ouvrir une fenêtre de connexion dans un aperçu distant. L’agent y reste sur la page principale. Les SideCars gardent une seule vue.
+- Sur ordinateur, les fenêtres ouvertes par un site ou un agent sont limitées à huit par conversation. Dans un projet sur un autre serveur, cela vaut aussi pour les sites publics sous Windows. Sur les pages propres à ce serveur, un site peut ouvrir une fenêtre de connexion, mais l’agent reste sur la page principale. Les SideCars gardent une seule vue.
 - Un agent utilise l’aperçu de l’onglet d’où vient votre dernier message. Sinon, il préfère celui que vous avez sous les yeux, puis celui qu’il utilise déjà, puis celui de l’ordinateur qui exécute CodeNomad.
 - Vous pouvez demander une page sur un autre ordinateur, par exemple votre PC pendant que vous écrivez depuis votre téléphone. Le projet doit y être ouvert dans CodeNomad. La page s’y ouvre dans l’aperçu de cette conversation, sans changer la conversation affichée.
 

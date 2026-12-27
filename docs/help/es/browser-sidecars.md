@@ -48,11 +48,11 @@ Pide a un agente que pruebe tu aplicación, por ejemplo: «Abre http://localhost
 | Hacer clic, escribir, hacer capturas de pantalla | Sí | No |
 | Leer los mensajes de consola y de red | Sí | No |
 | Adjuntar archivos a un formulario | Sí | No |
-| Ejecutar JavaScript | Sí, salvo en vistas previas remotas | No |
+| Ejecutar JavaScript | Sí, salvo en las páginas propias de otro servidor | No |
 
 - Un adjunto sale del equipo que ejecuta OpenCode: hasta 8 archivos y 5 MiB en total, con permiso para leerlos.
 - Si Windows rechaza una acción en una vista previa oculta, muéstrala y vuelve a pedirlo.
-- En el escritorio, las ventanas emergentes de un sitio y las páginas adicionales que abre un agente tienen sus propias ventanas, hasta ocho por conversación. En Windows, los sitios también pueden abrir una ventana de inicio de sesión en una vista previa remota. El agente permanece en la página principal. Los SideCars mantienen una sola vista.
+- En el escritorio, las ventanas emergentes de un sitio y las páginas adicionales que abre un agente tienen sus propias ventanas, hasta ocho por conversación. En un proyecto de otro servidor, en Windows esto vale también para los sitios públicos. En las páginas propias de ese servidor, un sitio puede abrir una ventana de inicio de sesión, pero el agente permanece en la página principal. Los SideCars mantienen una sola vista.
 - Un agente usa la vista previa de la pestaña desde la que enviaste tu último mensaje. Si no, prefiere la que tienes delante, después la que ya usa y, por último, la del equipo que ejecuta CodeNomad.
 - Puedes pedir una página en otro equipo, por ejemplo en tu PC mientras escribes desde el teléfono. Ese equipo debe tener el proyecto abierto en CodeNomad. La página se abre allí en la vista previa de esta conversación, sin cambiar la conversación en pantalla.
 

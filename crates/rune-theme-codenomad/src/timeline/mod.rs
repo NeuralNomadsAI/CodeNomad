@@ -376,7 +376,7 @@ impl MarkerTone {
             Self::Assistant => "message-assistant-border",
             Self::Secondary => "text-secondary",
             Self::Tool => "message-tool-border",
-            Self::Permission => "session-status-permission-fg",
+            Self::Permission => "status-error",
             Self::Compaction => "session-status-compacting-fg",
         }
     }

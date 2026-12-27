@@ -291,6 +291,7 @@ impl Policy {
                 "TaskbarProgress",
                 "taskbar",
                 "open_window",
+                "reveal_path",
                 "Env",
                 "ElementInfo",
                 "Pick",

@@ -302,6 +302,7 @@ impl<'a> Page<'a> {
         self.details["loading"] = json!(next["loading"] == true);
         self.details["fileUpload"] = json!(next["fileUpload"] == true);
         self.details["proxied"] = next["proxied"].clone();
+        self.details["remote"] = json!(next["remote"] == true);
         for field in ["url", "title", "canGoBack", "canGoForward"] {
             if let Some(value) = next.get(field) {
                 self.details[field] = value.clone();

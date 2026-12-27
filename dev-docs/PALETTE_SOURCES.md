@@ -33,7 +33,7 @@ The pivot mirrors around `0.5`: `0.5 - pivotShift` (`0.2`) for dark palettes,
 `0.5 + pivotShift` (`0.8`) for light palettes. All palette inputs share this
 image-editor contrast operation. Ordinary token derivation then uses these colors.
 Filled-action ink (`--text-on-accent`, `--text-on-success`,
-`--button-danger-text`) chooses white for fills with OKLab perceptual lightness
+`--text-on-error`) chooses white for fills with OKLab perceptual lightness
 `L < 0.70` and black otherwise. Accent ink (`--text-on-accent`)
 follows the palette's original accent, keeping the same ink in normal and high
 contrast. Saved palette inputs remain intact, and Off derives the normal tokens

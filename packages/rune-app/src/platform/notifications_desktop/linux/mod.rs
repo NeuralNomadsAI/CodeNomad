@@ -7,13 +7,15 @@ use futures_util::{
 use std::{
     borrow::Cow,
     collections::{HashMap, VecDeque},
+    num::NonZeroUsize,
     path::Path,
     sync::OnceLock,
     time::{Duration, Instant},
 };
 use tokio::sync::{mpsc, watch};
-use zbus::zvariant::Value;
-use zbus::{Connection, MatchRule, Message, MessageStream, connection::Builder, message::Type};
+use zbus::{
+    Connection, MatchRule, Message, MessageStream, Variant, connection::Builder, fdo, message::Type,
+};
 
 const DESKTOP_ID: &str = "codenomad";
 const NOTIFICATIONS: &str = "org.freedesktop.Notifications";
@@ -104,9 +106,7 @@ impl Delivery {
 fn bus_permission(result: zbus::Result<Vec<String>>) -> Permission {
     match result {
         Ok(_) => Permission::Granted,
-        Err(zbus::Error::MethodError(name, _, _))
-            if name.as_str() == "org.freedesktop.DBus.Error.AccessDenied" =>
-        {
+        Err(zbus::Error::FDO(error)) if matches!(*error, fdo::Error::AccessDenied(_)) => {
             Permission::Denied
         }
         Err(_) => Permission::Unsupported,
@@ -114,7 +114,7 @@ fn bus_permission(result: zbus::Result<Vec<String>>) -> Permission {
 }
 
 async fn connect() -> zbus::Result<Connection> {
-    tokio::time::timeout(TIMEOUT, Builder::session()?.method_timeout(TIMEOUT).build())
+    tokio::time::timeout(TIMEOUT, Builder::session().method_timeout(TIMEOUT).build())
         .await
         .unwrap_or_else(|_| Err(zbus::Error::Failure("D-Bus connection timed out".into())))
 }
@@ -138,7 +138,7 @@ async fn observe_permission(
     wake: &rune::Waker,
 ) -> zbus::Result<()> {
     let connection = connect().await?;
-    let daemon = zbus::fdo::DBusProxy::new(&connection).await?;
+    let daemon = fdo::DBusProxy::new(&connection).await?;
     let mut changes = daemon
         .receive_name_owner_changed_with_args(&[(0, NOTIFICATIONS)])
         .await?;
@@ -179,10 +179,10 @@ impl Bus {
         // The sender is verified against the Notify reply (which names the current daemon).
         let rule = MatchRule::builder()
             .msg_type(Type::Signal)
-            .interface(NOTIFICATIONS)?
-            .path(PATH)?
-            .build();
-        let signals = MessageStream::for_match_rule(rule, &connection, Some(RETAINED))
+            .interface(NOTIFICATIONS)
+            .path(PATH)
+            .build()?;
+        let signals = MessageStream::for_match_rule(rule, &connection, NonZeroUsize::new(RETAINED))
             .await
             .ok();
         Ok(Self {
@@ -218,7 +218,7 @@ impl Bus {
         } else {
             Cow::Borrowed(notice.body.as_str())
         };
-        let hints = HashMap::from([("desktop-entry", Value::from(desktop_id()))]);
+        let hints = HashMap::from([("desktop-entry", Variant::from(desktop_id()))]);
         let reply = self
             .connection
             .call_method(
@@ -353,6 +353,10 @@ fn daemon_capabilities_enable_settings_even_without_optional_actions() {
         bus_permission(Err(zbus::Error::Failure("unavailable".into()))),
         Permission::Unsupported
     );
+    assert_eq!(
+        bus_permission(Err(fdo::Error::AccessDenied("blocked".into()).into())),
+        Permission::Denied
+    );
 }
 
 #[cfg(test)]
@@ -398,9 +402,7 @@ fn only_the_matching_daemons_default_action_can_activate_the_retained_notice() {
         ("ActionInvoked", ":1.1", 7, "default"),
     ] {
         let signal = Message::signal(PATH, NOTIFICATIONS, member)
-            .unwrap()
             .sender(sender)
-            .unwrap()
             .build(&(id, action))
             .unwrap();
         consume_signal(&mut routes, &signal);

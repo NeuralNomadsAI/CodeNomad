@@ -521,15 +521,15 @@ pub(super) fn open(
     url: &str,
     focus: bool,
 ) -> Result<PlatformWebView, WebViewError> {
-    let (env, owner_hwnd, wake) = parent_inner
+    let (env, owner_hwnd, wake, restricted) = parent_inner
         .try_borrow()
         .ok()
         .and_then(|g| {
-            if g.is_disposed() || g.restricted || !g.site_popups() {
+            if g.is_disposed() || !g.site_popups() {
                 return None;
             }
             let env = g.environment.clone()?;
-            Some((env, g.owner_hwnd, g.wake.clone()))
+            Some((env, g.owner_hwnd, g.wake.clone(), g.restricted))
         })
         .ok_or(WebViewError::RuntimeInitFailed)?;
 
@@ -540,7 +540,7 @@ pub(super) fn open(
         env.clone(),
         owner_hwnd,
         extract_origin(url),
-        false,
+        restricted,
         pending,
         Rc::clone(&child_disposed),
         wake.clone(),

@@ -576,7 +576,9 @@ impl<S: 'static> IconButton<S> {
                 (ok, ok)
             }
             _ if active_toggle => (k.c.icon_contrast, k.c.icon_contrast),
-            IconButtonTemplate::Danger => (k.c.icon_muted, crate::tokens::danger_icon_colors()[2]),
+            IconButtonTemplate::Danger => {
+                (k.c.icon_muted, crate::tokens::danger_icon_colors(&t)[2])
+            }
             IconButtonTemplate::Accent(_) => (k.c.icon_muted, k.c.icon_accent),
             IconButtonTemplate::Action => (k.c.icon_muted, k.c.icon_base),
         };
@@ -625,7 +627,7 @@ impl<S: 'static> IconButton<S> {
             let (fill, hover) = t.icon_toggle_active_fills();
             (fill, hover, hover)
         } else if self.template == IconButtonTemplate::Danger {
-            let [hover, press, _] = crate::tokens::danger_icon_colors();
+            let [hover, press, _] = crate::tokens::danger_icon_colors(&t);
             (idle_surface, hover, press)
         } else {
             (idle_surface, k.c.hover, k.c.pressed)
