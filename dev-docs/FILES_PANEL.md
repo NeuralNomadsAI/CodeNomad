@@ -263,7 +263,9 @@ preview reports a leaving notification matching the mounted frame's nonce.
 Preserve the isolation in `packages/rune-app/src/files/html_preview/`.
 
 The reader renders the current source draft. It owns a separate native view,
-so changing the file cannot navigate a conversation's page. Android loads
+so changing the file cannot navigate a conversation's page. Each rendered
+revision owns its callbacks. If iOS discards a displayed page, the reader
+rebuilds it from the active draft. Android loads
 the HTML without a base URL in [OfflineHtmlView](../packages/rune-app/android/src/main/java/ai/neuralnomads/codenomad/rune/OfflineHtmlView.kt).
 Both Apple clients use a nonpersistent `WKWebsiteDataStore`. The reader
 applies interface zoom before converting to the [mobile view's coordinates](../packages/rune-app/src/preview/mobile.rs).

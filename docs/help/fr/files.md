@@ -43,7 +43,7 @@ Si le fichier a changé sur le disque entre-temps, CodeNomad demande avant de l�
 | Fichier | Ce que vous voyez |
 | --- | --- |
 | Markdown | Une page mise en forme. Vous pouvez [choisir où ouvrir les liens](browser-sidecars.md#links) comme dans une conversation. |
-| HTML | Une page affichée hors ligne. Elle ne charge aucun autre fichier. Les liens permettent de se déplacer dans la page. |
+| HTML | Une page affichée hors ligne. Elle ne charge aucun autre fichier. Seuls les liens internes à la page fonctionnent. |
 | Mermaid | Un diagramme, avec les [mêmes limites que dans les réponses](conversations.md#mermaid). |
 | Image | **+** et **-** zooment, faites glisser pour déplacer, **Ajuster à la fenêtre** réinitialise. |
 | Vidéo | Ouvrez le fichier depuis une réponse ou la liste des fichiers. Choisissez **Lire**, déplacez le curseur ou coupez le son. Les formats pris en charge dépendent de votre appareil. |

@@ -391,6 +391,11 @@ define_class!(
                 Ok(mut guard) if !guard.disposed => {
                     // A process that ends again before the reload shows a page does not loop.
                     let reload = std::mem::replace(&mut guard.shows_page, false);
+                    if reload && guard.kind == ViewKind::OfflineHtml {
+                        // Reloading about:blank cannot restore the reader's current draft.
+                        guard.push_event(WebViewEvent::OfflineHtmlLost);
+                        return;
+                    }
                     if !reload {
                         guard.push_event(WebViewEvent::InitFailed(
                             crate::WebViewError::RuntimeInitFailed,

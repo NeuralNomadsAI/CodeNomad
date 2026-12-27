@@ -167,8 +167,11 @@ impl Host {
     }
 }
 
-#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+#[cfg(not(target_arch = "wasm32"))]
 fn target_window(s: &State, detached: bool) -> Option<rune::WindowHandle> {
+    #[cfg(mobile)]
+    let window = &s.preview.window;
+    #[cfg(not(mobile))]
     let window = if detached {
         &s.document_window.handle
     } else {
@@ -260,48 +263,42 @@ pub(crate) fn sync(s: &mut State, tx: &mut Tx) -> bool {
     #[cfg(not(target_arch = "wasm32"))]
     {
         let _ = title;
-        #[cfg(not(mobile))]
         let Some(window) = target_window(s, detached) else {
             // Headless / test runtimes have no native window handle; keep preview state intact.
             s.html_preview.hide();
             return false;
         };
         let mut changed = false;
-        if s.html_preview.view.is_some() && s.html_preview.in_floating_window != detached {
+        if s.html_preview.active_key.as_ref() != Some(&key)
+            || s.html_preview.in_floating_window != detached
+        {
+            // A late navigation or failure belongs only to the draft that started it.
             s.html_preview.close_inner();
             s.html_preview.viewport = viewport;
-            changed = true;
-        }
-        if s.html_preview.view.is_none() || s.html_preview.active_key.as_ref() != Some(&key) {
+            #[cfg(mobile)]
+            if !visible {
+                return false;
+            }
             let nonce = s.html_preview.next_nonce();
             let doc = document::preview_document(&html, &nonce);
             let harness = document::native_preview_harness(&doc, &nonce);
-            if let Some(view) = &mut s.html_preview.view {
-                if view.load_html(&harness).is_err() {
-                    fallback_to_source(s, tx);
-                    return true;
-                }
-            } else {
-                #[cfg(mobile)]
-                let location = Some((crate::preview::mobile::PARENT, Default::default()));
-                #[cfg(not(mobile))]
-                let location = crate::preview::native::parent_window(&window).ok().zip(
-                    crate::preview::native::storage_for_kind(ViewKind::OfflineHtml)
-                        .ok()
-                        .map(|store| store.storage_directory),
-                );
-                let Some(view) = location.and_then(|(parent, storage)| {
-                    EmbeddedWebView::create_offline_html(parent, storage, harness, s.wake.clone())
-                        .ok()
-                }) else {
-                    fallback_to_source(s, tx);
-                    return true;
-                };
-                s.html_preview.view = Some(view);
-                s.html_preview.ready = false;
-                s.html_preview.in_floating_window = detached;
-                s.html_preview.last_geometry = Some(Geometry::Hidden);
-            }
+            #[cfg(mobile)]
+            let location = Some((crate::preview::mobile::PARENT, Default::default()));
+            #[cfg(not(mobile))]
+            let location = crate::preview::native::parent_window(&window).ok().zip(
+                crate::preview::native::storage_for_kind(ViewKind::OfflineHtml)
+                    .ok()
+                    .map(|store| store.storage_directory),
+            );
+            let Some(view) = location.and_then(|(parent, storage)| {
+                EmbeddedWebView::create_offline_html(parent, storage, harness, s.wake.clone()).ok()
+            }) else {
+                fallback_to_source(s, tx);
+                return true;
+            };
+            s.html_preview.view = Some(view);
+            s.html_preview.in_floating_window = detached;
+            s.html_preview.last_geometry = Some(Geometry::Hidden);
             s.html_preview.active_key = Some(key);
             changed = true;
         }
@@ -318,6 +315,12 @@ pub(crate) fn sync(s: &mut State, tx: &mut Tx) -> bool {
                     s.html_preview.ready = true;
                     changed = true;
                 }
+                WebViewEvent::OfflineHtmlLost => {
+                    s.html_preview.close_inner();
+                    s.html_preview.viewport = viewport;
+                    tx.instant();
+                    return true;
+                }
                 WebViewEvent::NavigationBlocked | WebViewEvent::InitFailed(_) => {
                     fallback_to_source(s, tx);
                     return true;
@@ -328,7 +331,7 @@ pub(crate) fn sync(s: &mut State, tx: &mut Tx) -> bool {
 
         if visible && let Some((_, _, rect)) = viewport {
             #[cfg(mobile)]
-            let scale = crate::preview::mobile::view_scale(s.preview.window.as_ref());
+            let scale = crate::preview::mobile::view_scale(Some(&window));
             #[cfg(not(mobile))]
             let scale = rune_theme_codenomad::web_preview::display_scale(&window);
             if let Some(bounds) = Bounds::from_logical(rect, scale) {

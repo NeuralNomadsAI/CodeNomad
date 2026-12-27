@@ -360,7 +360,9 @@ pub(super) fn apply_sidecar_events(
     let mut reported_history = false;
     for event in events {
         match event {
-            WebViewEvent::Ready | WebViewEvent::NavigationBlocked => {}
+            WebViewEvent::Ready
+            | WebViewEvent::NavigationBlocked
+            | WebViewEvent::OfflineHtmlLost => {}
             WebViewEvent::NavigationStarting(_) => sidecar.pending_event = None,
             WebViewEvent::InitFailed(err) => {
                 sidecar.error = Some(strings::t(event_init_error_key(err)).to_owned());
@@ -448,6 +450,7 @@ pub(super) fn apply_session_events(
         match event {
             WebViewEvent::Ready
             | WebViewEvent::NavigationStarting(_)
+            | WebViewEvent::OfflineHtmlLost
             | WebViewEvent::NavigationBlocked => {}
             WebViewEvent::InitFailed(err) => {
                 if let Some(entry) = s.preview.sessions.get_mut(page) {

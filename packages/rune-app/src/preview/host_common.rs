@@ -381,6 +381,7 @@ mod fallback {
         },
         NewWindowRequested(String),
         NavigationBlocked,
+        OfflineHtmlLost,
     }
 
     pub fn event_init_error_key(key: &'static str) -> &'static str {
