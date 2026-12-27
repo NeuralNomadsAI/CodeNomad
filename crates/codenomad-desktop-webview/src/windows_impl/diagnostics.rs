@@ -2,7 +2,8 @@
 //!
 //! Domains, event names and memory budgets come from `diagnostic-events.generated.json`,
 //! keeping separate budgets for network and page/console events so a console flood never
-//! evicts request lifecycles.
+//! evicts request lifecycles. The same subscription keeps the last intercepted file chooser.
+use super::cdp;
 use serde_json::{Value, json};
 use std::{
     collections::{HashSet, VecDeque},
@@ -168,6 +169,7 @@ struct State {
     tallies: [(usize, usize); 2],
     events: VecDeque<Event>,
     contexts: VecDeque<(Option<String>, i64, bool)>,
+    file_chooser: Option<Value>,
 }
 
 impl State {
@@ -186,6 +188,7 @@ impl State {
             tallies: [(0, 0); 2],
             events: VecDeque::new(),
             contexts: VecDeque::new(),
+            file_chooser: None,
         }
     }
 
@@ -324,6 +327,7 @@ impl Buffer {
                 return;
             }
             buffer.navigation = navigation;
+            buffer.file_chooser = None;
             buffer.events.clear();
             buffer.tallies = [(0, 0); 2];
             buffer.epoch += 1;
@@ -333,6 +337,32 @@ impl Buffer {
             buffer.recent_losses = RequestWindow::default();
             buffer.ended_requests = RequestWindow::default();
         }
+    }
+
+    /// `{backendNodeId, multiple}` of the last intercepted file chooser, or `{}`.
+    pub(super) fn take_file_chooser(&self) -> Value {
+        let taken = self.0.lock().ok().and_then(|mut b| b.file_chooser.take());
+        taken.unwrap_or_else(|| json!({}))
+    }
+
+    /// Records the chooser and holds its input, which may be detached, against garbage
+    /// collection until the next chooser or the document's end.
+    fn open_file_chooser(&self, core: &ICoreWebView2, params: &str) {
+        const GROUP: &str = "codenomad-file-chooser";
+        let Ok(event) = serde_json::from_str::<Value>(params) else {
+            return;
+        };
+        let Some(node) = event["backendNodeId"].as_u64() else {
+            return;
+        };
+        if let Ok(mut buffer) = self.0.lock() {
+            let multiple = event["mode"] == "selectMultiple";
+            buffer.file_chooser = Some(json!({ "backendNodeId": node, "multiple": multiple }));
+        }
+        let group = json!({ "objectGroup": GROUP });
+        let _ = cdp::send(core, "Runtime.releaseObjectGroup", group, |_| {});
+        let held = json!({ "backendNodeId": node, "objectGroup": GROUP });
+        let _ = cdp::send(core, "DOM.resolveNode", held, |_| {});
     }
 
     pub(super) fn read(&self, after: u64) -> Value {
@@ -392,11 +422,12 @@ impl Buffer {
 }
 
 /// Subscribes to CDP console/network events on a WebPreview WebView2 instance, including
-/// out-of-process iframe sessions.
+/// out-of-process iframe sessions, and to the top session's file chooser.
 pub(super) fn install(core: &ICoreWebView2, buffer: &Buffer) {
     const ATTACHED: &str = "Target.attachedToTarget";
-    let attached = ATTACHED.to_string();
-    for method in spec().events.iter().chain(std::iter::once(&attached)) {
+    const CHOOSER: &str = "Page.fileChooserOpened";
+    let host = [ATTACHED.to_string(), CHOOSER.to_string()];
+    for method in spec().events.iter().chain(&host) {
         let name = CoTaskMemPWSTR::from(method.as_str());
         // SAFETY: `core` is a live STA WebView2 handle.
         let Ok(receiver) =
@@ -428,6 +459,12 @@ pub(super) fn install(core: &ICoreWebView2, buffer: &Buffer) {
                     return Ok(());
                 }
                 let parameters = CoTaskMemPWSTR::from(parameters).to_string();
+                if method == CHOOSER {
+                    if let Some(core) = sender {
+                        buffer.open_file_chooser(&core, &parameters);
+                    }
+                    return Ok(());
+                }
                 if method == ATTACHED {
                     if let Ok(value) = serde_json::from_str::<Value>(&parameters)
                         && let (Some(child), Some(core)) = (value["sessionId"].as_str(), sender)

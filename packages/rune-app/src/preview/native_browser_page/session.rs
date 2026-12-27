@@ -230,6 +230,24 @@ impl<'a, R: PageRunner> Session<'a, R> {
         Ok(())
     }
 
+    /// What to tell the agent when the guarded action asked the page's user for a file.
+    pub(super) async fn file_chooser(&mut self) -> Option<String> {
+        if !self.intercepting_files {
+            return None;
+        }
+        // The action already ran: a failed read leaves its result as it is.
+        let chooser = self.runner.op(PageOp::TakeFileChooser).await.ok()?;
+        let reference = chooser["ref"].as_str()?;
+        let count = if chooser["multiple"] == true {
+            "multiple files"
+        } else {
+            "one file"
+        };
+        Some(format!(
+            "The action opened a file chooser for file input {reference} ({count}). Do not click again; call files.upload with ref \"{reference}\"."
+        ))
+    }
+
     pub(super) async fn move_pointer(&mut self, (x, y): (f64, f64)) -> Result<(), String> {
         self.dispatch_pointer(PointerEvent {
             kind: "mouseMoved",

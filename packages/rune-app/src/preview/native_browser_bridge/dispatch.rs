@@ -243,7 +243,11 @@ pub(super) fn dispatch_step(s: &mut State, tx: &mut Tx, bridge: &mut Bridge, ste
             } else if matches!(op, PageOp::SetFileChooserIntercept { enabled: false }) {
                 lease.file_chooser_intercepted = false;
             }
-            let is_screenshot = matches!(op, PageOp::Screenshot);
+            let kind = match op {
+                PageOp::Screenshot => InFlightKind::Screenshot,
+                PageOp::TakeFileChooser => InFlightKind::FileChooser,
+                _ => InFlightKind::Op { is_cleanup },
+            };
             if matches!(op, PageOp::Geometry { .. } | PageOp::Viewport) {
                 lease.measured_input = Some(doc.geometry.clone());
             }
@@ -283,11 +287,7 @@ pub(super) fn dispatch_step(s: &mut State, tx: &mut Tx, bridge: &mut Bridge, ste
                     }
                     tx.wake_after(lease.expires.saturating_duration_since(Instant::now()));
                     lease.inflight = Some(InFlight {
-                        kind: if is_screenshot {
-                            InFlightKind::Screenshot
-                        } else {
-                            InFlightKind::Op { is_cleanup }
-                        },
+                        kind,
                         content,
                         reply,
                         failure,

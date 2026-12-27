@@ -1,7 +1,7 @@
 //! Windows WebView2 CDP executor for closed `PageOp` operations.
 mod evaluate;
 
-use super::cdp;
+use super::{cdp, diagnostics};
 use crate::{
     WebViewError,
     page::{PageArg, PageOp},
@@ -175,9 +175,10 @@ fn cdp_call(op: &PageOp) -> Result<(&'static str, Value), WebViewError> {
         PageOp::ResponseBody { request, .. } => {
             Ok(("Network.getResponseBody", json!({ "requestId": request })))
         }
-        PageOp::Checkpoint | PageOp::HitTest { .. } | PageOp::SetFileChooserIntercept { .. } => {
-            Err(WebViewError::UnsupportedPlatform)
-        }
+        PageOp::Checkpoint
+        | PageOp::HitTest { .. }
+        | PageOp::SetFileChooserIntercept { .. }
+        | PageOp::TakeFileChooser => Err(WebViewError::UnsupportedPlatform),
     }
 }
 
@@ -318,6 +319,7 @@ impl Drop for CallbackGuard {
 pub(super) fn execute(
     view: ICoreWebView2,
     op: PageOp,
+    diagnostics: &diagnostics::Buffer,
     callback: crate::SnapshotCallback,
 ) -> Result<(), WebViewError> {
     op.validate()?;
@@ -357,40 +359,45 @@ pub(super) fn execute(
             return Ok(());
         }
         PageOp::SetFileChooserIntercept { enabled } => {
-            let view_fallback = view.clone();
-            let params = if enabled {
-                json!({ "enabled": true, "cancel": true })
+            const INTERCEPT: &str = "Page.setInterceptFileChooserDialog";
+            // Blink intercepts only for a session whose `Page` domain is enabled. A session
+            // runs its commands in the order sent.
+            let [first, last] = if enabled {
+                diagnostics.take_file_chooser();
+                [
+                    ("Page.enable", json!({})),
+                    (INTERCEPT, json!({ "enabled": true })),
+                ]
             } else {
-                json!({ "enabled": false })
+                [
+                    (INTERCEPT, json!({ "enabled": false })),
+                    ("Page.disable", json!({})),
+                ]
             };
             let guard = CallbackGuard::new(callback);
-            if !cdp::send(
-                &view,
-                "Page.setInterceptFileChooserDialog",
-                params,
-                move |result| {
-                    if result.is_some() || !enabled {
-                        guard.finish(Ok("{}".into()));
-                        return;
-                    }
-                    // Older Chromium runtimes reject `cancel`; fall back to `{ enabled: true }`.
-                    let _ = cdp::send(
-                        &view_fallback,
-                        "Page.setInterceptFileChooserDialog",
-                        json!({ "enabled": true }),
-                        move |fallback| {
-                            guard.finish(
-                                fallback
-                                    .map(|_| "{}".into())
-                                    .ok_or(WebViewError::RuntimeInitFailed),
-                            );
-                        },
+            let sent = cdp::send(&view, first.0, first.1, |_| {})
+                && cdp::send(&view, last.0, last.1, move |result| {
+                    guard.finish(
+                        result
+                            .map(|_| "{}".into())
+                            .ok_or(WebViewError::RuntimeInitFailed),
                     );
-                },
-            ) {
-                return Err(WebViewError::RuntimeInitFailed);
-            }
-            return Ok(());
+                });
+            return sent.then_some(()).ok_or(WebViewError::RuntimeInitFailed);
+        }
+        PageOp::TakeFileChooser => {
+            let diagnostics = diagnostics.clone();
+            let guard = CallbackGuard::new(callback);
+            // Barrier: a chooser opened by earlier input is announced before this reply.
+            let params = json!({ "expression": "0" });
+            let sent = cdp::send(&view, "Runtime.evaluate", params, move |result| {
+                guard.finish(
+                    result
+                        .map(|_| diagnostics.take_file_chooser().to_string())
+                        .ok_or(WebViewError::RuntimeInitFailed),
+                );
+            });
+            return sent.then_some(()).ok_or(WebViewError::RuntimeInitFailed);
         }
         PageOp::ResponseBody {
             ref request,

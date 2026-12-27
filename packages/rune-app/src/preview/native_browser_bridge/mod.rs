@@ -379,6 +379,7 @@ impl Lease {
 enum InFlightKind {
     Snapshot(Value),
     Screenshot,
+    FileChooser,
     Op { is_cleanup: bool },
 }
 

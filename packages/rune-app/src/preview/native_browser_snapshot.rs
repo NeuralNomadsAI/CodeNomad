@@ -12,11 +12,19 @@ use serde_json::{Value, json};
 const TREE_BYTES: usize = 8 * 1024 * 1024;
 const MAX_NODES: usize = 20_000;
 
-/// Host-issued refs never reuse a numeric node ID from a retired document.
+/// Host-issued refs never reuse a numeric node ID from a retired document. The second field
+/// is the file input of the last chooser: hidden or detached, no tree lists it.
 #[derive(Default)]
-pub(super) struct Refs(HashMap<u64, u64>);
+pub(super) struct Refs(HashMap<u64, u64>, Option<u64>);
 
 impl Refs {
+    /// The node's ref, kept across snapshots until the next pin or document.
+    pub(super) fn pin(&mut self, node: u64) -> Option<String> {
+        let reference = self.issue(node)?;
+        self.1 = Some(node);
+        Some(format!("e{reference}"))
+    }
+
     fn issue(&mut self, node: u64) -> Option<u64> {
         static NEXT: OnceLock<Option<AtomicU64>> = OnceLock::new();
         let next = NEXT
@@ -112,7 +120,9 @@ fn render(
         .iter()
         .filter_map(|node| node[ref_id].as_u64())
         .collect();
-    refs.0.retain(|node, _| live.contains(node));
+    let pinned = refs.1;
+    refs.0
+        .retain(|node, _| live.contains(node) || pinned == Some(*node));
     let by_id: HashMap<_, _> = nodes
         .iter()
         .filter_map(|node| Some((node[id].as_str()?, node)))
@@ -366,6 +376,18 @@ mod tests {
             scoped["snapshot"],
             format!(r#"- button "Increment" [{id}]"#)
         );
+    }
+
+    #[test]
+    fn a_file_chooser_ref_survives_snapshots_until_navigation() {
+        let mut document = super::super::native_browser_bridge::Document::default();
+        let reference = document.refs.pin(7).unwrap();
+        let tree = json!({"nodes":[{"nodeId":"1", "role":{"value":"RootWebArea"}}]}).to_string();
+        receive_at(&tree, &json!({}), &mut document, true).unwrap();
+        assert_eq!(document.refs.resolve(&reference), Some(7));
+        let url = "https://example.test/".into();
+        document.observe(&super::super::WebViewEvent::NavigationStarting(url));
+        assert_eq!(document.refs.resolve(&reference), None);
     }
 
     #[test]

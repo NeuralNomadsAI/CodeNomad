@@ -190,6 +190,17 @@ pub(super) fn finish_inflight(
                 .unwrap_or_default();
             Ok(json!({ "image": { "mime": "image/png", "data": data }, "url": url }))
         }
+        InFlightKind::FileChooser => {
+            let mut chooser: Value = serde_json::from_str(raw)
+                .map_err(|_| "Invalid browser page response".to_string())?;
+            if let Some(node) = chooser["backendNodeId"].as_u64()
+                && let Some(host) = platform_mut(s, view, page)
+                && let Some(reference) = host.document_mut().refs.pin(node)
+            {
+                chooser["ref"] = json!(reference);
+            }
+            Ok(chooser)
+        }
         InFlightKind::Op { .. } => {
             let parsed: Value = serde_json::from_str(&doc_text(s, view, page, raw))
                 .map_err(|_| "Invalid browser page response".to_string())?;
