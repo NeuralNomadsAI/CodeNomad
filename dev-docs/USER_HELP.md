@@ -116,7 +116,8 @@ so they also appear in its Markdown export.
 `<video muted loop playsinline controls preload="none">` (`tour.label` as
 `aria-label`) whose poster and single `<source>` are `docs/screenshots/codenomad-tour-poster.jpg`
 and `codenomad-tour.mp4`, copied to `assets/media/` like images. Print uses the
-poster (`tour.poster` alt). The player works without JavaScript. `site.js` enables
+poster (`tour.poster` alt). The caption (`tour.channel`) links to the YouTube
+channel at `TOUR_CHANNEL`. The player works without JavaScript. `site.js` enables
 autoplay only at 721px and above with `prefers-reduced-motion: no-preference`.
 Keep the clip silent H.264 4:2:0, 1280x720,
 40-50 s, faststart and at most 3.5 MB, and the poster a 1280x720 JPEG of at most 200 KB;

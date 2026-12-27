@@ -398,7 +398,7 @@ test("the help tour plays inline on demand and autoplays only on wide screens wi
       page.on("request", (request) => { if (request.url().endsWith(".mp4")) videoRequests.push(request.url()) })
       await page.goto(`${base}en/`)
       const video = page.locator(".tour video")
-      assert.equal(await page.locator(".tour a").count(), 0)
+      assert.ok(await page.locator(".tour figcaption a").isVisible())
       assert.ok(await video.isVisible())
       assert.equal(await video.evaluate(el => el.controls && el.muted && el.loop && el.playsInline), true)
       if (!plays) {

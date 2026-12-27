@@ -47,6 +47,7 @@
     "mobileDetail": "CodeNomad を実行しているコンピューターとスマートフォンをペアリングします。"
   },
   "tour": {
+    "channel": "YouTube で CodeNomad の動画を見る",
     "label": "CodeNomad の無音デモ：ミッション、メッセージの絞り込み、Git の変更、Web プレビュー、設定、Android",
     "poster": "CodeNomad に表示された Trailcast プロジェクトの会話とミッションのタスク一覧"
   },

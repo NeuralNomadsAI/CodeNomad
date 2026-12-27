@@ -47,6 +47,7 @@
     "mobileDetail": "Empareja tu teléfono con el ordenador que ejecuta CodeNomad."
   },
   "tour": {
+    "channel": "Ver los vídeos de CodeNomad en YouTube",
     "label": "Demostración sin sonido de CodeNomad: Misiones, filtros de mensajes, cambios de Git, vista previa web, configuración y Android",
     "poster": "CodeNomad muestra una conversación del proyecto Trailcast y la lista de tareas de la Misión"
   },

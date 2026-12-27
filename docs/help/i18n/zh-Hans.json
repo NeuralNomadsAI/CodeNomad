@@ -47,6 +47,7 @@
     "mobileDetail": "将手机与运行 CodeNomad 的电脑配对。"
   },
   "tour": {
+    "channel": "在 YouTube 上观看 CodeNomad 视频",
     "label": "CodeNomad 无声演示：任务、消息筛选、Git 更改、网页预览、设置和 Android",
     "poster": "CodeNomad 中的 Trailcast 项目对话和子任务列表"
   },

@@ -47,6 +47,7 @@
     "mobileDetail": "Koppeln Sie Ihr Smartphone mit dem Computer, auf dem CodeNomad läuft."
   },
   "tour": {
+    "channel": "CodeNomad-Videos auf YouTube ansehen",
     "label": "CodeNomad ohne Ton: Missionen, Nachrichtenfilter, Git-Änderungen, Webvorschau, Einstellungen und Android",
     "poster": "CodeNomad zeigt eine Unterhaltung im Projekt Trailcast und die Aufgabenliste der Mission"
   },
