@@ -160,19 +160,6 @@ export async function longPaste(page, messages) {
     for (const [name, type, content] of files) clipboardData.items.add(new File([content], name, {type}))
     return !el.dispatchEvent(new ClipboardEvent('paste', {clipboardData, bubbles: true, cancelable: true}))
   }, payload)
-  // A browser drop: hovered first, as Rune resolves the target from the pointer.
-  const dispatchDrop = async files => {
-    await present()
-    const box = await composer.getByRole('textbox', {name: promptLabel, exact: true}).boundingBox()
-    assert(box, 'Composer field must expose its drawn bounds')
-    await page.locator('canvas').first().evaluate((canvas, {files, x, y}) => {
-      const dataTransfer = new DataTransfer()
-      for (const [name, type, content] of files) dataTransfer.items.add(new File([content], name, {type}))
-      for (const kind of ['dragenter', 'dragover', 'drop']) {
-        canvas.dispatchEvent(new DragEvent(kind, {dataTransfer, clientX: x, clientY: y, bubbles: true, cancelable: true}))
-      }
-    }, {files, x: box.x + box.width / 2, y: box.y + box.height / 2})
-  }
   const deviceChip = (name, content) => composer.getByText(messages['promptInput.attachFiles.deviceDetail']
     .replace('{name}', name).replace('{bytes}', String(Buffer.byteLength(content))), {exact: true})
   const click = async locator => {
@@ -285,7 +272,12 @@ export async function longPaste(page, messages) {
   // Without a focused field Rune has no paste to fall back to: only the composer's target attaches.
   await page.keyboard.press('Tab')
   await page.waitForFunction(() => document.activeElement?.tagName !== 'TEXTAREA')
-  await dispatchDrop([dropped])
+  await present()
+  const box = await composer.getByRole('textbox', {name: promptLabel, exact: true}).boundingBox()
+  assert(box, 'Composer field must expose its drawn bounds')
+  await page.locator('canvas[data-rune-canvas]').drop({
+    files: {name: dropped[0], mimeType: dropped[1], buffer: Buffer.from(dropped[2])},
+  }, {position: {x: box.x + box.width / 2, y: box.y + box.height / 2}})
   await deviceChip(dropped[0], dropped[2]).waitFor({state: 'attached'})
   await present()
   await expectComposerText('nouveau brouillon')
