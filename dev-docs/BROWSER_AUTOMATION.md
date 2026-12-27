@@ -464,8 +464,10 @@ page's `tabID` from `tabs.list({})`. Which actions keep this form alive?
    included, cap eight; [`native.rs`](../packages/rune-app/src/preview/native.rs)).
    [WebView2](../crates/codenomad-desktop-webview/src/windows_impl/handlers.rs)
    binds the original request via `SetNewWindow` for user-initiated popups,
-   named windows and forms. A remote site's child inherits the preview's
-   permissions. The agent continues to target the main page.
+   named windows and forms. The opener owns the child while WebView2 creates
+   its controller, so changing the remote grant also closes a pending window.
+   A remote site's child inherits the preview's permissions. The agent continues
+   to target the main page.
    WKWebView returns a child with the supplied config, WebKitGTK classifies at
    `ready-to-show`, and WebKit injects
    [`webkit-popup.js`](../crates/codenomad-desktop-webview/src/webkit-popup.js) when

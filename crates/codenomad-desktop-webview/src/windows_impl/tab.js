@@ -41,7 +41,7 @@
       const [url, name, features] = args
       // Opener and referrer flags alone still request a tab.
       const tab = !features || (typeof features === "string" && features.split(/[,\s]+/)
-        .every(flag => !flag || /^(noopener|noreferrer)(=.+)?$/i.test(flag)))
+        .every(flag => !flag || /^(noopener|noreferrer)(=(yes|true|1)?)?$/i.test(flag)))
       if (navigator.userActivation.isActive && tab && link(url) &&
           (!name || (typeof name === "string" && name.toLowerCase() === "_blank"))) {
         args[1] = "_self"
