@@ -41,6 +41,7 @@ fn allowed(path: &[String]) -> bool {
                 || path == ["core", "pin", "pin"]
                 || path == ["rune", "android_main"]
                 || path == ["objc2", "declare_class"]
+                || path == ["objc2", "msg_send"]
                 || path == ["objc2", "msg_send_id"]
         }
     }
