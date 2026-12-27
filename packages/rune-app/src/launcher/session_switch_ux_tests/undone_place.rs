@@ -1,12 +1,14 @@
 //! Once the history changed under the reader, only where it reads is kept until the conversation
 //! is opened again.
-use super::reading_position::{assert_same_place, choose, open, place, pump_until, run};
+use super::reading_position::{
+    assert_same_place, choose, open, open_result, place, pump_until, run,
+};
 use super::{Gates, bounded, ux_fixture};
 use crate::State;
 use codenomad_client::Sender;
 use rune::{Runtime, TextEdit};
 use serde_json::{Value, json};
-use std::time::Instant;
+use std::{sync::atomic::Ordering::SeqCst, time::Instant};
 
 const TEXTS: [&str; 2] = ["cold user turn", "cold assistant reply"];
 
@@ -264,4 +266,79 @@ fn a_connection_lost_after_an_undo_does_not_stop_the_place_being_kept() {
         choose(&mut rt, start, "ses-cold").await;
         assert_same_place(&rt, &left);
     });
+}
+
+/// Another window undoes while the server has lost OpenCode: the event is never received, and the
+/// read which follows the reconnection stands for it.
+fn undo_missed_while_disconnected(older_page: bool, boundary: &str) {
+    crate::platform::block_on(async {
+        let gates = Gates::default();
+        gates.paged.store(true, SeqCst);
+        let (backend, _server, frames) = ux_fixture(gates.clone()).await;
+        backend.attest_server().await.unwrap();
+        let mut rt = open(&backend, None);
+        let start = Instant::now();
+        choose(&mut rt, start, "ses-a").await;
+        // The file holds the last messages, `cold-24` on.
+        choose(&mut rt, start, "ses-cold").await;
+        if older_page {
+            choose(&mut rt, start, "ses-a").await;
+            open_result(&mut rt, start, &backend).await;
+        }
+        let undone = |disk: &[u8]| {
+            let saved = String::from_utf8_lossy(disk);
+            let from: usize = boundary[5..].parse().unwrap();
+            (from..36).any(|i| TEXTS.iter().any(|t| saved.contains(&format!("{t} {i:02}"))))
+        };
+        let written = rt.state.session_snapshots.encode_disk_bytes_for_test();
+        let changes = rt.state.session_snapshots.disk_changes();
+        assert!(undone(&written));
+
+        let status = |status: &str| json!({"type": "instance.eventStatus", "instanceId": "owned", "status": status});
+        frames.send(status("disconnected")).await.unwrap();
+        pump_until(&mut rt, start, "not disconnected", |s| {
+            !s.conversation_stream_connected
+        })
+        .await;
+        let mut reverted = gates.reverted.lock().unwrap();
+        reverted.insert("ses-cold".into(), boundary.into());
+        drop(reverted);
+        // On the older page, which nothing else reads again, the read also fails at first.
+        let refused = if older_page { usize::MAX } else { 0 };
+        gates.refused_records.store(refused, SeqCst);
+        frames.send(status("connected")).await.unwrap();
+        let connected = native("server.connected", json!({}));
+        frames.send(connected).await.unwrap();
+        run(&mut rt, start, 1000, 0.0).await;
+        gates.refused_records.store(0, SeqCst);
+        pump_until(&mut rt, start, "the undo was not read", |s| {
+            s.transcript_display.messages.confirmed_revert() == Some(boundary)
+        })
+        .await;
+
+        let rows = rt
+            .state
+            .transcript_display
+            .messages
+            .visible(&rt.state.messages);
+        assert!(rows.iter().all(|row| row.id.as_str() < boundary));
+        // The file changes only if a write is owed.
+        assert!(
+            rt.state.session_snapshots.disk_changes() > changes,
+            "the file was not rewritten"
+        );
+        assert!(!undone(
+            &rt.state.session_snapshots.encode_disk_bytes_for_test()
+        ));
+    });
+}
+
+#[test]
+fn an_undo_missed_while_disconnected_leaves_no_row_in_the_file() {
+    undo_missed_while_disconnected(false, "cold-30");
+}
+
+#[test]
+fn an_undo_missed_while_disconnected_leaves_an_older_page_once_read_again() {
+    undo_missed_while_disconnected(true, "cold-10");
 }

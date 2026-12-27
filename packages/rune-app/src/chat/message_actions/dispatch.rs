@@ -229,12 +229,29 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                 owner.refresh_boundary = true;
                 owner.retried_boundary = true;
             }
+            // Nothing else asks again, and what is undone would stay on screen.
+            if current && result.is_err() && !owner.refresh_boundary && !owner.retried_boundary {
+                owner.retried_boundary = true;
+                let (due, retry) = bounded(1);
+                owner.retry = Some(retry);
+                let wake = s.wake.clone();
+                platform::spawn(async move {
+                    platform::sleep(std::time::Duration::from_secs(2)).await;
+                    let _ = due.send(()).await;
+                    wake();
+                });
+            }
             if current
                 && let Ok(boundary) = result
                 && !owner.refresh_boundary
             {
                 let changed_boundary = owner.boundary != boundary;
+                let unheard = std::mem::take(&mut owner.unheard);
                 owner.confirm_boundary(boundary);
+                // Stands for the event never received: the rows saved before it go.
+                if unheard && changed_boundary {
+                    crate::chat::session_cache::invalidate_current(s);
+                }
                 drop_undone_preview(s);
                 let owner = &mut s.transcript_display.messages;
                 // Detached pages do not receive a tail sync. RevertChanged can
@@ -256,6 +273,14 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         }
     }
     let owner = &mut s.transcript_display.messages;
+    if owner
+        .retry
+        .as_ref()
+        .is_some_and(|due| due.try_recv().is_ok())
+    {
+        owner.retry = None;
+        owner.refresh_boundary = true;
+    }
     if !s.screen.is_launcher()
         && owner.job.is_none()
         && owner.read.is_none()

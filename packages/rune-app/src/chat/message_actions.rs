@@ -105,6 +105,10 @@ pub(crate) struct Actions {
     boundary_confirmed: bool,
     refresh_boundary: bool,
     retried_boundary: bool,
+    /// The connection was lost since the last read: an undo made then was never announced.
+    unheard: bool,
+    /// Fires when a failed read of the boundary is asked once more.
+    retry: Option<Receiver<()>>,
     read: Option<(
         HistoryFence,
         Receiver<codenomad_client::history::Result<Option<String>>>,

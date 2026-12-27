@@ -78,6 +78,8 @@ struct Gates {
     opening: Arc<Mutex<Option<codenomad_client::Receiver<()>>>>,
     /// A reply whose text changed since, or, with none, that left.
     edited: Arc<Mutex<Option<(&'static str, Option<&'static str>)>>>,
+    /// How many reads of a session record, a placement aside, fail.
+    refused_records: Arc<std::sync::atomic::AtomicUsize>,
 }
 
 impl Gates {
@@ -735,6 +737,16 @@ async fn ux_fixture(
                         {
                             return;
                         }
+                    } else if (gates.refused_records)
+                        .fetch_update(
+                            std::sync::atomic::Ordering::SeqCst,
+                            std::sync::atomic::Ordering::SeqCst,
+                            |n| n.checked_sub(1),
+                        )
+                        .is_ok()
+                    {
+                        request.reply(500, json!({})).await;
+                        return;
                     }
                     if gates.deleted.lock().unwrap().contains(id) {
                         let body = json!({
