@@ -237,8 +237,9 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                 let wake = s.wake.clone();
                 platform::spawn(async move {
                     platform::sleep(std::time::Duration::from_secs(2)).await;
-                    let _ = due.send(()).await;
-                    wake();
+                    if due.send(()).await.is_ok() {
+                        wake();
+                    }
                 });
             }
             if current
