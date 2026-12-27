@@ -168,16 +168,11 @@ pub(crate) fn open_sidecars(s: &mut State) {
 
 /// Remote Access of the server the project is on.
 pub(crate) fn open_project_remote(s: &mut State) {
-    // A browser or a phone shows its own server's Remote Access, without a choice of server.
-    if cfg!(any(target_arch = "wasm32", mobile)) {
-        open_remote(s);
-    } else {
-        open_for_project(
-            s,
-            Section::Remote,
-            <super::remote::Remote as ServerPicker>::KEY,
-        );
-    }
+    open_for_project(
+        s,
+        Section::Remote,
+        <super::remote::Remote as ServerPicker>::KEY,
+    );
 }
 
 /// A page asked about the tab's server shows it, whatever was picked there.

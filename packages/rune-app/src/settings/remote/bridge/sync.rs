@@ -11,7 +11,7 @@ use crate::{
 use codenomad_client::{TryRecvError, bounded, direct};
 use rune::Waker;
 
-#[cfg(mobile)]
+#[cfg(any(mobile, test))]
 fn is_uncertain_write_reply<S: Service>(reply: &Reply<S>) -> bool {
     matches!(
         reply,
@@ -161,23 +161,10 @@ impl<S: Service> Bridge<S> {
         let mut remaining = Vec::with_capacity(self.detached_writes.len());
         let mut settled = false;
         for rx in std::mem::take(&mut self.detached_writes) {
+            // Whatever the answer, `close` already holds the write until that server is read.
             match rx.try_recv() {
-                Ok(reply) => {
-                    settled = true;
-                    #[cfg(mobile)]
-                    if is_uncertain_write_reply(&reply) {
-                        self.unconfirmed = true;
-                    }
-                    let _ = reply;
-                }
                 Err(TryRecvError::Empty) => remaining.push(rx),
-                Err(TryRecvError::Closed) => {
-                    settled = true;
-                    #[cfg(mobile)]
-                    {
-                        self.unconfirmed = true;
-                    }
-                }
+                Ok(_) | Err(TryRecvError::Closed) => settled = true,
             }
         }
         self.detached_writes = remaining;
@@ -231,13 +218,13 @@ impl<S: Service> Bridge<S> {
                     self.write_flight = None;
                     let valid = backend.is_some_and(|b| stamp_matches(prefs, b, &stamp));
                     if valid {
-                        #[cfg(mobile)]
+                        #[cfg(any(mobile, test))]
                         if is_uncertain_write_reply(&reply) {
                             self.unconfirmed = true;
                         }
                         self.apply_reply(reply, prefs, backend, wake);
                     } else {
-                        #[cfg(mobile)]
+                        #[cfg(any(mobile, test))]
                         {
                             self.unconfirmed = true;
                         }
@@ -249,7 +236,7 @@ impl<S: Service> Bridge<S> {
                 Err(TryRecvError::Empty) => {}
                 Err(TryRecvError::Closed) => {
                     self.write_flight = None;
-                    #[cfg(mobile)]
+                    #[cfg(any(mobile, test))]
                     {
                         self.unconfirmed = true;
                     }
@@ -328,9 +315,10 @@ impl<S: Service> Bridge<S> {
         if clear_action_error {
             self.error = None;
         }
-        #[cfg(mobile)]
+        #[cfg(any(mobile, test))]
         if !self.has_write_in_flight() {
             self.unconfirmed = false;
+            self.left_unconfirmed.remove(&self.owner_server);
         }
     }
 

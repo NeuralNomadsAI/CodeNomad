@@ -8,13 +8,10 @@ use crate::{
         opencode::remote::{ServerPicker, ServersSupport, State as RemotePicker, Target},
     },
 };
-#[cfg(any(test, target_arch = "wasm32", mobile))]
+#[cfg(test)]
 use rune::Waker;
-#[cfg(any(test, not(any(target_arch = "wasm32", mobile))))]
 use rune::{El, col};
-#[cfg(any(test, not(any(target_arch = "wasm32", mobile))))]
 use rune_theme_codenomad::{Space, layout::Layout};
-#[cfg(any(test, not(any(target_arch = "wasm32", mobile))))]
 use std::{cell::RefCell, rc::Rc};
 
 impl Remote {
@@ -49,7 +46,7 @@ impl Remote {
         })
     }
 
-    #[cfg(any(test, target_arch = "wasm32", mobile))]
+    #[cfg(test)]
     pub fn poll(&mut self, prefs: &Preferences, wake: &Waker) -> bool {
         self.poll_with_servers(prefs, ServersSupport::Unsupported, wake)
     }
@@ -65,7 +62,6 @@ impl Remote {
         self.view_with_servers(shared, ServersSupport::Unsupported, layers, access, edit)
     }
 
-    #[cfg(any(test, not(any(target_arch = "wasm32", mobile))))]
     pub(in crate::settings) fn view_with_servers<S: 'static>(
         &self,
         shared: &Rc<RefCell<Preferences>>,
@@ -82,7 +78,7 @@ impl Remote {
             self.server.status_card_view(&prefs, edit)
         } else {
             drop(prefs);
-            self.view_gated(shared, layers, access, access, edit)
+            self.view_gated(shared, layers, access, edit)
         };
         if let Some(selector) = selector {
             col()

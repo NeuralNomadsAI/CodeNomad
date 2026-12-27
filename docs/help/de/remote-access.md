@@ -107,6 +107,8 @@ Wenn ein Schlüssel abgeflossen sein könnte, löschen Sie `tls/server-key.pem` 
 
 Behalten Sie andere CodeNomad-Server griffbereit und öffnen Sie deren Projekte. Fügen Sie unter **Einstellungen → Server** eine Adresse oder einen Kopplungslink in **Serveradresse oder -link** ein. Gekoppelte Geräte teilen sich diese Liste mit dem Computer.
 
+Um Remote-Zugriff oder Chat-Apps eines gespeicherten Servers zu verwalten, wählen Sie ihn unter **Server** in **Einstellungen → Remote-Zugriff** oder **Einstellungen → Chat**.
+
 **Server bearbeiten** ändert **URL** oder **Name**. **Entfernen** schließt nach Ihrer Bestätigung dessen Tabs in diesem Fenster; bei temporären Projekten löscht **Verwerfen** deren Dateien und Unterhaltungen, **Behalten** lässt sie bestehen.
 
 Für einen per SSH erreichbaren Server:

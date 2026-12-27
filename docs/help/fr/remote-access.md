@@ -107,6 +107,8 @@ Si une clé a pu fuiter, supprimez `tls/server-key.pem` et `tls/ca-key.pem`, pui
 
 Gardez d’autres serveurs CodeNomad sous la main et ouvrez leurs projets. Dans **Paramètres → Serveurs**, collez une adresse ou un lien d’appairage dans **Adresse ou lien du serveur**. Les appareils appairés partagent cette liste avec l’ordinateur.
 
+Pour gérer l’accès distant ou les messageries d’un serveur enregistré, choisissez-le dans **Serveur** sous **Paramètres → Accès distant** ou **Paramètres → Chat**.
+
 **Modifier le serveur** change son **URL** ou son **Nom**. **Supprimer** ferme ses onglets dans cette fenêtre après votre confirmation ; pour les projets temporaires, **Jeter** supprime leurs fichiers et leurs conversations, tandis que **Garder** les laisse.
 
 Pour un serveur atteint en SSH :

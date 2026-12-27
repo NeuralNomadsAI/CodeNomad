@@ -8,7 +8,7 @@ use rune_theme_codenomad::{
     settings as chrome,
 };
 
-fn approval_access(s: &mut State) -> Option<&mut remote::Remote> {
+fn remote_access(s: &mut State) -> Option<&mut remote::Remote> {
     if pairing_required(s) {
         return None;
     }
@@ -111,21 +111,16 @@ pub(super) fn opencode_view(s: &State, prefs: &Preferences, layers: &mut Vec<El>
     body
 }
 
-pub(super) fn remote_view(s: &State, layers: &mut Vec<El>) -> El {
+pub(super) fn remote_view(s: &State, prefs: &Preferences, layers: &mut Vec<El>) -> El {
     let panel = &s.settings.web;
     col()
         .full_width()
         .separate(Space::Sm)
-        .child(panel.remote.view_gated(
+        .child(panel.remote.view_with_servers(
             &s.settings.shared,
+            panel.servers_support(prefs),
             layers,
-            |s: &mut State| {
-                let paired = !pairing_required(s);
-                let panel = &mut s.settings.web;
-                (paired && panel.shown && panel.section == Section::Remote)
-                    .then_some(&mut panel.remote)
-            },
-            approval_access,
+            remote_access,
             |s: &mut State| &mut s.settings.web.remote,
         ))
 }

@@ -107,6 +107,8 @@ If a key may have leaked, delete `tls/server-key.pem` and `tls/ca-key.pem` and r
 
 Keep other CodeNomad servers at hand and open their projects. In **Settings → Servers**, paste an address or a pairing link into **Server address or link**. Paired devices share this list with the computer.
 
+To manage a saved server's remote access or chat apps, choose it under **Server** in **Settings → Remote Access** or **Settings → Chat**.
+
 **Edit server** changes its **URL** or **Name**. **Remove** closes its tabs in this window after you confirm; for temporary projects, **Discard** deletes their files and conversations, while **Keep** leaves them.
 
 For a server reached by SSH:
