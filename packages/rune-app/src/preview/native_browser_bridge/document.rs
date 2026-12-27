@@ -8,9 +8,11 @@ use crate::platform;
 
 #[derive(Default)]
 pub(in super::super) struct Document {
-    // A coordinate-based operation retains this token from measurement to release.
+    // A visual operation retains this token from measurement to release.
     // It follows the document even when the bridge is temporarily out of State.
     pub(in super::super) geometry: std::rc::Rc<()>,
+    #[cfg(any(target_os = "windows", target_os = "linux"))]
+    pub(super) frames: std::cell::Cell<super::frames::Demand>,
     pub(in super::super) registration: String,
     pub(in super::super) revision: u64,
     pub(in super::super) navigation: u64,

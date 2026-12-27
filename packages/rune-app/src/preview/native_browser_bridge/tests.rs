@@ -186,6 +186,7 @@ pub(super) fn connected_project_state() -> (State, Backend, String) {
     (s, backend, tab)
 }
 
+mod frames;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod press;
 

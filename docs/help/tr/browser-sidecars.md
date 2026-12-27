@@ -63,7 +63,7 @@ Bir ajandan uygulamanızı test etmesini isteyin, örneğin: "http://localhost:3
 - Android, iPhone ve iPad’de tıklama ve kaydırma betikle taklit edilir: yalnızca CSS `:hover` ile açılan menüler kapalı kalır ve bazı sayfalar bu tıklamaları yok sayar. Başka bir siteye ait çerçevelere erişilemez.
 - Eklenen dosyalar OpenCode'u çalıştıran bilgisayardan gelir: en fazla 8 dosya ve toplam 5 MiB; onları okuma izni gerekir.
 - Geçerli sayfayı ve forma yazdıklarınızı korumak için adres vermeden ajandan önizlemeyi göstermesini isteyin.
-- Gizli bir önizlemede işlem başarısız olursa yeniden denemeden önce önizlemeyi açıp sonucu kontrol edin.
+- Ajan tıklarken, sayfayı kaydırırken veya ekran görüntüsü alırken başka bir sekmede yazmaya devam edebilirsiniz. Zaman aşımı olursa yeniden denemeden önce sayfayı kontrol edin. İşlem gerçekleşmiş olabilir.
 - Masaüstünde sitenin açılır pencereleri ve ajanın açtığı ek sayfalar ayrı pencerelerde gösterilir. Her konuşmada en fazla sekiz pencere açılabilir. Başka bir sunucudaki projede, Windows’ta bu herkese açık siteler için de geçerlidir. O sunucunun kendi sayfalarında site oturum açma penceresi açabilir, ancak ajan ana sayfada kalır. SideCar’lar tek görünümde kalır.
 - Ajan, son mesajınızın geldiği sekmenin önizlemesini kullanır. Yoksa önünüzdekini, sonra zaten kullandığını, sonra da CodeNomad'i çalıştıran bilgisayardakini tercih eder.
 - Bir sayfayı başka bir bilgisayarda veya telefonda açtırabilirsiniz; örneğin telefonunuzdan yazarken PC'nizde ya da tam tersi. Proje o cihazda CodeNomad'de açık olmalı. Sayfa orada bu konuşmanın önizlemesinde açılır, ekrandaki konuşma değişmez.

@@ -79,7 +79,7 @@ struct X11Host {
     x11_display: *mut c_void,
     child_window: c_ulong,
     gtk_window: gtk::Window,
-    hidden_input: Cell<Option<std::time::Instant>>,
+    hidden_input: Cell<bool>,
 }
 
 pub(crate) struct PlatformWebView {
@@ -195,20 +195,11 @@ impl PlatformWebView {
                 || self
                     .x11
                     .as_ref()
-                    .is_some_and(|host| host.hidden_input.get().is_some()))
+                    .is_some_and(|host| host.hidden_input.get()))
     }
 
     pub(crate) fn poll_events(&mut self) -> Vec<WebViewEvent> {
         pump_glib_nonblocking(64);
-        // Keep the frame clock running through WebKitGTK's animated wheel movement.
-        if self
-            .x11
-            .as_ref()
-            .and_then(|host| host.hidden_input.get())
-            .is_some_and(|last| last.elapsed() >= std::time::Duration::from_millis(500))
-        {
-            self.end_hidden_input();
-        }
         // A same-URL pushState or traversal can change the bounds without notify::uri.
         if let Some(view) = &self.webview {
             let flags = (view.can_go_back(), view.can_go_forward());

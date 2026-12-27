@@ -155,6 +155,10 @@ pub(super) fn exercise(parent: ParentWindow, check_focus: impl Fn()) {
     for (index, visible) in [false, false, true, true].into_iter().enumerate() {
         eprintln!("visible={visible}: hover, click and wheel at 75% zoom");
         view.set_visible(visible);
+        #[cfg(target_os = "linux")]
+        if !visible {
+            view.set_hidden_rendering(true).unwrap();
+        }
         let step = |op_code| op(&view, op_code, Some(token));
         for kind in ["mouseMoved", "mousePressed", "mouseReleased"] {
             let moving = kind == "mouseMoved";
@@ -203,6 +207,8 @@ pub(super) fn exercise(parent: ParentWindow, check_focus: impl Fn()) {
         let shot = op(&view, PageOp::Screenshot, None);
         assert!(shot["data"].as_str().unwrap().starts_with("iVBORw0KGgo"));
         step(PageOp::ReleaseHandles);
+        #[cfg(target_os = "linux")]
+        view.set_hidden_rendering(false).unwrap();
         assert_eq!(view.title().as_deref(), Some(last.as_str()));
     }
     view.close();

@@ -252,9 +252,6 @@ pub(super) fn dispatch_step(s: &mut State, tx: &mut Tx, bridge: &mut Bridge, ste
             let is_screenshot = matches!(op, PageOp::Screenshot);
             let native_press = cfg!(any(target_os = "linux", target_os = "macos"))
                 && matches!(&op, PageOp::Pointer(event) if event.kind == "mousePressed");
-            if matches!(op, PageOp::Geometry { .. } | PageOp::Viewport) {
-                lease.measured_input = Some(doc.geometry.clone());
-            }
             let expected_doc = doc.read_token.as_deref();
             let failure = if !doc.visible
                 && matches!(
@@ -276,6 +273,7 @@ pub(super) fn dispatch_step(s: &mut State, tx: &mut Tx, bridge: &mut Bridge, ste
             let (sender, content) = bounded(1);
             let wake = s.wake.clone();
             let started = host.webview().map(|webview| {
+                super::frames::prepare(host, lease, &op)?;
                 webview.page_op(op, expected_doc, move |result| {
                     let _ = sender.try_send(result);
                     wake();

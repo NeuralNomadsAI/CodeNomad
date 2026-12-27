@@ -210,8 +210,19 @@ fn live_page_survives_round_trip_between_native_parents() {
     unsafe { controller.ParentWindow(&mut actual).unwrap() };
     assert_eq!(actual, main.0);
     for (parent, scale) in [(&floating, 1.5), (&main, 1.0)] {
+        let mut previous = RECT::default();
+        // SAFETY: the live STA controller writes to a stack-owned rectangle.
+        unsafe { controller.Bounds(&mut previous).unwrap() };
         guest.set_visible(false);
         guest.reparent(parent.handle()).unwrap();
+        guest.set_hidden_rendering(true).unwrap();
+        let mut hidden = RECT::default();
+        // SAFETY: the controller is still on its owning thread.
+        unsafe { controller.Bounds(&mut hidden).unwrap() };
+        assert!(hidden.right <= 0);
+        assert_eq!(hidden.right - hidden.left, previous.right - previous.left);
+        assert_eq!(hidden.bottom - hidden.top, previous.bottom - previous.top);
+        guest.set_hidden_rendering(false).unwrap();
         let bounds = Bounds::from_logical([10.0, 20.0, 400.0, 300.0], scale).unwrap();
         guest.set_bounds(bounds, scale).unwrap();
         guest.set_visible(true);

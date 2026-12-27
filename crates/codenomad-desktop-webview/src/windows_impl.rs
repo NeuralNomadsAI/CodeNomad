@@ -339,7 +339,12 @@ impl PlatformWebView {
         }
         if let Ok(mut inner) = self.inner.try_borrow_mut() {
             inner.owner_hwnd = handle;
-            inner.last_bounds = None;
+            // A floating preview can return to a background tab. It still needs
+            // its last viewport until the new parent has a layout for it.
+            if let Some(bounds) = inner.last_bounds.take() {
+                drop(inner);
+                lifecycle::apply_bounds(&self.inner, bounds, 1.0);
+            }
         }
         focus::watch(hwnd);
         Ok(())
