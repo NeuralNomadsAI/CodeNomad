@@ -54,12 +54,13 @@ Bir ajandan uygulamanızı test etmesini isteyin, örneğin: "http://localhost:3
 | Sayfa açma, okuma, açılır listeden seçme | Var | Var | Var |
 | Metin alanlarını doldurma | Var | Var | Var |
 | Önizlemenin ekran görüntüsünü alma | Var | Var | Var |
-| Tıklama, işaretçiyi üzerine getirme ve kaydırma | Var | Var | Yok |
+| Tıklama, işaretçiyi üzerine getirme ve kaydırma | Var | Var | Var |
 | Tuşlara basma | Var | Yok | Yok |
 | Konsol ve ağ iletilerini okuma | Var | Yok | Yok |
 | Forma dosya ekleme | Var | Yok | Yok |
 | JavaScript çalıştırma | Uzak sunucunun kendi sayfaları dışında var | Yok | Yok |
 
+- Android, iPhone ve iPad’de tıklama ve kaydırma betikle taklit edilir: yalnızca CSS `:hover` ile açılan menüler kapalı kalır ve bazı sayfalar bu tıklamaları yok sayar. Başka bir siteye ait çerçevelere erişilemez.
 - Eklenen dosyalar OpenCode'u çalıştıran bilgisayardan gelir: en fazla 8 dosya ve toplam 5 MiB; onları okuma izni gerekir.
 - Gizli bir önizlemede işlem başarısız olursa yeniden denemeden önce önizlemeyi açıp sonucu kontrol edin.
 - Masaüstünde sitenin açılır pencereleri ve ajanın açtığı ek sayfalar ayrı pencerelerde gösterilir. Her konuşmada en fazla sekiz pencere açılabilir. Başka bir sunucudaki projede, Windows’ta bu herkese açık siteler için de geçerlidir. O sunucunun kendi sayfalarında site oturum açma penceresi açabilir, ancak ajan ana sayfada kalır. SideCar’lar tek görünümde kalır.

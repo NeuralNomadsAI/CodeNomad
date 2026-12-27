@@ -373,12 +373,24 @@ Linux requires an X11 parent handle, including under XWayland. Rune passes a nat
 
 On Android and iOS the [mobile host](../packages/rune-app/src/preview/mobile.rs)
 serves holds. Agents can open pages, navigate, move through history, read the
-page (`snapshot`, `find`), choose in select lists, fill text fields and take a
-`screenshot`. They cannot yet click with the pointer, toggle a checkbox (`check`
-reads its state but changes it with a click), hover, scroll, send keys, upload
-files or run `evaluate`. Phones also have no diagnostics, floating window or
-agent popup. Android has no isolated world: the page reader and the history
-witness share the page's own.
+page (`snapshot`, `find`), choose in select lists, fill text fields, `click`,
+`check`, `hover`, `scroll` and take a `screenshot`. They cannot send keys
+(`press`), upload files or run `evaluate`. Phones also have no diagnostics,
+floating window or agent popup. Android has no isolated world: the page reader
+and the history witness share the page's own.
+
+Phones have no native input injection here: the shared reader
+[dispatches the events](../crates/codenomad-desktop-webview/page/webkit/pointer.ts).
+They are untrusted (`isTrusted=false`), never apply CSS `:hover` or `:active`,
+and do not enter cross-origin frames. The primary button and single clicks
+only. A dispatched `click` keeps its coordinates and runs the control's default
+action. `drag` reaches pointer and mouse listeners; it starts no HTML
+drag-and-drop. WebKit can scroll for a dispatched `wheel` by itself and Chromium does
+not, so the reader applies a delta only when nothing moved. Each pointer and
+wheel step carries the document token: the reader dispatches nothing for
+another document and answers `refused`, which
+[the bridge](../packages/rune-app/src/preview/native_browser_bridge/poll.rs)
+never counts as a delivered press.
 
 The phone's server, reached over HTTPS, counts as another computer's
 (`needs_backend_proxy` in `packages/rune-app/src/preview/mod.rs`). Its gate
