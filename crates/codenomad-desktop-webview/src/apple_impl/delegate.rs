@@ -26,9 +26,9 @@ use objc2_foundation::{
     MainThreadMarker, NSError, NSHTTPURLResponse, NSObjectProtocol, NSString, ns_string,
 };
 #[cfg(target_os = "macos")]
-use objc2_foundation::{NSURL, NSURLResponse};
+use objc2_foundation::{NSArray, NSURL, NSURLResponse};
 #[cfg(target_os = "macos")]
-use objc2_web_kit::{WKDownload, WKDownloadDelegate};
+use objc2_web_kit::{WKDownload, WKDownloadDelegate, WKFrameInfo, WKOpenPanelParameters};
 use objc2_web_kit::{
     WKNavigation, WKNavigationAction, WKNavigationActionPolicy, WKNavigationDelegate,
     WKNavigationResponse, WKNavigationResponsePolicy, WKUIDelegate, WKWebViewConfiguration,
@@ -449,6 +449,9 @@ define_class!(
                 .object()
                 .and_then(|o| o.downcast::<NSWindow>().ok())
             {
+                if let Some(inner) = self.ivars().inner.upgrade() {
+                    super::file_panel::cancel_file_panel(&inner);
+                }
                 let (popups, wake) = self
                     .ivars()
                     .inner
@@ -507,6 +510,19 @@ define_class!(
         ) -> Option<Retained<WKWebView>> {
             // `method_id` converts only the final expression to the Objective-C return type.
             self.handle_new_window(web_view, configuration, action, features)
+        }
+
+        // Without this method, WKWebView on macOS cancels every file input.
+        #[cfg(target_os = "macos")]
+        #[unsafe(method(webView:runOpenPanelWithParameters:initiatedByFrame:completionHandler:))]
+        fn open_panel(
+            &self,
+            web_view: &WKWebView,
+            parameters: &WKOpenPanelParameters,
+            _frame: &WKFrameInfo,
+            completion: &Block<dyn Fn(*mut NSArray<NSURL>)>,
+        ) {
+            self.choose_files(web_view, parameters, completion);
         }
 
         // Like Android, only an unrestricted page gets dialogs; a restricted one is cancelled.
