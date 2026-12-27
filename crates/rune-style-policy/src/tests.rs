@@ -182,7 +182,13 @@ fn inline_js_bindings_are_scoped_to_their_foreign_block() {
             async fn read_key() -> Result<JsValue, JsValue>;
         }"#;
     assert_eq!(check(binding).unwrap(), []);
+    let module = binding.replace(
+        "inline_js = \"export async function readKey() {}\"",
+        "module = \"/src/key.js\"",
+    );
+    assert_eq!(check(&module).unwrap(), []);
     for invalid in [
+        module.replace("/src/key.js", "key-package"),
         binding.replace("extern \"C\"", "extern \"system\""),
         binding.replace(
             "\"export async function readKey() {}\"",

@@ -712,6 +712,20 @@ removes one payload or makes it oversized. The text and the other attachment
 survive. `attachments_missing` blocks [ordinary Send](../packages/rune-app/src/composer/actions/send.rs)
 so the incomplete draft cannot go out silently.
 
+### Web attachment bytes
+
+The `sessionStorage` snapshot is authoritative and
+[`web_draft_blobs.js`](../packages/rune-app/src/platform/storage/web_draft_blobs.js)
+keeps only the bytes it names, in IndexedDB under one holder per tab. A Web Lock
+tells a reload, which keeps its holder, from a duplicated tab, which takes a new
+one and copies what it reads. A tab deletes only its own blobs, after writing a
+snapshot; holders not seen alive for seven days are swept at startup.
+[The Web store](../packages/rune-app/src/platform/storage/web/draft_blobs.rs)
+writes the blobs before the snapshot, except at exit and `pagehide`, where the
+snapshot cannot wait. A refused blob write keeps saving text and shows the save
+error. Test it with
+[`draft-blobs-web.test.mjs`](../packages/rune-app/fixtures/draft-blobs-web.test.mjs).
+
 ### What is saved when a desktop window closes during a clear?
 
 With **Restore previous state** enabled, choose **Clear saved startup state**,

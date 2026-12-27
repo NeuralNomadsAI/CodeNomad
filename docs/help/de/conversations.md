@@ -22,7 +22,7 @@ Prüfen Sie vor dem Senden die Anhänge über Ihrem Text. Wird eine Datei abgele
 
 ### Details zu Entwürfen und Dateien {#draft-details}
 
-- Entwürfe bleiben auf diesem Gerät. Ist **Vorherigen Zustand wiederherstellen** aktiviert, stellt die Desktop-App nach einem Neustart auch deren Dateien und Bilder wieder her.
+- Entwürfe bleiben auf diesem Gerät. Ist **Vorherigen Zustand wiederherstellen** aktiviert, sind auch deren Dateien und Bilder nach einem Neustart der App oder dem Neuladen des Browser-Tabs wieder da.
 - `@` findet auch die Bilder, Audio- und Videodateien, die schon am Entwurf hängen, und fügt eine Markierung wie `[Image #1]` ein, damit Sie sagen können, welche Sie meinen.
 - Nach `@file#10-25` vervollständigt **Tab** nur den Namen und **Shift+Enter** fügt den Pfad ohne den Text ein. Von einer Datei können bis zu 5 MiB gelesen werden.
 - Klicken Sie auf **Bild vergrößern**, um ein Bild zu vergrößern. Die Pfeiltasten zeigen das nächste, **Esc** schließt es.

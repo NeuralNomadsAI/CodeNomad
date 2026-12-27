@@ -65,6 +65,8 @@ pub(super) struct Persistence {
     pub file_draft_error: bool,
     pub file_draft_read_error: bool,
     pub partial: bool,
+    /// Web only: the browser refused the bytes of the attachments of a saved draft.
+    pub draft_blobs_failed: bool,
     pub store: Option<Store>,
     #[cfg(not(any(target_arch = "wasm32", mobile)))]
     pub(super) profile_policy: Option<RestorePolicy>,
@@ -126,6 +128,7 @@ impl Persistence {
             file_draft_error: false,
             file_draft_read_error: false,
             partial: false,
+            draft_blobs_failed: false,
             store: None,
             #[cfg(not(any(target_arch = "wasm32", mobile)))]
             profile_policy: None,

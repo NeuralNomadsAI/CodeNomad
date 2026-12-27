@@ -22,7 +22,7 @@ Comprueba los adjuntos sobre tu texto antes de enviar. Si un archivo se rechaza,
 
 ### Detalles sobre borradores y archivos {#draft-details}
 
-- Los borradores se quedan en este dispositivo. Con **Restaurar el estado anterior** activado, la aplicación de escritorio también recupera sus archivos e imágenes tras reiniciarse.
+- Los borradores se quedan en este dispositivo. Con **Restaurar el estado anterior** activado, sus archivos e imágenes también vuelven tras reiniciar la aplicación o recargar la pestaña del navegador.
 - `@` también encuentra las imágenes, el audio y el vídeo ya adjuntos al borrador e inserta un marcador como `[Image #1]`, para que puedas decir a cuál te refieres.
 - Después de `@file#10-25`, **Tab** completa solo el nombre y **Mayús+Intro** inserta la ruta sin el texto. De un archivo se pueden leer hasta 5 MiB.
 - Haz clic en **Ampliar imagen** para ampliar una imagen. Las flechas muestran la siguiente y **Esc** la cierra.

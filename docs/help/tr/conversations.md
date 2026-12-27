@@ -22,7 +22,7 @@ Göndermeden önce metnin üstündeki ekleri kontrol edin. Bir dosya reddedilirs
 
 ### Taslaklar ve dosyalar hakkında ayrıntılar {#draft-details}
 
-- Taslaklar bu cihazda kalır. **Önceki durumu geri yükle** açıkken masaüstü uygulaması yeniden başlatmadan sonra dosyalarını ve görsellerini de geri getirir.
+- Taslaklar bu cihazda kalır. **Önceki durumu geri yükle** açıkken uygulamayı yeniden başlattığınızda veya tarayıcı sekmesini yeniden yüklediğinizde dosyaları ve görselleri de geri gelir.
 - `@`, taslağa zaten eklenmiş görsel, ses ve videoları da bulur ve `[Image #1]` gibi bir işaret ekler; böylece hangisini kastettiğinizi söyleyebilirsiniz.
 - `@file#10-25` sonrasında **Tab** yalnızca adı tamamlar, **Shift+Enter** ise metni eklemeden yolu yazar. Bir dosya en fazla 5 MiB okunabilir.
 - Bir görseli yakınlaştırmak için **Görseli büyüt** seçeneğine tıklayın. Ok tuşları sonrakini gösterir, **Esc** kapatır.

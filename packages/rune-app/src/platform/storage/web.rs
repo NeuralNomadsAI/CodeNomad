@@ -6,6 +6,8 @@ use super::{
 use crate::backend::Backend;
 use wasm_bindgen::{JsValue, prelude::wasm_bindgen};
 
+mod draft_blobs;
+
 // A document keeps its publisher through reconnects. A duplicated tab gets a new
 // one even when the browser copies sessionStorage from the opener.
 static PUBLISHER: std::sync::OnceLock<String> = std::sync::OnceLock::new();
@@ -76,6 +78,7 @@ struct BrowserStage {
     frozen: std::cell::Cell<bool>,
     generation: std::cell::Cell<u64>,
     staged_seq: std::cell::Cell<u64>,
+    blob_failed: std::cell::Cell<bool>,
     departing: std::cell::Cell<bool>,
     openings: std::cell::RefCell<Option<crate::platform::opening::Openings>>,
 }
@@ -245,6 +248,7 @@ impl Store {
             frozen: std::cell::Cell::new(false),
             generation: std::cell::Cell::new(0),
             staged_seq: std::cell::Cell::new(0),
+            blob_failed: Default::default(),
             departing: Default::default(),
             openings: Default::default(),
         });
@@ -338,10 +342,14 @@ impl Store {
                 pending_file_drafts: &mut pending,
             },
         );
+        let purged = !enabled || self.staged.restore.get() == RestoreMode::Disabled;
         self.staged.restore.set(restore);
         self.staged.snapshot_suppressed.set(suppressed);
         if result.is_ok() {
             self.staged.bump_generation();
+            if purged {
+                self.forget_draft_blobs();
+            }
         }
         self.staged.frozen.set(false);
         result
@@ -354,6 +362,7 @@ impl Store {
         let outcome = self.remove_startup_keys();
         if outcome.state_ok {
             self.staged.snapshot_suppressed.set(true);
+            self.forget_draft_blobs();
         }
         self.staged.frozen.set(false);
         Ok(outcome)
@@ -479,28 +488,6 @@ impl Store {
     #[cfg(test)]
     pub async fn save_outlines(&self, bytes: Vec<u8>) -> Result<()> {
         self.start_save_outlines(bytes).await
-    }
-    pub fn start_save(
-        &self,
-        bytes: Vec<u8>,
-    ) -> impl std::future::Future<Output = Result<bool>> + 'static {
-        let generation = self.staged.admit();
-        let seq = self.staged.staged_seq.get();
-        let store = self.clone();
-        async move {
-            let generation = generation.ok_or("snapshot store unavailable")?;
-            if !store.staged.allows(generation)
-                || store.staged.staged_seq.get() != seq
-                || store.staged.payload.borrow().0 != bytes
-            {
-                return Ok(false);
-            }
-            store.save_now(&bytes).map(|()| true)
-        }
-    }
-    #[cfg(test)]
-    pub async fn save(&self, bytes: Vec<u8>) -> Result<()> {
-        self.start_save(bytes).await.map(drop)
     }
     pub(crate) fn stage_seq(&self) -> u64 {
         self.staged.staged_seq.get()

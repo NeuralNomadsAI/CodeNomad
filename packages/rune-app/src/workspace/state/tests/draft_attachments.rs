@@ -155,6 +155,33 @@ fn native_device_changes_are_saved_even_when_the_draft_text_is_oversized() {
 }
 
 #[test]
+fn unread_attachments_of_an_inactive_conversation_stay_in_the_saved_manifest() {
+    use crate::platform::storage::DraftSnapshot;
+    let (s, _) = two_attachments();
+    let saved = s.workspace.as_ref().unwrap().snapshot();
+    let digests = saved.draft_blob_digests();
+    assert_eq!(digests.len(), 2);
+
+    // Decoding leaves every blob unread, as when the Web store cannot return it.
+    let bytes = crate::workspace::encode(&saved).unwrap();
+    let mut ui = Ui::new();
+    ui.hydrate(crate::workspace::decode(&bytes).unwrap());
+    ui.ready = true;
+    let mut s = init();
+    s.workspace = Some(ui);
+    s.screen = crate::Screen::Launcher(Box::new(crate::launcher::Launcher::fixture()));
+    s.draft = TextEdit::new(bound(&mut s, &backend("ses_b")));
+    s.show_chat();
+    s.draft = TextEdit::new("another conversation");
+    capture(&mut s);
+
+    // The store retains exactly these digests after writing the manifest.
+    let next = s.workspace.as_ref().unwrap().snapshot();
+    assert_eq!(next.draft_blob_digests(), digests);
+    assert!(next.draft_blob_payloads().is_empty());
+}
+
+#[test]
 fn native_missing_or_oversized_blob_preserves_the_other_attachment_and_marks_the_draft() {
     for oversized in [false, true] {
         let profile = Profile::new();

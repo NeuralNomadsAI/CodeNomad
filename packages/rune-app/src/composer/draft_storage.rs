@@ -239,7 +239,6 @@ impl SavedParts {
                     text: text.clone(),
                 },
                 Attachment::Pasted { .. } => continue,
-                #[cfg(not(target_arch = "wasm32"))]
                 Attachment::Device {
                     name,
                     mime,
@@ -272,8 +271,6 @@ impl SavedParts {
                 }
             });
         }
-        #[cfg(target_arch = "wasm32")]
-        let _ = previous;
         (!saved.complete || !saved.parts.is_empty() || !saved.literal_spans.is_empty())
             .then_some(saved)
     }
@@ -330,47 +327,39 @@ impl SavedParts {
         missing: bool,
         previous: Option<&Self>,
     ) -> Option<Self> {
-        #[cfg(target_arch = "wasm32")]
+        let mut saved = previous.cloned().unwrap_or(Self {
+            complete: true,
+            parts: Vec::new(),
+            literal_spans: Vec::new(),
+        });
+        let inline = Draft {
+            attachments: draft
+                .attachments
+                .iter()
+                .filter(|part| matches!(part, Attachment::Device { .. }))
+                .cloned()
+                .collect(),
+            ..Draft::default()
+        };
+        saved
+            .parts
+            .retain(|part| !matches!(part, Part::Device { .. }));
+        if let Some(devices) =
+            Self::capture_with_previous(&inline, missing, &Default::default(), previous)
         {
-            let _ = (draft, missing);
-            return previous.cloned();
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let mut saved = previous.cloned().unwrap_or(Self {
-                complete: true,
-                parts: Vec::new(),
-                literal_spans: Vec::new(),
-            });
-            let inline = Draft {
-                attachments: draft
-                    .attachments
-                    .iter()
-                    .filter(|part| matches!(part, Attachment::Device { .. }))
-                    .cloned()
-                    .collect(),
-                ..Draft::default()
-            };
-            saved
+            let keep = MAX_PARTS.saturating_sub(devices.parts.len());
+            saved.complete = devices.complete && saved.parts.len() <= keep;
+            saved.parts = saved
                 .parts
-                .retain(|part| !matches!(part, Part::Device { .. }));
-            if let Some(devices) =
-                Self::capture_with_previous(&inline, missing, &Default::default(), previous)
-            {
-                let keep = MAX_PARTS.saturating_sub(devices.parts.len());
-                saved.complete = devices.complete && saved.parts.len() <= keep;
-                saved.parts = saved
-                    .parts
-                    .into_iter()
-                    .take(keep)
-                    .chain(devices.parts)
-                    .collect();
-            } else {
-                saved.complete = true;
-            }
-            (!saved.complete || !saved.parts.is_empty() || !saved.literal_spans.is_empty())
-                .then_some(saved)
+                .into_iter()
+                .take(keep)
+                .chain(devices.parts)
+                .collect();
+        } else {
+            saved.complete = true;
         }
+        (!saved.complete || !saved.parts.is_empty() || !saved.literal_spans.is_empty())
+            .then_some(saved)
     }
 
     pub(crate) fn missing_device_fingerprint(mut self) -> (usize, u64) {
