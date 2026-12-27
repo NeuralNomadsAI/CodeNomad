@@ -42,6 +42,29 @@ fn replacing_the_root_on_press_acknowledges_only_the_press_and_retires_the_relea
 }
 
 #[test]
+fn input_the_page_reader_refused_is_not_delivered() {
+    // A lease with no token yet, and one whose document the reader no longer has.
+    for known in [None, Some("before")] {
+        let (mut s, lease) = held_page();
+        let doc = s
+            .preview
+            .parked
+            .get_mut(&lease.page)
+            .unwrap()
+            .document_mut();
+        doc.read_token = known.map(str::to_owned);
+        let reply = poll::finish_inflight(
+            &mut s,
+            &lease.view,
+            &lease.page,
+            InFlightKind::Op { is_cleanup: false },
+            r#"{"document":"after","result":{"refused":true}}"#,
+        );
+        assert!(reply.unwrap_err().contains("changed"));
+    }
+}
+
+#[test]
 fn only_navigation_in_the_same_view_acknowledges_a_press_before_its_reply() {
     for replaced in [false, true] {
         let (mut s, mut lease) = held_page();

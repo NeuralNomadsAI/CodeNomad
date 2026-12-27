@@ -66,6 +66,168 @@ for (const engine of [chromium, webkit]) {
   }, engine)
 }
 
+// Android and iOS send the page engine's gestures to the reader, which dispatches them in the page.
+async function gestures(page: Page) {
+  const send = (request: object) => page.evaluate(({ src, request }) => JSON.parse(new Function("request", src)(request)),
+    { src: reader, request: JSON.stringify(request) }) as Promise<{ document: string; result: any }>
+  const { document: expectedDocument } = await send({ op: "checkpoint" })
+  const checkpoint = async () => {}
+  const driver = operationDriver("webkit", async operation => (await send({ ...operation, expectedDocument })).result, checkpoint)
+  const nodes = await driver.tree()
+  const session = { driver, checkpoint, markAutomation: false }
+  const target = (name: string) => {
+    const node = nodes.find(item => item.name === name && item.role !== "StaticText")?.node
+    assert.ok(node, name)
+    return { ref: `e${node}`, backendNodeId: node }
+  }
+  return { send, expectedDocument, session, target }
+}
+const log = (page: Page) => page.evaluate(() => (window as any).log.splice(0) as string[])
+
+for (const engine of [chromium, webkit]) {
+  domTest(`phone gestures on ${engine.name()}: a click runs the control's default action once`, async page => {
+    await page.setContent(`<button><span>Save</span></button> <a href="#next">Next</a> <input type="checkbox" aria-label="Agree">
+      <label for="news">News</label><input type="checkbox" id="news" aria-label="Mail">
+      <form onsubmit="log.push('submit'); return false"><button>Send</button></form>
+      <details><summary>More</summary>Details</details>
+      <button disabled><span>Off</span></button> <fieldset disabled><button>Blocked</button></fieldset>
+      <svg role="button" aria-label="Icon" width="30" height="30" onclick="log.push('icon')"><rect width="30" height="30"/></svg>
+      <input aria-label="Name"> <iframe srcdoc="<button onclick='parent.log.push(\`frame \${event.clientX}\`)'>Inner</button>"></iframe>`)
+    await page.evaluate(() => {
+      const log: string[] = (window as any).log = []
+      for (const type of ["pointerdown", "mousedown", "pointerup", "mouseup", "click"])
+        document.addEventListener(type, event => log.push(`${type} ${(event.target as Element).localName} ${event.isTrusted}`), true)
+    })
+    await page.frameLocator("iframe").locator("button").waitFor()
+    const { session, target } = await gestures(page)
+    const click = (name: string) => performAction(session, { kind: "click", ...target(name) })
+
+    await click("Save")
+    assert.deepEqual(await log(page), ["pointerdown", "mousedown", "pointerup", "mouseup"]
+      .map(type => `${type} span false`).concat("click span false"))
+    assert.equal(await page.evaluate(() => document.activeElement?.textContent), "Save")
+    await click("Next")
+    assert.equal(await page.evaluate(() => location.hash), "#next")
+    await click("Agree")
+    assert.equal(await page.getByLabel("Agree").isChecked(), true)
+    await click("Agree")
+    assert.equal(await page.getByLabel("Agree").isChecked(), false)
+    await page.evaluate(() => document.querySelector("label")!.scrollIntoView())
+    const label = (await page.locator("label").boundingBox())!
+    const { send, expectedDocument } = await gestures(page)
+    for (const type of ["mousePressed", "mouseReleased"])
+      await send({ op: "pointer", expectedDocument, event: { type, x: label.x + 2, y: label.y + 2, button: "left" } })
+    assert.equal(await page.locator("#news").isChecked(), true)
+    await log(page)
+
+    const current = await gestures(page)
+    const activate = (name: string) => performAction(current.session, { kind: "click", ...current.target(name) })
+    await activate("Send")
+    assert.equal((await log(page)).includes("submit"), true)
+    await activate("More")
+    assert.equal(await page.locator("details").getAttribute("open"), "")
+    await log(page)
+    await activate("Off")
+    await activate("Blocked")
+    assert.deepEqual(await log(page), [])
+    await activate("Icon")
+    assert.equal((await log(page)).includes("icon"), true)
+    await activate("Name")
+    assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("aria-label")), "Name")
+    await activate("Inner")
+    const inner = (await log(page)).find(line => line.startsWith("frame "))
+    const box = (await page.frameLocator("iframe").locator("button").boundingBox())!
+    const frame = (await page.locator("iframe").boundingBox())!
+    assert.ok(inner && Math.abs(Number(inner.slice(6)) - (box.x - frame.x - 2 + box.width / 2)) <= 1, inner)
+    assert.equal(await page.evaluate(() => document.activeElement?.localName), "iframe")
+  }, engine)
+
+  domTest(`phone gestures on ${engine.name()}: hover enters and leaves like a mouse`, async page => {
+    await page.setContent(`<ul id="menu" style="padding:20px"><li id="one"><a href="#1">One</a></li><li id="two"><a href="#2">Two</a></li></ul>`)
+    await page.evaluate(() => {
+      const log: string[] = (window as any).log = []
+      for (const item of Array.from(document.querySelectorAll("ul, li, a")))
+        for (const type of ["mouseover", "mouseout", "mouseenter", "mouseleave", "pointermove"])
+          item.addEventListener(type, event => { if (event.eventPhase === 2) log.push(`${type} ${item.id || item.textContent}`) })
+    })
+    const { session, target } = await gestures(page)
+    await performAction(session, { kind: "hover", ...target("One") })
+    assert.deepEqual(await log(page), ["mouseover One", "mouseenter menu", "mouseenter one", "mouseenter One", "pointermove One"])
+    await performAction(session, { kind: "hover", ...target("Two") })
+    assert.deepEqual(await log(page),
+      ["mouseout One", "mouseleave One", "mouseleave one", "mouseover Two", "mouseenter two", "mouseenter Two", "pointermove Two"])
+    // A drag between two elements must not click either of them, or what holds them.
+    await page.evaluate(() => document.addEventListener("click", () => (window as any).log.push("click"), true))
+    await performAction(session, { kind: "drag", ...target("One"), to: target("Two") })
+    assert.equal((await log(page)).includes("click"), false)
+  }, engine)
+
+  domTest(`phone gestures on ${engine.name()}: the wheel scrolls what a mouse wheel would`, async page => {
+    await page.setContent(`<style>body{margin:0;height:3000px}div{overflow:auto;width:200px;height:100px;scroll-behavior:smooth}</style>
+      <div aria-label="List" role="region"><p style="height:300px">Rows</p></div>
+      <div aria-label="Strip" role="region"><p style="width:600px">Columns</p></div>
+      <div aria-label="Map" role="region"><p style="height:300px">Map</p></div>`)
+    await page.evaluate(() => {
+      const log: string[] = (window as any).log = []
+      document.querySelector('[aria-label="Map"]')!.addEventListener("wheel", event => {
+        event.preventDefault()
+        log.push(`wheel ${(event as WheelEvent).deltaY}`)
+      }, { passive: false })
+    })
+    const { session, target } = await gestures(page)
+    const scroll = (name: string | undefined, x: number, y: number) =>
+      performAction(session, { kind: "scroll", delta: { x, y }, ...(name ? { target: target(name) } : {}) })
+    const at = () => page.evaluate(() => {
+      const [list, strip, map] = Array.from(document.querySelectorAll("div"))
+      return [scrollY, list.scrollTop, strip.scrollLeft, map.scrollTop]
+    })
+    await scroll("List", 0, 50)
+    await scroll("Strip", 40, 0)
+    assert.deepEqual(await at(), [0, 50, 40, 0])
+    await scroll("Map", 0, 60)
+    assert.deepEqual(await log(page), ["wheel 60"])
+    assert.deepEqual(await at(), [0, 50, 40, 0])
+    await scroll(undefined, 0, 100)
+    assert.deepEqual(await at(), [100, 50, 40, 0])
+    // Aiming brings the list back into view; at its end the wheel chains to the page.
+    await scroll("List", 0, 1000)
+    await scroll("List", 0, 30)
+    const [window, list] = await at()
+    assert.equal(list, await page.evaluate(() => { const list = document.querySelector("div")!; return list.scrollHeight - list.clientHeight }))
+    assert.equal(window, 30)
+  }, engine)
+
+  domTest(`phone gestures on ${engine.name()}: another document receives nothing`, async page => {
+    await page.setContent("<button>Old</button>")
+    await page.evaluate(() => {
+      const log: string[] = (window as any).log = []
+      for (const type of ["pointerover", "pointerdown", "pointerup", "click", "wheel"]) window.addEventListener(type, () => log.push(type), true)
+    })
+    const { send, expectedDocument } = await gestures(page)
+    const event = (type: string) => ({ type, x: 10, y: 10, button: "left" })
+    for (const proof of [undefined, "stale"]) {
+      for (const type of ["mouseMoved", "mousePressed", "mouseReleased"])
+        assert.deepEqual((await send({ op: "pointer", expectedDocument: proof, event: event(type) })).result, { refused: true })
+      assert.deepEqual((await send({ op: "wheel", expectedDocument: proof,
+        event: { type: "mouseWheel", x: 10, y: 10, deltaX: 0, deltaY: 1 } })).result, { refused: true })
+    }
+    assert.deepEqual(await log(page), [])
+    // A press that replaces the page: its release must not reach the replacement.
+    await page.evaluate(() => { document.querySelector("button")!.onmousedown = () => {
+      const next = document.createElement("html")
+      next.innerHTML = "<body><button>New</button></body>"
+      document.replaceChild(next, document.documentElement)
+    } })
+    const press = await send({ op: "pointer", expectedDocument, event: event("mousePressed") })
+    assert.deepEqual(press, { document: expectedDocument, result: {} })
+    await log(page)
+    const release = await send({ op: "pointer", expectedDocument, event: event("mouseReleased") })
+    assert.notEqual(release.document, expectedDocument)
+    assert.deepEqual(release.result, { refused: true })
+    assert.deepEqual(await log(page), [])
+  }, engine)
+}
+
 domTest("preview links stay in place while a sign-in POST can reply to its opener", async page => {
   const context = page.context()
   context.setDefaultTimeout(5000)

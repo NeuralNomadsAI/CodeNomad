@@ -1,9 +1,9 @@
 import { shadowRoot } from "./shadow"
 type Roots=WeakMap<Element,WeakRef<ShadowRoot>>
 const element=(node:Node)=>node.nodeType === 1 ? node as Element : node.parentElement
-function frame(doc:Document): HTMLIFrameElement | undefined { return doc === document ? undefined : doc.defaultView?.frameElement as HTMLIFrameElement ?? undefined }
+export function frame(doc:Document): HTMLIFrameElement | undefined { return doc === document ? undefined : doc.defaultView?.frameElement as HTMLIFrameElement ?? undefined }
 export class GeometryUnsupportedError extends Error {}
-const parent=(item:Element): Element | null => item.assignedSlot ?? item.parentElement ?? (item.getRootNode() as ShadowRoot).host ?? null
+export const parent=(item:Element): Element | null => item.assignedSlot ?? item.parentElement ?? (item.getRootNode() as ShadowRoot).host ?? null
 function linearTransform(item:Element): DOMMatrix {
   let matrix=new DOMMatrix()
   for(let current:Element|null=item;current;current=parent(current)) {
@@ -75,14 +75,15 @@ export function scrollIntoView(node:Node): void {
   item.scrollIntoView({block:"center",inline:"center",behavior:"instant"})
   for(let doc=item.ownerDocument,owner=frame(doc);owner;owner=frame(doc)) {owner.scrollIntoView({block:"nearest",inline:"nearest",behavior:"instant"});doc=owner.ownerDocument}
 }
-export function hitTest(x:number,y:number,roots:Roots): Element | undefined {
-  let root:Document|ShadowRoot=document,hit:Element|null=null
+/** The element at a viewport point, with that point in its own document's viewport. */
+export function hitTest(x:number,y:number,roots:Roots): {target:Element;x:number;y:number} | undefined {
+  let root:Document|ShadowRoot=document,hit:{target:Element;x:number;y:number}|undefined
   const seen=new Set<Element>()
   for(;;) {
     const item:Element|null=root.elementFromPoint(x,y)
     if(!item || seen.has(item)) break
     validate(item)
-    hit=item;seen.add(item)
+    hit={target:item,x,y};seen.add(item)
     const shadow=shadowRoot(item,roots)
     if(shadow) {root=shadow;continue}
     if(item.localName === "iframe" || item.localName === "frame") {
@@ -92,7 +93,7 @@ export function hitTest(x:number,y:number,roots:Roots): Element | undefined {
     }
     break
   }
-  return hit ?? undefined
+  return hit
 }
 export function activeElement(roots:Roots): Element | null {
   let item=document.activeElement

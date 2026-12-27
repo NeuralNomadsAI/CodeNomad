@@ -236,6 +236,10 @@ pub(super) fn finish_inflight(
                 _ => {}
             }
             let result = parsed["result"].clone();
+            // Android and iOS: the reader dispatched nothing, so no press was delivered.
+            if result["refused"] == true {
+                return Err("Browser page document changed; inspect again".into());
+            }
             if result["error"]["code"] == "unsupported" {
                 return Err("This browser action is not supported in WebKit previews".into());
             }
