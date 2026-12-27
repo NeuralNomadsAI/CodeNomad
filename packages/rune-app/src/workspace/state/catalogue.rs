@@ -3,7 +3,10 @@ pub(super) mod families;
 mod inventory;
 
 use crate::catalog::Sessions;
-use codenomad_client::{Receiver, bounded, stream::CatalogueChanges};
+use codenomad_client::{
+    Receiver, bounded,
+    stream::{CatalogueChanges, SessionActivityHint, SessionActivityKind},
+};
 use rune::Tx;
 use std::{
     collections::{HashMap, HashSet},
@@ -171,6 +174,40 @@ impl Refresh {
         self.due.get_or_insert(now + 0.1);
     }
 
+    pub(super) fn created(
+        &mut self,
+        s: &mut State,
+        active: bool,
+        source: &crate::backend::Backend,
+        hint: &SessionActivityHint,
+        now: f64,
+    ) {
+        // A new conversation can be untitled until its first message.
+        if active
+            && let SessionActivityKind::RootCreated { title, updated } = &hint.kind
+            && let Some(l) = s.screen.launcher_mut()
+            && let Some(project) = l.project.as_ref().filter(|p| p.id == hint.workspace)
+            && let Some(dir) = hint.directory.as_deref()
+            && codenomad_client::same_server_path(&project.path, dir)
+        {
+            source.client.record_session_meta(
+                &hint.workspace,
+                [(hint.session.clone(), dir.to_owned(), *updated)],
+            );
+            l.listed_sessions.insert(hint.session.clone());
+            l.insert_created(crate::catalog::Session {
+                id: hint.session.clone(),
+                title: title.clone(),
+            });
+            if !l.is_listing() && self.request.is_none() {
+                return;
+            }
+        }
+        // A previous read can omit the new row. The same refresh resolves
+        // a fork's title, a linked location, or a tab when it becomes active.
+        self.schedule(now);
+    }
+
     pub(super) fn schedule_urgent(&mut self, now: f64) {
         self.urgent = true;
         self.reset_cursor = true;
@@ -238,20 +275,22 @@ pub(super) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
             l.search_results.invalidate_catalogue();
             (s.wake)();
         }
-        for entry in ui
-            .entries
-            .iter_mut()
-            // A phone or a browser rereads the full inventory only on open and refresh: each read can page
-            // through the whole project.
-            .filter(|_| cfg!(not(any(target_arch = "wasm32", mobile))))
-        {
+        for entry in &mut ui.entries {
             let Some(project) = &entry.project else {
                 continue;
             };
             if match &changes {
                 CatalogueChanges::None => false,
-                CatalogueChanges::All => true,
-                CatalogueChanges::Workspaces(ids) => ids.contains(&project.id),
+                // Recover a gap only on the connection that lost its events.
+                CatalogueChanges::All => entry
+                    .binding
+                    .as_ref()
+                    .zip(l.connection.as_ref())
+                    .is_some_and(|(bound, source)| bound.same_authority(source)),
+                // Web and mobile already apply individual creations from activity hints.
+                CatalogueChanges::Workspaces(ids) => {
+                    cfg!(not(any(target_arch = "wasm32", mobile))) && ids.contains(&project.id)
+                }
             } {
                 entry.catalogue.schedule(now);
             }
@@ -504,6 +543,39 @@ pub(super) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
 #[cfg(test)]
 mod tests {
     use crate::{catalog::Project, workspace};
+
+    #[test]
+    fn untitled_root_needs_no_scan_but_a_fork_needs_its_own_title() {
+        let mut s = crate::init();
+        crate::gallery::shell::fixture(&mut s);
+        let source = crate::backend::Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
+        let project = s.screen.launcher().unwrap().project.clone().unwrap();
+        let mut refresh = super::Refresh::default();
+        let mut hint = super::SessionActivityHint {
+            workspace: project.id,
+            directory: Some(project.path),
+            session: "ses_new".into(),
+            observed: 1,
+            kind: super::SessionActivityKind::RootCreated {
+                title: String::new(),
+                updated: 1,
+            },
+        };
+        refresh.created(&mut s, true, &source, &hint, 0.0);
+        assert!(refresh.due.is_none());
+        assert_eq!(s.screen.launcher().unwrap().sessions[0].id, "ses_new");
+        hint.kind = super::SessionActivityKind::Forked;
+        hint.session = "ses_copy".into();
+        refresh.created(&mut s, true, &source, &hint, 1.0);
+        assert!(refresh.due.is_some());
+        assert!(
+            !s.screen
+                .launcher()
+                .unwrap()
+                .listed_sessions
+                .contains("ses_copy")
+        );
+    }
 
     #[test]
     fn invalidation_discards_in_flight_inventory_and_schedules_a_fresh_read() {

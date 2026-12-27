@@ -7,7 +7,7 @@ Une conversation sert à demander quelque chose à un agent et à suivre son tra
 - Pour en commencer une, choisissez **Nouvelle session**. Elle démarre avec votre agent et vos permissions par défaut.
 - Pour en reprendre une, sélectionnez-la sous **Sessions**. Si la liste est longue, utilisez **Rechercher des sessions…**.
 
-Une conversation que vous ne voyez pas peut appartenir à un autre dossier ou à un autre worktree, ou être [archivée](#archive).
+Une conversation lancée dans ce dossier par une Mission ou depuis un autre appareil apparaît automatiquement dans la liste. Si elle manque, elle peut appartenir à un autre dossier ou à un autre worktree, ou être [archivée](#archive).
 
 ## Écrire et joindre {#drafts-attachments}
 

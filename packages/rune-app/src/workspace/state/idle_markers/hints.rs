@@ -342,6 +342,8 @@ pub(super) fn apply_hints_for_source(
         && s.screen
             .launcher()
             .is_some_and(|l| l.authentication_required);
+    #[cfg(target_arch = "wasm32")]
+    let source_auth_blocked = source_auth_blocked || crate::platform::pairing::required(s);
     let server = source.as_ref().and_then(super::authority::attested_backend);
     // Resolutions and moves can arrive after the originating tab has closed or without
     // reaching a parent that only inherited a subproject's pending request.
@@ -411,6 +413,18 @@ pub(super) fn apply_hints_for_source(
             continue;
         };
         let ws_id = ws_id.to_owned();
+        let catalogue_source = source.as_ref().filter(|conn| {
+            !hints.is_empty()
+                && !source_auth_blocked
+                && entry
+                    .binding
+                    .as_ref()
+                    .is_some_and(|b| super::authority::same_backend_authority(b, conn))
+        });
+        // The overflow marker has no workspace. It applies to every tab on this source.
+        if activity_overflowed && catalogue_source.is_some() {
+            entry.catalogue.schedule(now);
+        }
         for hint in hints.iter().filter(|h| h.workspace == ws_id) {
             if same_server
                 && matches!(
@@ -445,23 +459,23 @@ pub(super) fn apply_hints_for_source(
             let known_parent =
                 entry_knows_root(entry, index == active, s, &hint.session).then_some(None);
             match &hint.kind {
+                SessionActivityKind::RootCreated { .. } | SessionActivityKind::Forked => {
+                    if let Some(conn) = catalogue_source {
+                        entry.catalogue.created(
+                            s,
+                            index == active && is_launcher_source,
+                            conn,
+                            hint,
+                            now,
+                        );
+                    }
+                }
                 SessionActivityKind::ChildCreated {
                     parent_id,
                     title,
                     updated,
                 } => {
-                    #[cfg(target_arch = "wasm32")]
-                    let pairing_blocked = crate::platform::pairing::required(s);
-                    #[cfg(not(target_arch = "wasm32"))]
-                    let pairing_blocked = false;
-                    if !pairing_blocked
-                        && !source_auth_blocked
-                        && let Some(conn) = source.as_ref()
-                        && entry
-                            .binding
-                            .as_ref()
-                            .is_some_and(|b| super::authority::same_backend_authority(b, conn))
-                    {
+                    if let Some(conn) = catalogue_source {
                         conn.client.record_session_children(
                             &ws_id,
                             [codenomad_client::http::ChildSession {
@@ -481,18 +495,7 @@ pub(super) fn apply_hints_for_source(
                     }
                 }
                 SessionActivityKind::Renamed(title) => {
-                    #[cfg(target_arch = "wasm32")]
-                    let pairing_blocked = crate::platform::pairing::required(s);
-                    #[cfg(not(target_arch = "wasm32"))]
-                    let pairing_blocked = false;
-                    if !pairing_blocked
-                        && !source_auth_blocked
-                        && let Some(conn) = source.as_ref()
-                        && entry
-                            .binding
-                            .as_ref()
-                            .is_some_and(|b| super::authority::same_backend_authority(b, conn))
-                    {
+                    if let Some(conn) = catalogue_source {
                         conn.client
                             .rename_session_node(&ws_id, &hint.session, title);
                         if is_launcher_source
@@ -756,10 +759,14 @@ pub(super) fn apply_hints_for_source(
                         );
                     }
                 }
-                SessionActivityKind::Reconnect | SessionActivityKind::ActivityOverflow => {
+                SessionActivityKind::Reconnect { connected } => {
                     entry.invalidate_owned_directories();
                     entry.idle_markers.schedule_reconnect_hydration();
+                    if *connected && catalogue_source.is_some() {
+                        entry.catalogue.schedule(now);
+                    }
                 }
+                SessionActivityKind::ActivityOverflow => {} // Handled before the workspace filter.
                 SessionActivityKind::ResetWorkspace => {
                     entry.invalidate_owned_directories();
                     entry.idle_markers.reset_working_on_reconnect();

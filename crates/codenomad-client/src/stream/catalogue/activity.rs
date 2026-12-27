@@ -173,20 +173,14 @@ impl Signals {
                 };
                 (owner, SessionActivityKind::FormResolved(id.to_owned()))
             }
-            // A fork's event parentID identifies its source, not a session-tree parent.
-            Some("session.created") => {
+            Some("session.created" | "session.forked") => {
                 if event["location"].get("workspaceID").is_some() {
                     return false;
                 }
-                let Some(parent_id) = data["parentID"]
+                let Some(sid) = data["sessionID"]
                     .as_str()
-                    .filter(|pid| valid_id(pid) && !pid.starts_with("ses_cn_schedule_"))
+                    .filter(|id| valid_id(id) && !id.starts_with("ses_cn_schedule_"))
                 else {
-                    return false;
-                };
-                let Some(sid) = data["sessionID"].as_str().filter(|sid| {
-                    valid_id(sid) && !sid.starts_with("ses_cn_schedule_") && *sid != parent_id
-                }) else {
                     return false;
                 };
                 let title = data["title"]
@@ -198,14 +192,24 @@ impl Signals {
                     .or_else(|| data["time"]["created"].as_u64())
                     .or_else(|| event["created"].as_u64())
                     .unwrap_or(0);
-                (
-                    Some(sid),
+                // A fork names its source, but need not describe the copy.
+                let kind = if event["type"] == "session.forked" {
+                    SessionActivityKind::Forked
+                } else if data["parentID"].is_null() {
+                    SessionActivityKind::RootCreated { title, updated }
+                } else {
+                    let Some(parent_id) = data["parentID"].as_str().filter(|id| {
+                        valid_id(id) && !id.starts_with("ses_cn_schedule_") && *id != sid
+                    }) else {
+                        return false;
+                    };
                     SessionActivityKind::ChildCreated {
                         parent_id: parent_id.to_owned(),
                         title,
                         updated,
-                    },
-                )
+                    }
+                };
+                (Some(sid), kind)
             }
             Some("session.renamed") => {
                 if event["location"].get("workspaceID").is_some() {

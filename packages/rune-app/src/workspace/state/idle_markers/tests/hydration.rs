@@ -694,7 +694,7 @@ fn active_hydration_retains_continuation_cursor_across_calls_until_tail_complete
 }
 
 #[test]
-fn sse_child_created_and_renamed_update_children_only_for_authenticated_matching_connection() {
+fn live_session_rows_follow_only_the_authenticated_matching_connection() {
     use codenomad_client::stream::{SessionActivityHint, SessionActivityKind};
     use std::collections::VecDeque;
 
@@ -727,8 +727,26 @@ fn sse_child_created_and_renamed_update_children_only_for_authenticated_matching
         directory: Some("/repo".into()),
     };
 
-    // 1. Valid workspace + matching connection records live child and applies rename.
+    let root = |ws, sid| {
+        mk_hint(
+            ws,
+            sid,
+            SessionActivityKind::RootCreated {
+                title: "Mission".into(),
+                updated: 99,
+            },
+        )
+    };
+    // Both the click's reply and its event can insert the same session.
     let hints = VecDeque::from([
+        root("ws1", "ses_mission"),
+        mk_hint(
+            "ws1",
+            "ses_mission",
+            SessionActivityKind::Renamed("Reviewed".into()),
+        ),
+        root("ws1", "ses_mission"),
+        root("ws_other", "ses_wrong_project"),
         mk_hint(
             "ws1",
             "ses_child",
@@ -761,36 +779,62 @@ fn sse_child_created_and_renamed_update_children_only_for_authenticated_matching
     assert_eq!(children.len(), 1);
     assert_eq!(children[0].id, "ses_child");
     assert_eq!(children[0].title, "Explore updated");
+    let launcher = state.screen.launcher_mut().unwrap();
+    launcher.insert_created(crate::catalog::Session {
+        id: "ses_mission".into(),
+        title: "Mission".into(),
+    });
+    assert_eq!(
+        conn_a
+            .cached_session_directory(&project, "ses_mission")
+            .as_deref(),
+        Some("/repo")
+    );
+    assert_eq!(conn_a.cached_session_updated(&project, "ses_mission"), 99);
 
     // 2. authentication_required fences new child hints.
     state.screen.launcher_mut().unwrap().authentication_required = true;
-    let blocked_hints = VecDeque::from([mk_hint(
-        "ws1",
-        "ses_blocked_auth",
-        SessionActivityKind::ChildCreated {
-            parent_id: "ses_root".into(),
-            title: "Blocked".into(),
-            updated: 300,
-        },
-    )]);
+    let blocked_hints = VecDeque::from([
+        root("ws1", "ses_auth"),
+        mk_hint(
+            "ws1",
+            "ses_blocked_auth",
+            SessionActivityKind::ChildCreated {
+                parent_id: "ses_root".into(),
+                title: "Blocked".into(),
+                updated: 300,
+            },
+        ),
+    ]);
     super::super::hints::apply_hints(&mut ui, &mut state, 0, 1, blocked_hints, 2.0, true);
     assert_eq!(conn_a.session_children(&project, "ses_root").len(), 1);
 
     // 3. Mismatched connection binding fences new child hints.
     state.screen.launcher_mut().unwrap().authentication_required = false;
     state.screen.launcher_mut().unwrap().connection = Some(conn_b.clone());
-    let stale_conn_hints = VecDeque::from([mk_hint(
-        "ws1",
-        "ses_stale_conn",
-        SessionActivityKind::ChildCreated {
-            parent_id: "ses_root".into(),
-            title: "Stale".into(),
-            updated: 400,
-        },
-    )]);
+    let stale_conn_hints = VecDeque::from([
+        root("ws1", "ses_stale"),
+        mk_hint(
+            "ws1",
+            "ses_stale_conn",
+            SessionActivityKind::ChildCreated {
+                parent_id: "ses_root".into(),
+                title: "Stale".into(),
+                updated: 400,
+            },
+        ),
+    ]);
     super::super::hints::apply_hints(&mut ui, &mut state, 0, 1, stale_conn_hints, 3.0, true);
     assert!(conn_b.session_children(&project, "ses_root").is_empty());
     assert_eq!(conn_a.session_children(&project, "ses_root").len(), 1);
+    let launcher = state.screen.launcher().unwrap();
+    let rows: Vec<_> = launcher
+        .sessions
+        .iter()
+        .filter(|s| s.id.starts_with("ses_"))
+        .map(|s| (s.id.as_str(), s.title.as_str()))
+        .collect();
+    assert_eq!(rows, [("ses_mission", "Reviewed")]);
 }
 
 #[test]

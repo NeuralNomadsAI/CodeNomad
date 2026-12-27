@@ -7,7 +7,7 @@ A conversation is where you ask an agent for something and follow its work. It b
 - To start one, choose **New session**. It begins with your default agent and permissions.
 - To reopen one, select it under **Sessions**. If the list is long, use **Search sessions…**.
 
-A conversation you do not see may belong to another folder or worktree, or be [archived](#archive).
+When a Mission or another device starts a conversation in this folder, it appears in the list automatically. A missing conversation may belong to another folder or worktree, or be [archived](#archive).
 
 ## Write and attach {#drafts-attachments}
 

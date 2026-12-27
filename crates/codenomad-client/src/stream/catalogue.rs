@@ -57,6 +57,11 @@ pub enum SessionActivityKind {
         attempt: u32,
         details: RetryDetails,
     },
+    RootCreated {
+        title: String,
+        updated: u64,
+    },
+    Forked,
     ChildCreated {
         parent_id: String,
         title: String,
@@ -67,7 +72,9 @@ pub enum SessionActivityKind {
     Moved,
     Archived,
     Unarchived,
-    Reconnect,
+    Reconnect {
+        connected: bool,
+    },
     ActivityOverflow,
     ResetWorkspace,
 }
