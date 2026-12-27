@@ -99,11 +99,12 @@ fn file_offer(source: web_sys::File) -> Offer {
 
 /// The offers of pasted or dropped files, from the `File` behind each of Rune's handles.
 #[cfg(target_arch = "wasm32")]
-pub fn handle_offers(files: impl Iterator<Item = Option<wasm_bindgen::JsValue>>) -> Vec<Offer> {
+pub fn handle_offers(
+    files: impl Iterator<Item = Option<wasm_bindgen::JsValue>>,
+) -> impl Iterator<Item = Offer> {
     files
         .filter_map(|file| file?.dyn_into::<web_sys::File>().ok())
         .map(file_offer)
-        .collect()
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]

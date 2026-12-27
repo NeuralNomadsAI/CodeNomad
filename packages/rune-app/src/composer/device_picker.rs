@@ -34,7 +34,9 @@ pub(crate) fn pasted(
     #[cfg(target_arch = "wasm32")]
     if attaches_web_files(content) {
         let files = content.web_files().iter().map(|file| file.js_file());
-        return Some(Ok(platform_picker::handle_offers(files)));
+        return Some(Ok(platform_picker::handle_offers(files)
+            .take(MAX_FILES + 1)
+            .collect()));
     }
     if !content.text().trim().is_empty() {
         return None;
