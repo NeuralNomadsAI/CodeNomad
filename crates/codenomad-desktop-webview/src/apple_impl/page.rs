@@ -3,9 +3,25 @@ use super::PlatformWebView;
 use crate::{ViewKind, WebViewError};
 use block2::RcBlock;
 use objc2::{rc::Retained, runtime::AnyObject};
-use objc2_foundation::{MainThreadMarker, NSError, NSString, ns_string};
+use objc2_app_kit::{NSBitmapImageFileType, NSBitmapImageRep, NSImage};
+use objc2_foundation::{
+    MainThreadMarker, NSDataBase64EncodingOptions, NSDictionary, NSError, NSString, ns_string,
+};
 use objc2_web_kit::WKContentWorld;
 use std::cell::RefCell;
+
+fn screenshot(image: &NSImage) -> Option<String> {
+    // WebKit can return a representation AppKit's PNG encoder cannot use directly.
+    let tiff = image.TIFFRepresentation()?;
+    let bitmap = NSBitmapImageRep::imageRepWithData(&tiff)?;
+    // SAFETY: an empty property dictionary selects the default PNG encoder options.
+    let png = unsafe {
+        bitmap
+            .representationUsingType_properties(NSBitmapImageFileType::PNG, &NSDictionary::new())?
+    };
+    let data = png.base64EncodedStringWithOptions(NSDataBase64EncodingOptions::empty());
+    Some(format!(r#"{{"data":"{data}"}}"#))
+}
 
 impl PlatformWebView {
     pub(crate) fn page_op(
@@ -27,6 +43,22 @@ impl PlatformWebView {
             .webview
             .as_ref()
             .ok_or(WebViewError::RuntimeInitFailed)?;
+        if matches!(op, crate::PageOp::Screenshot) {
+            let callback = RefCell::new(Some(callback));
+            let capture = RcBlock::new(move |image: *mut NSImage, error: *mut NSError| {
+                let Some(callback) = callback.borrow_mut().take() else {
+                    return;
+                };
+                // SAFETY: WebKit keeps the image alive throughout the completion block.
+                let result = unsafe { image.as_ref() }
+                    .filter(|_| error.is_null())
+                    .and_then(screenshot);
+                callback(result.ok_or(WebViewError::RuntimeInitFailed));
+            });
+            // SAFETY: main-thread WKWebView. The default rect is the guest's own bounds.
+            unsafe { view.takeSnapshotWithConfiguration_completionHandler(None, &capture) };
+            return Ok(());
+        }
         let (script, callback) = if let crate::PageOp::History { capture } = op {
             // SAFETY: live main-thread WKWebView. Retain the items for identity comparison.
             let items = unsafe {

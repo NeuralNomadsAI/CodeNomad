@@ -18,7 +18,7 @@ Masaüstünde otomatik düğme ve aşağıdaki tablo en son kararlı CodeNomad s
 | Android 8.0 (API 26) veya sonrası | [İmzalı APK, arm64](release:rune-android-arm64) | Çalışan bir CodeNomad ana bilgisayarına bağlanan uzak istemci; bkz. [Mobil erişim](mobile.md#android-app). |
 | iPhone ve iPad | [En son sürüm](https://github.com/NeuralNomadsAI/CodeNomad/releases/latest) | İmzasız `CodeNomad-ios-<version>-unsigned.ipa`; bkz. [iPhone ve iPad’e kurulum](mobile.md#ios-app). |
 
-Masaüstü sürümleri yerel uygulamayı, `codenomad-rs` arka ucunu ve WebAssembly tarayıcı paketini birlikte içerir; uygulama içi güncellemeleri destekler ve Node.js veya npm gerektirmez. Ajanlar önizlemelerde web sayfalarını her sistemde açıp okuyabilir; [tıklama, yazma ve ekran görüntüsü alma](browser-sidecars.md#signins-automation) için Windows gerekir. Linux’ta gömülü önizlemeler X11 penceresi gerektirir; yerel Wayland pencereleri desteklenmez. [Platform ayrıntıları](install.md#desktop-downloads).
+Masaüstü sürümleri yerel uygulamayı, `codenomad-rs` sunucusunu ve WebAssembly tarayıcı paketini içerir. Uygulama içinden güncellenir, Node.js veya npm gerektirmez. Linux’ta gömülü önizleme için X11 veya XWayland penceresi gerekir. [Ajanların önizlemede yapabilecekleri](browser-sidecars.md#signins-automation) ve [platform ayrıntıları](install.md#desktop-downloads) bölümlerine bakın.
 
 ## Bağımsız Rust sunucusu {#standalone-server}
 

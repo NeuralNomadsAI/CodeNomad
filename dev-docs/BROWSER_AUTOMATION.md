@@ -138,6 +138,14 @@ before `insertText` in the field's own document. A focus change must leave
 the other field untouched. Rebuild the embedded reader with
 `bun scripts/build-webkit-read.ts` and run the [page programs](TEST_CONVENTIONS.md#diagnosing-a-chromium-preview-failure).
 
+`screenshot` takes a PNG of the guest viewport. WebView2 uses its page surface,
+[WebKitGTK](../crates/codenomad-desktop-webview/src/linux_impl/page.rs) the visible region of the page,
+and [WKWebView](../crates/codenomad-desktop-webview/src/apple_impl/page.rs) the view bounds.
+The [lease check](../packages/rune-app/src/preview/native_browser_bridge/poll.rs)
+must still match the tab, connection and document when the image arrives.
+Try two pages with different text and switch tabs while capturing one. Check
+the image for the requested page, without the toolbar, chat or other windows.
+
 For agent Back and Forward, `preview/native_browser_bridge/traversal.rs` captures the current entry and its immediate neighbour in the same view. WebKit targets that retained item directly; the toolbar uses WebKit's gesture-aware traversal. WebView2 waits for native `HistoryChanged` before reading back the CDP cursor, which can point to a pending navigation. Confirmation requires the captured pair in reverse order and the current native URL mapped to the observed logical address, including after a document load or `popstate` rewrite. Entry identities and native addresses stay inside the host.
 
 WebKit can move its cursor before the page cancels a traversal. Each preview registers `crates/codenomad-desktop-webview/src/webkit_history.js` at document start in every frame, keeping its isolated world alive through the view's user content controller. Within a document, confirmation also requires a fresh trusted `popstate` from the main frame or a same-origin child, counted in the same top document. A different document requires successful native load completion.

@@ -18,7 +18,7 @@ En escritorio, el botón automático y la tabla de abajo descargan la última ve
 | Android 8.0 (API 26) o posterior | [APK firmado, arm64](release:rune-android-arm64) | Cliente remoto para un anfitrión CodeNomad en ejecución; consulta [Acceso móvil](mobile.md#android-app). |
 | iPhone y iPad | [Última versión](https://github.com/NeuralNomadsAI/CodeNomad/releases/latest) | Archivo sin firmar `CodeNomad-ios-<version>-unsigned.ipa`; consulta [Instalar en iPhone y iPad](mobile.md#ios-app). |
 
-Las versiones de escritorio incluyen la aplicación nativa, el backend `codenomad-rs` y el paquete de navegador WebAssembly, con actualizaciones integradas y sin requerir Node.js ni npm. Los agentes pueden abrir y leer páginas web en las vistas previas en todos los sistemas; para [hacer clic, escribir y capturar la pantalla](browser-sidecars.md#signins-automation) se necesita Windows. En Linux, las vistas previas integradas requieren una ventana X11; las ventanas nativas de Wayland no son compatibles. [Detalles por plataforma](install.md#desktop-downloads).
+Las versiones de escritorio incluyen la aplicación nativa, el servidor `codenomad-rs` y el paquete WebAssembly para el navegador, con actualizaciones integradas y sin requerir Node.js ni npm. En Linux, la vista previa integrada necesita una ventana X11 o XWayland. Consulta [qué pueden hacer los agentes en la vista previa](browser-sidecars.md#signins-automation) y los [detalles por plataforma](install.md#desktop-downloads).
 
 ## Servidor Rust independiente {#standalone-server}
 

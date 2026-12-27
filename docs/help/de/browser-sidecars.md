@@ -52,13 +52,14 @@ Bitten Sie einen Agenten, Ihre App zu testen, zum Beispiel: „Öffne http://loc
 | --- | --- | --- |
 | Seiten öffnen und lesen, in Auswahllisten wählen | Ja | Ja |
 | Textfelder ausfüllen | Ja | Ja |
-| Klicken, Tasten drücken, scrollen, Screenshots machen | Ja | Nein |
+| Screenshot der Vorschau machen | Ja | Ja |
+| Klicken, Tasten drücken, scrollen | Ja | Nein |
 | Konsolen- und Netzwerkmeldungen lesen | Ja | Nein |
 | Dateien an ein Formular anhängen | Ja | Nein |
 | JavaScript ausführen | Ja, außer auf den eigenen Seiten eines entfernten Servers | Nein |
 
 - Ein Anhang stammt von dem Computer, auf dem OpenCode läuft: bis zu 8 Dateien und insgesamt 5 MiB, sofern die Berechtigung besteht, sie zu lesen.
-- Verweigert Windows eine Aktion in einer verborgenen Vorschau, blenden Sie die Vorschau ein und bitten Sie erneut.
+- Schlägt eine Aktion in einer ausgeblendeten Vorschau fehl, blenden Sie sie ein und prüfen Sie das Ergebnis vor dem nächsten Versuch.
 - Auf dem Desktop öffnen sich Pop-ups einer Website und zusätzliche Seiten eines Agenten in eigenen Fenstern, bis zu acht pro Unterhaltung. Bei einem Projekt auf einem anderen Server gilt das unter Windows auch für öffentliche Websites. Auf den eigenen Seiten dieses Servers kann eine Website ein Anmeldefenster öffnen, der Agent bleibt aber auf der Hauptseite. SideCars behalten eine einzige Ansicht.
 - Ein Agent verwendet die Vorschau des Tabs, aus dem Ihre letzte Nachricht kam. Sonst bevorzugt er die, die Sie gerade vor sich haben, dann die, die er bereits verwendet, dann die auf dem Computer, auf dem CodeNomad läuft.
 - Sie können eine Seite auf einem anderen Computer verlangen, etwa auf Ihrem PC, während Sie vom Telefon aus schreiben. Dort muss das Projekt in CodeNomad geöffnet sein. Die Seite öffnet sich dort in der Vorschau dieser Unterhaltung, ohne die angezeigte Unterhaltung zu wechseln.
