@@ -16,7 +16,8 @@ import android.window.OnBackInvokedDispatcher
  * - on-demand QR pairing scans via Rune's handle-based pick bridge without requesting camera
  *   permission at app startup;
  * - the microphone permission of [VoiceAudio];
- * - native [android.webkit.WebView] overlays for session Web Previews and SideCars;
+ * - native [android.webkit.WebView] overlays for session Web Previews and SideCars, and their
+ *   [PreviewFileChooser];
  * - distribution-specific update hooks from [DistributionActivity].
  */
 class CodeNomadActivity : DistributionActivity() {
@@ -137,6 +138,10 @@ class CodeNomadActivity : DistributionActivity() {
     @Suppress("DEPRECATION")
     @Deprecated("Matches RuneActivity.onActivityResult to stay free of AndroidX.")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (requestCode == PreviewFileChooser.REQUEST_CODE) {
+            webViewHost?.fileChooser?.onResult(resultCode, data)
+            return
+        }
         if (requestCode == REQUEST_CODE_QR_SCAN) {
             val requestId = pendingQrRequestId
             pendingQrRequestId = null
