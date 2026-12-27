@@ -41,6 +41,20 @@ async fn undo(gates: &Gates, frames: &Sender<Value>, boundary: Option<&str>) {
     frames.send(event).await.unwrap();
 }
 
+/// Waits until the application has handled a change: sending it proves nothing, and the
+/// conversation read before it already looks settled.
+async fn noted(rt: &mut Runtime<State>, start: Instant) {
+    pump_until(rt, start, "change not handled", |s| {
+        s.reader.as_ref().is_some_and(|r| r.history_changed)
+    })
+    .await;
+}
+
+fn shows(s: &State, id: &str) -> bool {
+    let rows = s.transcript_display.messages.visible(&s.messages);
+    rows.iter().any(|row| row.id == id)
+}
+
 async fn read_again(rt: &mut Runtime<State>, start: Instant) {
     run(rt, start, 2000, 0.0).await;
     pump_until(rt, start, "not read again", |s| {
@@ -101,8 +115,9 @@ fn a_place_read_after_the_history_changed_is_kept_without_any_row() {
                 UndoElsewhere => undo(&gates, &frames, Some("cold-34")).await,
                 Redo => {
                     undo(&gates, &frames, Some("cold-34")).await;
-                    run(&mut rt, start, 1500, 0.0).await;
+                    pump_until(&mut rt, start, "not undone", |s| !shows(s, "cold-35")).await;
                     undo(&gates, &frames, None).await;
+                    pump_until(&mut rt, start, "not redone", |s| shows(s, "cold-35")).await;
                 }
                 Committed => {
                     let data = json!({"sessionID": "ses-cold", "to": "cold-34"});
@@ -115,6 +130,7 @@ fn a_place_read_after_the_history_changed_is_kept_without_any_row() {
                     frames.send(pruned).await.unwrap();
                 }
             }
+            noted(&mut rt, start).await;
             read_again(&mut rt, start).await;
             let left = read_higher(&mut rt, start).await;
             // Closed while reading: nothing but what was recorded on the way.
@@ -162,6 +178,7 @@ fn a_change_during_the_read_after_an_undo_writes_no_row() {
             *gates.window.lock().unwrap() = Some(held);
             for boundary in [Some("cold-34"), second] {
                 undo(&gates, &frames, boundary).await;
+                noted(&mut rt, start).await;
                 run(&mut rt, start, 800, 0.0).await;
                 file_without_messages(&rt);
             }
@@ -195,6 +212,7 @@ fn a_place_on_a_message_undone_since_opens_at_the_end() {
         let (_release, held) = bounded::<()>(1);
         *gates.window.lock().unwrap() = Some(held);
         undo(&gates, &frames, Some("cold-10")).await;
+        noted(&mut rt, start).await;
         run(&mut rt, start, 800, 0.0).await;
         let disk = file_without_messages(&rt);
         assert!(String::from_utf8_lossy(&disk).contains(&left.0));
@@ -229,6 +247,7 @@ fn a_connection_lost_after_an_undo_does_not_stop_the_place_being_kept() {
         let start = Instant::now();
         choose(&mut rt, start, "ses-cold").await;
         undo(&gates, &frames, Some("cold-34")).await;
+        noted(&mut rt, start).await;
         read_again(&mut rt, start).await;
         for status in ["connecting", "connected"] {
             let frame = json!({"type": "instance.eventStatus", "instanceId": "owned",

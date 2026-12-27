@@ -242,8 +242,13 @@ async fn ux_fixture(
                             b"data: {\"type\":\"instance.eventStatus\",\"instanceId\":\"owned\",\"status\":\"connected\"}\n\n",
                         )
                         .await;
-                    while let Some(Ok(frame)) =
-                        codenomad_client::runtime::until_closed(&hold, incoming.recv()).await
+                    // A closed stream takes no frame: the server broadcasts, so none is lost there.
+                    while let Some(Some(Ok(frame))) = request
+                        .while_open(codenomad_client::runtime::until_closed(
+                            &hold,
+                            incoming.recv(),
+                        ))
+                        .await
                     {
                         if gates.down.load(std::sync::atomic::Ordering::SeqCst) {
                             return;
