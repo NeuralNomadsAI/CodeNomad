@@ -47,6 +47,7 @@
     "mobileDetail": "CodeNomad चलिरहेको कम्प्युटरसँग आफ्नो फोनको जोडी बनाउनुहोस्।"
   },
   "tour": {
+    "channel": "YouTube मा CodeNomad का भिडियोहरू हेर्नुहोस्",
     "label": "CodeNomad को आवाजविहीन भिडियो: मिसन, सन्देश फिल्टर, Git का परिवर्तन, वेब पूर्वावलोकन, सेटिङ र Android",
     "poster": "CodeNomad मा Trailcast परियोजनाको कुराकानी र मिसनका कार्यहरूको सूची"
   },

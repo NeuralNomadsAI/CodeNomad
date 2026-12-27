@@ -78,7 +78,8 @@ const fundingBlock = (chrome, channels) => `<ul class="funding">${channels.map((
 
 // The player works without scripts. Print uses the poster.
 function checkTour(html, chrome) {
-  assert.deepEqual(html.match(/<figure class="tour">[\s\S]*?<\/figure>/g), [`<figure class="tour"><video muted loop playsinline controls preload="none" width="1280" height="720" poster="../assets/media/codenomad-tour-poster.jpg" aria-label="${escapeHtml(chrome.tour.label)}"><source src="../assets/media/codenomad-tour.mp4" type="video/mp4"></video><img src="../assets/media/codenomad-tour-poster.jpg" alt="${escapeHtml(chrome.tour.poster)}" width="1280" height="720"></figure>`])
+  const caption = `<figcaption><a href="https://www.youtube.com/channel/UCVl2WsyVytFnRpUIbG42kUQ">${escapeHtml(chrome.tour.channel)}</a></figcaption>`
+  assert.deepEqual(html.match(/<figure class="tour">[\s\S]*?<\/figure>/g), [`<figure class="tour"><video muted loop playsinline controls preload="none" width="1280" height="720" poster="../assets/media/codenomad-tour-poster.jpg" aria-label="${escapeHtml(chrome.tour.label)}"><source src="../assets/media/codenomad-tour.mp4" type="video/mp4"></video><img src="../assets/media/codenomad-tour-poster.jpg" alt="${escapeHtml(chrome.tour.poster)}" width="1280" height="720">${caption}</figure>`])
 }
 
 // Runs the real help-search.js on a built index with just enough DOM to type a query and read its results.

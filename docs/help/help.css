@@ -105,6 +105,7 @@ article .funding { list-style: none; padding: 0; margin-block: 24px; display: fl
 .tour { margin-block: 24px 32px; }
 .tour video, article .tour img { display: block; inline-size: 100%; block-size: auto; aspect-ratio: 16 / 9; margin: 0; border: 1px solid var(--line-strong); background: var(--surface-inset); object-fit: contain; }
 article .tour img { display: none; }
+.tour figcaption a { display: inline-block; padding-block: 10px; }
 
 @media (max-width: 1150px) {
   .layout { grid-template-columns: 210px minmax(0, 760px); gap: 20px 32px; }

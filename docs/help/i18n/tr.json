@@ -47,6 +47,7 @@
     "mobileDetail": "Telefonunuzu CodeNomad'ı çalıştıran bilgisayarla eşleştirin."
   },
   "tour": {
+    "channel": "CodeNomad videolarını YouTube’da izle",
     "label": "Sessiz CodeNomad tanıtımı: Görevler, mesaj filtreleri, Git değişiklikleri, web önizlemesi, ayarlar ve Android",
     "poster": "CodeNomad'da Trailcast projesindeki bir konuşma ve Görevin adımları"
   },
