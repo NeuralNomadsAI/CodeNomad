@@ -12,7 +12,6 @@ import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.view.WindowInsets
 import android.view.WindowManager
 import android.webkit.WebView
-import android.webkit.WebViewClient
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -105,7 +104,7 @@ internal class PreviewPopup(
         if (!rendererGone) {
             view.stopLoading()
             view.webChromeClient = null
-            view.webViewClient = WebViewClient()
+            view.webViewClient = PageClient {}
             view.setDownloadListener(null)
             view.onPause()
             view.loadUrl("about:blank")

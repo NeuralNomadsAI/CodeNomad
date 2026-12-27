@@ -12,7 +12,7 @@ import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 
 // Android terminates the app unless every view sharing the lost renderer handles its loss.
-internal abstract class PageClient(private val lost: () -> Unit) : WebViewClient() {
+internal open class PageClient(private val lost: () -> Unit) : WebViewClient() {
     final override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
         lost()
         return true

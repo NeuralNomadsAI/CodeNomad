@@ -23,7 +23,6 @@ import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
-import android.webkit.WebViewClient
 import android.widget.FrameLayout
 import androidx.webkit.ProfileStore
 import androidx.webkit.WebViewCompat
@@ -826,7 +825,7 @@ internal class WebViewHost(
             if (!rendererGone) {
                 current.stopLoading()
                 current.webChromeClient = null
-                current.webViewClient = WebViewClient()
+                current.webViewClient = PageClient {}
                 current.setDownloadListener(null)
                 current.onPause()
             }
