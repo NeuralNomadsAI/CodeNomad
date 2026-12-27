@@ -37,6 +37,7 @@ pub fn start(s: &mut crate::State, bootstrap: bool) {
         false,
         None,
         None,
+        |_| {},
     );
 }
 
@@ -52,6 +53,26 @@ pub(crate) fn start_bound_at(
     placement: Option<HistoryFence>,
     initial_window: Option<InitialWindow>,
 ) {
+    start_bound_prepared(
+        s,
+        backend,
+        anchor,
+        same_checkout,
+        placement,
+        initial_window,
+        |_| {},
+    );
+}
+
+pub(crate) fn start_bound_prepared<R>(
+    s: &mut crate::State,
+    backend: crate::backend::Backend,
+    anchor: Option<String>,
+    same_checkout: bool,
+    placement: Option<HistoryFence>,
+    initial_window: Option<InitialWindow>,
+    prepare: impl FnOnce(&mut crate::State) -> R,
+) -> R {
     launch(
         s,
         Startup::Bound(backend),
@@ -59,21 +80,23 @@ pub(crate) fn start_bound_at(
         same_checkout,
         placement,
         initial_window,
-    );
+        prepare,
+    )
 }
 enum Startup {
     Configured { bootstrap: bool },
     Bound(crate::backend::Backend),
 }
 
-fn launch(
+fn launch<R>(
     s: &mut crate::State,
     startup: Startup,
     anchor: Option<String>,
     same_checkout: bool,
     placement: Option<HistoryFence>,
     initial_window: Option<InitialWindow>,
-) {
+    prepare: impl FnOnce(&mut crate::State) -> R,
+) -> R {
     s.status_services.hide_goal();
     let goal_drain = s.goal_read_drain.clone();
     s.status_usage.attach();
@@ -143,6 +166,7 @@ fn launch(
             }
         }
     };
+    let prepared = prepare(s);
     let wake = s.wake.clone();
     let target_backend = match &startup {
         Startup::Bound(backend) => Some(backend),
@@ -175,6 +199,7 @@ fn launch(
             }
         }
     });
+    prepared
 }
 
 #[cfg(all(feature = "test-support", not(target_arch = "wasm32")))]
