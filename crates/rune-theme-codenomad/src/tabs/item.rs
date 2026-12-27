@@ -289,8 +289,8 @@ pub(super) fn tab_with_interaction<S: 'static>(
         )
         .border_layout()
         .on_press(move |s: &mut S, tx: &mut rune::Tx| action(s, &id, tx))
-        .role("group")
-        .label(tab.title)
+        // A tablist owns only tabs: the close button is announced beside it.
+        .role("none")
         .child(
             rune_kit::headless::tab_strip::aria_tab(select_button, index, count, selected, true)
                 .tab_index(if skip_tab { -1 } else { 0 }),
@@ -325,10 +325,17 @@ pub(super) fn tab_with_interaction<S: 'static>(
         let label = catalogue::message(locale, "instanceTab.actions.close.ariaLabel").unwrap();
         let id = tab.id.to_owned();
         let close_key = format!("c-{}", tab.id);
+        // Its name is the same on every tab: the description says which one, then the shortcut.
+        let which = if close_help == label {
+            tab.title.to_owned()
+        } else {
+            format!("{}, {close_help}", tab.title)
+        };
         let mut close_button =
             close_button(CloseKind::ProjectTab, label, move |s, tx| close(s, &id, tx))
                 .key(close_key)
                 .help(close_help)
+                .description(which)
                 .tab_index(if skip_tab { -1 } else { 0 });
         if let Some(wiring) = drag.as_ref() {
             close_button = close_button.drawn_rect_into(&wiring.close_rect);

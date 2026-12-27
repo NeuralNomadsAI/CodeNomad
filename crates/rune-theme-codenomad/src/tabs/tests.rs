@@ -100,13 +100,13 @@ fn web_mirror_keeps_tabs_selected_state_and_sibling_closes() {
             .any(|e| e["t"] == "Beta" && e["n"] == serde_json::json!([2, 2]))
     );
     let close = catalogue::message("fr", "instanceTab.actions.close.ariaLabel").unwrap();
-    assert_eq!(
-        items
-            .iter()
-            .filter(|e| e["k"] == "button" && e["t"] == close)
-            .count(),
-        2
-    );
+    let closes: Vec<_> = items
+        .iter()
+        .filter(|e| e["k"] == "button" && e["t"] == close)
+        .map(|e| e["d"].as_str().unwrap_or_default())
+        .collect();
+    assert_eq!(closes.len(), 2);
+    assert!(closes[0].starts_with("Alpha") && closes[1].starts_with("Beta"));
 }
 #[test]
 fn keyboard_arrows_select_tabs_and_close_remains_a_tab_stop() {

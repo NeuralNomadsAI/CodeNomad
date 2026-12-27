@@ -112,9 +112,9 @@ fn warm_session_switch_paints_frame_zero_synchronously_preserves_scroll_and_reco
             rt.find("pending-composer-shell").is_some(),
             "composer chrome must remain painted during warm Frame 0"
         );
-        let frame0_a11y = rt.accessibility_json().to_string();
+        let frame0 = super::texts(&rt);
         assert!(
-            frame0_a11y.contains("warm user turn") || frame0_a11y.contains("warm assistant reply"),
+            frame0.contains("warm user turn") || frame0.contains("warm assistant reply"),
             "warm session hydrated messages must paint synchronously on Frame 0"
         );
         assert_eq!(
@@ -271,9 +271,9 @@ fn warm_preview_frame_zero_isolates_usage_reading_and_inert_controls() {
             before_expanded,
             "Frame-0 warm preview history must be inert so clicks never mutate departing Display state"
         );
-        let a11y = rt.accessibility_json().to_string();
+        let shown = super::texts(&rt);
         assert!(
-            !a11y.contains("42.50") && !a11y.contains("99,999") && !a11y.contains("99999"),
+            !shown.contains("42.50") && !shown.contains("99,999") && !shown.contains("99999"),
             "Frame-0 warm preview must not leak departing session token/cost figures"
         );
         // 2. Preview renders static file chip (no live download button targeting departing backend).

@@ -599,6 +599,7 @@ fn pinned_visual_api_manifest_is_complete() {
         "reveal_caret_into",
         "freeze_while_selected",
         "retained",
+        "retained_erased",
         "large_content_spec",
         "aria_disabled_pressable",
         "lang",
@@ -643,6 +644,18 @@ fn pinned_visual_api_manifest_is_complete() {
         "modal_exempt",
         "indent_with_tab",
         "writing_tools",
+        "modal_primary_repost",
+        "claims_menu_keys",
+        "modal_accessory",
+        "keeps_press_from_within",
+        "claims_drag_axis_ratio",
+        "maintain_visible_content_position",
+        "set_maintain_visible_content_position",
+        "chain_scroll_offset_state",
+        "chain_scroll_offset_handler",
+        "scroll_keep_under_reduced_motion",
+        "set_scroll_keep_under_reduced_motion",
+        "word_at",
     ];
     fn collect(root: &std::path::Path, files: &mut Vec<std::path::PathBuf>) {
         for entry in std::fs::read_dir(root).unwrap() {
