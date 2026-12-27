@@ -558,7 +558,10 @@ try {
     const log = await readFile(reader.stderrPath, 'utf8')
     return Number(log.match(/iOS inspect socket listening on tcp:\/\/127\.0\.0\.1:(\d+)/)?.[1])
   })
-  await exerciseHtmlReader(port, name => capture(reader.pid, path.join(SHOTS_DIR, `${name}.png`)))
+  await exerciseHtmlReader(port, name => capture(
+    reader.pid, path.join(SHOTS_DIR, `${name}.png`),
+    name === 'html-rendered' ? path.join(SHOTS_DIR, 'html-source.png') : chatDarkPath,
+  ))
   await terminateApp(reader.pid)
   activePid = null
   console.log('[ios-e2e] all stages passed')

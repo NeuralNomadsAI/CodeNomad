@@ -50,6 +50,8 @@ pub(crate) struct Host {
     #[cfg(not(target_arch = "wasm32"))]
     ready: bool,
     #[cfg(not(target_arch = "wasm32"))]
+    recovering: bool,
+    #[cfg(not(target_arch = "wasm32"))]
     in_floating_window: bool,
     #[cfg(not(target_arch = "wasm32"))]
     last_geometry: Option<Geometry>,
@@ -154,6 +156,7 @@ impl Host {
         #[cfg(not(target_arch = "wasm32"))]
         {
             self.ready = false;
+            self.recovering = false;
             self.in_floating_window = false;
             self.last_geometry = None;
             if let Some(mut view) = self.view.take() {
@@ -275,6 +278,8 @@ pub(crate) fn sync(s: &mut State, tx: &mut Tx) -> bool {
             // A late navigation or failure belongs only to the draft that started it.
             s.html_preview.close_inner();
             s.html_preview.viewport = viewport;
+        }
+        if s.html_preview.view.is_none() {
             #[cfg(mobile)]
             if !visible {
                 return false;
@@ -315,13 +320,17 @@ pub(crate) fn sync(s: &mut State, tx: &mut Tx) -> bool {
                     s.html_preview.ready = true;
                     changed = true;
                 }
-                WebViewEvent::OfflineHtmlLost => {
-                    s.html_preview.close_inner();
-                    s.html_preview.viewport = viewport;
+                // Keep the key across recovery: a page can crash on every load.
+                WebViewEvent::OfflineHtmlLost if !s.html_preview.recovering => {
+                    s.html_preview.view = None;
+                    s.html_preview.ready = false;
+                    s.html_preview.recovering = true;
                     tx.instant();
                     return true;
                 }
-                WebViewEvent::NavigationBlocked | WebViewEvent::InitFailed(_) => {
+                WebViewEvent::OfflineHtmlLost
+                | WebViewEvent::NavigationBlocked
+                | WebViewEvent::InitFailed(_) => {
                     fallback_to_source(s, tx);
                     return true;
                 }
