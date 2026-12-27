@@ -48,11 +48,11 @@ Bitten Sie einen Agenten, Ihre App zu testen, zum Beispiel: „Öffne http://loc
 | Klicken, tippen, Screenshots machen | Ja | Nein |
 | Konsolen- und Netzwerkmeldungen lesen | Ja | Nein |
 | Dateien an ein Formular anhängen | Ja | Nein |
-| JavaScript ausführen | Ja, außer in entfernten Vorschauen | Nein |
+| JavaScript ausführen | Ja, außer auf den eigenen Seiten eines entfernten Servers | Nein |
 
 - Ein Anhang stammt von dem Computer, auf dem OpenCode läuft: bis zu 8 Dateien und insgesamt 5 MiB, sofern die Berechtigung besteht, sie zu lesen.
 - Verweigert Windows eine Aktion in einer verborgenen Vorschau, blenden Sie die Vorschau ein und bitten Sie erneut.
-- Auf dem Desktop öffnen sich Pop-ups einer Website und zusätzliche Seiten eines Agenten in eigenen Fenstern, bis zu acht pro Unterhaltung. Unter Windows können Websites auch in einer entfernten Vorschau ein Anmeldefenster öffnen. Der Agent bleibt dort auf der Hauptseite. SideCars behalten eine einzige Ansicht.
+- Auf dem Desktop öffnen sich Pop-ups einer Website und zusätzliche Seiten eines Agenten in eigenen Fenstern, bis zu acht pro Unterhaltung. Bei einem Projekt auf einem anderen Server gilt das unter Windows auch für öffentliche Websites. Auf den eigenen Seiten dieses Servers kann eine Website ein Anmeldefenster öffnen, der Agent bleibt aber auf der Hauptseite. SideCars behalten eine einzige Ansicht.
 - Ein Agent verwendet die Vorschau des Tabs, aus dem Ihre letzte Nachricht kam. Sonst bevorzugt er die, die Sie gerade vor sich haben, dann die, die er bereits verwendet, dann die auf dem Computer, auf dem CodeNomad läuft.
 
 ## Ein SideCar registrieren {#register-sidecar}

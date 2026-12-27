@@ -48,11 +48,11 @@ Ask an agent to test your app, for example: "Open http://localhost:3000 and chec
 | Click, type, take screenshots | Yes | No |
 | Read console and network messages | Yes | No |
 | Attach files to a form | Yes | No |
-| Run JavaScript | Yes, except on remote previews | No |
+| Run JavaScript | Yes, except on another server's own pages | No |
 
 - An attachment comes from the computer running OpenCode: up to 8 files and 5 MiB in total, with permission to read them.
 - If Windows refuses an action on a hidden preview, show the preview and ask again.
-- On desktop, site popups and extra pages opened by an agent get their own windows, up to eight per conversation. On Windows, sites can also open a sign-in window in a remote preview. The agent stays on the main page there. SideCars stay in one view.
+- On desktop, site popups and extra pages opened by an agent get their own windows, up to eight per conversation. In a project on another server, this also holds for public sites on Windows. On that server's own pages, a site can open a sign-in window, but the agent stays on the main page. SideCars stay in one view.
 - An agent uses the preview of the tab your last message came from. Otherwise it prefers the one in front of you, then the one it already uses, then the one on the computer running CodeNomad.
 
 ## Register a SideCar {#register-sidecar}

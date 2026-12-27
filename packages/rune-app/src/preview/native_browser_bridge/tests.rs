@@ -157,7 +157,7 @@ fn parked_host_with_close_counter(
     closes
 }
 
-fn connected_project_state() -> (State, Backend, String) {
+pub(super) fn connected_project_state() -> (State, Backend, String) {
     let mut s = crate::init();
     let mut l = crate::launcher::Launcher::fixture();
     l.set_fixture_host(crate::platform::LocalHost::fixture(|| {

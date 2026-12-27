@@ -471,7 +471,7 @@ impl PlatformWebView {
     pub(crate) fn supports_popups(&self) -> bool {
         self.inner
             .try_borrow()
-            .is_ok_and(|g| !g.is_disposed() && !g.restricted && g.site_popups())
+            .is_ok_and(|g| !g.is_disposed() && g.site_popups())
     }
 
     pub(crate) fn open_popup(&self, url: &str, focus: bool) -> Result<Self, WebViewError> {

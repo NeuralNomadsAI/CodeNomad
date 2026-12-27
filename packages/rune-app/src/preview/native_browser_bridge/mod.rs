@@ -1,4 +1,6 @@
 //! Hold-channel commands for Rune's native previews, each for the page of its hold's tab.
+#[cfg(test)]
+mod direct_tests;
 mod dispatch;
 mod document;
 mod poll;
@@ -468,11 +470,12 @@ fn route(
             return Err("Browser preview target changed");
         };
         if registration != host.document().registration {
-            if host.document().site.is_some() {
+            if host.document().is_proxied() {
                 return Err("Browser preview target changed");
             }
             return host
                 .popup(registration)
+                .filter(|child| !child.document().user_only)
                 .map(|_| {
                     (
                         backend,

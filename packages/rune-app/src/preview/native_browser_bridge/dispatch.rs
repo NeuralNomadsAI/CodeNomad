@@ -313,17 +313,24 @@ pub(super) fn dispatch_step(s: &mut State, tx: &mut Tx, bridge: &mut Bridge, ste
 
 fn describe(host: &PlatformHost) -> serde_json::Value {
     let doc = host.document();
-    let title: String = host
-        .webview()
-        .and_then(|v| v.title())
-        .unwrap_or_default()
-        .chars()
-        .take(2_048)
-        .collect();
+    let title = host.webview().and_then(|v| v.title()).unwrap_or_default();
+    let title: String = doc.text(&title).chars().take(2_048).collect();
     let url: String = doc.url.chars().take(16_384).collect();
     json!({"available":true, "target":doc.witness(), "registration":doc.registration,
         "loading":doc.loading, "url":url, "title":title, "canGoBack":doc.history.back, "canGoForward":doc.history.forward,
-        "fileUpload":cfg!(target_os = "windows"), "proxied":doc.site.is_some()})
+        "fileUpload":cfg!(target_os = "windows"), "remote":doc.site.is_some(), "proxied":doc.is_proxied()})
+}
+
+/// A child window the agent may list.
+pub(super) fn listed(doc: &Document) -> bool {
+    doc.ready
+        && !doc.user_only
+        && !doc.off_site
+        && !doc.is_proxied()
+        && !doc.registration.is_empty()
+        && (doc.url.is_empty()
+            || doc.url.eq_ignore_ascii_case("about:blank")
+            || previews::is_allowed_url(&doc.url))
 }
 
 pub(super) fn dispatch(s: &mut State, tx: &mut Tx, bridge: &mut Bridge, request: Request) -> bool {
@@ -351,7 +358,7 @@ pub(super) fn dispatch(s: &mut State, tx: &mut Tx, bridge: &mut Bridge, request:
             value["owns"] = json!(true);
             value["hasPreview"] = json!(true);
             value["activePreview"] = json!(active);
-            if doc.site.is_none()
+            if !doc.is_proxied()
                 && !matches!(view, View::Popup { .. })
                 && host.webview().is_some_and(EmbeddedWebView::supports_popups)
             {
@@ -359,16 +366,7 @@ pub(super) fn dispatch(s: &mut State, tx: &mut Tx, bridge: &mut Bridge, request:
                 value["popups"] = host
                     .popups
                     .iter()
-                    .filter(|p| {
-                        let doc = p.document();
-                        doc.ready
-                            && !doc.off_site
-                            && doc.site.is_none()
-                            && !doc.registration.is_empty()
-                            && (doc.url.is_empty()
-                                || doc.url.eq_ignore_ascii_case("about:blank")
-                                || previews::is_allowed_url(&doc.url))
-                    })
+                    .filter(|p| listed(p.document()))
                     .map(describe)
                     .collect::<Vec<_>>()
                     .into();
@@ -393,7 +391,7 @@ pub(super) fn dispatch(s: &mut State, tx: &mut Tx, bridge: &mut Bridge, request:
             work.flight.is_some() || work.lease.is_some()
         };
         if !current
-            || doc.site.is_some()
+            || doc.is_proxied()
             || !doc.ready
             || doc.off_site
             || request.params["target"] != doc.witness()
@@ -622,6 +620,7 @@ fn popup_action(
         return true;
     }
     let floating = view == View::Floating;
+    let wake = s.wake.clone();
     let Some(root) = platform_mut(s, &view, &page) else {
         request.answer(Err("Browser preview target changed".into()));
         return false;
@@ -641,10 +640,11 @@ fn popup_action(
         return false;
     };
     let focus = command["focus"].as_bool().unwrap_or(true);
+    let document = root.document().child();
     let Some(registration) = root
         .webview()
         .and_then(|v| v.open_popup(&url, focus).ok())
-        .and_then(|v| root.push_popup(v))
+        .and_then(|v| root.push_popup(v, document))
     else {
         request.answer(Err("Cannot open a child browser window".into()));
         return false;
@@ -653,7 +653,7 @@ fn popup_action(
         request.answer(Err("Cannot open a child browser window".into()));
         return false;
     };
-    child.poll_events();
+    child.poll_child(&wake);
     let witness = child.document().witness();
     request.params["target"] = json!(witness);
     let flight = Navigation {
