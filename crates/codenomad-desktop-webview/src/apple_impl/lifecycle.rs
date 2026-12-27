@@ -88,6 +88,8 @@ impl PlatformWebView {
             #[cfg(target_os = "ios")]
             shows_page: false,
             #[cfg(target_os = "ios")]
+            requested_url: config.initial_url.clone(),
+            #[cfg(target_os = "ios")]
             dialog: None,
             #[cfg(target_os = "ios")]
             seeded_cookies: (config.kind == ViewKind::SideCar)
@@ -342,6 +344,23 @@ impl PlatformWebView {
         if let Ok(mut guard) = self.inner.try_borrow_mut() {
             guard.last_visible = Some(visible);
         }
+        #[cfg(target_os = "ios")]
+        if !visible {
+            self.dismiss_dialog();
+        }
+    }
+
+    /// The page's dialog sits above the application, not inside the view.
+    #[cfg(target_os = "ios")]
+    fn dismiss_dialog(&self) {
+        let dialog = self
+            .inner
+            .try_borrow_mut()
+            .ok()
+            .and_then(|mut guard| guard.dialog.take());
+        if let Some(dialog) = dialog.and_then(|dialog| dialog.load()) {
+            super::ios::dismiss(&dialog);
+        }
     }
 
     #[cfg(target_os = "macos")]
@@ -431,21 +450,16 @@ impl PlatformWebView {
         }
         #[cfg(target_os = "ios")]
         {
-            let (cookies, dialog) = self
+            let cookies = self
                 .inner
                 .try_borrow_mut()
                 .map(|mut guard| {
                     guard.disposed = true;
                     guard.pending_initial_url = None;
-                    (
-                        std::mem::take(&mut guard.seeded_cookies),
-                        guard.dialog.take(),
-                    )
+                    std::mem::take(&mut guard.seeded_cookies)
                 })
                 .unwrap_or_default();
-            if let Some(dialog) = dialog.and_then(|dialog| dialog.load()) {
-                super::ios::dismiss(&dialog);
-            }
+            self.dismiss_dialog();
             if !cookies.is_empty()
                 && let Some(webview) = &self.webview
             {

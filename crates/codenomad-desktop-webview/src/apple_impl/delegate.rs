@@ -269,6 +269,9 @@ define_class!(
             #[cfg(target_os = "ios")]
             if let Ok(mut guard) = inner_rc.try_borrow_mut() {
                 guard.shows_page = true;
+                if let Some(url) = &url {
+                    guard.requested_url.clone_from(url);
+                }
             }
             #[cfg(target_os = "macos")]
             if self.ivars().is_popup

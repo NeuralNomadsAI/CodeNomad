@@ -53,6 +53,9 @@ struct Inner {
     /// A page is on screen: `WKWebView` paints nothing when a load fails.
     #[cfg(target_os = "ios")]
     shows_page: bool,
+    /// What a reload loads again while no page is on screen.
+    #[cfg(target_os = "ios")]
+    requested_url: String,
     /// The page dialog last shown, to take off screen with the view.
     #[cfg(target_os = "ios")]
     dialog: Option<objc2::rc::Weak<objc2::runtime::AnyObject>>,
@@ -148,6 +151,8 @@ impl PlatformWebView {
                 return Err(WebViewError::InvalidUrl);
             }
             guard.current_origin = extract_origin(url);
+            #[cfg(target_os = "ios")]
+            url.clone_into(&mut guard.requested_url);
             if guard.cookies_pending > 0 {
                 guard.pending_initial_url = Some(url.to_owned());
                 true
@@ -202,6 +207,20 @@ impl PlatformWebView {
     }
 
     pub(crate) fn reload(&mut self) {
+        // `WKWebView` has nothing to reload until it has committed a page.
+        #[cfg(target_os = "ios")]
+        {
+            let pending = self
+                .inner
+                .try_borrow()
+                .ok()
+                .filter(|guard| !guard.shows_page)
+                .map(|guard| guard.requested_url.clone());
+            if let Some(url) = pending {
+                let _ = self.navigate(&url);
+                return;
+            }
+        }
         if let Some(webview) = self.webview.clone() {
             // SAFETY: live main-thread `WKWebView`; no RefCell borrow held.
             unsafe {
