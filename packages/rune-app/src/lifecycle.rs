@@ -42,6 +42,8 @@ pub(crate) fn close_previews(s: &mut crate::State) {
 }
 
 pub(crate) fn run_app() {
+    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+    layout::fix_control_sizes();
     platform::titlebar::run(
         AppSpec {
             setup: Some(setup),

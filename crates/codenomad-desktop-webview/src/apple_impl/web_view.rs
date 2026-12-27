@@ -35,6 +35,14 @@ impl WKWebView {
         #[unsafe(method_family = none)]
         pub(super) unsafe fn configuration(&self) -> Retained<WKWebViewConfiguration>;
 
+        #[unsafe(method(loadHTMLString:baseURL:))]
+        #[unsafe(method_family = none)]
+        pub(super) unsafe fn loadHTMLString_baseURL(
+            &self,
+            html: &NSString,
+            base_url: Option<&NSURL>,
+        ) -> Option<Retained<WKNavigation>>;
+
         #[unsafe(method(URL))]
         #[unsafe(method_family = none)]
         pub(super) unsafe fn URL(&self) -> Option<Retained<NSURL>>;

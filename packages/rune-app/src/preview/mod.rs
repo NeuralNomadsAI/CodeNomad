@@ -22,7 +22,7 @@ pub(crate) mod detached;
 mod history;
 mod host_common;
 #[cfg(any(target_os = "android", target_os = "ios"))]
-mod mobile;
+pub(crate) mod mobile;
 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 pub(crate) mod native;
 #[cfg(not(target_arch = "wasm32"))]
@@ -324,9 +324,7 @@ pub(crate) fn needs_backend_proxy(backend: &Backend) -> bool {
     }
     #[cfg(not(target_arch = "wasm32"))]
     {
-        backend.client.relayed()
-            || backend.client.pinned_transport()
-            || !codenomad_client::http::is_loopback_http_url(&backend.base)
+        codenomad_client::native_browser::remote(backend)
     }
 }
 

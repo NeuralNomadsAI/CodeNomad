@@ -6,7 +6,7 @@ Web uygulamanızı konuşmanın yanında görün, ajanlara test ettirin ve kendi
 
 1. Konuşmanın başlığında **Web önizlemesini aç** seçeneğini seçin.
 2. **Önizleme URL'si** alanına bir `http` veya `https` adresi girin, sonra **Git** seçeneğini seçin.
-3. Konuşmaya dönmek için **Önizlemeyi kapat** seçeneğini seçin. Aynı adresi yeniden yüklemek için tekrar açın.
+3. Bir bağlantı veya düğme aynı önizlemede başka bir sayfa açarsa önceki sayfaya dönmek için **Geri** seçeneğini kullanın. **Önizlemeyi kapat** sizi konuşmaya döndürür. Önizlemeyi tekrar açtığınızda aynı adres yeniden yüklenir.
 
 Masaüstü uygulamasında **Kayan pencere** ve **Konuşmaya yerleştir** aynı sayfayı yeniden yüklemeden taşır. Pencereyi kapattığınızda önizleme de kapanır. Sayfayı yeniden yüklemeden veya önizlemeyi ya da sekmesini kapatmadan önce göndermediğiniz bilgileri kaydedin.
 
@@ -35,9 +35,9 @@ Masaüstü uygulamasında mobil boyutlarda sayfa bir telefonda açıldığını 
 
 ### Ayrıntılar ve sınırlar {#preview-details}
 
-- Başka bir sunucudaki proje için `localhost` o sunucu demektir. Orada service worker'lar kapalıdır.
+- Başka bir sunucudaki proje için `localhost`, bağlantı noktası yönlendirilse bile o sunucuyu gösterir. Orada service worker'lar kapalıdır.
 - Bilgisayarda, Android’de, iPhone ve iPad’de herkese açık siteler doğrudan cihazınızda yüklenir. Başka bir siteye geçtiğinizde adres çubuğu güncellenir.
-- Android, iPhone ve iPad’de bir sitenin oturum açma penceresi her seferinde tek olarak tam ekran açılır ve sayfaya yanıt verebilir. Dönmek için kapatın. Yeni sekme isteyen olağan bağlantılar önizlemede kalır.
+- Android, iPhone ve iPad’de bir sitenin oturum açma penceresi her seferinde tek olarak tam ekran açılır ve sayfaya yanıt verebilir. Dönmek için kapatın. Çubuğunda sitenin adresi, projenizin sayfalarında ise projenin kendi adresi görünür. Yeni sekme isteyen olağan bağlantılar önizlemede kalır.
 - Masaüstü uygulamasında önizlemeler, oturum açmaları ve site depolamasını projeler ve konuşmalar arasında paylaşır. Birinde bir siteden çıkış yapmak diğerlerinde de çıkış yaptırır.
 - Başka bir cihazda önizleme düğmesi, varsa, sunucunun bilgisayarındaki CodeNomad uygulamasının bu konuşma için gösterdiği sayfayı açar. Sayfa ayrı yüklenir: bir tarafta yazdığınız diğerinde görünmez ve oturumlar onunla gelmez.
 - Kullanıcı adı veya parola içeren adresler reddedilir. Kamera, mikrofon, konum ve bildirimler engellenir. Masaüstü indirmeleri, dosyaların üzerine yazmadan İndirilenler klasörünüze gider.

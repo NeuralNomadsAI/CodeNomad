@@ -5,6 +5,8 @@
 //! 16-byte SHA-256 store identifier for `browser/shared-v1`, keeping SideCar views isolated
 //! under `sidecars/shared-v1`.
 mod delegate;
+#[cfg(target_os = "macos")]
+mod file_panel;
 #[cfg(target_os = "ios")]
 mod ios;
 #[cfg(target_os = "ios")]
@@ -28,7 +30,6 @@ use delegate::RuneWebViewDelegate;
 pub(crate) use ios::set_dialog_labels;
 use objc2::rc::Retained;
 use objc2_core_foundation::CGRect;
-#[cfg(target_os = "macos")]
 use objc2_foundation::NSString;
 #[cfg(target_os = "macos")]
 use objc2_web_kit::WKWebView;
@@ -65,8 +66,17 @@ struct Inner {
     seeded_cookies: Vec<Retained<objc2_foundation::NSHTTPCookie>>,
     #[cfg(target_os = "ios")]
     restricted: bool,
+    /// The relayed project a popup's bar names by `logical_origin`; a popup keeps the pair it
+    /// opened with.
+    #[cfg(target_os = "ios")]
+    relay_prefix: Option<String>,
+    #[cfg(target_os = "ios")]
+    logical_origin: Option<String>,
     #[cfg(target_os = "macos")]
     popups: Vec<PlatformWebView>,
+    /// The file chooser last shown, to dismiss with the view.
+    #[cfg(target_os = "macos")]
+    file_panel: Option<objc2::rc::Weak<objc2_app_kit::NSOpenPanel>>,
     /// The page's sign-in window, one at a time.
     #[cfg(target_os = "ios")]
     popup: Option<PlatformWebView>,
@@ -103,6 +113,16 @@ impl Inner {
         }
     }
 
+    /// What a popup's bar names for `url`.
+    #[cfg(target_os = "ios")]
+    fn popup_title(&self, url: Option<&str>) -> String {
+        crate::policy::popup_display_origin(
+            url.unwrap_or_default(),
+            self.relay_prefix.as_deref(),
+            self.logical_origin.as_deref(),
+        )
+    }
+
     fn url_allowed_for_view(&self, uri: &str) -> bool {
         if let Some((origin, prefix)) = &self.allowed_sidecar_scope {
             sidecar_url_allowed(uri, origin, prefix)
@@ -132,7 +152,6 @@ pub(crate) struct PlatformWebView {
 }
 
 impl PlatformWebView {
-    #[cfg(target_os = "macos")]
     pub(crate) fn load_html(&mut self, html: &str) -> Result<(), WebViewError> {
         let Some(webview) = self.webview.clone() else {
             return Ok(());
@@ -151,7 +170,9 @@ impl PlatformWebView {
         }
         // SAFETY: `webview` is a live main-thread `WKWebView`.
         unsafe {
-            let _ = webview.loadHTMLString_baseURL(&NSString::from_str(html), None);
+            webview
+                .loadHTMLString_baseURL(&NSString::from_str(html), None)
+                .ok_or(WebViewError::NavigationFailed)?;
         }
         Ok(())
     }
@@ -184,6 +205,18 @@ impl PlatformWebView {
             return Ok(());
         }
         load_url_on_webview(&webview, url)
+    }
+
+    #[cfg(target_os = "ios")]
+    pub(crate) fn set_popup_site_origin(
+        &mut self,
+        relay_prefix: Option<&str>,
+        logical_origin: Option<&str>,
+    ) {
+        if let Ok(mut guard) = self.inner.try_borrow_mut() {
+            guard.relay_prefix = relay_prefix.map(str::to_owned);
+            guard.logical_origin = logical_origin.map(str::to_owned);
+        }
     }
 
     pub(crate) fn traverse_history(&self, forward: bool) -> Result<(), WebViewError> {

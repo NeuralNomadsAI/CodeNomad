@@ -7,12 +7,24 @@ use crate::{backend::Backend, history::Result};
 
 const TIMEOUT: Duration = Duration::from_secs(5);
 
+/// A paired connection can reach another computer through a loopback port forward.
+pub fn remote(backend: &Backend) -> bool {
+    backend.client.relayed()
+        || backend.client.is_paired_device()
+        || !crate::http::is_loopback_http_url(&backend.base)
+}
+
 /// The hold's address on the local server, behind its relay for a saved server, or on the server
 /// a phone reaches directly over HTTPS.
 fn endpoint(backend: &Backend, hold_id: &str) -> Result<String> {
     let url = reqwest::Url::parse(&backend.base)?;
     let loopback = matches!(url.host_str(), Some("127.0.0.1" | "localhost"));
-    if url.scheme() != if loopback { "http" } else { "https" }
+    let supported = match url.scheme() {
+        "http" => loopback,
+        "https" => !loopback || remote(backend),
+        _ => false,
+    };
+    if !supported
         || !(url.path() == "/" || backend.client.relayed() && url.path().ends_with('/'))
         || url.query().is_some()
         || url.fragment().is_some()
@@ -235,6 +247,25 @@ mod tests {
     }
 
     #[test]
+    fn a_paired_server_keeps_https_through_a_loopback_forward() {
+        let id = crate::http::random_uuid_v4().unwrap();
+        for base in [
+            "https://127.0.0.1:9898/",
+            "https://localhost:9898/",
+            "https://[::1]:9898/",
+        ] {
+            let paired = Backend::connect_with_device_cookie(base, "paired-device").unwrap();
+            assert!(remote(&paired));
+            assert_eq!(
+                endpoint(&paired, &id).unwrap(),
+                format!("{base}api/native-browser/holds/{id}")
+            );
+        }
+        let local = Backend::unauthenticated("http://127.0.0.1:9898/").unwrap();
+        assert!(!remote(&local));
+    }
+
+    #[test]
     fn a_direct_https_server_is_held_and_plain_http_elsewhere_is_not() {
         let mut backend = Backend::unauthenticated("https://desk.example:9898/").unwrap();
         let id = crate::http::random_uuid_v4().unwrap();
@@ -257,6 +288,7 @@ mod tests {
             ..host
         };
         let id = crate::http::random_uuid_v4().unwrap();
+        assert!(remote(&relayed));
         assert_eq!(
             endpoint(&relayed, &id).unwrap(),
             format!("{base}api/native-browser/holds/{id}")

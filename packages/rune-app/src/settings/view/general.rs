@@ -45,7 +45,7 @@ pub(super) fn view(
             system_more,
             workbench_width,
             actions_width,
-            cx.touch_controls(),
+            layout::touch_sizes(cx.touch_controls()),
             layers,
             |s: &mut Window| &mut *s.general,
         ))

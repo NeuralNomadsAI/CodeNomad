@@ -1,6 +1,7 @@
 # Coquille web Rune
 
 Pour les gestes de l’agent dans une vue WebKit intégrée sur Mac ou Linux, voir la [sonde native](QUALIFICATION.md#gestes-dans-les-aperçus-webkit).
+Pour le rendu hors ligne d’un fichier HTML dans les applications Android et iOS, voir le [parcours du lecteur](QUALIFICATION.md#lecteur-html-sur-téléphone).
 
 `packages/rune-app/fixtures/launcher-fixture.mjs --web-git-images` ouvre les différences SVG et AVIF d’un dépôt privé. Le banc vérifie les octets Git, les deux noms accessibles dans le lecteur et enregistre les captures complètes pour inspection manuelle. Utiliser un bundle produit dédié via `RUNE_WEB_DIR`.
 

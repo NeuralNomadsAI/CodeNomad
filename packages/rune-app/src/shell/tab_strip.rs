@@ -62,10 +62,12 @@ pub(crate) fn strip(s: &State, touch: bool, skip_tab: bool) -> El {
         .filter(|tab| tab.is_workspace)
         .map(|tab| tab.id.as_str())
         .collect();
+    let finger = touch || s.shell.touch();
     let interaction = rune_theme_codenomad::tabs::StripInteraction {
         state: &s.shell.tab_strip,
         state_mut: |s: &mut State| &mut s.shell.tab_strip,
-        can_reorder: !touch && !workspace::busy(s) && projection.tabs.len() > 1,
+        can_reorder: !workspace::busy(s) && projection.tabs.len() > 1,
+        finger,
         can_select: |s: &State| !workspace::busy(s),
         on_move: std::rc::Rc::new(|s: &mut State, tab_id, target_id, after, tx| {
             workspace::move_tab(s, tab_id, target_id, after, tx);
@@ -90,7 +92,7 @@ pub(crate) fn strip(s: &State, touch: bool, skip_tab: bool) -> El {
         skip_tab,
         interaction,
         move |s, id, tx| {
-            let pointer_switch = !touch
+            let pointer_switch = !finger
                 && !tx.by_keys()
                 && s.workspace.as_ref().is_some_and(|ui| ui.active_key() != id);
             workspace::select(s, id, tx);

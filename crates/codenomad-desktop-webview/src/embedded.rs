@@ -66,6 +66,18 @@ impl EmbeddedWebView {
         self.inner.focus_popup()
     }
 
+    /// A popup's bar names `logical_origin` for the pages the relay serves under `relay_prefix`.
+    /// A popup keeps the pair it opened with.
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    pub fn set_popup_site_origin(
+        &mut self,
+        relay_prefix: Option<&str>,
+        logical_origin: Option<&str>,
+    ) {
+        self.inner
+            .set_popup_site_origin(relay_prefix, logical_origin);
+    }
+
     /// Read the native guest's accessibility tree. The host chooses the fixed reader.
     #[cfg(any(
         target_os = "windows",
@@ -331,19 +343,26 @@ impl EmbeddedWebView {
                 _ => Err(WebViewError::InvalidWindowHandle),
             }
         }
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "ios", target_os = "android"))]
         {
-            let _ = storage_directory;
-            match parent {
-                ParentWindow::AppKit(ns_view) if ns_view != 0 => Ok(Self {
-                    inner: crate::apple_impl::PlatformWebView::create_offline_html(
-                        ns_view,
-                        initial_html,
-                        wake,
-                    )?,
-                }),
-                _ => Err(WebViewError::InvalidWindowHandle),
-            }
+            let config = CreateConfig {
+                parent,
+                kind: crate::ViewKind::OfflineHtml,
+                storage_directory,
+                data_store_identifier: [0; 16],
+                initial_url: String::new(),
+                initial_mobile: None,
+                restricted: true,
+                initial_cookies: Vec::new(),
+                allowed_path_prefix: None,
+            };
+            #[cfg(target_os = "android")]
+            let inner = crate::android_impl::PlatformWebView::create(config, wake)?;
+            #[cfg(any(target_os = "macos", target_os = "ios"))]
+            let inner = crate::apple_impl::PlatformWebView::create(config, wake)?;
+            let mut view = Self { inner };
+            view.load_html(&initial_html)?;
+            Ok(view)
         }
         #[cfg(target_os = "linux")]
         {
@@ -360,11 +379,6 @@ impl EmbeddedWebView {
                 _ => Err(WebViewError::InvalidWindowHandle),
             }
         }
-        #[cfg(any(target_os = "android", target_os = "ios"))]
-        {
-            let _ = (parent, storage_directory, initial_html, wake);
-            Err(WebViewError::UnsupportedPlatform)
-        }
         #[cfg(not(any(
             target_os = "windows",
             target_os = "macos",
@@ -379,11 +393,23 @@ impl EmbeddedWebView {
     }
 
     pub fn load_html(&mut self, html: &str) -> Result<(), WebViewError> {
-        #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+        #[cfg(any(
+            target_os = "windows",
+            target_os = "macos",
+            target_os = "linux",
+            target_os = "android",
+            target_os = "ios"
+        ))]
         {
             self.inner.load_html(html)
         }
-        #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
+        #[cfg(not(any(
+            target_os = "windows",
+            target_os = "macos",
+            target_os = "linux",
+            target_os = "android",
+            target_os = "ios"
+        )))]
         {
             let _ = html;
             Err(WebViewError::UnsupportedPlatform)

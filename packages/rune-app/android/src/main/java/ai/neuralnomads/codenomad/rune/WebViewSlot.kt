@@ -5,9 +5,19 @@ import android.graphics.Canvas
 import android.util.Base64
 import android.view.View
 import android.webkit.CookieManager
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebView
+import android.webkit.WebViewClient
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
+
+// Android terminates the app unless every view sharing the lost renderer handles its loss.
+internal open class PageClient(private val lost: () -> Unit) : WebViewClient() {
+    final override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+        lost()
+        return true
+    }
+}
 
 internal data class SeededCookie(
     val url: String,
@@ -27,6 +37,9 @@ internal class WebViewSlot(
 ) {
     var view: WebView? = null
     var popup: PreviewPopup? = null
+    /** The relayed project the next popup's bar names by [logicalOrigin]. */
+    var relayPrefix: String? = null
+    var logicalOrigin: String? = null
     var loadFailed = false
     var cookieManager: CookieManager? = null
     val seededCookies = mutableListOf<SeededCookie>()

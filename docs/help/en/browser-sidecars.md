@@ -6,7 +6,7 @@ See your web app beside the conversation, let agents test it, and open your own 
 
 1. In a conversation's header, choose **Open web preview**.
 2. Enter an `http` or `https` address in **Preview URL**, then choose **Go**.
-3. Choose **Close preview** to return to the conversation. Open it again to reload the same address.
+3. If a link or button opens a page in the same preview, use **Back** to return. **Close preview** returns to the conversation. Reopening the preview reloads the same address.
 
 On desktop, **Floating window** and **Dock in conversation** move the same page without reloading it. Closing the window closes the preview. Save unsent input before you reload the page or close the preview or its tab.
 
@@ -35,9 +35,9 @@ In the desktop app, the mobile sizes also make the page see a phone, and switchi
 
 ### Details and limits {#preview-details}
 
-- For a project on another server, `localhost` means that server. Service workers are off there.
+- For a project on another server, `localhost` means that server, even over a forwarded port. Service workers are off there.
 - In the desktop, Android, iPhone and iPad apps, public sites load directly on your device. The address bar follows links to other sites.
-- In the Android, iPhone and iPad apps, a site's sign-in window opens full screen, one at a time, and can reply to the page. Close it to return. Ordinary new-tab links stay in the preview.
+- In the Android, iPhone and iPad apps, a site's sign-in window opens full screen, one at a time, and can reply to the page. Close it to return. Its bar shows the site's address, and your project's own address for its pages. Ordinary new-tab links stay in the preview.
 - In the desktop app, previews share sign-ins and site storage across projects and conversations. Signing out of a site in one signs you out in the others.
 - From another device, the preview button opens the page the CodeNomad app shows for this conversation on the server's computer, if there is one. The page loads separately: what you type on one side does not appear on the other, and sign-ins do not follow.
 - Addresses with a user name or password are refused. Camera, microphone, geolocation and notifications are blocked. Desktop downloads go to your Downloads folder without overwriting files.

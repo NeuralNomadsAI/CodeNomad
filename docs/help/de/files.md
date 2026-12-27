@@ -43,7 +43,7 @@ Hat sich die Datei inzwischen auf dem Datenträger geändert, fragt CodeNomad, b
 | Datei | Was Sie sehen |
 | --- | --- |
 | Markdown | Eine formatierte Seite. Wie in einer Unterhaltung können Sie [wählen, wo sich Links öffnen](browser-sidecars.md#links). |
-| HTML | Auf dem Desktop und im Browser eine offline gerenderte Seite: Sie lädt keine weitere Datei, und ihre Links führen nicht aus ihr heraus. |
+| HTML | Eine offline angezeigte Seite. Sie lädt keine weiteren Dateien. Links springen nur zu Stellen auf derselben Seite. |
 | Mermaid | Ein Diagramm mit [denselben Grenzen wie in Antworten](conversations.md#mermaid). |
 | Bild | **+** und **-** zoomen, Ziehen verschiebt, **An Fenster anpassen** setzt zurück. |
 | Video | Öffnen Sie die Datei in einer Antwort oder in der Dateiliste. Wählen Sie **Abspielen**, verschieben Sie den Regler oder schalten Sie den Ton aus. Die unterstützten Formate hängen vom Gerät ab. |

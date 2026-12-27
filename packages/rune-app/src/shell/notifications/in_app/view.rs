@@ -17,7 +17,7 @@ pub(crate) fn direct_entry(s: &State, touch: bool, skip_tab: bool) -> El {
 }
 
 pub(crate) fn sync_touch(s: &State, touch: bool) {
-    s.notifications.in_app.touch.set(touch);
+    s.notifications.in_app.touch.set(touch || s.shell.touch());
 }
 
 fn entry_with(s: &State, touch: bool, skip_tab: bool, compact: bool) -> El {

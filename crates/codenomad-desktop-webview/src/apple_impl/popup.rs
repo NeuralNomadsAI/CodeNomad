@@ -41,6 +41,7 @@ fn build_popup_view(
         last_visible: Some(true),
         events: VecDeque::new(),
         popups: Vec::new(),
+        file_panel: None,
         wake,
     }));
     let delegate = RuneWebViewDelegate::with_role(Rc::downgrade(&state), mtm, true);

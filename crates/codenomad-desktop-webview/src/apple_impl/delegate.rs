@@ -26,9 +26,9 @@ use objc2_foundation::{
     MainThreadMarker, NSError, NSHTTPURLResponse, NSObjectProtocol, NSString, ns_string,
 };
 #[cfg(target_os = "macos")]
-use objc2_foundation::{NSURL, NSURLResponse};
+use objc2_foundation::{NSArray, NSURL, NSURLResponse};
 #[cfg(target_os = "macos")]
-use objc2_web_kit::{WKDownload, WKDownloadDelegate};
+use objc2_web_kit::{WKDownload, WKDownloadDelegate, WKFrameInfo, WKOpenPanelParameters};
 use objc2_web_kit::{
     WKNavigation, WKNavigationAction, WKNavigationActionPolicy, WKNavigationDelegate,
     WKNavigationResponse, WKNavigationResponsePolicy, WKUIDelegate, WKWebViewConfiguration,
@@ -270,6 +270,10 @@ define_class!(
                 if let Some(url) = &url {
                     guard.requested_url.clone_from(url);
                 }
+                // The bar names the committed page, never a pending navigation's.
+                if self.ivars().is_popup {
+                    super::ios::set_popup_title(web_view, &guard.popup_title(url.as_deref()));
+                }
             }
             #[cfg(target_os = "macos")]
             if self.ivars().is_popup
@@ -278,13 +282,6 @@ define_class!(
                 window.setTitle(&NSString::from_str(
                     &url.as_deref().and_then(extract_origin).unwrap_or_default(),
                 ));
-            }
-            #[cfg(target_os = "ios")]
-            if self.ivars().is_popup {
-                super::ios::set_popup_title(
-                    web_view,
-                    &url.as_deref().and_then(extract_origin).unwrap_or_default(),
-                );
             }
             let (can_go_back, can_go_forward) = read_history_flags(web_view);
             if let Ok(mut guard) = inner_rc.try_borrow_mut()
@@ -322,6 +319,10 @@ define_class!(
                     can_go_back,
                     can_go_forward,
                 });
+                #[cfg(target_os = "ios")]
+                if self.ivars().is_popup {
+                    super::ios::set_popup_title(web_view, &guard.popup_title(url.as_deref()));
+                }
             }
             #[cfg(target_os = "macos")]
             if self.ivars().is_popup
@@ -391,6 +392,11 @@ define_class!(
                 Ok(mut guard) if !guard.disposed => {
                     // A process that ends again before the reload shows a page does not loop.
                     let reload = std::mem::replace(&mut guard.shows_page, false);
+                    if reload && guard.kind == ViewKind::OfflineHtml {
+                        // Reloading about:blank cannot restore the reader's current draft.
+                        guard.push_event(WebViewEvent::OfflineHtmlLost);
+                        return;
+                    }
                     if !reload {
                         guard.push_event(WebViewEvent::InitFailed(
                             crate::WebViewError::RuntimeInitFailed,
@@ -443,6 +449,9 @@ define_class!(
                 .object()
                 .and_then(|o| o.downcast::<NSWindow>().ok())
             {
+                if let Some(inner) = self.ivars().inner.upgrade() {
+                    super::file_panel::cancel_file_panel(&inner);
+                }
                 let (popups, wake) = self
                     .ivars()
                     .inner
@@ -501,6 +510,19 @@ define_class!(
         ) -> Option<Retained<WKWebView>> {
             // `method_id` converts only the final expression to the Objective-C return type.
             self.handle_new_window(web_view, configuration, action, features)
+        }
+
+        // Without this method, WKWebView on macOS cancels every file input.
+        #[cfg(target_os = "macos")]
+        #[unsafe(method(webView:runOpenPanelWithParameters:initiatedByFrame:completionHandler:))]
+        fn open_panel(
+            &self,
+            web_view: &WKWebView,
+            parameters: &WKOpenPanelParameters,
+            _frame: &WKFrameInfo,
+            completion: &Block<dyn Fn(*mut NSArray<NSURL>)>,
+        ) {
+            self.choose_files(web_view, parameters, completion);
         }
 
         // Like Android, only an unrestricted page gets dialogs; a restricted one is cancelled.

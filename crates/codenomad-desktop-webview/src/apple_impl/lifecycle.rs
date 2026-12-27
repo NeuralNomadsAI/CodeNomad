@@ -15,8 +15,6 @@ use objc2::{rc::Retained, runtime::ProtocolObject};
 use objc2_app_kit::NSView;
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_foundation::{MainThreadMarker, NSHTTPCookie, NSString, ns_string};
-#[cfg(target_os = "macos")]
-use objc2_web_kit::WKWebsiteDataStore;
 use objc2_web_kit::{
     WKContentWorld, WKNavigationDelegate, WKUIDelegate, WKUserScript, WKUserScriptInjectionTime,
     WKWebViewConfiguration,
@@ -81,6 +79,8 @@ impl PlatformWebView {
             events: VecDeque::new(),
             #[cfg(target_os = "macos")]
             popups: Vec::new(),
+            #[cfg(target_os = "macos")]
+            file_panel: None,
             #[cfg(target_os = "ios")]
             shows_page: false,
             #[cfg(target_os = "ios")]
@@ -93,6 +93,10 @@ impl PlatformWebView {
                 .unwrap_or_default(),
             #[cfg(target_os = "ios")]
             restricted: config.restricted,
+            #[cfg(target_os = "ios")]
+            relay_prefix: None,
+            #[cfg(target_os = "ios")]
+            logical_origin: None,
             #[cfg(target_os = "ios")]
             popup: None,
             #[cfg(target_os = "ios")]
@@ -177,7 +181,7 @@ impl PlatformWebView {
                     .setCustomUserAgent(Some(&NSString::from_str(crate::WEBKIT_MOBILE_USER_AGENT)));
             }
             // The swipe stands in for Android's system Back.
-            webview.setAllowsBackForwardNavigationGestures(cfg!(target_os = "ios"));
+            webview.setAllowsBackForwardNavigationGestures(cfg!(target_os = "ios") && !locked);
             if locked || (cfg!(target_os = "ios") && config.restricted) {
                 webview.setAllowsLinkPreview(false);
             }
@@ -199,7 +203,9 @@ impl PlatformWebView {
             if let Ok(mut guard) = inner.try_borrow_mut() {
                 guard.pending_initial_url = None;
             }
-            load_url_on_webview(&webview, &config.initial_url)?;
+            if config.kind != ViewKind::OfflineHtml {
+                load_url_on_webview(&webview, &config.initial_url)?;
+            }
         } else {
             let cookie_store = unsafe { store.httpCookieStore() };
             let remaining = Rc::new(Cell::new(cookies.len()));
@@ -417,78 +423,6 @@ impl PlatformWebView {
         }
     }
 
-    #[cfg(target_os = "macos")]
-    pub(crate) fn create_offline_html(
-        ns_view_addr: usize,
-        initial_html: String,
-        wake: Wake,
-    ) -> Result<Self, WebViewError> {
-        let Some(parent_ptr) = NonNull::new(ns_view_addr as *mut NSView) else {
-            return Err(WebViewError::InvalidWindowHandle);
-        };
-        let Some(mtm) = MainThreadMarker::new() else {
-            return Err(WebViewError::RuntimeInitFailed);
-        };
-        let inner = Rc::new(RefCell::new(Inner {
-            kind: ViewKind::OfflineHtml,
-            direct: false,
-            disposed: false,
-            allow_next_offline_load: true,
-            allowed_sidecar_scope: None,
-            current_origin: None,
-            navigation: None,
-            pending_initial_url: None,
-            cookies_pending: 0,
-            last_frame: None,
-            last_visible: Some(false),
-            events: VecDeque::new(),
-            popups: Vec::new(),
-            wake,
-        }));
-        let store = unsafe { WKWebsiteDataStore::nonPersistentDataStore(mtm) };
-        let wk_config = unsafe { WKWebViewConfiguration::new(mtm) };
-        unsafe {
-            wk_config.setWebsiteDataStore(&store);
-            let prefs = wk_config.preferences();
-            #[allow(deprecated)]
-            prefs.setJavaScriptCanOpenWindowsAutomatically(false);
-        }
-        let initial_frame = CGRect::new(CGPoint::new(0.0, 0.0), CGSize::new(1.0, 1.0));
-        let webview = unsafe {
-            WKWebView::initWithFrame_configuration(
-                mtm.alloc::<WKWebView>(),
-                initial_frame,
-                &wk_config,
-            )
-        };
-        let delegate = RuneWebViewDelegate::new(Rc::downgrade(&inner), mtm);
-        unsafe {
-            webview.setHidden(true);
-            webview.setAllowsBackForwardNavigationGestures(false);
-            webview.setAllowsLinkPreview(false);
-            let nav_proto: &ProtocolObject<dyn WKNavigationDelegate> =
-                ProtocolObject::from_ref(&*delegate);
-            let ui_proto: &ProtocolObject<dyn WKUIDelegate> = ProtocolObject::from_ref(&*delegate);
-            webview.setNavigationDelegate(Some(nav_proto));
-            webview.setUIDelegate(Some(ui_proto));
-            parent_ptr.as_ref().addSubview(&webview);
-            let _ = webview.loadHTMLString_baseURL(&NSString::from_str(&initial_html), None);
-        }
-        if let Ok(mut guard) = inner.try_borrow_mut() {
-            guard.push_event(WebViewEvent::Ready);
-        }
-        Ok(Self {
-            mobile: None,
-            observed_location: ObservedLocation::default(),
-            history: RefCell::default(),
-            inner,
-            webview: Some(webview),
-            _delegate: Some(delegate),
-            popup_window: None,
-            parked_parent: RefCell::default(),
-        })
-    }
-
     pub(crate) fn close(&mut self) {
         #[cfg(target_os = "macos")]
         {
@@ -502,6 +436,7 @@ impl PlatformWebView {
                 })
                 .unwrap_or_default();
             drop(popups);
+            super::file_panel::cancel_file_panel(&self.inner);
         }
         #[cfg(target_os = "ios")]
         {

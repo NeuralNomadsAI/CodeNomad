@@ -12,7 +12,6 @@ import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.view.WindowInsets
 import android.view.WindowManager
 import android.webkit.WebView
-import android.webkit.WebViewClient
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -26,6 +25,8 @@ import android.window.OnBackInvokedDispatcher
 internal class PreviewPopup(
     activity: Activity,
     val view: WebView,
+    private val relayPrefix: String?,
+    private val logicalOrigin: String?,
     private val onClosed: () -> Unit,
 ) : Dialog(activity, android.R.style.Theme_DeviceDefault_NoActionBar) {
     private val origin = TextView(context)
@@ -86,26 +87,32 @@ internal class PreviewPopup(
     }
 
     fun showOrigin(url: String?) {
-        origin.text = url?.removePrefix("blob:")?.let { WebViewHost.extractOrigin(it) }.orEmpty()
+        origin.text = WebViewHost.popupDisplayOrigin(url.orEmpty(), relayPrefix, logicalOrigin)
     }
 
     private fun back() {
         if (view.canGoBack()) view.goBack() else dismiss()
     }
 
-    override fun dismiss() {
+    override fun dismiss() = close(rendererGone = false)
+
+    fun rendererLost() = close(rendererGone = true)
+
+    private fun close(rendererGone: Boolean) {
         if (closed) return
         closed = true
         super.dismiss()
         onClosed()
-        view.stopLoading()
-        view.webChromeClient = null
-        view.webViewClient = WebViewClient()
-        view.setDownloadListener(null)
-        view.onPause()
-        view.loadUrl("about:blank")
+        if (!rendererGone) {
+            view.stopLoading()
+            view.webChromeClient = null
+            view.webViewClient = PageClient {}
+            view.setDownloadListener(null)
+            view.onPause()
+            view.loadUrl("about:blank")
+        }
         (view.parent as? ViewGroup)?.removeView(view)
-        view.removeAllViews()
+        if (!rendererGone) view.removeAllViews()
         view.destroy()
     }
 }

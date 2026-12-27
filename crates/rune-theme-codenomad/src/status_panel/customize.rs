@@ -283,52 +283,6 @@ pub fn customization_popover<S: 'static>(
         .child(k.elevate(popover, &k.elevation.floating))
 }
 
-fn touch_reorder_controls<S: 'static>(
-    key_prefix: &str,
-    label: &str,
-    is_section: bool,
-    on_move: &Move<S>,
-) -> El {
-    let locale = crate::catalogue::render_locale(|| "en");
-    let up_key = if is_section {
-        "instanceShell.rightPanel.customize.moveStatusSectionUp"
-    } else {
-        "instanceShell.rightPanel.customize.moveTabUp"
-    };
-    let down_key = if is_section {
-        "instanceShell.rightPanel.customize.moveStatusSectionDown"
-    } else {
-        "instanceShell.rightPanel.customize.moveTabDown"
-    };
-    let up_label = crate::catalogue::format(locale, up_key, &[("label", label)]);
-    let down_label = crate::catalogue::format(locale, down_key, &[("label", label)]);
-    let side = tokens(layout::dark()).length(Length::TouchTarget).px();
-    let move_up = on_move.clone();
-    let move_down = on_move.clone();
-    row()
-        .key(format!("{key_prefix}-reorder"))
-        .items_center()
-        .gap(tokens(layout::dark()).space(Space::Xxs).px())
-        .child(
-            IconButton::action(&super::ARROW_UP, up_label)
-                .key(format!("{key_prefix}-move-up"))
-                .size(side)
-                .icon_size(14.0)
-                .activate_on_space(false)
-                .on_press_tx(move |s, tx| move_up(s, -1, tx))
-                .build(),
-        )
-        .child(
-            IconButton::action(&super::ARROW_DOWN, down_label)
-                .key(format!("{key_prefix}-move-down"))
-                .size(side)
-                .icon_size(14.0)
-                .activate_on_space(false)
-                .on_press_tx(move |s, tx| move_down(s, 1, tx))
-                .build(),
-        )
-}
-
 /// Parent "Status" row in customization popover with expand chevron.
 pub fn customization_status_parent_row<S: 'static>(
     label: &str,
@@ -338,8 +292,8 @@ pub fn customization_status_parent_row<S: 'static>(
     customization_status_parent_row_movable(label, expanded, toggle, None)
 }
 
-/// Parent "Status" row in customization popover with optional keyboard (`ArrowUp`/`ArrowDown`) and
-/// touch reorder controls.
+/// Parent "Status" row in customization popover with optional keyboard reordering
+/// (`ArrowUp`/`ArrowDown`).
 pub fn customization_status_parent_row_movable<S: 'static>(
     label: &str,
     expanded: bool,
@@ -348,18 +302,16 @@ pub fn customization_status_parent_row_movable<S: 'static>(
 ) -> El {
     let t = tokens(layout::dark());
     let chev = crate::disclosure::chevron_rtl(expanded, 14.0).color(t.color("text-muted"));
-    let touch_reorder = on_move.is_some() && layout::touch_controls();
     let mut trigger = crate::disclosure::DisclosureHeader::new(expanded)
         .key("right-panel-customize-status-group")
         .label(label)
-        .grow_trigger(touch_reorder)
         .gap(t.space(Space::Sm).px())
         .py(t.space(Space::Xs).px())
         .chevron(chev)
         .child(customize_text(label))
         .on_toggle_tx(toggle)
         .build();
-    if let Some(move_key) = on_move.clone() {
+    if let Some(move_key) = on_move {
         trigger = trigger
             .shortcut_hint("ArrowUp ArrowDown")
             .on_key(move |s: &mut S, event, tx| {
@@ -377,28 +329,12 @@ pub fn customization_status_parent_row_movable<S: 'static>(
                 false
             });
     }
-    if let Some(on_move) = on_move
-        && layout::touch_controls()
-    {
-        return row()
-            .key("right-panel-customize-status-group-row")
-            .w_full()
-            .items_center()
-            .gap(t.space(Space::Xs).px())
-            .child(trigger)
-            .child(touch_reorder_controls(
-                "customize-tab-status",
-                label,
-                false,
-                &on_move,
-            ));
-    }
     trigger
 }
 
 /// Checkbox row in customization popover, for a tab or an indented Status section.
 /// `locked` keeps the box checked while the row stays focusable; `on_move` reorders the row with
-/// the Up and Down keys (and inline Up/Down buttons in touch mode).
+/// the Up and Down keys.
 #[allow(clippy::too_many_arguments)]
 pub fn customization_item_row<S: 'static>(
     key: String,
@@ -411,7 +347,6 @@ pub fn customization_item_row<S: 'static>(
     on_move: Option<Move<S>>,
 ) -> El {
     let t = tokens(layout::dark());
-    let key_for_touch = key.clone();
     let mut item =
         crate::selection_controls::Checkbox::custom(label, checked, customize_text(label))
             .disabled(disabled)
@@ -427,8 +362,7 @@ pub fn customization_item_row<S: 'static>(
     if on_move.is_some() {
         item = item.shortcut_hint("ArrowUp ArrowDown");
     }
-    let touch_move = on_move.clone();
-    let trigger = if let Some(on_move) = on_move {
+    if let Some(on_move) = on_move {
         item.on_key(move |s: &mut S, key, tx| {
             if key.mods != rune::Mods::default() {
                 return false;
@@ -446,24 +380,7 @@ pub fn customization_item_row<S: 'static>(
         })
     } else {
         item
-    };
-    if let Some(on_move) = touch_move
-        && layout::touch_controls()
-    {
-        return row()
-            .key(format!("{key_for_touch}-row"))
-            .w_full()
-            .items_center()
-            .gap(t.space(Space::Xs).px())
-            .child(trigger.grow(1.0).min_w(0.0))
-            .child(touch_reorder_controls(
-                &key_for_touch,
-                label,
-                indented,
-                &on_move,
-            ));
     }
-    trigger
 }
 
 /// Solid's `.panel-extension-divider` between Reset and the Extensions section.

@@ -26,7 +26,7 @@ fn touch_controls(s: &State, cx: &rune::Cx<State>) -> bool {
     if s.shell.touch_override {
         return true;
     }
-    cx.touch_controls()
+    layout::touch_sizes(cx.touch_controls())
 }
 
 pub(in crate::settings) fn view(

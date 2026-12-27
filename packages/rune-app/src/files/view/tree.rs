@@ -47,7 +47,7 @@ fn tree_surface(s: &State, width: f32, touch: bool) -> (El, Vec<El>) {
     }
     let count = ui.rows.len();
     let rows_version = (
-        ui.rows_version,
+        (ui.rows_version, s.shell.touch()),
         ui.rows.as_ptr() as usize,
         count,
         ui.rows.first().map(|row| row.entry.path.as_str()),

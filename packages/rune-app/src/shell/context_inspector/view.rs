@@ -421,7 +421,7 @@ pub(crate) fn overlay(s: &State) -> Option<El> {
             refresh_label: t("contextUsage.actions.refresh"),
             cancel_label: t("contextUsage.actions.cancel"),
             loading,
-            touch: s.shell.touch(),
+            touch: rune_theme_codenomad::layout::touch_sizes(s.shell.touch()),
             viewport: host.viewport,
             focus_return,
             body,

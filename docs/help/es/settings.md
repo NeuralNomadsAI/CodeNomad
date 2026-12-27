@@ -82,7 +82,7 @@ La memoria permite que los agentes conserven datos y preferencias útiles de una
 
 Muestra u oculta los paneles laterales con **Panel izquierdo** y **Panel derecho** en las esquinas de la cabecera, y arrastra el borde interior de un panel para cambiar su tamaño. En una ventana estrecha, el panel se abre sobre la conversación.
 
-**Personalizar panel derecho** elige las pestañas y las secciones de **Estado**. Arrastra las pestañas para reordenarlas, arrastra una sección por su asa para moverla y usa **Restablecer** para recuperar la disposición original.
+**Personalizar panel derecho** elige las pestañas y las secciones de **Estado**. Arrastra las pestañas para reordenarlas (en una pantalla táctil, mantén pulsada primero la pestaña si no caben todas), arrastra una sección por su asa para moverla y usa **Restablecer** para recuperar la disposición original.
 
 - Ocultar una sección no desactiva su servicio ni retira permisos.
 - La casilla **Misiones** también [desactiva las Misiones](missions.md#activation), y la casilla de una extensión [ejecuta su código](extensions.md#activate-scope) en todos los proyectos.

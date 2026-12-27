@@ -1,12 +1,4 @@
-//! Offline workspace HTML preview host (desktop native WebViews + WASM sandboxed iframe).
-//! Mirrors `#1897` (`packages/ui/src/components/workspace-html-preview.tsx`).
-#[cfg(any(
-    target_os = "windows",
-    target_os = "macos",
-    target_os = "linux",
-    target_arch = "wasm32",
-    test
-))]
+//! Offline workspace HTML preview host (native WebViews and a sandboxed browser iframe).
 pub(crate) mod document;
 
 use crate::{
@@ -16,8 +8,10 @@ use crate::{
 use rune::Tx;
 use std::hash::{Hash, Hasher};
 
+#[cfg(not(target_arch = "wasm32"))]
+use codenomad_desktop_webview::{Bounds, EmbeddedWebView, WebViewEvent};
 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
-use codenomad_desktop_webview::{Bounds, EmbeddedWebView, ViewKind, WebViewError, WebViewEvent};
+use codenomad_desktop_webview::{ViewKind, WebViewError};
 
 pub(crate) const VIEWPORT_KEY: &str = "file-html-preview-viewport";
 
@@ -50,39 +44,26 @@ impl RenderKey {
 pub(crate) struct Host {
     viewport: Option<(u64, bool, [f32; 4])>,
     active_key: Option<RenderKey>,
-    #[cfg(any(
-        target_os = "windows",
-        target_os = "macos",
-        target_os = "linux",
-        target_arch = "wasm32"
-    ))]
     nonce_seq: u64,
-    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    #[cfg(not(target_arch = "wasm32"))]
     view: Option<EmbeddedWebView>,
-    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    #[cfg(not(target_arch = "wasm32"))]
     ready: bool,
-    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    #[cfg(not(target_arch = "wasm32"))]
+    recovering: bool,
+    #[cfg(not(target_arch = "wasm32"))]
     in_floating_window: bool,
-    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
-    last_geometry: Option<DesktopGeometry>,
+    #[cfg(not(target_arch = "wasm32"))]
+    last_geometry: Option<Geometry>,
     #[cfg(target_arch = "wasm32")]
     web: Option<web::Frame>,
 }
 
-#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+#[cfg(not(target_arch = "wasm32"))]
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum DesktopGeometry {
+enum Geometry {
     Hidden,
     Shown(Bounds, f64),
-}
-
-pub(crate) fn supported() -> bool {
-    cfg!(any(
-        target_os = "windows",
-        target_os = "macos",
-        target_os = "linux",
-        target_arch = "wasm32"
-    ))
 }
 
 pub(crate) fn measure(s: &mut State, rect: [f32; 4], tx: &mut Tx) {
@@ -132,10 +113,7 @@ pub(super) fn transfer(s: &mut State, detached: bool) -> bool {
     else {
         return false;
     };
-    let was_shown = matches!(
-        s.html_preview.last_geometry,
-        Some(DesktopGeometry::Shown(..))
-    );
+    let was_shown = matches!(s.html_preview.last_geometry, Some(Geometry::Shown(..)));
     let Some(view) = s.html_preview.view.as_mut() else {
         return true;
     };
@@ -157,33 +135,28 @@ pub(super) fn transfer(s: &mut State, detached: bool) -> bool {
 }
 
 impl Host {
-    #[cfg(any(
-        target_os = "windows",
-        target_os = "macos",
-        target_os = "linux",
-        target_arch = "wasm32"
-    ))]
     fn next_nonce(&mut self) -> String {
         self.nonce_seq = self.nonce_seq.wrapping_add(1);
         format!("cn-html-{:x}", self.nonce_seq)
     }
 
-    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    #[cfg(not(target_arch = "wasm32"))]
     fn hide(&mut self) {
         if let Some(view) = &mut self.view
-            && self.last_geometry != Some(DesktopGeometry::Hidden)
+            && self.last_geometry != Some(Geometry::Hidden)
         {
             view.set_visible(false);
-            self.last_geometry = Some(DesktopGeometry::Hidden);
+            self.last_geometry = Some(Geometry::Hidden);
         }
     }
 
     fn close_inner(&mut self) {
         self.viewport = None;
         self.active_key = None;
-        #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+        #[cfg(not(target_arch = "wasm32"))]
         {
             self.ready = false;
+            self.recovering = false;
             self.in_floating_window = false;
             self.last_geometry = None;
             if let Some(mut view) = self.view.take() {
@@ -197,8 +170,11 @@ impl Host {
     }
 }
 
-#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+#[cfg(not(target_arch = "wasm32"))]
 fn target_window(s: &State, detached: bool) -> Option<rune::WindowHandle> {
+    #[cfg(mobile)]
+    let window = &s.preview.window;
+    #[cfg(not(mobile))]
     let window = if detached {
         &s.document_window.handle
     } else {
@@ -211,7 +187,7 @@ fn target_window(s: &State, detached: bool) -> Option<rune::WindowHandle> {
 }
 
 fn active_html_snapshot(s: &State) -> Option<(RenderKey, String, String)> {
-    if !supported() || s.launcher_replaces_project() {
+    if s.launcher_replaces_project() {
         return None;
     }
     let ui = s.files.as_ref()?;
@@ -240,12 +216,6 @@ fn active_html_snapshot(s: &State) -> Option<(RenderKey, String, String)> {
     Some((key, target.path.clone(), text))
 }
 
-#[cfg(any(
-    target_os = "windows",
-    target_os = "macos",
-    target_os = "linux",
-    target_arch = "wasm32"
-))]
 fn fallback_to_source(s: &mut State, tx: &mut Tx) {
     s.html_preview.close_inner();
     if let Some(ui) = s.files.as_mut() {
@@ -293,7 +263,7 @@ pub(crate) fn sync(s: &mut State, tx: &mut Tx) -> bool {
             !crate::preview::is_occluded(s)
         };
 
-    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    #[cfg(not(target_arch = "wasm32"))]
     {
         let _ = title;
         let Some(window) = target_window(s, detached) else {
@@ -302,66 +272,41 @@ pub(crate) fn sync(s: &mut State, tx: &mut Tx) -> bool {
             return false;
         };
         let mut changed = false;
-        if s.html_preview.view.is_some() && s.html_preview.in_floating_window != detached {
+        if s.html_preview.active_key.as_ref() != Some(&key)
+            || s.html_preview.in_floating_window != detached
+        {
+            // A late navigation or failure belongs only to the draft that started it.
+            changed = s.html_preview.view.is_some();
             s.html_preview.close_inner();
             s.html_preview.viewport = viewport;
-            changed = true;
         }
-        let need_create = s.html_preview.view.is_none();
-        let content_changed = s.html_preview.active_key.as_ref() != Some(&key);
-        if need_create {
-            let parent = match crate::preview::native::parent_window(&window) {
-                Ok(parent) => parent,
-                Err(_) => {
-                    fallback_to_source(s, tx);
-                    return true;
-                }
-            };
-            let storage = match crate::preview::native::storage_for_kind(ViewKind::OfflineHtml) {
-                Ok(storage) => storage,
-                Err(_) => {
-                    fallback_to_source(s, tx);
-                    return true;
-                }
-            };
-            let nonce = s.html_preview.next_nonce();
-            let doc = document::preview_document(&html, &nonce);
-            let harness = document::desktop_preview_harness(&doc, &nonce);
-            match EmbeddedWebView::create_offline_html(
-                parent,
-                storage.storage_directory,
-                harness,
-                s.wake.clone(),
-            ) {
-                Ok(view) => {
-                    s.html_preview.view = Some(view);
-                    s.html_preview.ready = false;
-                    s.html_preview.in_floating_window = detached;
-                    s.html_preview.active_key = Some(key);
-                    s.html_preview.last_geometry = Some(DesktopGeometry::Hidden);
-                    changed = true;
-                }
-                Err(_) => {
-                    fallback_to_source(s, tx);
-                    return true;
-                }
+        if s.html_preview.view.is_none() {
+            #[cfg(mobile)]
+            if !visible {
+                return changed;
             }
-        } else if content_changed {
             let nonce = s.html_preview.next_nonce();
             let doc = document::preview_document(&html, &nonce);
-            let harness = document::desktop_preview_harness(&doc, &nonce);
-            let loaded = s
-                .html_preview
-                .view
-                .as_mut()
-                .is_some_and(|view| view.load_html(&harness).is_ok());
-            if loaded {
-                s.html_preview.active_key = Some(key);
-                changed = true;
-            } else {
+            let harness = document::native_preview_harness(&doc, &nonce);
+            #[cfg(mobile)]
+            let location = Some((crate::preview::mobile::PARENT, Default::default()));
+            #[cfg(not(mobile))]
+            let location = crate::preview::native::parent_window(&window).ok().zip(
+                crate::preview::native::storage_for_kind(ViewKind::OfflineHtml)
+                    .ok()
+                    .map(|store| store.storage_directory),
+            );
+            let Some(view) = location.and_then(|(parent, storage)| {
+                EmbeddedWebView::create_offline_html(parent, storage, harness, s.wake.clone()).ok()
+            }) else {
                 fallback_to_source(s, tx);
                 return true;
-            }
+            };
+            s.html_preview.view = Some(view);
+            s.html_preview.in_floating_window = detached;
+            s.html_preview.last_geometry = Some(Geometry::Hidden);
+            s.html_preview.active_key = Some(key);
+            changed = true;
         }
 
         for event in s
@@ -376,7 +321,18 @@ pub(crate) fn sync(s: &mut State, tx: &mut Tx) -> bool {
                     s.html_preview.ready = true;
                     changed = true;
                 }
-                WebViewEvent::NavigationBlocked | WebViewEvent::InitFailed(_) => {
+                // Keep the key across recovery: a page can crash on every load.
+                WebViewEvent::OfflineHtmlLost if !s.html_preview.recovering => {
+                    s.html_preview.view = None;
+                    s.html_preview.ready = false;
+                    s.html_preview.recovering = true;
+                    // An unchanged viewport won't trigger another measurement.
+                    tx.wake_after(std::time::Duration::ZERO);
+                    return true;
+                }
+                WebViewEvent::OfflineHtmlLost
+                | WebViewEvent::NavigationBlocked
+                | WebViewEvent::InitFailed(_) => {
                     fallback_to_source(s, tx);
                     return true;
                 }
@@ -385,19 +341,19 @@ pub(crate) fn sync(s: &mut State, tx: &mut Tx) -> bool {
         }
 
         if visible && let Some((_, _, rect)) = viewport {
+            #[cfg(mobile)]
+            let scale = crate::preview::mobile::view_scale(Some(&window));
+            #[cfg(not(mobile))]
             let scale = rune_theme_codenomad::web_preview::display_scale(&window);
             if let Some(bounds) = Bounds::from_logical(rect, scale) {
-                let target_geom = DesktopGeometry::Shown(bounds, scale);
+                let target_geom = Geometry::Shown(bounds, scale);
                 if s.html_preview.last_geometry != Some(target_geom)
                     && let Some(view) = s.html_preview.view.as_mut()
                 {
                     let ok = view.set_bounds(bounds, scale).is_ok();
                     view.set_visible(ok);
-                    s.html_preview.last_geometry = Some(if ok {
-                        target_geom
-                    } else {
-                        DesktopGeometry::Hidden
-                    });
+                    s.html_preview.last_geometry =
+                        Some(if ok { target_geom } else { Geometry::Hidden });
                     changed = true;
                 }
             } else {
@@ -438,17 +394,6 @@ pub(crate) fn sync(s: &mut State, tx: &mut Tx) -> bool {
             }
         }
         changed
-    }
-
-    #[cfg(not(any(
-        target_os = "windows",
-        target_os = "macos",
-        target_os = "linux",
-        target_arch = "wasm32"
-    )))]
-    {
-        let _ = (key, title, html, visible, tx);
-        false
     }
 }
 
