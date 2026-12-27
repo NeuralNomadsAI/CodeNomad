@@ -15,6 +15,7 @@ mod reading_position;
 mod reattach_fields;
 mod reattach_selection;
 mod reconnect;
+mod record_after_rebind;
 mod reopen;
 mod selection;
 mod send_from_older_page;
@@ -36,6 +37,8 @@ struct Gates {
     fast_tail: Arc<Mutex<Option<codenomad_client::Receiver<()>>>>,
     deleted: Arc<Mutex<std::collections::HashSet<String>>>,
     moved: Arc<Mutex<std::collections::HashSet<String>>>,
+    /// The conversations now in another worktree of the folder.
+    relocated: Arc<Mutex<std::collections::HashSet<String>>>,
     reverted: Arc<Mutex<std::collections::HashMap<String, String>>>,
     events: Arc<Mutex<Vec<(&'static str, Instant)>>>,
     /// The history comes in pages: the last twelve messages, or those around an anchor.
@@ -92,6 +95,15 @@ impl Gates {
             .iter()
             .filter(|(k, at)| *k == tag && *at >= since)
             .count()
+    }
+
+    fn session(&self, id: &str, revert: Option<&str>) -> serde_json::Value {
+        let mut record = session_record_with_revert(id, revert);
+        if self.relocated.lock().unwrap().contains(id) {
+            record["location"]["directory"] = "/private/.worktrees/other".into();
+            record["listWorktreeSlug"] = "other".into();
+        }
+        record
     }
 }
 
@@ -520,7 +532,7 @@ async fn ux_fixture(
                         })
                     };
                     gates.reply.outlast_words(id).await;
-                    let row = session_record_with_revert(id, revert.as_deref());
+                    let row = gates.session(id, revert.as_deref());
                     let scope = json!([
                         row["id"],
                         row["projectID"],
@@ -765,7 +777,7 @@ async fn ux_fixture(
                         return;
                     }
                     let revert = gates.reverted.lock().unwrap().get(id).cloned();
-                    json!({"data": session_record_with_revert(id, revert.as_deref())})
+                    json!({"data": gates.session(id, revert.as_deref())})
                 } else if path.ends_with("/api/status") {
                     json!({"data": {}})
                 } else {

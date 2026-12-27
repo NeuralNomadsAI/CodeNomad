@@ -33,6 +33,13 @@ pub(super) async fn pump_until(
 
 /// The conversation is read from the server, at its place, and that place is recorded.
 async fn settle(rt: &mut Runtime<State>, start: Instant, id: &str) {
+    // The fixture's first conversation is bound outside the launcher: it records nothing.
+    let unrecorded = |s: &State| {
+        id == "ses-a"
+            && s.reader
+                .as_ref()
+                .is_some_and(|reader| reader.snapshot_scope.is_none())
+    };
     pump_until(rt, start, "did not settle", |s| {
         crate::workspace::active_session(s) == Some(id)
             && s.reader.as_ref().is_some_and(|reader| {
@@ -43,12 +50,9 @@ async fn settle(rt: &mut Runtime<State>, start: Instant, id: &str) {
             })
     })
     .await;
-    pump_until(
-        rt,
-        start,
-        "did not record",
-        crate::chat::session_cache::place_recorded,
-    )
+    pump_until(rt, start, "did not record", |s| {
+        unrecorded(s) || crate::chat::session_cache::place_recorded(s)
+    })
     .await;
 }
 

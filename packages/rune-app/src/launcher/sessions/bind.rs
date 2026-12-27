@@ -421,6 +421,17 @@ fn bind_at(
                 filter_header.as_deref(),
                 &bound_for_tail,
             );
+            // Bound without the proof of a click (history navigation, a move, a rebind): the read
+            // which bound it proved its history all the same. Without a scope nothing is recorded.
+            if let Some(reader) = &mut s.reader
+                && reader.snapshot_scope.is_none()
+                && let Some(project) = s.screen.launcher().and_then(|l| l.project.as_ref())
+                && let Some((fence, stamp)) = bound_for_tail.read_proof()
+                && let Some(scope) =
+                    crate::session_snapshot::Scope::new(&bound_for_tail, &project.path, &stamp)
+            {
+                reader.snapshot_scope = Some(Box::new((scope, fence)));
+            }
             let restored_bookmark = place
                 .as_ref()
                 .filter(|(_, shown)| *shown)

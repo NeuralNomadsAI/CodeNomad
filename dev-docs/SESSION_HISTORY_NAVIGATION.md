@@ -285,6 +285,9 @@ rows are dropped, and on closing (`packages/rune-app/src/chat/session_cache.rs`,
 under a current placement proof: at startup, a proof outdated on arrival is asked
 once more, and the conversation opens at its end if that one is outdated too
 (`packages/rune-app/src/launcher/sessions/bind.rs`).
+Recording needs that proof too: a conversation bound without a click's (history
+navigation, a move, a rebind) takes the one of the session read which bound it
+(`Backend::read_proof`), and while outdated nothing is recorded.
 Reopening reads the window around the position; one which
 reaches the latest message is admitted while the answer is still streaming. An
 older page shown before its read keeps that read owed, through failures and

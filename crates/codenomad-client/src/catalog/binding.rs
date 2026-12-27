@@ -227,6 +227,13 @@ impl Backend {
             return Err("invalid session".into());
         }
         let mark = self.client.sse_hub().begin_undo_read();
+        // Taken before the read, so that a change during it outdates what the read says.
+        let asked = Self {
+            workspace: project.id.clone(),
+            session: id.into(),
+            ..self.clone()
+        }
+        .history_fence();
         let response = self
             .client
             .get(format!(
@@ -307,6 +314,7 @@ impl Backend {
         backend.fresh_mode = fresh;
         backend.client_id = crate::http::client_id()?;
         let stamp = crate::backend::history_stamp(row);
+        asked.keep_proof(&stamp);
         let revert_boundary = row["revert"]["messageID"]
             .as_str()
             .filter(|id| valid_id(id))

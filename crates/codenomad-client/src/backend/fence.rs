@@ -29,6 +29,22 @@ impl Backend {
             revoked: Arc::default(),
         }
     }
+
+    /// What the last read of this session proved of its history, while nothing outdated it.
+    pub fn read_proof(&self) -> Option<(HistoryFence, String)> {
+        let hub = self.client.sse_hub();
+        let ([location, history, transport, moved], stamp) =
+            hub.read_proof(&self.workspace, &self.session)?;
+        let fence = HistoryFence {
+            backend: self.clone(),
+            location,
+            history,
+            transport,
+            moved,
+            revoked: Arc::default(),
+        };
+        fence.is_current().then_some((fence, stamp))
+    }
 }
 
 #[derive(Clone)]
@@ -48,6 +64,15 @@ impl std::fmt::Debug for HistoryFence {
 }
 
 impl HistoryFence {
+    /// Keeps the history identity `stamp`, read under this fence, for `Backend::read_proof`.
+    pub(crate) fn keep_proof(&self, stamp: &str) {
+        let b = &self.backend;
+        let asked = [self.location, self.history, self.transport, self.moved];
+        b.client
+            .sse_hub()
+            .note_read_proof(&b.workspace, &b.session, asked, stamp);
+    }
+
     pub(crate) fn subscribe(&self) -> crate::Receiver<()> {
         self.backend.client.sse_hub().subscribe_fence()
     }

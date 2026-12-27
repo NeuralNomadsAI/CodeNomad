@@ -211,10 +211,11 @@ pub(crate) fn record_place(s: &mut State, now: f64, tx: &mut rune::Tx) {
         .as_ref()
         .is_some_and(|(_, _, due)| due.is_some_and(|due| now >= due))
     {
+        // Without a scope nothing can be written: the position stays owed.
         let moved = reader
             .snapshot_scope
             .as_deref()
-            .is_some_and(|(scope, _)| s.session_snapshots.moved(scope, &place));
+            .is_none_or(|(scope, _)| s.session_snapshots.moved(scope, &place));
         let found = moved.then(|| recordable(s)).flatten();
         // Owed until it can really be recorded.
         if (!moved || found.is_some())

@@ -114,6 +114,10 @@ fn restored(outdated: bool, meanwhile: Meanwhile) {
                 assert_eq!(reads, 2);
                 assert_eq!(shown.as_deref(), Some("ses-cold"));
                 assert_eq!(place(&rt.state), Bookmark::Latest);
+                // Nothing proves its history: where it is read is not recorded.
+                rt.wheel(700.0, 420.0, 180.0);
+                run(&mut rt, start, 1_000, 0.0).await;
+                assert!(!crate::chat::session_cache::place_recorded(&rt.state));
             }
             Meanwhile::Click => assert_eq!(shown.as_deref(), Some("ses-warm")),
             Meanwhile::Deleted | Meanwhile::Moved => {
