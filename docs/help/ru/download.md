@@ -18,7 +18,7 @@
 | Android 8.0 (API 26) или новее | [Подписанный APK, arm64](release:rune-android-arm64) | Удалённый клиент для работающего хоста CodeNomad; см. [Мобильный доступ](mobile.md#android-app). |
 | iPhone и iPad | [Последний релиз](https://github.com/NeuralNomadsAI/CodeNomad/releases/latest) | Неподписанный `CodeNomad-ios-<version>-unsigned.ipa`; см. [Установка на iPhone и iPad](mobile.md#ios-app). |
 
-Настольные релизы включают нативное приложение, бэкенд `codenomad-rs` и браузерный пакет WebAssembly, поддерживают обновления внутри приложения и не требуют Node.js или npm. Агенты могут открывать и читать веб-страницы в предпросмотрах на всех системах; для [нажатий, ввода текста и снимков экрана](browser-sidecars.md#signins-automation) нужна Windows. В Linux для встроенных предпросмотров нужно окно X11; нативные окна Wayland не поддерживаются. [Подробности по платформам](install.md#desktop-downloads).
+Настольные версии включают нативное приложение, сервер `codenomad-rs` и браузерный пакет WebAssembly, поддерживают обновления внутри приложения и не требуют Node.js или npm. В Linux для встроенного предпросмотра нужно окно X11 или XWayland. См. [возможности агентов в предпросмотре](browser-sidecars.md#signins-automation) и [подробности по платформам](install.md#desktop-downloads).
 
 ## Автономный Rust-сервер {#standalone-server}
 

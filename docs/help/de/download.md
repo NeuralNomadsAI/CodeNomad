@@ -18,7 +18,7 @@ Auf Desktop-Systemen laden der automatische Button und die Tabelle unten das neu
 | Android 8.0 (API 26) oder neuer | [Signierte APK, arm64](release:rune-android-arm64) | Remote-Client für einen laufenden CodeNomad-Host; siehe [Android-App](mobile.md#android-app). |
 | iPhone und iPad | [Neuestes Release](https://github.com/NeuralNomadsAI/CodeNomad/releases/latest) | Unsigniertes `CodeNomad-ios-<version>-unsigned.ipa`; siehe [Installation auf iPhone und iPad](mobile.md#ios-app). |
 
-Desktop-Releases bündeln die native App, das `codenomad-rs`-Backend und das WebAssembly-Browserpaket – mit In-App-Updates und ohne Node.js oder npm. Agenten können Webseiten in Vorschauen auf allen Systemen öffnen und lesen; [Klicken, Tippen und Screenshots](browser-sidecars.md#signins-automation) erfordern Windows. Unter Linux brauchen eingebettete Vorschauen ein X11-Fenster; native Wayland-Fenster werden nicht unterstützt. [Plattformdetails](install.md#desktop-downloads).
+Desktop-Versionen enthalten die native App, den Server `codenomad-rs` und das WebAssembly-Browserpaket. Updates erfolgen in der App, ohne Node.js oder npm. Unter Linux braucht die eingebettete Vorschau ein X11- oder XWayland-Fenster. Siehe [Agenten in der Vorschau](browser-sidecars.md#signins-automation) und [Plattformdetails](install.md#desktop-downloads).
 
 ## Eigenständiger Rust-Server {#standalone-server}
 

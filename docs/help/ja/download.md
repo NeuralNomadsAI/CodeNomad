@@ -18,7 +18,7 @@
 | Android 8.0（API 26）以降 | [署名済み APK、arm64](release:rune-android-arm64) | 実行中の CodeNomad ホストに接続するリモートクライアントです。[モバイルアクセス](mobile.md#android-app)を参照してください。 |
 | iPhone と iPad | [最新リリース](https://github.com/NeuralNomadsAI/CodeNomad/releases/latest) | 未署名の `CodeNomad-ios-<version>-unsigned.ipa`。[iPhone と iPad へのインストール](mobile.md#ios-app)を参照。 |
 
-デスクトップリリースには、ネイティブアプリ、`codenomad-rs` バックエンド、WebAssembly ブラウザーバンドルが含まれ、アプリ内更新に対応しており Node.js や npm は不要です。どのシステムでも、エージェントはプレビューで Web ページを開いて読み取れます。[クリック、文字入力、スクリーンショット](browser-sidecars.md#signins-automation)には Windows が必要です。Linux の埋め込みプレビューには X11 ウィンドウが必要です。ネイティブの Wayland ウィンドウには対応していません。[プラットフォーム別の詳細](install.md#desktop-downloads)。
+デスクトップ版には、ネイティブアプリ、`codenomad-rs` サーバー、ブラウザー用の WebAssembly パッケージが含まれます。アプリ内で更新でき、Node.js や npm は不要です。Linux の埋め込みプレビューには X11 または XWayland のウィンドウが必要です。[プレビューでエージェントができること](browser-sidecars.md#signins-automation)と[プラットフォーム別の詳細](install.md#desktop-downloads)をご覧ください。
 
 ## スタンドアロン Rust サーバー {#standalone-server}
 

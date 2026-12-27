@@ -11,7 +11,9 @@ use objc2_web_kit::WKContentWorld;
 use std::cell::RefCell;
 
 fn screenshot(image: &NSImage) -> Option<String> {
-    let bitmap = NSBitmapImageRep::imageRepWithData(&image.TIFFRepresentation()?)?;
+    // WebKit can return a representation AppKit's PNG encoder cannot use directly.
+    let tiff = image.TIFFRepresentation()?;
+    let bitmap = NSBitmapImageRep::imageRepWithData(&tiff)?;
     // SAFETY: an empty property dictionary selects the default PNG encoder options.
     let png = unsafe {
         bitmap
