@@ -352,12 +352,13 @@ Linux requires an X11 parent handle, including under XWayland. Rune passes a nat
 ### Phones
 
 On Android and iOS the [mobile host](../packages/rune-app/src/preview/mobile.rs)
-serves holds as macOS and Linux do, with the same page actions: `snapshot`,
-`find`, text input, selection and checkboxes, navigation, history and
-`screenshot`. Pointer clicks, keys and scrolling are unsupported, as on WebKit.
-It has no `evaluate`, `files.upload`, diagnostics, floating window or agent
-popup. Android has no isolated world: the page reader and the history witness
-share the page's own.
+serves holds. Agents can open pages, navigate, move through history, read the
+page (`snapshot`, `find`), choose in select lists, fill text fields and take a
+`screenshot`. They cannot yet click with the pointer, toggle a checkbox (`check`
+reads its state but changes it with a click), hover, scroll, send keys, upload
+files or run `evaluate`. Phones also have no diagnostics, floating window or
+agent popup. Android has no isolated world: the page reader and the history
+witness share the page's own.
 
 The phone's server, reached over HTTPS, counts as another computer's
 (`needs_backend_proxy` in `packages/rune-app/src/preview/mod.rs`). Its gate

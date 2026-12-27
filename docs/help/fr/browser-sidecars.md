@@ -49,15 +49,15 @@ Dans l’application de bureau, avec les tailles mobiles, la page croit aussi av
 
 Demandez à un agent de tester votre application, par exemple : « Ouvre http://localhost:3000 et vérifie le formulaire d’inscription. » Il utilise l’aperçu de sa conversation, même pendant que vous travaillez ailleurs. Il faut pour cela l’application de bureau, Android, iPhone ou iPad avec le projet ouvert, et les outils de navigateur d’OpenCode (2.6.7 ou plus récent).
 
-| Action de l’agent | Windows | macOS, Linux, Android, iPhone et iPad |
-| --- | --- | --- |
-| Ouvrir des pages, les lire, choisir dans des listes déroulantes | Oui | Oui |
-| Remplir des champs de texte | Oui | Oui |
-| Faire une capture de l’aperçu | Oui | Oui |
-| Cliquer, appuyer sur des touches, faire défiler | Oui | Non |
-| Lire les messages de la console et du réseau | Oui | Non |
-| Joindre des fichiers à un formulaire | Oui | Non |
-| Exécuter du JavaScript | Oui, sauf sur les pages propres à un serveur distant | Non |
+| Action de l’agent | Windows | macOS et Linux | Android, iPhone et iPad |
+| --- | --- | --- | --- |
+| Ouvrir des pages, les lire, choisir dans des listes déroulantes | Oui | Oui | Oui |
+| Remplir des champs de texte | Oui | Oui | Oui |
+| Faire une capture de l’aperçu | Oui | Oui | Oui |
+| Cliquer, appuyer sur des touches, faire défiler | Oui | Non | Non |
+| Lire les messages de la console et du réseau | Oui | Non | Non |
+| Joindre des fichiers à un formulaire | Oui | Non | Non |
+| Exécuter du JavaScript | Oui, sauf sur les pages propres à un serveur distant | Non | Non |
 
 - Une pièce jointe vient de l’ordinateur qui exécute OpenCode : jusqu’à 8 fichiers et 5 Mio au total, avec la permission de les lire.
 - Si une action échoue sur un aperçu masqué, affichez l’aperçu et vérifiez le résultat avant de réessayer.
