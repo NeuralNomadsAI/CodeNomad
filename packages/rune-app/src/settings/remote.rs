@@ -5,6 +5,8 @@ use codenomad_client::{
     settings::remote::{self, Device, Pairing, Status, TunnelState},
 };
 use rune::{Waker, edit::TextEdit};
+#[cfg(any(mobile, test))]
+use std::collections::BTreeSet;
 use std::time::Duration;
 
 pub(super) mod approval;
@@ -98,8 +100,9 @@ pub(super) struct Remote {
     explicit_refresh: bool,
     needs_read: bool,
     unconfirmed: Option<Mutation>,
-    #[cfg(mobile)]
-    suspended_unconfirmed: bool,
+    /// Identities of servers left with a write that no read of theirs has shown since.
+    #[cfg(any(mobile, test))]
+    left_unconfirmed: BTreeSet<Option<String>>,
     disabled_info_open: bool,
     previews_info_open: bool,
     approval_draft: approval::Draft,
@@ -217,10 +220,10 @@ enum Reply {
 }
 
 impl Remote {
-    #[cfg(mobile)]
+    #[cfg(any(mobile, test))]
     pub(super) fn has_unresolved_write(&self) -> bool {
         self.unconfirmed.is_some()
-            || self.suspended_unconfirmed
+            || !self.left_unconfirmed.is_empty()
             || self.starting.is_some()
             || !self.detached_mutations.is_empty()
             || matches!(self.flight, Some((_, None, _)))
@@ -236,11 +239,16 @@ impl Remote {
             .starting
             .take_if(|start| start.flight.2.is_empty() && !start.flight.2.is_closed());
         self.detach_active_mutation();
-        #[cfg(mobile)]
-        let suspended_unconfirmed = self.unconfirmed.is_some()
-            || self.suspended_unconfirmed
-            || starting.is_some()
-            || !self.detached_mutations.is_empty();
+        #[cfg(any(mobile, test))]
+        let left_unconfirmed = {
+            let mut left = std::mem::take(&mut self.left_unconfirmed);
+            if self.unconfirmed.is_some() {
+                left.insert(self.owner_server.clone());
+            }
+            left.extend(starting.iter().map(|start| start.flight.0.1.clone()));
+            left.extend(self.detached_mutations.iter().map(|sent| sent.1.clone()));
+            left
+        };
         self.direct.close();
         self.telegram.close();
         self.discord.close();
@@ -259,8 +267,8 @@ impl Remote {
             server,
             starting,
             detached_mutations: std::mem::take(&mut self.detached_mutations),
-            #[cfg(mobile)]
-            suspended_unconfirmed,
+            #[cfg(any(mobile, test))]
+            left_unconfirmed,
             ..Self::default()
         };
     }

@@ -110,10 +110,16 @@ impl Remote {
             Some(Mutation::Revoke(_, _) | Mutation::Rename(_, _, _))
         ) && (read.devices_error.is_some() || devices.is_none());
         self.snapshot_verified = !self.needs_read;
-        #[cfg(mobile)]
-        if self.snapshot_verified && self.devices_verified {
-            self.suspended_unconfirmed =
-                !self.detached_mutations.is_empty() || self.pending_refresh;
+        #[cfg(any(mobile, test))]
+        if self.snapshot_verified
+            && self.devices_verified
+            && !self.pending_refresh
+            && !self
+                .detached_mutations
+                .iter()
+                .any(|sent| sent.1 == self.owner_server)
+        {
+            self.left_unconfirmed.remove(&self.owner_server);
         }
         if self.needs_read {
             self.report_unread_write(read.devices_error);

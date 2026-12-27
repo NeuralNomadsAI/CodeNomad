@@ -14,12 +14,11 @@ use rune_theme_codenomad::{
 use std::{cell::RefCell, rc::Rc};
 
 impl Remote {
-    pub fn view_gated<S: 'static>(
+    pub(super) fn view_gated<S: 'static>(
         &self,
         shared: &Rc<RefCell<Preferences>>,
         layers: &mut Vec<El>,
         access: fn(&mut S) -> Option<&mut Self>,
-        approval_access: fn(&mut S) -> Option<&mut Self>,
         edit: fn(&mut S) -> &mut Self,
     ) -> El {
         let prefs = shared.borrow();
@@ -77,13 +76,13 @@ impl Remote {
             t("remoteControl.refresh"),
             !(available || approval_available) || busy,
             move |s: &mut S| {
-                if is_local && approval_access(s).is_some() {
+                if is_local && access(s).is_some() {
                     let mut prefs = refresh_shared.borrow_mut();
                     prefs.device_approval.invalidate();
                     if let Some(wake) = &prefs.main_wake {
                         wake();
                     }
-                } else if !is_local && let Some(state) = approval_access(s) {
+                } else if !is_local && let Some(state) = access(s) {
                     state.approval.invalidate();
                 }
                 let prefs = refresh_shared.borrow();
@@ -328,8 +327,7 @@ impl Remote {
                             t("remoteControl.devices.title"),
                         ));
                 if !approval::shown(self, &prefs).is_saved_server() {
-                    list =
-                        list.children(approval::inline_view(self, shared, approval_access, edit));
+                    list = list.children(approval::inline_view(self, shared, access, edit));
                 }
                 if devices.is_empty() {
                     list = list.child(rune_theme_codenomad::feedback::empty_box(t(
@@ -428,7 +426,7 @@ impl Remote {
             .children(devices_card)
             .children(
                 (!has_devices_card || approval::shown(self, &prefs).is_saved_server())
-                    .then(|| approval::view(self, shared, approval_access, edit))
+                    .then(|| approval::view(self, shared, access, edit))
                     .flatten(),
             )
             .children(available.then(|| self.direct.view(shared, available, access, edit)))

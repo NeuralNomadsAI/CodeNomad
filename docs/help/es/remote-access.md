@@ -107,6 +107,8 @@ Si una clave puede haberse filtrado, borra `tls/server-key.pem` y `tls/ca-key.pe
 
 Ten a mano otros servidores CodeNomad y abre sus proyectos. En **Configuración → Servidores**, pega una dirección o un enlace de emparejamiento en **Dirección o enlace del servidor**. Los dispositivos emparejados comparten esta lista con el equipo.
 
+Para gestionar el acceso remoto o las apps de chat de un servidor guardado, elígelo en **Servidor** en **Configuración → Acceso remoto** o **Configuración → Chat**.
+
 **Editar servidor** cambia su **URL** o su **Nombre**. **Eliminar** cierra sus pestañas en esta ventana después de que confirmes; en los proyectos temporales, **Descartar** elimina sus archivos y conversaciones, y **Conservar** los mantiene.
 
 Para un servidor al que se accede por SSH:

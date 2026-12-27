@@ -1,8 +1,5 @@
 use super::super::{
-    Preferences,
-    host_support::DeferredOutcome,
-    opencode::{self, remote::ServerPicker},
-    responsive::Section,
+    Preferences, host_support::DeferredOutcome, opencode::remote::ServerPicker, responsive::Section,
 };
 #[cfg(target_arch = "wasm32")]
 use super::PermissionRequest;
@@ -298,10 +295,13 @@ impl Panel {
             | (self.shown
                 && paired
                 && match self.section {
-                    Section::Remote => self.remote.poll(prefs, wake),
+                    Section::Remote => {
+                        self.remote.follow(prefs, support)
+                            | self.remote.poll_with_servers(prefs, support, wake)
+                    }
                     Section::Conversation => {
-                        let support = opencode::ServersSupport::Unsupported;
-                        self.remote.poll_bridges(prefs, support, wake)
+                        self.remote.follow(prefs, support)
+                            | self.remote.poll_bridges(prefs, support, wake)
                     }
                     _ => false,
                 })

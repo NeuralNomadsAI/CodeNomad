@@ -132,8 +132,11 @@ pub(super) struct Bridge<S: Service> {
     pub(super) read_flight: Option<(FlightStamp, Sender<()>, Receiver<Reply<S>>)>,
     pub(super) write_flight: Option<(FlightStamp, Receiver<Reply<S>>)>,
     detached_writes: Vec<Receiver<Reply<S>>>,
-    #[cfg(mobile)]
+    #[cfg(any(mobile, test))]
     unconfirmed: bool,
+    /// As in `Remote`: writes on servers this card has left.
+    #[cfg(any(mobile, test))]
+    left_unconfirmed: std::collections::BTreeSet<Option<String>>,
     pub(super) error: Option<&'static str>,
     pub(super) read_error: Option<&'static str>,
     pub(super) disclosure_override: Option<bool>,
@@ -169,8 +172,10 @@ impl<S: Service> Default for Bridge<S> {
             read_flight: None,
             write_flight: None,
             detached_writes: Vec::new(),
-            #[cfg(mobile)]
+            #[cfg(any(mobile, test))]
             unconfirmed: false,
+            #[cfg(any(mobile, test))]
+            left_unconfirmed: Default::default(),
             error: None,
             read_error: None,
             disclosure_override: None,
@@ -225,23 +230,25 @@ impl<S: Service> Bridge<S> {
             .is_some_and(|s| S::configured(s) || S::enabled(s))
     }
 
-    #[cfg(mobile)]
+    #[cfg(any(mobile, test))]
     pub(super) fn has_unresolved_write(&self) -> bool {
-        self.has_write_in_flight() || self.unconfirmed
+        self.has_write_in_flight() || self.unconfirmed || !self.left_unconfirmed.is_empty()
     }
 
     pub(super) fn close(&mut self) {
+        #[cfg(any(mobile, test))]
+        if self.unconfirmed || self.write_flight.is_some() {
+            self.left_unconfirmed.insert(self.owner_server.clone());
+        }
         let mut detached_writes = std::mem::take(&mut self.detached_writes);
         if let Some((_, rx)) = self.write_flight.take() {
             detached_writes.push(rx);
         }
-        #[cfg(mobile)]
-        let unconfirmed = self.unconfirmed || !detached_writes.is_empty();
         self.wipe_tokens();
         *self = Self {
             detached_writes,
-            #[cfg(mobile)]
-            unconfirmed,
+            #[cfg(any(mobile, test))]
+            left_unconfirmed: std::mem::take(&mut self.left_unconfirmed),
             ..Self::default()
         };
     }

@@ -130,13 +130,15 @@ impl DirectAccess {
                                 })
                             });
                             self.meta_verified = true;
-                            #[cfg(mobile)]
+                            #[cfg(any(mobile, test))]
                             if flight_auth_gen == self.auth_gen
                                 && !meta.listening_config_unavailable()
                                 && reply.auth.is_ok()
                                 && !self.mutating(prefs)
                             {
                                 self.unconfirmed = false;
+                                let read = backend.and_then(|b| b.client.server_identity());
+                                self.left_unconfirmed.remove(&read.map(str::to_owned));
                             }
                             let shown = self.meta.as_ref().and_then(|m| m.saved_https_port);
                             if meta.listening_config_unavailable() {
@@ -206,7 +208,7 @@ impl DirectAccess {
                         backend.is_some_and(|b| Self::stamp_matches(prefs, b, &flight_stamp));
                     match result {
                         Ok((target, warning)) if current => {
-                            #[cfg(mobile)]
+                            #[cfg(any(mobile, test))]
                             {
                                 self.unconfirmed = false;
                             }
@@ -227,7 +229,7 @@ impl DirectAccess {
                             self.mode_error = warning.map(ErrorText::Raw);
                         }
                         Ok(_) => {
-                            #[cfg(mobile)]
+                            #[cfg(any(mobile, test))]
                             {
                                 self.unconfirmed = true;
                             }
@@ -235,7 +237,7 @@ impl DirectAccess {
                             self.mode_error = Some(ErrorText::Key("settings.preferenceSaveFailed"));
                         }
                         Err(err) => {
-                            #[cfg(mobile)]
+                            #[cfg(any(mobile, test))]
                             if !current || !matches!(err, remote::Error::Server(_)) {
                                 self.unconfirmed = true;
                             }
@@ -253,7 +255,7 @@ impl DirectAccess {
                 }
                 Err(TryRecvError::Closed) => {
                     self.mode_flight = None;
-                    #[cfg(mobile)]
+                    #[cfg(any(mobile, test))]
                     {
                         self.unconfirmed = true;
                     }
@@ -274,7 +276,7 @@ impl DirectAccess {
                         backend.is_some_and(|b| Self::stamp_matches(prefs, b, &flight_stamp));
                     match result {
                         PasswordReply::Verified(saved) if current => {
-                            #[cfg(mobile)]
+                            #[cfg(any(mobile, test))]
                             {
                                 self.unconfirmed = false;
                             }
@@ -297,7 +299,7 @@ impl DirectAccess {
                             }
                         }
                         PasswordReply::ReauthRequired => {
-                            #[cfg(mobile)]
+                            #[cfg(any(mobile, test))]
                             {
                                 self.unconfirmed = false;
                             }
@@ -312,7 +314,7 @@ impl DirectAccess {
                             self.on_unverified();
                         }
                         PasswordReply::Verified(_) => {
-                            #[cfg(mobile)]
+                            #[cfg(any(mobile, test))]
                             {
                                 self.unconfirmed = true;
                             }
@@ -324,7 +326,7 @@ impl DirectAccess {
                             }
                         }
                         PasswordReply::Failed(err) => {
-                            #[cfg(mobile)]
+                            #[cfg(any(mobile, test))]
                             if !current || !matches!(err, remote::Error::Server(_)) {
                                 self.unconfirmed = true;
                             }

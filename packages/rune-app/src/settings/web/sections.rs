@@ -1,5 +1,5 @@
 use super::super::{
-    Preferences, notification_settings, opencode,
+    Preferences, notification_settings,
     providers::{self, Target},
     responsive::Section,
     tab_server::Slot,
@@ -206,8 +206,7 @@ pub(super) fn body(
         ),
         Section::Conversation => panel.remote.bridges_view(
             &s.settings.shared,
-            // The inline panel offers no server picker: these are its own server's bridges.
-            opencode::ServersSupport::Unsupported,
+            panel.servers_support(prefs),
             layers,
             host_sections::bridges_access,
             |s: &mut State| &mut s.settings.web.remote,
@@ -298,7 +297,7 @@ pub(super) fn body(
             }))
             .children(panel.push.view(notification_permission())),
         Section::OpenCode => host_sections::opencode_view(s, prefs, layers),
-        Section::Remote => host_sections::remote_view(s, layers),
+        Section::Remote => host_sections::remote_view(s, prefs, layers),
         Section::ConfigFiles => host_sections::config_files_view(s, prefs, layers),
         Section::Advanced => {
             let server = server_slot(s, prefs, layers);

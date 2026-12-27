@@ -107,6 +107,8 @@ Bir anahtar sızmış olabilirse `tls/server-key.pem` ve `tls/ca-key.pem` dosyal
 
 Diğer CodeNomad sunucularını elinizin altında tutun ve projelerini açın. **Ayarlar → Sunucular** bölümünde **Sunucu adresi veya bağlantısı** alanına bir adres veya eşleştirme bağlantısı yapıştırın. Eşleştirilmiş cihazlar bu listeyi bilgisayarla paylaşır.
 
+Kayıtlı bir sunucunun uzak erişimini veya sohbet uygulamalarını yönetmek için **Ayarlar → Uzak Erişim** ya da **Ayarlar → Sohbet** bölümündeki **Sunucu** alanından onu seçin.
+
 **Sunucuyu düzenle**, **URL** veya **Ad** alanını değiştirir. **Kaldır**, onayınızdan sonra bu penceredeki sekmelerini kapatır; geçici projelerde **At** dosyalarını ve konuşmalarını siler, **Sakla** ise bırakır.
 
 SSH ile erişilen bir sunucu için:
