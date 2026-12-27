@@ -157,6 +157,12 @@ pub(crate) fn poll_shell(
     deferred: bool,
     tx: &mut rune::Tx,
 ) -> bool {
+    // A page or the sign-in screen shown over the reader hides the controls that stop its video.
+    if (crate::preview::has_active_preview(s) || s.launcher_replaces_project())
+        && let Some(ui) = s.files.as_ref().filter(|ui| ui.has_preview())
+    {
+        ui.reader.pause_video();
+    }
     if deferred {
         html_preview::sync(s, tx)
     } else {

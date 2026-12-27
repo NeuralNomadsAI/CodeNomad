@@ -174,11 +174,14 @@ impl Reader {
         self.active = active;
         if !active {
             self.cancel();
-            if let Some(video) = &self.video {
-                video.player.pause();
-            }
+            self.pause_video();
         }
         self.refresh();
+    }
+    pub(super) fn pause_video(&self) {
+        if let Some(video) = self.video.as_ref().filter(|v| v.player.is_playing()) {
+            video.player.pause();
+        }
     }
     pub fn online(&mut self, online: bool) {
         if self.online == online {
