@@ -37,6 +37,9 @@ internal class WebViewSlot(
 ) {
     var view: WebView? = null
     var popup: PreviewPopup? = null
+    /** The relayed project the next popup's bar names by [logicalOrigin]. */
+    var relayPrefix: String? = null
+    var logicalOrigin: String? = null
     var loadFailed = false
     var cookieManager: CookieManager? = null
     val seededCookies = mutableListOf<SeededCookie>()

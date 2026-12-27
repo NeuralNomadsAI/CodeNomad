@@ -37,7 +37,7 @@ In the desktop app, the mobile sizes also make the page see a phone, and switchi
 
 - For a project on another server, `localhost` means that server, even over a forwarded port. Service workers are off there.
 - In the desktop, Android, iPhone and iPad apps, public sites load directly on your device. The address bar follows links to other sites.
-- In the Android, iPhone and iPad apps, a site's sign-in window opens full screen, one at a time, and can reply to the page. Close it to return. Ordinary new-tab links stay in the preview.
+- In the Android, iPhone and iPad apps, a site's sign-in window opens full screen, one at a time, and can reply to the page. Close it to return. Its bar shows the site's address, and your project's own address for its pages. Ordinary new-tab links stay in the preview.
 - In the desktop app, previews share sign-ins and site storage across projects and conversations. Signing out of a site in one signs you out in the others.
 - From another device, the preview button opens the page the CodeNomad app shows for this conversation on the server's computer, if there is one. The page loads separately: what you type on one side does not appear on the other, and sign-ins do not follow.
 - Addresses with a user name or password are refused. Camera, microphone, geolocation and notifications are blocked. Desktop downloads go to your Downloads folder without overwriting files.

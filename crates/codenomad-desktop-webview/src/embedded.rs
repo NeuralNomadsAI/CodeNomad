@@ -66,6 +66,18 @@ impl EmbeddedWebView {
         self.inner.focus_popup()
     }
 
+    /// A popup's bar names `logical_origin` for the pages the relay serves under `relay_prefix`.
+    /// A popup keeps the pair it opened with.
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    pub fn set_popup_site_origin(
+        &mut self,
+        relay_prefix: Option<&str>,
+        logical_origin: Option<&str>,
+    ) {
+        self.inner
+            .set_popup_site_origin(relay_prefix, logical_origin);
+    }
+
     /// Read the native guest's accessibility tree. The host chooses the fixed reader.
     #[cfg(any(
         target_os = "windows",

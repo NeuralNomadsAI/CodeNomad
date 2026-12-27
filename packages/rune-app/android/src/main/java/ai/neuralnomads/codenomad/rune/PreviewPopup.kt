@@ -25,6 +25,8 @@ import android.window.OnBackInvokedDispatcher
 internal class PreviewPopup(
     activity: Activity,
     val view: WebView,
+    private val relayPrefix: String?,
+    private val logicalOrigin: String?,
     private val onClosed: () -> Unit,
 ) : Dialog(activity, android.R.style.Theme_DeviceDefault_NoActionBar) {
     private val origin = TextView(context)
@@ -85,7 +87,7 @@ internal class PreviewPopup(
     }
 
     fun showOrigin(url: String?) {
-        origin.text = url?.removePrefix("blob:")?.let { WebViewHost.extractOrigin(it) }.orEmpty()
+        origin.text = WebViewHost.popupDisplayOrigin(url.orEmpty(), relayPrefix, logicalOrigin)
     }
 
     private fun back() {

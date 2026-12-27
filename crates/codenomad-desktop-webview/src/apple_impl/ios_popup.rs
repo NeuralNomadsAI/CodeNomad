@@ -27,7 +27,7 @@ impl RuneWebViewDelegate {
             .and_then(|url| url.absoluteString())
             .map(|s| s.to_string())
             .unwrap_or_default();
-        let (restricted, origin, wake) = {
+        let (restricted, origin, relay_prefix, logical_origin, wake) = {
             let mut state = inner.try_borrow_mut().ok()?;
             if state.disposed || state.kind == ViewKind::OfflineHtml {
                 return None;
@@ -42,6 +42,8 @@ impl RuneWebViewDelegate {
             (
                 state.restricted,
                 state.current_origin.clone(),
+                state.relay_prefix.clone(),
+                state.logical_origin.clone(),
                 state.wake.clone(),
             )
         };
@@ -75,6 +77,8 @@ impl RuneWebViewDelegate {
             dialog: None,
             seeded_cookies: Vec::new(),
             restricted,
+            relay_prefix,
+            logical_origin,
             popup: None,
             opener: Rc::downgrade(&inner),
             wake,

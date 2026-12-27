@@ -64,6 +64,12 @@ struct Inner {
     seeded_cookies: Vec<Retained<objc2_foundation::NSHTTPCookie>>,
     #[cfg(target_os = "ios")]
     restricted: bool,
+    /// The relayed project a popup's bar names by `logical_origin`; a popup keeps the pair it
+    /// opened with.
+    #[cfg(target_os = "ios")]
+    relay_prefix: Option<String>,
+    #[cfg(target_os = "ios")]
+    logical_origin: Option<String>,
     #[cfg(target_os = "macos")]
     popups: Vec<PlatformWebView>,
     /// The page's sign-in window, one at a time.
@@ -100,6 +106,16 @@ impl Inner {
                 None => self.push_event(event),
             }
         }
+    }
+
+    /// What a popup's bar names for `url`.
+    #[cfg(target_os = "ios")]
+    fn popup_title(&self, url: Option<&str>) -> String {
+        crate::policy::popup_display_origin(
+            url.unwrap_or_default(),
+            self.relay_prefix.as_deref(),
+            self.logical_origin.as_deref(),
+        )
     }
 
     fn url_allowed_for_view(&self, uri: &str) -> bool {
@@ -184,6 +200,18 @@ impl PlatformWebView {
             return Ok(());
         }
         load_url_on_webview(&webview, url)
+    }
+
+    #[cfg(target_os = "ios")]
+    pub(crate) fn set_popup_site_origin(
+        &mut self,
+        relay_prefix: Option<&str>,
+        logical_origin: Option<&str>,
+    ) {
+        if let Ok(mut guard) = self.inner.try_borrow_mut() {
+            guard.relay_prefix = relay_prefix.map(str::to_owned);
+            guard.logical_origin = logical_origin.map(str::to_owned);
+        }
     }
 
     pub(crate) fn traverse_history(&self, forward: bool) -> Result<(), WebViewError> {

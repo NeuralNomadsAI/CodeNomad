@@ -127,6 +127,13 @@ impl PlatformHost {
             self.document.forget_direct();
         }
         self.document.site = site;
+        if let Some(view) = &mut self.embedded.view {
+            let site = self.document.site.as_ref();
+            view.set_popup_site_origin(
+                site.map(bridge::Site::grant),
+                site.map(bridge::Site::origin),
+            );
+        }
     }
 
     pub(super) fn webview(&self) -> Option<&EmbeddedWebView> {
