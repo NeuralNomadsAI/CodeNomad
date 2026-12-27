@@ -63,20 +63,20 @@ pub(super) fn view<S: 'static>(
                             Action::Rename(submit_id.clone(), name),
                         );
                     }
+                })
+                .on_key(move |s: &mut S, event, tx| {
+                    if event.key == rune::Key::Escape
+                        && event.mods == rune::Mods::default()
+                        && !tx.key_repeat()
+                        && let Some(state) = access(s)
+                    {
+                        state.cancel_rename();
+                        true
+                    } else {
+                        false
+                    }
                 }),
         )
-        .on_key(move |s: &mut S, event, tx| {
-            if event.key == rune::Key::Escape
-                && event.mods == rune::Mods::default()
-                && !tx.key_repeat()
-                && let Some(state) = access(s)
-            {
-                state.cancel_rename();
-                true
-            } else {
-                false
-            }
-        })
         .key(&format!("remote-device-rename-input-{}", device.id));
         let save_btn = control(
             t("settings.memory.save"),
