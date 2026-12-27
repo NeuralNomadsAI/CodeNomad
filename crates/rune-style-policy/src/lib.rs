@@ -323,6 +323,7 @@ impl Policy {
                 "LogicalKey",
                 "PhysicalKey",
                 "PhysicalKeyCode",
+                "Shortcut",
                 "Mods",
                 "TouchPhase",
                 "edit",

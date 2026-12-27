@@ -1,9 +1,30 @@
 //! Display names only. Bindings keep their layout-independent physical slots.
+use rune::PhysicalKeyCode;
 use std::cell::{Cell, RefCell};
 
 const SLOTS: &str = "1234567890[]";
+const KEYS: [PhysicalKeyCode; 12] = {
+    use PhysicalKeyCode::{
+        BracketLeft, BracketRight, Digit0, Digit1, Digit2, Digit3, Digit4, Digit5, Digit6, Digit7,
+        Digit8, Digit9,
+    };
+    [
+        Digit1,
+        Digit2,
+        Digit3,
+        Digit4,
+        Digit5,
+        Digit6,
+        Digit7,
+        Digit8,
+        Digit9,
+        Digit0,
+        BracketLeft,
+        BracketRight,
+    ]
+};
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Layout {
     id: usize,
     name: Option<String>,
@@ -38,21 +59,9 @@ pub(crate) fn poll(settings: bool, tx: &mut rune::Tx) -> bool {
     SEEN.with(|seen| seen[usize::from(settings)].replace(id) != id)
 }
 
-pub(crate) fn physical_slot(key: rune::PhysicalKeyCode) -> Option<char> {
-    use rune::PhysicalKeyCode::{
-        BracketLeft, BracketRight, Digit0, Digit1, Digit2, Digit3, Digit4, Digit5, Digit6, Digit7,
-        Digit8, Digit9,
-    };
-    match key {
-        BracketLeft => Some('['),
-        BracketRight => Some(']'),
-        _ => [
-            Digit0, Digit1, Digit2, Digit3, Digit4, Digit5, Digit6, Digit7, Digit8, Digit9,
-        ]
-        .iter()
-        .position(|digit| *digit == key)
-        .and_then(|i| char::from_digit(i as u32, 10)),
-    }
+pub(crate) fn physical_slot(key: PhysicalKeyCode) -> Option<char> {
+    let index = KEYS.iter().position(|slot| *slot == key)?;
+    SLOTS.chars().nth(index)
 }
 
 // A dead key can reach the Windows host without producing a logical KeyEvent.
@@ -196,7 +205,92 @@ mod native {
     }
 }
 
-#[cfg(not(windows))]
+// Neither platform announces a layout change: an active window reads it again.
+#[cfg(any(target_os = "macos", target_arch = "wasm32"))]
+mod native {
+    use super::Layout;
+    use codenomad_client::runtime::Instant;
+    use std::{
+        cell::{Cell, RefCell},
+        time::Duration,
+    };
+
+    std::thread_local! {
+        static LAYOUT: RefCell<Layout> = RefCell::default();
+        static CHECKED: Cell<Option<Instant>> = const { Cell::new(None) };
+    }
+
+    pub(super) fn id() -> usize {
+        if CHECKED
+            .get()
+            .is_none_or(|at| at.elapsed() >= Duration::from_secs(1))
+        {
+            CHECKED.set(Some(Instant::now()));
+            refresh();
+        }
+        LAYOUT.with_borrow(|layout| layout.id)
+    }
+
+    pub(super) fn read() -> Layout {
+        LAYOUT.with_borrow(Clone::clone)
+    }
+
+    fn store(keys: [Option<char>; 12]) {
+        LAYOUT.with_borrow_mut(|layout| {
+            if layout.keys != keys {
+                layout.id += 1;
+                layout.keys = keys;
+            }
+        });
+    }
+
+    // Rune translates keycaps on the main thread and falls back to US ones elsewhere.
+    #[cfg(target_os = "macos")]
+    fn refresh() {
+        store(super::KEYS.map(|key| {
+            let keycap = rune::Shortcut::from_physical_key(key, rune::Mods::default())
+                .ok()?
+                .keycaps()
+                .pop()?;
+            keycap.to_lowercase().chars().next()
+        }));
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn refresh() {
+        wasm_bindgen_futures::spawn_local(async {
+            if let Ok(glyphs) = web::slot_glyphs().await
+                && let Some(glyphs) = glyphs.as_string()
+            {
+                let mut glyphs = glyphs.chars();
+                store(std::array::from_fn(|_| {
+                    glyphs.next().filter(|c| !c.is_whitespace())
+                }));
+            }
+        });
+    }
+
+    // Chromium only; other browsers keep the US names.
+    #[cfg(target_arch = "wasm32")]
+    mod web {
+        use wasm_bindgen::{JsValue, prelude::wasm_bindgen};
+
+        #[wasm_bindgen(inline_js = r#"
+export async function slotGlyphs() {
+    const map = await navigator.keyboard?.getLayoutMap?.()
+    const codes = [...'1234567890'].map(digit => 'Digit' + digit).concat('BracketLeft', 'BracketRight')
+    return map?.size ? codes.map(code => (map.get(code) || ' ')[0]).join('') : null
+}
+"#)]
+        extern "C" {
+            #[wasm_bindgen(catch, js_name = slotGlyphs)]
+            pub(super) async fn slot_glyphs() -> Result<JsValue, JsValue>;
+        }
+    }
+}
+
+// Rune knows the layout on Linux but has no API for it yet.
+#[cfg(not(any(windows, target_os = "macos", target_arch = "wasm32")))]
 mod native {
     pub(super) fn id() -> usize {
         0
