@@ -2081,7 +2081,7 @@
   "rune.latest": "Son",
   "rune.list_error": "Yüklenemedi · Oturumları yenileyin",
   "rune.loading": "Yükleniyor",
-  "rune.local_server_error": "Bu bilgisayardaki sunucu yanıt vermiyor · Dosya → Tamamen çık seçeneğini kullanın, sonra CodeNomad'ı yeniden açın",
+  "rune.local_server_error": "Bu bilgisayardaki sunucuya bağlanılamıyor · Dosya → Tamamen çık seçeneğini kullanın, sonra CodeNomad'ı yeniden açın",
   "rune.no": "Hayır",
   "rune.open_error": "Açılamadı · Klasörü veya oturumu kontrol edin",
   "rune.opencode_installed": "OpenCode {version} yüklü",

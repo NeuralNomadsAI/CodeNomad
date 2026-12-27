@@ -274,8 +274,7 @@ pub(crate) struct Host {
     last_contrast: bool,
     last_display: Option<([&'static str; 3], String, String, bool, bool, bool)>,
     /// See `appearance::limit_blank`.
-    blank_deadline: Option<f64>,
-    blank_over: bool,
+    blank: appearance::Blank,
     last_fonts: Option<(String, String)>,
     last_revision: u64,
     last_transcript: Option<[&'static str; transcript_preset::ROW_COUNT]>,
@@ -308,8 +307,7 @@ impl Host {
             #[cfg(target_arch = "wasm32")]
             last_contrast: false,
             last_display: None,
-            blank_deadline: None,
-            blank_over: false,
+            blank: Default::default(),
             last_fonts: None,
             last_revision: 0,
             last_transcript: None,

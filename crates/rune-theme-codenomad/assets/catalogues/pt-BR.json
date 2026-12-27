@@ -2081,7 +2081,7 @@
   "rune.latest": "Mais recentes",
   "rune.list_error": "Falha ao carregar · Atualize as sessões",
   "rune.loading": "Carregando",
-  "rune.local_server_error": "O servidor deste computador não está respondendo · Escolha Arquivo → Encerrar completamente e abra o CodeNomad novamente",
+  "rune.local_server_error": "Não foi possível conectar ao servidor deste computador · Escolha Arquivo → Encerrar completamente e abra o CodeNomad novamente",
   "rune.no": "Não",
   "rune.open_error": "Falha ao abrir · Verifique a pasta ou a sessão",
   "rune.opencode_installed": "OpenCode {version} está instalado",

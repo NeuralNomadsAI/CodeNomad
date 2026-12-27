@@ -65,7 +65,7 @@ pub(crate) fn render(s: &State, cx: &mut Cx<State>, view: impl FnOnce(&mut Cx<St
 }
 
 pub(super) fn awaiting_appearance(s: &State, prefs: &Preferences) -> bool {
-    !(s.settings.blank_over && matches!(s.screen, crate::Screen::Launcher(_)))
+    !matches!(s.settings.blank, Blank::Over)
         && (prefs.awaiting_appearance()
             || prefs.backend.is_none()
                 && (s
@@ -77,29 +77,42 @@ pub(super) fn awaiting_appearance(s: &State, prefs: &Preferences) -> bool {
                         && s.phase == crate::Phase::Loading))
 }
 
-/// The blank first frame avoids showing the home in the wrong theme. A desktop's own server that
-/// takes longer than this to answer must not leave its window blank: the home is then drawn,
-/// loading. Other waits (Web, Android, another server) stay blank: a second is ordinary there.
+/// The blank first frame avoids showing the home in the wrong theme. A desktop whose own server is
+/// slow must not leave its window blank: past this second it is drawn, and stays drawn until the
+/// appearance arrives. Web, Android and other servers stay blank: a second is ordinary there.
 const BLANK_SECONDS: f64 = 1.0;
 
+#[derive(Clone, Copy, Default)]
+pub(super) enum Blank {
+    #[default]
+    Unlimited,
+    Until(f64),
+    Over,
+    /// The appearance arrived: later waits are not limited.
+    Ended,
+}
+
 pub(crate) fn limit_blank(s: &mut State, now: f64, tx: &mut rune::Tx) -> bool {
-    let local_server_awaited =
-        matches!(&s.screen, crate::Screen::Launcher(launcher) if launcher.booting());
-    if s.settings.blank_over
-        || !local_server_awaited
-        || !awaiting_appearance(s, &s.settings.shared.borrow())
-    {
-        return false;
+    if s.settings.shared.borrow().appearance_arrived() {
+        s.settings.blank = Blank::Ended;
     }
-    let deadline = *s.settings.blank_deadline.get_or_insert(now + BLANK_SECONDS);
+    let own_server = s
+        .screen
+        .launcher()
+        .is_some_and(|launcher| launcher.booting() || launcher.has_local_host());
+    let deadline = match s.settings.blank {
+        Blank::Until(deadline) => deadline,
+        Blank::Unlimited if own_server => now + BLANK_SECONDS,
+        _ => return false,
+    };
     if now < deadline {
+        s.settings.blank = Blank::Until(deadline);
         tx.wake_after(std::time::Duration::from_secs_f64(deadline - now));
         return false;
     }
-    s.settings.blank_over = true;
+    s.settings.blank = Blank::Over;
     true
 }
-
 pub(crate) fn render_with<S>(
     cx: &mut Cx<S>,
     prefs: &Preferences,

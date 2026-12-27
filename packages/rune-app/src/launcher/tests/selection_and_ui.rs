@@ -348,17 +348,7 @@ fn slow_local_server_shows_the_loading_home_then_its_theme() {
     let tree = runtime.accessibility_json().to_string();
     assert!(tree.contains(crate::strings::t("rune.loading")));
 
-    let backend = Backend {
-        client: codenomad_client::http::Http::new().unwrap(),
-        base,
-        workspace: String::new(),
-        session: String::new(),
-        client_id: "fixture".into(),
-        session_directory: None,
-        fresh_mode: false,
-    };
-    let host = crate::platform::LocalHost::fixture(|| crate::platform::ManagedRenewal::Denied);
-    boot.try_send(Ok((backend, host))).unwrap();
+    boot.try_send(Ok(own_server(base))).unwrap();
 
     let mut now = 2.0;
     let deadline = Instant::now() + Duration::from_secs(10);
@@ -379,8 +369,74 @@ fn slow_local_server_shows_the_loading_home_then_its_theme() {
         assert!(Instant::now() < deadline, "the appearance was not applied");
         std::thread::sleep(Duration::from_millis(5));
     }
+    // Once read, the limit is over: another server's appearance is awaited blank again.
+    let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let mut other = own_server(format!("http://{}/", silent.local_addr().unwrap())).0;
+    other.client_id = "other".into();
+    runtime.update(|s, _| s.screen.launcher_mut().unwrap().connection = Some(other));
+    runtime.frame(0.1);
+    runtime.frame(2.0);
+    assert!(runtime.find("preferences-bootstrap").is_some());
     stop.store(true, SeqCst);
     server.join().unwrap();
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn own_server(base: String) -> (Backend, crate::platform::LocalHost) {
+    let backend = Backend {
+        client: codenomad_client::http::Http::new().unwrap(),
+        base,
+        workspace: String::new(),
+        session: String::new(),
+        client_id: "fixture".into(),
+        session_directory: None,
+        fresh_mode: false,
+    };
+    let host = crate::platform::LocalHost::fixture(|| crate::platform::ManagedRenewal::Denied);
+    (backend, host)
+}
+
+// The address arrives at once, then nothing is answered. The blank ends on its own timer, and a
+// tab restored before the appearance arrives does not blank the window again.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn local_server_frozen_after_its_address_leaves_the_window_drawn() {
+    // Never accepts: every request hangs.
+    let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}/", silent.local_addr().unwrap());
+    let (boot, input) = bounded(1);
+    boot.try_send(Ok(own_server(base))).unwrap();
+    let mut state = crate::init();
+    state.screen = crate::Screen::Launcher(Box::new(Launcher::with_boot(
+        std::sync::Arc::new(|| {}),
+        Some(input),
+    )));
+    let mut runtime = rune::Runtime::new(
+        state,
+        crate::view,
+        (640.0, 800.0),
+        rune::Env::new(false, 1.0),
+    );
+    runtime.poll = Some(crate::poll);
+    runtime.frame(0.0);
+    assert!(!runtime.state.screen.launcher().unwrap().booting());
+    runtime.frame(0.99);
+    assert!(runtime.find("preferences-bootstrap").is_some());
+    let due = runtime.wake_deadline().expect("the blank ends by itself");
+    assert!((due - 1.0).abs() < 1e-3, "{due}");
+    runtime.frame(due - runtime.clock + 1e-6);
+    assert!(runtime.find("preferences-bootstrap").is_none());
+
+    runtime.update(|s, _| {
+        let chat = crate::Screen::Chat { launcher: None };
+        if let crate::Screen::Launcher(launcher) = std::mem::replace(&mut s.screen, chat) {
+            s.screen = crate::Screen::Chat {
+                launcher: Some(launcher),
+            };
+        }
+    });
+    runtime.frame(0.1);
+    assert!(runtime.find("preferences-bootstrap").is_none());
 }
 
 // Web, Android and another server's sign-in: more than a second is ordinary there.

@@ -565,8 +565,8 @@ fn poll_window(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         changed = true;
     }
     let transcript_revision = s.revision;
-    changed |= settings::limit_blank(s, now, tx)
-        | settings::poll(s, tx)
+    changed |= settings::poll(s, tx)
+        | settings::limit_blank(s, now, tx)
         | settings::poll_window_actions(s, tx);
     shell::notifications::publish_icon_status(s);
     // After Settings drained the host's SideCar events, so a queued update counts.

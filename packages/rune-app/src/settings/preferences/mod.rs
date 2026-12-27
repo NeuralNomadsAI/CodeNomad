@@ -406,6 +406,10 @@ impl Preferences {
         self.authority.clone()
     }
 
+    pub(super) fn appearance_arrived(&self) -> bool {
+        self.config.snapshot.is_some() && self.state.snapshot.is_some()
+    }
+
     pub(super) fn awaiting_appearance(&self) -> bool {
         self.can_retry()
             && (self.config.awaiting_initial_read() || self.state.awaiting_initial_read())

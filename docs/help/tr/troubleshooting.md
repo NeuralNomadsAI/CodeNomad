@@ -37,7 +37,7 @@ Bir worktree açılamıyorsa klasörünü doğrudan açın. Bunu düzeltmek içi
 | Gördüğünüz | Yapmanız gereken |
 | --- | --- |
 | **Bağlantı başarısız · Adresi ve parolayı kontrol edin** | Sunucunun adresini, parolasını ve çalışıp çalışmadığını kontrol edin. |
-| **Bu bilgisayardaki sunucu yanıt vermiyor · Dosya → Tamamen çık seçeneğini kullanın, sonra CodeNomad'ı yeniden açın** | Mesajda söyleneni yapın. Sonraki açılış yaklaşık 30 saniye sürebilir. Mesaj yine görünürse bilgisayarı yeniden başlatın. |
+| **Bu bilgisayardaki sunucuya bağlanılamıyor · Dosya → Tamamen çık seçeneğini kullanın, sonra CodeNomad'ı yeniden açın** | Mesajda söyleneni yapın. Sonraki açılış bir dakikayı bulabilir. Mesaj yine görünürse bilgisayarı yeniden başlatın. |
 | **CodeNomad’a yeniden giriş yapın** | Kullanıcı adını ve parolayı girin, sonra **Giriş yap**. Taslaklarınızı korumak için sayfayı açık bırakın. |
 | **Bu cihazı yeniden eşleştirin** | [Eşleştirme](#pairing) bölümüne bakın. |
 | **Örnek Bağlantısı Kesildi** | **Sekmeyi Kapat** seçeneğini seçin, sunucuyu kontrol edin, sonra klasörü yeniden açın. |
