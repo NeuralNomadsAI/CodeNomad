@@ -159,6 +159,8 @@ impl Cache {
                 .find(|entry| {
                     scope.same_session(&entry.scope) && scope.placement == entry.scope.placement
                 })
+                // Rows whose proof is outdated are not proven by this older page's.
+                .filter(|entry| entry.fence.as_ref().is_none_or(|fence| fence.is_current()))
                 .and_then(|entry| entry.disk.clone());
             let mut disk = kept.unwrap_or_else(|| position_only(bookmark.clone()));
             disk.bookmark = bookmark;

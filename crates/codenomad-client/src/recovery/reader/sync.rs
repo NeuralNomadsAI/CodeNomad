@@ -57,6 +57,9 @@ impl Reader {
         let initial_window = self.initial_window.take().filter(|_| cold);
         let mut reused = false;
         let mut cold_fence = None;
+        // A lost connection outdated the proof of the rows on screen: this read gives a new one.
+        let proving = (*connection_lost && reading.is_some()).then(|| backend.proving());
+        let backend = proving.as_ref().unwrap_or(backend);
         let snapshot = async {
             if let Some(window) = &initial_window
                 && let Some(page) = window.read(backend, wake).await?
@@ -168,6 +171,18 @@ impl Reader {
                 match admission {
                     SyncAdmission::Quiescent | SyncAdmission::Streaming => {
                         let is_quiescent = admission == SyncAdmission::Quiescent;
+                        if let Some((fence, stamp)) = proving.as_ref().and_then(|b| b.read_proof())
+                            && !reader_event(
+                                reading,
+                                self.generation,
+                                out,
+                                wake,
+                                Event::ReadProof(fence, stamp),
+                            )
+                            .await
+                        {
+                            return Ok(Turn::Stop);
+                        }
                         self.apply_sync_page(
                             lane,
                             connection_lost,

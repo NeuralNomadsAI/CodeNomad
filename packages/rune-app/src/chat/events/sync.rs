@@ -209,6 +209,8 @@ pub(super) fn handle_sync(
     };
     s.loading_from_connected_workspace = false;
     s.stream_offline = false;
+    // A tab in the background keeps the proof too: nothing reads it again when it is shown.
+    chat::session_cache::adopt_read_proof(s);
     if visible {
         if let Some(admitted) = admitted_fence
             && let Some((_, old)) = s

@@ -166,6 +166,12 @@ pub(super) fn dispatch_event(
         event @ (Event::Sync(_) | Event::ReaderSync { .. } | Event::GuardedReaderSync { .. }) => {
             sync::handle_sync(s, event, ctx.visible, ctx.stale_activity, ctx.clock)
         }
+        Event::ReadProof(fence, stamp) => {
+            if let Some(reader) = &mut s.reader {
+                reader.read_proof = Some((fence, stamp));
+            }
+            Step::Skip
+        }
         Event::Older(page) => {
             chat::reader::install_page(s, page, None);
             Step::Applied
