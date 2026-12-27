@@ -1,9 +1,63 @@
 use super::{Action, WebViewError};
-use objc2_app_kit::{NSEvent, NSEventModifierFlags, NSEventType};
+use objc2::rc::Weak;
+use objc2_app_kit::{NSEvent, NSEventModifierFlags, NSEventType, NSResponder, NSText, NSView};
 use objc2_core_foundation::CGPoint;
 use objc2_core_graphics::{CGDisplayBounds, CGEvent, CGMainDisplayID, CGScrollEventUnit};
 use objc2_foundation::NSProcessInfo;
 pub(super) use objc2_web_kit::WKWebView as View;
+
+/// A visible preview can be beside an active composer. WebKit asks for keyboard
+/// focus asynchronously on a field press. Only undo a transfer to this guest.
+pub(crate) fn keep_keyboard(
+    view: &View,
+    reply: crate::SnapshotCallback,
+) -> crate::SnapshotCallback {
+    let Some(window) = view.window() else {
+        return reply;
+    };
+    let Some(previous) = window.firstResponder() else {
+        return reply;
+    };
+    if previous
+        .downcast_ref::<NSView>()
+        .is_some_and(|v| v.isDescendantOf(view))
+    {
+        return reply;
+    }
+    // AppKit shares one field editor across native text fields. Restore its owner first.
+    let field = previous
+        .downcast_ref::<NSText>()
+        .filter(|e| e.isFieldEditor())
+        .and_then(|e| {
+            // SAFETY: this is the current editor in the live window, on the AppKit thread.
+            let control = unsafe { e.delegate() }?.downcast::<NSResponder>().ok()?;
+            Some((control, e.selectedRange()))
+        });
+    let target: &NSResponder = view;
+    let target = Weak::new(target);
+    let window = Weak::from_retained(&window);
+    Box::new(move |result| {
+        let owner = field.as_ref().map_or(&*previous, |(control, _)| &**control);
+        if let (Some(window), Some(target)) = (window.load(), target.load())
+            && window
+                .firstResponder()
+                .is_some_and(|current| std::ptr::eq(&*current, &*target))
+            && owner
+                .downcast_ref::<NSView>()
+                .is_none_or(|v| v.window().as_deref() == Some(&*window))
+            && window.makeFirstResponder(Some(owner))
+        {
+            if let Some((_, selection)) = field
+                && let Some(editor) = previous.downcast_ref::<NSText>()
+                && window.firstResponder().as_deref() == Some(&*previous)
+                && selection.location.saturating_add(selection.length) <= editor.string().length()
+            {
+                editor.setSelectedRange(selection);
+            }
+        }
+        reply(result);
+    })
+}
 
 pub(super) fn send(view: &View, x: f64, y: f64, action: Action) -> Result<(), WebViewError> {
     let window_number = view.window().map_or(0, |window| window.windowNumber());

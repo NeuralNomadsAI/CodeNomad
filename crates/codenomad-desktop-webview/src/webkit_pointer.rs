@@ -4,6 +4,8 @@ use crate::{PageOp, WebViewError};
 #[cfg(target_os = "macos")]
 #[path = "webkit_pointer/appkit.rs"]
 mod platform;
+#[cfg(target_os = "macos")]
+pub(crate) use platform::keep_keyboard;
 #[cfg(target_os = "linux")]
 #[path = "webkit_pointer/gtk.rs"]
 mod platform;
