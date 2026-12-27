@@ -283,7 +283,10 @@ desktop the error also offers the same system opener as a modified file link.
 The [media routes](../packages/server-rs/src/files/media.rs) use the document
 reader's workspace or host file checks. They stream from that open handle.
 The [client](../crates/codenomad-client/src/files/media.rs) requests byte
-ranges for native decoders. In the browser, Rune's video element makes the
+ranges for native decoders. A decoder can probe the last few bytes twice
+before returning to the header. The [stream](../packages/rune-app/src/files/video.rs)
+keeps its current block when a read consumes the entire tail.
+In the browser, Rune's video element makes the
 requests itself. Both carry the version from the first range so a seek after
 a file replacement fails instead of mixing two films.
 See the [range and replacement cases](../packages/server-rs/src/files/media_tests.rs).

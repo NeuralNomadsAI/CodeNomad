@@ -142,6 +142,12 @@ mod native {
                 ))
                 .ok_or(io::ErrorKind::BrokenPipe)?
                 .map_err(io::Error::other)?;
+                // A probe that consumes the entire tail has no read-ahead to keep.
+                // Preserve the block the decoder will return to after probing.
+                if self.file.length - offset <= dst.len() as u64 {
+                    dst[..bytes.len()].copy_from_slice(&bytes);
+                    return Ok(bytes.len());
+                }
                 *cached = (offset, bytes);
             }
             let bytes = &cached.1[(offset - cached.0) as usize..];
