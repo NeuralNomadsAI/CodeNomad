@@ -33,7 +33,7 @@ fn custom_palette_swatches_editor_new_preset_and_dirty_guards() {
     let mut runtime = Runtime::new(state, view, chrome::WINDOW_SIZE, Env::new(true, 1.0));
     runtime.frame(0.0);
 
-    // All 13 swatches render with accessible "<palette> · <field> · <#HEX>" labels.
+    // All swatches render with accessible "<palette> · <field> · <#HEX>" labels.
     let tree = runtime.accessibility_json();
     let accent_swatch = node(&tree, "palette-swatch-accentPrimary").unwrap();
     let name = accent_swatch["name"].as_str().unwrap();

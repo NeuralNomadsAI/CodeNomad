@@ -5,7 +5,7 @@ use crate::{
     Space, TextRole,
     card::{CardBorder, CardPadding},
     layout::{self, Layout},
-    palettes::{normalize_hex, parse_rgb},
+    palettes::{ColorField, normalize_hex, parse_rgb},
     tokens,
     window_control::CloseKind,
     window_frame::{CenteredDialog, HeaderSurface, UtilityHeader, WindowFrame},
@@ -14,7 +14,7 @@ use rune::{Color, El, TextEdit, col, el, row, text};
 use rune_kit::Slider;
 
 const PICKER_WIDTH: f32 = 160.0;
-const SWATCH_COUNT: f32 = 13.0;
+const SWATCH_COUNT: f32 = ColorField::ALL.len() as f32;
 const SWATCH_TARGET_DESKTOP: f32 = 24.0;
 const SWATCH_TARGET_TOUCH: f32 = 40.0;
 const SWATCH_INNER: f32 = 18.0;
@@ -33,7 +33,7 @@ pub struct SwatchItem<'a> {
     pub disabled: bool,
 }
 
-/// Computes whether the 13-swatch strip still fits beside the picker and trailing actions,
+/// Computes whether the swatch strip still fits beside the picker and trailing actions,
 /// matching `palette-strip-fit.ts` rather than a fixed breakpoint.
 pub fn workbench_stacked(workbench_width: f32, actions_width: f32, coarse: bool) -> bool {
     if workbench_width <= 0.0 {
