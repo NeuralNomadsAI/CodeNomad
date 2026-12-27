@@ -239,6 +239,16 @@ fn qualification_path_requires_exact_native_feature_gate() {
 #[test]
 fn allows_local_values_named_like_builders() {
     assert!(
+        check("fn share(){ rune::Share::new().file(rune::dirs::AppDirs::cache(&dirs)); }")
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        !check("fn styled(){ rune::El::cache(el); }")
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
         check("fn endpoint(){ web_sys::Location::origin(&location); }")
             .unwrap()
             .is_empty()

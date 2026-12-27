@@ -19,6 +19,7 @@ use crate::settings::notification_routing::Category;
 type Notice = (Category, bool, String);
 
 pub(in crate::files) struct Actions {
+    pub(in crate::files) copies: Vec<crate::files::copies::Pending>,
     rows: HashMap<String, controls::State>,
     menu: action_menu::State<State>,
     open: Option<String>,
@@ -33,6 +34,7 @@ impl Default for Actions {
     fn default() -> Self {
         let (out, incoming) = codenomad_client::bounded(8);
         Self {
+            copies: Vec::new(),
             rows: HashMap::new(),
             menu: Default::default(),
             open: None,

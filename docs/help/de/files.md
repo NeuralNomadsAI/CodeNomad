@@ -40,7 +40,7 @@ Hat sich die Datei inzwischen auf dem Datenträger geändert, fragt CodeNomad, b
 
 | Datei | Was Sie sehen |
 | --- | --- |
-| Markdown | Eine formatierte Seite. Links zu anderen Dateien öffnen sich im Lesebereich, Weblinks in Ihrem Browser. |
+| Markdown | Eine formatierte Seite. Wie in einer Unterhaltung können Sie [wählen, wo sich Links öffnen](browser-sidecars.md#links). |
 | HTML | Auf dem Desktop und im Browser eine offline gerenderte Seite: Sie lädt keine weitere Datei, und ihre Links führen nicht aus ihr heraus. |
 | Mermaid | Ein Diagramm mit [denselben Grenzen wie in Antworten](conversations.md#mermaid). |
 | Bild | **+** und **-** zoomen, Ziehen verschiebt, **An Fenster anpassen** setzt zurück. |

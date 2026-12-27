@@ -8,9 +8,13 @@ Sehen Sie Ihre Web-App neben der Unterhaltung, lassen Sie Agenten sie testen und
 2. Geben Sie eine `http`- oder `https`-Adresse in **Vorschau-URL** ein und wählen Sie **Los**.
 3. Wählen Sie **Vorschau schließen**, um zur Unterhaltung zurückzukehren. Öffnen Sie die Vorschau erneut, um dieselbe Adresse neu zu laden.
 
-Links, die Sie in einer Unterhaltung anklicken, öffnen sich in Ihrem eigenen Browser. Um einen in der Vorschau zu sehen, kopieren Sie seine Adresse in **Vorschau-URL**. In einem Projekt auf einem anderen Server öffnet sich ein Link zu `localhost` stattdessen in der Vorschau.
-
 Speichern Sie zuerst Ihre Arbeit in der Seite: Beim Schließen der Vorschau oder ihres Tabs oder beim Neuladen kann nicht gesendete Eingabe verloren gehen. In der Desktop-App schiebt **Schwebendes Fenster** die Vorschau beiseite, und **In Unterhaltung andocken** holt sie zurück. Das Schließen dieses Fensters schließt die Vorschau.
+
+### Wo sich Links öffnen {#links}
+
+Ein Klick oder Tipp auf einen Web- oder Dateilink in einer Unterhaltung öffnet ihn in CodeNomad. Strg+Klick (Cmd+Klick auf dem Mac) oder ein Mittelklick öffnet ihn extern. Zum Tauschen aktivieren Sie **Einstellungen → Allgemein → Links standardmäßig außerhalb von CodeNomad öffnen**.
+
+Mit Rechtsklick oder langem Drücken wählen Sie das Ziel oder kopieren den Link. In der Vorschau bezeichnet `localhost` den Projektrechner, im Browser Ihr aktuelles Gerät.
 
 ### Auf das zeigen, was sich ändern soll {#preview-comments}
 

@@ -59,6 +59,7 @@ fn general_behavior_toggles_read_solid_defaults_and_persist_to_ui_config() {
     use crate::settings::preferences::behavior::GeneralToggle;
     platform::block_on(async {
         let (listener, mut prefs) = fixture().await;
+        assert!(!prefs.open_links_externally());
         assert_eq!(
             prefs.general_toggle(GeneralToggle::MessageTimeline),
             Some(true)
@@ -122,6 +123,7 @@ fn general_behavior_toggles_read_solid_defaults_and_persist_to_ui_config() {
             (GeneralToggle::ScrollControlsInTimelineCorner, true),
             (GeneralToggle::DiffViewMode, false),
             (GeneralToggle::AutoExpandActiveSubsessions, false),
+            (GeneralToggle::OpenLinksExternally, true),
             (GeneralToggle::FollowUpBehavior, true),
             (GeneralToggle::KeepComputerAwake, true),
         ] {
@@ -137,6 +139,7 @@ fn general_behavior_toggles_read_solid_defaults_and_persist_to_ui_config() {
             "scrollControlsInTimelineCorner":true,
             "diffViewMode":"unified",
             "autoExpandActiveSubsessions":false,
+            "openLinksExternally":true,
             "followUpBehavior":"queue",
             "keepComputerAwake":true
         }});
@@ -150,6 +153,7 @@ fn general_behavior_toggles_read_solid_defaults_and_persist_to_ui_config() {
             (GeneralToggle::ScrollControlsInTimelineCorner, true),
             (GeneralToggle::DiffViewMode, false),
             (GeneralToggle::AutoExpandActiveSubsessions, false),
+            (GeneralToggle::OpenLinksExternally, true),
             (GeneralToggle::FollowUpBehavior, true),
             (GeneralToggle::KeepComputerAwake, true),
         ] {

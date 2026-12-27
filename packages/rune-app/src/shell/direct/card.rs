@@ -1,9 +1,7 @@
 //! One message of a thread: its Markdown body, copy, retry and choice actions.
 use super::{forms, images, retry_failed_message, submit_choice_reply};
 use crate::{
-    State,
-    chat::links,
-    screen,
+    State, screen,
     strings::{locale, t},
 };
 use codenomad_client::direct::{DeliveryStatus, DirectMessage, MessageKind, Sender, SourceRef};
@@ -152,20 +150,47 @@ fn shown(msg: &DirectMessage) -> Cow<'_, str> {
 pub(super) fn prose(s: &State, id: &str, source: &str) -> El {
     let scope = s.input_scope.clone();
     let locale = locale();
-    let stamp = (source, locale, Rc::as_ptr(&scope) as usize);
+    let view = &s.shell.direct.view;
+    let generation = s.shell.direct.generation;
+    let stamp = (
+        source,
+        locale,
+        Rc::as_ptr(&scope) as usize,
+        view,
+        generation,
+    );
     markdown::hold_frame(format!("direct-md-{id}"), stamp, || {
         let code_scope = scope.clone();
         let diff_scope = scope.clone();
         let code_id = id.to_owned();
         let diff_id = id.to_owned();
+        let view = view.clone();
+        let current = move |s: &State| {
+            s.current_scope(&scope)
+                && s.shell.direct.opened
+                && s.shell.direct.generation == generation
+                && s.shell.direct.view == view
+        };
+        let menu = crate::links::context(
+            locale,
+            current.clone(),
+            super::link_kind,
+            super::follow_link,
+        );
         markdown::prose::<State>(
             source,
             false,
             false,
             true,
             None,
-            links::on_open_external(scope.clone(), super::follow_link),
-            links::on_menu_external(scope.clone(), locale, super::follow_link),
+            move |s, href, tx| {
+                if current(s)
+                    && let Some(external) = crate::links::external_click(s, tx)
+                {
+                    super::follow_link(s, href, external, tx);
+                }
+            },
+            menu,
             |_| None,
             |_, _| true,
             move |body, frame| {

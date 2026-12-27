@@ -112,7 +112,9 @@ Para liberar a un agente que está esperando un comando largo, pulsa Ctrl+B (Cmd
 
 ## Abrir los archivos que menciona un agente {#open-files-from-replies}
 
-Haz clic en un nombre de archivo de una respuesta para leerlo junto a la conversación. En la aplicación de escritorio, Ctrl+clic (Cmd+clic en macOS) lo abre con tu sistema, si el proyecto está en este equipo. Lo mismo ocurre con las carpetas y los archivos que CodeNomad no puede mostrar. En un proyecto de otro servidor, o en un navegador, un archivo fuera del proyecto también se lee ahí, en solo lectura.
+Haz clic en un archivo de una respuesta para leerlo en CodeNomad. Los archivos fuera del proyecto son de solo lectura. En el escritorio, el sistema abre las carpetas locales y los archivos que CodeNomad no puede mostrar.
+
+[Abrir fuera de CodeNomad](browser-sidecars.md#links) usa el original si es local. Solo al abrir un archivo remoto fuera se crea una copia: en **Descargas/CodeNomad** en el ordenador, mediante el menú de compartir en el teléfono o como descarga en el navegador. Los cambios en la copia no afectan al original.
 
 ## Organizar tus conversaciones {#organize}
 

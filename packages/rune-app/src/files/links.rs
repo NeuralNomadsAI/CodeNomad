@@ -1,63 +1,48 @@
-//! Link dispatch for rendered Markdown in the central reader, aligned with the
-//! transcript's model: gestures classify first, then the destination decides
-//! between an in-reader open and a validated external open.
+//! Resolve a file link relative to the document that displayed it, for both destinations.
 
-use super::{Ui, reader::Target};
+use super::reader::Target;
+use crate::{State, links::Kind, platform::workspace_open::LocalPathKeep};
 use rune::Tx;
-use rune_theme_codenomad::markdown::{LinkClick, bare_paths::split_line_anchor, link_click};
+use rune_theme_codenomad::markdown::bare_paths::split_line_anchor;
 
-/// Dispatches one activation of a rendered-document link.
-pub(super) fn open(ui: &mut Ui, href: &str, tx: &mut Tx) {
-    match link_click(tx) {
-        // Shift/Alt and non-primary buttons never activate a reader link.
-        LinkClick::Other => {}
-        // Middle and Ctrl/Cmd clicks open outside the app, like the transcript:
-        // validated external URLs, or backend-resolved URLs for relative links
-        // that stay in the browsed scope. Everything else does nothing.
-        LinkClick::External => {
-            if !crate::links::open_external(href, tx)
-                && let Some(target) = ui.reader.target()
-                && scoped_path(target, href).is_some()
-                && let Some(url) = ui.backend.file_link(href)
-            {
-                let _ = tx.open_url(&url);
-            }
-        }
-        LinkClick::Plain => plain(ui, href, tx),
+pub(super) fn kind(s: &State, href: &str) -> Option<Kind> {
+    if crate::links::openable_http(href).is_some() {
+        return Some(Kind::web(s));
     }
+    scoped_path(s.files.as_ref()?.reader.target()?, href)?;
+    Some(if super::can_open_local_paths(s) {
+        Kind::File
+    } else {
+        Kind::RemoteFile
+    })
 }
 
-/// A plain click navigates inside the reader while the destination stays in the
-/// browsed scope, opens validated external URLs, and ignores everything else.
-fn plain(ui: &mut Ui, href: &str, tx: &mut Tx) {
+pub(super) fn open(s: &mut State, href: &str, external: bool, tx: &mut Tx) {
+    let Some(ui) = s.files.as_ref() else { return };
     let Some(target) = ui.reader.target() else {
         return;
     };
     let href = href.trim();
-    // A same-document anchor names the current page; the reader has no anchor scrolling.
-    if href.split('#').next().is_none_or(str::is_empty) {
+    let Some(path) = scoped_path(target, href) else {
+        crate::links::open_url(s, href, external, tx);
         return;
-    }
-    // `file:` URLs name host paths outside the browsing-scope contract; never open them.
-    if href
-        .get(..5)
-        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("file:"))
-    {
-        return;
-    }
-    let (directory, path, (_, line_target)) = (
-        target.directory.clone(),
-        scoped_path(target, href),
-        split_line_anchor(href),
-    );
-    match path {
-        Some(path) => {
-            ui.open_reader_path_at(directory, path, line_target);
+    };
+    let directory = target.directory.clone();
+    if !external {
+        if let Some(ui) = &mut s.files {
+            ui.open_reader_path_at(directory, path, split_line_anchor(href).1);
         }
-        // Relative or out-of-scope paths that resolve to no workspace file stay put.
-        None => {
-            crate::links::open_external(href, tx);
-        }
+    } else if super::can_open_local_paths(s) {
+        let path = std::path::Path::new(&directory).join(path);
+        (s.workspace_open.open_local_path_fn())(
+            s,
+            path.to_string_lossy().into_owned(),
+            LocalPathKeep::None,
+            None,
+        );
+    } else {
+        let backend = ui.backend.clone();
+        super::open_copy(s, &backend, directory, path);
     }
 }
 
@@ -113,6 +98,13 @@ mod tests {
                 Some("root.md"),
             ),
             ("/private", "docs/api.md", "./auth.md", Some("docs/auth.md")),
+            (
+                "/private",
+                "docs/api.md",
+                "file:///private/notes.md#L7",
+                Some("notes.md"),
+            ),
+            ("/private", "docs/api.md", "file:///outside/notes.md", None),
             (
                 "//server/share/repo",
                 "docs/api.md",

@@ -112,7 +112,9 @@ To free an agent that is waiting for a long command, press Ctrl+B (Cmd+B on macO
 
 ## Open the files an agent mentions {#open-files-from-replies}
 
-Click a file name in a reply to read it beside the conversation. In the desktop app, Ctrl+click (Cmd+click on macOS) opens it with your system instead, for a project on this computer. So do folders and files that CodeNomad cannot show. For a project on another server, or in a browser, a file outside the project is read there too, read-only.
+Click a file in a reply to read it in CodeNomad. Files outside the project are read-only. The desktop app uses your system for local folders and files it cannot display.
+
+[Opening outside CodeNomad](browser-sidecars.md#links) uses the original local file. For a remote file, only the external action makes a copy: in **Downloads/CodeNomad** on desktop, through the share sheet on a phone, or as a browser download. Editing the copy leaves the original unchanged.
 
 ## Organize your conversations {#organize}
 

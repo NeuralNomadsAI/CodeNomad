@@ -40,7 +40,7 @@ Si le fichier a changé sur le disque entre-temps, CodeNomad demande avant de l�
 
 | Fichier | Ce que vous voyez |
 | --- | --- |
-| Markdown | Une page mise en forme. Les liens vers d’autres fichiers s’ouvrent dans le lecteur, les liens web dans votre navigateur. |
+| Markdown | Une page mise en forme. Vous pouvez [choisir où ouvrir les liens](browser-sidecars.md#links) comme dans une conversation. |
 | HTML | Sur ordinateur et dans un navigateur, une page affichée hors ligne : elle ne charge aucun autre fichier et ses liens n’en sortent pas. |
 | Mermaid | Un diagramme, avec les [mêmes limites que dans les réponses](conversations.md#mermaid). |
 | Image | **+** et **-** zooment, faites glisser pour déplacer, **Ajuster à la fenêtre** réinitialise. |

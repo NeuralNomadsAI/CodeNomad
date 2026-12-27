@@ -272,4 +272,4 @@ bun ./node_modules/playwright/cli.js install chromium
 
 Set `CODENOMAD_BROWSER_PATH` to use an existing Chromium instead. On Windows and macOS, also run `cargo +1.99.1 build --locked -p codenomad-host-process --bin codenomad-fixture-job` or set `CODENOMAD_FIXTURE_JOB_EXE` to the built executable's absolute path.
 
-`bun scripts/rune/web-loopback-links.mjs <bundle>` uses the `transcript-loopback` scene from a `test-support` bundle in mobile Chromium. It verifies that loopback conversation links open on the reader’s device and that link help on a remote browser origin says **Opens on your device, not the server**.
+`bun scripts/rune/web-loopback-links.mjs <bundle>` uses the `transcript-loopback` scene from a `test-support` bundle in mobile Chromium. Without a project connection, the browser opens the page. Right-click and long press offer **Open in browser** and **Copy link**. In a connected conversation, verify [both destinations](FILES_PANEL.md#where-a-link-opens) with a `localhost` page served on the project computer.

@@ -13,6 +13,10 @@ pub(crate) mod data_profiles;
 mod device_file;
 pub(crate) mod device_picker;
 pub(crate) mod diagnostics;
+#[cfg(not(target_arch = "wasm32"))]
+mod file_copy;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use file_copy::{FileCopy, fetch_copy};
 #[cfg(any(target_os = "ios", test))]
 #[cfg_attr(target_os = "ios", allow(unsafe_code))]
 pub(crate) mod ios_qr_scan;
@@ -52,7 +56,7 @@ pub(crate) mod wake_lock;
 #[cfg(target_arch = "wasm32")]
 mod web_attachment;
 #[cfg(target_arch = "wasm32")]
-pub(crate) use web_attachment::download as download_file;
+pub(crate) use web_attachment::{FileCopy, download as download_file, download_blob, fetch_copy};
 pub(crate) mod web_form_cap;
 pub(crate) mod workspace_open;
 pub(crate) use connection::configured_target;

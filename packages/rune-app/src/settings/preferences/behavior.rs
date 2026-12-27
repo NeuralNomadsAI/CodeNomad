@@ -8,6 +8,7 @@ pub(in crate::settings) enum GeneralToggle {
     ScrollControlsInTimelineCorner,
     DiffViewMode,
     AutoExpandActiveSubsessions,
+    OpenLinksExternally,
     FollowUpBehavior,
     KeepComputerAwake,
     PromptVoiceInput,
@@ -21,6 +22,7 @@ impl GeneralToggle {
             Self::ScrollControlsInTimelineCorner => "scrollControlsInTimelineCorner",
             Self::DiffViewMode => "diffViewMode",
             Self::AutoExpandActiveSubsessions => "autoExpandActiveSubsessions",
+            Self::OpenLinksExternally => "openLinksExternally",
             Self::FollowUpBehavior => "followUpBehavior",
             Self::KeepComputerAwake => "keepComputerAwake",
             Self::PromptVoiceInput => "showPromptVoiceInput",
@@ -39,6 +41,7 @@ impl GeneralToggle {
                 "settings.behavior.autoExpandActiveSubsessions.title"
             }
             Self::FollowUpBehavior => "settings.behavior.followUpBehavior.title",
+            Self::OpenLinksExternally => "settings.behavior.openLinksExternally.title",
             Self::KeepComputerAwake => "settings.behavior.keepComputerAwake.title",
             Self::PromptVoiceInput => "settings.behavior.promptVoiceInput.title",
             Self::ConfirmMissionDelete => "settings.behavior.confirmMissionDelete.title",
@@ -54,6 +57,10 @@ impl GeneralToggle {
             Self::KeepComputerAwake => Some((
                 "settings.behavior.keepComputerAwake.info",
                 "settings.html#keep-computer-awake",
+            )),
+            Self::OpenLinksExternally => Some((
+                "settings.behavior.openLinksExternally.info",
+                "browser-sidecars.html#links",
             )),
             _ => None,
         }
@@ -77,9 +84,9 @@ impl GeneralToggle {
             | Self::AutoExpandActiveSubsessions
             | Self::PromptVoiceInput
             | Self::ConfirmMissionDelete => value.as_bool().unwrap_or(true),
-            Self::ScrollControlsInTimelineCorner | Self::KeepComputerAwake => {
-                value.as_bool() == Some(true)
-            }
+            Self::ScrollControlsInTimelineCorner
+            | Self::KeepComputerAwake
+            | Self::OpenLinksExternally => value.as_bool() == Some(true),
             Self::DiffViewMode => value.as_str() != Some("unified"),
             Self::FollowUpBehavior => value.as_str() == Some("queue"),
         }
@@ -97,6 +104,10 @@ impl GeneralToggle {
 const CHOICE: Choice = Choice::NewConversationPermissions;
 
 impl Preferences {
+    pub(crate) fn open_links_externally(&self) -> bool {
+        self.general_toggle(GeneralToggle::OpenLinksExternally) == Some(true)
+    }
+
     pub(in crate::settings) fn general_toggle(&self, toggle: GeneralToggle) -> Option<bool> {
         Some(toggle.read(&self.saved(Owner::Config)?["settings"]))
     }

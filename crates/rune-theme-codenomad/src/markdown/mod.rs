@@ -186,12 +186,12 @@ fn prose_markdown_flags(md: Box<Markdown>, streaming: bool) -> Box<Markdown> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LinkClick {
     Plain,
-    External,
+    Alternate,
     Other,
 }
 
 /// Classifies a Markdown link activation from `Tx`: plain left-click / keyboard activation,
-/// external open (Ctrl/Cmd-click or middle-click without Shift/Alt), or other modified clicks.
+/// alternate action (Ctrl/Cmd-click or middle-click without Shift/Alt), or other modified clicks.
 pub fn link_click(tx: &rune::Tx) -> LinkClick {
     if tx.by_keys() {
         return LinkClick::Plain;
@@ -201,8 +201,8 @@ pub fn link_click(tx: &rune::Tx) -> LinkClick {
         return LinkClick::Other;
     }
     match tx.button() {
-        rune::PointerButton::Middle => LinkClick::External,
-        rune::PointerButton::Primary if mods.ctrl || mods.cmd || mods.logo => LinkClick::External,
+        rune::PointerButton::Middle => LinkClick::Alternate,
+        rune::PointerButton::Primary if mods.ctrl || mods.cmd || mods.logo => LinkClick::Alternate,
         rune::PointerButton::Primary => LinkClick::Plain,
         _ => LinkClick::Other,
     }
@@ -269,6 +269,7 @@ pub(crate) fn render_document_markdown<S: 'static>(
     style: MarkdownStyle,
     diagram_label: &'static str,
     open: std::rc::Rc<impl Fn(&mut S, &str, &mut rune::Tx) + 'static>,
+    menu: std::rc::Rc<impl Fn(&mut S, &str, (f32, f32), &mut rune::Tx) + 'static>,
     wrap: std::rc::Rc<impl Fn(usize, &str) -> bool + 'static>,
     code_header: std::rc::Rc<impl Fn(&CodeFrame<'_>) -> El + 'static>,
     image: std::rc::Rc<impl Fn(&str) -> Option<rune::Image> + 'static>,
@@ -283,6 +284,7 @@ pub(crate) fn render_document_markdown<S: 'static>(
         .code_frame(move |body, code| rune::col().w_full().child(code_header(code)).child(body))
         .quote_frame(blockquote_frame(dark))
         .on_link_tx(move |state, href, tx| open(state, href, tx))
+        .on_link_secondary(move |state, href, press, tx| menu(state, href, (press.x, press.y), tx))
         .images(move |src| image(src))
         .diagram_renderer(|src, ctx| {
             let style = crate::document_reader::fit_diagram(ctx.style.clone(), ctx.available_width);

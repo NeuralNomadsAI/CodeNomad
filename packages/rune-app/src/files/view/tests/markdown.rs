@@ -3,6 +3,18 @@ use super::*;
 
 const REMOTE: &str = "https://example.invalid/never";
 
+fn record_external_files(rt: &mut Runtime<State>) -> std::rc::Rc<std::cell::RefCell<Vec<String>>> {
+    use crate::platform::workspace_open::{LocalPathKeep, LocalPathResult};
+    let paths = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let seen = paths.clone();
+    crate::shell::workspace_open::set_local_open_hook_for_test(&mut rt.state, move |path, keep| {
+        assert_eq!(keep, LocalPathKeep::None);
+        seen.borrow_mut().push(path.replace('\\', "/"));
+        Some(Ok(LocalPathResult::Opened))
+    });
+    paths
+}
+
 async fn markup(rt: &mut Runtime<State>, http: &http::Http) {
     let cases: serde_json::Value = serde_json::from_str(include_str!(
         "../../../../tests/fixtures/reader-content.json"
@@ -429,7 +441,11 @@ fn links_expose_semantics_and_open_by_pointer_and_keyboard_while_text_stays_copy
 fn markdown_url_gestures_keep_the_platform_scheme_gate() {
     crate::platform::block_on(async {
         let http = http::Http::new().await;
-        let mut rt = runtime(http.ui(Store::default(), "markdown-schemes"));
+        let mut rt = runtime(
+            http.ui(Store::default(), "markdown-schemes")
+                .with_local(true),
+        );
+        let opened = record_external_files(&mut rt);
         markup(&mut rt, &http).await;
         let urls = [
             ("https://example.invalid/one", true),
@@ -522,8 +538,8 @@ fn markdown_url_gestures_keep_the_platform_scheme_gate() {
                 "{url}"
             );
         }
-        // Ctrl/Cmd and middle clicks open the backend-resolved URL externally.
-        let external = format!("{}notes.md", http.backend.base);
+        // Both external gestures open the actual file beside the displayed document.
+        assert!(opened.borrow().is_empty());
         {
             let (x, y) = rt.find("./notes.md").unwrap();
             rt.physical_input(rune::PhysicalInput::Modifiers(Mods {
@@ -536,13 +552,13 @@ fn markdown_url_gestures_keep_the_platform_scheme_gate() {
             rt.frame(0.02);
             rt.physical_input(rune::PhysicalInput::Modifiers(Mods::default()));
             rt.frame(0.0);
-            assert_eq!(rt.take_url_requests(), [external.clone()]);
+            assert_eq!(opened.take(), ["/private/notes.md"]);
         }
         {
             let (x, y) = rt.find("./notes.md").unwrap();
             rune_theme_codenomad::markdown::middle_click(&mut rt, x, y);
             rt.frame(0.02);
-            assert_eq!(rt.take_url_requests(), [external]);
+            assert_eq!(opened.take(), ["/private/notes.md"]);
         }
         // Shift and Alt clicks never activate a reader link.
         for mods in [
@@ -606,10 +622,14 @@ fn markdown_url_gestures_keep_the_platform_scheme_gate() {
 }
 
 #[test]
-fn rejected_external_destinations_do_not_fall_back_to_the_backend_link_url() {
+fn external_file_opens_stay_in_the_rendered_documents_scope() {
     crate::platform::block_on(async {
         let http = http::Http::new().await;
-        let mut rt = runtime(http.ui(Store::default(), "markdown-fallback"));
+        let mut rt = runtime(
+            http.ui(Store::default(), "markdown-fallback")
+                .with_local(true),
+        );
+        let opened = record_external_files(&mut rt);
         markup(&mut rt, &http).await;
         let destinations = [
             "http://alice:demo@evil.example/",
@@ -668,8 +688,7 @@ fn rejected_external_destinations_do_not_fall_back_to_the_backend_link_url() {
                 "markup.md"
             );
         };
-        // External gestures never reach the backend-resolved URL for rejected
-        // destinations, anchors or escapes: neither gesture opens anything.
+        // Rejected destinations, anchors and escapes do not open anything.
         for url in &destinations[..destinations.len() - 1] {
             for (gesture, activate) in gestures {
                 activate(&mut rt, url);
@@ -677,11 +696,10 @@ fn rejected_external_destinations_do_not_fall_back_to_the_backend_link_url() {
                 still_on_markup(&rt);
             }
         }
-        // An in-scope relative link still opens the backend-resolved URL.
-        let external = format!("{}notes.md", http.backend.base);
+        assert!(opened.borrow().is_empty());
         for (gesture, activate) in gestures {
             activate(&mut rt, "./notes.md");
-            assert_eq!(rt.take_url_requests(), [external.clone()], "{gesture}");
+            assert_eq!(opened.take(), ["/private/notes.md"], "{gesture}");
             still_on_markup(&rt);
         }
         http.quiet().await;

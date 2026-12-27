@@ -1,7 +1,7 @@
 //! Session web preview lifecycle, proxy flight management, and cleanup hooks.
 use super::{
     PreviewHost, PreviewKey, ProxyFlight, SessionPreview, ViewKind, active_backend, active_page,
-    active_session_id, active_tab_key, needs_backend_proxy,
+    needs_backend_proxy,
     sidecar::{close_sidecar_platform, close_sidecar_preview, release_sidecar},
     sync,
 };
@@ -70,38 +70,6 @@ pub(crate) fn open_session_preview(
     }
     let backend = active_backend(s);
     open_docked_preview(s, &page, url, backend, tx);
-}
-
-/// The address of a link that names the computer of the conversation's server, not this one.
-pub(crate) fn host_link(s: &State, href: &str) -> Option<String> {
-    let url = crate::links::openable_http(href)?;
-    (codenomad_client::http::is_loopback_http_url(&url)
-        && active_backend(s).is_some_and(|backend| on_other_computer(&backend)))
-    .then_some(url)
-}
-
-fn on_other_computer(backend: &Backend) -> bool {
-    #[cfg(target_arch = "wasm32")]
-    {
-        backend.client.relayed()
-            || platform::web_origin()
-                .is_some_and(|origin| !codenomad_client::http::is_loopback_http_url(&origin))
-    }
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        // The iOS app has no preview.
-        !cfg!(target_os = "ios") && needs_backend_proxy(backend)
-    }
-}
-
-/// Opens such a link in the conversation's preview. Returns whether it was one.
-pub(crate) fn open_host_link(s: &mut State, href: &str, tx: &mut Tx) -> bool {
-    let (Some(url), Some(session)) = (host_link(s, href), active_session_id(s)) else {
-        return false;
-    };
-    let tab = active_tab_key(s);
-    open_session_preview(s, &session, &tab, Some(&url), tx);
-    true
 }
 
 pub(super) fn open_docked_preview(

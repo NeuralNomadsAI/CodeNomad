@@ -8,9 +8,13 @@ See your web app beside the conversation, let agents test it, and open your own 
 2. Enter an `http` or `https` address in **Preview URL**, then choose **Go**.
 3. Choose **Close preview** to return to the conversation. Open it again to reload the same address.
 
-Links you click in a conversation open in your own browser. To preview one, copy its address into **Preview URL**. In a project on another server, a link to `localhost` opens in the preview instead.
-
 Save your work in the page first: closing the preview or its tab, or reloading it, can lose unsent input. In the desktop app, **Floating window** moves the preview out of the way and **Dock in conversation** brings it back. Closing that window closes the preview.
+
+### Choose where links open {#links}
+
+Click or tap a web or file link in a conversation to open it in CodeNomad. Ctrl+click (Cmd+click on Mac) or middle-click opens it outside. To swap the two, turn on **Settings → General → Open links outside CodeNomad by default**.
+
+Right-click or long-press to choose either destination or copy the link. In the preview, `localhost` means the project's computer. In your browser it means this device.
 
 ### Point at what to change {#preview-comments}
 

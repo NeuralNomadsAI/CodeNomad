@@ -1,16 +1,14 @@
 use crate::{
     State,
-    links::{open_external, openable_http},
+    links::{self, Kind, openable_http},
 };
 use rune::Tx;
 use std::rc::Rc;
 
-pub(crate) type Follow = fn(&mut State, &str, &mut Tx);
-
 pub(in crate::chat) mod bare_paths;
 mod project;
 pub(crate) use project::display_path;
-pub(super) use project::{native_file, open_native};
+pub(super) use project::{literal, native_file};
 
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) const SAMPLE: &str = "[IPv4](http://127.0.0.1:8123/view?a=1#top) · \
@@ -19,10 +17,26 @@ pub(crate) const SAMPLE: &str = "[IPv4](http://127.0.0.1:8123/view?a=1#top) · \
 
 pub(crate) fn on_open(scope: Rc<()>) -> impl Fn(&mut State, &str, &mut Tx) {
     move |s, href, tx| {
-        if s.current_scope(&scope) {
-            open(s, href, tx);
+        if s.current_scope(&scope)
+            && let Some(external) = links::external_click(s, tx)
+        {
+            follow(s, href, external, tx);
         }
     }
+}
+
+fn kind(s: &State, href: &str) -> Option<Kind> {
+    if openable_http(href).is_some() {
+        return Some(Kind::web(s));
+    }
+    file_kind(href, project::can_open_local_paths(s))
+}
+
+pub(crate) fn file_kind(href: &str, local: bool) -> Option<Kind> {
+    if project::project_link_path(href).is_none() && links::local_file_url_path(href).is_none() {
+        return None;
+    }
+    Some(if local { Kind::File } else { Kind::RemoteFile })
 }
 
 pub(crate) fn on_menu(
@@ -30,119 +44,100 @@ pub(crate) fn on_menu(
     locale: &'static str,
 ) -> impl Fn(&mut State, &str, (f32, f32), &mut Tx) {
     let look = rune_theme_codenomad::layout::popup_menu_look();
+    let owner = scope.clone();
+    let menu = links::context(locale, move |s| s.current_scope(&owner), kind, follow);
     move |s, href, press, tx| {
         if s.current_scope(&scope) && !super::selection::open_menu(s, press, locale, &look, tx) {
-            menu(href, press, &scope, locale, look.clone(), follow, tx);
+            menu(s, href, press, tx);
         }
     }
 }
 
-/// Opens a web or mail address of the conversation. One on the computer of its server opens in
-/// the conversation's preview: this computer's browser would look for it here.
-pub(super) fn follow(s: &mut State, href: &str, tx: &mut Tx) {
-    if !crate::preview::open_host_link(s, href, tx) {
-        open_external(href, tx);
+pub(crate) fn follow(s: &mut State, href: &str, external: bool, tx: &mut Tx) {
+    if !project::open(s, href, external) {
+        links::open_url(s, href, external, tx);
     }
 }
 
-/// A Direct thread's links open web and mail addresses only: a file link would resolve in the
-/// main window's session rather than the thread's.
-pub(crate) fn on_open_external(
-    scope: Rc<()>,
-    follow: Follow,
-) -> impl Fn(&mut State, &str, &mut Tx) {
-    use rune_theme_codenomad::markdown::{LinkClick, link_click};
-    move |s, href, tx| {
-        if s.current_scope(&scope) && link_click(tx) != LinkClick::Other {
-            follow(s, href, tx);
-        }
-    }
+/// Web search cards and file headings have the same gestures as inline links.
+pub(super) fn button(
+    s: &State,
+    href: String,
+    button: rune_theme_codenomad::button::Button<State>,
+) -> rune::El {
+    let open = on_open(s.input_scope.clone());
+    let middle = on_open(s.input_scope.clone());
+    let menu = on_menu(s.input_scope.clone(), crate::strings::locale());
+    let href = Rc::<str>::from(href);
+    let primary = href.clone();
+    let alternate = href.clone();
+    button
+        .on_press_tx(move |s, tx| open(s, &primary, tx))
+        .build()
+        .on_middle_press(move |s: &mut State, tx: &mut Tx| middle(s, &alternate, tx))
+        .on_secondary_press(move |s, p, tx| menu(s, &href, (p.x, p.y), tx))
 }
 
-/// Their menu, which leaves the transcript's selection alone.
-pub(crate) fn on_menu_external(
-    scope: Rc<()>,
-    locale: &'static str,
-    follow: Follow,
-) -> impl Fn(&mut State, &str, (f32, f32), &mut Tx) {
-    let look = rune_theme_codenomad::layout::popup_menu_look();
-    move |s, href, press, tx| {
-        if s.current_scope(&scope) {
-            menu(href, press, &scope, locale, look.clone(), follow, tx);
-        }
-    }
-}
-
-pub(crate) fn help_stamp(s: &State) -> (bool, Option<(String, String)>) {
-    (project::can_open_local_paths(s), project::scope_dirs(s))
+pub(crate) fn help_stamp(s: &State) -> (bool, bool, Option<(String, String)>) {
+    (
+        project::can_open_local_paths(s),
+        s.settings.shared.borrow().open_links_externally(),
+        project::scope_dirs(s),
+    )
 }
 
 pub(crate) fn help_for(
     s: &State,
     locale: &'static str,
 ) -> impl Fn(&str) -> Option<String> + 'static {
-    let (local_enabled, scope) = help_stamp(s);
+    let (local_enabled, external, scope) = help_stamp(s);
     move |href| {
         crate::strings::with_locale(locale, || {
             let scope_refs = scope
                 .as_ref()
                 .map(|(native, host)| (native.as_str(), host.as_str()));
-            project::help_for_scope(href, local_enabled, scope_refs)
+            project::help_for_scope(href, local_enabled, scope_refs, external)
         })
     }
 }
 
-fn menu(
-    href: &str,
-    point: (f32, f32),
-    scope: &Rc<()>,
-    locale: &'static str,
-    look: rune_theme_codenomad::layout::PopupMenuLook,
-    follow: Follow,
-    tx: &mut Tx,
-) {
-    use crate::strings::{t, with_locale};
-    let Some(url) = openable_http(href) else {
-        return;
-    };
-    let (open, copy) = with_locale(locale, || {
-        (
-            t("remoteAccess.address.open"),
-            t("remoteControl.pairing.copy"),
-        )
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+fn web_links_honor_the_current_preference_and_explicit_menu_target() {
+    use rune::{Env, Runtime};
+    use serde_json::json;
+    crate::platform::block_on(async {
+        let mut s = crate::init();
+        crate::settings::fixture_config(&mut s, "http://127.0.0.1:9/", json!({}));
+        let mut rt = Runtime::new(
+            s,
+            |s, _| super::document::prose(s, "", "links".into(), SAMPLE, false),
+            (800.0, 360.0),
+            Env::new(false, 1.0),
+        );
+        rt.frame(0.0);
+        let url = "https://127.0.0.1.example.org/";
+        let (x, y) = rt.find(url).unwrap();
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        let key = crate::preview::active_page(&rt.state).unwrap();
+        assert_eq!(rt.state.preview.sessions[&key].target_url, url);
+        assert!(rt.take_url_requests().is_empty());
+        rune_theme_codenomad::markdown::middle_click(&mut rt, x, y);
+        assert_eq!(rt.take_url_requests(), [url]);
+        crate::settings::fixture_transcript(&mut rt.state, json!({"openLinksExternally": true}));
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        assert_eq!(rt.take_url_requests(), [url]);
+        let other = "http://localhost:8123/bare";
+        let (x, y) = rt.find(other).unwrap();
+        rt.secondary_down(x, y);
+        rt.secondary_up(x, y);
+        rt.frame(0.02);
+        rt.resolve_popup(Some("preview")).unwrap();
+        assert_eq!(rt.state.preview.sessions[&key].target_url, other);
+        assert!(rt.take_url_requests().is_empty());
     });
-    let scope = scope.clone();
-    rune_theme_codenomad::markdown::link_menu(
-        tx,
-        point,
-        open,
-        copy,
-        look,
-        move |s: &mut State, picked, tx| {
-            if s.current_scope(&scope) {
-                match picked {
-                    Some("open") => follow(s, &url, tx),
-                    Some("copy-link") => {
-                        s.transcript_display.children.cancel_copy();
-                        tx.copy(url.as_str());
-                    }
-                    _ => {}
-                }
-            }
-        },
-    );
-}
-
-pub(super) fn open(s: &mut State, href: &str, tx: &mut Tx) {
-    use rune_theme_codenomad::markdown::{LinkClick, link_click};
-    let external = match link_click(tx) {
-        LinkClick::Plain => false,
-        LinkClick::External => true,
-        LinkClick::Other => return,
-    };
-    if !project::open(s, href, external) {
-        follow(s, href, tx);
-    }
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -190,7 +185,11 @@ fn native_transcript_dispatches_link_and_context_actions_without_a_window() {
             rt.secondary_up(x, y);
             rt.frame(0.02);
             let menu = rt.popup_menu().expect("missing link context menu");
-            assert_eq!(menu.find("open").map(|item| item.title()), Some("Ouvrir"));
+            assert!(menu.find("preview").is_none(), "no connected conversation");
+            assert_eq!(
+                menu.find("open").map(|item| item.title()),
+                Some("Ouvrir dans le navigateur")
+            );
             assert_eq!(
                 menu.find("copy-link").map(|item| item.title()),
                 Some("Copier le lien")

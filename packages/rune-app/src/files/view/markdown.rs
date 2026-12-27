@@ -8,22 +8,30 @@ use crate::{
 use rune::El;
 use rune_theme_codenomad::{Space, document_reader as theme, layout::Layout};
 
-pub(super) fn document_link(s: &State) -> impl Fn(&mut State, &str, &mut rune::Tx) + 'static {
+fn document_owner(s: &State) -> impl Fn(&State) -> bool + Clone + 'static {
     let input_scope = s.input_scope.clone();
     let document = s
         .files
         .as_ref()
-        .map(|ui| (ui.document.scope(), ui.document.revision()));
-    move |s, url, tx| {
-        if s.current_scope(&input_scope)
-            && let Some(ui) = s.files.as_mut().filter(|ui| {
+        .map(|ui| (ui.document.scope(), ui.document.revision(), ui.detached));
+    move |s| {
+        s.current_scope(&input_scope)
+            && s.files.as_ref().is_some_and(|ui| {
                 !ui.stopped
                     && !ui.presentation.source
-                    && document == Some((ui.document.scope(), ui.document.revision()))
+                    && document == Some((ui.document.scope(), ui.document.revision(), ui.detached))
                     && ui.reader.target().is_some()
             })
+    }
+}
+
+pub(super) fn document_link(s: &State) -> impl Fn(&mut State, &str, &mut rune::Tx) + 'static {
+    let current = document_owner(s);
+    move |s, url, tx| {
+        if current(s)
+            && let Some(external) = crate::links::external_click(s, tx)
         {
-            ui.reader_link(url, tx);
+            super::super::links::open(s, url, external, tx);
         }
     }
 }
@@ -63,6 +71,12 @@ pub(super) fn rendered_viewport(
                 t("rune.details"),
                 ui.presentation.details.clone(),
                 document_link(s),
+                crate::links::context(
+                    crate::strings::locale(),
+                    document_owner(s),
+                    super::super::links::kind,
+                    super::super::links::open,
+                ),
                 move |index, _| !unwrapped.contains(&index),
                 move |section, code| code_controls(&input_scope, scope, revision, section, code),
                 move |source| pictures.get(source).cloned(),

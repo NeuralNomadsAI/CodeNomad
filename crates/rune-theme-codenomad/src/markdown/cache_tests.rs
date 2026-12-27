@@ -826,6 +826,7 @@ fn code_wrap_toggle_preserves_selection() {
                             style,
                             "diagram",
                             Rc::new(|_: &mut Doc, _: &str, _: &mut rune::Tx| {}),
+                            Rc::new(|_: &mut Doc, _: &str, _: (f32, f32), _: &mut rune::Tx| {}),
                             Rc::new(move |_: usize, _: &str| wrapped),
                             Rc::new(|code: &rune_kit::CodeFrame<'_>| {
                                 crate::document_reader::code_header(

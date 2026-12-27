@@ -30,6 +30,7 @@ fn mermaid_renders_500_edges_and_keeps_501_as_source() {
                         "Details",
                         DetailsState::default(),
                         |_: &mut String, _, _| {},
+                        |_, _, _, _| {},
                         |_, _| false,
                         |_, _| rune::el(),
                         |_| None,

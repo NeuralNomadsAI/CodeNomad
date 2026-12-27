@@ -112,7 +112,9 @@ Uzun bir komutu bekleyen ajanı serbest bırakmak için Ctrl+B'ye basın (macOS'
 
 ## Ajanın andığı dosyaları açın {#open-files-from-replies}
 
-Bir yanıttaki dosya adına tıklayarak onu konuşmanın yanında okuyun. Masaüstü uygulamasında, bu bilgisayardaki bir proje için Ctrl+tıklama (macOS'ta Cmd+tıklama) dosyayı sisteminizle açar. Klasörler ve CodeNomad'ın gösteremediği dosyalar da böyle açılır. Başka bir sunucudaki projede veya tarayıcıda, proje dışındaki bir dosya da orada salt okunur olarak okunur.
+Yanıttaki dosyaya tıklayarak CodeNomad'da okuyun. Proje dışındaki dosyalar salt okunurdur. Masaüstünde yerel klasörleri ve CodeNomad'ın gösteremediği dosyaları sistem açar.
+
+[Dışarıda açma](browser-sidecars.md#links) yerel dosyanın aslını kullanır. Uzak dosyanın yalnızca dışarıda açıldığında kopyası oluşturulur. Bilgisayarda **İndirilenler/CodeNomad** klasörüne kaydedilir, telefonda paylaşım menüsü açılır, tarayıcıda indirilir. Kopyada yapılan değişiklikler aslını etkilemez.
 
 ## Konuşmalarınızı düzenleyin {#organize}
 

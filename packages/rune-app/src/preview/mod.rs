@@ -122,8 +122,8 @@ use poll::{needs_native_wake, should_wake_native};
 use rune::{Tx, WindowHandle};
 use session::navigate_session;
 pub(crate) use session::{
-    close_active, close_all, host_link, on_catalogue_session_deleted, on_session_deleted,
-    on_tab_closed, open_host_link, open_session_preview, toggle_active_session,
+    close_active, close_all, on_catalogue_session_deleted, on_session_deleted, on_tab_closed,
+    open_session_preview, toggle_active_session,
 };
 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 use session::{close_page, open_docked_preview, start_proxy_preview_on};
