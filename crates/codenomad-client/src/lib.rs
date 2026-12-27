@@ -30,7 +30,7 @@ pub mod interruption_receipts;
 pub mod live_voice;
 pub mod message_actions;
 pub mod missions;
-#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+#[cfg(not(target_arch = "wasm32"))]
 pub mod native_browser;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod native_developer;

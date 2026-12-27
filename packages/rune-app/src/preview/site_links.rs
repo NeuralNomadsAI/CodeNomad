@@ -71,11 +71,6 @@ fn finish(s: &mut State, page: &PreviewKey, direct: bool) {
         let backend = entry.proxy_backend.clone();
         // The native history already contains the device-local URL. Restore the
         // tab's logical history so Back skips it and cannot reissue this relay.
-        #[cfg(any(target_os = "android", target_os = "ios"))]
-        if s.preview.is_target(super::ViewKind::WebPreview, page) {
-            s.preview.platform.close();
-        }
-        #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
         if let Some(host) = super::session::page_host(s, page) {
             host.close();
         }
@@ -85,7 +80,6 @@ fn finish(s: &mut State, page: &PreviewKey, direct: bool) {
     if let Some(site) = &mut entry.proxy_site {
         site.set_direct(&url);
     }
-    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
     if let Some(host) = super::session::page_host(s, page) {
         host.document_mut().confirm_link(&url);
     }

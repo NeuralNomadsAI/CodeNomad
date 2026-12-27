@@ -32,6 +32,7 @@ pub(in super::super) struct Document {
     /// Under `site`, this computer loads the page itself: a confirmed public address.
     direct: bool,
     /// A window the server's page or an unconfirmed one opened: the user's for its whole life.
+    #[cfg_attr(mobile, allow(dead_code))]
     pub(in super::super) user_only: bool,
     /// A child window's own link check; no receiver once it was refused.
     pub(super) link: Option<(String, Option<Receiver<bool>>)>,
@@ -54,6 +55,7 @@ impl Document {
     }
 
     /// The view of another computer's preview last reported an address outside the relay.
+    #[cfg(not(mobile))]
     pub(in super::super) fn outside_relay(&self) -> bool {
         self.off_site || self.direct
     }
@@ -64,6 +66,7 @@ impl Document {
     }
 
     /// A child window starts under its opener's guard.
+    #[cfg(not(mobile))]
     pub(in super::super) fn child(&self) -> Self {
         Self {
             site: self.site.clone(),
@@ -75,6 +78,7 @@ impl Document {
     }
 
     /// A child window has no entry in `site_links`: it verifies its own links.
+    #[cfg_attr(mobile, allow(dead_code))]
     pub(in super::super) fn check_link(&mut self, wake: &Wake) {
         if self.user_only || !self.off_site || self.url.is_empty() {
             return;

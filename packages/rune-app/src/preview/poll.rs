@@ -14,6 +14,8 @@ use super::bridge;
     target_os = "linux"
 ))]
 use super::comment;
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+use super::detached;
 use super::{
     PreviewHost, PreviewKey, ViewKind, WebViewEvent,
     host_common::event_init_error_key,
@@ -21,10 +23,9 @@ use super::{
     sidecar::{poll_remote_registration, poll_sidecar_content},
     state, sync,
 };
-#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+#[cfg(not(target_arch = "wasm32"))]
 use super::{
-    active_page, detached, is_showing_for_active_session, native_browser_bridge,
-    native_browser_views,
+    active_page, is_showing_for_active_session, native_browser_bridge, native_browser_views,
 };
 #[cfg(any(
     all(
@@ -147,11 +148,9 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                             native_browser_views::proxy_ready(s, &page, &resolved);
                         }
                     }
-                    #[cfg(not(any(
-                        target_os = "windows",
-                        target_os = "macos",
-                        target_os = "linux"
-                    )))]
+                    #[cfg(mobile)]
+                    native_browser_views::proxy_ready(s, &page, &resolved);
+                    #[cfg(target_arch = "wasm32")]
                     if s.preview.is_target(ViewKind::WebPreview, &page) {
                         let _ = s.preview.platform.navigate(&resolved);
                     }
@@ -201,6 +200,9 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
     {
         changed |= detached::poll(s, tx);
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
         changed |= native_browser_views::poll(s, tx);
     }
     #[cfg(any(
@@ -244,7 +246,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
 
     // 3. Always re-sync bounds and occlusion so modals/menus hide the child view immediately.
     sync(s);
-    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    #[cfg(not(target_arch = "wasm32"))]
     {
         changed |= native_browser_bridge::poll(s, tx);
         changed |= native_browser_views::reap(s);
@@ -270,7 +272,12 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     }
     // `WKWebView` reports same-document navigations only when asked.
     #[cfg(target_os = "ios")]
-    if s.preview.is_native_active() && super::has_active_preview(s) && !super::is_occluded(s) {
+    if s.preview.is_native_active() && super::has_active_preview(s) && !super::is_occluded(s)
+        || s.preview
+            .native_browser_bridge
+            .as_ref()
+            .is_some_and(|bridge| bridge.busy())
+    {
         tx.wake_after(std::time::Duration::from_millis(250));
     }
     changed
@@ -472,16 +479,18 @@ pub(super) fn apply_session_events(
             // The view never names a content address here: a proxied page opens its outside
             // links like any other.
             WebViewEvent::NewWindowRequested(url) => {
+                #[cfg(not(target_arch = "wasm32"))]
+                let shown = active_page(s).as_ref() == Some(page)
+                    && is_showing_for_active_session(s)
+                    && s.preview.is_target(ViewKind::WebPreview, page)
+                    && s.preview.platform.document().visible;
                 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
                 let shown = if detached::is_detached(s, page) {
                     detached::showing(s, page)
                 } else {
-                    active_page(s).as_ref() == Some(page)
-                        && is_showing_for_active_session(s)
-                        && s.preview.is_target(ViewKind::WebPreview, page)
-                        && s.preview.platform.document().visible
+                    shown
                 };
-                #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
+                #[cfg(target_arch = "wasm32")]
                 let shown = true;
                 if shown && previews::is_allowed_url(&url) {
                     let _ = tx.open_url(&url);

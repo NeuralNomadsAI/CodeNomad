@@ -1,8 +1,7 @@
 //! Target resolution and session-hold reconciliation across connected project tabs.
 use std::time::Instant;
 
-use codenomad_client::http::is_loopback_http_url;
-
+use super::super::needs_backend_proxy;
 use super::{PreviewKey, ViewHold, same_target};
 use crate::{State, backend::Backend};
 
@@ -27,11 +26,10 @@ pub(crate) fn target(s: &State) -> Option<Backend> {
         .as_ref()
         .filter(|id| !id.is_empty())?;
     let bound = s.composer.picker.backend()?;
-    // A local project, or a saved server's reached through the local host's relay.
+    // A local project, or another computer's: see `needs_backend_proxy`.
     let local = launcher.local_connection() && saved.backend_id.is_none();
-    if !(local || backend.client.relayed())
+    if !(local || needs_backend_proxy(backend))
         || launcher.authentication_required
-        || !is_loopback_http_url(&backend.base)
         || !bound.client.same_connection(&backend.client)
         || bound.base != backend.base
         || bound.workspace != project.id
@@ -81,6 +79,7 @@ pub(in crate::preview) fn docked_target(
 }
 
 pub(crate) fn sync(s: &mut State) {
+    #[cfg(not(mobile))]
     super::super::detached::sync_authority(s);
     let delivery = s
         .preview
@@ -97,8 +96,10 @@ pub(crate) fn sync(s: &mut State) {
         .1
         .retain(|(_, _, until)| *until > now);
     let mut desired: Vec<(String, Backend, bool)> = Vec::new();
+    #[cfg(not(mobile))]
     let floating = super::super::detached::hold_target(s);
     let mut admit = |tab: &str, backend: Backend, idle: bool| {
+        #[cfg(not(mobile))]
         if s.preview
             .detached
             .as_ref()
@@ -123,6 +124,7 @@ pub(crate) fn sync(s: &mut State) {
             desired.push((tab.to_owned(), backend, idle));
         }
     };
+    #[cfg(not(mobile))]
     if let Some(backend) = &floating
         && let Some(detached) = &s.preview.detached
         && super::super::native_browser_views::retains_target(s, &detached.page)

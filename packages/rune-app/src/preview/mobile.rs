@@ -3,16 +3,20 @@
 //!
 //! Supports both `ViewKind::WebPreview` and `ViewKind::SideCar` with safe-area-aware physical
 //! bounds, occlusion hiding, cookie seeding for authenticated SideCars, and strict URL guards.
-use super::PreviewKey;
 use super::host_common::{EmbeddedHost, EmbeddedHostOwner, PreviewHost, create_config};
+use super::{PreviewKey, bridge, native_browser_bridge::Document, viewport_picker::Preset};
 use crate::backend::Backend;
-use codenomad_desktop_webview::{Bounds, ParentWindow, ViewKind};
+use codenomad_desktop_webview::{
+    Bounds, EmbeddedWebView, ParentWindow, ViewKind, WebViewError, WebViewEvent,
+};
 use rune::WindowHandle;
 use std::path::PathBuf;
 
 #[derive(Default)]
 pub(super) struct PlatformHost {
     embedded: EmbeddedHost,
+    has_bounds: bool,
+    document: Document,
 }
 
 impl EmbeddedHostOwner for PlatformHost {
@@ -22,6 +26,23 @@ impl EmbeddedHostOwner for PlatformHost {
 
     fn embedded_mut(&mut self) -> &mut EmbeddedHost {
         &mut self.embedded
+    }
+
+    fn on_event(&mut self, event: &WebViewEvent) {
+        self.document.observe(event);
+    }
+
+    fn hide_host(&mut self) {
+        self.document.visible = false;
+        if let Some(view) = &mut self.embedded.view {
+            view.set_visible(false);
+        }
+    }
+
+    fn close_host(&mut self) {
+        self.has_bounds = false;
+        self.embedded.close();
+        self.document = Document::default();
     }
 }
 
@@ -34,6 +55,7 @@ impl PlatformHost {
         url: &str,
         restricted: bool,
         sidecar_auth: Option<(&Backend, &str)>,
+        _preset: Preset,
         wake: codenomad_client::Wake,
     ) {
         if self.embedded.is_ready_or_failed(&key, restricted) {
@@ -65,7 +87,61 @@ impl PlatformHost {
             restricted,
             sidecar_auth,
         );
-        self.embedded.create_view(config, key, restricted, wake);
+        if self.embedded.create_view(config, key, restricted, wake) {
+            self.document = Document::new();
+        }
+    }
+
+    pub(super) fn document(&self) -> &Document {
+        &self.document
+    }
+
+    pub(super) fn document_mut(&mut self) -> &mut Document {
+        &mut self.document
+    }
+
+    /// Names the site the view's proxied preview stands for.
+    pub(super) fn set_site(&mut self, site: Option<bridge::Site>) {
+        if self.document.site.as_ref().map(bridge::Site::grant)
+            != site.as_ref().map(bridge::Site::grant)
+        {
+            self.document.forget_direct();
+        }
+        self.document.site = site;
+    }
+
+    pub(super) fn webview(&self) -> Option<&EmbeddedWebView> {
+        self.embedded.view.as_ref()
+    }
+
+    pub(super) fn snapshot(
+        &self,
+        callback: impl FnOnce(Result<String, WebViewError>) + 'static,
+    ) -> Result<(), WebViewError> {
+        self.webview()
+            .ok_or(WebViewError::RuntimeInitFailed)?
+            .snapshot(callback)
+    }
+
+    /// Reading and captures need a nonzero viewport even before Rune measures one.
+    pub(super) fn ensure_hidden_bounds(&mut self, preset: Preset) {
+        // Android bounds are physical pixels, iOS points at scale 1.
+        #[cfg(target_os = "android")]
+        let scale = codenomad_desktop_webview::android_density()
+            .filter(|s| s.is_finite() && *s > 0.0)
+            .unwrap_or(1.0);
+        #[cfg(target_os = "ios")]
+        let scale = 1.0;
+        if !self.has_bounds
+            && !self.document.geometry_held()
+            && let Some(view) = &mut self.embedded.view
+            && let Some([width, height]) =
+                preset.dimensions().or_else(|| Preset::Mobile.dimensions())
+            && let Some(bounds) =
+                Bounds::from_logical([0.0, 0.0, width as f32, height as f32], scale)
+        {
+            self.has_bounds = view.set_bounds(bounds, scale).is_ok();
+        }
     }
 
     pub(super) fn sync_geometry(
@@ -80,7 +156,12 @@ impl PlatformHost {
             return;
         };
         if !visible {
+            self.document.visible = false;
             view.set_visible(false);
+            return;
+        }
+        // Keep the coordinates of an agent's operation until it completes.
+        if self.document.geometry_held() {
             return;
         }
         #[cfg(target_os = "android")]
@@ -95,9 +176,12 @@ impl PlatformHost {
         if let Some(rect) = logical_rect
             && let Some(bounds) = Bounds::from_logical(rect, scale)
         {
-            let _ = view.set_bounds(bounds, scale);
+            let bounds_ok = view.set_bounds(bounds, scale).is_ok();
+            self.has_bounds |= bounds_ok;
+            self.document.visible = bounds_ok;
             view.set_visible(true);
         } else {
+            self.document.visible = false;
             view.set_visible(false);
         }
     }

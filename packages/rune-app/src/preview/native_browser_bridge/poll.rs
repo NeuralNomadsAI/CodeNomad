@@ -6,7 +6,9 @@ use codenomad_desktop_webview::{PageOp, WebViewError};
 use rune::Tx;
 use serde_json::{Value, json};
 
-use super::super::{PlatformHost, PreviewHost, PreviewKey, native_browser_snapshot};
+use super::super::{
+    PlatformHost, PreviewHost, PreviewKey, native_browser_snapshot, needs_backend_proxy,
+};
 use super::{
     CAPACITY, InFlightKind, Lease, Message, NavKind, Navigation, Reply, View,
     dispatch::{dispatch, dispatch_step},
@@ -19,13 +21,16 @@ pub(in super::super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     let Some(mut bridge) = s.preview.native_browser_bridge.take() else {
         return false;
     };
-    let wake = s.wake.clone();
-    s.preview.platform.poll_popups(&wake);
-    if let Some(detached) = &mut s.preview.detached {
-        detached.platform.poll_popups(&wake);
-    }
-    for (_, host) in s.preview.parked.iter_mut() {
-        host.poll_popups(&wake);
+    #[cfg(not(mobile))]
+    {
+        let wake = s.wake.clone();
+        s.preview.platform.poll_popups(&wake);
+        if let Some(detached) = &mut s.preview.detached {
+            detached.platform.poll_popups(&wake);
+        }
+        for (_, host) in s.preview.parked.iter_mut() {
+            host.poll_popups(&wake);
+        }
     }
     s.preview.parked.set_eviction_suspended(true);
     for work in bridge.pages.values_mut() {
@@ -249,7 +254,7 @@ pub(super) fn preview_connection_matches(s: &State, page: &PreviewKey, backend: 
     let Some(entry) = s.preview.sessions.get(page) else {
         return false;
     };
-    if backend.client.relayed() {
+    if needs_backend_proxy(backend) {
         entry.site().is_some()
             && entry.proxy_backend.as_ref().is_some_and(|proxy| {
                 proxy.base == backend.base && proxy.client.same_connection(&backend.client)
@@ -295,7 +300,7 @@ pub(super) fn confirm(s: &State, mut flight: Navigation) -> Option<Navigation> {
         flight.registration.clone_from(&doc.registration);
     }
     let connected = current.as_ref().is_some_and(|(backend, _, page)| {
-        doc.site.is_some() == backend.client.relayed()
+        doc.site.is_some() == needs_backend_proxy(backend)
             && preview_connection_matches(s, page, backend)
     });
     if doc.registration != flight.registration

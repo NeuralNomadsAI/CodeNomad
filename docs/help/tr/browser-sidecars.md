@@ -47,18 +47,18 @@ Masaüstü uygulamasında mobil boyutlarda sayfa bir telefonda açıldığını 
 
 ## Ajanlar neler yapabilir {#signins-automation}
 
-Bir ajandan uygulamanızı test etmesini isteyin, örneğin: "http://localhost:3000 adresini aç ve kayıt formunu kontrol et." Siz başka yerde çalışırken bile kendi konuşmasının önizlemesini kullanır. Bunun için projenin açık olduğu masaüstü uygulaması ve OpenCode'un tarayıcı araçları (2.6.7 veya sonrası) gerekir.
+Bir ajandan uygulamanızı test etmesini isteyin, örneğin: "http://localhost:3000 adresini aç ve kayıt formunu kontrol et." Siz başka yerde çalışırken bile kendi konuşmasının önizlemesini kullanır. Bunun için projenin açık olduğu masaüstü, Android, iPhone veya iPad uygulaması ve OpenCode'un tarayıcı araçları (2.6.7 veya sonrası) gerekir.
 
-| Ajan eylemi | Windows | macOS ve Linux |
-| --- | --- | --- |
-| Sayfa açma, okuma, açılır listeden seçme | Var | Var |
-| Metin alanlarını doldurma | Var | Var |
-| Önizlemenin ekran görüntüsünü alma | Var | Var |
-| Tıklama, işaretçiyi üzerine getirme ve kaydırma | Var | Var |
-| Tuşlara basma | Var | Yok |
-| Konsol ve ağ iletilerini okuma | Var | Yok |
-| Forma dosya ekleme | Var | Yok |
-| JavaScript çalıştırma | Uzak sunucunun kendi sayfaları dışında var | Yok |
+| Ajan eylemi | Windows | macOS ve Linux | Android, iPhone ve iPad |
+| --- | --- | --- | --- |
+| Sayfa açma, okuma, açılır listeden seçme | Var | Var | Var |
+| Metin alanlarını doldurma | Var | Var | Var |
+| Önizlemenin ekran görüntüsünü alma | Var | Var | Var |
+| Tıklama, işaretçiyi üzerine getirme ve kaydırma | Var | Var | Yok |
+| Tuşlara basma | Var | Yok | Yok |
+| Konsol ve ağ iletilerini okuma | Var | Yok | Yok |
+| Forma dosya ekleme | Var | Yok | Yok |
+| JavaScript çalıştırma | Uzak sunucunun kendi sayfaları dışında var | Yok | Yok |
 
 - Eklenen dosyalar OpenCode'u çalıştıran bilgisayardan gelir: en fazla 8 dosya ve toplam 5 MiB; onları okuma izni gerekir.
 - Gizli bir önizlemede işlem başarısız olursa yeniden denemeden önce önizlemeyi açıp sonucu kontrol edin.

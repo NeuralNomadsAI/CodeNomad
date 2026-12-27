@@ -65,6 +65,7 @@ impl ParkedViews {
         self.order.push_back(page);
     }
 
+    #[cfg(not(mobile))]
     pub(super) fn redock(&mut self, page: PreviewKey, host: PlatformHost) {
         self.insert(page, host);
         if self.len() > MAX_PARKED_VIEWS {
@@ -195,6 +196,7 @@ pub(super) fn retains_target(s: &State, page: &PreviewKey) -> bool {
     if s.preview.proxy_flights.contains_key(page) {
         return true;
     }
+    #[cfg(not(mobile))]
     if let Some(detached) = s.preview.detached.as_ref().filter(|d| d.page == *page) {
         return detached.platform.is_native_active()
             || detached.waiting_for_window()

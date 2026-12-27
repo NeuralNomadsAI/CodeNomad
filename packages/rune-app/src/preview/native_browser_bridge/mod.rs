@@ -428,11 +428,14 @@ struct Navigation {
     expected_url: Option<String>,
 }
 
-/// The window whose native view serves a request's session.
+/// The window whose native view serves a request's session. A phone has no floating or child
+/// window.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum View {
     Main,
+    #[cfg(not(mobile))]
     Floating,
+    #[cfg(not(mobile))]
     Popup {
         floating: bool,
         registration: String,
@@ -440,6 +443,12 @@ enum View {
 }
 
 impl View {
+    #[cfg(mobile)]
+    fn same_target_class(&self, other: &Self) -> bool {
+        self == other
+    }
+
+    #[cfg(not(mobile))]
     fn same_target_class(&self, other: &Self) -> bool {
         match (self, other) {
             (Self::Main | Self::Floating, Self::Main | Self::Floating) => true,
@@ -479,23 +488,19 @@ fn route(
             return Err("Browser preview target changed");
         };
         if registration != host.document().registration {
-            if host.document().is_proxied() {
-                return Err("Browser preview target changed");
+            #[cfg(not(mobile))]
+            if !host.document().is_proxied()
+                && host
+                    .popup(registration)
+                    .is_some_and(|child| !child.document().user_only)
+            {
+                let view = View::Popup {
+                    floating: root == View::Floating,
+                    registration: registration.to_owned(),
+                };
+                return Ok((backend, view, page));
             }
-            return host
-                .popup(registration)
-                .filter(|child| !child.document().user_only)
-                .map(|_| {
-                    (
-                        backend,
-                        View::Popup {
-                            floating: root == View::Floating,
-                            registration: registration.to_owned(),
-                        },
-                        page,
-                    )
-                })
-                .ok_or("Browser preview target changed");
+            return Err("Browser preview target changed");
         }
     }
     Ok((backend, root, page))
@@ -513,6 +518,7 @@ fn root_route(
             && allows_workspace(params, &b.workspace)
             && native_browser_hold::same_target(bound, b)
     };
+    #[cfg(not(mobile))]
     if s.preview.detached.as_ref().is_some_and(|d| d.page == page) {
         let backend = super::detached::hold_target(s).filter(matches)?;
         return Some((backend, View::Floating, page));
@@ -523,7 +529,9 @@ fn root_route(
 fn platform<'a>(s: &'a State, view: &View, page: &PreviewKey) -> Option<&'a PlatformHost> {
     match view {
         View::Main => super::native_browser_views::platform(s, page),
+        #[cfg(not(mobile))]
         View::Floating => s.preview.detached.as_ref().map(|d| &d.platform),
+        #[cfg(not(mobile))]
         View::Popup {
             floating,
             registration,
@@ -545,7 +553,9 @@ fn platform_mut<'a>(
 ) -> Option<&'a mut PlatformHost> {
     match view {
         View::Main => super::native_browser_views::platform_mut(s, page),
+        #[cfg(not(mobile))]
         View::Floating => s.preview.detached.as_mut().map(|d| &mut d.platform),
+        #[cfg(not(mobile))]
         View::Popup {
             floating,
             registration,
@@ -596,7 +606,7 @@ impl Bridge {
         })
     }
 
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "ios"))]
     pub(super) fn busy(&self) -> bool {
         !self.pages.is_empty()
     }

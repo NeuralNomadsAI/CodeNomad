@@ -13,11 +13,15 @@ use super::{ViewHold, docked_target, sync, target};
 use crate::{State, backend::Backend, platform};
 
 fn shown(base: &str) -> State {
-    let mut s = crate::init();
     let mut l = crate::launcher::Launcher::fixture();
     l.set_fixture_host(platform::LocalHost::fixture(|| {
         platform::ManagedRenewal::Denied
     }));
+    shown_by(l, base)
+}
+
+fn shown_by(mut l: crate::launcher::Launcher, base: &str) -> State {
+    let mut s = crate::init();
     let project = crate::catalog::Project {
         id: "ws-1".into(),
         path: "/project".into(),
@@ -226,6 +230,18 @@ fn an_asked_tab_is_held_for_a_conversation_it_does_not_show() {
     assert!(!ask(&mut s, "ses_over", "tab-0", "ws-1"));
     let kept = &s.preview.native_browser_hold.1;
     assert!(kept.iter().all(|(_, asked, _)| asked.session != "ses_over"));
+}
+
+/// A phone has no local host: its server, reached directly over HTTPS, is another computer.
+#[test]
+fn a_direct_https_server_is_held_like_another_computer() {
+    let phone = |base| shown_by(crate::launcher::Launcher::fixture(), base);
+    let remote = phone("https://desk.example:9898/");
+    assert!(target(&remote).is_some());
+    let ui = remote.workspace.as_ref().unwrap();
+    assert_eq!(ui.browser_projects(&remote).count(), 1);
+    // A loopback address is only ever held for the local host or behind its relay.
+    assert!(target(&phone("http://127.0.0.1:9/")).is_none());
 }
 
 /// The docked binding serving the first tab's page of `session`.

@@ -47,18 +47,18 @@ En la aplicación de escritorio, los tamaños móviles además hacen que la pág
 
 ## Qué pueden hacer los agentes {#signins-automation}
 
-Pide a un agente que pruebe tu aplicación, por ejemplo: «Abre http://localhost:3000 y revisa el formulario de registro». Usa la vista previa de su conversación, aunque tú estés trabajando en otro sitio. Necesita la aplicación de escritorio con el proyecto abierto y las herramientas de navegador de OpenCode (2.6.7 o posterior).
+Pide a un agente que pruebe tu aplicación, por ejemplo: «Abre http://localhost:3000 y revisa el formulario de registro». Usa la vista previa de su conversación, aunque tú estés trabajando en otro sitio. Necesita la aplicación de escritorio, Android, iPhone o iPad con el proyecto abierto y las herramientas de navegador de OpenCode (2.6.7 o posterior).
 
-| Acción del agente | Windows | macOS y Linux |
-| --- | --- | --- |
-| Abrir páginas, leerlas, elegir en listas desplegables | Sí | Sí |
-| Rellenar campos de texto | Sí | Sí |
-| Hacer una captura de la vista previa | Sí | Sí |
-| Hacer clic, pasar el puntero y desplazarse | Sí | Sí |
-| Pulsar teclas | Sí | No |
-| Leer los mensajes de consola y de red | Sí | No |
-| Adjuntar archivos a un formulario | Sí | No |
-| Ejecutar JavaScript | Sí, salvo en las páginas propias de otro servidor | No |
+| Acción del agente | Windows | macOS y Linux | Android, iPhone y iPad |
+| --- | --- | --- | --- |
+| Abrir páginas, leerlas, elegir en listas desplegables | Sí | Sí | Sí |
+| Rellenar campos de texto | Sí | Sí | Sí |
+| Hacer una captura de la vista previa | Sí | Sí | Sí |
+| Hacer clic, pasar el puntero y desplazarse | Sí | Sí | No |
+| Pulsar teclas | Sí | No | No |
+| Leer los mensajes de consola y de red | Sí | No | No |
+| Adjuntar archivos a un formulario | Sí | No | No |
+| Ejecutar JavaScript | Sí, salvo en las páginas propias de otro servidor | No | No |
 
 - Un adjunto sale del equipo que ejecuta OpenCode: hasta 8 archivos y 5 MiB en total, con permiso para leerlos.
 - Si falla una acción en una vista previa oculta, muéstrala y comprueba el resultado antes de volver a intentarlo.

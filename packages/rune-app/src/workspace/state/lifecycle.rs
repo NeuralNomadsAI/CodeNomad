@@ -8,7 +8,7 @@ use std::collections::HashSet;
 
 impl Ui {
     /// Browser authority belongs to the connected project occurrence, independently of its selection.
-    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn browser_projects<'a>(
         &'a self,
         s: &'a State,
@@ -30,8 +30,7 @@ impl Ui {
                     }) || (saved.backend_id.is_none() && l.local_connection())
                 });
                 if same_server && launcher.is_some_and(|l| l.authentication_required)
-                    || !codenomad_client::http::is_loopback_http_url(&binding.base)
-                    || (saved.backend_id.is_some() && !binding.client.relayed())
+                    || (saved.backend_id.is_some() && !crate::preview::needs_backend_proxy(binding))
                 {
                     return None;
                 }
@@ -73,7 +72,7 @@ impl Ui {
             .filter(move |binding| !self.background_watches.auth_expired(binding))
     }
 
-    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn browser_sessions<'a>(
         &'a self,
         tab: &str,
@@ -85,7 +84,7 @@ impl Ui {
             .flat_map(|entry| entry.idle_markers.live_sessions())
     }
 
-    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn inactive_tab_hold_state(
         &self,
         tab_key: &str,
