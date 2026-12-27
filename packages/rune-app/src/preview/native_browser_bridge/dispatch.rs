@@ -325,13 +325,24 @@ pub(super) fn dispatch_step(s: &mut State, tx: &mut Tx, bridge: &mut Bridge, ste
     }
 }
 
+fn history_directions(host: &PlatformHost) -> (bool, bool) {
+    // Read Android's unfiltered list only when the agent asks about this view.
+    #[cfg(target_os = "android")]
+    if let Some(steps) = host.webview().and_then(|view| view.history_neighbours()) {
+        return steps;
+    }
+    let history = &host.document().history;
+    (history.back, history.forward)
+}
+
 fn describe(host: &PlatformHost) -> serde_json::Value {
     let doc = host.document();
+    let (back, forward) = history_directions(host);
     let title = host.webview().and_then(|v| v.title()).unwrap_or_default();
     let title: String = doc.text(&title).chars().take(2_048).collect();
     let url: String = doc.url.chars().take(16_384).collect();
     json!({"available":true, "target":doc.witness(), "registration":doc.registration,
-        "loading":doc.loading, "url":url, "title":title, "canGoBack":doc.history.back, "canGoForward":doc.history.forward,
+        "loading":doc.loading, "url":url, "title":title, "canGoBack":back, "canGoForward":forward,
         "fileUpload":cfg!(target_os = "windows"), "remote":doc.site.is_some(), "proxied":doc.is_proxied()})
 }
 
@@ -358,7 +369,8 @@ pub(super) fn dispatch(s: &mut State, tx: &mut Tx, bridge: &mut Bridge, request:
     };
     let work = bridge.pages.entry(page.clone()).or_default();
     let empty = Document::default();
-    let doc = platform(s, &view, &page).map_or(&empty, PlatformHost::document);
+    let host = platform(s, &view, &page);
+    let doc = host.map_or(&empty, PlatformHost::document);
     let current = is_target(s, &view, &page)
         && !awaits_content(s, &page)
         && doc.site.is_some() == needs_backend_proxy(&backend)
@@ -371,7 +383,7 @@ pub(super) fn dispatch(s: &mut State, tx: &mut Tx, bridge: &mut Bridge, request:
         let focused = s.notifications.main_window_focused();
         let active = doc.visible && focused;
         let available = current && doc.ready && !doc.off_site && !doc.registration.is_empty();
-        let result = if let Some(host) = platform(s, &view, &page).filter(|_| available) {
+        let result = if let Some(host) = host.filter(|_| available) {
             let mut value = describe(host);
             value["owns"] = json!(true);
             value["hasPreview"] = json!(true);
@@ -452,13 +464,16 @@ pub(super) fn dispatch(s: &mut State, tx: &mut Tx, bridge: &mut Bridge, request:
         request.answer(Err("Browser preview target changed or is busy".into()));
         return false;
     }
+    // Ready precedes the initial load. A completed error page can have no start event.
+    let first_load = doc.navigation == 0 && doc.history.changes == 0;
     let old = (doc.registration.clone(), doc.navigation, doc.revision);
     if matches!(nav_kind, NavKind::Back | NavKind::Forward | NavKind::Reload) {
-        if nav_kind == NavKind::Back && !doc.history.back {
+        let (back, forward) = host.map(history_directions).unwrap_or_default();
+        if nav_kind == NavKind::Back && !back {
             request.answer(Err("No previous page in browser history".into()));
             return false;
         }
-        if nav_kind == NavKind::Forward && !doc.history.forward {
+        if nav_kind == NavKind::Forward && !forward {
             request.answer(Err("No next page in browser history".into()));
             return false;
         }
@@ -565,10 +580,10 @@ pub(super) fn dispatch(s: &mut State, tx: &mut Tx, bridge: &mut Bridge, request:
     s.preview
         .native_browser_hold
         .note_activity(&backend, &page, tx);
-    let first_navigation = if registration.is_empty() || registration != old.0 {
+    let first_navigation = if registration.is_empty() || registration != old.0 || first_load {
         1
     } else if reveal && !awaits_content(s, &page) {
-        old.1.max(1)
+        old.1
     } else {
         old.1 + 1
     };

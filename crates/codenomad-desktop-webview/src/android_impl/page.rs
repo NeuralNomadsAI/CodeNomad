@@ -6,7 +6,7 @@ use super::{
 };
 use crate::{PageOp, SnapshotCallback, ViewKind, WebViewError, android_reply, webkit_history};
 use jni_sys::{jlong, jmethodID, jvalue};
-use std::{ptr, rc::Rc};
+use std::{cell::Cell, ptr, rc::Rc};
 
 impl PlatformWebView {
     fn require_preview(&self) -> Result<(), WebViewError> {
@@ -90,15 +90,19 @@ impl PlatformWebView {
     fn read_history(&self, capture: bool, callback: SnapshotCallback) -> Result<(), WebViewError> {
         let entries = self.history_entries()?;
         let history = Rc::clone(&self.history);
+        let failed = self.step_failed.borrow().clone();
         self.evaluate(
             webkit_history::SCRIPT,
             Box::new(move |witness| {
-                let position = history.borrow_mut().snapshot(
+                let mut position = history.borrow_mut().snapshot(
                     capture,
                     entries,
                     android_reply::same_position,
                     |entry| Some(entry.1.clone()),
                 );
+                if !capture && failed.get() {
+                    position["dispatchFailed"] = true.into();
+                }
                 let (_, finish) = webkit_history::with_witness(position, callback);
                 finish(witness);
             }),
@@ -136,13 +140,17 @@ impl PlatformWebView {
             .ok_or(WebViewError::NavigationFailed)?;
         // WebView.goBackOrForward skips entries without a user gesture. The page's
         // history counts every entry, like the native list we check before and after.
-        let script = if forward {
-            "History.prototype.go.call(history, 1)"
-        } else {
-            "History.prototype.go.call(history, -1)"
-        };
-        self.request(|h| h.evaluate, Some(script), Box::new(|_| {}))
-            .map(drop)
+        let delta = if forward { 1 } else { -1 };
+        let script = format!("globalThis[Symbol.for('codenomad.history')].go({delta}); true");
+        // A late reply belongs only to the step that sent it.
+        let failed = Rc::new(Cell::new(false));
+        self.step_failed.replace(failed.clone());
+        self.request(
+            |h| h.evaluate,
+            Some(&script),
+            Box::new(move |reply| failed.set(!matches!(reply.as_deref(), Ok("true")))),
+        )
+        .map(drop)
     }
 
     /// Runs the callbacks of `replies` on this thread.
