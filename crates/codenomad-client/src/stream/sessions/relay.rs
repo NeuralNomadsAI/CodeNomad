@@ -353,12 +353,13 @@ pub(in crate::stream) async fn relay(
         ) {
             state.bump_history_revision();
         }
-        out.send(Input::Native(epoch, version, inbox_mark, native.clone()))
-            .await?;
-        // Once queued, so that whoever stops waiting finds it ahead of the read.
+        // Before queuing it, or the reader could take it and still sit out the wait. A read which
+        // starts in between is stamped with this version and is not sent again.
         if native["type"] == "server.connected" {
             state.greeted();
         }
+        out.send(Input::Native(epoch, version, inbox_mark, native.clone()))
+            .await?;
     } else if own
         && value["type"] == "instance.event"
         && native["data"]["sessionID"]

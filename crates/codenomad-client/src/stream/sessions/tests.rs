@@ -334,7 +334,7 @@ fn only_a_reconnection_waits_for_the_hello_before_reading() {
             let mut backend = Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
             backend.workspace = "project".into();
             backend.session = "session".into();
-            let (out, _inbox) = crate::bounded(32);
+            let (out, inbox) = crate::bounded(32);
             let state = State::default();
             let status = |status| {
                 json!({"type":"instance.eventStatus","instanceId":"project",
@@ -353,7 +353,18 @@ fn only_a_reconnection_waits_for_the_hello_before_reading() {
                     .unwrap();
             }
             assert!(state.hello_by().is_some());
-            relay(&backend, 1, &out, &state, &hello, 0).await.unwrap();
-            assert!(state.hello_by().is_none());
+            // With a full queue, look each time the relay waits for room: the wait must be over
+            // while the hello, sent last, is not yet there to be read.
+            while out.try_send(Input::Native(1, 0, 0, json!({}))).is_ok() {}
+            let mut sending = std::pin::pin!(relay(&backend, 1, &out, &state, &hello, 0));
+            let mut over_before_the_hello = false;
+            while futures_lite::future::poll_once(sending.as_mut())
+                .await
+                .is_none()
+            {
+                over_before_the_hello = state.hello_by().is_none();
+                inbox.try_recv().unwrap();
+            }
+            assert!(over_before_the_hello);
         });
 }

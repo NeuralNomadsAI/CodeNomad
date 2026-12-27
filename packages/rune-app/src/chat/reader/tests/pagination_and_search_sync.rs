@@ -2,36 +2,97 @@ use super::super::*;
 use crate::{Phase, init, poll_chat};
 use std::sync::atomic::Ordering::SeqCst;
 
+/// A conversation with messages on both sides, one page of it asked for on `edge`.
+fn asking(edge: crate::transport::HistoryEdge) -> (crate::State, ReadingLane, Receiver<()>) {
+    let mut state = init();
+    state.show_chat();
+    let (mut reader, lane) = Reader::open();
+    reader.install(true);
+    state.reader = Some(reader);
+    let backend = crate::backend::Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
+    state.transcript_display.messages.seed_backend(backend);
+    state.phase = Phase::Ready;
+    state.history_detached = true;
+    state.can_older = true;
+    let (commands, queued) = bounded(4);
+    state.commands = Some(commands);
+    assert!(request_page(&mut state, edge));
+    let crate::transport::Command::Page(_, cancelled) = queued.try_recv().unwrap() else {
+        panic!("expected Command::Page");
+    };
+    (state, lane, cancelled)
+}
+
+fn read(state: &mut crate::State, lane: &ReadingLane, event: crate::transport::Event) {
+    let generation = lane.demand.current().generation;
+    lane.events.try_send((generation, 0, event)).unwrap();
+    assert!(poll_chat(state, 8));
+}
+
+/// What a read finds once nothing is left on `edge`.
+fn reached(edge: crate::transport::HistoryEdge) -> crate::transport::Event {
+    let after = edge == crate::transport::HistoryEdge::After;
+    let cursor = |kind| serde_json::json!({"kind": kind, "messageID": "m1"});
+    crate::transport::Event::ReaderSync {
+        page: crate::history::Page {
+            rows: vec![],
+            older: after.then(|| cursor("before")),
+            newer: (!after).then(|| cursor("after")),
+            running: false,
+            user_file_references: false,
+        },
+        version: 2,
+    }
+}
+
+fn offered(state: &crate::State) -> Option<crate::transport::HistoryEdge> {
+    let retry = state.transcript_display.timeline.page_retry;
+    assert_eq!(state.history_error, retry.is_some());
+    retry
+}
+
 #[test]
 fn a_reread_leaves_a_cut_page_on_offer() {
-    use crate::transport::{Command, HistoryEdge};
+    use crate::transport::{Event, HistoryEdge};
 
     for edge in [HistoryEdge::After, HistoryEdge::Before] {
-        let mut state = init();
-        let (mut reader, lane) = Reader::open();
-        reader.install(true);
-        state.reader = Some(reader);
-        state.phase = Phase::Ready;
-        state.history_detached = true;
-        state.can_older = true;
-        let (cmd_tx, cmd_rx) = bounded(4);
-        let (out, incoming) = bounded(4);
-        state.commands = Some(cmd_tx);
-        state.incoming = Some(incoming);
-
-        assert!(request_page(&mut state, edge));
-        let Command::Page(_, cancelled) = cmd_rx.try_recv().unwrap() else {
-            panic!("expected Command::Page");
-        };
-        lane.events
-            .try_send((0, 0, Event::PageFailed(cancelled)))
-            .unwrap();
-        assert!(poll_chat(&mut state, 8));
+        let (mut state, lane, cancelled) = asking(edge);
+        read(&mut state, &lane, Event::PageFailed(cancelled));
         // What changed under the reader is read again; the request is the person's and stays.
+        let (out, incoming) = bounded(4);
+        state.incoming = Some(incoming);
         out.try_send(Event::RevertChanged).unwrap();
         assert!(poll_chat(&mut state, 8));
-        assert!(state.history_error && !state.paging);
-        assert_eq!(state.transcript_display.timeline.page_retry, Some(edge));
+        assert!(!state.paging);
+        assert_eq!(offered(&state), Some(edge));
+        // Until the read finds nothing left there.
+        read(&mut state, &lane, reached(edge));
+        assert_eq!(offered(&state), None);
+    }
+}
+
+#[test]
+fn a_new_filter_drops_a_cut_page() {
+    use crate::transport::{Event, HistoryEdge};
+
+    for edge in [HistoryEdge::After, HistoryEdge::Before] {
+        let (mut state, lane, cancelled) = asking(edge);
+        read(&mut state, &lane, Event::PageFailed(cancelled));
+        refresh_for_filter_change(&mut state);
+        assert_eq!(offered(&state), None);
+    }
+}
+
+#[test]
+fn a_page_which_fails_after_a_read_reached_its_end_is_not_offered() {
+    use crate::transport::{Event, HistoryEdge};
+
+    for edge in [HistoryEdge::After, HistoryEdge::Before] {
+        let (mut state, lane, cancelled) = asking(edge);
+        read(&mut state, &lane, reached(edge));
+        assert!(!cancelled.is_closed(), "the page is still on its way");
+        read(&mut state, &lane, Event::PageFailed(cancelled));
+        assert_eq!(offered(&state), None);
     }
 }
 
