@@ -27,6 +27,7 @@ fn panel_tabs_drag_reorder_and_overlay_scroll_work() {
                     state_mut: |s: &mut TabApp| &mut s.strip,
                     ids: &ids,
                     can_reorder: true,
+                    finger: false,
                     on_move: Rc::new(|s: &mut TabApp, from, target, after, tx| {
                         let Some(from_idx) = s.order.iter().position(|(id, _)| *id == from) else {
                             return;
@@ -250,6 +251,7 @@ fn panel_tabs_rtl_keyboard_reorder_escape_cancel_and_locked_reorder() {
         chosen: usize,
         rtl: bool,
         can_reorder: bool,
+        finger: bool,
         strip: scroll::TabStripState,
     }
 
@@ -267,6 +269,7 @@ fn panel_tabs_rtl_keyboard_reorder_escape_cancel_and_locked_reorder() {
                     state_mut: |s: &mut TabApp| &mut s.strip,
                     ids: &ids,
                     can_reorder: app.can_reorder,
+                    finger: app.finger,
                     on_move: Rc::new(|s: &mut TabApp, from, target, after, tx| {
                         let Some(from_idx) = s.order.iter().position(|(id, _)| *id == from) else {
                             return;
@@ -298,6 +301,7 @@ fn panel_tabs_rtl_keyboard_reorder_escape_cancel_and_locked_reorder() {
             chosen: 0,
             rtl: true,
             can_reorder: true,
+            finger: false,
             strip: scroll::TabStripState::with_scroll_key(RIGHT_PANEL_TABS_SCROLL_KEY),
         },
         view,
@@ -394,4 +398,43 @@ fn panel_tabs_rtl_keyboard_reorder_escape_cancel_and_locked_reorder() {
     });
     rt.frame(1.0 / 60.0);
     assert_eq!(rt.state.chosen, 1);
+
+    // Under a finger, a swipe moves the tab, unless it has tabs to scroll: then a hold does.
+    rt.update(|s, _| {
+        s.can_reorder = true;
+        s.finger = true;
+        s.rtl = false;
+    });
+    for (width, hold, moves) in [
+        (500.0, false, true),
+        (200.0, false, false),
+        (200.0, true, true),
+    ] {
+        rt.set_viewport((width, 60.0), 1.0);
+        for _ in 0..60 {
+            rt.frame(1.0 / 60.0);
+        }
+        let (first, second) = (rt.state.order[0].0, rt.state.order[1].0);
+        let start = rt.find(&format!("right-panel-tab-{first}")).unwrap();
+        let end = rt.find(&format!("right-panel-tab-{second}")).unwrap();
+        let time = rt.clock();
+        rt.touch(1, rune::TouchPhase::Started, start.0, start.1, time);
+        if hold {
+            rt.frame(0.6);
+        }
+        for x in [start.0 + 10.0, start.0 + 30.0, end.0 + 20.0] {
+            let time = rt.clock();
+            rt.touch(1, rune::TouchPhase::Moved, x, start.1, time);
+            rt.frame(1.0 / 60.0);
+        }
+        let time = rt.clock();
+        rt.touch(1, rune::TouchPhase::Ended, end.0 + 20.0, start.1, time);
+        rt.frame(1.0 / 60.0);
+        assert_eq!(
+            rt.state.order[1].0 == first,
+            moves,
+            "width {width}, hold {hold}: {start:?} to {end:?}, {:?}",
+            rt.state.order
+        );
+    }
 }

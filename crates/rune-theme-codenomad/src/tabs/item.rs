@@ -1,3 +1,4 @@
+use super::interaction::TabDragFn;
 use crate::{
     catalogue,
     icons::FOLDER_OPEN as FOLDER,
@@ -76,7 +77,8 @@ pub(super) struct TabDragWiring<S> {
     pub(super) close_rect: layout::DrawnRect,
     pub(super) dragging: bool,
     pub(super) offset_x: f32,
-    pub(super) on_drag: Option<Rc<dyn Fn(&mut S, &mut rune::Drag, &mut Tx)>>,
+    pub(super) on_drag: Option<TabDragFn<S>>,
+    pub(super) on_hold: Option<TabDragFn<S>>,
 }
 
 pub type TabContext<S> = Rc<dyn Fn(&mut S, &str, (f32, f32), &mut Tx)>;
@@ -354,6 +356,9 @@ pub(super) fn tab_with_interaction<S: 'static>(
         drag_transform = Some((wiring.dragging, wiring.offset_x));
         if let Some(on_drag) = wiring.on_drag {
             slot = slot.on_drag(move |s: &mut S, d, tx| on_drag(s, d, tx));
+        }
+        if let Some(on_hold) = wiring.on_hold {
+            slot = slot.on_long_press_drag(move |s: &mut S, d, tx| on_hold(s, d, tx));
         }
     }
     let mut wrapped = focus_layers(slot.locale_direction(locale), &key, "tabFocus")

@@ -11,6 +11,8 @@ pub struct PanelTabsInteraction<'a, S> {
     pub state_mut: fn(&mut S) -> &mut scroll::TabStripState,
     pub ids: &'a [&'a str],
     pub can_reorder: bool,
+    /// Whether a finger drives the strip: when a swipe scrolls it, a tab moves after a hold.
+    pub finger: bool,
     pub on_move: Rc<dyn Fn(&mut S, &str, &str, bool, &mut Tx)>,
 }
 
@@ -177,10 +179,16 @@ pub fn panel_tabs_interactive_with_badges<S: 'static>(
                     scroll_key,
                     key,
                     true,
-                    Rc::new(move |s: &mut S, _, tx| activate_drag(s, index, tx)),
+                    Rc::new(move |s: &mut S, _, _, tx| activate_drag(s, index, tx)),
                     ix.on_move.clone(),
                 );
-                tab = tab.on_drag(move |s: &mut S, d, tx| on_drag(s, d, tx));
+                if ix.finger {
+                    let on_hold = scroll::tab_hold_handler(ix.state_mut, on_drag.clone());
+                    tab = tab.on_long_press_drag(move |s: &mut S, d, tx| on_hold(s, d, tx));
+                }
+                if !(ix.finger && ix.state.overflows()) {
+                    tab = tab.on_drag(move |s: &mut S, d, tx| on_drag(s, d, tx));
+                }
             }
         }
         tab = rune_kit::headless::tab_strip::aria_tab(tab, index, tab_count, active, true);

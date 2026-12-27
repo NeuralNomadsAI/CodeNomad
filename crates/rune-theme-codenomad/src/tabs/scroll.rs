@@ -8,7 +8,7 @@
 pub use super::interaction::{DRAGGED_TAB_OPACITY, DRAGGED_TAB_PAINT_ORDER};
 pub(crate) use super::interaction::{
     TabKeyConfig, apply_drag_transform, attach_tab_list_keys, drag_transform, sibling_slide_offset,
-    tab_drag_handler,
+    tab_drag_handler, tab_hold_handler,
 };
 use crate::{kit, layout::DrawnRect, tokens};
 use rune::{Direction, El, Phase, ScrollPos, Tx};
@@ -120,6 +120,7 @@ struct ActiveDrag {
     grab_offset_x: f32,
     pointer: [f32; 2],
     tab_width: f32,
+    rtl: bool,
     auto_scroll_clock: Option<f64>,
 }
 
@@ -331,11 +332,25 @@ impl TabStripState {
         self.drag.as_ref().is_some_and(|d| d.activated)
     }
 
+    /// Whether a press holds a tab, moved or not: its close button doesn't.
+    pub(crate) fn has_tab(&self) -> bool {
+        self.drag.is_some()
+    }
+
     pub fn cancel_drag(&mut self) -> bool {
         let had_active = self.drag.as_ref().is_some_and(|d| d.activated);
         self.drag = None;
         *self.suppress_press.borrow_mut() = None;
         had_active
+    }
+
+    pub(crate) fn clear_suppressed_press(&mut self) {
+        *self.suppress_press.borrow_mut() = None;
+    }
+
+    /// Whether a swipe has tabs to scroll to.
+    pub(crate) fn overflows(&self) -> bool {
+        self.content_layout_w > self.viewport_layout_w + SCROLL_EPSILON
     }
 
     pub(crate) fn take_suppressed_press(&mut self, id: &str) -> bool {
@@ -378,16 +393,18 @@ impl TabStripState {
     }
 
     fn note_viewport_layout(&mut self, rect: [f32; 4], tx: &mut Tx) -> bool {
+        let overflowed = self.overflows();
         self.viewport_layout_w = rect[2];
-        self.sync_scroll(Some(tx))
+        self.sync_scroll(Some(tx)) || self.overflows() != overflowed
     }
 
     fn note_content_layout(&mut self, rect: [f32; 4], tx: &mut Tx) -> bool {
+        let overflowed = self.overflows();
         self.content_layout_w = rect[2];
         let changed = self.sync_scroll(Some(tx));
         // Re-run view during an active drag so `drag_preview_for` recomputes against fresh
         // post-scroll base positions (after wheel scroll or edge auto-scroll).
-        changed || self.is_dragging()
+        changed || self.is_dragging() || self.overflows() != overflowed
     }
 
     fn clear_auto_scroll_clock(&mut self) {
@@ -470,13 +487,31 @@ impl TabStripState {
         false
     }
 
-    /// Clamps stale scroll offsets when content shrinks back to fit.
+    /// Clamps stale scroll offsets when content shrinks back to fit, and scrolls under a tab held
+    /// at the edge.
     pub fn poll_scroll(&mut self, tx: &mut Tx) -> bool {
-        let changed = self.sync_scroll(Some(tx));
+        let edge = self.drag.as_ref().filter(|d| d.auto_scroll_clock.is_some());
+        let scrolled = edge
+            .map(|d| d.rtl)
+            .is_some_and(|rtl| self.step_edge_autoscroll(rtl, tx));
+        self.wake_edge_autoscroll(tx);
+        let changed = self.sync_scroll(Some(tx)) || scrolled;
         if changed {
             tx.instant();
         }
         changed
+    }
+
+    /// Rune repeats a still pointer's drag, but not one that started with a hold: there,
+    /// [`Self::poll_scroll`] keeps the strip scrolling at its edge.
+    pub(crate) fn wake_edge_autoscroll(&self, tx: &mut Tx) {
+        if self
+            .drag
+            .as_ref()
+            .is_some_and(|d| d.auto_scroll_clock.is_some())
+        {
+            tx.wake_after(auto_scroll_config().interval);
+        }
     }
 
     /// Processes a pointer drag gesture on a tab and returns either a sub-threshold click
@@ -522,6 +557,7 @@ impl TabStripState {
                     grab_offset_x,
                     pointer: point,
                     tab_width,
+                    rtl,
                     auto_scroll_clock: None,
                 });
                 tx.live_only();
