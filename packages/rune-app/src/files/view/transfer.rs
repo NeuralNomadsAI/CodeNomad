@@ -1,5 +1,4 @@
-//! TextEdit lives in the document. Rune's selectable text belongs to the window;
-//! `select_text` can restore one node, not a selection spanning Markdown blocks.
+//! TextEdit lives in the document. Rune's selectable text belongs to the window.
 use crate::{
     State,
     files::{
@@ -10,6 +9,7 @@ use crate::{
 use rune::Tx;
 
 const RENDERED: &str = "file-rendered-scroll";
+const SOURCE: &str = "file-source-text";
 
 pub(in crate::files) fn capture(ui: &mut Ui, tx: &Tx) {
     ui.presentation.transfer = None;
@@ -18,18 +18,25 @@ pub(in crate::files) fn capture(ui: &mut Ui, tx: &Tx) {
     };
     let selection = if let Some(selected) = tx.text_selection().filter(|s| !s.truncated()) {
         let mut texts = selected.texts().iter().filter(|t| t.is_selected());
-        let (Some(text), None) = (texts.next(), texts.next()) else {
+        let Some(first) = texts.next() else {
             return;
         };
-        if let Some((_, suffix)) = text.path().split_once("/file-rendered-scroll/") {
-            TransferSelection::Rendered {
-                relative_path: suffix.to_owned(),
-                range: text.range(),
-            }
-        } else if text.key() == Some("file-source-text") {
+        let last = texts.next_back().unwrap_or(first);
+        let mut ends = [(first, first.range().start), (last, last.range().end)];
+        if selected.backward() {
+            ends.reverse();
+        }
+        let rendered = ends.map(|(text, byte)| {
+            let (_, path) = text.path().split_once("/file-rendered-scroll/")?;
+            Some((path.to_owned(), byte))
+        });
+        if let [Some(anchor), Some(focus)] = rendered {
+            TransferSelection::Rendered { anchor, focus }
+        } else if ends.iter().all(|(t, _)| t.key() == Some(SOURCE)) {
             TransferSelection::Source {
                 fold_generation: ui.document.folding(&target.path).generation(),
-                range: text.range(),
+                anchor: ends[0].1,
+                focus: ends[1].1,
             }
         } else {
             return;
@@ -69,16 +76,14 @@ pub(in crate::files) fn restore(ui: &mut Ui, tx: &mut Tx) {
         TransferSelection::EditorFocus => tx.focus("file-editor", false),
         TransferSelection::Source {
             fold_generation,
-            range,
+            anchor,
+            focus,
         } => {
             if ui.document.folding(&target.path).generation() == fold_generation {
-                tx.select_text("file-source-text", range);
+                tx.select_text_span(SOURCE, anchor, SOURCE, focus);
             }
         }
-        TransferSelection::Rendered {
-            relative_path,
-            range,
-        } => {
+        TransferSelection::Rendered { anchor, focus } => {
             // Unkeyed Markdown runs need the destination window's full path.
             let detached = ui.detached;
             tx.read_elements(move |s: &mut State, elements, tx| {
@@ -94,7 +99,9 @@ pub(in crate::files) fn restore(ui: &mut Ui, tx: &mut Tx) {
                     .iter()
                     .find(|item| !item.exiting && item.key.as_deref() == Some(RENDERED))
                 {
-                    tx.select_text(format!("{}/{relative_path}", viewport.path), range);
+                    let [from, to] =
+                        [&anchor, &focus].map(|(path, _)| format!("{}/{path}", viewport.path));
+                    tx.select_text_span(from, anchor.1, to, focus.1);
                 }
             });
         }
