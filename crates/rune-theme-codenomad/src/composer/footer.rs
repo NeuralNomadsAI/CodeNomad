@@ -242,7 +242,7 @@ pub fn send_button<S: 'static>(
             t.color("accent-hover"),
             &icons::SEND_PLAY,
             13.0,
-            if dark { Color::BLACK } else { Color::WHITE },
+            t.color("text-on-accent"),
         )
     };
     let mut button = IconButton::action(icon, label)

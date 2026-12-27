@@ -233,7 +233,7 @@ pub fn todo_item(status: TodoStatus, content: &str, status_label: &str, first: b
             &CHECK_CIRCLE,
             t.color("status-success"),
             t.color("text-secondary"),
-            t.color("badge-success-bg"),
+            t.color("status-ready-bg"),
             t.color("status-success"),
         ),
         TodoStatus::InProgress => (

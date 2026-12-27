@@ -29,10 +29,10 @@ impl Status {
     }
     fn color(self) -> &'static str {
         match self {
-            Self::Working => "session-status-working-fg",
+            Self::Working => "status-warning",
             Self::Compacting => "session-status-compacting-fg",
-            Self::Permission => "session-status-permission-fg",
-            Self::Idle => "session-status-idle-fg",
+            Self::Permission => "status-error",
+            Self::Idle => "status-success",
             Self::Unavailable => "status-error-fg",
         }
     }
