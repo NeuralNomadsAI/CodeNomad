@@ -314,9 +314,8 @@ fn undo_missed_while_disconnected(older_page: bool, boundary: &str) {
         assert!(undone(&written));
 
         lose_opencode(&mut rt, start, &frames).await;
-        let mut reverted = gates.reverted.lock().unwrap();
-        reverted.insert("ses-cold".into(), boundary.into());
-        drop(reverted);
+        let reverted = ("ses-cold".into(), boundary.into());
+        gates.reverted.lock().unwrap().extend([reverted]);
         // On the older page, which nothing else reads again, the read also fails at first.
         let refused = if older_page { usize::MAX } else { 0 };
         gates.refused_records.store(refused, SeqCst);

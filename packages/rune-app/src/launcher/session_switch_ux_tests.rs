@@ -172,6 +172,14 @@ fn rich_numbered_messages(prefix: &str, count: usize) -> Vec<serde_json::Value> 
         .collect()
 }
 
+/// What the window shows. The accessibility tree leaves out the preview of a pending conversation,
+/// which is inert.
+fn texts(rt: &rune::Runtime<State>) -> String {
+    let elements = rt.elements().into_iter();
+    let texts: Vec<String> = elements.flat_map(|e| [e.text, e.label]).flatten().collect();
+    texts.join("\n")
+}
+
 fn session_record(id: &str) -> serde_json::Value {
     json!({
         "id": id,
