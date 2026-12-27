@@ -174,11 +174,13 @@ fn recordable(s: &State) -> Option<Place> {
     })
 }
 
-/// The rows just installed were read after a lost connection, under a proof sent before them:
-/// they are recorded under it again.
-pub(in crate::chat) fn adopt_read_proof(s: &mut State) {
+/// The rows just installed were read after a lost connection, under `proof`: they are recorded
+/// under it again.
+pub(in crate::chat) fn adopt_read_proof(
+    s: &mut State,
+    proof: Option<(codenomad_client::backend::HistoryFence, String)>,
+) {
     let Some(reader) = &mut s.reader else { return };
-    let proof = reader.read_proof.take();
     let Some((fence, stamp)) = proof.filter(|(fence, _)| fence.is_current()) else {
         return;
     };

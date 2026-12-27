@@ -223,8 +223,8 @@ pub enum Event {
         page: Page,
         version: u64,
     },
-    /// Proves the history of the page sent next: its read followed a lost connection.
-    ReadProof(crate::backend::HistoryFence, String),
+    /// A page read after a lost connection, with the proof of its history.
+    Proven(crate::backend::HistoryFence, String, Box<Event>),
     ReaderNavigation {
         page: Page,
         version: u64,

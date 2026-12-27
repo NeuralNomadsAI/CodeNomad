@@ -171,18 +171,6 @@ impl Reader {
                 match admission {
                     SyncAdmission::Quiescent | SyncAdmission::Streaming => {
                         let is_quiescent = admission == SyncAdmission::Quiescent;
-                        if let Some((fence, stamp)) = proving.as_ref().and_then(|b| b.read_proof())
-                            && !reader_event(
-                                reading,
-                                self.generation,
-                                out,
-                                wake,
-                                Event::ReadProof(fence, stamp),
-                            )
-                            .await
-                        {
-                            return Ok(Turn::Stop);
-                        }
                         self.apply_sync_page(
                             lane,
                             connection_lost,
@@ -194,6 +182,7 @@ impl Reader {
                             explicit_endpoint,
                             initial_window.as_ref(),
                             navigation_fence,
+                            proving.as_ref().and_then(|b| b.read_proof()),
                         )
                         .await
                     }
@@ -252,6 +241,7 @@ impl Reader {
         explicit_endpoint: bool,
         initial_window: Option<&InitialWindow>,
         navigation_fence: Option<HistoryFence>,
+        proof: Option<(HistoryFence, String)>,
     ) -> history::Result<Turn> {
         let Lane {
             backend,
@@ -394,6 +384,10 @@ impl Reader {
             }
         } else {
             Event::Sync(page)
+        };
+        let event = match proof {
+            Some((fence, stamp)) => Event::Proven(fence, stamp, Box::new(event)),
+            None => event,
         };
         if !reader_event(reading, self.generation, out, wake, event).await {
             return Ok(Turn::Stop);

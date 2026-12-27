@@ -30,6 +30,7 @@ pub(crate) fn confirms_prompt(event: &Event, id: &str, role: &str) -> bool {
         Event::ShellObserved { id: observed } => role == "shell" && observed == id,
         Event::Message(row) => matches_row(row),
         Event::History(rows) => rows.iter().any(|row| matches_row(row)),
+        Event::Proven(_, _, page) => confirms_prompt(page, id, role),
         Event::Sync(page) | Event::ReaderSync { page, .. } => {
             page.rows.iter().any(|row| matches_row(row))
         }

@@ -166,12 +166,6 @@ pub(super) fn dispatch_event(
         event @ (Event::Sync(_) | Event::ReaderSync { .. } | Event::GuardedReaderSync { .. }) => {
             sync::handle_sync(s, event, ctx.visible, ctx.stale_activity, ctx.clock)
         }
-        Event::ReadProof(fence, stamp) => {
-            if let Some(reader) = &mut s.reader {
-                reader.read_proof = Some((fence, stamp));
-            }
-            Step::Skip
-        }
         Event::Older(page) => {
             chat::reader::install_page(s, page, None);
             Step::Applied
@@ -220,7 +214,7 @@ pub(super) fn dispatch_event(
             crate::timeline::failed(s, ticket);
             Step::Applied
         }
-        Event::ReaderNavigation { .. } => Step::Skip,
+        Event::ReaderNavigation { .. } | Event::Proven(..) => Step::Skip,
         Event::HistoryInvalidated => {
             connection::handle_history_invalidated(s);
             Step::Applied

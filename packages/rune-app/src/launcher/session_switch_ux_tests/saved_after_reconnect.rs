@@ -109,6 +109,47 @@ fn a_message_removed_while_disconnected_is_neither_saved_nor_painted() {
     assert!(!shown.contains("cold user turn 30"), "painted: {shown:?}");
 }
 
+/// Undone while the application was closed: the record says nothing, so the older page read after
+/// the restart does not prove the last messages read back from the file.
+#[test]
+fn an_older_page_read_after_a_restart_saves_no_message_from_the_file() {
+    let gates = Gates::default();
+    gates.paged.store(true, SeqCst);
+    let (backend, _server, _frames, store) = crate::platform::block_on(async {
+        let (backend, server, frames) = ux_fixture(gates.clone()).await;
+        backend.attest_server().await.unwrap();
+        (backend, server, frames, store().await)
+    });
+    let mut rt = open(&backend, &store, None);
+    let left = crate::platform::block_on(async {
+        let start = Instant::now();
+        // The file holds the last messages, `cold-24` on.
+        choose(&mut rt, start, "ses-cold").await;
+        choose(&mut rt, start, "ses-a").await;
+        open_result(&mut rt, start, &backend).await;
+        run(&mut rt, start, 1_000, 0.0).await;
+        place(&rt)
+    });
+    let disk = close(rt, &store);
+    assert!(disk.contains("cold user turn 34"), "not saved: {disk}");
+
+    *gates.committed.lock().unwrap() = Some("cold-30".into());
+    let mut rt = open(&backend, &store, Some(&disk));
+    crate::platform::block_on(async {
+        choose(&mut rt, Instant::now(), "ses-cold").await;
+        assert_same_place(&rt, &left);
+    });
+    let disk = close(rt, &store);
+    assert!(!disk.contains("cold user turn 34"), "kept: {disk}");
+
+    // The older page stays where it was read.
+    let mut rt = open(&backend, &store, Some(&disk));
+    crate::platform::block_on(async {
+        choose(&mut rt, Instant::now(), "ses-cold").await;
+        assert_same_place(&rt, &left);
+    });
+}
+
 /// On an older page the last messages are not read again: the ones saved before are unproven.
 #[test]
 fn an_older_page_read_again_saves_no_message_read_before_the_connection_was_lost() {
