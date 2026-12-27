@@ -46,6 +46,16 @@ impl super::Pins {
         self.windows.lock().windows.iter().find(|w| w.channel.updates_desktop()).cloned()
     }
 
+    /// Every attached window's answer, this PC's own first; a window that cannot answer is left out.
+    pub(crate) async fn ask_windows(&self, method: &str, params: Value, timeout: Duration) -> Vec<Value> {
+        self.windows.request_all(method, &params, timeout).await.into_iter().filter_map(Result::ok).collect()
+    }
+
+    /// The answer of the window named by `params.runId`.
+    pub(crate) async fn ask_window(&self, method: &str, params: Value, timeout: Duration) -> Result<Value, String> {
+        self.windows.request(method, params, timeout).await
+    }
+
     pub(crate) fn desktop_update_available(&self) -> bool {
         self.updater().is_some()
     }

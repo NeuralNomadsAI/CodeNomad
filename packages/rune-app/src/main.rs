@@ -92,6 +92,8 @@ struct State {
     rejected_zoom: Option<Box<StageZoom>>,
     workspace: Option<workspace::Ui>,
     workspace_hooks: &'static workspace::ShellHooks,
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    preview_automation: platform::automation::PreviewHooks,
     shell: Box<shell::Panels>,
     command_palette: Box<shell::command_palette::Palette>,
     tab_rename: Box<shell::tab_rename::Rename>,
@@ -296,6 +298,8 @@ fn init() -> State {
         rejected_zoom: None,
         workspace: None,
         workspace_hooks: shell::workspace_hooks(),
+        #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+        preview_automation: preview::native_browser_hold::automation_hooks(),
         shell: Default::default(),
         command_palette: Default::default(),
         tab_rename: Default::default(),

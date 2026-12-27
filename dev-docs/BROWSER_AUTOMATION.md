@@ -42,7 +42,7 @@ does not load, the call succeeds and the returned page carries `loadError`.
 
 Browser previews are an ordinary desktop feature and must work in user projects outside the CodeNomad source checkout.
 
-- Rune holds selected sessions, sessions with a live or pending preview, and sessions observed working in connected project tabs (`packages/rune-app/src/preview/native_browser_hold.rs`). A background turn can acquire a hold before it has a preview. After selection moves away, a session without a preview or live work retains its hold for up to 60 seconds after its last page command, then releases it; its attachment stays (below). At the 16-session cap, a non-idle hold needing a new slot can displace a session only if every hold for it is an idle Rune channel with no pending command or preview; without an eligible session the server rejects the new hold (`packages/server-rs/src/native_browser/mod.rs`, `packages/server-rs/src/native_browser/channel.rs`). Holds (`PUT/DELETE /api/native-browser/holds/:holdId`) renew every 15 seconds and expire after 45 seconds.
+- Rune holds selected sessions, sessions with a live or pending preview, sessions observed working in connected project tabs, and the tabs [`codenomad.preview`](#choosing-another-tab-or-computer) asks for (`packages/rune-app/src/preview/native_browser_hold.rs`). A background turn can acquire a hold before it has a preview. After selection moves away, a session without a preview or live work retains its hold for up to 60 seconds after its last page command, then releases it; its attachment stays (below). At the 16-session cap, a non-idle hold needing a new slot can displace a session only if every hold for it is an idle Rune channel with no pending command or preview; without an eligible session the server rejects the new hold (`packages/server-rs/src/native_browser/mod.rs`, `packages/server-rs/src/native_browser/channel.rs`). Holds (`PUT/DELETE /api/native-browser/holds/:holdId`) renew every 15 seconds and expire after 45 seconds.
 - **Previews across computers.** Each device loads its own page. The preview button sends `openPage: true` with `POST /api/previews` (and the relay's `preview-capabilities`): the server probes the host's own window for the conversation and previews the page it shows, when that page is direct and answers within 2 seconds; otherwise the requested `url`. The answer's `targetUrl` names the page. Restoring a preview or changing tabs keeps the address of that device. `Tab::refresh` lists the available pages: that of the tab [the last message came from](#following-the-user) first, then the preview displayed in front of the user on whichever computer, then the window the agent used last, then the host's. Remote previews keep one view without `evaluate` or selector waits.
 - A hold names the Rune preview channel (`X-CodeNomad-Preview-Channel: 1`) and is admitted from local UI requests and paired servers via the local relay; the server refuses a hold without that header. Preview commands travel on hold channels only. The local gate checks the immediate peer is loopback and rejects a device cookie, `X-CodeNomad-Server-Request` or `Via` (`packages/server-rs/src/auth/mod.rs`). For channel polls and replies, the server checks the caller class, then resolves the channel by live hold UUID (`packages/server-rs/src/native_browser/channel.rs`, `packages/server-rs/src/native_browser/mod.rs`). Rune checks the owning window and exact backend binding before dispatching to the preview (`packages/rune-app/src/preview/native_browser_hold.rs`, `packages/rune-app/src/preview/native_browser_bridge/`).
 - `packages/server-rs/src/native_browser/` (`mod.rs`, `attachment.rs`, `tab.rs`, `channel.rs`) keeps one attachment per session across holding views. The attachment of a session that ran or had a preview outlives its last hold, so OpenCode keeps listing the browser to it between two turns. It closes when its place is needed (16 attachments per server, the longest without a view first), when its projects close, after 45 seconds without any hold on the server, or when it ends for any reason (OpenCode closes it for a deleted or moved session); it is opened again only for a new hold. A command arriving without a hold waits up to 5 seconds for one, then is refused. The attachment requires a server-local Location for all browser operations, including reads: a native `location.workspaceID` is rejected before checkout ownership lookup. The server verifies ownership with `worktrees::ownership::resolve_checked` and rechecks it before every command. Probes name verified owners so only their project occurrences can serve the session. No tab owns the attachment: while one verified tab remains, it keeps its connection and the command in progress, and publishes the pages again. Internal `rpc.experimental.browser.control` events stay on the server bus. Cancellation and attachment closure abort the server-side command wait. Commands already dispatched to the native view may take effect.
@@ -85,6 +85,27 @@ In `developer.targets`, a window showing the conversation carries the tab's
 `workspaceId`. When the conversation moves to another tab, its inspection is
 forgotten, so `act` and `screenshot` answer `inspect-required`; an
 `inspect({target})` made afterwards stands until the next move.
+
+### Choosing another tab or computer
+
+`tools.codenomad.preview`
+([`explicit.rs`](../packages/server-rs/src/native_browser/explicit.rs)), served
+over `client-mcp` while a preview can be driven, shows a page elsewhere;
+`browser.*` keeps the order above.
+
+- `targets` lists the connected project tabs of every attached window whose
+  workspace owns the conversation, whatever conversation they show
+  ([`preview.targets`](../packages/rune-app/src/platform/automation/preview.rs)),
+  and the views holding it. A target is `<windowInstance>/<workspace>`:
+  `windowInstance` as in `developer.targets`, which holds also carry with the
+  computer's name, and each tab owns its workspace.
+- `open` sends `preview.hold`: the application holds the conversation for that tab
+  for 90 seconds, selecting and focusing nothing, under the ordinary rules
+  (floating page, 16 sessions); the open preview then keeps the hold. `tabs.open`
+  then runs on that view with `focus: false`, in the conversation's attachment
+  task, so the returned `tabID` is that of `tabs.list`. Without `url` the page
+  stays as it is; with `url` on an open direct page it opens a child window, as
+  `tabs.open` does. A target that disappeared fails: no other window receives it.
 
 Each running server registers itself in `automation-bridges/`, one file per server with its loopback address and a per-process 256-bit token, removed on graceful shutdown; `plugins: false` marks one that installs no plugin in OpenCode, and servers read it to see each other (`packages/server-rs/src/automation/registry.rs`).
 

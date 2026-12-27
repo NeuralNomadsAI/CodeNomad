@@ -135,10 +135,12 @@ pub(super) async fn maintain(
     let mut consecutive_errors: u32 = 0;
     loop {
         let (idle, has_preview) = *status.borrow_and_update();
-        if hold_native_browser(backend, id, idle, has_preview)
-            .await
-            .is_ok()
-        {
+        // The same window as `developer.targets` names, so that a target matches its holds.
+        let window = platform::automation::window_instance();
+        let computer = Some(platform::automation::http_channel::this_computer());
+        let renewal =
+            hold_native_browser(backend, id, idle, has_preview, window.as_deref(), computer);
+        if renewal.await.is_ok() {
             consecutive_errors = 0;
         } else {
             consecutive_errors = consecutive_errors.saturating_add(1);

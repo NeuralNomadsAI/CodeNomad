@@ -54,6 +54,7 @@ Demandez à un agent de tester votre application, par exemple : « Ouvre http://
 - Si Windows refuse une action sur un aperçu masqué, affichez l’aperçu et redemandez.
 - Sur ordinateur, les fenêtres ouvertes par un site ou un agent sont limitées à huit par conversation. Sous Windows, un site peut aussi ouvrir une fenêtre de connexion dans un aperçu distant. L’agent y reste sur la page principale. Les SideCars gardent une seule vue.
 - Un agent utilise l’aperçu de l’onglet d’où vient votre dernier message. Sinon, il préfère celui que vous avez sous les yeux, puis celui qu’il utilise déjà, puis celui de l’ordinateur qui exécute CodeNomad.
+- Vous pouvez demander une page sur un autre ordinateur, par exemple votre PC pendant que vous écrivez depuis votre téléphone. Le projet doit y être ouvert dans CodeNomad. La page s’y ouvre dans l’aperçu de cette conversation, sans changer la conversation affichée.
 
 ## Ajouter un SideCar {#register-sidecar}
 

@@ -54,6 +54,7 @@ Bitten Sie einen Agenten, Ihre App zu testen, zum Beispiel: „Öffne http://loc
 - Verweigert Windows eine Aktion in einer verborgenen Vorschau, blenden Sie die Vorschau ein und bitten Sie erneut.
 - Auf dem Desktop öffnen sich Pop-ups einer Website und zusätzliche Seiten eines Agenten in eigenen Fenstern, bis zu acht pro Unterhaltung. Unter Windows können Websites auch in einer entfernten Vorschau ein Anmeldefenster öffnen. Der Agent bleibt dort auf der Hauptseite. SideCars behalten eine einzige Ansicht.
 - Ein Agent verwendet die Vorschau des Tabs, aus dem Ihre letzte Nachricht kam. Sonst bevorzugt er die, die Sie gerade vor sich haben, dann die, die er bereits verwendet, dann die auf dem Computer, auf dem CodeNomad läuft.
+- Sie können eine Seite auf einem anderen Computer verlangen, etwa auf Ihrem PC, während Sie vom Telefon aus schreiben. Dort muss das Projekt in CodeNomad geöffnet sein. Die Seite öffnet sich dort in der Vorschau dieser Unterhaltung, ohne die angezeigte Unterhaltung zu wechseln.
 
 ## Ein SideCar registrieren {#register-sidecar}
 

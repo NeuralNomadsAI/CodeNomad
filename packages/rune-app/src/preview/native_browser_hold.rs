@@ -1,9 +1,11 @@
 //! Browser leases for connected project tabs, including their background conversations.
+mod discover;
 mod lease;
 mod reconcile;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use discover::automation_hooks;
 pub(super) use reconcile::docked_target;
 pub(crate) use reconcile::{sync, target};
 
@@ -38,8 +40,9 @@ pub(super) fn same_target(a: &Backend, b: &Backend) -> bool {
         && a.client.same_connection(&b.client)
 }
 
+/// The holds of the tabs, then the tabs an agent asked for, each until its expiry.
 #[derive(Default)]
-pub(crate) struct SessionHolds(Vec<(String, ViewHold)>);
+pub(crate) struct SessionHolds(Vec<(String, ViewHold)>, Vec<(PreviewKey, Instant)>);
 
 impl SessionHolds {
     pub(crate) fn close(&mut self) {
@@ -63,6 +66,7 @@ impl SessionHolds {
     }
 
     pub(super) fn forget_session(&mut self, session: &str, matches: impl Fn(&Backend) -> bool) {
+        self.1.retain(|(page, _)| page.session != session);
         self.0.retain(|(_, hold)| {
             hold.0.as_ref().is_some_and(|active| {
                 active.backend.session != session || !matches(&active.backend)

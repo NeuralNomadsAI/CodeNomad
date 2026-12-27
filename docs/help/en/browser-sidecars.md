@@ -54,6 +54,7 @@ Ask an agent to test your app, for example: "Open http://localhost:3000 and chec
 - If Windows refuses an action on a hidden preview, show the preview and ask again.
 - On desktop, site popups and extra pages opened by an agent get their own windows, up to eight per conversation. On Windows, sites can also open a sign-in window in a remote preview. The agent stays on the main page there. SideCars stay in one view.
 - An agent uses the preview of the tab your last message came from. Otherwise it prefers the one in front of you, then the one it already uses, then the one on the computer running CodeNomad.
+- You can ask for a page on another computer, for example your PC while you write from your phone. That computer needs the project open in CodeNomad. The page opens in this conversation's preview there, without switching the conversation on screen.
 
 ## Register a SideCar {#register-sidecar}
 

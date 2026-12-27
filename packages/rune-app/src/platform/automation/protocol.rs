@@ -89,6 +89,10 @@ impl AutomationBridge {
         cancelled: &(dyn Fn() -> bool + Sync),
     ) -> Value {
         match method {
+            #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+            "preview.targets" | "preview.hold" => {
+                super::preview::handle(self, method, params, identity, expires, cancelled)
+            }
             "developer.status" => self.handle_status(identity, params),
             "developer.execute" => {
                 let Some(_operation) = self.acquire_operation(expires, cancelled) else {

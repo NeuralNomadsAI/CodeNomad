@@ -74,7 +74,7 @@ fn remote_identity() -> Arc<HostIdentity> {
         .clone()
 }
 
-fn this_computer() -> &'static str {
+pub(crate) fn this_computer() -> &'static str {
     static NAME: OnceLock<String> = OnceLock::new();
     NAME.get_or_init(|| computer_name().unwrap_or_else(|| "unnamed computer".into()))
 }
