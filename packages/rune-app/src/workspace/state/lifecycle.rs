@@ -63,7 +63,7 @@ impl Ui {
     }
 
     /// Each open project tab's connection, reachable or not, unless it waits for a new sign-in.
-    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn project_connections(&self) -> impl Iterator<Item = &Backend> {
         self.entries
             .iter()

@@ -92,7 +92,7 @@ struct State {
     rejected_zoom: Option<Box<StageZoom>>,
     workspace: Option<workspace::Ui>,
     workspace_hooks: &'static workspace::ShellHooks,
-    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    #[cfg(not(target_arch = "wasm32"))]
     preview_automation: platform::automation::PreviewHooks,
     shell: Box<shell::Panels>,
     command_palette: Box<shell::command_palette::Palette>,
@@ -298,7 +298,7 @@ fn init() -> State {
         rejected_zoom: None,
         workspace: None,
         workspace_hooks: shell::workspace_hooks(),
-        #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+        #[cfg(not(target_arch = "wasm32"))]
         preview_automation: preview::native_browser_hold::automation_hooks(),
         shell: Default::default(),
         command_palette: Default::default(),
@@ -643,7 +643,7 @@ fn poll_window(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= preview::poll(s, tx);
     #[cfg(not(target_arch = "wasm32"))]
     preview::native_browser_hold::sync(s);
-    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    #[cfg(not(target_arch = "wasm32"))]
     platform::automation::http_channel::sync(s);
     #[cfg(not(target_arch = "wasm32"))]
     sync_wake_lock(s);
