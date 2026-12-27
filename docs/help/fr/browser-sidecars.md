@@ -8,7 +8,7 @@ Voyez votre application web à côté de la conversation, laissez les agents la 
 2. Saisissez une adresse `http` ou `https` dans **URL de l’aperçu**, puis choisissez **Aller**.
 3. Choisissez **Fermer l’aperçu** pour revenir à la conversation. Rouvrez-le pour recharger la même adresse.
 
-Sur ordinateur, **Fenêtre flottante** et **Rattacher à la conversation** déplacent la même page sans la recharger. Enregistrez votre travail avant de recharger la page ou de fermer l’aperçu, sa fenêtre ou son onglet. Vous pourriez perdre les saisies non envoyées.
+Sur ordinateur, **Fenêtre flottante** et **Rattacher à la conversation** déplacent la même page sans la recharger. Fermer la fenêtre ferme l’aperçu. Enregistrez vos saisies avant de recharger la page ou de fermer l’aperçu ou son onglet.
 
 ### Choisir où ouvrir les liens {#links}
 

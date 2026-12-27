@@ -8,7 +8,7 @@ Mira tu aplicación web junto a la conversación, deja que los agentes la pruebe
 2. Escribe una dirección `http` o `https` en **URL de vista previa** y elige **Ir**.
 3. Elige **Cerrar vista previa** para volver a la conversación. Ábrela de nuevo para recargar la misma dirección.
 
-En la aplicación de escritorio, **Ventana flotante** y **Acoplar en la conversación** mueven la misma página sin recargarla. Guarda tu trabajo antes de recargar la página o cerrar la vista previa, su ventana o su pestaña. Podrías perder lo que no hayas enviado.
+En la aplicación de escritorio, **Ventana flotante** y **Acoplar en la conversación** mueven la misma página sin recargarla. Cerrar la ventana cierra la vista previa. Guarda lo que no hayas enviado antes de recargar la página o cerrar la vista previa o su pestaña.
 
 ### Elegir dónde abrir los enlaces {#links}
 
