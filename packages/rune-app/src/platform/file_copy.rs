@@ -8,6 +8,13 @@ use tokio::io::AsyncWriteExt;
 pub(crate) type FileCopy = PathBuf;
 
 pub(crate) async fn fetch_copy(backend: &Backend, directory: &str, path: &str) -> Result<FileCopy> {
+    let media = match backend.open_media(directory, path, None).await {
+        Ok(Some(file)) => Some(file),
+        Ok(None) => return Err(FileError::UnexpectedResponse.into()),
+        // A server without range reads can still deliver a normal document.
+        Err(error) if error.downcast_ref::<FileError>() == Some(&FileError::NotFound) => None,
+        Err(error) => return Err(error),
+    };
     let dirs = rune::dirs::AppDirs::new("CodeNomad").ok_or("Missing application folders")?;
     #[cfg(mobile)]
     let folder = rune::dirs::AppDirs::cache(&dirs).join("shared");
@@ -23,27 +30,21 @@ pub(crate) async fn fetch_copy(backend: &Backend, directory: &str, path: &str) -
         tokio::task::spawn_blocking(move || tempfile::NamedTempFile::new_in(folder)).await??;
     let (writer, pending) = file.into_parts();
     let mut writer = tokio::fs::File::from_std(writer);
-    match backend.open_media(directory, path, None).await {
-        Ok(Some(file)) => {
-            writer.write_all(&file.first).await?;
-            let mut offset = file.first.len() as u64;
-            while offset < file.length {
-                let block = file.block_at(offset).await?;
-                writer.write_all(&block).await?;
-                offset += block.len() as u64;
-            }
+    if let Some(file) = media {
+        writer.write_all(&file.first).await?;
+        let mut offset = file.first.len() as u64;
+        while offset < file.length {
+            let block = file.block_at(offset).await?;
+            writer.write_all(&block).await?;
+            offset += block.len() as u64;
         }
-        // A server without range reads can still deliver a normal document.
-        Err(error) if error.downcast_ref::<FileError>() == Some(&FileError::NotFound) => {
-            let preview = if codenomad_client::files::host_path(directory, path) {
-                backend.preview_host_file(path).await?
-            } else {
-                backend.preview_file(directory, path).await?
-            };
-            writer.write_all(&preview.bytes).await?;
-        }
-        Err(error) => return Err(error),
-        Ok(None) => return Err(FileError::UnexpectedResponse.into()),
+    } else {
+        let preview = if codenomad_client::files::host_path(directory, path) {
+            backend.preview_host_file(path).await?
+        } else {
+            backend.preview_file(directory, path).await?
+        };
+        writer.write_all(&preview.bytes).await?;
     }
     writer.flush().await?;
     drop(writer);

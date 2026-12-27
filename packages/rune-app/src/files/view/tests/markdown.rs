@@ -703,6 +703,18 @@ fn external_file_opens_stay_in_the_rendered_documents_scope() {
             still_on_markup(&rt);
         }
         http.quiet().await;
+
+        // The same document on another machine reads the file over its
+        // connection. Leaving the tab cancels the read before it can open.
+        rt.state.files = rt.state.files.take().map(|ui| ui.with_local(false));
+        gestures[1].1(&mut rt, "./notes.md");
+        let request = http.request("GET", "notes.md").await;
+        assert!(request.header.contains("/files/media?"));
+        still_on_markup(&rt);
+        rt.state.files.as_mut().unwrap().activate(false);
+        request.disconnected().await;
+        assert!(opened.borrow().is_empty());
+        assert!(rt.take_url_requests().is_empty());
     });
 }
 

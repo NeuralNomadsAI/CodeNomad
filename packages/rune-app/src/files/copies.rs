@@ -56,6 +56,12 @@ pub(super) fn poll(s: &mut State, _tx: &mut rune::Tx) -> bool {
         false
     });
     let changed = !ready.is_empty();
+    #[cfg(mobile)]
+    let anchor = if ui.reader.target().is_some() {
+        "file-rendered-scroll"
+    } else {
+        "history"
+    };
     for (source, file) in ready {
         let Some(file) = file else {
             super::notify_open_failure(s, &source);
@@ -70,7 +76,7 @@ pub(super) fn poll(s: &mut State, _tx: &mut rune::Tx) -> bool {
         #[cfg(mobile)]
         _tx.share(
             rune::Share::new().file(file),
-            "history",
+            anchor,
             move |s: &mut State, result, _| {
                 if result.is_err() {
                     super::notify_open_failure(s, &source);

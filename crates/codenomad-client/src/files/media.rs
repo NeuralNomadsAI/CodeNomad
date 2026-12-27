@@ -125,7 +125,9 @@ async fn block(
     if current.is_some() && response.status() == StatusCode::NOT_MODIFIED {
         return Ok(None);
     }
-    // The full range of an empty file has no satisfiable first byte.
+    // Native file copies also use this reader. The empty range has no first
+    // byte and no ETag; a browser player still requires a versioned URL.
+    #[cfg(not(target_arch = "wasm32"))]
     if start == 0
         && response.status() == StatusCode::RANGE_NOT_SATISFIABLE
         && response

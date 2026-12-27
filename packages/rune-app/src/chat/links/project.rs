@@ -107,7 +107,7 @@ fn is_preview_image(path: &str) -> bool {
     )
 }
 
-pub(in crate::chat) fn literal(path: &str) -> String {
+pub(super) fn literal(path: &str) -> String {
     path.replace('%', "%25")
         .replace('#', "%23")
         .replace(':', "%3A")

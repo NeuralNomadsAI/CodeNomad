@@ -500,7 +500,7 @@ pub(super) fn view_files(
         let heading = if super::super::links::native_file(s, path).is_some() {
             super::super::links::button(
                 s,
-                super::super::links::literal(path),
+                path.to_owned(),
                 rune_theme_codenomad::button::Button::secondary(&label),
             )
             .key(format!("{card_key}-file"))

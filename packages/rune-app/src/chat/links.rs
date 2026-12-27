@@ -8,7 +8,7 @@ use std::rc::Rc;
 pub(in crate::chat) mod bare_paths;
 mod project;
 pub(crate) use project::display_path;
-pub(super) use project::{literal, native_file};
+pub(super) use project::native_file;
 
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) const SAMPLE: &str = "[IPv4](http://127.0.0.1:8123/view?a=1#top) · \
@@ -28,6 +28,9 @@ pub(crate) fn on_open(scope: Rc<()>) -> impl Fn(&mut State, &str, &mut Tx) {
 fn kind(s: &State, href: &str) -> Option<Kind> {
     if openable_http(href).is_some() {
         return Some(Kind::web(s));
+    }
+    if crate::git::file_link_scope(s).is_none() {
+        return None;
     }
     file_kind(href, project::can_open_local_paths(s))
 }
@@ -59,23 +62,49 @@ pub(crate) fn follow(s: &mut State, href: &str, external: bool, tx: &mut Tx) {
     }
 }
 
-/// Web search cards and file headings have the same gestures as inline links.
+/// A patch heading already has a literal path. Escape it for resolution only,
+/// so Copy link still gives the user the original filename.
+fn follow_card(s: &mut State, target: &str, external: bool, tx: &mut Tx) {
+    if openable_http(target).is_some() {
+        links::open_url(s, target, external, tx);
+    } else {
+        project::open(s, &project::literal(target), external);
+    }
+}
+
 pub(super) fn button(
     s: &State,
-    href: String,
+    target: String,
     button: rune_theme_codenomad::button::Button<State>,
 ) -> rune::El {
-    let open = on_open(s.input_scope.clone());
-    let middle = on_open(s.input_scope.clone());
-    let menu = on_menu(s.input_scope.clone(), crate::strings::locale());
-    let href = Rc::<str>::from(href);
-    let primary = href.clone();
-    let alternate = href.clone();
+    let scope = s.input_scope.clone();
+    let current = move |s: &State| s.current_scope(&scope);
+    let menu = links::context(
+        crate::strings::locale(),
+        current.clone(),
+        |s, target| {
+            if openable_http(target).is_some() {
+                Some(Kind::web(s))
+            } else {
+                kind(s, &project::literal(target))
+            }
+        },
+        follow_card,
+    );
+    let target = Rc::<str>::from(target);
+    let link = target.clone();
+    let activate = move |s: &mut State, tx: &mut Tx| {
+        if current(s)
+            && let Some(external) = links::external_click(s, tx)
+        {
+            follow_card(s, &link, external, tx);
+        }
+    };
     button
-        .on_press_tx(move |s, tx| open(s, &primary, tx))
+        .on_press_tx(activate.clone())
         .build()
-        .on_middle_press(move |s: &mut State, tx: &mut Tx| middle(s, &alternate, tx))
-        .on_secondary_press(move |s, p, tx| menu(s, &href, (p.x, p.y), tx))
+        .on_middle_press(activate)
+        .on_secondary_press(move |s, p, tx| menu(s, &target, (p.x, p.y), tx))
 }
 
 pub(crate) fn help_stamp(s: &State) -> (bool, bool, Option<(String, String)>) {
