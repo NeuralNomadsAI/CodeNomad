@@ -16,6 +16,8 @@ pub(crate) struct Controller {
     last_retry: Option<Instant>,
     #[cfg(all(test, not(target_arch = "wasm32")))]
     transitions: Vec<bool>,
+    /// What the window was last asked: the display stays on during a voice call.
+    call_display: bool,
 }
 
 impl Default for Controller {
@@ -33,6 +35,7 @@ impl Default for Controller {
             last_retry: None,
             #[cfg(all(test, not(target_arch = "wasm32")))]
             transitions: Vec::new(),
+            call_display: false,
         }
     }
 }
@@ -74,6 +77,20 @@ impl Controller {
         }
     }
 
+    /// Keeps this window's display on while `on_call`. Android's `VoiceAudio.kt` does it there.
+    pub(crate) fn sync_call_display(&mut self, on_call: bool, tx: &mut rune::Tx) {
+        if let Some(on) = self.take_call_display_change(on_call)
+            && cfg!(not(target_os = "android"))
+        {
+            tx.set_keep_awake(on);
+        }
+    }
+
+    fn take_call_display_change(&mut self, on_call: bool) -> Option<bool> {
+        (std::mem::replace(&mut self.call_display, on_call) != on_call).then_some(on_call)
+    }
+
+    // `call_display` stays: only a `Tx` can change the window's hold, which closing releases.
     fn release(&mut self) {
         #[cfg(not(target_arch = "wasm32"))]
         self.apply(false);
@@ -274,6 +291,14 @@ mod tests {
             assert!(is_loopback_url(&backend.base));
             backend
         })
+    }
+
+    #[test]
+    fn call_display_changes_only_on_transitions() {
+        let mut controller = Controller::default();
+        let changes = [false, true, true, false, false]
+            .map(|on_call| controller.take_call_display_change(on_call));
+        assert_eq!(changes, [None, Some(true), None, Some(false), None]);
     }
 
     #[test]

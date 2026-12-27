@@ -49,7 +49,7 @@ Arama için [Ses bölümünde ayarlanmış](voice.md#conversation) **Gemini Live
 ### Ayrıntılar ve sınırlar {#voice-call-details}
 
 - İki dakika konuşma olmazsa arama sona erer. Başka bir sesli konuşma başlatmak da onu bitirir.
-- Android uygulamasında ekran açık kalır. Telefonu kilitlemek veya uygulama değiştirmek aramayı duraklatır.
+- CodeNomad ekrandayken arama ekranı açık tutar (tarayıcı buna izin vermeyebilir). iPhone ve iPad uygulamasında arama, ekran kilitliyken de sürer. Android uygulamasında telefonu kilitlemek veya uygulama değiştirmek aramayı duraklatır.
 - Google veya OpenAI sesinizi, Doğrudan konularınızı ve mesajlarını, konuşmalarınızın başlıklarını, klasörlerini, durumlarını, son yanıtlarını ve son hatalarını alır. Uygulama önce onayınızı ister; hesabınızdan ücret kesilebilir.
 
 ## Telegram, Discord veya Slack'ten yanıtlayın {#chat-apps}

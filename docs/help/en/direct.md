@@ -49,7 +49,7 @@ The call needs **Gemini Live** or **OpenAI Realtime**, [set up in Voice](voice.m
 ### Details and limits {#voice-call-details}
 
 - The call ends after two minutes without speech. Starting another voice conversation ends it.
-- In the Android app, the screen stays on. Locking the phone or switching apps pauses the call.
+- While CodeNomad is on screen, a call keeps the screen on (a browser may refuse). In the iPhone and iPad app, the call goes on when the screen locks. In the Android app, locking the phone or switching apps pauses the call.
 - Google or OpenAI receives your audio, your Direct threads and their messages, and your conversations' titles, folders, status, last replies and recent errors. The app asks you to agree first, and your account may be charged.
 
 ## Answer from Telegram, Discord or Slack {#chat-apps}
