@@ -50,8 +50,8 @@ fn apply(s: &mut State, action: Action, text: &str, tx: &mut Tx) {
 
 /// Acts on what is selected when the command is picked: a message undone or deleted since takes its
 /// selection with it. While the conversation is changing, Rune leaves the undrawn lines of a long
-/// diff out of it: the text read when the menu `opened` is used then, if its messages are all
-/// still there.
+/// diff out of it: the text read when the menu `opened`, if it was whole, is used then, as long as
+/// its messages are all still there.
 fn pick(
     scope: Rc<()>,
     opened: Option<(String, Vec<String>)>,
@@ -179,18 +179,21 @@ pub(super) fn open_menu(
     {
         return false;
     }
-    let Some(sel) = tx.text_selection().filter(|sel| !sel.truncated()) else {
+    let Some(sel) = tx.text_selection() else {
         return false;
     };
-    let rows = s.transcript_display.messages.visible(&s.messages);
-    let ids = rows.iter().map(|row| row.id.clone()).collect();
-    let opened = (sel.text().to_owned(), ids);
+    // The press itself can leave a long diff's selection partial: no text is kept from it then.
+    let opened = (!sel.truncated()).then(|| {
+        let rows = s.transcript_display.messages.visible(&s.messages);
+        let ids = rows.iter().map(|row| row.id.clone()).collect();
+        (sel.text().to_owned(), ids)
+    });
     selection::menu(
         crate::strings::with_locale(locale, || actions(s)),
         (x, y),
         look.clone(),
         tx,
-        pick(s.input_scope.clone(), Some(opened)),
+        pick(s.input_scope.clone(), opened),
     );
     true
 }

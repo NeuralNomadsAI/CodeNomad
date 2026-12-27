@@ -167,16 +167,22 @@ fn audit_chat_wrap_changed_in_search_survives_return_to_cached_diff() {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Meanwhile {
+    Nothing,
     Writing,
     Undone,
     Removed,
 }
 
 /// Selects the whole of a 300-line diff, most of whose lines are not drawn, and opens its menu.
-/// The conversation then changes, and Copy is picked before that is drawn. `writing`: the diff's
-/// reply is still being written when the menu opens; a later one starts otherwise. Returns what was
-/// selected and what was copied.
-fn copy_from_a_long_diff(writing: bool, meanwhile: Meanwhile) -> (String, Option<String>) {
+/// The conversation then changes, and Copy is picked before that is drawn. `rest`: the frames the
+/// pointer stays still before the right-click; past about twenty, Rune already reports the selection
+/// as partial at the press. `writing`: the diff's reply is still being written when the menu opens;
+/// a later one starts otherwise. Returns what was selected and what was copied.
+fn copy_from_a_long_diff(
+    rest: usize,
+    writing: bool,
+    meanwhile: Meanwhile,
+) -> (String, Option<String>) {
     use crate::transport::{Event, decode_event};
     let mut s = crate::init();
     s.phase = crate::Phase::Ready;
@@ -244,10 +250,8 @@ fn copy_from_a_long_diff(writing: bool, meanwhile: Meanwhile) -> (String, Option
     frames(&mut rt);
     let selected = rt.selected_text().expect("nothing selected");
     assert!(selected.contains("line 000") && selected.contains("line 299"));
-    // A short rest: after a longer one the press itself leaves the selection partial, and no
-    // menu opens on a long diff.
     rt.pointer_move(x + 10.0, y);
-    for _ in 0..5 {
+    for _ in 0..rest {
         rt.frame(0.016);
     }
     rt.secondary_down(x + 10.0, y);
@@ -255,12 +259,16 @@ fn copy_from_a_long_diff(writing: bool, meanwhile: Meanwhile) -> (String, Option
     rt.frame(0.016);
     assert!(rt.popup_menu().is_some(), "no selection menu");
     match meanwhile {
+        Meanwhile::Nothing => {}
         Meanwhile::Writing if writing => send("session.text.delta"),
         Meanwhile::Writing => start_reply(),
         Meanwhile::Undone => out.send_blocking(Event::RevertChanged).unwrap(),
         Meanwhile::Removed => out.send_blocking(Event::HistoryInvalidated).unwrap(),
     }
-    rt.update_if(|s, tx| crate::poll(s, 1.0, tx));
+    // Only where something arrived: an idle poll reports a change too, which no frame here draws.
+    if meanwhile != Meanwhile::Nothing {
+        rt.update_if(|s, tx| crate::poll(s, 1.0, tx));
+    }
     rt.resolve_popup(Some("selection-copy")).unwrap();
     rt.frame(0.016);
     (selected, clipboard.text().map(|text| text.to_string()))
@@ -271,7 +279,7 @@ fn a_long_diff_is_still_copied_while_a_reply_is_written() {
     let lost: Vec<_> = [false, true]
         .into_iter()
         .filter(|&writing| {
-            let (selected, copied) = copy_from_a_long_diff(writing, Meanwhile::Writing);
+            let (selected, copied) = copy_from_a_long_diff(5, writing, Meanwhile::Writing);
             copied != Some(selected)
         })
         .collect();
@@ -284,10 +292,18 @@ fn a_long_diff_gone_before_the_pick_is_not_copied() {
     let mut copies = Vec::new();
     for change in [Undone, Removed] {
         for writing in [false, true] {
-            if copy_from_a_long_diff(writing, change).1.is_some() {
+            if copy_from_a_long_diff(5, writing, change).1.is_some() {
                 copies.push((change, writing));
             }
         }
     }
     assert!(copies.is_empty(), "copied after it left: {copies:?}");
+}
+
+#[test]
+fn a_long_diff_is_copied_after_the_pointer_has_rested() {
+    let (selected, copied) = copy_from_a_long_diff(30, false, Meanwhile::Nothing);
+    assert_eq!(copied, Some(selected));
+    // The menu kept no text then: a selection still partial at the pick copies nothing.
+    assert_eq!(copy_from_a_long_diff(30, false, Meanwhile::Writing).1, None);
 }
