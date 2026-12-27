@@ -397,6 +397,12 @@ the preview tools. Its `developer.targets` names no window, so
 
 ### Rune embedded-view contract
 
+On macOS, Rune paints the window at layer position 1 on CPU and Metal.
+When [showing an embedded view](../crates/codenomad-desktop-webview/src/apple_impl/lifecycle.rs),
+keep it at Rune's native view level (2), including after moving between windows.
+A page can receive clicks behind the canvas. Check the actual window as well as
+the page capture: type into the page, detach, dock, then open a menu over it.
+
 - `crates/codenomad-desktop-webview/` (`lib.rs`, `policy.rs`, `storage.rs`, `windows_impl.rs`, `apple_impl/`, `linux_impl.rs`, `android_impl.rs`) owns native child WebView creation, parent-window attachment (`Win32`, `AppKit`, `UIKit`, `X11`, Android JNI), geometry, visibility, closure, cookie seeding for SideCars, isolated storage and mandatory navigation/permission/download protections. macOS WKWebView saves downloads (including `Content-Disposition: attachment` responses) in `~/Downloads` under `policy::download_destination`: one safe file name, a ` (n)` suffix instead of overwriting, never opened. WebView2 and WebKitGTK keep their own destinations; WebKitGTK refuses to overwrite.
 - Native views follow the preview bounds and hide whenever overlays or modals occlude the preview (`packages/rune-app/src/shell/shortcuts.rs` `occludes_preview`). A session switching out of the preview slot keeps the same hidden native guest (`packages/rune-app/src/preview/native_browser_views.rs`); showing it applies the latest bounds before revealing the retained document. On Android and iOS, Rune opens in the system browser the allowed download URLs of an unrestricted preview or SideCar, and a SideCar's allowed new-window URLs (`packages/rune-app/src/preview/poll.rs`).
 - **Floating window** ([`detached.rs`](../packages/rune-app/src/preview/detached.rs))

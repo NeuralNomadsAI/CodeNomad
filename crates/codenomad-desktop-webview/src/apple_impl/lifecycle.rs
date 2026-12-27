@@ -380,6 +380,19 @@ impl PlatformWebView {
         #[cfg(target_os = "macos")]
         if visible {
             self.attach_parked(&webview);
+            if self.popup_window.is_none() {
+                // Rune paints its CPU and Metal canvases at z=1. Use the same
+                // level as RuneNativeViewHost each time AppKit attaches the guest.
+                webview.setWantsLayer(true);
+                // SAFETY: this main-thread view owns the backing CALayer.
+                unsafe {
+                    let layer: Option<Retained<objc2::runtime::AnyObject>> =
+                        objc2::msg_send![&*webview, layer];
+                    if let Some(layer) = layer {
+                        let _: () = objc2::msg_send![&*layer, setZPosition: 2.0_f64];
+                    }
+                }
+            }
         }
         webview.setHidden(!visible);
         if let Ok(mut guard) = self.inner.try_borrow_mut() {
