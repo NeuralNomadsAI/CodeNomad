@@ -19,6 +19,8 @@ pub struct StripInteraction<'a, S> {
     pub state: &'a scroll::TabStripState,
     pub state_mut: fn(&mut S) -> &mut scroll::TabStripState,
     pub can_reorder: bool,
+    /// Whether a finger drives the strip: when a swipe scrolls it, a tab moves after a hold.
+    pub finger: bool,
     pub can_select: fn(&S) -> bool,
     pub on_move: Rc<dyn Fn(&mut S, &str, &str, bool, &mut Tx)>,
     pub on_tab_context: Option<(&'a [&'a str], TabContext<S>)>,
@@ -204,6 +206,10 @@ pub(super) fn strip_inner<S: 'static>(
     for (i, descriptor) in tabs.iter().enumerate() {
         let (select, close) = (select.clone(), close.clone());
         let selected = active == Some(descriptor.id);
+        let context = interaction.as_ref().and_then(|ix| {
+            let (ids, open) = ix.on_tab_context.as_ref()?;
+            ids.contains(&descriptor.id).then(|| open.clone())
+        });
         let drag_wiring = interaction.as_ref().map(|ix| {
             let tab_rect = ix.state.tab_rect(descriptor.id);
             let close_rect = ix.state.close_rect(descriptor.id);
@@ -213,7 +219,8 @@ pub(super) fn strip_inner<S: 'static>(
             let offset_x = drag_preview
                 .as_ref()
                 .map_or(0.0, |p| p.offset_for(descriptor.id, i));
-            let on_drag = (ix.can_reorder && tab_count > 1).then(|| {
+            let can_reorder = ix.can_reorder && tab_count > 1;
+            let on_drag = |activate| {
                 scroll::tab_drag_handler(
                     ix.state_mut,
                     descriptor.id.to_owned(),
@@ -222,16 +229,26 @@ pub(super) fn strip_inner<S: 'static>(
                     scroll_key,
                     format!("t-{}", descriptor.id),
                     false,
-                    raw_select.clone(),
+                    activate,
                     ix.on_move.clone(),
                 )
+            };
+            let select = raw_select.clone();
+            let select: TabContext<S> = Rc::new(move |s, id, _, tx| select(s, id, tx));
+            // Released where it was held, a tab opens its menu.
+            let on_hold = (can_reorder && ix.finger).then(|| {
+                let menu = context.clone().unwrap_or_else(|| select.clone());
+                scroll::tab_hold_handler(ix.state_mut, on_drag(menu))
             });
+            let on_drag =
+                (can_reorder && !(ix.finger && ix.state.overflows())).then(|| on_drag(select));
             TabDragWiring {
                 tab_rect,
                 close_rect,
                 dragging,
                 offset_x,
                 on_drag,
+                on_hold,
             }
         });
         items.push(tab_with_interaction(
@@ -247,10 +264,7 @@ pub(super) fn strip_inner<S: 'static>(
             },
             skip_tab,
             drag_wiring,
-            interaction.as_ref().and_then(|ix| {
-                let (ids, open) = ix.on_tab_context.as_ref()?;
-                ids.contains(&descriptor.id).then(|| open.clone())
-            }),
+            context,
             move |s, id, tx| select(s, id, tx),
             move |s, id, tx| close(s, id, tx),
         ));

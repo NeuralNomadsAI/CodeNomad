@@ -69,8 +69,6 @@ pub static SETTINGS_2: Icon = Icon {
 
 pub static PLUS: Icon = crate::icons::lucide_24("lucide-plus-compact", crate::icons::svg::PLUS);
 
-pub use crate::icons::{CHEVRON_DOWN as ARROW_DOWN, CHEVRON_UP as ARROW_UP};
-
 pub static GRIP_VERTICAL: Icon = Icon {
     name: "lucide-grip-vertical",
     view: 24.0,

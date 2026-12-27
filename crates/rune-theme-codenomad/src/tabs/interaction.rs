@@ -1,8 +1,14 @@
 //! Shared horizontal tab-strip keyboard navigation (`RovingFocus` + `Alt+Shift+Arrow`),
 //! pointer drag-handler wiring, and live sibling-slide drag transforms shared by project tabs,
 //! right-panel tabs, and vertical status-section reordering.
-use super::scroll::{TabDragOutcome, TabStripState};
-use rune::{Anim, Curve, Direction, Drag, Easing, El, Key, KeyEvent, Mods, Tx};
+use super::{
+    TabContext,
+    scroll::{TabDragOutcome, TabStripState},
+};
+use rune::{
+    Anim, Curve, Direction, Drag, Easing, El, Haptic, ImpactStrength, Key, KeyEvent, Mods, Phase,
+    Tx,
+};
 use rune_kit::{RovingFocus, RovingOutcome};
 use std::rc::Rc;
 
@@ -218,7 +224,29 @@ pub(crate) fn attach_tab_list_keys<S: 'static>(list: El, cfg: TabKeyConfig<S>) -
     })
 }
 
+pub(crate) type TabDragFn<S> = Rc<dyn Fn(&mut S, &mut Drag, &mut Tx)>;
+
+/// Drags a tab a finger has held. It ticks when the tab is picked up, and expects no press after
+/// the release: the next tap is a new one.
+pub(crate) fn tab_hold_handler<S: 'static>(
+    state_mut: fn(&mut S) -> &mut TabStripState,
+    on_drag: TabDragFn<S>,
+) -> TabDragFn<S> {
+    Rc::new(move |s, drag, tx| {
+        let phase = drag.phase;
+        on_drag(s, drag, tx);
+        if phase == Phase::Down && (state_mut)(s).has_tab() {
+            tx.haptic(Haptic::Impact(ImpactStrength::Medium));
+        }
+        if phase == Phase::Up {
+            (state_mut)(s).clear_suppressed_press();
+        }
+        (state_mut)(s).wake_edge_autoscroll(tx);
+    })
+}
+
 /// Builds the shared pointer drag-reorder handler for one tab inside a horizontal strip.
+/// `on_activate` takes a release that never moved the tab, and where.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn tab_drag_handler<S: 'static>(
     state_mut: fn(&mut S) -> &mut TabStripState,
@@ -228,14 +256,15 @@ pub(crate) fn tab_drag_handler<S: 'static>(
     scroll_key: &'static str,
     focus_key: String,
     focus_on_activate: bool,
-    on_activate: Rc<dyn Fn(&mut S, &str, &mut Tx)>,
+    on_activate: TabContext<S>,
     on_move: Rc<dyn Fn(&mut S, &str, &str, bool, &mut Tx)>,
-) -> Rc<dyn Fn(&mut S, &mut Drag, &mut Tx)> {
+) -> TabDragFn<S> {
     Rc::new(move |s: &mut S, drag: &mut Drag, tx: &mut Tx| {
+        let [x, y] = drag.window_point();
         match (state_mut)(s).handle_tab_drag(&tab_id, &all_ids, rtl, drag, tx) {
             TabDragOutcome::None => {}
             TabDragOutcome::Activate(id) => {
-                on_activate(s, &id, tx);
+                on_activate(s, &id, (x, y), tx);
                 if focus_on_activate {
                     tx.focus(focus_key.clone(), false);
                 }
