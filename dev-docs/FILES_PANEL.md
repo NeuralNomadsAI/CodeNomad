@@ -216,7 +216,7 @@ before opening.
 
 Rendered Markdown links dispatch like transcript links
 (`packages/rune-app/src/files/links.rs`): a plain click opens validated
-`http`/`https`/`mailto` destinations in the system browser and workspace
+`http`/`https`/`mailto`/`tel`/`sms` destinations in the system browser and workspace
 destinations inside the reader, resolved against the document's directory and
 confined to the browsed directory, whose containment root is the filesystem
 root, a drive or a UNC share, so `..` clamps at it; a document outside the

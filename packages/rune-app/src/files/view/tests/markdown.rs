@@ -434,6 +434,9 @@ fn markdown_url_gestures_keep_the_platform_scheme_gate() {
         let urls = [
             ("https://example.invalid/one", true),
             ("mailto:test@example.invalid", true),
+            ("tel:+15550100", true),
+            ("sms:+15550100", true),
+            ("tel:*21*15550100", false),
             ("javascript:alert%281%29", false),
             ("file:///C:/private.txt", false),
             ("myapp://exec", false),
