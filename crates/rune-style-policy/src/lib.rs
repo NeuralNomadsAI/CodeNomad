@@ -38,11 +38,27 @@ fn wasm_bindgen_attr(
             && list.parse_args_with(parse).unwrap_or(false)
     })
 }
-fn inline_js(input: parse::ParseStream) -> Result<bool> {
+/// Inline JavaScript, or a script of the crate given by its path from the root.
+fn js_binding(input: parse::ParseStream) -> Result<bool> {
     let key = input.parse::<Ident>()?;
     input.parse::<Token![=]>()?;
     let js = input.parse::<LitStr>()?;
-    Ok(key == "inline_js" && js.suffix().is_empty())
+    Ok(
+        (key == "inline_js" || key == "module" && crate_script(&js.value()))
+            && js.suffix().is_empty(),
+    )
+}
+/// `/dir/file.js`: one leading slash and no way out of the crate.
+fn crate_script(path: &str) -> bool {
+    !path.contains(['\\', ':'])
+        && std::path::Path::new(path)
+            .extension()
+            .is_some_and(|extension| extension == "js" || extension == "mjs")
+        && path.strip_prefix('/').is_some_and(|relative| {
+            relative
+                .split('/')
+                .all(|segment| !matches!(segment, "" | "." | ".."))
+        })
 }
 fn catch_js_name(input: parse::ParseStream) -> Result<bool> {
     let catch = input.parse::<Ident>()?;
@@ -553,7 +569,7 @@ impl<'ast> Visit<'ast> for Policy {
         if let Some(abi) = &node.abi.name
             && abi.value() == "C"
             && abi.suffix().is_empty()
-            && let Some(index) = wasm_bindgen_attr(&node.attrs, inline_js)
+            && let Some(index) = wasm_bindgen_attr(&node.attrs, js_binding)
         {
             // Visit everything except one reviewed binding per declaration.
             let mut block = node.clone();

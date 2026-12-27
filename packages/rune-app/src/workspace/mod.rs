@@ -243,7 +243,6 @@ pub struct Snapshot {
     pub active: Option<usize>,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 impl Snapshot {
     fn draft_attachment_parts(&self) -> impl Iterator<Item = &SavedParts> {
         // Keep the selected tab first if a snapshot reaches the aggregate budget.
@@ -258,7 +257,6 @@ impl Snapshot {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 impl crate::platform::storage::DraftSnapshot for Snapshot {
     fn decode_saved(bytes: &[u8]) -> crate::history::Result<Self> {
         decode(bytes).map_err(|_| "invalid saved workspace".into())

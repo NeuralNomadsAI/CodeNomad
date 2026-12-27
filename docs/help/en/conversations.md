@@ -22,7 +22,7 @@ Check the attachments above your text before sending. If a file is refused, a no
 
 ### Details about drafts and files {#draft-details}
 
-- Drafts stay on this device. With **Restore previous state** on, the desktop app also brings back their files and images after a restart.
+- Drafts stay on this device. With **Restore previous state** on, their files and images also come back after you restart the app or reload the browser tab.
 - `@` also finds the images, audio and video already attached to the draft and inserts a marker such as `[Image #1]`, so you can say which one you mean.
 - After `@file#10-25`, **Tab** completes the name only and **Shift+Enter** inserts the path without the text. A file can be read up to 5 MiB.
 - Click **Enlarge image** to zoom in on an image. The arrow keys show the next one and **Esc** closes it.

@@ -166,6 +166,7 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         ui.persistence.read_error,
         ui.persistence.write_error,
         ui.persistence.partial,
+        ui.persistence.draft_blobs_failed,
     );
     if ui.persistence.poll_save_ready(ui.revision, now, tx) {
         let snapshot = ui.snapshot_with_stashed(stashed);
@@ -177,6 +178,7 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         ui.persistence.read_error,
         ui.persistence.write_error,
         ui.persistence.partial,
+        ui.persistence.draft_blobs_failed,
     );
     s.workspace = Some(ui);
     changed |= crate::settings::resume_workspace_picture_unbinds(s);
@@ -271,7 +273,10 @@ pub fn status(s: &State) -> Option<&'static str> {
     let ui = s.workspace.as_ref()?;
     if ui.persistence.read_error {
         Some("rune.restore_error")
-    } else if ui.persistence.write_error || ui.persistence.partial || ui.has_unsaved_large_drafts()
+    } else if ui.persistence.write_error
+        || ui.persistence.partial
+        || ui.persistence.draft_blobs_failed
+        || ui.has_unsaved_large_drafts()
     {
         Some("rune.save_error")
     } else {

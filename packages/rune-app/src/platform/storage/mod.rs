@@ -1,5 +1,9 @@
 use crate::history::Result;
 use codenomad_client::timeline::SAVED_BYTES as OUTLINE_BYTES;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
 
 pub(crate) const MAX_BYTES: usize = 1024 * 1024;
 pub(crate) const FILE_WRAP_KEY: &str = "opencode-session-right-panel-files-word-wrap-v1";
@@ -10,6 +14,31 @@ pub(crate) fn valid_draft_blob_digest(digest: &str) -> bool {
         && digest
             .bytes()
             .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+/// Attachment bytes by SHA-256, stored beside the snapshot that names them.
+pub(crate) type Payloads = BTreeMap<String, Arc<[u8]>>;
+
+pub(crate) trait DraftSnapshot: Sized + Send + 'static {
+    fn decode_saved(bytes: &[u8]) -> Result<Self>;
+    fn draft_blob_payloads(&self) -> Payloads;
+    fn draft_blob_digests(&self) -> BTreeSet<String>;
+    fn admitted_draft_blobs(&self, read: impl FnMut(&str, usize) -> Option<Arc<[u8]>>) -> Payloads;
+    fn attach_draft_blob_bytes(&mut self, payloads: &Payloads);
+}
+
+pub(crate) fn draft_payloads<S: DraftSnapshot>(snapshot: &S) -> Payloads {
+    snapshot.draft_blob_payloads()
+}
+
+/// The payloads a snapshot may store, within its limits.
+fn admitted_payloads<S: DraftSnapshot>(snapshot: &S, payloads: &Payloads) -> Payloads {
+    snapshot.admitted_draft_blobs(|digest, limit| {
+        payloads
+            .get(digest)
+            .filter(|bytes| bytes.len() <= limit)
+            .cloned()
+    })
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -315,8 +344,6 @@ pub(crate) use native::android_startup_generation;
 pub(crate) use native::reset_android_unconfirmed_dir_for_test;
 #[cfg(not(any(target_arch = "wasm32", mobile)))]
 pub(crate) use native::windows;
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) use native::{DraftSnapshot, draft_payloads};
 #[cfg(all(not(target_arch = "wasm32"), any(mobile, test)))]
 pub(crate) use native::{
     acknowledge_startup_unconfirmed_warning, begin_android_startup_check,

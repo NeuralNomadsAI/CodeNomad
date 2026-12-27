@@ -293,20 +293,11 @@ pub(in crate::workspace::state) fn capture_draft(
         }
         let parts = if too_long {
             let previous = saved.attachment_parts.get(key);
-            if cfg!(target_arch = "wasm32") {
-                previous.cloned().or_else(|| {
-                    saved
-                        .attachment_drafts
-                        .contains(key)
-                        .then(SavedParts::missing)
-                })
-            } else {
-                SavedParts::capture_oversized_devices(
-                    draft,
-                    missing || previous.is_none() && saved.attachment_drafts.contains(key),
-                    previous,
-                )
-            }
+            SavedParts::capture_oversized_devices(
+                draft,
+                missing || previous.is_none() && saved.attachment_drafts.contains(key),
+                previous,
+            )
         } else {
             SavedParts::capture_with_previous(draft, missing, edit, saved.attachment_parts.get(key))
         };
@@ -368,10 +359,9 @@ pub(in crate::workspace::state) fn capture_draft(
             }
         }
         changed |= update_prompt(saved);
-        let still_restored = (!has_device_parts || cfg!(not(target_arch = "wasm32")))
-            && restored_before
-                .as_ref()
-                .is_some_and(|orig| DraftCopy::from_workspace(saved, key).as_ref() == Some(orig));
+        let still_restored = restored_before
+            .as_ref()
+            .is_some_and(|orig| DraftCopy::from_workspace(saved, key).as_ref() == Some(orig));
         if !still_restored && (parts_changed || text_changed || has_device_parts) {
             item.restored_drafts.remove(key);
             item.superseded_on_delete.remove(key);

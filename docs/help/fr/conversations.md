@@ -22,7 +22,7 @@ Vérifiez les pièces jointes au-dessus de votre texte avant d’envoyer. Si un 
 
 ### Détails sur les brouillons et les fichiers {#draft-details}
 
-- Les brouillons restent sur cet appareil. Si **Restaurer l’état précédent** est activé, l’application de bureau retrouve aussi leurs fichiers et leurs images après un redémarrage.
+- Les brouillons restent sur cet appareil. Si **Restaurer l’état précédent** est activé, leurs fichiers et leurs images reviennent aussi après un redémarrage de l’application ou un rechargement de l’onglet du navigateur.
 - `@` trouve aussi les images, sons et vidéos déjà joints au brouillon, et insère un repère comme `[Image #1]` pour dire de laquelle vous parlez.
 - Après `@fichier#10-25`, **Tab** complète seulement le nom, et **Maj+Entrée** insère le chemin sans le texte. Un fichier peut être lu jusqu’à 5 Mio.
 - Cliquez sur **Agrandir l’image** pour la voir en grand. Les flèches affichent la suivante et **Échap** ferme.

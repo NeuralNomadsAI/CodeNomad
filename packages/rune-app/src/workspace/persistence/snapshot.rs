@@ -10,6 +10,11 @@ impl Persistence {
     }
 
     pub fn poll_save_ready(&mut self, revision: u64, now: f64, tx: &mut rune::Tx) -> bool {
+        #[cfg(target_arch = "wasm32")]
+        {
+            let store = self.store.as_ref();
+            self.draft_blobs_failed = store.is_some_and(|store| store.draft_blob_write_failed());
+        }
         if let Some((started_seq, rx)) = &self.saving {
             match rx.try_recv() {
                 Ok((saved, Ok(true))) => {
@@ -69,13 +74,10 @@ impl Persistence {
         let started_seq = store.stage_seq();
         self.saving = Some((started_seq, input));
         let revision = snapshot.revision;
-        #[cfg(not(target_arch = "wasm32"))]
         let write = store.start_save_draft_snapshot::<Snapshot>(
             bytes,
             crate::platform::storage::draft_payloads(snapshot),
         );
-        #[cfg(target_arch = "wasm32")]
-        let write = store.start_save(bytes);
         crate::platform::spawn(async move {
             let _ = out.send((revision, write.await)).await;
             wake();
@@ -118,6 +120,9 @@ impl Persistence {
         if !self.unbacked {
             self.write_error = false;
         }
+        if self.draft_blobs_failed {
+            self.saved = 0;
+        }
         self.due = 0.0;
         self.attempted_preview_history = self.saved_preview_history;
         self.preview_history_due = 0.0;
@@ -152,15 +157,12 @@ impl Persistence {
             return false;
         };
         self.partial = partial;
-        #[cfg(not(target_arch = "wasm32"))]
         let ok = store
             .save_draft_snapshot_exit::<Snapshot>(
                 bytes,
                 crate::platform::storage::draft_payloads(snapshot),
             )
             .is_ok();
-        #[cfg(target_arch = "wasm32")]
-        let ok = store.save_exit(bytes).is_ok();
         self.saving = None;
         self.write_error = !ok;
         if ok {
