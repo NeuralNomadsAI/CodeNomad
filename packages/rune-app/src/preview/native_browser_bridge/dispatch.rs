@@ -300,7 +300,11 @@ pub(super) fn dispatch_step(s: &mut State, tx: &mut Tx, bridge: &mut Bridge, ste
                         },
                         content,
                         reply,
-                        failure,
+                        failure: if native_press {
+                            "The press was sent, but its result could not be confirmed. Inspect the page before retrying."
+                        } else {
+                            failure
+                        },
                     });
                 }
                 Some(Err(WebViewError::UnsupportedPlatform)) => {
