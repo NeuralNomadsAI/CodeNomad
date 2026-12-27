@@ -79,6 +79,8 @@ impl PlatformWebView {
             events: VecDeque::new(),
             #[cfg(target_os = "macos")]
             popups: Vec::new(),
+            #[cfg(target_os = "macos")]
+            file_panel: None,
             #[cfg(target_os = "ios")]
             shows_page: false,
             #[cfg(target_os = "ios")]
@@ -91,6 +93,10 @@ impl PlatformWebView {
                 .unwrap_or_default(),
             #[cfg(target_os = "ios")]
             restricted: config.restricted,
+            #[cfg(target_os = "ios")]
+            relay_prefix: None,
+            #[cfg(target_os = "ios")]
+            logical_origin: None,
             #[cfg(target_os = "ios")]
             popup: None,
             #[cfg(target_os = "ios")]
@@ -430,6 +436,7 @@ impl PlatformWebView {
                 })
                 .unwrap_or_default();
             drop(popups);
+            super::file_panel::cancel_file_panel(&self.inner);
         }
         #[cfg(target_os = "ios")]
         {

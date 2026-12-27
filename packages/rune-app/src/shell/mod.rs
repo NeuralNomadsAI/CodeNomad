@@ -354,6 +354,7 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
     let overlay = crate::git::panel_overlay_open(s);
     let wake = s.wake.clone();
     let (mut changed, dismissed) = s.shell.poll(&wake, overlay, tx);
+    changed |= s.status_services.customize.tab_strip.poll_scroll(tx);
     if dismissed == Some(1) {
         crate::git::dismiss_panel_overlays(s, tx);
     }

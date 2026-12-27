@@ -82,7 +82,7 @@ La mémoire permet aux agents de garder d’une conversation à l’autre des in
 
 Affichez ou masquez les panneaux latéraux avec **Volet gauche** et **Volet droit** aux coins de l’en-tête, et faites glisser le bord intérieur d’un panneau pour le redimensionner. Dans une fenêtre étroite, un panneau s’ouvre par-dessus la conversation.
 
-**Personnaliser le panneau droit** choisit les onglets et les sections de **Statut**. Faites glisser les onglets pour les réordonner, faites glisser une section par sa poignée pour la déplacer, et utilisez **Réinitialiser** pour rétablir la disposition d’origine.
+**Personnaliser le panneau droit** choisit les onglets et les sections de **Statut**. Faites glisser les onglets pour les réordonner (sur un écran tactile, maintenez d’abord l’onglet appuyé s’ils ne tiennent pas tous), faites glisser une section par sa poignée pour la déplacer, et utilisez **Réinitialiser** pour rétablir la disposition d’origine.
 
 - Masquer une section n’arrête pas son service et ne retire aucune permission.
 - La case **Missions** [désactive aussi les Missions](missions.md#activation), et la case d’une extension [exécute son code](extensions.md#activate-scope) pour tous les projets.

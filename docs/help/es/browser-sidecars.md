@@ -6,7 +6,7 @@ Mira tu aplicación web junto a la conversación, deja que los agentes la pruebe
 
 1. En la cabecera de una conversación, elige **Abrir vista previa web**.
 2. Escribe una dirección `http` o `https` en **URL de vista previa** y elige **Ir**.
-3. Elige **Cerrar vista previa** para volver a la conversación. Ábrela de nuevo para recargar la misma dirección.
+3. Si un enlace o botón abre una página en la misma vista previa, elige **Volver** para regresar a la anterior. **Cerrar vista previa** te devuelve a la conversación. Al abrirla de nuevo, se recarga la misma dirección.
 
 En la aplicación de escritorio, **Ventana flotante** y **Acoplar en la conversación** mueven la misma página sin recargarla. Cerrar la ventana cierra la vista previa. Guarda lo que no hayas enviado antes de recargar la página o cerrar la vista previa o su pestaña.
 
@@ -37,7 +37,7 @@ En la aplicación de escritorio, los tamaños móviles además hacen que la pág
 
 - En un proyecto de otro servidor, `localhost` se refiere a ese servidor, incluso con reenvío de puertos. Ahí los service workers están desactivados.
 - En el ordenador, Android, iPhone y iPad, los sitios públicos se cargan directamente en tu dispositivo. La barra de direcciones se actualiza al cambiar de sitio.
-- En Android, iPhone y iPad, la ventana de inicio de sesión de un sitio se abre a pantalla completa, de una en una, y puede responder a la página. Ciérrala para volver. Los enlaces normales a una pestaña nueva se quedan en la vista previa.
+- En Android, iPhone y iPad, la ventana de inicio de sesión de un sitio se abre a pantalla completa, de una en una, y puede responder a la página. Ciérrala para volver. Su barra muestra la dirección del sitio y, en las páginas de tu proyecto, la dirección propia de este. Los enlaces normales a una pestaña nueva se quedan en la vista previa.
 - En la aplicación de escritorio, las vistas previas comparten los inicios de sesión y el almacenamiento de los sitios entre proyectos y conversaciones. Cerrar sesión en un sitio desde una la cierra en las demás.
 - Desde otro dispositivo, el botón de vista previa abre la página que la aplicación CodeNomad muestra para esta conversación en el equipo del servidor, si hay una. La página se carga por separado: lo que escribes en un lado no aparece en el otro, y los inicios de sesión no la acompañan.
 - Las direcciones con usuario o contraseña se rechazan. La cámara, el micrófono, la geolocalización y las notificaciones están bloqueados. Las descargas del escritorio van a tu carpeta de Descargas sin sobrescribir archivos.

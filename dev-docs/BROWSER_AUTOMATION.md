@@ -202,7 +202,9 @@ Responses use a sandbox with `allow-same-origin` on the exclusive content
 origin. The isolated listener keeps the upstream proxy's prefix.
 The [document runtime](../packages/server-rs/src/previews/runtime.html) keeps
 same-site `window.open` URLs under that prefix so the address bar and history
-can identify the page after navigation.
+can identify the page after navigation. In an inline handler, `open(url, name,
+features)` can resolve to `document.open`. Apply the same rules to its window
+overload. With fewer than three arguments it opens the document for writing.
 HTTP Origin carriers, CORS preflights and WebSocket upgrades bind to that exact
 origin; opaque/null and foreign Origin carriers are refused before upstream
 dispatch. `Cross-Origin-Resource-Policy: same-origin` protects no-CORS resources.
@@ -655,8 +657,11 @@ In a web preview, restricted or not, a user-gesture window opens in one full-scr
 view over the application, with `window.opener` intact: Android
 [`PreviewPopup`](../packages/rune-app/android/src/main/java/ai/neuralnomads/codenomad/rune/PreviewPopup.kt),
 iOS [`ios_popup.rs`](../crates/codenomad-desktop-webview/src/apple_impl/ios_popup.rs).
-The bar shows the page's origin and Close. The popup keeps the preview's URL guards, sends no
-address or history to the preview, and loads its own window requests in itself. It stays open
+The bar shows the committed page's origin and Close. Under the preview's relay prefix it names
+the project's own origin instead
+([`popup_display_origin`](../crates/codenomad-desktop-webview/src/policy.rs), mirrored in
+`WebViewHost.kt`), as the preview was when the popup opened. The popup keeps the preview's URL
+guards, sends no address or history to the preview, and loads its own window requests in itself. It stays open
 while the preview is hidden and closes with the preview. Android's Back goes back in the popup,
 then closes it; iOS swipes through its history. SideCars hand new windows to the system
 browser when unrestricted.

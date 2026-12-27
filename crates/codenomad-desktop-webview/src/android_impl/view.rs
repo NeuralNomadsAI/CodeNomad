@@ -21,6 +21,8 @@ pub(crate) struct PlatformWebView {
     pub(super) kind: ViewKind,
     last_bounds: Option<Bounds>,
     last_visible: Option<bool>,
+    /// The relay prefix and logical origin Kotlin holds; empty without a site.
+    popup_origin: (String, String),
     pub(super) closed: bool,
     pub(super) requests: Cell<u64>,
     pub(super) pending: RefCell<HashMap<u64, SnapshotCallback>>,
@@ -71,6 +73,7 @@ impl PlatformWebView {
             kind: config.kind,
             last_bounds: None,
             last_visible: Some(false),
+            popup_origin: Default::default(),
             closed: false,
             requests: Cell::new(0),
             pending: RefCell::default(),
@@ -222,6 +225,43 @@ impl PlatformWebView {
         .unwrap_or(false);
         if ok {
             self.last_visible = Some(visible);
+        }
+    }
+
+    pub(crate) fn set_popup_site_origin(
+        &mut self,
+        relay_prefix: Option<&str>,
+        logical_origin: Option<&str>,
+    ) {
+        let prefix = relay_prefix.unwrap_or_default();
+        let origin = logical_origin.unwrap_or_default();
+        if self.closed || (self.popup_origin.0 == prefix && self.popup_origin.1 == origin) {
+            return;
+        }
+        let ok = with_host_call(
+            |h| h.set_popup_origin,
+            |env, host_obj, method| unsafe {
+                let (Some(prefix), Some(origin), Some(call_void)) = (
+                    new_jstring(env, prefix),
+                    new_jstring(env, origin),
+                    (**env).CallVoidMethodA,
+                ) else {
+                    return false;
+                };
+                let args = [
+                    jvalue {
+                        j: self.generation as jlong,
+                    },
+                    jvalue { l: prefix.raw() },
+                    jvalue { l: origin.raw() },
+                ];
+                call_void(env, host_obj, method, args.as_ptr());
+                !jni_clear_exception(env)
+            },
+        )
+        .unwrap_or(false);
+        if ok {
+            self.popup_origin = (prefix.to_owned(), origin.to_owned());
         }
     }
 
