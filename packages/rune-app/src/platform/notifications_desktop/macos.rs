@@ -1,8 +1,6 @@
 use super::{Presented, RETAINED, WeakAction, activate};
 use crate::platform::notification_permission::Permission;
 use objc2::MainThreadMarker;
-use objc2_app_kit::NSApplication;
-use objc2_foundation::NSString;
 use std::{collections::VecDeque, sync::Mutex, time::Duration};
 
 static ROUTES: Mutex<VecDeque<(String, WeakAction)>> = Mutex::new(VecDeque::new());
@@ -94,17 +92,6 @@ fn map_permission(permission: rune_notify::Permission) -> Permission {
         }
         rune_notify::Permission::Denied => Permission::Denied,
         _ => Permission::Unsupported,
-    }
-}
-
-// Kept locally because `rune::WindowHandle::set_taskbar` formats counts >= 100 as "100"
-// instead of "99+" on the macOS Dock icon.
-pub(crate) fn set_badge(label: Option<&str>) {
-    if let Some(main) = MainThreadMarker::new() {
-        let label = label.map(NSString::from_str);
-        NSApplication::sharedApplication(main)
-            .dockTile()
-            .setBadgeLabel(label.as_deref());
     }
 }
 

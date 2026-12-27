@@ -82,8 +82,6 @@ libc = "0.2"
 [target.'cfg(target_os = "macos")'.dependencies]
 rune = { workspace = true, features = ["macos-media"] }
 objc2 = "0.6"
-objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSApplication", "NSDockTile", "NSResponder"] }
-objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSString"] }
 rune-notify = { workspace = true }
 
 [target.'cfg(target_os = "ios")'.dependencies]

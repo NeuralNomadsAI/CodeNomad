@@ -3,7 +3,7 @@ pub(crate) struct Count(u32);
 
 impl Count {
     pub(crate) fn update(&mut self, unread: usize) -> bool {
-        let next = Self(unread.min(100) as u32);
+        let next = Self(u32::try_from(unread).unwrap_or(u32::MAX));
         std::mem::replace(self, next) != next
     }
 
@@ -12,30 +12,16 @@ impl Count {
         self.0
     }
 
-    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux", test))]
-    pub(crate) fn label(self) -> Option<String> {
-        match self.0 {
-            0 => None,
-            100 => Some("99+".into()),
-            count => Some(count.to_string()),
-        }
-    }
-
-    #[cfg(any(target_os = "windows", target_os = "linux", test))]
-    fn taskbar_description(self, sessions: bool) -> String {
+    /// `sessions` counts conversations needing the person instead of unread notifications.
+    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+    pub(crate) fn taskbar(self, sessions: bool) -> rune::Taskbar {
         let key = if sessions {
             "settings.notifications.icon.count"
         } else {
             "toastHistory.unread"
         };
-        let count = self.label().unwrap_or_else(|| "0".into());
-        crate::strings::t(key).replace("{count}", &count)
-    }
-
-    #[cfg(any(target_os = "windows", target_os = "linux"))]
-    /// `sessions` counts conversations needing the person instead of unread notifications.
-    pub(crate) fn taskbar(self, sessions: bool) -> rune::Taskbar {
-        rune::Taskbar::new().badge(self.0, self.taskbar_description(sessions))
+        let description = crate::strings::t(key).replace("{count}", &self.0.to_string());
+        rune::Taskbar::new().badge(self.0, description)
     }
 }
 
@@ -78,32 +64,17 @@ impl Drop for Favicon {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(
+    test,
+    any(target_os = "macos", target_os = "windows", target_os = "linux")
+))]
 #[test]
-fn badge_labels_are_bounded_and_zero_clears_the_platform_count() {
+fn the_taskbar_gets_the_exact_count_and_zero_clears_it() {
     let mut count = Count::default();
     assert!(!count.update(0));
-    assert_eq!(count.label(), None);
-    for unread in 1..=99 {
+    for unread in [1, 150, 0] {
         assert!(count.update(unread));
-        assert_eq!(count.label(), Some(unread.to_string()));
-        #[cfg(any(target_os = "windows", target_os = "linux"))]
+        assert!(!count.update(unread));
         assert_eq!(count.taskbar(false).count(), unread as u32);
     }
-    assert!(count.update(100));
-    assert_eq!(count.label().as_deref(), Some("99+"));
-    assert_eq!(
-        count.taskbar_description(false),
-        crate::strings::t("toastHistory.unread").replace("{count}", "99+")
-    );
-    assert_eq!(
-        count.taskbar_description(true),
-        crate::strings::t("settings.notifications.icon.count").replace("{count}", "99+")
-    );
-    assert!(!count.update(usize::MAX));
-    assert_eq!(count.get(), 100);
-    assert!(count.update(0));
-    assert_eq!(count.label(), None);
-    #[cfg(any(target_os = "windows", target_os = "linux"))]
-    assert_eq!(count.taskbar(false).count(), 0);
 }

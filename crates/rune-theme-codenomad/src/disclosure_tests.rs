@@ -292,7 +292,6 @@ fn interruption_external_preview_activates_on_enter_and_space() {
                     session_title: None,
                 },
                 collapsed: true,
-                toggle_label: "Toggle",
                 toggle_tooltip: "Toggle",
                 on_toggle: std::rc::Rc::new(|s: &mut State| s.toggles += 1),
                 collapsed_pill: None,
