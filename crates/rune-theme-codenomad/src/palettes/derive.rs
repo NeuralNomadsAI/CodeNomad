@@ -439,12 +439,7 @@ pub(super) fn derive_palette_colors(
     // Filled-action ink follows the palette's original accent, never flipping on high contrast.
     let text_on_accent = text_on_color(source.channels(ColorField::AccentPrimary));
     let text_on_success = text_on_color(status_success);
-    let button_danger_bg = base_tokens
-        .get("button-danger-bg")
-        .and_then(Value::as_str)
-        .and_then(|hex| parse_rgb(hex.get(..7)?))
-        .unwrap_or([0xEF, 0x44, 0x44]);
-    let button_danger_text = text_on_color(button_danger_bg);
+    let text_on_error = text_on_color(status_error);
     let selection = text_muted;
 
     let surface_hover = mix_srgb(text_primary, surface_secondary, 0.04);
@@ -557,7 +552,7 @@ pub(super) fn derive_palette_colors(
     set("text-tertiary", format_opaque(text_muted));
     set("text-on-accent", format_opaque(text_on_accent));
     set("text-on-success", format_opaque(text_on_success));
-    set("button-danger-text", format_opaque(button_danger_text));
+    set("text-on-error", format_opaque(text_on_error));
     if dark {
         set("message-part-header-type", format_opaque(text_muted));
     }

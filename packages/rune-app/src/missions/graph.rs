@@ -33,7 +33,7 @@ pub(super) enum GraphNodeState {
 
 /// Visual metadata for a classified task state:
 /// - `mark_tone` mirrors `mission-task-tree.css:23-33` (`--accent-primary` for assigned/ready/waiting,
-///   `--session-status-permission-fg` for input,
+///   `--status-error-fg` for input,
 ///   `--text-muted` for done/blocked/failed/retired).
 #[derive(Clone, Copy, Debug)]
 pub(super) struct TaskStateMeta {

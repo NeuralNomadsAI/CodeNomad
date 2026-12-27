@@ -27,14 +27,8 @@ impl SessionBadgeKind {
         match self {
             Self::Working => from_tone(ChipTone::Working),
             Self::Compacting => from_tone(ChipTone::Compacting),
-            Self::Idle => (
-                t.color("session-status-idle-fg"),
-                t.color("session-status-idle-bg"),
-            ),
-            Self::Interrupted => {
-                let fg = t.color("status-warning");
-                (fg, fg.alpha(0.12))
-            }
+            Self::Idle => from_tone(ChipTone::Success),
+            Self::Interrupted => from_tone(ChipTone::Stopped),
             Self::Permission => from_tone(ChipTone::Permission),
             Self::Retrying => (t.color("status-error"), t.color("status-error-bg")),
         }

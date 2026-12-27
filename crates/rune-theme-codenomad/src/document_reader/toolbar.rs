@@ -220,7 +220,7 @@ pub fn search_bar<S: 'static>(
     } else {
         ControlSize::Small
     };
-    let [danger_hover, danger_press, danger_ink] = crate::tokens::danger_icon_colors();
+    let [danger_hover, danger_press, danger_ink] = crate::tokens::danger_icon_colors(t);
     let edit = Rc::new(edit);
     let clear_edit = Rc::clone(&edit);
     let on_change = Rc::new(on_change);
