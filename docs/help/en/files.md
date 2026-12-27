@@ -11,6 +11,8 @@ To read another worktree, select it under **Worktree to browse**. The conversati
 
 Files and folders have actions such as **Copy path**. In the desktop app, for a project on this computer, you can also open them with your system.
 
+For a remote file, choose **Open a copy**. The desktop app saves it in **Downloads/CodeNomad**. On a phone, the share sheet opens. In a browser, choose **Download a copy**. Edits to the copy leave the original unchanged.
+
 ### Details about the file list {#file-list-details}
 
 - Changes made on disk appear by themselves in open folders, at most every five seconds. **Refresh** checks now.

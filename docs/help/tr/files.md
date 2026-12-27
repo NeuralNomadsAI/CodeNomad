@@ -11,6 +11,8 @@ Başka bir worktree'yi okumak için **İncelenecek worktree** listesinden seçin
 
 Dosya ve klasörlerde **Yolu kopyala** gibi eylemler bulunur. Masaüstü uygulamasında, bu bilgisayardaki bir proje için bunları sisteminizle de açabilirsiniz.
 
+Başka bir bilgisayardaki bir projenin dosyasında **Bir kopyasını aç**, tarayıcıda ise **Bir kopyasını indir** bulunur. Masaüstü uygulaması kopyayı **İndirilenler/CodeNomad** klasörüne kaydeder, telefon paylaşım menüsünü açar ve kopyada yapılan değişiklikler aslını etkilemez.
+
 ### Dosya listesi hakkında ayrıntılar {#file-list-details}
 
 - Diskte yapılan değişiklikler, açık klasörlerde en fazla beş saniyede bir kendiliğinden görünür. **Yenile** hemen kontrol eder.

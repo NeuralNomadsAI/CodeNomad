@@ -11,6 +11,8 @@ Um einen anderen Worktree zu lesen, wählen Sie ihn unter **Worktree ansehen**. 
 
 Dateien und Ordner haben Aktionen wie **Pfad kopieren**. In der Desktop-App können Sie sie bei einem Projekt auf diesem Computer auch mit Ihrem System öffnen.
 
+Eine Datei eines Projekts auf einem anderen Computer hat **Kopie öffnen**, im Browser **Kopie herunterladen**. Die Desktop-App speichert die Kopie unter **Downloads/CodeNomad**, ein Telefon öffnet das Teilen-Menü, und Änderungen an der Kopie lassen das Original unverändert.
+
 ### Details zur Dateiliste {#file-list-details}
 
 - Änderungen auf dem Datenträger erscheinen in geöffneten Ordnern von selbst, höchstens alle fünf Sekunden. **Aktualisieren** prüft sofort.

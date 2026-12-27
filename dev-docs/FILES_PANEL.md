@@ -236,6 +236,9 @@ filesystem. Same-document anchors and paths leaving the scope stay inert.
 
 An external open uses the original local file. For a different computer, only
 the [external action](../packages/rune-app/src/files/copies.rs) obtains a copy.
+Links and Workspace [file rows](../packages/rune-app/src/files/view/actions.rs)
+use `can_open_local_paths` for this choice. A loopback connection can reach
+another computer through a forward.
 The [native transfer](../packages/rune-app/src/platform/file_copy.rs) uses
 [versioned ranges](../crates/codenomad-client/src/files/media.rs), preserves an
 existing download with the same name and hands the copy to the system. On Web,

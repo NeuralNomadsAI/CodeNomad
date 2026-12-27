@@ -11,6 +11,8 @@ Pour lire un autre worktree, sélectionnez-le sous **Worktree à consulter**. La
 
 Les fichiers et les dossiers ont des actions comme **Copier le chemin**. Dans l’application de bureau, pour un projet de cet ordinateur, vous pouvez aussi les ouvrir avec votre système.
 
+Pour un fichier distant, choisissez **Ouvrir une copie**. Sur ordinateur, la copie va dans **Téléchargements/CodeNomad**. Sur téléphone, le menu de partage s’ouvre. Dans un navigateur, choisissez **Télécharger une copie**. Vos modifications sur la copie laissent l’original intact.
+
 ### Détails sur la liste des fichiers {#file-list-details}
 
 - Les changements faits sur le disque apparaissent d’eux-mêmes dans les dossiers ouverts, au plus toutes les cinq secondes. **Actualiser** vérifie tout de suite.
