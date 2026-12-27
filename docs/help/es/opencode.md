@@ -34,7 +34,7 @@ Si ninguna es posible, CodeNomad indica qué comando o carpeta hay que corregir;
 
 Recarga cuando un ajuste guardado o un plugin instalado no aparezcan. Tanto **Reiniciar servicio OpenCode** como **Recargar la configuración de OpenCode** empiezan en cuanto haces clic.
 
-Elige un servidor guardado en **Servidor** para gestionar su OpenCode desde aquí. Para cambiar su ejecutable o el nivel de registro, abre CodeNomad en ese equipo.
+Elige un servidor guardado en **Servidor** para gestionar su OpenCode desde aquí.
 
 ## Versiones requeridas, recomendadas y no verificadas {#versions}
 

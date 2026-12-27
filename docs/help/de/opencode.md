@@ -34,7 +34,7 @@ Ist keines möglich, sagt CodeNomad, welchen Befehl oder Ordner Sie korrigieren 
 
 Laden Sie neu, wenn eine gespeicherte Einstellung oder ein installiertes Plugin nicht erscheint. Sowohl **OpenCode-Dienst neu starten** als auch **OpenCode-Konfiguration neu laden** starten, sobald Sie klicken.
 
-Wählen Sie unter **Server** einen gespeicherten Server, um dessen OpenCode von hier aus zu verwalten. Um seine ausführbare Datei oder sein Log-Level zu ändern, öffnen Sie CodeNomad auf diesem Computer.
+Wählen Sie unter **Server** einen gespeicherten Server, um dessen OpenCode von hier aus zu verwalten.
 
 ## Erforderliche, empfohlene und ungeprüfte Versionen {#versions}
 

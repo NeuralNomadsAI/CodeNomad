@@ -34,7 +34,7 @@ Si aucune des deux n’est possible, CodeNomad indique quelle commande ou quel d
 
 Rechargez quand un réglage enregistré ou un plugin installé n’apparaît pas. **Redémarrer le service OpenCode** et **Recharger la configuration OpenCode** démarrent tous deux dès le clic.
 
-Choisissez un serveur enregistré dans **Serveur** pour gérer son OpenCode d’ici. Pour changer son exécutable ou son niveau de journalisation, ouvrez CodeNomad sur cet ordinateur-là.
+Choisissez un serveur enregistré dans **Serveur** pour gérer son OpenCode d’ici.
 
 ## Versions requise, recommandée et non vérifiées {#versions}
 

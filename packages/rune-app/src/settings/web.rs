@@ -188,7 +188,6 @@ impl Panel {
     fn websearch_key_allowed(&self, prefs: &Preferences) -> bool {
         self.shown
             && self.section == Section::Providers
-            && self.scope.secret_entry_allowed(prefs)
             && prefs.provider_target.as_ref().is_some_and(|target| {
                 target.online() && self.catalog.websearch_target_current(target)
             })

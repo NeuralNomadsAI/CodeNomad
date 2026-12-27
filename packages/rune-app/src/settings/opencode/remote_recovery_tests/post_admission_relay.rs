@@ -18,20 +18,10 @@ fn post_admission_502_relay_unreachable_recovers_while_opencode_502_stays_compat
         let bootstrap_proofs = Arc::new(Mutex::new(VecDeque::from(proofs.clone())));
         let bootstrap_srv = bootstrap_proofs.clone();
 
-        // Non-bootstrap /api/backends/a/api/meta replies (used by opencode_offer -> attest_server):
-        // 1st succeeds (for OpenCode-level 502 install), 2nd returns relay 502 unreachable, 3rd succeeds.
-        let attest_replies = Arc::new(Mutex::new(VecDeque::from([
-            MockReply::json(
-                200,
-                json!({"serverId": "remote-a", "apiContract": 1, "capabilities": []}),
-            ),
-            MockReply::json(502, json!({"error": "unreachable"})),
-            MockReply::json(
-                200,
-                json!({"serverId": "remote-a", "apiContract": 1, "capabilities": []}),
-            ),
-        ])));
-        let attest_srv = attest_replies.clone();
+        // Non-bootstrap /api/backends/a/api/meta replies, read by opencode_offer -> attest_server
+        // and by the saved server's preference watcher: relay 502 while set.
+        let attest_fails = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let attest_srv = attest_fails.clone();
 
         let service_replies = Arc::new(Mutex::new(VecDeque::from([
             // OpenCode-level 502 must stay Compatible and show action error
@@ -88,13 +78,13 @@ fn post_admission_502_relay_unreachable_recovers_while_opencode_502_stays_compat
                                     json!({"serverId": "remote-a", "apiContract": 1, "capabilities": []}),
                                 )
                                 .with_proof(p)
+                            } else if attests.load(std::sync::atomic::Ordering::SeqCst) {
+                                MockReply::json(502, json!({"error": "unreachable"}))
                             } else {
-                                attests.lock().unwrap().pop_front().unwrap_or_else(|| {
-                                    MockReply::json(
-                                        200,
-                                        json!({"serverId": "remote-a", "apiContract": 1, "capabilities": []}),
-                                    )
-                                })
+                                MockReply::json(
+                                    200,
+                                    json!({"serverId": "remote-a", "apiContract": 1, "capabilities": []}),
+                                )
                             }
                         }
                         ("GET", "/api/backends/a/api/opencode/update") => {
@@ -143,7 +133,7 @@ fn post_admission_502_relay_unreachable_recovers_while_opencode_502_stays_compat
                 wake,
             },
             render_harness,
-            (920.0, 900.0),
+            (920.0, 1400.0),
             rune::Env::new(false, 1.0),
         );
 
@@ -203,11 +193,13 @@ fn post_admission_502_relay_unreachable_recovers_while_opencode_502_stays_compat
         }));
 
         // 4. Real relay 502 unreachable during opencode_offer/attest_server -> Unreachable -> Retry proof_3.
+        attest_fails.store(true, std::sync::atomic::Ordering::SeqCst);
         click(&mut rt, "opencode-install");
         pump_until(&mut rt, |h, _| {
             h.status.remote.admission() == Some(Admission::Unreachable) && h.status.value.is_none()
         })
         .await;
+        attest_fails.store(false, std::sync::atomic::Ordering::SeqCst);
         click(&mut rt, "opencode-remote-retry");
         pump_until(&mut rt, |h, _| {
             h.status.remote.admission() == Some(Admission::Compatible)

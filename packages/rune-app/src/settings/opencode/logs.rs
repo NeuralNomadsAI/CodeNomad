@@ -60,7 +60,8 @@ impl State {
             };
         }
         if binary != self.last_binary {
-            if self.open {
+            // A saved server's first answer is not a change of executable.
+            if self.open && self.last_binary.is_some() {
                 self.close();
             }
             self.last_binary = binary;

@@ -34,7 +34,7 @@ If neither is possible, CodeNomad says which command or folder to fix; then choo
 
 Reload when a saved setting or an installed plugin does not show up. Both **Restart OpenCode service** and **Reload OpenCode configuration** start as soon as you click.
 
-Choose a saved server in **Server** to manage its OpenCode from here. To change its executable or log level, open CodeNomad on that computer.
+Choose a saved server in **Server** to manage its OpenCode from here.
 
 ## Required, recommended and unverified versions {#versions}
 

@@ -185,6 +185,7 @@ pub(in crate::settings) fn spec() -> AppSpec<Window> {
                             .poll(prefs, s.section == Section::Advanced && !s.closing)
                     })
                     .unwrap_or(false);
+                let opencode_destination = s.opencode.destination();
                 if shown {
                     match s.section {
                         Section::OpenCode => s.opencode.follow(&mut prefs, servers_support),
@@ -231,6 +232,10 @@ pub(in crate::settings) fn spec() -> AppSpec<Window> {
                             | s.opencode
                                 .step_with_servers(&mut prefs, servers_support, &wake)
                     });
+                // An open log level list never carries to another server.
+                if s.opencode.destination() != opencode_destination {
+                    s.logging.close();
+                }
                 let remote_changed = s.confirm_close.is_none()
                     && !s.closing
                     && prefs

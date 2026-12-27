@@ -190,11 +190,17 @@ impl Panel {
             .unwrap_or(false);
         let opencode = if self.shown && paired && self.section == Section::OpenCode {
             let servers_support = self.servers_support(prefs);
+            let destination = self.opencode.destination();
             self.opencode.follow(prefs, servers_support);
-            prefs.show_opencode()
+            let changed = prefs.show_opencode()
                 | self
                     .opencode
-                    .step_with_servers(prefs, servers_support, wake)
+                    .step_with_servers(prefs, servers_support, wake);
+            // An open log level list never carries to another server.
+            if self.opencode.destination() != destination {
+                self.logging.close();
+            }
+            changed
         } else {
             false
         };
