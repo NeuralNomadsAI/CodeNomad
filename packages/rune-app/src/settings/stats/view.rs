@@ -125,12 +125,7 @@ pub(in crate::settings) fn view<S: 'static>(
         .iter()
         .position(|&d| d == days)
         .map(|index| options[index]);
-    // Rune's web mirror exposes a Kit select as a button, without its current value.
-    #[cfg(target_arch = "wasm32")]
-    let name = format!("{period} · {}", selected.unwrap_or_default());
-    #[cfg(not(target_arch = "wasm32"))]
-    let name = period;
-    let picker = chrome::stepping_picker("stats-period", name.as_ref(), &options)
+    let picker = chrome::stepping_picker("stats-period", period, &options)
         .current(selected)
         .disabled(controls_disabled)
         .open(stats.picker && !controls_disabled)
