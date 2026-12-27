@@ -11,6 +11,8 @@ Para leer otro worktree, selecciónalo en **Worktree para consultar**. La conver
 
 Los archivos y las carpetas tienen acciones como **Copiar ruta**. En la aplicación de escritorio, si el proyecto está en este equipo, también puedes abrirlos con tu sistema.
 
+Un archivo de un proyecto que está en otro equipo tiene **Abrir una copia**, o **Descargar una copia** en un navegador. La aplicación de escritorio la guarda en **Descargas/CodeNomad**, el teléfono abre su menú de compartir y los cambios en la copia no afectan al original.
+
 ### Detalles de la lista de archivos {#file-list-details}
 
 - Los cambios hechos en disco aparecen solos en las carpetas abiertas, como mucho cada cinco segundos. **Actualizar** comprueba al momento.

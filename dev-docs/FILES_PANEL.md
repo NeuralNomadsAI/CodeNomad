@@ -236,6 +236,8 @@ filesystem. Same-document anchors and paths leaving the scope stay inert.
 
 An external open uses the original local file. For a different computer, only
 the [external action](../packages/rune-app/src/files/copies.rs) obtains a copy.
+A link and a Workspace [file row](../packages/rune-app/src/files/view/actions.rs)
+offer it; a row with native actions opens the original.
 The [native transfer](../packages/rune-app/src/platform/file_copy.rs) uses
 [versioned ranges](../crates/codenomad-client/src/files/media.rs), preserves an
 existing download with the same name and hands the copy to the system. On Web,

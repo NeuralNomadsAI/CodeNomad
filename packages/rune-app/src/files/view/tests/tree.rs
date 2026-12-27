@@ -94,8 +94,10 @@ fn tab_selects_the_row_and_reaches_refresh_after_a_failed_listing() {
         );
         for next in [
             "workspace-actions:file00.txt:pinned:preview",
+            "workspace-actions:file00.txt:inline:open-copy",
             "workspace-actions:file00.txt:inline:copy-path",
             "workspace-actions:file01.txt:pinned:preview",
+            "workspace-actions:file01.txt:inline:open-copy",
             "workspace-actions:file01.txt:inline:copy-path",
             "file-retry-.",
         ] {

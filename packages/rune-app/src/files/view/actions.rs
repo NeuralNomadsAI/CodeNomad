@@ -200,6 +200,26 @@ pub(super) fn row(s: &State, ui: &Ui, row: &Row, width: f32, touch: bool) -> (El
         preview.disabled = !ready || !can_preview(s);
         preview.checked = Some(ui.previews(path));
         items.push(Rc::new(preview));
+        if ready && !native_actions(s, ui) {
+            let (directory, path) = (directory.to_owned(), path.clone());
+            // A renewed connection can list the same path under a different owner.
+            let owner = Arc::downgrade(&ui.actions.owner);
+            items.push(Rc::new(item(
+                "open-copy",
+                t(crate::links::Kind::RemoteFile.outside_label()),
+                &EXTERNAL_LINK,
+                screen::action_tx(scope, move |s, _| {
+                    let Some(ui) = s.files.as_ref().filter(|ui| {
+                        owner.ptr_eq(&Arc::downgrade(&ui.actions.owner))
+                            && owns(ui, &directory, &path)
+                    }) else {
+                        return;
+                    };
+                    let backend = ui.backend.clone();
+                    crate::files::open_copy(s, &backend, directory.clone(), path.clone());
+                }),
+            )));
+        }
     }
     if ready
         && native_actions(s, ui)

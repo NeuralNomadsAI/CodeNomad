@@ -6,10 +6,15 @@ fn git_file_rows(http: &http::Http, directory: &str, name: &str) -> Runtime<Stat
     ui.panel = true;
     ui.tree.activate(true);
     let read = ui.tree.take_refresh().pop().unwrap();
-    let entries = [name, ".gitignore"].map(|name| Entry {
+    let entries = [
+        (name, EntryKind::File),
+        (".gitignore", EntryKind::File),
+        ("docs", EntryKind::Directory),
+    ]
+    .map(|(name, kind)| Entry {
         path: name.into(),
         name: name.into(),
-        kind: EntryKind::File,
+        kind,
         absolute_path: None,
         directory_identity: None,
         size: None,
@@ -25,6 +30,47 @@ fn preview_enabled(rt: &Runtime<State>, name: &str) -> bool {
         .nodes
         .into_iter()
         .any(|(_, node)| node.author_id() == Some(key.as_str()) && !node.is_disabled())
+}
+
+#[test]
+fn only_a_file_of_another_computer_offers_a_copy_and_reads_it_when_chosen() {
+    crate::platform::block_on(async {
+        let http = http::Http::new().await;
+        // No reader renders a binary file: the row is its way out.
+        let mut rt = git_file_rows(&http, "/private", "data.bin");
+        let copy = "workspace-actions:data.bin:inline:open-copy";
+        let shown = |rt: &Runtime<State>, key: &str| {
+            accessible(&rt.accessibility_json(), key).map(ToString::to_string)
+        };
+        let set = |rt: &mut Runtime<State>, local: bool, online: bool| {
+            rt.update(|s, _| {
+                let ui = s.files.as_mut().unwrap();
+                ui.local = local;
+                ui.online(online);
+            });
+            rt.frame(0.02);
+        };
+
+        set(&mut rt, true, true);
+        assert!(shown(&rt, copy).is_none(), "this computer opens originals");
+        set(&mut rt, false, false);
+        assert!(shown(&rt, copy).is_none(), "offline");
+        set(&mut rt, false, true);
+        assert!(shown(&rt, "workspace-actions:docs:inline:copy-path").is_some());
+        assert!(shown(&rt, "workspace-actions:docs:inline:open-copy").is_none());
+        assert!(shown(&rt, copy).unwrap().contains("Open a copy"));
+        http.quiet().await;
+
+        let (x, y) = rt.find(copy).unwrap();
+        rt.pointer_move(x, y);
+        rt.frame(0.02);
+        click(&mut rt, copy);
+        let request = http.request("GET", "data.bin").await;
+        assert!(request.header.contains("/files/media?"));
+        // Leaving the checkout expires the action and its transfer.
+        rt.state.files.as_mut().unwrap().browse("/elsewhere".into());
+        request.disconnected().await;
+    });
 }
 
 #[test]
