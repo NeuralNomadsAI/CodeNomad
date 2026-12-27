@@ -253,7 +253,7 @@ pub(crate) struct Tracker {
     settled_requests: crate::agent::SettledRequests,
 }
 
-#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+#[cfg(not(target_arch = "wasm32"))]
 impl Tracker {
     pub(super) fn live_sessions(&self) -> impl Iterator<Item = &str> {
         self.sessions

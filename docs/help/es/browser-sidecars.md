@@ -47,9 +47,9 @@ En la aplicación de escritorio, los tamaños móviles además hacen que la pág
 
 ## Qué pueden hacer los agentes {#signins-automation}
 
-Pide a un agente que pruebe tu aplicación, por ejemplo: «Abre http://localhost:3000 y revisa el formulario de registro». Usa la vista previa de su conversación, aunque tú estés trabajando en otro sitio. Necesita la aplicación de escritorio con el proyecto abierto y las herramientas de navegador de OpenCode (2.6.7 o posterior).
+Pide a un agente que pruebe tu aplicación, por ejemplo: «Abre http://localhost:3000 y revisa el formulario de registro». Usa la vista previa de su conversación, aunque tú estés trabajando en otro sitio. Necesita la aplicación de escritorio, Android, iPhone o iPad con el proyecto abierto y las herramientas de navegador de OpenCode (2.6.7 o posterior).
 
-| Acción del agente | Windows | macOS y Linux |
+| Acción del agente | Windows | macOS, Linux, Android, iPhone y iPad |
 | --- | --- | --- |
 | Abrir páginas, leerlas, elegir en listas desplegables | Sí | Sí |
 | Rellenar campos de texto | Sí | Sí |

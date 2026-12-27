@@ -72,7 +72,7 @@ pub(crate) fn run_app() {
             s.notifications.clear_badge();
             #[cfg(any(windows, target_os = "linux"))]
             s.titlebar_menu.close_devtools();
-            #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+            #[cfg(not(target_arch = "wasm32"))]
             s.preview.native_browser_hold.close();
             #[cfg(not(target_arch = "wasm32"))]
             platform::window_placement::save();

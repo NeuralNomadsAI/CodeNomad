@@ -208,7 +208,7 @@ impl Cache {
                 .is_some_and(crate::agent::Ui::is_scope_missing)
     }
 
-    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn is_hold_suspended(&self) -> bool {
         self.stream_offline
     }

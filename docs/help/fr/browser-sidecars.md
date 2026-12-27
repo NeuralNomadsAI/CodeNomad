@@ -47,9 +47,9 @@ Dans l’application de bureau, avec les tailles mobiles, la page croit aussi av
 
 ## Ce que les agents peuvent faire {#signins-automation}
 
-Demandez à un agent de tester votre application, par exemple : « Ouvre http://localhost:3000 et vérifie le formulaire d’inscription. » Il utilise l’aperçu de sa conversation, même pendant que vous travaillez ailleurs. Il faut pour cela l’application de bureau avec le projet ouvert, et les outils de navigateur d’OpenCode (2.6.7 ou plus récent).
+Demandez à un agent de tester votre application, par exemple : « Ouvre http://localhost:3000 et vérifie le formulaire d’inscription. » Il utilise l’aperçu de sa conversation, même pendant que vous travaillez ailleurs. Il faut pour cela l’application de bureau, Android, iPhone ou iPad avec le projet ouvert, et les outils de navigateur d’OpenCode (2.6.7 ou plus récent).
 
-| Action de l’agent | Windows | macOS et Linux |
+| Action de l’agent | Windows | macOS, Linux, Android, iPhone et iPad |
 | --- | --- | --- |
 | Ouvrir des pages, les lire, choisir dans des listes déroulantes | Oui | Oui |
 | Remplir des champs de texte | Oui | Oui |

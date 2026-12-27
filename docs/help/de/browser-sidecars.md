@@ -47,9 +47,9 @@ In der Desktop-App erkennt die Seite bei den mobilen Größen außerdem ein Smar
 
 ## Was Agenten tun können {#signins-automation}
 
-Bitten Sie einen Agenten, Ihre App zu testen, zum Beispiel: „Öffne http://localhost:3000 und prüfe das Registrierungsformular.“ Er verwendet die Vorschau seiner Unterhaltung, auch während Sie woanders arbeiten. Dafür braucht es die Desktop-App mit geöffnetem Projekt und die Browser-Werkzeuge von OpenCode (2.6.7 oder neuer).
+Bitten Sie einen Agenten, Ihre App zu testen, zum Beispiel: „Öffne http://localhost:3000 und prüfe das Registrierungsformular.“ Er verwendet die Vorschau seiner Unterhaltung, auch während Sie woanders arbeiten. Dafür braucht es die Desktop-, Android-, iPhone- oder iPad-App mit geöffnetem Projekt und die Browser-Werkzeuge von OpenCode (2.6.7 oder neuer).
 
-| Aktion des Agenten | Windows | macOS und Linux |
+| Aktion des Agenten | Windows | macOS, Linux, Android, iPhone und iPad |
 | --- | --- | --- |
 | Seiten öffnen und lesen, in Auswahllisten wählen | Ja | Ja |
 | Textfelder ausfüllen | Ja | Ja |

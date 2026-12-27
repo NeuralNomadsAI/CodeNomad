@@ -2,11 +2,17 @@
 use std::time::Instant;
 
 use codenomad_client::{bounded, previews};
-use codenomad_desktop_webview::{EmbeddedWebView, PageOp, WebViewError};
+#[cfg(not(mobile))]
+use codenomad_desktop_webview::EmbeddedWebView;
+use codenomad_desktop_webview::{PageOp, WebViewError};
 use rune::Tx;
 use serde_json::json;
 
-use super::super::{PlatformHost, PreviewHost, PreviewKey, native_browser_page::PageBegin};
+#[cfg(not(mobile))]
+use super::super::PreviewKey;
+use super::super::{
+    PlatformHost, PreviewHost, native_browser_page::PageBegin, needs_backend_proxy,
+};
 use super::{
     Bridge, Document, InFlight, InFlightKind, Lease, NavKind, Navigation, PageStep, Request, View,
     Work, doc_text, is_target, platform, platform_mut,
@@ -63,7 +69,7 @@ pub(super) fn dispatch_step(s: &mut State, tx: &mut Tx, bridge: &mut Bridge, ste
                 || !doc.ready
                 || doc.loading
                 || doc.off_site
-                || doc.site.is_some() != backend.client.relayed()
+                || doc.site.is_some() != needs_backend_proxy(&backend)
                 || awaits_content(s, &page)
                 || !preview_connection_matches(s, &page, &backend)
                 || params["target"] != doc.witness()
@@ -322,6 +328,7 @@ fn describe(host: &PlatformHost) -> serde_json::Value {
 }
 
 /// A child window the agent may list.
+#[cfg(not(mobile))]
 pub(super) fn listed(doc: &Document) -> bool {
     doc.ready
         && !doc.user_only
@@ -346,18 +353,23 @@ pub(super) fn dispatch(s: &mut State, tx: &mut Tx, bridge: &mut Bridge, request:
     let doc = platform(s, &view, &page).map_or(&empty, PlatformHost::document);
     let current = is_target(s, &view, &page)
         && !awaits_content(s, &page)
-        && doc.site.is_some() == backend.client.relayed()
+        && doc.site.is_some() == needs_backend_proxy(&backend)
         && preview_connection_matches(s, &page, &backend);
     if request.method == "browser.probe" {
         let has_preview = super::super::native_browser_views::retains_target(s, &page);
-        let active =
-            doc.visible && (view == View::Floating || s.notifications.main_window_focused());
+        #[cfg(not(mobile))]
+        let focused = view == View::Floating || s.notifications.main_window_focused();
+        #[cfg(mobile)]
+        let focused = s.notifications.main_window_focused();
+        let active = doc.visible && focused;
         let available = current && doc.ready && !doc.off_site && !doc.registration.is_empty();
         let result = if let Some(host) = platform(s, &view, &page).filter(|_| available) {
             let mut value = describe(host);
             value["owns"] = json!(true);
             value["hasPreview"] = json!(true);
             value["activePreview"] = json!(active);
+            // Without it, the server reports `popupCapable: false`: a phone has no child window.
+            #[cfg(not(mobile))]
             if !doc.is_proxied()
                 && !matches!(view, View::Popup { .. })
                 && host.webview().is_some_and(EmbeddedWebView::supports_popups)
@@ -379,6 +391,7 @@ pub(super) fn dispatch(s: &mut State, tx: &mut Tx, bridge: &mut Bridge, request:
         return false;
     }
     let command = &request.params["command"];
+    #[cfg(not(mobile))]
     if matches!(
         command["action"].as_str(),
         Some("popup" | "focus-popup" | "close-popup")
@@ -514,10 +527,12 @@ pub(super) fn dispatch(s: &mut State, tx: &mut Tx, bridge: &mut Bridge, request:
             s.preview.host_page = false;
             super::super::native_browser_views::prepare(s, &page);
         }
+        #[cfg(not(mobile))]
         View::Floating => match &url {
             Some(url) => super::super::detached::navigate(s, url, tx),
             None => tx.instant(),
         },
+        #[cfg(not(mobile))]
         View::Popup { .. } => {
             if !url
                 .as_deref()
@@ -564,6 +579,7 @@ pub(super) fn dispatch(s: &mut State, tx: &mut Tx, bridge: &mut Bridge, request:
     true
 }
 
+#[cfg(not(mobile))]
 fn popup_action(
     s: &mut State,
     tx: &mut Tx,

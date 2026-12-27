@@ -47,9 +47,9 @@ In the desktop app, the mobile sizes also make the page see a phone, and switchi
 
 ## What agents can do {#signins-automation}
 
-Ask an agent to test your app, for example: "Open http://localhost:3000 and check the sign-up form." It uses the preview of its conversation, even while you work elsewhere. This needs the desktop app with the project open, and OpenCode's browser tools (2.6.7 or later).
+Ask an agent to test your app, for example: "Open http://localhost:3000 and check the sign-up form." It uses the preview of its conversation, even while you work elsewhere. This needs the desktop, Android, iPhone or iPad app with the project open, and OpenCode's browser tools (2.6.7 or later).
 
-| Agent action | Windows | macOS and Linux |
+| Agent action | Windows | macOS, Linux, Android, iPhone and iPad |
 | --- | --- | --- |
 | Open pages, read them, choose in drop-down lists | Yes | Yes |
 | Fill in text fields | Yes | Yes |

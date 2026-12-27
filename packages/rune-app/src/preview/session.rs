@@ -1,12 +1,14 @@
 //! Session web preview lifecycle, proxy flight management, and cleanup hooks.
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+use super::detached;
+#[cfg(not(target_arch = "wasm32"))]
+use super::native_browser_views;
 use super::{
     PreviewHost, PreviewKey, ProxyFlight, SessionPreview, ViewKind, active_backend, active_page,
     needs_backend_proxy,
     sidecar::{close_sidecar_platform, close_sidecar_preview, release_sidecar},
     sync,
 };
-#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
-use super::{detached, native_browser_views};
 use crate::{State, backend::Backend, platform, strings};
 use codenomad_client::{
     bounded,
@@ -189,9 +191,9 @@ pub(super) fn navigate_session(
         s.preview.note_history_changed(page);
     }
     cancel_session_proxy_flight(s, page);
-    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    #[cfg(not(target_arch = "wasm32"))]
     let host = page_host(s, page);
-    #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
+    #[cfg(target_arch = "wasm32")]
     let host = s
         .preview
         .is_target(ViewKind::WebPreview, page)
@@ -208,16 +210,16 @@ pub(super) fn navigate_session(
     }
 }
 
-#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+#[cfg(not(target_arch = "wasm32"))]
 pub(super) fn page_host<'a>(
     s: &'a mut State,
     page: &PreviewKey,
 ) -> Option<&'a mut super::PlatformHost> {
+    #[cfg(not(mobile))]
     if detached::is_detached(s, page) {
-        s.preview.detached.as_mut().map(|d| &mut d.platform)
-    } else {
-        native_browser_views::platform_mut(s, page)
+        return s.preview.detached.as_mut().map(|d| &mut d.platform);
     }
+    native_browser_views::platform_mut(s, page)
 }
 
 pub(crate) fn close_active(s: &mut State, tx: &mut Tx) {
@@ -256,7 +258,7 @@ pub(crate) fn close_active(s: &mut State, tx: &mut Tx) {
 /// Closes the tab's page, keeping its history for a quick reopen.
 pub(super) fn close_page(s: &mut State, page: &PreviewKey) {
     s.preview.shown.remove(page);
-    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    #[cfg(not(target_arch = "wasm32"))]
     s.preview.parked.close_and_remove(page);
     cancel_session_proxy_flight(s, page);
     if let Some(entry) = s.preview.sessions.get_mut(page) {
@@ -331,7 +333,7 @@ pub(crate) fn on_tab_closed(s: &mut State, tab_key: &str) {
 }
 
 pub(crate) fn on_session_deleted(s: &mut State, session_id: &str, source: &ServerSource) {
-    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    #[cfg(not(target_arch = "wasm32"))]
     s.preview
         .native_browser_hold
         .forget_session(session_id, |held| source.matches(held));
@@ -350,7 +352,7 @@ pub(crate) fn on_catalogue_session_deleted(
     tab: &str,
     backend: &Backend,
 ) {
-    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    #[cfg(not(target_arch = "wasm32"))]
     s.preview
         .native_browser_hold
         .forget_session(session_id, |held| {
@@ -399,12 +401,13 @@ fn remove_page(s: &mut State, page: &PreviewKey) {
 }
 
 pub(crate) fn close_all(s: &mut State) {
-    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    #[cfg(not(target_arch = "wasm32"))]
     {
         s.preview.native_browser_bridge = None;
         s.preview.parked.clear();
-        detached::take(s);
     }
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    detached::take(s);
     s.preview.platform.close();
     s.preview.viewport_bounds = None;
     s.preview.shown.clear();

@@ -183,7 +183,7 @@ impl Site {
     }
 
     /// The relay grant stays the same when the view confirms a public link.
-    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn grant(&self) -> &str {
         &self.content
     }
@@ -231,7 +231,6 @@ impl Site {
     }
 
     /// Page output with every content address rewritten to the site's.
-    #[cfg(any(test, not(any(target_os = "android", target_os = "ios"))))]
     pub(super) fn text<'a>(&self, raw: &'a str) -> std::borrow::Cow<'a, str> {
         if raw.contains(&self.content) {
             raw.replace(&self.content, &self.origin).into()

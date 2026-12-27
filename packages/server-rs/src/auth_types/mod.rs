@@ -175,7 +175,7 @@ pub const REMOTE_CONTROL_DISABLED: &str = "Remote Control is disabled by the adm
 pub struct Principal(pub CancellationToken);
 
 /// Who may take a browser hold: a local view after the local listener's provenance checks, or
-/// a paired server, whose relayed Rune window serves the hold itself.
+/// a paired device (a phone, or a server relaying its Rune window) over HTTPS.
 #[derive(Clone, Copy)]
 pub(crate) struct BrowserHoldCaller {
     pub(crate) local: bool,
