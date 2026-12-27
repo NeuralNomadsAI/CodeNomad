@@ -21,12 +21,16 @@ function domTest(name: string, run: (page: Page) => Promise<void>, engine = chro
 for (const engine of [chromium, webkit]) {
   domTest(`WebKit reader on ${engine.name()}: only the prepared field receives the text`, async page => {
     await page.setContent(`<input aria-label="Name" value="old"><textarea aria-label="Note"></textarea>
-      <div role="textbox" aria-label="Draft" contenteditable>old</div><input aria-label="Secret" type="password">`)
+      <section tabindex="-1"><div role="textbox" aria-label="Draft" contenteditable>old</div></section>
+      <input aria-label="Secret" type="password"><aside></aside><iframe srcdoc="<input aria-label='Child'>"></iframe>`)
+    await page.locator("aside").evaluate(el => {
+      el.attachShadow({ mode: "open" }).innerHTML = `<div role="textbox" aria-label="Shadow" contenteditable>old</div>`
+    })
     const checkpoint = async () => {}
     let expectedDocument: string | undefined
-    let moveFocus = false
+    let beforeInsert: (() => Promise<unknown>) | undefined
     const driver = operationDriver("webkit", async operation => {
-      if (operation.op === "insert-text" && moveFocus) await page.focus("textarea")
+      if (operation.op === "insert-text") await beforeInsert?.()
       const reply = await page.evaluate(({ src, request }) => JSON.parse(new Function("request", src)(request)),
         { src: reader, request: JSON.stringify({ ...operation, expectedDocument }) })
       expectedDocument ??= reply.document
@@ -44,11 +48,20 @@ for (const engine of [chromium, webkit]) {
     assert.equal((await type("Name", " 漢🙂", false)).value, "café 漢🙂")
     assert.equal((await type("Note", "un\ndeux")).value, "un\ndeux")
     assert.equal((await type("Draft", "été")).value, "été")
+    assert.equal((await type("Shadow", "日")).value, "日")
+    assert.equal((await type("Child", "enfant")).value, "enfant")
     assert.equal((await type("Secret", "privé")).value, "•••••")
-    moveFocus = true
-    await assert.rejects(type("Name", "wrong field"), /unfocusable/)
+    beforeInsert = () => page.focus("section")
+    await assert.rejects(type("Draft", "wrong field"), /cannot take focus/)
+    assert.equal(await page.innerText("section"), "été")
+    beforeInsert = () => page.focus("textarea")
+    await assert.rejects(type("Name", "wrong field"), /cannot take focus/)
     assert.equal(await page.inputValue("textarea"), "un\ndeux")
     assert.equal(await page.inputValue("input:first-of-type"), "café 漢🙂")
+    beforeInsert = () => page.locator("textarea").evaluate(el => el.setAttribute("readonly", ""))
+    await assert.rejects(type("Note", "too late"), /read-only/)
+    beforeInsert = () => page.locator("input:first-of-type").evaluate(el => el.setAttribute("type", "checkbox"))
+    await assert.rejects(type("Name", "too late"), /not a text field/)
   }, engine)
 }
 

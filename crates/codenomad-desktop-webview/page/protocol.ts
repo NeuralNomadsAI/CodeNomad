@@ -51,7 +51,7 @@ export interface PageDriver {
   pointer(event: PointerInput): Promise<void>
   wheel(event: WheelInput): Promise<void>
   keyboard(event: KeyboardInput): Promise<void>
-  insertText(text: string, handle?: string): Promise<void>
+  insertText(text: string, target?: InputTarget): Promise<void>
   releaseHandles(): Promise<void>
   checkpoint(): Promise<void>
 }
@@ -125,7 +125,7 @@ function lostMutationReply(error: unknown): boolean {
       /^(?:Native request timed out: browser\.page\.send|(?:Native|WebView2) browser command timed out|Native parent is shutting down|Browser page (?:document changed; inspect again|lease is no longer current|response is too large))$/.test(error.message))
 }
 
-function pageError(ref: string, description: string): Error {
+export function pageError(ref: string, description: string): Error {
   const [code, detail = ""] = /codenomad:([a-z-]+)(?::(.*))?/.exec(description.split("\n", 1)[0])?.slice(1) ?? []
   const quoted = JSON.stringify(detail.slice(0, VALUE_LIMIT))
   switch (code) {
@@ -138,6 +138,7 @@ function pageError(ref: string, description: string): Error {
     case "single": return new Error(`${ref} takes exactly one value`)
     case "disabled": return new Error(`${ref} is disabled`)
     case "readonly": return new Error(`${ref} is read-only`)
+    case "insert-refused": return new Error(`The page refused text input in ${ref}`)
     case "delete-refused": return new Error(`The page refused to delete the selection in ${ref}`)
     case "not-editable": return new Error(`${ref} is not a text field`)
     case "not-text": return new Error(`${ref} is not a text field; use click`)
@@ -158,7 +159,7 @@ async function sendInput(session: PageSession, kind: InputKind, params: Record<s
       case "pointer": return await session.driver.pointer(params as unknown as PointerInput)
       case "wheel": return await session.driver.wheel(params as unknown as WheelInput)
       case "keyboard": return await session.driver.keyboard(params as unknown as KeyboardInput)
-      case "insert-text": return await session.driver.insertText(params.text as string, target?.handle)
+      case "insert-text": return await session.driver.insertText(params.text as string, target)
     }
   } finally {
     session.inputTarget = undefined
