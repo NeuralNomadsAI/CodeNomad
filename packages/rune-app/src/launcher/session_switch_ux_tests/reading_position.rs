@@ -33,9 +33,11 @@ pub(super) async fn pump_until(
 
 /// The conversation is read from the server, at its place, and that place is recorded.
 async fn settle(rt: &mut Runtime<State>, start: Instant, id: &str) {
-    // The fixture's first conversation is bound outside the launcher: it records nothing.
+    // The fixture's first conversation is bound outside the launcher: it records nothing until
+    // another one was opened, with a step back to it.
     let unrecorded = |s: &State| {
         id == "ses-a"
+            && !super::super::can_visit(s, true)
             && s.reader
                 .as_ref()
                 .is_some_and(|reader| reader.snapshot_scope.is_none())

@@ -30,11 +30,15 @@ impl Backend {
         }
     }
 
-    /// What the last read of this session proved of its history, while nothing outdated it.
+    /// What the session read which bound this backend proved of its history, while nothing
+    /// outdated it.
     pub fn read_proof(&self) -> Option<(HistoryFence, String)> {
-        let hub = self.client.sse_hub();
-        let ([location, history, transport, moved], stamp) =
-            hub.read_proof(&self.workspace, &self.session)?;
+        let proof = self.client.read_proof().filter(|proof| {
+            proof.workspace == self.workspace
+                && proof.session == self.session
+                && proof.directory == self.session_directory
+        })?;
+        let [location, history, transport, moved] = proof.asked;
         let fence = HistoryFence {
             backend: self.clone(),
             location,
@@ -43,8 +47,18 @@ impl Backend {
             moved,
             revoked: Arc::default(),
         };
-        fence.is_current().then_some((fence, stamp))
+        fence.is_current().then(|| (fence, proof.stamp.clone()))
     }
+}
+
+/// The history identity a session read gave for one conversation, and the revisions it was asked
+/// under.
+pub(crate) struct ReadProof {
+    workspace: String,
+    session: String,
+    directory: Option<String>,
+    asked: [u64; 4],
+    stamp: String,
 }
 
 #[derive(Clone)]
@@ -64,13 +78,15 @@ impl std::fmt::Debug for HistoryFence {
 }
 
 impl HistoryFence {
-    /// Keeps the history identity `stamp`, read under this fence, for `Backend::read_proof`.
-    pub(crate) fn keep_proof(&self, stamp: &str) {
-        let b = &self.backend;
-        let asked = [self.location, self.history, self.transport, self.moved];
-        b.client
-            .sse_hub()
-            .note_read_proof(&b.workspace, &b.session, asked, stamp);
+    /// Has `bound` carry the history identity `stamp`, read under this fence.
+    pub(crate) fn prove(&self, bound: &mut Backend, stamp: &str) {
+        bound.client.set_read_proof(ReadProof {
+            workspace: bound.workspace.clone(),
+            session: bound.session.clone(),
+            directory: bound.session_directory.clone(),
+            asked: [self.location, self.history, self.transport, self.moved],
+            stamp: stamp.to_owned(),
+        });
     }
 
     pub(crate) fn subscribe(&self) -> crate::Receiver<()> {

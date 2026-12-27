@@ -27,8 +27,6 @@ pub(super) struct LocationRevisions {
     undo: HashMap<(String, String), (u64, Option<String>)>,
     /// Orders reads, events and commands: what a read says yields to whatever came after it.
     undo_mark: u64,
-    /// The history identity each session read gave, and the revisions it was asked under.
-    proofs: HashMap<(String, String), ([u64; 4], String)>,
 }
 
 impl LocationRevisions {
@@ -84,27 +82,6 @@ impl Hub {
         rev.undo
             .get(&(workspace.into(), session.into()))
             .and_then(|(_, boundary)| boundary.clone())
-    }
-
-    pub(crate) fn note_read_proof(
-        &self,
-        workspace: &str,
-        session: &str,
-        asked: [u64; 4],
-        stamp: &str,
-    ) {
-        let mut rev = self.location_revisions.lock().unwrap();
-        // Asked for as soon as the read binds: an older one is not missed.
-        if rev.proofs.len() >= MAX_TRACKED_LOCATIONS {
-            rev.proofs.clear();
-        }
-        let key = (workspace.to_owned(), session.to_owned());
-        rev.proofs.insert(key, (asked, stamp.to_owned()));
-    }
-
-    pub(crate) fn read_proof(&self, workspace: &str, session: &str) -> Option<([u64; 4], String)> {
-        let rev = self.location_revisions.lock().unwrap();
-        rev.proofs.get(&(workspace.into(), session.into())).cloned()
     }
 
     pub(super) fn note_undo_event(&self, data: &str) {

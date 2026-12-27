@@ -426,6 +426,7 @@ fn bind_at(
             if let Some(reader) = &mut s.reader
                 && reader.snapshot_scope.is_none()
                 && let Some(project) = s.screen.launcher().and_then(|l| l.project.as_ref())
+                && project.id == bound_for_tail.workspace
                 && let Some((fence, stamp)) = bound_for_tail.read_proof()
                 && let Some(scope) =
                     crate::session_snapshot::Scope::new(&bound_for_tail, &project.path, &stamp)

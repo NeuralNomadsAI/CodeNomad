@@ -117,6 +117,8 @@ pub struct Http(
     Arc<CapabilityState>,
     Arc<crate::stream::Hub>,
     Option<Arc<RelayAuthority>>,
+    // Of the session read which bound the backend holding this: each clone has its own.
+    Option<Arc<crate::backend::ReadProof>>,
 );
 
 /// Origin of an already observed result. A queued event can keep this identity
@@ -204,6 +206,14 @@ impl Http {
             local_origin,
         }));
         relay
+    }
+
+    pub(crate) fn set_read_proof(&mut self, proof: crate::backend::ReadProof) {
+        self.9 = Some(Arc::new(proof));
+    }
+
+    pub(crate) fn read_proof(&self) -> Option<&crate::backend::ReadProof> {
+        self.9.as_deref()
     }
 
     #[cfg(not(target_arch = "wasm32"))]
