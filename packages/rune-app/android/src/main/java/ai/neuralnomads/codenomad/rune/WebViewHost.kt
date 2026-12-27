@@ -103,7 +103,7 @@ internal class WebViewHost(
     fun tryGoBack(): Boolean {
         if (destroyed || container.visibility != View.VISIBLE) return false
         val view = slots.values.firstNotNullOfOrNull { slot ->
-            slot.view?.takeIf { it.visibility == View.VISIBLE }
+            slot.view?.takeIf { it.visibility == View.VISIBLE && it !is OfflineHtmlView }
         } ?: return false
         if (view.canGoBack()) {
             view.goBack()
@@ -173,16 +173,39 @@ internal class WebViewHost(
                 return@runOnUi
             }
 
-            slot.view = view
-            val lp = FrameLayout.LayoutParams(1, 1).apply {
-                gravity = Gravity.TOP or Gravity.START
-            }
-            view.visibility = View.GONE
-            container.addView(view, lp)
-
+            attach(slot, view)
             slot.cookieManager?.let { seedSidecarCookies(slot, it, cookieFields) }
             view.loadUrl(initialUrl)
             emitEvent(generation, EVENT_READY, "", false, false, false)
+        }
+    }
+
+    private fun attach(slot: WebViewSlot, view: WebView) {
+        slot.view = view
+        view.visibility = View.GONE
+        container.addView(view, FrameLayout.LayoutParams(1, 1, Gravity.TOP or Gravity.START))
+    }
+
+    @Suppress("unused")
+    fun loadHtml(generation: Long, html: String) {
+        runOnUi {
+            if (destroyed) return@runOnUi
+            val slot = slots.getOrPut(generation) { WebViewSlot(generation, true, null, null, null) }
+            try {
+                val view = slot.view ?: OfflineHtmlView(activity) {
+                    if (live(generation) === slot) {
+                        emitEvent(generation, EVENT_NAVIGATION_BLOCKED, "", false, false, false)
+                    }
+                }.also {
+                    it.webChromeClient = PreviewChrome(generation)
+                    attach(slot, it)
+                    emitEvent(generation, EVENT_READY, "", false, false, false)
+                }
+                (view as OfflineHtmlView).showDocument(html)
+            } catch (_: Throwable) {
+                destroyLocked(generation)
+                emitEvent(generation, EVENT_INIT_FAILED, "", false, false, false)
+            }
         }
     }
 
@@ -859,6 +882,7 @@ internal class WebViewHost(
         private const val EVENT_HISTORY_CHANGED = 6
         private const val EVENT_NEW_WINDOW_REQUESTED = 7
         private const val EVENT_TITLE_CHANGED = 8
+        private const val EVENT_NAVIGATION_BLOCKED = 9
 
         private fun containsControlOrSemicolon(value: String): Boolean {
             for (ch in value) {

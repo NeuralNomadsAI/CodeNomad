@@ -29,6 +29,12 @@ the next queued run replaces the pending one. Check the commit of the run
 that reached the simulator. On `rune/ios-**`, a new run on the same branch
 can also cancel the active one.
 
+The [connected journey](../scripts/rune/ios-sim-e2e.mjs) restores a project
+file and [switches between HTML and source](../scripts/rune/mobile-html.mjs).
+If the reader is present but looks empty, compare `html-source.png` with
+`html-rendered.png` in the `rune-ios` artifact. The native page draws above
+the application canvas. Check the simulator capture for “Script ran”.
+
 ## A native job stops during restoration
 
 Check the [headless job](../.github/workflows/rune-native.yml) annotation

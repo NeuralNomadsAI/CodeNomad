@@ -253,7 +253,7 @@ Stage, unstage and commit settlement invalidate shared Changes, History and
 Files data. A local Git preview refresh or action UI update requires the
 original checkout and tree epoch (`packages/rune-app/src/git/settle.rs`).
 
-Desktop and web HTML previews put the document in an `allow-scripts`-only
+HTML previews on all six clients put the document in an `allow-scripts`-only
 sandbox inside a `frame-src 'none'` harness. The sandbox blocks modal
 dialogs, popups and downloads. The offline CSP allows inline scripts and
 blocks `eval`. Fragment links scroll within the document; the preview
@@ -261,6 +261,15 @@ blocks network loads, forms and nested frames.
 Rune returns to source when the native WebView blocks navigation or the web
 preview reports a leaving notification matching the mounted frame's nonce.
 Preserve the isolation in `packages/rune-app/src/files/html_preview/`.
+
+The reader renders the current source draft. It owns a separate native view,
+so changing the file cannot navigate a conversation's page. Android loads
+the HTML without a base URL in [OfflineHtmlView](../packages/rune-app/android/src/main/java/ai/neuralnomads/codenomad/rune/OfflineHtmlView.kt).
+Both Apple clients use a nonpersistent `WKWebsiteDataStore`. The reader
+applies interface zoom before converting to the [mobile view's coordinates](../packages/rune-app/src/preview/mobile.rs).
+Check a fragment link and an external link, then cover the reader with a
+menu and switch back to source. Only the fragment moves, the menu stays
+accessible and the unsaved text survives.
 
 Source saves use the pre-`PUT` check in
 [Saving a source file](#saving-a-source-file). Explicit **Refresh** of a dirty

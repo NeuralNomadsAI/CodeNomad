@@ -12,6 +12,25 @@ use codenomad_desktop_webview::{
 use rune::WindowHandle;
 use std::path::PathBuf;
 
+#[cfg(target_os = "android")]
+pub(crate) const PARENT: ParentWindow = ParentWindow::Android;
+#[cfg(target_os = "ios")]
+pub(crate) const PARENT: ParentWindow = ParentWindow::UiKit;
+
+/// Android lays out physical pixels. UIKit converts the bounds back to points.
+pub(crate) fn view_scale(window: Option<&WindowHandle>) -> f64 {
+    #[cfg(target_os = "android")]
+    if let Some(scale) =
+        codenomad_desktop_webview::android_density().filter(|s| s.is_finite() && *s > 0.0)
+    {
+        return scale;
+    }
+    window
+        .map(rune_theme_codenomad::web_preview::display_scale)
+        .filter(|s| s.is_finite() && *s > 0.0)
+        .unwrap_or(1.0)
+}
+
 #[derive(Default)]
 pub(super) struct PlatformHost {
     embedded: EmbeddedHost,
@@ -63,9 +82,9 @@ impl PlatformHost {
         }
         self.close();
         #[cfg(target_os = "android")]
-        let (parent, store) = (ParentWindow::Android, [0u8; 16]);
+        let store = [0u8; 16];
         #[cfg(target_os = "ios")]
-        let (parent, store) = {
+        let store = {
             codenomad_desktop_webview::set_dialog_labels(
                 crate::strings::t("alertDialog.actions.ok"),
                 crate::strings::t("alertDialog.actions.cancel"),
@@ -75,10 +94,10 @@ impl PlatformHost {
                 codenomad_desktop_webview::DEFAULT_PROFILE_KEY,
                 "",
             );
-            (ParentWindow::UiKit, identity.identifier(key.0.domain()))
+            identity.identifier(key.0.domain())
         };
         let config = create_config(
-            parent,
+            PARENT,
             key.0,
             PathBuf::new(),
             store,
@@ -125,13 +144,7 @@ impl PlatformHost {
 
     /// Reading and captures need a nonzero viewport even before Rune measures one.
     pub(super) fn ensure_hidden_bounds(&mut self, preset: Preset) {
-        // Android bounds are physical pixels, iOS points at scale 1.
-        #[cfg(target_os = "android")]
-        let scale = codenomad_desktop_webview::android_density()
-            .filter(|s| s.is_finite() && *s > 0.0)
-            .unwrap_or(1.0);
-        #[cfg(target_os = "ios")]
-        let scale = 1.0;
+        let scale = view_scale(None);
         if !self.has_bounds
             && !self.document.geometry_held()
             && let Some(view) = &mut self.embedded.view
@@ -164,15 +177,7 @@ impl PlatformHost {
         if self.document.geometry_held() {
             return;
         }
-        #[cfg(target_os = "android")]
-        let density = codenomad_desktop_webview::android_density();
-        #[cfg(target_os = "ios")]
-        let density = None::<f64>;
-        let scale = density
-            .filter(|s| s.is_finite() && *s > 0.0)
-            .or_else(|| window.map(rune_theme_codenomad::web_preview::display_scale))
-            .filter(|s| s.is_finite() && *s > 0.0)
-            .unwrap_or(1.0);
+        let scale = view_scale(window);
         if let Some(rect) = logical_rect
             && let Some(bounds) = Bounds::from_logical(rect, scale)
         {

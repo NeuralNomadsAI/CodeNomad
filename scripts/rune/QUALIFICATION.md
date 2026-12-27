@@ -30,6 +30,12 @@ GDK_BACKEND=x11 LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a dbus-run-session -- cargo +1
 
 Le titre émis par [la page](../../crates/codenomad-desktop-webview/examples/webkit-input/page.html) donne les compteurs d’événements, la position de la liste et celle du document.
 
+## Lecteur HTML sur téléphone
+
+Le [parcours iOS](ios-sim-e2e.mjs) rouvre `offline.html` dans le projet jumelé et utilise l’inspecteur de la seule application d’essai, sur un port local attribué au lancement. Le [scénario commun](mobile-html.mjs) passe du rendu à la source puis revient au rendu. Comparer les [captures du simulateur](../../dev-docs/TEST_CONVENTIONS.md#an-ios-run-ends-before-the-simulator-tests) : le texte « Script ran » doit apparaître dans la page.
+
+Sur un émulateur Android isolé, lancer l’APK de débogage avec l’extra `dev.rune.INSPECT_SOCKET` réglé sur `localabstract:<nom unique>`. Ouvrir un fichier HTML du projet dans Fichiers. Passer à `exerciseHtmlReader` le port attribué par `adb forward tcp:0 localabstract:<nom unique>` et une fonction qui enregistre `adb exec-out screencap -p` sous le nom reçu. Retirer cette redirection après l’essai.
+
 ## Autres contrôles natifs
 
 Sous Windows, `cargo run --locked -p codenomad-rune-app --features test-support --example automation-hidden` crée une fenêtre native cachée, la rend iconique sans l’afficher et vérifie son inspection, un clic, le refus d’un menu système et le décodage du PNG avec zéro image présentée et sans activation.

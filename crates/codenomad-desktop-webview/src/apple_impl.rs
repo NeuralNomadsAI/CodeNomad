@@ -28,7 +28,6 @@ use delegate::RuneWebViewDelegate;
 pub(crate) use ios::set_dialog_labels;
 use objc2::rc::Retained;
 use objc2_core_foundation::CGRect;
-#[cfg(target_os = "macos")]
 use objc2_foundation::NSString;
 #[cfg(target_os = "macos")]
 use objc2_web_kit::WKWebView;
@@ -132,7 +131,6 @@ pub(crate) struct PlatformWebView {
 }
 
 impl PlatformWebView {
-    #[cfg(target_os = "macos")]
     pub(crate) fn load_html(&mut self, html: &str) -> Result<(), WebViewError> {
         let Some(webview) = self.webview.clone() else {
             return Ok(());
@@ -151,7 +149,9 @@ impl PlatformWebView {
         }
         // SAFETY: `webview` is a live main-thread `WKWebView`.
         unsafe {
-            let _ = webview.loadHTMLString_baseURL(&NSString::from_str(html), None);
+            webview
+                .loadHTMLString_baseURL(&NSString::from_str(html), None)
+                .ok_or(WebViewError::NavigationFailed)?;
         }
         Ok(())
     }

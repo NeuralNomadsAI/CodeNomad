@@ -33,6 +33,7 @@ struct JniHost {
     obj: jobject,
     open: jmethodID,
     navigate: jmethodID,
+    load_html: jmethodID,
     set_bounds: jmethodID,
     set_visible: jmethodID,
     go_back: jmethodID,

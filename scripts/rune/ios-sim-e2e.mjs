@@ -6,6 +6,7 @@
 //      state storage (`state/state.lock`), plus connected launcher screenshots.
 //   3. Restored workspace tab & `ses_short` transcript over TLS-pinned HTTPS, verified against
 //      synthetic OpenCode request logs plus connected chat screenshots (light & dark).
+//   4. Restored HTML reader, source and rendered document.
 import assert from 'node:assert/strict'
 import {execFileSync, spawn} from 'node:child_process'
 import {createHash, randomUUID} from 'node:crypto'
@@ -21,6 +22,7 @@ import {authorizeFixtureEndpoint} from '../native-fixture-proof.mjs'
 import {createFixtureRoot} from '../native-fixture-root.mjs'
 import {privateEnvironment} from '../../packages/rune-app/fixtures/private-profile.mjs'
 import {syntheticOpenCode} from '../../packages/rune-app/fixtures/synthetic-opencode.mjs'
+import {exerciseHtmlReader} from './mobile-html.mjs'
 
 const UDID = process.env.UDID
 const BUNDLE_ID = process.env.BUNDLE_ID || 'ai.neuralnomads.codenomad'
@@ -73,12 +75,12 @@ function isAlive(pid) {
   }
 }
 
-function launchApp(tag) {
+function launchApp(tag, env = {}) {
   const stdoutPath = path.join(SHOTS_DIR, `${tag}-stdout.txt`)
   const stderrPath = path.join(SHOTS_DIR, `${tag}-stderr.txt`)
   const out = simctl(
     ['launch', `--stdout=${stdoutPath}`, `--stderr=${stderrPath}`, UDID, BUNDLE_ID],
-    {env: {...process.env, SIMCTL_CHILD_RUST_BACKTRACE: '1'}},
+    {env: {...process.env, SIMCTL_CHILD_RUST_BACKTRACE: '1', ...env}},
   ).trim()
   const match = out.match(/:\s*(\d+)\s*$/)
   assert(match, `Unexpected simctl launch output: ${out}`)
@@ -500,7 +502,7 @@ try {
   // Stage 3: Restore saved workspace tab + `ses_short` transcript over TLS-pinned HTTPS.
   await mkdir(stateDir, {recursive: true})
   const beforeRequests = (await readFile(fixture.requestsLog, 'utf8').catch(() => '')).length
-  await writeFile(
+  const saveWorkspace = viewState => writeFile(
     path.join(stateDir, 'state.json'),
     JSON.stringify({
       version: 1,
@@ -517,6 +519,7 @@ try {
             workspaceId: fixture.workspaceId,
             activeSessionId: 'ses_short',
             drafts: {},
+            viewState,
           },
         ],
         activeTabIndex: 0,
@@ -524,6 +527,7 @@ try {
     }),
     {mode: 0o600},
   )
+  await saveWorkspace()
   simctl(['ui', UDID, 'appearance', 'light'])
   const chat = launchApp('connected-chat')
   activePid = chat.pid
@@ -541,6 +545,21 @@ try {
   await capture(chat.pid, chatDarkPath, [chatLightPath, connDarkPath])
   assert(isAlive(chat.pid), 'Connected chat app exited after dark capture')
   await terminateApp(chat.pid)
+  activePid = null
+
+  const file = 'offline.html'
+  await writeFile(path.join(fixture.project, file),
+    '<h1>Offline document</h1><p id="status">Waiting</p><script>document.getElementById("status").textContent="Script ran"</script>')
+  await saveWorkspace({version: 1, openFile: {directory: fixture.project, path: file}})
+  const reader = launchApp('offline-reader', {SIMCTL_CHILD_RUNE_INSPECT_SOCKET: '127.0.0.1:0'})
+  activePid = reader.pid
+  const port = await pollUntil('iOS reader inspector', 35000, async () => {
+    assert(isAlive(reader.pid), 'Reader exited before starting inspection')
+    const log = await readFile(reader.stderrPath, 'utf8')
+    return Number(log.match(/iOS inspect socket listening on tcp:\/\/127\.0\.0\.1:(\d+)/)?.[1])
+  })
+  await exerciseHtmlReader(port, name => capture(reader.pid, path.join(SHOTS_DIR, `${name}.png`)))
+  await terminateApp(reader.pid)
   activePid = null
   console.log('[ios-e2e] all stages passed')
 } catch (err) {

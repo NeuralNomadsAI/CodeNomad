@@ -142,11 +142,7 @@ pub(super) fn content(s: &State, attach: super::AttachHooks) -> El {
             },
             Kind::Text(format) => {
                 let text = ui.document.edit().text.as_str();
-                let previewable = match format {
-                    Format::Source => false,
-                    Format::Html => html_preview::supported(),
-                    Format::Markdown | Format::Mermaid => true,
-                };
+                let previewable = format != Format::Source;
                 if previewable {
                     actions.push(reader_action(
                         s,

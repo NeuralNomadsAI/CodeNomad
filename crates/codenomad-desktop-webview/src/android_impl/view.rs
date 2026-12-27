@@ -66,6 +66,21 @@ impl PlatformWebView {
             slots.insert(generation, slot);
         }
 
+        let view = Self {
+            generation,
+            kind: config.kind,
+            last_bounds: None,
+            last_visible: Some(false),
+            closed: false,
+            requests: Cell::new(0),
+            pending: RefCell::default(),
+            history: Rc::default(),
+        };
+        // The offline reader attaches its own WebView on the first load_html.
+        if view.kind == ViewKind::OfflineHtml {
+            return Ok(view);
+        }
+
         let (allowed_origin, allowed_prefix) = match allowed_sidecar_scope {
             Some((o, p)) => (o, p),
             None => (String::new(), String::new()),
@@ -141,16 +156,7 @@ impl PlatformWebView {
             return Err(WebViewError::RuntimeInitFailed);
         }
 
-        Ok(Self {
-            generation,
-            kind: config.kind,
-            last_bounds: None,
-            last_visible: Some(false),
-            closed: false,
-            requests: Cell::new(0),
-            pending: RefCell::default(),
-            history: Rc::default(),
-        })
+        Ok(view)
     }
 
     pub(crate) fn set_bounds(&mut self, bounds: Bounds, _scale: f64) -> Result<(), WebViewError> {
@@ -235,25 +241,37 @@ impl PlatformWebView {
             }
             slot.current_origin = extract_origin(url);
         }
-        let ok = with_host_call(
-            |h| h.navigate,
-            |env, host_obj, method| unsafe {
-                let Some(url_str) = new_jstring(env, url) else {
-                    return false;
-                };
-                let Some(call_void) = (**env).CallVoidMethodA else {
-                    return false;
-                };
-                let args = [
-                    jvalue {
-                        j: self.generation as jlong,
-                    },
-                    jvalue { l: url_str.raw() },
-                ];
-                call_void(env, host_obj, method, args.as_ptr());
-                !jni_clear_exception(env)
-            },
-        )
+        self.call_string(|h| h.navigate, url)
+    }
+
+    pub(crate) fn load_html(&mut self, html: &str) -> Result<(), WebViewError> {
+        if self.closed || self.kind != ViewKind::OfflineHtml {
+            return Err(WebViewError::InvalidUrl);
+        }
+        self.call_string(|h| h.load_html, html)
+    }
+
+    fn call_string(
+        &self,
+        select: impl FnOnce(&JniHost) -> jmethodID,
+        text: &str,
+    ) -> Result<(), WebViewError> {
+        let ok = with_host_call(select, |env, host_obj, method| unsafe {
+            let Some(value) = new_jstring(env, text) else {
+                return false;
+            };
+            let Some(call_void) = (**env).CallVoidMethodA else {
+                return false;
+            };
+            let args = [
+                jvalue {
+                    j: self.generation as jlong,
+                },
+                jvalue { l: value.raw() },
+            ];
+            call_void(env, host_obj, method, args.as_ptr());
+            !jni_clear_exception(env)
+        })
         .unwrap_or(false);
         if ok {
             Ok(())
