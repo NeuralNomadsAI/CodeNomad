@@ -35,7 +35,7 @@ Dans l’application de bureau, avec les tailles mobiles, la page croit aussi av
 
 ### Détails et limites {#preview-details}
 
-- Dans l’aperçu d’un appareil jumelé, `localhost` désigne le serveur du projet, même avec une redirection de port. Les service workers y sont désactivés.
+- Pour un projet situé sur un autre serveur, `localhost` désigne ce serveur, même avec une redirection de port. Les service workers y sont désactivés.
 - Sur ordinateur, Android, iPhone et iPad, les sites publics s’ouvrent directement sur votre appareil. La barre d’adresse se met à jour quand vous changez de site.
 - Sur Android, iPhone et iPad, la fenêtre de connexion d’un site s’ouvre en plein écran, une à la fois, et peut répondre à la page. Fermez-la pour revenir. Les liens ordinaires vers un nouvel onglet restent dans l’aperçu.
 - Dans l’application de bureau, les aperçus partagent les connexions et le stockage des sites entre projets et conversations. Vous déconnecter d’un site dans l’un vous déconnecte dans les autres.

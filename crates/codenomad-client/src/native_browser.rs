@@ -249,7 +249,11 @@ mod tests {
     #[test]
     fn a_paired_server_keeps_https_through_a_loopback_forward() {
         let id = crate::http::random_uuid_v4().unwrap();
-        for base in ["https://127.0.0.1:9898/", "https://localhost:9898/"] {
+        for base in [
+            "https://127.0.0.1:9898/",
+            "https://localhost:9898/",
+            "https://[::1]:9898/",
+        ] {
             let paired = Backend::connect_with_device_cookie(base, "paired-device").unwrap();
             assert!(remote(&paired));
             assert_eq!(
