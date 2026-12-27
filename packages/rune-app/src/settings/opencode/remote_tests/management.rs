@@ -300,7 +300,7 @@ fn manages_remote_opencode_runtime_service_update_legacy_and_login_start_on_sele
                 wake: wake.clone(),
             },
             render_harness,
-            (920.0, 1100.0),
+            (920.0, 1600.0),
             rune::Env::new(false, 1.0),
         );
 
@@ -325,9 +325,9 @@ fn manages_remote_opencode_runtime_service_update_legacy_and_login_start_on_sele
         })
         .await;
 
-        // The log level and the executable belong to the local target.
-        assert!(rt.find("opencode-log-level-trigger").is_none());
-        assert!(rt.find("opencode-binary-path").is_none());
+        // The log level and the executable are the saved server's own.
+        assert!(rt.find("opencode-log-level-trigger").is_some());
+        assert!(rt.find("opencode-binary-other").is_some());
         // Remote updates must NEVER trigger local desktop update announcement!
         assert!(rt.state.shared.borrow().announced_update.is_none());
 

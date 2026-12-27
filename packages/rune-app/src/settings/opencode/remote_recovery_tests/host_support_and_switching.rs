@@ -238,12 +238,18 @@ fn preserves_selected_remote_across_host_support_reprobe_and_transport_loss() {
         );
 
         // Release held re-probe and verify it settles cleanly without re-admitting.
-        let admits_before = requests
-            .lock()
-            .unwrap()
-            .iter()
-            .filter(|r| r.path == "/api/backends/a/api/meta")
-            .count();
+        let admits = || {
+            requests
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|r| {
+                    r.path == "/api/backends/a/api/meta"
+                        && r.authority.as_deref() == Some("bootstrap")
+                })
+                .count()
+        };
+        let admits_before = admits();
         hold_second_meta.store(false, Ordering::SeqCst);
         let _ = release_meta_tx.try_send(());
         let deadline = Instant::now() + Duration::from_secs(4);
@@ -260,12 +266,7 @@ fn preserves_selected_remote_across_host_support_reprobe_and_transport_loss() {
         }
         assert_eq!(rt.state.status.remote.selected_id(), Some("a"));
         assert_eq!(
-            requests
-                .lock()
-                .unwrap()
-                .iter()
-                .filter(|r| r.path == "/api/backends/a/api/meta")
-                .count(),
+            admits(),
             admits_before,
             "passive HostSupport re-probe must not trigger redundant remote admission"
         );

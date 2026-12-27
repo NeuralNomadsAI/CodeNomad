@@ -10,6 +10,8 @@ mod navigation_and_drafts;
 mod persistence_and_drain;
 #[cfg(not(target_arch = "wasm32"))]
 mod remote_and_sidecars;
+#[cfg(not(target_arch = "wasm32"))]
+mod websearch_key;
 
 pub(super) fn inline_runtime(size: (f32, f32)) -> Runtime<State> {
     let mut state = crate::init();

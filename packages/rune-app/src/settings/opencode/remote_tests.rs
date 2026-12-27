@@ -7,6 +7,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 mod admission_and_cancellation;
 mod audit_prefs;
 mod management;
+mod preferences;
 
 #[derive(Clone, Debug)]
 pub(super) struct RecordedRequest {
@@ -144,7 +145,7 @@ pub(super) fn render_harness(h: &Harness, cx: &mut rune::Cx<Harness>) -> rune::E
                 |h: &mut Harness| &mut h.status,
             );
             let mut body = col().full_width().children(selector);
-            if h.status.is_local() {
+            if let Some(owner) = h.status.owner(&h.shared) {
                 let logs_action = logs_action_view(
                     &h.status,
                     &prefs,
@@ -169,8 +170,8 @@ pub(super) fn render_harness(h: &Harness, cx: &mut rune::Cx<Harness>) -> rune::E
                     ))
                     .child(executable_view(
                         &h.status,
-                        &prefs,
-                        &h.shared,
+                        &owner.borrow(),
+                        owner,
                         Some(h.wake.clone()),
                         |h: &mut Harness| &mut h.status,
                     ))
@@ -181,43 +182,12 @@ pub(super) fn render_harness(h: &Harness, cx: &mut rune::Cx<Harness>) -> rune::E
                         Some(h.wake.clone()),
                         |h: &mut Harness| &mut h.status,
                     ))
-                    .child(h.logging.view(
-                        &h.shared,
-                        &mut layers,
-                        logs_action,
-                        |h: &mut Harness| &mut h.logging,
-                    ));
-            } else if h.status.remote_ready() {
-                let logs_action = logs_action_view(
-                    &h.status,
-                    &prefs,
-                    &h.shared,
-                    Some(h.wake.clone()),
-                    &mut layers,
-                    |h: &mut Harness| &mut h.status,
-                );
-                body = body
-                    .child(view(
-                        &h.status,
-                        &prefs,
-                        |h: &mut Harness| {
-                            let mut prefs = h.shared.borrow_mut();
-                            h.status.start(&mut prefs, Some(h.wake.clone()));
-                        },
-                        |h: &mut Harness| {
-                            let mut prefs = h.shared.borrow_mut();
-                            h.status.read(&mut prefs, Some(&h.wake), Some(true));
-                        },
-                        |h: &mut Harness| &mut h.status,
-                    ))
-                    .child(login_start_view(
-                        &h.status,
-                        &prefs,
-                        &h.shared,
-                        Some(h.wake.clone()),
-                        |h: &mut Harness| &mut h.status,
-                    ))
-                    .child(rune_theme_codenomad::settings::card(logs_action));
+                    .child(
+                        h.logging
+                            .view(owner, &mut layers, logs_action, |h: &mut Harness| {
+                                &mut h.logging
+                            }),
+                    );
             } else {
                 body = body.child(remote_status_view(&h.status, &prefs, |h: &mut Harness| {
                     &mut h.status

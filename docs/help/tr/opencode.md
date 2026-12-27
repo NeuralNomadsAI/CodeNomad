@@ -34,7 +34,7 @@ Başka bir kurulumu kullanmak için **OpenCode İkili Dosyası** altındaki **Ba
 
 Kaydettiğiniz bir ayar veya kurduğunuz bir eklenti görünmüyorsa yeniden yükleyin. **OpenCode hizmetini yeniden başlat** ve **OpenCode yapılandırmasını yeniden yükle** tıklar tıklamaz başlar.
 
-Kayıtlı bir sunucunun OpenCode'unu buradan yönetmek için **Sunucu** alanında onu seçin. Yürütülebilir dosyasını veya log düzeyini değiştirmek için CodeNomad'ı o bilgisayarda açın.
+Kayıtlı bir sunucunun OpenCode'unu buradan yönetmek için **Sunucu** alanında onu seçin.
 
 ## Gerekli, önerilen ve doğrulanmamış sürümler {#versions}
 

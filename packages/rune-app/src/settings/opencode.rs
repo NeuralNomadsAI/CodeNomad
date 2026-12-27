@@ -64,6 +64,18 @@ struct ServiceFlight {
     reply: Receiver<StatusReply>,
 }
 
+/// The admitted server's preferences, left again once the page drops them.
+struct Bound {
+    profile: String,
+    prefs: Rc<RefCell<Preferences>>,
+}
+
+impl Drop for Bound {
+    fn drop(&mut self) {
+        self.prefs.borrow_mut().leave_server();
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Status {
     value: Option<OpenCodeStatus>,
@@ -87,6 +99,7 @@ pub(super) struct Status {
     login_start: login_start::State,
     logs: logs::State,
     remote: remote::State,
+    bound: Option<Bound>,
 }
 
 impl Status {
@@ -124,8 +137,25 @@ impl Status {
         self.remote.is_local()
     }
 
-    pub(super) fn remote_ready(&self) -> bool {
-        self.remote.ready()
+    /// Whose executable and log level the page shows: this computer's, or the selected server's.
+    /// `None` until that server's preferences are bound.
+    pub(super) fn owner<'a>(
+        &'a self,
+        home: &'a Rc<RefCell<Preferences>>,
+    ) -> Option<&'a Rc<RefCell<Preferences>>> {
+        if self.is_local() {
+            return Some(home);
+        }
+        let profile = self.remote.profile().filter(|_| self.remote.ready())?;
+        self.bound
+            .as_ref()
+            .filter(|bound| bound.profile == profile.id)
+            .map(|bound| &bound.prefs)
+    }
+
+    /// Changes when the page moves to another server's preferences.
+    pub(super) fn destination(&self) -> Option<*const RefCell<Preferences>> {
+        self.bound.as_ref().map(|bound| Rc::as_ptr(&bound.prefs))
     }
 
     #[cfg(any(target_arch = "wasm32", mobile, test))]
@@ -156,12 +186,9 @@ impl Status {
         self.details_open = false;
         self.troubleshooting_open = false;
         self.login_start = login_start::State::default();
-        if self.is_local() {
-            self.executable = executable::State::default();
-            self.logs = logs::State::default();
-        } else {
-            self.logs.close();
-        }
+        // No draft, validation or log ever crosses from one server to another.
+        self.executable = executable::State::default();
+        self.logs = logs::State::default();
         #[cfg(mobile)]
         {
             self.service_unconfirmed = service_unconfirmed;
@@ -316,7 +343,7 @@ pub(super) fn executable_view<S: 'static>(
             prefs,
             shared,
             status.value.as_ref(),
-            status.service_flight.is_some(),
+            status.service_flight.is_some() || status.active_install(prefs).busy(),
             wake,
             access,
         )
