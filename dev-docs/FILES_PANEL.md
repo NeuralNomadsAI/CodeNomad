@@ -236,8 +236,8 @@ The [native transfer](../packages/rune-app/src/platform/file_copy.rs) uses
 existing download with the same name and hands the copy to the system. On Web,
 [check the response](../packages/rune-app/src/platform/web_attachment.rs) before
 offering the browser a download: WebKit can save an error response as a file.
-When the server has no media route (501), the copy uses the same workspace
-or host read as the document reader, including its 5 MiB limit.
+On 501 or 404 the copy uses the same workspace or host read as the document
+reader, including its 5 MiB limit. A missing file can trigger both reads.
 Test a file larger than 5 MiB, switch tabs during the transfer and verify that
 the departed tab never opens a file.
 

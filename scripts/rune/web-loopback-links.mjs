@@ -51,11 +51,13 @@ try{
     await page.goto(`${origin}/?locale=en&scene=transcript-loopback`,{waitUntil:'domcontentloaded'})
     await page.waitForFunction(()=>globalThis.__codenomadRuneBoot?.state==='ready')
     const history=page.locator('[data-rune-a11y]')
+    const ipv6Url='https://[::1]:8123/view?a=1#top'
+    // Alternate distant links so two quick taps cannot select a word.
     const cases=[
-        ['IPv4','http://127.0.0.1:8123/view?a=1#top'],
-        ['IPv6','https://[::1]:8123/view?a=1#top'],
-        ['Name','http://localhost:8123/view?a=1#top'],
+        ['IPv6',ipv6Url],
         ['http://localhost:8123/bare','http://localhost:8123/bare'],
+        ['IPv4','http://127.0.0.1:8123/view?a=1#top'],
+        ['Name','http://localhost:8123/view?a=1#top'],
     ]
     for(const [name,target] of cases){
         const link=history.getByRole('link',{name,exact:true})
@@ -102,15 +104,15 @@ try{
     }
     const ipv6=history.getByRole('link',{name:'IPv6',exact:true})
     await choose(ipv6,'Copy link')
-    await page.waitForFunction(expected=>navigator.clipboard.readText().then(value=>value===expected),cases[1][1])
+    await page.waitForFunction(expected=>navigator.clipboard.readText().then(value=>value===expected),ipv6Url)
     assert.equal(destinations.length,cases.length,'Copy does not open the destination')
     const [fromMenu]=await Promise.all([
         page.waitForEvent('popup'),
         choose(ipv6,'Open in browser'),
     ])
-    await fromMenu.waitForURL(cases[1][1])
+    await fromMenu.waitForURL(ipv6Url)
     await fromMenu.close()
-    assert.deepEqual(destinations,[...cases.map(([,target])=>requestUrl(target)),requestUrl(cases[1][1])])
+    assert.deepEqual(destinations,[...cases.map(([,target])=>requestUrl(target)),requestUrl(ipv6Url)])
     await choose(ordinary,'Copy link',true)
     await page.waitForFunction(expected=>navigator.clipboard.readText().then(value=>value===expected),'https://127.0.0.1.example.org/')
     assert.equal(destinations.length,cases.length+1,'Copy on ordinary link does not open the destination')
@@ -119,7 +121,7 @@ try{
     await page.goto(`${localOrigin}/?locale=en&scene=transcript-loopback`,{waitUntil:'domcontentloaded'})
     await page.waitForFunction(()=>globalThis.__codenomadRuneBoot?.state==='ready')
     await choose(history.getByRole('link',{name:'IPv6',exact:true}),'Copy link')
-    await page.waitForFunction(expected=>navigator.clipboard.readText().then(value=>value===expected),cases[1][1])
+    await page.waitForFunction(expected=>navigator.clipboard.readText().then(value=>value===expected),ipv6Url)
     assert.deepEqual(refused,[])
     console.log(JSON.stringify({mobile:true,destinations,output}))
 }finally{
