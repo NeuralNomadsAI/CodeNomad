@@ -63,7 +63,14 @@ fn op(view: &EmbeddedWebView, step: PageOp, token: Option<&str>) -> Value {
     reply
 }
 
-fn first_edit(view: &EmbeddedWebView, tree: &Value, token: &str) {
+fn edit(
+    view: &EmbeddedWebView,
+    tree: &Value,
+    token: &str,
+    clear: bool,
+    text: &str,
+    expected: &str,
+) {
     let node = tree["nodes"]
         .as_array()
         .unwrap()
@@ -85,15 +92,19 @@ fn first_edit(view: &EmbeddedWebView, tree: &Value, token: &str) {
         })
     };
     assert_eq!(
-        call("prepare", vec![PageArg::Bool(true)])["value"],
+        call("prepare", vec![PageArg::Bool(clear)])["value"],
         "insert"
     );
-    let result = step(PageOp::InsertText {
-        handle: handle.clone(),
-        text: "été".into(),
-    });
+    let result = if text.is_empty() {
+        call("delete-selection", vec![])
+    } else {
+        step(PageOp::InsertText {
+            handle: handle.clone(),
+            text: text.into(),
+        })
+    };
     assert!(result["exception"].is_null(), "{result}");
-    assert_eq!(call("read-value", vec![])["value"], "été");
+    assert_eq!(call("read-value", vec![])["value"], expected);
 }
 
 pub(super) fn exercise(parent: ParentWindow, check_focus: impl Fn()) {
@@ -129,7 +140,11 @@ pub(super) fn exercise(parent: ParentWindow, check_focus: impl Fn()) {
     });
     let proof = op(&view, PageOp::Tree, None);
     let token = proof["document"].as_str().unwrap();
-    first_edit(&view, &proof["result"], token);
+    edit(&view, &proof["result"], token, true, "été", "été");
+    check_focus();
+    view.set_visible(false);
+    edit(&view, &proof["result"], token, false, " 42", "été 42");
+    edit(&view, &proof["result"], token, true, "", "");
     check_focus();
     for (index, visible) in [false, false, true, true].into_iter().enumerate() {
         eprintln!("visible={visible}: zoom, hover, click and wheel");

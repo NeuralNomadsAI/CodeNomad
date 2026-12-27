@@ -277,8 +277,8 @@ function semanticTree(state: State,index: State["nodes"]): SemanticNode[] {
   return nodes
 }
 
-// `prepare` selected the text. A blur or a frame swap can move input elsewhere before insertion.
-function insertText(state: State, handle: string | undefined, text: string) {
+// A blur, field replacement or frame swap can move input elsewhere after `prepare`.
+function editText(state: State, prepared: State["prepared"], handle: string | undefined, text?: string) {
   const node = handle && fromHandle(state, handle)
   if (!node || node.nodeType !== 1) return { exception: "codenomad:gone" }
   const field = node as HTMLElement
@@ -288,10 +288,26 @@ function insertText(state: State, handle: string | undefined, text: string) {
   if (field instanceof doc.defaultView!.HTMLInputElement && (NOT_TEXT.includes(field.type) || VALUE_TYPES.includes(field.type)))
     return { exception: "codenomad:not-text" }
   if (field.matches("input[readonly],textarea[readonly]")) return { exception: "codenomad:readonly" }
-  if (!field.matches("input,textarea")) {
-    if (!field.isContentEditable || !(active instanceof doc.defaultView!.HTMLElement)
-        || !active.isContentEditable || !active.contains(field))
-      return { exception: "codenomad:unfocusable" }
+  const control = field instanceof doc.defaultView!.HTMLInputElement || field instanceof doc.defaultView!.HTMLTextAreaElement
+  if (control ? active !== field : !field.isContentEditable || !(active instanceof doc.defaultView!.HTMLElement)
+      || !active.isContentEditable || !active.contains(field))
+    return { exception: "codenomad:unfocusable" }
+
+  // AppKit can discard the selection while returning the keyboard to the composer.
+  // Repair only the range of the field that still owns DOM focus.
+  const command = text === undefined ? "delete" : "insertText"
+  if (prepared && prepared.handle === handle) {
+    const lost = control
+      ? field.selectionStart !== (prepared.clear ? 0 : field.value.length) || field.selectionEnd !== field.value.length
+      : !doc.getSelection()?.rangeCount
+    if (lost || !doc.queryCommandEnabled(command)) {
+      try {
+        if (readCalls.prepare.call(field, prepared.clear) !== "insert") return { exception: "codenomad:not-text" }
+      } catch (error) { return { exception: String(error) } }
+      if (!live(field) || activeElement(state.roots) !== active) return { exception: "codenomad:unfocusable" }
+    }
+  }
+  if (!control) {
     const selection = doc.getSelection()
     const root = field.getRootNode()
     // WebKit can report a shadow selection on the host in the outer document.
@@ -300,10 +316,10 @@ function insertText(state: State, handle: string | undefined, text: string) {
     if (!selection || !field.contains(range?.startContainer ?? selection.anchorNode)
         || !field.contains(range?.endContainer ?? selection.focusNode))
       return { exception: "codenomad:unfocusable" }
-  } else if (active !== field) {
-    return { exception: "codenomad:unfocusable" }
   }
   // Use the editing command so WebKit applies the selection and updates undo and input events.
+  if (text === undefined)
+    return doc.execCommand("delete") ? { value: null } : { exception: "codenomad:delete-refused" }
   return doc.execCommand("insertText", false, text) ? {} : { exception: "codenomad:insert-refused" }
 }
 
@@ -323,17 +339,6 @@ export function read(operation: PageOperation & {expectedDocument?: string}): {d
     state.prepared = prepared
     return { document: state.token, result: { value: { inputDelayMs: 0 } } }
   }
-  // AppKit can clear the editing selection when the composer gets its keyboard
-  // back. Restore the requested range only while the same field owns DOM focus.
-  if (prepared && (operation.op === "insert-text" || (operation.op === "call" && operation.function === "delete-selection"))
-      && operation.handle === prepared.handle) {
-    const field = fromHandle(state, prepared.handle)
-    const doc = field?.ownerDocument
-    if (doc && activeElement(state.roots) === field && (!doc.queryCommandEnabled("insertText") || !doc.getSelection()?.rangeCount)) {
-      try { readCalls.prepare.call(field, prepared.clear) }
-      catch (error) { return { document: state.token, result: { exception: String(error) } } }
-    }
-  }
   let result: Record<string,unknown>
   try { switch (operation.op) {
     case "tree": {
@@ -348,7 +353,7 @@ export function read(operation: PageOperation & {expectedDocument?: string}): {d
       break
     }
     case "checkpoint": result={}; break
-    case "insert-text": result=insertText(state, operation.handle, operation.text); break
+    case "insert-text": result=editText(state, prepared, operation.handle, operation.text); break
     case "release-handles": state.handles.clear(); result={}; break
     case "resolve": { const node=lookup(state,operation.node); result=node ? {handle:handle(state,node)} : {}; break }
     case "viewport": result={width:innerWidth,height:innerHeight}; break
@@ -358,6 +363,7 @@ export function read(operation: PageOperation & {expectedDocument?: string}): {d
     case "pointer": pointer(state.pointing,operation.event,state.roots); result={}; break
     case "wheel": wheel(operation.event,state.roots); result={}; break
     case "call": {
+      if (operation.function === "delete-selection") { result=editText(state, prepared, operation.handle); break }
       if (operation.function === "document-root" || operation.function === "active-element") {
         const node=operation.function === "document-root" ? document.documentElement : activeElement(state.roots)
         result=node ? {handle:handle(state,node)} : {}; break
