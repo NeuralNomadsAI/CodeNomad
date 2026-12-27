@@ -444,6 +444,8 @@ fn desktop_local_links_route_plain_and_modified_clicks_with_fallback_and_notices
 
         // The preference changes an existing message. Menu choices keep their meaning.
         crate::settings::fixture_transcript(&mut rt.state, json!({"openLinksExternally": true}));
+        // Outside the double-click interval of the Ctrl+click on this same word.
+        rt.frame(1.0);
         opened.borrow_mut().clear();
         plain_click(&mut rt, "./README.md");
         assert_eq!(
@@ -452,6 +454,7 @@ fn desktop_local_links_route_plain_and_modified_clicks_with_fallback_and_notices
         );
         let (x, y) = link_center(&mut rt, "./README.md");
         rune_theme_codenomad::markdown::middle_click(&mut rt, x, y);
+        rt.frame(0.02);
         poll_open(&mut rt);
         assert_eq!(
             opened.take(),
