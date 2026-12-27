@@ -13,6 +13,7 @@ mod live_return;
 mod picture_return;
 mod reading_position;
 mod reattach_fields;
+mod reattach_selection;
 mod reconnect;
 mod reopen;
 mod selection;
@@ -75,6 +76,8 @@ struct Gates {
     listed: Arc<Mutex<Vec<&'static str>>>,
     /// Holds the folder a replaced server is asked to open again.
     opening: Arc<Mutex<Option<codenomad_client::Receiver<()>>>>,
+    /// A reply whose text changed since, or, with none, that left.
+    edited: Arc<Mutex<Option<(&'static str, Option<&'static str>)>>>,
 }
 
 impl Gates {
@@ -450,6 +453,16 @@ async fn ux_fixture(
                             .position(|row| row["id"].as_str() == Some(boundary))
                             .unwrap_or(rows.len());
                         rows.truncate(cut);
+                    }
+                    if let Some((at, text)) = *gates.edited.lock().unwrap() {
+                        match text {
+                            Some(text) => {
+                                for row in rows.iter_mut().filter(|row| row["id"] == at) {
+                                    row["content"][0]["text"] = text.into();
+                                }
+                            }
+                            None => rows.retain(|row| row["id"] != at),
+                        }
                     }
                     let mut older = json!(null);
                     let mut newer = json!(null);

@@ -265,6 +265,13 @@ is edited in place: replacing the object drops its focus. A
 [real reattachment](../packages/rune-app/src/launcher/session_switch_ux_tests/reattach_fields.rs)
 checks each field.
 
+A [passage selected in the conversation](../packages/rune-app/src/launcher/session_switch_ux_tests/reattach_selection.rs)
+stays too, and its commands read it when picked: an undone or deleted message is
+never copied. While the conversation is changing, Rune leaves the undrawn lines
+of a long diff out of the selection: the text read when the menu opened is used
+then, if its messages are all still there. With a turn undone, the transcript is
+hidden until the undo point is read again, which drops the selection.
+
 On the sign-in screen Direct closes. Replies being written stay in memory under
 their server's identity and return with that server only, never through an
 untrusted connection. Unsent preference edits follow a new address only on the

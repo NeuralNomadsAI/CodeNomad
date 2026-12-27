@@ -7,7 +7,7 @@ use rune::{Env, Key, Runtime};
 use std::{sync::atomic::Ordering, time::Instant};
 
 #[derive(Clone, Copy)]
-enum Server {
+pub(super) enum Server {
     /// The stream dropped; the same process answers again under a renewed sign-in.
     Same,
     /// A new process of the same installation: each folder gets a new ID.
@@ -136,7 +136,7 @@ async fn drawn(rt: &mut Runtime<State>, start: Instant, server: Server) {
     }
 }
 
-async fn reattach(
+pub(super) async fn reattach(
     local: &mut Local,
     gates: &Gates,
     server: Server,
