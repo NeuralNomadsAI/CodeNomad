@@ -87,6 +87,9 @@ pub(crate) fn supported() -> bool {
 
 pub(crate) fn measure(s: &mut State, rect: [f32; 4], tx: &mut Tx) {
     let Some(ui) = s.files.as_ref() else { return };
+    // Native views and frames sit outside Rune's interface zoom.
+    let zoom = rune_theme_codenomad::shell::clamp_zoom(s.ui_zoom);
+    let rect = rect.map(|value| value * zoom);
     let viewport = (ui.document.scope(), ui.detached, rect);
     if s.html_preview.viewport != Some(viewport) {
         s.html_preview.viewport = Some(viewport);
