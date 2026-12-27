@@ -184,7 +184,8 @@ impl<'a> Tab<'a> {
     /// The listed primary page of each window.
     pub(super) fn pages_by_window(&self) -> impl Iterator<Item = (Uuid, Value, Value)> {
         self.pages.iter().filter(|p| p.opener.is_none() && p.target.is_some()).filter_map(|p| {
-            let page = json!({"tabID": p.id, "url": p.tab()["url"], "title": p.tab()["title"]});
+            let tab = p.tab();
+            let page = json!({"tabID": p.id, "url": tab["url"], "title": tab["title"]});
             let mut capabilities = json!({});
             for key in ["fileUpload", "popupCapable", "proxied"] {
                 capabilities[key] = p.details[key].clone();

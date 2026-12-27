@@ -51,9 +51,14 @@ impl super::Pins {
         self.windows.request_all(method, &params, timeout).await.into_iter().filter_map(Result::ok).collect()
     }
 
-    /// The answer of the window named by `params.runId`.
+    /// The answer of the window named by `params.runId`, never of one that names none.
     pub(crate) async fn ask_window(&self, method: &str, params: Value, timeout: Duration) -> Result<Value, String> {
-        self.windows.request(method, params, timeout).await
+        let run = params["runId"].as_str();
+        let window = self.windows.attached().into_iter().find(|window| window.run.as_deref() == run);
+        match window {
+            Some(window) => window.request(method, params, timeout).await,
+            None => native_parent::request(method, params, timeout).await,
+        }
     }
 
     pub(crate) fn desktop_update_available(&self) -> bool {

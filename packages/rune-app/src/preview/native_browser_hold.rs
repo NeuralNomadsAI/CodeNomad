@@ -26,6 +26,8 @@ pub(crate) struct ViewHold(Option<Active>);
 
 struct Active {
     backend: Backend,
+    // The window instance the lease last named.
+    window: Option<String>,
     // (idle, owns preview)
     status: watch::Sender<(bool, bool)>,
     recent_until: Option<Instant>,
@@ -40,9 +42,9 @@ pub(super) fn same_target(a: &Backend, b: &Backend) -> bool {
         && a.client.same_connection(&b.client)
 }
 
-/// The holds of the tabs, then the tabs an agent asked for, each until its expiry.
+/// The holds of the tabs, then what an agent asked for: a tab, its conversation's binding and an expiry.
 #[derive(Default)]
-pub(crate) struct SessionHolds(Vec<(String, ViewHold)>, Vec<(PreviewKey, Instant)>);
+pub(crate) struct SessionHolds(Vec<(String, ViewHold)>, Vec<(String, Backend, Instant)>);
 
 impl SessionHolds {
     pub(crate) fn close(&mut self) {
@@ -66,7 +68,8 @@ impl SessionHolds {
     }
 
     pub(super) fn forget_session(&mut self, session: &str, matches: impl Fn(&Backend) -> bool) {
-        self.1.retain(|(page, _)| page.session != session);
+        self.1
+            .retain(|(_, asked, _)| asked.session != session || !matches(asked));
         self.0.retain(|(_, hold)| {
             hold.0.as_ref().is_some_and(|active| {
                 active.backend.session != session || !matches(&active.backend)
@@ -126,6 +129,7 @@ impl SessionHolds {
             "direct".to_owned(),
             ViewHold(Some(Active {
                 backend,
+                window: None,
                 status,
                 recent_until: Some(until),
                 stop,
@@ -143,6 +147,7 @@ impl SessionHolds {
             tab.to_owned(),
             ViewHold(Some(Active {
                 backend,
+                window: None,
                 status,
                 recent_until: None,
                 stop,

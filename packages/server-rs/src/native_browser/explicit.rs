@@ -84,14 +84,30 @@ async fn owners(app: &Shared, session: &str) -> Result<Vec<String>, String> {
     Ok(attachment::verified(app, &workspaces, &directory).await)
 }
 
-fn identifier(window: &str, workspace: &str) -> String {
-    format!("{window}/{workspace}")
+/// Only compared, never split. An older application names no tab.
+fn identifier(window: &str, tab: Option<&str>, workspace: &str) -> String {
+    match tab {
+        Some(tab) => format!("{window}/{tab}/{workspace}"),
+        None => format!("{window}/{workspace}"),
+    }
 }
 
 /// The target a view serves. An application that names no window is told apart by its view.
-fn served(view: &Candidate) -> String {
+pub(super) fn served(view: &Candidate) -> String {
     let window = view.desktop.window_instance.clone().unwrap_or_else(|| view.id.to_string());
-    identifier(&window, &view.workspace)
+    identifier(&window, view.desktop.tab.as_deref(), &view.workspace)
+}
+
+/// The listed tab named `target`: its window's run and instance, its key and its workspace.
+pub(super) fn listed<'a>(windows: &'a [Value], target: &str) -> Option<(&'a Value, &'a str, &'a str, &'a str)> {
+    windows.iter().find_map(|answer| {
+        let window = answer["windowInstance"].as_str()?;
+        answer["tabs"].as_array()?.iter().find_map(|row| {
+            let (tab, workspace) = (row["tab"].as_str()?, row["workspace"].as_str()?);
+            let named = identifier(window, Some(tab), workspace) == target;
+            named.then_some((&answer["runId"], window, tab, workspace))
+        })
+    })
 }
 
 /// One row for each tab the windows list or a view holds, the latest view's page first.
@@ -104,7 +120,7 @@ pub(super) fn rows(windows: &[Value], held: &[Candidate], pages: &Value) -> Vec<
         for tab in answer["tabs"].as_array().into_iter().flatten() {
             let Some(workspace) = tab["workspace"].as_str() else { continue };
             rows.push(json!({
-                "target": identifier(window, workspace),
+                "target": identifier(window, tab["tab"].as_str(), workspace),
                 "computer": remote.or(answer["host"].as_str()),
                 "local": remote.is_none(),
                 "hasPreview": tab["hasPreview"] == true,
@@ -145,15 +161,9 @@ async fn open(
     target: &str,
     url: Option<&str>,
 ) -> Result<Value, String> {
-    let (window, workspace) =
-        target.rsplit_once('/').filter(|(_, workspace)| owners.iter().any(|owner| owner == workspace)).ok_or(GONE)?;
     let find = || app.native_browser.windows(session, owners).into_iter().find(|view| served(view) == target);
-    let listed = windows.iter().filter(|answer| answer["windowInstance"] == window).find_map(|answer| {
-        let tab = answer["tabs"].as_array()?.iter().find(|tab| tab["workspace"] == workspace)?;
-        Some((&answer["runId"], &tab["tab"]))
-    });
     // The window takes a view of the conversation for that tab, whatever the tab shows.
-    if let Some((run, tab)) = listed {
+    if let Some((run, window, tab, workspace)) = listed(windows, target) {
         let params = json!({
             "runId": run, "windowInstance": window, "sessionID": session, "tab": tab, "workspace": workspace,
         });

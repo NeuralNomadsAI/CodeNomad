@@ -81,12 +81,14 @@ struct Hold {
     channel: Arc<channel::Window>,
 }
 
-/// The application window behind a view, as `developer.targets` names it, and its computer.
+/// The application window behind a view, as `developer.targets` names it, its computer and its project tab.
 #[derive(Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Desktop {
     window_instance: Option<String>,
     computer: Option<String>,
+    /// The window's own key for the tab: two tabs can show one workspace.
+    tab: Option<String>,
 }
 
 impl Drop for Hold {

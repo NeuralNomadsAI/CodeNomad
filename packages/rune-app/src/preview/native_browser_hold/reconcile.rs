@@ -42,7 +42,7 @@ pub(crate) fn target(s: &State) -> Option<Backend> {
     Some(bound.clone())
 }
 
-fn scoped_backend(project: &Backend, session: &str) -> Backend {
+pub(super) fn scoped_backend(project: &Backend, session: &str) -> Backend {
     Backend {
         session: session.to_owned(),
         ..project.clone()
@@ -95,7 +95,7 @@ pub(crate) fn sync(s: &mut State) {
     s.preview
         .native_browser_hold
         .1
-        .retain(|(_, until)| *until > now);
+        .retain(|(_, _, until)| *until > now);
     let mut desired: Vec<(String, Backend, bool)> = Vec::new();
     let floating = super::super::detached::hold_target(s);
     let mut admit = |tab: &str, backend: Backend, idle: bool| {
@@ -135,9 +135,11 @@ pub(crate) fn sync(s: &mut State) {
         .flat_map(|ui| ui.browser_projects(s))
         .collect();
     // A tab an agent asked for, before the background work competes for the budget.
-    for (page, _) in &s.preview.native_browser_hold.1 {
-        if let Some((tab, project)) = projects.iter().find(|(tab, _)| *tab == page.tab) {
-            admit(tab, scoped_backend(project, &page.session), false);
+    for (tab, asked, _) in &s.preview.native_browser_hold.1 {
+        if projects.iter().any(|(key, project)| {
+            *key == tab && same_target(&scoped_backend(project, &asked.session), asked)
+        }) {
+            admit(tab, asked.clone(), false);
         }
     }
     for (tab, project) in &projects {

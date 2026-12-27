@@ -57,7 +57,8 @@ async fn an_asked_window_opens_keeps_its_page_and_is_never_replaced() {
 #[tokio::test]
 async fn targets_list_tabs_of_windows_and_held_views_once() {
     let holds = Holds::default();
-    let desktop = Desktop { window_instance: Some("win-1".into()), computer: Some("DESK".into()) };
+    let (window_instance, computer) = (Some("win-1".into()), Some("DESK".into()));
+    let desktop = Desktop { window_instance, computer, tab: Some("tab-1".into()) };
     let silent = |_: &str, _: &Value| Err("unused".to_owned());
     window(&holds, Target { desktop, ..target("pc", "s") }, silent);
     window(&holds, Target { local: false, ..target("tablet", "s") }, silent);
@@ -72,11 +73,53 @@ async fn targets_list_tabs_of_windows_and_held_views_once() {
     let rows = explicit::rows(&windows, &held, &pages);
     let row = |target: &str| rows.iter().find(|row| row["target"] == target).unwrap();
     assert_eq!(rows.len(), 3, "{rows:?}");
-    assert_eq!(row("win-1/other")["local"], true);
-    assert_eq!(row("win-1/other")["hasPreview"], false);
-    assert_eq!(row("win-1/pc")["page"]["tabID"], "tab_1");
-    assert_eq!(row("win-1/pc")["hasPreview"], true);
+    assert_eq!(row("win-1/tab-0/other")["local"], true);
+    assert_eq!(row("win-1/tab-0/other")["hasPreview"], false);
+    assert_eq!(row("win-1/tab-1/pc")["page"]["tabID"], "tab_1");
+    assert_eq!(row("win-1/tab-1/pc")["hasPreview"], true);
     let tablet = view(&holds, "tablet");
     assert_eq!(row(&format!("{tablet}/tablet"))["local"], false);
     assert_eq!(row(&format!("{tablet}/tablet"))["hasPreview"], false);
+}
+
+#[tokio::test]
+async fn two_tabs_of_a_window_on_one_workspace_are_two_targets() {
+    let holds = Holds::default();
+    let commands = Arc::new(Mutex::new(Vec::new()));
+    for key in ["tab-0", "tab-1"] {
+        let desktop = Desktop { window_instance: Some("win-1".into()), computer: None, tab: Some(key.into()) };
+        let log = commands.clone();
+        window(&holds, Target { desktop, ..target("pc", "s") }, move |method, _| {
+            let url = format!("https://{key}.test/");
+            if method == "browser.execute" {
+                log.lock().unwrap().push(key);
+                return Ok(json!({"url":url, "registration":key}));
+            }
+            let witness = format!("{key}:1");
+            Ok(json!({"owns":true, "available":true, "target":witness, "registration":key, "url":url}))
+        });
+    }
+    let owners = ["pc".to_owned()];
+    let held = holds.windows("s", &owners);
+    let windows = [json!({"runId":"run", "windowInstance":"win-1", "tabs":[
+        {"tab":"tab-0", "workspace":"pc"},
+        {"tab":"tab-1", "workspace":"pc"},
+    ]})];
+    let mut tab = tab::Tab::new("s", &holds);
+    tab.refresh(&owners).await;
+    let pages: Value = tab.pages_by_window().map(|(id, page, capabilities)| json!([id, page, capabilities])).collect();
+    let rows = explicit::rows(&windows, &held, &pages);
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    for key in ["tab-0", "tab-1"] {
+        let row = rows.iter().find(|row| row["target"] == format!("win-1/{key}/pc")).unwrap();
+        assert_eq!(row["page"]["url"], format!("https://{key}.test/"));
+    }
+
+    // The older view, which `tabs.open` would not choose.
+    let chosen = "win-1/tab-0/pc";
+    assert_eq!(explicit::listed(&windows, chosen).unwrap().2, "tab-0");
+    let asked = held.iter().find(|view| explicit::served(view) == chosen).unwrap().id;
+    let opened = tab.open_on(asked, &json!({"action":{"type":"tabs.open", "focus":false}}), &owners).await;
+    assert_eq!(opened["type"], "success", "{opened}");
+    assert_eq!(*commands.lock().unwrap(), ["tab-0"]);
 }

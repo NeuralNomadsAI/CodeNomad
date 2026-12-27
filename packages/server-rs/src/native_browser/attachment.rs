@@ -191,7 +191,7 @@ async fn attempt(
                     Control::Explicit(request) => {
                         if let Some(owners) = connection.owners(&mut live_holders).await {
                             connection.explicit(tab, &owners, request).await;
-                        }
+                        } else { break; }
                     }
                 }
             }
@@ -301,6 +301,9 @@ impl Connection<'_> {
         let answer = match request.open {
             Some((window, action)) => {
                 tab.refresh(owners).await;
+                if request.reply.is_closed() {
+                    return;
+                }
                 let outcome = tab.open_on(window, &json!({ "action": action }), owners).await;
                 let published = self.publish(tab, owners).await;
                 if outcome["type"] != "success" {

@@ -96,9 +96,9 @@ over `client-mcp` while a preview can be driven, shows a page elsewhere;
 - `targets` lists the connected project tabs of every attached window whose
   workspace owns the conversation, whatever conversation they show
   ([`preview.targets`](../packages/rune-app/src/platform/automation/preview.rs)),
-  and the views holding it. A target is `<windowInstance>/<workspace>`:
-  `windowInstance` as in `developer.targets`, which holds also carry with the
-  computer's name, and each tab owns its workspace.
+  and the views holding it. A target is `<windowInstance>/<tab>/<workspace>`:
+  `windowInstance` as in `developer.targets`, then the window's key for the tab,
+  since two tabs can show one workspace. Holds carry both and the computer's name.
 - `open` sends `preview.hold`: the application holds the conversation for that tab
   for 90 seconds, selecting and focusing nothing, under the ordinary rules
   (floating page, 16 sessions); the open preview then keeps the hold. `tabs.open`
