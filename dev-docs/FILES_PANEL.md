@@ -269,8 +269,9 @@ no draft text to copy, the window still opens to report the save error
 ### Seeking in a video
 
 The [reader](../packages/rune-app/src/files/reader.rs) owns playback for one file.
-Switching tabs pauses playback. A [web preview, SideCar or sign-in screen](../packages/rune-app/src/files/mod.rs)
-that covers the reader also pauses it. A floating reader stays independent.
+Switching tabs pauses playback, including in a floating window.
+A [web preview, SideCar or sign-in screen](../packages/rune-app/src/files/mod.rs)
+that covers a docked reader also pauses it.
 Closing, replacing the file or losing the connection
 drops the player and cancels outstanding reads. When the same reader reconnects
 or reloads after cache eviction, it restores the time and mute setting in pause
