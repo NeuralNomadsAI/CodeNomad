@@ -2,7 +2,21 @@
 use crate::palettes::{PaletteKey, ResolvedPalette};
 use rune::{Cx, Provided};
 use rune_kit::{KitCx, KitTheme};
-use std::cell::RefCell;
+use std::{
+    cell::RefCell,
+    sync::atomic::{AtomicBool, Ordering},
+};
+
+/// Set once by the desktop app, whose controls keep one size.
+static FIXED_SIZES: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn fix_control_sizes() {
+    FIXED_SIZES.store(true, Ordering::Relaxed);
+}
+
+pub(crate) fn touch_sizes(finger: bool) -> bool {
+    finger && !FIXED_SIZES.load(Ordering::Relaxed)
+}
 
 #[derive(Clone)]
 pub(crate) struct ThemeScope {
@@ -207,13 +221,13 @@ pub(crate) fn render_with_scope<S, T>(
     palette: Option<ResolvedPalette>,
     build: impl FnOnce(&mut Cx<S>) -> T,
 ) -> T {
-    let touch = cx.touch_controls() || cx.hover_none();
+    let finger = cx.touch_controls() || cx.hover_none();
     let prev_size = WINDOW_SIZE.with(|cell| cell.replace(cx.window_size()));
     let _restore_size = RestoreWindowSize(prev_size);
     let source = source_palette();
     let entry = cached_scope(ThemeScope {
         dark,
-        touch,
+        touch: touch_sizes(finger),
         source_palette: source,
         palette,
     });
@@ -222,7 +236,7 @@ pub(crate) fn render_with_scope<S, T>(
         cx.provide(&entry.scope, |cx| {
             cx.with_kit(&entry.kit, |cx| {
                 cx.foreground(crate::tokens(dark).color("text-primary"));
-                cx.help_look(crate::layout::tooltip_look(dark).on_focus(!touch));
+                cx.help_look(crate::layout::tooltip_look(dark).on_focus(!finger));
                 build(cx)
             })
         })

@@ -37,8 +37,20 @@ use std::rc::Rc;
 
 pub type DrawnRect = rune::Live<[f32; 4]>;
 
+/// Whether controls take their touch size.
 pub fn touch_controls() -> bool {
     crate::theme_context::touch_controls()
+}
+
+/// Keep the pointer sizes for the whole run: on a computer with a touch screen, each switch
+/// between finger and mouse would lay everything out again.
+pub fn fix_control_sizes() {
+    crate::theme_context::fix_control_sizes();
+}
+
+/// The touch layout for this input, unless [`fix_control_sizes`] ruled it out.
+pub fn touch_sizes(finger: bool) -> bool {
+    crate::theme_context::touch_sizes(finger)
 }
 
 pub(crate) fn with_touch_controls<T>(touch: bool, render: impl FnOnce() -> T) -> T {
