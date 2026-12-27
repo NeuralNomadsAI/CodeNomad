@@ -124,10 +124,18 @@ impl DesktopUpdates {
         })
     }
 
+    pub(super) fn mobile_offer(&self, version: &str) -> Option<&VerifiedOffer> {
+        self.offer.as_ref().filter(|offer| {
+            self.offer_feed_confirmed
+                && offer.version == version
+                && (!cfg!(target_os = "android") || offer.apk_url.is_some())
+        })
+    }
+
     pub(crate) fn offer(&self) -> Option<UpdateOffer> {
         let offer = self.offer.as_ref()?;
         if cfg!(mobile) {
-            self.apk_offer(&offer.version)?;
+            self.mobile_offer(&offer.version)?;
         }
         Some(UpdateOffer {
             version: offer.version.clone(),

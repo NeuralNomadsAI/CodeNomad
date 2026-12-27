@@ -17,7 +17,7 @@ Die App ist nicht im App Store: Sie installieren sie mit einem Sideloading-Werkz
 2. Installieren Sie die Datei mit einem Werkzeug wie Sideloadly, das sie mit Ihrem Apple Account signiert. Mit einem kostenlosen Konto wiederholen Sie das alle 7 Tage.
 3. Aktivieren Sie auf dem Gerät den [Entwicklermodus](https://developer.apple.com/documentation/xcode/enabling-developer-mode-on-a-device), öffnen Sie dann die App und [koppeln Sie sie](#connect).
 
-Zum Aktualisieren installieren Sie die neuere Datei auf dieselbe Weise.
+Zum Aktualisieren prüft die App den gewählten Kanal auf neuere Releases mit diesem IPA und öffnet die Release-Seite, damit Sie die neuere Datei auf dieselbe Weise installieren können.
 
 Diktat, Wiedergabe, Live-Gespräche und [Sprachanrufe](direct.md#voice-call) funktionieren in beiden Apps.
 

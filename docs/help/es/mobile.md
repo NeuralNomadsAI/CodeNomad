@@ -17,7 +17,7 @@ La aplicación no está en el App Store: se instala con una herramienta de insta
 2. Instálalo con una herramienta como Sideloadly, que lo firma con tu cuenta de Apple. Con una cuenta gratuita, repítelo cada 7 días.
 3. Activa el [modo de desarrollador](https://developer.apple.com/documentation/xcode/enabling-developer-mode-on-a-device) en el dispositivo, abre la aplicación y [emparéjala](#connect).
 
-Para actualizar, instala el archivo más nuevo del mismo modo.
+Para actualizar, la aplicación comprueba en el canal elegido las versiones más nuevas con este IPA y abre la página de la versión para que instales el archivo más nuevo del mismo modo.
 
 El dictado, la reproducción, la voz en vivo y las [llamadas de voz](direct.md#voice-call) funcionan en las dos aplicaciones.
 

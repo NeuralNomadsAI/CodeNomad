@@ -14,6 +14,11 @@ use std::time::{Duration, Instant};
 const APK_REFRESH: Duration = Duration::from_secs(10 * 60);
 const APK_RETRY: Duration = Duration::from_secs(60);
 
+fn mobile_auto_check_enabled() -> bool {
+    cfg!(target_os = "ios")
+        || (cfg!(target_os = "android") && updater::supported_for_current_install())
+}
+
 pub(crate) fn start_install(s: &mut State, version: &str, tx: &mut Tx) -> bool {
     let backend = update_backend(s);
     if !install_allowed(s, backend.as_ref(), update_meta(s)) || !updater::in_place_ready() {
@@ -49,11 +54,11 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         .set_source(source.as_ref().map(|b| b.client_id.as_str()));
     let mut notice = None;
     let mut fallback = None;
-    let previous_apk = if cfg!(mobile) {
+    let previous_mobile = if cfg!(mobile) {
         s.desktop_updates
             .offer
             .as_ref()
-            .and_then(|offer| s.desktop_updates.apk_offer(&offer.version).cloned())
+            .and_then(|offer| s.desktop_updates.mobile_offer(&offer.version).cloned())
     } else {
         None
     };
@@ -66,8 +71,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         s.desktop_updates.offer_feed_confirmed = false;
     }
     let changed = result.is_some() || revoked;
-    if cfg!(mobile)
-        && updater::supported_for_current_install()
+    if mobile_auto_check_enabled()
         && let Some((_, confirmed, result)) = &result
     {
         let delay =
@@ -105,7 +109,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     if cfg!(mobile)
         && notice.is_none()
         && let Some((_, true, CheckResult::Available(offer))) = &result
-        && previous_apk.as_ref() != Some(offer)
+        && previous_mobile.as_ref() != Some(offer)
     {
         notice = Some(DesktopNotice::Available {
             offer,
@@ -125,7 +129,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                 InstallProgress::Downloading => continue,
                 // Android installs after this and reports back only a failure; success ends the
                 // process, so the install stays under way.
-                InstallProgress::Restarting if cfg!(mobile) => {
+                InstallProgress::Restarting if cfg!(target_os = "android") => {
                     notice = Some(DesktopNotice::Restarting);
                     continue;
                 }
@@ -166,15 +170,15 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         trigger_check(s, tx);
         return true;
     }
-    let apk_due = cfg!(all(target_os = "android", not(test)))
-        && updater::supported_for_current_install()
+    let mobile_due = cfg!(all(mobile, not(test)))
+        && mobile_auto_check_enabled()
         && updates.apk_refresh.is_none_or(|due| Instant::now() >= due)
         && !rune_theme_codenomad::shell::is_headless();
-    if updates.check.is_none() && (updates.manual || apk_due) {
+    if updates.check.is_none() && (updates.manual || mobile_due) {
         begin_check(s);
     }
     let opened = poll_apk_open(s, tx);
-    let cleared = cfg!(mobile)
+    let cleared = cfg!(target_os = "android")
         && !s
             .desktop_updates
             .offer

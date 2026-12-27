@@ -287,6 +287,55 @@ fn fresh_metadata_offer_is_visible_when_the_native_recheck_cannot_succeed() {
     }
 }
 
+#[cfg(not(target_os = "android"))]
+#[test]
+fn manual_ipa_offer_shows_download_update_without_install_or_apk_labels() {
+    struct Harness {
+        info: Info,
+        prefs: Rc<RefCell<Preferences>>,
+    }
+    fn view(state: &Harness, _: &mut rune::Cx<Harness>) -> El {
+        state.info.view(
+            &state.prefs,
+            &mut Vec::new(),
+            |s: &mut Harness| Some(&mut s.info),
+            None,
+        )
+    }
+
+    let mut prefs = Preferences::default();
+    prefs.backend = Some(crate::backend::Backend::unauthenticated("http://127.0.0.1:9/").unwrap());
+    let mut info = Info::default();
+    info.fixture_meta(&prefs, json!({"updateFeed": "stable"}));
+    let url = "https://github.com/NeuralNomadsAI/CodeNomad/releases/tag/rune-v2.0.0";
+    let out = start_check(&mut info, "stable");
+    finish_check(
+        &mut info,
+        out,
+        CheckResult::Available(VerifiedOffer {
+            version: "2.0.0".into(),
+            release_url: url.into(),
+            apk_url: None,
+            feed: UpdateFeed::Stable,
+            installable: None,
+        }),
+    );
+    assert_eq!(release(&info), (Some("2.0.0"), Some(url.into()), false));
+
+    let state = Harness {
+        info,
+        prefs: Rc::new(RefCell::new(prefs)),
+    };
+    let mut rt = Runtime::new(state, view, (1000.0, 1400.0), Env::new(false, 1.0));
+    crate::strings::with_locale("en", || {
+        rt.frame(0.0);
+        let tree = rt.accessibility_json().to_string();
+        assert!(tree.contains(t("settings.info.updates.download")));
+        assert!(!tree.contains(t("settings.info.updates.downloadApk")));
+        assert!(!tree.contains(t("releases.desktop.install")));
+    });
+}
+
 #[test]
 fn busy_or_failed_recheck_keeps_the_verified_installer_in_info() {
     let mut info = Info {

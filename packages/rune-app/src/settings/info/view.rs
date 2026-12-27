@@ -90,7 +90,7 @@ impl Info {
             #[cfg(mobile)]
             let download_prefs = shared.clone();
             update_actions = update_actions.child(layout::button_tx(
-                t(if cfg!(mobile) {
+                t(if cfg!(target_os = "android") {
                     "settings.info.updates.downloadApk"
                 } else {
                     "settings.info.updates.download"

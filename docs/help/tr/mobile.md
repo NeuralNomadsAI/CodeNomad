@@ -17,7 +17,7 @@ Uygulama App Store'da yoktur: bir yan yükleme aracıyla kurarsınız. iOS 16 ve
 2. Sideloadly gibi, dosyayı Apple hesabınızla imzalayan bir araçla kurun. Ücretsiz hesapta bunu 7 günde bir yineleyin.
 3. Cihazda [Geliştirici Modu](https://developer.apple.com/documentation/xcode/enabling-developer-mode-on-a-device)'nu açın, sonra uygulamayı açıp [eşleştirin](#connect).
 
-Güncellemek için daha yeni dosyayı aynı şekilde kurun.
+Güncellemek için uygulama seçili kanalda bu IPA'yı içeren daha yeni sürümleri denetler ve daha yeni dosyayı aynı şekilde kurmanız için sürüm sayfasını açar.
 
 Dikte, sesli okuma, canlı ses ve [sesli aramalar](direct.md#voice-call) iki uygulamada da çalışır.
 

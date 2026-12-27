@@ -17,7 +17,7 @@ The app is not on the App Store: you install it with a sideloading tool. It need
 2. Install it with a tool such as Sideloadly, which signs it with your Apple account. With a free account, do this again every 7 days.
 3. Turn on [Developer Mode](https://developer.apple.com/documentation/xcode/enabling-developer-mode-on-a-device) on the device, then open the app and [pair it](#connect).
 
-To update, install the newer file the same way.
+To update, the app checks the chosen feed for newer releases that include this IPA and opens the release page so you can install the newer file the same way.
 
 Dictation, playback, live voice and [voice calls](direct.md#voice-call) work in both apps.
 

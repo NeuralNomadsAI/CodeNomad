@@ -198,7 +198,7 @@ fn stable_free_redirect_path_discovers_candidate_with_zero_api_requests() {
             "1.2.1",
             UpdateFeed::Stable,
             true,
-            false,
+            github::ReleaseAssetFilter::Any,
         )
         .await
         .expect("free-path discovery succeeds")
@@ -247,7 +247,7 @@ fn stable_free_redirect_to_unexpected_host_falls_back_to_api() {
             "1.2.1",
             UpdateFeed::Stable,
             true,
-            false,
+            github::ReleaseAssetFilter::Any,
         )
         .await
         .expect("api fallback succeeds")
@@ -280,7 +280,7 @@ fn stable_free_manifest_probe_404_falls_back_to_api() {
             "1.2.1",
             UpdateFeed::Stable,
             true,
-            false,
+            github::ReleaseAssetFilter::Any,
         )
         .await
         .expect("api fallback succeeds")
@@ -323,7 +323,7 @@ fn stable_free_redirect_landing_non_2xx_falls_back_to_api() {
             "1.2.1",
             UpdateFeed::Stable,
             true,
-            false,
+            github::ReleaseAssetFilter::Any,
         )
         .await
         .expect("api fallback succeeds")
@@ -397,7 +397,7 @@ fn android_newest_release_missing_sig_falls_back_to_older_complete_release() {
             "1.1.0",
             UpdateFeed::Stable,
             true,
-            true,
+            github::ReleaseAssetFilter::AndroidApk,
         )
         .await
         .expect("api fallback succeeds")
@@ -452,7 +452,7 @@ fn android_free_path_probes_exact_expected_apk_names() {
             "1.2.1",
             UpdateFeed::Stable,
             true,
-            true,
+            github::ReleaseAssetFilter::AndroidApk,
         )
         .await
         .expect("free-path discovery succeeds")
@@ -492,7 +492,7 @@ fn stable_free_redirect_tag_not_newer_is_up_to_date_without_api() {
             "1.2.1",
             UpdateFeed::Stable,
             true,
-            false,
+            github::ReleaseAssetFilter::Any,
         )
         .await
         .expect("up-to-date check succeeds");
@@ -534,7 +534,7 @@ fn preview_atom_walk_discovers_candidate_with_zero_api_requests() {
             "1.2.0-dev-20261101-aaaa1111",
             UpdateFeed::Preview,
             true,
-            false,
+            github::ReleaseAssetFilter::Any,
         )
         .await
         .expect("atom walk discovery succeeds")
@@ -613,7 +613,7 @@ fn android_atom_walk_requires_apk_and_sig_probes() {
             "1.2.0-dev-20261101-aaaa1111",
             UpdateFeed::Preview,
             true,
-            true,
+            github::ReleaseAssetFilter::AndroidApk,
         )
         .await
         .expect("android atom walk succeeds")
@@ -674,7 +674,7 @@ fn atom_missing_installed_tag_uses_by_tag_api_probe_then_semver() {
             "1.2.0-dev-20261101-aaaa1111",
             UpdateFeed::Preview,
             true,
-            false,
+            github::ReleaseAssetFilter::Any,
         )
         .await
         .expect("by-tag baseline discovery succeeds")
@@ -702,7 +702,7 @@ fn atom_missing_installed_tag_uses_by_tag_api_probe_then_semver() {
             "1.2.0-dev-20261101-aaaa1111",
             UpdateFeed::Preview,
             true,
-            false,
+            github::ReleaseAssetFilter::Any,
         )
         .await
         .expect("semver-fallback discovery succeeds")
@@ -751,7 +751,7 @@ fn alpha_atom_walk_discovers_alpha_tagged_candidate_with_zero_api_requests() {
             "1.3.0-alpha-20261201-aaaa1111",
             UpdateFeed::Alpha,
             true,
-            false,
+            github::ReleaseAssetFilter::Any,
         )
         .await
         .expect("alpha atom walk discovery succeeds")
@@ -816,7 +816,7 @@ fn alpha_atom_walk_gives_up_probing_past_the_aggregate_deadline() {
             &current_semver,
             UpdateFeed::Alpha,
             true,
-            false,
+            github::ReleaseAssetFilter::Any,
             Duration::from_millis(250),
         )
         .await;
@@ -862,7 +862,7 @@ fn atom_feed_without_channel_match_falls_back_to_api() {
             "1.2.0-dev-20261101-aaaa1111",
             UpdateFeed::Preview,
             true,
-            false,
+            github::ReleaseAssetFilter::Any,
         )
         .await
         .expect("api fallback succeeds")

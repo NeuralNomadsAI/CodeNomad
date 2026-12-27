@@ -47,6 +47,55 @@ fn a_download_checks_the_saved_feed_before_opening_a_retained_apk() {
     assert!(rt.take_url_requests().is_empty());
 }
 
+#[cfg(not(target_os = "android"))]
+#[test]
+fn manual_ios_shaped_offer_notifies_release_page_instead_of_install_or_apk() {
+    let mut updates = DesktopUpdates::default();
+    let mut offer = updater::fixture_offer("2.0.0", UpdateFeed::Stable);
+    offer.installable = None;
+    offer.apk_url = None;
+    let (check, reply) = bounded(1);
+    updates.check = Some(reply);
+    check
+        .try_send((offer.feed, true, CheckResult::Available(offer.clone())))
+        .unwrap();
+    updates.finish();
+    assert!(updates.installable_offer(&offer.version).is_none());
+    assert!(updates.apk_offer(&offer.version).is_none());
+    assert_eq!(updates.mobile_offer(&offer.version), Some(&offer));
+    assert_eq!(updates.offer().unwrap().url, offer.release_url);
+
+    let mut s = crate::init();
+    s.desktop_updates = updates;
+    notifications::measure_notices(&mut s, [0.0, 0.0, 1000.0, 720.0], &mut rune::Tx::default());
+    desktop_notice(
+        &mut s,
+        DesktopNotice::Available {
+            offer: &offer,
+            keep_visible: false,
+        },
+    );
+    let mut rt = rune::Runtime::new(
+        s,
+        |s: &State, _| {
+            let mut layers = Vec::new();
+            notifications::app_layers(s, &mut layers);
+            rune::col().children(layers)
+        },
+        (1000.0, 720.0),
+        rune::Env::new(false, 1.0),
+    );
+    crate::strings::with_locale("en", || {
+        rt.frame(0.0);
+        let tree = rt.accessibility_json().to_string();
+        assert!(tree.contains(crate::strings::t(
+            "releases.upgradeRequired.action.getUpdate"
+        )));
+        assert!(!tree.contains(crate::strings::t("releases.desktop.install")));
+        assert!(!tree.contains(crate::strings::t("settings.info.updates.downloadApk")));
+    });
+}
+
 #[cfg(not(mobile))]
 #[test]
 fn offline_saved_server_cannot_confirm_a_desktop_install() {

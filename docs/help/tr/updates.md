@@ -22,6 +22,7 @@ Bağlantı yavaşsa bilgisayarın indirmeyi tamamlamasını bekleyin. Bağlantı
 
 - CodeNomad yüklediğinin imzasını kontrol eder.
 - Güncellemeyi kendisi yükleyemiyorsa **Güncellemeyi indir** sürüm sayfasını açar; Android'de bu **APK’yı indir** olur.
+- iPhone ve iPad'de uygulama, seçili kanaldaki imzasız IPA içeren sürümleri denetler ve elle kurulum için sürüm sayfasını açar.
 - Linux'ta AppImage ve klasörü yazılabilir olmalı, sembolik bağlantı olmamalıdır.
 
 ## Güncelleme kanalını seçin {#feed}

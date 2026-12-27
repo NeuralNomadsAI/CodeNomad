@@ -17,7 +17,7 @@
 2. 用 Sideloadly 之类的工具安装，它会用你的 Apple 账户签名。使用免费账户时，每 7 天要重做一次。
 3. 在设备上开启[开发者模式](https://developer.apple.com/documentation/xcode/enabling-developer-mode-on-a-device)，然后打开应用并[配对](#connect)。
 
-更新时，用同样方式安装较新的文件。
+更新时，应用会在所选渠道中检查包含此 IPA 的较新发行版，并打开发行页面，以便用同样方式安装较新的文件。
 
 听写、朗读、实时语音和[语音通话](direct.md#voice-call)在两种应用中都可用。
 

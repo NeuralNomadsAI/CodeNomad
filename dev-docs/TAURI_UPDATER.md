@@ -50,7 +50,12 @@ when present (the server monitor also takes release notes from them). On Android
 eligibility probes the exact expected APK asset names and
 `latest-rune.json.sig`; an incomplete probe set is a miss (the atom walk
 skips such entries and keeps scanning), so the `run_check` APK cross-check
-stays exact. Free-path requests carry a 5 s connect and 10 s total budget per
+stays exact. On iOS, `fetch_ios_release_candidate` probes
+`CodeNomad-ios-{version}-unsigned.ipa` without requiring
+`latest-rune.json.sig` (and skips releases without that IPA during API page
+scans), returning a manual release-page offer (`installable: None`,
+`apk_url: None`) so sideload installation stays distinct from in-place
+installers. Free-path requests carry a 5 s connect and 10 s total budget per
 request, independent of the API clients' timeouts. Every free-path miss (404,
 invalid redirect target, transport error, parse failure, incomplete Android
 probe set) silently falls back to the existing API page scans: Stable ranks

@@ -11,8 +11,13 @@ use url::Url;
 use super::{
     GithubRelease, RUNE_MANIFEST_FILENAME, UpdateError, UpdateFeed,
     free_atom::{atom_release, fetch_atom},
-    github::{DiscoveredRelease, discovered_release, fetch_installed_by_tag, finish_discovery},
-    manifest::{ReleaseCandidate, android_apk_names, is_alpha_label, validate_update_url},
+    github::{
+        DiscoveredRelease, ReleaseAssetFilter, discovered_release, fetch_installed_by_tag,
+        finish_discovery,
+    },
+    manifest::{
+        ReleaseCandidate, android_apk_names, ios_ipa_name, is_alpha_label, validate_update_url,
+    },
 };
 
 /// Free-path request budgets, independent of the API client timeouts.
@@ -73,7 +78,7 @@ pub(crate) async fn discover(
     current_semver: &Version,
     feed: UpdateFeed,
     allow_loopback_http: bool,
-    android_only: bool,
+    filter: ReleaseAssetFilter,
     probe_budget: Duration,
 ) -> FreeDiscovery {
     let Ok(free_client) = build_free_http_client(allow_loopback_http, current_version) else {
@@ -95,7 +100,7 @@ pub(crate) async fn discover(
                 repo,
                 current_semver,
                 allow_loopback_http,
-                android_only,
+                filter,
             )
             .await
         }
@@ -111,7 +116,7 @@ pub(crate) async fn discover(
                 current_semver,
                 feed,
                 allow_loopback_http,
-                android_only,
+                filter,
                 probe_budget,
             )
             .await
@@ -130,7 +135,7 @@ async fn discover_stable(
     repo: &str,
     current_semver: &Version,
     allow_loopback_http: bool,
-    android_only: bool,
+    filter: ReleaseAssetFilter,
 ) -> FreeDiscovery {
     let Some(latest_url) = free_url(free_origin, &[owner, repo, "releases", "latest"]) else {
         return FreeDiscovery::Miss;
@@ -177,19 +182,27 @@ async fn discover_stable(
     if !probe(download(RUNE_MANIFEST_FILENAME), free_client).await {
         return FreeDiscovery::Miss;
     }
-    if android_only {
-        let [primary, legacy] = android_apk_names(&version);
-        let apk_present = probe(download(&primary), free_client).await
-            || probe(download(&legacy), free_client).await;
-        let signature_present = probe(
-            download(&format!("{RUNE_MANIFEST_FILENAME}.sig")),
-            free_client,
-        )
-        .await;
-        if !apk_present || !signature_present {
-            // Incomplete release: the API page walk reproduces today's
-            // skip-to-the-older-complete-release behavior.
-            return FreeDiscovery::Miss;
+    match filter {
+        ReleaseAssetFilter::Any => {}
+        ReleaseAssetFilter::AndroidApk => {
+            let [primary, legacy] = android_apk_names(&version);
+            let apk_present = probe(download(&primary), free_client).await
+                || probe(download(&legacy), free_client).await;
+            let signature_present = probe(
+                download(&format!("{RUNE_MANIFEST_FILENAME}.sig")),
+                free_client,
+            )
+            .await;
+            if !apk_present || !signature_present {
+                // Incomplete release: the API page walk reproduces today's
+                // skip-to-the-older-complete-release behavior.
+                return FreeDiscovery::Miss;
+            }
+        }
+        ReleaseAssetFilter::IosIpa => {
+            if !probe(download(&ios_ipa_name(&version)), free_client).await {
+                return FreeDiscovery::Miss;
+            }
         }
     }
 
@@ -229,7 +242,7 @@ async fn discover_atom(
     current_semver: &Version,
     feed: UpdateFeed,
     allow_loopback_http: bool,
-    android_only: bool,
+    filter: ReleaseAssetFilter,
     probe_budget: Duration,
 ) -> FreeDiscovery {
     let deadline = ProbeDeadline::new(probe_budget);
@@ -249,9 +262,8 @@ async fn discover_atom(
 
     // Channel walk, newest-first: alpha accepts any listed entry, preview refuses
     // alpha-tagged ones. A match must be selectable (listed with a valid publication
-    // timestamp), serve the manifest probe, and — on Android — also serve an exact-name
-    // APK and the manifest signature; incomplete entries are skipped so Android keeps
-    // scanning for the newest APK-bearing release.
+    // timestamp), serve the manifest probe, and match `filter` (exact APK + signature on
+    // Android, unsigned IPA on iOS); incomplete entries are skipped so mobile keeps scanning.
     let mut record = None;
     for entry in &entries {
         if deadline.expired() {
@@ -269,20 +281,31 @@ async fn discover_atom(
         if !probe(download(&entry.tag, RUNE_MANIFEST_FILENAME), free_client).await {
             continue;
         }
-        if android_only {
-            let Some(version) = release.version() else {
-                continue;
-            };
-            let [primary, legacy] = android_apk_names(version);
-            let apk_present = probe(download(&entry.tag, &primary), free_client).await
-                || probe(download(&entry.tag, &legacy), free_client).await;
-            let signature_present = probe(
-                download(&entry.tag, &format!("{RUNE_MANIFEST_FILENAME}.sig")),
-                free_client,
-            )
-            .await;
-            if !apk_present || !signature_present {
-                continue;
+        match filter {
+            ReleaseAssetFilter::Any => {}
+            ReleaseAssetFilter::AndroidApk => {
+                let Some(version) = release.version() else {
+                    continue;
+                };
+                let [primary, legacy] = android_apk_names(version);
+                let apk_present = probe(download(&entry.tag, &primary), free_client).await
+                    || probe(download(&entry.tag, &legacy), free_client).await;
+                let signature_present = probe(
+                    download(&entry.tag, &format!("{RUNE_MANIFEST_FILENAME}.sig")),
+                    free_client,
+                )
+                .await;
+                if !apk_present || !signature_present {
+                    continue;
+                }
+            }
+            ReleaseAssetFilter::IosIpa => {
+                let Some(version) = release.version() else {
+                    continue;
+                };
+                if !probe(download(&entry.tag, &ios_ipa_name(version)), free_client).await {
+                    continue;
+                }
             }
         }
         record = Some(release);
