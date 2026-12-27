@@ -99,6 +99,7 @@ impl RuneWebViewDelegate {
         };
         let sheet = super::ios::present_popup(&child, &delegate, previous)?;
         let popup = PlatformWebView {
+            history: RefCell::default(),
             observed_location: ObservedLocation::default(),
             inner: state,
             webview: Some(child.clone()),

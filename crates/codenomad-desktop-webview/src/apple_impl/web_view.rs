@@ -3,11 +3,14 @@
 use objc2::{
     MainThreadOnly, extern_class, extern_methods,
     rc::{Allocated, Retained},
-    runtime::{NSObject, ProtocolObject},
+    runtime::{AnyObject, NSObject, ProtocolObject},
 };
 use objc2_core_foundation::CGRect;
-use objc2_foundation::{NSURL, NSURLRequest};
-use objc2_web_kit::{WKNavigation, WKNavigationDelegate, WKUIDelegate, WKWebViewConfiguration};
+use objc2_foundation::{NSError, NSString, NSURL, NSURLRequest};
+use objc2_web_kit::{
+    WKBackForwardList, WKBackForwardListItem, WKContentWorld, WKFrameInfo, WKNavigation,
+    WKNavigationDelegate, WKSnapshotConfiguration, WKUIDelegate, WKWebViewConfiguration,
+};
 
 extern_class!(
     #[unsafe(super(NSObject))]
@@ -35,6 +38,40 @@ impl WKWebView {
         #[unsafe(method(URL))]
         #[unsafe(method_family = none)]
         pub(super) unsafe fn URL(&self) -> Option<Retained<NSURL>>;
+
+        #[unsafe(method(title))]
+        #[unsafe(method_family = none)]
+        pub(super) unsafe fn title(&self) -> Option<Retained<NSString>>;
+
+        #[unsafe(method(backForwardList))]
+        #[unsafe(method_family = none)]
+        pub(super) unsafe fn backForwardList(&self) -> Retained<WKBackForwardList>;
+
+        #[unsafe(method(goToBackForwardListItem:))]
+        #[unsafe(method_family = none)]
+        pub(super) unsafe fn goToBackForwardListItem(
+            &self,
+            item: &WKBackForwardListItem,
+        ) -> Option<Retained<WKNavigation>>;
+
+        #[unsafe(method(evaluateJavaScript:inFrame:inContentWorld:completionHandler:))]
+        #[unsafe(method_family = none)]
+        pub(super) unsafe fn evaluateJavaScript_inFrame_inContentWorld_completionHandler(
+            &self,
+            script: &NSString,
+            frame: Option<&WKFrameInfo>,
+            world: &WKContentWorld,
+            completion: Option<&block2::DynBlock<dyn Fn(*mut AnyObject, *mut NSError)>>,
+        );
+
+        // The image is a `UIImage`; AppKit's binding has an `NSImage` here.
+        #[unsafe(method(takeSnapshotWithConfiguration:completionHandler:))]
+        #[unsafe(method_family = none)]
+        pub(super) unsafe fn takeSnapshotWithConfiguration_completionHandler(
+            &self,
+            configuration: Option<&WKSnapshotConfiguration>,
+            completion: &block2::DynBlock<dyn Fn(*mut AnyObject, *mut NSError)>,
+        );
 
         #[unsafe(method(canGoBack))]
         #[unsafe(method_family = none)]

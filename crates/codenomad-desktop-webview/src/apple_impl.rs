@@ -10,7 +10,6 @@ mod ios;
 #[cfg(target_os = "ios")]
 mod ios_popup;
 mod lifecycle;
-#[cfg(target_os = "macos")]
 mod page;
 #[cfg(target_os = "macos")]
 mod popup;
@@ -116,7 +115,6 @@ impl Inner {
 pub(crate) struct PlatformWebView {
     #[cfg(target_os = "macos")]
     mobile: Option<[u32; 2]>,
-    #[cfg(target_os = "macos")]
     history:
         RefCell<crate::webkit_history::History<Retained<objc2_web_kit::WKBackForwardListItem>>>,
     observed_location: ObservedLocation,
@@ -186,7 +184,6 @@ impl PlatformWebView {
         load_url_on_webview(&webview, url)
     }
 
-    #[cfg(target_os = "macos")]
     pub(crate) fn traverse_history(&self, forward: bool) -> Result<(), WebViewError> {
         let view = self
             .webview

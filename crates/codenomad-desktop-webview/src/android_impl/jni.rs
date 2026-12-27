@@ -138,13 +138,13 @@ pub unsafe fn jni_method(
 /// `env` is the current thread's `JNIEnv*`; the returned reference is dropped before the current
 /// JNI local frame ends and before the thread detaches.
 pub unsafe fn new_jstring(env: *mut JNIEnv, text: &str) -> Option<LocalRef> {
-    // Strip interior NULs defensively before converting to CString for `NewStringUTF`.
-    let clean: String = text.chars().filter(|&c| c != '\0').collect();
-    let cstr = CString::new(clean).ok()?;
-    // SAFETY: `env` is valid and `cstr` is a NUL-terminated UTF-8 string.
+    // UTF-16: the modified UTF-8 of `NewStringUTF` cannot carry an emoji.
+    let units: Vec<u16> = text.encode_utf16().collect();
+    let len = jsize::try_from(units.len()).ok()?;
+    // SAFETY: `env` is valid and `NewString` copies the `len` units.
     unsafe {
-        let make = (**env).NewStringUTF?;
-        let obj = make(env, cstr.as_ptr());
+        let make = (**env).NewString?;
+        let obj = make(env, units.as_ptr(), len);
         if jni_clear_exception(env) || obj.is_null() {
             None
         } else {
@@ -164,15 +164,18 @@ pub unsafe fn read_jstring(env: *mut JNIEnv, raw: jstring) -> Option<String> {
     }
     // SAFETY: `env` is valid and `raw` is a non-null `jstring` parameter from JNI.
     unsafe {
-        let get_utf = (**env).GetStringUTFChars?;
-        let release_utf = (**env).ReleaseStringUTFChars?;
-        let chars = get_utf(env, raw, ptr::null_mut());
+        let length = (**env).GetStringLength?;
+        let get = (**env).GetStringChars?;
+        let release = (**env).ReleaseStringChars?;
+        let len = usize::try_from(length(env, raw)).ok()?;
+        let chars = get(env, raw, ptr::null_mut());
         if chars.is_null() {
             let _ = jni_clear_exception(env);
             return None;
         }
-        let owned = CStr::from_ptr(chars).to_string_lossy().into_owned();
-        release_utf(env, raw, chars);
+        // Unpaired surrogates, which a page's text may hold, become U+FFFD.
+        let owned = String::from_utf16_lossy(std::slice::from_raw_parts(chars, len));
+        release(env, raw, chars);
         Some(owned)
     }
 }

@@ -6,10 +6,20 @@ pub(crate) struct History<T> {
 
 // Registering this script with the view's user content controller keeps the
 // named world alive between evaluations and installs listeners before page code.
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(
+    target_os = "linux",
+    target_os = "macos",
+    target_os = "ios",
+    target_os = "android"
+))]
 pub(crate) const SCRIPT: &str = include_str!("webkit_history.js");
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(
+    target_os = "linux",
+    target_os = "macos",
+    target_os = "ios",
+    target_os = "android"
+))]
 pub(crate) fn with_witness(
     mut position: serde_json::Value,
     callback: crate::SnapshotCallback,

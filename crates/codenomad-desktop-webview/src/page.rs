@@ -1,6 +1,7 @@
-//! Closed semantic page operations for desktop native WebViews.
+//! Closed semantic page operations for native WebViews.
 //!
-//! The host maps each operation to fixed protocol calls or the isolated-world WebKit reader.
+//! The host maps each operation to fixed protocol calls or the DOM reader, which `WebKit` runs in
+//! an isolated world and Android's `WebView` in the page's own.
 //! Only the session preview's `Evaluate` operation takes agent JavaScript.
 use crate::WebViewError;
 use std::time::Instant;
@@ -278,7 +279,13 @@ impl PageOp {
     }
 }
 
-#[cfg(any(test, target_os = "linux", target_os = "macos"))]
+#[cfg(any(
+    test,
+    target_os = "linux",
+    target_os = "macos",
+    target_os = "ios",
+    target_os = "android"
+))]
 fn push_json_string(out: &mut String, text: &str) {
     out.push('"');
     for ch in text.chars() {
@@ -303,7 +310,13 @@ fn push_json_string(out: &mut String, text: &str) {
 }
 
 /// Serialize a validated operation into the JSON request payload accepted by `read.generated.js`.
-#[cfg(any(test, target_os = "linux", target_os = "macos"))]
+#[cfg(any(
+    test,
+    target_os = "linux",
+    target_os = "macos",
+    target_os = "ios",
+    target_os = "android"
+))]
 pub(crate) fn webkit_request_json(
     op: &PageOp,
     expected_document: Option<&str>,
@@ -393,7 +406,12 @@ pub(crate) fn webkit_request_json(
     Ok(out)
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(
+    target_os = "linux",
+    target_os = "macos",
+    target_os = "ios",
+    target_os = "android"
+))]
 pub(crate) fn webkit_script(
     op: &PageOp,
     expected_document: Option<&str>,

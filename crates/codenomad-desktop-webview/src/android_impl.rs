@@ -2,9 +2,10 @@
 //!
 //! `CodeNomadActivity` attaches the Kotlin `WebViewHost` after loading `libmain.so`, supplying the
 //! `JavaVM*`, display density, and lifecycle callbacks. All Android UI operations are dispatched to
-//! the Android UI thread by `WebViewHost` and fenced by a monotonic `generation` token.
+//! the Android UI thread by `WebViewHost`; each view is named by its monotonic `generation`.
 mod callbacks;
 mod jni;
+mod page;
 #[cfg(test)]
 mod tests;
 mod view;
@@ -15,7 +16,7 @@ pub(crate) use view::PlatformWebView;
 use crate::{Wake, WebViewEvent, sidecar_url_allowed, site_url_allowed};
 use jni_sys::{JNIEnv, JavaVM, jmethodID, jobject};
 use std::{
-    collections::VecDeque,
+    collections::{BTreeMap, VecDeque},
     sync::{
         Mutex,
         atomic::{AtomicU64, Ordering},
@@ -24,7 +25,8 @@ use std::{
 
 static DISPLAY_DENSITY_BITS: AtomicU64 = AtomicU64::new(0);
 static HOST: Mutex<Option<JniHost>> = Mutex::new(None);
-static ACTIVE: Mutex<Option<ActiveView>> = Mutex::new(None);
+/// The live views by generation.
+static SLOTS: Mutex<BTreeMap<u64, Slot>> = Mutex::new(BTreeMap::new());
 
 struct JniHost {
     vm: *mut JavaVM,
@@ -37,6 +39,10 @@ struct JniHost {
     go_forward: jmethodID,
     reload: jmethodID,
     close: jmethodID,
+    evaluate: jmethodID,
+    screenshot: jmethodID,
+    history: jmethodID,
+    traverse_history: jmethodID,
 }
 
 // SAFETY: `JavaVM*`, JNI global references, and cached `jmethodID`s are process-wide and safe to
@@ -44,16 +50,18 @@ struct JniHost {
 unsafe impl Send for JniHost {}
 unsafe impl Sync for JniHost {}
 
-struct ActiveView {
-    generation: u64,
+struct Slot {
     restricted: bool,
     allowed_sidecar_scope: Option<(String, String)>,
     current_origin: Option<String>,
     events: VecDeque<WebViewEvent>,
+    /// Replies to requests, `None` for a failure, until `poll_events`.
+    results: Vec<(u64, Option<String>)>,
+    title: Option<String>,
     wake: Wake,
 }
 
-impl ActiveView {
+impl Slot {
     fn push_event(&mut self, event: WebViewEvent) {
         if self.events.len() >= 128 {
             self.events.pop_front();

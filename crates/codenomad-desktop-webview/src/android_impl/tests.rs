@@ -1,5 +1,5 @@
 use super::{
-    ACTIVE, ActiveView,
+    SLOTS, Slot,
     callbacks::{
         Java_ai_neuralnomads_codenomad_rune_WebViewHost_nativeAttach as attach,
         Java_ai_neuralnomads_codenomad_rune_WebViewHost_nativeDetach as detach,
@@ -67,21 +67,25 @@ fn host_replacement_preserves_active_view_until_current_detach() {
     attach(&mut env, a, 0.0);
     attach(&mut env, b, 0.0);
     let replaced = DELETED.swap(0, Ordering::Relaxed);
-    *ACTIVE.lock().unwrap() = Some(ActiveView {
-        generation: 1,
-        restricted: false,
-        allowed_sidecar_scope: None,
-        current_origin: None,
-        events: VecDeque::new(),
-        wake: Arc::new(|| {}),
-    });
+    SLOTS.lock().unwrap().insert(
+        1,
+        Slot {
+            restricted: false,
+            allowed_sidecar_scope: None,
+            current_origin: None,
+            events: VecDeque::new(),
+            results: Vec::new(),
+            title: None,
+            wake: Arc::new(|| {}),
+        },
+    );
 
     detach(&mut env, a);
     let stale = DELETED.swap(0, Ordering::Relaxed);
-    let preserved = ACTIVE.lock().unwrap().is_some();
+    let preserved = !SLOTS.lock().unwrap().is_empty();
     detach(&mut env, b);
     let current = DELETED.swap(0, Ordering::Relaxed);
     assert_eq!((replaced, stale, current), (3, 0, 5));
     assert!(preserved);
-    assert!(ACTIVE.lock().unwrap().is_none());
+    assert!(SLOTS.lock().unwrap().is_empty());
 }
