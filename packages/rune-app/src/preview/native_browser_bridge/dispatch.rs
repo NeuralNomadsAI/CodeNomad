@@ -1,5 +1,5 @@
 //! Native preview page-step and navigation/request dispatch handlers.
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use codenomad_client::{bounded, previews};
 use codenomad_desktop_webview::{EmbeddedWebView, PageOp, WebViewError};
@@ -15,6 +15,21 @@ use super::{
     traversal::Traversal,
 };
 use crate::State;
+
+/// A view can draw no frame even so, behind other windows for instance.
+const STEP_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Chromium queues these on a view that draws no frame, and answers only once it does.
+fn requires_visible(op: &PageOp) -> bool {
+    matches!(
+        op,
+        PageOp::Pointer(_)
+            | PageOp::Wheel(_)
+            | PageOp::Keyboard(_)
+            | PageOp::InsertText { .. }
+            | PageOp::Screenshot
+    )
+}
 
 pub(super) fn dispatch_step(s: &mut State, tx: &mut Tx, bridge: &mut Bridge, step: PageStep) {
     let mut stale = Work::default();
@@ -201,6 +216,7 @@ pub(super) fn dispatch_step(s: &mut State, tx: &mut Tx, bridge: &mut Bridge, ste
                         content,
                         reply,
                         failure: "Browser preview snapshot is unavailable",
+                        deadline: None,
                     });
                 }
                 _ => {
@@ -229,6 +245,15 @@ pub(super) fn dispatch_step(s: &mut State, tx: &mut Tx, bridge: &mut Bridge, ste
                 let _ = reply.try_send(Err("Browser preview target changed".into()));
                 return;
             }
+            // The lease holds the geometry so that no sync hides or moves the view meanwhile.
+            if cfg!(target_os = "windows")
+                && requires_visible(&op)
+                && let Some(host) = platform_mut(s, &lease.view, &lease.page)
+                    .filter(|host| !host.document().visible)
+            {
+                lease.measured_input = Some(host.document().geometry.clone());
+                host.draw_offscreen();
+            }
             let Some(host) = platform(s, &lease.view, &lease.page) else {
                 let _ = reply.try_send(Err("Browser preview target changed".into()));
                 return;
@@ -248,19 +273,13 @@ pub(super) fn dispatch_step(s: &mut State, tx: &mut Tx, bridge: &mut Bridge, ste
                 lease.measured_input = Some(doc.geometry.clone());
             }
             let expected_doc = doc.read_token.as_deref();
-            let failure = if !doc.visible
-                && matches!(
-                    op,
-                    PageOp::Pointer(_)
-                        | PageOp::Wheel(_)
-                        | PageOp::Keyboard(_)
-                        | PageOp::InsertText { .. }
-                        | PageOp::Screenshot
-                ) {
+            let failure = if !doc.visible && requires_visible(&op) {
                 "The hidden preview could not send input or capture the page. Show the session's Web preview and inspect the page before retrying."
             } else {
                 "Browser preview operation failed"
             };
+            let deadline =
+                requires_visible(&op).then(|| lease.expires.min(Instant::now() + STEP_TIMEOUT));
             if upload.is_some() && doc.uploads.len() >= 16 {
                 let _ = reply.try_send(Err("This preview has reached its temporary upload limit. Close and reopen the preview to upload more files.".into()));
                 return;
@@ -281,7 +300,8 @@ pub(super) fn dispatch_step(s: &mut State, tx: &mut Tx, bridge: &mut Bridge, ste
                     {
                         host.document_mut().uploads.push(directory);
                     }
-                    tx.wake_after(lease.expires.saturating_duration_since(Instant::now()));
+                    let wake_at = deadline.unwrap_or(lease.expires);
+                    tx.wake_after(wake_at.saturating_duration_since(Instant::now()));
                     lease.inflight = Some(InFlight {
                         kind: if is_screenshot {
                             InFlightKind::Screenshot
@@ -291,6 +311,7 @@ pub(super) fn dispatch_step(s: &mut State, tx: &mut Tx, bridge: &mut Bridge, ste
                         content,
                         reply,
                         failure,
+                        deadline,
                     });
                 }
                 Some(Err(WebViewError::UnsupportedPlatform)) => {

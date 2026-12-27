@@ -14,6 +14,8 @@ use codenomad_desktop_webview::{
 use rune::WindowHandle;
 use std::{cell::RefCell, rc::Rc};
 
+mod offscreen;
+
 trait GeometryTarget {
     fn set_bounds(&mut self, bounds: Bounds, scale: f64) -> Result<(), WebViewError>;
     fn set_preview_profile(&mut self, mobile: Option<[u32; 2]>, zoom: f64) -> bool;
@@ -37,6 +39,8 @@ impl GeometryTarget for EmbeddedWebView {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum CachedGeometry {
     Hidden,
+    /// Hidden to the user, drawn outside the window for an operation that needs frames.
+    Offscreen,
     Visible {
         logical_rect: Option<[u32; 4]>,
         scale_bits: u64,
@@ -49,7 +53,7 @@ pub(super) struct PlatformHost {
     embedded: EmbeddedHost,
     profile: Option<(Preset, f64)>,
     last_geometry: Option<CachedGeometry>,
-    has_bounds: bool,
+    bounds: Option<(Bounds, f64)>,
     comment_mode: bool,
     comment_read: Option<Rc<RefCell<Option<String>>>>,
     document: Document,
@@ -85,7 +89,10 @@ impl EmbeddedHostOwner for PlatformHost {
         self.set_comment_mode(false);
         self.document.visible = false;
         if let Some(view) = &mut self.embedded.view {
-            if self.last_geometry == Some(CachedGeometry::Hidden) {
+            if matches!(
+                self.last_geometry,
+                Some(CachedGeometry::Hidden | CachedGeometry::Offscreen)
+            ) {
                 return;
             }
             view.set_visible(false);
@@ -102,7 +109,7 @@ impl EmbeddedHostOwner for PlatformHost {
         self.comment_read = None;
         self.profile = None;
         self.last_geometry = None;
-        self.has_bounds = false;
+        self.bounds = None;
         self.popups.clear();
         self.embedded.close();
         self.document = Document::default();
@@ -391,23 +398,21 @@ impl PlatformHost {
 
     /// CDP layout, hit testing and captures need a nonzero viewport even before Rune measures one.
     pub(super) fn ensure_hidden_bounds(&mut self, preset: Preset) {
-        if !self.has_bounds
+        if self.bounds.is_none()
             && !self.document.geometry_held()
             && let Some(view) = &mut self.embedded.view
             && let Some([width, height]) =
                 preset.dimensions().or_else(|| Preset::Desktop.dimensions())
         {
-            self.has_bounds = view
-                .set_bounds(
-                    Bounds {
-                        x: 0,
-                        y: 0,
-                        width: width as u32,
-                        height: height as u32,
-                    },
-                    1.0,
-                )
-                .is_ok();
+            let bounds = Bounds {
+                x: 0,
+                y: 0,
+                width: width as u32,
+                height: height as u32,
+            };
+            if view.set_bounds(bounds, 1.0).is_ok() {
+                self.bounds = Some((bounds, 1.0));
+            }
         }
     }
 
@@ -431,8 +436,11 @@ impl PlatformHost {
         // measured. Keep its original coordinates until the operation completes.
         if !visible || self.document.geometry_held() {
             self.document.visible = false;
-            if self.last_geometry == Some(CachedGeometry::Hidden) {
-                return false;
+            match self.last_geometry {
+                Some(CachedGeometry::Hidden) => return false,
+                // The operation holding the geometry still needs its frames.
+                Some(CachedGeometry::Offscreen) if self.document.geometry_held() => return false,
+                _ => {}
             }
             target.set_visible(false);
             self.last_geometry = Some(CachedGeometry::Hidden);
@@ -443,7 +451,9 @@ impl PlatformHost {
             .and_then(|bounds| fit_native_viewport(bounds, scale, preset))
         {
             let bounds_ok = target.set_bounds(bounds, scale).is_ok();
-            self.has_bounds |= bounds_ok;
+            if bounds_ok {
+                self.bounds = Some((bounds, scale));
+            }
             self.document.visible = bounds_ok;
             let profile = (preset, zoom);
             if self.profile != Some(profile) {

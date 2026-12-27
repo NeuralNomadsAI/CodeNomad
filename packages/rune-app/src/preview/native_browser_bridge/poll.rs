@@ -15,6 +15,9 @@ use super::{
 };
 use crate::{State, backend::Backend};
 
+/// Must not read as a moved page, which reports delivered input as a success.
+pub(super) const STEP_EXPIRED: &str = "The preview did not answer this step in time. The action may already have been delivered: show the session's Web preview and inspect the page before retrying.";
+
 pub(in super::super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     let Some(mut bridge) = s.preview.native_browser_bridge.take() else {
         return false;
@@ -77,6 +80,13 @@ pub(in super::super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         .pages
         .retain(|_, work| work.flight.is_some() || work.lease.is_some());
     s.preview.native_browser_bridge = Some(bridge);
+    let detached = s.preview.detached.as_mut().map(|d| &mut d.platform);
+    for host in std::iter::once(&mut s.preview.platform)
+        .chain(detached)
+        .chain(s.preview.parked.iter_mut().map(|(_, host)| host))
+    {
+        host.settle_offscreen();
+    }
     s.preview.parked.set_eviction_suspended(false);
     changed |= super::super::native_browser_views::reap(s);
     changed
@@ -155,7 +165,13 @@ pub(super) fn poll_lease(s: &mut State, tx: &mut Tx, mut lease: Lease) -> Option
                 let _ = inflight.reply.try_send(Err(inflight.failure.into()));
             }
             Err(codenomad_client::TryRecvError::Empty) => {
-                tx.wake_after(lease.expires.saturating_duration_since(Instant::now()));
+                if inflight.deadline.is_some_and(|at| Instant::now() >= at) {
+                    let _ = inflight.reply.try_send(Err(STEP_EXPIRED.into()));
+                    release_lease(s, lease);
+                    return None;
+                }
+                let wake_at = inflight.deadline.unwrap_or(lease.expires);
+                tx.wake_after(wake_at.saturating_duration_since(Instant::now()));
                 lease.inflight = Some(inflight);
             }
         }

@@ -3,6 +3,8 @@
 mod direct_tests;
 mod dispatch;
 mod document;
+#[cfg(test)]
+mod hidden_step_tests;
 mod poll;
 #[cfg(test)]
 mod tests;
@@ -389,6 +391,8 @@ struct InFlight {
     content: Receiver<Result<String, WebViewError>>,
     reply: Sender<Reply>,
     failure: &'static str,
+    /// Set for a step that needs a frame: it expires before the lease does.
+    deadline: Option<Instant>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
