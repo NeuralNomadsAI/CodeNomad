@@ -310,8 +310,7 @@ impl TransportLoop<'_> {
             if self.reader.active_reader {
                 self.reader.schedule_inbox_sync(Duration::from_millis(100));
                 if !self.reader.historical && !self.reader.parked && v > self.reader.fence {
-                    self.reader.dirty = true;
-                    self.reader.quiet = Instant::now() + Duration::from_millis(100);
+                    self.reader.read_after(Duration::ZERO);
                 }
             }
             return Step::Continue;

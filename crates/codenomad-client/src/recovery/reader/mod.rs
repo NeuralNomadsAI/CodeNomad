@@ -286,18 +286,24 @@ impl Reader {
         }
     }
 
-    pub(super) fn stream_opened(&mut self, immediate: bool) {
+    /// Events may have been missed: unlike the reconcile of a reply being written, the read now
+    /// owed does not wait for the stream to pause.
+    pub(super) fn read_after(&mut self, delay: Duration) {
+        self.streaming_reconcile = false;
         self.dirty = true;
+        self.quiet = Instant::now() + delay;
+    }
+
+    pub(super) fn stream_opened(&mut self, immediate: bool) {
+        self.read_after(if immediate {
+            Duration::ZERO
+        } else {
+            Duration::from_millis(100)
+        });
         // Another OpenCode or CodeNomad may answer.
         self.unreadable = false;
         self.unpark();
         self.last_repair_at = None;
-        self.quiet = Instant::now()
-            + if immediate {
-                Duration::ZERO
-            } else {
-                Duration::from_millis(100)
-            };
         self.schedule_inbox_sync(Duration::from_millis(100));
     }
 

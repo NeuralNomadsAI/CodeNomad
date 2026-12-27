@@ -2,7 +2,8 @@
 use super::reading_position::{
     assert_same_place, choose, on_kept_page, open, place, pump_until, run,
 };
-use super::{Gates, ux_fixture};
+use super::undone_place::{lose_opencode, native, status};
+use super::{Gates, bounded, ux_fixture};
 use crate::State;
 use rune::Runtime;
 use serde_json::{Value, json};
@@ -24,12 +25,17 @@ pub(super) struct Reply {
     /// Notified for each word sent.
     sent: Arc<tokio::sync::Notify>,
     stopped: Arc<AtomicBool>,
+    /// Words written meanwhile never reach the client.
+    muted: Arc<AtomicBool>,
+    /// A read finds the answer begun and none of its text saved yet.
+    unsaved: Arc<AtomicBool>,
 }
 
 impl Reply {
     pub(super) fn row(&self, session: &str) -> Option<Value> {
         let text = self.text.lock().unwrap();
         let (_, text) = text.as_ref().filter(|(of, _)| *of == session)?;
+        let text = if self.unsaved.load(SeqCst) { "" } else { text };
         Some(json!({
             "id": ROW,
             "type": "assistant",
@@ -55,10 +61,13 @@ impl Reply {
 
     /// A word every 40 ms, under the delays the reader waits for a quiet moment.
     pub(super) fn write(&self, session: &'static str, frames: codenomad_client::Sender<Value>) {
-        *self.text.lock().unwrap() = Some((session, "w0 ".into()));
+        // What no read holds yet is sent from its first word.
+        let unsaved = self.unsaved.load(SeqCst);
+        let held = if unsaved { "" } else { "w0 " };
+        *self.text.lock().unwrap() = Some((session, held.into()));
         let reply = self.clone();
         crate::platform::spawn(async move {
-            for n in 1.. {
+            for n in usize::from(!unsaved).. {
                 if reply.stopped.load(SeqCst) {
                     break;
                 }
@@ -75,7 +84,7 @@ impl Reply {
                     "event": {"type": "session.text.delta", "created": 1_700_000_100_000u64,
                         "data": {"sessionID": session, "assistantMessageID": ROW,
                             "ordinal": 0, "delta": word}}});
-                if frames.send(frame).await.is_err() {
+                if !reply.muted.load(SeqCst) && frames.send(frame).await.is_err() {
                     break;
                 }
                 reply.sent.notify_waiters();
@@ -172,4 +181,100 @@ fn a_kept_older_page_whose_read_reaches_the_end_goes_live() {
         assert!(!rt.state.history_detached, "still taken for an older page");
         assert_same_place(&rt, &left);
     });
+}
+
+/// How the client came to miss words of an answer being written.
+#[derive(Clone, Copy)]
+enum Missed {
+    /// OpenCode was lost, and a word arrives before the read which follows its return.
+    Cut,
+    /// Its hello comes after that read, with words lost in between.
+    LateHello,
+    /// The server says frames were dropped.
+    Resync,
+}
+
+/// The missed words are on screen while the answer is still written: the read they are owed does
+/// not wait for the stream to pause.
+fn missed_words_are_read(missed: Missed, reads: usize) {
+    crate::platform::block_on(async {
+        let gates = Gates::default();
+        let (backend, _server, frames) = ux_fixture(gates.clone()).await;
+        backend.attest_server().await.unwrap();
+        let mut rt = open(&backend, None);
+        let start = Instant::now();
+        run(&mut rt, start, 1000, 0.0).await;
+        // The answer is built on screen from live words alone, as one begun there.
+        let (muted, unsaved) = (&gates.reply.muted, &gates.reply.unsaved);
+        unsaved.store(true, SeqCst);
+        let (release, held) = bounded::<()>(1);
+        *gates.window.lock().unwrap() = Some(held);
+        let asked = Instant::now();
+        rt.update(|s, tx| super::super::choose(s, "ses-rich".into(), tx));
+        // The second request is the conversation's own: it now hears the stream.
+        pump_until(&mut rt, start, "not asked", |_| {
+            gates.count_after("window", asked) > 1
+        })
+        .await;
+        gates.reply.write("ses-rich", frames.clone());
+        run(&mut rt, start, 300, 0.0).await;
+        *gates.window.lock().unwrap() = None;
+        drop(release);
+        pump_until(&mut rt, start, "not opened", |s| !shown(s).is_empty()).await;
+        run(&mut rt, start, 1000, 0.0).await;
+        let whole = shown(&rt.state);
+        assert_eq!(
+            whole,
+            gates.reply.written()[..whole.len()],
+            "before the cut"
+        );
+
+        let cut = !matches!(missed, Missed::Resync);
+        if cut {
+            lose_opencode(&mut rt, start, &frames).await;
+        }
+        let since = Instant::now();
+        muted.store(true, SeqCst);
+        run(&mut rt, start, 500, 0.0).await;
+        unsaved.store(matches!(missed, Missed::LateHello), SeqCst);
+        if cut {
+            frames.send(status("connected")).await.unwrap();
+            muted.store(false, SeqCst);
+            // A word, well within the wait for the hello.
+            run(&mut rt, start, 60, 0.0).await;
+        }
+        if matches!(missed, Missed::LateHello) {
+            run(&mut rt, start, 600, 0.0).await;
+            assert_eq!(gates.count_after("window", since), 1);
+            unsaved.store(false, SeqCst);
+        }
+        let signal = if cut {
+            native("server.connected", json!({}))
+        } else {
+            // A text too large to relay says the same as a dropped frame.
+            let data = json!({"sessionID": "ses-rich", "text": "x".repeat(300 * 1024)});
+            native("session.synthetic", data)
+        };
+        frames.send(signal).await.unwrap();
+        muted.store(false, SeqCst);
+        run(&mut rt, start, 1000, 0.0).await;
+        let read = gates.count_after("window", since);
+        follows(&mut rt, start, &gates.reply).await;
+        assert_eq!(read, reads);
+    });
+}
+
+#[test]
+fn words_missed_in_a_cut_are_read_while_the_answer_is_written() {
+    missed_words_are_read(Missed::Cut, 1);
+}
+
+#[test]
+fn words_missed_before_a_late_hello_are_read_while_the_answer_is_written() {
+    missed_words_are_read(Missed::LateHello, 2);
+}
+
+#[test]
+fn words_missed_in_a_resync_are_read_while_the_answer_is_written() {
+    missed_words_are_read(Missed::Resync, 1);
 }

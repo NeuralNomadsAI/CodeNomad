@@ -21,7 +21,7 @@ enum Change {
     Cleanup,
 }
 
-fn native(kind: &str, data: Value) -> Value {
+pub(super) fn native(kind: &str, data: Value) -> Value {
     json!({"type": "instance.event", "instanceId": "owned",
         "event": {"type": kind, "created": 1_700_000_100_000u64, "data": data}})
 }
@@ -269,7 +269,7 @@ fn a_connection_lost_after_an_undo_does_not_stop_the_place_being_kept() {
 }
 
 /// The server loses OpenCode: what happens until `find_opencode` is never announced.
-async fn lose_opencode(rt: &mut Runtime<State>, start: Instant, frames: &Sender<Value>) {
+pub(super) async fn lose_opencode(rt: &mut Runtime<State>, start: Instant, frames: &Sender<Value>) {
     frames.send(status("disconnected")).await.unwrap();
     pump_until(rt, start, "not disconnected", |s| {
         !s.conversation_stream_connected
@@ -283,7 +283,7 @@ async fn find_opencode(frames: &Sender<Value>) {
     frames.send(connected).await.unwrap();
 }
 
-fn status(status: &str) -> Value {
+pub(super) fn status(status: &str) -> Value {
     json!({"type": "instance.eventStatus", "instanceId": "owned", "status": status})
 }
 
