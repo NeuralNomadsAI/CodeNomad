@@ -12,7 +12,7 @@ Speichern Sie zuerst Ihre Arbeit in der Seite: Beim Schließen der Vorschau oder
 
 ### Wo sich Links öffnen {#links}
 
-In den installierten Apps öffnet ein Klick oder Tipp auf einen Web- oder Dateilink in einer Unterhaltung ihn in CodeNomad. Strg+Klick (Cmd+Klick auf dem Mac) oder ein Mittelklick öffnet ihn extern. Zum Tauschen aktivieren Sie **Einstellungen → Allgemein → Links standardmäßig außerhalb von CodeNomad öffnen**. Mit Rechtsklick oder langem Drücken wählen Sie das Ziel oder kopieren den Link. Auf iPhone und iPad öffnen sich Webseiten im Browser, Dateien im Reader oder über das Teilen-Menü.
+In den installierten Apps öffnet ein Klick oder Tipp auf einen Web- oder Dateilink in einer Unterhaltung ihn in CodeNomad. Strg+Klick (Cmd+Klick auf dem Mac) oder ein Mittelklick öffnet ihn extern. Zum Tauschen aktivieren Sie **Einstellungen → Allgemein → Links standardmäßig außerhalb von CodeNomad öffnen**. Mit Rechtsklick oder langem Drücken wählen Sie das Ziel oder kopieren den Link. Auf iPhone und iPad wird eine Datei extern über das Teilen-Menü geöffnet.
 
 In CodeNomad Web verarbeitet der Browser Klicks und Rechtsklicks auf Weblinks. Die Einstellung hat hier keine Wirkung.
 
@@ -36,12 +36,12 @@ In der Desktop-App erkennt die Seite bei den mobilen Größen außerdem ein Smar
 ### Details und Grenzen {#preview-details}
 
 - Bei einem Projekt auf einem anderen Server meint `localhost` diesen Server. Service Worker sind dort deaktiviert.
-- Auf dem Computer und unter Android laden öffentliche Websites direkt auf Ihrem Gerät. Beim Wechsel zu einer anderen Website zeigt die Adressleiste die neue Adresse an.
+- Auf dem Computer sowie unter Android, iPhone und iPad laden öffentliche Websites direkt auf Ihrem Gerät. Beim Wechsel zu einer anderen Website zeigt die Adressleiste die neue Adresse an.
 - In der Desktop-App teilen sich die Vorschauen Anmeldungen und Website-Speicher über Projekte und Unterhaltungen hinweg. Wenn Sie sich in einer Vorschau von einer Website abmelden, sind Sie auch in den anderen abgemeldet.
 - Auf einem anderen Gerät öffnet die Vorschau-Schaltfläche die Seite, die die CodeNomad-App auf dem Computer des Servers für diese Unterhaltung anzeigt, falls es eine gibt. Die Seite wird getrennt geladen: Was Sie auf einer Seite eingeben, erscheint nicht auf der anderen, und Anmeldungen kommen nicht mit.
 - Adressen mit Benutzername oder Passwort werden abgelehnt. Kamera, Mikrofon, Standort und Benachrichtigungen sind blockiert. Downloads am Desktop landen in Ihrem Downloads-Ordner, ohne Dateien zu überschreiben.
 - Im Browser muss eine Website, die das Einbetten in eine andere Seite verweigert, in einem eigenen Tab geöffnet werden.
-- Unter Linux braucht die Desktop-Vorschau ein X11-Fenster, kein Wayland-Fenster. Die App für iPhone und iPad hat keine Vorschau: [Verwenden Sie einen Browser](mobile.md#ios-app).
+- Unter Linux braucht die Desktop-Vorschau ein X11-Fenster, kein Wayland-Fenster.
 - Auf einem gekoppelten Gerät funktionieren Vorschauen, solange **Web-Vorschauen** unter **Einstellungen → Remote-Zugriff → Fernsteuerung** auf dem Host aktiviert ist. Standardmäßig ist die Option aktiviert. Halten Sie die interne Adresse einer Vorschau geheim. Ist die Option deaktiviert, sagt die Vorschau das, und **Remote-Zugriff** öffnet die Einstellung.
 
 ## Was Agenten tun können {#signins-automation}

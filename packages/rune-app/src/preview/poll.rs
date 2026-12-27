@@ -1,6 +1,7 @@
 //! Per-frame preview polling, native wake scheduling, and WebView event reconciliation.
 #[cfg(any(
     target_os = "android",
+    target_os = "ios",
     target_os = "windows",
     target_os = "macos",
     target_os = "linux"
@@ -71,7 +72,8 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                     target_os = "windows",
                     target_os = "macos",
                     target_os = "linux",
-                    target_os = "android"
+                    target_os = "android",
+                    target_os = "ios"
                 ))]
                 let mut site = bridge::Site::new(&resolved, &created.target_url, &created.token);
                 #[cfg(not(target_arch = "wasm32"))]
@@ -95,7 +97,8 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                         target_os = "windows",
                         target_os = "macos",
                         target_os = "linux",
-                        target_os = "android"
+                        target_os = "android",
+                        target_os = "ios"
                     ))]
                     {
                         if created.direct
@@ -202,6 +205,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     }
     #[cfg(any(
         target_os = "android",
+        target_os = "ios",
         target_os = "windows",
         target_os = "macos",
         target_os = "linux"
@@ -262,6 +266,11 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
             .as_ref()
             .is_some_and(|bridge| bridge.busy())
     {
+        tx.wake_after(std::time::Duration::from_millis(250));
+    }
+    // `WKWebView` reports same-document navigations only when asked.
+    #[cfg(target_os = "ios")]
+    if s.preview.is_native_active() && super::has_active_preview(s) && !super::is_occluded(s) {
         tx.wake_after(std::time::Duration::from_millis(250));
     }
     changed
@@ -494,6 +503,7 @@ pub(super) fn apply_session_events(
         } else {
             #[cfg(any(
                 target_os = "android",
+                target_os = "ios",
                 target_os = "windows",
                 target_os = "macos",
                 target_os = "linux"

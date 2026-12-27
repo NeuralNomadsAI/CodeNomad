@@ -12,7 +12,7 @@ Guarda antes tu trabajo en la página: cerrar la vista previa o su pestaña, o r
 
 ### Elegir dónde abrir los enlaces {#links}
 
-En las aplicaciones instaladas, haz clic o toca un enlace web o de archivo de una conversación para abrirlo en CodeNomad. Ctrl+clic (Cmd+clic en Mac) o el botón central lo abre fuera. Para invertir las acciones, activa **Configuración → General → Abrir los enlaces fuera de CodeNomad de forma predeterminada**. Haz clic derecho o mantén pulsado para elegir dónde abrirlo o copiar el enlace. En iPhone y iPad, las páginas web se abren en el navegador y los archivos en el lector o mediante el menú de compartir.
+En las aplicaciones instaladas, haz clic o toca un enlace web o de archivo de una conversación para abrirlo en CodeNomad. Ctrl+clic (Cmd+clic en Mac) o el botón central lo abre fuera. Para invertir las acciones, activa **Configuración → General → Abrir los enlaces fuera de CodeNomad de forma predeterminada**. Haz clic derecho o mantén pulsado para elegir dónde abrirlo o copiar el enlace. En iPhone y iPad, un archivo se abre fuera mediante el menú de compartir.
 
 En CodeNomad Web, el navegador gestiona el clic y el clic derecho en los enlaces web. Este ajuste no tiene efecto aquí.
 
@@ -36,12 +36,12 @@ En la aplicación de escritorio, los tamaños móviles además hacen que la pág
 ### Detalles y límites {#preview-details}
 
 - En un proyecto de otro servidor, `localhost` se refiere a ese servidor. Ahí los service workers están desactivados.
-- En el ordenador y en Android, los sitios públicos se cargan directamente en tu dispositivo. La barra de direcciones se actualiza al cambiar de sitio.
+- En el ordenador, Android, iPhone y iPad, los sitios públicos se cargan directamente en tu dispositivo. La barra de direcciones se actualiza al cambiar de sitio.
 - En la aplicación de escritorio, las vistas previas comparten los inicios de sesión y el almacenamiento de los sitios entre proyectos y conversaciones. Cerrar sesión en un sitio desde una la cierra en las demás.
 - Desde otro dispositivo, el botón de vista previa abre la página que la aplicación CodeNomad muestra para esta conversación en el equipo del servidor, si hay una. La página se carga por separado: lo que escribes en un lado no aparece en el otro, y los inicios de sesión no la acompañan.
 - Las direcciones con usuario o contraseña se rechazan. La cámara, el micrófono, la geolocalización y las notificaciones están bloqueados. Las descargas del escritorio van a tu carpeta de Descargas sin sobrescribir archivos.
 - En un navegador, un sitio que no permite mostrarse dentro de otra página hay que abrirlo en su propia pestaña.
-- En Linux, la vista previa de escritorio necesita una ventana X11, no Wayland. La aplicación de iPhone y iPad no tiene vista previa: [usa un navegador](mobile.md#ios-app).
+- En Linux, la vista previa de escritorio necesita una ventana X11, no Wayland.
 - Desde un dispositivo emparejado, las vistas previas funcionan mientras **Vistas previas web** esté activado en **Configuración → Acceso remoto → Control remoto** en el equipo anfitrión. Está activado de forma predeterminada. Mantén en privado la dirección interna de una vista previa. Si está desactivado, la vista previa lo indica y **Acceso remoto** abre el ajuste.
 
 ## Qué pueden hacer los agentes {#signins-automation}

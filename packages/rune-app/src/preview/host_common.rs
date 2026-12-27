@@ -33,7 +33,8 @@ pub(super) trait PreviewHost {
     target_os = "windows",
     target_os = "macos",
     target_os = "linux",
-    target_os = "android"
+    target_os = "android",
+    target_os = "ios"
 ))]
 mod embedded {
     use super::{PreviewHost, PreviewKey};
@@ -141,11 +142,23 @@ mod embedded {
             };
             let events = view.poll_events();
             for event in &events {
-                if let WebViewEvent::InitFailed(err) = event {
-                    self.unavailable_key = Some(error_to_i18n_key(*err));
-                }
+                self.observe(event);
             }
             events
+        }
+
+        /// The view's last report decides whether it has a page to show.
+        pub fn observe(&mut self, event: &WebViewEvent) {
+            match event {
+                WebViewEvent::InitFailed(err) => {
+                    self.unavailable_key = Some(error_to_i18n_key(*err));
+                }
+                WebViewEvent::NavigationStarting(_)
+                | WebViewEvent::NavigationCompleted { success: true, .. } => {
+                    self.unavailable_key = None;
+                }
+                _ => {}
+            }
         }
 
         pub fn close(&mut self) {
@@ -174,6 +187,15 @@ mod embedded {
         fn close_host(&mut self) {
             self.embedded_mut().close();
         }
+
+        /// A view that reported a failure may have no engine or no page left to load: the next
+        /// load closes it and `ensure` builds a new one.
+        fn close_failed_view(&mut self) {
+            let host = self.embedded();
+            if host.unavailable_key.is_some() && host.failed_key.is_none() {
+                self.close_host();
+            }
+        }
     }
 
     impl<T: EmbeddedHostOwner> PreviewHost for T {
@@ -190,6 +212,7 @@ mod embedded {
         }
 
         fn navigate(&mut self, url: &str) -> Result<(), &'static str> {
+            self.close_failed_view();
             self.embedded_mut().navigate(url)
         }
 
@@ -202,6 +225,13 @@ mod embedded {
         }
 
         fn reload(&mut self) {
+            // Only a reload retries a failed creation: `navigate` also serves paths nobody asked
+            // for, which must leave the host alone.
+            let host = self.embedded_mut();
+            if host.failed_key.take().is_some() {
+                host.unavailable_key = None;
+            }
+            self.close_failed_view();
             self.embedded_mut().reload();
         }
 
@@ -310,7 +340,8 @@ pub(super) use embedded::error_to_i18n_key;
     target_os = "windows",
     target_os = "macos",
     target_os = "linux",
-    target_os = "android"
+    target_os = "android",
+    target_os = "ios"
 ))]
 pub(super) use embedded::{
     EmbeddedHost, EmbeddedHostOwner, ViewKind, WebViewEvent, create_config, event_init_error_key,
@@ -320,7 +351,8 @@ pub(super) use embedded::{
     target_os = "windows",
     target_os = "macos",
     target_os = "linux",
-    target_os = "android"
+    target_os = "android",
+    target_os = "ios"
 )))]
 mod fallback {
     #[allow(dead_code)]
@@ -360,6 +392,7 @@ mod fallback {
     target_os = "windows",
     target_os = "macos",
     target_os = "linux",
-    target_os = "android"
+    target_os = "android",
+    target_os = "ios"
 )))]
 pub(super) use fallback::{ViewKind, WebViewEvent, event_init_error_key};

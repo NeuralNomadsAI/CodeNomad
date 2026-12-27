@@ -12,7 +12,7 @@ Save your work in the page first: closing the preview or its tab, or reloading i
 
 ### Choose where links open {#links}
 
-In the installed apps, click or tap a web or file link in a conversation to open it in CodeNomad. Ctrl+click (Cmd+click on Mac) or middle-click opens it outside. To swap the two, turn on **Settings → General → Open links outside CodeNomad by default**. Right-click or long-press to choose either destination or copy the link. On iPhone and iPad, web pages open in the browser; files open in the reader or through the share sheet.
+In the installed apps, click or tap a web or file link in a conversation to open it in CodeNomad. Ctrl+click (Cmd+click on Mac) or middle-click opens it outside. To swap the two, turn on **Settings → General → Open links outside CodeNomad by default**. Right-click or long-press to choose either destination or copy the link. On iPhone and iPad, a file opens outside through the share sheet.
 
 In CodeNomad Web, the browser handles clicks and right-clicks on web links. The setting has no effect here.
 
@@ -36,12 +36,12 @@ In the desktop app, the mobile sizes also make the page see a phone, and switchi
 ### Details and limits {#preview-details}
 
 - For a project on another server, `localhost` means that server. Service workers are off there.
-- On desktop and Android, public sites load directly on your device. The address bar follows links to other sites.
+- In the desktop, Android, iPhone and iPad apps, public sites load directly on your device. The address bar follows links to other sites.
 - In the desktop app, previews share sign-ins and site storage across projects and conversations. Signing out of a site in one signs you out in the others.
 - From another device, the preview button opens the page the CodeNomad app shows for this conversation on the server's computer, if there is one. The page loads separately: what you type on one side does not appear on the other, and sign-ins do not follow.
 - Addresses with a user name or password are refused. Camera, microphone, geolocation and notifications are blocked. Desktop downloads go to your Downloads folder without overwriting files.
 - In a browser, a site that refuses to be shown inside another page has to be opened in its own tab.
-- On Linux, the desktop preview needs an X11 window, not a Wayland one. The iPhone and iPad app has no preview: [use a browser](mobile.md#ios-app).
+- On Linux, the desktop preview needs an X11 window, not a Wayland one.
 - From a paired device, previews work while **Web previews** is on under **Settings → Remote Access → Remote Control** on the host. It is on by default. Keep a preview's internal address private. When it is off, the preview says so and **Remote Access** opens the setting.
 
 ## What agents can do {#signins-automation}

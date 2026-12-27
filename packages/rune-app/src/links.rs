@@ -50,14 +50,12 @@ impl Kind {
 /// only a loopback address on another computer needs the project's preview.
 pub(crate) fn previewable(s: &State, url: &str) -> bool {
     use codenomad_client::http::is_loopback_http_url;
-    if cfg!(target_arch = "wasm32") {
-        return is_loopback_http_url(url)
+    !cfg!(target_arch = "wasm32")
+        || is_loopback_http_url(url)
             && preview::active_backend(s).is_some_and(|backend| {
                 backend.client.relayed()
                     || crate::platform::web_origin().is_some_and(|o| !is_loopback_http_url(&o))
-            });
-    }
-    !cfg!(target_os = "ios")
+            })
 }
 
 fn link_page(s: &State, url: &str) -> Option<preview::PreviewKey> {

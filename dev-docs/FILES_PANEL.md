@@ -220,7 +220,7 @@ In installed apps, [link gestures](../packages/rune-app/src/links.rs) read
 `ui.settings.openLinksExternally` at activation. By default a click, tap or Enter
 opens a web page in the conversation preview and a file in the reader. Ctrl/Cmd+click
 and middle-click choose the other destination. A right-click or long press names
-the available choices. Without a conversation preview, including on iOS, pages
+the available choices. Without a conversation preview, pages
 open in the browser. Mail, telephone and SMS links use their system handlers.
 
 On Web, the browser handles web links and their context menu. When Rune delivers

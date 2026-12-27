@@ -181,6 +181,9 @@ pub(crate) fn reload(s: &mut State, tx: &mut Tx) {
             &PreviewKey::sidecar(sidecar.platform_key()),
         ) {
             s.preview.platform.reload();
+            if let Some(sidecar) = &mut s.preview.active_sidecar {
+                sidecar.error = None;
+            }
         }
     } else if let Some(page) = active_page(s)
         && let Some(entry) = s.preview.sessions.get_mut(&page)

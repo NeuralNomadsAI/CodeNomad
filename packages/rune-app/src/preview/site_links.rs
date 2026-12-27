@@ -71,7 +71,7 @@ fn finish(s: &mut State, page: &PreviewKey, direct: bool) {
         let backend = entry.proxy_backend.clone();
         // The native history already contains the device-local URL. Restore the
         // tab's logical history so Back skips it and cannot reissue this relay.
-        #[cfg(target_os = "android")]
+        #[cfg(any(target_os = "android", target_os = "ios"))]
         if s.preview.is_target(super::ViewKind::WebPreview, page) {
             s.preview.platform.close();
         }
@@ -124,7 +124,13 @@ mod tests {
             poll(s)
         };
         assert!(!reply(&mut s, 9, true));
-        assert!(!s.preview.sessions[&page].site().unwrap().serves(url));
+        assert!(
+            !s.preview.sessions[&page]
+                .proxy_site
+                .as_ref()
+                .unwrap()
+                .serves(url)
+        );
         assert!(reply(&mut s, 0, false));
         // Without its server the preview cannot display the private destination.
         assert!(!s.preview.sessions[&page].can_navigate_resolved());

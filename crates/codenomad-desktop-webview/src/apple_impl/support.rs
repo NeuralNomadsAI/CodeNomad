@@ -1,18 +1,22 @@
-//! Low-level WebKit/AppKit/Foundation helpers and observed location tracking for macOS.
-use crate::{Bounds, CookieSeed, ViewKind, WebViewError, WebViewEvent};
+//! Low-level WebKit/Foundation helpers and observed location tracking.
+use super::WKWebView;
+#[cfg(target_os = "macos")]
+use crate::Bounds;
+use crate::{CookieSeed, ViewKind, WebViewError, WebViewEvent};
 use objc2::{
     AnyThread, ClassType, msg_send,
     rc::Retained,
     runtime::{AnyObject, Bool},
     sel,
 };
+#[cfg(target_os = "macos")]
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_foundation::{
     MainThreadMarker, NSHTTPCookie, NSHTTPCookieDomain, NSHTTPCookieName, NSHTTPCookiePath,
     NSHTTPCookiePropertyKey, NSHTTPCookieSecure, NSHTTPCookieValue, NSMutableDictionary, NSString,
     NSURL, NSURLRequest, NSUUID, ns_string,
 };
-use objc2_web_kit::{WKWebView, WKWebsiteDataStore};
+use objc2_web_kit::WKWebsiteDataStore;
 
 pub(super) fn webview_url_string(web_view: &WKWebView) -> Option<String> {
     // SAFETY: `web_view` is a live main-thread `WKWebView`.
@@ -68,6 +72,7 @@ pub(super) fn load_url_on_webview(web_view: &WKWebView, url: &str) -> Result<(),
 
 /// Converts top-left physical `Bounds` + display scale into AppKit logical `CGRect`,
 /// respecting whether the parent `NSView` uses a flipped or bottom-left origin.
+#[cfg(target_os = "macos")]
 pub(super) fn appkit_frame_for_bounds(
     bounds: Bounds,
     scale: f64,
@@ -123,7 +128,7 @@ pub(super) fn select_data_store(
     if kind == ViewKind::OfflineHtml {
         return unsafe { WKWebsiteDataStore::nonPersistentDataStore(mtm) };
     }
-    // SAFETY: `respondsToSelector:` checks macOS 14+ availability of `dataStoreForIdentifier:`.
+    // SAFETY: `respondsToSelector:` checks macOS 14+ / iOS 17+ `dataStoreForIdentifier:`.
     let supports_identified: bool = unsafe {
         let ok: Bool = msg_send![
             WKWebsiteDataStore::class(),
@@ -132,12 +137,12 @@ pub(super) fn select_data_store(
         ok.as_bool()
     };
     if supports_identified && let Some(uuid) = nsuuid_from_identifier(identifier) {
-        // SAFETY: Checked above that macOS 14+ `dataStoreForIdentifier:` is available on main thread.
+        // SAFETY: Checked above that `dataStoreForIdentifier:` is available on the main thread.
         unsafe { WKWebsiteDataStore::dataStoreForIdentifier(&uuid, mtm) }
     } else if kind == ViewKind::WebPreview {
         unsafe { WKWebsiteDataStore::defaultDataStore(mtm) }
     } else {
-        // Keep SideCar isolated from the default persistent store on macOS < 14.
+        // Keep SideCar isolated from the default persistent store without identified stores.
         unsafe { WKWebsiteDataStore::nonPersistentDataStore(mtm) }
     }
 }

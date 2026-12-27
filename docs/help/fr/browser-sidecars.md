@@ -12,7 +12,7 @@ Enregistrez d’abord votre travail dans la page : fermer l’aperçu ou son ong
 
 ### Choisir où ouvrir les liens {#links}
 
-Dans les applications installées, un clic ou un toucher sur un lien d’une conversation ouvre la page ou le fichier dans CodeNomad. Ctrl+clic (Cmd+clic sur Mac) ou le clic du milieu l’ouvre à l’extérieur. Pour inverser les deux, activez **Paramètres → Général → Ouvrir les liens hors de CodeNomad par défaut**. Un clic droit ou un appui long permet de choisir la destination ou de copier le lien. Sur iPhone et iPad, les pages web s’ouvrent dans le navigateur ; les fichiers, dans le lecteur ou par le menu de partage.
+Dans les applications installées, un clic ou un toucher sur un lien d’une conversation ouvre la page ou le fichier dans CodeNomad. Ctrl+clic (Cmd+clic sur Mac) ou le clic du milieu l’ouvre à l’extérieur. Pour inverser les deux, activez **Paramètres → Général → Ouvrir les liens hors de CodeNomad par défaut**. Un clic droit ou un appui long permet de choisir la destination ou de copier le lien. Sur iPhone et iPad, un fichier s’ouvre à l’extérieur par le menu de partage.
 
 Dans CodeNomad Web, le navigateur gère le clic et le clic droit sur les liens web. Le réglage est sans effet ici.
 
@@ -36,12 +36,12 @@ Dans l’application de bureau, avec les tailles mobiles, la page croit aussi av
 ### Détails et limites {#preview-details}
 
 - Pour un projet situé sur un autre serveur, `localhost` désigne ce serveur. Les service workers y sont désactivés.
-- Sur ordinateur et Android, les sites publics s’ouvrent directement sur votre appareil. La barre d’adresse se met à jour quand vous changez de site.
+- Sur ordinateur, Android, iPhone et iPad, les sites publics s’ouvrent directement sur votre appareil. La barre d’adresse se met à jour quand vous changez de site.
 - Dans l’application de bureau, les aperçus partagent les connexions et le stockage des sites entre projets et conversations. Vous déconnecter d’un site dans l’un vous déconnecte dans les autres.
 - Depuis un autre appareil, le bouton d’aperçu ouvre la page que l’application CodeNomad affiche pour cette conversation sur l’ordinateur du serveur, s’il y en a une. La page est chargée séparément : ce que vous saisissez d’un côté n’apparaît pas de l’autre, et les connexions ne suivent pas.
 - Les adresses avec un nom d’utilisateur ou un mot de passe sont refusées. La caméra, le micro, la géolocalisation et les notifications sont bloqués. Sur ordinateur, les téléchargements vont dans votre dossier Téléchargements sans écraser de fichiers.
 - Dans un navigateur, un site qui refuse d’être affiché à l’intérieur d’une autre page doit s’ouvrir dans son propre onglet.
-- Sous Linux, l’aperçu de bureau a besoin d’une fenêtre X11, pas d’une fenêtre Wayland. L’application iPhone et iPad n’a pas d’aperçu : [utilisez un navigateur](mobile.md#ios-app).
+- Sous Linux, l’aperçu de bureau a besoin d’une fenêtre X11, pas d’une fenêtre Wayland.
 - Depuis un appareil appairé, les aperçus fonctionnent tant que **Aperçus web** est activé dans **Paramètres → Accès distant → Contrôle à distance** sur l’hôte. C’est le cas par défaut. Gardez privée l’adresse interne d’un aperçu. S’il est désactivé, l’aperçu le dit et **Accès distant** ouvre le réglage.
 
 ## Ce que les agents peuvent faire {#signins-automation}

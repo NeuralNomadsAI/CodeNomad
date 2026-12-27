@@ -16,7 +16,7 @@ Rune (`packages/rune-app`) uses `crates/codenomad-client` to call the Rust serve
 
 Native background Shells are independent of session Shell and interactive PTY. Use native Forms as the sole pending question queue. Application-host preview paths use an opaque sandbox. A saved-server SideCar on a per-token `*.preview.localhost` host retains its isolated origin with `allow-same-origin`. Local SideCars are trusted tools. See `dev-docs/architecture.md` for the preview and SideCar boundaries.
 
-Windows, Linux and macOS 14+ use separate native Web Preview and SideCar stores scoped to the data profile and normalized config identity (`crates/codenomad-desktop-webview/src/storage.rs`). On older macOS, Web Previews use the default WebKit store and SideCars use a nonpersistent store (`macos_impl.rs`). Android uses the default WebView profile for previews and the fixed `sidecars-shared-v1` profile for SideCars on WebViews that support multiple profiles (`packages/rune-app/android/src/main/java/ai/neuralnomads/codenomad/rune/WebViewHost.kt`).
+Windows, Linux and macOS 14+ use separate native Web Preview and SideCar stores scoped to the data profile and normalized config identity (`crates/codenomad-desktop-webview/src/storage.rs`). On older macOS, Web Previews use the default WebKit store and SideCars use a nonpersistent store (`apple_impl/support.rs`). Android uses the default WebView profile for previews and the fixed `sidecars-shared-v1` profile for SideCars on WebViews that support multiple profiles (`packages/rune-app/android/src/main/java/ai/neuralnomads/codenomad/rune/WebViewHost.kt`).
 
 ## Persistence
 

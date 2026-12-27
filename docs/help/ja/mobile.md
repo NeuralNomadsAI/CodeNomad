@@ -49,7 +49,7 @@
 
 | | Android アプリ | iPhone と iPad のアプリ | モバイルブラウザー |
 | --- | --- | --- | --- |
-| [Web プレビュー](browser-sidecars.md#session-browser) | 可 | 不可（ブラウザーを使用） | 可（制限あり） |
+| [Web プレビュー](browser-sidecars.md#session-browser) | 可 | 可 | 可（制限あり） |
 | 音声入力 | プロバイダーまたは **システム** | プロバイダー | プロバイダー（HTTPS 経由） |
 | 通知 | アプリ内のみ | アプリ内 | スマートフォンの通知が可能 |
 
