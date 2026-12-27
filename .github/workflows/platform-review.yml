@@ -7,6 +7,7 @@ on:
     paths:
       - 'packages/rune-app/**'
       - 'packages/server-rs/src/**'
+      - 'packages/server-rs/Cargo.toml'
       - 'crates/**'
       - 'scripts/rune/**'
 
@@ -22,8 +23,9 @@ jobs:
         with:
           script: |
             const pr = context.payload.pull_request
-            if (/^(?:Platforms|Plateformes)[ \t]*:[ \t]*\S/im.test(pr.body ?? "")) return
-            const adapter = /(?:^|[-_/.])(?:windows|winrt|macos|apple|linux|android|ios|mobile|wasm32|web|webkit|webview2)(?:[-_/.]|$)/i
+            const body = (pr.body ?? "").replaceAll("**", "")
+            if (/^[ \t]*(?:[-*] )?(?:Platforms|Plateformes)[ \t]*:[ \t]*\S/im.test(body)) return
+            const adapter = /(?:^|[-_/.])(?:windows|winrt|macos|apple|linux|unix|core_audio|desktop|android|ios|mobile|wasm32|web|webkit|webview2)(?:[-_/.]|$)/i
             const branch = /^[+-].*(?:\btarget_(?:os|arch|family)\b|cfg[!(].*\b(?:mobile|windows|unix)\b|\b(?:UnsupportedPlatform|is_cdp)\b|not supported on this platform)/m
             const files = github.paginate.iterator(github.rest.pulls.listFiles, {
               ...context.repo, pull_number: pr.number, per_page: 100
@@ -31,7 +33,7 @@ jobs:
             let count = 0
             for await (const {data} of files) {
               for (const {filename, previous_filename, patch} of data) {
-                if (!/^(?:packages\/(?:rune-app|server-rs\/src)|crates|scripts\/rune)\/.*\.(?:rs|kt|m|mm|swift|java|ts|mjs|js|toml)$/.test(filename)) continue
+                if (!/^(?:packages\/(?:rune-app|server-rs)|crates|scripts\/rune)\/.*\.(?:rs|kts?|m|mm|swift|java|ts|mjs|js|toml|xml|xcprivacy)$/.test(filename)) continue
                 if (/(?:^|[/._-])(?:tests?|fixtures|generated)(?:[/._-]|$)/.test(filename)) continue
                 if (!adapter.test(filename) && !adapter.test(previous_filename ?? "") && !branch.test(patch ?? "")) continue
                 if (++count <= 5) core.notice("Compare this change with the other client implementations.", {file: filename})
