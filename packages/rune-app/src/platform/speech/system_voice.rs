@@ -1,10 +1,21 @@
 //! Speech synthesis by the device's own voices: text in, PCM out, nothing played.
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+#[allow(unsafe_code)]
+#[cfg_attr(test, allow(dead_code))]
+mod apple;
+#[cfg(all(unix, not(any(target_os = "macos", mobile))))]
+#[cfg_attr(test, allow(dead_code))]
+mod espeak;
 #[cfg(windows)]
 #[cfg_attr(test, allow(dead_code))]
 mod winrt;
 
 #[cfg(target_os = "android")]
 use super::android::synthesis as engine;
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+use apple as engine;
+#[cfg(all(unix, not(any(target_os = "macos", mobile))))]
+use espeak as engine;
 #[cfg(windows)]
 use winrt as engine;
 
@@ -18,9 +29,9 @@ pub(crate) fn available() -> bool {
     // Tests see only the voice they mock, on every computer.
     #[cfg(test)]
     return MOCK.get();
-    #[cfg(all(not(test), any(windows, target_os = "android")))]
+    #[cfg(all(not(test), not(target_arch = "wasm32")))]
     return engine::available();
-    #[cfg(all(not(test), not(any(windows, target_os = "android"))))]
+    #[cfg(all(not(test), target_arch = "wasm32"))]
     false
 }
 
@@ -85,7 +96,7 @@ pub(crate) fn mock_system_voice(available: bool) -> super::MockReset {
 
 /// `language` is a tag such as `fr`; `None` follows the system.
 pub(crate) async fn synthesize(text: &str, language: Option<&str>) -> Option<Spoken> {
-    #[cfg(any(windows, target_os = "android"))]
+    #[cfg(not(target_arch = "wasm32"))]
     {
         let text = text.to_owned();
         let language = language.map(str::to_owned);
@@ -97,7 +108,7 @@ pub(crate) async fn synthesize(text: &str, language: Option<&str>) -> Option<Spo
         });
         spoken.await.ok().flatten()
     }
-    #[cfg(not(any(windows, target_os = "android")))]
+    #[cfg(target_arch = "wasm32")]
     {
         let _ = (text, language);
         None

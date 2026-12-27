@@ -1,6 +1,6 @@
 # Dictation, playback and voice conversation
 
-Speak instead of typing, have replies read aloud, or talk with a voice assistant. On Windows and Android, dictation and playback can use the device's own speech, with no API key. To talk with an agent in a thread or by phone-style call, see [Direct](direct.md#talk).
+Speak instead of typing, have replies read aloud, or talk with a voice assistant. On desktop and mobile, the device can read replies aloud without an API key. Windows and Android also offer system dictation. To talk with an agent in a thread or by phone-style call, see [Direct](direct.md#talk).
 
 ## Set up Voice {#configure}
 
@@ -71,7 +71,7 @@ Hex works offline. Choose **Activate Hex** after checking the download size show
 
 Choose **Speak message** on an agent's reply, and **Stop playback** to end it.
 
-The server's provider reads, when it can. Otherwise Windows and Android use the device's voice. To always use the device's voice, choose **System** under **Settings → Voice → Playback**.
+The server's provider reads, when it can. Otherwise the desktop and mobile apps use the device's voice. To always use the device's voice, choose **System** under **Settings → Voice → Playback**. On Linux, that voice is [espeak-ng](https://github.com/espeak-ng/espeak-ng): install it first, for example with `sudo apt install espeak-ng`.
 
 For a provider you can also set the **Voice**, **Playback mode** (**Streaming**, the default, starts as audio arrives; **Buffered** waits for all of it) and **Output format** (MP3, the default, WAV, Opus or AAC).
 

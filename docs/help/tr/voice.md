@@ -1,6 +1,6 @@
 # Dikte, sesli okuma ve sesli konuşma
 
-Yazmak yerine konuşun, yanıtları sesli dinleyin veya bir sesli asistanla konuşun. Windows ve Android'de dikte ve sesli okuma, API anahtarı olmadan cihazın kendi konuşma özelliğini kullanabilir. Bir konuda veya telefon görüşmesi gibi bir aramayla ajanla konuşmak için [Doğrudan](direct.md#talk) sayfasına bakın.
+Yazmak yerine konuşun, yanıtları sesli dinleyin veya bir sesli asistanla konuşun. API anahtarı olmadan masaüstü ve mobil uygulamalar cihazın kendi sesiyle okuyabilir; Windows ve Android'de cihazın konuşma tanımasıyla dikte de yapabilir. Bir konuda veya telefon görüşmesi gibi bir aramayla ajanla konuşmak için [Doğrudan](direct.md#talk) sayfasına bakın.
 
 ## Sesi ayarlayın {#configure}
 
@@ -71,7 +71,7 @@ Hex çevrimdışı çalışır. Gösterilen indirme boyutunu kontrol ettikten so
 
 Bir ajan yanıtında **Mesajı seslendir** seçeneğini, bitirmek için **Oynatmayı durdur** seçeneğini seçin.
 
-Yapabiliyorsa sunucunun sağlayıcısı okur. Aksi halde Windows ve Android cihazın sesini kullanır. Her zaman cihazın sesini kullanmak için **Ayarlar → Ses → Oynatma** altında **Sistem** seçeneğini seçin.
+Yapabiliyorsa sunucunun sağlayıcısı okur. Aksi halde masaüstü ve mobil uygulamalar cihazın sesini kullanır. Her zaman cihazın sesini kullanmak için **Ayarlar → Ses → Oynatma** altında **Sistem** seçeneğini seçin. Linux'ta bu ses [espeak-ng](https://github.com/espeak-ng/espeak-ng) sesidir: önce onu kurun, örneğin `sudo apt install espeak-ng` ile.
 
 Bir sağlayıcı için ayrıca **Ses**, **Oynatma modu** (varsayılan **Streaming**, ses geldikçe başlar; **Tamponlanmış** tamamını bekler) ve **Çıktı formatı** (varsayılan MP3, WAV, Opus veya AAC) ayarlayabilirsiniz.
 

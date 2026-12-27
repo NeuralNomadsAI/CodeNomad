@@ -1,6 +1,6 @@
 # Dictée, lecture et conversation vocale
 
-Parlez au lieu de taper, faites lire les réponses à voix haute, ou conversez avec un assistant vocal. Sous Windows et Android, la dictée et la lecture peuvent utiliser la voix de l’appareil, sans clé API. Pour parler avec un agent dans un fil ou par un appel, comme au téléphone, voir [Fil direct](direct.md#talk).
+Dictez un message, écoutez les réponses ou parlez avec un assistant vocal. Sur ordinateur et sur téléphone, la voix de l’appareil peut lire les réponses sans clé API. Windows et Android proposent aussi la dictée du système. Pour parler avec un agent dans un fil ou par un appel, comme au téléphone, voir [Fil direct](direct.md#talk).
 
 ## Configurer la voix {#configure}
 
@@ -71,7 +71,7 @@ Hex fonctionne hors ligne. Choisissez **Activer Hex** après avoir regardé la t
 
 Choisissez **Lire le message** sur une réponse d’agent, et **Arrêter la lecture** pour terminer.
 
-C’est le fournisseur du serveur qui lit, quand il le peut. Sinon, Windows et Android utilisent la voix de l’appareil. Pour toujours utiliser la voix de l’appareil, choisissez **Système** sous **Paramètres → Voix → Lecture**.
+C’est le fournisseur du serveur qui lit, quand il le peut. Sinon, les applications de bureau et mobiles utilisent la voix de l’appareil. Pour toujours utiliser la voix de l’appareil, choisissez **Système** sous **Paramètres → Voix → Lecture**. Sous Linux, cette voix est [espeak-ng](https://github.com/espeak-ng/espeak-ng) : installez-le d’abord, par exemple avec `sudo apt install espeak-ng`.
 
 Pour un fournisseur, vous pouvez aussi régler la **Voix**, le **Mode de lecture** (**Flux continu**, par défaut, démarre à l’arrivée de l’audio ; **Mis en mémoire tampon** attend le tout) et le **Format de sortie** (MP3, par défaut, WAV, Opus ou AAC).
 

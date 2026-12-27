@@ -36,7 +36,7 @@ Providers → **Voice** registers them and the Voice page chooses among them. Th
 | `Unchosen` | the server's transcription, else the system's speech input; neither while the server's capabilities are loading or unreadable |
 | `HexNotReady`, `PreferenceUnavailable` | none |
 
-`voice` serves Direct threads, **Speak message** and Classic conversation: the server's voice when speech synthesis is configured there and supports the playback mode and output format, else the [device's](#system-voices). Choosing **System** under **Playback** makes this device use its own voices whatever the server offers: the choice is the marker file `device-speech/read-with-system`, and the server's `ttsProvider` stays as it is for other clients. While no provider can read aloud, Settings → Voice shows **System**. Speak message and Classic wait while the capabilities are loading or unreadable; a thread whose read failed uses the device's voice.
+`voice` serves Direct threads, **Speak message** and Classic conversation: the server's voice when speech synthesis is configured there and supports the playback mode and output format, else the [device's](#system-voices). Choosing **System** under **Playback** makes this device use its own voices whatever the server offers: the choice is the marker file `device-speech/read-with-system`, and the server's `ttsProvider` stays as it is for other clients. While no provider can read aloud, Settings → Voice shows **System**. Once **System** is chosen, Speak message and Classic playback read without waiting for the capabilities; otherwise they wait while these are loading or unreadable. A thread starts reading once that read ends, and uses the device's voice when it failed.
 
 A Direct thread asks for `live` synthesis: a `gpt-realtime-*` voice is then sent as raw PCM while OpenAI makes it, and heard after 400 ms of audio. Other providers, and servers that ignore the field, answer with a whole WAV.
 
@@ -119,7 +119,14 @@ endpoint untouched.
 
 ## System voices
 
-[`platform/speech/system_voice.rs`](../packages/rune-app/src/platform/speech/system_voice.rs) turns text into mono PCM with the device's own synthesis, without playing it: the installed Windows voices, or the Android text-to-speech engine with a voice that needs no network ([`SystemVoice.kt`](../packages/rune-app/android/src/main/java/ai/neuralnomads/codenomad/rune/SystemVoice.kt); the manifest's `<queries>` entry for `TTS_SERVICE` makes engines visible). Other platforms report it unavailable. Its PCM is wrapped as WAV and follows the server voice's playback path (`playback::synthesize_device`). The playback test of Settings → Voice reads with it when **System** is chosen.
+[`platform/speech/system_voice.rs`](../packages/rune-app/src/platform/speech/system_voice.rs) turns text into mono PCM with the device's own synthesis, without playing it. A browser reports it unavailable. Its PCM is wrapped as WAV and follows the server voice's playback path (`playback::synthesize_device`). The playback test of Settings → Voice reads with it when **System** is chosen. A dropped request cancels the synthesis.
+
+| Platform | Engine |
+| --- | --- |
+| Windows | The installed voices. |
+| Android | The text-to-speech engine, with a voice that needs no network when it has one ([`SystemVoice.kt`](../packages/rune-app/android/src/main/java/ai/neuralnomads/codenomad/rune/SystemVoice.kt); the manifest's `<queries>` entry for `TTS_SERVICE` makes engines visible). |
+| macOS 10.15+, iOS | `AVSpeechSynthesizer` writing to buffers ([`SystemVoice.m`](../packages/rune-app/apple/SystemVoice.m), [`apple.rs`](../packages/rune-app/src/platform/speech/system_voice/apple.rs)). It runs on the main queue; the synthesis ends on an empty buffer, or shortly after the delegate reports the end, and is given up after 30 seconds of silence. |
+| Linux | The installed `espeak-ng`, fed on standard input ([`espeak.rs`](../packages/rune-app/src/platform/speech/system_voice/espeak.rs)). Without it in `PATH`, unavailable. |
 
 ## System dictation
 

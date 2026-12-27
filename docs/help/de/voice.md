@@ -1,6 +1,6 @@
 # Diktat, Wiedergabe und Sprachgespräch
 
-Sprechen Sie, statt zu tippen, lassen Sie sich Antworten vorlesen oder unterhalten Sie sich mit einem Sprachassistenten. Unter Windows und Android können Diktat und Wiedergabe die Sprachfunktionen des Geräts nutzen, ohne API-Schlüssel. Um mit einem Agenten in einem Thread oder per Anruf zu sprechen, siehe [Direkt](direct.md#talk).
+Sprechen Sie, statt zu tippen, lassen Sie sich Antworten vorlesen oder unterhalten Sie sich mit einem Sprachassistenten. Ohne API-Schlüssel können die Desktop- und Mobil-Apps mit der Stimme des Geräts vorlesen, unter Windows und Android auch mit dessen Spracherkennung diktieren. Um mit einem Agenten in einem Thread oder per Anruf zu sprechen, siehe [Direkt](direct.md#talk).
 
 ## Sprachfunktionen einrichten {#configure}
 
@@ -71,7 +71,7 @@ Hex funktioniert offline. Wählen Sie **Hex aktivieren**, nachdem Sie die angeze
 
 Wählen Sie bei einer Antwort eines Agenten **Nachricht vorlesen**; mit **Wiedergabe stoppen** beenden Sie das Vorlesen.
 
-Der Anbieter des Servers liest vor, wenn er das kann. Sonst verwenden Windows und Android die Stimme des Geräts. Um immer die Gerätestimme zu verwenden, wählen Sie **System** unter **Einstellungen → Sprachfunktionen → Wiedergabe**.
+Der Anbieter des Servers liest vor, wenn er das kann. Sonst verwenden die Desktop- und Mobil-Apps die Stimme des Geräts. Um immer die Gerätestimme zu verwenden, wählen Sie **System** unter **Einstellungen → Sprachfunktionen → Wiedergabe**. Unter Linux kommt diese Stimme von [espeak-ng](https://github.com/espeak-ng/espeak-ng): Installieren Sie es zuerst, zum Beispiel mit `sudo apt install espeak-ng`.
 
 Bei einem Anbieter können Sie außerdem die **Stimme**, den **Wiedergabemodus** (**Streaming**, die Voreinstellung, beginnt, sobald Audio eintrifft; **Gepuffert** wartet auf alles) und das **Ausgabeformat** (MP3, die Voreinstellung, WAV, Opus oder AAC) festlegen.
 

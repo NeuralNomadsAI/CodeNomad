@@ -35,6 +35,16 @@ async fn refresh_closed_playback(
 }
 
 #[test]
+fn the_chosen_system_voice_reads_without_the_server_capabilities() {
+    let _playback = platform::speech::playback::mock_playback(true);
+    let _voice = platform::speech::system_voice::mock_system_voice(true);
+    let root = crate::init();
+    assert!(!root.composer.voice.tts_available(&root));
+    platform::speech::system_voice::choose(true);
+    assert!(root.composer.voice.tts_available(&root));
+}
+
+#[test]
 fn audit_prefs_voice_playback_observes_server_changes_with_settings_closed() {
     let _playback = platform::speech::playback::mock_playback(true);
     platform::block_on(async {

@@ -31,6 +31,22 @@ pub(crate) use capture::{
 pub(crate) use live_transcription::LiveTranscription;
 pub(crate) use playback::{PlaybackHandle, PlaybackOutcome, play_audio, playback_available};
 
+#[cfg(all(unix, not(mobile)))]
+fn find_binary(name: &str) -> Option<std::path::PathBuf> {
+    use std::os::unix::fs::PermissionsExt;
+    let paths = std::env::var_os("PATH")?;
+    std::env::split_paths(&paths)
+        .map(|p| p.join(name))
+        .find(|p| {
+            std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+        })
+}
+
+#[cfg(all(unix, not(mobile)))]
+fn has_binary(name: &str) -> bool {
+    find_binary(name).is_some()
+}
+
 /// The speech input the device itself offers, chosen as the `System` engine.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SystemDictation {
@@ -92,8 +108,8 @@ pub(crate) async fn probe_engines() {
     let _ = tokio::task::spawn_blocking(|| {
         #[cfg(target_os = "android")]
         android::probe();
-        // Windows keeps its own first answer.
-        #[cfg(windows)]
+        // Elsewhere the voice keeps its own answer.
+        #[cfg(not(target_os = "android"))]
         system_voice::available();
     })
     .await;
