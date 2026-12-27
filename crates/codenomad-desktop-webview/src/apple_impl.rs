@@ -5,6 +5,8 @@
 //! 16-byte SHA-256 store identifier for `browser/shared-v1`, keeping SideCar views isolated
 //! under `sidecars/shared-v1`.
 mod delegate;
+#[cfg(target_os = "macos")]
+mod file_panel;
 #[cfg(target_os = "ios")]
 mod ios;
 #[cfg(target_os = "ios")]
@@ -72,6 +74,9 @@ struct Inner {
     logical_origin: Option<String>,
     #[cfg(target_os = "macos")]
     popups: Vec<PlatformWebView>,
+    /// The file chooser last shown, to dismiss with the view.
+    #[cfg(target_os = "macos")]
+    file_panel: Option<objc2::rc::Weak<objc2_app_kit::NSOpenPanel>>,
     /// The page's sign-in window, one at a time.
     #[cfg(target_os = "ios")]
     popup: Option<PlatformWebView>,
