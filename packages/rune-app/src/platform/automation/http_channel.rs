@@ -12,7 +12,8 @@ use std::{
 };
 
 use codenomad_client::{
-    http::{is_loopback_http_url, random_uuid_v4},
+    http::random_uuid_v4,
+    native_browser,
     native_developer::{answer_developer_request, detach_developer_window, next_developer_request},
 };
 #[cfg(not(mobile))]
@@ -137,7 +138,7 @@ pub(crate) fn sync(s: &State) {
     let projects = s.workspace.iter().flat_map(|ui| ui.project_connections());
     let mut servers: Vec<Backend> = Vec::new();
     for backend in selected.into_iter().chain(home).chain(projects) {
-        if (backend.client.relayed() || !is_loopback_http_url(&backend.base))
+        if native_browser::remote(backend)
             && !signed_out
                 .iter()
                 .flatten()

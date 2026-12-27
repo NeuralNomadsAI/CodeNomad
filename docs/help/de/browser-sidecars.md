@@ -35,7 +35,7 @@ In der Desktop-App erkennt die Seite bei den mobilen Größen außerdem ein Smar
 
 ### Details und Grenzen {#preview-details}
 
-- Bei einem Projekt auf einem anderen Server meint `localhost` diesen Server. Service Worker sind dort deaktiviert.
+- In der Vorschau eines gekoppelten Geräts bezeichnet `localhost` den Projektserver, auch bei einer Portweiterleitung. Service Worker sind dort deaktiviert.
 - Auf dem Computer sowie unter Android, iPhone und iPad laden öffentliche Websites direkt auf Ihrem Gerät. Beim Wechsel zu einer anderen Website zeigt die Adressleiste die neue Adresse an.
 - Unter Android, iPhone und iPad öffnet sich das Anmeldefenster einer Website im Vollbild, jeweils nur eines, und kann der Seite antworten. Schließen Sie es, um zurückzukehren. Gewöhnliche Links für einen neuen Tab bleiben in der Vorschau.
 - In der Desktop-App teilen sich die Vorschauen Anmeldungen und Website-Speicher über Projekte und Unterhaltungen hinweg. Wenn Sie sich in einer Vorschau von einer Website abmelden, sind Sie auch in den anderen abgemeldet.

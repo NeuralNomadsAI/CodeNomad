@@ -35,7 +35,7 @@ En la aplicación de escritorio, los tamaños móviles además hacen que la pág
 
 ### Detalles y límites {#preview-details}
 
-- En un proyecto de otro servidor, `localhost` se refiere a ese servidor. Ahí los service workers están desactivados.
+- En la vista previa de un dispositivo vinculado, `localhost` se refiere al servidor del proyecto, incluso con reenvío de puertos. Ahí los service workers están desactivados.
 - En el ordenador, Android, iPhone y iPad, los sitios públicos se cargan directamente en tu dispositivo. La barra de direcciones se actualiza al cambiar de sitio.
 - En Android, iPhone y iPad, la ventana de inicio de sesión de un sitio se abre a pantalla completa, de una en una, y puede responder a la página. Ciérrala para volver. Los enlaces normales a una pestaña nueva se quedan en la vista previa.
 - En la aplicación de escritorio, las vistas previas comparten los inicios de sesión y el almacenamiento de los sitios entre proyectos y conversaciones. Cerrar sesión en un sitio desde una la cierra en las demás.
