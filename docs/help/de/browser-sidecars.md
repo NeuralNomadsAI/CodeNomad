@@ -54,12 +54,13 @@ Bitten Sie einen Agenten, Ihre App zu testen, zum Beispiel: „Öffne http://loc
 | Seiten öffnen und lesen, in Auswahllisten wählen | Ja | Ja | Ja |
 | Textfelder ausfüllen oder leeren | Ja | Ja | Ja |
 | Screenshot der Vorschau machen | Ja | Ja | Ja |
-| Klicken, mit der Maus zeigen und scrollen | Ja | Ja | Nein |
+| Klicken, mit der Maus zeigen und scrollen | Ja | Ja | Ja |
 | Tasten drücken | Ja | Nein | Nein |
 | Konsolen- und Netzwerkmeldungen lesen | Ja | Nein | Nein |
 | Dateien an ein Formular anhängen | Ja | Nein | Nein |
 | JavaScript ausführen | Ja, außer auf den eigenen Seiten eines entfernten Servers | Nein | Nein |
 
+- Auf Android, iPhone und iPad werden Klicks und Scrollen per Skript simuliert: Menüs, die nur über CSS `:hover` aufgehen, bleiben zu, und manche Seiten ignorieren solche Klicks. Frames einer anderen Website sind nicht erreichbar.
 - Ein Anhang stammt von dem Computer, auf dem OpenCode läuft: bis zu 8 Dateien und insgesamt 5 MiB, sofern die Berechtigung besteht, sie zu lesen.
 - Schlägt eine Aktion in einer ausgeblendeten Vorschau fehl, blenden Sie sie ein und prüfen Sie das Ergebnis vor dem nächsten Versuch.
 - Auf dem Desktop öffnen sich Pop-ups einer Website und zusätzliche Seiten eines Agenten in eigenen Fenstern, bis zu acht pro Unterhaltung. Bei einem Projekt auf einem anderen Server gilt das unter Windows auch für öffentliche Websites. Auf den eigenen Seiten dieses Servers kann eine Website ein Anmeldefenster öffnen, der Agent bleibt aber auf der Hauptseite. SideCars behalten eine einzige Ansicht.

@@ -4,10 +4,11 @@ import { NOT_TEXT, VALUE_TYPES } from "../field-types"
 import type { SemanticNode, PageOperation } from "../protocol"
 import { shadowRoot } from "./shadow"
 import { geometry, scrollIntoView, hitTest, activeElement, GeometryUnsupportedError } from "./geometry"
+import { pointer, wheel, type Pointing } from "./pointer"
 
 type State = {
   document: Document; token: string; next: number; ids: WeakMap<Node,number>; nodes: Map<number,WeakRef<Node>>
-  handles: Map<number,WeakRef<Node>>
+  handles: Map<number,WeakRef<Node>>; pointing: Pointing
   prepared?: { handle: string; clear: boolean }
   observers: Set<{observer: MutationObserver; root: WeakRef<Node>}>; observed: WeakSet<Node>
   roots: WeakMap<Element,WeakRef<ShadowRoot>>
@@ -18,7 +19,7 @@ const TREE_BYTES = 8 * 1024 * 1024
 const KEY = "__codenomadWebkitReadV1"
 const token = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`
 const globalState = globalThis as typeof globalThis & { [KEY]?: State }
-function makeState(): State { return {document,token:token(),next:0,ids:new WeakMap(),nodes:new Map(),handles:new Map(),observers:new Set(),observed:new WeakSet(),roots:new WeakMap(),hides:new WeakMap()} }
+function makeState(): State { return {document,token:token(),next:0,ids:new WeakMap(),nodes:new Map(),handles:new Map(),pointing:{over:[]},observers:new Set(),observed:new WeakSet(),roots:new WeakMap(),hides:new WeakMap()} }
 function parent(node: Node): Node | null {
   if (node.nodeType === 9) { try { return (node as Document).defaultView?.frameElement ?? null } catch { return null } }
   return (node as Element).assignedSlot ?? node.parentNode ?? (node.nodeType === 11 ? (node as ShadowRoot).host : null)
@@ -314,8 +315,10 @@ export function read(operation: PageOperation & {expectedDocument?: string}): {d
   watch(state,document); flush(state)
   const prepared = state.prepared
   state.prepared = undefined
-  if (("node" in operation || operation.expectedDocument !== undefined) && operation.expectedDocument !== state.token)
-    return {document:state.token,result:{}}
+  // Input acts like a node operation: it needs its document's proof, and says when nothing was dispatched.
+  const input = operation.op === "pointer" || operation.op === "wheel"
+  if (("node" in operation || input || operation.expectedDocument !== undefined) && operation.expectedDocument !== state.token)
+    return {document:state.token,result:input ? {refused:true} : {}}
   if (operation.op === "call" && operation.function === "input-acceptance") {
     state.prepared = prepared
     return { document: state.token, result: { value: { inputDelayMs: 0 } } }
@@ -351,7 +354,9 @@ export function read(operation: PageOperation & {expectedDocument?: string}): {d
     case "viewport": result={width:innerWidth,height:innerHeight}; break
     case "geometry": {const node=lookup(state,operation.node);result=node ? {quads:geometry(node)} : {};break}
     case "scroll-into-view": {const node=lookup(state,operation.node);if(node)scrollIntoView(node);result={};break}
-    case "hit-test": {const node=hitTest(operation.x,operation.y,state.roots);result=node ? {node:id(state,node)} : {};break}
+    case "hit-test": {const hit=hitTest(operation.x,operation.y,state.roots);result=hit ? {node:id(state,hit.target)} : {};break}
+    case "pointer": pointer(state.pointing,operation.event,state.roots); result={}; break
+    case "wheel": wheel(operation.event,state.roots); result={}; break
     case "call": {
       if (operation.function === "document-root" || operation.function === "active-element") {
         const node=operation.function === "document-root" ? document.documentElement : activeElement(state.roots)

@@ -204,6 +204,7 @@ fn native_notification_apis_keep_the_style_boundary() {
         "fn f() { rune::Taskbar::new().badge(2, description).progress(rune::TaskbarProgress::Busy); }",
         "fn f() { rune::taskbar::set_linux_multiprocess_aggregation(true); }",
         "objc2::declare_class!(struct Delegate;);",
+        "fn f() { objc2::msg_send![&*device, name]; }",
         "fn f() { objc2::msg_send_id![super(delegate), init]; }",
         "std::thread_local!(static DELEGATE: OnceCell<Delegate> = OnceCell::new(););",
     ] {
@@ -211,6 +212,9 @@ fn native_notification_apis_keep_the_style_boundary() {
     }
     for source in [
         "other::declare_class!(struct Delegate;);",
+        "fn f() { other::msg_send![device, name]; }",
+        "fn f() { objc2::msg_send![element.padding(8.), name]; }",
+        "fn f() { objc2::msg_send![device, setValue: custom!()]; }",
         "fn f() { objc2::msg_send_id![element.padding(8.), init]; }",
         "std::thread_local!(static DELEGATE: _ = element.fill(colour););",
     ] {

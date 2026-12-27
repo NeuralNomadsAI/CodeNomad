@@ -54,12 +54,13 @@ Pide a un agente que pruebe tu aplicación, por ejemplo: «Abre http://localhost
 | Abrir páginas, leerlas, elegir en listas desplegables | Sí | Sí | Sí |
 | Rellenar o vaciar campos de texto | Sí | Sí | Sí |
 | Hacer una captura de la vista previa | Sí | Sí | Sí |
-| Hacer clic, pasar el puntero y desplazarse | Sí | Sí | No |
+| Hacer clic, pasar el puntero y desplazarse | Sí | Sí | Sí |
 | Pulsar teclas | Sí | No | No |
 | Leer los mensajes de consola y de red | Sí | No | No |
 | Adjuntar archivos a un formulario | Sí | No | No |
 | Ejecutar JavaScript | Sí, salvo en las páginas propias de otro servidor | No | No |
 
+- En Android, iPhone y iPad, los clics y el desplazamiento se simulan mediante script: los menús que solo se abren con `:hover` de CSS siguen cerrados y algunas páginas ignoran esos clics. Los marcos de otro sitio quedan fuera de alcance.
 - Un adjunto sale del equipo que ejecuta OpenCode: hasta 8 archivos y 5 MiB en total, con permiso para leerlos.
 - Si falla una acción en una vista previa oculta, muéstrala y comprueba el resultado antes de volver a intentarlo.
 - En el escritorio, las ventanas emergentes de un sitio y las páginas adicionales que abre un agente tienen sus propias ventanas, hasta ocho por conversación. En un proyecto de otro servidor, en Windows esto vale también para los sitios públicos. En las páginas propias de ese servidor, un sitio puede abrir una ventana de inicio de sesión, pero el agente permanece en la página principal. Los SideCars mantienen una sola vista.

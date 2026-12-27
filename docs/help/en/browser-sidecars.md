@@ -54,12 +54,13 @@ Ask an agent to test your app, for example: "Open http://localhost:3000 and chec
 | Open pages, read them, choose in drop-down lists | Yes | Yes | Yes |
 | Fill or clear text fields | Yes | Yes | Yes |
 | Take a screenshot of the preview | Yes | Yes | Yes |
-| Click, hover and scroll | Yes | Yes | No |
+| Click, hover and scroll | Yes | Yes | Yes |
 | Press keys | Yes | No | No |
 | Read console and network messages | Yes | No | No |
 | Attach files to a form | Yes | No | No |
 | Run JavaScript | Yes, except on another server's own pages | No | No |
 
+- On Android, iPhone and iPad, clicks and scrolling are simulated by script: menus that open only with CSS `:hover` stay closed, and some pages ignore simulated clicks. Frames from another site are out of reach.
 - An attachment comes from the computer running OpenCode: up to 8 files and 5 MiB in total, with permission to read them.
 - If an action fails on a hidden preview, show the preview and check the result before retrying.
 - On desktop, site popups and extra pages opened by an agent get their own windows, up to eight per conversation. In a project on another server, this also holds for public sites on Windows. On that server's own pages, a site can open a sign-in window, but the agent stays on the main page. SideCars stay in one view.

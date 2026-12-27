@@ -54,12 +54,13 @@ Demandez à un agent de tester votre application, par exemple : « Ouvre http://
 | Ouvrir des pages, les lire, choisir dans des listes déroulantes | Oui | Oui | Oui |
 | Remplir ou vider des champs de texte | Oui | Oui | Oui |
 | Faire une capture de l’aperçu | Oui | Oui | Oui |
-| Cliquer, survoler et faire défiler | Oui | Oui | Non |
+| Cliquer, survoler et faire défiler | Oui | Oui | Oui |
 | Appuyer sur des touches | Oui | Non | Non |
 | Lire les messages de la console et du réseau | Oui | Non | Non |
 | Joindre des fichiers à un formulaire | Oui | Non | Non |
 | Exécuter du JavaScript | Oui, sauf sur les pages propres à un serveur distant | Non | Non |
 
+- Sur Android, iPhone et iPad, clics et défilement sont simulés par script : les menus ouverts seulement par le `:hover` CSS restent fermés et certaines pages ignorent ces clics. Les cadres d’un autre site sont hors d’atteinte.
 - Une pièce jointe vient de l’ordinateur qui exécute OpenCode : jusqu’à 8 fichiers et 5 Mio au total, avec la permission de les lire.
 - Si une action échoue sur un aperçu masqué, affichez l’aperçu et vérifiez le résultat avant de réessayer.
 - Sur ordinateur, les fenêtres ouvertes par un site ou un agent sont limitées à huit par conversation. Dans un projet sur un autre serveur, cela vaut aussi pour les sites publics sous Windows. Sur les pages propres à ce serveur, un site peut ouvrir une fenêtre de connexion, mais l’agent reste sur la page principale. Les SideCars gardent une seule vue.

@@ -31,7 +31,7 @@ pub(super) fn base_tokens(dark: bool) -> &'static serde_json::Map<String, Value>
 }
 
 impl Palette {
-    /// The palette's 13 canonical base input colors (before high-contrast stretching).
+    /// The palette's 14 canonical base input colors (before high-contrast stretching).
     pub fn colors(&self) -> ColorSchemeColors {
         ColorSchemeColors::from_token_map(&self.source["colors"])
             .expect("generated palette base colors")
@@ -199,7 +199,7 @@ struct CustomCacheKey {
 
 const CUSTOM_CACHE_LIMIT: usize = 8;
 
-/// Resolves a custom or overridden 13-color palette, caching recent derived instances
+/// Resolves a custom or overridden 14-color palette, caching recent derived instances
 /// per thread so repeated frames reuse the built `Theme` and `Kit` without leaking.
 pub fn custom(
     id: Option<&str>,

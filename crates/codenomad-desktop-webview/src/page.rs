@@ -384,9 +384,33 @@ pub(crate) fn webkit_request_json(
             }
             out.push(']');
         }
-        PageOp::Pointer(_)
-        | PageOp::Wheel(_)
-        | PageOp::Keyboard(_)
+        // macOS and Linux send pointer and wheel input natively before this; Android and iOS
+        // have the reader dispatch it, with the primary button and single clicks only.
+        PageOp::Pointer(event) => {
+            if matches!(event.button, Some("right" | "middle"))
+                || event.click_count.is_some_and(|count| count > 1)
+            {
+                return Err(WebViewError::UnsupportedPlatform);
+            }
+            out.push_str(&format!(
+                r#""op":"pointer","event":{{"type":"{}","x":{},"y":{},"modifiers":{}"#,
+                event.kind, event.x, event.y, event.modifiers
+            ));
+            if let Some(button) = event.button {
+                out.push_str(&format!(r#","button":"{button}""#));
+            }
+            if let Some(buttons) = event.buttons {
+                out.push_str(&format!(r#","buttons":{buttons}"#));
+            }
+            out.push('}');
+        }
+        PageOp::Wheel(event) => {
+            out.push_str(&format!(
+                r#""op":"wheel","event":{{"type":"mouseWheel","x":{},"y":{},"deltaX":{},"deltaY":{},"modifiers":{}}}"#,
+                event.x, event.y, event.delta_x, event.delta_y, event.modifiers
+            ));
+        }
+        PageOp::Keyboard(_)
         | PageOp::Screenshot
         | PageOp::History { .. }
         | PageOp::SetFileChooserIntercept { .. }
@@ -503,6 +527,46 @@ mod tests {
         assert_eq!(
             webkit_request_json(&PageOp::DescribeFileInput { node: 42 }, None),
             Err(WebViewError::UnsupportedPlatform)
+        );
+    }
+
+    #[test]
+    fn webkit_request_json_encodes_primary_pointer_and_wheel_input() {
+        let pointer = |button, click_count| {
+            PageOp::Pointer(PointerEvent {
+                kind: "mousePressed",
+                x: 10.5,
+                y: 20.0,
+                button: Some(button),
+                buttons: Some(1),
+                click_count: Some(click_count),
+                modifiers: 8,
+            })
+        };
+        assert_eq!(
+            webkit_request_json(&pointer("left", 1), Some("doc-1")).unwrap(),
+            r#"{"op":"pointer","event":{"type":"mousePressed","x":10.5,"y":20,"modifiers":8,"button":"left","buttons":1},"expectedDocument":"doc-1"}"#
+        );
+        for refused in [
+            pointer("right", 1),
+            pointer("middle", 1),
+            pointer("left", 2),
+        ] {
+            assert_eq!(
+                webkit_request_json(&refused, Some("doc-1")),
+                Err(WebViewError::UnsupportedPlatform)
+            );
+        }
+        let wheel = PageOp::Wheel(WheelEvent {
+            x: 1.0,
+            y: 2.0,
+            delta_x: 0.0,
+            delta_y: -600.0,
+            modifiers: 0,
+        });
+        assert_eq!(
+            webkit_request_json(&wheel, None).unwrap(),
+            r#"{"op":"wheel","event":{"type":"mouseWheel","x":1,"y":2,"deltaX":0,"deltaY":-600,"modifiers":0}}"#
         );
     }
 }
