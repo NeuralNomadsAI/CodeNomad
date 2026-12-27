@@ -23,14 +23,11 @@ pub(super) fn run() {
     parent.show_all();
     entry.grab_focus();
     entry.select_region(1, 4);
-    let xid = parent
-        .window()
-        .unwrap()
-        .downcast::<gdkx11::X11Window>()
-        .unwrap()
-        .xid();
+    let window = parent.window().unwrap();
+    window.focus(0); // X11 CurrentTime; Xvfb runs without a window manager.
+    let xid = window.downcast::<gdkx11::X11Window>().unwrap().xid();
     super::guest::exercise(ParentWindow::X11(xid), || {
-        assert!(entry.is_focus());
+        assert!(entry.has_focus(), "agent click took the keyboard");
         assert_eq!(entry.text(), "Draft");
         assert_eq!(entry.selection_bounds(), Some((1, 4)));
     });

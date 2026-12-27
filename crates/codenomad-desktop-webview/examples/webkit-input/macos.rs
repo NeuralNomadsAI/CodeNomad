@@ -41,6 +41,8 @@ pub(super) fn run() {
     super::guest::exercise(
         ParentWindow::AppKit(Retained::as_ptr(&parent) as usize),
         || {
+            let responder: &objc2_app_kit::NSResponder = &editor;
+            assert_eq!(window.firstResponder().as_deref(), Some(responder));
             assert_eq!(field.currentEditor().as_deref(), Some(&*editor));
             assert_eq!(editor.string().to_string(), "Draft");
             assert_eq!(editor.selectedRange(), selection);

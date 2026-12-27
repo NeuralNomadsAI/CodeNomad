@@ -96,7 +96,7 @@ pub(super) fn exercise(parent: ParentWindow, check_focus: impl Fn()) {
     });
     let proof = op(&view, PageOp::Tree, None);
     let token = proof["document"].as_str().unwrap();
-    for (index, visible) in [false, true].into_iter().enumerate() {
+    for (index, visible) in [false, false, true, true].into_iter().enumerate() {
         eprintln!("visible={visible}: zoom, hover, click and wheel");
         view.set_visible(visible);
         assert!(view.set_preview_profile(None, 0.75));
@@ -108,7 +108,7 @@ pub(super) fn exercise(parent: ParentWindow, check_focus: impl Fn()) {
             let moving = kind == "mouseMoved";
             step(PageOp::Pointer(PointerEvent {
                 kind,
-                x: if visible { 188. } else { 180. },
+                x: if index % 2 == 0 { 180. } else { 316. },
                 y: 55.,
                 button: (!moving).then_some("left"),
                 buttons: (!moving).then_some(u32::from(kind == "mousePressed")),
@@ -117,8 +117,8 @@ pub(super) fn exercise(parent: ParentWindow, check_focus: impl Fn()) {
             }));
         }
         step(PageOp::Wheel(WheelEvent {
-            x: 277.,
-            y: 205.,
+            x: 267.,
+            y: 144.,
             delta_x: 0.,
             delta_y: 120.,
             modifiers: 0,
@@ -140,9 +140,10 @@ pub(super) fn exercise(parent: ParentWindow, check_focus: impl Fn()) {
                 && values["wheels"] == clicks
                 && values["hover"] == true
                 && values["trusted"] == true
-                && values["cancelled"] == visible
+                && values["focused"] == true
+                && values["cancelled"] == (index % 2 == 1)
                 && values["outer"] == 0
-                && (values["inner"].as_f64()? - 120.).abs() < 3.
+                && (values["inner"].as_f64()? - 120. * (index / 2 + 1) as f64).abs() < 3.
                 && since.elapsed() >= Duration::from_millis(200))
             .then_some(())
         });

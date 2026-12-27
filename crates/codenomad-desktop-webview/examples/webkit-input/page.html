@@ -2,11 +2,13 @@
 <meta charset="utf-8">
 <style>
   body { margin: 0; height: 2000px }
-  input, section { position: absolute; left: 164px; top: 38px; width: 96px; height: 35px }
-  section { left: 200px; top: 170px; width: 130px; height: 92px; overflow: auto }
+  input, button, section { position: absolute; left: 164px; top: 38px; width: 96px; height: 35px }
+  button { left: 300px }
+  section { left: 243px; top: 120px; width: 48px; height: 48px; overflow: auto }
   div { height: 1200px }
 </style>
 <input aria-label="Name">
+<button>Focus</button>
 <section><div>List</div></section>
 <script>
   const field = document.querySelector("input"), list = document.querySelector("section")
@@ -15,19 +17,23 @@
   function record() {
     document.title = JSON.stringify({ ...state, outer: scrollY, inner: list.scrollTop })
   }
-  field.onpointermove = event => {
-    moved = field.matches(":hover")
-    state.trusted &&= event.isTrusted && event.buttons === 0
-  }
-  field.onclick = event => {
-    state.clicks++
-    state.hover &&= moved && field.matches(":hover")
-    moved = false
-    state.trusted &&= event.isTrusted
-    record()
+  for (const target of [field, document.querySelector("button")]) {
+    target.onpointermove = event => {
+      moved = target
+      state.trusted &&= event.isTrusted && event.buttons === 0
+    }
+    target.onclick = event => {
+      if (target !== field) field.focus()
+      state.clicks++
+      state.hover &&= moved === target && target.matches(":hover")
+      moved = false
+      state.trusted &&= event.isTrusted
+      state.focused = document.activeElement === field
+      record()
+    }
   }
   list.addEventListener("wheel", event => {
-    if (++state.wheels === 2) event.preventDefault()
+    if (++state.wheels % 2 === 0) event.preventDefault()
     state.cancelled = event.defaultPrevented
     state.trusted &&= event.isTrusted
     record()
