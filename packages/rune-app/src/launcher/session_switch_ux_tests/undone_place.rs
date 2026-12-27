@@ -268,6 +268,25 @@ fn a_connection_lost_after_an_undo_does_not_stop_the_place_being_kept() {
     });
 }
 
+/// The server loses OpenCode: what happens until `find_opencode` is never announced.
+async fn lose_opencode(rt: &mut Runtime<State>, start: Instant, frames: &Sender<Value>) {
+    frames.send(status("disconnected")).await.unwrap();
+    pump_until(rt, start, "not disconnected", |s| {
+        !s.conversation_stream_connected
+    })
+    .await;
+}
+
+async fn find_opencode(frames: &Sender<Value>) {
+    frames.send(status("connected")).await.unwrap();
+    let connected = native("server.connected", json!({}));
+    frames.send(connected).await.unwrap();
+}
+
+fn status(status: &str) -> Value {
+    json!({"type": "instance.eventStatus", "instanceId": "owned", "status": status})
+}
+
 /// Another window undoes while the server has lost OpenCode: the event is never received, and the
 /// read which follows the reconnection stands for it.
 fn undo_missed_while_disconnected(older_page: bool, boundary: &str) {
@@ -294,21 +313,14 @@ fn undo_missed_while_disconnected(older_page: bool, boundary: &str) {
         let changes = rt.state.session_snapshots.disk_changes();
         assert!(undone(&written));
 
-        let status = |status: &str| json!({"type": "instance.eventStatus", "instanceId": "owned", "status": status});
-        frames.send(status("disconnected")).await.unwrap();
-        pump_until(&mut rt, start, "not disconnected", |s| {
-            !s.conversation_stream_connected
-        })
-        .await;
+        lose_opencode(&mut rt, start, &frames).await;
         let mut reverted = gates.reverted.lock().unwrap();
         reverted.insert("ses-cold".into(), boundary.into());
         drop(reverted);
         // On the older page, which nothing else reads again, the read also fails at first.
         let refused = if older_page { usize::MAX } else { 0 };
         gates.refused_records.store(refused, SeqCst);
-        frames.send(status("connected")).await.unwrap();
-        let connected = native("server.connected", json!({}));
-        frames.send(connected).await.unwrap();
+        find_opencode(&frames).await;
         run(&mut rt, start, 1000, 0.0).await;
         gates.refused_records.store(0, SeqCst);
         pump_until(&mut rt, start, "the undo was not read", |s| {
@@ -341,4 +353,58 @@ fn an_undo_missed_while_disconnected_leaves_no_row_in_the_file() {
 #[test]
 fn an_undo_missed_while_disconnected_leaves_an_older_page_once_read_again() {
     undo_missed_while_disconnected(true, "cold-10");
+}
+
+/// An undo committed while disconnected leaves the boundary as it was: only reading again shows it.
+/// The current page is read on every reconnection, an older one once too, and stays if it cannot be.
+#[test]
+fn an_undo_committed_while_disconnected_is_read_again_once() {
+    for (older_page, unreadable, from, last) in [
+        (true, false, "cold-10", "cold-09"),
+        (true, true, "cold-10", "cold-15"),
+        (false, false, "cold-30", "cold-29"),
+    ] {
+        crate::platform::block_on(async {
+            let gates = Gates::default();
+            gates.paged.store(true, SeqCst);
+            let (backend, _server, frames) = ux_fixture(gates.clone()).await;
+            backend.attest_server().await.unwrap();
+            let mut rt = open(&backend, None);
+            let start = Instant::now();
+            choose(&mut rt, start, "ses-a").await;
+            choose(&mut rt, start, "ses-cold").await;
+            if older_page {
+                choose(&mut rt, start, "ses-a").await;
+                open_result(&mut rt, start, &backend).await;
+            }
+            run(&mut rt, start, 1500, 0.0).await;
+            let left = older_page.then(|| place(&rt));
+
+            lose_opencode(&mut rt, start, &frames).await;
+            *gates.committed.lock().unwrap() = Some(from.into());
+            gates.unreadable_around.store(unreadable, SeqCst);
+            let since = Instant::now();
+            find_opencode(&frames).await;
+            // Long enough afterwards to see a second read.
+            while since.elapsed().as_secs() < 3 {
+                run(&mut rt, start, 1, 0.0).await;
+                let rows = rt
+                    .state
+                    .transcript_display
+                    .messages
+                    .visible(&rt.state.messages);
+                assert!(rows.len() >= 6, "the page blinked");
+                if let Some(left) = &left {
+                    assert_same_place(&rt, left);
+                }
+            }
+            assert_eq!(gates.count_after("window", since), 1);
+            let rows = rt
+                .state
+                .transcript_display
+                .messages
+                .visible(&rt.state.messages);
+            assert_eq!(rows.last().map(|row| row.id.as_str()), Some(last));
+        });
+    }
 }

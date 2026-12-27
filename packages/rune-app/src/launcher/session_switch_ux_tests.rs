@@ -78,6 +78,8 @@ struct Gates {
     opening: Arc<Mutex<Option<codenomad_client::Receiver<()>>>>,
     /// A reply whose text changed since, or, with none, that left.
     edited: Arc<Mutex<Option<(&'static str, Option<&'static str>)>>>,
+    /// An undo already committed: the history ends before this message, the record says nothing.
+    committed: Arc<Mutex<Option<String>>>,
     /// How many reads of a session record, a placement aside, fail.
     refused_records: Arc<std::sync::atomic::AtomicUsize>,
 }
@@ -454,6 +456,7 @@ async fn ux_fixture(
                             .map(|turn| turn.1),
                     );
                     let revert = gates.reverted.lock().unwrap().get(id).cloned();
+                    let revert = revert.or_else(|| gates.committed.lock().unwrap().clone());
                     if let Some(boundary) = revert.as_deref() {
                         let cut = rows
                             .iter()

@@ -256,9 +256,12 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                 let owner = &mut s.transcript_display.messages;
                 // Detached pages do not receive a tail sync. RevertChanged can
                 // already have started a replacement, or it may have arrived first.
+                // What a lost connection hid, an undo already committed too, only
+                // shows by reading the page again.
                 if s.history_detached
-                    && matches!(owner.window, Window::Unverified)
-                    && (changed_boundary || owner.boundary.is_some())
+                    && (unheard
+                        || matches!(owner.window, Window::Unverified)
+                            && (changed_boundary || owner.boundary.is_some()))
                     && s.reader
                         .as_ref()
                         .is_some_and(super::super::reader::Reader::has_visible_window)
