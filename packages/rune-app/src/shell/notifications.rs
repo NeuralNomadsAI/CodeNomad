@@ -297,9 +297,9 @@ impl Host {
     fn publish_badge(&mut self) {
         #[cfg(target_arch = "wasm32")]
         self.favicon.set(self.badge.get() > 0);
-        #[cfg(any(target_os = "windows", target_os = "linux"))]
+        #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
         if let Some(window) = &self.window
-            && (!cfg!(target_os = "linux")
+            && (cfg!(target_os = "windows")
                 || (!rune_theme_codenomad::shell::is_headless()
                     && !cfg!(any(test, feature = "test-support"))))
         {
@@ -313,10 +313,6 @@ impl Host {
                     .taskbar(self.session_status.is_some())
                     .progress(progress),
             );
-        }
-        #[cfg(target_os = "macos")]
-        if self.window.is_some() && !rune_theme_codenomad::shell::is_headless() {
-            notifications_desktop::set_badge(self.badge.label().as_deref());
         }
     }
 

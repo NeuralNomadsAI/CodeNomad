@@ -3,7 +3,7 @@ use std::sync::{Arc, Mutex, Weak};
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(target_os = "macos")]
-pub(crate) use macos::{Delivery, set_badge};
+pub(crate) use macos::Delivery;
 
 #[cfg(all(unix, not(target_os = "macos"), not(mobile)))]
 mod linux;

@@ -242,9 +242,6 @@ pub fn view(
         } else {
             t("interruption.collapse")
         };
-        let toggle_label_owned = (collapsed && !is_own)
-            .then(|| open_external_label(render_locale, s, source_id, is_project));
-        let toggle_label = toggle_label_owned.as_deref().unwrap_or(toggle_tooltip);
         let collapsed_pill = (collapsed && is_other_conversation).then(|| {
             let pill_label = t(if dock_kind == interruption::DockKind::Permission {
                 "sessionList.status.needsPermission"
@@ -392,7 +389,6 @@ pub fn view(
             kind: dock_kind,
             heading,
             collapsed,
-            toggle_label,
             toggle_tooltip,
             on_toggle: Rc::new(crate::screen::action(&scope, |s: &mut State| {
                 if let Some(a) = s.agent.as_mut() {
