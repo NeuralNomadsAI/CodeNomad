@@ -5,8 +5,8 @@ use super::{
     JniHost, LocalRef, PlatformWebView, SLOTS, jni_clear_exception, new_jstring, with_host_call,
 };
 use crate::{PageOp, SnapshotCallback, ViewKind, WebViewError, android_reply, webkit_history};
-use jni_sys::{JNI_FALSE, jlong, jmethodID, jvalue};
-use std::{cell::RefCell, ptr, rc::Rc};
+use jni_sys::{jlong, jmethodID, jvalue};
+use std::{cell::Cell, ptr, rc::Rc};
 
 impl PlatformWebView {
     fn require_preview(&self) -> Result<(), WebViewError> {
@@ -88,41 +88,35 @@ impl PlatformWebView {
     }
 
     fn read_history(&self, capture: bool, callback: SnapshotCallback) -> Result<(), WebViewError> {
-        let list = Rc::new(RefCell::new(None));
-        let received = Rc::clone(&list);
-        let receive: SnapshotCallback = Box::new(move |reply: Result<String, WebViewError>| {
-            *received.borrow_mut() = reply.ok();
-        });
-        self.request(|h| h.history, None, receive)?;
+        let entries = self.history_entries()?;
         let history = Rc::clone(&self.history);
-        // Replies arrive in request order: the native list, then the document witness.
+        let failed = self.step_failed.borrow().clone();
         self.evaluate(
             webkit_history::SCRIPT,
             Box::new(move |witness| {
-                let Some(entries) = list
-                    .take()
-                    .and_then(|raw| android_reply::history_entries(&raw))
-                else {
-                    return callback(Err(WebViewError::RuntimeInitFailed));
-                };
-                let position = history.borrow_mut().snapshot(
+                let mut position = history.borrow_mut().snapshot(
                     capture,
                     entries,
                     android_reply::same_position,
                     |entry| Some(entry.1.clone()),
                 );
+                if !capture && failed.get() {
+                    position["dispatchFailed"] = true.into();
+                }
                 let (_, finish) = webkit_history::with_witness(position, callback);
                 finish(witness);
             }),
         )
     }
 
-    pub(crate) fn traverse_history(&self, forward: bool) -> Result<(), WebViewError> {
+    pub(crate) fn history_entries(
+        &self,
+    ) -> Result<[Option<android_reply::Entry>; 3], WebViewError> {
         self.require_preview()?;
         // Rune calls on the UI thread, where `history` replies before returning.
         let request = self.request(|h| h.history, None, Box::new(|_| {}))?;
         self.pending.borrow_mut().remove(&request);
-        let entries = SLOTS
+        SLOTS
             .lock()
             .ok()
             .and_then(|mut slots| {
@@ -131,7 +125,11 @@ impl PlatformWebView {
                 results.remove(index).1
             })
             .and_then(|raw| android_reply::history_entries(&raw))
-            .ok_or(WebViewError::NavigationFailed)?;
+            .ok_or(WebViewError::NavigationFailed)
+    }
+
+    pub(crate) fn traverse_history(&self, forward: bool) -> Result<(), WebViewError> {
+        let entries = self.history_entries()?;
         self.history
             .borrow()
             .destination(
@@ -140,30 +138,19 @@ impl PlatformWebView {
                 PartialEq::eq,
             )
             .ok_or(WebViewError::NavigationFailed)?;
-        let issued = with_host_call(
-            |h| h.traverse_history,
-            |env, host_obj, method| unsafe {
-                let Some(call_boolean) = (**env).CallBooleanMethodA else {
-                    return false;
-                };
-                let args = [
-                    jvalue {
-                        j: self.generation as jlong,
-                    },
-                    jvalue {
-                        i: if forward { 1 } else { -1 },
-                    },
-                ];
-                let issued = call_boolean(env, host_obj, method, args.as_ptr());
-                !jni_clear_exception(env) && issued != JNI_FALSE
-            },
+        // WebView.goBackOrForward skips entries without a user gesture. The page's
+        // history counts every entry, like the native list we check before and after.
+        let delta = if forward { 1 } else { -1 };
+        let script = format!("globalThis[Symbol.for('codenomad.history')].go({delta}); true");
+        // A late reply belongs only to the step that sent it.
+        let failed = Rc::new(Cell::new(false));
+        self.step_failed.replace(failed.clone());
+        self.request(
+            |h| h.evaluate,
+            Some(&script),
+            Box::new(move |reply| failed.set(!matches!(reply.as_deref(), Ok("true")))),
         )
-        .unwrap_or(false);
-        if issued {
-            Ok(())
-        } else {
-            Err(WebViewError::NavigationFailed)
-        }
+        .map(drop)
     }
 
     /// Runs the callbacks of `replies` on this thread.

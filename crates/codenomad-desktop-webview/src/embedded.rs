@@ -111,6 +111,13 @@ impl EmbeddedWebView {
             .page_op(op, expected_document, Box::new(callback))
     }
 
+    /// Adjacent entries, including ones Android's toolbar skips after a scripted click.
+    #[cfg(target_os = "android")]
+    pub fn history_neighbours(&self) -> Option<(bool, bool)> {
+        let [back, _, forward] = self.inner.history_entries().ok()?;
+        Some((back.is_some(), forward.is_some()))
+    }
+
     /// Agent traversal of the neighbour captured by `PageOp::History`.
     #[cfg(any(
         target_os = "windows",

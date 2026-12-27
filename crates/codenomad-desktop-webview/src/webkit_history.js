@@ -1,4 +1,4 @@
-// Injected at document start in every frame of the isolated browser world.
+// Injected at document start in every frame. Android shares the page's world.
 // A child traversal changes joint history but dispatches popstate only there.
 (() => {
     const slot = Symbol.for("codenomad.history");
@@ -8,6 +8,8 @@
             document,
             token: crypto.getRandomValues(new Uint32Array(4)).join("-"),
             pops: 0,
+            // Keep the browser's method before a site replaces History.prototype.go.
+            go: history.go.bind(history),
         };
         addEventListener("popstate", event => {
             if (!event.isTrusted) return;

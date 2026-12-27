@@ -47,6 +47,7 @@ pub(super) enum Step {
     Wait,
     Issue,
     Arrived,
+    Failed,
     Invalid,
 }
 
@@ -154,6 +155,9 @@ impl Traversal {
             .as_str()
             .is_some_and(|url| host.document().observes(url));
         if let Some((from, to)) = self.expected {
+            if position["dispatchFailed"] == true && current == Some(from) && !full_load {
+                return Step::Failed;
+            }
             if current != Some(to) || position[reverse].as_i64() != Some(from) {
                 // A popstate witnessed at a different neighbour cannot prove
                 // a later provisional move to the requested one.

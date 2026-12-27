@@ -112,9 +112,6 @@ pub extern "system" fn Java_ai_neuralnomads_codenomad_rune_WebViewHost_nativeAtt
         let Some(history) = jni_method(env, cls_ref, c"history", c"(JJ)V") else {
             return;
         };
-        let Some(traverse_history) = jni_method(env, cls_ref, c"traverseHistory", c"(JI)Z") else {
-            return;
-        };
         let Some(set_popup_origin) = jni_method(
             env,
             cls_ref,
@@ -146,7 +143,6 @@ pub extern "system" fn Java_ai_neuralnomads_codenomad_rune_WebViewHost_nativeAtt
             evaluate,
             screenshot,
             history,
-            traverse_history,
             set_popup_origin,
         }
     };

@@ -333,14 +333,6 @@ internal class WebViewHost(
         }
     }
 
-    /** Answers on the UI thread only, where Rune calls from. */
-    @Suppress("unused")
-    fun traverseHistory(generation: Long, steps: Int): Boolean {
-        if (Looper.myLooper() != Looper.getMainLooper()) return false
-        val view = live(generation)?.view ?: return false
-        return WebViewPageOps.traverse(view, steps)
-    }
-
     private fun live(generation: Long): WebViewSlot? =
         if (destroyed) null else slots[generation]
 
@@ -381,7 +373,6 @@ internal class WebViewHost(
                         return true
                     }
                     extractOrigin(url)?.let { current.origin = it }
-                    emitEvent(generation, EVENT_NAVIGATION_STARTING, url, false, false, false)
                     return false
                 }
                 return !frameAllowed(url, current.origin)
@@ -401,6 +392,8 @@ internal class WebViewHost(
                         return
                     }
                     extractOrigin(safeUrl)?.let { current.origin = it }
+                    // loadUrl, POST, reload and history traversal can skip shouldOverrideUrlLoading.
+                    emitEvent(generation, EVENT_NAVIGATION_STARTING, safeUrl, false, false, false)
                 }
                 if (safeUrl.isNotEmpty()) {
                     emitEvent(generation, EVENT_SOURCE_CHANGED, safeUrl, false, false, false)

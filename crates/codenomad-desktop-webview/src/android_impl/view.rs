@@ -27,6 +27,7 @@ pub(crate) struct PlatformWebView {
     pub(super) requests: Cell<u64>,
     pub(super) pending: RefCell<HashMap<u64, SnapshotCallback>>,
     pub(super) history: Rc<RefCell<webkit_history::History<android_reply::Entry>>>,
+    pub(super) step_failed: RefCell<Rc<Cell<bool>>>,
 }
 
 impl PlatformWebView {
@@ -78,6 +79,7 @@ impl PlatformWebView {
             requests: Cell::new(0),
             pending: RefCell::default(),
             history: Rc::default(),
+            step_failed: RefCell::default(),
         };
         // The offline reader attaches its own WebView on the first load_html.
         if view.kind == ViewKind::OfflineHtml {

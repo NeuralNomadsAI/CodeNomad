@@ -349,6 +349,12 @@ pub(super) fn confirm(s: &State, mut flight: Navigation) -> Option<Navigation> {
         match flight.step(platform, &s.wake) {
             Step::Wait => return Some(flight),
             Step::Issue if flight.issue(platform) => return Some(flight),
+            Step::Failed => {
+                flight
+                    .request
+                    .answer(Err("Browser preview navigation did not complete".into()));
+                return None;
+            }
             Step::Issue | Step::Invalid => {
                 flight
                     .request
