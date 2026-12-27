@@ -27,6 +27,16 @@ Document new conventions where agents will find them: rules that apply everywher
 
 Documentation (`AGENTS.md`, `dev-docs/`, skills) describes the current state only. Keep no history: removed features and their names, former behavior ("formerly", "no longer", "replaced by"), PR/commit/date provenance, dated validation logs or abandoned designs; Git holds them. Code that reads older data is described as current behavior. Do not add sentences denying something ("X is not Y", "this does not prove…"); when one would counter a statement elsewhere, correct or delete that statement instead. Prohibitions that tell an agent what never to do remain instructions.
 
+## Platform parity
+
+Start with one observable result for the person or agent on Windows, macOS, Linux, Android, iOS and Web. Share the decision and its regression case. Keep device operations in adapters. A different gesture can achieve the same result.
+
+Run the same case on the affected clients, including the opposite path. For example, open a project file externally: check the original on the project's computer, a separate copy on a paired device, and no copy on cancellation before download. Record the client separately from the server. An Ubuntu server paired with a Windows app exercises the Windows client.
+
+In the PR, write `Platforms:` followed by the clients exercised and how (device, simulator or browser), then any code-only checks and untried clients. Group clients with the same evidence. For an OS or browser constraint, give the reason and the equivalent action. For missing behavior, start the companion change alongside this one and link its PR or issue with an owner and a case that proves the gap closed. Keep it open until that client passes.
+
+The [platform review](../.github/workflows/platform-review.yml) flags changes to platform adapters, target conditions and unsupported paths for review. Review shared code too: a new caller can bypass an existing adapter.
+
 ## Check a change without compiling
 
 These tools read the source only and answer in seconds. Run the ones that match the change before opening the pull request.

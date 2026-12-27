@@ -128,6 +128,7 @@ Then open a pull request on GitHub targeting `dev`.
 - [ ] One issue per PR (avoid mixing unrelated changes)
 - [ ] Formatting and the other checks that need no build pass
 - [ ] User-visible behavior changes update the help (see below)
+- [ ] For a user or agent action, include a `Platforms:` line with [client coverage and any open gaps](dev-docs/QUALITY.md#platform-parity).
 - [ ] PR description explains what changed, why, how it was verified, and links related issues
 
 **User help and merged branches:**

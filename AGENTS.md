@@ -3,6 +3,7 @@
 These rules apply everywhere. Read the rest only when you need it:
 
 - **Before changing code:** find its area in `dev-docs/AREAS.md` and read that area's document. Its rules bind like this file.
+- **Before changing a user or agent action:** compare the outcome on Windows, macOS, Linux, Android, iOS and Web (`dev-docs/QUALITY.md#platform-parity`).
 - **Before changing what users see:** `dev-docs/UI_RULES.md`.
 - **Before changing documentation, or this file:** `dev-docs/QUALITY.md#what-belongs-in-a-guide`.
 - **Before committing, opening a pull request or cleaning up after a merge:** `CONTRIBUTING.md`, steps 3 to 5.
