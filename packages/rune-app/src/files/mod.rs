@@ -166,7 +166,12 @@ pub(crate) fn poll_shell(
 
 pub(crate) fn poll(s: &mut crate::State, now: f64, tx: &mut rune::Tx) -> bool {
     let notices = poll_notices(s);
+    let covered = crate::preview::has_active_preview(s);
     let changed = s.files.as_mut().is_some_and(|ui| {
+        // A page shown over the reader hides the controls that stop its video.
+        if covered && ui.has_preview() {
+            ui.reader.pause_video();
+        }
         let selected = ui.sync_tree_focus(tx);
         let polled = ui.poll(now);
         if let Some(deadline) = ui.next_wake() {
