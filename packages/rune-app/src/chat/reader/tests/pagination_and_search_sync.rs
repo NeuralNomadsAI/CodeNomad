@@ -3,6 +3,39 @@ use crate::{Phase, init, poll_chat};
 use std::sync::atomic::Ordering::SeqCst;
 
 #[test]
+fn a_reread_leaves_a_cut_page_on_offer() {
+    use crate::transport::{Command, HistoryEdge};
+
+    for edge in [HistoryEdge::After, HistoryEdge::Before] {
+        let mut state = init();
+        let (mut reader, lane) = Reader::open();
+        reader.install(true);
+        state.reader = Some(reader);
+        state.phase = Phase::Ready;
+        state.history_detached = true;
+        state.can_older = true;
+        let (cmd_tx, cmd_rx) = bounded(4);
+        let (out, incoming) = bounded(4);
+        state.commands = Some(cmd_tx);
+        state.incoming = Some(incoming);
+
+        assert!(request_page(&mut state, edge));
+        let Command::Page(_, cancelled) = cmd_rx.try_recv().unwrap() else {
+            panic!("expected Command::Page");
+        };
+        lane.events
+            .try_send((0, 0, Event::PageFailed(cancelled)))
+            .unwrap();
+        assert!(poll_chat(&mut state, 8));
+        // What changed under the reader is read again; the request is the person's and stays.
+        out.try_send(Event::RevertChanged).unwrap();
+        assert!(poll_chat(&mut state, 8));
+        assert!(state.history_error && !state.paging);
+        assert_eq!(state.transcript_display.timeline.page_retry, Some(edge));
+    }
+}
+
+#[test]
 fn linked_disconnect_during_historical_page_preserves_error_and_retry_direction() {
     use crate::transport::{Command, HistoryEdge};
 

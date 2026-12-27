@@ -383,9 +383,12 @@ fn refresh_window_for(s: &mut State, filter_changed: bool) {
     {
         reader.filter_target = Some(Reader::target(&reader.bookmark));
     }
-    cancel_page(s);
-    s.paging = false;
-    s.history_error = false;
+    // A cut request stays on offer: the read drops it if nothing is left on that side.
+    if s.transcript_display.timeline.page_retry.is_none() {
+        cancel_page(s);
+        s.paging = false;
+        s.history_error = false;
+    }
 }
 
 pub(crate) fn suspend(s: &mut State) {
