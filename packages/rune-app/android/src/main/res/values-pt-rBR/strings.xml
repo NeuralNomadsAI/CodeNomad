@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="qr_scan_title">Ler código QR</string>
+    <string name="qr_scan_close">Fechar</string>
+    <string name="qr_scan_torch_on">Ligar lanterna</string>
+    <string name="qr_scan_torch_off">Desligar lanterna</string>
+</resources>
