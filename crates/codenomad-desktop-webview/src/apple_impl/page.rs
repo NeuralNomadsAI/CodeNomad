@@ -1,25 +1,47 @@
-//! macOS `WKWebView` page automation operations, snapshots, scripts, title, and diagnostics.
+//! `WKWebView` page automation operations, snapshots, scripts, title, and diagnostics.
 use super::PlatformWebView;
 use crate::{ViewKind, WebViewError};
 use block2::RcBlock;
 use objc2::{rc::Retained, runtime::AnyObject};
-use objc2_app_kit::{NSBitmapImageFileType, NSBitmapImageRep, NSImage};
+#[cfg(target_os = "macos")]
+use objc2_app_kit::{NSBitmapImageFileType, NSBitmapImageRep, NSImage as Image};
+#[cfg(target_os = "macos")]
+use objc2_foundation::NSDictionary;
 use objc2_foundation::{
-    MainThreadMarker, NSDataBase64EncodingOptions, NSDictionary, NSError, NSString, ns_string,
+    MainThreadMarker, NSData, NSDataBase64EncodingOptions, NSError, NSString, ns_string,
 };
 use objc2_web_kit::WKContentWorld;
 use std::cell::RefCell;
 
-fn screenshot(image: &NSImage) -> Option<String> {
+/// A `UIImage`: `objc2-ui-kit` is not a dependency.
+#[cfg(target_os = "ios")]
+type Image = AnyObject;
+
+#[cfg(target_os = "ios")]
+#[link(name = "UIKit", kind = "framework")]
+unsafe extern "C" {
+    fn UIImagePNGRepresentation(image: *const AnyObject) -> *mut NSData;
+}
+
+#[cfg(target_os = "macos")]
+fn png(image: &Image) -> Option<Retained<NSData>> {
     // WebKit can return a representation AppKit's PNG encoder cannot use directly.
     let tiff = image.TIFFRepresentation()?;
     let bitmap = NSBitmapImageRep::imageRepWithData(&tiff)?;
     // SAFETY: an empty property dictionary selects the default PNG encoder options.
-    let png = unsafe {
-        bitmap
-            .representationUsingType_properties(NSBitmapImageFileType::PNG, &NSDictionary::new())?
-    };
-    let data = png.base64EncodedStringWithOptions(NSDataBase64EncodingOptions::empty());
+    unsafe {
+        bitmap.representationUsingType_properties(NSBitmapImageFileType::PNG, &NSDictionary::new())
+    }
+}
+
+#[cfg(target_os = "ios")]
+fn png(image: &Image) -> Option<Retained<NSData>> {
+    // SAFETY: `image` is a live `UIImage`; the function returns autoreleased data or nil.
+    unsafe { Retained::retain_autoreleased(UIImagePNGRepresentation(image)) }
+}
+
+fn screenshot(image: &Image) -> Option<String> {
+    let data = png(image)?.base64EncodedStringWithOptions(NSDataBase64EncodingOptions::empty());
     Some(format!(r#"{{"data":"{data}"}}"#))
 }
 
@@ -45,7 +67,7 @@ impl PlatformWebView {
             .ok_or(WebViewError::RuntimeInitFailed)?;
         if matches!(op, crate::PageOp::Screenshot) {
             let callback = RefCell::new(Some(callback));
-            let capture = RcBlock::new(move |image: *mut NSImage, error: *mut NSError| {
+            let capture = RcBlock::new(move |image: *mut Image, error: *mut NSError| {
                 let Some(callback) = callback.borrow_mut().take() else {
                     return;
                 };
@@ -83,9 +105,7 @@ impl PlatformWebView {
                 callback,
             )
         };
-        let world = unsafe {
-            objc2_web_kit::WKContentWorld::worldWithName(ns_string!("codenomad-browser"), mtm)
-        };
+        let world = unsafe { WKContentWorld::worldWithName(ns_string!("codenomad-browser"), mtm) };
         let callback = RefCell::new(Some(callback));
         let capture = RcBlock::new(move |value: *mut AnyObject, error: *mut NSError| {
             let Some(callback) = callback.borrow_mut().take() else {
@@ -136,9 +156,7 @@ impl PlatformWebView {
             .webview
             .as_ref()
             .ok_or(WebViewError::RuntimeInitFailed)?;
-        let world = unsafe {
-            objc2_web_kit::WKContentWorld::worldWithName(ns_string!("codenomad-browser"), mtm)
-        };
+        let world = unsafe { WKContentWorld::worldWithName(ns_string!("codenomad-browser"), mtm) };
         let callback = RefCell::new(Some(callback));
         let capture = RcBlock::new(move |value: *mut AnyObject, error: *mut NSError| {
             let Some(callback) = callback.borrow_mut().take() else {
@@ -163,6 +181,7 @@ impl PlatformWebView {
         Ok(())
     }
 
+    #[cfg(target_os = "macos")]
     pub(crate) fn preview_script(&self, script: &str, done: impl FnOnce(String) + 'static) -> bool {
         let (Some(view), Some(main)) = (&self.webview, MainThreadMarker::new()) else {
             return false;

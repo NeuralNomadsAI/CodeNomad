@@ -67,7 +67,13 @@ impl EmbeddedWebView {
     }
 
     /// Read the native guest's accessibility tree. The host chooses the fixed reader.
-    #[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
+    #[cfg(any(
+        target_os = "windows",
+        target_os = "linux",
+        target_os = "macos",
+        target_os = "ios",
+        target_os = "android"
+    ))]
     pub fn snapshot(
         &self,
         callback: impl FnOnce(Result<String, WebViewError>) + 'static,
@@ -76,7 +82,13 @@ impl EmbeddedWebView {
     }
 
     /// Execute one validated closed semantic page operation against the native WebPreview.
-    #[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
+    #[cfg(any(
+        target_os = "windows",
+        target_os = "linux",
+        target_os = "macos",
+        target_os = "ios",
+        target_os = "android"
+    ))]
     pub fn page_op(
         &self,
         op: crate::PageOp,
@@ -88,25 +100,49 @@ impl EmbeddedWebView {
     }
 
     /// Agent traversal of the neighbour captured by `PageOp::History`.
-    #[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
+    #[cfg(any(
+        target_os = "windows",
+        target_os = "linux",
+        target_os = "macos",
+        target_os = "ios",
+        target_os = "android"
+    ))]
     pub fn traverse_history(&self, forward: bool) -> Result<(), WebViewError> {
         self.inner.traverse_history(forward)
     }
 
     /// Read buffered raw CDP diagnostic events after sequence `after` (Windows WebView2 only).
-    #[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
+    #[cfg(any(
+        target_os = "windows",
+        target_os = "linux",
+        target_os = "macos",
+        target_os = "ios",
+        target_os = "android"
+    ))]
     pub fn read_diagnostics(&self, after: u64) -> Result<String, WebViewError> {
         self.inner.read_diagnostics(after)
     }
 
     /// Start a fresh diagnostic epoch on explicit tab open so old-page events do not leak.
-    #[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
+    #[cfg(any(
+        target_os = "windows",
+        target_os = "linux",
+        target_os = "macos",
+        target_os = "ios",
+        target_os = "android"
+    ))]
     pub fn restart_diagnostics(&self) {
         self.inner.restart_diagnostics();
     }
 
     /// Read the current document title synchronously when available.
-    #[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
+    #[cfg(any(
+        target_os = "windows",
+        target_os = "linux",
+        target_os = "macos",
+        target_os = "ios",
+        target_os = "android"
+    ))]
     pub fn title(&self) -> Option<String> {
         self.inner
             .title()

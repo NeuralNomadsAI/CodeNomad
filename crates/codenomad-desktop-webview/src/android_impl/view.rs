@@ -1,23 +1,30 @@
 use super::{
-    ACTIVE, ActiveView, HOST, JniHost, callbacks::keep_jni_symbols, jni::build_cookie_array,
+    HOST, JniHost, SLOTS, Slot, callbacks::keep_jni_symbols, jni::build_cookie_array,
     jni_clear_exception, new_jstring, with_host_call,
 };
 use crate::{
-    Bounds, CreateConfig, ParentWindow, ViewKind, Wake, WebViewError, WebViewEvent, extract_origin,
+    Bounds, CreateConfig, ParentWindow, SnapshotCallback, ViewKind, Wake, WebViewError,
+    WebViewEvent, android_reply, extract_origin, webkit_history,
 };
 use jni_sys::{JNI_FALSE, JNI_TRUE, jint, jlong, jmethodID, jvalue};
 use std::{
-    collections::VecDeque,
+    cell::{Cell, RefCell},
+    collections::{HashMap, VecDeque},
+    rc::Rc,
     sync::atomic::{AtomicU64, Ordering},
 };
 
 static NEXT_GENERATION: AtomicU64 = AtomicU64::new(1);
 
 pub(crate) struct PlatformWebView {
-    generation: u64,
+    pub(super) generation: u64,
+    pub(super) kind: ViewKind,
     last_bounds: Option<Bounds>,
     last_visible: Option<bool>,
-    closed: bool,
+    pub(super) closed: bool,
+    pub(super) requests: Cell<u64>,
+    pub(super) pending: RefCell<HashMap<u64, SnapshotCallback>>,
+    pub(super) history: Rc<RefCell<webkit_history::History<android_reply::Entry>>>,
 }
 
 impl PlatformWebView {
@@ -44,22 +51,30 @@ impl PlatformWebView {
         });
 
         {
-            let Ok(mut guard) = ACTIVE.lock() else {
+            let Ok(mut slots) = SLOTS.lock() else {
                 return Err(WebViewError::RuntimeInitFailed);
             };
-            *guard = Some(ActiveView {
-                generation,
+            let slot = Slot {
                 restricted: config.restricted,
                 allowed_sidecar_scope: allowed_sidecar_scope.clone(),
                 current_origin: initial_origin,
                 events: VecDeque::new(),
+                results: Vec::new(),
+                title: None,
                 wake,
-            });
+            };
+            slots.insert(generation, slot);
         }
 
         let (allowed_origin, allowed_prefix) = match allowed_sidecar_scope {
             Some((o, p)) => (o, p),
             None => (String::new(), String::new()),
+        };
+        // The agent's history witness, for previews only.
+        let history_script = if config.kind == ViewKind::WebPreview {
+            webkit_history::SCRIPT
+        } else {
+            ""
         };
 
         let dispatched = with_host_call(
@@ -75,6 +90,9 @@ impl PlatformWebView {
                     return false;
                 };
                 let Some(cookies_arr) = build_cookie_array(env, &config.initial_cookies) else {
+                    return false;
+                };
+                let Some(script_str) = new_jstring(env, history_script) else {
                     return false;
                 };
                 let Some(call_void) = (**env).CallVoidMethodA else {
@@ -108,6 +126,9 @@ impl PlatformWebView {
                     jvalue {
                         l: cookies_arr.raw(),
                     },
+                    jvalue {
+                        l: script_str.raw(),
+                    },
                 ];
                 call_void(env, host_obj, method, args.as_ptr());
                 !jni_clear_exception(env)
@@ -116,19 +137,19 @@ impl PlatformWebView {
         .unwrap_or(false);
 
         if !dispatched {
-            if let Ok(mut guard) = ACTIVE.lock()
-                && guard.as_ref().is_some_and(|a| a.generation == generation)
-            {
-                *guard = None;
-            }
+            remove_slot(generation);
             return Err(WebViewError::RuntimeInitFailed);
         }
 
         Ok(Self {
             generation,
+            kind: config.kind,
             last_bounds: None,
             last_visible: Some(false),
             closed: false,
+            requests: Cell::new(0),
+            pending: RefCell::default(),
+            history: Rc::default(),
         })
     }
 
@@ -203,19 +224,16 @@ impl PlatformWebView {
             return Ok(());
         }
         {
-            let Ok(mut guard) = ACTIVE.lock() else {
+            let Ok(mut slots) = SLOTS.lock() else {
                 return Err(WebViewError::NavigationFailed);
             };
-            let Some(active) = guard.as_mut() else {
+            let Some(slot) = slots.get_mut(&self.generation) else {
                 return Ok(());
             };
-            if active.generation != self.generation {
-                return Ok(());
-            }
-            if !active.url_allowed_for_view(url) {
+            if !slot.url_allowed_for_view(url) {
                 return Err(WebViewError::InvalidUrl);
             }
-            active.current_origin = extract_origin(url);
+            slot.current_origin = extract_origin(url);
         }
         let ok = with_host_call(
             |h| h.navigate,
@@ -272,16 +290,20 @@ impl PlatformWebView {
     }
 
     pub(crate) fn poll_events(&mut self) -> Vec<WebViewEvent> {
-        let Ok(mut guard) = ACTIVE.lock() else {
-            return Vec::new();
+        let (events, replies) = {
+            let Ok(mut slots) = SLOTS.lock() else {
+                return Vec::new();
+            };
+            let Some(slot) = slots.get_mut(&self.generation) else {
+                return Vec::new();
+            };
+            (
+                slot.events.drain(..).collect(),
+                std::mem::take(&mut slot.results),
+            )
         };
-        let Some(active) = guard.as_mut() else {
-            return Vec::new();
-        };
-        if active.generation != self.generation {
-            return Vec::new();
-        }
-        active.events.drain(..).collect()
+        self.deliver(replies);
+        events
     }
 
     pub(crate) fn close(&mut self) {
@@ -289,13 +311,7 @@ impl PlatformWebView {
             return;
         }
         self.closed = true;
-        if let Ok(mut guard) = ACTIVE.lock()
-            && guard
-                .as_ref()
-                .is_some_and(|a| a.generation == self.generation)
-        {
-            *guard = None;
-        }
+        remove_slot(self.generation);
         let _ = with_host_call(
             |h| h.close,
             |env, host_obj, method| unsafe {
@@ -308,7 +324,17 @@ impl PlatformWebView {
                 }
             },
         );
+        self.fail_pending();
     }
+}
+
+fn remove_slot(generation: u64) {
+    let slot = SLOTS
+        .lock()
+        .ok()
+        .and_then(|mut slots| slots.remove(&generation));
+    // Its wake drops outside the lock.
+    drop(slot);
 }
 
 impl Drop for PlatformWebView {

@@ -6,11 +6,11 @@ license.workspace = true
 publish = false
 
 [dependencies]
+serde_json.workspace = true
 sha2 = "=0.10.9"
 
 [target.'cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))'.dependencies]
 raw-window-handle = "0.6"
-serde_json.workspace = true
 
 [target.'cfg(target_os = "windows")'.dependencies]
 webview2-com = "0.39"
@@ -40,5 +40,5 @@ jni-sys = "0.3"
 block2 = "0.6"
 objc2 = "0.6"
 objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["std", "CFCGTypes", "objc2"] }
-objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "block2", "objc2-core-foundation", "NSDictionary", "NSError", "NSHTTPCookie", "NSObject", "NSString", "NSURL", "NSURLRequest", "NSURLResponse", "NSUUID", "NSValue"] }
-objc2-web-kit = { version = "0.3.2", default-features = false, features = ["std", "block2", "WKFrameInfo", "WKHTTPCookieStore", "WKNavigation", "WKNavigationAction", "WKNavigationDelegate", "WKNavigationResponse", "WKPreferences", "WKUIDelegate", "WKUserContentController", "WKUserScript", "WKWebViewConfiguration", "WKWebsiteDataStore", "WKWindowFeatures"] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "block2", "objc2-core-foundation", "NSData", "NSDictionary", "NSError", "NSHTTPCookie", "NSObject", "NSString", "NSURL", "NSURLRequest", "NSURLResponse", "NSUUID", "NSValue"] }
+objc2-web-kit = { version = "0.3.2", default-features = false, features = ["std", "block2", "WKBackForwardList", "WKBackForwardListItem", "WKContentWorld", "WKFrameInfo", "WKHTTPCookieStore", "WKNavigation", "WKNavigationAction", "WKNavigationDelegate", "WKNavigationResponse", "WKPreferences", "WKSnapshotConfiguration", "WKUIDelegate", "WKUserContentController", "WKUserScript", "WKWebViewConfiguration", "WKWebsiteDataStore", "WKWindowFeatures"] }

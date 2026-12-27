@@ -14,15 +14,11 @@ use objc2::{rc::Retained, runtime::ProtocolObject};
 #[cfg(target_os = "macos")]
 use objc2_app_kit::NSView;
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
-#[cfg(target_os = "macos")]
-use objc2_foundation::ns_string;
-use objc2_foundation::{MainThreadMarker, NSHTTPCookie, NSString};
-#[cfg(target_os = "macos")]
-use objc2_web_kit::WKContentWorld;
+use objc2_foundation::{MainThreadMarker, NSHTTPCookie, NSString, ns_string};
 #[cfg(target_os = "macos")]
 use objc2_web_kit::WKWebsiteDataStore;
 use objc2_web_kit::{
-    WKNavigationDelegate, WKUIDelegate, WKUserScript, WKUserScriptInjectionTime,
+    WKContentWorld, WKNavigationDelegate, WKUIDelegate, WKUserScript, WKUserScriptInjectionTime,
     WKWebViewConfiguration,
 };
 #[cfg(target_os = "macos")]
@@ -131,7 +127,6 @@ impl PlatformWebView {
                 );
                 wk_config.userContentController().addUserScript(&script);
             }
-            #[cfg(target_os = "macos")]
             if config.kind == ViewKind::WebPreview {
                 // The controller retains the script and its isolated world for this view.
                 let world = WKContentWorld::worldWithName(ns_string!("codenomad-browser"), mtm);
@@ -143,17 +138,17 @@ impl PlatformWebView {
                         false,
                         &world,
                     );
-                let controller = wk_config.userContentController();
-                controller.addUserScript(&script);
-                if inner.borrow().direct {
-                    let script = WKUserScript::initWithSource_injectionTime_forMainFrameOnly(
-                        mtm.alloc(),
-                        &NSString::from_str(include_str!("../webkit-popup.js")),
-                        WKUserScriptInjectionTime::AtDocumentStart,
-                        false,
-                    );
-                    controller.addUserScript(&script);
-                }
+                wk_config.userContentController().addUserScript(&script);
+            }
+            #[cfg(target_os = "macos")]
+            if inner.borrow().direct {
+                let script = WKUserScript::initWithSource_injectionTime_forMainFrameOnly(
+                    mtm.alloc(),
+                    &NSString::from_str(include_str!("../webkit-popup.js")),
+                    WKUserScriptInjectionTime::AtDocumentStart,
+                    false,
+                );
+                wk_config.userContentController().addUserScript(&script);
             }
             let prefs = wk_config.preferences();
             #[allow(deprecated)]
@@ -246,7 +241,6 @@ impl PlatformWebView {
             #[cfg(target_os = "macos")]
             mobile: config.initial_mobile,
             observed_location: ObservedLocation::default(),
-            #[cfg(target_os = "macos")]
             history: RefCell::default(),
             inner,
             webview: Some(webview),

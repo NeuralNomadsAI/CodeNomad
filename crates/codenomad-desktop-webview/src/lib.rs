@@ -10,7 +10,6 @@ mod embedded;
     target_os = "ios"
 ))]
 mod events;
-#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 pub mod page;
 pub mod policy;
 pub mod storage;
@@ -20,6 +19,8 @@ mod types;
 mod android_impl;
 #[cfg(target_os = "android")]
 mod android_install_impl;
+#[cfg(any(test, target_os = "android"))]
+mod android_reply;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 mod apple_impl;
 #[cfg(target_os = "ios")]
@@ -29,6 +30,8 @@ mod linux_impl;
 #[cfg(any(
     target_os = "macos",
     target_os = "linux",
+    target_os = "ios",
+    target_os = "android",
     all(test, target_os = "windows")
 ))]
 mod webkit_history;
@@ -69,7 +72,6 @@ pub mod android_install {
 }
 
 pub use embedded::{EmbeddedWebView, set_window_owner};
-#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 pub use page::{KeyboardEvent, MAX_SCRIPT_UNITS, PageArg, PageOp, PointerEvent, WheelEvent};
 pub use policy::{
     download_destination, download_url_allowed, extract_origin, is_allowed_navigation_url,
@@ -102,13 +104,23 @@ const WEBKIT_MOBILE_USER_AGENT: &str =
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 const STOP_PREVIEW_COMMENT: &str = "window.__codenomadPreviewComment?.(false) ?? ''";
 
-#[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
 type SnapshotCallback = Box<dyn FnOnce(Result<String, WebViewError>)>;
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+/// The DOM reader every engine but `WebView2` runs.
+#[cfg(any(
+    target_os = "linux",
+    target_os = "macos",
+    target_os = "ios",
+    target_os = "android"
+))]
 pub(crate) const WEBKIT_READ_PROGRAM: &str = include_str!("../page/webkit/read.generated.js");
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(
+    target_os = "linux",
+    target_os = "macos",
+    target_os = "ios",
+    target_os = "android"
+))]
 const SNAPSHOT_PROGRAM: &str = concat!(
     "(() => { const request = '{\"op\":\"tree\"}';",
     include_str!("../page/webkit/read.generated.js"),
