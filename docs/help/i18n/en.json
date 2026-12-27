@@ -47,6 +47,7 @@
     "mobileDetail": "Pair your phone with the computer running CodeNomad."
   },
   "tour": {
+    "channel": "Watch CodeNomad videos on YouTube",
     "label": "Silent CodeNomad tour: Missions, message filters, Git changes, web preview, settings and Android",
     "poster": "CodeNomad showing a Trailcast conversation and the Mission task list"
   },

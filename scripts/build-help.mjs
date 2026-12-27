@@ -32,6 +32,7 @@ const FUNDING_URLS = [
 // The help tour is playable at every width. site.js enables autoplay on wide screens.
 const TOUR_VIDEO = resolve(root, "docs/screenshots/codenomad-tour.mp4")
 const TOUR_POSTER = resolve(root, "docs/screenshots/codenomad-tour-poster.jpg")
+const TOUR_CHANNEL = "https://www.youtube.com/channel/UCVl2WsyVytFnRpUIbG42kUQ"
 // A paragraph holding nothing but one link to another help page is a call to action.
 const ACTION = /^<a href="[a-z0-9-]+\.html(?:#[a-z0-9-]+)?">[^<]+<\/a>$/
 const DIRECTIVE = /^\{\{([a-z0-9-]+)\}\}$/
@@ -102,7 +103,7 @@ export async function readChromeStrings(locales, directory = chrome) {
     ...["label", "clear", "empty", "noResults", "failure", "loading", "count"].map((key) => `search.${key}`),
     ...["label", "copied", "failure"].map((key) => `copyPage.${key}`),
     ...["published", "unavailable"].map((key) => `release.${key}`),
-    "tour.label", "tour.poster",
+    "tour.label", "tour.poster", "tour.channel",
     ...["label", "action"].map((key) => `funding.${key}`),
     ...CONCEPTS.flatMap((id) => [`concepts.${id}.name`, `concepts.${id}.text`]),
     ...Object.keys(strings.en.pages).map((page) => `pages.${page}`),
@@ -298,7 +299,7 @@ function renderMarkdown(markdown, file, media, report, { locale, page, strings, 
     }
     const video = asset(TOUR_VIDEO), poster = asset(TOUR_POSTER)
     const t = strings.tour
-    return `<figure class="tour"><video muted loop playsinline controls preload="none" width="1280" height="720" poster="${poster}" aria-label="${escape(t.label)}"><source src="${video}" type="video/mp4"></video><img src="${poster}" alt="${escape(t.poster)}" width="1280" height="720"></figure>\n`
+    return `<figure class="tour"><video muted loop playsinline controls preload="none" width="1280" height="720" poster="${poster}" aria-label="${escape(t.label)}"><source src="${video}" type="video/mp4"></video><img src="${poster}" alt="${escape(t.poster)}" width="1280" height="720"><figcaption><a href="${TOUR_CHANNEL}">${escape(t.channel)}</a></figcaption></figure>\n`
   }
   // One outlined button per funding.json channel.
   const fundingList = () => {
