@@ -6,7 +6,7 @@ See your web app beside the conversation, let agents test it, and open your own 
 
 1. In a conversation's header, choose **Open web preview**.
 2. Enter an `http` or `https` address in **Preview URL**, then choose **Go**.
-3. Choose **Close preview** to return to the conversation. Open it again to reload the same address.
+3. If a link or button opens a page in the same preview, use **Back** to return. **Close preview** returns to the conversation. Reopening the preview reloads the same address.
 
 On desktop, **Floating window** and **Dock in conversation** move the same page without reloading it. Closing the window closes the preview. Save unsent input before you reload the page or close the preview or its tab.
 

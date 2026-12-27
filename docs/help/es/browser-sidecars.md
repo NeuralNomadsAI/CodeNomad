@@ -6,7 +6,7 @@ Mira tu aplicación web junto a la conversación, deja que los agentes la pruebe
 
 1. En la cabecera de una conversación, elige **Abrir vista previa web**.
 2. Escribe una dirección `http` o `https` en **URL de vista previa** y elige **Ir**.
-3. Elige **Cerrar vista previa** para volver a la conversación. Ábrela de nuevo para recargar la misma dirección.
+3. Si un enlace o botón abre una página en la misma vista previa, elige **Volver** para regresar a la anterior. **Cerrar vista previa** te devuelve a la conversación. Al abrirla de nuevo, se recarga la misma dirección.
 
 En la aplicación de escritorio, **Ventana flotante** y **Acoplar en la conversación** mueven la misma página sin recargarla. Cerrar la ventana cierra la vista previa. Guarda lo que no hayas enviado antes de recargar la página o cerrar la vista previa o su pestaña.
 
