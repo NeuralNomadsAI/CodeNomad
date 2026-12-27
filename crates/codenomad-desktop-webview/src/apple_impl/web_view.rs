@@ -104,6 +104,6 @@ impl WKWebView {
 
         #[unsafe(method(removeFromSuperview))]
         #[unsafe(method_family = none)]
-        pub(super) unsafe fn removeFromSuperview(&self);
+        pub(super) fn removeFromSuperview(&self);
     );
 }

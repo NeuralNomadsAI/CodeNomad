@@ -492,10 +492,7 @@ impl PlatformWebView {
             }
         }
         if let Some(webview) = self.webview.take() {
-            // SAFETY: delegates are detached above; removing an already-detached view is a no-op.
-            unsafe {
-                webview.removeFromSuperview();
-            }
+            webview.removeFromSuperview();
         }
         self._delegate = None;
     }
