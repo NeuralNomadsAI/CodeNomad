@@ -43,7 +43,7 @@ does not load, the call succeeds and the returned page carries `loadError`.
 Browser previews are an ordinary desktop feature and must work in user projects outside the CodeNomad source checkout.
 
 - Rune holds selected sessions, sessions with a live or pending preview, and sessions observed working in connected project tabs (`packages/rune-app/src/preview/native_browser_hold.rs`). A background turn can acquire a hold before it has a preview. After selection moves away, a session without a preview or live work retains its hold for up to 60 seconds after its last page command, then releases it; its attachment stays (below). At the 16-session cap, a non-idle hold needing a new slot can displace a session only if every hold for it is an idle Rune channel with no pending command or preview; without an eligible session the server rejects the new hold (`packages/server-rs/src/native_browser/mod.rs`, `packages/server-rs/src/native_browser/channel.rs`). Holds (`PUT/DELETE /api/native-browser/holds/:holdId`) renew every 15 seconds and expire after 45 seconds.
-- **Previews across computers.** Each device loads its own page. The preview button sends `openPage: true` with `POST /api/previews` (and the relay's `preview-capabilities`): the server probes the host's own window for the conversation and previews the page it shows, when that page is direct and answers within 2 seconds; otherwise the requested `url`. The answer's `targetUrl` names the page. Restoring a preview or changing tabs keeps the address of that device. `Tab::refresh` lists the available pages: that of the tab [the last message came from](#following-the-user) first, then the preview displayed in front of the user on whichever computer, then the window the agent used last, then the host's. Remote previews keep one view without `evaluate` or selector waits.
+- **Previews across computers.** Each device loads its own page. The preview button sends `openPage: true` with `POST /api/previews` (and the relay's `preview-capabilities`): the server probes the host's own window for the conversation and previews the page it shows, when that page is direct and answers within 2 seconds; otherwise the requested `url`. The answer's `targetUrl` names the page. Restoring a preview or changing tabs keeps the address of that device. `Tab::refresh` lists the available pages: that of the tab [the last message came from](#following-the-user) first, then the preview displayed in front of the user on whichever computer, then the window the agent used last, then the host's. A page the server's relay serves keeps one view without `evaluate` or selector waits (see [Pages loaded by another computer](#pages-loaded-by-another-computer)).
 - A hold names the Rune preview channel (`X-CodeNomad-Preview-Channel: 1`) and is admitted from local UI requests and paired servers via the local relay; the server refuses a hold without that header. Preview commands travel on hold channels only. The local gate checks the immediate peer is loopback and rejects a device cookie, `X-CodeNomad-Server-Request` or `Via` (`packages/server-rs/src/auth/mod.rs`). For channel polls and replies, the server checks the caller class, then resolves the channel by live hold UUID (`packages/server-rs/src/native_browser/channel.rs`, `packages/server-rs/src/native_browser/mod.rs`). Rune checks the owning window and exact backend binding before dispatching to the preview (`packages/rune-app/src/preview/native_browser_hold.rs`, `packages/rune-app/src/preview/native_browser_bridge/`).
 - `packages/server-rs/src/native_browser/` (`mod.rs`, `attachment.rs`, `tab.rs`, `channel.rs`) keeps one attachment per session across holding views. The attachment of a session that ran or had a preview outlives its last hold, so OpenCode keeps listing the browser to it between two turns. It closes when its place is needed (16 attachments per server, the longest without a view first), when its projects close, after 45 seconds without any hold on the server, or when it ends for any reason (OpenCode closes it for a deleted or moved session); it is opened again only for a new hold. A command arriving without a hold waits up to 5 seconds for one, then is refused. The attachment requires a server-local Location for all browser operations, including reads: a native `location.workspaceID` is rejected before checkout ownership lookup. The server verifies ownership with `worktrees::ownership::resolve_checked` and rechecks it before every command. Probes name verified owners so only their project occurrences can serve the session. No tab owns the attachment: while one verified tab remains, it keeps its connection and the command in progress, and publishes the pages again. Internal `rpc.experimental.browser.control` events stay on the server bus. Cancellation and attachment closure abort the server-side command wait. Commands already dispatched to the native view may take effect.
 - The server exposes the primary preview of every tab holding the conversation, each
@@ -115,7 +115,7 @@ WebKit can move its cursor before the page cancels a traversal. Each preview reg
 
 Rune serves `browser.probe` and `browser.execute` on a request channel per hold (`packages/rune-app/src/preview/native_browser_hold.rs` → `native_browser_bridge/`; window inbox `CAPACITY = 32`, 55-second command deadline). A command acts on the page of the tab whose hold received it, floating or docked, and fails when that page cannot serve it. A saved server's conversation polls through the relay. `open` and `navigate` wait for the capability before loading. Snapshots and page operations use the exact owned preview registration. Desktop adapters can take snapshots and run supported page operations on the retained guest while it is hidden. WebView2 also supports background diagnostics. Rune prompts the agent to show the preview if hidden input or capture is refused. Never grant guest pages application or native capabilities through this channel.
 
-On Windows WebView2, `browser.evaluate({ tabID, script, ref? })` accepts an expression or a statement body with `return` and `await` in a direct session preview. Capability-backed previews refuse evaluation to keep their internal loading addresses private. With a snapshot `ref`, pass a function that receives the element. `frameID` is unsupported; omit it for the main frame or use a live element ref. The closed `PageOp::Evaluate` uses `Runtime.evaluate` in the main document and `DOM.resolveNode` / `Runtime.callFunctionOn` for an element, under the same preview lease and document checks as other page actions. It awaits promises and returns a JSON value: `undefined` becomes `null`, and unpaired UTF-16 surrogates in string values become U+FFFD. Scripts run with page-level browser permissions and `userGesture: false`; server files use the separately authorized upload path. Source is limited to 100,000 UTF-16 code units, JSON results to 100 KiB, and exception detail to 800 characters.
+On Windows WebView2, `browser.evaluate({ tabID, script, ref? })` accepts an expression or a statement body with `return` and `await` in a direct session preview. Pages served through a capability refuse evaluation to keep their internal loading addresses private. With a snapshot `ref`, pass a function that receives the element. `frameID` is unsupported; omit it for the main frame or use a live element ref. The closed `PageOp::Evaluate` uses `Runtime.evaluate` in the main document and `DOM.resolveNode` / `Runtime.callFunctionOn` for an element, under the same preview lease and document checks as other page actions. It awaits promises and returns a JSON value: `undefined` becomes `null`, and unpaired UTF-16 surrogates in string values become U+FFFD. Scripts run with page-level browser permissions and `userGesture: false`; server files use the separately authorized upload path. Source is limited to 100,000 UTF-16 code units, JSON results to 100 KiB, and exception detail to 800 characters.
 
 The host's remaining command duration sets the CDP main-page execution timeout and the renderer's timer for pending promises. The preview lease enforces the deadline and discards late replies; expiry may leave already-started page code running. WebKit hosts report evaluation as unsupported.
 
@@ -181,6 +181,21 @@ keeps the native tab and updates both addresses. Back maps the original content
 prefix to its original site, even after visiting a different one. Other preview
 origins and unrelated paths on the content origin stay out of the address bar,
 history and agent output. Closing the page releases the grant and keeps logical history.
+
+### Pages loaded by another computer
+
+The grant stays attached while the computer showing a remote project loads a
+public page itself. What the agent may do follows the document
+([`document.rs`](../packages/rune-app/src/preview/native_browser_bridge/document.rs)),
+not the connection: `proxied` is false once the page's origin is confirmed public,
+and true again when the relay serves the view, as after Back or a redirect.
+
+A confirmed page has the `evaluate` and, on Windows, child windows of a local one.
+Each child window carries the same guard and confirms its own links; an unconfirmed
+address keeps it out of the agent's list. A window loads on the computer showing
+it, so `popup` and `navigate` on a child refuse an address that computer does not
+resolve as public. The agent opens the server's addresses with `navigate` on the
+main page. Back on a relayed page, those child windows close.
 
 A saved server's SideCars use the same transport. Recent tabs and the active remote SideCar refresh the server's list through the relay five seconds after each read (`packages/rune-app/src/launcher/remote_sidecars.rs`). Settings manages the selected server's registrations and refreshes the list on resubscription (`packages/rune-app/src/settings/sidecars/target.rs`). Each tab binds to its connection for the run (`Entry::remote_sidecar`; the tab saves as blank). Activation resolves the registration afresh before requesting a capability for the server's own loopback address (`SideCarPreview::remote_target`, under `/sidecars/<id>/` in preserve mode). Endpoint changes replace the capability; a confirmed removal closes the tab. A failed refresh keeps the last successful list.
 
@@ -466,8 +481,8 @@ page's `tabID` from `tabs.list({})`. Which actions keep this form alive?
    binds the original request via `SetNewWindow` for user-initiated popups,
    named windows and forms. The opener owns the child while WebView2 creates
    its controller, so changing the remote grant also closes a pending window.
-   A remote site's child inherits the preview's permissions. The agent continues
-   to target the main page.
+   A remote site's child inherits the preview's permissions. From a relayed page,
+   the agent continues to target the main page.
    WKWebView returns a child with the supplied config, WebKitGTK classifies at
    `ready-to-show`, and WebKit injects
    [`webkit-popup.js`](../crates/codenomad-desktop-webview/src/webkit-popup.js) when
@@ -478,8 +493,8 @@ page's `tabID` from `tabs.list({})`. Which actions keep this form alive?
    `popup` via
    [`dispatch.rs`](../packages/rune-app/src/preview/native_browser_bridge/dispatch.rs)
    into an independent child sharing the preview store without an opener link;
-   `focus` (default `true`) controls activation and `focusedTabID` only. Proxied or
-   restricted previews navigate the primary view in place. Use the returned
+   `focus` (default `true`) controls activation and `focusedTabID` only. Proxied
+   pages, and restricted WebKit previews, navigate the primary view in place. Use the returned
    child `tabID` for `snapshot` or `navigate`, then the original `tabID`
    to check the form. Focus alone never selects a command target.
 4. **Detach, re-dock and close.**

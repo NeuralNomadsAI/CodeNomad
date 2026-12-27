@@ -188,8 +188,8 @@ impl Site {
         &self.content
     }
 
-    /// The site's own path of a page it serves.
-    fn served<'a>(&self, observed: &'a str) -> Option<&'a str> {
+    /// The site's own path of a page the server's relay serves.
+    pub(super) fn served<'a>(&self, observed: &'a str) -> Option<&'a str> {
         observed
             .strip_prefix(&self.content)
             .filter(|rest| rest.is_empty() || rest.starts_with(['/', '?', '#']))

@@ -1,4 +1,6 @@
 //! Hold-channel commands for Rune's native previews, each for the page of its hold's tab.
+#[cfg(test)]
+mod direct_tests;
 mod dispatch;
 mod document;
 mod poll;
@@ -20,7 +22,7 @@ use std::{
 };
 use traversal::Traversal;
 
-use codenomad_client::{Receiver, Sender, Wake, bounded};
+use codenomad_client::{Receiver, Sender, Wake, bounded, previews};
 use codenomad_desktop_webview::{PageOp, WebViewError};
 use serde_json::Value;
 
@@ -163,6 +165,17 @@ async fn submit(
             lease: None,
         };
         return native_browser_page::execute(&mut runner, &command, expires).await;
+    }
+    // A child window loads on this computer: resolve its address before the window thread acts.
+    if holder.1.client.relayed()
+        && matches!(
+            params["command"]["action"].as_str(),
+            Some("popup" | "navigate")
+        )
+    {
+        let url = params["command"]["url"].as_str().unwrap_or_default();
+        let public = previews::direct(url).await;
+        params["public"] = public.into();
     }
     let (reply, result) = bounded(1);
     sender
@@ -468,7 +481,7 @@ fn route(
             return Err("Browser preview target changed");
         };
         if registration != host.document().registration {
-            if host.document().site.is_some() {
+            if host.document().is_proxied() {
                 return Err("Browser preview target changed");
             }
             return host

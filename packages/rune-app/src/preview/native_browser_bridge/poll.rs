@@ -19,12 +19,13 @@ pub(in super::super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     let Some(mut bridge) = s.preview.native_browser_bridge.take() else {
         return false;
     };
-    s.preview.platform.poll_popups();
+    let wake = s.wake.clone();
+    s.preview.platform.poll_popups(&wake);
     if let Some(detached) = &mut s.preview.detached {
-        detached.platform.poll_popups();
+        detached.platform.poll_popups(&wake);
     }
     for (_, host) in s.preview.parked.iter_mut() {
-        host.poll_popups();
+        host.poll_popups(&wake);
     }
     s.preview.parked.set_eviction_suspended(true);
     for work in bridge.pages.values_mut() {
@@ -279,6 +280,9 @@ pub(super) fn confirm(s: &State, mut flight: Navigation) -> Option<Navigation> {
         return None;
     };
     let doc = platform.document();
+    if doc.checking_link() {
+        return Some(flight);
+    }
     if flight.registration.is_empty()
         && matches!(flight.kind, NavKind::Open | NavKind::Navigate)
         && is_target(s, &flight.view, &flight.page)

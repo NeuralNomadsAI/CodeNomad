@@ -70,7 +70,12 @@ impl EmbeddedHostOwner for PlatformHost {
     }
 
     fn on_event(&mut self, event: &WebViewEvent) {
+        let outside = self.document.outside_relay();
         self.document.observe(event);
+        // Back on a page of the server's, the windows of this computer's pages close.
+        if outside && !self.document.outside_relay() {
+            self.close_popups();
+        }
         if matches!(event, WebViewEvent::NavigationStarting(_)) {
             self.comment_read = None;
         }
@@ -165,8 +170,7 @@ impl PlatformHost {
         let mut popup = Self::default();
         popup.embedded.active_key = self.active_key().cloned();
         popup.embedded.view = Some(view);
-        popup.document = Document::new();
-        popup.document.visible = true;
+        popup.document = self.document.child();
         let registration = popup.document.registration.clone();
         if registration.is_empty() {
             return None;
@@ -199,7 +203,14 @@ impl PlatformHost {
         true
     }
 
-    pub(super) fn poll_popups(&mut self) {
+    fn close_popups(&mut self) {
+        self.popups.clear();
+        if let Some(view) = self.webview() {
+            drop(view.take_popups());
+        }
+    }
+
+    pub(super) fn poll_popups(&mut self, wake: &codenomad_client::Wake) {
         let Some(mut added) = self.webview().map(EmbeddedWebView::take_popups) else {
             return;
         };
@@ -207,8 +218,13 @@ impl PlatformHost {
             self.popups.clear();
             return;
         }
+        // A server page's sign-in window stays the user's: the agent cannot reach it.
+        let readable = !self.document.is_proxied();
         self.popups.retain_mut(|child| {
             child.poll_events();
+            if readable {
+                child.document.check_link(wake);
+            }
             if child.unavailable_key().is_some()
                 || child.webview().is_none_or(EmbeddedWebView::popup_closed)
             {
@@ -224,6 +240,9 @@ impl PlatformHost {
                 && let Some(child) = self.popup_mut(&registration)
             {
                 child.poll_events();
+                if readable {
+                    child.document.check_link(wake);
+                }
             }
         }
     }
@@ -266,10 +285,8 @@ impl PlatformHost {
         if self.document.site.as_ref().map(bridge::Site::grant)
             != site.as_ref().map(bridge::Site::grant)
         {
-            self.popups.clear();
-            if let Some(view) = self.webview() {
-                drop(view.take_popups());
-            }
+            self.close_popups();
+            self.document.forget_direct();
         }
         self.document.site = site;
     }

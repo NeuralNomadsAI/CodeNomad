@@ -74,7 +74,7 @@ fn a_proxied_document_tells_the_agent_its_site_address() {
     assert!(!preview.off_site);
 }
 
-fn isolated_bridge(wake: Wake) -> Bridge {
+pub(super) fn isolated_bridge(wake: Wake) -> Bridge {
     let (sender, inbox) = bounded(CAPACITY);
     Bridge {
         delivery: Delivery(sender, wake),
@@ -158,6 +158,10 @@ fn parked_host_with_close_counter(
 }
 
 fn connected_project_state() -> (State, Backend, String) {
+    connected_project_state_on(Backend::unauthenticated("http://127.0.0.1:9/").unwrap())
+}
+
+pub(super) fn connected_project_state_on(mut backend: Backend) -> (State, Backend, String) {
     let mut s = crate::init();
     let mut l = crate::launcher::Launcher::fixture();
     l.set_fixture_host(crate::platform::LocalHost::fixture(|| {
@@ -168,7 +172,6 @@ fn connected_project_state() -> (State, Backend, String) {
         path: "/project".into(),
         temporary: false,
     };
-    let mut backend = Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
     l.connection = Some(backend.clone());
     l.project = Some(project.clone());
     s.screen = crate::Screen::Chat {
