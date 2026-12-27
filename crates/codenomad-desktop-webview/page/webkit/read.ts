@@ -8,6 +8,7 @@ import { geometry, scrollIntoView, hitTest, activeElement, GeometryUnsupportedEr
 type State = {
   document: Document; token: string; next: number; ids: WeakMap<Node,number>; nodes: Map<number,WeakRef<Node>>
   handles: Map<number,WeakRef<Node>>
+  prepared?: { handle: string; clear: boolean }
   observers: Set<{observer: MutationObserver; root: WeakRef<Node>}>; observed: WeakSet<Node>
   roots: WeakMap<Element,WeakRef<ShadowRoot>>
   hides: WeakMap<Document,()=>void>
@@ -311,8 +312,25 @@ export function read(operation: PageOperation & {expectedDocument?: string}): {d
   }
   const state=globalState[KEY]!
   watch(state,document); flush(state)
+  const prepared = state.prepared
+  state.prepared = undefined
   if (("node" in operation || operation.expectedDocument !== undefined) && operation.expectedDocument !== state.token)
     return {document:state.token,result:{}}
+  if (operation.op === "call" && operation.function === "input-acceptance") {
+    state.prepared = prepared
+    return { document: state.token, result: { value: { inputDelayMs: 0 } } }
+  }
+  // AppKit can clear the editing selection when the composer gets its keyboard
+  // back. Restore the requested range only while the same field owns DOM focus.
+  if (prepared && (operation.op === "insert-text" || (operation.op === "call" && operation.function === "delete-selection"))
+      && operation.handle === prepared.handle) {
+    const field = fromHandle(state, prepared.handle)
+    const doc = field?.ownerDocument
+    if (doc && activeElement(state.roots) === field && (!doc.queryCommandEnabled("insertText") || !doc.getSelection()?.rangeCount)) {
+      try { readCalls.prepare.call(field, prepared.clear) }
+      catch (error) { return { document: state.token, result: { exception: String(error) } } }
+    }
+  }
   let result: Record<string,unknown>
   try { switch (operation.op) {
     case "tree": {
@@ -339,7 +357,6 @@ export function read(operation: PageOperation & {expectedDocument?: string}): {d
         const node=operation.function === "document-root" ? document.documentElement : activeElement(state.roots)
         result=node ? {handle:handle(state,node)} : {}; break
       }
-      if (operation.function === "input-acceptance") { result={value:{inputDelayMs:0}}; break }
       if (!Object.hasOwn(readCalls,operation.function)) { result={error:{code:"unsupported",driver:"webkit",operation:`call:${operation.function}`}}; break }
       const node=operation.handle ? fromHandle(state,operation.handle) : undefined
       if (!node) { result={exception:"codenomad:gone"}; break }
@@ -359,6 +376,8 @@ export function read(operation: PageOperation & {expectedDocument?: string}): {d
       try {
         const args=operation.args.map(arg=>arg && typeof arg === "object" && Object.hasOwn(arg,"handle") ? fromHandle(state,(arg as {handle:string}).handle) : arg)
         const value=readCalls[operation.function as keyof typeof readCalls].call(node,...args)
+        if (operation.function === "prepare" && value === "insert" && operation.handle)
+          state.prepared = { handle: operation.handle, clear: args[0] === true }
         result=operation.function === "field" ? {handle:handle(state,value as Node)} : {value}
       } catch (error) { result={exception:String(error)} }
       break

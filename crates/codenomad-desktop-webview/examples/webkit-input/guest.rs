@@ -1,6 +1,6 @@
 use codenomad_desktop_webview::{
-    Bounds, CreateConfig, EmbeddedWebView, PageOp, ParentWindow, PointerEvent, StorageIdentity,
-    ViewKind, WebViewEvent, WheelEvent,
+    Bounds, CreateConfig, EmbeddedWebView, PageArg, PageOp, ParentWindow, PointerEvent,
+    StorageIdentity, ViewKind, WebViewEvent, WheelEvent,
 };
 use serde_json::Value;
 use std::{
@@ -63,6 +63,39 @@ fn op(view: &EmbeddedWebView, step: PageOp, token: Option<&str>) -> Value {
     reply
 }
 
+fn first_edit(view: &EmbeddedWebView, tree: &Value, token: &str) {
+    let node = tree["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["name"] == "Note")
+        .unwrap()["node"]
+        .as_u64()
+        .unwrap();
+    let step = |code| op(view, code, Some(token))["result"].clone();
+    let handle = step(PageOp::Resolve { node })["handle"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let call = |function, args| {
+        step(PageOp::Call {
+            function,
+            handle: Some(handle.clone()),
+            args,
+        })
+    };
+    assert_eq!(
+        call("prepare", vec![PageArg::Bool(true)])["value"],
+        "insert"
+    );
+    let result = step(PageOp::InsertText {
+        handle: handle.clone(),
+        text: "été".into(),
+    });
+    assert!(result["exception"].is_null(), "{result}");
+    assert_eq!(call("read-value", vec![])["value"], "été");
+}
+
 pub(super) fn exercise(parent: ParentWindow, check_focus: impl Fn()) {
     let store = tempfile::tempdir().unwrap();
     let config = CreateConfig {
@@ -96,6 +129,8 @@ pub(super) fn exercise(parent: ParentWindow, check_focus: impl Fn()) {
     });
     let proof = op(&view, PageOp::Tree, None);
     let token = proof["document"].as_str().unwrap();
+    first_edit(&view, &proof["result"], token);
+    check_focus();
     for (index, visible) in [false, false, true, true].into_iter().enumerate() {
         eprintln!("visible={visible}: zoom, hover, click and wheel");
         view.set_visible(visible);

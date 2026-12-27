@@ -52,7 +52,7 @@ Pide a un agente que pruebe tu aplicación, por ejemplo: «Abre http://localhost
 | Acción del agente | Windows | macOS y Linux | Android, iPhone y iPad |
 | --- | --- | --- | --- |
 | Abrir páginas, leerlas, elegir en listas desplegables | Sí | Sí | Sí |
-| Rellenar campos de texto | Sí | Sí | Sí |
+| Rellenar o vaciar campos de texto | Sí | Sí | Sí |
 | Hacer una captura de la vista previa | Sí | Sí | Sí |
 | Hacer clic, pasar el puntero y desplazarse | Sí | Sí | No |
 | Pulsar teclas | Sí | No | No |
