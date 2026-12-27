@@ -90,11 +90,16 @@ impl<R: PageRunner> Session<'_, R> {
             .await?;
             true
         } else if !text.is_empty() {
-            self.runner
+            let result = self
+                .runner
                 .op(PageOp::InsertText {
+                    handle: field_handle.to_owned(),
                     text: text.to_owned(),
                 })
                 .await?;
+            if let Some(exc) = result["exception"].as_str() {
+                return Err(super::page_error(reference, exc));
+            }
             self.checkpoint().await?;
             true
         } else if clear {

@@ -87,6 +87,7 @@ pub enum PageOp {
     Wheel(WheelEvent),
     Keyboard(KeyboardEvent),
     InsertText {
+        handle: String,
         text: String,
     },
     Screenshot,
@@ -256,8 +257,8 @@ impl PageOp {
                 }
                 Ok(())
             }
-            Self::InsertText { text } => {
-                if text.len() > MAX_TEXT_ARG_LEN {
+            Self::InsertText { handle, text } => {
+                if !valid_handle(handle) || text.len() > MAX_TEXT_ARG_LEN {
                     return Err(WebViewError::InvalidBounds);
                 }
                 Ok(())
@@ -326,6 +327,12 @@ pub(crate) fn webkit_request_json(
         PageOp::HitTest { x, y } => {
             out.push_str(&format!(r#""op":"hit-test","x":{x},"y":{y}"#));
         }
+        PageOp::InsertText { handle, text } => {
+            out.push_str(r#""op":"insert-text","handle":"#);
+            push_json_string(&mut out, handle);
+            out.push_str(r#","text":"#);
+            push_json_string(&mut out, text);
+        }
         PageOp::Call {
             function,
             handle,
@@ -367,7 +374,6 @@ pub(crate) fn webkit_request_json(
         PageOp::Pointer(_)
         | PageOp::Wheel(_)
         | PageOp::Keyboard(_)
-        | PageOp::InsertText { .. }
         | PageOp::Screenshot
         | PageOp::History { .. }
         | PageOp::SetFileChooserIntercept { .. }

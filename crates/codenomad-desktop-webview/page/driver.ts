@@ -34,7 +34,10 @@ export function operationDriver(kind: DriverKind, send: (operation: PageOperatio
     pointer: async event => { await run({ op: "pointer", event }) },
     wheel: async event => { await run({ op: "wheel", event }) },
     keyboard: async event => { await run({ op: "keyboard", event }) },
-    insertText: async text => { await run({ op: "insert-text", text }) },
+    insertText: async (text, handle) => {
+      const { exception } = await run({ op: "insert-text", text, ...(kind === "webkit" && handle ? { handle } : {}) })
+      if (typeof exception === "string") throw new Error(exception)
+    },
     releaseHandles: async () => { await run({ op: "release-handles" }) }, checkpoint,
   }
 }

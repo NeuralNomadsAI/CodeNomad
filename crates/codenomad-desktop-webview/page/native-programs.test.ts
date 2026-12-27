@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { existsSync, readFileSync } from "node:fs"
 import { test } from "node:test"
-import { chromium, type Page } from "playwright"
+import { chromium, webkit, type Page } from "playwright"
 import { performAction } from "./actions"
 import { operationDriver } from "./driver"
 import type { SemanticNode } from "./protocol"
@@ -10,12 +10,46 @@ const registry = JSON.parse(readFileSync(new URL("./functions.generated.json", i
 const reader = readFileSync(new URL("./webkit/read.generated.js", import.meta.url), "utf8")
 
 // Run the shipped programs on a real DOM, without a desktop, network or saved profile.
-function domTest(name: string, run: (page: Page) => Promise<void>) {
-  test(name, { skip: !existsSync(chromium.executablePath()) }, async () => {
-    const browser = await chromium.launch({ channel: "chromium", headless: true })
+function domTest(name: string, run: (page: Page) => Promise<void>, engine = chromium) {
+  test(name, { skip: !existsSync(engine.executablePath()) }, async () => {
+    const browser = await engine.launch({ channel: engine === chromium ? "chromium" : undefined, headless: true })
     try { await run(await browser.newPage({ offline: true })) }
     finally { await browser.close() }
   })
+}
+
+for (const engine of [chromium, webkit]) {
+  domTest(`WebKit reader on ${engine.name()}: only the prepared field receives the text`, async page => {
+    await page.setContent(`<input aria-label="Name" value="old"><textarea aria-label="Note"></textarea>
+      <div role="textbox" aria-label="Draft" contenteditable>old</div><input aria-label="Secret" type="password">`)
+    const checkpoint = async () => {}
+    let expectedDocument: string | undefined
+    let moveFocus = false
+    const driver = operationDriver("webkit", async operation => {
+      if (operation.op === "insert-text" && moveFocus) await page.focus("textarea")
+      const reply = await page.evaluate(({ src, request }) => JSON.parse(new Function("request", src)(request)),
+        { src: reader, request: JSON.stringify({ ...operation, expectedDocument }) })
+      expectedDocument ??= reply.document
+      assert.equal(reply.document, expectedDocument)
+      return reply.result
+    }, checkpoint)
+    const nodes = await driver.tree()
+    const type = (name: string, text: string, clear = true) => {
+      const node = nodes.find(n => n.name === name && n.role === "textbox")?.node
+      assert.ok(node, name)
+      return performAction({ driver, checkpoint, markAutomation: false },
+        { kind: "type", ref: `e${node}`, backendNodeId: node, text, clear })
+    }
+    assert.equal((await type("Name", "café")).value, "café")
+    assert.equal((await type("Name", " 漢🙂", false)).value, "café 漢🙂")
+    assert.equal((await type("Note", "un\ndeux")).value, "un\ndeux")
+    assert.equal((await type("Draft", "été")).value, "été")
+    assert.equal((await type("Secret", "privé")).value, "•••••")
+    moveFocus = true
+    await assert.rejects(type("Name", "wrong field"), /unfocusable/)
+    assert.equal(await page.inputValue("textarea"), "un\ndeux")
+    assert.equal(await page.inputValue("input:first-of-type"), "café 漢🙂")
+  }, engine)
 }
 
 domTest("preview links stay in place while a sign-in POST can reply to its opener", async page => {

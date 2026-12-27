@@ -29,7 +29,7 @@ export type PageOperation =
   | { op: "pointer"; event: PointerInput }
   | { op: "wheel"; event: WheelInput }
   | { op: "keyboard"; event: KeyboardInput }
-  | { op: "insert-text"; text: string }
+  | { op: "insert-text"; text: string; handle?: string }
   /** The document's title and whether its tab can go back or forward (`{ title, canGoBack, canGoForward }`). */
   | { op: "history" }
   /** The preview's console and network events after a sequence number (`DiagnosticRead`). */
@@ -51,7 +51,7 @@ export interface PageDriver {
   pointer(event: PointerInput): Promise<void>
   wheel(event: WheelInput): Promise<void>
   keyboard(event: KeyboardInput): Promise<void>
-  insertText(text: string): Promise<void>
+  insertText(text: string, handle?: string): Promise<void>
   releaseHandles(): Promise<void>
   checkpoint(): Promise<void>
 }
@@ -158,7 +158,7 @@ async function sendInput(session: PageSession, kind: InputKind, params: Record<s
       case "pointer": return await session.driver.pointer(params as unknown as PointerInput)
       case "wheel": return await session.driver.wheel(params as unknown as WheelInput)
       case "keyboard": return await session.driver.keyboard(params as unknown as KeyboardInput)
-      case "insert-text": return await session.driver.insertText(params.text as string)
+      case "insert-text": return await session.driver.insertText(params.text as string, target?.handle)
     }
   } finally {
     session.inputTarget = undefined

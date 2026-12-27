@@ -274,6 +274,25 @@ function semanticTree(state: State,index: State["nodes"]): SemanticNode[] {
   return nodes
 }
 
+// `prepare` selected the text. A blur or a frame swap can move input elsewhere before insertion.
+function insertText(state: State, handle: string | undefined, text: string) {
+  const field = handle && fromHandle(state, handle) as HTMLElement | undefined
+  if (!field) return { exception: "codenomad:gone" }
+  const doc = field.ownerDocument
+  const active = activeElement(state.roots)
+  if (field.matches(":disabled")) return { exception: "codenomad:disabled" }
+  if (field.matches("input[readonly], textarea[readonly]")) return { exception: "codenomad:readonly" }
+  if (field.isContentEditable) {
+    const selection = doc.getSelection()
+    if (!active?.contains(field) || !selection || !field.contains(selection.anchorNode) || !field.contains(selection.focusNode))
+      return { exception: "codenomad:unfocusable" }
+  } else if (active !== field || !field.matches("input,textarea")) {
+    return { exception: "codenomad:unfocusable" }
+  }
+  // Use the editing command so WebKit applies the selection and updates undo and input events.
+  return doc.execCommand("insertText", false, text) ? {} : { exception: "codenomad:insert-refused" }
+}
+
 export function read(operation: PageOperation & {expectedDocument?: string}): {document: string; result: Record<string,unknown>} {
   if (globalState[KEY]?.document !== document) {
     globalState[KEY]=makeState()
@@ -296,6 +315,7 @@ export function read(operation: PageOperation & {expectedDocument?: string}): {d
       break
     }
     case "checkpoint": result={}; break
+    case "insert-text": result=insertText(state, operation.handle, operation.text); break
     case "release-handles": state.handles.clear(); result={}; break
     case "resolve": { const node=lookup(state,operation.node); result=node ? {handle:handle(state,node)} : {}; break }
     case "viewport": result={width:innerWidth,height:innerHeight}; break

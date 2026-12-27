@@ -86,9 +86,9 @@ share the prefix `400 POST /api/session`.
 ## Diagnosing a Chromium preview failure
 
 The [native workflow](../.github/workflows/rune-native.yml) groups two suites
-under **Run Chromium preview and automation tests**. Use the failing file and
+under **Run preview and automation tests**. Use the failing file and
 the first failed assertion to choose a reproduction. With the repository's Bun
-and Playwright Chromium installed, run the matching command from the root:
+and Playwright Chromium and WebKit installed, run the matching command from the root:
 
 ```sh
 bun test --timeout 60000 ./packages/server-rs/src/previews/runtime.test.mjs
@@ -112,10 +112,11 @@ bun test --timeout 60000 ./crates/codenomad-desktop-webview/page/native-programs
   `load` and the wrapper's wait. The wrapper snapshot is taken after failure
   and can include a late result.
 - The [page program suite](../crates/codenomad-desktop-webview/page/native-programs.test.ts)
-  runs the shipped automation programs on an offline Chromium page. The
-  `cdp` and `webkit` labels identify the program under test. `domTest` skips
-  a case when the Chromium executable is absent. Check the executed count
-  before reporting coverage.
+  runs the shipped automation programs on offline pages. The `cdp` and
+  `webkit` labels identify the program under test. The field insertion case
+  names the actual browser too: Chromium on all runners and WebKit on Linux.
+  `domTest` skips a case when its browser is absent. Check the executed count
+  and exercise the native hosts separately.
 
 For native popup ownership, focus or renderer transfer, follow the
 [desktop host checks](BROWSER_AUTOMATION.md#focused-validation) separately.

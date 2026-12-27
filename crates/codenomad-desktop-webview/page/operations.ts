@@ -76,7 +76,10 @@ export function parsePageOperation(raw: unknown, allowApplication = false): Page
       }
       break
     }
-    case "insert-text": keys(value, ["op", "text"], ["text"]); if (typeof value.text !== "string") fail(); break
+    case "insert-text":
+      keys(value, ["op", "text", "handle"], ["text"])
+      if (typeof value.text !== "string" || (Object.hasOwn(value, "handle") && !string(value.handle))) fail()
+      break
     case "diagnostics": keys(value, ["op", "after"], ["after"]); if (!integer(value.after, 0, Number.MAX_SAFE_INTEGER)) fail(); break
     case "response-body":
       keys(value, ["op", "request", "session"], ["request"])

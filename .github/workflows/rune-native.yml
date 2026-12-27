@@ -103,9 +103,12 @@ jobs:
             Add-Content -LiteralPath $env:GITHUB_PATH -Value 'C:\Program Files\NASM'
           }
       - run: bun install --frozen-lockfile --ignore-scripts
-      - name: Install Chromium for web checks
+      - name: Install browsers for web checks
         id: setup_env
-        run: bun ./node_modules/playwright/cli.js install --with-deps chromium
+        run: |
+          browsers=(chromium)
+          if [[ "$RUNNER_OS" == Linux ]]; then browsers+=(webkit); fi
+          bun ./node_modules/playwright/cli.js install --with-deps "${browsers[@]}"
       - name: Restore trusted Cargo downloads
         id: cargo_cache
         if: ${{ hashFiles('.github/actions/download-cache/action.yml') != '' }}
@@ -120,7 +123,7 @@ jobs:
           for suite in ./scripts/*.test.*; do
             if [[ "$suite" != ./scripts/native-* ]]; then bun test --timeout 60000 "$suite"; fi
           done
-      - name: Run Chromium preview and automation tests
+      - name: Run preview and automation tests
         if: ${{ !cancelled() && steps.setup_env.outcome == 'success' }}
         run: |
           for suite in ./packages/server-rs/src/previews/runtime.test.mjs ./crates/codenomad-desktop-webview/page/native-programs.test.ts; do

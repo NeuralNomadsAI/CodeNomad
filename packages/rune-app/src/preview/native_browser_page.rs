@@ -115,6 +115,7 @@ fn page_error(reference: &str, description: &str) -> String {
             "single" => format!("{reference} takes exactly one value"),
             "disabled" => format!("{reference} is disabled"),
             "readonly" => format!("{reference} is read-only"),
+            "insert-refused" => format!("The page refused text input in {reference}"),
             "delete-refused" => format!("The page refused to delete the selection in {reference}"),
             "not-editable" => format!("{reference} is not a text field"),
             "not-text" => format!("{reference} is not a text field; use click"),
