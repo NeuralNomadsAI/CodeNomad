@@ -51,8 +51,9 @@ fn only_a_file_of_another_computer_offers_a_copy_and_reads_it_when_chosen() {
             rt.frame(0.02);
         };
 
+        // A loopback URL alone may be an SSH forward. The fixture has no local host.
         set(&mut rt, true, true);
-        assert!(shown(&rt, copy).is_none(), "this computer opens originals");
+        assert!(shown(&rt, copy).is_some(), "forwarded project");
         set(&mut rt, false, false);
         assert!(shown(&rt, copy).is_none(), "offline");
         set(&mut rt, false, true);
@@ -334,6 +335,7 @@ fn right_panel_exposes_only_the_actions_for_its_host_and_row_kind() {
                 "unknown.fixture:inline:open-default",
                 "test.ps1:inline:show-in-folder",
             ];
+            assert!(!shown(&rt, "workspace-actions:manual.txt:inline:open-copy"));
             for key in native_actions {
                 assert!(shown(&rt, &format!("workspace-actions:{key}")), "{key}");
             }

@@ -200,7 +200,7 @@ pub(super) fn row(s: &State, ui: &Ui, row: &Row, width: f32, touch: bool) -> (El
         preview.disabled = !ready || !can_preview(s);
         preview.checked = Some(ui.previews(path));
         items.push(Rc::new(preview));
-        if ready && !native_actions(s, ui) {
+        if ready && !crate::files::can_open_local_paths(s) {
             let (directory, path) = (directory.to_owned(), path.clone());
             // A renewed connection can list the same path under a different owner.
             let owner = Arc::downgrade(&ui.actions.owner);
@@ -211,6 +211,7 @@ pub(super) fn row(s: &State, ui: &Ui, row: &Row, width: f32, touch: bool) -> (El
                 screen::action_tx(scope, move |s, _| {
                     let Some(ui) = s.files.as_ref().filter(|ui| {
                         owner.ptr_eq(&Arc::downgrade(&ui.actions.owner))
+                            && !crate::files::can_open_local_paths(s)
                             && owns(ui, &directory, &path)
                     }) else {
                         return;
