@@ -142,6 +142,12 @@ pub(super) fn exercise(parent: ParentWindow, check_focus: impl Fn()) {
     let token = proof["document"].as_str().unwrap();
     edit(&view, &proof["result"], token, true, "été", "été");
     check_focus();
+    // Like the application, fit the visible page before parking it for hidden input.
+    assert!(view.set_preview_profile(None, 0.75));
+    until("zoomed viewport", || {
+        let viewport = op(&view, PageOp::Viewport, Some(token));
+        (viewport["result"]["width"].as_f64()? > 600.).then_some(())
+    });
     view.set_visible(false);
     edit(&view, &proof["result"], token, false, " 42", "été 42");
     edit(&view, &proof["result"], token, true, "", "");
@@ -149,11 +155,7 @@ pub(super) fn exercise(parent: ParentWindow, check_focus: impl Fn()) {
     for (index, visible) in [false, false, true, true].into_iter().enumerate() {
         eprintln!("visible={visible}: zoom, hover, click and wheel");
         view.set_visible(visible);
-        assert!(view.set_preview_profile(None, 0.75));
         let step = |op_code| op(&view, op_code, Some(token));
-        until("zoomed viewport", || {
-            (step(PageOp::Viewport)["result"]["width"].as_f64()? > 600.).then_some(())
-        });
         for kind in ["mouseMoved", "mousePressed", "mouseReleased"] {
             let moving = kind == "mouseMoved";
             step(PageOp::Pointer(PointerEvent {
