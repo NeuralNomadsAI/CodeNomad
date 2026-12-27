@@ -15,6 +15,23 @@ Le scénario `headless-interaction.json` utilise la scène synthétique de 10 00
 
 Le lanceur retire les variables `RUNE_*` héritées et impose la scène synthétique ; les essais utilisent `trial-rune-headless`. Les interactions restent internes au runtime, y compris le collage simulé. Le script reçoit un chemin absolu de binaire compilé et effectue uniquement des lancements avec `--tree` et `--snap`.
 
+## Gestes dans les aperçus WebKit
+
+La [sonde native](../../crates/codenomad-desktop-webview/examples/webkit-input/guest.rs) ouvre une page locale dans la vue intégrée. Elle compare la même page masquée puis visible, avec un zoom de 75 %. Dans chaque état, l’agent clique une fois sur le champ puis sur un bouton qui lui rend le focus. La première impulsion de la molette fait défiler la liste ; la page annule la seconde. À chaque passage, le survol doit atteindre la cible, les positions se stabiliser et la capture aboutir. Le champ de la fenêtre hôte conserve le clavier, son brouillon et sa sélection.
+
+Pour reproduire un échec de **Exercise native WebKit input behind another tab**, dans une session de test graphique :
+
+```sh
+# macOS
+cargo +1.99.1 run --locked -p codenomad-desktop-webview --example webkit-input
+# Linux
+GDK_BACKEND=x11 LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a dbus-run-session -- cargo +1.99.1 run --locked -p codenomad-desktop-webview --example webkit-input
+```
+
+Le titre émis par [la page](../../crates/codenomad-desktop-webview/examples/webkit-input/page.html) donne les compteurs d’événements, la position de la liste et celle du document.
+
+## Autres contrôles natifs
+
 Sous Windows, `cargo run --locked -p codenomad-rune-app --features test-support --example automation-hidden` crée une fenêtre native cachée, la rend iconique sans l’afficher et vérifie son inspection, un clic, le refus d’un menu système et le décodage du PNG avec zéro image présentée et sans activation.
 
 Pour comparer les binaires de distribution Windows, construire la référence avec `cargo build --locked --profile dist -p codenomad-rune-app`, puis le candidat avec `cargo --config scripts/rune/windows-dist.toml build --locked --profile dist -p codenomad-rune-app`, en conservant une copie de chaque exécutable. Faire les deux builds avec les mêmes options de CRT que la release.
