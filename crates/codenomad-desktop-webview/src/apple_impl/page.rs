@@ -60,6 +60,8 @@ impl PlatformWebView {
         if state.disposed || state.kind != ViewKind::WebPreview {
             return Err(WebViewError::RuntimeInitFailed);
         }
+        #[cfg(target_os = "macos")]
+        let activation = state.agent_activation.clone();
         drop(state);
         let view = self
             .webview
@@ -96,7 +98,15 @@ impl PlatformWebView {
             callback
         };
         #[cfg(target_os = "macos")]
-        let op = crate::webkit_pointer::dispatch(view, op)?;
+        let op = {
+            // Already validated above: every activating step is a pointer or a call.
+            let armed = crate::webkit_pointer::activates(&op) && !activation.replace(true);
+            crate::webkit_pointer::dispatch(view, op).inspect_err(|_| {
+                if armed {
+                    activation.set(false);
+                }
+            })?
+        };
         let (script, callback) = if let crate::PageOp::History { capture } = op {
             // SAFETY: live main-thread WKWebView. Retain the items for identity comparison.
             let items = unsafe {

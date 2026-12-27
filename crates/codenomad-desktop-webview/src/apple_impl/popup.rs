@@ -42,6 +42,7 @@ fn build_popup_view(
         events: VecDeque::new(),
         popups: Vec::new(),
         file_panel: None,
+        agent_activation: Rc::default(),
         wake,
     }));
     let delegate = RuneWebViewDelegate::with_role(Rc::downgrade(&state), mtm, true);
@@ -71,7 +72,11 @@ fn build_popup_view(
     if let Ok(mut guard) = state.try_borrow_mut() {
         guard.push_event(WebViewEvent::Ready);
     }
+    // The agent drives popups too: each is a tab of its own.
+    let input_monitor =
+        super::file_panel::InputMonitor::new(&child, state.borrow().agent_activation.clone());
     let host = PlatformWebView {
+        input_monitor,
         mobile: None,
         history: RefCell::default(),
         observed_location: ObservedLocation::default(),
