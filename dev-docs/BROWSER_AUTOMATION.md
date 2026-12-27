@@ -37,6 +37,10 @@ tab of the last message. A page already there, docked or floating, is shown as i
 same `tabID` and `generation`. Otherwise it is the conversation's last address, else
 `http://localhost:3000`, and on another computer the page shown on the host. When that address
 does not load, the call succeeds and the returned page carries `loadError`.
+Revealing an idle page needs a wake for confirmation since it keeps the document.
+On Android count full navigations in `onPageStarted`. The URL policy callback
+can miss a load by the app, a POST or a history move. Check Back and Forward
+after an agent opens a page: both the address and the command reply must change.
 
 ## Integration and shared bridge
 

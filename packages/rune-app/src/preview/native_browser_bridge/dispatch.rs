@@ -572,7 +572,12 @@ pub(super) fn dispatch(s: &mut State, tx: &mut Tx, bridge: &mut Bridge, request:
     } else {
         old.1 + 1
     };
-    tx.wake_after(request.expires.saturating_duration_since(Instant::now()));
+    // Revealing the existing document sends no navigation event to wake `confirm`.
+    tx.wake_after(if reveal && current {
+        std::time::Duration::ZERO
+    } else {
+        request.expires.saturating_duration_since(Instant::now())
+    });
     work.flight = Some(Navigation {
         traversal: None,
         request,
