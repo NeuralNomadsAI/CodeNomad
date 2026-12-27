@@ -455,34 +455,15 @@ pub(super) fn apply_hints_for_source(
             let known_parent =
                 entry_knows_root(entry, index == active, s, &hint.session).then_some(None);
             match &hint.kind {
-                SessionActivityKind::RootCreated { title, updated } => {
-                    let Some(conn) = catalogue_source else {
-                        continue;
-                    };
-                    // A fork can lack a location and title. Let the existing inventory
-                    // settle linked locations, hidden tabs and overlapping list reads.
-                    if index == active
-                        && is_launcher_source
-                        && let Some(l) = s.screen.launcher_mut()
-                        && let Some(project) = l.project.as_ref().filter(|p| p.id == ws_id)
-                        && let Some(dir) = hint.directory.as_deref()
-                        && codenomad_client::same_server_path(&project.path, dir)
-                        && !title.is_empty()
-                    {
-                        conn.client.record_session_meta(
-                            &ws_id,
-                            [(hint.session.clone(), dir.to_owned(), *updated)],
+                SessionActivityKind::RootCreated { .. } | SessionActivityKind::Forked => {
+                    if let Some(conn) = catalogue_source {
+                        entry.catalogue.created(
+                            s,
+                            index == active && is_launcher_source,
+                            conn,
+                            hint,
+                            now,
                         );
-                        l.listed_sessions.insert(hint.session.clone());
-                        l.insert_created(crate::catalog::Session {
-                            id: hint.session.clone(),
-                            title: title.clone(),
-                        });
-                        if l.is_listing() || entry.catalogue.request.is_some() {
-                            entry.catalogue.schedule(now);
-                        }
-                    } else {
-                        entry.catalogue.schedule(now);
                     }
                 }
                 SessionActivityKind::ChildCreated {

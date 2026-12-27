@@ -61,6 +61,7 @@ pub enum SessionActivityKind {
         title: String,
         updated: u64,
     },
+    Forked,
     ChildCreated {
         parent_id: String,
         title: String,

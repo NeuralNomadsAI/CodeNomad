@@ -192,8 +192,10 @@ impl Signals {
                     .or_else(|| data["time"]["created"].as_u64())
                     .or_else(|| event["created"].as_u64())
                     .unwrap_or(0);
-                // A fork's parentID names its source. The copy is a root.
-                let kind = if event["type"] == "session.forked" || data["parentID"].is_null() {
+                // A fork names its source, but need not describe the copy.
+                let kind = if event["type"] == "session.forked" {
+                    SessionActivityKind::Forked
+                } else if data["parentID"].is_null() {
                     SessionActivityKind::RootCreated { title, updated }
                 } else {
                     let Some(parent_id) = data["parentID"].as_str().filter(|id| {

@@ -800,10 +800,7 @@ fn fork_refreshes_the_catalogue_without_registering_a_child() {
     let (_, hints) = watch.take_session_activity();
     assert_eq!(hints.len(), 1);
     assert_eq!(hints[0].session, "ses_fork");
-    assert!(matches!(
-        hints[0].kind,
-        SessionActivityKind::RootCreated { .. }
-    ));
+    assert_eq!(hints[0].kind, SessionActivityKind::Forked);
 }
 
 #[test]
@@ -816,6 +813,7 @@ fn creation_and_rename_hints_respect_location_and_id_guards() {
         json!({"type":"instance.event","instanceId":"ws1","event":{"type":"session.created","created":100,"location":{"directory":"/repo"},"data":{"sessionID":"ses_child","parentID":"ses_root","title":"Explore"}}}),
         json!({"type":"instance.event","instanceId":"ws1","event":{"type":"session.renamed","location":{"directory":"/repo"},"data":{"sessionID":"ses_child","title":"Renamed child"}}}),
         json!({"type":"instance.event","instanceId":"ws1","event":{"type":"session.created","created":101,"location":{"directory":"/repo"},"data":{"sessionID":"ses_mission","title":"Review"}}}),
+        json!({"type":"instance.event","instanceId":"ws1","event":{"type":"session.created","created":102,"location":{"directory":"/repo"},"data":{"sessionID":"ses_blank","parentID":null}}}),
         // A malformed parent must not turn a child into a root.
         json!({"type":"instance.event","instanceId":"ws1","event":{"type":"session.created","location":{"directory":"/repo"},"data":{"sessionID":"ses_invalid","parentID":0}}}),
         json!({"type":"instance.event","instanceId":"ws1","event":{"type":"session.created","location":{"directory":"/repo"},"data":{"sessionID":"ses_cn_schedule_2"}}}),
@@ -857,6 +855,15 @@ fn creation_and_rename_hints_respect_location_and_id_guards() {
                 SessionActivityKind::RootCreated {
                     title: "Review".into(),
                     updated: 101
+                },
+                Some("/repo".into()),
+            ),
+            (
+                "ws1".into(),
+                "ses_blank".into(),
+                SessionActivityKind::RootCreated {
+                    title: String::new(),
+                    updated: 102
                 },
                 Some("/repo".into()),
             ),
