@@ -164,3 +164,130 @@ fn audit_chat_wrap_changed_in_search_survives_return_to_cached_diff() {
     assert!(rt.find("tool-m:1:e-diff").is_some());
     assert!(!rt.state.transcript_display.diffs.read("tool-m:1:e").wrap());
 }
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Meanwhile {
+    Writing,
+    Undone,
+    Removed,
+}
+
+/// Selects the whole of a 300-line diff, most of whose lines are not drawn, and opens its menu.
+/// The conversation then changes, and Copy is picked before that is drawn. `writing`: the diff's
+/// reply is still being written when the menu opens; a later one starts otherwise. Returns what was
+/// selected and what was copied.
+fn copy_from_a_long_diff(writing: bool, meanwhile: Meanwhile) -> (String, Option<String>) {
+    use crate::transport::{Event, decode_event};
+    let mut s = crate::init();
+    s.phase = crate::Phase::Ready;
+    let lines: String = (0..300).map(|i| format!("\n+line {i:03}")).collect();
+    let time = if writing {
+        serde_json::json!({})
+    } else {
+        serde_json::json!({"completed":1})
+    };
+    let row = crate::history::decode_message(&serde_json::json!({
+        "id":"m", "type":"assistant", "time":time, "content":[
+            {"type":"tool", "id":"e", "name":"edit", "state":{"status":"completed",
+                "input":{"filePath":"a.rs"}, "metadata":{"diff":format!("@@ -0,0 +1,300 @@{lines}")}}}
+        ]
+    }))
+    .unwrap();
+    s.messages.push(row.into());
+    let (out, incoming) = codenomad_client::bounded(8);
+    s.incoming = Some(incoming);
+    let mut rt = rune::Runtime::new(s, crate::view, (900.0, 700.0), rune::Env::new(false, 1.0));
+    let clipboard = rune::clipboard::memory();
+    rt.use_clipboard(&clipboard);
+    let reply = if writing { "m" } else { "live" };
+    let send = |kind: &str| {
+        let envelope = serde_json::json!({"type":"instance.event", "instanceId":"w",
+            "event":{"type":kind, "data":{"sessionID":"s", "assistantMessageID":reply,
+                "ordinal":0, "delta":"writing "}}});
+        out.send_blocking(decode_event(&envelope, "w", "s").unwrap())
+            .unwrap();
+    };
+    let start_reply = || {
+        if !writing {
+            send("session.step.started");
+        }
+        send("session.text.started");
+        send("session.text.delta");
+    };
+    if writing {
+        start_reply();
+    }
+    let frames = |rt: &mut rune::Runtime<crate::State>| {
+        for _ in 0..30 {
+            rt.frame(0.016);
+        }
+    };
+    frames(&mut rt);
+    let line = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.text.as_deref().is_some_and(|t| t.starts_with("line ")) && e.rect[1] > 200.0);
+    let [x, y, ..] = line.expect("a diff line").rect;
+    let (x, y) = (x as f32 + 2.0, y as f32 + 5.0);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(0.016);
+    rt.key(rune::KeyEvent {
+        key: rune::Key::Command('a'),
+        mods: rune::edit::Mods {
+            cmd: true,
+            ctrl: !cfg!(target_os = "macos"),
+            logo: cfg!(target_os = "macos"),
+            ..Default::default()
+        },
+    });
+    frames(&mut rt);
+    let selected = rt.selected_text().expect("nothing selected");
+    assert!(selected.contains("line 000") && selected.contains("line 299"));
+    // A short rest: after a longer one the press itself leaves the selection partial, and no
+    // menu opens on a long diff.
+    rt.pointer_move(x + 10.0, y);
+    for _ in 0..5 {
+        rt.frame(0.016);
+    }
+    rt.secondary_down(x + 10.0, y);
+    rt.secondary_up(x + 10.0, y);
+    rt.frame(0.016);
+    assert!(rt.popup_menu().is_some(), "no selection menu");
+    match meanwhile {
+        Meanwhile::Writing if writing => send("session.text.delta"),
+        Meanwhile::Writing => start_reply(),
+        Meanwhile::Undone => out.send_blocking(Event::RevertChanged).unwrap(),
+        Meanwhile::Removed => out.send_blocking(Event::HistoryInvalidated).unwrap(),
+    }
+    rt.update_if(|s, tx| crate::poll(s, 1.0, tx));
+    rt.resolve_popup(Some("selection-copy")).unwrap();
+    rt.frame(0.016);
+    (selected, clipboard.text().map(|text| text.to_string()))
+}
+
+#[test]
+fn a_long_diff_is_still_copied_while_a_reply_is_written() {
+    let lost: Vec<_> = [false, true]
+        .into_iter()
+        .filter(|&writing| {
+            let (selected, copied) = copy_from_a_long_diff(writing, Meanwhile::Writing);
+            copied != Some(selected)
+        })
+        .collect();
+    assert!(lost.is_empty(), "not copied, already writing: {lost:?}");
+}
+
+#[test]
+fn a_long_diff_gone_before_the_pick_is_not_copied() {
+    use Meanwhile::{Removed, Undone};
+    let mut copies = Vec::new();
+    for change in [Undone, Removed] {
+        for writing in [false, true] {
+            if copy_from_a_long_diff(writing, change).1.is_some() {
+                copies.push((change, writing));
+            }
+        }
+    }
+    assert!(copies.is_empty(), "copied after it left: {copies:?}");
+}
