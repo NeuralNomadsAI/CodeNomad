@@ -421,6 +421,10 @@ pub(super) fn apply_hints_for_source(
                     .as_ref()
                     .is_some_and(|b| super::authority::same_backend_authority(b, conn))
         });
+        // The overflow marker has no workspace. It applies to every tab on this source.
+        if activity_overflowed && catalogue_source.is_some() {
+            entry.catalogue.schedule(now);
+        }
         for hint in hints.iter().filter(|h| h.workspace == ws_id) {
             if same_server
                 && matches!(
@@ -755,10 +759,14 @@ pub(super) fn apply_hints_for_source(
                         );
                     }
                 }
-                SessionActivityKind::Reconnect | SessionActivityKind::ActivityOverflow => {
+                SessionActivityKind::Reconnect { connected } => {
                     entry.invalidate_owned_directories();
                     entry.idle_markers.schedule_reconnect_hydration();
+                    if *connected && catalogue_source.is_some() {
+                        entry.catalogue.schedule(now);
+                    }
                 }
+                SessionActivityKind::ActivityOverflow => {} // Handled before the workspace filter.
                 SessionActivityKind::ResetWorkspace => {
                     entry.invalidate_owned_directories();
                     entry.idle_markers.reset_working_on_reconnect();

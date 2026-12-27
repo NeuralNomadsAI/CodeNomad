@@ -279,6 +279,9 @@ Hidden tabs, linked folders, forks and overlapping catalogue
 reads use the tab's [scheduled refresh](../packages/rune-app/src/workspace/state/catalogue.rs).
 On web and mobile, a live creation in that folder needs no project scan.
 Reconnecting refreshes the tabs on that connection to recover missed events.
+If the server loses its OpenCode stream while the browser stays connected,
+the workspace's return to `connected` schedules the read. An overflow of
+activity hints covers all tabs on that source.
 Compare the [creation and rename cases](../packages/rune-app/src/workspace/state/idle_markers/tests/hydration.rs).
 
 In the [paging fixture](../packages/rune-app/src/shell/sidebar/tests/paging_and_shell.rs),

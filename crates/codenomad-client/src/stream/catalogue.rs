@@ -72,7 +72,9 @@ pub enum SessionActivityKind {
     Moved,
     Archived,
     Unarchived,
-    Reconnect,
+    Reconnect {
+        connected: bool,
+    },
     ActivityOverflow,
     ResetWorkspace,
 }

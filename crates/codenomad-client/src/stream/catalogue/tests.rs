@@ -758,6 +758,33 @@ fn session_activity_tracks_pending_permissions_forms_and_retry_schedule() {
 }
 
 #[test]
+fn only_a_recovered_workspace_stream_requests_a_catalogue_catch_up() {
+    let (watch, _task) = CatalogueWatch::new(
+        Backend::unauthenticated("http://127.0.0.1:9/").unwrap(),
+        Arc::new(|| {}),
+    );
+    for (status, generation, catch_up) in [
+        ("connected", 1, false),
+        ("error", 1, false),
+        ("error", 1, false),
+        ("connected", 1, true),
+        ("connected", 1, false),
+        ("connected", 2, true),
+    ] {
+        watch.signals.observe(&json!({
+            "type":"instance.eventStatus", "instanceId":"ws1", "status":status, "generation":generation,
+        }));
+        let (_, hints) = watch.take_session_activity();
+        assert_eq!(
+            hints
+                .iter()
+                .any(|h| matches!(h.kind, SessionActivityKind::Reconnect { connected: true })),
+            catch_up
+        );
+    }
+}
+
+#[test]
 fn session_activity_overflow_emits_activity_overflow_hint() {
     let (watch, _task) = CatalogueWatch::new(
         Backend::unauthenticated("http://127.0.0.1:9/").unwrap(),
