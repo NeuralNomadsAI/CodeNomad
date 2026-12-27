@@ -160,6 +160,14 @@ pub fn microphone_available() -> bool {
     platform_microphone_available()
 }
 
+/// Browsers give the microphone only to a secure context.
+pub(crate) fn secure_context() -> bool {
+    #[cfg(target_arch = "wasm32")]
+    return web_sys::window().is_some_and(|window| window.is_secure_context());
+    #[cfg(not(target_arch = "wasm32"))]
+    true
+}
+
 /// Whether the device can turn speech into text by itself (Android's on-device recognizer, a
 /// browser's speech recognition).
 pub fn recognizer_available() -> bool {

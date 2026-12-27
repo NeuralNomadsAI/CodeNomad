@@ -8,6 +8,14 @@ pub(super) use browser::{available, start};
 /// This many sessions in a row that end sooner than this without a word: the browser refuses.
 const SHORT_SESSION_MS: f64 = 1000.0;
 const MAX_SHORT_SESSIONS: u32 = 5;
+const EVENT_CAPACITY: usize = 32;
+
+/// Never evicts: previews leave room for `Started` and for the ending.
+fn push_event(events: &codenomad_client::Sender<CaptureEvent>, event: CaptureEvent) {
+    if !matches!(event, CaptureEvent::Partial(_)) || events.len() + 2 < EVENT_CAPACITY {
+        let _ = events.try_send(event);
+    }
+}
 
 /// What a report of the browser asks for.
 #[derive(Debug, PartialEq, Eq)]
@@ -54,6 +62,9 @@ impl Dictation {
     }
 
     fn stop(&mut self) -> Step {
+        if self.stopping {
+            return Step::Wait;
+        }
         self.stopping = true;
         Step::Stop
     }
@@ -161,7 +172,7 @@ mod browser {
     use codenomad_client::{Sender, Wake};
     use wasm_bindgen::{JsCast, JsValue, closure::Closure, prelude::wasm_bindgen};
 
-    use super::{CaptureError, CaptureEvent, Dictation, Step};
+    use super::{CaptureError, CaptureEvent, Dictation, EVENT_CAPACITY, Step, push_event};
     use crate::platform::speech::{capture::CaptureHandle, wav};
 
     /// How long a released microphone waits for the last words.
@@ -183,8 +194,9 @@ export function openSpeechRecognition(language, limitMs, report) {
         const finals = []
         let guess = ''
         for (const result of Array.from(event.results)) {
-            if (result.isFinal) finals.push(result[0].transcript)
-            else guess += result[0].transcript
+            const text = result[0]?.transcript ?? ''
+            if (result.isFinal) finals.push(text)
+            else guess += text
         }
         report('result', finals.join('\u0000'), guess)
     }
@@ -237,44 +249,55 @@ export function closeSpeechRecognition(listening) {
     }
 
     impl Session {
-        fn apply(&mut self, step: Step) {
-            let failed = match step {
-                Step::Wait => false,
-                Step::Tell(event) => {
-                    self.tell(event);
-                    false
-                }
-                Step::Again => js_start(&self.listening).is_err(),
-                Step::Stop => js_stop(&self.listening, LAST_WORDS_MS).is_err(),
-                Step::Last(event) => {
-                    self.close();
-                    self.tell(event);
-                    false
-                }
-            };
-            if failed {
-                let event = self.dictation.give_up();
-                self.close();
-                self.tell(event);
-            }
-        }
-
         fn tell(&self, event: CaptureEvent) {
-            // The latest words and the ending matter: a full channel drops the oldest.
-            let _ = self.events.force_send(event);
+            push_event(&self.events, event);
             (self.wake)();
         }
+    }
 
-        fn close(&mut self) {
-            let Some(report) = self.report.take() else {
+    // No borrow of the session is held while the script runs: it may report back at once.
+    fn run_step(owner: &RefCell<Session>, step: Step) {
+        match step {
+            Step::Wait => {}
+            Step::Tell(event) => owner.borrow().tell(event),
+            Step::Again => {
+                let listening = owner.borrow().listening.clone();
+                if js_start(&listening).is_err() {
+                    finish_failed(owner);
+                }
+            }
+            Step::Stop => {
+                let listening = owner.borrow().listening.clone();
+                if js_stop(&listening, LAST_WORDS_MS).is_err() {
+                    finish_failed(owner);
+                }
+            }
+            Step::Last(event) => {
+                close_session(owner);
+                owner.borrow().tell(event);
+            }
+        }
+    }
+
+    fn close_session(owner: &RefCell<Session>) {
+        let (report, listening) = {
+            let mut session = owner.borrow_mut();
+            let Some(report) = session.report.take() else {
                 return;
             };
-            let _ = js_close(&self.listening);
-            // It may be the closure running now.
-            wasm_bindgen_futures::spawn_local(async move {
-                drop(report);
-            });
-        }
+            (report, session.listening.clone())
+        };
+        let _ = js_close(&listening);
+        // It may be the closure running now.
+        wasm_bindgen_futures::spawn_local(async move {
+            drop(report);
+        });
+    }
+
+    fn finish_failed(owner: &RefCell<Session>) {
+        let event = owner.borrow().dictation.give_up();
+        close_session(owner);
+        owner.borrow().tell(event);
     }
 
     pub(in crate::platform::speech::capture) fn available() -> bool {
@@ -293,7 +316,7 @@ export function closeSpeechRecognition(listening) {
         let android = web_sys::window()
             .and_then(|window| window.navigator().user_agent().ok())
             .is_some_and(|agent| agent.contains("Android"));
-        let (events, heard) = codenomad_client::bounded(4);
+        let (events, heard) = codenomad_client::bounded(EVENT_CAPACITY);
         let session = Rc::new(RefCell::new(Session {
             dictation: Dictation::new(android, js_sys::Date::now()),
             listening: JsValue::NULL,
@@ -304,12 +327,15 @@ export function closeSpeechRecognition(listening) {
         let owner = session.clone();
         let report = Closure::<dyn FnMut(String, String, String)>::new(
             move |kind: String, detail: String, guess: String| {
-                let mut session = owner.borrow_mut();
-                if session.report.is_some() {
+                let step = {
+                    let mut session = owner.borrow_mut();
+                    if session.report.is_none() {
+                        return;
+                    }
                     let now = js_sys::Date::now();
-                    let step = session.dictation.report(&kind, &detail, &guess, now);
-                    session.apply(step);
-                }
+                    session.dictation.report(&kind, &detail, &guess, now)
+                };
+                run_step(&owner, step);
             },
         );
         let limit_ms = wav::MAX_RECORDING_SECONDS as u32 * 1000;
@@ -317,25 +343,24 @@ export function closeSpeechRecognition(listening) {
             .map_err(|_| CaptureError::Unavailable)?;
         {
             let mut opened = session.borrow_mut();
-            opened.listening = listening;
+            opened.listening = listening.clone();
             opened.report = Some(report);
-            if js_start(&opened.listening).is_err() {
-                opened.close();
-                return Err(CaptureError::Failed);
-            }
+        }
+        if js_start(&listening).is_err() {
+            close_session(&session);
+            return Err(CaptureError::Failed);
         }
         Ok(CaptureHandle {
             events: heard,
             stop_fn: Some(Box::new(move |finish| {
-                let mut session = session.borrow_mut();
-                if session.report.is_none() {
+                if session.borrow().report.is_none() {
                     return;
                 }
                 if finish {
-                    let step = session.dictation.stop();
-                    session.apply(step);
+                    let step = session.borrow_mut().dictation.stop();
+                    run_step(&session, step);
                 } else {
-                    session.close();
+                    close_session(&session);
                 }
             })),
         })
@@ -413,6 +438,26 @@ mod tests {
             assert_eq!(dictation.report("error", "no-speech", "", now), Step::Wait);
             assert_eq!(dictation.report("end", "", "", now), Step::Again);
         }
+    }
+
+    #[test]
+    fn previews_never_displace_the_start_or_the_ending() {
+        let (events, heard) = codenomad_client::bounded(EVENT_CAPACITY);
+        push_event(&events, CaptureEvent::Started);
+        for n in 0..50 {
+            push_event(&events, CaptureEvent::Partial(n.to_string()));
+        }
+        push_event(&events, CaptureEvent::Heard("final".into()));
+        let received: Vec<_> = std::iter::from_fn(|| heard.try_recv().ok()).collect();
+        assert_eq!(received.first(), Some(&CaptureEvent::Started));
+        assert_eq!(received.last(), Some(&CaptureEvent::Heard("final".into())));
+    }
+
+    #[test]
+    fn a_stop_after_the_limit_waits() {
+        let mut dictation = Dictation::new(false, 0.0);
+        assert_eq!(dictation.report("limit", "", "", 0.0), Step::Stop);
+        assert_eq!(dictation.stop(), Step::Wait);
     }
 
     #[test]

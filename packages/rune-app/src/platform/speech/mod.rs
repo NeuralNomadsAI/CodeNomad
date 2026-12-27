@@ -23,6 +23,7 @@ use android as device;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 use core_audio as device;
 
+pub(crate) use capture::secure_context;
 pub(crate) use capture::{
     API_MAX_PCM_BYTES, API_PCM_RATE, CaptureError, CaptureEvent, CaptureHandle, HEX_MAX_PCM_BYTES,
     HEX_PCM_RATE, RecordedAudio, Tail, microphone_available, recognizer_available, start_capture,

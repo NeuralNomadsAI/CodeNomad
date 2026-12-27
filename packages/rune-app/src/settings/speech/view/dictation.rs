@@ -61,6 +61,9 @@ impl Speech {
         }
         match self.shown_engine() {
             DeviceEngine::System => {
+                if !platform::speech::secure_context() {
+                    return Some("voice.command.secureContext");
+                }
                 return platform::speech::system_dictation()
                     .is_none()
                     .then_some("settings.voice.unavailable");
@@ -348,7 +351,6 @@ impl Speech {
         }
         let caps = self.loaded_capabilities();
         let chosen = caps.and_then(|caps| caps.stt_provider.clone());
-        #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
         let system_label = t(if cfg!(windows) {
             "settings.speech.device.windowsDictation"
         } else {
