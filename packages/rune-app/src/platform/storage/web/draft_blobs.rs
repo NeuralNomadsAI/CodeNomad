@@ -24,23 +24,23 @@ fn names(digests: impl IntoIterator<Item = String>) -> js_sys::Array {
     digests.into_iter().map(JsValue::from).collect()
 }
 
-async fn read(digests: BTreeSet<String>) -> Payloads {
-    let Ok(found) = read_blobs(names(digests)).await else {
-        return Payloads::new();
-    };
-    js_sys::Array::from(&found)
+/// `None` when the database is unavailable.
+async fn read(digests: BTreeSet<String>) -> Option<Payloads> {
+    let found = read_blobs(names(digests)).await.ok()?;
+    let found = js_sys::Array::from(&found)
         .iter()
         .filter_map(|pair| {
             let pair = js_sys::Array::from(&pair);
             let bytes = pair.get(1).dyn_into::<js_sys::Uint8Array>().ok()?;
             Some((pair.get(0).as_string()?, bytes.to_vec().into()))
         })
-        .collect()
+        .collect();
+    Some(found)
 }
 
 /// Stores the blobs this tab does not hold yet, copying only their bytes.
 async fn write(blobs: &Payloads, current: impl Fn() -> bool) -> std::result::Result<(), JsValue> {
-    if blobs.is_empty() {
+    if blobs.is_empty() || !current() {
         return Ok(());
     }
     let missing = missing_blobs(names(blobs.keys().cloned())).await?;
@@ -80,8 +80,13 @@ impl Store {
         };
         let mut snapshot = S::decode_saved(&bytes)?;
         let digests = snapshot.draft_blob_digests();
-        if !digests.is_empty() {
+        let mut available = true;
+        if digests.is_empty() {
+            let _ = clear_blobs();
+        } else {
             let found = read(digests).await;
+            available = found.is_some();
+            let found = found.unwrap_or_default();
             let payloads = snapshot.admitted_draft_blobs(|digest, limit| {
                 found
                     .get(digest)
@@ -93,7 +98,9 @@ impl Store {
             });
             snapshot.attach_draft_blob_bytes(&payloads);
         }
-        let _ = sweep_blobs();
+        if available {
+            let _ = sweep_blobs();
+        }
         Ok(Some(snapshot))
     }
 
@@ -117,12 +124,26 @@ impl Store {
             }
             let snapshot = S::decode_saved(&bytes)?;
             let blobs = admitted_payloads(&snapshot, &payloads);
-            // A refused blob write (quota, private browsing) must not suspend text saves.
-            let failed = write(&blobs, &current).await.is_err();
+            // A refused blob write (quota, private browsing, wedged database) must
+            // not suspend text saves.
+            if write(&blobs, &current).await.is_err() {
+                if !store.staged.allows(generation) {
+                    return Ok(false);
+                }
+                store.staged.blob_failed.set(true);
+                // Typing during a slow failure must not starve the text: save the
+                // newest staged snapshot, which is never older than `bytes`.
+                let latest = store.staged.payload.borrow().0.clone();
+                if latest.is_empty() {
+                    return Ok(false);
+                }
+                store.save_now(&latest)?;
+                return Ok(current());
+            }
             if !current() {
                 return Ok(false);
             }
-            store.staged.blob_failed.set(failed);
+            store.staged.blob_failed.set(false);
             store.save_now(&bytes)?;
             let _ = retain_blobs(names(snapshot.draft_blob_digests()));
             Ok(true)
@@ -143,8 +164,11 @@ impl Store {
         let staged = self.staged.clone();
         crate::platform::spawn(async move {
             let current = || generation.is_some_and(|generation| staged.allows(generation));
-            let failed = write(&blobs, current).await.is_err();
-            staged.blob_failed.set(failed);
+            let failed = write(&blobs, &current).await.is_err();
+            // A clear or a disabled restore meanwhile has reset the flag.
+            if current() {
+                staged.blob_failed.set(failed);
+            }
         });
         Ok(())
     }

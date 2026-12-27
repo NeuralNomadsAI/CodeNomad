@@ -6,6 +6,7 @@ const HOLDER_KEY = 'codenomad.draft-blobs.holder'
 // Not `codenomad.tabs.`: those locks are the live pages of the device tabs.
 const LOCK = 'codenomad.draft-blobs.'
 const STALE_MS = 7 * 24 * 60 * 60 * 1000
+const REOPEN_MS = 60 * 1000
 
 const randomHolder = () =>
     Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('')
@@ -28,7 +29,8 @@ export function draftBlobs({store, session, locks, now = Date.now, newHolder = r
     // sessionStorage survives a reload, and a duplicated tab copies it: the lock decides.
     // Without locks the two look alike, so every load takes a new holder.
     async function claim() {
-        const saved = session.getItem(HOLDER_KEY)
+        let saved
+        try { saved = session.getItem(HOLDER_KEY) } catch {}
         if (saved && await reserve(saved)) return saved
         const holder = newHolder()
         try { session.setItem(HOLDER_KEY, holder) } catch {}
@@ -38,7 +40,13 @@ export function draftBlobs({store, session, locks, now = Date.now, newHolder = r
 
     // One operation at a time, in call order: a retain or clear never overtakes a write.
     const queued = operation => {
-        const result = tail.then(async () => operation(await (claimed ??= claim())))
+        const result = tail.then(async () => {
+            claimed ??= claim().catch(error => {
+                claimed = undefined
+                throw error
+            })
+            return operation(await claimed)
+        })
         tail = result.catch(() => {})
         return result
     }
@@ -91,9 +99,22 @@ export function draftBlobs({store, session, locks, now = Date.now, newHolder = r
     }
 }
 
-export function indexedDbStore(factory, keyRange, openTimeout = 5000) {
+export function indexedDbStore(factory, keyRange, openTimeout = 5000, now = Date.now) {
     let opening
-    const open = () => opening ??= new Promise((resolve, reject) => {
+    let failedAt = Infinity
+    // A failed open stays failed for a while: a wedged database must not cost
+    // every save a new timeout.
+    const open = () => {
+        if (now() - failedAt >= REOPEN_MS) {
+            opening = undefined
+            failedAt = Infinity
+        }
+        return opening ??= connect().catch(error => {
+            failedAt = now()
+            throw error
+        })
+    }
+    const connect = () => new Promise((resolve, reject) => {
         const request = factory.open(DATABASE, 1)
         // A blocked or wedged open must not hold up startup.
         let expired = false
@@ -120,9 +141,6 @@ export function indexedDbStore(factory, keyRange, openTimeout = 5000) {
             }
             resolve(database)
         }
-    }).catch(error => {
-        opening = undefined
-        throw error
     })
 
     const run = async (name, mode, operation) => {

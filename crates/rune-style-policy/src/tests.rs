@@ -186,9 +186,24 @@ fn inline_js_bindings_are_scoped_to_their_foreign_block() {
         "inline_js = \"export async function readKey() {}\"",
         "module = \"/src/key.js\"",
     );
-    assert_eq!(check(&module).unwrap(), []);
+    for path in ["/src/key.js", "/src/platform/storage/web_draft_blobs.js"] {
+        let valid = module.replace("/src/key.js", path);
+        assert_eq!(check(&valid).unwrap(), [], "{path}");
+    }
+    for path in [
+        "key-package",
+        "/",
+        "/src/foo",
+        "/../outside.js",
+        "/src/../../outside.js",
+        "//evil.example/script.js",
+        r"/src\\..\\x.js",
+        "/c:/outside.js",
+    ] {
+        let invalid = module.replace("/src/key.js", path);
+        assert!(!check(&invalid).unwrap().is_empty(), "accepted {path}");
+    }
     for invalid in [
-        module.replace("/src/key.js", "key-package"),
         binding.replace("extern \"C\"", "extern \"system\""),
         binding.replace(
             "\"export async function readKey() {}\"",

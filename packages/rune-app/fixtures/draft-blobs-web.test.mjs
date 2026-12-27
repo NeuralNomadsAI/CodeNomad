@@ -156,11 +156,17 @@ test('a full store rejects the write and later operations still run', async () =
     assert.deepEqual(await read(original, ['a', 'b']), [['a', 'kept'], ['b', 'accepted']])
 })
 
-test('an unavailable or wedged IndexedDB rejects instead of holding startup', async () => {
+test('an unavailable or wedged IndexedDB costs one open timeout, not one per save', async () => {
     await assert.rejects(indexedDbStore(undefined).holders())
-    let opens = 0
-    const wedged = indexedDbStore({open: () => { opens++; return {} }}, undefined, 5)
-    await assert.rejects(wedged.holders(), /did not open/)
-    await assert.rejects(wedged.holders(), /did not open/)
+    let opens = 0, clock = 0
+    const store = indexedDbStore({open: () => { opens++; return {} }}, undefined, 5, () => clock)
+    const tab = draftBlobs({store, session: new Map(), newHolder: () => 'tab'})
+    const save = () => assert.rejects(tab.write([['a', bytes('unsaved')]]), /did not open/)
+    await save()
+    await save()
+    await assert.rejects(tab.missing(['a']), /did not open/)
+    assert.equal(opens, 1)
+    clock += 60_000
+    await save()
     assert.equal(opens, 2)
 })

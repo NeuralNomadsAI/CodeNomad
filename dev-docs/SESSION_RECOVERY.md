@@ -723,7 +723,8 @@ snapshot; holders not seen alive for seven days are swept at startup.
 [The Web store](../packages/rune-app/src/platform/storage/web/draft_blobs.rs)
 writes the blobs before the snapshot, except at exit and `pagehide`, where the
 snapshot cannot wait. A refused blob write keeps saving text and shows the save
-error. Test it with
+error. A database that fails to open is not reopened for a minute, so it delays
+at most one save a minute. Test it with
 [`draft-blobs-web.test.mjs`](../packages/rune-app/fixtures/draft-blobs-web.test.mjs).
 
 ### What is saved when a desktop window closes during a clear?
