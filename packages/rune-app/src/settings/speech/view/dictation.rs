@@ -1,5 +1,4 @@
 //! Dictation card of Preferences → Voice.
-#[cfg(not(target_arch = "wasm32"))]
 use super::super::device::DeviceEngine;
 use super::super::{CapState, Card, InfoTip, Picker, Speech, TestInputPhase};
 use super::provider_choices;
@@ -25,7 +24,6 @@ use std::{cell::RefCell, rc::Rc};
 impl Speech {
     /// The engine the next dictation uses: while none is chosen, the system's stands in for a
     /// service the server does not have.
-    #[cfg(not(target_arch = "wasm32"))]
     fn shown_engine(&self) -> DeviceEngine {
         let unconfigured = match self.cap_state() {
             CapState::Unsupported => true,
@@ -60,15 +58,15 @@ impl Speech {
             if self.device.read_failed || !self.device.loaded {
                 return None;
             }
-            match self.shown_engine() {
-                DeviceEngine::System => {
-                    return platform::speech::system_dictation()
-                        .is_none()
-                        .then_some("settings.voice.unavailable");
-                }
-                DeviceEngine::Hex => return microphone(),
-                DeviceEngine::Api => {}
+        }
+        match self.shown_engine() {
+            DeviceEngine::System => {
+                return platform::speech::system_dictation()
+                    .is_none()
+                    .then_some("settings.voice.unavailable");
             }
+            DeviceEngine::Hex => return microphone(),
+            DeviceEngine::Api => {}
         }
         // The page's retry row covers a server that cannot be read.
         if self.cap_failed() {
@@ -132,10 +130,7 @@ impl Speech {
             .key("behavior-showPromptVoiceInput");
 
         let engine_picker = self.engine_picker(shared, prefs, active, layers, access);
-        #[cfg(not(target_arch = "wasm32"))]
         let through_server = self.shown_engine() == DeviceEngine::Api;
-        #[cfg(target_arch = "wasm32")]
-        let through_server = true;
         // The test records for the server's transcription only; a running one keeps its Stop.
         let testing = !matches!(self.test_input, TestInputPhase::Idle);
         let test = (through_server || testing).then(|| {
@@ -335,7 +330,7 @@ impl Speech {
     }
 
     /// One choice for this device: a provider that transcribes, Hex on computers, or the
-    /// system's engine where the device has one.
+    /// system's or browser's engine where there is one.
     fn engine_picker<S: 'static>(
         &self,
         shared: &Rc<RefCell<Preferences>>,
@@ -349,7 +344,6 @@ impl Speech {
             Provider(String),
             /// A server without a provider list.
             Api,
-            #[cfg(not(target_arch = "wasm32"))]
             Device(DeviceEngine),
         }
         let caps = self.loaded_capabilities();
@@ -388,27 +382,23 @@ impl Speech {
             }
             _ => Choice::Api,
         };
+        let shown = self.shown_engine();
+        let system = platform::speech::system_dictation();
         #[cfg(not(target_arch = "wasm32"))]
-        let current = {
-            let shown = self.shown_engine();
-            let system = platform::speech::system_dictation();
-            if !cfg!(mobile) {
-                let key = self.device.hex_label_key();
-                let disabled = key != "settings.speech.device.hex";
-                let choice = Choice::Device(DeviceEngine::Hex);
-                options.push((choice, t(key).to_owned(), disabled));
-            }
-            if system.is_some() || shown == DeviceEngine::System {
-                let choice = Choice::Device(DeviceEngine::System);
-                options.push((choice, system_label.to_owned(), system.is_none()));
-            }
-            match shown {
-                DeviceEngine::Api => api,
-                engine => Choice::Device(engine),
-            }
+        if !cfg!(mobile) {
+            let key = self.device.hex_label_key();
+            let disabled = key != "settings.speech.device.hex";
+            let choice = Choice::Device(DeviceEngine::Hex);
+            options.push((choice, t(key).to_owned(), disabled));
+        }
+        if system.is_some() || shown == DeviceEngine::System {
+            let choice = Choice::Device(DeviceEngine::System);
+            options.push((choice, system_label.to_owned(), system.is_none()));
+        }
+        let current = match shown {
+            DeviceEngine::Api => api,
+            engine => Choice::Device(engine),
         };
-        #[cfg(target_arch = "wasm32")]
-        let current = api;
         #[cfg(not(target_arch = "wasm32"))]
         let device_ready = self.device.can_change();
         #[cfg(target_arch = "wasm32")]
@@ -455,7 +445,6 @@ impl Speech {
                     sp.device_follows_save = started.then_some(Card::Dictation);
                     return;
                 }
-                #[cfg(not(target_arch = "wasm32"))]
                 if let Some(wake) = sp.wake.clone() {
                     let engine = match choice {
                         Choice::Device(engine) => *engine,

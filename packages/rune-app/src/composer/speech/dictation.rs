@@ -4,7 +4,7 @@ use codenomad_client::{TryRecvError, bounded};
 use rune::Tx;
 
 use super::{
-    DictationState, Engine, Mode, PendingTranscription, Transcriber,
+    DictationState, Engine, Mode, PendingTranscription, RecoveredTranscript, Transcriber,
     availability::{listener, loaded_capabilities},
     guard::{DictationScope, DraftSnapshot},
     partial::Partial,
@@ -253,6 +253,18 @@ pub(super) fn drain_capture_events(s: &mut State, current_scope: &DictationScope
     {
         s.composer.voice.hold = None;
         s.composer.voice.partial.stop_local();
+        // A recognizer or the server can fail mid-way: what was heard stays available. Hex's
+        // preview holds the last seconds only.
+        if matches!(result, Err(error) if error != CaptureError::Empty)
+            && !matches!(engine, Engine::Hex)
+            && let Some(text) = s.composer.voice.partial.of(&occurrence)
+        {
+            s.composer.voice.recovered = Some(RecoveredTranscript {
+                occurrence: Rc::new(()),
+                scope: scope.clone(),
+                text: text.to_owned(),
+            });
+        }
         match result {
             Ok(audio) => {
                 begin_transcription(s, occurrence, scope, draft_snapshot, audio, engine, send)

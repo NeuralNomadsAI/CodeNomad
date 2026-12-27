@@ -1,6 +1,6 @@
 # Dictée, lecture et conversation vocale
 
-Dictez un message, écoutez les réponses ou parlez avec un assistant vocal. Sur ordinateur et sur téléphone, la voix de l’appareil peut lire les réponses sans clé API. Windows et Android proposent aussi la dictée du système. Pour parler avec un agent dans un fil ou par un appel, comme au téléphone, voir [Fil direct](direct.md#talk).
+Dictez un message, écoutez les réponses ou parlez avec un assistant vocal. Sur ordinateur et sur téléphone, la voix de l’appareil peut lire les réponses sans clé API. Windows, Android et certains navigateurs proposent aussi la dictée du système. Pour parler avec un agent dans un fil ou par un appel, comme au téléphone, voir [Fil direct](direct.md#talk).
 
 ## Configurer la voix {#configure}
 
@@ -40,12 +40,12 @@ Appuyez sur **Échap** pour annuler. Changer de conversation ou quitter la fenê
 
 - **Saisie vocale du prompt** dans **Paramètres → Voix** (activé par défaut) détermine si la dictée est proposée.
 - Si vous modifiez le brouillon pendant que les paroles sont transcrites, choisissez **Insérer la transcription** ou **Ignorer la transcription**.
-- Avec Hex ou la reconnaissance vocale d’un téléphone, les derniers mots apparaissent au-dessus du champ de message pendant que vous parlez.
+- Avec Hex, ou la reconnaissance vocale d’un téléphone ou d’un navigateur, les derniers mots apparaissent au-dessus du champ de message pendant que vous parlez.
 - Un enregistrement s’arrête après 120 secondes, ou environ 49 secondes quand un fournisseur vocal est utilisé dans les applications de bureau ou mobiles.
 
 ### Choisir un moteur sur cet appareil {#desktop-dictation}
 
-Dans **Paramètres → Voix → Dictée** de l’application de bureau ou Android, choisissez qui transcrit vos paroles. Tant que vous n’avez pas choisi, le fournisseur du serveur est utilisé, ou la dictée propre à l’appareil s’il n’y en a pas.
+Dans **Paramètres → Voix → Dictée** de l’application de bureau ou Android, ou d’un navigateur avec reconnaissance vocale, choisissez qui transcrit vos paroles. Tant que vous n’avez pas choisi, le fournisseur du serveur est utilisé, ou la dictée propre à l’appareil ou au navigateur s’il n’y en a pas.
 
 | Moteur | Où va votre voix |
 | --- | --- |
@@ -53,10 +53,11 @@ Dans **Paramètres → Voix → Dictée** de l’application de bureau ou Androi
 | **Hex (local)**, sur ordinateur | Elle reste sur cet ordinateur. |
 | **Saisie vocale Windows** | À la [reconnaissance vocale en ligne de Microsoft](https://support.microsoft.com/windows/use-voice-typing-to-talk-instead-of-type-on-your-pc-fec94565-c4bd-329d-e59a-af033fa5689f). |
 | **Système**, sur Android 12 ou plus récent avec reconnaissance sur l’appareil | Elle reste sur le téléphone. |
+| **Système**, dans un navigateur avec reconnaissance vocale | Au service vocal du navigateur ou du système. |
 
 Dans les applications de bureau et mobiles, OpenAI peut afficher vos mots pendant que vous parlez : dans **Paramètres → Fournisseurs**, saisissez `gpt-live-transcribe` comme **Modèle de transcription**. La minute coûte plus cher qu’avec `gpt-transcribe`, et votre voix est envoyée pendant que vous parlez, même si vous annulez ensuite.
 
-Un navigateur utilise le fournisseur du serveur.
+**Système** demande un navigateur avec reconnaissance vocale (`SpeechRecognition`), comme Chrome, Edge ou Safari. Firefox n’en a pas : il utilise le fournisseur du serveur.
 
 Hex fonctionne hors ligne. Choisissez **Activer Hex** après avoir regardé la taille du téléchargement affichée. Vous pouvez annuler et reprendre l’activation.
 
@@ -64,7 +65,7 @@ Hex fonctionne hors ligne. Choisissez **Activer Hex** après avoir regardé la t
 
 - Hex demande Windows (x64 ou arm64), macOS 15 ou plus récent sur puce Apple, ou Linux (x64 ou arm64) avec glibc 2.36 ou plus récent, comme Ubuntu 24.04. Il détecte [la langue que vous parlez](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3), quelle que soit la langue de l’application, et reste chargé trois minutes.
 - **Saisie vocale Windows** : cliquez une fois sur le micro. Windows affiche sa propre barre et gère l’arrêt et la langue.
-- **Système** écoute dans la langue de l’application, ou celle du téléphone. Si la langue manque, Android 13 ou plus récent propose de la télécharger ; réessayez une fois qu’elle est installée.
+- **Système** écoute dans la langue de l’application, ou celle du téléphone ou du navigateur. Si la langue manque sur un téléphone, Android 13 ou plus récent propose de la télécharger ; réessayez une fois qu’elle est installée.
 - Si le moteur que vous avez enregistré est indisponible, choisissez-en un autre.
 
 ## Faire lire les messages {#playback}

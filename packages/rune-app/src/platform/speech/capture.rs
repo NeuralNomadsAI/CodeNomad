@@ -13,6 +13,8 @@ pub use tail::Tail;
 #[cfg(all(unix, not(any(target_os = "macos", mobile)), not(test)))]
 #[allow(unsafe_code)]
 pub(crate) mod unix;
+#[cfg(any(test, target_arch = "wasm32"))]
+mod web_recognition;
 
 #[cfg(all(target_os = "android", not(test)))]
 use android::{
@@ -158,11 +160,14 @@ pub fn microphone_available() -> bool {
     platform_microphone_available()
 }
 
-/// Whether the device can turn speech into text by itself (Android's on-device recognizer).
+/// Whether the device can turn speech into text by itself (Android's on-device recognizer, a
+/// browser's speech recognition).
 pub fn recognizer_available() -> bool {
     #[cfg(all(target_os = "android", not(test)))]
     return platform_recognizer_available();
-    #[cfg(not(all(target_os = "android", not(test))))]
+    #[cfg(target_arch = "wasm32")]
+    return web_recognition::available();
+    #[cfg(not(any(target_arch = "wasm32", all(target_os = "android", not(test)))))]
     false
 }
 
@@ -174,7 +179,9 @@ pub fn start_recognition(
 ) -> Result<CaptureHandle, CaptureError> {
     #[cfg(all(target_os = "android", not(test)))]
     return platform_start_recognition(language, wake);
-    #[cfg(not(all(target_os = "android", not(test))))]
+    #[cfg(target_arch = "wasm32")]
+    return web_recognition::start(language, wake);
+    #[cfg(not(any(target_arch = "wasm32", all(target_os = "android", not(test)))))]
     {
         let _ = (language, wake);
         Err(CaptureError::Unavailable)

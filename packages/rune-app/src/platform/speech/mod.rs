@@ -52,7 +52,7 @@ fn has_binary(name: &str) -> bool {
 pub(crate) enum SystemDictation {
     /// Windows voice typing, which types into the focused field by itself.
     VoiceTyping,
-    /// The phone's recognizer, see [`start_recognition`].
+    /// The phone's or the browser's recognizer, see [`start_recognition`].
     Recognizer,
 }
 
@@ -568,9 +568,28 @@ pub(crate) fn authorize_api_upload() -> bool {
     )
 }
 
+/// Where a browser keeps this device's engine choice, `api` or `system`.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_CHOICE_KEY: &str = "codenomad.speech.dictationEngine";
+
+/// A browser's route from its stored `choice`. Without speech recognition, the server's
+/// transcription is all there is.
+#[cfg(any(target_arch = "wasm32", test))]
+fn web_route(choice: Option<&str>, recognizer: bool) -> DictationRoute {
+    match choice {
+        _ if !recognizer => DictationRoute::Api,
+        Some("api") => DictationRoute::Api,
+        Some("system") => DictationRoute::System,
+        _ => DictationRoute::Unchosen,
+    }
+}
+
 #[cfg(target_arch = "wasm32")]
 pub(crate) fn dictation_route() -> DictationRoute {
-    DictationRoute::Api
+    let choice = web_sys::window()
+        .and_then(|w| w.local_storage().ok().flatten())
+        .and_then(|storage| storage.get_item(WEB_CHOICE_KEY).ok().flatten());
+    web_route(choice.as_deref(), recognizer_available())
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -578,7 +597,10 @@ pub(crate) fn invalidate_dictation_route_cache(_wake: Option<codenomad_client::W
 
 #[cfg(target_arch = "wasm32")]
 pub(crate) fn authorize_api_upload() -> bool {
-    true
+    matches!(
+        dictation_route(),
+        DictationRoute::Unchosen | DictationRoute::Api
+    )
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -645,6 +667,20 @@ mod tests {
         );
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_browser_keeps_its_choice_only_where_it_can_recognize_speech() {
+        use DictationRoute as Route;
+        for (choice, route) in [
+            (None, Route::Unchosen),
+            (Some("api"), Route::Api),
+            (Some("system"), Route::System),
+            (Some("other"), Route::Unchosen),
+        ] {
+            assert_eq!(web_route(choice, true), route, "{choice:?}");
+            assert_eq!(web_route(choice, false), Route::Api, "{choice:?}");
+        }
     }
 
     #[test]

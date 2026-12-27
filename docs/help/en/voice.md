@@ -1,6 +1,6 @@
 # Dictation, playback and voice conversation
 
-Speak instead of typing, have replies read aloud, or talk with a voice assistant. On desktop and mobile, the device can read replies aloud without an API key. Windows and Android also offer system dictation. To talk with an agent in a thread or by phone-style call, see [Direct](direct.md#talk).
+Speak instead of typing, have replies read aloud, or talk with a voice assistant. On desktop and mobile, the device can read replies aloud without an API key. Windows, Android and some browsers also offer system dictation. To talk with an agent in a thread or by phone-style call, see [Direct](direct.md#talk).
 
 ## Set up Voice {#configure}
 
@@ -40,12 +40,12 @@ Press **Esc** to cancel. Changing conversation or leaving the window also cancel
 
 - **Prompt voice input** in **Settings → Voice** (on by default) controls whether dictation is offered.
 - If you edit the draft while the words are being written down, choose **Insert transcript** or **Discard transcript**.
-- With Hex or a phone's own speech recognition, the latest words appear above the message field while you speak.
+- With Hex, or a phone's or browser's speech recognition, the latest words appear above the message field while you speak.
 - A recording stops after 120 seconds, or about 49 seconds when a voice provider is used in the desktop or mobile apps.
 
 ### Choose an engine on this device {#desktop-dictation}
 
-In **Settings → Voice → Dictation** of the desktop or Android app, pick who writes your words. Until you choose, the server's provider is used, or the device's own dictation if there is none.
+In **Settings → Voice → Dictation** of the desktop or Android app, or in a browser with speech recognition, pick who writes your words. Until you choose, the server's provider is used, or the device's or browser's own dictation if there is none.
 
 | Engine | Where your voice goes |
 | --- | --- |
@@ -53,10 +53,11 @@ In **Settings → Voice → Dictation** of the desktop or Android app, pick who 
 | **Hex (local)**, on computers | Stays on this computer. |
 | **Windows dictation** | To [Microsoft's online speech recognition](https://support.microsoft.com/windows/use-voice-typing-to-talk-instead-of-type-on-your-pc-fec94565-c4bd-329d-e59a-af033fa5689f). |
 | **System**, on Android 12 or later with on-device recognition | Stays on the phone. |
+| **System**, in a browser with speech recognition | To the browser's or system's speech service. |
 
 In the desktop and mobile apps, OpenAI can show your words while you speak: in **Settings → Providers**, enter `gpt-live-transcribe` as its **Transcription model**. It costs more per minute than `gpt-transcribe`, and your voice is sent as you speak, even if you then cancel.
 
-A browser uses the server's provider.
+**System** needs a browser with speech recognition (`SpeechRecognition`), such as Chrome, Edge or Safari. Firefox has none: it uses the server's provider.
 
 Hex works offline. Choose **Activate Hex** after checking the download size shown. You can cancel and resume the activation.
 
@@ -64,7 +65,7 @@ Hex works offline. Choose **Activate Hex** after checking the download size show
 
 - Hex needs Windows (x64 or arm64), macOS 15 or later on Apple silicon, or Linux (x64 or arm64) with glibc 2.36 or later, such as Ubuntu 24.04. It detects [the language you speak](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3), whatever the app's language, and stays loaded for three minutes.
 - **Windows dictation**: click the microphone once. Windows shows its own bar and handles stop and language.
-- **System** listens in the app's language, or the phone's. If the language is missing, Android 13 or later is asked to download it; try again once installed.
+- **System** listens in the app's language, or the phone's or browser's. If a phone lacks the language, Android 13 or later is asked to download it; try again once installed.
 - If your saved engine is unavailable, choose another one.
 
 ## Read messages aloud {#playback}

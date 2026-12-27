@@ -50,7 +50,7 @@ A browser needs trusted HTTPS, matching the exact name or IP address, for the mi
 | | Android app | iPhone and iPad app | Mobile browser |
 | --- | --- | --- | --- |
 | [Web preview](browser-sidecars.md#session-browser) | Yes | Yes | Yes, with limits |
-| Dictation | Provider or **System** | Provider | Provider, over HTTPS |
+| Dictation | Provider or **System** | Provider | Provider or **System**, over HTTPS |
 | Notifications | In the app only | In the app | Phone alerts possible |
 
 - Nothing works offline: keep the computer [awake](settings.md#keep-computer-awake) and CodeNomad running. You can close its window. [Quitting completely](desktop.md#windows-tabs) cuts access.

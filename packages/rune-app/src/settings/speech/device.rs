@@ -1,4 +1,5 @@
-//! Desktop device-speech engine preference (`choice.json`) and Hex readiness probe.
+//! This device's dictation engine: `choice.json` with its Hex readiness probe, or the browser's
+//! local storage.
 #[cfg(not(target_arch = "wasm32"))]
 mod choice;
 #[cfg(not(target_arch = "wasm32"))]
@@ -24,7 +25,7 @@ use codenomad_client::{Receiver, Sender};
 #[cfg(not(target_arch = "wasm32"))]
 pub(super) use platform::speech::hex::manifest::desktop_user_data_base as user_data_base;
 
-// Hex device engine is desktop-only; Api remains shared across web and desktop.
+// Hex is desktop-only; Api and System are shared with the web.
 #[allow(dead_code)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::settings) enum DeviceEngine {
@@ -40,7 +41,6 @@ impl Default for DeviceEngine {
 }
 
 impl DeviceEngine {
-    #[cfg(not(target_arch = "wasm32"))]
     fn as_str(self) -> &'static str {
         match self {
             Self::Api => "api",
@@ -236,17 +236,44 @@ impl DeviceSpeech {
                 self.flight = None;
                 self.reading = false;
             }
-            self.loaded = false;
         }
+        self.loaded = false;
     }
 
     #[cfg(target_arch = "wasm32")]
     pub(super) fn poll(&mut self, _wake: &rune::Waker, active: bool) -> bool {
+        use crate::platform::speech::{DictationRoute, dictation_route};
         if active && !self.loaded {
             self.loaded = true;
+            let route = dictation_route();
+            self.unchosen = route == DictationRoute::Unchosen;
+            self.engine = if route == DictationRoute::System {
+                DeviceEngine::System
+            } else {
+                DeviceEngine::Api
+            };
             return true;
         }
         false
+    }
+
+    /// The picker offers only what the browser can do.
+    #[cfg(target_arch = "wasm32")]
+    pub(super) fn can_select(&self, engine: DeviceEngine) -> bool {
+        self.loaded && (self.unchosen || self.engine != engine)
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub(super) fn select(&mut self, engine: DeviceEngine, _wake: &rune::Waker) {
+        let key = crate::platform::speech::WEB_CHOICE_KEY;
+        let stored = web_sys::window()
+            .and_then(|w| w.local_storage().ok().flatten())
+            .is_some_and(|storage| storage.set_item(key, engine.as_str()).is_ok());
+        self.save_failed = !stored;
+        if stored {
+            self.engine = engine;
+            self.unchosen = false;
+        }
     }
 
     #[cfg(test)]

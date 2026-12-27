@@ -32,7 +32,7 @@ Sizinle ajan arasında bir sesli asistan yoktur. Bu özellik [dikte motorunuzu](
 
 ### Ayrıntılar ve sınırlar {#talk-details}
 
-- Bir konuda **Sistem** diktesi için telefonda Android 13 veya sonrası gerekir.
+- Bir konuda **Sistem** diktesi için telefonda Android 13 veya sonrası gerekir; tarayıcıda çalışmaz.
 - **Windows dikte** ile Windows, sözlerinizi yanıt alanına yazar: göndermek için Enter'a basın. Kulaklık kullanın, yoksa hoparlörden gelen ses de yazıya dökülebilir. Alanda gönderilmemiş metin durdukça yeni hiçbir şey okunmaz.
 - **Esc** henüz gönderilmemiş sözleri atar, sonra okumayı durdurur.
 

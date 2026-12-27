@@ -120,7 +120,8 @@ pub(crate) fn unavailable_reason(s: &State) -> Option<&'static str> {
                 None
             }
         }
-        Some(Listener::System(_)) => None,
+        // A browser's recognition needs a secure context too.
+        Some(Listener::System(_)) => (!secure_context()).then_some("voice.command.secureContext"),
         None => Some(nobody_listens(s)),
     }
 }

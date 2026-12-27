@@ -50,7 +50,7 @@ Mikrofon ve diğer özellikler için tarayıcının, tam ad veya IP adresiyle e�
 | | Android uygulaması | iPhone ve iPad uygulaması | Mobil tarayıcı |
 | --- | --- | --- | --- |
 | [Web önizlemesi](browser-sidecars.md#session-browser) | Var | Var | Var, sınırlı |
-| Dikte | Sağlayıcı veya **Sistem** | Sağlayıcı | Sağlayıcı, HTTPS üzerinden |
+| Dikte | Sağlayıcı veya **Sistem** | Sağlayıcı | Sağlayıcı veya **Sistem**, HTTPS üzerinden |
 | Bildirimler | Yalnızca uygulama içinde | Uygulama içinde | Telefon uyarıları mümkün |
 
 - Çevrimdışı hiçbir şey çalışmaz: bilgisayarı [uyanık](settings.md#keep-computer-awake), CodeNomad'ı çalışır tutun. Penceresini kapatabilirsiniz. [Tamamen çıkmak](desktop.md#windows-tabs) erişimi keser.

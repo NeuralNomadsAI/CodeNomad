@@ -50,7 +50,7 @@ Un navigateur a besoin d’un HTTPS de confiance, correspondant au nom ou à l�
 | | Application Android | Application iPhone et iPad | Navigateur mobile |
 | --- | --- | --- | --- |
 | [Aperçu web](browser-sidecars.md#session-browser) | Oui | Oui | Oui, avec des limites |
-| Dictée | Fournisseur ou **Système** | Fournisseur | Fournisseur, en HTTPS |
+| Dictée | Fournisseur ou **Système** | Fournisseur | Fournisseur ou **Système**, en HTTPS |
 | Notifications | Dans l’application seulement | Dans l’application | Alertes sur le téléphone possibles |
 
 - Rien ne fonctionne hors ligne : gardez l’ordinateur [éveillé](settings.md#keep-computer-awake) et CodeNomad en marche. Vous pouvez fermer sa fenêtre. [Quitter complètement](desktop.md#windows-tabs) coupe l’accès.

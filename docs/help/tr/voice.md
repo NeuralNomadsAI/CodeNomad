@@ -1,6 +1,6 @@
 # Dikte, sesli okuma ve sesli konuşma
 
-Yazmak yerine konuşun, yanıtları sesli dinleyin veya bir sesli asistanla konuşun. API anahtarı olmadan masaüstü ve mobil uygulamalar cihazın kendi sesiyle okuyabilir; Windows ve Android'de cihazın konuşma tanımasıyla dikte de yapabilir. Bir konuda veya telefon görüşmesi gibi bir aramayla ajanla konuşmak için [Doğrudan](direct.md#talk) sayfasına bakın.
+Yazmak yerine konuşun, yanıtları sesli dinleyin veya bir sesli asistanla konuşun. API anahtarı olmadan masaüstü ve mobil uygulamalar cihazın kendi sesiyle okuyabilir; Windows ve Android'de cihazın konuşma tanımasıyla dikte de yapabilir. Bazı tarayıcılarda da dikte yapılabilir. Bir konuda veya telefon görüşmesi gibi bir aramayla ajanla konuşmak için [Doğrudan](direct.md#talk) sayfasına bakın.
 
 ## Sesi ayarlayın {#configure}
 
@@ -40,12 +40,12 @@ Sağlayıcı bu testler için ücret alabilir.
 
 - **Ayarlar → Ses** bölümündeki **Prompt ses girişi** (varsayılan olarak açık), diktenin sunulup sunulmayacağını belirler.
 - Sözler yazıya dökülürken taslağı düzenlerseniz **Dikte metnini ekle** veya **Dikte metnini sil** seçeneğini seçin.
-- Hex veya telefonun kendi konuşma tanımasıyla, siz konuşurken son sözler mesaj alanının üstünde görünür.
+- Hex veya telefonun ya da tarayıcının konuşma tanımasıyla, siz konuşurken son sözler mesaj alanının üstünde görünür.
 - Kayıt 120 saniye sonra, masaüstü veya mobil uygulamada bir ses sağlayıcısı kullanılıyorsa yaklaşık 49 saniye sonra durur.
 
 ### Bu cihazda bir motor seçin {#desktop-dictation}
 
-Masaüstü veya Android uygulamasının **Ayarlar → Ses → Dikte** bölümünde sözlerinizi kimin yazacağını seçin. Siz seçene kadar sunucunun sağlayıcısı, yoksa cihazın kendi diktesi kullanılır.
+Masaüstü veya Android uygulamasının ya da konuşma tanıması olan bir tarayıcının **Ayarlar → Ses → Dikte** bölümünde sözlerinizi kimin yazacağını seçin. Siz seçene kadar sunucunun sağlayıcısı, yoksa cihazın veya tarayıcının kendi diktesi kullanılır.
 
 | Motor | Sesiniz nereye gider |
 | --- | --- |
@@ -53,10 +53,11 @@ Masaüstü veya Android uygulamasının **Ayarlar → Ses → Dikte** bölümün
 | Bilgisayarlarda **Hex (yerel)** | Bu bilgisayarda kalır. |
 | **Windows dikte** | [Microsoft'un çevrimiçi konuşma tanıma hizmetine](https://support.microsoft.com/windows/use-voice-typing-to-talk-instead-of-type-on-your-pc-fec94565-c4bd-329d-e59a-af033fa5689f). |
 | Cihazda tanıma bulunan Android 12 veya sonrasında **Sistem** | Telefonda kalır. |
+| Konuşma tanıması olan bir tarayıcıda **Sistem** | Tarayıcının veya sistemin konuşma hizmetine. |
 
 Masaüstü ve mobil uygulamalarda OpenAI, siz konuşurken sözlerinizi gösterebilir: **Ayarlar → Sağlayıcılar** bölümünde **Transkripsiyon modeli** olarak `gpt-live-transcribe` yazın. Dakikası `gpt-transcribe` modelinden pahalıdır ve sonradan iptal etseniz bile sesiniz siz konuşurken gönderilir.
 
-Tarayıcı sunucunun sağlayıcısını kullanır.
+**Sistem** için Chrome, Edge veya Safari gibi konuşma tanıması (`SpeechRecognition`) olan bir tarayıcı gerekir. Firefox'ta yoktur: sunucunun sağlayıcısını kullanır.
 
 Hex çevrimdışı çalışır. Gösterilen indirme boyutunu kontrol ettikten sonra **Hex’i etkinleştir** seçeneğini seçin. Etkinleştirmeyi iptal edip sürdürebilirsiniz.
 
@@ -64,7 +65,7 @@ Hex çevrimdışı çalışır. Gösterilen indirme boyutunu kontrol ettikten so
 
 - Hex; Windows (x64 veya arm64), Apple silicon üzerinde macOS 15 veya sonrası ya da Ubuntu 24.04 gibi glibc 2.36 veya sonrası olan Linux (x64 veya arm64) gerektirir. Uygulamanın dili ne olursa olsun [konuştuğunuz dili](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) algılar ve üç dakika yüklü kalır.
 - **Windows dikte**: mikrofona bir kez tıklayın. Windows kendi çubuğunu gösterir ve durdurma ile dili kendisi yönetir.
-- **Sistem**, uygulamanın veya telefonun dilinde dinler. Dil eksikse Android 13 veya sonrasında dili indirmeniz istenir; kurulduktan sonra yeniden deneyin.
+- **Sistem**, uygulamanın, telefonun veya tarayıcının dilinde dinler. Telefonda dil eksikse Android 13 veya sonrasında dili indirmeniz istenir; kurulduktan sonra yeniden deneyin.
 - Kayıtlı motorunuz kullanılamıyorsa başka bir motor seçin.
 
 ## Mesajları sesli okutun {#playback}

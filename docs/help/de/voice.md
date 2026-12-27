@@ -1,6 +1,6 @@
 # Diktat, Wiedergabe und Sprachgespräch
 
-Sprechen Sie, statt zu tippen, lassen Sie sich Antworten vorlesen oder unterhalten Sie sich mit einem Sprachassistenten. Ohne API-Schlüssel können die Desktop- und Mobil-Apps mit der Stimme des Geräts vorlesen, unter Windows und Android auch mit dessen Spracherkennung diktieren. Um mit einem Agenten in einem Thread oder per Anruf zu sprechen, siehe [Direkt](direct.md#talk).
+Sprechen Sie, statt zu tippen, lassen Sie sich Antworten vorlesen oder unterhalten Sie sich mit einem Sprachassistenten. Ohne API-Schlüssel können die Desktop- und Mobil-Apps mit der Stimme des Geräts vorlesen, unter Windows und Android auch mit dessen Spracherkennung diktieren. Auch manche Browser bieten eine Spracherkennung zum Diktieren. Um mit einem Agenten in einem Thread oder per Anruf zu sprechen, siehe [Direkt](direct.md#talk).
 
 ## Sprachfunktionen einrichten {#configure}
 
@@ -40,12 +40,12 @@ Mit **Esc** brechen Sie ab. Auch ein Wechsel der Unterhaltung oder das Verlassen
 
 - **Prompt-Spracheingabe** unter **Einstellungen → Sprachfunktionen** (standardmäßig ein) legt fest, ob das Diktat angeboten wird.
 - Bearbeiten Sie den Entwurf, während die Worte aufgeschrieben werden, wählen Sie **Transkription einfügen** oder **Transkription verwerfen**.
-- Mit Hex oder der Spracherkennung eines Smartphones erscheinen die neuesten Worte über dem Eingabefeld, während Sie sprechen.
+- Mit Hex oder der Spracherkennung eines Smartphones oder Browsers erscheinen die neuesten Worte über dem Eingabefeld, während Sie sprechen.
 - Eine Aufnahme stoppt nach 120 Sekunden oder nach etwa 49 Sekunden, wenn in den Desktop- oder Mobil-Apps ein Sprachanbieter verwendet wird.
 
 ### Eine Engine auf diesem Gerät wählen {#desktop-dictation}
 
-Wählen Sie unter **Einstellungen → Sprachfunktionen → Diktat** der Desktop- oder Android-App, wer Ihre Worte aufschreibt. Solange Sie nicht wählen, wird der Anbieter des Servers verwendet oder, falls es keinen gibt, das Diktat des Geräts.
+Wählen Sie unter **Einstellungen → Sprachfunktionen → Diktat** der Desktop- oder Android-App oder in einem Browser mit Spracherkennung, wer Ihre Worte aufschreibt. Solange Sie nicht wählen, wird der Anbieter des Servers verwendet oder, falls es keinen gibt, das Diktat des Geräts oder Browsers.
 
 | Engine | Wohin Ihre Stimme geht |
 | --- | --- |
@@ -53,10 +53,11 @@ Wählen Sie unter **Einstellungen → Sprachfunktionen → Diktat** der Desktop-
 | **Hex (lokal)**, auf Computern | Bleibt auf diesem Computer. |
 | **Windows-Diktat** | An die [Online-Spracherkennung von Microsoft](https://support.microsoft.com/windows/use-voice-typing-to-talk-instead-of-type-on-your-pc-fec94565-c4bd-329d-e59a-af033fa5689f). |
 | **System**, unter Android 12 oder neuer mit Erkennung auf dem Gerät | Bleibt auf dem Smartphone. |
+| **System**, in einem Browser mit Spracherkennung | An den Sprachdienst des Browsers oder Systems. |
 
 In den Desktop- und Mobil-Apps kann OpenAI Ihre Worte schon beim Sprechen anzeigen: Tragen Sie unter **Einstellungen → Anbieter** als **Transkriptionsmodell** `gpt-live-transcribe` ein. Die Minute kostet mehr als mit `gpt-transcribe`, und Ihre Stimme wird beim Sprechen gesendet, auch wenn Sie danach abbrechen.
 
-Ein Browser verwendet den Anbieter des Servers.
+**System** braucht einen Browser mit Spracherkennung (`SpeechRecognition`), etwa Chrome, Edge oder Safari. Firefox hat keine und verwendet den Anbieter des Servers.
 
 Hex funktioniert offline. Wählen Sie **Hex aktivieren**, nachdem Sie die angezeigte Downloadgröße geprüft haben. Sie können die Aktivierung abbrechen und fortsetzen.
 
@@ -64,7 +65,7 @@ Hex funktioniert offline. Wählen Sie **Hex aktivieren**, nachdem Sie die angeze
 
 - Hex braucht Windows (x64 oder arm64), macOS 15 oder neuer auf Apple Silicon oder Linux (x64 oder arm64) mit glibc 2.36 oder neuer, etwa Ubuntu 24.04. Es erkennt [die Sprache, die Sie sprechen](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3), unabhängig von der Sprache der App, und bleibt drei Minuten geladen.
 - **Windows-Diktat**: Klicken Sie einmal auf das Mikrofon. Windows zeigt seine eigene Leiste und regelt Stoppen und Sprache.
-- **System** hört in der Sprache der App oder des Smartphones zu. Fehlt die Sprache, wird Android 13 oder neuer aufgefordert, sie herunterzuladen; versuchen Sie es nach der Installation erneut.
+- **System** hört in der Sprache der App, des Smartphones oder des Browsers zu. Fehlt einem Smartphone die Sprache, wird Android 13 oder neuer aufgefordert, sie herunterzuladen; versuchen Sie es nach der Installation erneut.
 - Ist Ihre gespeicherte Engine nicht verfügbar, wählen Sie eine andere.
 
 ## Nachrichten vorlesen lassen {#playback}
