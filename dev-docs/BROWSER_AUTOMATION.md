@@ -198,7 +198,9 @@ Responses use a sandbox with `allow-same-origin` on the exclusive content
 origin. The isolated listener keeps the upstream proxy's prefix.
 The [document runtime](../packages/server-rs/src/previews/runtime.html) keeps
 same-site `window.open` URLs under that prefix so the address bar and history
-can identify the page after navigation.
+can identify the page after navigation. In an inline handler, `open(url, name,
+features)` can resolve to `document.open`. Apply the same rules to its window
+overload. With fewer than three arguments it opens the document for writing.
 HTTP Origin carriers, CORS preflights and WebSocket upgrades bind to that exact
 origin; opaque/null and foreign Origin carriers are refused before upstream
 dispatch. `Cross-Origin-Resource-Policy: same-origin` protects no-CORS resources.

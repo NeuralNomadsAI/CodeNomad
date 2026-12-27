@@ -11,7 +11,7 @@ test.each(["https://preview.test", "https://preview.test:8443"])("absolute and r
   try {
     const page = await browser.newPage()
     const url = `${origin}/previews/T/`
-    await page.route("**/*", route => route.request().url() === url
+    await page.context().route("**/*", route => route.request().url() === url
       ? route.fulfill({ contentType: "text/html", body: `<!doctype html><head>${runtime}</head>` })
       : route.abort())
     await page.goto(url)
@@ -31,6 +31,16 @@ test.each(["https://preview.test", "https://preview.test:8443"])("absolute and r
       return a.href
     })
     expect(link).toBe(`${url}chapter`)
+    await page.context().route(`${url}login`, route => route.fulfill({
+      contentType: "text/html", body: `<script>opener.postMessage(location.pathname, "*")</script>`,
+    }))
+    await page.evaluate(() => {
+      document.body.insertAdjacentHTML("beforeend", `<button onclick="open('/login','auth','popup')">Sign in</button>`)
+      onmessage = e => { if (typeof e.data === "string") document.title = e.data }
+    })
+    await page.click("button")
+    await page.waitForFunction(() => document.title === "/previews/T/login", null, {timeout: 3000})
+    expect(page.url()).toBe(url)
     const navigation = page.waitForRequest(req => req.isNavigationRequest(), { timeout: 3000 })
     await page.evaluate(() => { window.open("next?test=1", "_self") })
     expect((await navigation).url()).toBe(`${url}docs/next?test=1`)

@@ -86,8 +86,9 @@ const nativeFetch=window.fetch;
 window.fetch=function(input,init){if(typeof input==="string"||input instanceof URL)input=rewrite(input);else if(input instanceof Request)input=new Request(rewrite(input.url),input);return nativeFetch.call(this,input,init)};
 const nativeOpen=XMLHttpRequest.prototype.open;
 XMLHttpRequest.prototype.open=function(method,url){arguments[1]=rewrite(url);return nativeOpen.apply(this,arguments)};
-// Keep a site's window.open("/path") under the same preview prefix as its links.
-window.open=new Proxy(window.open,{apply(open,receiver,args){
+// Inline handlers can call the three-argument document.open overload for a window.
+for(const owner of [window,Document.prototype])owner.open=new Proxy(owner.open,{apply(open,receiver,args){
+  if(owner!==window&&(receiver!==document||args.length<3))return Reflect.apply(open,receiver,args);
   const url=args[0];
   if((typeof url==="string"&&url.trim())||url instanceof URL)args[0]=rewrite(url,false,document.baseURI);
   return Reflect.apply(open,receiver,args)

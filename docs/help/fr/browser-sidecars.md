@@ -6,7 +6,7 @@ Voyez votre application web à côté de la conversation, laissez les agents la 
 
 1. Dans l’en-tête d’une conversation, choisissez **Ouvrir l’aperçu web**.
 2. Saisissez une adresse `http` ou `https` dans **URL de l’aperçu**, puis choisissez **Aller**.
-3. Choisissez **Fermer l’aperçu** pour revenir à la conversation. Rouvrez-le pour recharger la même adresse.
+3. Si un lien ou un bouton ouvre une page dans le même aperçu, utilisez **Retour** pour revenir à la page précédente. **Fermer l’aperçu** ramène à la conversation. Rouvrir l’aperçu recharge la même adresse.
 
 Sur ordinateur, **Fenêtre flottante** et **Rattacher à la conversation** déplacent la même page sans la recharger. Fermer la fenêtre ferme l’aperçu. Enregistrez vos saisies avant de recharger la page ou de fermer l’aperçu ou son onglet.
 

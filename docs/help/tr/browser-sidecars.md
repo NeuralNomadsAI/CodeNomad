@@ -6,7 +6,7 @@ Web uygulamanızı konuşmanın yanında görün, ajanlara test ettirin ve kendi
 
 1. Konuşmanın başlığında **Web önizlemesini aç** seçeneğini seçin.
 2. **Önizleme URL'si** alanına bir `http` veya `https` adresi girin, sonra **Git** seçeneğini seçin.
-3. Konuşmaya dönmek için **Önizlemeyi kapat** seçeneğini seçin. Aynı adresi yeniden yüklemek için tekrar açın.
+3. Bir bağlantı veya düğme aynı önizlemede başka bir sayfa açarsa önceki sayfaya dönmek için **Geri** seçeneğini kullanın. **Önizlemeyi kapat** sizi konuşmaya döndürür. Önizlemeyi tekrar açtığınızda aynı adres yeniden yüklenir.
 
 Masaüstü uygulamasında **Kayan pencere** ve **Konuşmaya yerleştir** aynı sayfayı yeniden yüklemeden taşır. Pencereyi kapattığınızda önizleme de kapanır. Sayfayı yeniden yüklemeden veya önizlemeyi ya da sekmesini kapatmadan önce göndermediğiniz bilgileri kaydedin.
 
