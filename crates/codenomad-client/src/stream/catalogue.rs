@@ -57,6 +57,10 @@ pub enum SessionActivityKind {
         attempt: u32,
         details: RetryDetails,
     },
+    RootCreated {
+        title: String,
+        updated: u64,
+    },
     ChildCreated {
         parent_id: String,
         title: String,

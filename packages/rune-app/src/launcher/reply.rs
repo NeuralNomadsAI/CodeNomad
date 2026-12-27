@@ -265,28 +265,18 @@ pub(super) fn apply(s: &mut State, result: Result<Reply>, ctx: ReplyContext, tx:
             let auth_required_now = l.authentication_required;
             if blocked || superseded || auth_required_now || stopped_in_flight {
                 if !stopped_in_flight {
-                    l.sessions.insert(
-                        0,
-                        Session {
-                            id: b.session,
-                            title,
-                        },
-                    );
-                    l.bump_sessions_revision();
+                    l.insert_created(Session {
+                        id: b.session,
+                        title,
+                    });
                     l.search_results.invalidate();
                 }
             } else if stale_connection {
                 let session_id = b.session;
-                if !l.sessions.iter().any(|row| row.id == session_id) {
-                    l.sessions.insert(
-                        0,
-                        Session {
-                            id: session_id.clone(),
-                            title,
-                        },
-                    );
-                    l.bump_sessions_revision();
-                }
+                l.insert_created(Session {
+                    id: session_id.clone(),
+                    title,
+                });
                 l.search_results.invalidate();
                 l.rebind_after_send = None;
                 l.adopt_recovered_for = Some((session_id.clone(), ticket));
@@ -316,10 +306,7 @@ pub(super) fn apply(s: &mut State, result: Result<Reply>, ctx: ReplyContext, tx:
                     .is_some_and(|p| stopped_during_pending.contains_key(&p.id));
             let created_id = session.id.clone();
             if !stopped_in_flight {
-                if !l.sessions.iter().any(|row| row.id == session.id) {
-                    l.sessions.insert(0, session);
-                    l.bump_sessions_revision();
-                }
+                l.insert_created(session);
                 l.search_results.invalidate();
             }
             l.error = Some("sessionList.reload.error");

@@ -241,8 +241,8 @@ pub(super) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         for entry in ui
             .entries
             .iter_mut()
-            // A phone or a browser rereads the full inventory only on open and refresh: each read can page
-            // through the whole project.
+            // Web and mobile handle creations through session activity hints. A full
+            // inventory for every change could page through the whole project.
             .filter(|_| cfg!(not(any(target_arch = "wasm32", mobile))))
         {
             let Some(project) = &entry.project else {

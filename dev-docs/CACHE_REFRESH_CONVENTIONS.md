@@ -270,6 +270,16 @@ leave a conversation mid-history and return. Compare three moments:
 
 ### Loading older sidebar sessions
 
+If a new conversation is missing, compare the [creation event](../crates/codenomad-client/src/stream/catalogue/activity.rs)
+with the [tab receiving it](../packages/rune-app/src/workspace/state/idle_markers/hints.rs).
+For a root in the active folder, the title and directory let the sidebar insert
+one row. The [local reply](../packages/rune-app/src/launcher/reply.rs) can arrive
+on either side of the event. Both use the session ID to avoid a duplicate.
+Hidden tabs, linked folders, forks without a title and overlapping catalogue
+reads use the tab's [scheduled refresh](../packages/rune-app/src/workspace/state/catalogue.rs).
+On web and mobile a complete creation event in an idle, open folder needs no
+project scan. Compare the [creation and rename cases](../packages/rune-app/src/workspace/state/idle_markers/tests/hydration.rs).
+
 In the [paging fixture](../packages/rune-app/src/shell/sidebar/tests/paging_and_shell.rs),
 page two returns HTTP 500. `root-1` stays visible and the client stops
 after one request for that page. Once the server recovers, **Retry** brings

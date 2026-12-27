@@ -342,6 +342,8 @@ pub(super) fn apply_hints_for_source(
         && s.screen
             .launcher()
             .is_some_and(|l| l.authentication_required);
+    #[cfg(target_arch = "wasm32")]
+    let source_auth_blocked = source_auth_blocked || crate::platform::pairing::required(s);
     let server = source.as_ref().and_then(super::authority::attested_backend);
     // Resolutions and moves can arrive after the originating tab has closed or without
     // reaching a parent that only inherited a subproject's pending request.
@@ -411,6 +413,14 @@ pub(super) fn apply_hints_for_source(
             continue;
         };
         let ws_id = ws_id.to_owned();
+        let catalogue_source = source.as_ref().filter(|conn| {
+            !hints.is_empty()
+                && !source_auth_blocked
+                && entry
+                    .binding
+                    .as_ref()
+                    .is_some_and(|b| super::authority::same_backend_authority(b, conn))
+        });
         for hint in hints.iter().filter(|h| h.workspace == ws_id) {
             if same_server
                 && matches!(
@@ -445,23 +455,42 @@ pub(super) fn apply_hints_for_source(
             let known_parent =
                 entry_knows_root(entry, index == active, s, &hint.session).then_some(None);
             match &hint.kind {
+                SessionActivityKind::RootCreated { title, updated } => {
+                    let Some(conn) = catalogue_source else {
+                        continue;
+                    };
+                    // A fork can lack a location and title. Let the existing inventory
+                    // settle linked locations, hidden tabs and overlapping list reads.
+                    if index == active
+                        && is_launcher_source
+                        && let Some(l) = s.screen.launcher_mut()
+                        && let Some(project) = l.project.as_ref().filter(|p| p.id == ws_id)
+                        && let Some(dir) = hint.directory.as_deref()
+                        && codenomad_client::same_server_path(&project.path, dir)
+                        && !title.is_empty()
+                    {
+                        conn.client.record_session_meta(
+                            &ws_id,
+                            [(hint.session.clone(), dir.to_owned(), *updated)],
+                        );
+                        l.listed_sessions.insert(hint.session.clone());
+                        l.insert_created(crate::catalog::Session {
+                            id: hint.session.clone(),
+                            title: title.clone(),
+                        });
+                        if l.is_listing() || entry.catalogue.request.is_some() {
+                            entry.catalogue.schedule(now);
+                        }
+                    } else {
+                        entry.catalogue.schedule(now);
+                    }
+                }
                 SessionActivityKind::ChildCreated {
                     parent_id,
                     title,
                     updated,
                 } => {
-                    #[cfg(target_arch = "wasm32")]
-                    let pairing_blocked = crate::platform::pairing::required(s);
-                    #[cfg(not(target_arch = "wasm32"))]
-                    let pairing_blocked = false;
-                    if !pairing_blocked
-                        && !source_auth_blocked
-                        && let Some(conn) = source.as_ref()
-                        && entry
-                            .binding
-                            .as_ref()
-                            .is_some_and(|b| super::authority::same_backend_authority(b, conn))
-                    {
+                    if let Some(conn) = catalogue_source {
                         conn.client.record_session_children(
                             &ws_id,
                             [codenomad_client::http::ChildSession {
@@ -481,18 +510,7 @@ pub(super) fn apply_hints_for_source(
                     }
                 }
                 SessionActivityKind::Renamed(title) => {
-                    #[cfg(target_arch = "wasm32")]
-                    let pairing_blocked = crate::platform::pairing::required(s);
-                    #[cfg(not(target_arch = "wasm32"))]
-                    let pairing_blocked = false;
-                    if !pairing_blocked
-                        && !source_auth_blocked
-                        && let Some(conn) = source.as_ref()
-                        && entry
-                            .binding
-                            .as_ref()
-                            .is_some_and(|b| super::authority::same_backend_authority(b, conn))
-                    {
+                    if let Some(conn) = catalogue_source {
                         conn.client
                             .rename_session_node(&ws_id, &hint.session, title);
                         if is_launcher_source

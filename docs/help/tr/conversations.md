@@ -7,7 +7,7 @@ Konuşma, bir ajandan bir şey istediğiniz ve çalışmasını takip ettiğiniz
 - Yeni bir konuşma için **Yeni Oturum** seçeneğini seçin. Varsayılan ajanınız ve izinlerinizle başlar.
 - Bir konuşmayı yeniden açmak için **Oturumlar** altından seçin. Liste uzunsa **Oturum ara…** alanını kullanın.
 
-Göremediğiniz bir konuşma başka bir klasöre veya worktree'ye ait olabilir ya da [arşivlenmiş](#archive) olabilir.
+Bu klasörde bir görevin başlattığı veya başka bir cihazdan başlattığınız konuşmalar listede otomatik olarak görünür. Göremediğiniz bir konuşma başka bir klasöre veya worktree'ye ait olabilir ya da [arşivlenmiş](#archive) olabilir.
 
 ## Yazın ve ekleyin {#drafts-attachments}
 
