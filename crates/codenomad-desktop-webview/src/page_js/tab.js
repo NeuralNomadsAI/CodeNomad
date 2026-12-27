@@ -41,9 +41,10 @@
   // In an inline handler, open(url, name, features) can resolve to document.open.
   for (const owner of [window, Document.prototype]) owner.open = new Proxy(owner.open, {
     apply(open, receiver, args) {
-      if (owner !== window && (receiver !== document || args.length < 3))
-        return Reflect.apply(open, receiver, args)
       const [url, name, features] = args
+      // The document overload stringifies null and undefined as names and features.
+      if (owner !== window && (receiver !== document || typeof name !== "string" || typeof features !== "string"))
+        return Reflect.apply(open, receiver, args)
       // Opener and referrer flags alone still request a tab.
       const tab = !features || (typeof features === "string" && features.split(/[,\s]+/)
         .every(flag => !flag || /^(noopener|noreferrer)(=(yes|true|1)?)?$/i.test(flag)))
