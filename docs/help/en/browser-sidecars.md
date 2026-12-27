@@ -35,7 +35,7 @@ In the desktop app, the mobile sizes also make the page see a phone, and switchi
 
 ### Details and limits {#preview-details}
 
-- For a project on another server, `localhost` means that server. Service workers are off there.
+- For a project on another server, `localhost` means that server, even over a forwarded port. Service workers are off there.
 - In the desktop, Android, iPhone and iPad apps, public sites load directly on your device. The address bar follows links to other sites.
 - In the Android, iPhone and iPad apps, a site's sign-in window opens full screen, one at a time, and can reply to the page. Close it to return. Ordinary new-tab links stay in the preview.
 - In the desktop app, previews share sign-ins and site storage across projects and conversations. Signing out of a site in one signs you out in the others.

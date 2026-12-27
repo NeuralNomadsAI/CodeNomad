@@ -35,7 +35,7 @@ Masaüstü uygulamasında mobil boyutlarda sayfa bir telefonda açıldığını 
 
 ### Ayrıntılar ve sınırlar {#preview-details}
 
-- Başka bir sunucudaki proje için `localhost` o sunucu demektir. Orada service worker'lar kapalıdır.
+- Başka bir sunucudaki proje için `localhost`, bağlantı noktası yönlendirilse bile o sunucuyu gösterir. Orada service worker'lar kapalıdır.
 - Bilgisayarda, Android’de, iPhone ve iPad’de herkese açık siteler doğrudan cihazınızda yüklenir. Başka bir siteye geçtiğinizde adres çubuğu güncellenir.
 - Android, iPhone ve iPad’de bir sitenin oturum açma penceresi her seferinde tek olarak tam ekran açılır ve sayfaya yanıt verebilir. Dönmek için kapatın. Yeni sekme isteyen olağan bağlantılar önizlemede kalır.
 - Masaüstü uygulamasında önizlemeler, oturum açmaları ve site depolamasını projeler ve konuşmalar arasında paylaşır. Birinde bir siteden çıkış yapmak diğerlerinde de çıkış yaptırır.

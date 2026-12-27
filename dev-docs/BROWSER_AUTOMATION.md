@@ -92,6 +92,12 @@ forgotten, so `act` and `screenshot` answer `inspect-required`; an
 
 ### Choosing another tab or computer
 
+The preview, the window channel and the browser hold use the same
+[connection identity](../crates/codenomad-client/src/native_browser.rs).
+Check a paired HTTPS server through a loopback port forward: the phone
+alone must advertise its project and accept a page. A saved server uses
+the relay path on its host. The host's own HTTP session stays local.
+
 `tools.codenomad.preview`
 ([`explicit.rs`](../packages/server-rs/src/native_browser/explicit.rs)), served
 over `client-mcp` while a preview can be driven, shows a page elsewhere;
