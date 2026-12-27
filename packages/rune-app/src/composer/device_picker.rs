@@ -31,6 +31,11 @@ pub(crate) fn pasted(
     if !content.files().is_empty() {
         return Some(Ok(path_offers(content.files()).collect()));
     }
+    #[cfg(target_arch = "wasm32")]
+    if attaches_web_files(content) {
+        let files = content.web_files().iter().map(|file| file.js_file());
+        return Some(Ok(platform_picker::handle_offers(files)));
+    }
     if !content.text().trim().is_empty() {
         return None;
     }
@@ -46,12 +51,46 @@ pub(crate) fn pasted(
     })
 }
 
+/// Whether the files a browser hands over are what a paste attaches. It also lists as a file the
+/// bitmap rendering of copied text, or a pasted image itself: `pasted` keeps its rules for those.
+#[cfg(any(target_arch = "wasm32", test))]
+fn attaches_web_files(content: &rune::clipboard::ClipboardContent) -> bool {
+    let files = content.web_files();
+    if files
+        .iter()
+        .any(|file| !file.mime().starts_with("image/") || file.mime() == "image/svg+xml")
+    {
+        return true;
+    }
+    let text = content.text().trim();
+    if text.is_empty() {
+        return files.len() > 1 || files.len() == 1 && content.image().is_none();
+    }
+    // Copied image files can come with their names as text.
+    !files.is_empty()
+        && text
+            .split(['\r', '\n'])
+            .filter(|line| !line.is_empty())
+            .all(|line| files.iter().any(|file| file.name() == line.trim()))
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 pub fn drop_files(s: &mut State, paths: &[std::path::PathBuf]) {
     device::enqueue(s, path_offers(paths));
 }
 
+#[cfg(target_arch = "wasm32")]
+pub fn drop_handles(s: &mut State, files: &[rune::file_dialog::FileHandle]) {
+    let files = files.iter().map(|file| file.js_file());
+    device::enqueue(s, platform_picker::handle_offers(files));
+}
+
 pub fn paste(s: &mut State, content: &rune::clipboard::ClipboardContent) -> bool {
+    // A browser sends a small dropped text file's content along: where no file can be attached,
+    // the field still takes that text.
+    if !content.web_files().is_empty() && !content.text().is_empty() && !device::available(s) {
+        return false;
+    }
     match pasted(content) {
         None => return false,
         Some(Ok(offers)) => device::enqueue(s, offers),
@@ -204,6 +243,41 @@ mod tests {
         finish_choose::<()>(&mut s, &scope, &second_owner, Ok(None));
         assert!(!s.composer.device.choosing);
         assert!(!s.composer.device.busy());
+    }
+
+    #[test]
+    fn browser_files_attach_without_replacing_copied_text() {
+        use rune::clipboard::{ClipboardContent, ClipboardImage, WebFile};
+
+        let content = |text: &str, files: &[(&str, &str)]| {
+            let files = files.iter().enumerate().map(|(id, (name, mime))| {
+                WebFile::new(id as u32, (*name).into(), (*mime).into(), 1)
+            });
+            ClipboardContent::from(text).with_web_files(files.collect())
+        };
+        let png: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x01\0\0\0\x01";
+        let image = ClipboardImage::from_png(png).unwrap();
+        let bitmap = ("image.png", "image/png");
+        let text_file = ("notes.txt", "text/plain");
+
+        // A dropped text file comes with its content, copied image files with their names.
+        assert!(attaches_web_files(&content("hello", &[text_file])));
+        assert!(attaches_web_files(&content(
+            "",
+            &[("a.pdf", "application/pdf")]
+        )));
+        assert!(attaches_web_files(&content("", &[bitmap, bitmap])));
+        assert!(attaches_web_files(&content(
+            "a.png\rb.png",
+            &[("a.png", "image/png"), ("b.png", "image/png")],
+        )));
+        // Rich text with its rendering and a lone decoded image keep the text and image rules.
+        let rich = content("Cell A\tCell B", &[bitmap]).with_image(image.clone());
+        assert!(!attaches_web_files(&rich));
+        assert!(!attaches_web_files(
+            &content("", &[bitmap]).with_image(image)
+        ));
+        assert!(!attaches_web_files(&content("hello", &[])));
     }
 
     #[test]

@@ -241,6 +241,14 @@ pub(super) fn drop_paths(s: &mut State, paths: &[std::path::PathBuf]) {
     }
 }
 
+#[cfg(target_arch = "wasm32")]
+pub(super) fn drop_handles(s: &mut State, files: &[rune::file_dialog::FileHandle]) {
+    if let Some(thread) = open_thread_id(s) {
+        let files = files.iter().map(|file| file.js_file());
+        add(s, &thread, platform::device_picker::handle_offers(files));
+    }
+}
+
 /// Opens the device's file picker for the open thread.
 fn choose(s: &mut State, tx: &mut Tx) {
     let Some(thread) = open_thread_id(s) else {

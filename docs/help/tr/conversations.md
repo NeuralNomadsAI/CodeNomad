@@ -13,7 +13,7 @@ Bu klasörde bir görevin başlattığı veya başka bir cihazdan başlattığı
 
 Mesaj alanına yazın ve göndermek için Enter'a basın. Yeni satır için Shift+Enter kullanın. Konuşma değiştirdiğinizde taslağınız kendi konuşmasında kalır.
 
-- **Bu cihazdaki dosya ve görseller**: yapıştırın, sürükleyip bırakın veya **Diğer eylemler → Dosya ekle…** seçeneğini seçin. En fazla 10 dosya ve toplam 20 MiB.
+- **Bu cihazdaki dosya ve görseller**: yapıştırın, mesaj alanına sürükleyip bırakın (tarayıcıda da) veya **Diğer eylemler → Dosya ekle…** seçeneğini seçin. En fazla 10 dosya ve toplam 20 MiB.
 - **Projenin dosyaları**: `@` ve adın bir kısmını yazın. Yalnızca belirli satırları eklemek için `#10-25` ekleyin.
 - **Ajan veya beceri**: `@` ve adını yazın.
 - **Bir mesajın parçası**: metni seçin, sağ tıklayın ve **Alıntı olarak ekle** ya da **Kod olarak ekle** seçeneğini seçin.

@@ -82,6 +82,30 @@ pub async fn read(source: &Source, limit: usize, max_file: usize) -> Result<Arc<
 #[cfg(target_arch = "wasm32")]
 use wasm_bindgen::{JsCast, closure::Closure};
 
+/// The offer of a browser `File`.
+#[cfg(target_arch = "wasm32")]
+fn file_offer(source: web_sys::File) -> Offer {
+    let mime = source.type_();
+    Offer {
+        name: source.name(),
+        mime: if mime.is_empty() {
+            "application/octet-stream".into()
+        } else {
+            mime
+        },
+        source: Source::File(source),
+    }
+}
+
+/// The offers of pasted or dropped files, from the `File` behind each of Rune's handles.
+#[cfg(target_arch = "wasm32")]
+pub fn handle_offers(files: impl Iterator<Item = Option<wasm_bindgen::JsValue>>) -> Vec<Offer> {
+    files
+        .filter_map(|file| file?.dyn_into::<web_sys::File>().ok())
+        .map(file_offer)
+        .collect()
+}
+
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
@@ -150,18 +174,7 @@ impl Choice {
                         (0..files.length().min((max_files + 1) as u32))
                             .filter_map(move |index| files.get(index))
                     })
-                    .map(|source| {
-                        let mime = source.type_();
-                        Offer {
-                            name: source.name(),
-                            mime: if mime.is_empty() {
-                                "application/octet-stream".into()
-                            } else {
-                                mime
-                            },
-                            source: Source::File(source),
-                        }
-                    })
+                    .map(file_offer)
                     .collect();
                 if out.try_send(offers).is_ok() {
                     wake();
