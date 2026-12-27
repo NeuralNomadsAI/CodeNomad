@@ -267,9 +267,11 @@ checks each field.
 
 A [passage selected in the conversation](../packages/rune-app/src/launcher/session_switch_ux_tests/reattach_selection.rs)
 stays too, and its commands read it when picked: an undone or deleted message is
-never copied. While the conversation is changing, Rune leaves the undrawn lines
-of a long diff out of the selection: the text read when the menu opened is used
-then, if its messages are all still there. With a turn undone, the transcript is
+never copied. While the conversation is changing, Rune can omit undrawn lines
+of a long diff. For a truncated selection, the [context menu](../packages/rune-app/src/chat/selection.rs)
+uses the text captured when it opened only if all messages visible then still
+appear together in the same order. The touch bar skips the action.
+With a turn undone, the transcript is
 hidden until the undo point is read again, which drops the selection.
 
 On the sign-in screen Direct closes. Replies being written stay in memory under
