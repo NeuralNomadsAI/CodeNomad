@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.app.Activity
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.os.Message
@@ -15,7 +16,9 @@ import android.webkit.GeolocationPermissions
 import android.webkit.JsPromptResult
 import android.webkit.JsResult
 import android.webkit.PermissionRequest
+import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
+import android.webkit.WebChromeClient.FileChooserParams
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
@@ -52,6 +55,7 @@ internal class WebViewHost(
         setBackgroundColor(Color.TRANSPARENT)
     }
 
+    val fileChooser = PreviewFileChooser(activity)
     private var webView: WebView? = null
     private var activeGeneration: Long = 0L
     private var activeRestricted: Boolean = true
@@ -505,6 +509,19 @@ internal class WebViewHost(
                 return true
             }
 
+            override fun onShowFileChooser(
+                w: WebView?,
+                filePathCallback: ValueCallback<Array<Uri>>?,
+                fileChooserParams: FileChooserParams?,
+            ): Boolean {
+                if (destroyed || generation != activeGeneration ||
+                    filePathCallback == null || fileChooserParams == null
+                ) {
+                    return false
+                }
+                return fileChooser.show(filePathCallback, fileChooserParams)
+            }
+
             override fun onPermissionRequest(request: PermissionRequest?) {
                 request?.deny()
             }
@@ -641,6 +658,7 @@ internal class WebViewHost(
         currentOrigin = null
         loadFailed = false
         clearSeededSidecarCookiesLocked()
+        fileChooser.cancel()
         val current = webView
         webView = null
         if (current != null) {
