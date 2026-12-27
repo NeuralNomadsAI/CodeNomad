@@ -384,9 +384,16 @@ The phone's server, reached over HTTPS, counts as another computer's
 (`needs_backend_proxy` in `packages/rune-app/src/preview/mod.rs`). Its gate
 admits a paired device's hold as `BrowserHoldCaller { local: false }`
 (`packages/server-rs/src/auth/remote/gate.rs`), with
-`X-CodeNomad-Preview-Channel: 1`. A phone attaches no window to developer
-automation: `codenomad.inspect` does not reach it, and `codenomad.preview` lists
-it only while it holds the conversation.
+`X-CodeNomad-Preview-Channel: 1`.
+
+A phone also attaches its window to the
+[developer channel](../packages/rune-app/src/platform/automation/http_channel.rs)
+of each server it connects to, to answer `preview.targets` and `preview.hold`
+only: `codenomad.preview` lists its tabs and opens a page there whatever
+conversation it shows, and a standalone server with only a phone attached gets
+the preview tools. Its `developer.targets` names no window, so
+`codenomad.inspect` never reaches it. Its name is Android's device name or
+`UIDevice.name`, which iOS reduces to the model.
 
 ### Rune embedded-view contract
 

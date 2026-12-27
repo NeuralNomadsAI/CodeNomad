@@ -17,6 +17,9 @@ pub(crate) mod diagnostics;
 mod file_copy;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use file_copy::{FileCopy, fetch_copy};
+#[cfg(target_os = "ios")]
+#[allow(unsafe_code)]
+pub(crate) mod ios_device_name;
 #[cfg(any(target_os = "ios", test))]
 #[cfg_attr(target_os = "ios", allow(unsafe_code))]
 pub(crate) mod ios_qr_scan;

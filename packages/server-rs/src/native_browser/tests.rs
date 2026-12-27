@@ -1,6 +1,7 @@
 use super::*;
 use tokio::sync::mpsc;
 
+mod devices;
 mod holds_and_attachment;
 mod tab_contract;
 mod targets;

@@ -1,13 +1,10 @@
 //! Browser leases for connected project tabs, including their background conversations.
-// `developer.targets` and `open` are desktop automation.
-#[cfg(not(mobile))]
 mod discover;
 mod lease;
 mod reconcile;
 #[cfg(test)]
 mod tests;
 
-#[cfg(not(mobile))]
 pub(crate) use discover::automation_hooks;
 pub(super) use reconcile::docked_target;
 pub(crate) use reconcile::sync;

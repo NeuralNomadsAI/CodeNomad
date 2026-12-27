@@ -242,6 +242,10 @@ fn a_direct_https_server_is_held_like_another_computer() {
     assert_eq!(ui.browser_projects(&remote).count(), 1);
     // A loopback address is only ever held for the local host or behind its relay.
     assert!(target(&phone("http://127.0.0.1:9/")).is_none());
+    // As any computer, it lists its tab and takes an agent's request there.
+    let mut remote = remote;
+    assert_eq!(tabs(&remote, "ses_other", &["ws-1"]).len(), 1);
+    assert!(ask(&mut remote, "ses_other", "tab-0", "ws-1"));
 }
 
 /// The docked binding serving the first tab's page of `session`.

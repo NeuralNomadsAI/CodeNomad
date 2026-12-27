@@ -32,22 +32,12 @@ pub(super) fn serve_retry_delay(consecutive_errors: u32) -> Duration {
         .min(SERVE_RETRY_MAX)
 }
 
-/// The window and computer a lease names, as `developer.targets` does.
-#[cfg(not(mobile))]
+/// The window and computer a lease names, as `preview.targets` does.
 fn holder() -> (Option<String>, Option<&'static str>) {
     (
         platform::automation::window_instance(),
         Some(platform::automation::http_channel::this_computer()),
     )
-}
-
-/// A phone has one window, without a name.
-#[cfg(mobile)]
-fn holder() -> (Option<String>, Option<&'static str>) {
-    // Android asks a child process for the device's name.
-    static NAME: std::sync::LazyLock<Option<String>> =
-        std::sync::LazyLock::new(codenomad_client::pairing::native_device_name);
-    (None, NAME.as_deref())
 }
 
 impl ViewHold {
@@ -158,7 +148,7 @@ pub(super) async fn maintain(
     let mut consecutive_errors: u32 = 0;
     loop {
         let (idle, has_preview) = *status.borrow_and_update();
-        // The same window as `developer.targets` names, so that a target matches its holds.
+        // The same window as `preview.targets` names, so that a target matches its holds.
         let (window, computer) = holder();
         let window = window.as_deref();
         let renewal = hold_native_browser(backend, id, idle, has_preview, window, computer, tab);

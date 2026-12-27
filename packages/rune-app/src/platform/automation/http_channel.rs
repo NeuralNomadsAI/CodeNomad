@@ -1,5 +1,6 @@
-//! Long-poll bridge for `developer.*` automation (`/api/native-developer/channel`): this PC's
-//! detached desktop server, and every other computer's server the window is connected to.
+//! Long-poll bridge for `developer.*` and `preview.*` requests (`/api/native-developer/channel`):
+//! this PC's detached desktop server, and every other computer's server the window is connected
+//! to. A phone has only the latter.
 
 use std::{
     sync::{
@@ -12,11 +13,11 @@ use std::{
 
 use codenomad_client::{
     http::{is_loopback_http_url, random_uuid_v4},
-    native_developer::{
-        answer_developer_request, detach_developer_window, next_developer_request, report_download,
-    },
-    pairing::computer_name,
-    settings::server_admin::INSTALL_TIMEOUT,
+    native_developer::{answer_developer_request, detach_developer_window, next_developer_request},
+};
+#[cfg(not(mobile))]
+use codenomad_client::{
+    native_developer::report_download, settings::server_admin::INSTALL_TIMEOUT,
 };
 use serde_json::Value;
 use tokio::sync::watch;
@@ -44,7 +45,14 @@ struct Attachment {
 impl Attachment {
     fn start(backend: Backend, remote: bool, identity: Arc<HostIdentity>) -> Self {
         let (stop, stopped) = watch::channel(false);
-        platform::spawn(run_loop(backend.clone(), remote, identity.clone(), stopped));
+        // Named on the caller's thread: UIKit answers the main one.
+        let computer = remote.then(this_computer);
+        platform::spawn(run_loop(
+            backend.clone(),
+            computer,
+            identity.clone(),
+            stopped,
+        ));
         Self {
             backend,
             remote,
@@ -76,7 +84,22 @@ fn remote_identity() -> Arc<HostIdentity> {
 
 pub(crate) fn this_computer() -> &'static str {
     static NAME: OnceLock<String> = OnceLock::new();
-    NAME.get_or_init(|| computer_name().unwrap_or_else(|| "unnamed computer".into()))
+    NAME.get_or_init(device_name)
+}
+
+#[cfg(not(mobile))]
+fn device_name() -> String {
+    codenomad_client::pairing::computer_name().unwrap_or_else(|| "unnamed computer".into())
+}
+
+#[cfg(target_os = "android")]
+fn device_name() -> String {
+    codenomad_client::pairing::native_device_name().unwrap_or_else(|| "Android".into())
+}
+
+#[cfg(target_os = "ios")]
+fn device_name() -> String {
+    platform::ios_device_name::name().unwrap_or_else(|| "iOS".into())
 }
 
 fn same_server(a: &Backend, b: &Backend) -> bool {
@@ -86,6 +109,7 @@ fn same_server(a: &Backend, b: &Backend) -> bool {
 
 /// Attaches the desktop windows' automation to this PC's detached `codenomad-rs` server. Replaces
 /// the previous session without a `DELETE`, so proactive renewal stays seamlessly attached.
+#[cfg(not(mobile))]
 pub(crate) fn attach(url: String, cookie_name: &str, session_id: &str, identity: HostIdentity) {
     let Ok(backend) = Backend::connect_with_session_cookie(&url, cookie_name, session_id) else {
         return;
@@ -99,7 +123,6 @@ pub(crate) fn attach(url: String, cookie_name: &str, session_id: &str, identity:
 
 /// Follows the window's connections to other computers' servers: the selected one, its home one and
 /// those of its project tabs. An unreachable server stays attached; one that needs a sign-in does not.
-#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 pub(crate) fn sync(s: &State) {
     if global().active_window().is_none() {
         return;
@@ -240,14 +263,14 @@ async fn race_stop<F: std::future::Future>(
 
 async fn run_loop(
     backend: Backend,
-    remote: bool,
+    computer: Option<&'static str>,
     identity: Arc<HostIdentity>,
     mut stop_rx: watch::Receiver<bool>,
 ) {
     let runtime_handle = tokio::runtime::Handle::current();
     let active = Arc::new(AtomicUsize::new(0));
     let mut backoff = RETRY;
-    let computer = remote.then(this_computer);
+    let remote = computer.is_some();
     let desktop_update = !remote && platform::updater::in_place_ready();
     loop {
         // Replaced: the last poll's command has started and the successor receives the next ones.
@@ -297,6 +320,7 @@ async fn run_loop(
         };
         let params = payload["params"].clone();
         let worker_backend = backend.clone();
+        #[cfg(not(mobile))]
         if desktop_update && method == "desktop.update" {
             platform::spawn(async move {
                 let _permit = permit;
@@ -380,6 +404,7 @@ fn current_backend(backend: &Backend) -> Backend {
         .map_or_else(|| backend.clone(), |window| window.backend.clone())
 }
 
+#[cfg(not(mobile))]
 async fn renew_download(backend: &Backend, id: &str, deadline: Instant) -> Instant {
     let sent = Instant::now();
     match report_download(&current_backend(backend), id, REFUSAL_TIMEOUT).await {

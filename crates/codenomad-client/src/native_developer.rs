@@ -1,4 +1,4 @@
-//! A desktop window answering the `developer.*` automation requests of a server it is connected to.
+//! An application window answering the `developer.*` and `preview.*` requests of a server it is connected to.
 use std::time::Duration;
 
 use serde_json::{Value, json};
