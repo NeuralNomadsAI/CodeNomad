@@ -1,4 +1,4 @@
-//! Win32 floating host windows for direct WebView2 site popups and agent-opened child views.
+//! Win32 floating host windows for WebView2 site popups and agent-opened child views.
 use super::{Inner, PlatformWebView, lifecycle, mobile};
 use crate::{Bounds, PendingOps, ViewKind, Wake, WebViewError, extract_origin};
 use std::{
@@ -330,13 +330,14 @@ fn new_popup_inner(
     environment: ICoreWebView2Environment,
     owner_hwnd: isize,
     origin: Option<String>,
+    restricted: bool,
     pending: PendingOps,
     disposed: Rc<Cell<bool>>,
     wake: Wake,
 ) -> Rc<RefCell<Inner>> {
     Rc::new(RefCell::new(Inner {
         kind: ViewKind::WebPreview,
-        restricted: false,
+        restricted,
         disposed,
         allow_next_offline_load: false,
         controller: None,
@@ -364,18 +365,21 @@ pub(super) fn requested(
     parent_inner: &Rc<RefCell<Inner>>,
     args: ICoreWebView2NewWindowRequestedEventArgs,
 ) {
-    let Some((env, owner_hwnd, wake, origin)) = parent_inner.try_borrow().ok().and_then(|g| {
-        if g.is_disposed()
-            || g.kind != ViewKind::WebPreview
-            || g.restricted
-            || g.allowed_sidecar_scope.is_some()
-            || g.popups.len() >= MAX_QUEUED_POPUPS
-        {
-            return None;
-        }
-        let env = g.environment.clone()?;
-        Some((env, g.owner_hwnd, g.wake.clone(), g.current_origin.clone()))
-    }) else {
+    let Some((env, owner_hwnd, wake, origin, restricted)) =
+        parent_inner.try_borrow().ok().and_then(|g| {
+            if g.is_disposed() || !g.site_popups() || g.popups.len() >= MAX_QUEUED_POPUPS {
+                return None;
+            }
+            let env = g.environment.clone()?;
+            Some((
+                env,
+                g.owner_hwnd,
+                g.wake.clone(),
+                g.current_origin.clone(),
+                g.restricted,
+            ))
+        })
+    else {
         return;
     };
 
@@ -417,6 +421,7 @@ pub(super) fn requested(
         env.clone(),
         owner_hwnd,
         origin,
+        restricted,
         PendingOps::default(),
         Rc::clone(&child_disposed),
         wake.clone(),
@@ -447,24 +452,15 @@ pub(super) fn requested(
     let parent_weak = Rc::downgrade(parent_inner);
     let child_mobile: Rc<RefCell<mobile::Mobile>> = Rc::default();
     let cb_inner = Rc::clone(&child_inner);
-    let cb_disposed = Rc::clone(&child_disposed);
     let cb_mobile = Rc::clone(&child_mobile);
     let cb_window = Rc::clone(&window);
     let cb_deferral = deferral.clone();
     let cb_args = args.clone();
     let handler =
         CreateCoreWebView2ControllerCompletedHandler::create(Box::new(move |hr, controller| {
-            let Some(parent) = parent_weak.upgrade() else {
-                cb_window.close();
-                if let Some(controller) = controller {
-                    lifecycle::close_controller(controller);
-                }
-                let _ = unsafe { cb_deferral.Complete() };
-                return Ok(());
-            };
-            let parent_live = parent
-                .try_borrow()
-                .is_ok_and(|g| !g.is_disposed() && g.popups.len() < MAX_QUEUED_POPUPS);
+            let parent_live = parent_weak
+                .upgrade()
+                .is_some_and(|p| p.try_borrow().is_ok_and(|g| !g.is_disposed()));
             if !parent_live || cb_window.is_closed() {
                 cb_window.close();
                 if let Some(controller) = controller {
@@ -482,38 +478,41 @@ pub(super) fn requested(
             };
             install_popup_hooks(&child_webview, &cb_window);
             // SAFETY: `cb_args`, `child_webview`, and `cb_deferral` are live STA COM pointers.
-            let _ = unsafe { cb_args.SetNewWindow(&child_webview) };
+            if cb_window.is_closed() || unsafe { cb_args.SetNewWindow(&child_webview) }.is_err() {
+                cb_window.close();
+                let _ = unsafe { cb_deferral.Complete() };
+                return Ok(());
+            }
             let _ = unsafe { cb_args.SetHandled(true) };
             let _ = unsafe { cb_deferral.Complete() };
-
-            let mut pending = Some(PlatformWebView {
-                popup: Some(cb_window),
-                inner: cb_inner,
-                disposed: cb_disposed,
-                mobile: cb_mobile,
-                comment_world: Rc::default(),
-            });
-            let wake_parent = parent.try_borrow_mut().ok().and_then(|mut g| {
-                if !g.is_disposed() && g.popups.len() < MAX_QUEUED_POPUPS {
-                    if let Some(view) = pending.take() {
-                        g.popups.push(view);
-                        return Some(g.wake.clone());
-                    }
-                }
-                None
-            });
-            drop(pending);
-            if let Some(wake) = wake_parent {
-                wake();
-            }
             Ok(())
         }));
 
+    // Give the opener ownership before starting asynchronous creation. Closing
+    // the preview or changing its grant can then close even an unready child.
+    let child = PlatformWebView {
+        popup: Some(window.clone()),
+        inner: child_inner,
+        disposed: child_disposed,
+        mobile: child_mobile,
+        comment_world: Rc::default(),
+    };
+    if let Ok(mut parent) = parent_inner.try_borrow_mut()
+        && !parent.is_disposed()
+        && parent.popups.len() < MAX_QUEUED_POPUPS
+    {
+        parent.popups.push(child);
+    } else {
+        let _ = unsafe { deferral.Complete() };
+        return;
+    }
+    let handler = super::tab::with_links(handler);
     // SAFETY: `env` and `popup_hwnd` are live on the UI STA thread; no RefCell borrow held.
     if unsafe { env.CreateCoreWebView2Controller(popup_hwnd, &handler) }.is_err() {
         window.close();
         let _ = unsafe { deferral.Complete() };
     }
+    wake();
 }
 
 /// Agent-initiated independent floating child window (no `window.opener` link).
@@ -526,11 +525,7 @@ pub(super) fn open(
         .try_borrow()
         .ok()
         .and_then(|g| {
-            if g.is_disposed()
-                || g.kind != ViewKind::WebPreview
-                || g.restricted
-                || g.allowed_sidecar_scope.is_some()
-            {
+            if g.is_disposed() || g.restricted || !g.site_popups() {
                 return None;
             }
             let env = g.environment.clone()?;
@@ -545,6 +540,7 @@ pub(super) fn open(
         env.clone(),
         owner_hwnd,
         extract_origin(url),
+        false,
         pending,
         Rc::clone(&child_disposed),
         wake.clone(),
@@ -587,6 +583,7 @@ pub(super) fn open(
             }
             Ok(())
         }));
+    let handler = super::tab::with_links(handler);
     // SAFETY: `env` and `popup_hwnd` are live on the UI STA thread; no RefCell borrow held.
     if unsafe { env.CreateCoreWebView2Controller(popup_hwnd, &handler) }.is_err() {
         window.close();

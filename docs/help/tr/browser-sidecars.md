@@ -52,7 +52,7 @@ Bir ajandan uygulamanızı test etmesini isteyin, örneğin: "http://localhost:3
 
 - Eklenen dosyalar OpenCode'u çalıştıran bilgisayardan gelir: en fazla 8 dosya ve toplam 5 MiB; onları okuma izni gerekir.
 - Windows, gizli bir önizlemede bir eylemi reddederse önizlemeyi gösterip yeniden isteyin.
-- Masaüstünde, bir sitenin açılır pencereleri ve ajanın açtığı ek sayfalar, konuşma başına en fazla sekiz olmak üzere kendi pencerelerini alır. Uzak önizlemeler ve SideCar'lar tek görünümde kalır.
+- Masaüstünde sitenin açılır pencereleri ve ajanın açtığı ek sayfalar ayrı pencerelerde gösterilir. Her konuşmada en fazla sekiz pencere açılabilir. Windows’ta site, uzak önizlemede de oturum açma penceresi açabilir. Ajan ana sayfada kalır. SideCar’lar tek görünümde kalır.
 - Ajan, son mesajınızın geldiği sekmenin önizlemesini kullanır. Yoksa önünüzdekini, sonra zaten kullandığını, sonra da CodeNomad'i çalıştıran bilgisayardakini tercih eder.
 
 ## SideCar kaydedin {#register-sidecar}
