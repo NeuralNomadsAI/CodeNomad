@@ -41,6 +41,9 @@ Revealing an idle page needs a wake for confirmation since it keeps the document
 On Android count full navigations in `onPageStarted`. The URL policy callback
 can miss a load by the app, a POST or a history move. Check Back and Forward
 after an agent opens a page: both the address and the command reply must change.
+After a scripted form submission, Android's toolbar can skip the form in both
+directions. The agent uses `copyBackForwardList()` and `history.go()` to visit
+the adjacent entry. Verify Back gets the form without resubmitting the POST.
 
 ## Integration and shared bridge
 

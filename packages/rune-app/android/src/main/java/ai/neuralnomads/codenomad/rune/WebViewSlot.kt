@@ -99,7 +99,4 @@ internal object WebViewPageOps {
         }
         return entries.toString()
     }
-
-    fun traverse(view: WebView, steps: Int): Boolean =
-        view.canGoBackOrForward(steps).also { if (it) view.goBackOrForward(steps) }
 }

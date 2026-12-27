@@ -152,6 +152,11 @@ impl Document {
         }
     }
 
+    pub(in super::super) fn set_history_neighbours(&mut self, back: bool, forward: bool) {
+        self.history.back = back;
+        self.history.forward = forward;
+    }
+
     pub(in super::super) fn observe(&mut self, event: &WebViewEvent) {
         match event {
             WebViewEvent::Ready => self.ready = true,
@@ -209,8 +214,7 @@ impl Document {
                 can_go_forward,
             } => {
                 self.history.changes += 1;
-                self.history.back = *can_go_back;
-                self.history.forward = *can_go_forward;
+                self.set_history_neighbours(*can_go_back, *can_go_forward);
             }
             _ => {}
         }

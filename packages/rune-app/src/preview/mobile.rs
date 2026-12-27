@@ -49,6 +49,16 @@ impl EmbeddedHostOwner for PlatformHost {
 
     fn on_event(&mut self, event: &WebViewEvent) {
         self.document.observe(event);
+        // Keep the WebView's gesture-aware history flags for the toolbar.
+        #[cfg(target_os = "android")]
+        if matches!(
+            event,
+            WebViewEvent::HistoryChanged { .. } | WebViewEvent::NavigationCompleted { .. }
+        ) && let Some((back, forward)) =
+            self.webview().and_then(EmbeddedWebView::history_neighbours)
+        {
+            self.document.set_history_neighbours(back, forward);
+        }
     }
 
     fn hide_host(&mut self) {

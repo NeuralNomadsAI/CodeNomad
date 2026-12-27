@@ -333,14 +333,6 @@ internal class WebViewHost(
         }
     }
 
-    /** Answers on the UI thread only, where Rune calls from. */
-    @Suppress("unused")
-    fun traverseHistory(generation: Long, steps: Int): Boolean {
-        if (Looper.myLooper() != Looper.getMainLooper()) return false
-        val view = live(generation)?.view ?: return false
-        return WebViewPageOps.traverse(view, steps)
-    }
-
     private fun live(generation: Long): WebViewSlot? =
         if (destroyed) null else slots[generation]
 

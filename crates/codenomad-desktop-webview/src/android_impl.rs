@@ -43,7 +43,6 @@ struct JniHost {
     evaluate: jmethodID,
     screenshot: jmethodID,
     history: jmethodID,
-    traverse_history: jmethodID,
     set_popup_origin: jmethodID,
 }
 
