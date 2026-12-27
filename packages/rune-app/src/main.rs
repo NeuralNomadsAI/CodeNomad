@@ -647,6 +647,8 @@ fn poll_window(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     platform::automation::http_channel::sync(s);
     #[cfg(not(target_arch = "wasm32"))]
     sync_wake_lock(s);
+    let on_call = s.on_voice_call();
+    s.wake_lock.sync_call_display(on_call, tx);
     #[cfg(all(not(target_arch = "wasm32"), not(mobile)))]
     {
         let focus = should_focus_existing(s);

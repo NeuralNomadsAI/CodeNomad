@@ -49,7 +49,7 @@ La llamada necesita **Gemini Live** u **OpenAI Realtime**, [configurados en Voz]
 ### Detalles y límites {#voice-call-details}
 
 - La llamada termina tras dos minutos sin voz. Empezar otra conversación de voz la termina.
-- En la aplicación de Android, la pantalla permanece encendida. Bloquear el teléfono o cambiar de aplicación pausa la llamada.
+- Mientras CodeNomad está en pantalla, una llamada la mantiene encendida (un navegador puede negarse). En la aplicación para iPhone y iPad, la llamada sigue con la pantalla bloqueada. En la aplicación de Android, bloquear el teléfono o cambiar de aplicación pausa la llamada.
 - Google u OpenAI reciben tu audio, tus hilos directos y sus mensajes, y los títulos, carpetas, estados, últimas respuestas y errores recientes de tus conversaciones. La aplicación te pide antes tu consentimiento, y puede que se te cobre en tu cuenta.
 
 ## Responder desde Telegram, Discord o Slack {#chat-apps}
