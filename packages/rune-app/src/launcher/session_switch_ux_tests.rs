@@ -277,9 +277,13 @@ async fn ux_fixture(
                         if gates.down.load(std::sync::atomic::Ordering::SeqCst) {
                             return;
                         }
-                        request
-                            .send_open("", format!("data: {frame}\n\n").as_bytes())
-                            .await;
+                        // A list is several frames in one write.
+                        let frames = frame
+                            .as_array()
+                            .map_or(std::slice::from_ref(&frame), Vec::as_slice);
+                        let body: String =
+                            frames.iter().map(|f| format!("data: {f}\n\n")).collect();
+                        request.send_open("", body.as_bytes()).await;
                     }
                     return;
                 }
@@ -606,7 +610,7 @@ async fn ux_fixture(
                         _ => None,
                     };
                     let value = if let Some(rows) = source {
-                        let tail: Vec<_> = (gates.reply.row(id).into_iter())
+                        let tail: Vec<_> = (gates.reply.tail_row(id).into_iter())
                             .chain(rows.iter().rev().cloned())
                             .take(limit)
                             .collect();

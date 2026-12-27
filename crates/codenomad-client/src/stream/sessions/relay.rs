@@ -354,7 +354,7 @@ pub(in crate::stream) async fn relay(
             state.bump_history_revision();
         }
         // Before queuing it, or the reader could take it and still sit out the wait. A read which
-        // starts in between is stamped with this version and is not sent again.
+        // starts in between is stamped with this version: it is not sent again if it caught up.
         if native["type"] == "server.connected" {
             state.greeted();
         }

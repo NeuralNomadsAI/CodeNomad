@@ -107,7 +107,7 @@ impl Reader {
             }
         };
         let resident = &self.resident;
-        let missed_events = *connection_lost;
+        let missed_events = self.caught_up.is_none();
         let snapshot = async {
             let (mut page, errors) = snapshot.await?;
             // Rows followed without a gap keep their own text through the merge below.
@@ -278,6 +278,7 @@ impl Reader {
         dedup::retain_unclosed_owed_text(&mut self.owed, &page.rows);
         self.fence = stamp;
         *connection_lost = false;
+        self.caught_up.get_or_insert(stamp);
         self.read_retries = 0;
         self.unreadable = false;
         self.initial = false;
