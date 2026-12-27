@@ -191,11 +191,13 @@ not the connection: `proxied` is false once the page's origin is confirmed publi
 and true again when the relay serves the view, as after Back or a redirect.
 
 A confirmed page has the `evaluate` and, on Windows, child windows of a local one.
-Each child window carries the same guard and confirms its own links; an unconfirmed
-address keeps it out of the agent's list. A window loads on the computer showing
-it, so `popup` and `navigate` on a child refuse an address that computer does not
-resolve as public. The agent opens the server's addresses with `navigate` on the
-main page. Back on a relayed page, those child windows close.
+A child window loads on the computer showing the page, so `tabs.open`
+([`actions.rs`](../packages/server-rs/src/native_browser/tab/actions.rs)) sends an
+address the server does not resolve as public to the main page, through the relay.
+Each child window carries the guard of the window that opened it and confirms its
+own links; an unconfirmed address keeps it out of the agent's list. A window that a
+relayed or unconfirmed page opened stays the user's for its whole life: the agent
+never lists or drives it. Back on a relayed page, the other child windows close.
 
 A saved server's SideCars use the same transport. Recent tabs and the active remote SideCar refresh the server's list through the relay five seconds after each read (`packages/rune-app/src/launcher/remote_sidecars.rs`). Settings manages the selected server's registrations and refreshes the list on resubscription (`packages/rune-app/src/settings/sidecars/target.rs`). Each tab binds to its connection for the run (`Entry::remote_sidecar`; the tab saves as blank). Activation resolves the registration afresh before requesting a capability for the server's own loopback address (`SideCarPreview::remote_target`, under `/sidecars/<id>/` in preserve mode). Endpoint changes replace the capability; a confirmed removal closes the tab. A failed refresh keeps the last successful list.
 
@@ -494,7 +496,8 @@ page's `tabID` from `tabs.list({})`. Which actions keep this form alive?
    [`dispatch.rs`](../packages/rune-app/src/preview/native_browser_bridge/dispatch.rs)
    into an independent child sharing the preview store without an opener link;
    `focus` (default `true`) controls activation and `focusedTabID` only. Proxied
-   pages, and restricted WebKit previews, navigate the primary view in place. Use the returned
+   pages, restricted WebKit previews and a remote project's
+   [own addresses](#pages-loaded-by-another-computer) navigate the primary view in place. Use the returned
    child `tabID` for `snapshot` or `navigate`, then the original `tabID`
    to check the form. Focus alone never selects a command target.
 4. **Detach, re-dock and close.**

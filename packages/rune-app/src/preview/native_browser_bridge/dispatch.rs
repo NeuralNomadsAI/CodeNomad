@@ -318,16 +318,19 @@ fn describe(host: &PlatformHost) -> serde_json::Value {
     let url: String = doc.url.chars().take(16_384).collect();
     json!({"available":true, "target":doc.witness(), "registration":doc.registration,
         "loading":doc.loading, "url":url, "title":title, "canGoBack":doc.history.back, "canGoForward":doc.history.forward,
-        "fileUpload":cfg!(target_os = "windows"), "proxied":doc.is_proxied()})
+        "fileUpload":cfg!(target_os = "windows"), "remote":doc.site.is_some(), "proxied":doc.is_proxied()})
 }
 
-pub(super) const CHILD_ADDRESS: &str =
-    "A child window opens public sites only here. Use navigate on the main page for this address.";
-
-/// A child window loads on this computer, where an address of the server's leads elsewhere.
-/// `public` is this computer's own answer, added before the request reached the window.
-fn leads_elsewhere(backend: &crate::backend::Backend, params: &serde_json::Value) -> bool {
-    backend.client.relayed() && params["public"] != true
+/// A child window the agent may list.
+pub(super) fn listed(doc: &Document) -> bool {
+    doc.ready
+        && !doc.user_only
+        && !doc.off_site
+        && !doc.is_proxied()
+        && !doc.registration.is_empty()
+        && (doc.url.is_empty()
+            || doc.url.eq_ignore_ascii_case("about:blank")
+            || previews::is_allowed_url(&doc.url))
 }
 
 pub(super) fn dispatch(s: &mut State, tx: &mut Tx, bridge: &mut Bridge, request: Request) -> bool {
@@ -363,16 +366,7 @@ pub(super) fn dispatch(s: &mut State, tx: &mut Tx, bridge: &mut Bridge, request:
                 value["popups"] = host
                     .popups
                     .iter()
-                    .filter(|p| {
-                        let doc = p.document();
-                        doc.ready
-                            && !doc.off_site
-                            && !doc.is_proxied()
-                            && !doc.registration.is_empty()
-                            && (doc.url.is_empty()
-                                || doc.url.eq_ignore_ascii_case("about:blank")
-                                || previews::is_allowed_url(&doc.url))
-                    })
+                    .filter(|p| listed(p.document()))
                     .map(describe)
                     .collect::<Vec<_>>()
                     .into();
@@ -525,17 +519,10 @@ pub(super) fn dispatch(s: &mut State, tx: &mut Tx, bridge: &mut Bridge, request:
             None => tx.instant(),
         },
         View::Popup { .. } => {
-            if leads_elsewhere(&backend, &request.params) {
-                request.answer(Err(CHILD_ADDRESS.into()));
-                return false;
-            }
             if !url
                 .as_deref()
                 .zip(platform_mut(s, &view, &page))
-                .is_some_and(|(url, p)| {
-                    p.document_mut().approve(url);
-                    p.navigate(url).is_ok()
-                })
+                .is_some_and(|(url, p)| p.navigate(url).is_ok())
             {
                 request.answer(Err("Browser popup navigation failed".into()));
                 return false;
@@ -633,6 +620,7 @@ fn popup_action(
         return true;
     }
     let floating = view == View::Floating;
+    let wake = s.wake.clone();
     let Some(root) = platform_mut(s, &view, &page) else {
         request.answer(Err("Browser preview target changed".into()));
         return false;
@@ -651,15 +639,12 @@ fn popup_action(
         request.answer(Err("Browser child window requires an HTTP(S) URL".into()));
         return false;
     };
-    if leads_elsewhere(backend, &request.params) {
-        request.answer(Err(CHILD_ADDRESS.into()));
-        return false;
-    }
     let focus = command["focus"].as_bool().unwrap_or(true);
+    let document = root.document().child();
     let Some(registration) = root
         .webview()
         .and_then(|v| v.open_popup(&url, focus).ok())
-        .and_then(|v| root.push_popup(v))
+        .and_then(|v| root.push_popup(v, document))
     else {
         request.answer(Err("Cannot open a child browser window".into()));
         return false;
@@ -668,8 +653,7 @@ fn popup_action(
         request.answer(Err("Cannot open a child browser window".into()));
         return false;
     };
-    child.document_mut().approve(&url);
-    child.poll_events();
+    child.poll_child(&wake);
     let witness = child.document().witness();
     request.params["target"] = json!(witness);
     let flight = Navigation {

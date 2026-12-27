@@ -492,6 +492,42 @@ async fn switching_preview_processes_reads_the_new_console_from_its_own_cursor()
 }
 
 #[tokio::test]
+async fn a_remote_page_opens_a_child_window_for_public_addresses_only() {
+    let commands = Arc::new(Mutex::new(Vec::new()));
+    let captured = commands.clone();
+    let child = Uuid::new_v4().to_string();
+    let registration = child.clone();
+    let holds = Holds::default();
+    window(&holds, target("w", "s"), move |method, params| {
+        let popup = json!({"available":true, "proxied":false, "registration":registration,
+            "target":format!("{registration}:1")});
+        if method == "browser.probe" {
+            return Ok(json!({"available":true, "remote":true, "proxied":false, "popupCapable":true,
+                "registration":"guest", "target":"guest:1", "popups":[popup]}));
+        }
+        let action = params["command"]["action"].clone();
+        captured.lock().unwrap().push((action.clone(), params["target"].clone()));
+        Ok(if action == "open" { json!({"registration":"guest", "target":"guest:1"}) } else { popup })
+    });
+    let mut tab = tab::Tab::new("s", &holds);
+    let owners = ["w".into()];
+
+    // The project's own address goes to the main page, which its relay serves. Literals need no DNS.
+    let local = tab.run(&json!({"action":{"type":"tabs.open","url":"http://127.0.0.1:3000/"}}), &owners).await;
+    assert_eq!(local["type"], "success", "{local}");
+    let public = tab.run(&json!({"action":{"type":"tabs.open","url":"https://93.184.216.34/"}}), &owners).await;
+    assert_eq!(public["type"], "success", "{public}");
+    let navigate = json!({"type":"navigate", "tabID":public["result"]["value"]["id"], "url":"http://127.0.0.1:3000/"});
+    assert_eq!(tab.run(&json!({ "action": navigate }), &owners).await["type"], "success");
+
+    let child = json!(format!("{child}:1"));
+    assert_eq!(
+        *commands.lock().unwrap(),
+        vec![(json!("open"), Value::Null), (json!("popup"), json!("guest:1")), (json!("navigate"), child)]
+    );
+}
+
+#[tokio::test]
 async fn child_windows_and_site_popups_route_by_tab_id_without_parent_fallback() {
     #[derive(Clone)]
     struct Child {

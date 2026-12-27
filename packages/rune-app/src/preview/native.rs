@@ -74,7 +74,7 @@ impl EmbeddedHostOwner for PlatformHost {
         self.document.observe(event);
         // Back on a page of the server's, the windows of this computer's pages close.
         if outside && !self.document.outside_relay() {
-            self.close_popups();
+            self.popups.retain(|child| child.document.user_only);
         }
         if matches!(event, WebViewEvent::NavigationStarting(_)) {
             self.comment_read = None;
@@ -163,14 +163,19 @@ pub(crate) fn window_owner(
 impl PlatformHost {
     pub(super) const MAX_POPUPS: usize = 8;
 
-    pub(super) fn push_popup(&mut self, view: EmbeddedWebView) -> Option<String> {
+    /// `document` comes from the window that opened the view, which may itself be a child.
+    pub(super) fn push_popup(
+        &mut self,
+        view: EmbeddedWebView,
+        document: Document,
+    ) -> Option<String> {
         if self.popups.len() >= Self::MAX_POPUPS {
             return None;
         }
         let mut popup = Self::default();
         popup.embedded.active_key = self.active_key().cloned();
         popup.embedded.view = Some(view);
-        popup.document = self.document.child();
+        popup.document = document;
         let registration = popup.document.registration.clone();
         if registration.is_empty() {
             return None;
@@ -210,39 +215,45 @@ impl PlatformHost {
         }
     }
 
+    /// A child window's events, then the check of an address they moved it to.
+    pub(super) fn poll_child(&mut self, wake: &codenomad_client::Wake) {
+        self.poll_events();
+        self.document.check_link(wake);
+    }
+
     pub(super) fn poll_popups(&mut self, wake: &codenomad_client::Wake) {
-        let Some(mut added) = self.webview().map(EmbeddedWebView::take_popups) else {
+        let Some(added) = self.webview().map(EmbeddedWebView::take_popups) else {
             return;
         };
         if !matches!(self.active_key(), Some((ViewKind::WebPreview, _))) {
             self.popups.clear();
             return;
         }
-        // A server page's sign-in window stays the user's: the agent cannot reach it.
-        let readable = !self.document.is_proxied();
+        let mut added: Vec<_> = added
+            .into_iter()
+            .map(|view| (view, self.document.child()))
+            .collect();
         self.popups.retain_mut(|child| {
-            child.poll_events();
-            if readable {
-                child.document.check_link(wake);
-            }
+            child.poll_child(wake);
             if child.unavailable_key().is_some()
                 || child.webview().is_none_or(EmbeddedWebView::popup_closed)
             {
                 return false;
             }
             if let Some(view) = child.webview() {
-                added.extend(view.take_popups());
+                added.extend(
+                    view.take_popups()
+                        .into_iter()
+                        .map(|view| (view, child.document.child())),
+                );
             }
             true
         });
-        for view in added {
-            if let Some(registration) = self.push_popup(view)
+        for (view, document) in added {
+            if let Some(registration) = self.push_popup(view, document)
                 && let Some(child) = self.popup_mut(&registration)
             {
-                child.poll_events();
-                if readable {
-                    child.document.check_link(wake);
-                }
+                child.poll_child(wake);
             }
         }
     }

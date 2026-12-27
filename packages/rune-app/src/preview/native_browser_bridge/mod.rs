@@ -22,7 +22,7 @@ use std::{
 };
 use traversal::Traversal;
 
-use codenomad_client::{Receiver, Sender, Wake, bounded, previews};
+use codenomad_client::{Receiver, Sender, Wake, bounded};
 use codenomad_desktop_webview::{PageOp, WebViewError};
 use serde_json::Value;
 
@@ -165,17 +165,6 @@ async fn submit(
             lease: None,
         };
         return native_browser_page::execute(&mut runner, &command, expires).await;
-    }
-    // A child window loads on this computer: resolve its address before the window thread acts.
-    if holder.1.client.relayed()
-        && matches!(
-            params["command"]["action"].as_str(),
-            Some("popup" | "navigate")
-        )
-    {
-        let url = params["command"]["url"].as_str().unwrap_or_default();
-        let public = previews::direct(url).await;
-        params["public"] = public.into();
     }
     let (reply, result) = bounded(1);
     sender
@@ -486,6 +475,7 @@ fn route(
             }
             return host
                 .popup(registration)
+                .filter(|child| !child.document().user_only)
                 .map(|_| {
                     (
                         backend,

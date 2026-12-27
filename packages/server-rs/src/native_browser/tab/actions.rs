@@ -10,6 +10,7 @@ use super::{
     MANUAL_ATTACHMENT, MAX_FILE_BYTES, NO_TAB, Page, Tab, URL_GUIDANCE, check_state, failure, key_refusal, matches_url,
     tab_id,
 };
+use crate::push::transport::is_globally_routable_ip;
 
 const MAX_WAIT_MS: u64 = 30_000;
 const PAGE_WAIT_MS: u64 = 15_000;
@@ -282,7 +283,13 @@ impl Tab<'_> {
             0
         });
         let page = &mut self.pages[at];
-        if page.target.is_some() && page.details["popupCapable"] == true && !reveals("tabs.open", action) {
+        let mut child = page.target.is_some() && page.details["popupCapable"] == true && !reveals("tabs.open", action);
+        // A child window loads on the computer showing the page, where the project's own addresses lead
+        // elsewhere: those open on the main page, through its relay.
+        if child && page.details["remote"] == true {
+            child = public_address(action["url"].as_str().unwrap_or_default()).await;
+        }
+        if child {
             let mut open = match command("tabs.open", action, &Value::Null) {
                 Ok(command) => command,
                 Err(err) => return err,
@@ -579,4 +586,15 @@ impl Page<'_> {
             }
         }
     }
+}
+
+/// Every address of the host is public, so any computer reaches the same site. An unresolved name is
+/// taken as the project's. An address literal answers without DNS.
+async fn public_address(url: &str) -> bool {
+    let Ok(url) = reqwest::Url::parse(url) else { return false };
+    let (Some(host), Some(port)) = (url.host_str(), url.port_or_known_default()) else { return false };
+    let lookup = tokio::net::lookup_host((host.trim_matches(['[', ']']), port));
+    let Ok(Ok(addresses)) = tokio::time::timeout(Duration::from_secs(3), lookup).await else { return false };
+    let mut addresses = addresses.peekable();
+    addresses.peek().is_some() && addresses.all(|address| is_globally_routable_ip(address.ip()))
 }

@@ -31,6 +31,8 @@ pub(in super::super) struct Document {
     pub(super) off_site: bool,
     /// Under `site`, this computer loads the page itself: a confirmed public address.
     direct: bool,
+    /// A window the server's page or an unconfirmed one opened: the user's for its whole life.
+    pub(in super::super) user_only: bool,
     /// A child window's own link check; no receiver once it was refused.
     pub(super) link: Option<(String, Option<Receiver<bool>>)>,
 }
@@ -66,24 +68,18 @@ impl Document {
         Self {
             site: self.site.clone(),
             direct: self.direct,
+            user_only: self.user_only || self.is_proxied(),
             visible: true,
             ..Self::new()
         }
     }
 
-    /// An address asked for and found public: the child window loads it itself.
-    pub(super) fn approve(&mut self, url: &str) {
-        if let Some(site) = &mut self.site {
-            site.set_direct(url);
-        }
-    }
-
     /// A child window has no entry in `site_links`: it verifies its own links.
     pub(in super::super) fn check_link(&mut self, wake: &Wake) {
-        if !self.off_site {
+        if self.user_only || !self.off_site || self.url.is_empty() {
             return;
         }
-        if self.url == "about:blank" {
+        if self.url.eq_ignore_ascii_case("about:blank") {
             // The opener's own blank window.
             (self.off_site, self.direct) = (false, true);
             return;

@@ -1,12 +1,7 @@
 //! A preview of another computer: what a page loaded by this computer may do, and what it
 //! loses once the server serves it again.
-use super::super::{SessionPreview, WebViewEvent, bridge::Site, host_common::EmbeddedHostOwner};
-use super::{
-    dispatch::{CHILD_ADDRESS, dispatch},
-    tests::{connected_project_state_on, isolated_bridge},
-    *,
-};
-use codenomad_client::settings::servers::{RemoteServerProfile, admit_profile};
+use super::super::{WebViewEvent, bridge::Site, host_common::EmbeddedHostOwner};
+use super::{dispatch::listed, tests::connected_project_state, *};
 use serde_json::json;
 
 const CONTENT: &str = "http://cap.preview.localhost:4999/previews/tok";
@@ -122,91 +117,62 @@ fn a_child_window_keeps_the_guard_and_confirms_its_own_links() {
     assert!(doc.is_proxied());
 }
 
-/// The relay binding of a saved server, over a fixture host.
-fn relayed_backend() -> (Backend, crate::files::test_http::Http) {
-    let host = crate::files::test_http::Http::attested("server", &[]);
-    let relay = crate::platform::block_on(async {
-        let home = host.backend.clone();
-        let profile = RemoteServerProfile {
-            id: "studio".into(),
-            name: "Studio".into(),
-            base_url: home.base.clone(),
-            skip_tls_verify: false,
-            tls_pin: None,
-            ssh: None,
-            extra: Default::default(),
-        };
-        let admit = tokio::spawn(async move { admit_profile(&home, &profile).await });
-        let body = br#"{"serverId":"server","apiContract":1}"#;
-        let header = format!(
-            "HTTP/1.1 200 OK\r\nX-CodeNomad-Backend-Authority: {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-            "a".repeat(43),
-            body.len()
-        );
-        host.accept().await.send(&header, body).await;
-        crate::files::test_http::wait(admit).await.unwrap().unwrap()
-    });
-    (relay, host)
+/// Whether a command naming this window reaches it.
+fn routed(s: &State, holder: &Holder, target: &str) -> bool {
+    let params = json!({"sessionID": holder.1.session, "target": target});
+    route(s, &params, holder).is_ok()
 }
 
 #[test]
-fn child_windows_of_another_computers_public_page_open_public_sites_only() {
-    let (relay, _host) = relayed_backend();
-    let (mut s, backend, tab) = connected_project_state_on(relay);
+fn a_sign_in_window_of_the_servers_page_never_becomes_the_agents() {
+    let wake = crate::init().wake.clone();
+    let (mut s, backend, tab) = connected_project_state();
     s.preview
         .native_browser_hold
         .seed_passive_hold_for_test(&tab, backend.clone());
-    let mut entry = SessionPreview::new(PUBLIC.into(), true);
-    entry.proxy_backend = Some(backend.clone());
-    entry.proxy_site = Some(public_site());
-    s.preview
-        .sessions
-        .insert(PreviewKey::new(&*tab, &*backend.session), entry);
-    s.preview.platform = public_page(&tab, &backend.session);
+    let holder = (tab.clone(), backend.clone());
+    let mut root = PlatformHost::preview_for_test(&tab, &backend.session);
+    root.set_site(Some(site()));
+    root.on_event(&source(&format!("{CONTENT}/a")));
+
+    let mut login = child_of(&root, &tab, &backend.session);
+    login.document_mut().check_link(&wake);
+    assert!(login.document().off_site && !login.document().checking_link());
+    // Even on a page that passes every other test.
+    login.document_mut().confirm_link(PUBLIC);
+    let id = login.document().witness();
+    s.preview.platform = root;
+    s.preview.platform.popups.push(login);
+
+    s.preview.platform.on_event(&source(PUBLIC));
+    s.preview.platform.document_mut().confirm_link(PUBLIC);
     let child = child_of(&s.preview.platform, &tab, &backend.session);
-    let child_target = child.document().witness();
+    let child_id = child.document().witness();
+    assert!(listed(child.document()));
     s.preview.platform.popups.push(child);
-    let target = s.preview.platform.document().witness();
-    let mut rt = rune::Runtime::new(
-        s,
-        |_, _| rune::el(),
-        (800.0, 600.0),
-        rune::Env::new(true, 1.0),
-    );
+    assert!(routed(&s, &holder, &child_id));
+    assert!(!routed(&s, &holder, &id));
+    assert!(!listed(s.preview.platform.popups[0].document()));
 
-    rt.update(|s, tx| {
-        let mut bridge = isolated_bridge(s.wake.clone());
-        let mut refusal = |s: &mut State, target: &str, action: &str, public: bool| {
-            let (reply, result) = bounded(1);
-            let request = Request {
-                method: "browser.execute".into(),
-                params: json!({"sessionID":backend.session, "target":target, "public":public,
-                    "command":{"action":action, "url":"http://127.0.0.1:3000/"}}),
-                holder: (tab.clone(), backend.clone()),
-                expires: Instant::now() + Duration::from_secs(30),
-                cancelled: Arc::new(|| false),
-                reply,
-            };
-            dispatch(s, tx, &mut bridge, request);
-            result.try_recv().unwrap().unwrap_err()
-        };
-        assert_eq!(refusal(s, &target, "popup", false), CHILD_ADDRESS);
-        assert_eq!(refusal(s, &child_target, "navigate", false), CHILD_ADDRESS);
-        // Past the guard, a test has no native window to open.
-        assert_eq!(
-            refusal(s, &target, "popup", true),
-            "Cannot open a child browser window"
-        );
+    // Through an unconfirmed address back to the server's page.
+    s.preview.platform.on_event(&source("https://other.test/"));
+    s.preview
+        .platform
+        .on_event(&source(&format!("{CONTENT}/b")));
+    assert_eq!(s.preview.platform.popups.len(), 1);
+    assert!(s.preview.platform.popups[0].document().user_only);
+}
 
-        s.preview.platform.on_event(&source(CONTENT));
-        assert_eq!(
-            refusal(s, &child_target, "navigate", true),
-            "Browser preview target changed"
-        );
-        let target = s.preview.platform.document().witness();
-        assert_eq!(
-            refusal(s, &target, "popup", true),
-            "Browser preview target changed or is busy"
-        );
-    });
+#[test]
+fn a_blank_window_of_an_unconfirmed_child_is_never_promoted() {
+    let wake = crate::init().wake.clone();
+    let root = public_page("tab", "session");
+    let mut child = child_of(&root, "tab", "session");
+    child.on_event(&source("http://127.0.0.1:631/"));
+
+    let mut nested = child.document().child();
+    nested.observe(&WebViewEvent::Ready);
+    nested.observe(&source("about:blank"));
+    nested.check_link(&wake);
+    assert!(nested.user_only && nested.off_site && !listed(&nested));
 }
