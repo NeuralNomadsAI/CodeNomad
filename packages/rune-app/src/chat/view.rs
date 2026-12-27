@@ -237,8 +237,13 @@ pub(crate) fn chat_view(s: &State, cx: &mut Cx<State>) -> El {
     let has_controls =
         !s.shell.header_mounted(s) && crate::settings::transcript_filters::available(s);
     let controls = if has_controls {
-        crate::settings::transcript_filters::overlay(s, &mut overlays, cx.touch_controls(), 0.0);
-        crate::settings::transcript_filters::trigger(s, cx.touch_controls()).map(|button| {
+        crate::settings::transcript_filters::overlay(
+            s,
+            &mut overlays,
+            layout::touch_controls(),
+            0.0,
+        );
+        crate::settings::transcript_filters::trigger(s, layout::touch_controls()).map(|button| {
             layout::action_row()
                 .key("transcript-controls")
                 .child(button)

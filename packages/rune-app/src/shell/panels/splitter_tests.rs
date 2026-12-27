@@ -1,9 +1,23 @@
+use super::Panels;
 use crate::{
     State, catalog::Project, gallery::shell::fixture, init, strings,
     test_ui::find_node as find_a11y, workspace,
 };
-use rune::{Cx, El, Env, Key, KeyEvent, Mods, Runtime};
+use rune::{Cx, El, Env, Key, KeyEvent, Mods, Runtime, Tx};
 use rune_theme_codenomad::shell::{CENTER_MIN, PANEL_DEFAULT, PANEL_MIN, default_right_panel};
+
+impl Panels {
+    pub(in crate::shell) fn measure_with_screen(
+        &mut self,
+        width: f32,
+        height: f32,
+        touch: bool,
+        screen_portrait: Option<bool>,
+        tx: &mut Tx,
+    ) -> Option<usize> {
+        self.measure_with_screen_and_overlay(width, height, touch, screen_portrait, false, tx)
+    }
+}
 
 fn english(s: &State, cx: &mut Cx<State>) -> El {
     strings::with_locale("en", || crate::view(s, cx))

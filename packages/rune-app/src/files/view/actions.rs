@@ -320,6 +320,7 @@ pub(super) fn row(s: &State, ui: &Ui, row: &Row, width: f32, touch: bool) -> (El
         *focus == format!("file-row-{path}") || focus.starts_with(&format!("{row_key}:"))
     });
     let reveal_at_rest = touch
+        || s.shell.touch()
         || cfg!(any(mobile, target_os = "ios"))
         || s.shell.has_floating()
         || crate::breakpoints::is_narrow_viewport(s.shell.width());

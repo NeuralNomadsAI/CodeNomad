@@ -6,7 +6,7 @@ use super::{panel_keys, right_panel, sidebar};
 use crate::{State, strings};
 use rune::{El, Tx};
 use rune_theme_codenomad::{
-    layout::Layout,
+    layout::{self, Layout},
     shell::{
         self, CENTER_MIN, PANEL_DEFAULT, PANEL_MIN,
         icons::{LEFT, RIGHT},
@@ -119,6 +119,7 @@ impl Panels {
         }
     }
 
+    /// Whether a finger drives the window; views take the size of their controls as `touch`.
     pub(crate) fn touch(&self) -> bool {
         self.touch
     }
@@ -284,18 +285,6 @@ impl Panels {
         (tab_scroll_changed, None)
     }
 
-    #[cfg(test)]
-    pub(super) fn measure_with_screen(
-        &mut self,
-        width: f32,
-        height: f32,
-        touch: bool,
-        screen_portrait: Option<bool>,
-        tx: &mut Tx,
-    ) -> Option<usize> {
-        self.measure_with_screen_and_overlay(width, height, touch, screen_portrait, false, tx)
-    }
-
     fn measure_with_screen_and_overlay(
         &mut self,
         width: f32,
@@ -316,6 +305,7 @@ impl Panels {
             self.tab_strip_menu_open = false;
         }
         self.touch = touch;
+        let touch = layout::touch_sizes(touch);
         let portrait = self.resolve_portrait(width, height, touch, screen_portrait);
         if touch && width > 0.0 && height > 0.0 && !self.touch_initialized {
             self.touch_initialized = true;
@@ -785,7 +775,7 @@ impl Panels {
             center_width,
             reserve_left,
             reserve_right,
-            self.touch,
+            layout::touch_sizes(self.touch),
         ) {
             header_menu::TRIGGER
         } else {

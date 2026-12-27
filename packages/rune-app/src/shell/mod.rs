@@ -179,7 +179,8 @@ pub fn view(
     cx: &mut Cx<State>,
     conversation: impl FnOnce(&State, &mut Cx<State>) -> El,
 ) -> El {
-    let touch = touch_controls(s, cx);
+    let finger = touch_controls(s, cx);
+    let touch = layout::touch_sizes(finger);
     let skip_tab = s.shell.has_floating();
     let mut root = col()
         .key("application-shell")
@@ -187,10 +188,10 @@ pub fn view(
         .full_height()
         .reading_surface()
         .child(rune_theme_codenomad::shell::viewport_probe(
-            touch,
+            finger,
             move |s: &mut State, [_, _, width, height], tx| {
                 let overlay = crate::git::panel_overlay_open(s);
-                if s.shell.measure(width, height, touch, overlay, tx) == Some(1) {
+                if s.shell.measure(width, height, finger, overlay, tx) == Some(1) {
                     crate::git::dismiss_panel_overlays(s, tx);
                 }
             },
@@ -273,7 +274,8 @@ fn body(
         Screen::Launcher(_) => crate::chat::view::no_session_view(s, cx),
         Screen::Chat { .. } => conversation(s, cx),
     };
-    panels::view(s, touch_controls(s, cx), has_project, body)
+    let touch = layout::touch_sizes(touch_controls(s, cx));
+    panels::view(s, touch, has_project, body)
 }
 
 pub(crate) fn panel_reads_deferred(s: &State) -> bool {
