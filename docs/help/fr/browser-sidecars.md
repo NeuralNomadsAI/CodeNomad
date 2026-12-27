@@ -51,7 +51,8 @@ Demandez à un agent de tester votre application, par exemple : « Ouvre http://
 | Action de l’agent | Windows | macOS et Linux |
 | --- | --- | --- |
 | Ouvrir des pages, les lire, choisir dans des listes déroulantes | Oui | Oui |
-| Cliquer, taper, faire des captures d’écran | Oui | Non |
+| Remplir des champs de texte | Oui | Oui |
+| Cliquer, appuyer sur des touches, faire défiler, capturer l’écran | Oui | Non |
 | Lire les messages de la console et du réseau | Oui | Non |
 | Joindre des fichiers à un formulaire | Oui | Non |
 | Exécuter du JavaScript | Oui, sauf sur les pages propres à un serveur distant | Non |

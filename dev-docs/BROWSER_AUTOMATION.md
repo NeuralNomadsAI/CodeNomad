@@ -130,6 +130,14 @@ Native instrumentation prepares the current Rune desktop process at startup in `
 
 ### Guarded preview channel
 
+For `type`, the [page engine](../packages/rune-app/src/preview/native_browser_page/input.rs)
+resolves a field, prepares its selection and passes that field's handle with
+the text. WebView2 uses `Input.insertText`. The [WebKit reader](../crates/codenomad-desktop-webview/page/webkit/read.ts)
+checks the document, live field, focus and editable selection immediately
+before `insertText` in the field's own document. A focus change must leave
+the other field untouched. Rebuild the embedded reader with
+`bun scripts/build-webkit-read.ts` and run the [page programs](TEST_CONVENTIONS.md#diagnosing-a-chromium-preview-failure).
+
 For agent Back and Forward, `preview/native_browser_bridge/traversal.rs` captures the current entry and its immediate neighbour in the same view. WebKit targets that retained item directly; the toolbar uses WebKit's gesture-aware traversal. WebView2 waits for native `HistoryChanged` before reading back the CDP cursor, which can point to a pending navigation. Confirmation requires the captured pair in reverse order and the current native URL mapped to the observed logical address, including after a document load or `popstate` rewrite. Entry identities and native addresses stay inside the host.
 
 WebKit can move its cursor before the page cancels a traversal. Each preview registers `crates/codenomad-desktop-webview/src/webkit_history.js` at document start in every frame, keeping its isolated world alive through the view's user content controller. Within a document, confirmation also requires a fresh trusted `popstate` from the main frame or a same-origin child, counted in the same top document. A different document requires successful native load completion.

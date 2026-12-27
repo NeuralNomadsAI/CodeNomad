@@ -1,3 +1,5 @@
+import { NOT_TEXT, VALUE_TYPES } from "./field-types"
+
 /** Fixed page programs. Arguments are values/handles, never interpolated source. */
 export const VALUE_LIMIT = 200
 export const INPUT_MARK_LEASE_MS = 15_000
@@ -36,8 +38,6 @@ const CHOOSE = `${LABEL}
     }
     return apply(select, picked, options, guard);
   };`
-const NOT_TEXT = ["checkbox", "radio", "button", "submit", "reset", "file", "image", "hidden"]
-const VALUE_TYPES = ["date", "time", "datetime-local", "month", "week", "range", "color"]
 const PROBED_TYPES = ["date", "time", "datetime-local", "month", "week", "number"]
 const TEXT_FIELD = `const textField = item => item instanceof HTMLInputElement || item instanceof HTMLTextAreaElement
   || (item instanceof HTMLElement && item.isContentEditable);`

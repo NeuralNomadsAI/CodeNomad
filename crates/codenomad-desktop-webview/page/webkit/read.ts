@@ -1,5 +1,6 @@
 import { computeAccessibleName, computeAccessibleDescription, getRole, isSubtreeInaccessible } from "dom-accessibility-api"
 import { readCalls } from "./calls.generated"
+import { NOT_TEXT, VALUE_TYPES } from "../field-types"
 import type { SemanticNode, PageOperation } from "../protocol"
 import { shadowRoot } from "./shadow"
 import { geometry, scrollIntoView, hitTest, activeElement, GeometryUnsupportedError } from "./geometry"
@@ -274,6 +275,36 @@ function semanticTree(state: State,index: State["nodes"]): SemanticNode[] {
   return nodes
 }
 
+// `prepare` selected the text. A blur or a frame swap can move input elsewhere before insertion.
+function insertText(state: State, handle: string | undefined, text: string) {
+  const node = handle && fromHandle(state, handle)
+  if (!node || node.nodeType !== 1) return { exception: "codenomad:gone" }
+  const field = node as HTMLElement
+  const doc = field.ownerDocument
+  const active = activeElement(state.roots)
+  if (field.matches(":disabled")) return { exception: "codenomad:disabled" }
+  if (field instanceof doc.defaultView!.HTMLInputElement && (NOT_TEXT.includes(field.type) || VALUE_TYPES.includes(field.type)))
+    return { exception: "codenomad:not-text" }
+  if (field.matches("input[readonly],textarea[readonly]")) return { exception: "codenomad:readonly" }
+  if (!field.matches("input,textarea")) {
+    if (!field.isContentEditable || !(active instanceof doc.defaultView!.HTMLElement)
+        || !active.isContentEditable || !active.contains(field))
+      return { exception: "codenomad:unfocusable" }
+    const selection = doc.getSelection()
+    const root = field.getRootNode()
+    // WebKit can report a shadow selection on the host in the outer document.
+    const range = root instanceof doc.defaultView!.ShadowRoot
+      ? selection?.getComposedRanges?.({ shadowRoots: [root] })[0] : undefined
+    if (!selection || !field.contains(range?.startContainer ?? selection.anchorNode)
+        || !field.contains(range?.endContainer ?? selection.focusNode))
+      return { exception: "codenomad:unfocusable" }
+  } else if (active !== field) {
+    return { exception: "codenomad:unfocusable" }
+  }
+  // Use the editing command so WebKit applies the selection and updates undo and input events.
+  return doc.execCommand("insertText", false, text) ? {} : { exception: "codenomad:insert-refused" }
+}
+
 export function read(operation: PageOperation & {expectedDocument?: string}): {document: string; result: Record<string,unknown>} {
   if (globalState[KEY]?.document !== document) {
     globalState[KEY]=makeState()
@@ -296,6 +327,7 @@ export function read(operation: PageOperation & {expectedDocument?: string}): {d
       break
     }
     case "checkpoint": result={}; break
+    case "insert-text": result=insertText(state, operation.handle, operation.text); break
     case "release-handles": state.handles.clear(); result={}; break
     case "resolve": { const node=lookup(state,operation.node); result=node ? {handle:handle(state,node)} : {}; break }
     case "viewport": result={width:innerWidth,height:innerHeight}; break
