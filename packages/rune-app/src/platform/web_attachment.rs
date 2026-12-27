@@ -31,20 +31,28 @@ pub(crate) async fn fetch_copy(
     let response: Response = JsFuture::from(window.fetch_with_str_and_init(url.as_str(), &init))
         .await?
         .dyn_into()?;
-    if response.status() != 200 {
-        return Err("download failed".into());
+    match response.status() {
+        200 => JsFuture::from(response.blob()?).await?.dyn_into(),
+        404 | 501 => {
+            let preview = backend
+                .preview_path(directory, path)
+                .await
+                .map_err(|_| "download failed")?;
+            blob(&preview.bytes)
+        }
+        _ => Err("download failed".into()),
     }
-    JsFuture::from(response.blob()?).await?.dyn_into()
 }
 
-pub fn download(name: &str, bytes: &[u8]) -> Result<(), JsValue> {
+fn blob(bytes: &[u8]) -> Result<Blob, JsValue> {
     let parts = js_sys::Array::of1(&js_sys::Uint8Array::from(bytes));
     let options = BlobPropertyBag::new();
     options.set_type("application/octet-stream");
-    download_blob(
-        name,
-        &Blob::new_with_u8_array_sequence_and_options(&parts, &options)?,
-    )
+    Blob::new_with_u8_array_sequence_and_options(&parts, &options)
+}
+
+pub fn download(name: &str, bytes: &[u8]) -> Result<(), JsValue> {
+    download_blob(name, &blob(bytes)?)
 }
 
 pub(crate) fn download_blob(name: &str, blob: &Blob) -> Result<(), JsValue> {

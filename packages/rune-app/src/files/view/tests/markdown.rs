@@ -710,6 +710,9 @@ fn external_file_opens_stay_in_the_rendered_documents_scope() {
         gestures[1].1(&mut rt, "./notes.md");
         let request = http.request("GET", "notes.md").await;
         assert!(request.header.contains("/files/media?"));
+        request.reply(501, serde_json::json!({})).await;
+        let request = http.request("GET", "notes.md").await;
+        assert!(request.header.contains("/files/preview?"));
         still_on_markup(&rt);
         rt.state.files.as_mut().unwrap().activate(false);
         request.disconnected().await;

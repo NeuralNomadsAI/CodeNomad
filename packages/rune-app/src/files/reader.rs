@@ -6,7 +6,7 @@ use codenomad_client::{
     Receiver, Sender, Wake,
     backend::Backend,
     bounded,
-    files::{MediaFile, Preview, host_path, video_mime},
+    files::{MediaFile, Preview, video_mime},
     history::{Error, Result},
 };
 
@@ -278,14 +278,9 @@ impl Reader {
                                 .open_media(&target.directory, &target.path, version.as_deref())
                                 .await
                                 .map(Loaded::Video)
-                        } else if host_path(&target.directory, &target.path) {
-                            backend
-                                .preview_host_file(&target.path)
-                                .await
-                                .map(Loaded::Document)
                         } else {
                             backend
-                                .preview_file(&target.directory, &target.path)
+                                .preview_path(&target.directory, &target.path)
                                 .await
                                 .map(Loaded::Document)
                         })

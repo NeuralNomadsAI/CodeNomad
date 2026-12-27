@@ -222,6 +222,15 @@ impl Backend {
             })
             .collect()
     }
+    /// Read a resolved reader target, including an absolute path on the same host.
+    pub async fn preview_path(&self, directory: &str, path: &str) -> Result<Preview> {
+        if host_path(directory, path) {
+            self.preview_host_file(path).await
+        } else {
+            self.preview_file(directory, path).await
+        }
+    }
+
     pub async fn preview_file(&self, directory: &str, path: &str) -> Result<Preview> {
         self.file_scope(directory, path, false)?;
         let response = self
