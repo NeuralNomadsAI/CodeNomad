@@ -263,10 +263,15 @@ impl PlatformHost {
 
     /// Names the site the view's proxied preview stands for.
     pub(super) fn set_site(&mut self, site: Option<bridge::Site>) {
-        if self.document.site != site {
+        if self.document.site.as_ref().map(bridge::Site::grant)
+            != site.as_ref().map(bridge::Site::grant)
+        {
             self.popups.clear();
-            self.document.site = site;
+            if let Some(view) = self.webview() {
+                drop(view.take_popups());
+            }
         }
+        self.document.site = site;
     }
 
     pub(super) fn webview(&self) -> Option<&EmbeddedWebView> {

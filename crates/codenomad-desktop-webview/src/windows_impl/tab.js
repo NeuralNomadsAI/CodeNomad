@@ -1,25 +1,41 @@
 // Only ordinary links request a replacement of the current preview. Leave
 // forms, named targets and empty windows to the browser with their opener.
 (() => {
+  // A sandboxed frame may open a child without being allowed to navigate the top.
+  if (window !== top) return
   const link = url => {
     if (url instanceof URL) return /^https?:$/.test(url.protocol)
     if (typeof url !== "string" || !url.trim()) return false
     try { return /^https?:$/.test(new URL(url, document.baseURI).protocol) }
     catch { return false }
   }
-  window.addEventListener("click", event => {
-    if (event.defaultPrevented || event.button !== 0 || !navigator.userActivation.isActive) return
+  const follow = event => {
+    if (event.defaultPrevented || !event.cancelable || event.altKey || !navigator.userActivation.isActive) return
+    const middle = event.type === "auxclick" && event.button === 1
+    if (!middle && event.button !== 0) return
     const a = event.composedPath().find(node => node instanceof HTMLAnchorElement || node instanceof HTMLAreaElement)
-    if (!a || a.hasAttribute("download") || !link(a.href)) return
+    if (!a || a.hasAttribute("download") || /(^|\s)opener(\s|$)/i.test(a.rel) || !link(a.href)) return
+    if (middle || event.ctrlKey || event.metaKey) {
+      // These gestures override the target. Activate a detached copy so the
+      // referrer policy survives and the site's click handlers run only once.
+      event.preventDefault()
+      const current = a.cloneNode(false)
+      current.removeAttribute("onclick")
+      current.target = "_self"
+      current.click()
+      return
+    }
     const target = a.getAttribute("target")
     if ((target ?? document.querySelector("base[target]")?.target)?.toLowerCase() !== "_blank") return
-    a.target = "_top"
+    a.target = "_self"
     setTimeout(() => {
-      if (a.target !== "_top") return
+      if (a.target !== "_self") return
       if (target === null) a.removeAttribute("target")
       else a.target = target
     }, 0)
-  })
+  }
+  window.addEventListener("click", follow)
+  window.addEventListener("auxclick", follow)
   window.open = new Proxy(window.open, {
     apply(open, receiver, args) {
       const [url, name, features] = args
@@ -28,7 +44,7 @@
         .every(flag => !flag || /^(noopener|noreferrer)(=.+)?$/i.test(flag)))
       if (navigator.userActivation.isActive && tab && link(url) &&
           (!name || (typeof name === "string" && name.toLowerCase() === "_blank"))) {
-        args[1] = "_top"
+        args[1] = "_self"
       }
       return Reflect.apply(open, receiver, args)
     },

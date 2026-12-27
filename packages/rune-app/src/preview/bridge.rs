@@ -182,6 +182,12 @@ impl Site {
         })
     }
 
+    /// The relay grant stays the same when the view confirms a public link.
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    pub(super) fn grant(&self) -> &str {
+        &self.content
+    }
+
     /// The site's own path of a page it serves.
     fn served<'a>(&self, observed: &'a str) -> Option<&'a str> {
         observed

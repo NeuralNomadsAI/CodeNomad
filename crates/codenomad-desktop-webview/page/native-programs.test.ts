@@ -28,9 +28,11 @@ domTest("preview links stay in place while a sign-in POST can reply to its opene
     if (request.resourceType() !== "document") return route.abort()
     const path = new URL(request.url()).pathname
     requests.push(`${request.method()} ${path} ${request.postData() ?? ""}`.trim())
-    return route.fulfill({ contentType: "text/html", body: path === "/return"
-      ? `<script>opener.postMessage("ok", "https://preview.test"); window.close()</script>`
+    return route.fulfill({ contentType: "text/html", body: path === "/return" || path === "/reply"
+      ? `<script>opener.postMessage(location.pathname, "https://preview.test"); window.close()</script>`
       : `<input value="draft"><a href="/link" target="_blank">Link</a>
+         <a href="/ordinary">Ordinary</a>
+         <a href="https://login.test/reply" rel="opener" target="_blank">Reply</a>
          <button onclick="window.open('/tab', '_blank')">Tab</button>
          <button onclick="window.open(new window.URL('/private', location.href), '_blank', 'noopener,noreferrer')">Private</button>
          <form method="post" target="_blank" rel="opener" action="https://login.test/return">
@@ -40,16 +42,25 @@ domTest("preview links stay in place while a sign-in POST can reply to its opene
   await page.goto("https://preview.test/")
   await page.getByText("Link").click()
   await page.waitForURL("https://preview.test/link")
+  await page.getByText("Ordinary").click({ button: "middle" })
+  await page.waitForURL("https://preview.test/ordinary")
+  await page.getByText("Link").click({ modifiers: ["Control"] })
+  await page.waitForURL("https://preview.test/link")
   await page.getByText("Tab").click()
   await page.waitForURL("https://preview.test/tab")
   await page.getByText("Private").click()
   await page.waitForURL("https://preview.test/private")
   await page.getByRole("textbox").fill("unfinished")
+  await page.getByText("Reply").click()
+  await page.waitForFunction(() => document.title === "/reply")
   await page.getByText("Sign in").click()
-  await page.waitForFunction(() => document.title === "ok")
+  await page.waitForFunction(() => document.title === "/return")
   assert.equal(page.url(), "https://preview.test/private")
   assert.equal(await page.getByRole("textbox").inputValue(), "unfinished")
-  assert.deepEqual(requests, ["GET /", "GET /link", "GET /tab", "GET /private", "POST /return proof=fixture"])
+  assert.deepEqual(requests, [
+    "GET /", "GET /link", "GET /ordinary", "GET /link", "GET /tab", "GET /private",
+    "GET /reply", "POST /return proof=fixture",
+  ])
 })
 
 for (const engine of ["cdp", "webkit"] as const) {

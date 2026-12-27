@@ -50,7 +50,7 @@ fn a_press_in_the_host_reclaims_keyboard_focus_but_hover_does_not() {
     focus::watch(host.0);
     // SAFETY: both handles are live on this thread, and these messages take scalar arguments.
     unsafe {
-        for press in [WM_LBUTTONDOWN, WM_POINTERDOWN] {
+        for press in [WM_LBUTTONDOWN, WM_LBUTTONDBLCLK, WM_POINTERDOWN] {
             let _ = SetFocus(Some(child.0));
             let _ = SendMessageW(host.0, WM_MOUSEMOVE, None, None);
             assert_eq!(GetFocus(), child.0);

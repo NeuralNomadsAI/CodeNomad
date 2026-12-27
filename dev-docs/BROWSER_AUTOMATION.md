@@ -455,8 +455,10 @@ page's `tabID` from `tabs.list({})`. Which actions keep this form alive?
 1. **Site-requested new tab.** An ordinary `target="_blank"` link or an unnamed
    `window.open` with a URL and default chrome navigates the opening view in place.
    Back uses that view's history. On Windows [the link policy](../crates/codenomad-desktop-webview/src/windows_impl/tab.js)
-   runs in the document before the request. `NewWindowRequested` supplies only a URL:
-   reopening it with `Navigate` would turn a form POST into a GET.
+   also handles Ctrl+click and middle-click inside the top document. Frames and
+   explicit `rel="opener"` links keep the browser's own targeting rules.
+   `NewWindowRequested` supplies only a URL: reopening it with `Navigate` would
+   turn a form POST into a GET.
 2. **User-initiated site popup.** A gesture-driven popup (`width=600,height=800`)
    opens a floating child under primary `PlatformHost::popups` (nested popups
    included, cap eight; [`native.rs`](../packages/rune-app/src/preview/native.rs)).

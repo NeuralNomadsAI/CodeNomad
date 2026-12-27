@@ -978,7 +978,11 @@ fn child_window_routing_never_falls_back_to_parent_and_closes_with_owner() {
 
     // Repeated sync keeps the remote sign-in window alive without granting agent access.
     let login = open(&mut s.preview.platform, "login");
-    s.preview.platform.set_site(site);
+    s.preview.platform.set_site(site.clone());
+    assert_eq!(s.preview.platform.popups.len(), 1);
+    let mut confirmed = site.unwrap();
+    confirmed.set_direct("https://public.test/");
+    s.preview.platform.set_site(Some(confirmed));
     assert_eq!(s.preview.platform.popups.len(), 1);
     assert_eq!(target(&s, &login).err(), gone);
 

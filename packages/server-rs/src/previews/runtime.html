@@ -118,6 +118,17 @@ function send(kind,element){parent.postMessage({type:"codenomad-preview-comment"
 addEventListener("message",function(event){const data=event.data,host=runeFrame&&event.source===parent.parent&&data?.base===base;if(data?.type==="codenomad-preview-comment-mode"&&(event.source===parent||host))comments=Boolean(data.enabled);if(host&&data.type==="codenomad-preview-history-step"&&(data.delta===-1||data.delta===1))go(data.delta)});
 addEventListener("mousemove",function(event){if(!comments||!(event.target instanceof Element)||event.target===last)return;last=event.target;send("hover",last)},true);
 addEventListener("mouseleave",function(){if(comments)send("leave")},true);
-addEventListener("click",function(event){if(!(event.target instanceof Element))return;if(comments){event.preventDefault();event.stopPropagation();send("select",event.target);return}const anchor=event.target.closest("a[href]");if(!anchor||event.button!==0||event.ctrlKey||event.metaKey||event.shiftKey||event.altKey||anchor.hasAttribute("download"))return;if(!anchor.target||anchor.target.toLowerCase()==="_self")willVisit(event);const next=rewrite(anchor.href);if(next!==anchor.href)anchor.href=next},true);
+function followLink(event){
+  if(!(event.target instanceof Element))return;
+  if(comments&&event.type==="click"){event.preventDefault();event.stopPropagation();send("select",event.target);return}
+  const anchor=event.target.closest("a[href]");
+  if(!anchor||event.button>1||event.altKey||anchor.hasAttribute("download"))return;
+  const target=anchor.getAttribute("target");
+  if(!event.button&&!event.ctrlKey&&!event.metaKey&&!event.shiftKey&&(!target||target.toLowerCase()==="_self"))willVisit(event);
+  const next=rewrite(anchor.href);
+  if(next!==anchor.href)anchor.href=next
+}
+addEventListener("click",followLink,true);
+addEventListener("auxclick",followLink,true);
 addEventListener("submit",function(event){const form=event.target;if(!(form instanceof HTMLFormElement))return;willVisit(event);const next=rewrite(form.action);if(next!==form.action)form.action=next},true);
 })("__CN_PREVIEW_BASE__","__CN_PREVIEW_ORIGIN__");</script>
