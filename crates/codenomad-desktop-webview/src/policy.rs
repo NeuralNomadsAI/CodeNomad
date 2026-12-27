@@ -140,6 +140,26 @@ pub fn extract_origin(raw: &str) -> Option<String> {
     ))
 }
 
+/// The origin a popup's bar names for `url`: `logical_origin` for a page under the relay's
+/// `relay_prefix`, else the page's own, empty without an HTTP(S) one. Android applies the same
+/// rule in `WebViewHost.popupDisplayOrigin`.
+pub fn popup_display_origin(
+    url: &str,
+    relay_prefix: Option<&str>,
+    logical_origin: Option<&str>,
+) -> String {
+    if let (Some(prefix), Some(origin)) = (relay_prefix, logical_origin)
+        && url
+            .strip_prefix(prefix)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with(['/', '?', '#']))
+    {
+        return origin.to_owned();
+    }
+    extract_origin(url.strip_prefix("blob:").unwrap_or(url))
+        .filter(|origin| origin.starts_with("http://") || origin.starts_with("https://"))
+        .unwrap_or_default()
+}
+
 /// A download's file in `dir`: the page's suggested name reduced to one safe file name, made
 /// unique with ` (n)` before its extension so no existing file is overwritten. `None` once 999
 /// copies exist.
@@ -210,6 +230,39 @@ mod tests {
         let long = format!("{}.pdf", "a".repeat(300));
         assert!(name(&long).ends_with(".pdf") && name(&long).len() <= 200);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_popup_bar_names_the_project_only_under_the_exact_relay_prefix() {
+        let relay = "http://127.0.0.1:40703/previews/tok";
+        let project = "http://127.0.0.1:63229";
+        let shown = |url: &str| popup_display_origin(url, Some(relay), Some(project));
+        for tail in ["", "/", "/a/b", "?q=1", "#top"] {
+            assert_eq!(shown(&format!("{relay}{tail}")), project, "{tail:?}");
+        }
+        // The relay's host alone, or a longer token, is not the project.
+        for url in [
+            "http://127.0.0.1:40703/other",
+            "http://127.0.0.1:40703/previews/other-token/",
+            "http://127.0.0.1:40703/previews/tok2",
+        ] {
+            assert_eq!(shown(url), "http://127.0.0.1:40703", "{url}");
+        }
+        assert_eq!(
+            shown("https://auth.example.com/login"),
+            "https://auth.example.com"
+        );
+        assert_eq!(
+            shown("blob:https://auth.example.com/1f2e"),
+            "https://auth.example.com"
+        );
+        for url in ["about:blank", "", "data:text/html,x", "file://host/x"] {
+            assert_eq!(shown(url), "", "{url:?}");
+        }
+        assert_eq!(
+            popup_display_origin(&format!("{relay}/a"), None, None),
+            "http://127.0.0.1:40703"
+        );
     }
 
     #[test]

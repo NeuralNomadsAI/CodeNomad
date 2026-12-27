@@ -44,6 +44,7 @@ struct JniHost {
     screenshot: jmethodID,
     history: jmethodID,
     traverse_history: jmethodID,
+    set_popup_origin: jmethodID,
 }
 
 // SAFETY: `JavaVM*`, JNI global references, and cached `jmethodID`s are process-wide and safe to

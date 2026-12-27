@@ -270,6 +270,10 @@ define_class!(
                 if let Some(url) = &url {
                     guard.requested_url.clone_from(url);
                 }
+                // The bar names the committed page, never a pending navigation's.
+                if self.ivars().is_popup {
+                    super::ios::set_popup_title(web_view, &guard.popup_title(url.as_deref()));
+                }
             }
             #[cfg(target_os = "macos")]
             if self.ivars().is_popup
@@ -278,13 +282,6 @@ define_class!(
                 window.setTitle(&NSString::from_str(
                     &url.as_deref().and_then(extract_origin).unwrap_or_default(),
                 ));
-            }
-            #[cfg(target_os = "ios")]
-            if self.ivars().is_popup {
-                super::ios::set_popup_title(
-                    web_view,
-                    &url.as_deref().and_then(extract_origin).unwrap_or_default(),
-                );
             }
             let (can_go_back, can_go_forward) = read_history_flags(web_view);
             if let Ok(mut guard) = inner_rc.try_borrow_mut()
@@ -322,6 +319,10 @@ define_class!(
                     can_go_back,
                     can_go_forward,
                 });
+                #[cfg(target_os = "ios")]
+                if self.ivars().is_popup {
+                    super::ios::set_popup_title(web_view, &guard.popup_title(url.as_deref()));
+                }
             }
             #[cfg(target_os = "macos")]
             if self.ivars().is_popup

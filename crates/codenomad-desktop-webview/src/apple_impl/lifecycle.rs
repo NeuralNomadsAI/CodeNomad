@@ -92,6 +92,10 @@ impl PlatformWebView {
             #[cfg(target_os = "ios")]
             restricted: config.restricted,
             #[cfg(target_os = "ios")]
+            relay_prefix: None,
+            #[cfg(target_os = "ios")]
+            logical_origin: None,
+            #[cfg(target_os = "ios")]
             popup: None,
             #[cfg(target_os = "ios")]
             opener: std::rc::Weak::new(),

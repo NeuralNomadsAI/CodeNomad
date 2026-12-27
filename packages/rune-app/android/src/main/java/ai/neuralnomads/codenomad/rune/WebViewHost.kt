@@ -220,6 +220,15 @@ internal class WebViewHost(
     }
 
     @Suppress("unused")
+    fun setPopupOrigin(generation: Long, relayPrefix: String, logicalOrigin: String) {
+        runOnUi {
+            val slot = live(generation) ?: return@runOnUi
+            slot.relayPrefix = relayPrefix.ifEmpty { null }
+            slot.logicalOrigin = logicalOrigin.ifEmpty { null }
+        }
+    }
+
+    @Suppress("unused")
     fun setBounds(generation: Long, x: Int, y: Int, width: Int, height: Int) {
         runOnUi {
             val slot = live(generation) ?: return@runOnUi
@@ -571,7 +580,7 @@ internal class WebViewHost(
         slot.popup?.dismiss()
         val child = WebView(activity)
         configure(child, slot, isSideCar = false)
-        val window = PreviewPopup(activity, child) {
+        val window = PreviewPopup(activity, child, slot.relayPrefix, slot.logicalOrigin) {
             slot.popup = null
             cancelChooser(slot.generation)
         }
@@ -937,6 +946,21 @@ internal class WebViewHost(
             val authority = rest.substring(0, authorityEnd)
             if (authority.isEmpty() || authority.contains('@')) return null
             return "${scheme.lowercase(Locale.US)}://${authority.lowercase(Locale.US)}"
+        }
+
+        /** `policy::popup_display_origin` of the Rust crate. */
+        internal fun popupDisplayOrigin(
+            url: String,
+            relayPrefix: String?,
+            logicalOrigin: String?,
+        ): String {
+            if (relayPrefix != null && logicalOrigin != null && url.startsWith(relayPrefix)) {
+                val next = url.getOrNull(relayPrefix.length)
+                if (next == null || next == '/' || next == '?' || next == '#') return logicalOrigin
+            }
+            return extractOrigin(url.removePrefix("blob:"))
+                ?.takeIf { it.startsWith("http://") || it.startsWith("https://") }
+                .orEmpty()
         }
 
         internal fun siteUrlAllowed(raw: String, origin: String?): Boolean {

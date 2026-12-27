@@ -188,6 +188,12 @@ impl Site {
         &self.content
     }
 
+    /// The origin the relayed content stands for.
+    #[cfg(mobile)]
+    pub(super) fn origin(&self) -> &str {
+        &self.origin
+    }
+
     /// The site's own path of a page the server's relay serves.
     pub(super) fn served<'a>(&self, observed: &'a str) -> Option<&'a str> {
         observed
