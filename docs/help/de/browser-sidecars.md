@@ -8,7 +8,7 @@ Sehen Sie Ihre Web-App neben der Unterhaltung, lassen Sie Agenten sie testen und
 2. Geben Sie eine `http`- oder `https`-Adresse in **Vorschau-URL** ein und wählen Sie **Los**.
 3. Wählen Sie **Vorschau schließen**, um zur Unterhaltung zurückzukehren. Öffnen Sie die Vorschau erneut, um dieselbe Adresse neu zu laden.
 
-Speichern Sie zuerst Ihre Arbeit in der Seite: Beim Schließen der Vorschau oder ihres Tabs oder beim Neuladen kann nicht gesendete Eingabe verloren gehen. In der Desktop-App schiebt **Schwebendes Fenster** die Vorschau beiseite, und **In Unterhaltung andocken** holt sie zurück. Das Schließen dieses Fensters schließt die Vorschau.
+In der Desktop-App verschieben **Schwebendes Fenster** und **In Unterhaltung andocken** dieselbe Seite, ohne sie neu zu laden. Speichern Sie Ihre Arbeit, bevor Sie die Seite neu laden oder die Vorschau, ihr Fenster oder ihren Tab schließen. Sonst können ungesendete Eingaben verloren gehen.
 
 ### Wo sich Links öffnen {#links}
 

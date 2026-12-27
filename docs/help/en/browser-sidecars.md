@@ -8,7 +8,7 @@ See your web app beside the conversation, let agents test it, and open your own 
 2. Enter an `http` or `https` address in **Preview URL**, then choose **Go**.
 3. Choose **Close preview** to return to the conversation. Open it again to reload the same address.
 
-Save your work in the page first: closing the preview or its tab, or reloading it, can lose unsent input. In the desktop app, **Floating window** moves the preview out of the way and **Dock in conversation** brings it back. Closing that window closes the preview.
+On desktop, **Floating window** and **Dock in conversation** move the same page without reloading it. Save your work before reloading or closing the preview, its window or its tab. You could lose unsent input.
 
 ### Choose where links open {#links}
 
