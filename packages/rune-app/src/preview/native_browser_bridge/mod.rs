@@ -3,6 +3,7 @@
 mod direct_tests;
 mod dispatch;
 mod document;
+mod frames;
 mod poll;
 #[cfg(test)]
 mod tests;
@@ -34,6 +35,8 @@ use super::{
 use crate::{State, backend::Backend};
 
 const CAPACITY: usize = 32;
+const EXPIRED: &str =
+    "Browser preview request expired. An input may have taken effect; inspect before retrying.";
 type Reply = Result<Value, String>;
 type Cancelled = Arc<dyn Fn() -> bool + Send + Sync>;
 /// The tab and binding of the hold that received a command.
@@ -200,7 +203,7 @@ struct BridgeRunner {
 impl BridgeRunner {
     fn live(&self) -> Result<(), String> {
         if (self.cancelled)() || Instant::now() >= self.expires {
-            return Err("Browser preview request expired".into());
+            return Err(EXPIRED.into());
         }
         Ok(())
     }
@@ -215,12 +218,16 @@ impl BridgeRunner {
             .try_send(Message::Step(step))
             .map_err(|_| "Browser preview window is unavailable or busy")?;
         (self.wake)();
-        codenomad_client::runtime::recv_timeout(
+        let result = codenomad_client::runtime::recv_timeout(
             &rx,
             self.expires.saturating_duration_since(Instant::now()),
         )
         .await
-        .ok_or_else(|| String::from("Browser preview request expired"))?
+        .ok_or(EXPIRED)?;
+        // An expired lease can disappear before this reply. A missing target
+        // after a press would otherwise be mistaken for successful navigation.
+        self.live()?;
+        result
     }
 }
 

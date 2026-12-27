@@ -236,7 +236,7 @@ impl PlatformWebView {
                 x11_display: x11_display as *mut c_void,
                 child_window,
                 gtk_window,
-                hidden_input: Cell::new(None),
+                hidden_input: Cell::new(false),
             }),
             popup_window: None,
             _web_context: Some(web_context),
@@ -318,22 +318,22 @@ impl PlatformWebView {
         true
     }
 
-    pub(super) fn prepare_hidden_input(&self) {
-        let Some(host) = &self.x11 else { return };
+    pub(crate) fn set_hidden_rendering(&self, active: bool) -> Result<(), WebViewError> {
+        if !active {
+            self.end_hidden_input();
+            return Ok(());
+        }
+        let Some(host) = &self.x11 else { return Ok(()) };
         if !self
             .inner
             .try_borrow()
             .is_ok_and(|s| s.last_visible == Some(false))
         {
-            return;
+            return Ok(());
         }
         let window = &host.gtk_window;
-        if host
-            .hidden_input
-            .replace(Some(std::time::Instant::now()))
-            .is_some()
-        {
-            return;
+        if host.hidden_input.replace(true) {
+            return Ok(());
         }
         // An unmapped GTK view can have a zero viewport and defer scrolling until shown.
         // The entire child stays to the left of the parent's clip, even on a scaled display.
@@ -350,11 +350,12 @@ impl PlatformWebView {
         window.set_focus_on_map(false);
         window.show_all();
         window.set_focus_on_map(focus);
+        Ok(())
     }
 
-    pub(super) fn end_hidden_input(&self) {
+    fn end_hidden_input(&self) {
         let Some(host) = &self.x11 else { return };
-        if host.hidden_input.take().is_none() {
+        if !host.hidden_input.take() {
             return;
         }
         host.gtk_window.hide();
@@ -500,7 +501,7 @@ impl PlatformWebView {
                 x11_display: x11_display as *mut c_void,
                 child_window,
                 gtk_window,
-                hidden_input: Cell::new(None),
+                hidden_input: Cell::new(false),
             }),
             popup_window: None,
             _web_context: Some(web_context),

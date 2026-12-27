@@ -153,15 +153,24 @@ press and retire the release. Test [both callback orders](../packages/rune-app/s
 the new document token and the host's navigation event can each arrive first.
 Losing the original preview or connection still invalidates the action.
 
+The [preview bridge](../packages/rune-app/src/preview/native_browser_bridge/frames.rs)
+holds the guest's viewport for the whole gesture or screenshot. Keep the
+user's tab and keyboard focus separate from the page that needs a frame.
+WebView2 and WebKitGTK draw a hidden child outside the parent's clip at
+its existing size. Release it after capture; after input let the frame clock
+finish the scroll. A capture during that interval keeps the original deadline.
+On return, apply the user's bounds before showing the page. A late reply
+after a press cannot confirm navigation. Inspect the result before retrying.
+
 On macOS a hidden web view can still become the window's first responder.
 Keep it outside the responder chain during hidden input and attach the
 same view on return. With the page visible, type in the composer before
 and after an agent clicks a field, its label and a button that focuses the
 field on release. The following keystrokes must still reach the composer.
-On GTK a hidden widget needs its frame clock for wheel movement. Keep its X11
-child outside the parent's clip while processing input, then unmap it before
-restoring its position. Verify a nested scroll area with and without
-`preventDefault()` before returning to the tab.
+On Windows and X11 verify a nested scroll area with and without
+`preventDefault()` before returning to the tab. Check the same document
+after returning and compare the two captures. A plain accessibility read
+should leave the hidden page idle.
 
 For `type`, the [page engine](../packages/rune-app/src/preview/native_browser_page/input.rs)
 resolves a field, prepares its selection and passes that field's handle with

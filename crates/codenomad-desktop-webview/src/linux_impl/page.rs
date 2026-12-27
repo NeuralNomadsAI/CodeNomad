@@ -37,17 +37,6 @@ impl PlatformWebView {
             .webview
             .as_ref()
             .ok_or(WebViewError::RuntimeInitFailed)?;
-        if matches!(
-            op,
-            PageOp::Viewport
-                | PageOp::Geometry { .. }
-                | PageOp::ScrollIntoView { .. }
-                | PageOp::Pointer(_)
-                | PageOp::Wheel(_)
-                | PageOp::Screenshot
-        ) {
-            self.prepare_hidden_input();
-        }
         if matches!(op, PageOp::Screenshot) {
             view.snapshot(
                 SnapshotRegion::Visible,

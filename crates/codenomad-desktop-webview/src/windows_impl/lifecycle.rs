@@ -136,6 +136,44 @@ pub(super) fn apply_visible(inner: &Rc<RefCell<Inner>>, visible: bool) {
     }
 }
 
+impl PlatformWebView {
+    pub(crate) fn set_hidden_rendering(&self, active: bool) -> Result<(), WebViewError> {
+        let bounds = {
+            let state = self
+                .inner
+                .try_borrow()
+                .map_err(|_| WebViewError::RuntimeInitFailed)?;
+            if self.popup.is_some() || state.kind != ViewKind::WebPreview || state.is_disposed() {
+                return Ok(());
+            }
+            state.last_bounds
+        };
+        if active {
+            let parked = Bounds {
+                x: -(Bounds::MAX_EXTENT as i32),
+                y: 0,
+                ..bounds.ok_or(WebViewError::InvalidBounds)?
+            };
+            // SetBounds commits to last_bounds only on success. Never unhide the
+            // controller at its old screen position if WebView2 refused the move.
+            apply_bounds(&self.inner, parked, 1.0);
+            if !self
+                .inner
+                .try_borrow()
+                .is_ok_and(|s| s.last_bounds == Some(parked))
+            {
+                return Err(WebViewError::InvalidBounds);
+            }
+        }
+        apply_visible(&self.inner, active);
+        self.inner
+            .try_borrow()
+            .is_ok_and(|s| s.last_visible == Some(active))
+            .then_some(())
+            .ok_or(WebViewError::RuntimeInitFailed)
+    }
+}
+
 pub(super) fn apply_load_html(inner: &Rc<RefCell<Inner>>, html: &str) -> Result<(), WebViewError> {
     if html.len() > MAX_OFFLINE_HTML_BYTES {
         return Err(WebViewError::NavigationFailed);

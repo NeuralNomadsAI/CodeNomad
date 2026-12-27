@@ -24,11 +24,13 @@ pub(in super::super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     #[cfg(not(mobile))]
     {
         let wake = s.wake.clone();
-        s.preview.platform.poll_popups(&wake);
-        if let Some(detached) = &mut s.preview.detached {
-            detached.platform.poll_popups(&wake);
-        }
-        for (_, host) in s.preview.parked.iter_mut() {
+        let preview = &mut s.preview;
+        for host in std::iter::once(&mut preview.platform)
+            .chain(preview.detached.iter_mut().map(|d| &mut d.platform))
+            .chain(preview.parked.iter_mut().map(|(_, host)| host))
+        {
+            #[cfg(any(target_os = "windows", target_os = "linux"))]
+            super::frames::sync(host, tx);
             host.poll_popups(&wake);
         }
     }
@@ -94,7 +96,9 @@ pub(super) fn release_lease(s: &State, lease: Lease) {
     if let Some(inflight) = &lease.inflight {
         // A WebKit press has already reached the view. Navigation on mousedown
         // can retire its lease before the reply. The release needs a live lease.
-        let result = if matches!(inflight.kind, InFlightKind::NativePress)
+        let result = if !lease.live() {
+            Err(super::EXPIRED.into())
+        } else if matches!(inflight.kind, InFlightKind::NativePress)
             && lease_valid(s, &lease, true)
             && platform(s, &lease.view, &lease.page)
                 .is_some_and(|host| host.document().witness() != lease.document)
