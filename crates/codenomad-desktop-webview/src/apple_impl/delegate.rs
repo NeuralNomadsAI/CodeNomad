@@ -29,8 +29,6 @@ use objc2_foundation::{
 use objc2_foundation::{NSURL, NSURLResponse};
 #[cfg(target_os = "macos")]
 use objc2_web_kit::{WKDownload, WKDownloadDelegate};
-#[cfg(target_os = "ios")]
-use objc2_web_kit::{WKMediaCaptureType, WKPermissionDecision};
 use objc2_web_kit::{
     WKNavigation, WKNavigationAction, WKNavigationActionPolicy, WKNavigationDelegate,
     WKNavigationResponse, WKNavigationResponsePolicy, WKUIDelegate, WKWebViewConfiguration,
@@ -480,20 +478,6 @@ define_class!(
         ) -> Option<Retained<WKWebView>> {
             // `method_id` converts only the final expression to the Objective-C return type.
             self.handle_new_window(web_view, configuration, action, features)
-        }
-
-        // Android denies camera and microphone to previewed pages.
-        #[cfg(target_os = "ios")]
-        #[unsafe(method(webView:requestMediaCapturePermissionForOrigin:initiatedByFrame:type:decisionHandler:))]
-        fn deny_media_capture(
-            &self,
-            _web_view: &WKWebView,
-            _origin: &AnyObject,
-            _frame: &AnyObject,
-            _kind: WKMediaCaptureType,
-            decision: &Block<dyn Fn(WKPermissionDecision)>,
-        ) {
-            decision.call((WKPermissionDecision::Deny,));
         }
 
         // Like Android, only an unrestricted page gets dialogs; a restricted one is cancelled.
