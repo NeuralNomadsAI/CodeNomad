@@ -20,11 +20,12 @@ function domTest(name: string, run: (page: Page) => Promise<void>, engine = chro
 
 for (const engine of [chromium, webkit]) {
   domTest(`WebKit reader on ${engine.name()}: only the prepared field receives the text`, async page => {
-    await page.setContent(`<input aria-label="Name" value="old"><textarea aria-label="Note"></textarea>
+    await page.setContent(`<input aria-label="Name" value="old"><textarea aria-label="Note" contenteditable></textarea>
       <section tabindex="-1"><div role="textbox" aria-label="Draft" contenteditable>old</div></section>
       <input aria-label="Secret" type="password"><aside></aside><iframe srcdoc="<input aria-label='Child'>"></iframe>`)
     await page.locator("aside").evaluate(el => {
-      el.attachShadow({ mode: "open" }).innerHTML = `<div role="textbox" aria-label="Shadow" contenteditable>old</div>`
+      const nested = el.attachShadow({ mode: "open" }).appendChild(document.createElement("section"))
+      nested.attachShadow({ mode: "open" }).innerHTML = `<div role="textbox" aria-label="Shadow" contenteditable>old</div>`
     })
     const checkpoint = async () => {}
     let expectedDocument: string | undefined

@@ -48,6 +48,8 @@ impl<R: PageRunner> Session<'_, R> {
     }
 
     pub(super) async fn type_text(&mut self, command: &Value) -> Result<Value, String> {
+        const UNCONFIRMED: &str =
+            "Text input was sent, but the field value could not be read; inspect before retrying.";
         let reference = req_ref(command, "ref")?;
         let text = command["text"]
             .as_str()
@@ -100,7 +102,7 @@ impl<R: PageRunner> Session<'_, R> {
             if let Some(exc) = result["exception"].as_str() {
                 return Err(super::page_error(reference, exc));
             }
-            self.checkpoint().await?;
+            self.checkpoint().await.map_err(|_| UNCONFIRMED)?;
             true
         } else if clear {
             self.call_on(
@@ -122,10 +124,7 @@ impl<R: PageRunner> Session<'_, R> {
             Ok(Value::String(value)) => Ok(json!({ "url": self.url, "value": value })),
             Ok(_) if !sent => Err("Invalid field value".into()),
             Err(err) if !sent => Err(err),
-            _ => Err(
-                "Text input was sent, but the field value could not be read; inspect before retrying."
-                    .into(),
-            ),
+            _ => Err(UNCONFIRMED.into()),
         }
     }
 

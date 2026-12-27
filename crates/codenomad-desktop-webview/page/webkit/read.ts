@@ -286,8 +286,9 @@ function insertText(state: State, handle: string | undefined, text: string) {
   if (field instanceof doc.defaultView!.HTMLInputElement && (NOT_TEXT.includes(field.type) || VALUE_TYPES.includes(field.type)))
     return { exception: "codenomad:not-text" }
   if (field.matches("input[readonly],textarea[readonly]")) return { exception: "codenomad:readonly" }
-  if (field.isContentEditable) {
-    if (!(active instanceof doc.defaultView!.HTMLElement) || !active.isContentEditable || !active.contains(field))
+  if (!field.matches("input,textarea")) {
+    if (!field.isContentEditable || !(active instanceof doc.defaultView!.HTMLElement)
+        || !active.isContentEditable || !active.contains(field))
       return { exception: "codenomad:unfocusable" }
     const selection = doc.getSelection()
     const root = field.getRootNode()
@@ -297,7 +298,7 @@ function insertText(state: State, handle: string | undefined, text: string) {
     if (!selection || !field.contains(range?.startContainer ?? selection.anchorNode)
         || !field.contains(range?.endContainer ?? selection.focusNode))
       return { exception: "codenomad:unfocusable" }
-  } else if (active !== field || !field.matches("input,textarea")) {
+  } else if (active !== field) {
     return { exception: "codenomad:unfocusable" }
   }
   // Use the editing command so WebKit applies the selection and updates undo and input events.
