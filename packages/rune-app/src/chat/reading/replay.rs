@@ -332,7 +332,7 @@ pub(crate) fn flush_wheel_replay(s: &mut State, tx: &mut Tx) -> bool {
                         .unwrap_or_else(|| *offset - (cur.offset - start));
                     Some((id.clone(), anchor_y))
                 }
-                Bookmark::Latest => None,
+                Bookmark::Latest => bottom_live_row_offset(s, history_bounds),
             };
             let reading = s.transcript_display.reading_mut();
             let pin_bottom =
@@ -410,6 +410,7 @@ pub(crate) fn flush_wheel_replay(s: &mut State, tx: &mut Tx) -> bool {
             true
         }
         FrameRestoreTarget::FromBottom => {
+            let bottom_anchor = bottom_live_row_offset(s, history_bounds);
             let reading = s.transcript_display.reading_mut();
             let from_bottom = (max - target).max(0.0);
             let dest = (cur.max - from_bottom).clamp(0.0, cur.max);
@@ -428,7 +429,11 @@ pub(crate) fn flush_wheel_replay(s: &mut State, tx: &mut Tx) -> bool {
                 .reading_mut()
                 .advance_row_guard(s.revision);
             tx.instant();
-            tx.scroll_to_y("history", dest);
+            if let Some((id, row_y)) = bottom_anchor {
+                tx.scroll_key_to(id, row_y + cur.offset - (cur.max - from_bottom));
+            } else {
+                tx.scroll_to_y("history", dest);
+            }
             true
         }
         FrameRestoreTarget::Offset => {
@@ -533,4 +538,25 @@ pub(crate) fn rearm_replay_on_layout_change(s: &mut State, tx: &mut Tx) -> bool 
     }
     Reading::restore(&anchor, tx);
     true
+}
+
+fn bottom_live_row_offset(s: &State, history_bounds: [f32; 4]) -> Option<(String, f32)> {
+    if !(history_bounds[3] > 0.0 && history_bounds[1].is_finite()) {
+        return None;
+    }
+    let reading = s.transcript_display.reading();
+    let queued = (!s.history_detached).then(|| s.transcript_display.queue.items());
+    let visible = s.transcript_display.messages.visible(&s.messages);
+    queued
+        .into_iter()
+        .flatten()
+        .rev()
+        .filter(|item| !visible.iter().any(|row| row.id == item.id))
+        .map(|item| item.id.as_str())
+        .chain(visible.iter().rev().map(|row| row.id.as_str()))
+        .find_map(|id| {
+            reading
+                .live_row_offset(id, history_bounds[1])
+                .map(|offset| (id.to_owned(), offset))
+        })
 }
