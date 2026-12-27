@@ -16,6 +16,8 @@ Masaüstü güncellemesi tüm pencereleri kapatır ve CodeNomad sunucusunu yenid
 
 O bilgisayarda CodeNomad’ı açık bırakın. Eşleştirilen cihazda **Ayarlar → Bilgi** bölümünü açın. **Sunucu** görünüyorsa bilgisayarı seçin. Adını ve önerilen sürümü kontrol edip **CodeNomad’ı güncelle** seçeneğine dokunun. Bilgisayardaki uygulama yeniden başlarken bağlantı kısa süreliğine kesilir.
 
+Bağlantı yavaşsa bilgisayarın indirmeyi tamamlamasını bekleyin. Bağlantı kesilirse yeniden denemeden önce yüklü sürümü kontrol edin.
+
 ### Ayrıntılar ve sınırlar {#update-details}
 
 - CodeNomad yüklediğinin imzasını kontrol eder.

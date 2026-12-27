@@ -1,5 +1,5 @@
 //! Administration of the selected computer's desktop app or standalone server.
-use crate::backend::{Backend, read_json_limited};
+use crate::backend::{Backend, read_json_limited, read_json_typed_limited};
 use serde::Deserialize;
 use std::time::Duration;
 
@@ -126,6 +126,9 @@ pub async fn apply_update(
         .client
         .post(format!("{}{}", backend.base, target.path()));
     let request = match target {
+        #[cfg(not(target_arch = "wasm32"))]
+        UpdateTarget::Server => request.timeout(INSTALL_TIMEOUT),
+        #[cfg(target_arch = "wasm32")]
         UpdateTarget::Server => request,
         UpdateTarget::Desktop => {
             let offer = offer
@@ -136,19 +139,37 @@ pub async fn apply_update(
                 .as_deref()
                 .zip(offer.next_version.as_deref())
                 .ok_or(Error::InvalidResponse)?;
-            request.json(&serde_json::json!({"feed":feed, "version":version}))
+            // Match the saved-server relay's window for a long write.
+            request
+                .timeout(Duration::from_secs(30 * 60))
+                .json(&serde_json::json!({"feed":feed, "version":version}))
         }
     };
-    #[cfg(not(target_arch = "wasm32"))]
-    let request = request.timeout(INSTALL_TIMEOUT);
     let response = request.send().await.map_err(|_| Error::Transport)?;
+    apply_reply(target, response).await
+}
+
+async fn apply_reply(target: UpdateTarget, response: reqwest::Response) -> Result<UpdateApply> {
     if !response.status().is_success() {
-        return Err(map_error(response).await);
+        let status = response.status();
+        let error = map_error(response).await;
+        // A saved server or an intermediate proxy can give up before the PC replies.
+        // A definite update_failed from the PC still reaches the user immediately.
+        if target == UpdateTarget::Desktop
+            && status.is_server_error()
+            && error != Error::UpdateFailed
+        {
+            return Err(Error::Transport);
+        }
+        return Err(error);
     }
-    let value = read_json_limited(response, MAX_BODY_BYTES)
+    // The host can restart after the headers but before the full receipt reaches us.
+    read_json_typed_limited(response, MAX_BODY_BYTES)
         .await
-        .map_err(|_| Error::InvalidResponse)?;
-    serde_json::from_value(value).map_err(|_| Error::InvalidResponse)
+        .map_err(|_| match target {
+            UpdateTarget::Desktop => Error::Transport,
+            UpdateTarget::Server => Error::InvalidResponse,
+        })
 }
 
 pub async fn restart(backend: &Backend) -> Result<()> {
@@ -176,6 +197,35 @@ mod tests {
     use super::*;
     use crate::settings::remote::Status;
     use serde_json::json;
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_lost_desktop_receipt_needs_a_version_check_but_a_definite_failure_does_not() {
+        let reply = |target, status: u16, body: &'static str| {
+            let response = hyper::Response::builder()
+                .status(status)
+                .body(body)
+                .unwrap();
+            futures_lite::future::block_on(apply_reply(target, response.into())).unwrap_err()
+        };
+        let desktop = UpdateTarget::Desktop;
+        assert_eq!(
+            reply(desktop, 200, r#"{"outcome":"install"#),
+            Error::Transport
+        );
+        assert_eq!(
+            reply(desktop, 504, r#"{"error":"timeout"}"#),
+            Error::Transport
+        );
+        assert_eq!(
+            reply(desktop, 502, r#"{"code":"update_failed"}"#),
+            Error::UpdateFailed
+        );
+        assert_eq!(
+            reply(UpdateTarget::Server, 504, r#"{"error":"timeout"}"#),
+            Error::Server("timeout".into())
+        );
+    }
 
     #[test]
     fn deserializes_update_check_and_apply_responses() {

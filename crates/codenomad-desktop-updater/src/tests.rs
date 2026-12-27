@@ -509,6 +509,16 @@ fn download_and_verify_end_to_end_succeeds_for_prehashed_and_legacy_signatures()
             assert!(!staged.stage_directory.join("payload.part").exists());
             cleanup_staged(&staged).expect("cleanup staged dir");
             assert!(!staged.stage_directory.exists());
+            let cancelled = super::download_with_progress(&cfg, &info, &staging_root, || {
+                Err(UpdateError::Http {
+                    reason: "cancelled".into(),
+                })
+            })
+            .await;
+            assert!(
+                matches!(cancelled, Err(UpdateError::Http { reason }) if reason == "cancelled")
+            );
+            assert_eq!(fs::read_dir(&staging_root).unwrap().count(), 0);
         }
 
         let _ = fs::remove_dir_all(&staging_root);

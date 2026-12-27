@@ -236,7 +236,11 @@ tablet can issue the request, but cannot take over the PC's installation.
 The [desktop updater](../packages/rune-app/src/platform/updater/remote.rs)
 reads its own feed, checks the requested version against its own verified
 offer and uses the ordinary install path. A different window can repeat the
-check if it has no offer. The window arms the normal exit handler only after the
+check if it has no offer. The window reports `downloading` on starting the
+download and then on writes to the staging file at least 30 seconds apart.
+Each report renews the [pending install](../packages/server-rs/src/automation/developer/channel/pending.rs)
+for three minutes. A stalled request expires; only a live installation can renew.
+The window arms the normal exit handler only after the
 host accepts its reply on the window channel. If the command has expired or
 the reply fails, the window discards the staged files. `restarting: true`
 means the update is staged. Confirm the result from the next server version.

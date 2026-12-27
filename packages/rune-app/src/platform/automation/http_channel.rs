@@ -12,8 +12,11 @@ use std::{
 
 use codenomad_client::{
     http::{is_loopback_http_url, random_uuid_v4},
-    native_developer::{answer_developer_request, detach_developer_window, next_developer_request},
+    native_developer::{
+        answer_developer_request, detach_developer_window, next_developer_request, report_download,
+    },
     pairing::computer_name,
+    settings::server_admin::INSTALL_TIMEOUT,
 };
 use serde_json::Value;
 use tokio::sync::watch;
@@ -298,18 +301,24 @@ async fn run_loop(
             platform::spawn(async move {
                 let _permit = permit;
                 let (accepted, receipt) = tokio::sync::oneshot::channel();
-                let result =
-                    platform::updater::remote::request(&worker_backend, &params, expires, receipt)
-                        .await;
+                let mut until = expires;
+                let result = platform::updater::remote::request(
+                    &worker_backend,
+                    &params,
+                    &mut until,
+                    receipt,
+                    |deadline| renew_download(&worker_backend, &id, deadline),
+                )
+                .await;
                 // The server expires the pending ID. A reply started on time still
                 // needs enough time to read its acknowledgement over loopback.
                 let now = Instant::now();
-                if now < expires
+                if now < until
                     && answer(
                         worker_backend,
                         &id,
                         result,
-                        expires.max(now + REFUSAL_TIMEOUT),
+                        until.max(now + REFUSAL_TIMEOUT),
                     )
                     .await
                 {
@@ -349,28 +358,44 @@ async fn run_loop(
 }
 
 fn refused(error: &codenomad_client::history::Error) -> bool {
+    matches!(status(error), Some(401 | 403 | 404 | 410))
+}
+
+fn status(error: &codenomad_client::history::Error) -> Option<u16> {
     error
         .downcast_ref::<reqwest::Error>()
         .and_then(reqwest::Error::status)
-        .is_some_and(|status| matches!(status.as_u16(), 401 | 403 | 404 | 410))
+        .map(|code| code.as_u16())
 }
 
 async fn refuse(backend: Backend, id: String, message: &'static str) {
     let _ = answer_developer_request(&backend, &id, Err(message.into()), REFUSAL_TIMEOUT).await;
 }
 
-/// Replies over the server's current connection, which may have replaced the command's own.
+/// A renewed sign-in may have replaced the command's connection during the download.
+fn current_backend(backend: &Backend) -> Backend {
+    lock_recover(&ATTACHMENTS)
+        .iter()
+        .find(|window| window.backend.base == backend.base)
+        .map_or_else(|| backend.clone(), |window| window.backend.clone())
+}
+
+async fn renew_download(backend: &Backend, id: &str, deadline: Instant) -> Instant {
+    let sent = Instant::now();
+    match report_download(&current_backend(backend), id, REFUSAL_TIMEOUT).await {
+        Ok(()) => sent + INSTALL_TIMEOUT,
+        Err(error) if matches!(status(&error), Some(404 | 410)) => sent,
+        Err(_) => deadline, // A renewed sign-in can restore the next report.
+    }
+}
+
 async fn answer(
     backend: Backend,
     id: &str,
     result: Result<Value, String>,
     expires: Instant,
 ) -> bool {
-    let current = lock_recover(&ATTACHMENTS)
-        .iter()
-        .find(|window| window.backend.base == backend.base)
-        .map(|window| window.backend.clone());
-    let backend = current.unwrap_or(backend);
+    let backend = current_backend(&backend);
     let remaining = expires.saturating_duration_since(Instant::now());
     if answer_developer_request(&backend, id, result, remaining)
         .await

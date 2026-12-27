@@ -18,7 +18,8 @@ pub(super) async fn apply(State(app): State<Shared>, Json(offer): Json<Offer>, i
         Ok(guard) => guard,
         Err(response) => return response,
     };
-    // A disconnect during the download must not release the restart lock.
+    // A disconnect must not release the restart lock. The window renews the
+    // three-minute idle deadline as the staged file grows.
     tokio::spawn(async move {
         let _guard = guard;
         request(&app, json!({"feed":offer.feed, "version":offer.version}), 180).await

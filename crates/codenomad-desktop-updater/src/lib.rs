@@ -464,5 +464,16 @@ pub async fn download_and_verify(
     info: &UpdateInfo,
     staging_root: &Path,
 ) -> Result<UpdateStageOutcome, UpdateError> {
-    stage::download_and_verify(config, info, staging_root).await
+    stage::download_and_verify(config, info, staging_root, || Ok(())).await
+}
+
+/// As [`download_and_verify`], reporting each nonempty write. An error from the
+/// callback cancels the download and removes the partial file.
+pub async fn download_with_progress(
+    config: &UpdaterConfig,
+    info: &UpdateInfo,
+    staging_root: &Path,
+    progress: impl FnMut() -> Result<(), UpdateError>,
+) -> Result<UpdateStageOutcome, UpdateError> {
+    stage::download_and_verify(config, info, staging_root, progress).await
 }

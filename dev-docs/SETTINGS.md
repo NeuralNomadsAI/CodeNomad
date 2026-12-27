@@ -523,8 +523,10 @@ An independent server advertises `serverSelfUpdate.supported` for **Update serve
 
 The [client](../crates/codenomad-client/src/settings/server_admin.rs) checks
 `GET /api/desktop/update` and sends the displayed feed and version back to the
-same connection. A changed offer starts another check. On restart or a lost
-installation reply, read the selected computer's version again before retrying.
+same connection. A changed offer starts another check. On restart, a missing
+or partial receipt, or a relay timeout, Info reads the selected computer's
+version without repeating the installation. `update_failed` from the target
+reports the failure immediately.
 See [desktop handoff](TAURI_UPDATER.md#updating-the-computer-selected-in-info).
 
 ### Did the server restart?
@@ -578,8 +580,10 @@ to the [server](../packages/server-rs/src/host/upgrade/api.rs):
    three seconds after acknowledgement before requesting fresh metadata. The
    [read](../packages/rune-app/src/settings/info.rs) retries after 2, 4, 8 and then
    every 16 seconds while the computer is unavailable and Info stays open.
-   After an installation the requested version ends the wait. If the old version
-   keeps answering throughout the download budget, Info offers a manual retry,
+   After an installation the requested version ends the wait. While the host
+   holds the update lock, `updateInProgress` in `/api/meta` resets the retry
+   timer. If the idle host keeps answering with the old version for three
+   minutes, Info offers a manual retry,
    since a window can cancel closing. Check
    the returned server version to confirm the upgrade, especially if the
    original response was lost.

@@ -22,6 +22,9 @@ async fn read(
     device: Option<Extension<crate::auth::remote::DeviceAdmission>>,
 ) -> Json<Value> {
     let mut meta = app.meta.clone();
+    if crate::host::upgrade::update_in_progress() {
+        meta["updateInProgress"] = json!(true);
+    }
     app.releases.update_feed(&app.settings);
     let (feed, update, rune_update, latest_stable) = app.releases.snapshot();
     meta["updateFeed"] = json!(feed);

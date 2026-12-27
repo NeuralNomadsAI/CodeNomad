@@ -26,6 +26,9 @@ use crate::{
     auth_types::{Channel as RemoteChannel, Principal},
 };
 
+mod pending;
+use pending::Pending;
+
 pub const CHANNEL_PATH: &str = "/api/native-developer/channel";
 pub const REPLY_PATH: &str = "/api/native-developer/channel/{id}/reply";
 pub(super) const DETACHED_ERROR: &str = "Native desktop window detached";
@@ -51,7 +54,7 @@ struct ChannelState {
     detached: bool,
     closed: bool,
     queue: VecDeque<Queued>,
-    pending: HashMap<Uuid, oneshot::Sender<Result<Value, String>>>,
+    pending: HashMap<Uuid, Pending>,
 }
 
 impl ChannelState {
@@ -83,21 +86,9 @@ struct Caller {
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
 pub(super) enum Reply {
+    Downloading,
     Ok { value: Value },
     Error { message: String },
-}
-
-struct PendingGuard<'a> {
-    channel: &'a Channel,
-    id: Uuid,
-}
-
-impl Drop for PendingGuard<'_> {
-    fn drop(&mut self) {
-        let mut state = self.channel.inner.lock().unwrap_or_else(|e| e.into_inner());
-        state.pending.remove(&self.id);
-        state.queue.retain(|item| item.id != self.id);
-    }
 }
 
 struct PollGuard<'a> {
@@ -143,8 +134,8 @@ impl Channel {
         state.epoch = state.epoch.wrapping_add(1);
         state.last_seen = None;
         state.queue.clear();
-        for (_, tx) in state.pending.drain() {
-            let _ = tx.send(Err("Native parent is shutting down".into()));
+        for (_, pending) in state.pending.drain() {
+            let _ = pending.tx.send(Err("Native parent is shutting down".into()));
         }
         drop(state);
         self.wake.notify_waiters();
@@ -156,57 +147,11 @@ impl Channel {
         state.epoch = state.epoch.wrapping_add(1);
         state.last_seen = None;
         state.queue.clear();
-        for (_, tx) in state.pending.drain() {
-            let _ = tx.send(Err(DETACHED_ERROR.into()));
+        for (_, pending) in state.pending.drain() {
+            let _ = pending.tx.send(Err(DETACHED_ERROR.into()));
         }
         drop(state);
         self.wake.notify_waiters();
-    }
-
-    pub(super) async fn request(&self, method: &str, params: Value, timeout: Duration) -> Result<Value, String> {
-        let id = Uuid::new_v4();
-        let (tx, rx) = oneshot::channel();
-        // The lock must end with this block: it cannot be held across an await.
-        {
-            let mut state = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-            if !state.attached() {
-                return Err(DETACHED_ERROR.into());
-            }
-            if state.pending.len() >= MAX_PENDING {
-                return Err("Too many pending native requests".into());
-            }
-            let deadline_ms = std::time::SystemTime::now()
-                .checked_add(timeout)
-                .and_then(|at| at.duration_since(std::time::UNIX_EPOCH).ok())
-                .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
-            state.pending.insert(id, tx);
-            let expires = Instant::now() + timeout;
-            state.queue.push_back(Queued { id, method: method.to_owned(), params, deadline_ms, expires });
-        }
-        self.wake.notify_one();
-        let _guard = PendingGuard { channel: self, id };
-        match tokio::time::timeout(timeout, rx).await {
-            Ok(Ok(result)) => result,
-            Ok(Err(_)) => Err(DETACHED_ERROR.into()),
-            Err(_) => Err(format!("Native request timed out: {method}")),
-        }
-    }
-
-    pub(super) fn deliver(&self, id: Uuid, reply: Reply) -> bool {
-        let sender = {
-            let mut state = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-            let sender = state.pending.remove(&id);
-            if sender.is_some() && !state.closed && !state.detached {
-                state.last_seen = Some(Instant::now());
-            }
-            sender
-        };
-        let Some(tx) = sender else { return false };
-        let value = match reply {
-            Reply::Ok { value } => Ok(value),
-            Reply::Error { message } => Err(message),
-        };
-        tx.send(value).is_ok()
     }
 }
 
@@ -391,16 +336,6 @@ mod tests {
             None,
             files::watch::Watches::new(tx),
         ))
-    }
-
-    #[test]
-    fn a_late_install_reply_cannot_acknowledge_an_expired_request() {
-        let channel = Channel::default();
-        let (sender, receiver) = oneshot::channel();
-        let id = Uuid::new_v4();
-        channel.inner.lock().unwrap().pending.insert(id, sender);
-        drop(receiver);
-        assert!(!channel.deliver(id, Reply::Ok { value: json!({"restarting":true}) }));
     }
 
     #[tokio::test]

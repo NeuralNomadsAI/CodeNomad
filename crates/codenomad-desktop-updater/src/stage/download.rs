@@ -83,6 +83,7 @@ pub(crate) async fn download_and_verify(
     config: &UpdaterConfig,
     info: &UpdateInfo,
     staging_root: &Path,
+    mut progress: impl FnMut() -> Result<(), UpdateError>,
 ) -> Result<UpdateStageOutcome, UpdateError> {
     // Fail closed on target, expected version, key, signature header, and URL BEFORE networking.
     if !is_rune_target(&info.target) || info.target != config.target {
@@ -160,6 +161,9 @@ pub(crate) async fn download_and_verify(
         file.write_all(&chunk).map_err(|err| UpdateError::Io {
             reason: format!("failed writing staged artifact: {err}"),
         })?;
+        if !chunk.is_empty() {
+            progress()?;
+        }
         sha256_ctx.update(&chunk);
         if sig.algorithm == MinisignAlgorithm::PrehashedBlake2b512 {
             blake2b.update(&chunk);

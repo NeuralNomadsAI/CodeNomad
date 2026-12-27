@@ -51,6 +51,20 @@ pub async fn answer_developer_request(
         Ok(value) => json!({"type": "ok", "value": value}),
         Err(message) => json!({"type": "error", "message": message}),
     };
+    post_reply(backend, request_id, reply, timeout).await
+}
+
+/// Keep a desktop install pending. Only the final reply can authorize the handoff.
+pub async fn report_download(backend: &Backend, request_id: &str, timeout: Duration) -> Result<()> {
+    post_reply(backend, request_id, json!({"type": "downloading"}), timeout).await
+}
+
+async fn post_reply(
+    backend: &Backend,
+    request_id: &str,
+    reply: Value,
+    timeout: Duration,
+) -> Result<()> {
     backend
         .client
         .post(format!(
