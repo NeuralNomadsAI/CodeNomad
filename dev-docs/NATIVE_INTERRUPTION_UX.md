@@ -38,7 +38,8 @@ dock's controls reachable.
   mutations, it verifies the owned Location and leaves pending-request
   validation to OpenCode. Permission decisions accept `once`, `always` or
   `reject` and an optional reason of up to 4,096 UTF-16 units. Interruption
-  validates the optional boolean `resume`. The proxy
+  validates the optional boolean `resume`; OpenCode reads it from the query
+  only, and needs it to deliver a steered message left by the stop. The proxy
   rechecks session ownership before forwarding the reply. Receipt preparation
   uses the admitted pending snapshot and pins its original storage namespace.
   After a successful native reply, durable confirmation can fill an empty

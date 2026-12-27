@@ -44,7 +44,7 @@ Bunun yerine mevcut iş bittikten sonra ele alınması için **Diğer eylemler �
 
 Bir mesaj beklerken onu kopyalayabilir, düzenleyebilir veya kaldırabilir ya da yönlendirme ile kuyruk arasında değiştirebilirsiniz.
 
-Ajanı durdurmak için Esc'ye iki kez basın veya **Oturumu durdur** seçeneğini seçin. Yaptıkları olduğu gibi kalır.
+Ajanı durdurmak için Esc'ye iki kez basın veya **Oturumu durdur** seçeneğini seçin. Yaptıkları olduğu gibi kalır. Bir mesajda hâlâ **Yönlendiriliyor** görünüyorsa ajan ardından ona geçer.
 
 ## Geri alın, yineleyin veya fork'layın {#fork-errors}
 

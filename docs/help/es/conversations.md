@@ -44,7 +44,7 @@ Para que lo atienda después del trabajo actual, elige **Más acciones → Poner
 
 Mientras un mensaje espera, puedes copiarlo, editarlo o eliminarlo, o cambiarlo de un modo al otro.
 
-Para detener al agente, pulsa Esc dos veces o elige **Detener sesión**. Lo que ya ha hecho queda hecho.
+Para detener al agente, pulsa Esc dos veces o elige **Detener sesión**. Lo que ya ha hecho queda hecho. Si un mensaje aún muestra **Intervención en curso**, el agente pasa a atenderlo.
 
 ## Deshacer, rehacer o bifurcar {#fork-errors}
 

@@ -44,7 +44,7 @@ Pour qu’il soit traité après le travail en cours, choisissez **Plus d’acti
 
 Tant qu’un message attend, vous pouvez le copier, le modifier, le retirer ou le faire passer d’un mode à l’autre.
 
-Pour arrêter l’agent, appuyez deux fois sur Échap ou choisissez **Arrêter la session**. Ce qu’il a déjà fait reste fait.
+Pour arrêter l’agent, appuyez deux fois sur Échap ou choisissez **Arrêter la session**. Ce qu’il a déjà fait reste fait. Si un message affiche encore **Injection en cours**, l’agent le traite ensuite.
 
 ## Annuler, rétablir ou bifurquer {#fork-errors}
 

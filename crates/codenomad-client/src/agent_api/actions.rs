@@ -394,9 +394,11 @@ impl Backend {
         FormReplyOutcome::Failed
     }
     pub async fn interrupt(&self) -> Result<()> {
+        // OpenCode reads `resume` from the query only. Without it, a message
+        // steered before the stop stays in the inbox until the next send.
         self.control_post(
-            &format!("session/{}/interrupt", self.session),
-            json!({"resume":true}),
+            &format!("session/{}/interrupt?resume=true", self.session),
+            json!({}),
         )
         .await
     }
