@@ -144,19 +144,19 @@ fn web_links_honor_the_current_preference_and_explicit_menu_target() {
             (800.0, 360.0),
             Env::new(false, 1.0),
         );
-        rt.frame(0.0);
         let url = "https://127.0.0.1.example.org/";
-        let (x, y) = rt.find(url).unwrap();
-        rt.pointer_down(x, y);
-        rt.pointer_up(x, y);
+        rt.click(url);
         let key = crate::preview::active_page(&rt.state).unwrap();
         assert_eq!(rt.state.preview.sessions[&key].target_url, url);
         assert!(rt.take_url_requests().is_empty());
+        let (x, y) = rt.find(url).unwrap();
         rune_theme_codenomad::markdown::middle_click(&mut rt, x, y);
+        rt.frame(0.02);
         assert_eq!(rt.take_url_requests(), [url]);
         crate::settings::fixture_transcript(&mut rt.state, json!({"openLinksExternally": true}));
-        rt.pointer_down(x, y);
-        rt.pointer_up(x, y);
+        // The next primary click is a separate gesture after changing Settings.
+        rt.frame(1.0);
+        rt.click(url);
         assert_eq!(rt.take_url_requests(), [url]);
         let other = "http://localhost:8123/bare";
         let (x, y) = rt.find(other).unwrap();
