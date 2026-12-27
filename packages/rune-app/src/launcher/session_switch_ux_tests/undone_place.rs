@@ -383,9 +383,18 @@ fn an_undo_committed_while_disconnected_is_read_again_once() {
             *gates.committed.lock().unwrap() = Some(from.into());
             gates.unreadable_around.store(unreadable, SeqCst);
             let since = Instant::now();
-            find_opencode(&frames).await;
-            // Long enough afterwards to see a second read.
-            while since.elapsed().as_secs() < 3 {
+            // `connected` reads the page once. OpenCode's hello follows it, and may have the client
+            // library ask once more: sent apart here, as timing decides whether the two merge.
+            frames.send(status("connected")).await.unwrap();
+            let mut hello = None;
+            // Long enough on each side of the hello to see a read too many.
+            while since.elapsed().as_secs() < 5 {
+                if hello.is_none() && since.elapsed().as_secs() >= 2 {
+                    assert_eq!(gates.count_after("window", since), 1);
+                    hello = Some(Instant::now());
+                    let connected = native("server.connected", json!({}));
+                    frames.send(connected).await.unwrap();
+                }
                 run(&mut rt, start, 1, 0.0).await;
                 let rows = rt
                     .state
@@ -397,7 +406,7 @@ fn an_undo_committed_while_disconnected_is_read_again_once() {
                     assert_same_place(&rt, left);
                 }
             }
-            assert_eq!(gates.count_after("window", since), 1);
+            assert!(gates.count_after("window", hello.unwrap()) <= 1);
             let rows = rt
                 .state
                 .transcript_display
