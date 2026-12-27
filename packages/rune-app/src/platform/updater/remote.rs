@@ -30,12 +30,12 @@ async fn check(feed: UpdateFeed) -> Result<Option<VerifiedOffer>, String> {
     }
 }
 
-pub(crate) async fn request(
+pub(crate) async fn request<F: Future<Output = Instant> + Send>(
     backend: &Backend,
     params: &Value,
-    expires: Instant,
+    expires: &mut Instant,
     receipt: tokio::sync::oneshot::Receiver<()>,
-    mut downloading: impl AsyncFnMut() -> Result<(), String>,
+    downloading: impl Fn(Instant) -> F,
 ) -> Result<Value, String> {
     let feed = reported_feed(backend)
         .await?
@@ -52,14 +52,19 @@ pub(crate) async fn request(
         Some(offer) => offer,
         None => check(feed).await?.ok_or(CHANGED)?,
     };
-    if Instant::now() >= expires || !matches(&offer, params) {
+    if Instant::now() >= *expires || !matches(&offer, params) {
         return Err(CHANGED.into());
     }
     let progress = install::start(offer, Some(backend.clone()), Arc::new(|| {}), Some(receipt))
         .ok_or(CHANGED)?;
     loop {
         match progress.recv().await {
-            Ok(InstallProgress::Downloading) => downloading().await?,
+            Ok(InstallProgress::Downloading) => {
+                *expires = downloading(*expires).await;
+                if Instant::now() >= *expires {
+                    return Err(UNAVAILABLE.into());
+                }
+            }
             Ok(InstallProgress::Restarting) => {
                 return Ok(json!({
                     "outcome":"installing", "from":current_app_version(), "to":params["version"], "restarting":true

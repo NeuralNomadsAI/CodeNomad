@@ -305,21 +305,9 @@ async fn run_loop(
                 let result = platform::updater::remote::request(
                     &worker_backend,
                     &params,
-                    expires,
+                    &mut until,
                     receipt,
-                    async || {
-                        let sent = Instant::now();
-                        let current = current_backend(&worker_backend);
-                        match report_download(&current, &id, REFUSAL_TIMEOUT).await {
-                            Ok(()) => until = sent + INSTALL_TIMEOUT,
-                            Err(error) if matches!(status(&error), Some(404 | 410)) => {
-                                until = sent;
-                                return Err("Desktop update request expired".into());
-                            }
-                            Err(_) => {} // A renewed sign-in can restore the next report.
-                        }
-                        Ok(())
-                    },
+                    |deadline| renew_download(&worker_backend, &id, deadline),
                 )
                 .await;
                 // The server expires the pending ID. A reply started on time still
@@ -390,6 +378,15 @@ fn current_backend(backend: &Backend) -> Backend {
         .iter()
         .find(|window| window.backend.base == backend.base)
         .map_or_else(|| backend.clone(), |window| window.backend.clone())
+}
+
+async fn renew_download(backend: &Backend, id: &str, deadline: Instant) -> Instant {
+    let sent = Instant::now();
+    match report_download(&current_backend(backend), id, REFUSAL_TIMEOUT).await {
+        Ok(()) => sent + INSTALL_TIMEOUT,
+        Err(error) if matches!(status(&error), Some(404 | 410)) => sent,
+        Err(_) => deadline, // A renewed sign-in can restore the next report.
+    }
 }
 
 async fn answer(
