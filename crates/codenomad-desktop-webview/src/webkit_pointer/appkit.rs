@@ -33,15 +33,16 @@ pub(crate) fn keep_keyboard(
             let control = unsafe { e.delegate() }?.downcast::<NSResponder>().ok()?;
             Some((control, e.selectedRange()))
         });
-    let target: &NSResponder = view;
-    let target = Weak::new(target);
+    let target = Weak::new(view);
     let window = Weak::from_retained(&window);
     Box::new(move |result| {
         let owner = field.as_ref().map_or(&*previous, |(control, _)| &**control);
         if let (Some(window), Some(target)) = (window.load(), target.load())
-            && window
-                .firstResponder()
-                .is_some_and(|current| std::ptr::eq(&*current, &*target))
+            && window.firstResponder().is_some_and(|current| {
+                current
+                    .downcast_ref::<NSView>()
+                    .is_some_and(|v| v.isDescendantOf(&target))
+            })
             && owner
                 .downcast_ref::<NSView>()
                 .is_none_or(|v| v.window().as_deref() == Some(&*window))

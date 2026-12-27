@@ -187,7 +187,9 @@ impl PlatformWebView {
     }
 
     pub(crate) fn needs_background_pump(&self) -> bool {
-        let state = self.inner.borrow();
+        let Ok(state) = self.inner.try_borrow() else {
+            return true;
+        };
         !state.disposed
             && (state.popup_pump.active()
                 || self

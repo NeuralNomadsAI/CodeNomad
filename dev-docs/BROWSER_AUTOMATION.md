@@ -135,6 +135,11 @@ checks which element receives the pointer, moves it and checks again. A menu
 that opens on hover can cover the original button. Keep the second check
 before the press. [WebKit pointer input](../crates/codenomad-desktop-webview/src/webkit_pointer.rs)
 uses the measured guest's zoom and delivers events directly to that view.
+When `mousedown` navigates or replaces the document root, acknowledge the
+press and retire the release. Test [both callback orders](../packages/rune-app/src/preview/native_browser_bridge/tests/press.rs):
+the new document token and the host's navigation event can each arrive first.
+Losing the original preview or connection still invalidates the action.
+
 On macOS a hidden web view can still become the window's first responder.
 Keep it outside the responder chain during a hidden press and attach the
 same view on return. Type in another tab before and after the click.

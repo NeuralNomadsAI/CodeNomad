@@ -31,6 +31,7 @@ impl PlatformWebView {
         if state.disposed || state.kind != ViewKind::WebPreview {
             return Err(WebViewError::RuntimeInitFailed);
         }
+        let activation = state.agent_activation.clone();
         drop(state);
         let view = self
             .webview
@@ -59,19 +60,17 @@ impl PlatformWebView {
             );
             return Ok(());
         }
-        if matches!(&op, PageOp::Pointer(e) if e.kind == "mousePressed" && e.button == Some("left"))
-            || matches!(
-                &op,
-                PageOp::Call {
-                    function: "programmatic-click",
-                    ..
-                }
-            )
-        {
+        let armed = if crate::webkit_pointer::activates(&op) {
             op.validate()?;
-            self.inner.borrow().agent_activation.set(true);
-        }
-        let op = crate::webkit_pointer::dispatch(view, op)?;
+            !activation.replace(true)
+        } else {
+            false
+        };
+        let op = crate::webkit_pointer::dispatch(view, op).inspect_err(|_| {
+            if armed {
+                activation.set(false);
+            }
+        })?;
         let (script, callback) = if let crate::PageOp::History { capture } = op {
             let list = view
                 .back_forward_list()

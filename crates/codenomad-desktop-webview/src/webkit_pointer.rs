@@ -39,3 +39,14 @@ pub(crate) fn dispatch(view: &platform::View, op: PageOp) -> Result<PageOp, WebV
     // Let WebKit process the event and return the live document token before the next step.
     Ok(PageOp::Checkpoint)
 }
+
+pub(crate) fn activates(op: &PageOp) -> bool {
+    matches!(op, PageOp::Pointer(e) if e.kind == "mousePressed" && e.button == Some("left"))
+        || matches!(
+            op,
+            PageOp::Call {
+                function: "programmatic-click",
+                ..
+            }
+        )
+}

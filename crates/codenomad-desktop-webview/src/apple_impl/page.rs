@@ -82,7 +82,8 @@ impl PlatformWebView {
             return Ok(());
         }
         #[cfg(target_os = "macos")]
-        let callback = if matches!(&op, crate::PageOp::Pointer(e) if e.kind == "mousePressed") {
+        let callback = if crate::webkit_pointer::activates(&op) {
+            op.validate()?;
             self.park_for_input(view);
             crate::webkit_pointer::keep_keyboard(view, callback)
         } else {
