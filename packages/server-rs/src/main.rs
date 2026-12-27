@@ -407,7 +407,9 @@ async fn run(mut launch: host::Launch, from_config: bool) -> Result<RunOutcome, 
             cookie_name: state.auth.cookie_name().to_owned(),
             attach_token,
         };
-        Some(host::daemon::RuntimeRecord::publish(&state.data, &info)?)
+        let record = host::daemon::RuntimeRecord::publish(&state.data, &info)?;
+        host::daemon::obey_stop_request(state.data.clone(), info.start_id, shutdown.clone(), intent.clone());
+        Some(record)
     } else {
         None
     };
