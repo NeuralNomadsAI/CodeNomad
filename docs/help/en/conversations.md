@@ -44,7 +44,7 @@ To have it handled after the current work instead, choose **More actions → Que
 
 While a message waits, you can copy, edit or remove it, or change it from one to the other.
 
-To stop the agent, press Esc twice or choose **Stop session**. What it already did stays done.
+To stop the agent, press Esc twice or choose **Stop session**. What it already did stays done. If a message still shows as **Steering**, the agent then moves on to it.
 
 ## Undo, redo or fork {#fork-errors}
 

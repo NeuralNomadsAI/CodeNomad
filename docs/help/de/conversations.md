@@ -44,7 +44,7 @@ Soll sie erst nach der laufenden Arbeit behandelt werden, wählen Sie **Weitere 
 
 Solange eine Nachricht wartet, können Sie sie kopieren, bearbeiten oder entfernen oder zwischen den beiden Arten wechseln.
 
-Um den Agenten zu stoppen, drücken Sie zweimal Esc oder wählen Sie **Sitzung stoppen**. Was er bereits getan hat, bleibt bestehen.
+Um den Agenten zu stoppen, drücken Sie zweimal Esc oder wählen Sie **Sitzung stoppen**. Was er bereits getan hat, bleibt bestehen. Zeigt eine Nachricht noch **Wird eingeschoben** an, bearbeitet der Agent sie als Nächstes.
 
 ## Rückgängig machen, wiederherstellen oder abzweigen {#fork-errors}
 
