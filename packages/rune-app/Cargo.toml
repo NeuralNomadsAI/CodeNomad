@@ -57,7 +57,8 @@ sys-locale = "0.3.2"
 codenomad-host-process = { path = "../../crates/codenomad-host-process" }
 rune = { workspace = true, features = ["native-file-dialog"] }
 codenomad-desktop-updater = { path = "../../crates/codenomad-desktop-updater" }
-tokio = { version = "1", features = ["rt-multi-thread", "time", "net", "io-util", "sync"] }
+tokio = { version = "1", features = ["rt-multi-thread", "time", "net", "io-util", "sync", "fs"] }
+tempfile = "3"
 reqwest = { version = "0.12", default-features = false, features = ["json", "cookies", "rustls-tls"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
@@ -65,9 +66,6 @@ tokio = { version = "1", features = ["io-util", "test-util"] }
 
 [target.'cfg(any(target_os = "windows", target_os = "macos", target_os = "linux", target_os = "ios"))'.dependencies]
 sonora = "0.3"
-
-[target.'cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))'.dependencies]
-tempfile = "3"
 
 [target.'cfg(target_os = "windows")'.dependencies]
 rune = { workspace = true, features = ["windows-media"] }
@@ -103,7 +101,7 @@ rune = { workspace = true, features = ["web-video"] }
 wasm-bindgen = "0.2"
 js-sys = "0.3"
 wasm-bindgen-futures = "0.4"
-web-sys = { version = "0.3", features = ["Window", "Location", "UrlSearchParams", "Storage", "EventTarget", "MessageEvent", "PageTransitionEvent", "Request", "RequestInit", "RequestCredentials", "Clipboard", "Document", "Navigator", "HtmlElement", "HtmlIFrameElement", "HtmlTextAreaElement", "CssStyleDeclaration", "Blob", "BlobPropertyBag", "Url", "HtmlAnchorElement", "HtmlInputElement", "File", "FileList", "Event", "Node", "Element", "MediaQueryList", "Notification", "NotificationOptions", "NotificationPermission", "VisibilityState", "MediaDevices", "MediaStream", "MediaStreamConstraints", "MediaStreamTrack", "MediaRecorder", "MediaRecorderOptions", "BlobEvent", "HtmlAudioElement", "HtmlMediaElement", "MediaSource", "SourceBuffer", "AudioContext", "AudioContextOptions", "AudioBuffer", "AudioBufferSourceNode", "AudioDestinationNode", "AudioNode", "MediaStreamAudioSourceNode", "ScriptProcessorNode", "AudioProcessingEvent", "GainNode", "AudioParam"] }
+web-sys = { version = "0.3", features = ["Window", "Location", "UrlSearchParams", "Storage", "EventTarget", "MessageEvent", "PageTransitionEvent", "Request", "RequestInit", "RequestCredentials", "Response", "AbortController", "AbortSignal", "Clipboard", "Document", "Navigator", "HtmlElement", "HtmlIFrameElement", "HtmlTextAreaElement", "CssStyleDeclaration", "Blob", "BlobPropertyBag", "Url", "HtmlAnchorElement", "HtmlInputElement", "File", "FileList", "Event", "Node", "Element", "MediaQueryList", "Notification", "NotificationOptions", "NotificationPermission", "VisibilityState", "MediaDevices", "MediaStream", "MediaStreamConstraints", "MediaStreamTrack", "MediaRecorder", "MediaRecorderOptions", "BlobEvent", "HtmlAudioElement", "HtmlMediaElement", "MediaSource", "SourceBuffer", "AudioContext", "AudioContextOptions", "AudioBuffer", "AudioBufferSourceNode", "AudioDestinationNode", "AudioNode", "MediaStreamAudioSourceNode", "ScriptProcessorNode", "AudioProcessingEvent", "GainNode", "AudioParam"] }
 
 # Evaluated against the host: the resource compiler only exists on Windows.
 [target.'cfg(windows)'.build-dependencies]

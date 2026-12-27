@@ -42,6 +42,11 @@
             android:exported="false"
             android:theme="@android:style/Theme.DeviceDefault.NoActionBar" />
         <provider
+            android:name="dev.rune.RuneShareProvider"
+            android:authorities="${applicationId}.rune.share"
+            android:exported="false"
+            android:grantUriPermissions="true" />
+        <provider
             android:name="dev.rune.RuneClipboardProvider"
             android:authorities="${applicationId}.rune.clipboard"
             android:exported="false"

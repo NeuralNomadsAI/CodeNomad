@@ -3,21 +3,11 @@ use crate::{
     links::{
         decode, is_windows_drive, local_file_url_path, non_file, resolve, trim_trailing_slashes,
     },
-    platform::workspace_open::{self, LocalPathKeep},
+    platform::workspace_open::LocalPathKeep,
 };
 use rune_theme_codenomad::markdown::bare_paths::split_line_anchor;
 
-pub(super) fn can_open_local_paths(s: &State) -> bool {
-    workspace_open::AVAILABLE
-        && files::is_local(s)
-        && s.screen
-            .launcher()
-            .is_none_or(|l| l.local_connection() && !l.authentication_required)
-        && s.workspace.as_ref().is_none_or(|ui| {
-            ui.active_workspace()
-                .is_some_and(|(_, saved)| saved.backend_id.is_none())
-        })
-}
+pub(super) use crate::files::can_open_local_paths;
 
 pub(super) fn scope_dirs(s: &State) -> Option<(String, String)> {
     let (backend, host) = git::file_link_scope(s)?;
@@ -50,13 +40,17 @@ pub(super) fn open(s: &mut State, href: &str, external: bool) -> bool {
         })
         .flatten();
     let Some(local_path) = local else {
-        // This computer holds no such path: the reader asks the tab's server, whatever the click.
+        // A remote path always belongs to the tab's server, even if it exists here too.
         let path = worktree_path.or_else(|| {
             let (_, native, host) = scope.as_ref()?;
             local_link_path(href, Some((native.as_str(), host.as_str())))
         });
         if scope.zip(path).is_some_and(|((backend, _, host), path)| {
-            files::open_session_path_at(s, &backend, host, path, line_target)
+            if external {
+                files::open_copy(s, &backend, host, path)
+            } else {
+                files::open_session_path_at(s, &backend, host, path, line_target)
+            }
         }) {
             return true;
         }
@@ -70,12 +64,11 @@ pub(super) fn open(s: &mut State, href: &str, external: bool) -> bool {
         }
         return names_file;
     };
-    let is_file_url = local_file_url_path(href).is_some();
     let video = codenomad_client::files::video_mime(&local_path).is_some();
-    let fallback = (!external && !is_file_url)
+    let fallback = (!external)
         .then(|| {
             let (backend, _, host) = scope?;
-            let path = worktree_path.or_else(|| video.then(|| local_path.clone()))?;
+            let path = worktree_path.unwrap_or_else(|| local_path.clone());
             let can_preview = files::can_preview_backend(s, &backend);
             can_preview.then_some((backend, host, path, line_target))
         })
@@ -87,10 +80,6 @@ pub(super) fn open(s: &mut State, href: &str, external: bool) -> bool {
     };
     (s.workspace_open.open_local_path_fn())(s, local_path, keep, fallback);
     true
-}
-
-pub(in crate::chat) fn open_native(s: &mut State, path: &str) -> bool {
-    open_resolved(s, &literal(path))
 }
 
 pub(in crate::chat) fn native_file(s: &State, path: &str) -> Option<String> {
@@ -118,22 +107,10 @@ fn is_preview_image(path: &str) -> bool {
     )
 }
 
-fn literal(path: &str) -> String {
+pub(super) fn literal(path: &str) -> String {
     path.replace('%', "%25")
         .replace('#', "%23")
         .replace(':', "%3A")
-}
-
-fn open_resolved(s: &mut State, href: &str) -> bool {
-    let Some((backend, directory)) = git::file_link_scope(s) else {
-        return false;
-    };
-    let native = backend.session_directory.as_deref().unwrap_or(directory);
-    let Some(path) = path_in_scope(native, directory, href) else {
-        return false;
-    };
-    let (backend, directory) = (backend.clone(), directory.to_owned());
-    files::open_session_path(s, &backend, directory, path)
 }
 
 /// The href as a scope-relative path for the transcript's session and worktree
@@ -243,11 +220,12 @@ pub(super) fn help_for_scope(
     href: &str,
     local_enabled: bool,
     scope: Option<(&str, &str)>,
+    external: bool,
 ) -> Option<String> {
     use crate::strings::t;
     if local_enabled {
         let local = local_link_path(href, scope)?;
-        let suffix = if local_file_url_path(href).is_some() {
+        let suffix = if external || scope.is_none() {
             t("markdown.link.systemOpens")
         } else {
             t("markdown.link.pathOpens")
@@ -256,7 +234,11 @@ pub(super) fn help_for_scope(
     }
     let (native, host) = scope?;
     let path = local_link_path(href, scope)?;
-    let opens = t("markdown.link.fileOpens");
+    let opens = t(if external {
+        crate::links::Kind::RemoteFile.outside_label()
+    } else {
+        "markdown.link.fileOpens"
+    });
     Some(if path_in_scope(native, host, href).is_some() {
         opens.into()
     } else {

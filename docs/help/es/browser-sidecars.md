@@ -8,9 +8,15 @@ Mira tu aplicación web junto a la conversación, deja que los agentes la pruebe
 2. Escribe una dirección `http` o `https` en **URL de vista previa** y elige **Ir**.
 3. Elige **Cerrar vista previa** para volver a la conversación. Ábrela de nuevo para recargar la misma dirección.
 
-Los enlaces en los que haces clic en una conversación se abren en tu propio navegador. Para previsualizar uno, copia su dirección en **URL de vista previa**. En un proyecto de otro servidor, un enlace a `localhost` se abre en la vista previa.
-
 Guarda antes tu trabajo en la página: cerrar la vista previa o su pestaña, o recargarla, puede hacer perder lo que no hayas enviado. En la aplicación de escritorio, **Ventana flotante** aparta la vista previa y **Acoplar en la conversación** la devuelve. Cerrar esa ventana cierra la vista previa.
+
+### Elegir dónde abrir los enlaces {#links}
+
+En las aplicaciones instaladas, haz clic o toca un enlace web o de archivo de una conversación para abrirlo en CodeNomad. Ctrl+clic (Cmd+clic en Mac) o el botón central lo abre fuera. Para invertir las acciones, activa **Configuración → General → Abrir los enlaces fuera de CodeNomad de forma predeterminada**. Haz clic derecho o mantén pulsado para elegir dónde abrirlo o copiar el enlace. En iPhone y iPad, las páginas web se abren en el navegador y los archivos en el lector o mediante el menú de compartir.
+
+En CodeNomad Web, el navegador gestiona el clic y el clic derecho en los enlaces web. Este ajuste no tiene efecto aquí.
+
+En la vista previa, `localhost` corresponde al equipo del proyecto; en tu navegador, al dispositivo que usas. Para acceder al equipo del proyecto, pega la dirección en **URL de vista previa**.
 
 ### Señalar lo que hay que cambiar {#preview-comments}
 

@@ -4,11 +4,12 @@ use rune::{El, col};
 use rune_theme_codenomad::{Space, info_trigger, layout::Layout, settings as chrome};
 use std::{cell::RefCell, rc::Rc};
 
-const BEFORE_PERMISSIONS: [GeneralToggle; 4] = [
+const BEFORE_PERMISSIONS: [GeneralToggle; 5] = [
     GeneralToggle::MessageTimeline,
     GeneralToggle::ScrollControlsInTimelineCorner,
     GeneralToggle::DiffViewMode,
     GeneralToggle::AutoExpandActiveSubsessions,
+    GeneralToggle::OpenLinksExternally,
 ];
 
 #[derive(Default)]

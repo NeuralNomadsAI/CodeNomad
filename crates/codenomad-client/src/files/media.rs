@@ -41,13 +41,7 @@ const BLOCK: usize = if cfg!(target_arch = "wasm32") {
 };
 
 impl Backend {
-    /// `None` keeps the player and its position after an unrelated filesystem change.
-    pub async fn open_media(
-        &self,
-        directory: &str,
-        path: &str,
-        current: Option<&str>,
-    ) -> Result<Option<MediaFile>> {
+    fn file_stream_url(&self, directory: &str, path: &str) -> Result<Url> {
         let route = if host_path(directory, path) {
             "api/filesystem/files/media".to_owned()
         } else {
@@ -58,6 +52,24 @@ impl Backend {
         url.query_pairs_mut()
             .append_pair("path", path)
             .append_pair("directory", directory);
+        Ok(url)
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub fn file_download_url(&self, directory: &str, path: &str) -> Result<Url> {
+        let mut url = self.file_stream_url(directory, path)?;
+        self.client.event_authority(&mut url);
+        Ok(url)
+    }
+
+    /// `None` keeps the player and its position after an unrelated filesystem change.
+    pub async fn open_media(
+        &self,
+        directory: &str,
+        path: &str,
+        current: Option<&str>,
+    ) -> Result<Option<MediaFile>> {
+        let mut url = self.file_stream_url(directory, path)?;
         let Some((version, size, first)) = block(self, &url, 0, current).await? else {
             return Ok(None);
         };
@@ -112,6 +124,22 @@ async fn block(
     let response = request.send().await.map_err(|_| FileError::Transport)?;
     if current.is_some() && response.status() == StatusCode::NOT_MODIFIED {
         return Ok(None);
+    }
+    // CodeNomad answers 501 when this server has no media route.
+    if response.status() == StatusCode::NOT_IMPLEMENTED {
+        return Err(FileError::Unavailable.into());
+    }
+    // Native file copies also use this reader. The empty range has no first
+    // byte and no ETag; a browser player still requires a versioned URL.
+    #[cfg(not(target_arch = "wasm32"))]
+    if start == 0
+        && response.status() == StatusCode::RANGE_NOT_SATISFIABLE
+        && response
+            .headers()
+            .get(header::CONTENT_RANGE)
+            .is_some_and(|v| v == "bytes */0")
+    {
+        return Ok(Some((String::new(), 0, Vec::new())));
     }
     if !response.status().is_success() {
         return Err(classify_http_error(response, false).await);

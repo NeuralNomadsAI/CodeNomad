@@ -214,17 +214,38 @@ excludes directories, `.git` segments and unsupported paths, including POSIX
 backslashes. Recheck tab, backend, checkout, confirmation and detached reader
 before opening.
 
-Rendered Markdown links dispatch like transcript links
-(`packages/rune-app/src/files/links.rs`): a plain click opens validated
-`http`/`https`/`mailto`/`tel`/`sms` destinations in the system browser and workspace
-destinations inside the reader, resolved against the document's directory and
-confined to the browsed directory, whose containment root is the filesystem
-root, a drive or a UNC share, so `..` clamps at it; a document outside the
-project resolves them within its own drive or filesystem. Middle or Ctrl/Cmd clicks
-open validated destinations externally, and relative links that stay in the
-browsed scope through the backend-resolved URL; Shift/Alt and other clicks,
-same-document anchors, `file:` URLs, rejected destinations and paths that
-leave the browsed scope do nothing.
+### Where a link opens
+
+In installed apps, [link gestures](../packages/rune-app/src/links.rs) read
+`ui.settings.openLinksExternally` at activation. By default a click, tap or Enter
+opens a web page in the conversation preview and a file in the reader. Ctrl/Cmd+click
+and middle-click choose the other destination. A right-click or long press names
+the available choices. Without a conversation preview, including on iOS, pages
+open in the browser. Mail, telephone and SMS links use their system handlers.
+
+On Web, the browser handles web links and their context menu. When Rune delivers
+a tap to the app, a loopback URL on a remote project opens in its preview.
+The installed app's preference leaves both web links and file reads unchanged
+in the browser.
+
+[Conversation paths](../packages/rune-app/src/chat/links/project.rs) resolve in the
+conversation checkout. [Rendered Markdown](../packages/rune-app/src/files/links.rs)
+resolves both actions against the displayed document's directory within its browsing
+scope, including `file:` URLs. Outside the project the scope is its drive or
+filesystem. Same-document anchors and paths leaving the scope stay inert.
+
+An external open uses the original local file. For a different computer, only
+the [external action](../packages/rune-app/src/files/copies.rs) obtains a copy.
+The [native transfer](../packages/rune-app/src/platform/file_copy.rs) uses
+[versioned ranges](../crates/codenomad-client/src/files/media.rs), preserves an
+existing download with the same name and hands the copy to the system. On Web,
+[check the response](../packages/rune-app/src/platform/web_attachment.rs) before
+offering the browser a download: WebKit can save an error response as a file.
+On 501 or 404 the copy uses the same workspace or host read as the document
+reader, including its 5 MiB limit. A missing file can trigger both reads.
+Test a file larger than 5 MiB, switch tabs during the transfer and verify that
+the departed tab never opens a file.
+
 Stage, unstage and commit settlement invalidate shared Changes, History and
 Files data. A local Git preview refresh or action UI update requires the
 original checkout and tree epoch (`packages/rune-app/src/git/settle.rs`).

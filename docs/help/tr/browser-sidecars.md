@@ -8,9 +8,15 @@ Web uygulamanızı konuşmanın yanında görün, ajanlara test ettirin ve kendi
 2. **Önizleme URL'si** alanına bir `http` veya `https` adresi girin, sonra **Git** seçeneğini seçin.
 3. Konuşmaya dönmek için **Önizlemeyi kapat** seçeneğini seçin. Aynı adresi yeniden yüklemek için tekrar açın.
 
-Konuşmada tıkladığınız bağlantılar kendi tarayıcınızda açılır. Birini önizlemek için adresini **Önizleme URL'si** alanına kopyalayın. Başka bir sunucudaki projede `localhost` bağlantısı önizlemede açılır.
-
 Önce sayfadaki çalışmanızı kaydedin: önizlemeyi veya sekmesini kapatmak ya da yeniden yüklemek gönderilmemiş girdiyi kaybettirebilir. Masaüstü uygulamasında **Kayan pencere** önizlemeyi kenara alır, **Konuşmaya yerleştir** geri getirir. O pencereyi kapatmak önizlemeyi kapatır.
+
+### Bağlantıların nerede açılacağını seçin {#links}
+
+Yüklü uygulamalarda, konuşmadaki bir web veya dosya bağlantısına tıklayınca ya da dokununca bağlantı CodeNomad'da açılır. Ctrl+tıklama (Mac'te Cmd+tıklama) veya orta tuş bağlantıyı dışarıda açar. İki işlemi değiştirmek için **Ayarlar → Genel → Bağlantıları varsayılan olarak CodeNomad dışında aç** seçeneğini etkinleştirin. Sağ tıklayarak veya basılı tutarak açılacağı yeri seçebilir ya da bağlantıyı kopyalayabilirsiniz. iPhone ve iPad'de web sayfaları tarayıcıda, dosyalar okuyucuda veya paylaşım menüsüyle açılır.
+
+CodeNomad Web'de web bağlantılarına tıklamayı ve sağ tıklamayı tarayıcı yönetir. Bu ayar burada geçerli değildir.
+
+`localhost` önizlemede projenin bilgisayarını, tarayıcıda kullandığınız cihazı gösterir. Projenin bilgisayarına erişmek için adresi **Önizleme URL'si** alanına yapıştırın.
 
 ### Neyi değiştireceğinizi gösterin {#preview-comments}
 

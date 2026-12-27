@@ -8,9 +8,15 @@ Voyez votre application web à côté de la conversation, laissez les agents la 
 2. Saisissez une adresse `http` ou `https` dans **URL de l’aperçu**, puis choisissez **Aller**.
 3. Choisissez **Fermer l’aperçu** pour revenir à la conversation. Rouvrez-le pour recharger la même adresse.
 
-Les liens sur lesquels vous cliquez dans une conversation s’ouvrent dans votre propre navigateur. Pour en voir un dans l’aperçu, copiez son adresse dans **URL de l’aperçu**. Dans un projet situé sur un autre serveur, un lien vers `localhost` s’ouvre dans l’aperçu.
-
 Enregistrez d’abord votre travail dans la page : fermer l’aperçu ou son onglet, ou recharger la page, peut faire perdre les saisies non envoyées. Dans l’application de bureau, **Fenêtre flottante** met l’aperçu à part et **Rattacher à la conversation** le ramène. Fermer cette fenêtre ferme l’aperçu.
+
+### Choisir où ouvrir les liens {#links}
+
+Dans les applications installées, un clic ou un toucher sur un lien d’une conversation ouvre la page ou le fichier dans CodeNomad. Ctrl+clic (Cmd+clic sur Mac) ou le clic du milieu l’ouvre à l’extérieur. Pour inverser les deux, activez **Paramètres → Général → Ouvrir les liens hors de CodeNomad par défaut**. Un clic droit ou un appui long permet de choisir la destination ou de copier le lien. Sur iPhone et iPad, les pages web s’ouvrent dans le navigateur ; les fichiers, dans le lecteur ou par le menu de partage.
+
+Dans CodeNomad Web, le navigateur gère le clic et le clic droit sur les liens web. Le réglage est sans effet ici.
+
+Dans l’aperçu, `localhost` désigne l’ordinateur du projet ; dans votre navigateur, l’appareil que vous utilisez. Pour joindre l’ordinateur du projet, collez l’adresse dans **URL de l’aperçu**.
 
 ### Montrer quoi changer {#preview-comments}
 

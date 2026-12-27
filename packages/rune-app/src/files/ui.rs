@@ -536,9 +536,6 @@ impl Ui {
         }
         false
     }
-    pub fn reader_link(&mut self, href: &str, tx: &mut rune::Tx) {
-        super::links::open(self, href, tx);
-    }
     pub fn close_reader(&mut self) {
         self.detached = false;
         self.session_preview = false;

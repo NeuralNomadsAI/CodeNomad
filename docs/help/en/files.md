@@ -40,7 +40,7 @@ If the file changed on disk meanwhile, CodeNomad asks before overwriting it. Cho
 
 | File | What you see |
 | --- | --- |
-| Markdown | A formatted page. Links to other files open in the reader, web links in your browser. |
+| Markdown | A formatted page. [Choose where links open](browser-sidecars.md#links) just as in a conversation. |
 | HTML | On desktop and in a browser, a page rendered offline: it loads no other file and its links do not leave it. |
 | Mermaid | A diagram, with the [same limits as in replies](conversations.md#mermaid). |
 | Image | **+** and **-** zoom, drag to move, **Fit to window** resets. |

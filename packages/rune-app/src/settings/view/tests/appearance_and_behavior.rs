@@ -336,7 +336,7 @@ fn behavior_permissions_checkbox_toggles_with_keyboard_and_stays_checked_until_c
 }
 
 #[test]
-fn general_behavior_renders_seven_checkboxes_natively_and_hides_keep_awake_on_web() {
+fn general_behavior_shows_device_preferences_and_hides_keep_awake_on_web() {
     let state = Window::default();
     {
         let mut prefs = state.shared.borrow_mut();
@@ -363,6 +363,11 @@ fn general_behavior_renders_seven_checkboxes_natively_and_hides_keep_awake_on_we
             "behavior-autoExpandActiveSubsessions",
             "Automatically expand subsessions",
             true,
+        ),
+        (
+            "behavior-openLinksExternally",
+            "Open links outside CodeNomad by default",
+            false,
         ),
         (
             "behavior-newConversationPermissions",
@@ -481,7 +486,7 @@ fn general_behavior_renders_seven_checkboxes_natively_and_hides_keep_awake_on_we
     );
     web_rt.frame(0.0);
     let web_tree = web_rt.accessibility_json();
-    for (key, _, _) in &expected[..6] {
+    for (key, _, _) in &expected[..expected.len() - 1] {
         assert!(node(&web_tree, key).is_some(), "web missing {key}");
     }
     assert!(

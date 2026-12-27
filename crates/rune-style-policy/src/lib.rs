@@ -326,7 +326,9 @@ impl Policy {
                 "Mods",
                 "TouchPhase",
                 "edit",
+                "dirs",
                 "file_dialog",
+                "Share",
                 "clipboard",
                 "set_app_icon_resource",
                 "QuitReason",
@@ -589,9 +591,10 @@ impl<'ast> Visit<'ast> for Policy {
         if names.windows(2).any(|pair| pair == ["AppSpec", "new"]) {
             self.reject(node.path.segments[0].ident.span(), "AppSpec::new");
         }
-        let web_origin = names == ["web_sys", "Location", "origin"]
-            || names == ["web_sys", "MessageEvent", "origin"];
-        if (names.len() > 1 || node.qself.is_some()) && !web_origin {
+        let nonvisual = names == ["web_sys", "Location", "origin"]
+            || names == ["web_sys", "MessageEvent", "origin"]
+            || names == ["rune", "dirs", "AppDirs", "cache"];
+        if (names.len() > 1 || node.qself.is_some()) && !nonvisual {
             let last = names.last().unwrap();
             if forbidden(last) {
                 self.reject(node.path.segments.last().unwrap().ident.span(), last);

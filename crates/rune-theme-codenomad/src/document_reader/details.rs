@@ -510,6 +510,7 @@ mod tests {
                         "Details",
                         state.clone(),
                         |_, _, _| {},
+                        |_, _, _, _| {},
                         |_, _| true,
                         |_, _| rune::el(),
                         |_| None,

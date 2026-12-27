@@ -1,5 +1,4 @@
-//! Takes the tap on a "Needs input" or "Session done" alert, or a thread's link to a page on the
-//! server's computer, to its conversation: the tab of its project folder, opened when no tab has it.
+//! Route an alert or a Direct link to its conversation, opening its project when needed.
 use crate::State;
 use codenomad_client::runtime::Instant;
 use rune::Tx;
@@ -11,16 +10,22 @@ const WAIT: Duration = Duration::from_secs(30);
 pub(super) struct Goal {
     pub(super) directory: String,
     pub(super) session: String,
-    /// The page to open in the conversation's preview.
-    pub(super) link: Option<String>,
+    /// Resolve file paths only once the thread's own conversation is active.
+    pub(super) link: Option<(String, bool)>,
     /// Going anywhere else since the last step gives the goal up.
     ticket: u64,
     folder_asked: bool,
     pub(super) until: Instant,
 }
 
-pub(super) fn start(s: &mut State, directory: String, session: String, link: Option<String>) {
-    let tapped = s.shell.direct.push_tapped.take();
+pub(super) fn start(
+    s: &mut State,
+    directory: String,
+    session: String,
+    link: Option<(String, bool)>,
+) {
+    // A link tap can come long after the notification that opened this thread.
+    let tapped = s.shell.direct.push_tapped.take().filter(|_| link.is_none());
     let ticket = s.notifications.supersede_navigation();
     s.shell.direct.push_conversation = Some(Goal {
         directory,
@@ -58,6 +63,13 @@ pub(super) fn follow(s: &mut State, tx: &mut Tx) -> bool {
         .project
         .as_ref()
         .is_some_and(|p| codenomad_client::same_server_path(&p.path, &goal.directory));
+    if bound
+        && let Some((href, external)) = &goal.link
+        && crate::workspace::active_session(s) == Some(goal.session.as_str())
+    {
+        crate::chat::links::follow(s, href, *external, tx);
+        return true;
+    }
     let tab = crate::workspace::open_tab_for_folder(s, &goal.directory);
     let elsewhere = tab.as_deref().filter(|tab| {
         s.workspace
@@ -70,14 +82,6 @@ pub(super) fn follow(s: &mut State, tx: &mut Tx) -> bool {
             return give_up(s, tx);
         }
     } else if bound {
-        if goal.link.is_some()
-            && crate::preview::active_session_id(s).as_ref() == Some(&goal.session)
-        {
-            let tab = crate::preview::active_tab_key(s);
-            let link = goal.link.as_deref();
-            crate::preview::open_session_preview(s, &goal.session, &tab, link, tx);
-            return true;
-        }
         if !crate::workspace::can_change_session(s) {
             return wait(s, goal);
         }

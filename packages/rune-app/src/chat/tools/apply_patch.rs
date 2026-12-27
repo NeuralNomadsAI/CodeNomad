@@ -498,13 +498,10 @@ pub(super) fn view_files(
             }
         };
         let heading = if super::super::links::native_file(s, path).is_some() {
-            let path = path.to_owned();
-            layout::button(
-                &label,
-                false,
-                screen::action(&s.input_scope, move |s| {
-                    super::super::links::open_native(s, &path);
-                }),
+            super::super::links::button(
+                s,
+                path.to_owned(),
+                rune_theme_codenomad::button::Button::secondary(&label),
             )
             .key(format!("{card_key}-file"))
         } else {

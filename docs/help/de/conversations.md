@@ -112,7 +112,9 @@ Um einen Agenten zu befreien, der auf einen langen Befehl wartet, drücken Sie C
 
 ## Dateien öffnen, die ein Agent nennt {#open-files-from-replies}
 
-Klicken Sie in einer Antwort auf einen Dateinamen, um die Datei neben der Unterhaltung zu lesen. In der Desktop-App öffnet Ctrl+Klick (Cmd+Klick unter macOS) sie stattdessen mit Ihrem System, bei einem Projekt auf diesem Computer. Auch Ordner und Dateien, die CodeNomad nicht anzeigen kann, werden so geöffnet. Bei einem Projekt auf einem anderen Server oder im Browser wird auch eine Datei außerhalb des Projekts dort gelesen, schreibgeschützt.
+Klicken Sie in einer Antwort auf eine Datei, um sie in CodeNomad zu lesen. Dateien außerhalb des Projekts sind schreibgeschützt. Lokale Ordner und nicht darstellbare Dateien öffnet die Desktop-App über das System.
+
+[Extern öffnen](browser-sidecars.md#links) verwendet bei lokalen Dateien das Original. Bei entfernten Dateien entsteht nur dabei eine Kopie: auf dem Desktop unter **Downloads/CodeNomad**, auf dem Telefon über das Teilen-Menü oder im Browser über **Kopie herunterladen** im Menü des Links. Änderungen an der Kopie lassen das Original unverändert.
 
 ## Unterhaltungen organisieren {#organize}
 
