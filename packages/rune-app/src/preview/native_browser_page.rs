@@ -198,6 +198,10 @@ pub(super) async fn execute<R: PageRunner>(
         _ => Err("This browser action is not implemented by the Rune preview host".into()),
     };
 
+    let result = match result {
+        Ok(value) => session.file_chooser().await.map_or(Ok(value), Err),
+        err => err,
+    };
     let page_changed = result.as_ref().is_err_and(|err| page_moved(err));
     let delivered = session.input_delivered;
     let url = session.url.clone();

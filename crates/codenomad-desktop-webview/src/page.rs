@@ -93,6 +93,8 @@ pub enum PageOp {
     SetFileChooserIntercept {
         enabled: bool,
     },
+    /// The file input whose chooser was intercepted since the guard was enabled.
+    TakeFileChooser,
     DescribeFileInput {
         node: u64,
     },
@@ -146,7 +148,8 @@ impl PageOp {
             | Self::Checkpoint
             | Self::History { .. }
             | Self::Screenshot
-            | Self::SetFileChooserIntercept { .. } => Ok(()),
+            | Self::SetFileChooserIntercept { .. }
+            | Self::TakeFileChooser => Ok(()),
             Self::Resolve { node }
             | Self::ScrollIntoView { node }
             | Self::Geometry { node }
@@ -371,6 +374,7 @@ pub(crate) fn webkit_request_json(
         | PageOp::Screenshot
         | PageOp::History { .. }
         | PageOp::SetFileChooserIntercept { .. }
+        | PageOp::TakeFileChooser
         | PageOp::DescribeFileInput { .. }
         | PageOp::SetFileInputFiles { .. }
         | PageOp::ResponseBody { .. }

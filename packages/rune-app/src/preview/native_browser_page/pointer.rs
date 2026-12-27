@@ -20,7 +20,9 @@ impl<R: PageRunner> Session<'_, R> {
         let no_file_picker = command["noFilePicker"] == true;
         self.enable_file_chooser_guard().await?;
         let element = self.resolve_element(reference, node).await?;
+        // WebView2 intercepts the chooser and answers with its input; other engines would open it.
         if no_file_picker
+            && !self.is_cdp
             && self
                 .call_on(reference, &element, "file-input", Vec::new(), true)
                 .await?

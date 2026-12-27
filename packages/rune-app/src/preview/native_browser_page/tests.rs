@@ -16,6 +16,7 @@ enum ClickScene {
     NoHit,
     MissingVerdict,
     BlockerGone,
+    Chooser,
 }
 
 impl ClickScene {
@@ -43,10 +44,13 @@ impl ClickScene {
             PageOp::HitTest { .. } => match self {
                 Self::HitTestFailed => return Err("Browser preview operation failed".into()),
                 Self::NoHit => json!({}),
-                Self::Clear => json!({"node": 10}),
+                Self::Clear | Self::Chooser => json!({"node": 10}),
                 Self::CoveredOnHover if !hovered => json!({"node": 10}),
                 _ => json!({"node": 20}),
             },
+            PageOp::TakeFileChooser if matches!(self, Self::Chooser) => {
+                json!({"backendNodeId": 30, "multiple": false, "ref": "e3"})
+            }
             _ => json!({}),
         })
     }
@@ -257,10 +261,35 @@ fn clicking_native_select_points_to_exact_option_values() {
 }
 
 #[test]
-fn click_refuses_file_input_and_restores_file_chooser_guard() {
+fn click_that_opens_a_file_chooser_answers_with_its_ref() {
     crate::platform::block_on(async {
         let mut mock = MockRunner::new(true);
-        mock.push_ok(json!({})); // SetFileChooserIntercept(true)
+        mock.click_scene = Some(ClickScene::Chooser);
+        let err = execute(
+            &mut mock,
+            &json!({ "action": "click", "ref": "e1", "noFilePicker": true }),
+            Instant::now() + Duration::from_secs(5),
+        )
+        .await
+        .unwrap_err();
+        assert!(err.contains("(one file)"), "{err}");
+        assert!(err.contains("call files.upload with ref \"e3\""), "{err}");
+        assert!(matches!(
+            mock.ops.as_slice(),
+            [
+                ..,
+                PageOp::TakeFileChooser,
+                PageOp::ReleaseHandles,
+                PageOp::SetFileChooserIntercept { enabled: false }
+            ]
+        ));
+    });
+}
+
+#[test]
+fn click_refuses_a_file_input_without_interception() {
+    crate::platform::block_on(async {
+        let mut mock = MockRunner::new(false);
         mock.push_ok(json!({ "handle": "h1" })); // Resolve(10)
         mock.push_ok(json!({ "value": true })); // file-input -> true
         let err = execute(
@@ -272,10 +301,7 @@ fn click_refuses_file_input_and_restores_file_chooser_guard() {
         .unwrap_err();
         assert!(err.contains("native file picker"));
         assert!(mock.ended);
-        assert!(matches!(
-            mock.ops.last(),
-            Some(PageOp::SetFileChooserIntercept { enabled: false })
-        ));
+        assert_eq!(mock.ops.last(), Some(&PageOp::ReleaseHandles));
     });
 }
 
@@ -285,7 +311,6 @@ fn click_that_follows_a_link_after_press_reports_page_changed() {
         let mut mock = MockRunner::new(true);
         mock.push_ok(json!({})); // SetFileChooserIntercept(true)
         mock.push_ok(json!({ "handle": "h1" })); // Resolve(10)
-        mock.push_ok(json!({ "value": false })); // file-input
         mock.push_ok(json!({ "value": null })); // option-click
         mock.push_ok(json!({})); // ScrollIntoView
         mock.push_ok(json!({ "quads": [[10.0, 10.0, 90.0, 10.0, 90.0, 50.0, 10.0, 50.0]] })); // Geometry

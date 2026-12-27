@@ -121,7 +121,7 @@ impl PlatformWebView {
         _expected_document: Option<&str>,
         callback: crate::SnapshotCallback,
     ) -> Result<(), WebViewError> {
-        let view = {
+        let (view, diagnostics) = {
             let state = self
                 .inner
                 .try_borrow()
@@ -137,12 +137,13 @@ impl PlatformWebView {
                 callback(Ok(r#"{"pending":true}"#.into()));
                 return Ok(());
             }
-            state
-                .webview
-                .clone()
-                .ok_or(WebViewError::RuntimeInitFailed)?
+            let view = state.webview.clone();
+            (
+                view.ok_or(WebViewError::RuntimeInitFailed)?,
+                state.diagnostics.clone(),
+            )
         };
-        page::execute(view, op, callback)
+        page::execute(view, op, &diagnostics, callback)
     }
 
     pub(crate) fn read_diagnostics(&self, after: u64) -> Result<String, WebViewError> {
