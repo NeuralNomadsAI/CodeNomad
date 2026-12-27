@@ -214,6 +214,7 @@ fn native_notification_apis_keep_the_style_boundary() {
         "other::declare_class!(struct Delegate;);",
         "fn f() { other::msg_send![device, name]; }",
         "fn f() { objc2::msg_send![element.padding(8.), name]; }",
+        "fn f() { objc2::msg_send![device, setValue: custom!()]; }",
         "fn f() { objc2::msg_send_id![element.padding(8.), init]; }",
         "std::thread_local!(static DELEGATE: _ = element.fill(colour););",
     ] {
