@@ -88,7 +88,7 @@ export function controlsFixture({records,stores,streams,project,stats}) {
         }else {assert.equal(req.method,'DELETE');stats.cancelled=request;detail.state={status:'cancelled'}}
         emit(req.method==='DELETE'?'form.cancelled':'form.replied',{sessionID:id,id:request});json({data:{}});return true
       }
-      if(action==='interrupt'){assert.deepEqual(JSON.parse(raw),{resume:false});records.get(id).time.idle=Date.now()+1;stats.interrupt=(stats.interrupt??0)+1;
+      if(action==='interrupt'){assert.deepEqual(JSON.parse(raw),{});records.get(id).time.idle=Date.now()+1;stats.interrupt=(stats.interrupt??0)+1;
         if(heldModels.size>0)stats.interruptWhileModelHeld=(stats.interruptWhileModelHeld??0)+1
         clearInterval(timer);liveText.close();slow=false;emit('session.execution.interrupted',{sessionID:id});
         json({data:{interrupted:true}});return true}
