@@ -6,13 +6,14 @@ import {fixtureEndpoint} from '../../../scripts/native-fixture-proof.mjs'
 import {FixtureStore} from './fixture-store.mjs'
 import {fixtureDatabase} from './fixture-database.mjs'
 import {responseFor,textStream} from './fixture-response.mjs'
+import {previewAgent} from './preview-agent.mjs'
 
 const model={id:'fixture',providerID:'fixture',name:'Fixture',limit:{context:100000,output:4096},cost:[],variants:[]}
 
 /// Listens on loopback and answers `password`'s Basic credentials; every request path goes to
 /// the `requests` file, with `404` in front of the ones it does not answer. The conversations are
 /// also written to `database`, inside `root`, for the server to read.
-export async function syntheticOpenCode({project,password,requests,root}) {
+export async function syntheticOpenCode({project,password,requests,root,preview=false}) {
   const database=fixtureDatabase(root)
   const records=new Map(),stores=new Map(),streams=new Set()
   const add=(id,title,count)=>{
@@ -33,6 +34,7 @@ export async function syntheticOpenCode({project,password,requests,root}) {
       try{stream.write(frame)}catch{streams.delete(stream)}
     }
   }
+  const browser=preview?previewAgent('ses_short',emit):undefined
   const parseObject=text=>{
     const parsed=JSON.parse(text)
     if(!parsed||typeof parsed!=='object'||Array.isArray(parsed))throw new SyntaxError('Expected JSON object')
@@ -65,6 +67,10 @@ export async function syntheticOpenCode({project,password,requests,root}) {
       }
       const raw=Buffer.concat(chunks,bytes).toString('utf8')
       const directory=url.searchParams.get('location[directory]')??project
+      if(browser&&pathname==='/api/info')return json({version:'2.6.7'})
+      if(browser&&pathname.startsWith('/api/rpc/experimental.browser/')){
+        return browser.rpc(pathname.split('/').at(-1),parseObject(raw).input,res,json)
+      }
       for(const [id,record] of records)database.sync(record,stores.get(id).rows)
       if(url.pathname==='/api/event'){
         note(200);res.writeHead(200,{'content-type':'text/event-stream'})
@@ -148,6 +154,7 @@ export async function syntheticOpenCode({project,password,requests,root}) {
   return {
     origin:`http://127.0.0.1:${server.address().port}/`,
     database:database.file,
-    close:()=>new Promise(resolve=>{closed=true;for(const stream of streams)stream.destroy();streams.clear();database.close();server.close(resolve)}),
+    browser,
+    close:()=>new Promise(resolve=>{closed=true;browser?.close();for(const stream of streams)stream.destroy();streams.clear();database.close();server.close(resolve)}),
   }
 }

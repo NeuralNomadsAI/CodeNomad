@@ -32,6 +32,12 @@ GDK_BACKEND=x11 LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a dbus-run-session -- cargo +1
 
 Le titre émis par [la page](../../crates/codenomad-desktop-webview/examples/webkit-input/page.html) donne les compteurs d’événements, la position de la liste et celle du document.
 
+## Aperçu masqué sur téléphone
+
+Dans la conversation `ses_short`, [le parcours du simulateur](ios-sim-e2e.mjs) ouvre la page d’essai, change d’onglet et demande une saisie, un clic, un défilement et une capture. Vérifier `preview-hidden.png` dans l’artefact `rune-ios` : fond vert, `Field 42`, un clic et une impulsion de molette. Au retour, le même document doit conserver le champ et les compteurs.
+
+Sur l’émulateur Android, jumeler le client avec le serveur privé dont `syntheticOpenCode` utilise `preview: true`, puis ouvrir `ses_short`. Passer à [`exerciseHiddenPreview`](mobile-preview.mjs) le port de l’inspecteur, `upstream.browser` et une fonction qui enregistre le PNG. L’inspecteur commande les onglets ; les gestes sur la page passent par le serveur et le canal du projet jumelé.
+
 ## Lecteur HTML sur téléphone
 
 Le [parcours iOS](ios-sim-e2e.mjs) rouvre `offline.html` dans le projet jumelé et utilise l’inspecteur de la seule application d’essai, sur un port local attribué au lancement. Le [scénario commun](mobile-html.mjs) passe du rendu à la source puis revient au rendu. Comparer les [captures du simulateur](../../dev-docs/TEST_CONVENTIONS.md#an-ios-run-ends-before-the-simulator-tests) : le texte « Script ran » doit apparaître dans la page.

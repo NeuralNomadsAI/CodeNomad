@@ -6,7 +6,8 @@
 //      state storage (`state/state.lock`), plus connected launcher screenshots.
 //   3. Restored workspace tab & `ses_short` transcript over TLS-pinned HTTPS, verified against
 //      synthetic OpenCode request logs plus connected chat screenshots (light & dark).
-//   4. Restored HTML reader, source and rendered document.
+//   4. Agent editing and capturing the preview behind another tab.
+//   5. Restored HTML reader, source and rendered document.
 import assert from 'node:assert/strict'
 import {execFileSync, spawn} from 'node:child_process'
 import {createHash, randomUUID} from 'node:crypto'
@@ -23,6 +24,7 @@ import {createFixtureRoot} from '../native-fixture-root.mjs'
 import {privateEnvironment} from '../../packages/rune-app/fixtures/private-profile.mjs'
 import {syntheticOpenCode} from '../../packages/rune-app/fixtures/synthetic-opencode.mjs'
 import {exerciseHtmlReader} from './mobile-html.mjs'
+import {exerciseHiddenPreview} from './mobile-preview.mjs'
 
 const UDID = process.env.UDID
 const BUNDLE_ID = process.env.BUNDLE_ID || 'ai.neuralnomads.codenomad'
@@ -273,13 +275,21 @@ async function pollUntil(label, timeoutMs, fn) {
   throw new Error(`Timed out waiting for ${label}${lastError ? `: ${lastError.message}` : ''}`)
 }
 
+function inspector(app) {
+  return pollUntil('iOS inspector', 35000, async () => {
+    assert(isAlive(app.pid), 'App exited before starting inspection')
+    const log = await readFile(app.stderrPath, 'utf8')
+    return Number(log.match(/iOS inspect socket listening on tcp:\/\/127\.0\.0\.1:(\d+)/)?.[1])
+  })
+}
+
 async function startFixtureServer(profileRoot) {
   const project = path.join(profileRoot, 'projects', 'synthetic')
   await mkdir(project, {recursive: true})
   const password = randomUUID()
   const nativePassword = randomUUID()
   const requestsLog = path.join(profileRoot, 'native-requests.log')
-  const upstream = await syntheticOpenCode({project, password: nativePassword, requests: requestsLog, root: profileRoot})
+  const upstream = await syntheticOpenCode({project, password: nativePassword, requests: requestsLog, root: profileRoot, preview: true})
   let server
   let closed = Promise.resolve()
   const stop = async () => {
@@ -411,6 +421,7 @@ async function startFixtureServer(profileRoot) {
       serverId,
       workspaceId,
       project,
+      browser: upstream.browser,
       requestsLog,
       tlsPin,
       credential,
@@ -529,7 +540,7 @@ try {
   )
   await saveWorkspace()
   simctl(['ui', UDID, 'appearance', 'light'])
-  const chat = launchApp('connected-chat')
+  const chat = launchApp('connected-chat', {SIMCTL_CHILD_RUNE_INSPECT_SOCKET: '127.0.0.1:0'})
   activePid = chat.pid
   await pollUntil('iOS restored workspace + ses_short transcript fetch', 35000, async () => {
     assert(isAlive(chat.pid), 'Connected chat app exited unexpectedly')
@@ -544,6 +555,10 @@ try {
   simctl(['ui', UDID, 'appearance', 'dark'])
   await capture(chat.pid, chatDarkPath, [chatLightPath, connDarkPath])
   assert(isAlive(chat.pid), 'Connected chat app exited after dark capture')
+  await pollUntil('browser attached to ses_short', 35000, fixture.browser.ready)
+  await exerciseHiddenPreview(await inspector(chat), fixture.browser, png =>
+    writeFile(path.join(SHOTS_DIR, 'preview-hidden.png'), png))
+  console.log('[ios-e2e] verified: one click and the same form after a hidden preview capture')
   await terminateApp(chat.pid)
   activePid = null
 
@@ -553,12 +568,7 @@ try {
   await saveWorkspace({version: 1, openFile: {directory: fixture.project, path: file}})
   const reader = launchApp('offline-reader', {SIMCTL_CHILD_RUNE_INSPECT_SOCKET: '127.0.0.1:0'})
   activePid = reader.pid
-  const port = await pollUntil('iOS reader inspector', 35000, async () => {
-    assert(isAlive(reader.pid), 'Reader exited before starting inspection')
-    const log = await readFile(reader.stderrPath, 'utf8')
-    return Number(log.match(/iOS inspect socket listening on tcp:\/\/127\.0\.0\.1:(\d+)/)?.[1])
-  })
-  await exerciseHtmlReader(port, name => capture(
+  await exerciseHtmlReader(await inspector(reader), name => capture(
     reader.pid, path.join(SHOTS_DIR, `${name}.png`),
     name === 'html-rendered' ? path.join(SHOTS_DIR, 'html-source.png') : chatDarkPath,
   ))
