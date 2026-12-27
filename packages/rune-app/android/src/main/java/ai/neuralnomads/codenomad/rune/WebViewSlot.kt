@@ -5,9 +5,19 @@ import android.graphics.Canvas
 import android.util.Base64
 import android.view.View
 import android.webkit.CookieManager
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebView
+import android.webkit.WebViewClient
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
+
+// Android terminates the app unless every view sharing the lost renderer handles its loss.
+internal open class PageClient(private val lost: () -> Unit) : WebViewClient() {
+    final override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+        lost()
+        return true
+    }
+}
 
 internal data class SeededCookie(
     val url: String,

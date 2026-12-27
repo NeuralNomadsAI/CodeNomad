@@ -43,7 +43,7 @@ Si mientras tanto el archivo cambió en disco, CodeNomad pregunta antes de sobre
 | Archivo | Qué ves |
 | --- | --- |
 | Markdown | Una página con formato. Puedes [elegir dónde abrir los enlaces](browser-sidecars.md#links) como en una conversación. |
-| HTML | En el escritorio y en un navegador, una página mostrada sin conexión: no carga ningún otro archivo y sus enlaces no salen de ella. |
+| HTML | Una página sin conexión. No carga otros archivos. Los enlaces solo permiten desplazarse dentro de la página. |
 | Mermaid | Un diagrama, con los [mismos límites que en las respuestas](conversations.md#mermaid). |
 | Imagen | **+** y **-** hacen zoom, arrastra para moverla y **Ajustar a la ventana** la restablece. |
 | Vídeo | Abre el archivo desde una respuesta o desde la lista de archivos. Pulsa **Reproducir**, arrastra el cursor o silencia el sonido. Los formatos compatibles dependen del dispositivo. |

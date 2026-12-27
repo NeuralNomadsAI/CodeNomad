@@ -22,7 +22,7 @@ pub(crate) mod detached;
 mod history;
 mod host_common;
 #[cfg(any(target_os = "android", target_os = "ios"))]
-mod mobile;
+pub(crate) mod mobile;
 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 pub(crate) mod native;
 #[cfg(not(target_arch = "wasm32"))]

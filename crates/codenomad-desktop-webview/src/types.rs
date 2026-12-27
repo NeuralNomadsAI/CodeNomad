@@ -169,6 +169,8 @@ pub enum WebViewEvent {
     },
     NewWindowRequested(String),
     NavigationBlocked,
+    /// The renderer discarded a displayed document that only the reader can supply.
+    OfflineHtmlLost,
 }
 
 /// Latest-wins queue of operations issued before async controller/cookie initialization completes.

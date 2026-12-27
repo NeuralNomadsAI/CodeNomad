@@ -23,7 +23,6 @@ import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
-import android.webkit.WebViewClient
 import android.widget.FrameLayout
 import androidx.webkit.ProfileStore
 import androidx.webkit.WebViewCompat
@@ -103,7 +102,7 @@ internal class WebViewHost(
     fun tryGoBack(): Boolean {
         if (destroyed || container.visibility != View.VISIBLE) return false
         val view = slots.values.firstNotNullOfOrNull { slot ->
-            slot.view?.takeIf { it.visibility == View.VISIBLE }
+            slot.view?.takeIf { it.visibility == View.VISIBLE && it !is OfflineHtmlView }
         } ?: return false
         if (view.canGoBack()) {
             view.goBack()
@@ -114,7 +113,7 @@ internal class WebViewHost(
 
     fun destroyAndDetach() {
         destroyed = true
-        runOnUi { slots.keys.toList().forEach(::destroyLocked) }
+        runOnUi { slots.keys.toList().forEach { destroyLocked(it) } }
         if (attachedToNative) {
             attachedToNative = false
             nativeDetach()
@@ -173,16 +172,39 @@ internal class WebViewHost(
                 return@runOnUi
             }
 
-            slot.view = view
-            val lp = FrameLayout.LayoutParams(1, 1).apply {
-                gravity = Gravity.TOP or Gravity.START
-            }
-            view.visibility = View.GONE
-            container.addView(view, lp)
-
+            attach(slot, view)
             slot.cookieManager?.let { seedSidecarCookies(slot, it, cookieFields) }
             view.loadUrl(initialUrl)
             emitEvent(generation, EVENT_READY, "", false, false, false)
+        }
+    }
+
+    private fun attach(slot: WebViewSlot, view: WebView) {
+        slot.view = view
+        view.visibility = View.GONE
+        container.addView(view, FrameLayout.LayoutParams(1, 1, Gravity.TOP or Gravity.START))
+    }
+
+    @Suppress("unused")
+    fun loadHtml(generation: Long, html: String) {
+        runOnUi {
+            if (destroyed) return@runOnUi
+            val slot = slots.getOrPut(generation) { WebViewSlot(generation, true, null, null, null) }
+            try {
+                val view = slot.view ?: OfflineHtmlView(activity, leave = {
+                    if (live(generation) === slot) {
+                        emitEvent(generation, EVENT_NAVIGATION_BLOCKED, "", false, false, false)
+                    }
+                }, lost = { rendererLost(slot) }).also {
+                    it.webChromeClient = PreviewChrome(generation)
+                    attach(slot, it)
+                    emitEvent(generation, EVENT_READY, "", false, false, false)
+                }
+                (view as OfflineHtmlView).showDocument(html)
+            } catch (_: Throwable) {
+                destroyLocked(generation)
+                emitEvent(generation, EVENT_INIT_FAILED, "", false, false, false)
+            }
         }
     }
 
@@ -338,7 +360,7 @@ internal class WebViewHost(
             WebViewCompat.addDocumentStartJavaScript(view, historyScript, setOf("*"))
         }
 
-        view.webViewClient = object : WebViewClient() {
+        view.webViewClient = object : PageClient({ rendererLost(slot) }) {
             override fun shouldOverrideUrlLoading(
                 w: WebView?,
                 request: WebResourceRequest?,
@@ -577,7 +599,7 @@ internal class WebViewHost(
     }
 
     /** The preview's URL guards without its events: the address bar stays the opener's. */
-    private fun popupClient(slot: WebViewSlot, window: PreviewPopup) = object : WebViewClient() {
+    private fun popupClient(slot: WebViewSlot, window: PreviewPopup) = object : PageClient(window::rendererLost) {
         private var origin = slot.origin
 
         private fun stale() = live(slot.generation) == null
@@ -624,12 +646,13 @@ internal class WebViewHost(
         val cleanup = Runnable {
             if (!disposed) {
                 disposed = true
-                catcher.stopLoading()
-                catcher.webViewClient = WebViewClient()
                 catcher.destroy()
             }
         }
-        catcher.webViewClient = object : WebViewClient() {
+        catcher.webViewClient = object : PageClient({
+            mainHandler.removeCallbacks(cleanup)
+            cleanup.run()
+        }) {
             override fun shouldOverrideUrlLoading(
                 cw: WebView?,
                 req: WebResourceRequest?,
@@ -781,20 +804,31 @@ internal class WebViewHost(
         cm.flush()
     }
 
-    private fun destroyLocked(generation: Long) {
+    private fun rendererLost(slot: WebViewSlot) {
+        val generation = slot.generation
+        if (live(generation) !== slot) return
+        // Only the offline reader can restore a draft without repeating a site request.
+        val event = if (slot.view is OfflineHtmlView) EVENT_OFFLINE_HTML_LOST else EVENT_INIT_FAILED
+        destroyLocked(generation, rendererGone = true)
+        emitEvent(generation, event, "", false, false, false)
+    }
+
+    private fun destroyLocked(generation: Long, rendererGone: Boolean = false) {
         val slot = slots[generation] ?: return
-        slot.popup?.dismiss()
+        if (rendererGone) slot.popup?.rendererLost() else slot.popup?.dismiss()
         slots.remove(generation)
         clearSeededSidecarCookiesLocked(slot)
         cancelChooser(generation)
         val current = slot.view
         slot.view = null
         if (current != null) {
-            current.stopLoading()
-            current.webChromeClient = null
-            current.webViewClient = WebViewClient()
-            current.setDownloadListener(null)
-            current.onPause()
+            if (!rendererGone) {
+                current.stopLoading()
+                current.webChromeClient = null
+                current.webViewClient = PageClient {}
+                current.setDownloadListener(null)
+                current.onPause()
+            }
             container.removeView(current)
             current.destroy()
         }
@@ -859,6 +893,8 @@ internal class WebViewHost(
         private const val EVENT_HISTORY_CHANGED = 6
         private const val EVENT_NEW_WINDOW_REQUESTED = 7
         private const val EVENT_TITLE_CHANGED = 8
+        private const val EVENT_NAVIGATION_BLOCKED = 9
+        private const val EVENT_OFFLINE_HTML_LOST = 10
 
         private fun containsControlOrSemicolon(value: String): Boolean {
             for (ch in value) {

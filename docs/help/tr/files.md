@@ -43,7 +43,7 @@ Dosya bu arada diskte değiştiyse CodeNomad üzerine yazmadan önce sorar. Tasl
 | Dosya | Gördüğünüz |
 | --- | --- |
 | Markdown | Biçimlendirilmiş sayfa. Konuşmadaki gibi [bağlantıların nerede açılacağını seçebilirsiniz](browser-sidecars.md#links). |
-| HTML | Masaüstünde ve tarayıcıda, çevrimdışı işlenmiş bir sayfa: başka dosya yüklemez ve bağlantıları sayfadan dışarı çıkmaz. |
+| HTML | Çevrimdışı gösterilen bir sayfa. Başka dosya yüklemez. Bağlantılarla yalnızca sayfa içinde gezinebilirsiniz. |
 | Mermaid | [Yanıtlardakiyle aynı sınırlara](conversations.md#mermaid) sahip bir diyagram. |
 | Görsel | **+** ve **-** yakınlaştırır, sürüklemek taşır, **Pencereye sığdır** sıfırlar. |
 | Video | Dosyayı bir yanıttan veya dosya listesinden açın. **Oynat** düğmesine basın, kaydırıcıyı sürükleyin veya sesi kapatın. Desteklenen biçimler cihazınıza bağlıdır. |
