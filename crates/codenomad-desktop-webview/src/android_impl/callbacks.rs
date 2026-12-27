@@ -20,6 +20,7 @@ const EVENT_HISTORY_CHANGED: jint = 6;
 const EVENT_NEW_WINDOW_REQUESTED: jint = 7;
 const EVENT_TITLE_CHANGED: jint = 8;
 const EVENT_NAVIGATION_BLOCKED: jint = 9;
+const EVENT_OFFLINE_HTML_LOST: jint = 10;
 
 pub(super) fn keep_jni_symbols() {
     // Reference all exported JNI entrypoints from live Rust code so LTO / `--gc-sections`
@@ -230,6 +231,7 @@ pub extern "system" fn Java_ai_neuralnomads_codenomad_rune_WebViewHost_nativeOnE
             EVENT_READY => Some(WebViewEvent::Ready),
             EVENT_INIT_FAILED => Some(WebViewEvent::InitFailed(WebViewError::RuntimeInitFailed)),
             EVENT_NAVIGATION_BLOCKED => Some(WebViewEvent::NavigationBlocked),
+            EVENT_OFFLINE_HTML_LOST => Some(WebViewEvent::OfflineHtmlLost),
             EVENT_NAVIGATION_STARTING => {
                 if slot.url_allowed_for_view(&url) {
                     if let Some(origin) = extract_origin(&url) {

@@ -639,6 +639,12 @@ while the preview is hidden and closes with the preview. Android's Back goes bac
 then closes it; iOS swipes through its history. SideCars hand new windows to the system
 browser when unrestricted.
 
+On Android every view sharing a lost renderer must handle
+[`onRenderProcessGone`](../packages/rune-app/android/src/main/java/ai/neuralnomads/codenomad/rune/WebViewSlot.kt)
+or the system closes the whole application. Discard each affected view. Leave
+site requests to an explicit reload: the last action could have submitted a form.
+The [offline reader](FILES_PANEL.md) can render the draft again locally.
+
 ### The cursor moves but typing still goes to the page
 
 On Windows, the focused Rune input can differ from the window receiving

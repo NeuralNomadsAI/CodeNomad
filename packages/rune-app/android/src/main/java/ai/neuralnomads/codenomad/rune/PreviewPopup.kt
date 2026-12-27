@@ -93,19 +93,25 @@ internal class PreviewPopup(
         if (view.canGoBack()) view.goBack() else dismiss()
     }
 
-    override fun dismiss() {
+    override fun dismiss() = close(rendererGone = false)
+
+    fun rendererLost() = close(rendererGone = true)
+
+    private fun close(rendererGone: Boolean) {
         if (closed) return
         closed = true
         super.dismiss()
         onClosed()
-        view.stopLoading()
-        view.webChromeClient = null
-        view.webViewClient = WebViewClient()
-        view.setDownloadListener(null)
-        view.onPause()
-        view.loadUrl("about:blank")
+        if (!rendererGone) {
+            view.stopLoading()
+            view.webChromeClient = null
+            view.webViewClient = WebViewClient()
+            view.setDownloadListener(null)
+            view.onPause()
+            view.loadUrl("about:blank")
+        }
         (view.parent as? ViewGroup)?.removeView(view)
-        view.removeAllViews()
+        if (!rendererGone) view.removeAllViews()
         view.destroy()
     }
 }

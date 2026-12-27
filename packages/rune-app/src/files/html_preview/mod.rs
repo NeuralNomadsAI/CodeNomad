@@ -276,13 +276,14 @@ pub(crate) fn sync(s: &mut State, tx: &mut Tx) -> bool {
             || s.html_preview.in_floating_window != detached
         {
             // A late navigation or failure belongs only to the draft that started it.
+            changed = s.html_preview.view.is_some();
             s.html_preview.close_inner();
             s.html_preview.viewport = viewport;
         }
         if s.html_preview.view.is_none() {
             #[cfg(mobile)]
             if !visible {
-                return false;
+                return changed;
             }
             let nonce = s.html_preview.next_nonce();
             let doc = document::preview_document(&html, &nonce);
@@ -325,7 +326,8 @@ pub(crate) fn sync(s: &mut State, tx: &mut Tx) -> bool {
                     s.html_preview.view = None;
                     s.html_preview.ready = false;
                     s.html_preview.recovering = true;
-                    tx.instant();
+                    // An unchanged viewport won't trigger another measurement.
+                    tx.wake_after(std::time::Duration::ZERO);
                     return true;
                 }
                 WebViewEvent::OfflineHtmlLost
