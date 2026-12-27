@@ -209,9 +209,7 @@ impl Tab<'_> {
                 ("click", _) => "Use click({tabID, ref}) for one left click.",
                 ("press", _) => PRESS_GUIDANCE,
                 ("snapshot", _) => "Use snapshot({tabID}) for the full outline or find to narrow by text.",
-                ("screenshot", _) => {
-                    "On Windows Rune, use screenshot({tabID}) for PNG. Use snapshot or find to inspect the page."
-                }
+                ("screenshot", _) => "Use screenshot({tabID}) for PNG. Use snapshot or find to inspect the page.",
                 _ => "Omit this option; see the browser skill for the action's inputs.",
             };
             return unavailable(&format!("browser.{kind} with {key}"), hint);
