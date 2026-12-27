@@ -137,6 +137,10 @@ impl Status {
         self.remote.is_local()
     }
 
+    pub(super) fn remote_ready(&self) -> bool {
+        self.remote.ready()
+    }
+
     /// Whose executable and log level the page shows: this computer's, or the selected server's.
     /// `None` until that server's preferences are bound.
     pub(super) fn owner<'a>(
@@ -240,12 +244,14 @@ impl Status {
             if !self.is_local() {
                 prefs.opencode_install.cancel_check();
             }
+            self.bound = None;
             self.reset_runtime(None);
         }
     }
 
     fn note_remote_failure(&mut self, error: RemoteAdmissionError) {
         if self.remote.note_failure(error) {
+            self.bound = None;
             self.reset_runtime(None);
         }
     }
