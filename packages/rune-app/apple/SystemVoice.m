@@ -1,5 +1,7 @@
 #import <AVFoundation/AVFoundation.h>
 #import <Foundation/Foundation.h>
+#include <math.h>
+#include <stdint.h>
 
 // Text to mono PCM16 by macOS' and iOS' installed voices, without playing it. The synthesizer is
 // driven from the main queue, whose run loop the application runs; the native side polls from its
@@ -42,7 +44,13 @@ static AVSpeechSynthesisVoice *voiceFor(NSString *language) {
     NSString *tag = [current hasPrefix:[language stringByAppendingString:@"-"]]
                         ? current
                         : (regions[language] ?: language);
-    return [AVSpeechSynthesisVoice voiceWithLanguage:tag];
+    AVSpeechSynthesisVoice *voice = [AVSpeechSynthesisVoice voiceWithLanguage:tag];
+    if (voice) return voice;
+    NSString *prefix = [[[tag componentsSeparatedByString:@"-"] firstObject] stringByAppendingString:@"-"];
+    for (AVSpeechSynthesisVoice *installed in [AVSpeechSynthesisVoice speechVoices]) {
+        if ([installed.language hasPrefix:prefix]) return installed;
+    }
+    return nil;
 }
 
 /// One text. Its mutable state is guarded by itself; `synthesizer` belongs to the main queue.
@@ -186,8 +194,8 @@ int32_t codenomad_speech_state(void *handle) {
     @synchronized(session) {
         if (session->state == CodeNomadSpeaking) {
             NSTimeInterval quiet = now() - session->heard;
-            if (session->finished && session->pcm.length > 0 && quiet > kTail) {
-                session->state = CodeNomadDone;
+            if (session->finished && quiet > kTail) {
+                session->state = session->pcm.length ? CodeNomadDone : CodeNomadFailed;
             } else if (quiet > kSilence) {
                 session->state = CodeNomadFailed;
             }

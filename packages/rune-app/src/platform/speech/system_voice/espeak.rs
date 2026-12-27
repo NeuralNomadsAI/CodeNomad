@@ -42,6 +42,7 @@ pub(super) fn synthesize(
 
 /// espeak-ng's name for the voice of a locale such as `fr-FR` or `zh-Hans`.
 fn voice(locale: &str) -> String {
+    let locale = locale.split(['.', '@']).next().unwrap_or_default();
     let tag = locale.to_ascii_lowercase().replace('_', "-");
     match tag.split('-').next().unwrap_or_default() {
         "zh" => "cmn".into(),
@@ -110,7 +111,11 @@ mod tests {
 
     #[test]
     fn app_locales_name_espeak_voices() {
-        for (locale, name) in [("fr-FR", "fr"), ("zh-Hans", "cmn"), ("pt-BR", "pt-br")] {
+        for (locale, name) in [
+            ("fr-FR", "fr"),
+            ("zh-Hans", "cmn"),
+            ("pt_BR.UTF-8", "pt-br"),
+        ] {
             assert_eq!(voice(locale), name);
         }
     }
