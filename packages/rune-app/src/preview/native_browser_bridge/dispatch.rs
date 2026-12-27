@@ -9,17 +9,27 @@ use serde_json::json;
 use super::super::{PlatformHost, PreviewHost, PreviewKey, native_browser_page::PageBegin};
 use super::{
     Bridge, Document, InFlight, InFlightKind, Lease, NavKind, Navigation, PageStep, Request, View,
-    Work, doc_text,
-    document::requires_visible,
-    is_target, platform, platform_mut,
+    Work, doc_text, is_target, platform, platform_mut,
     poll::{awaits_content, confirm, lease_valid, preview_connection_matches, release_lease},
     route,
     traversal::Traversal,
 };
 use crate::State;
 
-/// A shown view can still draw no frame, behind other windows for instance.
+/// A view can draw no frame even so, behind other windows for instance.
 const STEP_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Chromium queues these on a view that draws no frame, and answers only once it does.
+fn requires_visible(op: &PageOp) -> bool {
+    matches!(
+        op,
+        PageOp::Pointer(_)
+            | PageOp::Wheel(_)
+            | PageOp::Keyboard(_)
+            | PageOp::InsertText { .. }
+            | PageOp::Screenshot
+    )
+}
 
 pub(super) fn dispatch_step(s: &mut State, tx: &mut Tx, bridge: &mut Bridge, step: PageStep) {
     let mut stale = Work::default();
@@ -235,6 +245,15 @@ pub(super) fn dispatch_step(s: &mut State, tx: &mut Tx, bridge: &mut Bridge, ste
                 let _ = reply.try_send(Err("Browser preview target changed".into()));
                 return;
             }
+            // The lease holds the geometry so that no sync hides or moves the view meanwhile.
+            if cfg!(target_os = "windows")
+                && requires_visible(&op)
+                && let Some(host) = platform_mut(s, &lease.view, &lease.page)
+                    .filter(|host| !host.document().visible)
+            {
+                lease.measured_input = Some(host.document().geometry.clone());
+                host.draw_offscreen();
+            }
             let Some(host) = platform(s, &lease.view, &lease.page) else {
                 let _ = reply.try_send(Err("Browser preview target changed".into()));
                 return;
@@ -254,7 +273,11 @@ pub(super) fn dispatch_step(s: &mut State, tx: &mut Tx, bridge: &mut Bridge, ste
                 lease.measured_input = Some(doc.geometry.clone());
             }
             let expected_doc = doc.read_token.as_deref();
-            let failure = "Browser preview operation failed";
+            let failure = if !doc.visible && requires_visible(&op) {
+                "The hidden preview could not send input or capture the page. Show the session's Web preview and inspect the page before retrying."
+            } else {
+                "Browser preview operation failed"
+            };
             let deadline =
                 requires_visible(&op).then(|| lease.expires.min(Instant::now() + STEP_TIMEOUT));
             if upload.is_some() && doc.uploads.len() >= 16 {

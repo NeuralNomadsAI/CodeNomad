@@ -79,6 +79,13 @@ pub(in super::super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         .pages
         .retain(|_, work| work.flight.is_some() || work.lease.is_some());
     s.preview.native_browser_bridge = Some(bridge);
+    let detached = s.preview.detached.as_mut().map(|d| &mut d.platform);
+    for host in std::iter::once(&mut s.preview.platform)
+        .chain(detached)
+        .chain(s.preview.parked.iter_mut().map(|(_, host)| host))
+    {
+        host.settle_offscreen();
+    }
     s.preview.parked.set_eviction_suspended(false);
     changed |= super::super::native_browser_views::reap(s);
     changed
