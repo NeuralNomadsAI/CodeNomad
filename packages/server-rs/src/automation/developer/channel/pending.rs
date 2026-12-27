@@ -51,12 +51,19 @@ impl Channel {
             if let Ok(result) = tokio::time::timeout_at(expires, &mut rx).await {
                 return result.unwrap_or_else(|_| Err(DETACHED_ERROR.into()));
             }
-            let state = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-            match state.pending.get(&id).and_then(|p| p.download) {
+            let mut state = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            // A final reply can take the sender just as the old timer fires.
+            // Let that sender finish instead of reporting a false timeout.
+            let Some(pending) = state.pending.get(&id) else { break };
+            match pending.download {
                 Some((until, _)) if until > Instant::now() => expires = until,
-                _ => return Err(format!("Native request timed out: {method}")),
+                _ => {
+                    state.pending.remove(&id);
+                    return Err(format!("Native request timed out: {method}"));
+                }
             }
         }
+        rx.await.unwrap_or_else(|_| Err(DETACHED_ERROR.into()))
     }
 
     pub(in super::super) fn deliver(&self, id: Uuid, reply: Reply) -> bool {

@@ -523,8 +523,10 @@ An independent server advertises `serverSelfUpdate.supported` for **Update serve
 
 The [client](../crates/codenomad-client/src/settings/server_admin.rs) checks
 `GET /api/desktop/update` and sends the displayed feed and version back to the
-same connection. A changed offer starts another check. On restart or a lost
-installation reply, read the selected computer's version again before retrying.
+same connection. A changed offer starts another check. On restart, a missing
+or partial receipt, or a relay timeout, Info reads the selected computer's
+version without repeating the installation. `update_failed` from the target
+reports the failure immediately.
 See [desktop handoff](TAURI_UPDATER.md#updating-the-computer-selected-in-info).
 
 ### Did the server restart?
