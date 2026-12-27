@@ -52,7 +52,8 @@ Bir ajandan uygulamanızı test etmesini isteyin, örneğin: "http://localhost:3
 | --- | --- | --- |
 | Sayfa açma, okuma, açılır listeden seçme | Var | Var |
 | Metin alanlarını doldurma | Var | Var |
-| Tıklama, tuşlara basma, kaydırma, ekran görüntüsü alma | Var | Yok |
+| Önizlemenin ekran görüntüsünü alma | Var | Var |
+| Tıklama, tuşlara basma, kaydırma | Var | Yok |
 | Konsol ve ağ iletilerini okuma | Var | Yok |
 | Forma dosya ekleme | Var | Yok |
 | JavaScript çalıştırma | Uzak sunucunun kendi sayfaları dışında var | Yok |

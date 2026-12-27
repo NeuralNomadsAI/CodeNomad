@@ -1,9 +1,21 @@
 //! Linux `WebKitGTK` page automation operations, snapshots, scripts, title, and diagnostics.
 use super::PlatformWebView;
 use crate::{ViewKind, WebViewError};
-use gtk::gio;
+use gtk::{cairo, gdk, gio, glib};
 use javascriptcore::ValueExt;
-use webkit2gtk::{BackForwardListExt, BackForwardListItemExt, WebViewExt};
+use webkit2gtk::{
+    BackForwardListExt, BackForwardListItemExt, SnapshotOptions, SnapshotRegion, WebViewExt,
+};
+
+fn screenshot(surface: cairo::Surface) -> Option<String> {
+    let image = cairo::ImageSurface::try_from(surface).ok()?;
+    // The returned image dimensions already count physical pixels.
+    image.set_device_scale(1.0, 1.0);
+    let pixels = gdk::pixbuf_get_from_surface(&image, 0, 0, image.width(), image.height())?;
+    let png = pixels.save_to_bufferv("png", &[]).ok()?;
+    let data = glib::base64_encode(&png);
+    Some(format!(r#"{{"data":"{data}"}}"#))
+}
 
 impl PlatformWebView {
     pub(crate) fn page_op(
@@ -24,6 +36,18 @@ impl PlatformWebView {
             .webview
             .as_ref()
             .ok_or(WebViewError::RuntimeInitFailed)?;
+        if matches!(op, crate::PageOp::Screenshot) {
+            view.snapshot(
+                SnapshotRegion::Visible,
+                SnapshotOptions::NONE,
+                None::<&gio::Cancellable>,
+                move |result| {
+                    let data = result.ok().and_then(screenshot);
+                    callback(data.ok_or(WebViewError::RuntimeInitFailed));
+                },
+            );
+            return Ok(());
+        }
         let (script, callback) = if let crate::PageOp::History { capture } = op {
             let list = view
                 .back_forward_list()

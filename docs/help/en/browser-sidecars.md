@@ -52,7 +52,8 @@ Ask an agent to test your app, for example: "Open http://localhost:3000 and chec
 | --- | --- | --- |
 | Open pages, read them, choose in drop-down lists | Yes | Yes |
 | Fill in text fields | Yes | Yes |
-| Click, press keys, scroll, take screenshots | Yes | No |
+| Take a screenshot of the preview | Yes | Yes |
+| Click, press keys, scroll | Yes | No |
 | Read console and network messages | Yes | No |
 | Attach files to a form | Yes | No |
 | Run JavaScript | Yes, except on another server's own pages | No |

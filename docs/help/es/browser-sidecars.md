@@ -52,7 +52,8 @@ Pide a un agente que pruebe tu aplicación, por ejemplo: «Abre http://localhost
 | --- | --- | --- |
 | Abrir páginas, leerlas, elegir en listas desplegables | Sí | Sí |
 | Rellenar campos de texto | Sí | Sí |
-| Hacer clic, pulsar teclas, desplazarse, hacer capturas de pantalla | Sí | No |
+| Hacer una captura de la vista previa | Sí | Sí |
+| Hacer clic, pulsar teclas, desplazarse | Sí | No |
 | Leer los mensajes de consola y de red | Sí | No |
 | Adjuntar archivos a un formulario | Sí | No |
 | Ejecutar JavaScript | Sí, salvo en las páginas propias de otro servidor | No |
