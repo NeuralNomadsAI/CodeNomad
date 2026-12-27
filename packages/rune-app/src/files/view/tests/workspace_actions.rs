@@ -54,6 +54,7 @@ fn only_a_file_of_another_computer_offers_a_copy_and_reads_it_when_chosen() {
         // A loopback URL alone may be an SSH forward. The fixture has no local host.
         set(&mut rt, true, true);
         assert!(shown(&rt, copy).is_some(), "forwarded project");
+        assert!(shown(&rt, "workspace-actions:data.bin:inline:open-default").is_none());
         set(&mut rt, false, false);
         assert!(shown(&rt, copy).is_none(), "offline");
         set(&mut rt, false, true);
