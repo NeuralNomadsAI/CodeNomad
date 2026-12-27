@@ -2,7 +2,10 @@
 mod attachment;
 mod channel;
 mod diagnostics;
+mod explicit;
 mod tab;
+
+pub(crate) use explicit::{call as tool_call, definition as tool_definition};
 
 use std::{
     collections::HashMap,
@@ -74,7 +77,18 @@ struct Hold {
     replaced: bool,
     /// The window runs on this computer.
     local: bool,
+    desktop: Desktop,
     channel: Arc<channel::Window>,
+}
+
+/// The application window behind a view, as `developer.targets` names it, its computer and its project tab.
+#[derive(Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Desktop {
+    window_instance: Option<String>,
+    computer: Option<String>,
+    /// The window's own key for the tab: two tabs can show one workspace.
+    tab: Option<String>,
 }
 
 impl Drop for Hold {
@@ -87,6 +101,7 @@ impl Drop for Hold {
 struct Candidate {
     id: Uuid,
     local: bool,
+    desktop: Desktop,
     workspace: String,
     window: Arc<channel::Window>,
 }
@@ -183,6 +198,7 @@ impl Registry {
             previous.expires = now + HOLD;
             previous.idle = body.idle;
             previous.local = body.local;
+            previous.desktop = body.desktop;
             if let Some(has_preview) = body.has_preview {
                 previous.channel.renew_preview(has_preview);
             }
@@ -238,6 +254,7 @@ impl Registry {
                 idle: body.idle,
                 replaced: false,
                 local: body.local,
+                desktop: body.desktop,
                 channel,
             },
         );
@@ -268,27 +285,29 @@ impl Holds {
 
     /// Whether a view holds `session`, waiting `LEASE_WAIT` at most for one.
     async fn view(&self, session: &str) -> bool {
+        let held = || {
+            let now = Instant::now();
+            let registry = self.registry.lock().unwrap();
+            registry.views.values().any(|hold| hold.session == session && hold.expires > now).then_some(())
+        };
+        self.leased(held).await.is_some()
+    }
+
+    /// What `find` reads from the views, waiting `LEASE_WAIT` at most for it.
+    async fn leased<T>(&self, find: impl Fn() -> Option<T>) -> Option<T> {
         tokio::time::timeout(LEASE_WAIT, async {
             loop {
                 let viewed = self.viewed.notified();
                 tokio::pin!(viewed);
                 viewed.as_mut().enable();
-                let now = Instant::now();
-                let held = self
-                    .registry
-                    .lock()
-                    .unwrap()
-                    .views
-                    .values()
-                    .any(|hold| hold.session == session && hold.expires > now);
-                if held {
-                    return;
+                if let Some(found) = find() {
+                    return found;
                 }
                 viewed.await;
             }
         })
         .await
-        .is_ok()
+        .ok()
     }
 
     fn close_unviewed(&self, session: &str) -> bool {
@@ -361,9 +380,12 @@ impl Holds {
         candidates.sort_unstable_by_key(|(_, hold)| std::cmp::Reverse(hold.sequence));
         candidates
             .into_iter()
-            .map(|(id, hold)| {
-                let workspace = hold.workspace.clone();
-                Candidate { id: *id, local: hold.local, workspace, window: hold.channel.clone() }
+            .map(|(id, hold)| Candidate {
+                id: *id,
+                local: hold.local,
+                desktop: hold.desktop.clone(),
+                workspace: hold.workspace.clone(),
+                window: hold.channel.clone(),
             })
             .collect()
     }
@@ -435,6 +457,8 @@ struct Target {
     #[serde(default)]
     idle: bool,
     has_preview: Option<bool>,
+    #[serde(flatten)]
+    desktop: Desktop,
     #[serde(skip)]
     local: bool,
 }

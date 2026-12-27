@@ -3,10 +3,18 @@ use tokio::sync::mpsc;
 
 mod holds_and_attachment;
 mod tab_contract;
+mod targets;
 mod window_channels;
 
 fn target(workspace: &str, session: &str) -> Target {
-    Target { workspace_id: workspace.into(), session_id: session.into(), idle: false, has_preview: None, local: true }
+    Target {
+        workspace_id: workspace.into(),
+        session_id: session.into(),
+        idle: false,
+        has_preview: None,
+        desktop: Default::default(),
+        local: true,
+    }
 }
 
 /// Holds a window for `target`'s conversation, which answers as `host` says.

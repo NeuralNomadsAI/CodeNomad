@@ -15,6 +15,8 @@ pub(super) const DEVELOPER_STATUS: &str = "developer.status";
 pub(super) const DEVELOPER_EXECUTE: &str = "developer.execute";
 pub(super) const DEVELOPER_RESTART_SCOPE: &str = "developer.restartScope";
 pub(super) const DEVELOPER_RECONNECT: &str = "developer.reconnect";
+pub(super) const PREVIEW_TARGETS: &str = "preview.targets";
+pub(super) const PREVIEW_HOLD: &str = "preview.hold";
 pub(super) enum Line {
     Token(String),
     Ready(String),
@@ -149,6 +151,8 @@ pub(super) fn classify(line: &str) -> Line {
                 | DEVELOPER_EXECUTE
                 | DEVELOPER_RESTART_SCOPE
                 | DEVELOPER_RECONNECT
+                | PREVIEW_TARGETS
+                | PREVIEW_HOLD
         ) {
             if now >= deadline {
                 return Line::Native {

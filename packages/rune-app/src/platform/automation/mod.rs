@@ -12,6 +12,8 @@ pub(crate) mod http_channel;
 mod keys;
 #[cfg(test)]
 mod offscreen_tests;
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+mod preview;
 mod protocol;
 pub(crate) mod restart;
 mod snapshot;
@@ -31,6 +33,8 @@ use driver::{automation_compositor, to_live_target};
 #[cfg(all(test, feature = "test-support"))]
 use driver::{to_live_pointer, wait_live_reply};
 use frames::{FrameState, SnapshotRequestError};
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+pub(crate) use preview::PreviewHooks;
 pub(crate) use protocol::{ActiveWindow, HostIdentity, WindowContext};
 #[cfg(not(mobile))]
 pub(crate) use windows::{SETTINGS_WINDOW_ID, close_secondary, secondary};
@@ -160,6 +164,14 @@ pub(crate) fn global() -> Arc<AutomationBridge> {
     GLOBAL_BRIDGE
         .get_or_init(|| Arc::new(AutomationBridge::default()))
         .clone()
+}
+
+/// The main window's incarnation, as `developer.targets` names it.
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+pub(crate) fn window_instance() -> Option<String> {
+    global()
+        .active_window()
+        .map(|window| window.window_instance)
 }
 
 /// Capture any scoped automation relaunch handoff from process arguments and environment.

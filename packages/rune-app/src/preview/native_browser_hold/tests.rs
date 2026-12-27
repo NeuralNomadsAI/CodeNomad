@@ -7,6 +7,7 @@ use tokio::{
     sync::watch,
 };
 
+use super::discover::{request as ask, tabs};
 use super::lease::{RENEW, hold_retry_delay, maintain, serve, serve_retry_delay};
 use super::{ViewHold, docked_target, sync, target};
 use crate::{State, backend::Backend, platform};
@@ -197,6 +198,36 @@ fn each_tab_hold_serves_its_own_page_of_a_conversation() {
     }
 }
 
+#[test]
+fn an_asked_tab_is_held_for_a_conversation_it_does_not_show() {
+    let mut s = two_held_tabs();
+    let listed = tabs(&s, "ses_other", &["ws-1"]);
+    let listed: Vec<_> = listed
+        .iter()
+        .map(|row| (row["tab"].as_str().unwrap(), row["active"] == true))
+        .collect();
+    assert_eq!(listed, [("tab-0", false), ("tab-1", true)]);
+    assert!(tabs(&s, "ses_other", &["ws-elsewhere"]).is_empty());
+
+    assert!(ask(&mut s, "ses_other", "tab-0", "ws-1"));
+    let asked = super::super::PreviewKey::new("tab-0", "ses_other");
+    assert!(docked_target(&s, &asked, |_| true).is_some());
+    assert_eq!(super::super::active_tab_key(&s), "tab-1");
+    assert_eq!(target(&s).unwrap().session, "ses_first");
+    // The next reconciliations keep it, and a tab that is gone takes nothing.
+    sync(&mut s);
+    assert!(docked_target(&s, &asked, |_| true).is_some());
+    assert!(!ask(&mut s, "ses_other", "tab-9", "ws-1"));
+    assert!(!ask(&mut s, "ses_other", "tab-0", "ws-elsewhere"));
+    // Past the 16 conversations a server holds, a refused request is not kept for a later turn.
+    for n in 1..16 {
+        assert!(ask(&mut s, &format!("ses_{n}"), "tab-0", "ws-1"));
+    }
+    assert!(!ask(&mut s, "ses_over", "tab-0", "ws-1"));
+    let kept = &s.preview.native_browser_hold.1;
+    assert!(kept.iter().all(|(_, asked, _)| asked.session != "ses_over"));
+}
+
 /// The docked binding serving the first tab's page of `session`.
 fn first_tab_target(s: &State, session: &str) -> Option<Backend> {
     let page = super::super::PreviewKey::new("tab-0", session);
@@ -362,7 +393,7 @@ fn lease_renews_with_same_id_and_waits_for_the_last_put_before_release() {
         let (priority, status) = watch::channel((false, true));
         let id = random_uuid_v4().unwrap();
         let task = tokio::spawn(async move {
-            maintain(&backend, &id, rx, Duration::from_millis(50), status).await
+            maintain(&backend, &id, None, rx, Duration::from_millis(50), status).await
         });
         let put = request(&listener).await;
         assert_eq!(request(&listener).await, put);

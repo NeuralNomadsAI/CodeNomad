@@ -261,19 +261,24 @@ impl Tab<'_> {
         outcome
     }
 
-    /// `tabs.open` goes to `open_window`: a child window of the page there, else that tab's own page.
+    /// `tabs.open` goes to `open_window`.
     async fn open(&mut self, input: &Value, owners: &[String]) -> Value {
-        let action = &input["action"];
-        let focus = match action.get("focus") {
-            None | Some(Value::Null) => true,
-            Some(Value::Bool(focus)) => *focus,
-            Some(_) => return failure("operation_failed", "focus must be a boolean."),
-        };
         let Some(window) = self.open_window else {
             return map_error(
                 "tabs.open",
                 "Could not verify the session's preview owner. Reconnect its project and retry.",
             );
+        };
+        self.open_on(window, input, owners).await
+    }
+
+    /// Opens on `window` and no other: a child window of the page there, else that tab's own page.
+    pub(in crate::native_browser) async fn open_on(&mut self, window: Uuid, input: &Value, owners: &[String]) -> Value {
+        let action = &input["action"];
+        let focus = match action.get("focus") {
+            None | Some(Value::Null) => true,
+            Some(Value::Bool(focus)) => *focus,
+            Some(_) => return failure("operation_failed", "focus must be a boolean."),
         };
         let found = self.pages.iter().position(|p| p.opener.is_none() && p.window == Some(window));
         let at = found.unwrap_or_else(|| {

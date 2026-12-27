@@ -41,23 +41,38 @@ async fn no_content(request: crate::http::RequestBuilder) -> Result<()> {
     Ok(())
 }
 
+/// `window_instance` and `computer` name the holding window, as `developer.targets` does, and `tab` its project tab.
 pub async fn hold_native_browser(
     backend: &Backend,
     hold_id: &str,
     idle: bool,
     has_preview: bool,
+    window_instance: Option<&str>,
+    computer: Option<&str>,
+    tab: Option<&str>,
 ) -> Result<()> {
+    let mut body = json!({
+        "workspaceId": backend.workspace,
+        "sessionId": backend.session,
+        "idle": idle,
+        "hasPreview": has_preview,
+    });
+    let named = [
+        ("windowInstance", window_instance),
+        ("computer", computer),
+        ("tab", tab),
+    ];
+    for (key, value) in named {
+        if let Some(value) = value {
+            body[key] = value.into();
+        }
+    }
     no_content(
         backend
             .client
             .put(endpoint(backend, hold_id)?)
             .header("x-codenomad-preview-channel", "1")
-            .json(&json!({
-                "workspaceId": backend.workspace,
-                "sessionId": backend.session,
-                "idle": idle,
-                "hasPreview": has_preview,
-            })),
+            .json(&body),
     )
     .await
 }
@@ -151,7 +166,7 @@ mod tests {
                 if method == "PUT" {
                     assert_eq!(
                         serde_json::from_slice::<serde_json::Value>(&bytes).unwrap(),
-                        json!({"workspaceId":"workspace","sessionId":"ses_test","idle":false,"hasPreview":true})
+                        json!({"workspaceId":"workspace","sessionId":"ses_test","idle":false,"hasPreview":true,"windowInstance":"win-1","tab":"tab-0"})
                     );
                 } else {
                     assert!(bytes.is_empty());
@@ -167,20 +182,44 @@ mod tests {
             .build()
             .unwrap()
             .block_on(async {
-                hold_native_browser(&backend, &id, false, true)
-                    .await
-                    .unwrap();
-                hold_native_browser(&backend, &id, false, true)
-                    .await
-                    .unwrap();
+                hold_native_browser(
+                    &backend,
+                    &id,
+                    false,
+                    true,
+                    Some("win-1"),
+                    None,
+                    Some("tab-0"),
+                )
+                .await
+                .unwrap();
+                hold_native_browser(
+                    &backend,
+                    &id,
+                    false,
+                    true,
+                    Some("win-1"),
+                    None,
+                    Some("tab-0"),
+                )
+                .await
+                .unwrap();
                 release_native_browser(&backend, &id).await.unwrap();
                 backend.base = "https://127.0.0.1:9/".into();
                 assert!(
-                    hold_native_browser(&backend, &id, false, true)
-                        .await
-                        .unwrap_err()
-                        .to_string()
-                        .contains("local desktop")
+                    hold_native_browser(
+                        &backend,
+                        &id,
+                        false,
+                        true,
+                        Some("win-1"),
+                        None,
+                        Some("tab-0")
+                    )
+                    .await
+                    .unwrap_err()
+                    .to_string()
+                    .contains("local desktop")
                 );
                 backend.base = "http://127.0.0.1:9/proxy/".into();
                 assert!(

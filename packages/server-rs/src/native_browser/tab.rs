@@ -181,6 +181,19 @@ impl<'a> Tab<'a> {
         json!({"tabs": listed.iter().map(|p| p.tab()).collect::<Vec<_>>(), "focusedTabID": focused})
     }
 
+    /// The listed primary page of each window.
+    pub(super) fn pages_by_window(&self) -> impl Iterator<Item = (Uuid, Value, Value)> {
+        self.pages.iter().filter(|p| p.opener.is_none() && p.target.is_some()).filter_map(|p| {
+            let tab = p.tab();
+            let page = json!({"tabID": p.id, "url": tab["url"], "title": tab["title"]});
+            let mut capabilities = json!({});
+            for key in ["fileUpload", "popupCapable", "proxied"] {
+                capabilities[key] = p.details[key].clone();
+            }
+            Some((p.window?, page, capabilities))
+        })
+    }
+
     pub(super) fn claim(&self, command: &Value, outcome: &Value) -> Option<Claim> {
         if outcome["type"] != "success" {
             return None;
