@@ -29,6 +29,36 @@ impl Backend {
             revoked: Arc::default(),
         }
     }
+
+    /// What the session read which bound this backend proved of its history, while nothing
+    /// outdated it.
+    pub fn read_proof(&self) -> Option<(HistoryFence, String)> {
+        let proof = self.client.read_proof().filter(|proof| {
+            proof.workspace == self.workspace
+                && proof.session == self.session
+                && proof.directory == self.session_directory
+        })?;
+        let [location, history, transport, moved] = proof.asked;
+        let fence = HistoryFence {
+            backend: self.clone(),
+            location,
+            history,
+            transport,
+            moved,
+            revoked: Arc::default(),
+        };
+        fence.is_current().then(|| (fence, proof.stamp.clone()))
+    }
+}
+
+/// The history identity a session read gave for one conversation, and the revisions it was asked
+/// under.
+pub(crate) struct ReadProof {
+    workspace: String,
+    session: String,
+    directory: Option<String>,
+    asked: [u64; 4],
+    stamp: String,
 }
 
 #[derive(Clone)]
@@ -48,6 +78,17 @@ impl std::fmt::Debug for HistoryFence {
 }
 
 impl HistoryFence {
+    /// Has `bound` carry the history identity `stamp`, read under this fence.
+    pub(crate) fn prove(&self, bound: &mut Backend, stamp: &str) {
+        bound.client.set_read_proof(ReadProof {
+            workspace: bound.workspace.clone(),
+            session: bound.session.clone(),
+            directory: bound.session_directory.clone(),
+            asked: [self.location, self.history, self.transport, self.moved],
+            stamp: stamp.to_owned(),
+        });
+    }
+
     pub(crate) fn subscribe(&self) -> crate::Receiver<()> {
         self.backend.client.sse_hub().subscribe_fence()
     }
