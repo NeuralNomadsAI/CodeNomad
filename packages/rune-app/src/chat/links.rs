@@ -26,8 +26,8 @@ pub(crate) fn on_open(scope: Rc<()>) -> impl Fn(&mut State, &str, &mut Tx) {
 }
 
 fn kind(s: &State, href: &str) -> Option<Kind> {
-    if openable_http(href).is_some() {
-        return Some(Kind::web(s));
+    if let Some(url) = openable_http(href) {
+        return Some(Kind::web(s, &url));
     }
     if crate::git::file_link_scope(s).is_none() {
         return None;
@@ -83,8 +83,8 @@ pub(super) fn button(
         crate::strings::locale(),
         current.clone(),
         |s, target| {
-            if openable_http(target).is_some() {
-                Some(Kind::web(s))
+            if let Some(url) = openable_http(target) {
+                Some(Kind::web(s, &url))
             } else {
                 kind(s, &project::literal(target))
             }

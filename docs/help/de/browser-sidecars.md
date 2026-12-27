@@ -12,9 +12,11 @@ Speichern Sie zuerst Ihre Arbeit in der Seite: Beim Schließen der Vorschau oder
 
 ### Wo sich Links öffnen {#links}
 
-Ein Klick oder Tipp auf einen Web- oder Dateilink in einer Unterhaltung öffnet ihn in CodeNomad. Strg+Klick (Cmd+Klick auf dem Mac) oder ein Mittelklick öffnet ihn extern. Zum Tauschen aktivieren Sie **Einstellungen → Allgemein → Links standardmäßig außerhalb von CodeNomad öffnen**.
+In den installierten Apps öffnet ein Klick oder Tipp auf einen Web- oder Dateilink in einer Unterhaltung ihn in CodeNomad. Strg+Klick (Cmd+Klick auf dem Mac) oder ein Mittelklick öffnet ihn extern. Zum Tauschen aktivieren Sie **Einstellungen → Allgemein → Links standardmäßig außerhalb von CodeNomad öffnen**. Mit Rechtsklick oder langem Drücken wählen Sie das Ziel oder kopieren den Link. Auf iPhone und iPad öffnen sich Webseiten im Browser, Dateien im Reader oder über das Teilen-Menü.
 
-Mit Rechtsklick oder langem Drücken wählen Sie das Ziel oder kopieren den Link. In der Vorschau bezeichnet `localhost` den Projektrechner, im Browser Ihr aktuelles Gerät.
+In CodeNomad Web verarbeitet der Browser Klicks und Rechtsklicks auf Weblinks. Die Einstellung hat hier keine Wirkung.
+
+In der Vorschau bezeichnet `localhost` den Projektrechner, im Browser Ihr aktuelles Gerät. Um den Projektrechner zu erreichen, fügen Sie die Adresse in **Vorschau-URL** ein.
 
 ### Auf das zeigen, was sich ändern soll {#preview-comments}
 

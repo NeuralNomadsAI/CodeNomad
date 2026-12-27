@@ -2388,7 +2388,7 @@
   "settings.behavior.newConversationPermissions.info": "Inicia no modo Autônomo as novas conversas criadas no CodeNomad; desative para usar o modo Supervisionado.",
   "settings.behavior.newConversationPermissions.saveFailed": "Não foi possível salvar o padrão. Tente novamente.",
   "settings.behavior.newConversationPermissions.title": "Permissões autônomas em novas conversas",
-  "settings.behavior.openLinksExternally.info": "Ctrl+clique (⌘+clique no Mac) ou o botão do meio faz o contrário. Abrir um arquivo remoto fora do CodeNomad salva uma cópia neste dispositivo.",
+  "settings.behavior.openLinksExternally.info": "Somente nos aplicativos instalados. Ctrl+clique (⌘+clique no Mac) ou o botão do meio faz o contrário. Abrir um arquivo remoto fora do CodeNomad salva uma cópia neste dispositivo.",
   "settings.behavior.openLinksExternally.title": "Abrir links fora do CodeNomad por padrão",
   "settings.behavior.promptVoiceInput.subtitle": "Mostra o modo Ditado no menu Mais ações do campo de mensagem.",
   "settings.behavior.promptVoiceInput.title": "Entrada de voz para prompts",

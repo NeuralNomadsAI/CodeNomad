@@ -114,7 +114,7 @@ To free an agent that is waiting for a long command, press Ctrl+B (Cmd+B on macO
 
 Click a file in a reply to read it in CodeNomad. Files outside the project are read-only. The desktop app uses your system for local folders and files it cannot display.
 
-[Opening outside CodeNomad](browser-sidecars.md#links) uses the original local file. For a remote file, only the external action makes a copy: in **Downloads/CodeNomad** on desktop, through the share sheet on a phone, or as a browser download. Editing the copy leaves the original unchanged.
+[Opening outside CodeNomad](browser-sidecars.md#links) uses the original local file. For a remote file, only the external action makes a copy: in **Downloads/CodeNomad** on desktop, through the share sheet on a phone, or, in a browser, with **Download a copy** from the link's menu. Editing the copy leaves the original unchanged.
 
 ## Organize your conversations {#organize}
 

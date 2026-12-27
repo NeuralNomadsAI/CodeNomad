@@ -63,6 +63,8 @@ try{
         const link=history.getByRole('link',{name,exact:true})
         await link.waitFor()
         assert.equal(await link.getAttribute('href'),target)
+        assert.equal(await link.getAttribute('target'),'_blank')
+        assert.match(await link.getAttribute('rel'),/\bnoopener\b/)
     }
     const ordinary=history.getByRole('link',{name:'Ordinary',exact:true})
     assert.equal(await ordinary.getAttribute('href'),'https://127.0.0.1.example.org/')
@@ -83,13 +85,12 @@ try{
     }
     const requestUrl=target=>target.split('#')[0]
     assert.deepEqual(destinations,cases.map(([,target])=>requestUrl(target)))
-    const choose=async(link,name,mouse=false)=>{
+    const choose=async(link,name)=>{
         const box=await link.boundingBox()
         assert(box)
         const action=page.getByRole('menuitem',{name,exact:true})
         const x=box.x+box.width/2,y=box.y+box.height/2
-        if(mouse)await page.mouse.click(x,y,{button:'right'})
-        else await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x,y}]})
+        await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x,y}]})
         try{
             await action.waitFor({timeout:10000})
             assert.deepEqual(await page.getByRole('menuitem').allTextContents(),['Open in browser','Copy link'])
@@ -99,7 +100,7 @@ try{
             assert(menuBox.x>=0&&menuBox.x+menuBox.width<=viewport.width,
                 `Context menu overflows mobile viewport: ${JSON.stringify({menuBox,viewport})}`)
         }
-        finally{if(!mouse)await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]}).catch(()=>{})}
+        finally{await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]}).catch(()=>{})}
         await action.click()
     }
     const ipv6=history.getByRole('link',{name:'IPv6',exact:true})
@@ -113,7 +114,7 @@ try{
     await fromMenu.waitForURL(ipv6Url)
     await fromMenu.close()
     assert.deepEqual(destinations,[...cases.map(([,target])=>requestUrl(target)),requestUrl(ipv6Url)])
-    await choose(ordinary,'Copy link',true)
+    await choose(ordinary,'Copy link')
     await page.waitForFunction(expected=>navigator.clipboard.readText().then(value=>value===expected),'https://127.0.0.1.example.org/')
     assert.equal(destinations.length,cases.length+1,'Copy on ordinary link does not open the destination')
     await writeFile(path.join(output,'transcript.aria.yml'),await history.ariaSnapshot())

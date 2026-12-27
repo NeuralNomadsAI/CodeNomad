@@ -12,9 +12,11 @@ Enregistrez d’abord votre travail dans la page : fermer l’aperçu ou son ong
 
 ### Choisir où ouvrir les liens {#links}
 
-Dans une conversation, un clic ou un toucher sur un lien ouvre la page ou le fichier dans CodeNomad. Ctrl+clic (Cmd+clic sur Mac) ou le clic du milieu l’ouvre à l’extérieur. Pour inverser les deux, activez **Paramètres → Général → Ouvrir les liens hors de CodeNomad par défaut**.
+Dans les applications installées, un clic ou un toucher sur un lien d’une conversation ouvre la page ou le fichier dans CodeNomad. Ctrl+clic (Cmd+clic sur Mac) ou le clic du milieu l’ouvre à l’extérieur. Pour inverser les deux, activez **Paramètres → Général → Ouvrir les liens hors de CodeNomad par défaut**. Un clic droit ou un appui long permet de choisir la destination ou de copier le lien. Sur iPhone et iPad, les pages web s’ouvrent dans le navigateur ; les fichiers, dans le lecteur ou par le menu de partage.
 
-Un clic droit ou un appui long permet de choisir la destination ou de copier le lien. Dans l’aperçu, `localhost` désigne l’ordinateur du projet. Dans votre navigateur, il désigne l’appareil que vous utilisez.
+Dans CodeNomad Web, le navigateur gère le clic et le clic droit sur les liens web. Le réglage est sans effet ici.
+
+Dans l’aperçu, `localhost` désigne l’ordinateur du projet ; dans votre navigateur, l’appareil que vous utilisez. Pour joindre l’ordinateur du projet, collez l’adresse dans **URL de l’aperçu**.
 
 ### Montrer quoi changer {#preview-comments}
 

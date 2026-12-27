@@ -12,9 +12,11 @@ Save your work in the page first: closing the preview or its tab, or reloading i
 
 ### Choose where links open {#links}
 
-Click or tap a web or file link in a conversation to open it in CodeNomad. Ctrl+click (Cmd+click on Mac) or middle-click opens it outside. To swap the two, turn on **Settings → General → Open links outside CodeNomad by default**.
+In the installed apps, click or tap a web or file link in a conversation to open it in CodeNomad. Ctrl+click (Cmd+click on Mac) or middle-click opens it outside. To swap the two, turn on **Settings → General → Open links outside CodeNomad by default**. Right-click or long-press to choose either destination or copy the link. On iPhone and iPad, web pages open in the browser; files open in the reader or through the share sheet.
 
-Right-click or long-press to choose either destination or copy the link. In the preview, `localhost` means the project's computer. In your browser it means this device.
+In CodeNomad Web, the browser handles clicks and right-clicks on web links. The setting has no effect here.
+
+`localhost` means the project's computer in the preview and your device in the browser. To reach the project computer, paste the address into **Preview URL**.
 
 ### Point at what to change {#preview-comments}
 

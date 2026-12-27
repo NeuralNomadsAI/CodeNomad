@@ -2388,7 +2388,7 @@
   "settings.behavior.newConversationPermissions.info": "在 CodeNomad 中创建的新对话将以自主模式启动；取消勾选则使用受监督模式。",
   "settings.behavior.newConversationPermissions.saveFailed": "无法保存默认模式。请重试。",
   "settings.behavior.newConversationPermissions.title": "新对话的自主权限",
-  "settings.behavior.openLinksExternally.info": "按住 Ctrl（Mac 上为 ⌘）单击或用鼠标中键单击可切换打开方式。在 CodeNomad 外打开远程文件时，会在此设备上保存一份副本。",
+  "settings.behavior.openLinksExternally.info": "仅适用于已安装的应用。按住 Ctrl（Mac 上为 ⌘）单击或用鼠标中键单击可切换打开方式。在 CodeNomad 外打开远程文件时，会在此设备上保存一份副本。",
   "settings.behavior.openLinksExternally.title": "默认在 CodeNomad 外打开链接",
   "settings.behavior.promptVoiceInput.subtitle": "在输入框的更多操作菜单中显示听写模式。",
   "settings.behavior.promptVoiceInput.title": "提示词语音输入",

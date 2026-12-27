@@ -12,9 +12,11 @@ Guarda antes tu trabajo en la página: cerrar la vista previa o su pestaña, o r
 
 ### Elegir dónde abrir los enlaces {#links}
 
-En una conversación, haz clic o toca un enlace web o de archivo para abrirlo en CodeNomad. Ctrl+clic (Cmd+clic en Mac) o el botón central lo abre fuera. Para invertir las acciones, activa **Configuración → General → Abrir los enlaces fuera de CodeNomad de forma predeterminada**.
+En las aplicaciones instaladas, haz clic o toca un enlace web o de archivo de una conversación para abrirlo en CodeNomad. Ctrl+clic (Cmd+clic en Mac) o el botón central lo abre fuera. Para invertir las acciones, activa **Configuración → General → Abrir los enlaces fuera de CodeNomad de forma predeterminada**. Haz clic derecho o mantén pulsado para elegir dónde abrirlo o copiar el enlace. En iPhone y iPad, las páginas web se abren en el navegador y los archivos en el lector o mediante el menú de compartir.
 
-Haz clic derecho o mantén pulsado para elegir dónde abrirlo o copiar el enlace. En la vista previa, `localhost` corresponde al equipo del proyecto. En tu navegador corresponde al dispositivo que usas.
+En CodeNomad Web, el navegador gestiona el clic y el clic derecho en los enlaces web. Este ajuste no tiene efecto aquí.
+
+En la vista previa, `localhost` corresponde al equipo del proyecto; en tu navegador, al dispositivo que usas. Para acceder al equipo del proyecto, pega la dirección en **URL de vista previa**.
 
 ### Señalar lo que hay que cambiar {#preview-comments}
 

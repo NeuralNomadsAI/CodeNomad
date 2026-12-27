@@ -30,9 +30,9 @@ pub(crate) enum Kind {
 }
 
 impl Kind {
-    pub(crate) fn web(s: &State) -> Self {
+    pub(crate) fn web(s: &State, url: &str) -> Self {
         Self::Web {
-            preview: link_page(s).is_some(),
+            preview: link_page(s, url).is_some(),
         }
     }
 
@@ -46,8 +46,22 @@ impl Kind {
     }
 }
 
-fn link_page(s: &State) -> Option<preview::PreviewKey> {
-    if cfg!(target_os = "ios") || preview::active_backend(s).is_none() {
+/// A browser handles its own web links. For a tap delivered to the app,
+/// only a loopback address on another computer needs the project's preview.
+pub(crate) fn previewable(s: &State, url: &str) -> bool {
+    use codenomad_client::http::is_loopback_http_url;
+    if cfg!(target_arch = "wasm32") {
+        return is_loopback_http_url(url)
+            && preview::active_backend(s).is_some_and(|backend| {
+                backend.client.relayed()
+                    || crate::platform::web_origin().is_some_and(|o| !is_loopback_http_url(&o))
+            });
+    }
+    !cfg!(target_os = "ios")
+}
+
+fn link_page(s: &State, url: &str) -> Option<preview::PreviewKey> {
+    if !previewable(s, url) || preview::active_backend(s).is_none() {
         return None;
     }
     preview::active_page(s)
@@ -56,7 +70,7 @@ fn link_page(s: &State) -> Option<preview::PreviewKey> {
 pub(crate) fn open_url(s: &mut State, href: &str, external: bool, tx: &mut Tx) {
     if !external
         && let Some(url) = openable_http(href)
-        && let Some(page) = link_page(s)
+        && let Some(page) = link_page(s, &url)
     {
         preview::open_session_preview(s, &page.session, &page.tab, Some(&url), tx);
     } else {

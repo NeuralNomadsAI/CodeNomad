@@ -105,7 +105,8 @@ const CHOICE: Choice = Choice::NewConversationPermissions;
 
 impl Preferences {
     pub(crate) fn open_links_externally(&self) -> bool {
-        self.general_toggle(GeneralToggle::OpenLinksExternally) == Some(true)
+        !cfg!(target_arch = "wasm32")
+            && self.general_toggle(GeneralToggle::OpenLinksExternally) == Some(true)
     }
 
     pub(in crate::settings) fn general_toggle(&self, toggle: GeneralToggle) -> Option<bool> {

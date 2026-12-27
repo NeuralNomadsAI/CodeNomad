@@ -637,10 +637,10 @@ pub(super) fn open_from_push(s: &mut State, target: PushRouteTarget, tx: &mut Tx
 fn link_kind(s: &State, href: &str) -> Option<crate::links::Kind> {
     let direct = &s.shell.direct;
     let has_thread = matches!(&direct.view, View::Thread(id) if direct.details.contains_key(id));
-    if crate::links::openable_http(href).is_some() {
+    if let Some(url) = crate::links::openable_http(href) {
         // The thread supplies its conversation even from the launcher.
         return Some(crate::links::Kind::Web {
-            preview: !cfg!(target_os = "ios") && has_thread,
+            preview: has_thread && crate::links::previewable(s, &url),
         });
     }
     if !has_thread {

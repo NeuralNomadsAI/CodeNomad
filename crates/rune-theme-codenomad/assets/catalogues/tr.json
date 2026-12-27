@@ -2388,7 +2388,7 @@
   "settings.behavior.newConversationPermissions.info": "CodeNomad’da oluşturulan yeni konuşmaları Özerk modda başlatır; Denetimli mod için işareti kaldırın.",
   "settings.behavior.newConversationPermissions.saveFailed": "Varsayılan mod kaydedilemedi. Tekrar deneyin.",
   "settings.behavior.newConversationPermissions.title": "Yeni konuşmalar için özerk izinler",
-  "settings.behavior.openLinksExternally.info": "Ctrl+tıklama (Mac'te ⌘+tıklama) veya orta tuş tersini yapar. Uzak bir dosyayı CodeNomad dışında açtığınızda bu cihaza bir kopyası kaydedilir.",
+  "settings.behavior.openLinksExternally.info": "Yalnızca yüklü uygulamalarda. Ctrl+tıklama (Mac'te ⌘+tıklama) veya orta tuş tersini yapar. Uzak bir dosyayı CodeNomad dışında açtığınızda bu cihaza bir kopyası kaydedilir.",
   "settings.behavior.openLinksExternally.title": "Bağlantıları varsayılan olarak CodeNomad dışında aç",
   "settings.behavior.promptVoiceInput.subtitle": "Dikte modu seçeneğini ileti düzenleyicisinin Diğer eylemler menüsünde göster.",
   "settings.behavior.promptVoiceInput.title": "Prompt ses girişi",

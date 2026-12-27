@@ -2388,7 +2388,7 @@
   "settings.behavior.newConversationPermissions.info": "Startet neue Unterhaltungen in CodeNomad im Modus Autonom; deaktivieren für Beaufsichtigt.",
   "settings.behavior.newConversationPermissions.saveFailed": "Der Standard konnte nicht gespeichert werden. Versuchen Sie es erneut.",
   "settings.behavior.newConversationPermissions.title": "Autonome Berechtigungen für neue Unterhaltungen",
-  "settings.behavior.openLinksExternally.info": "Strg+Klick (⌘+Klick auf dem Mac) oder ein Mittelklick kehrt das Verhalten um. Beim externen Öffnen einer entfernten Datei wird eine Kopie auf diesem Gerät gespeichert.",
+  "settings.behavior.openLinksExternally.info": "Nur in den installierten Apps. Strg+Klick (⌘+Klick auf dem Mac) oder ein Mittelklick kehrt das Verhalten um. Beim externen Öffnen einer entfernten Datei wird eine Kopie auf diesem Gerät gespeichert.",
   "settings.behavior.openLinksExternally.title": "Links standardmäßig außerhalb von CodeNomad öffnen",
   "settings.behavior.promptVoiceInput.subtitle": "Diktiermodus im Menü Weitere Aktionen des Eingabefelds anzeigen.",
   "settings.behavior.promptVoiceInput.title": "Prompt-Spracheingabe",

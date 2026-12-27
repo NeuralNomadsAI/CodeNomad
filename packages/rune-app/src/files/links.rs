@@ -6,8 +6,8 @@ use rune::Tx;
 use rune_theme_codenomad::markdown::bare_paths::split_line_anchor;
 
 pub(super) fn kind(s: &State, href: &str) -> Option<Kind> {
-    if crate::links::openable_http(href).is_some() {
-        return Some(Kind::web(s));
+    if let Some(url) = crate::links::openable_http(href) {
+        return Some(Kind::web(s, &url));
     }
     scoped_path(s.files.as_ref()?.reader.target()?, href)?;
     Some(if super::can_open_local_paths(s) {

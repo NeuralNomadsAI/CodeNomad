@@ -2388,7 +2388,7 @@
   "settings.behavior.newConversationPermissions.info": "Démarre les nouvelles conversations créées dans CodeNomad en mode Autonome ; décochez pour le mode Supervisé.",
   "settings.behavior.newConversationPermissions.saveFailed": "Impossible d’enregistrer le mode par défaut. Réessayez.",
   "settings.behavior.newConversationPermissions.title": "Permissions autonomes des nouvelles conversations",
-  "settings.behavior.openLinksExternally.info": "Ctrl+clic (⌘+clic sur Mac) ou le clic du milieu fait l’inverse. Ouvrir un fichier distant hors de CodeNomad crée une copie sur cet appareil.",
+  "settings.behavior.openLinksExternally.info": "Applications installées uniquement. Ctrl+clic (⌘+clic sur Mac) ou le clic du milieu fait l’inverse. Ouvrir un fichier distant hors de CodeNomad crée une copie sur cet appareil.",
   "settings.behavior.openLinksExternally.title": "Ouvrir les liens hors de CodeNomad par défaut",
   "settings.behavior.promptVoiceInput.subtitle": "Afficher Mode dictée dans le menu Plus d’actions de la zone de saisie.",
   "settings.behavior.promptVoiceInput.title": "Saisie vocale du prompt",

@@ -12,9 +12,11 @@ Web uygulamanızı konuşmanın yanında görün, ajanlara test ettirin ve kendi
 
 ### Bağlantıların nerede açılacağını seçin {#links}
 
-Konuşmadaki bir web veya dosya bağlantısına tıklayın ya da dokunun. Bağlantı CodeNomad'da açılır. Ctrl+tıklama (Mac'te Cmd+tıklama) veya orta tuş bağlantıyı dışarıda açar. İki işlemi değiştirmek için **Ayarlar → Genel → Bağlantıları varsayılan olarak CodeNomad dışında aç** seçeneğini etkinleştirin.
+Yüklü uygulamalarda, konuşmadaki bir web veya dosya bağlantısına tıklayınca ya da dokununca bağlantı CodeNomad'da açılır. Ctrl+tıklama (Mac'te Cmd+tıklama) veya orta tuş bağlantıyı dışarıda açar. İki işlemi değiştirmek için **Ayarlar → Genel → Bağlantıları varsayılan olarak CodeNomad dışında aç** seçeneğini etkinleştirin. Sağ tıklayarak veya basılı tutarak açılacağı yeri seçebilir ya da bağlantıyı kopyalayabilirsiniz. iPhone ve iPad'de web sayfaları tarayıcıda, dosyalar okuyucuda veya paylaşım menüsüyle açılır.
 
-Sağ tıklayarak veya basılı tutarak açılacağı yeri seçebilir ya da bağlantıyı kopyalayabilirsiniz. `localhost` önizlemede projenin bilgisayarını, tarayıcıda kullandığınız cihazı gösterir.
+CodeNomad Web'de web bağlantılarına tıklamayı ve sağ tıklamayı tarayıcı yönetir. Bu ayar burada geçerli değildir.
+
+`localhost` önizlemede projenin bilgisayarını, tarayıcıda kullandığınız cihazı gösterir. Projenin bilgisayarına erişmek için adresi **Önizleme URL'si** alanına yapıştırın.
 
 ### Neyi değiştireceğinizi gösterin {#preview-comments}
 

@@ -114,7 +114,7 @@ Pour libérer un agent bloqué par une longue commande, appuyez sur Ctrl+B (Cmd+
 
 Cliquez sur un fichier dans une réponse pour le lire dans CodeNomad. Les fichiers hors du projet sont en lecture seule. Sur ordinateur, les dossiers locaux et les fichiers que CodeNomad ne sait pas afficher s’ouvrent avec le système.
 
-[L’ouverture externe](browser-sidecars.md#links) utilise le fichier original s’il est local. Pour un fichier distant, seule cette action crée une copie : dans **Téléchargements/CodeNomad** sur ordinateur, via le menu de partage sur téléphone ou par téléchargement dans un navigateur. Modifier la copie laisse l’original intact.
+[L’ouverture externe](browser-sidecars.md#links) utilise le fichier original s’il est local. Pour un fichier distant, seule cette action crée une copie : dans **Téléchargements/CodeNomad** sur ordinateur, via le menu de partage sur téléphone ou, dans un navigateur, avec **Télécharger une copie** dans le menu du lien. Modifier la copie laisse l’original intact.
 
 ## Organiser ses conversations {#organize}
 

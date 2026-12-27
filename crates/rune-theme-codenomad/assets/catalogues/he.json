@@ -2388,7 +2388,7 @@
   "settings.behavior.newConversationPermissions.info": "מתחיל שיחות חדשות שנוצרות ב־CodeNomad במצב עצמאי; בטלו את הסימון למצב בפיקוח.",
   "settings.behavior.newConversationPermissions.saveFailed": "לא ניתן לשמור את ברירת המחדל. נסו שוב.",
   "settings.behavior.newConversationPermissions.title": "הרשאות עצמאיות לשיחות חדשות",
-  "settings.behavior.openLinksExternally.info": "לחיצה עם Ctrl (עם ⌘ ב־Mac) או לחיצה על הכפתור האמצעי הופכת את הפעולה. פתיחת קובץ מרוחק מחוץ ל־CodeNomad שומרת עותק במכשיר הזה.",
+  "settings.behavior.openLinksExternally.info": "באפליקציות המותקנות בלבד. לחיצה עם Ctrl (עם ⌘ ב־Mac) או לחיצה על הכפתור האמצעי הופכת את הפעולה. פתיחת קובץ מרוחק מחוץ ל־CodeNomad שומרת עותק במכשיר הזה.",
   "settings.behavior.openLinksExternally.title": "פתיחת קישורים מחוץ ל־CodeNomad כברירת מחדל",
   "settings.behavior.promptVoiceInput.subtitle": "הצגת מצב הכתבה בתפריט פעולות נוספות בשדה הקלט.",
   "settings.behavior.promptVoiceInput.title": "קלט קולי לפרומפט",

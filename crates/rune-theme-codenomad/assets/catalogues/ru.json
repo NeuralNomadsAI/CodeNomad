@@ -2388,7 +2388,7 @@
   "settings.behavior.newConversationPermissions.info": "Запускает новые разговоры, созданные в CodeNomad, в режиме «Автономный»; снимите флажок для режима «Под наблюдением».",
   "settings.behavior.newConversationPermissions.saveFailed": "Не удалось сохранить режим по умолчанию. Повторите попытку.",
   "settings.behavior.newConversationPermissions.title": "Автономные разрешения для новых разговоров",
-  "settings.behavior.openLinksExternally.info": "Ctrl+щелчок (⌘+щелчок на Mac) или средняя кнопка мыши меняют действие на противоположное. При открытии удалённого файла вне CodeNomad на устройстве сохраняется копия.",
+  "settings.behavior.openLinksExternally.info": "Только в установленных приложениях. Ctrl+щелчок (⌘+щелчок на Mac) или средняя кнопка мыши меняют действие на противоположное. При открытии удалённого файла вне CodeNomad на устройстве сохраняется копия.",
   "settings.behavior.openLinksExternally.title": "По умолчанию открывать ссылки вне CodeNomad",
   "settings.behavior.promptVoiceInput.subtitle": "Показывать пункт «Режим диктовки» в меню «Больше действий» поля ввода.",
   "settings.behavior.promptVoiceInput.title": "Голосовой ввод промпта",

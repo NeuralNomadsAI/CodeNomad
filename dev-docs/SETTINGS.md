@@ -57,8 +57,8 @@ Keep funding URLs in `docs/help/funding.json`; Support CodeNomad opens the local
 Rust validation lives in `packages/rune-app/src/settings/preferences/tests/`, `settings/view/tests.rs`, and the owning section's co-located tests. Browser Preferences fixtures live in `packages/rune-app/fixtures/`.
 
 The General checkbox **Open links outside CodeNomad by default** changes
-[link gestures](FILES_PANEL.md#where-a-link-opens) for web pages and files together.
-It follows this device's shared UI preferences, including on a saved server.
+[link gestures](FILES_PANEL.md#where-a-link-opens) for web pages and files in installed
+apps. The browser can edit the shared preference and keeps its own link behavior.
 
 ## Keeping keyboard focus when Memory appears
 

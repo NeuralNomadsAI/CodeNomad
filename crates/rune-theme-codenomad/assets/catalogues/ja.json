@@ -2388,7 +2388,7 @@
   "settings.behavior.newConversationPermissions.info": "CodeNomad で作成する新しい会話を自律モードで開始します。オフにすると監督付きモードになります。",
   "settings.behavior.newConversationPermissions.saveFailed": "既定のモードを保存できませんでした。もう一度お試しください。",
   "settings.behavior.newConversationPermissions.title": "新しい会話の自律権限",
-  "settings.behavior.openLinksExternally.info": "Ctrl+クリック（Mac では ⌘+クリック）または中クリックで逆の動作になります。リモートファイルを外部で開くと、この端末にコピーが保存されます。",
+  "settings.behavior.openLinksExternally.info": "インストール版アプリのみ。Ctrl+クリック（Mac では ⌘+クリック）または中クリックで逆の動作になります。リモートファイルを外部で開くと、この端末にコピーが保存されます。",
   "settings.behavior.openLinksExternally.title": "既定でリンクを CodeNomad の外で開く",
   "settings.behavior.promptVoiceInput.subtitle": "入力欄のその他の操作メニューに音声入力モードを表示します。",
   "settings.behavior.promptVoiceInput.title": "プロンプト音声入力",
