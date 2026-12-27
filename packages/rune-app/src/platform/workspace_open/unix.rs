@@ -132,14 +132,9 @@ fn commands(
                 add(name, &[], None);
             }
         }
-        (Desktop::Linux, Open::Entry { action, .. }) => {
-            let path = if action == Target::Reveal {
-                cwd
-            } else {
-                selected
-            };
-            add(OsStr::new("xdg-open"), &[], Some(path));
-            add(OsStr::new("gio"), &["open"], Some(path));
+        (Desktop::Linux, Open::Entry { .. }) => {
+            add(OsStr::new("xdg-open"), &[], Some(selected));
+            add(OsStr::new("gio"), &["open"], Some(selected));
         }
         (Desktop::Linux, Open::Editor(editor)) => {
             let names: &[&str] = match editor {
@@ -205,6 +200,9 @@ fn launch_entry(
     use std::os::unix::fs::PermissionsExt;
 
     let metadata = selected.metadata()?;
+    if cfg!(target_os = "linux") && action == Target::Reveal {
+        return rune::reveal_path(selected).map_err(io::Error::other);
+    }
     let folder = metadata.is_dir();
     if action == Target::Default && !(folder || metadata.is_file()) {
         return Err(io::ErrorKind::InvalidInput.into());

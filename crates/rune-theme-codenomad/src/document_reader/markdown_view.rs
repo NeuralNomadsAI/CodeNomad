@@ -129,7 +129,7 @@ pub fn code_wrap<S: 'static>(
     let dark = crate::layout::dark();
     crate::icon_button::IconButton::toggle(&crate::icons::WRAP_TEXT, label, active)
         .profile(crate::icon_button::IconButtonProfile::RowInline)
-        .activate_on_space(false)
+        .activate_on_space(true)
         .on_press_tx(press)
         .build_for(dark)
 }

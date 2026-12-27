@@ -184,25 +184,21 @@ fn mac_uses_launch_services_for_files_finder_terminals_and_editors() {
 }
 
 #[test]
-fn linux_opens_literal_paths_and_reveals_the_parent_with_a_gio_fallback() {
+fn linux_opens_literal_paths_with_a_gio_fallback() {
     let folder = "/work/checkout";
     let file = "/work/checkout/-$'document.txt";
-    for (action, folder_entry, path, argument) in [
-        (Target::Default, true, folder, folder),
-        (Target::Default, false, file, file),
-        (Target::Reveal, false, file, folder),
-    ] {
+    for (folder_entry, path) in [(true, folder), (false, file)] {
         let commands = commands(
             Desktop::Linux,
             Path::new(path),
-            entry(action, folder_entry),
+            entry(Target::Default, folder_entry),
             None,
             echo,
         )
         .unwrap();
         assert_eq!(commands.len(), 2);
-        assert_command(&commands[0], "xdg-open", &[argument], Path::new(folder));
-        assert_command(&commands[1], "gio", &["open", argument], Path::new(folder));
+        assert_command(&commands[0], "xdg-open", &[path], Path::new(folder));
+        assert_command(&commands[1], "gio", &["open", path], Path::new(folder));
     }
 }
 

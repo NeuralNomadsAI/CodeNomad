@@ -374,23 +374,15 @@ impl State {
                         layout::hinted_field(&self.custom_path, &placeholder)
                             .label(&placeholder)
                             .disabled(disabled || self.submit_flight.is_some())
-                            .on_edit(move |s| &mut access(s).executable.custom_path),
+                            .on_edit(move |s| &mut access(s).executable.custom_path)
+                            .on_submit(move |s, _| {
+                                let prefs = enter_shared.borrow();
+                                access(s)
+                                    .executable
+                                    .submit_custom(&prefs, enter_wake.clone());
+                            }),
                     )
-                    .key("opencode-binary-path")
-                    .on_key(move |s, event, tx| {
-                        if event.key == rune::Key::Enter
-                            && event.mods == rune::Mods::default()
-                            && !tx.key_repeat()
-                        {
-                            let prefs = enter_shared.borrow();
-                            access(s)
-                                .executable
-                                .submit_custom(&prefs, enter_wake.clone());
-                            true
-                        } else {
-                            false
-                        }
-                    }),
+                    .key("opencode-binary-path"),
                     chrome::primary_action(
                         t("opencodeBinarySelector.actions.add"),
                         !can_add,

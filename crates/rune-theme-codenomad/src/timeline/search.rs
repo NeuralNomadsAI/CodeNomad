@@ -106,15 +106,12 @@ fn highlight_ranges(
     query: Query<'_>,
     ranges: Vec<Range<usize>>,
 ) -> impl Iterator<Item = rune::TextHighlight> {
-    let t = tokens(layout::dark());
+    let colors = crate::kit(layout::dark()).find_highlight_colors();
     ranges.into_iter().enumerate().map(move |(i, range)| {
         if query.active && i == 0 && query.claimed.is_none_or(|claimed| !claimed.replace(true)) {
-            rune::TextHighlight::new(range, t.color("transcript-search-active"))
-                .radius(0.0)
-                .color(t.color("transcript-search-active-ink"))
-                .key("history-search-match")
+            colors.current_highlight(range).key("history-search-match")
         } else {
-            rune::TextHighlight::new(range, t.color("transcript-search-mark")).radius(0.0)
+            colors.match_highlight(range)
         }
     })
 }

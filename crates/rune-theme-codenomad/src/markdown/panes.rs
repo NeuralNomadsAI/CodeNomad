@@ -32,7 +32,7 @@ pub fn language_for_path(path: &str) -> &str {
 pub fn copy_button<S: 'static>(label: &str, copy: impl Fn(&mut S, &mut rune::Tx) + 'static) -> El {
     crate::icon_button::IconButton::action(&crate::icons::COPY, label)
         .profile(crate::icon_button::IconButtonProfile::RowInline)
-        .activate_on_space(false)
+        .activate_on_space(true)
         .build_copy(dark(), copy)
 }
 

@@ -44,7 +44,7 @@ domTest("preview links stay in place while a sign-in POST can reply to its opene
   await page.waitForURL("https://preview.test/link")
   await page.getByText("Ordinary").click({ button: "middle" })
   await page.waitForURL("https://preview.test/ordinary")
-  await page.getByText("Link").click({ modifiers: ["Control"] })
+  await page.getByText("Link").click({ modifiers: ["ControlOrMeta"] })
   await page.waitForURL("https://preview.test/link")
   await page.getByText("Tab").click()
   await page.waitForURL("https://preview.test/tab")

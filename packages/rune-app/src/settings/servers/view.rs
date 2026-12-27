@@ -56,13 +56,23 @@ impl Servers {
             let can_mutate = interactive && state_loaded && !self.busy;
             let can_submit = can_mutate && !self.add_input.text.trim().is_empty();
             let label = t("folderSelection.browseMenu.addField");
-            let mut add_bar = chrome::input_with_actions(
+            let enter_shared = shared.clone();
+            let enter_wake = wake.clone();
+            let add_bar = chrome::input_with_actions(
                 form_controls::build_text_input(
                     layout::hinted_literal_field(&self.add_input, label)
                         .label(label)
                         .disabled(!can_mutate)
                         .on_edit(move |s: &mut S| &mut access(s).add_input)
-                        .on_change(move |s, _| access(s).clear_add_error()),
+                        .on_change(move |s, _| access(s).clear_add_error())
+                        .on_submit(move |s: &mut S, _| {
+                            let prefs = enter_shared.borrow();
+                            access(s).submit_inline(
+                                &prefs,
+                                secret_entry_allowed,
+                                enter_wake.clone(),
+                            );
+                        }),
                 )
                 .key("servers-add-input"),
                 [
@@ -94,21 +104,6 @@ impl Servers {
                 ],
             );
 
-            let enter_shared = shared.clone();
-            let enter_wake = wake.clone();
-            add_bar = add_bar.on_key(move |s: &mut S, event, tx| {
-                if interactive
-                    && event.mods == rune::Mods::default()
-                    && event.key == rune::Key::Enter
-                    && !tx.key_repeat()
-                    && tx.focused() == Some("servers-add-input")
-                {
-                    let prefs = enter_shared.borrow();
-                    access(s).submit_inline(&prefs, secret_entry_allowed, enter_wake.clone());
-                    return true;
-                }
-                false
-            });
             content = content.child(add_bar);
 
             if let Some(err_key) = self.add_error {

@@ -1,4 +1,4 @@
-use crate::{kit, layout::dark, tokens};
+use crate::{kit, layout::dark};
 use rune::El;
 pub use rune_kit::markdown::ImageFrame;
 use rune_kit::{CodeFrame, DiffFrame, Markdown, MarkdownStyle, MissingImage};
@@ -121,14 +121,12 @@ type ProseHighlights = (
 #[inline(never)]
 fn prose_highlights(
     source: &str,
-    dark: bool,
     query: Option<crate::timeline::search::Query<'_>>,
     image_search_text: &dyn Fn(&str) -> ImageSearch,
 ) -> ProseHighlights {
     let Some(q) = query else {
         return (Vec::new(), None);
     };
-    let t = tokens(dark);
     let mut matches = Vec::new();
     let (ranges, first_image, _) = prose_ranges_with_images(source, q, 512, image_search_text);
     let active_image = if q.active
@@ -145,15 +143,9 @@ fn prose_highlights(
             && i == 0
             && q.claimed.is_none_or(|claimed| !claimed.replace(true))
         {
-            rune_kit::markdown::Highlight::current()
-                .bg(t.color("transcript-search-active"))
-                .fg(t.color("transcript-search-active-ink"))
-                .radius(0.0)
-                .key("history-search-match")
+            rune_kit::markdown::Highlight::current().key("history-search-match")
         } else {
             rune_kit::markdown::Highlight::new()
-                .bg(t.color("transcript-search-mark"))
-                .radius(0.0)
         };
         (spans, hl)
     }));
@@ -332,7 +324,7 @@ pub fn prose_with_images<S: 'static>(
     } else {
         source
     };
-    let (matches, active_image_key) = prose_highlights(&source, dark, query, image_search_text);
+    let (matches, active_image_key) = prose_highlights(&source, query, image_search_text);
     let md = prose_markdown_base(source, style, matches, streaming);
     let md = prose_markdown_links(md, link, secondary, help);
     let md = prose_markdown_media(md, image, image_frame, active_image_key, missing_image);

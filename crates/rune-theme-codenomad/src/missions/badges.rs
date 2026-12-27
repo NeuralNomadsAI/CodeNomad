@@ -41,15 +41,10 @@ impl StatusTone {
         match self {
             Self::Running => ChipTone::Working,
             Self::Prepared => ChipTone::Neutral,
-            Self::Paused => ChipTone::Custom {
-                bg: t.color("status-starting-bg"),
-                fg: t.color("status-warning"),
-                border: None,
-            },
             Self::Completed => ChipTone::Success,
             Self::Failed => ChipTone::Danger,
             Self::Blocked => ChipTone::Permission,
-            Self::Stopped => ChipTone::Stopped,
+            Self::Paused | Self::Stopped => ChipTone::Stopped,
             Self::Neutral => ChipTone::Metadata,
             Self::Idle => ChipTone::Custom {
                 bg: t.color("badge-neutral-bg"),
@@ -86,7 +81,7 @@ pub fn unseen_task_mark<S: 'static>(
         .key(key)
         .size(TASK_STATUS_ICON_SIZE)
         .icon_size(TASK_STATUS_ICON_SIZE)
-        .rest_ink(t.color("session-status-idle-fg"))
+        .rest_ink(t.color("status-success"))
         .activate_on_space(false)
         .on_press_tx(acknowledge)
         .build()

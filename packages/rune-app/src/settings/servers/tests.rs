@@ -340,6 +340,24 @@ fn audit_prefs_inline_tls_choice_is_cleared_on_address_edit() {
 
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
+fn enter_in_the_address_field_adds_the_server() {
+    let mut prefs = Preferences::default();
+    prefs.fixture();
+    let servers = Servers {
+        add_input: TextEdit::new("https://user:secret@studio.example"),
+        ..Default::default()
+    };
+    let mut rt = editor_runtime(servers, prefs);
+    rt.frame(0.0);
+    rt.update(|_, tx| tx.focus("servers-add-input", true));
+    rt.frame(0.02);
+    rt.key(rune::Key::Enter.into());
+    rt.frame(0.02);
+    assert!(rt.state.0.add_error.is_some(), "the address was submitted");
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
 fn audit_prefs_manual_ssh_edit_requires_confirmation_for_the_new_target() {
     platform::block_on(async {
         let (_http, prefs, profile) = saved_server_fixture().await;
