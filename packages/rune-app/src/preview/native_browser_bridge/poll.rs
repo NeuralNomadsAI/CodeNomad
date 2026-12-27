@@ -87,9 +87,14 @@ pub(super) fn release_lease(s: &State, lease: Lease) {
         (s.wake)(); // apply any deferred destination geometry on the next sync
     }
     if let Some(inflight) = lease.inflight {
-        let _ = inflight
-            .reply
-            .try_send(Err("Browser preview target changed".into()));
+        // A WebKit press has already reached the view. Navigation on mousedown
+        // can retire its lease before the reply. The release needs a live lease.
+        let result = if matches!(inflight.kind, InFlightKind::NativePress) {
+            Ok(Value::Null)
+        } else {
+            Err("Browser preview target changed".into())
+        };
+        let _ = inflight.reply.try_send(result);
     }
     if is_target(s, &lease.view, &lease.page)
         && let Some(webview) = platform(s, &lease.view, &lease.page)
@@ -191,7 +196,7 @@ pub(super) fn finish_inflight(
                 .unwrap_or_default();
             Ok(json!({ "image": { "mime": "image/png", "data": data }, "url": url }))
         }
-        InFlightKind::Op { .. } => {
+        InFlightKind::NativePress | InFlightKind::Op { .. } => {
             let parsed: Value = serde_json::from_str(&doc_text(s, view, page, raw))
                 .map_err(|_| "Invalid browser page response".to_string())?;
             if cfg!(target_os = "windows") {

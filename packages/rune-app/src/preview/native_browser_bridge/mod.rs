@@ -389,6 +389,7 @@ impl Lease {
 enum InFlightKind {
     Snapshot(Value),
     Screenshot,
+    NativePress,
     Op { is_cleanup: bool },
 }
 

@@ -161,6 +161,7 @@ impl PlatformWebView {
             disposed: false,
             allow_next_offline_load: false,
             load_failed: false,
+            agent_activation: Rc::default(),
             history_flags: (false, false),
             popup_pump: Rc::default(),
             allowed_sidecar_scope,
@@ -360,14 +361,12 @@ impl PlatformWebView {
         // SAFETY: unmap the GTK-owned child before restoring its physical position.
         unsafe {
             (host.xlib.XUnmapWindow)(host.x11_display.cast(), host.child_window);
-            if let Some((bounds, _, _)) = self.inner.borrow().last_bounds {
-                (host.xlib.XMoveWindow)(
-                    host.x11_display.cast(),
-                    host.child_window,
-                    bounds.x,
-                    bounds.y,
-                );
-            }
+            let (x, y) = self
+                .inner
+                .borrow()
+                .last_bounds
+                .map_or((0, 0), |(b, _, _)| (b.x, b.y));
+            (host.xlib.XMoveWindow)(host.x11_display.cast(), host.child_window, x, y);
             (host.xlib.XFlush)(host.x11_display.cast());
         }
     }
@@ -472,6 +471,7 @@ impl PlatformWebView {
             disposed: false,
             allow_next_offline_load: true,
             load_failed: false,
+            agent_activation: Rc::default(),
             history_flags: (false, false),
             popup_pump: Rc::default(),
             allowed_sidecar_scope: None,

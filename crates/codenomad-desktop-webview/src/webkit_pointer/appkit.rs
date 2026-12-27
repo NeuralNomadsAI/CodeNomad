@@ -6,7 +6,7 @@ use objc2_foundation::NSProcessInfo;
 pub(super) use objc2_web_kit::WKWebView as View;
 
 pub(super) fn send(view: &View, x: f64, y: f64, action: Action) -> Result<(), WebViewError> {
-    let window = view.window().ok_or(WebViewError::RuntimeInitFailed)?;
+    let window_number = view.window().map_or(0, |window| window.windowNumber());
     // SAFETY: the preview owns a live, main-thread WKWebView.
     let zoom = unsafe { view.pageZoom() };
     let point = view.convertPoint_toView(CGPoint::new(x * zoom, y * zoom), None);
@@ -38,7 +38,7 @@ pub(super) fn send(view: &View, x: f64, y: f64, action: Action) -> Result<(), We
     let pressed = matches!(action, Action::Down | Action::Drag);
     let event = NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(
         kind, point, NSEventModifierFlags::empty(), NSProcessInfo::processInfo().systemUptime(),
-        window.windowNumber(), None, 0, isize::from(!matches!(action, Action::Move)), if pressed { 1.0 } else { 0.0 },
+        window_number, None, 0, isize::from(!matches!(action, Action::Move)), if pressed { 1.0 } else { 0.0 },
     ).ok_or(WebViewError::RuntimeInitFailed)?;
     match action {
         Action::Down => view.mouseDown(&event),

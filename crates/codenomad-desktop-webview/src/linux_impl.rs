@@ -33,6 +33,7 @@ struct Inner {
     disposed: bool,
     allow_next_offline_load: bool,
     load_failed: bool,
+    agent_activation: Rc<Cell<bool>>,
     history_flags: (bool, bool),
     popup_pump: Rc<popup::Pump>,
     allowed_sidecar_scope: Option<(String, String)>,

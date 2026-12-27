@@ -247,9 +247,32 @@ impl PlatformWebView {
             _delegate: Some(delegate),
             #[cfg(target_os = "macos")]
             popup_window: None,
+            #[cfg(target_os = "macos")]
+            parked_parent: RefCell::default(),
             #[cfg(target_os = "ios")]
             popup_sheet: None,
         })
+    }
+
+    /// Even a hidden WKWebView can take the window's keyboard focus when a page
+    /// focuses an input. Keep the document alive outside the window until shown.
+    #[cfg(target_os = "macos")]
+    pub(super) fn park_for_input(&self, view: &WKWebView) {
+        if view.isHidden() && self.popup_window.is_none()
+            // SAFETY: the view is retained by its main-thread host.
+            && let Some(parent) = unsafe { view.superview() }
+        {
+            self.parked_parent
+                .replace(Some(objc2::rc::Weak::from_retained(&parent)));
+            view.removeFromSuperview();
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    fn attach_parked(&self, view: &WKWebView) {
+        if let Some(parent) = self.parked_parent.take().and_then(|p| p.load()) {
+            parent.addSubview(view);
+        }
     }
 
     #[cfg(target_os = "macos")]
@@ -264,6 +287,7 @@ impl PlatformWebView {
             .webview
             .as_ref()
             .ok_or(WebViewError::RuntimeInitFailed)?;
+        self.attach_parked(view);
         // SAFETY: Rune supplies a live content view on the AppKit thread. Keep
         // both the WKWebView and its old superview retained across the move.
         unsafe {
@@ -293,7 +317,9 @@ impl PlatformWebView {
         #[cfg(target_os = "macos")]
         let frame = {
             // SAFETY: `webview` is a live main-thread `WKWebView`.
-            let Some(superview) = (unsafe { webview.superview() }) else {
+            let Some(superview) = (unsafe { webview.superview() })
+                .or_else(|| self.parked_parent.borrow().as_ref()?.load())
+            else {
                 return Ok(());
             };
             let (parent_height, is_flipped) =
@@ -350,6 +376,10 @@ impl PlatformWebView {
             .unwrap_or(false);
         if !should_apply {
             return;
+        }
+        #[cfg(target_os = "macos")]
+        if visible {
+            self.attach_parked(&webview);
         }
         webview.setHidden(!visible);
         if let Ok(mut guard) = self.inner.try_borrow_mut() {
@@ -442,6 +472,7 @@ impl PlatformWebView {
             webview: Some(webview),
             _delegate: Some(delegate),
             popup_window: None,
+            parked_parent: RefCell::default(),
         })
     }
 

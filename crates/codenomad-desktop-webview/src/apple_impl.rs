@@ -124,6 +124,8 @@ pub(crate) struct PlatformWebView {
     _delegate: Option<Retained<RuneWebViewDelegate>>,
     #[cfg(target_os = "macos")]
     popup_window: Option<Retained<objc2_app_kit::NSWindow>>,
+    #[cfg(target_os = "macos")]
+    parked_parent: RefCell<Option<objc2::rc::Weak<objc2_app_kit::NSView>>>,
     /// The `UINavigationController` showing a popup.
     #[cfg(target_os = "ios")]
     popup_sheet: Option<Retained<objc2::runtime::AnyObject>>,

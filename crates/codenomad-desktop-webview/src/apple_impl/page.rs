@@ -82,6 +82,10 @@ impl PlatformWebView {
             return Ok(());
         }
         #[cfg(target_os = "macos")]
+        if matches!(&op, crate::PageOp::Pointer(e) if e.kind == "mousePressed") {
+            self.park_for_input(view);
+        }
+        #[cfg(target_os = "macos")]
         let op = crate::webkit_pointer::dispatch(view, op)?;
         let (script, callback) = if let crate::PageOp::History { capture } = op {
             // SAFETY: live main-thread WKWebView. Retain the items for identity comparison.

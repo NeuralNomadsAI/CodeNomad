@@ -24,39 +24,28 @@ pub(super) fn load_tab_in_place(view: &WebView, inner: &Rc<RefCell<Inner>>, uri:
     }
 }
 
-/// A site button can open a chooser indirectly. The next physical gesture belongs to
-/// the user, even if the agent's renderer reply is still outstanding.
-pub(super) fn guard_chooser(
-    view: &WebView,
-    reply: crate::SnapshotCallback,
-) -> crate::SnapshotCallback {
+/// A site can ask for a file after its click handler has returned. GTK routes
+/// physical input through `event` before the widget signal; agent steps go directly
+/// to the signal. The release of an agent press never supersedes a new user gesture.
+fn guard_chooser(view: &WebView, agent: Rc<Cell<bool>>) {
     use gtk::gdk::EventType;
-    let manual = Rc::new(Cell::new(false));
-    let input = manual.clone();
-    let user = view.connect_event(move |_, event| {
+    let input = agent.clone();
+    view.connect_event(move |_, event| {
         if matches!(
             event.event_type(),
             EventType::ButtonPress | EventType::TouchBegin | EventType::KeyPress
         ) {
-            input.set(true);
+            input.set(false);
         }
         gtk::glib::Propagation::Proceed
     });
-    let chooser = view.connect_run_file_chooser(move |_, request| {
-        if manual.get() {
+    view.connect_run_file_chooser(move |_, request| {
+        if !agent.get() {
             return false;
         }
         request.cancel();
         true
     });
-    let weak = view.downgrade();
-    Box::new(move |result| {
-        if let Some(view) = weak.upgrade() {
-            view.disconnect(user);
-            view.disconnect(chooser);
-        }
-        reply(result);
-    })
 }
 
 pub(super) fn connect_signals(
@@ -65,6 +54,9 @@ pub(super) fn connect_signals(
     webview: &WebView,
     direct: bool,
 ) {
+    if inner.borrow().kind == ViewKind::WebPreview {
+        guard_chooser(webview, inner.borrow().agent_activation.clone());
+    }
     // `window.open` reaches `create` instead of a `NewWindowAction` policy decision.
     let create_weak: Weak<RefCell<Inner>> = Rc::downgrade(inner);
     webview.connect_create(move |view, action| {
