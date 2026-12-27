@@ -23,7 +23,8 @@ for (const engine of [chromium, webkit]) {
     await page.setContent(`<input aria-label="Name" value="old"><textarea aria-label="Note" contenteditable></textarea>
       <section tabindex="-1"><div role="textbox" aria-label="Draft" contenteditable>old</div></section>
       <div contenteditable>prefix <span aria-label="Part" role="textbox" contenteditable>old</span> suffix</div>
-      <input aria-label="Secret" type="password"><aside></aside><iframe srcdoc="<input aria-label='Child'>"></iframe>`)
+      <input aria-label="Secret" type="password"><aside></aside>
+      <iframe srcdoc="<input aria-label='Child'><div aria-label='Child draft' role='textbox' contenteditable>before</div>"></iframe>`)
     await page.locator("aside").evaluate(el => {
       const nested = el.attachShadow({ mode: "open" }).appendChild(document.createElement("section"))
       nested.attachShadow({ mode: "open" }).innerHTML = `<div role="textbox" aria-label="Shadow" contenteditable>old</div>`
@@ -60,6 +61,7 @@ for (const engine of [chromium, webkit]) {
         ? document.querySelector("iframe")!.contentDocument! : document
       const field = doc.activeElement
       if (field?.matches("input,textarea")) (field as HTMLInputElement).setSelectionRange(0, 0)
+      else if (field?.getAttribute("aria-label") === "Draft") doc.getSelection()!.collapse(field, 0)
       else doc.getSelection()!.removeAllRanges()
     })
     assert.equal((await type("Name", "remplacé")).value, "remplacé")
@@ -71,6 +73,7 @@ for (const engine of [chromium, webkit]) {
     assert.equal((await type("Draft", "été")).value, "été")
     assert.equal((await type("Shadow", "月")).value, "月")
     assert.equal((await type("Child", " !", false)).value, "enfant !")
+    assert.equal((await type("Child draft", "après")).value, "après")
     await page.focus("body > div")
     assert.equal((await type("Part", "ici")).value, "ici")
     assert.equal(await page.locator("body > div").textContent(), "prefix ici suffix")

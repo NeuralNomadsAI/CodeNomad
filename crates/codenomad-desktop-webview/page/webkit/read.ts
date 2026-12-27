@@ -277,6 +277,15 @@ function semanticTree(state: State,index: State["nodes"]): SemanticNode[] {
   return nodes
 }
 
+function editableRange(field: HTMLElement) {
+  const doc = field.ownerDocument, selection = doc.getSelection(), root = field.getRootNode()
+  if (!selection?.rangeCount) return
+  // WebKit can report a shadow selection on the host in the outer document.
+  if (root instanceof doc.defaultView!.ShadowRoot && selection.getComposedRanges)
+    return selection.getComposedRanges({ shadowRoots: [root] })[0]
+  return selection.getRangeAt(0)
+}
+
 // A blur, field replacement or frame swap can move input elsewhere after `prepare`.
 function editText(state: State, prepared: State["prepared"], handle: string | undefined, text?: string) {
   const node = handle && fromHandle(state, handle)
@@ -296,27 +305,24 @@ function editText(state: State, prepared: State["prepared"], handle: string | un
   // AppKit can discard the selection while returning the keyboard to the composer.
   // Repair only the range of the field that still owns DOM focus.
   const command = text === undefined ? "delete" : "insertText"
+  let range = control ? undefined : editableRange(field)
+  const inside = () => range && field.contains(range.startContainer) && field.contains(range.endContainer)
+  if (range && !inside()) return { exception: "codenomad:unfocusable" }
   if (prepared && prepared.handle === handle) {
+    const end = control ? field.value.length : field.childNodes.length
+    const start = prepared.clear ? 0 : end
     const lost = control
-      ? field.selectionStart !== (prepared.clear ? 0 : field.value.length) || field.selectionEnd !== field.value.length
-      : !doc.getSelection()?.rangeCount
+      ? field.selectionStart === null ? !prepared.clear : field.selectionStart !== start || field.selectionEnd !== end
+      : range?.startContainer !== field || range.endContainer !== field || range.startOffset !== start || range.endOffset !== end
     if (lost || !doc.queryCommandEnabled(command)) {
       try {
         if (readCalls.prepare.call(field, prepared.clear) !== "insert") return { exception: "codenomad:not-text" }
       } catch (error) { return { exception: String(error) } }
       if (!live(field) || activeElement(state.roots) !== active) return { exception: "codenomad:unfocusable" }
+      if (!control) range = editableRange(field)
     }
   }
-  if (!control) {
-    const selection = doc.getSelection()
-    const root = field.getRootNode()
-    // WebKit can report a shadow selection on the host in the outer document.
-    const range = root instanceof doc.defaultView!.ShadowRoot
-      ? selection?.getComposedRanges?.({ shadowRoots: [root] })[0] : undefined
-    if (!selection || !field.contains(range?.startContainer ?? selection.anchorNode)
-        || !field.contains(range?.endContainer ?? selection.focusNode))
-      return { exception: "codenomad:unfocusable" }
-  }
+  if (!control && !inside()) return { exception: "codenomad:unfocusable" }
   // Use the editing command so WebKit applies the selection and updates undo and input events.
   if (text === undefined)
     return doc.execCommand("delete") ? { value: null } : { exception: "codenomad:delete-refused" }
