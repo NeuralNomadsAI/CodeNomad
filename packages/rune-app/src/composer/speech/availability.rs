@@ -30,7 +30,8 @@ pub(super) fn tts_available(s: &State) -> bool {
     reading_voice(s).is_some()
 }
 
-/// `None` also while the server's capabilities are not known.
+/// `None` also while the server's capabilities are not known, unless this device chose its own
+/// voice.
 pub(super) fn reading_voice(s: &State) -> Option<Voice> {
     if !platform::speech::playback_available() {
         return None;
@@ -38,6 +39,7 @@ pub(super) fn reading_voice(s: &State) -> Option<Voice> {
     let caps = match &s.composer.voice.state {
         CapState::Unsupported => None,
         CapState::Loaded(caps) => Some(caps.as_ref()),
+        _ if platform::speech::system_voice::chosen() => None,
         CapState::Idle | CapState::Loading | CapState::Error => return None,
     };
     choice::voice(

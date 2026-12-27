@@ -250,16 +250,7 @@ fn platform_play_audio(
 fn unix_player_command(
     mime_type: &str,
 ) -> Option<(&'static str, &'static [&'static str], &'static str)> {
-    fn has_binary(name: &str) -> bool {
-        use std::os::unix::fs::PermissionsExt;
-        let Some(path) = std::env::var_os("PATH") else {
-            return false;
-        };
-        std::env::split_paths(&path).any(|dir| {
-            std::fs::metadata(dir.join(name))
-                .is_ok_and(|m| m.is_file() && (m.permissions().mode() & 0o111 != 0))
-        })
-    }
+    use super::has_binary;
     let ext = if mime_type.contains("wav") {
         "wav"
     } else if mime_type.contains("ogg") || mime_type.contains("opus") {
