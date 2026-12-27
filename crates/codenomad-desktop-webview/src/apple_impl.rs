@@ -7,6 +7,8 @@
 mod delegate;
 #[cfg(target_os = "ios")]
 mod ios;
+#[cfg(target_os = "ios")]
+mod ios_popup;
 mod lifecycle;
 #[cfg(target_os = "macos")]
 mod page;
@@ -66,6 +68,12 @@ struct Inner {
     restricted: bool,
     #[cfg(target_os = "macos")]
     popups: Vec<PlatformWebView>,
+    /// The page's sign-in window, one at a time.
+    #[cfg(target_os = "ios")]
+    popup: Option<PlatformWebView>,
+    /// The page that opened this popup; empty otherwise.
+    #[cfg(target_os = "ios")]
+    opener: std::rc::Weak<RefCell<Inner>>,
     wake: Wake,
 }
 
@@ -75,15 +83,24 @@ impl Inner {
         (self.wake)();
     }
 
-    /// Android's rule for new windows and downloads: only an unrestricted view hands a web
-    /// address, never a private preview one, to the system browser.
+    /// Android's rule for downloads and a SideCar's new windows: only an unrestricted view
+    /// hands a web address, never a private preview one, to the system browser.
     #[cfg(target_os = "ios")]
     fn open_outside(&mut self, url: &str) {
         if !self.restricted
             && crate::is_allowed_navigation_url(url)
             && !crate::is_private_preview_url(url)
         {
-            self.push_event(WebViewEvent::NewWindowRequested(url.to_owned()));
+            let event = WebViewEvent::NewWindowRequested(url.to_owned());
+            // A popup's events are never read: its downloads leave through its opener.
+            match self.opener.upgrade() {
+                Some(opener) => {
+                    if let Ok(mut opener) = opener.try_borrow_mut() {
+                        opener.push_event(event);
+                    }
+                }
+                None => self.push_event(event),
+            }
         }
     }
 
@@ -109,6 +126,9 @@ pub(crate) struct PlatformWebView {
     _delegate: Option<Retained<RuneWebViewDelegate>>,
     #[cfg(target_os = "macos")]
     popup_window: Option<Retained<objc2_app_kit::NSWindow>>,
+    /// The `UINavigationController` showing a popup.
+    #[cfg(target_os = "ios")]
+    popup_sheet: Option<Retained<objc2::runtime::AnyObject>>,
 }
 
 impl PlatformWebView {

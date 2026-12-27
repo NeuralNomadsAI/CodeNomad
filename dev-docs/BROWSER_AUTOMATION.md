@@ -240,7 +240,7 @@ A saved server's SideCars use the same transport. Recent tabs and the active rem
 
 The SideCar shows in restricted mode without cookie seeding or a path prefix. The web client frames its exclusive capability origin like other capability content (an opaque path document stays without `allow-same-origin`), its content address never opens externally, and every path that drops the SideCar releases the capability. Never give a saved server's SideCar application-origin privileges.
 
-Native remote previews pass a logical address with their registration and run in restricted mode (`active_restricted` in `packages/rune-app/src/preview/host_common.rs`). On desktop engines restricted mode keeps the ordinary preview browser policy for context menus, clipboard, link dragging, status bar, link previews and developer tools. Printing and page dialogs also keep their ordinary preview policy on engines that support them. A content address that reaches a context menu, the clipboard or a printout only loads from this machine while its capability lives. See [Preview permissions](#preview-permissions) for each engine's permission behavior. On Windows, a site can open a [sign-in window](#preserving-a-live-form-across-windows) through a user gesture. WKWebView on macOS and WebKitGTK keep new links in the same view and disable automatic JavaScript popups in restricted previews. Downloads follow the ordinary desktop preview policy; the Android and iOS apps suppress new windows and downloads in restricted previews. Agent snapshots and supported page operations stay available through the hold-scoped channel. Agent diagnostics are available only on Windows WebView2 (`crates/codenomad-desktop-webview/src/windows_impl.rs`, `linux_impl.rs`, `apple_impl/`).
+Native remote previews pass a logical address with their registration and run in restricted mode (`active_restricted` in `packages/rune-app/src/preview/host_common.rs`). On desktop engines restricted mode keeps the ordinary preview browser policy for context menus, clipboard, link dragging, status bar, link previews and developer tools. Printing and page dialogs also keep their ordinary preview policy on engines that support them. A content address that reaches a context menu, the clipboard or a printout only loads from this machine while its capability lives. See [Preview permissions](#preview-permissions) for each engine's permission behavior. On Windows, a site can open a [sign-in window](#preserving-a-live-form-across-windows) through a user gesture. WKWebView on macOS and WebKitGTK keep new links in the same view and disable automatic JavaScript popups in restricted previews. The Android and iOS apps open [sign-in windows](#sign-in-windows-on-android-and-ios) in restricted previews too. Downloads follow the ordinary desktop preview policy; the Android and iOS apps suppress downloads in restricted previews. Agent snapshots and supported page operations stay available through the hold-scoped channel. Agent diagnostics are available only on Windows WebView2 (`crates/codenomad-desktop-webview/src/windows_impl.rs`, `linux_impl.rs`, `apple_impl/`).
 
 On Windows, restricted `OfflineHtml` documents use tighter WebView2 settings:
 default context menus and script dialogs are disabled, along with autofill,
@@ -351,7 +351,7 @@ Linux requires an X11 parent handle, including under XWayland. Rune passes a nat
 ### Rune embedded-view contract
 
 - `crates/codenomad-desktop-webview/` (`lib.rs`, `policy.rs`, `storage.rs`, `windows_impl.rs`, `apple_impl/`, `linux_impl.rs`, `android_impl.rs`) owns native child WebView creation, parent-window attachment (`Win32`, `AppKit`, `UIKit`, `X11`, Android JNI), geometry, visibility, closure, cookie seeding for SideCars, isolated storage and mandatory navigation/permission/download protections. macOS WKWebView saves downloads (including `Content-Disposition: attachment` responses) in `~/Downloads` under `policy::download_destination`: one safe file name, a ` (n)` suffix instead of overwriting, never opened. WebView2 and WebKitGTK keep their own destinations; WebKitGTK refuses to overwrite.
-- Native views follow the preview bounds and hide whenever overlays or modals occlude the preview (`packages/rune-app/src/shell/shortcuts.rs` `occludes_preview`). A session switching out of the preview slot keeps the same hidden native guest (`packages/rune-app/src/preview/native_browser_views.rs`); showing it applies the latest bounds before revealing the retained document. On Android and iOS, Rune opens an unrestricted preview's allowed new-window and download URLs in the system browser (`packages/rune-app/src/preview/poll.rs`).
+- Native views follow the preview bounds and hide whenever overlays or modals occlude the preview (`packages/rune-app/src/shell/shortcuts.rs` `occludes_preview`). A session switching out of the preview slot keeps the same hidden native guest (`packages/rune-app/src/preview/native_browser_views.rs`); showing it applies the latest bounds before revealing the retained document. On Android and iOS, Rune opens in the system browser the allowed download URLs of an unrestricted preview or SideCar, and a SideCar's allowed new-window URLs (`packages/rune-app/src/preview/poll.rs`).
 - **Floating window** ([`detached.rs`](../packages/rune-app/src/preview/detached.rs))
   moves one tab's page into a shared-state window owned by the main window
   (Win32 owner, X11 `transient_for`; independent on macOS), leaving the conversation
@@ -510,7 +510,8 @@ page's `tabID` from `tabs.list({})`. Which actions keep this form alive?
 
 1. **Site-requested new tab.** An ordinary `target="_blank"` link or an unnamed
    `window.open` with a URL and default chrome navigates the opening view in place.
-   Back uses that view's history. On Windows [the link policy](../crates/codenomad-desktop-webview/src/windows_impl/tab.js)
+   Back uses that view's history. On Windows, Android and iOS
+   [the link policy](../crates/codenomad-desktop-webview/src/page_js/tab.js), injected in web previews only,
    also handles Ctrl+click and middle-click inside the top document. Frames and
    explicit `rel="opener"` links keep the browser's own targeting rules.
    `NewWindowRequested` supplies only a URL: reopening it with `Navigate` would
@@ -566,12 +567,24 @@ closing the owning tab or detached window drops the child and its `tabID`: stale
 `tabID`s and targets fail in `Tab::run` and `route`
 ([`native_browser_bridge/mod.rs`](../packages/rune-app/src/preview/native_browser_bridge/mod.rs))
 without parent fallback, and `tabs.close` refuses the primary. Non-gesture popups are
-suppressed; SideCars and restricted WebKit previews keep site requests in place.
+suppressed; desktop SideCars and restricted macOS and Linux previews keep site requests in place.
 Offline HTML rejects both. Witnesses:
 [links and POSTs](../crates/codenomad-desktop-webview/page/native-programs.test.ts),
 [`reparent_test.rs`](../crates/codenomad-desktop-webview/src/windows_impl/reparent_test.rs),
 [`tab_contract.rs`](../packages/server-rs/src/native_browser/tests/tab_contract.rs),
 [`native_browser_bridge/tests.rs`](../packages/rune-app/src/preview/native_browser_bridge/tests.rs).
+
+### Sign-in windows on Android and iOS
+
+In a web preview, restricted or not, a user-gesture window opens in one full-screen modal
+view over the application, with `window.opener` intact: Android
+[`PreviewPopup`](../packages/rune-app/android/src/main/java/ai/neuralnomads/codenomad/rune/PreviewPopup.kt),
+iOS [`ios_popup.rs`](../crates/codenomad-desktop-webview/src/apple_impl/ios_popup.rs).
+The bar shows the page's origin and Close. The popup keeps the preview's URL guards, sends no
+address or history to the preview, and loads its own window requests in itself. It stays open
+while the preview is hidden and closes with the preview. Android's Back goes back in the popup,
+then closes it; iOS swipes through its history. SideCars hand new windows to the system
+browser when unrestricted.
 
 ### The cursor moves but typing still goes to the page
 

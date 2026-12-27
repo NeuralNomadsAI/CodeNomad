@@ -22,7 +22,7 @@ pub(super) fn with_links(next: Created) -> Created {
                 let installed = AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(
                     Box::new(move |_, _| ready.Invoke(HRESULT(0), &held)),
                 );
-                let script = CoTaskMemPWSTR::from(include_str!("tab.js"));
+                let script = CoTaskMemPWSTR::from(include_str!("../page_js/tab.js"));
                 if view
                     .AddScriptToExecuteOnDocumentCreated(*script.as_ref().as_pcwstr(), &installed)
                     .is_ok()

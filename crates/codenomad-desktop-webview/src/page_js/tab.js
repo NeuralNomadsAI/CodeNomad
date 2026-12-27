@@ -10,7 +10,9 @@
     catch { return false }
   }
   const follow = event => {
-    if (event.defaultPrevented || !event.cancelable || event.altKey || !navigator.userActivation.isActive) return
+    // iOS before 16.4 has no `navigator.userActivation`.
+    if (event.defaultPrevented || !event.cancelable || event.altKey ||
+        !(navigator.userActivation?.isActive ?? event.isTrusted)) return
     const middle = event.type === "auxclick" && event.button === 1
     if (!middle && event.button !== 0) return
     const a = event.composedPath().find(node => node instanceof HTMLAnchorElement || node instanceof HTMLAreaElement)
@@ -42,7 +44,7 @@
       // Opener and referrer flags alone still request a tab.
       const tab = !features || (typeof features === "string" && features.split(/[,\s]+/)
         .every(flag => !flag || /^(noopener|noreferrer)(=(yes|true|1)?)?$/i.test(flag)))
-      if (navigator.userActivation.isActive && tab && link(url) &&
+      if (navigator.userActivation?.isActive && tab && link(url) &&
           (!name || (typeof name === "string" && name.toLowerCase() === "_blank"))) {
         args[1] = "_self"
       }

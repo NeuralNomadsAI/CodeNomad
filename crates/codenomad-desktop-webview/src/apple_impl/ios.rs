@@ -1,4 +1,5 @@
-//! UIKit side of the iOS view: the window that holds it, and the page's JavaScript dialogs.
+//! UIKit side of the iOS view: the window that holds it, a popup's sheet, and the page's
+//! JavaScript dialogs.
 //! Rune gives no window handle on iOS, so both are found through `UIApplication`, as the
 //! Android host attaches through its activity.
 use super::WKWebView;
@@ -6,8 +7,9 @@ use crate::Bounds;
 use block2::{Block, RcBlock};
 use objc2::{
     msg_send,
-    rc::Retained,
+    rc::{Allocated, Retained},
     runtime::{AnyClass, AnyObject},
+    sel,
 };
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_foundation::{NSString, ns_string};
@@ -82,6 +84,106 @@ pub(super) fn attach(view: &WKWebView) -> bool {
     true
 }
 
+/// The controller on screen, which can present another.
+fn top_controller() -> Option<Retained<AnyObject>> {
+    let (window, _) = rune_window()?;
+    // SAFETY: documented UIKit getters on the main thread.
+    let mut top: Option<Retained<AnyObject>> = unsafe { msg_send![&*window, rootViewController] };
+    while let Some(current) = &top {
+        let next: Option<Retained<AnyObject>> =
+            unsafe { msg_send![&**current, presentedViewController] };
+        match next {
+            Some(next) => top = Some(next),
+            None => break,
+        }
+    }
+    top
+}
+
+/// The size a popup's view starts at, before its sheet lays it out.
+pub(super) fn window_bounds() -> Option<CGRect> {
+    let (window, _) = rune_window()?;
+    // SAFETY: a live main-thread window.
+    Some(unsafe { msg_send![&*window, bounds] })
+}
+
+/// Shows a popup's view under a bar with its origin and Close, which sends `closePopup:` to
+/// `target`. `previous` is the sheet of the popup it replaces. Returns the sheet.
+pub(super) fn present_popup(
+    view: &WKWebView,
+    target: &AnyObject,
+    previous: Option<Retained<AnyObject>>,
+) -> Option<Retained<AnyObject>> {
+    let controllers = AnyClass::get(c"UIViewController")?;
+    let navigations = AnyClass::get(c"UINavigationController")?;
+    let appearances = AnyClass::get(c"UINavigationBarAppearance")?;
+    let buttons = AnyClass::get(c"UIBarButtonItem")?;
+    let arrays = AnyClass::get(c"NSArray")?;
+    // SAFETY: documented UIKit calls on the main thread; a bar button keeps its target weakly.
+    unsafe {
+        let controller: Retained<AnyObject> = msg_send![controllers, new];
+        let _: () = msg_send![&*controller, setView: view];
+        let bar: Retained<AnyObject> = msg_send![&*controller, navigationItem];
+        // An opaque bar at the top of the page too, so the origin stays readable.
+        let appearance: Retained<AnyObject> = msg_send![appearances, new];
+        let _: () = msg_send![&*bar, setScrollEdgeAppearance: &*appearance];
+        let close: Allocated<AnyObject> = msg_send![buttons, alloc];
+        // `UIBarButtonSystemItemClose`, which UIKit names itself.
+        let close: Retained<AnyObject> = msg_send![
+            close,
+            initWithBarButtonSystemItem: 24isize,
+            target: target,
+            action: sel!(closePopup:),
+        ];
+        let _: () = msg_send![&*bar, setLeftBarButtonItem: &*close];
+        if let Some(sheet) = previous {
+            let presenting: Option<Retained<AnyObject>> =
+                msg_send![&*sheet, presentingViewController];
+            if presenting.is_some() {
+                let stack: Retained<AnyObject> = msg_send![arrays, arrayWithObject: &*controller];
+                let _: () = msg_send![&*sheet, setViewControllers: &*stack, animated: false];
+                return Some(sheet);
+            }
+        }
+        let top = top_controller()?;
+        let sheet: Allocated<AnyObject> = msg_send![navigations, alloc];
+        let sheet: Retained<AnyObject> = msg_send![sheet, initWithRootViewController: &*controller];
+        // `UIModalPresentationOverFullScreen` leaves Rune's view, and the preview above it, in
+        // place; it has no swipe to dismiss.
+        let _: () = msg_send![&*sheet, setModalPresentationStyle: 5isize];
+        // Not animated: a page may close its window at once, which a running transition ignores.
+        let _: () = msg_send![
+            &*top,
+            presentViewController: &*sheet,
+            animated: false,
+            completion: None::<&Block<dyn Fn()>>,
+        ];
+        Some(sheet)
+    }
+}
+
+/// Names the popup whose view is `view`, the root view of its controller.
+pub(super) fn set_popup_title(view: &WKWebView, title: &str) {
+    let title = NSString::from_str(title);
+    // SAFETY: a controller's root view answers to it next; both live on the main thread.
+    unsafe {
+        let controller: Option<Retained<AnyObject>> = msg_send![view, nextResponder];
+        if let Some(controller) = controller {
+            let _: () = msg_send![&*controller, setTitle: &*title];
+        }
+    }
+}
+
+/// Takes a popup's sheet off screen, with anything presented above it.
+pub(super) fn dismiss_sheet(sheet: &AnyObject) {
+    // SAFETY: a live controller on the main thread.
+    let presenting: Option<Retained<AnyObject>> =
+        unsafe { msg_send![sheet, presentingViewController] };
+    if let Some(presenting) = presenting {
+        dismiss(&presenting);
+    }
+}
+
 /// Window coordinates of physical `bounds` measured from the top left of Rune's view.
 pub(super) fn frame_for_bounds(bounds: Bounds, scale: f64) -> Option<CGRect> {
     let (window, rune) = rune_window()?;
@@ -127,11 +229,12 @@ impl Drop for Reply {
 }
 
 /// Takes a dialog off screen with its view; once released, its reply answers as cancelled.
-pub(super) fn dismiss(alert: &AnyObject) {
-    // SAFETY: a live `UIAlertController` on the main thread; a dismissed one ignores this.
+/// On the controller presenting a popup's sheet, takes the sheet off instead.
+pub(super) fn dismiss(controller: &AnyObject) {
+    // SAFETY: a live controller on the main thread; a dismissed one ignores this.
     let _: () = unsafe {
         msg_send![
-            alert,
+            controller,
             dismissViewControllerAnimated: false,
             completion: None::<&Block<dyn Fn()>>,
         ]
@@ -145,7 +248,6 @@ pub(super) fn present_dialog(
     message: &NSString,
     reply: Rc<Reply>,
 ) -> Option<Retained<AnyObject>> {
-    let (window, _) = rune_window()?;
     let alerts = AnyClass::get(c"UIAlertController")?;
     let actions = AnyClass::get(c"UIAlertAction")?;
     let labels = LABELS.get();
@@ -196,15 +298,7 @@ pub(super) fn present_dialog(
         });
         add(labels.ok, 0, &accept);
 
-        let mut top: Option<Retained<AnyObject>> = msg_send![&*window, rootViewController];
-        while let Some(current) = &top {
-            let next: Option<Retained<AnyObject>> = msg_send![&**current, presentedViewController];
-            match next {
-                Some(next) => top = Some(next),
-                None => break,
-            }
-        }
-        if let Some(top) = top {
+        if let Some(top) = top_controller() {
             let _: () = msg_send![
                 &*top,
                 presentViewController: &*alert,

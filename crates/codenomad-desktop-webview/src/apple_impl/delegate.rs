@@ -38,8 +38,7 @@ use std::{cell::RefCell, rc::Weak};
 
 pub(super) struct DelegateIvars {
     pub(super) inner: Weak<RefCell<Inner>>,
-    #[cfg(target_os = "macos")]
-    is_popup: bool,
+    pub(super) is_popup: bool,
 }
 
 define_class!(
@@ -71,7 +70,8 @@ define_class!(
             // Only the UI delegate receives the window features that distinguish a popup.
             if target_frame.is_none() {
                 let allowed = inner_rc.try_borrow().is_ok_and(|g| {
-                    // An iOS new window leaves the view, so a SideCar's scope does not apply.
+                    // An iOS SideCar's new window leaves the view, so its scope does not apply;
+                    // the UI delegate checks a preview's.
                     !g.disposed
                         && g.kind != ViewKind::OfflineHtml
                         && (cfg!(target_os = "ios") || g.url_allowed_for_view(&uri))
@@ -279,6 +279,13 @@ define_class!(
                     &url.as_deref().and_then(extract_origin).unwrap_or_default(),
                 ));
             }
+            #[cfg(target_os = "ios")]
+            if self.ivars().is_popup {
+                super::ios::set_popup_title(
+                    web_view,
+                    &url.as_deref().and_then(extract_origin).unwrap_or_default(),
+                );
+            }
             let (can_go_back, can_go_forward) = read_history_flags(web_view);
             if let Ok(mut guard) = inner_rc.try_borrow_mut()
                 && !guard.disposed
@@ -457,14 +464,30 @@ define_class!(
         }
     }
 
+    // The action of the Close button on a popup's sheet.
+    #[cfg(target_os = "ios")]
+    impl RuneWebViewDelegate {
+        #[unsafe(method(closePopup:))]
+        fn close_button(&self, _sender: &AnyObject) {
+            self.close_popup();
+        }
+    }
+
     unsafe impl WKUIDelegate for RuneWebViewDelegate {
-        #[cfg(target_os = "macos")]
         #[unsafe(method(webViewDidClose:))]
         fn web_view_did_close(&self, web_view: &WKWebView) {
+            #[cfg(target_os = "macos")]
             if self.ivars().is_popup
                 && let Some(window) = web_view.window()
             {
                 window.close();
+            }
+            #[cfg(target_os = "ios")]
+            {
+                let _ = web_view;
+                if self.ivars().is_popup {
+                    self.close_popup();
+                }
             }
         }
 
@@ -532,16 +555,17 @@ define_class!(
 
 impl RuneWebViewDelegate {
     pub(super) fn new(inner: Weak<RefCell<Inner>>, mtm: MainThreadMarker) -> Retained<Self> {
-        let ivars = DelegateIvars {
-            inner,
-            #[cfg(target_os = "macos")]
-            is_popup: false,
-        };
-        Self::with_ivars(ivars, mtm)
+        Self::with_role(inner, mtm, false)
     }
 
-    fn with_ivars(ivars: DelegateIvars, mtm: MainThreadMarker) -> Retained<Self> {
-        let alloc = mtm.alloc::<Self>().set_ivars(ivars);
+    pub(super) fn with_role(
+        inner: Weak<RefCell<Inner>>,
+        mtm: MainThreadMarker,
+        is_popup: bool,
+    ) -> Retained<Self> {
+        let alloc = mtm
+            .alloc::<Self>()
+            .set_ivars(DelegateIvars { inner, is_popup });
         // SAFETY: `NSObject::init` on a freshly allocated subclass instance on the main thread.
         unsafe { msg_send![super(alloc), init] }
     }
@@ -570,35 +594,6 @@ impl RuneWebViewDelegate {
                 guard.dialog = alert.as_ref().map(objc2::rc::Weak::from_retained);
             }
         }
-    }
-
-    /// Android opens no window: the system browser takes the address.
-    #[cfg(target_os = "ios")]
-    fn handle_new_window(
-        &self,
-        _web_view: &WKWebView,
-        _configuration: &WKWebViewConfiguration,
-        action: &WKNavigationAction,
-        _features: &WKWindowFeatures,
-    ) -> Option<Retained<WKWebView>> {
-        let inner = self.ivars().inner.upgrade()?;
-        let uri = unsafe { action.request().URL() }?
-            .absoluteString()?
-            .to_string();
-        let mut state = inner.try_borrow_mut().ok()?;
-        if !state.disposed && state.kind != ViewKind::OfflineHtml {
-            state.open_outside(&uri);
-        }
-        None
-    }
-
-    #[cfg(target_os = "macos")]
-    pub(super) fn with_role(
-        inner: Weak<RefCell<Inner>>,
-        mtm: MainThreadMarker,
-        is_popup: bool,
-    ) -> Retained<Self> {
-        Self::with_ivars(DelegateIvars { inner, is_popup }, mtm)
     }
 
     fn emit_load_failed(&self, web_view: &WKWebView, navigation: Option<&WKNavigation>) {

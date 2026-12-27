@@ -97,6 +97,10 @@ impl PlatformWebView {
                 .unwrap_or_default(),
             #[cfg(target_os = "ios")]
             restricted: config.restricted,
+            #[cfg(target_os = "ios")]
+            popup: None,
+            #[cfg(target_os = "ios")]
+            opener: std::rc::Weak::new(),
             wake,
         }));
 
@@ -113,6 +117,17 @@ impl PlatformWebView {
                     &NSString::from_str(NO_LONG_PRESS_MENU),
                     WKUserScriptInjectionTime::AtDocumentStart,
                     false,
+                );
+                wk_config.userContentController().addUserScript(&script);
+            }
+            // Ordinary links stay in the view; a popup shares this configuration.
+            #[cfg(target_os = "ios")]
+            if config.kind == ViewKind::WebPreview {
+                let script = WKUserScript::initWithSource_injectionTime_forMainFrameOnly(
+                    mtm.alloc(),
+                    &NSString::from_str(include_str!("../page_js/tab.js")),
+                    WKUserScriptInjectionTime::AtDocumentStart,
+                    true,
                 );
                 wk_config.userContentController().addUserScript(&script);
             }
@@ -238,6 +253,8 @@ impl PlatformWebView {
             _delegate: Some(delegate),
             #[cfg(target_os = "macos")]
             popup_window: None,
+            #[cfg(target_os = "ios")]
+            popup_sheet: None,
         })
     }
 
@@ -450,15 +467,19 @@ impl PlatformWebView {
         }
         #[cfg(target_os = "ios")]
         {
-            let cookies = self
+            let (cookies, popup) = self
                 .inner
                 .try_borrow_mut()
                 .map(|mut guard| {
                     guard.disposed = true;
                     guard.pending_initial_url = None;
-                    std::mem::take(&mut guard.seeded_cookies)
+                    (
+                        std::mem::take(&mut guard.seeded_cookies),
+                        guard.popup.take(),
+                    )
                 })
                 .unwrap_or_default();
+            drop(popup);
             self.dismiss_dialog();
             if !cookies.is_empty()
                 && let Some(webview) = &self.webview
@@ -490,6 +511,10 @@ impl PlatformWebView {
                 window.setContentView(None);
                 window.close();
             }
+        }
+        #[cfg(target_os = "ios")]
+        if let Some(sheet) = self.popup_sheet.take() {
+            super::ios::dismiss_sheet(&sheet);
         }
         if let Some(webview) = self.webview.take() {
             webview.removeFromSuperview();

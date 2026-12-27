@@ -56,7 +56,11 @@ internal class WebViewHost(
     }
 
     val fileChooser = PreviewFileChooser(activity)
+    private val tabScript by lazy {
+        activity.assets.open("tab.js").bufferedReader().use { it.readText() }
+    }
     private var webView: WebView? = null
+    private var popup: PreviewPopup? = null
     private var activeGeneration: Long = 0L
     private var activeRestricted: Boolean = true
     private var allowedSidecarOrigin: String? = null
@@ -90,12 +94,14 @@ internal class WebViewHost(
     fun onResume() {
         runOnUi {
             webView?.onResume()
+            popup?.view?.onResume()
         }
     }
 
     fun onPause() {
         runOnUi {
             webView?.onPause()
+            popup?.view?.onPause()
         }
     }
 
@@ -135,6 +141,7 @@ internal class WebViewHost(
         generation: Long,
         initialUrl: String,
         restricted: Boolean,
+        sideCar: Boolean,
         sidecarOrigin: String,
         sidecarPrefix: String,
         cookieFields: Array<String>,
@@ -171,7 +178,7 @@ internal class WebViewHost(
             loadFailed = false
 
             val (view, sidecarCm) = try {
-                createConfiguredWebView(generation, restricted, isSidecar)
+                createConfiguredWebView(generation, restricted, sideCar, isSidecar)
             } catch (_: Throwable) {
                 destroyCurrentLocked()
                 emitEvent(generation, EVENT_INIT_FAILED, "", false, false, false)
@@ -297,10 +304,10 @@ internal class WebViewHost(
         }
     }
 
-    @SuppressLint("SetJavaScriptEnabled")
     private fun createConfiguredWebView(
         generation: Long,
         restricted: Boolean,
+        sideCar: Boolean,
         isSidecar: Boolean,
     ): Pair<WebView, CookieManager?> {
         val view = WebView(activity)
@@ -310,30 +317,7 @@ internal class WebViewHost(
         } else {
             null
         }
-        val settings = view.settings
-        settings.javaScriptEnabled = true
-        settings.domStorageEnabled = true
-        settings.allowFileAccess = false
-        settings.allowContentAccess = false
-        @Suppress("DEPRECATION")
-        settings.allowFileAccessFromFileURLs = false
-        @Suppress("DEPRECATION")
-        settings.allowUniversalAccessFromFileURLs = false
-        settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-        settings.setSupportMultipleWindows(true)
-        settings.javaScriptCanOpenWindowsAutomatically = !restricted
-        @Suppress("DEPRECATION")
-        settings.setGeolocationEnabled(false)
-        settings.safeBrowsingEnabled = true
-
-        val cookieManager = sidecarCookieManager ?: CookieManager.getInstance()
-        cookieManager.setAcceptCookie(true)
-        cookieManager.setAcceptThirdPartyCookies(view, !restricted && !isSidecar)
-
-        if (restricted) {
-            view.isLongClickable = false
-            view.setOnLongClickListener { true }
-        }
+        configure(view, restricted, sideCar, sidecarCookieManager ?: CookieManager.getInstance())
 
         view.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(
@@ -350,9 +334,7 @@ internal class WebViewHost(
                     emitEvent(generation, EVENT_NAVIGATION_STARTING, url, false, false, false)
                     return false
                 }
-                val subframeAllowed = siteUrlAllowed(url, currentOrigin) ||
-                    (url.length >= 5 && url.substring(0, 5).equals("data:", ignoreCase = true))
-                return !subframeAllowed
+                return !frameAllowed(url, currentOrigin)
             }
 
             override fun onPageStarted(w: WebView?, url: String?, favicon: Bitmap?) {
@@ -434,16 +416,16 @@ internal class WebViewHost(
             }
         }
 
-        view.webChromeClient = object : WebChromeClient() {
+        view.webChromeClient = object : PreviewChrome(generation) {
             override fun onCreateWindow(
                 w: WebView?,
                 isDialog: Boolean,
                 isUserGesture: Boolean,
                 resultMsg: Message?,
             ): Boolean {
-                if (destroyed || generation != activeGeneration || activeRestricted || !isUserGesture) {
-                    return false
-                }
+                if (destroyed || generation != activeGeneration || !isUserGesture) return false
+                if (!sideCar) return openPopup(generation, resultMsg)
+                if (activeRestricted) return false
                 val directHref = w?.hitTestResult?.extra
                 if (directHref != null &&
                     isAllowedNavigationUrl(directHref) &&
@@ -459,132 +441,66 @@ internal class WebViewHost(
                     )
                     return false
                 }
-                val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
-                // One-shot ephemeral catcher with JS/file/content access disabled to capture
-                // `window.open(url)` target URL without keeping a popup WebView alive.
-                val catcher = WebView(activity).apply {
-                    settings.javaScriptEnabled = false
-                    settings.allowFileAccess = false
-                    settings.allowContentAccess = false
-                }
-                var disposed = false
-                val cleanup = Runnable {
-                    if (!disposed) {
-                        disposed = true
-                        catcher.stopLoading()
-                        catcher.webViewClient = WebViewClient()
-                        catcher.destroy()
+                return catchNewWindow(resultMsg) { target ->
+                    if (!destroyed &&
+                        generation == activeGeneration &&
+                        !activeRestricted &&
+                        isAllowedNavigationUrl(target) &&
+                        !isPrivatePreviewUrl(target)
+                    ) {
+                        emitEvent(
+                            generation,
+                            EVENT_NEW_WINDOW_REQUESTED,
+                            target,
+                            false,
+                            false,
+                            false,
+                        )
                     }
                 }
-                catcher.webViewClient = object : WebViewClient() {
-                    override fun shouldOverrideUrlLoading(
-                        cw: WebView?,
-                        req: WebResourceRequest?,
-                    ): Boolean {
-                        val target = req?.url?.toString()
-                        if (target != null &&
-                            !destroyed &&
-                            generation == activeGeneration &&
-                            !activeRestricted &&
-                            isAllowedNavigationUrl(target) &&
-                            !isPrivatePreviewUrl(target)
-                        ) {
-                            emitEvent(
-                                generation,
-                                EVENT_NEW_WINDOW_REQUESTED,
-                                target,
-                                false,
-                                false,
-                                false,
-                            )
-                        }
-                        mainHandler.removeCallbacks(cleanup)
-                        mainHandler.post(cleanup)
-                        return true
-                    }
-                }
-                mainHandler.postDelayed(cleanup, 2000L)
-                transport.webView = catcher
-                resultMsg.sendToTarget()
-                return true
             }
+        }
 
-            override fun onShowFileChooser(
-                w: WebView?,
-                filePathCallback: ValueCallback<Array<Uri>>?,
-                fileChooserParams: FileChooserParams?,
-            ): Boolean {
-                if (destroyed || generation != activeGeneration ||
-                    filePathCallback == null || fileChooserParams == null
-                ) {
-                    return false
-                }
-                return fileChooser.show(filePathCallback, fileChooserParams)
-            }
+        return Pair(view, sidecarCookieManager)
+    }
 
-            override fun onPermissionRequest(request: PermissionRequest?) {
-                request?.deny()
-            }
+    /** Settings, page script and downloads, alike in the preview and its popup. */
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun configure(
+        view: WebView,
+        restricted: Boolean,
+        isSideCar: Boolean,
+        cookieManager: CookieManager = CookieManager.getInstance(),
+    ) {
+        val generation = activeGeneration
+        val settings = view.settings
+        settings.javaScriptEnabled = true
+        settings.domStorageEnabled = true
+        settings.allowFileAccess = false
+        settings.allowContentAccess = false
+        @Suppress("DEPRECATION")
+        settings.allowFileAccessFromFileURLs = false
+        @Suppress("DEPRECATION")
+        settings.allowUniversalAccessFromFileURLs = false
+        settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+        settings.setSupportMultipleWindows(true)
+        // Chromium then asks only on a user gesture; SideCars keep their setting.
+        settings.javaScriptCanOpenWindowsAutomatically = isSideCar && !restricted
+        @Suppress("DEPRECATION")
+        settings.setGeolocationEnabled(false)
+        settings.safeBrowsingEnabled = true
 
-            override fun onGeolocationPermissionsShowPrompt(
-                origin: String?,
-                callback: GeolocationPermissions.Callback?,
-            ) {
-                callback?.invoke(origin, false, false)
-            }
+        cookieManager.setAcceptCookie(true)
+        cookieManager.setAcceptThirdPartyCookies(view, !restricted && !isSideCar)
 
-            override fun onJsAlert(
-                w: WebView?,
-                url: String?,
-                message: String?,
-                result: JsResult?,
-            ): Boolean {
-                if (activeRestricted) {
-                    result?.cancel()
-                    return true
-                }
-                return false
-            }
+        if (restricted) {
+            view.isLongClickable = false
+            view.setOnLongClickListener { true }
+        }
 
-            override fun onJsConfirm(
-                w: WebView?,
-                url: String?,
-                message: String?,
-                result: JsResult?,
-            ): Boolean {
-                if (activeRestricted) {
-                    result?.cancel()
-                    return true
-                }
-                return false
-            }
-
-            override fun onJsPrompt(
-                w: WebView?,
-                url: String?,
-                message: String?,
-                defaultValue: String?,
-                result: JsPromptResult?,
-            ): Boolean {
-                if (activeRestricted) {
-                    result?.cancel()
-                    return true
-                }
-                return false
-            }
-
-            override fun onJsBeforeUnload(
-                w: WebView?,
-                url: String?,
-                message: String?,
-                result: JsResult?,
-            ): Boolean {
-                if (activeRestricted) {
-                    result?.cancel()
-                    return true
-                }
-                return false
-            }
+        // Ordinary links stay in the view; sign-in windows keep their opener.
+        if (!isSideCar && WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+            WebViewCompat.addDocumentStartJavaScript(view, tabScript, setOf("*"))
         }
 
         view.setDownloadListener { url, _, _, _, _ ->
@@ -596,8 +512,189 @@ internal class WebViewHost(
                 emitEvent(generation, EVENT_NEW_WINDOW_REQUESTED, url, false, false, false)
             }
         }
+    }
 
-        return Pair(view, sidecarCookieManager)
+    /** A preview page's window, over the application, with its `window.opener`. */
+    private fun openPopup(generation: Long, resultMsg: Message?): Boolean {
+        val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
+        popup?.dismiss()
+        val child = WebView(activity)
+        configure(child, activeRestricted, isSideCar = false)
+        val window = PreviewPopup(activity, child) {
+            popup = null
+            fileChooser.cancel()
+        }
+        child.webViewClient = popupClient(generation, window)
+        child.webChromeClient = object : PreviewChrome(generation) {
+            override fun onCloseWindow(w: WebView?) {
+                mainHandler.post { window.dismiss() }
+            }
+
+            // A window asked by the popup loads in it instead of stacking another.
+            override fun onCreateWindow(
+                w: WebView?,
+                isDialog: Boolean,
+                isUserGesture: Boolean,
+                resultMsg: Message?,
+            ): Boolean = isUserGesture && catchNewWindow(resultMsg) { target ->
+                if (popup === window && isAllowedNavigationUrl(target)) child.loadUrl(target)
+            }
+        }
+        popup = window
+        window.show()
+        transport.webView = child
+        resultMsg.sendToTarget()
+        return true
+    }
+
+    /** The preview's URL guards without its events: the address bar stays the opener's. */
+    private fun popupClient(generation: Long, window: PreviewPopup) = object : WebViewClient() {
+        private var origin = currentOrigin
+
+        private fun stale() = destroyed || generation != activeGeneration
+
+        override fun shouldOverrideUrlLoading(
+            w: WebView?,
+            request: WebResourceRequest?,
+        ): Boolean {
+            if (stale()) return true
+            val url = request?.url?.toString() ?: return true
+            if (!request.isForMainFrame) return !frameAllowed(url, origin)
+            return !siteUrlAllowed(url, origin)
+        }
+
+        // POST form submissions bypass `shouldOverrideUrlLoading`.
+        override fun onPageStarted(w: WebView?, url: String?, favicon: Bitmap?) {
+            if (w == null || url.isNullOrEmpty() || url.equals("about:blank", ignoreCase = true)) return
+            if (stale() || !siteUrlAllowed(url, origin)) {
+                w.stopLoading()
+                w.loadUrl("about:blank")
+                return
+            }
+            extractOrigin(url)?.let { origin = it }
+        }
+
+        // Shows the committed page's origin, not a pending navigation's.
+        override fun doUpdateVisitedHistory(w: WebView?, url: String?, isReload: Boolean) {
+            window.showOrigin(url)
+        }
+    }
+
+    /**
+     * Hands the address of a requested window to [open] through a one-shot catcher with
+     * JavaScript, file and content access off, without keeping a second WebView alive.
+     */
+    private fun catchNewWindow(resultMsg: Message?, open: (String) -> Unit): Boolean {
+        val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
+        val catcher = WebView(activity).apply {
+            settings.javaScriptEnabled = false
+            settings.allowFileAccess = false
+            settings.allowContentAccess = false
+        }
+        var disposed = false
+        val cleanup = Runnable {
+            if (!disposed) {
+                disposed = true
+                catcher.stopLoading()
+                catcher.webViewClient = WebViewClient()
+                catcher.destroy()
+            }
+        }
+        catcher.webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(
+                cw: WebView?,
+                req: WebResourceRequest?,
+            ): Boolean {
+                req?.url?.toString()?.let(open)
+                mainHandler.removeCallbacks(cleanup)
+                mainHandler.post(cleanup)
+                return true
+            }
+        }
+        mainHandler.postDelayed(cleanup, 2000L)
+        transport.webView = catcher
+        resultMsg.sendToTarget()
+        return true
+    }
+
+    /** Uploads, permissions and page dialogs, alike in the preview and its popup. */
+    private open inner class PreviewChrome(private val generation: Long) : WebChromeClient() {
+        override fun onShowFileChooser(
+            w: WebView?,
+            filePathCallback: ValueCallback<Array<Uri>>?,
+            fileChooserParams: FileChooserParams?,
+        ): Boolean {
+            if (destroyed || generation != activeGeneration ||
+                filePathCallback == null || fileChooserParams == null
+            ) {
+                return false
+            }
+            return fileChooser.show(filePathCallback, fileChooserParams)
+        }
+
+        override fun onPermissionRequest(request: PermissionRequest?) {
+            request?.deny()
+        }
+
+        override fun onGeolocationPermissionsShowPrompt(
+            origin: String?,
+            callback: GeolocationPermissions.Callback?,
+        ) {
+            callback?.invoke(origin, false, false)
+        }
+
+        override fun onJsAlert(
+            w: WebView?,
+            url: String?,
+            message: String?,
+            result: JsResult?,
+        ): Boolean {
+            if (activeRestricted) {
+                result?.cancel()
+                return true
+            }
+            return false
+        }
+
+        override fun onJsConfirm(
+            w: WebView?,
+            url: String?,
+            message: String?,
+            result: JsResult?,
+        ): Boolean {
+            if (activeRestricted) {
+                result?.cancel()
+                return true
+            }
+            return false
+        }
+
+        override fun onJsPrompt(
+            w: WebView?,
+            url: String?,
+            message: String?,
+            defaultValue: String?,
+            result: JsPromptResult?,
+        ): Boolean {
+            if (activeRestricted) {
+                result?.cancel()
+                return true
+            }
+            return false
+        }
+
+        override fun onJsBeforeUnload(
+            w: WebView?,
+            url: String?,
+            message: String?,
+            result: JsResult?,
+        ): Boolean {
+            if (activeRestricted) {
+                result?.cancel()
+                return true
+            }
+            return false
+        }
     }
 
     private fun seedSidecarCookies(cm: CookieManager, cookieFields: Array<String>) {
@@ -651,6 +748,7 @@ internal class WebViewHost(
     }
 
     private fun destroyCurrentLocked() {
+        popup?.dismiss()
         activeGeneration = 0L
         activeRestricted = true
         allowedSidecarOrigin = null
@@ -781,6 +879,9 @@ internal class WebViewHost(
             }
             return false
         }
+
+        private fun frameAllowed(url: String, origin: String?): Boolean =
+            siteUrlAllowed(url, origin) || url.startsWith("data:", ignoreCase = true)
 
         internal fun isPrivatePreviewUrl(raw: String): Boolean {
             val trimmed = raw.trim()
