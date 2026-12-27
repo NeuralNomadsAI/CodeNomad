@@ -1,14 +1,7 @@
 //! Browser-automation hold authority and project-ownership checks for floating previews.
-use super::super::{active_backend, active_tab_key, close_page, native_browser_hold};
+use super::super::{TabHoldState, active_backend, active_tab_key, close_page, native_browser_hold};
 use super::Detached;
 use crate::{State, backend::Backend};
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum TabHoldState {
-    Live,
-    Suspended,
-    Closed,
-}
 
 struct AuthorityUpdate {
     backend: Option<Backend>,

@@ -1,4 +1,4 @@
-//! Native desktop requests to the managed local server, using its authenticated connection.
+//! Requests of a window that holds browsers to its server, over its authenticated connection.
 use std::time::Duration;
 
 use serde_json::json;
@@ -7,11 +7,12 @@ use crate::{backend::Backend, history::Result};
 
 const TIMEOUT: Duration = Duration::from_secs(5);
 
-/// The hold's address on the local server, or behind its relay for a saved server.
+/// The hold's address on the local server, behind its relay for a saved server, or on the server
+/// a phone reaches directly over HTTPS.
 fn endpoint(backend: &Backend, hold_id: &str) -> Result<String> {
     let url = reqwest::Url::parse(&backend.base)?;
-    if url.scheme() != "http"
-        || !matches!(url.host_str(), Some("127.0.0.1" | "localhost"))
+    let loopback = matches!(url.host_str(), Some("127.0.0.1" | "localhost"));
+    if url.scheme() != if loopback { "http" } else { "https" }
         || !(url.path() == "/" || backend.client.relayed() && url.path().ends_with('/'))
         || url.query().is_some()
         || url.fragment().is_some()
@@ -231,6 +232,18 @@ mod tests {
                 );
             });
         server.join().unwrap();
+    }
+
+    #[test]
+    fn a_direct_https_server_is_held_and_plain_http_elsewhere_is_not() {
+        let mut backend = Backend::unauthenticated("https://desk.example:9898/").unwrap();
+        let id = crate::http::random_uuid_v4().unwrap();
+        assert_eq!(
+            endpoint(&backend, &id).unwrap(),
+            format!("https://desk.example:9898/api/native-browser/holds/{id}")
+        );
+        backend.base = "http://desk.example:9898/".into();
+        assert!(endpoint(&backend, &id).is_err());
     }
 
     #[test]

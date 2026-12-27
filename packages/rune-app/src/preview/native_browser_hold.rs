@@ -1,13 +1,19 @@
 //! Browser leases for connected project tabs, including their background conversations.
+// `developer.targets` and `open` are desktop automation.
+#[cfg(not(mobile))]
 mod discover;
 mod lease;
 mod reconcile;
 #[cfg(test)]
 mod tests;
 
+#[cfg(not(mobile))]
 pub(crate) use discover::automation_hooks;
 pub(super) use reconcile::docked_target;
-pub(crate) use reconcile::{sync, target};
+pub(crate) use reconcile::sync;
+// The floating preview's binding.
+#[cfg(not(mobile))]
+pub(crate) use reconcile::target;
 
 use std::time::{Duration, Instant};
 use tokio::sync::watch;
@@ -20,6 +26,14 @@ use super::PreviewKey;
 use crate::{backend::Backend, platform};
 
 const RECENT_ACTIVITY: Duration = Duration::from_secs(60);
+
+/// Whether a project tab that is not selected keeps its preview's authority.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum TabHoldState {
+    Live,
+    Suspended,
+    Closed,
+}
 
 #[derive(Default)]
 pub(crate) struct ViewHold(Option<Active>);

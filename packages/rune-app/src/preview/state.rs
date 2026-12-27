@@ -164,7 +164,7 @@ impl SessionPreview {
     }
 
     /// The site a proxied preview's content address stands for.
-    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn site(&self) -> Option<super::bridge::Site> {
         self.proxy_site.clone()
     }

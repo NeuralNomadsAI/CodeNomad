@@ -47,17 +47,17 @@ In der Desktop-App erkennt die Seite bei den mobilen Größen außerdem ein Smar
 
 ## Was Agenten tun können {#signins-automation}
 
-Bitten Sie einen Agenten, Ihre App zu testen, zum Beispiel: „Öffne http://localhost:3000 und prüfe das Registrierungsformular.“ Er verwendet die Vorschau seiner Unterhaltung, auch während Sie woanders arbeiten. Dafür braucht es die Desktop-App mit geöffnetem Projekt und die Browser-Werkzeuge von OpenCode (2.6.7 oder neuer).
+Bitten Sie einen Agenten, Ihre App zu testen, zum Beispiel: „Öffne http://localhost:3000 und prüfe das Registrierungsformular.“ Er verwendet die Vorschau seiner Unterhaltung, auch während Sie woanders arbeiten. Dafür braucht es die Desktop-, Android-, iPhone- oder iPad-App mit geöffnetem Projekt und die Browser-Werkzeuge von OpenCode (2.6.7 oder neuer).
 
-| Aktion des Agenten | Windows | macOS und Linux |
-| --- | --- | --- |
-| Seiten öffnen und lesen, in Auswahllisten wählen | Ja | Ja |
-| Textfelder ausfüllen | Ja | Ja |
-| Screenshot der Vorschau machen | Ja | Ja |
-| Klicken, Tasten drücken, scrollen | Ja | Nein |
-| Konsolen- und Netzwerkmeldungen lesen | Ja | Nein |
-| Dateien an ein Formular anhängen | Ja | Nein |
-| JavaScript ausführen | Ja, außer auf den eigenen Seiten eines entfernten Servers | Nein |
+| Aktion des Agenten | Windows | macOS und Linux | Android, iPhone und iPad |
+| --- | --- | --- | --- |
+| Seiten öffnen und lesen, in Auswahllisten wählen | Ja | Ja | Ja |
+| Textfelder ausfüllen | Ja | Ja | Ja |
+| Screenshot der Vorschau machen | Ja | Ja | Ja |
+| Klicken, Tasten drücken, scrollen | Ja | Nein | Nein |
+| Konsolen- und Netzwerkmeldungen lesen | Ja | Nein | Nein |
+| Dateien an ein Formular anhängen | Ja | Nein | Nein |
+| JavaScript ausführen | Ja, außer auf den eigenen Seiten eines entfernten Servers | Nein | Nein |
 
 - Ein Anhang stammt von dem Computer, auf dem OpenCode läuft: bis zu 8 Dateien und insgesamt 5 MiB, sofern die Berechtigung besteht, sie zu lesen.
 - Schlägt eine Aktion in einer ausgeblendeten Vorschau fehl, blenden Sie sie ein und prüfen Sie das Ergebnis vor dem nächsten Versuch.

@@ -641,11 +641,10 @@ fn poll_window(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         changed = true;
     }
     changed |= preview::poll(s, tx);
+    #[cfg(not(target_arch = "wasm32"))]
+    preview::native_browser_hold::sync(s);
     #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
-    {
-        preview::native_browser_hold::sync(s);
-        platform::automation::http_channel::sync(s);
-    }
+    platform::automation::http_channel::sync(s);
     #[cfg(not(target_arch = "wasm32"))]
     sync_wake_lock(s);
     #[cfg(all(not(target_arch = "wasm32"), not(mobile)))]
