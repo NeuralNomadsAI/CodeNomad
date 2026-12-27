@@ -50,7 +50,7 @@ Für das Mikrofon und andere Funktionen braucht ein Browser vertrauenswürdiges 
 | | Android-App | App für iPhone und iPad | Mobiler Browser |
 | --- | --- | --- | --- |
 | [Webvorschau](browser-sidecars.md#session-browser) | Ja | Ja | Ja, mit Einschränkungen |
-| Diktat | Anbieter oder **System** | Anbieter | Anbieter, über HTTPS |
+| Diktat | Anbieter oder **System** | Anbieter | Anbieter oder **System**, über HTTPS |
 | Benachrichtigungen | Nur in der App | In der App | Meldungen auf dem Smartphone möglich |
 
 - Offline funktioniert nichts: Halten Sie den Computer [wach](settings.md#keep-computer-awake) und CodeNomad am Laufen. Sie können sein Fenster schließen. [Vollständiges Beenden](desktop.md#windows-tabs) kappt den Zugriff.

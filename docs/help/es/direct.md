@@ -32,7 +32,7 @@ No hay ningún asistente de voz entre tú y el agente. Se usan tu [motor de dict
 
 ### Detalles y límites {#talk-details}
 
-- En un teléfono, el dictado del **Sistema** en un hilo necesita Android 13 o posterior.
+- En un teléfono, el dictado del **Sistema** en un hilo necesita Android 13 o posterior, y no funciona en un navegador.
 - Con **Dictado de Windows**, Windows escribe tus palabras en el campo de respuesta: pulsa Intro para enviarlas. Usa auriculares, o lo que suene por el altavoz podría escribirse también. No se lee nada nuevo mientras el campo tenga texto sin enviar.
 - **Esc** descarta las palabras aún no enviadas y después detiene la lectura.
 

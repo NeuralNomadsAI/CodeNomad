@@ -21,6 +21,7 @@ Providers → **Voice** registers them and the Voice page chooses among them. Th
 - `packages/rune-app/src/settings/speech/device.rs` writes `device-speech/choice.json` atomically under `choices.lock` (15-second stale timeout) with optimistic revision checks. Selecting a verified Hex engine writes the choice without rerunning preparation. Choosing another server provider writes `api` once the server has saved it.
 - When the cached route is at least three seconds old, the next read returns it and starts an off-thread probe if one is not already running. On a computer, a read before the first probe finishes yields `PreferenceUnavailable`; a phone reads its file on that first read. Active speech work uses `cancellable_or_shutdown` in `packages/rune-app/src/platform/speech/mod.rs`.
 - Rune rereads the choice immediately before audio leaves, for the [live transcription](#live-dictation) and again for an upload, and sends dictation audio only if the fresh read is `api` or absent (`authorize_api_upload` in `packages/rune-app/src/platform/speech/mod.rs`).
+- A browser keeps `api` or `system` in local storage (`codenomad.speech.dictationEngine`): `settings/speech/device.rs` writes it, `web_route` in `platform/speech/mod.rs` reads it. Without [speech recognition](#browser-recognition) the route is `Api` whatever is stored.
 
 ## Who listens and who reads aloud
 
@@ -94,7 +95,7 @@ endpoint untouched.
 
 ## Tap, hold, send and cancel
 
-[`composer/speech/gesture.rs`](../packages/rune-app/src/composer/speech/gesture.rs) owns the gesture of the engines that record in the app (Hex, API, Android recognizer), for the microphone button (pointer, touch, Space and Enter) and the `prompt-dictate` shortcut:
+[`composer/speech/gesture.rs`](../packages/rune-app/src/composer/speech/gesture.rs) owns the gesture of the engines that record in the app (Hex, API, the Android and browser recognizers), for the microphone button (pointer, touch, Space and Enter) and the `prompt-dictate` shortcut:
 
 - A press released under 300 ms leaves dictation running; a longer press stops it on release. The button's second press stops on release, the shortcut's on press.
 - A release can be lost (a browser keeps it while Cmd is down): a held shortcut never blocks another press.
@@ -130,7 +131,7 @@ endpoint untouched.
 
 ## System dictation
 
-`system_dictation` in [`platform/speech/mod.rs`](../packages/rune-app/src/platform/speech/mod.rs) names the speech input the device itself offers: Windows voice typing on Windows computers, the on-device recognizer on an Android phone that has one, nothing elsewhere. Settings → Voice offers it only where it names one, as **Windows dictation** on Windows and **System** elsewhere.
+`system_dictation` in [`platform/speech/mod.rs`](../packages/rune-app/src/platform/speech/mod.rs) names the speech input the device itself offers: Windows voice typing on Windows computers, the on-device recognizer on an Android phone that has one, the browser's speech recognition where it has one, nothing elsewhere. Settings → Voice offers it only where it names one, as **Windows dictation** on Windows and **System** elsewhere.
 
 ### Windows voice typing
 
@@ -145,6 +146,15 @@ endpoint untouched.
 - [`platform/speech/android/recognition.rs`](../packages/rune-app/src/platform/speech/android/recognition.rs) polls it through `VoiceAudio`, which delegates to `VoiceRecognizer`. The capture ends on `CaptureEvent::Heard`, and the words follow a transcription's path to the draft. Partial results feed the [preview](#words-heard-while-recording), joined to the segments already finished.
 - The language is the app's selected locale, else the system's. A missing model triggers its download (API 33+) and reports the generic transcription error.
 - [`platform/speech/recorded.rs`](../packages/rune-app/src/platform/speech/recorded.rs) transcribes audio the app recorded itself: [`RecordedRecognizer.kt`](../packages/rune-app/android/src/main/java/ai/neuralnomads/codenomad/rune/RecordedRecognizer.kt) pipes it to the same on-device recognizer (API 33+), so the app keeps the microphone. The words count only if the recognizer took the audio out of the pipe, bar its last second, which rejects an engine that ignores `EXTRA_AUDIO_SOURCE`.
+
+### Browser recognition
+
+- [`capture/web_recognition.rs`](../packages/rune-app/src/platform/speech/capture/web_recognition.rs) drives `SpeechRecognition` or `webkitSpeechRecognition` (Chrome, Edge, Safari; Firefox has neither) and needs a secure context. The browser owns the microphone and the voice goes to its speech service, or the system's.
+- The browser ends a session after a silence or about a minute: the next one starts at once, keeping the words. Five sessions in a row that end within a second without a word end the dictation. It stops after `MAX_RECORDING_SECONDS`, and waits three seconds for the last words.
+- `not-allowed`, `service-not-allowed`, `audio-capture`, `network` and other errors end the dictation with a message, the words already heard kept for insertion. No other engine takes over.
+- Android's Chrome marks each longer guess of a phrase as final: only the longest one counts there.
+- The language is the app's selected locale (`zh-Hans` as `zh-CN`), else the browser's default.
+- Direct threads cannot use it: a browser with **System** chosen has no engine there.
 
 ## Live dictation
 
@@ -183,7 +193,7 @@ The browser records WebM with `MediaRecorder`, which this route does not take: i
 
 [`composer/speech/partial.rs`](../packages/rune-app/src/composer/speech/partial.rs) keeps the latest `CaptureEvent::Partial` of the current dictation and shows it on one line above the editor, its start giving way to the latest words. It stays while the recording is transcribed and leaves with the dictation: completion, cancellation or a scope change. It never enters the draft or recovery, and it has no live region, so a screen reader does not talk into the microphone. API dictation without [live transcription](#live-dictation) has no preview: audio leaves the device only once the recording stops.
 
-- **Android recognizer**: its partial results, as above.
+- **Android and browser recognizers**: their partial results, as above. A recognizer or capture that fails leaves these words in recovery.
 - **Live transcription**: the server's partial text, until the recording stops.
 - **Hex**: [`hex/preview.rs`](../packages/rune-app/src/platform/speech/hex/preview.rs) transcribes the last ten seconds of the recording ([`capture/tail.rs`](../packages/rune-app/src/platform/speech/capture/tail.rs)) through `POST /transcriptions`, one request at a time, each after at least one more second of audio. The fixed window bounds the cost of a long recording. A preview may start Hex, and its failure leaves the process running and ends the previews of that recording. The final transcription sends the whole recording.
 - Hex 3.4.0 admits one recording at a time (`429 queue-full` otherwise) and finishes an inference whose caller hung up. `HexService::ask` therefore keeps each request's turn until Hex answers, even once its caller stops waiting. Never send a request to Hex outside it or abort one to make room: the next one is refused, which stops the process. A stop during a preview waits for that window's inference, so a preview answered in more than one second (startup aside) is the last of its recording: the line keeps its words.
@@ -191,7 +201,7 @@ The browser records WebM with `MediaRecorder`, which this route does not take: i
 ## Remote-server windows
 
 - A desktop window connected to a remote server, and a phone, use their own `device-speech/choice.json`: the engine belongs to the device, never to the server. Selecting Hex keeps capture and inference on the desktop, with only the resulting text entering the composer draft. Rune reports failures through the local dictation route.
-- Browser clients use the server's manual API dictation path.
+- Browser clients use the server's manual API dictation path or [their own recognition](#browser-recognition).
 
 ## Speak message works but Classic stays silent
 
@@ -348,5 +358,6 @@ Record the OS release/distribution and architecture, engine, input language, and
 
 Unit test sources:
 - `packages/rune-app/src/platform/speech/mod.rs`, `packages/rune-app/src/platform/speech/hex/mod.rs` and `packages/rune-app/src/settings/speech/device.rs` cover routing, artifact identity and preference writes.
+- `packages/rune-app/src/platform/speech/capture/web_recognition.rs` covers the browser's word assembly, restarts and errors.
 - `packages/server-rs/src/speech/tests.rs` and `packages/server-rs/src/speech/live_tests.rs` (STT/TTS routes and live voice gateway envelopes; live dictation in `live_tests/dictation.rs`).
 - `packages/rune-app/src/composer/speech_tests/live.rs` covers the app's live transcription and its upload fallback against a socket server.

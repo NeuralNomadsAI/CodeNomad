@@ -49,16 +49,6 @@ pub(super) fn reading_voice(s: &State) -> Option<Voice> {
     )
 }
 
-#[cfg(target_arch = "wasm32")]
-fn secure_context() -> bool {
-    web_sys::window().is_some_and(|w| w.is_secure_context())
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-fn secure_context() -> bool {
-    true
-}
-
 /// Who takes the next dictation; `None` also while the server's capabilities are needed and not
 /// known.
 pub(super) fn listener(s: &State) -> Option<Listener> {
@@ -112,7 +102,7 @@ pub(crate) fn unavailable_reason(s: &State) -> Option<&'static str> {
             (!platform::speech::microphone_available()).then_some("voice.command.device")
         }
         Some(Listener::Server) => {
-            if !secure_context() {
+            if !platform::speech::secure_context() {
                 Some("voice.command.secureContext")
             } else if !platform::speech::microphone_available() {
                 Some("voice.command.device")
@@ -120,7 +110,10 @@ pub(crate) fn unavailable_reason(s: &State) -> Option<&'static str> {
                 None
             }
         }
-        Some(Listener::System(_)) => None,
+        // A browser's recognition needs a secure context too.
+        Some(Listener::System(_)) => {
+            (!platform::speech::secure_context()).then_some("voice.command.secureContext")
+        }
         None => Some(nobody_listens(s)),
     }
 }

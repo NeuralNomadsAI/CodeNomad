@@ -32,7 +32,7 @@ Zwischen Ihnen und dem Agenten sitzt kein Sprachassistent. Verwendet werden Ihre
 
 ### Details und Grenzen {#talk-details}
 
-- In einem Thread erfordert das Diktat **System** auf dem Smartphone Android 13 oder neuer.
+- In einem Thread erfordert das Diktat **System** auf dem Smartphone Android 13 oder neuer und funktioniert nicht im Browser.
 - Mit **Windows-Diktat** tippt Windows Ihre Worte in das Antwortfeld: Drücken Sie Enter, um sie zu senden. Verwenden Sie Kopfhörer, sonst wird vielleicht auch Ihr Lautsprecher mitgeschrieben. Solange das Feld ungesendeten Text enthält, wird nichts Neues vorgelesen.
 - **Esc** verwirft noch nicht gesendete Worte und beendet dann das Vorlesen.
 

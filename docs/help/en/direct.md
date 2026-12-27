@@ -32,7 +32,7 @@ No voice assistant sits between you and the agent. This uses your [dictation eng
 
 ### Details and limits {#talk-details}
 
-- In a thread, **System** dictation needs Android 13 or later on a phone.
+- In a thread, **System** dictation needs Android 13 or later on a phone, and does not work in a browser.
 - With **Windows dictation**, Windows types your words into the reply field: press Enter to send them. Use headphones, or your loudspeaker may be typed too. Nothing new is read while the field holds unsent text.
 - **Esc** drops words not sent yet, then stops the reading.
 

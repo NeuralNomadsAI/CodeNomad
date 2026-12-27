@@ -121,7 +121,6 @@ impl Speech {
         self.owner = None;
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
     fn stop_test_for_engine_change(&mut self, engine: device::DeviceEngine) -> bool {
         if !self.device.can_select(engine) {
             return false;
@@ -130,7 +129,6 @@ impl Speech {
         true
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn select_device_engine(&mut self, engine: device::DeviceEngine, wake: &Waker) {
         if self.stop_test_for_engine_change(engine) {
             self.device.select(engine, wake);
@@ -275,7 +273,6 @@ impl Speech {
             }
             match self.device_follows_save.take() {
                 Some(Card::Playback) => crate::platform::speech::system_voice::choose(false),
-                #[cfg(not(target_arch = "wasm32"))]
                 Some(Card::Dictation) => {
                     self.select_device_engine(device::DeviceEngine::Api, wake);
                 }

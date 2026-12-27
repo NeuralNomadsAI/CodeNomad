@@ -1,6 +1,6 @@
 # Dictado, reproducción y conversación de voz
 
-Habla en lugar de escribir, escucha las respuestas en voz alta o conversa con un asistente de voz. Sin clave API, las aplicaciones de escritorio y móviles pueden leer en voz alta con la voz del propio dispositivo y, en Windows y Android, dictar con su reconocimiento de voz. Para hablar con un agente en un hilo o en una llamada, consulta [Directo](direct.md#talk).
+Habla en lugar de escribir, escucha las respuestas en voz alta o conversa con un asistente de voz. Sin clave API, las aplicaciones de escritorio y móviles pueden leer en voz alta con la voz del propio dispositivo y, en Windows y Android, dictar con su reconocimiento de voz. Algunos navegadores también pueden dictar. Para hablar con un agente en un hilo o en una llamada, consulta [Directo](direct.md#talk).
 
 ## Configurar la voz {#configure}
 
@@ -40,12 +40,12 @@ Pulsa **Esc** para cancelar. Cambiar de conversación o salir de la ventana tamb
 
 - **Entrada de voz del prompt**, en **Configuración → Voz** (activada de forma predeterminada), controla si se ofrece el dictado.
 - Si editas el borrador mientras se están escribiendo las palabras, elige **Insertar la transcripción** o **Descartar la transcripción**.
-- Con Hex o con el reconocimiento de voz propio de un teléfono, las últimas palabras aparecen sobre el campo de mensaje mientras hablas.
+- Con Hex o con el reconocimiento de voz de un teléfono o de un navegador, las últimas palabras aparecen sobre el campo de mensaje mientras hablas.
 - Una grabación se detiene a los 120 segundos, o a los 49 segundos aproximadamente cuando se usa un proveedor de voz en las aplicaciones de escritorio o móviles.
 
 ### Elegir un motor en este dispositivo {#desktop-dictation}
 
-En **Configuración → Voz → Dictado** de la aplicación de escritorio o de Android, elige quién escribe tus palabras. Hasta que elijas, se usa el proveedor del servidor, o el dictado propio del dispositivo si no hay ninguno.
+En **Configuración → Voz → Dictado** de la aplicación de escritorio o de Android, o en un navegador con reconocimiento de voz, elige quién escribe tus palabras. Hasta que elijas, se usa el proveedor del servidor, o el dictado propio del dispositivo o del navegador si no hay ninguno.
 
 | Motor | Adónde va tu voz |
 | --- | --- |
@@ -53,10 +53,11 @@ En **Configuración → Voz → Dictado** de la aplicación de escritorio o de A
 | **Hex (local)**, en equipos | Se queda en este equipo. |
 | **Dictado de Windows** | Al [reconocimiento de voz en línea de Microsoft](https://support.microsoft.com/windows/use-voice-typing-to-talk-instead-of-type-on-your-pc-fec94565-c4bd-329d-e59a-af033fa5689f). |
 | **Sistema**, en Android 12 o posterior con reconocimiento en el dispositivo | Se queda en el teléfono. |
+| **Sistema**, en un navegador con reconocimiento de voz | Al servicio de voz del navegador o del sistema. |
 
 En las aplicaciones de escritorio y móviles, OpenAI puede mostrar tus palabras mientras hablas: en **Configuración → Proveedores**, escribe `gpt-live-transcribe` como **Modelo de transcripción**. Cada minuto cuesta más que con `gpt-transcribe`, y tu voz se envía mientras hablas, aunque luego canceles.
 
-Un navegador usa el proveedor del servidor.
+**Sistema** necesita un navegador con reconocimiento de voz (`SpeechRecognition`), como Chrome, Edge o Safari. Firefox no lo tiene: usa el proveedor del servidor.
 
 Hex funciona sin conexión. Elige **Activar Hex** tras comprobar el tamaño de descarga indicado. Puedes cancelar la activación y reanudarla.
 
@@ -64,7 +65,7 @@ Hex funciona sin conexión. Elige **Activar Hex** tras comprobar el tamaño de d
 
 - Hex necesita Windows (x64 o arm64), macOS 15 o posterior en Apple silicon, o Linux (x64 o arm64) con glibc 2.36 o posterior, como Ubuntu 24.04. Detecta [el idioma que hablas](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3), sea cual sea el idioma de la aplicación, y permanece cargado durante tres minutos.
 - **Dictado de Windows**: haz clic una vez en el micrófono. Windows muestra su propia barra y se encarga de parar y del idioma.
-- **Sistema** escucha en el idioma de la aplicación o en el del teléfono. Si falta el idioma, se pide a Android 13 o posterior que lo descargue; vuelve a intentarlo cuando esté instalado.
+- **Sistema** escucha en el idioma de la aplicación o en el del teléfono o el navegador. Si falta el idioma en un teléfono, se pide a Android 13 o posterior que lo descargue; vuelve a intentarlo cuando esté instalado.
 - Si tu motor guardado no está disponible, elige otro.
 
 ## Escuchar los mensajes {#playback}
