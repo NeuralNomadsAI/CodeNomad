@@ -200,13 +200,10 @@ impl PlatformHost {
     }
 
     pub(super) fn poll_popups(&mut self) {
-        let direct_web = self.document.site.is_none()
-            && matches!(self.active_key(), Some((ViewKind::WebPreview, _)));
         let Some(mut added) = self.webview().map(EmbeddedWebView::take_popups) else {
             return;
         };
-        if !direct_web {
-            drop(added);
+        if !matches!(self.active_key(), Some((ViewKind::WebPreview, _))) {
             self.popups.clear();
             return;
         }
@@ -266,9 +263,9 @@ impl PlatformHost {
 
     /// Names the site the view's proxied preview stands for.
     pub(super) fn set_site(&mut self, site: Option<bridge::Site>) {
-        self.document.site = site;
-        if self.document.site.is_some() {
+        if self.document.site != site {
             self.popups.clear();
+            self.document.site = site;
         }
     }
 

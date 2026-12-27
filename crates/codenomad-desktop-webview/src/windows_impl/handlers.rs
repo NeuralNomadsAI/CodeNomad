@@ -195,9 +195,6 @@ pub(super) fn install_handlers(inner: &Rc<RefCell<Inner>>, webview: &ICoreWebVie
             let mut raw = PWSTR::null();
             unsafe { args.Uri(&mut raw)? };
             let uri = take_pwstr(raw);
-            // Since Edge 98 the chrome flags encode Chromium's popup vs tab decision.
-            let mut toolbar = windows_core::BOOL(1);
-            unsafe { args.WindowFeatures()?.ShouldDisplayToolbar(&mut toolbar)? };
             let Ok(view) = inner.try_borrow() else {
                 return Ok(());
             };
@@ -207,12 +204,11 @@ pub(super) fn install_handlers(inner: &Rc<RefCell<Inner>>, webview: &ICoreWebVie
             {
                 return Ok(());
             }
-            let popup = !toolbar.as_bool()
-                && view.kind == ViewKind::WebPreview
-                && !view.restricted
-                && view.allowed_sidecar_scope.is_none();
+            let preview = view.site_popups();
             drop(view);
-            if popup {
+            if preview {
+                // This event has no request method or body. Navigating to the
+                // URL here would turn a form POST into a second, empty GET.
                 super::popup::requested(&inner, args);
             } else {
                 let target = CoTaskMemPWSTR::from(uri.as_str());

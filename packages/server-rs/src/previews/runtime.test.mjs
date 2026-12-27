@@ -23,6 +23,17 @@ test.each(["https://preview.test", "https://preview.test:8443"])("absolute and r
     expect(await requestUrl("api")).toBe(`${url}api`)
     expect(await requestUrl("/api")).toBe(`${url}api`)
     expect(await requestUrl("http://localhost:3000/api")).toBe(`${url}api`)
+    const link = await page.evaluate(() => {
+      document.body.innerHTML = '<base href="/docs/"><a target="_blank" href="/chapter">Chapter</a>'
+      const a = document.querySelector("a")
+      a.onclick = event => event.preventDefault()
+      a.click()
+      return a.href
+    })
+    expect(link).toBe(`${url}chapter`)
+    const navigation = page.waitForRequest(req => req.isNavigationRequest(), { timeout: 3000 })
+    await page.evaluate(() => { window.open("next?test=1", "_self") })
+    expect((await navigation).url()).toBe(`${url}docs/next?test=1`)
   } finally {
     await browser.close()
   }

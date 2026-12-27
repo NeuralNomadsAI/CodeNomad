@@ -207,12 +207,14 @@ pub(super) fn start_environment(
     initial_mobile: Option<[u32; 2]>,
 ) -> Result<PlatformWebView, WebViewError> {
     let parent = HWND(parent_hwnd as *mut c_void);
+    super::focus::watch(parent);
     let user_data = storage_directory.to_string_lossy().into_owned();
     let user_data_wide = CoTaskMemPWSTR::from(user_data.as_str());
     let env_options: ICoreWebView2EnvironmentOptions = env::build_environment_options().into();
-    let in_private = inner
+    let (in_private, site_popups) = inner
         .try_borrow()
-        .is_ok_and(|g| g.kind == ViewKind::OfflineHtml);
+        .map(|g| (g.kind == ViewKind::OfflineHtml, g.site_popups()))
+        .map_err(|_| WebViewError::RuntimeInitFailed)?;
 
     let env_inner = Rc::clone(&inner);
     let env_disposed = Rc::clone(&disposed);
@@ -255,6 +257,11 @@ pub(super) fn start_environment(
                     Ok(())
                 },
             ));
+            let ctrl_handler = if site_popups {
+                super::tab::with_links(ctrl_handler)
+            } else {
+                ctrl_handler
+            };
 
             // SAFETY: `env` is a live WebView2 environment and `parent` is the owning Rune HWND;
             // no RefCell borrow is held across the COM call.

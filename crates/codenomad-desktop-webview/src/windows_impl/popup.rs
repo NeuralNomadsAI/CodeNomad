@@ -1,4 +1,4 @@
-//! Win32 floating host windows for direct WebView2 site popups and agent-opened child views.
+//! Win32 floating host windows for WebView2 site popups and agent-opened child views.
 use super::{Inner, PlatformWebView, lifecycle, mobile};
 use crate::{Bounds, PendingOps, ViewKind, Wake, WebViewError, extract_origin};
 use std::{
@@ -330,13 +330,14 @@ fn new_popup_inner(
     environment: ICoreWebView2Environment,
     owner_hwnd: isize,
     origin: Option<String>,
+    restricted: bool,
     pending: PendingOps,
     disposed: Rc<Cell<bool>>,
     wake: Wake,
 ) -> Rc<RefCell<Inner>> {
     Rc::new(RefCell::new(Inner {
         kind: ViewKind::WebPreview,
-        restricted: false,
+        restricted,
         disposed,
         allow_next_offline_load: false,
         controller: None,
@@ -364,18 +365,21 @@ pub(super) fn requested(
     parent_inner: &Rc<RefCell<Inner>>,
     args: ICoreWebView2NewWindowRequestedEventArgs,
 ) {
-    let Some((env, owner_hwnd, wake, origin)) = parent_inner.try_borrow().ok().and_then(|g| {
-        if g.is_disposed()
-            || g.kind != ViewKind::WebPreview
-            || g.restricted
-            || g.allowed_sidecar_scope.is_some()
-            || g.popups.len() >= MAX_QUEUED_POPUPS
-        {
-            return None;
-        }
-        let env = g.environment.clone()?;
-        Some((env, g.owner_hwnd, g.wake.clone(), g.current_origin.clone()))
-    }) else {
+    let Some((env, owner_hwnd, wake, origin, restricted)) =
+        parent_inner.try_borrow().ok().and_then(|g| {
+            if g.is_disposed() || !g.site_popups() || g.popups.len() >= MAX_QUEUED_POPUPS {
+                return None;
+            }
+            let env = g.environment.clone()?;
+            Some((
+                env,
+                g.owner_hwnd,
+                g.wake.clone(),
+                g.current_origin.clone(),
+                g.restricted,
+            ))
+        })
+    else {
         return;
     };
 
@@ -417,6 +421,7 @@ pub(super) fn requested(
         env.clone(),
         owner_hwnd,
         origin,
+        restricted,
         PendingOps::default(),
         Rc::clone(&child_disposed),
         wake.clone(),
@@ -482,7 +487,11 @@ pub(super) fn requested(
             };
             install_popup_hooks(&child_webview, &cb_window);
             // SAFETY: `cb_args`, `child_webview`, and `cb_deferral` are live STA COM pointers.
-            let _ = unsafe { cb_args.SetNewWindow(&child_webview) };
+            if unsafe { cb_args.SetNewWindow(&child_webview) }.is_err() {
+                cb_window.close();
+                let _ = unsafe { cb_deferral.Complete() };
+                return Ok(());
+            }
             let _ = unsafe { cb_args.SetHandled(true) };
             let _ = unsafe { cb_deferral.Complete() };
 
@@ -509,6 +518,7 @@ pub(super) fn requested(
             Ok(())
         }));
 
+    let handler = super::tab::with_links(handler);
     // SAFETY: `env` and `popup_hwnd` are live on the UI STA thread; no RefCell borrow held.
     if unsafe { env.CreateCoreWebView2Controller(popup_hwnd, &handler) }.is_err() {
         window.close();
@@ -526,11 +536,7 @@ pub(super) fn open(
         .try_borrow()
         .ok()
         .and_then(|g| {
-            if g.is_disposed()
-                || g.kind != ViewKind::WebPreview
-                || g.restricted
-                || g.allowed_sidecar_scope.is_some()
-            {
+            if g.is_disposed() || g.restricted || !g.site_popups() {
                 return None;
             }
             let env = g.environment.clone()?;
@@ -545,6 +551,7 @@ pub(super) fn open(
         env.clone(),
         owner_hwnd,
         extract_origin(url),
+        false,
         pending,
         Rc::clone(&child_disposed),
         wake.clone(),
@@ -587,6 +594,7 @@ pub(super) fn open(
             }
             Ok(())
         }));
+    let handler = super::tab::with_links(handler);
     // SAFETY: `env` and `popup_hwnd` are live on the UI STA thread; no RefCell borrow held.
     if unsafe { env.CreateCoreWebView2Controller(popup_hwnd, &handler) }.is_err() {
         window.close();

@@ -52,7 +52,7 @@ Pide a un agente que pruebe tu aplicación, por ejemplo: «Abre http://localhost
 
 - Un adjunto sale del equipo que ejecuta OpenCode: hasta 8 archivos y 5 MiB en total, con permiso para leerlos.
 - Si Windows rechaza una acción en una vista previa oculta, muéstrala y vuelve a pedirlo.
-- En el escritorio, las ventanas emergentes de un sitio y las páginas adicionales que abre un agente tienen sus propias ventanas, hasta ocho por conversación. Las vistas previas remotas y los SideCars se quedan en una sola vista.
+- En el escritorio, las ventanas emergentes de un sitio y las páginas adicionales que abre un agente tienen sus propias ventanas, hasta ocho por conversación. En Windows, los sitios también pueden abrir una ventana de inicio de sesión en una vista previa remota. El agente permanece en la página principal. Los SideCars mantienen una sola vista.
 - Un agente usa la vista previa de la pestaña desde la que enviaste tu último mensaje. Si no, prefiere la que tienes delante, después la que ya usa y, por último, la del equipo que ejecuta CodeNomad.
 
 ## Registrar un SideCar {#register-sidecar}

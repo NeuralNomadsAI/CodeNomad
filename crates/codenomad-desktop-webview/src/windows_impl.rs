@@ -7,6 +7,7 @@ mod cdp;
 mod comment;
 mod diagnostics;
 mod env;
+mod focus;
 mod handlers;
 mod lifecycle;
 mod mobile;
@@ -14,6 +15,7 @@ mod page;
 mod popup;
 #[cfg(test)]
 mod reparent_test;
+mod tab;
 #[cfg(test)]
 mod tests;
 
@@ -72,6 +74,10 @@ struct Inner {
 impl Inner {
     fn is_disposed(&self) -> bool {
         self.disposed.get()
+    }
+
+    fn site_popups(&self) -> bool {
+        self.kind == ViewKind::WebPreview && self.allowed_sidecar_scope.is_none()
     }
 
     fn push_event(&mut self, event: WebViewEvent) {
@@ -335,6 +341,7 @@ impl PlatformWebView {
             inner.owner_hwnd = handle;
             inner.last_bounds = None;
         }
+        focus::watch(hwnd);
         Ok(())
     }
 
@@ -462,12 +469,9 @@ impl PlatformWebView {
     }
 
     pub(crate) fn supports_popups(&self) -> bool {
-        self.inner.try_borrow().is_ok_and(|g| {
-            !g.is_disposed()
-                && g.kind == ViewKind::WebPreview
-                && !g.restricted
-                && g.allowed_sidecar_scope.is_none()
-        })
+        self.inner
+            .try_borrow()
+            .is_ok_and(|g| !g.is_disposed() && !g.restricted && g.site_popups())
     }
 
     pub(crate) fn open_popup(&self, url: &str, focus: bool) -> Result<Self, WebViewError> {

@@ -13,18 +13,22 @@ struct Parent(HWND);
 
 impl Parent {
     fn new() -> Self {
-        // Two unshown top-level windows with a system-provided window class on this STA.
+        Self::create(None)
+    }
+
+    fn create(parent: Option<HWND>) -> Self {
+        // SAFETY: unshown windows with a system-provided window class on this thread.
         Self(unsafe {
             CreateWindowExW(
                 Default::default(),
                 w!("STATIC"),
                 w!(""),
-                WS_POPUP,
+                if parent.is_some() { WS_CHILD } else { WS_POPUP },
                 0,
                 0,
                 800,
                 600,
-                None,
+                parent,
                 None,
                 None,
                 None,
@@ -35,6 +39,24 @@ impl Parent {
 
     fn handle(&self) -> ParentWindow {
         ParentWindow::Win32(self.0.0 as isize)
+    }
+}
+
+#[test]
+fn a_press_in_the_host_reclaims_keyboard_focus_but_hover_does_not() {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetFocus, SetFocus};
+    let host = Parent::new();
+    let child = Parent::create(Some(host.0));
+    focus::watch(host.0);
+    // SAFETY: both handles are live on this thread, and these messages take scalar arguments.
+    unsafe {
+        for press in [WM_LBUTTONDOWN, WM_POINTERDOWN] {
+            let _ = SetFocus(Some(child.0));
+            let _ = SendMessageW(host.0, WM_MOUSEMOVE, None, None);
+            assert_eq!(GetFocus(), child.0);
+            let _ = SendMessageW(host.0, press, None, None);
+            assert_eq!(GetFocus(), host.0);
+        }
     }
 }
 

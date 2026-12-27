@@ -18,6 +18,40 @@ function domTest(name: string, run: (page: Page) => Promise<void>) {
   })
 }
 
+domTest("preview links stay in place while a sign-in POST can reply to its opener", async page => {
+  const context = page.context()
+  context.setDefaultTimeout(5000)
+  await context.addInitScript({ content: readFileSync(new URL("../src/windows_impl/tab.js", import.meta.url), "utf8") })
+  const requests: string[] = []
+  await context.route("**/*", route => {
+    const request = route.request()
+    if (request.resourceType() !== "document") return route.abort()
+    const path = new URL(request.url()).pathname
+    requests.push(`${request.method()} ${path} ${request.postData() ?? ""}`.trim())
+    return route.fulfill({ contentType: "text/html", body: path === "/return"
+      ? `<script>opener.postMessage("ok", "https://preview.test"); window.close()</script>`
+      : `<input value="draft"><a href="/link" target="_blank">Link</a>
+         <button onclick="window.open('/tab', '_blank')">Tab</button>
+         <button onclick="window.open(new window.URL('/private', location.href), '_blank', 'noopener,noreferrer')">Private</button>
+         <form method="post" target="_blank" rel="opener" action="https://login.test/return">
+           <input type="hidden" name="proof" value="fixture"><button>Sign in</button>
+         </form><script>onmessage = e => { if (e.origin === "https://login.test") document.title = e.data }</script>` })
+  })
+  await page.goto("https://preview.test/")
+  await page.getByText("Link").click()
+  await page.waitForURL("https://preview.test/link")
+  await page.getByText("Tab").click()
+  await page.waitForURL("https://preview.test/tab")
+  await page.getByText("Private").click()
+  await page.waitForURL("https://preview.test/private")
+  await page.getByRole("textbox").fill("unfinished")
+  await page.getByText("Sign in").click()
+  await page.waitForFunction(() => document.title === "ok")
+  assert.equal(page.url(), "https://preview.test/private")
+  assert.equal(await page.getByRole("textbox").inputValue(), "unfinished")
+  assert.deepEqual(requests, ["GET /", "GET /link", "GET /tab", "GET /private", "POST /return proof=fixture"])
+})
+
 for (const engine of ["cdp", "webkit"] as const) {
   domTest(`${engine}: exact-value selection refuses an option repurposed during focus`, async page => {
     for (const change of [false, true]) {

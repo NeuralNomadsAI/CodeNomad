@@ -60,7 +60,7 @@ if(expires<=Date.now())cookieJar.delete(name);else cookieJar.set(name,{value:coo
 }
 })();(function(base,targetOrigin){
 const targetHost=new URL(targetOrigin).host;
-function rewrite(value,websocket){try{const url=new URL(String(value),location.href);if(url.host===location.host||url.host===targetHost){url.protocol=location.protocol;url.hostname=location.hostname;url.port=location.port;if(url.pathname!==base&&!url.pathname.startsWith(base+"/"))url.pathname=base+(url.pathname.startsWith("/")?"":"/")+url.pathname}if(websocket&&url.protocol==="http:")url.protocol="ws:";else if(websocket&&url.protocol==="https:")url.protocol="wss:";return url.href}catch{return value}}
+function rewrite(value,websocket,relativeTo=location.href){try{const url=new URL(String(value),relativeTo);if(url.host===location.host||url.host===targetHost){url.protocol=location.protocol;url.hostname=location.hostname;url.port=location.port;if(url.pathname!==base&&!url.pathname.startsWith(base+"/"))url.pathname=base+(url.pathname.startsWith("/")?"":"/")+url.pathname}if(websocket&&url.protocol==="http:")url.protocol="ws:";else if(websocket&&url.protocol==="https:")url.protocol="wss:";return url.href}catch{return value}}
 function pagePath(){const path=location.pathname;if(path!==base&&!path.startsWith(base+"/"))return null;return (path.slice(base.length)||"/")+location.search+location.hash}
 const runeFrame=parent!==top&&parent.parent===top;
 const witness=()=>Array.from(crypto.getRandomValues(new Uint32Array(2)),n=>n.toString(16).padStart(8,"0")).join("");
@@ -86,6 +86,12 @@ const nativeFetch=window.fetch;
 window.fetch=function(input,init){if(typeof input==="string"||input instanceof URL)input=rewrite(input);else if(input instanceof Request)input=new Request(rewrite(input.url),input);return nativeFetch.call(this,input,init)};
 const nativeOpen=XMLHttpRequest.prototype.open;
 XMLHttpRequest.prototype.open=function(method,url){arguments[1]=rewrite(url);return nativeOpen.apply(this,arguments)};
+// Keep a site's window.open("/path") under the same preview prefix as its links.
+window.open=new Proxy(window.open,{apply(open,receiver,args){
+  const url=args[0];
+  if((typeof url==="string"&&url.trim())||url instanceof URL)args[0]=rewrite(url,false,document.baseURI);
+  return Reflect.apply(open,receiver,args)
+}});
 const NativeWebSocket=window.WebSocket;
 function PreviewWebSocket(url,protocols){return protocols===undefined?new NativeWebSocket(rewrite(url,true)):new NativeWebSocket(rewrite(url,true),protocols)}
 PreviewWebSocket.prototype=NativeWebSocket.prototype;Object.setPrototypeOf(PreviewWebSocket,NativeWebSocket);window.WebSocket=PreviewWebSocket;
@@ -112,6 +118,6 @@ function send(kind,element){parent.postMessage({type:"codenomad-preview-comment"
 addEventListener("message",function(event){const data=event.data,host=runeFrame&&event.source===parent.parent&&data?.base===base;if(data?.type==="codenomad-preview-comment-mode"&&(event.source===parent||host))comments=Boolean(data.enabled);if(host&&data.type==="codenomad-preview-history-step"&&(data.delta===-1||data.delta===1))go(data.delta)});
 addEventListener("mousemove",function(event){if(!comments||!(event.target instanceof Element)||event.target===last)return;last=event.target;send("hover",last)},true);
 addEventListener("mouseleave",function(){if(comments)send("leave")},true);
-addEventListener("click",function(event){if(!(event.target instanceof Element))return;if(comments){event.preventDefault();event.stopPropagation();send("select",event.target);return}const anchor=event.target.closest("a[href]");if(!anchor||(anchor.target&&anchor.target.toLowerCase()!=="_self")||event.button!==0||event.ctrlKey||event.metaKey||event.shiftKey||event.altKey||anchor.hasAttribute("download"))return;willVisit(event);const next=rewrite(anchor.href);if(next!==anchor.href)anchor.href=next},true);
+addEventListener("click",function(event){if(!(event.target instanceof Element))return;if(comments){event.preventDefault();event.stopPropagation();send("select",event.target);return}const anchor=event.target.closest("a[href]");if(!anchor||event.button!==0||event.ctrlKey||event.metaKey||event.shiftKey||event.altKey||anchor.hasAttribute("download"))return;if(!anchor.target||anchor.target.toLowerCase()==="_self")willVisit(event);const next=rewrite(anchor.href);if(next!==anchor.href)anchor.href=next},true);
 addEventListener("submit",function(event){const form=event.target;if(!(form instanceof HTMLFormElement))return;willVisit(event);const next=rewrite(form.action);if(next!==form.action)form.action=next},true);
 })("__CN_PREVIEW_BASE__","__CN_PREVIEW_ORIGIN__");</script>
