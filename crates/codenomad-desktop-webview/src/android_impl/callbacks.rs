@@ -68,7 +68,7 @@ pub extern "system" fn Java_ai_neuralnomads_codenomad_rune_WebViewHost_nativeAtt
             env,
             cls_ref,
             c"open",
-            c"(JLjava/lang/String;ZLjava/lang/String;Ljava/lang/String;[Ljava/lang/String;)V",
+            c"(JLjava/lang/String;ZZLjava/lang/String;Ljava/lang/String;[Ljava/lang/String;)V",
         ) else {
             return;
         };

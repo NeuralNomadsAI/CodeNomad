@@ -37,6 +37,7 @@ In der Desktop-App erkennt die Seite bei den mobilen Größen außerdem ein Smar
 
 - Bei einem Projekt auf einem anderen Server meint `localhost` diesen Server. Service Worker sind dort deaktiviert.
 - Auf dem Computer sowie unter Android, iPhone und iPad laden öffentliche Websites direkt auf Ihrem Gerät. Beim Wechsel zu einer anderen Website zeigt die Adressleiste die neue Adresse an.
+- Unter Android, iPhone und iPad öffnet sich das Anmeldefenster einer Website im Vollbild, jeweils nur eines, und kann der Seite antworten. Schließen Sie es, um zurückzukehren. Gewöhnliche Links für einen neuen Tab bleiben in der Vorschau.
 - In der Desktop-App teilen sich die Vorschauen Anmeldungen und Website-Speicher über Projekte und Unterhaltungen hinweg. Wenn Sie sich in einer Vorschau von einer Website abmelden, sind Sie auch in den anderen abgemeldet.
 - Auf einem anderen Gerät öffnet die Vorschau-Schaltfläche die Seite, die die CodeNomad-App auf dem Computer des Servers für diese Unterhaltung anzeigt, falls es eine gibt. Die Seite wird getrennt geladen: Was Sie auf einer Seite eingeben, erscheint nicht auf der anderen, und Anmeldungen kommen nicht mit.
 - Adressen mit Benutzername oder Passwort werden abgelehnt. Kamera, Mikrofon, Standort und Benachrichtigungen sind blockiert. Downloads am Desktop landen in Ihrem Downloads-Ordner, ohne Dateien zu überschreiben.

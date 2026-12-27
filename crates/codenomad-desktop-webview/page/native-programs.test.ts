@@ -69,7 +69,7 @@ for (const engine of [chromium, webkit]) {
 domTest("preview links stay in place while a sign-in POST can reply to its opener", async page => {
   const context = page.context()
   context.setDefaultTimeout(5000)
-  await context.addInitScript({ content: readFileSync(new URL("../src/windows_impl/tab.js", import.meta.url), "utf8") })
+  await context.addInitScript({ content: readFileSync(new URL("../src/page_js/tab.js", import.meta.url), "utf8") })
   const requests: string[] = []
   await context.route("**/*", route => {
     const request = route.request()

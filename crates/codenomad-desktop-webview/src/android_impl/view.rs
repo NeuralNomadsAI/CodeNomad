@@ -2,7 +2,9 @@ use super::{
     ACTIVE, ActiveView, HOST, JniHost, callbacks::keep_jni_symbols, jni::build_cookie_array,
     jni_clear_exception, new_jstring, with_host_call,
 };
-use crate::{Bounds, CreateConfig, ParentWindow, Wake, WebViewError, WebViewEvent, extract_origin};
+use crate::{
+    Bounds, CreateConfig, ParentWindow, ViewKind, Wake, WebViewError, WebViewEvent, extract_origin,
+};
 use jni_sys::{JNI_FALSE, JNI_TRUE, jint, jlong, jmethodID, jvalue};
 use std::{
     collections::VecDeque,
@@ -85,6 +87,13 @@ impl PlatformWebView {
                     jvalue { l: url_str.raw() },
                     jvalue {
                         z: if config.restricted {
+                            JNI_TRUE
+                        } else {
+                            JNI_FALSE
+                        },
+                    },
+                    jvalue {
+                        z: if config.kind == ViewKind::SideCar {
                             JNI_TRUE
                         } else {
                             JNI_FALSE
