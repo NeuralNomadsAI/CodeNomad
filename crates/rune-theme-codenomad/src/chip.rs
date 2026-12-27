@@ -96,13 +96,18 @@ impl ChipTone {
                 t.color("text-secondary"),
                 Some(t.color("border-base")),
             ),
+            Self::Working => (
+                t.color("session-status-working-bg"),
+                t.color("session-status-working-fg"),
+                None,
+            ),
             Self::Compacting => (
                 t.color("session-status-compacting-bg"),
                 t.color("session-status-compacting-fg"),
                 None,
             ),
             Self::Success => (t.color("status-ready-bg"), t.color("status-ready-fg"), None),
-            Self::Working | Self::Warning => (
+            Self::Warning => (
                 t.color("status-starting-bg"),
                 t.color("status-starting-fg"),
                 None,

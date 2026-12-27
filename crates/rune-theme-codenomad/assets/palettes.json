@@ -16,7 +16,8 @@
       "status-error": "#C62828",
       "message-user-border": "#24688B",
       "message-assistant-border": "#93466F",
-      "session-status-compacting-fg": "#67529B"
+      "session-status-compacting-fg": "#67529B",
+      "session-status-working-fg": "#B45309"
     }
   },
   {
@@ -36,7 +37,8 @@
       "status-error": "#F44336",
       "message-user-border": "#2196F3",
       "message-assistant-border": "#D96906",
-      "session-status-compacting-fg": "#C084FC"
+      "session-status-compacting-fg": "#C084FC",
+      "session-status-working-fg": "#FACC15"
     }
   },
   {
@@ -56,7 +58,8 @@
       "status-error": "#AC4547",
       "message-user-border": "#24688B",
       "message-assistant-border": "#93466F",
-      "session-status-compacting-fg": "#A07AFF"
+      "session-status-compacting-fg": "#A07AFF",
+      "session-status-working-fg": "#B45309"
     }
   },
   {
@@ -76,7 +79,8 @@
       "status-error": "#E8987D",
       "message-user-border": "#79BCE0",
       "message-assistant-border": "#D89DBD",
-      "session-status-compacting-fg": "#AC9DDD"
+      "session-status-compacting-fg": "#AC9DDD",
+      "session-status-working-fg": "#FACC15"
     }
   },
   {
@@ -96,7 +100,8 @@
       "status-error": "#AB4849",
       "message-user-border": "#24688B",
       "message-assistant-border": "#93466F",
-      "session-status-compacting-fg": "#67529B"
+      "session-status-compacting-fg": "#67529B",
+      "session-status-working-fg": "#B45309"
     }
   },
   {
@@ -116,7 +121,8 @@
       "status-error": "#E58D8A",
       "message-user-border": "#79BCE0",
       "message-assistant-border": "#D89DBD",
-      "session-status-compacting-fg": "#AC9DDD"
+      "session-status-compacting-fg": "#AC9DDD",
+      "session-status-working-fg": "#FACC15"
     }
   },
   {
@@ -136,7 +142,8 @@
       "status-error": "#A33D36",
       "message-user-border": "#24688B",
       "message-assistant-border": "#93466F",
-      "session-status-compacting-fg": "#67529B"
+      "session-status-compacting-fg": "#67529B",
+      "session-status-working-fg": "#B45309"
     }
   },
   {
@@ -156,7 +163,8 @@
       "status-error": "#E39380",
       "message-user-border": "#79BCE0",
       "message-assistant-border": "#D89DBD",
-      "session-status-compacting-fg": "#AA91FD"
+      "session-status-compacting-fg": "#AA91FD",
+      "session-status-working-fg": "#FACC15"
     }
   },
   {
@@ -176,7 +184,8 @@
       "status-error": "#AF4740",
       "message-user-border": "#24688B",
       "message-assistant-border": "#93466F",
-      "session-status-compacting-fg": "#67529B"
+      "session-status-compacting-fg": "#67529B",
+      "session-status-working-fg": "#B45309"
     }
   },
   {
@@ -196,7 +205,8 @@
       "status-error": "#AD424D",
       "message-user-border": "#24688B",
       "message-assistant-border": "#93466F",
-      "session-status-compacting-fg": "#67529B"
+      "session-status-compacting-fg": "#67529B",
+      "session-status-working-fg": "#B45309"
     }
   },
   {
@@ -216,7 +226,8 @@
       "status-error": "#A9453E",
       "message-user-border": "#24688B",
       "message-assistant-border": "#93466F",
-      "session-status-compacting-fg": "#67529B"
+      "session-status-compacting-fg": "#67529B",
+      "session-status-working-fg": "#B45309"
     }
   },
   {
@@ -236,7 +247,8 @@
       "status-error": "#E8987D",
       "message-user-border": "#79BCE0",
       "message-assistant-border": "#D89DBD",
-      "session-status-compacting-fg": "#AC9DDD"
+      "session-status-compacting-fg": "#AC9DDD",
+      "session-status-working-fg": "#FACC15"
     }
   },
   {
@@ -256,7 +268,8 @@
       "status-error": "#E28181",
       "message-user-border": "#88EEFB",
       "message-assistant-border": "#D89DBD",
-      "session-status-compacting-fg": "#AC9DDD"
+      "session-status-compacting-fg": "#AC9DDD",
+      "session-status-working-fg": "#FACC15"
     }
   },
   {
@@ -276,7 +289,8 @@
       "status-error": "#E28181",
       "message-user-border": "#79BCE0",
       "message-assistant-border": "#D89DBD",
-      "session-status-compacting-fg": "#AC9DDD"
+      "session-status-compacting-fg": "#AC9DDD",
+      "session-status-working-fg": "#FACC15"
     }
   },
   {
@@ -296,7 +310,8 @@
       "status-error": "#DF8580",
       "message-user-border": "#79BCE0",
       "message-assistant-border": "#D89DBD",
-      "session-status-compacting-fg": "#AC9DDD"
+      "session-status-compacting-fg": "#AC9DDD",
+      "session-status-working-fg": "#FACC15"
     }
   },
   {
@@ -316,7 +331,8 @@
       "status-error": "#E28787",
       "message-user-border": "#79BCE0",
       "message-assistant-border": "#D89DBD",
-      "session-status-compacting-fg": "#AC9DDD"
+      "session-status-compacting-fg": "#AC9DDD",
+      "session-status-working-fg": "#FACC15"
     }
   },
   {
@@ -336,7 +352,8 @@
       "status-error": "#DE817A",
       "message-user-border": "#79BCE0",
       "message-assistant-border": "#D89DBD",
-      "session-status-compacting-fg": "#AC9DDD"
+      "session-status-compacting-fg": "#AC9DDD",
+      "session-status-working-fg": "#FACC15"
     }
   }
 ]
