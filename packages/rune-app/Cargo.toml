@@ -93,7 +93,7 @@ rune = { workspace = true, features = ["dbus"] }
 
 [target.'cfg(all(unix, not(target_os = "macos"), not(target_os = "android"), not(target_os = "ios")))'.dependencies]
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
-zbus = "5"
+zbus = { version = "6.9", default-features = false, features = ["proxy", "tokio"] }
 
 [target.'cfg(any(target_os = "windows", target_os = "macos", target_os = "linux", target_os = "android", target_os = "ios"))'.dependencies]
 codenomad-desktop-webview = { path = "../../crates/codenomad-desktop-webview" }
