@@ -1,4 +1,5 @@
-use codenomad_desktop_webview::ParentWindow;
+use super::guest::{op, pointer, until};
+use codenomad_desktop_webview::{Bounds, EmbeddedWebView, PageOp, ParentWindow};
 use gtk::prelude::*;
 
 pub(super) fn pump() {
@@ -9,6 +10,55 @@ pub(super) fn pump() {
         }
     }
     std::thread::sleep(std::time::Duration::from_millis(5));
+}
+
+pub(super) fn exercise_dialog(view: &EmbeddedWebView, check_focus: impl Fn()) {
+    view.set_hidden_rendering(true).unwrap();
+    until("confirmation form", || {
+        (view.title()? == "Ask").then_some(())
+    });
+    let page = op(view, PageOp::Tree, None);
+    let token = page["document"].as_str();
+    assert!(!view.has_script_dialog());
+    let point = |kind| pointer(kind, 55., 130.);
+    op(view, point("mouseMoved"), token);
+    // The press can only finish once someone answers inside the preview.
+    let (tx, rx) = std::sync::mpsc::channel();
+    view.page_op(point("mousePressed"), token, move |r| tx.send(r).unwrap())
+        .unwrap();
+    until("question on press", || {
+        view.has_script_dialog().then_some(())
+    });
+    check_focus();
+    let pane = |width, height| {
+        let area = Bounds::from_logical([27., 33., width, height], 1.).unwrap();
+        view.place_script_dialog(Some(area));
+        pump();
+    };
+    pane(400., 240.);
+    pane(340., 200.);
+    pane(340., 200.);
+    pane(400., 240.);
+    view.place_script_dialog(None);
+    check_focus();
+    assert!(view.has_script_dialog());
+    view.set_hidden_rendering(true).unwrap();
+    pane(400., 240.);
+    let ok = until("dialog action", || {
+        gtk::Window::list_toplevels()
+            .iter()
+            .find_map(|w| w.downcast_ref::<gtk::Window>()?.default_widget())
+    });
+    assert!(ok.activate());
+    until("dialog dismissal", || {
+        (!view.has_script_dialog()).then_some(())
+    });
+    until("press reply", || rx.try_recv().ok()).unwrap();
+    op(view, point("mouseReleased"), token);
+    until("release on original control", || {
+        (view.title()? == "answer:true release:login").then_some(())
+    });
+    check_focus();
 }
 
 pub(super) fn run() {

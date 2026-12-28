@@ -40,7 +40,7 @@ fn serve() -> String {
     url
 }
 
-fn until<T>(what: &str, mut observe: impl FnMut() -> Option<T>) -> T {
+pub(super) fn until<T>(what: &str, mut observe: impl FnMut() -> Option<T>) -> T {
     let start = Instant::now();
     loop {
         pump();
@@ -51,7 +51,7 @@ fn until<T>(what: &str, mut observe: impl FnMut() -> Option<T>) -> T {
     }
 }
 
-fn op(view: &EmbeddedWebView, step: PageOp, token: Option<&str>) -> Value {
+pub(super) fn op(view: &EmbeddedWebView, step: PageOp, token: Option<&str>) -> Value {
     let (send, receive) = mpsc::channel();
     view.page_op(step, token, move |result| send.send(result).unwrap())
         .unwrap();
@@ -107,31 +107,35 @@ fn edit(
     assert_eq!(call("read-value", vec![])["value"], expected);
 }
 
+pub(super) fn pointer(kind: &'static str, x: f64, y: f64) -> PageOp {
+    let moving = kind == "mouseMoved";
+    PageOp::Pointer(PointerEvent {
+        kind,
+        x,
+        y,
+        button: (!moving).then_some("left"),
+        buttons: (!moving).then_some(u32::from(kind == "mousePressed")),
+        click_count: (!moving).then_some(1),
+        modifiers: 0,
+    })
+}
+
 fn click(view: &EmbeddedWebView, token: &str, x: f64, y: f64) {
     for kind in ["mouseMoved", "mousePressed", "mouseReleased"] {
-        let moving = kind == "mouseMoved";
-        let pointer = PointerEvent {
-            kind,
-            x,
-            y,
-            button: (!moving).then_some("left"),
-            buttons: (!moving).then_some(u32::from(kind == "mousePressed")),
-            click_count: (!moving).then_some(1),
-            modifiers: 0,
-        };
-        op(view, PageOp::Pointer(pointer), Some(token));
+        op(view, pointer(kind, x, y), Some(token));
     }
 }
 
 pub(super) fn exercise(parent: ParentWindow, check_focus: impl Fn()) {
     let store = tempfile::tempdir().unwrap();
+    let url = serve();
     let config = CreateConfig {
         parent,
         kind: ViewKind::WebPreview,
         data_store_identifier: StorageIdentity::new("trial-webkit", "webkit-input")
             .identifier("preview"),
         storage_directory: store.path().to_owned(),
-        initial_url: serve(),
+        initial_url: url.clone(),
         initial_mobile: None,
         restricted: false,
         initial_cookies: Vec::new(),
@@ -271,6 +275,11 @@ pub(super) fn exercise(parent: ParentWindow, check_focus: impl Fn()) {
     assert!(!nested.focus_popup());
     check_focus();
     nested.close();
+    #[cfg(target_os = "linux")]
+    {
+        view.navigate(&format!("{url}confirm")).unwrap();
+        super::linux::exercise_dialog(&view, &check_focus);
+    }
     view.close();
     popup.close();
     exercise_relayed(parent, check_focus);

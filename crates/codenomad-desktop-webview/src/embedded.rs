@@ -528,6 +528,17 @@ impl EmbeddedWebView {
         self.inner.reload();
     }
 
+    /// WebKitGTK waits for a reply in the view before it can finish a page operation.
+    #[cfg(target_os = "linux")]
+    pub fn has_script_dialog(&self) -> bool {
+        self.inner.has_script_dialog()
+    }
+
+    #[cfg(target_os = "linux")]
+    pub fn place_script_dialog(&self, pane: Option<Bounds>) {
+        self.inner.place_script_dialog(pane);
+    }
+
     /// Keep polling GLib for related windows and input in a hidden preview.
     #[cfg(target_os = "linux")]
     pub fn needs_background_pump(&self) -> bool {

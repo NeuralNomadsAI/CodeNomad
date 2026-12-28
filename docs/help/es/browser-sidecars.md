@@ -70,6 +70,7 @@ Pide a un agente que pruebe tu aplicación, por ejemplo: «Abre http://localhost
 - Las animaciones de una vista previa oculta pueden detenerse entre las acciones del agente. Mantén la vista previa en pantalla para verlas sin interrupciones. En el móvil o la tableta, cambiar de aplicación también puede pausar la vista previa.
 - En el escritorio, las ventanas emergentes de un sitio y las páginas adicionales que abre un agente tienen sus propias ventanas, hasta ocho por conversación. En un proyecto de otro servidor, esto vale también para los sitios públicos. En las páginas propias de ese servidor, un sitio puede abrir una ventana de inicio de sesión, pero el agente permanece en la página principal. Los SideCars mantienen una sola vista.
 - En el escritorio, una ventana emergente puede responder a una vista previa oculta sin interrumpir lo que escribes. Vuelve a la vista previa para ver las ventanas que sigan abiertas.
+- En Windows y Linux, si un sitio te pide que confirmes una acción del agente, vuelve a esa pestaña para responder en la vista previa.
 - Un agente usa la vista previa de la pestaña desde la que enviaste tu último mensaje. Si no, prefiere la que tienes delante, después la que ya usa y, por último, la del equipo que ejecuta CodeNomad.
 - Puedes pedir una página en otro equipo o teléfono, por ejemplo en tu PC mientras escribes desde el teléfono, o al revés. Ese dispositivo debe tener el proyecto abierto en CodeNomad. La página se abre allí en la vista previa de esta conversación, sin cambiar la conversación en pantalla.
 

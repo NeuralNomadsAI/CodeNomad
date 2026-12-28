@@ -239,6 +239,7 @@ impl PlatformWebView {
                 child_window,
                 gtk_window,
                 hidden_input: Cell::new(false),
+                dialog_clip: RefCell::default(),
             }),
             popup_window: None,
             _web_context: Some(web_context),
@@ -342,16 +343,7 @@ impl PlatformWebView {
             return Ok(());
         }
         // An unmapped GTK view can have a zero viewport and defer scrolling until shown.
-        // The entire child stays to the left of the parent's clip, even on a scaled display.
-        // SAFETY: this display owns the realized child. X11 positions use physical pixels.
-        unsafe {
-            (host.xlib.XMoveWindow)(
-                host.x11_display.cast(),
-                host.child_window,
-                -(Bounds::MAX_EXTENT as i32),
-                0,
-            );
-        }
+        host.move_to(-(Bounds::MAX_EXTENT as i32), 0);
         let focus = window.gets_focus_on_map();
         window.set_focus_on_map(false);
         window.show_all();
@@ -359,23 +351,25 @@ impl PlatformWebView {
         Ok(())
     }
 
-    fn end_hidden_input(&self) {
+    pub(super) fn end_hidden_input(&self) {
         let Some(host) = &self.x11 else { return };
         if !host.hidden_input.take() {
             return;
         }
         host.gtk_window.hide();
+        if host.dialog_clip.take().is_some() {
+            host.gtk_window.shape_combine_region(None);
+        }
         // SAFETY: unmap the GTK-owned child before restoring its physical position.
         unsafe {
             (host.xlib.XUnmapWindow)(host.x11_display.cast(), host.child_window);
-            let (x, y) = self
-                .inner
-                .borrow()
-                .last_bounds
-                .map_or((0, 0), |(b, _, _)| (b.x, b.y));
-            (host.xlib.XMoveWindow)(host.x11_display.cast(), host.child_window, x, y);
-            (host.xlib.XFlush)(host.x11_display.cast());
         }
+        let (x, y) = self
+            .inner
+            .borrow()
+            .last_bounds
+            .map_or((0, 0), |(b, _, _)| (b.x, b.y));
+        host.move_to(x, y);
     }
 
     pub(crate) fn set_visible(&mut self, visible: bool) {
@@ -509,6 +503,7 @@ impl PlatformWebView {
                 child_window,
                 gtk_window,
                 hidden_input: Cell::new(false),
+                dialog_clip: RefCell::default(),
             }),
             popup_window: None,
             _web_context: Some(web_context),
