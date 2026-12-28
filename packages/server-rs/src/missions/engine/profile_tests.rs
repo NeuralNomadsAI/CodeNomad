@@ -253,10 +253,12 @@ impl Env {
     }
 
     fn set_defaults(&self, defaults: Value) {
-        self.app
-            .settings
-            .patch(Kind::Config, "ui", &json!({ "settings": { "missionProfileDefaults": defaults } }))
-            .unwrap();
+        assert!(
+            self.app
+                .settings
+                .patch(Kind::Config, "ui", &json!({ "settings": { "missionProfileDefaults": defaults } }))
+                .is_ok()
+        );
     }
 
     async fn rpc(&self, method: &str, input: Value) -> Result<Value, crate::Error> {
