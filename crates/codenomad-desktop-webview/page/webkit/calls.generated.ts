@@ -148,13 +148,13 @@ export const readCalls = {
   if (field.matches(":disabled")) throw new Error("codenomad:disabled");
   if (field.readOnly) throw new Error("codenomad:readonly");
   if (field instanceof HTMLInputElement && ["checkbox","radio","button","submit","reset","file","image","hidden"].includes(field.type)) throw new Error("codenomad:not-text");
-  field.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" });
   field.focus({ preventScroll: true });
   const active = field.getRootNode().activeElement;
   const editable = !(field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement);
   if (active !== field && !(editable && active instanceof HTMLElement && active.isContentEditable && active.contains(field))) {
     throw new Error("codenomad:unfocusable");
   }
+  field.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" });
   if (field instanceof HTMLInputElement && ["date","time","datetime-local","month","week","range","color"].includes(field.type)) return "value";
   if (editable) {
     const selection = getSelection();

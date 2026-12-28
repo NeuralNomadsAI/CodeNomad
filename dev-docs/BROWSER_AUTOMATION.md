@@ -224,9 +224,10 @@ For `type`, the [page engine](../packages/rune-app/src/preview/native_browser_pa
 scrolls the target into view, resolves a field, prepares its selection and
 passes that field's handle with the text. A label can point to a field
 [outside the visible area](../crates/codenomad-desktop-webview/page/native-programs.test.ts).
-Scroll just enough to reveal the field itself, then
-[focus with `preventScroll`](../crates/codenomad-desktop-webview/page/functions.ts)
+[Focus with `preventScroll`](../crates/codenomad-desktop-webview/page/functions.ts)
 so iOS keeps the adjacent button in view when editing a small field.
+Once the field has focus, scroll just enough to reveal it. A hidden or
+inert field must leave its label in view if focus fails.
 WebView2 uses `Input.insertText`. The [WebKit reader](../crates/codenomad-desktop-webview/page/webkit/read.ts)
 checks the document, live field, focus and editable selection immediately
 before insertion or deletion in the field's own document. A focus change must leave
@@ -271,8 +272,8 @@ WebKit can then draw without taking the keyboard. Leave the window hidden
 so the snapshot comes from the document. Move the guest up to the top
 of the drawing window's safe area if it starts lower. WebKit uses the
 window intersection to reveal a focused field and the keyboard's position
-for fixed content. Restore the original frame before reattaching the
-same view just above the app, below any sheet.
+for fixed content. Keep the drawing window until the app root is attached.
+Move the same view just above the app, below any sheet, and restore its frame.
 If UIKit is replacing the scene, a detached view can still supply a
 software snapshot. Animation needs a live scene. During a tab switch,
 move a pending visual command to the drawing window in the same turn.

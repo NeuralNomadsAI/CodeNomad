@@ -133,7 +133,12 @@ for (const engine of [chromium, webkit]) {
     const { session } = await gestures(page)
     const label = (await session.driver.tree()).find(item => item.role === "LabelText")?.node
     assert.ok(label)
-    const result = await performAction(session, { kind: "type", ref: `e${label}`, backendNodeId: label, text: "Saved", clear: true })
+    const fill = () => performAction(session, { kind: "type", ref: `e${label}`, backendNodeId: label, text: "Saved", clear: true })
+    await page.locator("input").evaluate(field => { field.style.visibility = "hidden" })
+    await assert.rejects(fill(), /cannot take focus/)
+    assert.equal(await page.locator("section").evaluate(section => section.scrollTop), 0)
+    await page.locator("input").evaluate(field => { field.style.visibility = "" })
+    const result = await fill()
     assert.equal(result.value, "Saved")
     assert(await page.locator("input").evaluate(field => {
       const box = field.getBoundingClientRect()

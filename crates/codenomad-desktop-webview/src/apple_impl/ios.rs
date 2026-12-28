@@ -119,7 +119,6 @@ impl PlatformWebView {
         if let Some(owner) = view.window() {
             self.parked_parent
                 .replace(Some(objc2::rc::Weak::from_retained(&owner)));
-            view.removeFromSuperview();
         }
         if active {
             let owner = self.parked_parent.borrow().as_ref().and_then(|p| p.load());
@@ -144,17 +143,22 @@ impl PlatformWebView {
                 };
                 let origin = CGPoint::new(frame.origin.x, safe.origin.y.min(frame.origin.y));
                 view.setFrame(CGRect::new(origin, frame.size));
+                // Let UIKit move the view directly, without parking it mid-command.
                 // SAFETY: main-thread UIView and a UIWindow in its original scene.
                 let _: () = unsafe { msg_send![&*window, addSubview: &**view] };
                 self.drawing.replace(Some((window, frame)));
+                return Ok(());
             }
         }
+        view.removeFromSuperview();
         Ok(())
     }
 
     pub(super) fn stop_drawing(&self, view: &WKWebView) {
         if let Some((window, frame)) = self.drawing.take() {
-            view.removeFromSuperview();
+            if view.window().is_some_and(|w| std::ptr::eq(&*w, &*window)) {
+                view.removeFromSuperview();
+            }
             view.setFrame(frame);
             // SAFETY: release this private window's association with the scene.
             let _: () = unsafe { msg_send![&*window, setWindowScene: None::<&AnyObject>] };
@@ -186,12 +190,13 @@ fn attached_root(
 
 /// Use the same live root for placement and coordinate conversion.
 fn placement(
+    host: &PlatformWebView,
     view: &WKWebView,
-    owner: Option<Retained<AnyObject>>,
 ) -> Option<(Retained<AnyObject>, Retained<AnyObject>)> {
     if let Some(pair) = view.window().and_then(attached_root) {
         return Some(pair);
     }
+    let owner = host.parked_parent.borrow().as_ref().and_then(|p| p.load());
     let (window, root) = owner
         .and_then(attached_root)
         .or_else(|| find_window(true))?;
@@ -199,6 +204,8 @@ fn placement(
     let children: Retained<AnyObject> = unsafe { msg_send![&*window, subviews] };
     let anchor = elements(&children).find(|child| contains_view(child, &root))?;
     let _: () = unsafe { msg_send![&*window, insertSubview: view, aboveSubview: &*anchor] };
+    // Keep the drawing window while a sheet prevents reattachment.
+    host.stop_drawing(view);
     Some((window, root))
 }
 
@@ -341,12 +348,12 @@ pub(super) fn dismiss_sheet(sheet: &AnyObject) {
 
 /// Window coordinates of physical `bounds` measured from the top left of Rune's view.
 pub(super) fn frame_for_bounds(
+    host: &PlatformWebView,
     view: &WKWebView,
-    owner: Option<Retained<AnyObject>>,
     bounds: Bounds,
     scale: f64,
 ) -> Option<CGRect> {
-    let (window, rune) = placement(view, owner)?;
+    let (window, rune) = placement(host, view)?;
     let rect = CGRect::new(
         CGPoint::new(f64::from(bounds.x) / scale, f64::from(bounds.y) / scale),
         CGSize::new(

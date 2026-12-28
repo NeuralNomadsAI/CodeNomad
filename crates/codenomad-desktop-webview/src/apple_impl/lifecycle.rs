@@ -329,9 +329,9 @@ impl PlatformWebView {
         if disposed {
             return Ok(());
         }
-        self.stop_drawing(&webview);
         #[cfg(target_os = "macos")]
         let frame = {
+            self.stop_drawing(&webview);
             // SAFETY: `webview` is a live main-thread `WKWebView`.
             let Some(superview) = (unsafe { webview.superview() })
                 .or_else(|| self.parked_parent.borrow().as_ref()?.load())
@@ -344,8 +344,7 @@ impl PlatformWebView {
         };
         #[cfg(target_os = "ios")]
         let frame = {
-            let owner = self.parked_parent.borrow().as_ref().and_then(|p| p.load());
-            let frame = super::ios::frame_for_bounds(&webview, owner, bounds, scale)
+            let frame = super::ios::frame_for_bounds(self, &webview, bounds, scale)
                 .ok_or(WebViewError::InvalidWindowHandle)?;
             self.parked_parent.take();
             frame
@@ -386,6 +385,10 @@ impl PlatformWebView {
     }
 
     pub(crate) fn set_visible(&mut self, visible: bool) {
+        self.set_presentation(visible, false);
+    }
+
+    pub(crate) fn set_presentation(&mut self, visible: bool, _rendering: bool) {
         let Some(webview) = self.webview.clone() else {
             return;
         };
@@ -427,7 +430,7 @@ impl PlatformWebView {
         #[cfg(target_os = "ios")]
         if !visible {
             self.dismiss_dialog();
-            let _ = self.set_hidden_rendering(false);
+            let _ = self.set_hidden_rendering(_rendering);
         }
     }
 

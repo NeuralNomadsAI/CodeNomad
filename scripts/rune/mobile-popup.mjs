@@ -126,6 +126,7 @@ export async function exercisePopup(port, browser, capture) {
     const shown = await read()
     assert.match(shown, /Keep this draft/)
     assert.match(shown, /Bottom draft/)
+    assert.match(shown, /Applied 1\b/)
 
     await tap('t-tab-1', 'launcher-browse-card')
     const resume = await focusLauncher(port)

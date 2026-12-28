@@ -323,13 +323,7 @@ impl EmbeddedWebView {
     /// Leave the screen during a visual command without pausing the page.
     #[cfg(any(target_os = "android", target_os = "ios"))]
     pub fn hide_for_rendering(&mut self) {
-        #[cfg(target_os = "android")]
         self.inner.set_presentation(false, true);
-        #[cfg(target_os = "ios")]
-        {
-            self.set_visible(false);
-            let _ = self.set_hidden_rendering(true);
-        }
     }
 
     pub fn set_visible(&mut self, visible: bool) {
