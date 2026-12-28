@@ -268,7 +268,6 @@ impl PlatformWebView {
             _delegate: Some(delegate),
             #[cfg(target_os = "macos")]
             popup_window: None,
-            #[cfg(target_os = "macos")]
             parked_parent: RefCell::default(),
             #[cfg(target_os = "ios")]
             popup_sheet: None,
@@ -413,6 +412,16 @@ impl PlatformWebView {
                         let _: () = objc2::msg_send![&*layer, setZPosition: 2.0_f64];
                     }
                 }
+            }
+        }
+        #[cfg(target_os = "ios")]
+        if visible && let Some(parent) = self.parked_parent.take() {
+            if let Some(window) = parent.load() {
+                // SAFETY: restore the same main-thread UIView to its original window.
+                let _: () = unsafe { objc2::msg_send![&*window, addSubview: &*webview] };
+            } else if !super::ios::attach(&webview) {
+                self.parked_parent.replace(Some(parent));
+                return;
             }
         }
         webview.setHidden(!visible);

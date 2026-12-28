@@ -34,7 +34,7 @@ Le titre émis par [la page](../../crates/codenomad-desktop-webview/examples/web
 
 ## Aperçu masqué sur téléphone
 
-Dans la conversation `ses_short`, [le parcours du simulateur](ios-sim-e2e.mjs) ouvre la page d’essai, change d’onglet et demande une saisie, un clic, un défilement et une capture. Vérifier `preview-hidden.png` dans l’artefact `rune-ios` : fond vert, `Field 42`, un clic et une impulsion de molette. Au retour, le même document doit conserver le champ et les compteurs.
+Dans la conversation `ses_short`, [le parcours du simulateur](ios-sim-e2e.mjs) ouvre la page d’essai, change d’onglet et demande une saisie, un clic, un défilement et une capture. Vérifier `preview-hidden.png` dans l’artefact `rune-ios` : fond vert, `Field 42`, un clic et une impulsion de molette. Comparer à `preview-returned.png` : le document réaffiché doit conserver le champ et les compteurs. Le simulateur ferme l’avis de mise à jour qui masque les vues natives.
 
 Sur l’émulateur Android, jumeler le client avec le serveur privé dont `syntheticOpenCode` utilise `preview: true`, puis ouvrir `ses_short`. Passer à [`exerciseHiddenPreview`](mobile-preview.mjs) le port de l’inspecteur, `upstream.browser` et une fonction qui enregistre le PNG. L’inspecteur commande les onglets ; les gestes sur la page passent par le serveur et le canal du projet jumelé.
 

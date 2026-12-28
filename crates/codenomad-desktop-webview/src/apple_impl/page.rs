@@ -62,12 +62,37 @@ impl PlatformWebView {
         }
         #[cfg(target_os = "macos")]
         let activation = state.agent_activation.clone();
+        #[cfg(target_os = "ios")]
+        let hidden = state.last_visible == Some(false) && self.popup_sheet.is_none();
         drop(state);
         let view = self
             .webview
             .as_ref()
             .ok_or(WebViewError::RuntimeInitFailed)?;
         if matches!(op, crate::PageOp::Screenshot) {
+            #[cfg(target_os = "ios")]
+            let config = hidden.then(|| {
+                // UIKit snapshots a hidden layer in a visible window as transparent.
+                // Outside the window WebKit draws the document at its existing size.
+                // SAFETY: this main-thread view stays retained until the host closes.
+                let parent: Option<Retained<AnyObject>> =
+                    unsafe { objc2::msg_send![&**view, superview] };
+                if let Some(parent) = parent {
+                    self.parked_parent
+                        .replace(Some(objc2::rc::Weak::from_retained(&parent)));
+                    view.removeFromSuperview();
+                }
+                // SAFETY: the snapshot cannot depend on a presentation in a window.
+                unsafe {
+                    let config = objc2_web_kit::WKSnapshotConfiguration::new(mtm);
+                    config.setAfterScreenUpdates(false);
+                    config
+                }
+            });
+            #[cfg(target_os = "ios")]
+            let config = config.as_deref();
+            #[cfg(target_os = "macos")]
+            let config = None;
             let callback = RefCell::new(Some(callback));
             let capture = RcBlock::new(move |image: *mut Image, error: *mut NSError| {
                 let Some(callback) = callback.borrow_mut().take() else {
@@ -80,7 +105,7 @@ impl PlatformWebView {
                 callback(result.ok_or(WebViewError::RuntimeInitFailed));
             });
             // SAFETY: main-thread WKWebView. The default rect is the guest's own bounds.
-            unsafe { view.takeSnapshotWithConfiguration_completionHandler(None, &capture) };
+            unsafe { view.takeSnapshotWithConfiguration_completionHandler(config, &capture) };
             return Ok(());
         }
         #[cfg(target_os = "macos")]
