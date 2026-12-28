@@ -205,10 +205,13 @@ impl PlatformWebView {
     }
 
     pub(crate) fn set_visible(&mut self, visible: bool) {
+        self.set_presentation(visible, visible || self.kind != ViewKind::WebPreview);
+    }
+
+    pub(crate) fn set_presentation(&mut self, visible: bool, rendering: bool) {
         if self.closed || self.visible == visible {
             return;
         }
-        let rendering = visible || self.kind != ViewKind::WebPreview;
         if self.update_visibility(visible, rendering).is_ok() {
             self.visible = visible;
         }

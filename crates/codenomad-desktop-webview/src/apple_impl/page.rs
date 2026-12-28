@@ -52,17 +52,24 @@ fn screenshot(image: &Image) -> Option<String> {
 /// WebKit's software snapshot can precede even the first animation frame.
 /// Still take the snapshot if the OS suspends the frame clock.
 fn snapshot_after_frame(
+    owner: &PlatformWebView,
     view: &Retained<WKWebView>,
     config: Option<Retained<WKSnapshotConfiguration>>,
     capture: RcBlock<dyn Fn(*mut Image, *mut NSError)>,
 ) {
+    let owner = std::rc::Rc::downgrade(&owner.inner);
     let target = Weak::from_retained(view);
     #[cfg(target_os = "macos")]
     let panel = view.window().map(|w| Weak::from_retained(&w));
     let ready = RcBlock::new(move |_: *mut AnyObject, _: *mut NSError| {
         // A visible iOS page may have moved into its drawing window in the
         // meantime. The bridge checks registration and revision on reply.
-        let view = target.load();
+        // WebKit can retain the native view after its host has closed.
+        let view = target.load().filter(|_| {
+            owner
+                .upgrade()
+                .is_some_and(|s| s.try_borrow().is_ok_and(|s| !s.disposed))
+        });
         #[cfg(target_os = "macos")]
         let view = view.filter(|view| {
             panel
@@ -153,7 +160,7 @@ impl PlatformWebView {
             #[cfg(target_os = "macos")]
             let wait_for_frame = self.drawing.borrow().is_some();
             if wait_for_frame {
-                snapshot_after_frame(view, config, capture);
+                snapshot_after_frame(self, view, config, capture);
                 return Ok(());
             }
             // SAFETY: main-thread WKWebView. The default rect is the guest's own bounds.

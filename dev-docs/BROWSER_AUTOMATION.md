@@ -165,8 +165,10 @@ after a press cannot confirm navigation. Inspect the result before retrying.
 On Android, `View.GONE` can leave a hidden page animating while the activity
 is visible. [WebViewHost](../packages/rune-app/android/src/main/java/ai/neuralnomads/codenomad/rune/WebViewHost.kt)
 pauses the individual preview and resumes it for the same visual commands.
-The view stays `GONE` throughout. On activity resume, restore only the views
-that still need frames. `pauseTimers()` would affect every page in the process.
+The view stays `GONE` throughout. When leaving during a visual command,
+set visibility and rendering together so the page keeps drawing until
+the command finishes. On activity resume, restore only the views that
+still need frames. `pauseTimers()` would affect every page in the process.
 An option selection can trigger a frame without a pointer event. Use
 `native_browser_page::is_mutation` to distinguish it from reading the value.
 Check the [mobile journey](../scripts/rune/QUALIFICATION.md#aperçu-masqué-sur-téléphone)
@@ -232,9 +234,11 @@ to a different conversation.
 On iOS the window compositor can return a transparent image of a hidden layer.
 Keep the window reference when creating the guest. A full-screen controller
 can temporarily remove the app root. Insert the view and convert its bounds
-against the same attached root before the reader records its geometry.
-Hiding the view alone can leave its animation running. Detach an idle
-preview, including after sizing a new hidden page. For visual commands,
+against the same attached root for on-screen placement. Give a new
+preview its [initial size](../packages/rune-app/src/preview/mobile.rs)
+at creation so an edit can precede the first on-screen layout. Hiding
+the view alone can leave its animation running. Detach an idle preview.
+For visual commands,
 the [UIKit host](../crates/codenomad-desktop-webview/src/apple_impl/ios.rs)
 gives that view a hidden, non-interactive window in its original scene.
 WebKit can then draw without taking the keyboard. Leave the window hidden

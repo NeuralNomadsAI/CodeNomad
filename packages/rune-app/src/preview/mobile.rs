@@ -17,6 +17,13 @@ pub(crate) const PARENT: ParentWindow = ParentWindow::Android;
 #[cfg(target_os = "ios")]
 pub(crate) const PARENT: ParentWindow = ParentWindow::UiKit;
 
+fn hidden_size(preset: Preset) -> Option<[u32; 2]> {
+    preset
+        .dimensions()
+        .or_else(|| Preset::Mobile.dimensions())
+        .map(|size| size.map(|px| px as u32))
+}
+
 /// Android lays out physical pixels. UIKit converts the bounds back to points.
 pub(crate) fn view_scale(window: Option<&WindowHandle>) -> f64 {
     #[cfg(target_os = "android")]
@@ -55,11 +62,10 @@ impl EmbeddedHostOwner for PlatformHost {
         let moving = self.document.visible && self.document.needs_frames();
         self.document.visible = false;
         if let Some(view) = &mut self.embedded.view {
-            view.set_visible(false);
-            // A gesture or snapshot can already be in flight when the
-            // person switches tabs. Move the frame clock in the same turn.
             if moving {
-                let _ = view.set_hidden_rendering(true);
+                view.hide_for_rendering();
+            } else {
+                view.set_visible(false);
             }
         }
     }
@@ -80,7 +86,7 @@ impl PlatformHost {
         url: &str,
         restricted: bool,
         sidecar_auth: Option<(&Backend, &str)>,
-        _preset: Preset,
+        preset: Preset,
         wake: codenomad_client::Wake,
     ) {
         if self.embedded.is_ready_or_failed(&key, restricted) {
@@ -102,17 +108,25 @@ impl PlatformHost {
             );
             identity.identifier(key.0.domain())
         };
+        // A new WKWebView can load behind another tab while a full-screen
+        // sheet has temporarily removed the root needed for visible placement.
+        let initial = if cfg!(target_os = "ios") && key.0 == ViewKind::WebPreview {
+            hidden_size(preset)
+        } else {
+            None
+        };
         let config = create_config(
             PARENT,
             key.0,
             PathBuf::new(),
             store,
             url,
-            None,
+            initial,
             restricted,
             sidecar_auth,
         );
         if self.embedded.create_view(config, key, restricted, wake) {
+            self.has_bounds = initial.is_some();
             self.document = Document::new();
         }
     }
@@ -162,14 +176,11 @@ impl PlatformHost {
             && !self.document.geometry_held()
             && !self.document.needs_frames()
             && let Some(view) = &mut self.embedded.view
-            && let Some([width, height]) =
-                preset.dimensions().or_else(|| Preset::Mobile.dimensions())
+            && let Some([width, height]) = hidden_size(preset)
             && let Some(bounds) =
                 Bounds::from_logical([0.0, 0.0, width as f32, height as f32], scale)
         {
             self.has_bounds = view.set_bounds(bounds, scale).is_ok();
-            // UIKit attaches the view to the app window to convert its first bounds.
-            let _ = view.set_hidden_rendering(false);
         }
     }
 

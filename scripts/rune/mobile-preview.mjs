@@ -39,9 +39,7 @@ addEventListener("wheel",()=>document.querySelector("span").textContent="Wheels:
 function position(){
   document.getElementById("position").textContent=scrollY>0?"Scrolled":"Top"
   const top = document.querySelector("header").getBoundingClientRect().top
-  const width=Math.round(visualViewport.width*devicePixelRatio)
-  const height=Math.round(visualViewport.height*devicePixelRatio)
-  document.getElementById("viewport").textContent="Scroll "+scrollY+" Header "+top+" Offset "+visualViewport.offsetTop+" Height "+visualViewport.height+" Scale "+visualViewport.scale+" Size "+width+"x"+height
+  document.getElementById("viewport").textContent="Scroll "+scrollY+" Header "+top+" Offset "+visualViewport.offsetTop+" Height "+visualViewport.height+" Scale "+visualViewport.scale
 }
 addEventListener("scroll",position)
 visualViewport.addEventListener("resize",position)
@@ -75,18 +73,33 @@ export async function exerciseHiddenPreview(port, browser, save, sample = () => 
       const text = await outline()
       const state = text.match(/Frames (\d+) Hidden (\d+) Changes \d+ Choice (\d+) Paint (\d+)/)
       assert(state, `Missing page counters at ${stage}`)
-      const viewport = text.match(/Scroll ([-.\d]+) Header ([-.\d]+) Offset [-.\d]+ Height [-.\d]+ Scale [-.\d]+ Size (\d+)x(\d+)/)
+      const viewport = text.match(/Scroll ([-.\d]+) Header ([-.\d]+) Offset [-.\d]+ Height [-.\d]+ Scale [-.\d]+/)
       assert(viewport, `Missing viewport at ${stage}`)
       console.log(`[mobile-preview] motion ${stage} ${Date.now()} ${state[0]} ${viewport[0]}`)
       sample(stage)
       const [, frames, hidden, choice, paint] = state.map(Number)
-      const [, scroll, header, width, height] = viewport.map(Number)
-      return {frames, hidden, choice, paint, scroll, header, width, height}
+      const [, scroll, header] = viewport.map(Number)
+      return {frames, hidden, choice, paint, scroll, header}
     }
     await delay(800)
     const visible = await mark('visible')
     await delay(3000)
     const front = await mark('visibleEnd')
+    // At fractional Android densities the CSS viewport rounds differently
+    // from the native view. Compare the actual PNG dimensions in both states.
+    let size
+    const capture = async () => {
+      const {files} = await command('screenshot')
+      assert.equal(files?.length, 1)
+      const png = Buffer.from(files[0].data, 'base64')
+      assert.equal(png.toString('hex', 0, 8), '89504e470d0a1a0a')
+      const dimensions = [png.readUInt32BE(16), png.readUInt32BE(20)]
+      size ??= dimensions
+      assert.deepEqual(dimensions, size, 'The preview changed size behind the other tab')
+      return png
+    }
+    await capture()
+    console.log(`[mobile-preview] visible capture ${size.join('x')}`)
     const initial = await outline()
     const ref = label => {
       const match = initial.match(new RegExp(`"${label}" \\[(e\\d+)\\]`))
@@ -126,18 +139,6 @@ export async function exerciseHiddenPreview(port, browser, save, sample = () => 
     assert.match(hidden, /Clicks: 1\b/)
     assert.match(hidden, /Wheels: 1\b/)
     await mark('input')
-    const capture = async () => {
-      const {files} = await command('screenshot')
-      assert.equal(files?.length, 1)
-      const png = Buffer.from(files[0].data, 'base64')
-      assert.equal(png.toString('hex', 0, 8), '89504e470d0a1a0a')
-      // The window screenshot also includes the toolbar and the rest of the app.
-      // Compare the PNG's IHDR to the page viewport before opening the keyboard.
-      const width = png.readUInt32BE(16), height = png.readUInt32BE(20)
-      assert(Math.abs(width - front.width) <= 1 && Math.abs(height - front.height) <= 1,
-        `Expected ${front.width}x${front.height} preview, got ${width}x${height}`)
-      return png
-    }
     await save(await capture())
     // Let the final scroll settle before comparing two idle samples.
     await delay(900)
