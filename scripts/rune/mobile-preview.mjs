@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import {createServer} from 'node:http'
-import {request} from './mobile-html.mjs'
+import {accessibility, request} from './mobile-html.mjs'
 
 const page = `<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Preview exercise</title>
@@ -41,6 +41,17 @@ export async function exerciseHiddenPreview(port, browser, save) {
     }
     await tap('project-tabs-new')
     await wait('launcher-browse-card')
+    const field = (await request(port, 'find', {key: 'recent-filter'})).matched
+      ? 'recent-filter' : 'launcher-server-add-input'
+    await wait(field)
+    await tap(field)
+    // Send to the focused control, without targeting it again after the page acts.
+    const type = async (text, expected) => {
+      await request(port, 'input', {events: [{type: 'paste', text, t: 0}], awaitFrame: true})
+      const nodes = await accessibility(port)
+      assert(nodes.some(n => n.role === 'text-input' && n.value === expected), `Expected ${expected} in ${field}`)
+    }
+    await type('abc', 'abc')
     await command('fill', {ref: ref('Note'), text: 'Field 42'})
     await command('click', {ref: ref('Count')})
     await command('scroll', {deltaY: 210})
@@ -54,6 +65,7 @@ export async function exerciseHiddenPreview(port, browser, save) {
     assert.equal(png.toString('hex', 0, 8), '89504e470d0a1a0a')
     await save(png)
     assert((await request(port, 'find', {key: 'launcher-browse-card'})).matched, 'Preview took over the screen')
+    await type('def', 'abcdef')
     await tap('t-tab-0')
     await wait('web-preview-close')
     const restored = await outline()

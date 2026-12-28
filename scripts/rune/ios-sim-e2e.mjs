@@ -23,7 +23,7 @@ import {authorizeFixtureEndpoint} from '../native-fixture-proof.mjs'
 import {createFixtureRoot} from '../native-fixture-root.mjs'
 import {privateEnvironment} from '../../packages/rune-app/fixtures/private-profile.mjs'
 import {syntheticOpenCode} from '../../packages/rune-app/fixtures/synthetic-opencode.mjs'
-import {exerciseHtmlReader, request as inspect} from './mobile-html.mjs'
+import {accessibility, exerciseHtmlReader, request as inspect} from './mobile-html.mjs'
 import {exerciseHiddenPreview} from './mobile-preview.mjs'
 
 const UDID = process.env.UDID
@@ -93,12 +93,12 @@ function launchApp(tag, env = {}) {
 
 // A persistent release notice covers native views until the user closes it.
 async function dismissUpdate(port) {
-  const tree = await inspect(port, 'tree', {})
-  const nodes = [tree.accessibility ?? tree.tree?.accessibility ?? tree]
-  for (const node of nodes) nodes.push(...(node.children ?? []))
-  const close = nodes.find(node => /^notification-dismiss-\d+$/.test(node.key))
-  if (!close || !nodes.some(node => node.name === 'Get update')) return false
-  await inspect(port, 'input', {type: 'tap', key: close.key, awaitFrame: true})
+  const nodes = await accessibility(port)
+  const notice = nodes.find(node => /^notification-\d+$/.test(node.key)
+    && node.description?.startsWith('A newer release is available:'))
+  if (!notice) return false
+  const key = notice.key.replace('notification-', 'notification-dismiss-')
+  await inspect(port, 'input', {type: 'tap', key, awaitFrame: true})
   console.log('[ios-e2e] dismissed update notice above the native view')
   return true
 }
@@ -574,8 +574,10 @@ try {
   })
   const chatPort = await inspector(chat)
   const hidden = path.join(SHOTS_DIR, 'preview-hidden.png')
+  const returned = path.join(SHOTS_DIR, 'preview-returned.png')
   await exerciseHiddenPreview(chatPort, fixture.browser, png => writeFile(hidden, png))
-  await capture(chat.pid, path.join(SHOTS_DIR, 'preview-returned.png'), chatDarkPath, chatPort)
+  await capture(chat.pid, returned, chatDarkPath, chatPort)
+  for (const image of [hidden, returned]) execFileSync(IOS_FRAME_BIN, [image, '--preview'])
   console.log('[ios-e2e] verified: one click and the same form after a hidden preview capture')
   await terminateApp(chat.pid)
   activePid = null
@@ -594,8 +596,6 @@ try {
   ))
   await terminateApp(reader.pid)
   activePid = null
-  // A transparent image also has a valid PNG signature.
-  execFileSync(IOS_FRAME_BIN, [hidden])
   console.log('[ios-e2e] all stages passed')
 } catch (err) {
   await terminateApp(activePid).catch(() => {})

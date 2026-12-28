@@ -21,6 +21,13 @@ export async function request(port, method, params) {
   }
 }
 
+export async function accessibility(port) {
+  const tree = await request(port, 'tree', {})
+  const nodes = [tree.accessibility ?? tree.tree?.accessibility ?? tree]
+  for (const node of nodes) nodes.push(...(node.children ?? []))
+  return nodes
+}
+
 export async function exerciseHtmlReader(port, capture) {
   const wait = async key => assert((await request(port, 'wait', {key, timeout: 35})).matched, key)
   const toggle = () => request(port, 'input', {type: 'tap', key: 'file-source-toggle', awaitFrame: true})
