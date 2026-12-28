@@ -4,6 +4,7 @@
 //! (`<storage_directory>/cookies`, `CookiePersistentStorage::Text`). When Rune runs on Wayland,
 //! `create()` returns `Err(WebViewError::UnsupportedPlatform)` cleanly without initializing GTK-X11
 //! or panicking.
+mod dialog;
 mod lifecycle;
 mod page;
 mod popup;
@@ -92,7 +93,7 @@ struct X11Host {
     child_window: c_ulong,
     gtk_window: gtk::Window,
     hidden_input: Cell<bool>,
-    dialog_clip: Cell<Option<Bounds>>,
+    dialog_clip: Cell<Option<(Bounds, [i32; 3])>>,
 }
 
 pub(crate) struct PlatformWebView {

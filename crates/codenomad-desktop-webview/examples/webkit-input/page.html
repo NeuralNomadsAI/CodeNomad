@@ -45,7 +45,13 @@
   list.onscroll = window.onscroll = record
   const login = document.getElementById("login")
   if (location.pathname === "/confirm") {
-    confirm("Keep this draft?")
+    const position = () => { login.style.left = innerWidth < 600 ? "360px" : "10px" }
+    position()
+    addEventListener("resize", position)
+    let accepted
+    login.onmousedown = () => { accepted = confirm("Keep this draft?") }
+    onmouseup = event => { document.title = `answer:${accepted} release:${event.target.id}` }
+    document.title = "Ask"
   } else if (location.pathname === "/finish") {
     requestAnimationFrame(() => window.close())
   } else if (location.pathname === "/nested") {

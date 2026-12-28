@@ -21,7 +21,7 @@ La [sonde native](../../crates/codenomad-desktop-webview/examples/webkit-input/g
 
 Sous X11, WebKitGTK publie le texte sélectionné dans `PRIMARY` avant de le remplacer. La sonde vérifie que le brouillon de l’hôte garde sa sélection de texte, indépendante de la propriété de `PRIMARY` comme dans le composeur de CodeNomad.
 
-Sous X11, la sonde vérifie aussi qu’une question `confirm` reste en attente si on la masque à nouveau. Dans l’application, ouvrir en arrière-plan une page dont le bouton pose la question à l’appui. Placer un autre bouton au même endroit dans la mise en page étroite. Continuer à taper dans l’onglet visible, puis revenir à la page et répondre. Vérifier une seule réponse et le relâchement sur le premier bouton. Essayer aussi une question après le clic et la fermeture de l’aperçu pendant la question.
+Sous X11, la sonde affiche et masque une question `confirm` posée à l’appui, répond par le bouton GTK puis vérifie la cible du relâchement. Dans l’application, refaire le geste sur une page jamais montrée, avec un autre bouton au même endroit dans la mise en page étroite. Vérifier une seule réponse et le relâchement sur le premier bouton, y compris dans une fenêtre enfant. Pour un `prompt`, donner le clavier X11 au champ du dialogue, changer d’onglet, puis taper dans l’application. Au retour, le dialogue doit avoir gardé sa propre saisie. Vérifier aussi un message long, une question après le clic et la fermeture de l’aperçu pendant la question.
 
 Sur Mac et sous X11, la sonde vérifie aussi `painted` dans le titre avant de revenir à l’onglet. Le gestionnaire du clic l’écrit dans `requestAnimationFrame` : chaque clic masqué doit avoir déclenché son rappel.
 
