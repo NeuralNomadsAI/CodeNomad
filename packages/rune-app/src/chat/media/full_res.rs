@@ -342,27 +342,25 @@ impl Pictures {
                 if full_res_in_flight {
                     break;
                 }
-                let entry_state = self
+                if let Some(entry) = self
                     .images
                     .get(&pending.item.key)
                     .filter(|entry| entry.media == pending.item.media)
-                    .map(|entry| {
-                        (
-                            entry.settled,
-                            super::entry_in_view(entry, view)
-                                && (entry.request.is_some()
-                                    || entry.image.as_ref().is_some_and(|img| !img.is_ready())),
-                        )
-                    });
-                if let Some((true, _)) = entry_state {
-                    changed = true;
-                    if !Self::fail_pending_and_advance(preview, stamp, verify_item) {
+                {
+                    if entry.settled {
+                        changed = true;
+                        if !Self::fail_pending_and_advance(preview, stamp, verify_item) {
+                            break;
+                        }
+                        continue;
+                    }
+                    // The decoder can finish after ready_preview_image. The entry
+                    // owns that result until poll_with consumes it, even on failure.
+                    if entry.image.is_some()
+                        || entry.request.is_some() && super::entry_in_view(entry, view)
+                    {
                         break;
                     }
-                    continue;
-                }
-                if let Some((false, true)) = entry_state {
-                    break;
                 }
                 match pending.fetch.poll(
                     &pending.item.media,
