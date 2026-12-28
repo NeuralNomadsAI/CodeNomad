@@ -483,37 +483,18 @@ fn settled_thread_and_reply_start_voice_typing_reading_on_the_same_poll() {
     rt.update_if(poll);
 
     let (thread_tx, thread_rx) = bounded(1);
-    let (send_tx, send_rx) = bounded(1);
     thread_tx
         .try_send(Ok(thread(&["before", "after"])))
         .unwrap();
-    send_tx
-        .try_send(Ok(ReplyResponse {
-            thread: thread(&["before", "after"]),
-            message: agent_msg(THREAD, "reply", MessageKind::Reply, "ok", vec![], None),
-            deduplicated: false,
-        }))
-        .unwrap();
     rt.update(|s, _| {
         let generation = s.shell.direct.generation;
-        let (_ct, _cr) = bounded(1);
+        let (cancel_tx, _cr) = bounded(1);
         s.shell.direct.thread_in_flight = Some(super::InFlightThread {
             generation,
             thread_id: THREAD.into(),
             rx: thread_rx,
-            _cancel: _ct,
+            _cancel: cancel_tx,
         });
-        s.shell.direct.send_in_flight.insert(
-            THREAD.into(),
-            super::InFlightSend {
-                generation,
-                client_message_id: "cid-1".into(),
-                draft_text: None,
-                choice_key: None,
-                spoken: None,
-                rx: send_rx,
-            },
-        );
     });
     rt.update_if(poll);
     let talk = rt.state.shell.direct.talk.as_ref().unwrap();

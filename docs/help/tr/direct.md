@@ -12,7 +12,7 @@ Ajandan konuşmasında isteyin, örneğin: "Sonuçlarını bana Doğrudan'dan g�
 
 ## Yanıtlayın {#reply}
 
-Konuyu açın, yanıtınızı yazın ve Enter'a basın. Ajan çalışırken bile ona ulaşır: uyumlu çalışan araçlar iptal edilmeden arka plana alınır, böylece ajan devam etmeden önce Direct üzerinden yanıt verir. Sunduğu yanıtlardan birini de seçebilir veya soru formunu doldurabilirsiniz.
+Konuyu açın, yanıtınızı yazın ve Enter'a basın. Ajan çalışırken bile ona ulaşır: uyumlu çalışan araçlar iptal edilmeden arka plana alınır, böylece ajan devam etmeden önce Doğrudan üzerinden yanıt verir. Sunduğu yanıtlardan birini de seçebilir veya soru formunu doldurabilirsiniz.
 
 Görsel veya dosya göndermek için yapıştırın, sürükleyip bırakın ya da ataç düğmesini kullanın: en fazla 10 dosya ve toplam 20 MiB.
 
