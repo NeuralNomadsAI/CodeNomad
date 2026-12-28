@@ -12,7 +12,7 @@ Demandez-le à l’agent dans sa conversation, par exemple : « Envoie-moi tes r
 
 ## Répondre {#reply}
 
-Ouvrez le fil, écrivez votre réponse et appuyez sur Entrée. Elle parvient à l’agent même pendant qu’il travaille. Vous pouvez aussi choisir une des réponses qu’il propose, ou remplir son formulaire.
+Ouvrez le fil, écrivez votre réponse et appuyez sur Entrée. Elle parvient à l’agent même pendant qu’il travaille : les outils compatibles en cours passent en arrière-plan sans être annulés afin qu’il réponde d’abord sur le Fil direct avant de reprendre. Vous pouvez aussi choisir une des réponses qu’il propose, ou remplir son formulaire.
 
 Pour envoyer des images ou des fichiers, collez-les, déposez-les ou utilisez le trombone : jusqu’à 10 fichiers et 20 Mio au total.
 

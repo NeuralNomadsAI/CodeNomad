@@ -387,8 +387,9 @@ pub fn format_session_prompt(
             header.push_str(&format!("@{version}"));
         }
     }
+    header.push_str(" · reply in Direct first, before continuing");
     if spoken {
-        header.push_str(" · read aloud: answer there in a few plain sentences");
+        header.push_str(" · read aloud: a few plain sentences");
     }
     header.push_str("]\n\n");
     header.push_str(&reply.text);

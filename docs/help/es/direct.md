@@ -12,7 +12,7 @@ Pídeselo al agente en su conversación, por ejemplo: «Envíame tus resultados 
 
 ## Responder {#reply}
 
-Abre el hilo, escribe tu respuesta y pulsa Intro. Le llega al agente aunque esté trabajando. También puedes elegir una de las respuestas que ofrece o rellenar su formulario de preguntas.
+Abre el hilo, escribe tu respuesta y pulsa Intro. Le llega al agente aunque esté trabajando: las herramientas compatibles en curso pasan a segundo plano sin cancelarse para que responda primero en Directo antes de continuar. También puedes elegir una de las respuestas que ofrece o rellenar su formulario de preguntas.
 
 Para enviar imágenes o archivos, pégalos, arrástralos o usa el clip: hasta 10 archivos y 20 MiB en total.
 

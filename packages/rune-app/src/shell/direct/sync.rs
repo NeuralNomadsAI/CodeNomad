@@ -63,7 +63,6 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         changed = true;
     }
 
-    changed |= super::talk::poll(s, tx);
     changed |= super::call::poll(s);
     changed |= super::files::poll(s);
     changed |= super::images::poll(s);
@@ -249,6 +248,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         }
     }
 
+    changed |= super::talk::poll(s, tx);
     changed |= super::forms::poll(s, current.as_ref());
 
     // 5. Drain completed mark_read mutation (fenced so an older response never clobbers newer messages).
