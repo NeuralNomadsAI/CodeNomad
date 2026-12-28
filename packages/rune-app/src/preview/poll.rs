@@ -19,14 +19,13 @@ use super::detached;
 use super::{
     PreviewHost, PreviewKey, ViewKind, WebViewEvent,
     host_common::event_init_error_key,
+    native_browser_views,
     session::{cleanup_proxy_token, take_entry_proxy_token},
     sidecar::{poll_remote_registration, poll_sidecar_content},
     state, sync,
 };
 #[cfg(not(target_arch = "wasm32"))]
-use super::{
-    active_page, is_showing_for_active_session, native_browser_bridge, native_browser_views,
-};
+use super::{active_page, is_showing_for_active_session, native_browser_bridge};
 #[cfg(any(
     all(
         test,
@@ -249,8 +248,8 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     #[cfg(not(target_arch = "wasm32"))]
     {
         changed |= native_browser_bridge::poll(s, tx);
-        changed |= native_browser_views::reap(s);
     }
+    changed |= native_browser_views::reap(s);
     // Keep native views and related GTK windows responsive while visible.
     #[cfg(target_os = "linux")]
     if needs_native_wake(s)

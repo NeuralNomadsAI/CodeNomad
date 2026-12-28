@@ -10,6 +10,8 @@ Sehen Sie Ihre Web-App neben der Unterhaltung, lassen Sie Agenten sie testen und
 
 In der Desktop-App verschieben **Schwebendes Fenster** und **In Unterhaltung andocken** dieselbe Seite, ohne sie neu zu laden. Wenn Sie das Fenster schließen, schließt sich auch die Vorschau. Speichern Sie ungesendete Eingaben, bevor Sie die Seite neu laden oder die Vorschau oder ihren Tab schließen.
 
+CodeNomad Web hält die vier zuletzt verwendeten Vorschauen im Hintergrund offen. Ältere Seiten können bei der Rückkehr neu geladen werden.
+
 ### Wo sich Links öffnen {#links}
 
 In den installierten Apps öffnet ein Klick oder Tipp auf einen Web- oder Dateilink in einer Unterhaltung ihn in CodeNomad. Strg+Klick (Cmd+Klick auf dem Mac) oder ein Mittelklick öffnet ihn extern. Zum Tauschen aktivieren Sie **Einstellungen → Allgemein → Links standardmäßig außerhalb von CodeNomad öffnen**. Mit Rechtsklick oder langem Drücken wählen Sie das Ziel oder kopieren den Link. Auf iPhone und iPad wird eine Datei extern über das Teilen-Menü geöffnet.

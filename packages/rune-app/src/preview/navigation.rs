@@ -78,6 +78,8 @@ pub(crate) fn go_back(s: &mut State, tx: &mut Tx) {
         #[cfg(target_arch = "wasm32")]
         if !entry.loading
             && active_view
+            // history.go traverses the browser's joint history, including hidden frames.
+            && s.preview.parked.is_empty()
             && let Some(key) = entry.history.frame_step(false)
             && s.preview.platform.step(key, false)
         {
@@ -134,6 +136,7 @@ pub(crate) fn go_forward(s: &mut State, tx: &mut Tx) {
         #[cfg(target_arch = "wasm32")]
         if !entry.loading
             && active_view
+            && s.preview.parked.is_empty()
             && let Some(key) = entry.history.frame_step(true)
             && s.preview.platform.step(key, true)
         {

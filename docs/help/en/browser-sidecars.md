@@ -10,6 +10,8 @@ See your web app beside the conversation, let agents test it, and open your own 
 
 On desktop, **Floating window** and **Dock in conversation** move the same page without reloading it. Closing the window closes the preview. Save unsent input before you reload the page or close the preview or its tab.
 
+CodeNomad Web keeps the four most recent previews open in the background. Older pages may reload when you return.
+
 ### Choose where links open {#links}
 
 In the installed apps, click or tap a web or file link in a conversation to open it in CodeNomad. Ctrl+click (Cmd+click on Mac) or middle-click opens it outside. To swap the two, turn on **Settings → General → Open links outside CodeNomad by default**. Right-click or long-press to choose either destination or copy the link. On iPhone and iPad, a file opens outside through the share sheet.

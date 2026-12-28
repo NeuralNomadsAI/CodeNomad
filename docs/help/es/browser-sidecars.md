@@ -10,6 +10,8 @@ Mira tu aplicación web junto a la conversación, deja que los agentes la pruebe
 
 En la aplicación de escritorio, **Ventana flotante** y **Acoplar en la conversación** mueven la misma página sin recargarla. Cerrar la ventana cierra la vista previa. Guarda lo que no hayas enviado antes de recargar la página o cerrar la vista previa o su pestaña.
 
+CodeNomad Web mantiene abiertas en segundo plano las cuatro vistas previas más recientes. Las páginas anteriores pueden volver a cargarse al regresar.
+
 ### Elegir dónde abrir los enlaces {#links}
 
 En las aplicaciones instaladas, haz clic o toca un enlace web o de archivo de una conversación para abrirlo en CodeNomad. Ctrl+clic (Cmd+clic en Mac) o el botón central lo abre fuera. Para invertir las acciones, activa **Configuración → General → Abrir los enlaces fuera de CodeNomad de forma predeterminada**. Haz clic derecho o mantén pulsado para elegir dónde abrirlo o copiar el enlace. En iPhone y iPad, un archivo se abre fuera mediante el menú de compartir.

@@ -10,6 +10,8 @@ Voyez votre application web à côté de la conversation, laissez les agents la 
 
 Sur ordinateur, **Fenêtre flottante** et **Rattacher à la conversation** déplacent la même page sans la recharger. Fermer la fenêtre ferme l’aperçu. Enregistrez vos saisies avant de recharger la page ou de fermer l’aperçu ou son onglet.
 
+CodeNomad Web garde ouverts les quatre aperçus les plus récents en arrière-plan. Les pages plus anciennes peuvent se recharger à votre retour.
+
 ### Choisir où ouvrir les liens {#links}
 
 Dans les applications installées, un clic ou un toucher sur un lien d’une conversation ouvre la page ou le fichier dans CodeNomad. Ctrl+clic (Cmd+clic sur Mac) ou le clic du milieu l’ouvre à l’extérieur. Pour inverser les deux, activez **Paramètres → Général → Ouvrir les liens hors de CodeNomad par défaut**. Un clic droit ou un appui long permet de choisir la destination ou de copier le lien. Sur iPhone et iPad, un fichier s’ouvre à l’extérieur par le menu de partage.

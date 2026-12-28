@@ -24,6 +24,19 @@ After a stream drop, [recover the same conversation](#the-server-restarts-while-
 
 ## Web preview iframe navigation after Back
 
+The [view store](../packages/rune-app/src/preview/native_browser_views.rs)
+keeps each preview's wrapper, guest and message listener together. Switching
+between two forms must leave both documents loaded. Close one and check
+that only its frames disappear. The wrapper hides the inactive guest;
+the [guest runtime](../packages/server-rs/src/previews/runtime.html)
+keeps it from taking focus and defers animation callbacks until it returns.
+Timers and network requests remain under browser and site control.
+
+With more than one live preview, `history.go()` can traverse another frame
+in the browser's joint history. The toolbar uses the selected page's URL
+journal in this case. Visit a link in each preview, return to the first
+and go back: the second page and its form must stay put.
+
 After Back, a new visit can replace the forward branch without changing the
 history length. A reload can leave that same length and keep the branch.
 To distinguish them, trace two signals from

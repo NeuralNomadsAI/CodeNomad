@@ -258,7 +258,6 @@ pub(crate) fn close_active(s: &mut State, tx: &mut Tx) {
 /// Closes the tab's page, keeping its history for a quick reopen.
 pub(super) fn close_page(s: &mut State, page: &PreviewKey) {
     s.preview.shown.remove(page);
-    #[cfg(not(target_arch = "wasm32"))]
     s.preview.parked.close_and_remove(page);
     cancel_session_proxy_flight(s, page);
     if let Some(entry) = s.preview.sessions.get_mut(page) {
@@ -404,8 +403,8 @@ pub(crate) fn close_all(s: &mut State) {
     #[cfg(not(target_arch = "wasm32"))]
     {
         s.preview.native_browser_bridge = None;
-        s.preview.parked.clear();
     }
+    s.preview.parked.clear();
     #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
     detached::take(s);
     s.preview.platform.close();
