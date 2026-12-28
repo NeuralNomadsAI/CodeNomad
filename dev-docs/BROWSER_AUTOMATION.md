@@ -489,7 +489,11 @@ Phones have no native input injection here: the shared reader
 They are untrusted (`isTrusted=false`), never apply CSS `:hover` or `:active`,
 and do not enter cross-origin frames. The primary button and single clicks
 only. A dispatched `click` keeps its coordinates and runs the control's default
-action. `drag` reaches pointer and mouse listeners; it starts no HTML
+action. For top-level clicks on an ordinary `target="_blank"` HTTP(S) link
+without `download` or `rel="opener"`, the click listener runs last in the
+bubble phase and temporarily retargets the link to `_self` once so it loads in
+place without replaying the click or changing engine activation. `drag` reaches
+pointer and mouse listeners; it starts no HTML
 drag-and-drop. WebKit can scroll for a dispatched `wheel` by itself and Chromium does
 not, so the reader applies a delta only when nothing moved. Each pointer and
 wheel step carries the document token: the reader dispatches nothing for
