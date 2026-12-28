@@ -37,6 +37,7 @@ In der Desktop-App erkennt die Seite bei den mobilen Größen außerdem ein Smar
 
 ### Details und Grenzen {#preview-details}
 
+- Wenn eine CodeNomad-Benachrichtigung die Vorschau verdeckt, schließen Sie die Benachrichtigung, um die Seite wieder zu sehen.
 - Bei einem Projekt auf einem anderen Server bezeichnet `localhost` diesen Server, auch bei einer Portweiterleitung. Service Worker sind dort deaktiviert.
 - Auf dem Computer sowie unter Android, iPhone und iPad laden öffentliche Websites direkt auf Ihrem Gerät. Beim Wechsel zu einer anderen Website zeigt die Adressleiste die neue Adresse an.
 - Unter Android, iPhone und iPad öffnet sich das Anmeldefenster einer Website im Vollbild, jeweils nur eines, und kann der Seite antworten. Schließen Sie es, um zurückzukehren. Seine Leiste zeigt die Adresse der Website, bei Seiten Ihres Projekts dessen eigene Adresse. Gewöhnliche Links für einen neuen Tab bleiben in der Vorschau.

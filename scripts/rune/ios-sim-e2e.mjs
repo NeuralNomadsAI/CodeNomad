@@ -23,7 +23,7 @@ import {authorizeFixtureEndpoint} from '../native-fixture-proof.mjs'
 import {createFixtureRoot} from '../native-fixture-root.mjs'
 import {privateEnvironment} from '../../packages/rune-app/fixtures/private-profile.mjs'
 import {syntheticOpenCode} from '../../packages/rune-app/fixtures/synthetic-opencode.mjs'
-import {exerciseHtmlReader} from './mobile-html.mjs'
+import {accessibility, exerciseHtmlReader, request as inspect} from './mobile-html.mjs'
 import {exerciseHiddenPreview} from './mobile-preview.mjs'
 
 const UDID = process.env.UDID
@@ -91,11 +91,23 @@ function launchApp(tag, env = {}) {
   return {pid, stdoutPath, stderrPath}
 }
 
-async function capture(pid, outPath, diffAgainst = []) {
+// A persistent release notice covers native views until the user closes it.
+async function dismissUpdate(port) {
+  const nodes = await accessibility(port)
+  const notice = nodes.find(node => /^notification-\d+$/.test(node.key)
+    && node.description?.startsWith('A newer release is available:'))
+  if (!notice) return
+  const key = notice.key.replace('notification-', 'notification-dismiss-')
+  await inspect(port, 'input', {type: 'tap', key, awaitFrame: true})
+  console.log('[ios-e2e] dismissed update notice above the native view')
+}
+
+async function capture(pid, outPath, diffAgainst = [], port) {
   const baselines = Array.isArray(diffAgainst) ? diffAgainst : [diffAgainst]
   for (const seconds of [2, 4, 8, 12, 16]) {
     await delay(seconds * 1000)
     assert(isAlive(pid), `iOS app exited (pid ${pid}) before capturing ${path.basename(outPath)}`)
+    if (port) await dismissUpdate(port)
     simctl(['io', UDID, 'screenshot', outPath])
     try {
       if (baselines.length === 0) {
@@ -559,8 +571,22 @@ try {
     assert(isAlive(chat.pid), 'App exited before attaching the preview')
     return fixture.browser.ready()
   })
-  await exerciseHiddenPreview(await inspector(chat), fixture.browser, png =>
-    writeFile(path.join(SHOTS_DIR, 'preview-hidden.png'), png))
+  const chatPort = await inspector(chat)
+  await dismissUpdate(chatPort)
+  const hidden = path.join(SHOTS_DIR, 'preview-hidden.png')
+  const returned = path.join(SHOTS_DIR, 'preview-returned.png')
+  // Measure only this app process. WebKit's content and GPU processes are separate.
+  const sample = stage => console.log(`[ios-e2e] app ${stage} ${Date.now()} CPU time / RSS KiB: ` +
+    run('ps', ['-p', String(chat.pid), '-o', 'time=,rss=']).trim())
+  sample('before')
+  await exerciseHiddenPreview(chatPort, fixture.browser, async png => {
+    sample('captured')
+    await writeFile(hidden, png)
+    await capture(chat.pid, path.join(SHOTS_DIR, 'preview-away.png'), chatDarkPath)
+    sample('idle')
+  })
+  await capture(chat.pid, returned, chatDarkPath, chatPort)
+  for (const image of [hidden, returned]) execFileSync(IOS_FRAME_BIN, [image, '--preview'])
   console.log('[ios-e2e] verified: one click and the same form after a hidden preview capture')
   await terminateApp(chat.pid)
   activePid = null
@@ -571,9 +597,11 @@ try {
   await saveWorkspace({version: 1, openFile: {directory: fixture.project, path: file}})
   const reader = launchApp('offline-reader', {SIMCTL_CHILD_RUNE_INSPECT_SOCKET: '127.0.0.1:0'})
   activePid = reader.pid
-  await exerciseHtmlReader(await inspector(reader), name => capture(
+  const readerPort = await inspector(reader)
+  await exerciseHtmlReader(readerPort, name => capture(
     reader.pid, path.join(SHOTS_DIR, `${name}.png`),
     name === 'html-rendered' ? path.join(SHOTS_DIR, 'html-source.png') : chatDarkPath,
+    readerPort,
   ))
   await terminateApp(reader.pid)
   activePid = null

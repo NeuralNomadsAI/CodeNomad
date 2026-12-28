@@ -29,6 +29,10 @@ use delegate::RuneWebViewDelegate;
 #[cfg(target_os = "ios")]
 pub(crate) use ios::set_dialog_labels;
 use objc2::rc::Retained;
+#[cfg(target_os = "ios")]
+use objc2::runtime::AnyObject as ParentView;
+#[cfg(target_os = "macos")]
+use objc2_app_kit::NSView as ParentView;
 use objc2_core_foundation::CGRect;
 use objc2_foundation::NSString;
 #[cfg(target_os = "macos")]
@@ -149,8 +153,7 @@ pub(crate) struct PlatformWebView {
     input_monitor: Option<file_panel::InputMonitor>,
     #[cfg(target_os = "macos")]
     popup_window: Option<Retained<objc2_app_kit::NSWindow>>,
-    #[cfg(target_os = "macos")]
-    parked_parent: RefCell<Option<objc2::rc::Weak<objc2_app_kit::NSView>>>,
+    parked_parent: RefCell<Option<objc2::rc::Weak<ParentView>>>,
     /// The `UINavigationController` showing a popup.
     #[cfg(target_os = "ios")]
     popup_sheet: Option<Retained<objc2::runtime::AnyObject>>,

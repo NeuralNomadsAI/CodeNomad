@@ -1,6 +1,6 @@
 //! `WKWebView` page automation operations, snapshots, scripts, title, and diagnostics.
 use super::PlatformWebView;
-use crate::{ViewKind, WebViewError};
+use crate::{PageOp, ViewKind, WebViewError};
 use block2::RcBlock;
 use objc2::{rc::Retained, runtime::AnyObject};
 #[cfg(target_os = "macos")]
@@ -48,7 +48,7 @@ fn screenshot(image: &Image) -> Option<String> {
 impl PlatformWebView {
     pub(crate) fn page_op(
         &self,
-        op: crate::PageOp,
+        op: PageOp,
         expected_document: Option<&str>,
         callback: crate::SnapshotCallback,
     ) -> Result<(), WebViewError> {
@@ -62,12 +62,46 @@ impl PlatformWebView {
         }
         #[cfg(target_os = "macos")]
         let activation = state.agent_activation.clone();
+        #[cfg(target_os = "ios")]
+        let hidden = state.last_visible == Some(false) && self.popup_sheet.is_none();
         drop(state);
         let view = self
             .webview
             .as_ref()
             .ok_or(WebViewError::RuntimeInitFailed)?;
-        if matches!(op, crate::PageOp::Screenshot) {
+        let input = matches!(
+            op,
+            PageOp::Pointer(_) | PageOp::Wheel(_) | PageOp::Call { .. } | PageOp::InsertText { .. }
+        );
+        if input {
+            op.validate()?;
+        }
+        #[cfg(target_os = "ios")]
+        if hidden && (input || matches!(op, PageOp::Screenshot)) {
+            // A detached view cannot take the window's keyboard. UIKit would also
+            // capture its hidden layer as transparent instead of drawing the page.
+            // SAFETY: this main-thread view stays retained until the host closes.
+            let parent: Option<Retained<AnyObject>> = unsafe { objc2::msg_send![&**view, window] };
+            if let Some(parent) = parent {
+                self.parked_parent
+                    .replace(Some(objc2::rc::Weak::from_retained(&parent)));
+                view.removeFromSuperview();
+            }
+        }
+        if matches!(op, PageOp::Screenshot) {
+            #[cfg(target_os = "ios")]
+            let config = hidden.then(|| {
+                // SAFETY: `mtm` proves main-thread access. No window will present this frame.
+                unsafe {
+                    let config = objc2_web_kit::WKSnapshotConfiguration::new(mtm);
+                    config.setAfterScreenUpdates(false);
+                    config
+                }
+            });
+            #[cfg(target_os = "ios")]
+            let config = config.as_deref();
+            #[cfg(target_os = "macos")]
+            let config = None;
             let callback = RefCell::new(Some(callback));
             let capture = RcBlock::new(move |image: *mut Image, error: *mut NSError| {
                 let Some(callback) = callback.borrow_mut().take() else {
@@ -80,18 +114,12 @@ impl PlatformWebView {
                 callback(result.ok_or(WebViewError::RuntimeInitFailed));
             });
             // SAFETY: main-thread WKWebView. The default rect is the guest's own bounds.
-            unsafe { view.takeSnapshotWithConfiguration_completionHandler(None, &capture) };
+            unsafe { view.takeSnapshotWithConfiguration_completionHandler(config, &capture) };
             return Ok(());
         }
-        #[cfg(target_os = "macos")]
-        use crate::PageOp;
         // A label or a click handler can focus a field only on mouse-up.
         #[cfg(target_os = "macos")]
-        let callback = if matches!(
-            op,
-            PageOp::Pointer(_) | PageOp::Wheel(_) | PageOp::Call { .. } | PageOp::InsertText { .. }
-        ) {
-            op.validate()?;
+        let callback = if input {
             self.park_for_input(view);
             crate::webkit_pointer::keep_keyboard(view, callback)
         } else {
@@ -107,7 +135,7 @@ impl PlatformWebView {
                 }
             })?
         };
-        let (script, callback) = if let crate::PageOp::History { capture } = op {
+        let (script, callback) = if let PageOp::History { capture } = op {
             // SAFETY: live main-thread WKWebView. Retain the items for identity comparison.
             let items = unsafe {
                 let list = view.backForwardList();

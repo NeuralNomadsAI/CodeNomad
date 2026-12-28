@@ -37,6 +37,7 @@ Masaüstü uygulamasında mobil boyutlarda sayfa bir telefonda açıldığını 
 
 ### Ayrıntılar ve sınırlar {#preview-details}
 
+- Bir CodeNomad bildirimi önizlemeyi gizliyorsa sayfayı tekrar görmek için bildirimi kapatın.
 - Başka bir sunucudaki proje için `localhost`, bağlantı noktası yönlendirilse bile o sunucuyu gösterir. Orada service worker'lar kapalıdır.
 - Bilgisayarda, Android’de, iPhone ve iPad’de herkese açık siteler doğrudan cihazınızda yüklenir. Başka bir siteye geçtiğinizde adres çubuğu güncellenir.
 - Android, iPhone ve iPad’de bir sitenin oturum açma penceresi her seferinde tek olarak tam ekran açılır ve sayfaya yanıt verebilir. Dönmek için kapatın. Çubuğunda sitenin adresi, projenizin sayfalarında ise projenin kendi adresi görünür. Yeni sekme isteyen olağan bağlantılar önizlemede kalır.

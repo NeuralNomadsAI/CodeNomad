@@ -37,6 +37,7 @@ Dans l’application de bureau, avec les tailles mobiles, la page croit aussi av
 
 ### Détails et limites {#preview-details}
 
+- Si une notification de CodeNomad masque l’aperçu, fermez-la pour retrouver la page.
 - Pour un projet situé sur un autre serveur, `localhost` désigne ce serveur, même avec une redirection de port. Les service workers y sont désactivés.
 - Sur ordinateur, Android, iPhone et iPad, les sites publics s’ouvrent directement sur votre appareil. La barre d’adresse se met à jour quand vous changez de site.
 - Sur Android, iPhone et iPad, la fenêtre de connexion d’un site s’ouvre en plein écran, une à la fois, et peut répondre à la page. Fermez-la pour revenir. Sa barre affiche l’adresse du site et, pour les pages de votre projet, l’adresse propre à celui-ci. Les liens ordinaires vers un nouvel onglet restent dans l’aperçu.

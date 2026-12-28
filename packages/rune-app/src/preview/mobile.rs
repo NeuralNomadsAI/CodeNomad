@@ -191,7 +191,7 @@ impl PlatformHost {
             let bounds_ok = view.set_bounds(bounds, scale).is_ok();
             self.has_bounds |= bounds_ok;
             self.document.visible = bounds_ok;
-            view.set_visible(true);
+            view.set_visible(bounds_ok);
         } else {
             self.document.visible = false;
             view.set_visible(false);

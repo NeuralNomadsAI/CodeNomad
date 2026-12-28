@@ -11,15 +11,25 @@ func load(_ path: String) -> NSBitmapImageRep {
 guard CommandLine.arguments.count == 2 || CommandLine.arguments.count == 3 else { exit(1) }
 let image = load(CommandLine.arguments[1])
 let w = image.pixelsWide, h = image.pixelsHigh
+let preview = CommandLine.arguments.last == "--preview"
+var green = 0, total = 0
 var low = CGFloat(1), high = CGFloat(0)
 for y in stride(from: h / 10, to: h * 9 / 10, by: 8) {
     for x in stride(from: w / 10, to: w * 9 / 10, by: 8) {
-        guard let color = image.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB) else { continue }
+        total += 1
+        guard let color = image.colorAt(x: x, y: y)?.usingColorSpace(preview ? .sRGB : .deviceRGB),
+              !preview || color.alphaComponent > 0.95 else { continue }
+        // The fixture only turns green once the click has reached the page.
+        if preview && color.greenComponent > 0.85
+            && color.greenComponent > max(color.redComponent, color.blueComponent) + 0.05 {
+            green += 1
+        }
         low = min(low, color.brightnessComponent)
         high = max(high, color.brightnessComponent)
     }
 }
 guard high - low > 0.1 else { exit(1) }
+if preview { exit(green * 10 > total ? 0 : 1) }
 if CommandLine.arguments.count == 2 { exit(0) }
 
 let other = load(CommandLine.arguments[2])

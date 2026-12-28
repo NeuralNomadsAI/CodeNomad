@@ -32,14 +32,17 @@ can also cancel the active one.
 The [connected journey](../scripts/rune/ios-sim-e2e.mjs) opens a preview
 in `ses_short`, then [edits and captures it behind another tab](../scripts/rune/mobile-preview.mjs).
 Check `preview-hidden.png` for the green page with `Field 42`, one click
-and one wheel. The [fixture](../packages/rune-app/fixtures/preview-agent.mjs)
+and one wheel. Compare it with the page in `preview-returned.png`.
+The [fixture](../packages/rune-app/fixtures/preview-agent.mjs)
 supplies browser commands through the server; the app supplies the image.
 
 The reader stage restores a project file and
 [switches between HTML and source](../scripts/rune/mobile-html.mjs).
 If the reader is present but looks empty, compare `html-source.png` with
 `html-rendered.png` in the `rune-ios` artifact. The native page draws above
-the application canvas. Check the simulator capture for “Script ran”.
+the application canvas. A release notification hides native views;
+the simulator dismisses it before checking the page. Check the simulator
+capture for “Script ran”.
 
 ## A native job stops during restoration
 
