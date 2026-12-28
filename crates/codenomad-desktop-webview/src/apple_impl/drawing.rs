@@ -97,6 +97,8 @@ impl PlatformWebView {
         window.setOpaque(false);
         window.setHasShadow(false);
         window.setIgnoresMouseEvents(true);
+        // A floating palette covering the panel can stall WebKit's frame clock.
+        window.setLevel(objc2_app_kit::NSFloatingWindowLevel);
         window.setHidesOnDeactivate(false);
         window.setExcludedFromWindowsMenu(true);
         window.setCollectionBehavior(
