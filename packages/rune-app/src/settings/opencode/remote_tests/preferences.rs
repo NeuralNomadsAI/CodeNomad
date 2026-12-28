@@ -126,7 +126,7 @@ async fn open() -> (Arc<Remote>, rune::Runtime<Harness>) {
             {"id": "b", "name": "Oldbox", "baseUrl": "http://oldbox.test"}
         ]),
     );
-    let rt = rune::Runtime::new(
+    let mut rt = rune::Runtime::new(
         Harness {
             status: Status::default(),
             logging: logging::Logging::default(),
@@ -138,6 +138,7 @@ async fn open() -> (Arc<Remote>, rune::Runtime<Harness>) {
         (920.0, 1600.0),
         rune::Env::new(false, 1.0),
     );
+    pump_until(&mut rt, |h, _| h.status.value.is_some()).await;
     (remote, rt)
 }
 

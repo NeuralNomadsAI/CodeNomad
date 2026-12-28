@@ -131,7 +131,7 @@ impl PlatformHost {
             let site = self.document.site.as_ref();
             view.set_popup_site_origin(
                 site.map(bridge::Site::grant),
-                site.map(bridge::Site::origin),
+                site.map(bridge::Site::logical_origin),
             );
         }
     }

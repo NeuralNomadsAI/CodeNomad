@@ -190,7 +190,7 @@ impl Site {
 
     /// The origin the relayed content stands for.
     #[cfg(mobile)]
-    pub(super) fn origin(&self) -> &str {
+    pub(super) fn logical_origin(&self) -> &str {
         &self.origin
     }
 
