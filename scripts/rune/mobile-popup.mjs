@@ -8,8 +8,11 @@ const head = '<!doctype html><meta name="viewport" content="width=device-width, 
 const form = `${head}<title>Sign in</title><input aria-label="Draft">
 <button id="finish">Finish</button><button id="child">Connect</button><output></output>
 <div id="layout"></div>
+<footer style="position:fixed;left:8px;bottom:8px"><input aria-label="Bottom"><button>Apply</button></footer>
 <script>
 let login
+let applications = 0
+document.querySelector('footer button').onclick = function () { this.textContent = 'Applied ' + ++applications }
 const statusLine = document.querySelector('output')
 function measure() {
   const box = document.getElementById('finish').getBoundingClientRect()
@@ -20,7 +23,7 @@ visualViewport.addEventListener('resize', measure)
 visualViewport.addEventListener('scroll', measure)
 document.addEventListener('visibilitychange', measure)
 measure()
-for (const button of document.querySelectorAll('button')) button.onclick = () => {
+for (const button of document.querySelectorAll('#finish, #child')) button.onclick = () => {
   login = window.open('./' + button.id, '_blank', 'popup,width=400,height=500')
   statusLine.textContent = login ? 'Waiting' : 'Blocked'
   document.body.style.background = 'white'
@@ -108,6 +111,11 @@ export async function exercisePopup(port, browser, capture) {
     console.log('[ios-e2e] sign-in before first display:', state.match(/Viewport [\dx]+ Scale [.\d]+ Button [-\d,]+/)?.[0])
     await send('click', {ref: ref('Finish')})
     await waitFor(/Closed away/)
+    await send('fill', {ref: ref('Bottom'), text: 'Bottom draft'})
+    await send('click', {ref: ref('Apply')})
+    const applied = await read()
+    assert.match(applied, /Bottom draft/)
+    assert.match(applied, /Applied 1\b/)
     const {png, size} = await previewFrame(send)
     await capture('popup-hidden', png)
     console.log('[ios-e2e] sign-in hidden PNG:', size.join('x'))
@@ -115,7 +123,9 @@ export async function exercisePopup(port, browser, capture) {
     assert.equal(await paste('y'), 'abcdefxy')
     await tap('t-tab-0', 'web-preview-close')
     await capture('popup-closed')
-    assert.match(await read(), /Keep this draft/)
+    const shown = await read()
+    assert.match(shown, /Keep this draft/)
+    assert.match(shown, /Bottom draft/)
 
     await tap('t-tab-1', 'launcher-browse-card')
     const resume = await focusLauncher(port)

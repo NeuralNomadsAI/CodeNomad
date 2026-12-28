@@ -161,6 +161,14 @@ impl PlatformWebView {
         let delegate = RuneWebViewDelegate::new(Rc::downgrade(&inner), mtm);
         unsafe {
             webview.setHidden(true);
+            #[cfg(target_os = "ios")]
+            if config.kind == ViewKind::WebPreview {
+                // Rune supplies the usable area. Applying the drawing window's
+                // safe area again can scroll the first row above the viewport.
+                let scroll: Retained<objc2::runtime::AnyObject> =
+                    objc2::msg_send![&*webview, scrollView];
+                let _: () = objc2::msg_send![&*scroll, setContentInsetAdjustmentBehavior: 2isize];
+            }
             #[cfg(target_os = "macos")]
             if config.initial_mobile.is_some() {
                 webview

@@ -258,8 +258,12 @@ Keep the window reference when creating the guest. A full-screen controller
 can temporarily remove the app root. Insert the view and convert its bounds
 against the same attached root for on-screen placement. Give a new
 preview its [initial size](../packages/rune-app/src/preview/mobile.rs)
-at creation so an edit can precede the first on-screen layout. Hiding
-the view alone can leave its animation running. Detach an idle preview.
+at creation so an edit can precede the first on-screen layout. Rune
+already accounts for the safe area. On the embedded preview's scroll view,
+use `UIScrollViewContentInsetAdjustmentNever`: a second inset can push
+the first button above the viewport when another tab owns the keyboard.
+The sign-in sheet manages its own insets. Hiding the view alone can
+leave its animation running. Detach an idle preview.
 For visual commands,
 the [UIKit host](../crates/codenomad-desktop-webview/src/apple_impl/ios.rs)
 gives that view a hidden, non-interactive window in its original scene.
