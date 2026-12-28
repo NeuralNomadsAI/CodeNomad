@@ -172,6 +172,12 @@ impl ReleaseCandidate {
         self.download_url(repository, RUNE_MANIFEST_FILENAME)
     }
 
+    /// Builds the official HTTPS `CodeNomad-ios-{version}-unsigned.ipa` asset URL for
+    /// `repository` (`owner/name`).
+    pub fn ios_ipa_url(&self, repository: &str) -> Result<Url, UpdateError> {
+        self.download_url(repository, &ios_ipa_name(&self.version))
+    }
+
     pub fn android_apk_url(&self, repository: &str) -> Result<Url, UpdateError> {
         self.download_url(repository, &android_apk_name(&self.version))
     }
@@ -204,6 +210,10 @@ impl ReleaseCandidate {
             .extend([owner, repo, "releases", "tag", &self.tag]);
         Ok(url)
     }
+}
+
+pub(crate) fn ios_ipa_name(version: &str) -> String {
+    format!("CodeNomad-ios-{version}-unsigned.ipa")
 }
 
 pub(crate) fn android_apk_name(version: &str) -> String {

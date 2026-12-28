@@ -14,6 +14,8 @@ mod free_atom;
 #[cfg(test)]
 mod free_tests;
 mod github;
+#[cfg(test)]
+mod ios_tests;
 mod manifest;
 mod minisign;
 mod stage;
@@ -36,7 +38,7 @@ pub use archive::{
 };
 pub use github::{
     DEFAULT_GITHUB_API_BASE, DEFAULT_GITHUB_REPOSITORY, DiscoveredRelease,
-    fetch_android_release_candidate, fetch_release_candidate,
+    fetch_android_release_candidate, fetch_ios_release_candidate, fetch_release_candidate,
 };
 pub use manifest::{
     ANDROID_TARGET, GithubRelease, PreviewOrdering, RUNE_MANIFEST_FILENAME, RUNE_TARGET_SUFFIX,

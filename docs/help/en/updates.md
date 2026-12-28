@@ -22,6 +22,7 @@ On a slow connection, let the computer finish downloading. If the connection dro
 
 - CodeNomad checks the signature of what it installs.
 - If it cannot install the update itself, **Download update** opens the release page; on Android it is **Download APK**.
+- On iPhone and iPad, the app checks the chosen feed for releases that include the unsigned IPA and opens the release page for manual sideloading.
 - On Linux, the AppImage and its folder must be writable and must not be symbolic links.
 
 ## Choose the release feed {#feed}

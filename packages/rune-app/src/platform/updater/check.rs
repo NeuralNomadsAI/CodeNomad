@@ -176,13 +176,22 @@ async fn run_check(
     let Ok(_lease) = acquire_update_lease() else {
         return CheckResult::Busy;
     };
-    // Only the directly distributed APK attaches an installer. Store builds use store updates.
-    #[cfg(mobile)]
+    // Only the directly distributed Android APK attaches an installer. Play Store builds use
+    // store updates; iOS cannot install in place and only checks for a newer IPA.
+    #[cfg(target_os = "android")]
     if !supported_for_current_install() {
         return CheckResult::UpToDate;
     }
     let result = if cfg!(target_os = "android") {
         codenomad_desktop_updater::fetch_android_release_candidate(
+            api_base,
+            repo,
+            current_version,
+            feed,
+        )
+        .await
+    } else if cfg!(target_os = "ios") {
+        codenomad_desktop_updater::fetch_ios_release_candidate(
             api_base,
             repo,
             current_version,
@@ -204,6 +213,9 @@ async fn run_check(
         feed,
         installable: None,
     };
+    if cfg!(target_os = "ios") {
+        return CheckResult::Available(offer);
+    }
 
     let config = embedded_public_key()
         .filter(|key| parse_public_key(key).is_ok())

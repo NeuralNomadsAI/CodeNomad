@@ -22,6 +22,7 @@ Sur une connexion lente, laissez l’ordinateur terminer le téléchargement. En
 
 - CodeNomad vérifie la signature de ce qu’il installe.
 - S’il ne peut pas installer la mise à jour lui-même, **Télécharger la mise à jour** ouvre la page de la version ; sur Android, c’est **Télécharger l’APK**.
+- Sur iPhone et iPad, l’application recherche les versions du canal choisi contenant l’IPA non signé et ouvre la page de la version pour une réinstallation manuelle.
 - Sous Linux, l’AppImage et son dossier doivent être accessibles en écriture et ne pas être des liens symboliques.
 
 ## Choisir le flux de versions {#feed}

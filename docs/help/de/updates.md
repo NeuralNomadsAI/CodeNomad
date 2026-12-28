@@ -22,6 +22,7 @@ Lassen Sie den Computer bei einer langsamen Verbindung den Download abschließen
 
 - CodeNomad prüft die Signatur dessen, was es installiert.
 - Kann es das Update nicht selbst installieren, öffnet **Update herunterladen** die Release-Seite; unter Android heißt die Schaltfläche **APK herunterladen**.
+- Auf iPhone und iPad prüft die App den gewählten Kanal auf Releases mit dem unsignierten IPA und öffnet die Release-Seite für die manuelle Installation.
 - Unter Linux müssen das AppImage und sein Ordner beschreibbar sein und dürfen keine symbolischen Links sein.
 
 ## Den Release-Kanal wählen {#feed}

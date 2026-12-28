@@ -22,6 +22,7 @@ Si la conexión es lenta, deja que el equipo termine la descarga. Si se corta, c
 
 - CodeNomad comprueba la firma de lo que instala.
 - Si no puede instalar la actualización por sí mismo, **Descargar actualización** abre la página de la versión; en Android es **Descargar APK**.
+- En iPhone y iPad, la aplicación comprueba en el canal elegido las versiones con el IPA sin firmar y abre la página de la versión para reinstalarlo manualmente.
 - En Linux, la AppImage y su carpeta deben permitir escritura y no ser enlaces simbólicos.
 
 ## Elegir el canal de versiones {#feed}

@@ -8,11 +8,18 @@ use url::Url;
 use super::{
     GithubRelease, RUNE_MANIFEST_FILENAME, ReleaseCandidate, UpdateError, UpdateFeed, free,
     manifest::{
-        RUNE_STABLE_TAG_PREFIX, android_apk_names, latest_rune_release, parse_repository,
-        select_release_candidate, validate_update_url,
+        RUNE_STABLE_TAG_PREFIX, android_apk_names, ios_ipa_name, latest_rune_release,
+        parse_repository, select_release_candidate, validate_update_url,
     },
     stage::build_http_client,
 };
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ReleaseAssetFilter {
+    Any,
+    AndroidApk,
+    IosIpa,
+}
 
 /// Default GitHub REST API origin used for production release discovery.
 pub const DEFAULT_GITHUB_API_BASE: &str = "https://api.github.com";
@@ -47,7 +54,7 @@ pub async fn fetch_release_candidate(
         current_version,
         feed,
         false,
-        false,
+        ReleaseAssetFilter::Any,
     )
     .await
 }
@@ -65,7 +72,25 @@ pub async fn fetch_android_release_candidate(
         current_version,
         feed,
         false,
-        true,
+        ReleaseAssetFilter::AndroidApk,
+    )
+    .await
+}
+
+/// Discovers only Rune releases that publish an unsigned iOS IPA for manual sideloading.
+pub async fn fetch_ios_release_candidate(
+    api_base_url: &str,
+    repository: &str,
+    current_version: &str,
+    feed: UpdateFeed,
+) -> Result<Option<DiscoveredRelease>, UpdateError> {
+    fetch_release_candidate_with_policy(
+        api_base_url,
+        repository,
+        current_version,
+        feed,
+        false,
+        ReleaseAssetFilter::IosIpa,
     )
     .await
 }
@@ -76,7 +101,7 @@ pub(crate) async fn fetch_release_candidate_with_policy(
     current_version: &str,
     feed: UpdateFeed,
     allow_loopback_http: bool,
-    android_only: bool,
+    filter: ReleaseAssetFilter,
 ) -> Result<Option<DiscoveredRelease>, UpdateError> {
     let (owner, repo) = parse_repository(repository)?;
     let api_base = validate_update_url(api_base_url, allow_loopback_http)?;
@@ -95,7 +120,7 @@ pub(crate) async fn fetch_release_candidate_with_policy(
         &current_semver,
         feed,
         allow_loopback_http,
-        android_only,
+        filter,
         free::WALK_PROBE_BUDGET,
     )
     .await
@@ -113,8 +138,10 @@ pub(crate) async fn fetch_release_candidate_with_policy(
                 let query = format!("per_page=100&page={page}");
                 let mut releases = fetch_releases(&client, &api_base, owner, repo, &query).await?;
                 let last_page = releases.len() < 100 || page >= MAX_RELEASE_PAGES;
-                if android_only {
-                    releases.retain(has_android_apk);
+                match filter {
+                    ReleaseAssetFilter::Any => {}
+                    ReleaseAssetFilter::AndroidApk => releases.retain(has_android_apk),
+                    ReleaseAssetFilter::IosIpa => releases.retain(has_ios_ipa),
                 }
                 if let Some(stable) = latest_rune_release(&releases, feed) {
                     candidates.push(stable.clone());
@@ -146,13 +173,15 @@ pub(crate) async fn fetch_release_candidate_with_policy(
                         })
                         .cloned();
                 }
-                if android_only {
-                    releases.retain(has_android_apk);
+                match filter {
+                    ReleaseAssetFilter::Any => {}
+                    ReleaseAssetFilter::AndroidApk => releases.retain(has_android_apk),
+                    ReleaseAssetFilter::IosIpa => releases.retain(has_ios_ipa),
                 }
                 if let Some(release) = latest_rune_release(&releases, feed) {
                     list.push(release.clone());
                 }
-                if last_page || (!android_only && !list.is_empty()) {
+                if last_page || (filter == ReleaseAssetFilter::Any && !list.is_empty()) {
                     break;
                 }
                 page += 1;
@@ -311,6 +340,12 @@ fn has_android_apk(release: &GithubRelease) -> bool {
                 .iter()
                 .any(|name| name == "latest-rune.json.sig")
     })
+}
+
+fn has_ios_ipa(release: &GithubRelease) -> bool {
+    release
+        .version()
+        .is_some_and(|version| release.asset_names.contains(&ios_ipa_name(version)))
 }
 
 async fn fetch_releases(

@@ -35,7 +35,7 @@ async fn fetch_release_candidate_with_policy(
         current,
         feed,
         allow_loopback_http,
-        false,
+        github::ReleaseAssetFilter::Any,
     )
     .await
 }
@@ -598,7 +598,7 @@ fn android_discovers_the_signed_apk_and_requires_a_signed_alpha_manifest() {
                 CURRENT,
                 UpdateFeed::Alpha,
                 true,
-                true,
+                github::ReleaseAssetFilter::AndroidApk,
             )
             .await
             .unwrap()

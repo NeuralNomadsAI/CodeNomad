@@ -228,9 +228,9 @@ impl Info {
         #[cfg(not(target_arch = "wasm32"))]
         {
             let start_check = |feed| platform::updater::check_async(feed, wake.clone());
-            // Store and iOS installs update outside the app: only direct mobile APKs attach an installer.
+            // Play Store builds update outside the app; direct Android APKs and iOS check GitHub.
             let mobile_updates_disabled =
-                cfg!(mobile) && !platform::updater::supported_for_current_install();
+                cfg!(target_os = "android") && !platform::updater::supported_for_current_install();
             let enabled = !cfg!(test)
                 && !mobile_updates_disabled
                 && !rune_theme_codenomad::shell::is_headless();
