@@ -52,12 +52,16 @@ fn rune_root(window: &AnyObject) -> Option<Retained<AnyObject>> {
         let view: Option<Retained<AnyObject>> = msg_send![&*controller?, view];
         let view = view?;
         let is_rune: bool = msg_send![&*view, isKindOfClass: rune];
-        (is_rune && contains_view(window, &view)).then_some(view)
+        is_rune.then_some(view)
     }
 }
 
 /// The window showing Rune and Rune's root view.
 fn rune_window() -> Option<(Retained<AnyObject>, Retained<AnyObject>)> {
+    find_window(false)
+}
+
+fn find_window(placing: bool) -> Option<(Retained<AnyObject>, Retained<AnyObject>)> {
     let application = AnyClass::get(c"UIApplication")?;
     let window_scene = AnyClass::get(c"UIWindowScene")?;
     // SAFETY: documented UIKit getters, only called from the main thread that owns the preview.
@@ -72,7 +76,9 @@ fn rune_window() -> Option<(Retained<AnyObject>, Retained<AnyObject>)> {
             }
             let windows: Retained<AnyObject> = msg_send![&*scene, windows];
             for window in elements(&windows) {
-                if let Some(view) = rune_root(&window) {
+                if let Some(view) = rune_root(&window)
+                    && (!placing || contains_view(&window, &view))
+                {
                     return Some((window, view));
                 }
             }
@@ -81,11 +87,20 @@ fn rune_window() -> Option<(Retained<AnyObject>, Retained<AnyObject>)> {
     None
 }
 
+// A full-screen controller can temporarily remove its presenting view.
+// The window still owns the guest; insertion waits until the root is back.
+pub(super) fn parent() -> Option<objc2::rc::Weak<AnyObject>> {
+    rune_window().map(|(window, _)| objc2::rc::Weak::from_retained(&window))
+}
+
 /// Keep the guest above Rune but below any sheets presented over the window.
 pub(super) fn attach(view: &WKWebView, owner: Option<Retained<AnyObject>>) -> bool {
     // A previous window may still live after the scene has moved its root.
-    let saved = owner.and_then(|window| rune_root(&window).map(|root| (window, root)));
-    let Some((window, root)) = saved.or_else(rune_window) else {
+    let saved = owner.and_then(|window| {
+        let root = rune_root(&window)?;
+        contains_view(&window, &root).then_some((window, root))
+    });
+    let Some((window, root)) = saved.or_else(|| find_window(true)) else {
         return false;
     };
     // SAFETY: find the window's direct child containing the main-thread root

@@ -197,9 +197,7 @@ impl PlatformWebView {
             parent_ptr.as_ref().addSubview(&webview);
         }
         #[cfg(target_os = "ios")]
-        if !super::ios::attach(&webview, None) {
-            return Err(WebViewError::InvalidWindowHandle);
-        }
+        let parent = super::ios::parent().ok_or(WebViewError::InvalidWindowHandle)?;
 
         if cookies.is_empty() {
             if let Ok(mut guard) = inner.try_borrow_mut() {
@@ -268,7 +266,10 @@ impl PlatformWebView {
             _delegate: Some(delegate),
             #[cfg(target_os = "macos")]
             popup_window: None,
+            #[cfg(target_os = "macos")]
             parked_parent: RefCell::default(),
+            #[cfg(target_os = "ios")]
+            parked_parent: RefCell::new(Some(parent)),
             #[cfg(target_os = "ios")]
             popup_sheet: None,
         })

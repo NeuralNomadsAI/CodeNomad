@@ -96,11 +96,10 @@ async function dismissUpdate(port) {
   const nodes = await accessibility(port)
   const notice = nodes.find(node => /^notification-\d+$/.test(node.key)
     && node.description?.startsWith('A newer release is available:'))
-  if (!notice) return false
+  if (!notice) return
   const key = notice.key.replace('notification-', 'notification-dismiss-')
   await inspect(port, 'input', {type: 'tap', key, awaitFrame: true})
   console.log('[ios-e2e] dismissed update notice above the native view')
-  return true
 }
 
 async function capture(pid, outPath, diffAgainst = [], port) {
@@ -108,7 +107,7 @@ async function capture(pid, outPath, diffAgainst = [], port) {
   for (const seconds of [2, 4, 8, 12, 16]) {
     await delay(seconds * 1000)
     assert(isAlive(pid), `iOS app exited (pid ${pid}) before capturing ${path.basename(outPath)}`)
-    if (port && await dismissUpdate(port)) continue
+    if (port) await dismissUpdate(port)
     simctl(['io', UDID, 'screenshot', outPath])
     try {
       if (baselines.length === 0) {
