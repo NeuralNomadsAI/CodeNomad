@@ -428,6 +428,10 @@ impl PlatformWebView {
             guard.last_visible = Some(visible);
         }
         #[cfg(target_os = "ios")]
+        if visible {
+            super::ios_popup::show_pending(&self.inner);
+        }
+        #[cfg(target_os = "ios")]
         if !visible {
             self.dismiss_dialog();
         }

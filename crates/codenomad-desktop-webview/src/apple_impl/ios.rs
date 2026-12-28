@@ -143,9 +143,8 @@ pub(super) fn window_bounds() -> Option<CGRect> {
     Some(unsafe { msg_send![&*window, bounds] })
 }
 
-/// Shows a popup's view under a bar with its origin and Close, which sends `closePopup:` to
-/// `target`. `previous` is the sheet of the popup it replaces. Returns the sheet.
-pub(super) fn present_popup(
+/// Prepare the child and its origin bar even when the opener is behind another tab.
+pub(super) fn popup_sheet(
     view: &WKWebView,
     target: &AnyObject,
     previous: Option<Retained<AnyObject>>,
@@ -181,20 +180,30 @@ pub(super) fn present_popup(
                 return Some(sheet);
             }
         }
-        let top = top_controller()?;
         let sheet: Allocated<AnyObject> = msg_send![navigations, alloc];
         let sheet: Retained<AnyObject> = msg_send![sheet, initWithRootViewController: &*controller];
         // `UIModalPresentationOverFullScreen` leaves Rune's view, and the preview above it, in
         // place; it has no swipe to dismiss.
         let _: () = msg_send![&*sheet, setModalPresentationStyle: 5isize];
-        // Not animated: a page may close its window at once, which a running transition ignores.
+        Some(sheet)
+    }
+}
+
+pub(super) fn present_popup(sheet: &AnyObject) {
+    // SAFETY: the preview owns this navigation controller on the UIKit thread.
+    unsafe {
+        let current: Option<Retained<AnyObject>> = msg_send![sheet, presentingViewController];
+        if current.is_some() {
+            return;
+        }
+        let Some(top) = top_controller() else { return };
+        // A page may close its window at once, which a running transition ignores.
         let _: () = msg_send![
             &*top,
-            presentViewController: &*sheet,
+            presentViewController: sheet,
             animated: false,
             completion: None::<&Block<dyn Fn()>>,
         ];
-        Some(sheet)
     }
 }
 

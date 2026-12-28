@@ -9,6 +9,20 @@ use objc2_foundation::MainThreadMarker;
 use objc2_web_kit::{WKNavigationAction, WKWebViewConfiguration, WKWindowFeatures};
 use std::{cell::RefCell, collections::VecDeque, rc::Rc};
 
+/// WebKit needs the real child immediately for the request, reply and window.close().
+/// Only presentation waits for the tab that owns it.
+pub(super) fn show_pending(inner: &RefCell<Inner>) {
+    let sheet = inner.try_borrow().ok().and_then(|state| {
+        if state.disposed || state.last_visible != Some(true) {
+            return None;
+        }
+        state.popup.as_ref()?.popup_sheet.clone()
+    });
+    if let Some(sheet) = sheet {
+        super::ios::present_popup(&sheet);
+    }
+}
+
 impl RuneWebViewDelegate {
     /// A `SideCar`'s new window goes to the system browser, as on Android.
     pub(super) fn handle_new_window(
@@ -101,7 +115,7 @@ impl RuneWebViewDelegate {
             child.setUIDelegate(Some(ProtocolObject::from_ref(&*delegate)));
             child
         };
-        let sheet = super::ios::present_popup(&child, &delegate, previous)?;
+        let sheet = super::ios::popup_sheet(&child, &delegate, previous)?;
         let popup = PlatformWebView {
             history: RefCell::default(),
             observed_location: ObservedLocation::default(),
@@ -112,6 +126,7 @@ impl RuneWebViewDelegate {
             popup_sheet: Some(sheet),
         };
         inner.try_borrow_mut().ok()?.popup = Some(popup);
+        show_pending(&inner);
         Some(child)
     }
 

@@ -82,7 +82,6 @@ internal class WebViewHost(
             resumed = true
             for (slot in slots.values) {
                 slot.applyRendering(resumed)
-                slot.popup?.view?.onResume()
             }
         }
     }
@@ -92,7 +91,6 @@ internal class WebViewHost(
             resumed = false
             for (slot in slots.values) {
                 slot.applyRendering(resumed)
-                slot.popup?.view?.onPause()
             }
         }
     }
@@ -600,7 +598,7 @@ internal class WebViewHost(
             }
         }
         slot.popup = window
-        window.show()
+        slot.updatePopup(resumed)
         transport.webView = child
         resultMsg.sendToTarget()
         return true

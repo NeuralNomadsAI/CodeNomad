@@ -58,6 +58,14 @@ internal class WebViewSlot(
     fun applyRendering(resumed: Boolean) {
         val page = view ?: return
         if (resumed && rendering) page.onResume() else page.onPause()
+        updatePopup(resumed)
+    }
+
+    // Let a sign-in window reply immediately, but wait for its own tab to present it.
+    fun updatePopup(resumed: Boolean) {
+        val window = popup ?: return
+        if (resumed && view?.visibility == View.VISIBLE && !window.isShowing) window.show()
+        if (resumed && window.isShowing) window.view.onResume() else window.view.onPause()
     }
 
     // A GONE child gets no layout pass. Its first operation can be input, before any capture.
