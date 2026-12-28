@@ -607,10 +607,11 @@ try {
   for (const file of stages) execFileSync(IOS_FRAME_BIN, [file, '--form'], {stdio: 'inherit'})
   execFileSync(IOS_FRAME_BIN, [returned, '--preview'])
   console.log('[ios-e2e] verified: one click and the same form after a hidden preview capture')
-  await exercisePopup(chatPort, fixture.browser, async name => {
+  await exercisePopup(chatPort, fixture.browser, async (name, png) => {
     const file = path.join(SHOTS_DIR, `${name}.png`)
     const away = path.join(SHOTS_DIR, 'popup-away.png')
-    await capture(chat.pid, file, name === 'popup-returned' ? away : chatDarkPath)
+    if (png) await writeFile(file, png)
+    else await capture(chat.pid, file, name === 'popup-returned' ? away : chatDarkPath)
     if (name !== 'popup-away') execFileSync(IOS_FRAME_BIN, [file, '--preview'])
   })
   await terminateApp(chat.pid)

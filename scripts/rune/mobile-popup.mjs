@@ -6,9 +6,19 @@ import {accessibility, request} from './mobile-html.mjs'
 const head = '<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1">'
 const form = `${head}<title>Sign in</title><input aria-label="Draft">
 <button id="finish">Finish</button><button id="child">Connect</button><output></output>
+<div id="layout"></div>
 <script>
 let login
 const statusLine = document.querySelector('output')
+function measure() {
+  const box = document.getElementById('finish').getBoundingClientRect()
+  document.getElementById('layout').textContent = 'Viewport ' + innerWidth + 'x' + innerHeight +
+    ' Scale ' + visualViewport.scale + ' Button ' + Math.round(box.x) + ',' + Math.round(box.y)
+}
+visualViewport.addEventListener('resize', measure)
+visualViewport.addEventListener('scroll', measure)
+document.addEventListener('visibilitychange', measure)
+measure()
 for (const button of document.querySelectorAll('button')) button.onclick = () => {
   login = window.open('./' + button.id, '_blank', 'popup,width=400,height=500')
   statusLine.textContent = login ? 'Waiting' : 'Blocked'
@@ -87,8 +97,15 @@ export async function exercisePopup(port, browser, capture) {
       return match[1]
     }
     await send('fill', {ref: ref('Draft'), text: 'Keep this draft'})
+    const state = await read()
+    assert.match(state, /Keep this draft/)
+    console.log('[ios-e2e] sign-in before first display:', state.match(/Viewport [\dx]+ Scale [.\d]+ Button [-\d,]+/)?.[0])
     await send('click', {ref: ref('Finish')})
     await waitFor(/Closed away/)
+    const {files} = await send('screenshot')
+    const png = Buffer.from(files[0].data, 'base64')
+    await capture('popup-hidden', png)
+    console.log('[ios-e2e] sign-in hidden PNG:', png.readUInt32BE(16), png.readUInt32BE(20))
     assert((await request(port, 'find', {key: 'launcher-browse-card'})).matched, 'First edit revealed the page')
     await tap('t-tab-0', 'web-preview-close')
     await capture('popup-closed')

@@ -209,8 +209,10 @@ Check multiple selection through `ClipData` and a single URI through
 decides whether to retain the previous selection.
 
 For `type`, the [page engine](../packages/rune-app/src/preview/native_browser_page/input.rs)
-resolves a field, prepares its selection and passes that field's handle with
-the text. WebView2 uses `Input.insertText`. The [WebKit reader](../crates/codenomad-desktop-webview/page/webkit/read.ts)
+scrolls the target into view, resolves a field, prepares its selection and
+passes that field's handle with the text. [Focus with `preventScroll`](../crates/codenomad-desktop-webview/page/functions.ts)
+so iOS keeps the adjacent button in view when editing a small field.
+WebView2 uses `Input.insertText`. The [WebKit reader](../crates/codenomad-desktop-webview/page/webkit/read.ts)
 checks the document, live field, focus and editable selection immediately
 before insertion or deletion in the field's own document. A focus change must leave
 the other field untouched. AppKit can discard the selection while returning
