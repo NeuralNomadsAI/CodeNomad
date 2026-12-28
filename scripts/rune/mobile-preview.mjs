@@ -39,7 +39,9 @@ addEventListener("wheel",()=>document.querySelector("span").textContent="Wheels:
 function position(){
   document.getElementById("position").textContent=scrollY>0?"Scrolled":"Top"
   const top = document.querySelector("header").getBoundingClientRect().top
-  document.getElementById("viewport").textContent="Scroll "+scrollY+" Header "+top+" Offset "+visualViewport.offsetTop+" Height "+visualViewport.height+" Scale "+visualViewport.scale
+  const width=Math.round(visualViewport.width*devicePixelRatio)
+  const height=Math.round(visualViewport.height*devicePixelRatio)
+  document.getElementById("viewport").textContent="Scroll "+scrollY+" Header "+top+" Offset "+visualViewport.offsetTop+" Height "+visualViewport.height+" Scale "+visualViewport.scale+" Size "+width+"x"+height
 }
 addEventListener("scroll",position)
 visualViewport.addEventListener("resize",position)
@@ -73,11 +75,13 @@ export async function exerciseHiddenPreview(port, browser, save, sample = () => 
       const text = await outline()
       const state = text.match(/Frames (\d+) Hidden (\d+) Changes \d+ Choice (\d+) Paint (\d+)/)
       assert(state, `Missing page counters at ${stage}`)
-      const viewport = text.match(/Scroll [-.\d]+ Header [-.\d]+ Offset [-.\d]+ Height [-.\d]+ Scale [-.\d]+/)
-      console.log(`[mobile-preview] motion ${stage} ${Date.now()} ${state[0]} ${viewport?.[0] ?? ''}`)
+      const viewport = text.match(/Scroll ([-.\d]+) Header ([-.\d]+) Offset [-.\d]+ Height [-.\d]+ Scale [-.\d]+ Size (\d+)x(\d+)/)
+      assert(viewport, `Missing viewport at ${stage}`)
+      console.log(`[mobile-preview] motion ${stage} ${Date.now()} ${state[0]} ${viewport[0]}`)
       sample(stage)
       const [, frames, hidden, choice, paint] = state.map(Number)
-      return {frames, hidden, choice, paint}
+      const [, scroll, header, width, height] = viewport.map(Number)
+      return {frames, hidden, choice, paint, scroll, header, width, height}
     }
     await delay(800)
     const visible = await mark('visible')
@@ -109,10 +113,12 @@ export async function exerciseHiddenPreview(port, browser, save, sample = () => 
     await command('select', {ref: ref('Choice'), values: ['b']})
     await delay(850)
     const chosen = await mark('choice')
+    assert.equal(chosen.scroll, 0, 'Selecting an option moved the fixed form')
+    assert.equal(chosen.header, front.header)
     await delay(750)
     assert.deepEqual(await mark('afterChoice'), chosen, 'Selection kept the hidden page animating')
     await command('fill', {ref: ref('Note'), text: 'Field 42'})
-    await mark('filled')
+    assert.equal((await mark('filled')).scroll, 0, 'Filling a field moved the fixed form')
     await command('click', {ref: ref('Count')})
     await command('scroll', {deltaY: 210})
     const hidden = await outline()
@@ -125,6 +131,11 @@ export async function exerciseHiddenPreview(port, browser, save, sample = () => 
       assert.equal(files?.length, 1)
       const png = Buffer.from(files[0].data, 'base64')
       assert.equal(png.toString('hex', 0, 8), '89504e470d0a1a0a')
+      // The window screenshot also includes the toolbar and the rest of the app.
+      // Compare the PNG's IHDR to the page viewport before opening the keyboard.
+      const width = png.readUInt32BE(16), height = png.readUInt32BE(20)
+      assert(Math.abs(width - front.width) <= 1 && Math.abs(height - front.height) <= 1,
+        `Expected ${front.width}x${front.height} preview, got ${width}x${height}`)
       return png
     }
     await save(await capture())
@@ -158,15 +169,31 @@ export async function exerciseHiddenPreview(port, browser, save, sample = () => 
     assert.equal(painted.paint, 1, 'The click did not draw behind the other tab')
     assert.equal(painted.hidden, 1)
     assert.deepEqual(painted, settled, 'The hidden preview kept animating after capture')
-    // Let each request and the opposite tab transition overlap. Only the
-    // original document can supply the image, in either callback order.
+    // Send the requests close together. Record which completed first.
     for (const [stage, tab, target] of [
       ['leaving', 't-tab-1', 'launcher-browse-card'],
       ['returning', 't-tab-0', 'web-preview-close'],
     ]) {
-      const [png] = await Promise.all([capture(), delay(75).then(() => tap(tab))])
+      const start = Date.now()
+      const [png] = await Promise.all([
+        capture().then(png => {
+          console.log(`[mobile-preview] ${stage} capture replied at ${Date.now() - start} ms`)
+          return png
+        }),
+        delay(75).then(async () => {
+          await tap(tab)
+          console.log(`[mobile-preview] ${stage} tab frame at ${Date.now() - start} ms`)
+        }),
+      ])
       await wait(target)
       await save(png, stage)
+      if (stage === 'leaving') {
+        await delay(450)
+        const away = await mark('left')
+        assert.equal(away.hidden, 1)
+        await delay(900)
+        assert.deepEqual(await mark('leftIdle'), away, 'Leaving during capture kept the preview animating')
+      }
       const text = await outline()
       assert.match(text, /Field 42/)
       assert.match(text, /Clicks: 1\b/)

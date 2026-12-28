@@ -48,7 +48,7 @@ Dans la conversation `ses_short`, [le parcours du simulateur](ios-sim-e2e.mjs) o
 
 Les relevés `motion` du parcours comparent le nombre d’images de la page animée au premier plan, derrière l’autre onglet, après un choix, puis après les gestes et une capture isolée (`preview-idle.png`). `Choice 1` signale la réception du choix, `Choice 2` le rappel de dessin. `Paint 1` signale le rappel demandé par le clic. Comparer les compteurs avant de revenir dans l’onglet, puis le formulaire et le canevas au retour. Pour les relevés `process`, comparer le même PID entre deux étapes. La colonne CPU du processus GPU ne mesure pas l’activité matérielle de la puce.
 
-Le pilote lance aussi une capture pendant chaque changement d’onglet. Dans `preview-leaving.png` et `preview-returning.png`, le même champ jaune doit rester en haut de la page. La navigation entre onglets peut arriver avant ou après le traitement de la capture.
+Le pilote lance aussi une capture à chaque changement d’onglet. Dans `preview-leaving.png` et `preview-returning.png`, le même champ jaune doit rester en haut de la page. Pour les quatre captures, il compare les dimensions du PNG à la zone visible du document avant l’ouverture du clavier. `left` et `leftIdle` doivent avoir le même compteur. Les temps de réponse de la capture et de la première image de l’onglet indiquent l’ordre des réponses au pilote.
 
 Sur l’émulateur Android, jumeler le client avec le serveur privé dont `syntheticOpenCode` utilise `preview: true`, puis ouvrir `ses_short`. Passer à [`exerciseHiddenPreview`](mobile-preview.mjs) le port de l’inspecteur, `upstream.browser` et une fonction qui enregistre le PNG. L’inspecteur commande les onglets et vérifie que le champ de l’accueil garde le focus. Les gestes sur la page passent par le serveur et le canal du projet jumelé.
 
@@ -56,7 +56,7 @@ Pour vérifier le repos sur Android, utiliser une page qui dessine dans un `canv
 
 ## Fenêtre de connexion sur téléphone
 
-Dans le [parcours iOS](mobile-popup.mjs), comparer `popup-closed.png` (le formulaire après fermeture par le site), `popup-away.png` (la saisie dans l’autre onglet) et `popup-returned.png` (la fenêtre de connexion). Le premier enfant répond puis se ferme avant le retour. Le second signale sa visibilité au formulaire par `postMessage` : `Child waiting` puis `Child visible`. Une seule requête par enfant, les deux saisies conservées.
+Dans le [parcours iOS](mobile-popup.mjs), comparer `popup-closed.png` (le formulaire après fermeture par le site), `popup-away.png` (la saisie dans l’autre onglet) et `popup-returned.png` (la fenêtre de connexion). La première saisie et le premier clic ont lieu sur une nouvelle page avant son premier affichage. Le premier enfant répond puis se ferme avant le retour. Le second signale sa visibilité au formulaire par `postMessage` : `Child waiting` puis `Child visible`. Une seule requête par enfant, les deux saisies conservées.
 
 Sur Android, toucher un bouton dont le gestionnaire ouvre la fenêtre avec un court retard, puis changer d’onglet tout de suite. La fenêtre doit apparaître au retour, sauf si le site l’a déjà fermée. Refaire le geste sans changer d’onglet : la fenêtre apparaît dès la demande du site. La WebView peut ignorer l’ouverture demandée par un clic simulé.
 

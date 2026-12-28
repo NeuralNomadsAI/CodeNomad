@@ -59,6 +59,10 @@ export async function exercisePopup(port, browser, capture) {
   try {
     await new Promise((ok, fail) => site.once('error', fail).listen(0, '127.0.0.1', ok))
     const url = `http://127.0.0.1:${site.address().port}/`
+    // Close the measured view. The new one must handle the first edit and
+    // click in the background, before the tab has ever laid it out.
+    await tap('web-preview-close', 'session-composer')
+    await tap('t-tab-1', 'launcher-browse-card')
     const {value: tab} = await browser.send({type: 'tabs.open', url})
     assert(tab.id && !tab.loadError, tab.loadError)
     const send = (type, fields) => browser.send({type, tabID: tab.id, ...fields})
@@ -83,9 +87,9 @@ export async function exercisePopup(port, browser, capture) {
       return match[1]
     }
     await send('fill', {ref: ref('Draft'), text: 'Keep this draft'})
-    await tap('t-tab-1', 'launcher-browse-card')
     await send('click', {ref: ref('Finish')})
     await waitFor(/Closed away/)
+    assert((await request(port, 'find', {key: 'launcher-browse-card'})).matched, 'First edit revealed the page')
     await tap('t-tab-0', 'web-preview-close')
     await capture('popup-closed')
     assert.match(await read(), /Keep this draft/)
