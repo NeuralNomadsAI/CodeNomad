@@ -691,6 +691,9 @@ fn pinned_visual_api_manifest_is_complete() {
         "scroll_keep_under_reduced_motion",
         "set_scroll_keep_under_reduced_motion",
         "word_at",
+        "preview_drop_uris",
+        "modal_escape_dismiss",
+        "modal_wheel_through",
     ];
     fn collect(root: &std::path::Path, files: &mut Vec<std::path::PathBuf>) {
         for entry in std::fs::read_dir(root).unwrap() {
@@ -882,6 +885,9 @@ fn rune_el_visual_and_semantic_apis_respect_boundary() {
         "fn v(el: rune::El) { let _ = el.layer_filter(filter); }",
         "fn v(el: rune::El) { let _ = el.layer_mips(true); }",
         "fn v(el: rune::El) { let _ = el.origin(0.5, 0.5); }",
+        "fn v(el: rune::El) { let _ = el.render_effect(fx); }",
+        "fn v(el: rune::El) { let _ = el.text_wrap(w); }",
+        "fn v(el: rune::El) { let _ = el.span_hover(0..1, paint); }",
     ] {
         assert!(!check(rejected).unwrap().is_empty(), "accepted {rejected}");
     }
@@ -889,6 +895,7 @@ fn rune_el_visual_and_semantic_apis_respect_boundary() {
         "fn v(el: rune::El) { let _ = el.lang(\"fr\").focus_group_memory(true); }",
         "fn v(el: rune::El) { let _ = el.keyboard_dismiss_mode(mode); }",
         "fn v(el: rune::El) { let _ = el.modal_exempt(true).indent_with_tab(false).writing_tools(mode); }",
+        "fn v(el: rune::El) { let _ = el.modal_escape_dismiss(false).modal_wheel_through(true).preview_drop_uris(4096); }",
         "fn v(el: rune::El) { let _ = el.a11y_text_actions(&[]); }",
         "fn v(url: &url::Url) { let _ = url.origin(); }",
         "fn v<'a>(change: &'a rune::SelectionChange, tx: &'a rune::Tx) -> Option<&'a rune::TextSelection> { change.selection().or_else(|| tx.text_selection()) }",
