@@ -219,8 +219,15 @@ pub(super) fn exercise(parent: ParentWindow, check_focus: impl Fn()) {
     view.set_visible(false);
     view.set_hidden_rendering(true).unwrap();
     click(&view, token, 55., 130.);
-    let mut popup = until("site sign-in window", || view.take_popups().pop());
+    // Return before the host drains the engine's queue.
+    until("child started", || {
+        (view.title()?.as_str() == "Signing in").then_some(())
+    });
     view.set_hidden_rendering(false).unwrap();
+    view.set_visible(true);
+    let (mut popup, activate) = until("site sign-in window", || view.take_popups().pop());
+    assert!(!activate, "A late delivery must not take the keyboard");
+    view.set_visible(false);
     popup.set_hidden_rendering(true).unwrap();
     until("child's first frame", || {
         (popup.title()?.as_str() == "Account").then_some(())
@@ -233,9 +240,17 @@ pub(super) fn exercise(parent: ParentWindow, check_focus: impl Fn()) {
     until("reply to hidden opener", || {
         (view.title()?.as_str() == reply).then_some(())
     });
+    until("child opened another window", || {
+        (popup.title()?.as_str() == "Nested").then_some(())
+    });
     popup.set_hidden_rendering(false).unwrap();
     check_focus();
-    popup.show_popup(false);
+    popup.show_popup(activate);
+    let (mut nested, activate) = until("nested window", || popup.take_popups().pop());
+    assert!(!activate);
+    nested.show_popup(activate);
+    check_focus();
+    nested.close();
     let shown = op(&popup, PageOp::Tree, Some(child));
     assert!(
         shown["result"]["nodes"]
@@ -245,6 +260,10 @@ pub(super) fn exercise(parent: ParentWindow, check_focus: impl Fn()) {
             .any(|node| node["name"] == "Note" && node["value"] == reply)
     );
     check_focus();
+    click(&popup, child, 55., 130.);
+    let (mut nested, activate) = until("visible opener", || popup.take_popups().pop());
+    assert!(activate);
+    nested.close();
     view.close();
     popup.close();
 }

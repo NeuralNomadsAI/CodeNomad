@@ -47,12 +47,14 @@ impl EmbeddedWebView {
             .map(|inner| Self { inner })
     }
 
+    /// Each child carries its opener's on-screen visibility at the native
+    /// request. The person may already have returned when the host drains it.
     #[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
-    pub fn take_popups(&self) -> Vec<Self> {
+    pub fn take_popups(&self) -> Vec<(Self, bool)> {
         self.inner
             .take_popups()
             .into_iter()
-            .map(|inner| Self { inner })
+            .map(|(inner, visible)| (Self { inner }, visible))
             .collect()
     }
 

@@ -228,18 +228,23 @@ impl PlatformHost {
         }
     }
 
+    fn site_popups(&self) -> impl Iterator<Item = (EmbeddedWebView, Document, Option<bool>)> {
+        self.webview()
+            .into_iter()
+            .flat_map(EmbeddedWebView::take_popups)
+            .map(|(view, was_visible)| {
+                let mut document = self.document.child();
+                document.visible = false;
+                (view, document, self.document.visible.then_some(was_visible))
+            })
+    }
+
     pub(super) fn poll_popups(&mut self, wake: &codenomad_client::Wake) {
-        let Some(added) = self.webview().map(EmbeddedWebView::take_popups) else {
-            return;
-        };
         if !matches!(self.active_key(), Some((ViewKind::WebPreview, _))) {
-            self.popups.clear();
+            self.close_popups();
             return;
         }
-        let mut added: Vec<_> = added
-            .into_iter()
-            .map(|view| (view, self.document.child(), self.document.visible))
-            .collect();
+        let mut added: Vec<_> = self.site_popups().collect();
         self.popups.retain_mut(|child| {
             child.poll_child(wake);
             if child.unavailable_key().is_some()
@@ -252,23 +257,16 @@ impl PlatformHost {
             if self.document.visible && !child.document.visible && !child.document.geometry_held() {
                 child.show_site_popup(false);
             }
-            if let Some(view) = child.webview() {
-                added.extend(
-                    view.take_popups()
-                        .into_iter()
-                        .map(|view| (view, child.document.child(), child.document.visible)),
-                );
-            }
+            added.extend(child.site_popups());
             true
         });
-        for (view, mut document, show) in added {
-            document.visible = false;
+        for (view, document, show) in added {
             if let Some(registration) = self.push_popup(view, document)
                 && let Some(child) = self.popup_mut(&registration)
             {
                 child.poll_child(wake);
-                if show {
-                    child.show_site_popup(true);
+                if let Some(activate) = show {
+                    child.show_site_popup(activate);
                 }
             }
         }

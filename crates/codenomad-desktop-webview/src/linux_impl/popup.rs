@@ -123,7 +123,7 @@ fn new_popup_inner(pump: Rc<Pump>, origin: Option<String>, wake: Wake) -> Rc<Ref
         pending_initial_url: None,
         cookies_pending: 0,
         last_bounds: None,
-        last_visible: Some(true),
+        last_visible: Some(false),
         events: VecDeque::new(),
         popups: Vec::new(),
         wake,
@@ -197,11 +197,15 @@ pub(super) fn create(
     uri: String,
     origin: Option<String>,
 ) -> Option<gtk::Widget> {
-    let (pump, wake) = parent.try_borrow().ok().and_then(|g| {
+    let (pump, wake, visible) = parent.try_borrow().ok().and_then(|g| {
         if g.disposed || !g.direct {
             None
         } else {
-            Some((g.popup_pump.clone(), g.wake.clone()))
+            Some((
+                g.popup_pump.clone(),
+                g.wake.clone(),
+                g.last_visible == Some(true),
+            ))
         }
     })?;
     let child = WebView::builder()
@@ -280,7 +284,7 @@ pub(super) fn create(
                 let pushed = parent_rc.try_borrow_mut().is_ok_and(|mut g| {
                     if !g.disposed && g.direct && g.popups.len() < MAX_QUEUED_POPUPS {
                         if let Some(view) = pending.take() {
-                            g.popups.push(view);
+                            g.popups.push((view, visible));
                             return true;
                         }
                     }
@@ -358,6 +362,7 @@ pub(super) fn open_agent_popup(
     };
     popup.show(&child, focus);
     if let Ok(mut guard) = state.try_borrow_mut() {
+        guard.last_visible = Some(true);
         guard.push_event(WebViewEvent::Ready);
     }
     pump_glib_nonblocking(16);

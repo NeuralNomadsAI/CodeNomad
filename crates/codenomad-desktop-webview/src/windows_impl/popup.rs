@@ -354,6 +354,7 @@ fn new_popup_inner(
         initial_cookies: Vec::new(),
         allowed_sidecar_scope: None,
         last_bounds: None,
+        on_screen: false,
         last_visible: Some(false),
         current_origin: origin,
         navigation: None,
@@ -371,7 +372,7 @@ pub(super) fn requested(
     parent_inner: &Rc<RefCell<Inner>>,
     args: ICoreWebView2NewWindowRequestedEventArgs,
 ) {
-    let Some((env, owner_hwnd, wake, origin, restricted)) =
+    let Some((env, owner_hwnd, wake, origin, restricted, visible)) =
         parent_inner.try_borrow().ok().and_then(|g| {
             if g.is_disposed() || !g.site_popups() || g.popups.len() >= MAX_QUEUED_POPUPS {
                 return None;
@@ -383,6 +384,7 @@ pub(super) fn requested(
                 g.wake.clone(),
                 g.current_origin.clone(),
                 g.restricted,
+                g.on_screen,
             ))
         })
     else {
@@ -506,7 +508,7 @@ pub(super) fn requested(
         && !parent.is_disposed()
         && parent.popups.len() < MAX_QUEUED_POPUPS
     {
-        parent.popups.push(child);
+        parent.popups.push((child, visible));
     } else {
         let _ = unsafe { deferral.Complete() };
         return;
@@ -567,6 +569,7 @@ pub(super) fn open(
     if let Ok(mut guard) = child_inner.try_borrow_mut() {
         guard.pending.set_bounds(window.client_bounds(), 1.0);
         guard.pending.set_visible(true);
+        guard.on_screen = true;
     }
 
     let child_mobile: Rc<RefCell<mobile::Mobile>> = Rc::default();

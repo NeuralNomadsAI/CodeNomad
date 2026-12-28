@@ -61,13 +61,15 @@ struct Inner {
     initial_cookies: Vec<CookieSeed>,
     allowed_sidecar_scope: Option<(String, String)>,
     last_bounds: Option<Bounds>,
+    // SetIsVisible also runs for offscreen drawing. Only the host shows the page.
+    on_screen: bool,
     last_visible: Option<bool>,
     current_origin: Option<String>,
     navigation: Option<u64>,
     history_pending: bool,
     diagnostics: diagnostics::Buffer,
     events: VecDeque<WebViewEvent>,
-    popups: Vec<PlatformWebView>,
+    popups: Vec<(PlatformWebView, bool)>,
     wake: Wake,
 }
 
@@ -245,6 +247,7 @@ impl PlatformWebView {
             initial_cookies: Vec::new(),
             allowed_sidecar_scope: None,
             last_bounds: None,
+            on_screen: false,
             last_visible: Some(false),
             current_origin: None,
             navigation: None,
@@ -295,6 +298,7 @@ impl PlatformWebView {
             initial_cookies: config.initial_cookies,
             allowed_sidecar_scope,
             last_bounds: None,
+            on_screen: false,
             last_visible: Some(false),
             current_origin: initial_origin,
             navigation: None,
@@ -403,7 +407,10 @@ impl PlatformWebView {
         }
     }
 
-    pub(crate) fn set_visible(&mut self, visible: bool) {
+    pub(crate) fn set_visible(&self, visible: bool) {
+        if let Ok(mut state) = self.inner.try_borrow_mut() {
+            state.on_screen = visible;
+        }
         lifecycle::apply_visible(&self.inner, visible);
     }
 
@@ -483,7 +490,7 @@ impl PlatformWebView {
         popup::open(&self.inner, url, focus)
     }
 
-    pub(crate) fn take_popups(&self) -> Vec<Self> {
+    pub(crate) fn take_popups(&self) -> Vec<(Self, bool)> {
         self.inner
             .try_borrow_mut()
             .map(|mut g| std::mem::take(&mut g.popups))
@@ -496,14 +503,14 @@ impl PlatformWebView {
 
     pub(crate) fn show_popup(&self, activate: bool) {
         if let Some(window) = &self.popup {
-            lifecycle::apply_visible(&self.inner, true);
+            self.set_visible(true);
             window.show(activate);
         }
     }
 
     pub(crate) fn focus_popup(&self) {
         if let Some(window) = &self.popup {
-            lifecycle::apply_visible(&self.inner, true);
+            self.set_visible(true);
             window.focus();
         }
     }

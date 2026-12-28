@@ -25,7 +25,9 @@ Sur Mac et sous X11, la sonde vérifie aussi `painted` dans le titre avant de re
 
 Sur Mac, demander aussi la première capture d’une page qui dessine un `canvas` à l’image suivante, sans avoir affiché cette page. Vérifier le dessin, puis refaire le clic avec un champ actif dans une autre application qui couvre le centre de l’écran. La frappe et la sélection doivent rester dans ce champ. L’outil d’accessibilité doit toujours lister les mêmes fenêtres.
 
-La sonde ouvre ensuite une fenêtre de connexion depuis la page masquée. L’enfant doit dessiner, répondre par `postMessage` avant d’être affiché et conserver « Account 42 » à l’affichage. Dans l’application, refaire le geste depuis un autre onglet et continuer à saisir du texte. Vérifier l’apparition de la fenêtre au retour, puis sa fermeture avant le retour, puis une demande explicite `tabs.focus`. Avec la page visible, la fenêtre doit s’ouvrir dès la demande du site.
+La sonde ouvre ensuite une fenêtre de connexion depuis la page masquée. L’enfant doit dessiner, répondre par `postMessage` et conserver « Account 42 » à l’affichage. Il ouvre lui-même une autre fenêtre. Dans les deux cas, la sonde revient sur l’appelant avant de traiter la demande d’ouverture : le champ hôte doit garder le clavier. Seule la demande faite depuis l’enfant déjà visible appelle une activation.
+
+Dans l’application, refaire le geste depuis un autre onglet et continuer à saisir du texte. Vérifier l’apparition de la fenêtre au retour, puis sa fermeture avant le retour, puis une demande explicite `tabs.focus`. Avec la page visible, la fenêtre doit s’ouvrir dès la demande du site.
 
 Pour reproduire un échec de **Exercise native WebKit input behind another tab**, dans une session de test graphique :
 

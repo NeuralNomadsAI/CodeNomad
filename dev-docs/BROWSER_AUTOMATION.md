@@ -660,7 +660,10 @@ page's `tabID` from `tabs.list({})`. Which actions keep this form alive?
    [`poll_popups`](../packages/rune-app/src/preview/native.rs) decides when to
    present a site request. Behind another tab the child may load, draw and
    reply immediately. On return, show a surviving child once, without
-   activation. An explicit `tabs.focus` can raise it first. Its own visual
+   activation. Capture the opener's visibility when the engine asks, before
+   GTK's `ready-to-show` or a tab change. Only activate a child if the opener
+   was visible then and is still visible when handling the request.
+   An explicit `tabs.focus` can raise it first. Its own visual
    commands use the same [frame demand](../packages/rune-app/src/preview/native_browser_bridge/frames.rs)
    as the primary. Keep title and close events with the child's actual
    window during offscreen rendering.

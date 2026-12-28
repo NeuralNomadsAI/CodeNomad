@@ -43,7 +43,7 @@ struct Inner {
     last_bounds: Option<(Bounds, i32, i32)>,
     last_visible: Option<bool>,
     events: VecDeque<WebViewEvent>,
-    popups: Vec<PlatformWebView>,
+    popups: Vec<(PlatformWebView, bool)>,
     wake: Wake,
 }
 
@@ -229,7 +229,7 @@ impl PlatformWebView {
         popup::open_agent_popup(self, url, focus)
     }
 
-    pub(crate) fn take_popups(&self) -> Vec<Self> {
+    pub(crate) fn take_popups(&self) -> Vec<(Self, bool)> {
         self.inner
             .try_borrow_mut()
             .map(|mut g| std::mem::take(&mut g.popups))
@@ -242,6 +242,9 @@ impl PlatformWebView {
 
     pub(crate) fn show_popup(&self, activate: bool) {
         if let (Some(popup), Some(view)) = (&self.popup_window, &self.webview) {
+            if let Ok(mut state) = self.inner.try_borrow_mut() {
+                state.last_visible = Some(true);
+            }
             popup.show(view, activate);
         }
     }

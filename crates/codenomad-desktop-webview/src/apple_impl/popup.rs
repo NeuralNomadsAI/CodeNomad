@@ -37,7 +37,7 @@ fn build_popup_view(
         pending_initial_url: None,
         cookies_pending: 0,
         last_frame: None,
-        last_visible: Some(true),
+        last_visible: Some(false),
         events: VecDeque::new(),
         popups: Vec::new(),
         file_panel: None,
@@ -161,6 +161,7 @@ impl RuneWebViewDelegate {
         let direct = state.direct;
         let origin = state.current_origin.clone();
         let wake = state.wake.clone();
+        let visible = state.last_visible == Some(true);
         let queue_full = state.popups.len() >= MAX_QUEUED_POPUPS;
         drop(state);
         let (width, height) = unsafe { (features.width(), features.height()) };
@@ -184,7 +185,7 @@ impl RuneWebViewDelegate {
         let pushed = inner.try_borrow_mut().is_ok_and(|mut state| {
             if !state.disposed && state.popups.len() < MAX_QUEUED_POPUPS {
                 if let Some(host) = pending.take() {
-                    state.popups.push(host);
+                    state.popups.push((host, visible));
                     return true;
                 }
             }
