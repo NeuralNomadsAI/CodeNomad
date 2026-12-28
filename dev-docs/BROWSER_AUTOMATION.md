@@ -710,8 +710,12 @@ The bar shows the committed page's origin and Close. Under the preview's relay p
 the project's own origin instead
 ([`popup_display_origin`](../crates/codenomad-desktop-webview/src/policy.rs), mirrored in
 `WebViewHost.kt`), as the preview was when the popup opened. The popup keeps the preview's URL
-guards, sends no address or history to the preview, and loads its own window requests in itself. It stays open
-while the preview is hidden and closes with the preview. Android's Back goes back in the popup,
+guards, sends no address or history to the preview, and loads its own window requests in itself.
+Create the child as soon as the engine asks, even behind another tab. Only
+present it when the opener is visible. A reply or `window.close()` may arrive
+first; keep the original request and never reopen a closed child. A window
+already shown stays open while the preview is hidden and closes with it.
+Android's Back goes back in the popup,
 then closes it; iOS swipes through its history. SideCars hand new windows to the system
 browser when unrestricted.
 

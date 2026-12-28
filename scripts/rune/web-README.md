@@ -2,6 +2,7 @@
 
 Pour les gestes de l’agent dans un aperçu masqué, voir la [sonde WebKit sur ordinateur](QUALIFICATION.md#gestes-dans-les-aperçus-webkit) et le [parcours sur téléphone](QUALIFICATION.md#aperçu-masqué-sur-téléphone).
 Pour le rendu hors ligne d’un fichier HTML dans les applications Android et iOS, voir le [parcours du lecteur](QUALIFICATION.md#lecteur-html-sur-téléphone).
+Pour une fenêtre de connexion ouverte par le site derrière un autre onglet, voir le [parcours mobile](QUALIFICATION.md#fenêtre-de-connexion-sur-téléphone).
 
 `packages/rune-app/fixtures/launcher-fixture.mjs --web-git-images` ouvre les différences SVG et AVIF d’un dépôt privé. Le banc vérifie les octets Git, les deux noms accessibles dans le lecteur et enregistre les captures complètes pour inspection manuelle. Utiliser un bundle produit dédié via `RUNE_WEB_DIR`.
 
