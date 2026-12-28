@@ -58,7 +58,10 @@ report()
 export async function exercisePopup(port, browser, capture) {
   const visits = []
   const site = createServer((req, res) => {
-    if (req.url === '/child' || req.url === '/finish') visits.push(req.url)
+    if (req.url === '/child' || req.url === '/finish') {
+      visits.push(req.url)
+      console.log('[ios-e2e] sign-in request:', req.method, req.url)
+    }
     res.writeHead(200, {'content-type': 'text/html'}).end(
       req.url === '/child' ? popup : req.url === '/finish' ? finish : form,
     )
