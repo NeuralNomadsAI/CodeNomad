@@ -65,13 +65,21 @@ impl EmbeddedWebView {
 
     /// Present a site-created window once its opener is on screen.
     #[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
-    pub fn show_popup(&self, activate: bool) {
+    pub fn show_popup(&self, activate: bool) -> bool {
+        if self.popup_closed() {
+            return false;
+        }
         self.inner.show_popup(activate);
+        true
     }
 
     #[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
-    pub fn focus_popup(&self) {
-        self.inner.focus_popup()
+    pub fn focus_popup(&self) -> bool {
+        if self.popup_closed() {
+            return false;
+        }
+        self.inner.focus_popup();
+        true
     }
 
     /// A popup's bar names `logical_origin` for the pages the relay serves under `relay_prefix`.

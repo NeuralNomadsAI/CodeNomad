@@ -222,10 +222,7 @@ impl PlatformHost {
     }
 
     fn show_site_popup(&mut self, activate: bool) {
-        if let Some(view) = self.webview().filter(|v| !v.popup_closed()) {
-            view.show_popup(activate);
-            self.document.visible = true;
-        }
+        self.document.visible = self.webview().is_some_and(|view| view.show_popup(activate));
     }
 
     fn site_popups(&self) -> impl Iterator<Item = (EmbeddedWebView, Document, Option<bool>)> {

@@ -651,10 +651,11 @@ fn popup_action(
                 request.answer(Err("Browser preview target changed".into()));
                 return false;
             };
-            if let Some(view) = child.webview() {
-                view.focus_popup();
-                child.document_mut().visible = true;
+            if !child.webview().is_some_and(EmbeddedWebView::focus_popup) {
+                request.answer(Err("Browser preview target changed".into()));
+                return false;
             }
+            child.document_mut().visible = true;
         } else {
             request.answer(Err("Expected the session preview".into()));
             return false;

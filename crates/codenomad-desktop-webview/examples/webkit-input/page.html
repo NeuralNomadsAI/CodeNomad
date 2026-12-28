@@ -44,13 +44,17 @@
   }, { passive: false })
   list.onscroll = window.onscroll = record
   const login = document.getElementById("login")
-  if (location.pathname === "/nested") {
+  if (location.pathname === "/finish") {
+    requestAnimationFrame(() => window.close())
+  } else if (location.pathname === "/nested") {
     opener.postMessage("Nested", location.origin)
   } else if (location.pathname === "/account") {
     opener.postMessage("Signing in", location.origin)
     requestAnimationFrame(() => { document.title = "Account" })
+    let target = "/nested"
     login.onclick = () => {
-      window.open("/nested", "_blank", "popup,width=400,height=300")
+      window.open(target, "_blank", "popup,width=400,height=300")
+      target = "/finish"
       requestAnimationFrame(() => opener.postMessage(document.querySelector("textarea").value, location.origin))
     }
     addEventListener("message", event => {

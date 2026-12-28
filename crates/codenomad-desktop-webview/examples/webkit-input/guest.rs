@@ -245,10 +245,10 @@ pub(super) fn exercise(parent: ParentWindow, check_focus: impl Fn()) {
     });
     popup.set_hidden_rendering(false).unwrap();
     check_focus();
-    popup.show_popup(activate);
+    assert!(popup.show_popup(activate));
     let (mut nested, activate) = until("nested window", || popup.take_popups().pop());
     assert!(!activate);
-    nested.show_popup(activate);
+    assert!(nested.show_popup(activate));
     check_focus();
     nested.close();
     let shown = op(&popup, PageOp::Tree, Some(child));
@@ -263,6 +263,13 @@ pub(super) fn exercise(parent: ParentWindow, check_focus: impl Fn()) {
     click(&popup, child, 55., 130.);
     let (mut nested, activate) = until("visible opener", || popup.take_popups().pop());
     assert!(activate);
+    nested.set_hidden_rendering(true).unwrap();
+    until("child closed on its first frame", || {
+        nested.popup_closed().then_some(())
+    });
+    assert!(!nested.show_popup(activate));
+    assert!(!nested.focus_popup());
+    check_focus();
     nested.close();
     view.close();
     popup.close();
