@@ -63,7 +63,15 @@ impl Engine {
             return Err("its folder was deleted".to_owned());
         }
         let session = session_id(&run.pass);
-        let mut body = json!(mission.profiles.coordinator);
+        let coordinator = super::sync_profile::sanitize_open_coordinator(
+            app,
+            endpoint,
+            &self.principal.0,
+            &directory,
+            &mission.profiles.coordinator,
+        )
+        .await;
+        let mut body = json!(coordinator);
         body["id"] = json!(session);
         body["title"] = json!(mission.title);
         body["location"] = json!({ "directory": directory });

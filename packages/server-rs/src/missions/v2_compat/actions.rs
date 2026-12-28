@@ -51,6 +51,9 @@ pub(super) async fn create(
     if let Some(profiles) = raw.get("profiles").filter(|v| v.is_object()) {
         input["profiles"] = profiles.clone();
     }
+    if let Some(choices) = raw.get("profileChoices").filter(|v| v.is_object()) {
+        input["profileChoices"] = choices.clone();
+    }
     if let Some(sid) = raw["coordinatorSessionId"].as_str().or_else(|| raw["coordinatorSessionID"].as_str()) {
         input["sessionID"] = json!(sid);
     }
@@ -121,6 +124,9 @@ pub(super) async fn update(
         "template",
         "schedules",
         "profiles",
+        "profileChoices",
+        "expectedCoordinator",
+        "expectedResolvedCoordinator",
         "scheduleEnabled",
     ] {
         if let Some(v) = obj.get(key) {

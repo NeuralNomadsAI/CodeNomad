@@ -567,6 +567,9 @@ pub(super) fn project_calendar_view(doc: &Value, automations: &HashMap<String, A
     if let Some(profiles) = doc.get("profiles").filter(|v| v.is_object()) {
         mission["profiles"] = profiles.clone();
     }
+    if let Some(choices) = doc.get("profileChoices").filter(|v| v.is_object()) {
+        mission["profileChoices"] = choices.clone();
+    }
     if let Some(parent_id) = doc["parentID"].as_str().filter(|s| valid_id(s, 240)) {
         mission["parentID"] = json!(parent_id);
     }

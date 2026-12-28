@@ -1,6 +1,6 @@
 //! The Mission tools of a coordinator, on the shared tool link (`tool_link.rs`), in each directory where a Mission
 //! runs or could be asked for.
-use codenomad_missions::{Action, act};
+use codenomad_missions::{Action, act_with_defaults};
 use serde_json::{Value, json};
 
 use super::{Record, manage};
@@ -57,9 +57,12 @@ async fn call(app: &Shared, store: &Record, params: &Value) -> Result<Value, Str
     }
     let action: Action =
         serde_json::from_value(json!({ "tool": params["name"], "arguments": arguments })).map_err(|e| e.to_string())?;
+    let defaults = super::sync_profile::read_defaults(app);
     let store = store.clone();
-    tokio::task::spawn_blocking(move || act(&mut store.lock().unwrap(), &session, action, super::now()))
-        .await
-        .map_err(|_| "the Missions record failed".to_owned())?
-        .map_err(|err| err.to_string())
+    tokio::task::spawn_blocking(move || {
+        act_with_defaults(&mut store.lock().unwrap(), &session, action, &defaults, super::now())
+    })
+    .await
+    .map_err(|_| "the Missions record failed".to_owned())?
+    .map_err(|err| err.to_string())
 }

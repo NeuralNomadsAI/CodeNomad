@@ -55,7 +55,12 @@ async fn manage(app: &App, record: &Record, session: &str, method: &str, input: 
         };
         asker.push(parent);
     }
-    let input = translate(input, session).map_err(|why| crate::error(axum::http::StatusCode::BAD_REQUEST, &why))?;
+    let mut input = translate(input, session).map_err(|why| crate::error(axum::http::StatusCode::BAD_REQUEST, &why))?;
+    if method == "create" {
+        input["fromAgent"] = json!(true);
+    } else if method == "update" {
+        input["partialProfiles"] = json!(true);
+    }
     // The application can leave it out; an agent often works from what it read long ago.
     if method == "update" && !input["expectedRevision"].is_i64() {
         return Err(crate::error(axum::http::StatusCode::BAD_REQUEST, "revision is the one you read in the Mission"));

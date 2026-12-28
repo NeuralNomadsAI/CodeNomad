@@ -1,5 +1,6 @@
 //! What a coordinator can do to the Mission its conversation drives, and the tools that describe it.
 use crate::{
+    choices::{ProfileDefaults, role_execution},
     model::*,
     playbook::{assignment, ids},
     store::*,
@@ -65,12 +66,12 @@ pub struct StepChange {
     role: Option<String>,
     brief: Option<String>,
     playbook: Option<String>,
-    profiles: Option<Profiles>,
+    profiles: Option<Value>,
 }
 
 impl StepChange {
-    /// The step, and what changes in the sub-Mission that does it.
-    fn apply(self, current: Option<&Step>) -> Result<(Step, Option<Edit>)> {
+    /// The step, what changes in the sub-Mission that does it, and its raw partial profiles patch.
+    fn apply(self, current: Option<&Step>) -> Result<(Step, Option<Edit>, Option<Value>)> {
         let sub_mission = match current {
             Some(step) => matches!(step.kind, StepKind::Mission { .. }),
             None => self.playbook.is_some(),
@@ -83,11 +84,11 @@ impl StepChange {
                 self.key
             )));
         }
+        let raw_profiles = sub_mission.then_some(self.profiles).flatten();
         let part = sub_mission.then(|| Edit {
             title: self.title.clone(),
             objective: self.brief.clone(),
             playbook: self.playbook.clone(),
-            profiles: self.profiles.clone(),
             ..Default::default()
         });
         let missing = |field| {
@@ -130,12 +131,23 @@ impl StepChange {
             key: self.key,
             kind,
         };
-        Ok((step, part))
+        Ok((step, part, raw_profiles))
     }
 }
 
 /// Runs one tool call of the conversation `session`, for the Mission it coordinates.
 pub fn act(store: &mut Store, session: &str, action: Action, now: i64) -> Result<Value> {
+    act_with_defaults(store, session, action, &ProfileDefaults::default(), now)
+}
+
+/// Runs one tool call of `session` using `defaults` when creating sub-Missions in `plan`.
+pub fn act_with_defaults(
+    store: &mut Store,
+    session: &str,
+    action: Action,
+    defaults: &ProfileDefaults,
+    now: i64,
+) -> Result<Value> {
     let (mission, pass) = store.coordinated(session)?;
     // The user can still talk to a paused agent, to correct the plan or end the Mission.
     if mission.status != Status::Running && matches!(action, Action::Start { .. }) {
@@ -167,7 +179,7 @@ pub fn act(store: &mut Store, session: &str, action: Action, now: i64) -> Result
                     change.apply(current)
                 })
                 .collect::<Result<Vec<_>>>()?;
-            store.change_parts(&mission.id, set, &retire, now)?;
+            store.change_parts_with_defaults(&mission.id, set, &retire, defaults, now)?;
             view(store, &mission.id, &pass)
         }
         Action::Start {
@@ -218,6 +230,15 @@ pub fn act(store: &mut Store, session: &str, action: Action, now: i64) -> Result
             let mut answer = told(&attempt);
             answer["already_started"] = json!(running.is_some());
             answer["assignment"] = json!(assignment(&mission, planned));
+            if let StepKind::Task { role, .. } = &planned.kind {
+                let exec = match store.attempt_profile(attempt.id)? {
+                    Some(exec) => exec,
+                    None => role_execution(&mission, role),
+                };
+                if !exec.is_empty() {
+                    answer["profile"] = json!(exec);
+                }
+            }
             Ok(answer)
         }
         Action::Report {
