@@ -10,6 +10,7 @@ import android.util.Base64
 import android.view.PixelCopy
 import android.view.Surface
 import android.view.View
+import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebView
@@ -56,19 +57,20 @@ internal class WebViewSlot(
 
     fun applyRendering(resumed: Boolean) {
         val page = view ?: return
-        val active = resumed && rendering
-        if (active) page.onResume() else page.onPause()
+        if (resumed && rendering) page.onResume() else page.onPause()
     }
 
     // A GONE child gets no layout pass. Its first operation can be input, before any capture.
-    fun layoutHidden(width: Int, height: Int) {
+    fun layoutHidden(bounds: ViewGroup.MarginLayoutParams) {
         val page = view ?: return
         if (!preview || page.visibility == View.VISIBLE) return
         page.measure(
-            View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
-            View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(bounds.width, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(bounds.height, View.MeasureSpec.EXACTLY),
         )
-        page.layout(page.left, page.top, page.left + width, page.top + height)
+        val x = bounds.leftMargin
+        val y = bounds.topMargin
+        page.layout(x, y, x + bounds.width, y + bounds.height)
     }
 
     fun allows(url: String): Boolean =
@@ -102,6 +104,7 @@ internal object WebViewPageOps {
         ImageReader.newInstance(view.width, view.height, PixelFormat.RGBA_8888, 1)
 
     private fun draw(view: WebView, canvas: Canvas) {
+        canvas.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
         // A parent applies the scroll offset; a direct draw has to.
         canvas.translate(-view.scrollX.toFloat(), -view.scrollY.toFloat())
         view.draw(canvas)
@@ -110,7 +113,6 @@ internal object WebViewPageOps {
     private fun render(view: WebView, surface: Surface) {
         val canvas = surface.lockHardwareCanvas()
         try {
-            canvas.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
             draw(view, canvas)
         } finally {
             surface.unlockCanvasAndPost(canvas)
@@ -136,16 +138,17 @@ internal object WebViewPageOps {
         // Software drawing omits accelerated canvas content. Render just this view to
         // a private surface: the application window can be showing another tab.
         if (!view.isHardwareAccelerated) return finish(false)
-        val target = runCatching { target(view) }.getOrNull() ?: return finish(false)
+        val handler = view.handler ?: return finish(false)
+        val reader = runCatching { target(view) }.getOrNull() ?: return finish(false)
         try {
-            val surface = target.surface
+            val surface = reader.surface
             render(view, surface)
             PixelCopy.request(surface, bitmap, { status ->
-                target.close()
+                reader.close()
                 finish(status == PixelCopy.SUCCESS)
-            }, view.handler)
+            }, handler)
         } catch (_: Throwable) {
-            target.close()
+            reader.close()
             finish(false)
         }
     }

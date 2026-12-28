@@ -264,7 +264,7 @@ internal class WebViewHost(
                 lp.topMargin = clampedY
                 view.layoutParams = lp
             }
-            slot.layoutHidden(clampedW, clampedH)
+            slot.layoutHidden(lp)
         }
     }
 
