@@ -348,8 +348,12 @@ impl PlatformWebView {
             appkit_frame_for_bounds(bounds, scale, parent_height, is_flipped)
         };
         #[cfg(target_os = "ios")]
-        let Some(frame) = super::ios::frame_for_bounds(bounds, scale) else {
-            return Ok(());
+        let frame = {
+            let owner = self.parked_parent.borrow().as_ref().and_then(|p| p.load());
+            let frame = super::ios::frame_for_bounds(&webview, owner, bounds, scale)
+                .ok_or(WebViewError::InvalidWindowHandle)?;
+            self.parked_parent.take();
+            frame
         };
 
         let unchanged = self
@@ -414,14 +418,6 @@ impl PlatformWebView {
                     }
                 }
             }
-        }
-        #[cfg(target_os = "ios")]
-        if visible
-            && let Some(parent) = self.parked_parent.take()
-            && !super::ios::attach(&webview, parent.load())
-        {
-            self.parked_parent.replace(Some(parent));
-            return;
         }
         webview.setHidden(!visible);
         if let Ok(mut guard) = self.inner.try_borrow_mut() {

@@ -6,7 +6,7 @@ const page = `<!doctype html><meta name="viewport" content="width=device-width, 
 <title>Preview exercise</title>
 <style>body{height:3000px;font:20px sans-serif}header{position:fixed;top:10px}input,button{font:inherit}</style>
 <header><input aria-label="Note"><button>Count</button><p>Clicks: 0</p><span></span><div id="position"></div></header>
-<div style="padding-top:350px">Scroll marker</div>
+<div style="padding-top:440px">Scroll marker</div>
 <script>
 let clicks=0,wheels=0
 addEventListener("wheel",()=>document.querySelector("span").textContent="Wheels: "+ ++wheels)

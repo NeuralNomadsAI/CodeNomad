@@ -58,7 +58,7 @@ fn rune_root(window: &AnyObject) -> Option<Retained<AnyObject>> {
 
 /// The window showing Rune and Rune's root view.
 fn rune_window() -> Option<(Retained<AnyObject>, Retained<AnyObject>)> {
-    find_window(false)
+    find_window(true).or_else(|| find_window(false))
 }
 
 fn find_window(placing: bool) -> Option<(Retained<AnyObject>, Retained<AnyObject>)> {
@@ -93,24 +93,31 @@ pub(super) fn parent() -> Option<objc2::rc::Weak<AnyObject>> {
     rune_window().map(|(window, _)| objc2::rc::Weak::from_retained(&window))
 }
 
-/// Keep the guest above Rune but below any sheets presented over the window.
-pub(super) fn attach(view: &WKWebView, owner: Option<Retained<AnyObject>>) -> bool {
-    // A previous window may still live after the scene has moved its root.
-    let saved = owner.and_then(|window| {
-        let root = rune_root(&window)?;
-        contains_view(&window, &root).then_some((window, root))
-    });
-    let Some((window, root)) = saved.or_else(|| find_window(true)) else {
-        return false;
-    };
-    // SAFETY: find the window's direct child containing the main-thread root
-    // view. UIKit can wrap that view in a transition container.
+fn attached_root(
+    window: Retained<AnyObject>,
+) -> Option<(Retained<AnyObject>, Retained<AnyObject>)> {
+    let root = rune_root(&window)?;
+    contains_view(&window, &root).then_some((window, root))
+}
+
+/// Use the same live root for placement and coordinate conversion.
+fn placement(
+    view: &WKWebView,
+    owner: Option<Retained<AnyObject>>,
+) -> Option<(Retained<AnyObject>, Retained<AnyObject>)> {
+    // SAFETY: this main-thread UIView belongs to a UIWindow or is detached.
+    let current: Option<Retained<AnyObject>> = unsafe { msg_send![view, window] };
+    if let Some(pair) = current.and_then(attached_root) {
+        return Some(pair);
+    }
+    let (window, root) = owner
+        .and_then(attached_root)
+        .or_else(|| find_window(true))?;
+    // SAFETY: the window's direct child containing the root is below modal sheets.
     let children: Retained<AnyObject> = unsafe { msg_send![&*window, subviews] };
-    let Some(anchor) = elements(&children).find(|child| contains_view(child, &root)) else {
-        return false;
-    };
+    let anchor = elements(&children).find(|child| contains_view(child, &root))?;
     let _: () = unsafe { msg_send![&*window, insertSubview: view, aboveSubview: &*anchor] };
-    true
+    Some((window, root))
 }
 
 /// The controller on screen, which can present another.
@@ -214,8 +221,13 @@ pub(super) fn dismiss_sheet(sheet: &AnyObject) {
 }
 
 /// Window coordinates of physical `bounds` measured from the top left of Rune's view.
-pub(super) fn frame_for_bounds(bounds: Bounds, scale: f64) -> Option<CGRect> {
-    let (window, rune) = rune_window()?;
+pub(super) fn frame_for_bounds(
+    view: &WKWebView,
+    owner: Option<Retained<AnyObject>>,
+    bounds: Bounds,
+    scale: f64,
+) -> Option<CGRect> {
+    let (window, rune) = placement(view, owner)?;
     let rect = CGRect::new(
         CGPoint::new(f64::from(bounds.x) / scale, f64::from(bounds.y) / scale),
         CGSize::new(

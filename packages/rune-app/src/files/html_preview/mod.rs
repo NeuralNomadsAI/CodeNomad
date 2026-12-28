@@ -352,9 +352,8 @@ pub(crate) fn sync(s: &mut State, tx: &mut Tx) -> bool {
                 {
                     let ok = view.set_bounds(bounds, scale).is_ok();
                     view.set_visible(ok);
-                    s.html_preview.last_geometry =
-                        Some(if ok { target_geom } else { Geometry::Hidden });
-                    changed = true;
+                    let applied = if ok { target_geom } else { Geometry::Hidden };
+                    changed |= s.html_preview.last_geometry.replace(applied) != Some(applied);
                 }
             } else {
                 s.html_preview.hide();

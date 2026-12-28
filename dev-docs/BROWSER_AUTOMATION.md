@@ -189,11 +189,12 @@ Rebuild the embedded reader with
 and [WKWebView](../crates/codenomad-desktop-webview/src/apple_impl/page.rs) and
 [Android](../crates/codenomad-desktop-webview/src/android_impl/page.rs) the view bounds.
 On iOS the window compositor can return a transparent image of a hidden layer.
-Keep the window reference when creating the guest and insert the view when
-shown. A full-screen controller can temporarily remove the app root. Only
-placement needs that root in the window. Detach a hidden guest before input
-or a document snapshot, then reattach that same view just above the app,
-below any sheet. Keep the viewport and the visible field's keyboard focus intact.
+Keep the window reference when creating the guest. A full-screen controller
+can temporarily remove the app root. Insert the view and convert its bounds
+against the same attached root before the reader records its geometry.
+Detach a hidden guest before input or a document snapshot, then reattach
+that same view just above the app, below any sheet. Keep the viewport and
+the visible field's keyboard focus intact.
 The [lease check](../packages/rune-app/src/preview/native_browser_bridge/poll.rs)
 must still match the tab, connection and document when the image arrives.
 Try two pages with different text and switch tabs while capturing one. Check

@@ -81,8 +81,7 @@ impl PlatformWebView {
             // A detached view cannot take the window's keyboard. UIKit would also
             // capture its hidden layer as transparent instead of drawing the page.
             // SAFETY: this main-thread view stays retained until the host closes.
-            let parent: Option<Retained<AnyObject>> =
-                unsafe { objc2::msg_send![&**view, superview] };
+            let parent: Option<Retained<AnyObject>> = unsafe { objc2::msg_send![&**view, window] };
             if let Some(parent) = parent {
                 self.parked_parent
                     .replace(Some(objc2::rc::Weak::from_retained(&parent)));
