@@ -133,7 +133,7 @@ fn wire_popup_window(
 ) -> Rc<Cell<bool>> {
     window.add(child);
     let destroyed = Rc::new(Cell::new(false));
-    // Include the interval between `create` and `ready-to-show`, even for a tab candidate.
+    // Include the interval between `create` and `ready-to-show`.
     pump.windows.set(pump.windows.get() + 1);
     let destroy_flag = Rc::clone(&destroyed);
     let destroy_state = Rc::clone(state);
@@ -316,7 +316,7 @@ pub(super) fn open_agent_popup(
     url: &str,
     focus: bool,
 ) -> Result<PlatformWebView, WebViewError> {
-    let (pump, wake) = parent
+    let (pump, wake, relay_prefix, logical_origin) = parent
         .inner
         .try_borrow()
         .ok()
@@ -324,7 +324,12 @@ pub(super) fn open_agent_popup(
             if g.disposed || !g.site_popups() {
                 None
             } else {
-                Some((g.popup_pump.clone(), g.wake.clone()))
+                Some((
+                    g.popup_pump.clone(),
+                    g.wake.clone(),
+                    g.relay_prefix.clone(),
+                    g.logical_origin.clone(),
+                ))
             }
         })
         .ok_or(WebViewError::RuntimeInitFailed)?;
@@ -356,7 +361,13 @@ pub(super) fn open_agent_popup(
         settings.set_enable_developer_extras(true);
         settings.set_javascript_can_open_windows_automatically(false);
     }
-    let state = new_popup_inner(pump.clone(), extract_origin(url), None, None, wake.clone());
+    let state = new_popup_inner(
+        pump.clone(),
+        extract_origin(url),
+        relay_prefix,
+        logical_origin,
+        wake.clone(),
+    );
     connect_signals(&state, &web_context, &child);
 
     let window = gtk::Window::new(gtk::WindowType::Toplevel);

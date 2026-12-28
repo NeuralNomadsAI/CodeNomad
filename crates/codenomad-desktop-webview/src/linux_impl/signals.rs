@@ -15,7 +15,7 @@ use webkit2gtk::{
     WebContextExt, WebView, WebViewExt,
 };
 
-pub(super) fn load_tab_in_place(view: &WebView, inner: &Rc<RefCell<Inner>>, uri: &str) {
+fn load_tab_in_place(view: &WebView, inner: &Rc<RefCell<Inner>>, uri: &str) {
     let replace = inner.try_borrow().is_ok_and(|g| {
         !g.disposed && g.kind != ViewKind::OfflineHtml && g.url_allowed_for_view(uri)
     });

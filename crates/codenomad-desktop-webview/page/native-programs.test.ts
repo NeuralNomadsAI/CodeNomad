@@ -323,6 +323,7 @@ for (const engine of [chromium, webkit]) {
       "GET /", "GET /link", "GET /ordinary", "GET /link", "GET /tab", "GET /inline", "GET /private",
       "GET /popup", "GET /named", "GET /reply", "POST /return proof=fixture",
     ])
+    // Playwright WebKit rejects context.route() fulfillment when offline is true; every non-document request is aborted locally.
   }, engine, false)
 
   domTest(`trusted clicks stay in place even when userActivation.isActive is cleared (${engine.name()})`, async page => {
@@ -345,21 +346,30 @@ for (const engine of [chromium, webkit]) {
         contentType: "text/html",
         body: `<a href="/link" target="_blank">Link</a>
           <button onclick="window.open('/tab', '_blank')">Tab</button>
-          <script>window.unprompted = () => window.open('/unprompted', '_blank')</script>`,
+          <button id="win-tab">WinTab</button>
+          <script>
+            window.addEventListener("click", event => {
+              if (event.target?.id === "win-tab") window.open("/win-tab", "_blank")
+            })
+            window.unprompted = () => window.open('/unprompted', '_blank')
+          </script>`,
       })
     })
     await page.goto("https://preview.test/")
     await page.getByText("Link").click()
     await page.waitForURL("https://preview.test/link")
-    await page.getByText("Tab").click()
+    await page.getByText("Tab", { exact: true }).click()
     await page.waitForURL("https://preview.test/tab")
+    await page.getByText("WinTab", { exact: true }).click()
+    await page.waitForURL("https://preview.test/win-tab")
     // Unprompted script calls must not be rewritten to _self.
     const unprompted = page.waitForEvent("popup", { timeout: 1000 }).catch(() => null)
     await page.evaluate(() => (window as any).unprompted())
     const popup = await unprompted
     if (popup) await popup.close()
-    assert.equal(page.url(), "https://preview.test/tab")
-    assert.deepEqual(requests.slice(0, 3), ["GET /", "GET /link", "GET /tab"])
+    assert.equal(page.url(), "https://preview.test/win-tab")
+    assert.deepEqual(requests.slice(0, 4), ["GET /", "GET /link", "GET /tab", "GET /win-tab"])
+    // Playwright WebKit rejects context.route() fulfillment when offline is true; every non-document request is aborted locally.
   }, engine, false)
 }
 

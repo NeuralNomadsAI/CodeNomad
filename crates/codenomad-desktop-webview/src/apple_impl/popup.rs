@@ -1,4 +1,4 @@
-//! AppKit floating host windows for direct macOS `WKWebView` site popups and agent child views.
+//! AppKit floating host windows for macOS `WKWebView` site popups and agent child views.
 use super::{
     Inner, PlatformWebView,
     delegate::RuneWebViewDelegate,
@@ -93,12 +93,18 @@ pub(super) fn open_agent_popup(
     focus: bool,
 ) -> Result<PlatformWebView, WebViewError> {
     let mtm = MainThreadMarker::new().ok_or(WebViewError::RuntimeInitFailed)?;
-    let wake = parent
+    let (wake, relay_prefix, logical_origin) = parent
         .inner
         .try_borrow()
         .ok()
         .filter(|g| !g.disposed && g.site_popups())
-        .map(|g| g.wake.clone())
+        .map(|g| {
+            (
+                g.wake.clone(),
+                g.relay_prefix.clone(),
+                g.logical_origin.clone(),
+            )
+        })
         .ok_or(WebViewError::RuntimeInitFailed)?;
     let parent_view = parent
         .webview
@@ -133,8 +139,15 @@ pub(super) fn open_agent_popup(
             .setJavaScriptCanOpenWindowsAutomatically(false);
     }
     let size = CGSize::new(DEFAULT_AGENT_SIZE.0, DEFAULT_AGENT_SIZE.1);
-    let (mut host, child) =
-        build_popup_view(mtm, &wk_config, size, extract_origin(url), None, None, wake);
+    let (mut host, child) = build_popup_view(
+        mtm,
+        &wk_config,
+        size,
+        extract_origin(url),
+        relay_prefix,
+        logical_origin,
+        wake,
+    );
     host.show_popup(focus);
     if let Err(err) = load_url_on_webview(&child, url) {
         host.close();

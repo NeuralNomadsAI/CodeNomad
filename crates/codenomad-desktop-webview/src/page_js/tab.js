@@ -46,9 +46,8 @@
   }
   window.addEventListener("click", follow)
   window.addEventListener("auxclick", follow)
-  for (const type of ["click", "auxclick", "mousedown", "mouseup", "pointerup", "keydown", "keyup", "touchend"]) {
+  for (const type of ["click", "auxclick", "mousedown", "mouseup", "pointerdown", "pointerup", "keydown", "keyup", "touchend"]) {
     window.addEventListener(type, track, true)
-    window.addEventListener(type, event => trusted.delete(event))
   }
   // In an inline handler, open(url, name, features) can resolve to document.open.
   for (const owner of [window, Document.prototype]) owner.open = new Proxy(owner.open, {

@@ -71,7 +71,7 @@ define_class!(
                 .unwrap_or_default();
             let target_frame = unsafe { action.targetFrame() };
 
-            // Only the UI delegate receives the window features that distinguish a popup.
+            // Popup vs. same-view policy is resolved by tab.js and the UI delegate.
             if target_frame.is_none() {
                 let allowed = inner_rc.try_borrow().is_ok_and(|g| {
                     // An iOS SideCar's new window leaves the view, so its scope does not apply;
