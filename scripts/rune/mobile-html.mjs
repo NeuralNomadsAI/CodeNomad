@@ -4,6 +4,7 @@ import {createConnection} from 'node:net'
 // Rune's mobile inspector replies with one line of JSON-RPC per command.
 export async function request(port, method, params) {
   const socket = createConnection({host: '127.0.0.1', port, signal: AbortSignal.timeout(40_000)})
+  const action = params.key ? `${method} ${params.key}` : method
   try {
     socket.setEncoding('utf8')
     socket.write(JSON.stringify({jsonrpc: '2.0', id: 1, method, params}) + '\n')
@@ -12,10 +13,10 @@ export async function request(port, method, params) {
       line += chunk
       if (!line.includes('\n')) continue
       const {result, error} = JSON.parse(line)
-      assert(!error, `${method} ${params.key}: ${error?.message}`)
+      assert(!error, `${action}: ${error?.message}`)
       return result
     }
-    throw new Error(`Inspector disconnected during ${method} ${params.key}`)
+    throw new Error(`Inspector disconnected during ${action}`)
   } finally {
     socket.destroy()
   }

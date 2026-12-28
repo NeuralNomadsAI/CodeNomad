@@ -39,6 +39,11 @@ fn elements(array: &AnyObject) -> impl Iterator<Item = Retained<AnyObject>> {
     (0..count).map(move |index| unsafe { msg_send![array, objectAtIndex: index] })
 }
 
+fn contains_view(parent: &AnyObject, view: &AnyObject) -> bool {
+    // SAFETY: both are live UIViews on the main thread.
+    unsafe { msg_send![view, isDescendantOfView: parent] }
+}
+
 fn rune_root(window: &AnyObject) -> Option<Retained<AnyObject>> {
     let rune = AnyClass::get(c"RuneView")?;
     // SAFETY: the preview only passes a live UIWindow on the main thread.
@@ -47,7 +52,7 @@ fn rune_root(window: &AnyObject) -> Option<Retained<AnyObject>> {
         let view: Option<Retained<AnyObject>> = msg_send![&*controller?, view];
         let view = view?;
         let is_rune: bool = msg_send![&*view, isKindOfClass: rune];
-        is_rune.then_some(view)
+        (is_rune && contains_view(window, &view)).then_some(view)
     }
 }
 
@@ -78,19 +83,15 @@ fn rune_window() -> Option<(Retained<AnyObject>, Retained<AnyObject>)> {
 
 /// Keep the guest above Rune but below any sheets presented over the window.
 pub(super) fn attach(view: &WKWebView, owner: Option<Retained<AnyObject>>) -> bool {
-    let target = match owner {
-        Some(window) => rune_root(&window).map(|root| (window, root)),
-        None => rune_window(),
-    };
-    let Some((window, root)) = target else {
+    // A previous window may still live after the scene has moved its root.
+    let saved = owner.and_then(|window| rune_root(&window).map(|root| (window, root)));
+    let Some((window, root)) = saved.or_else(rune_window) else {
         return false;
     };
     // SAFETY: find the window's direct child containing the main-thread root
     // view. UIKit can wrap that view in a transition container.
     let children: Retained<AnyObject> = unsafe { msg_send![&*window, subviews] };
-    let Some(anchor) = elements(&children)
-        .find(|child| unsafe { msg_send![&*root, isDescendantOfView: &**child] })
-    else {
+    let Some(anchor) = elements(&children).find(|child| contains_view(child, &root)) else {
         return false;
     };
     let _: () = unsafe { msg_send![&*window, insertSubview: view, aboveSubview: &*anchor] };

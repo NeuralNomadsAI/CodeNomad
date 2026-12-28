@@ -576,7 +576,16 @@ try {
   await dismissUpdate(chatPort)
   const hidden = path.join(SHOTS_DIR, 'preview-hidden.png')
   const returned = path.join(SHOTS_DIR, 'preview-returned.png')
-  await exerciseHiddenPreview(chatPort, fixture.browser, png => writeFile(hidden, png))
+  // Measure only this app process. WebKit's content and GPU processes are separate.
+  const sample = stage => console.log(`[ios-e2e] app ${stage} ${Date.now()} CPU time / RSS KiB: ` +
+    run('ps', ['-p', String(chat.pid), '-o', 'time=,rss=']).trim())
+  sample('before')
+  await exerciseHiddenPreview(chatPort, fixture.browser, async png => {
+    sample('captured')
+    await writeFile(hidden, png)
+    await capture(chat.pid, path.join(SHOTS_DIR, 'preview-away.png'), chatDarkPath)
+    sample('idle')
+  })
   await capture(chat.pid, returned, chatDarkPath, chatPort)
   for (const image of [hidden, returned]) execFileSync(IOS_FRAME_BIN, [image, '--preview'])
   console.log('[ios-e2e] verified: one click and the same form after a hidden preview capture')
