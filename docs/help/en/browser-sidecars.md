@@ -66,7 +66,7 @@ Ask an agent to test your app, for example: "Open http://localhost:3000 and chec
 - On Android, iPhone and iPad, clicks and scrolling are simulated by script: menus that open only with CSS `:hover` stay closed, and some pages ignore simulated clicks. Frames from another site are out of reach.
 - An attachment comes from the computer running OpenCode: up to 8 files and 5 MiB in total, with permission to read them.
 - Ask the agent to show the preview without giving an address to keep the current page and form.
-- You can keep typing in another tab while the agent clicks, scrolls or takes a screenshot. If a command times out, check the page before trying again: the action may have taken effect.
+- You can keep typing in another tab while the agent clicks, scrolls or takes a screenshot. On a Mac, you can leave a floating window over CodeNomad. If a command times out, check the page before trying again: the action may have taken effect.
 - Animations in a hidden preview can pause between agent actions. Keep the tab visible to watch them continuously.
 - On desktop, site popups and extra pages opened by an agent get their own windows, up to eight per conversation. In a project on another server, this also holds for public sites on Windows. On that server's own pages, a site can open a sign-in window, but the agent stays on the main page. SideCars stay in one view.
 - A popup can reply to a hidden desktop preview without taking the keyboard. Return to the preview to see any window still open.
