@@ -363,9 +363,12 @@ with the current and pending indices side by side:
 3. Step forward twice. The second step starts from the pending index,
    reaches C and cancels the new read for Slow. `promote` advances the
    generation, clears the pending target and resets zoom.
-4. Compare the other fixtures. `Shared.png` reuses a read already in
-   flight for a visible image. A `404` for `Missing.png` moves to C;
-   stepping back skips the failed item and returns to A.
+4. `Shared.png` reuses the visible row's read. The decoder can finish
+   between looking up the image and deciding whether to fetch it. While
+   the row still holds the image, let [its poll](../packages/rune-app/src/chat/media/poll.rs)
+   consume the result. `Broken.png` exercises this order on a decode error:
+   only `Missing.png` should reach the server. Its `404` moves to C;
+   stepping back skips both failed items and returns to A.
 
 For a disappearing source, follow the [ownership tests](../packages/rune-app/src/chat/media/authority_tests.rs).
 Remove the child while `ChildB.png` is loading. The second **Right**
