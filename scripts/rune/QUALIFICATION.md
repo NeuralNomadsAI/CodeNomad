@@ -38,7 +38,7 @@ Le titre émis par [la page](../../crates/codenomad-desktop-webview/examples/web
 
 ## Aperçu masqué sur téléphone
 
-Dans la conversation `ses_short`, [le parcours du simulateur](ios-sim-e2e.mjs) ouvre la page d’essai, change d’onglet et demande une saisie, un clic, un défilement et une capture. [Le contrôle de l’image](ios-frame.swift) recherche le fond vert opaque déclenché par le clic dans `preview-hidden.png` et `preview-returned.png`. Comparer les deux images de l’artefact `rune-ios` : `Field 42`, un clic et une impulsion de molette doivent rester visibles. Le simulateur ferme l’avis de mise à jour qui masque les vues natives.
+Dans la conversation `ses_short`, [le parcours du simulateur](ios-sim-e2e.mjs) ouvre la page d’essai, change d’onglet et demande une saisie, un clic, un défilement et une capture. [Le contrôle de l’image](ios-frame.swift) recherche le fond vert opaque déclenché par le clic dans `preview-hidden.png` et `preview-returned.png`. Dans l’image masquée, il vérifie aussi la présence du champ jaune en haut du document malgré le clavier de l’autre onglet. Comparer les deux images de l’artefact `rune-ios` : `Field 42`, un clic et une impulsion de molette doivent rester visibles. Le simulateur ferme l’avis de mise à jour qui masque les vues natives.
 
 `preview-away.png` montre le champ de l’autre onglet pendant la capture. Les lignes `[ios-e2e] app` donnent l’heure en millisecondes, le temps CPU cumulé et la mémoire résidente en Kio du processus de l’application avant les gestes, au retour de la capture et après une période au repos. Les processus WebKit et GPU sont séparés.
 

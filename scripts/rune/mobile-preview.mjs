@@ -5,11 +5,11 @@ import {accessibility, request} from './mobile-html.mjs'
 
 const page = `<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Preview exercise</title>
-<style>body{height:3000px;font:20px sans-serif}header{position:fixed;top:10px}input,button{font:inherit}</style>
+<style>body{height:3000px;font:20px sans-serif}header{position:fixed;top:10px}input,button{font:inherit}input{background:#ffe2aa}</style>
 <header><input aria-label="Note"><button>Count</button><p>Clicks: 0</p><span></span><div id="position"></div>
 <select aria-label="Choice"><option value="a">Ready</option><option value="b">Done</option></select>
 <div id="frames"></div><canvas width="300" height="90"></canvas></header>
-<div style="padding-top:560px">Scroll marker</div>
+<div style="padding-top:560px">Scroll marker</div><output id="viewport"></output>
 <script>
 let clicks=0,wheels=0
 let frames=0,painted=0,selected=0,visibleChanges=0
@@ -36,7 +36,16 @@ document.querySelector('select').onchange=()=>{
   requestAnimationFrame(()=>{selected=2;statusLine()})
 }
 addEventListener("wheel",()=>document.querySelector("span").textContent="Wheels: "+ ++wheels)
-addEventListener("scroll",()=>document.getElementById("position").textContent=scrollY>0?"Scrolled":"Top")
+function position(){
+  document.getElementById("position").textContent=scrollY>0?"Scrolled":"Top"
+  const top = document.querySelector("header").getBoundingClientRect().top
+  document.getElementById("viewport").textContent="Scroll "+scrollY+" Header "+top+" Offset "+visualViewport.offsetTop+" Height "+visualViewport.height
+}
+addEventListener("scroll",position)
+visualViewport.addEventListener("resize",position)
+visualViewport.addEventListener("scroll",position)
+document.addEventListener("visibilitychange",position)
+position()
 document.querySelector("button").onclick=()=>{
   document.querySelector("p").textContent="Clicks: "+ ++clicks
   document.body.style.background="#d1f6da"
@@ -61,9 +70,11 @@ export async function exerciseHiddenPreview(port, browser, save, sample = () => 
     }
     await wait('web-preview-close')
     const mark = async stage => {
-      const state = (await outline()).match(/Frames (\d+) Hidden (\d+) Changes \d+ Choice (\d+) Paint (\d+)/)
+      const text = await outline()
+      const state = text.match(/Frames (\d+) Hidden (\d+) Changes \d+ Choice (\d+) Paint (\d+)/)
       assert(state, `Missing page counters at ${stage}`)
-      console.log(`[mobile-preview] motion ${stage} ${Date.now()} ${state[0]}`)
+      const viewport = text.match(/Scroll [-.\d]+ Header [-.\d]+ Offset [-.\d]+ Height [-.\d]+/)
+      console.log(`[mobile-preview] motion ${stage} ${Date.now()} ${state[0]} ${viewport?.[0] ?? ''}`)
       sample(stage)
       const [, frames, hidden, choice, paint] = state.map(Number)
       return {frames, hidden, choice, paint}

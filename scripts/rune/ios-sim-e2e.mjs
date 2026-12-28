@@ -597,7 +597,8 @@ try {
     sample('idle')
   }, processes)
   await capture(chat.pid, returned, chatDarkPath, chatPort)
-  for (const image of [hidden, returned]) execFileSync(IOS_FRAME_BIN, [image, '--preview'])
+  execFileSync(IOS_FRAME_BIN, [hidden, '--form'], {stdio: 'inherit'})
+  execFileSync(IOS_FRAME_BIN, [returned, '--preview'])
   console.log('[ios-e2e] verified: one click and the same form after a hidden preview capture')
   await terminateApp(chat.pid)
   activePid = null

@@ -223,8 +223,10 @@ preview, including after sizing a new hidden page. For visual commands,
 the [UIKit host](../crates/codenomad-desktop-webview/src/apple_impl/ios.rs)
 gives that view a hidden, non-interactive window in its original scene.
 WebKit can then draw without taking the keyboard. Leave the window hidden
-so the snapshot comes from the document. On return, reattach the same view
-just above the app, below any sheet.
+so the snapshot comes from the document. Position the guest above the
+keyboard's screen bounds: WebKit accounts for the other tab's keyboard
+when placing fixed content after a scroll. Restore the original frame
+before reattaching the same view just above the app, below any sheet.
 The [lease check](../packages/rune-app/src/preview/native_browser_bridge/poll.rs)
 must still match the tab, connection and document when the image arrives.
 Try two pages with different text and switch tabs while capturing one. Check

@@ -132,17 +132,27 @@ impl PlatformWebView {
                 Some(window)
             });
             if let Some(window) = drawing {
+                // WebKit subtracts the other tab's keyboard from the layout
+                // viewport even in a hidden window. Keep fixed elements in
+                // place after a scroll by drawing above the keyboard's bounds.
+                // SAFETY: this WKWebView is a UIView on its owning thread.
+                let frame: CGRect = unsafe { msg_send![&**view, frame] };
+                view.setFrame(CGRect::new(
+                    CGPoint::new(0., -frame.size.height),
+                    frame.size,
+                ));
                 // SAFETY: main-thread UIView and a UIWindow in its original scene.
                 let _: () = unsafe { msg_send![&*window, addSubview: &**view] };
-                self.drawing.replace(Some(window));
+                self.drawing.replace(Some((window, frame)));
             }
         }
         Ok(())
     }
 
     pub(super) fn stop_drawing(&self, view: &WKWebView) {
-        if let Some(window) = self.drawing.take() {
+        if let Some((window, frame)) = self.drawing.take() {
             view.removeFromSuperview();
+            view.setFrame(frame);
             // SAFETY: release this private window's association with the scene.
             let _: () = unsafe { msg_send![&*window, setWindowScene: None::<&AnyObject>] };
         }
