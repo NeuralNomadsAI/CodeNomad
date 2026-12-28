@@ -2824,6 +2824,7 @@ dependencies = [
  "rune-image",
  "rune-objc",
  "rune-staging",
+ "rune-wgsl-gpu",
  "rune-win32",
  "wasm-bindgen",
  "web-sys",
@@ -2939,6 +2940,7 @@ dependencies = [
  "rune-paint",
  "rune-present",
  "rune-staging",
+ "rune-wgsl-gpu",
  "rune-win32",
  "web-sys",
 ]
@@ -3244,6 +3246,20 @@ dependencies = [
 name = "rune-webp"
 version = "0.1.0"
 source = "git+https://github.com/anomalyco/rune?rev=309a495e8983b3f70917d3c8e1a2054aac2eb1fd#309a495e8983b3f70917d3c8e1a2054aac2eb1fd"
+
+[[package]]
+name = "rune-wgsl"
+version = "0.0.1"
+source = "git+https://github.com/anomalyco/rune?rev=309a495e8983b3f70917d3c8e1a2054aac2eb1fd#309a495e8983b3f70917d3c8e1a2054aac2eb1fd"
+
+[[package]]
+name = "rune-wgsl-gpu"
+version = "0.0.1"
+source = "git+https://github.com/anomalyco/rune?rev=309a495e8983b3f70917d3c8e1a2054aac2eb1fd#309a495e8983b3f70917d3c8e1a2054aac2eb1fd"
+dependencies = [
+ "rune-gpu",
+ "rune-wgsl",
+]
 
 [[package]]
 name = "rune-win-com"
