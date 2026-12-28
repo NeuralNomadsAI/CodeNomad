@@ -159,7 +159,6 @@ impl Reader {
                     wire_valid_stamp: wire.valid(stamp),
                     execution_revision_matches: wire.execution_revision.load(SeqCst)
                         == execution_revision,
-                    rx_empty: rx.is_empty(),
                     window_fence_current,
                     cold_boundary_current: cold_boundary
                         .as_ref()

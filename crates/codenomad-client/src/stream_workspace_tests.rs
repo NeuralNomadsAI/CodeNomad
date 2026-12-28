@@ -59,6 +59,31 @@ fn permissions_of_an_owned_streams_parent_reach_its_status_section() {
 }
 
 #[test]
+fn permissions_of_the_open_session_emit_only_the_mode_change_without_bumping_version() {
+    run(async {
+        let b = backend().await;
+        let (out, input) = bounded(4);
+        let state = State::default();
+        deliver(
+            &b,
+            &out,
+            &state,
+            json!({
+                "type":"instance.event","instanceId":"owner",
+                "event":{"type":"session.permissions","data":{"sessionID":"session"}}
+            }),
+        )
+        .await;
+        assert!(matches!(
+            input.try_recv().unwrap(),
+            Input::Workspace(7, WorkspaceEvent::PermissionModeChanged { root: Some(root) }) if root == "session"
+        ));
+        assert!(input.is_empty());
+        assert_eq!(state.version.load(SeqCst), 0);
+    });
+}
+
+#[test]
 fn an_upstream_reconnect_invalidates_picker_catalogues_without_a_new_sse_connection() {
     run(async {
         let b = backend().await;

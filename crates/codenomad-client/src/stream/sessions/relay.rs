@@ -315,6 +315,7 @@ pub(in crate::stream) async fn relay(
                     | "session.renamed"
                     | "session.archived"
                     | "session.unarchived"
+                    | "session.permissions"
                     | "worktree.updated"
             )
         )
