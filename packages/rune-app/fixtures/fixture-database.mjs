@@ -2,7 +2,7 @@
 // in `OPENCODE_DB`, inside its private root.
 import path from 'node:path'
 
-const Database=process.versions.bun?(await import('bun:sqlite')).Database:(await import('node:sqlite')).DatabaseSync
+export const Database=process.versions.bun?(await import('bun:sqlite')).Database:(await import('node:sqlite')).DatabaseSync
 
 export function fixtureDatabase(root) {
   const file=path.join(root,'opencode.db')

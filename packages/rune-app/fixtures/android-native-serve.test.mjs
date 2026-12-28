@@ -6,12 +6,11 @@ import {createServer} from 'node:http'
 import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
-import {DatabaseSync} from 'node:sqlite'
 import {PassThrough} from 'node:stream'
 import test from 'node:test'
 import {setTimeout as delay} from 'node:timers/promises'
 import {runAndroidNativeServe} from './android-native-serve.mjs'
-import {fixtureDatabase} from './fixture-database.mjs'
+import {Database,fixtureDatabase} from './fixture-database.mjs'
 import {syntheticOpenCode} from './synthetic-opencode.mjs'
 
 // `closers` run first: Windows cannot remove a file still open.
@@ -52,9 +51,10 @@ test('a synthetic reply can advance during a history read and recover after a fa
   const closers=[],dir=await tempDir(t,closers)
   const store=fixtureDatabase(dir)
   closers.push(()=>store.close())
-  const reader=new DatabaseSync(store.file,{readOnly:true})
-  const query=reader.prepare('SELECT id FROM session_message ORDER BY seq')
+  const reader=new Database(store.file,process.versions.bun?{readonly:true}:{readOnly:true})
   closers.unshift(()=>reader.close())
+  const query=reader.prepare('SELECT id FROM session_message ORDER BY seq')
+  closers.unshift(()=>query.finalize?.())
   const ids=()=>query.all().map(row=>row.id)
   const session={id:'s',projectID:'global',location:{directory:dir},time:{created:1}}
   const user={id:'ask',type:'user'},reply={id:'answer',type:'assistant'}
@@ -65,7 +65,7 @@ test('a synthetic reply can advance during a history read and recover after a fa
   assert.deepEqual(ids(),['ask'])
   reader.exec('COMMIT')
   assert.deepEqual(ids(),['ask','answer'])
-  assert.throws(()=>store.sync(session,[reply,reply]))
+  assert.throws(()=>store.sync(session,[reply,reply]),/UNIQUE constraint failed/)
   assert.deepEqual(ids(),['ask','answer'])
   store.sync(session,[reply])
   assert.deepEqual(ids(),['answer'])
