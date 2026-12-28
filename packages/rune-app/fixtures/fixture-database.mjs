@@ -7,7 +7,9 @@ const Database=process.versions.bun?(await import('bun:sqlite')).Database:(await
 export function fixtureDatabase(root) {
   const file=path.join(root,'opencode.db')
   const db=new Database(file)
-  db.exec(`PRAGMA synchronous=OFF;
+  // The Rust server can still be reading the last copy when the next delta arrives.
+  db.exec(`PRAGMA journal_mode=WAL;
+    PRAGMA synchronous=OFF;
     CREATE TABLE session_v2(id TEXT PRIMARY KEY,project_id TEXT NOT NULL,workspace_id TEXT,parent_id TEXT,title TEXT,
       directory TEXT NOT NULL,revert TEXT,metadata TEXT,time_created INTEGER NOT NULL,time_updated INTEGER NOT NULL,time_archived INTEGER);
     CREATE TABLE session_message(id TEXT NOT NULL,session_id TEXT NOT NULL,type TEXT NOT NULL,seq INTEGER NOT NULL,
@@ -33,13 +35,19 @@ export function fixtureDatabase(root) {
       const state=JSON.stringify([values,rows])
       if(seen.get(record.id)===state)return
       db.exec('BEGIN')
-      session.run(...values)
-      clear.run(record.id)
-      rows.forEach(({id,type,...data},seq)=>{
-        const created=data.time?.created??0
-        message.run(id,record.id,type,seq,created,data.time?.completed??created,JSON.stringify(data))
-      })
-      db.exec('COMMIT')
+      try{
+        session.run(...values)
+        clear.run(record.id)
+        rows.forEach(({id,type,...data},seq)=>{
+          const created=data.time?.created??0
+          message.run(id,record.id,type,seq,created,data.time?.completed??created,JSON.stringify(data))
+        })
+        db.exec('COMMIT')
+      }catch(error){
+        // SQLite can already have rolled back on an I/O error.
+        try{db.exec('ROLLBACK')}catch{}
+        throw error
+      }
       seen.set(record.id,state)
     },
     // `POST /api/experimental/space/write`: how the server proves the file is its daemon's.

@@ -6,10 +6,12 @@ import {createServer} from 'node:http'
 import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
+import {DatabaseSync} from 'node:sqlite'
 import {PassThrough} from 'node:stream'
 import test from 'node:test'
 import {setTimeout as delay} from 'node:timers/promises'
 import {runAndroidNativeServe} from './android-native-serve.mjs'
+import {fixtureDatabase} from './fixture-database.mjs'
 import {syntheticOpenCode} from './synthetic-opencode.mjs'
 
 // `closers` run first: Windows cannot remove a file still open.
@@ -45,6 +47,29 @@ async function assertLogged(file,expected,timeoutMs=2000){
     await delay(25)
   }
 }
+
+test('a synthetic reply can advance during a history read and recover after a failed copy',async t=>{
+  const closers=[],dir=await tempDir(t,closers)
+  const store=fixtureDatabase(dir)
+  closers.push(()=>store.close())
+  const reader=new DatabaseSync(store.file,{readOnly:true})
+  const query=reader.prepare('SELECT id FROM session_message ORDER BY seq')
+  closers.unshift(()=>reader.close())
+  const ids=()=>query.all().map(row=>row.id)
+  const session={id:'s',projectID:'global',location:{directory:dir},time:{created:1}}
+  const user={id:'ask',type:'user'},reply={id:'answer',type:'assistant'}
+  store.sync(session,[user])
+  reader.exec('BEGIN')
+  assert.deepEqual(ids(),['ask'])
+  store.sync(session,[user,reply])
+  assert.deepEqual(ids(),['ask'])
+  reader.exec('COMMIT')
+  assert.deepEqual(ids(),['ask','answer'])
+  assert.throws(()=>store.sync(session,[reply,reply]))
+  assert.deepEqual(ids(),['ask','answer'])
+  store.sync(session,[reply])
+  assert.deepEqual(ids(),['answer'])
+})
 
 test('syntheticOpenCode logs 413, handles invalid JSON and 500 without crashing, and keeps serving',async t=>{
   const closers=[],dir=await tempDir(t,closers)
