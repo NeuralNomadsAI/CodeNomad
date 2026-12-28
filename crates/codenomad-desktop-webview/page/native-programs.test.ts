@@ -282,6 +282,146 @@ for (const engine of [chromium, webkit]) {
     assert.deepEqual(release.result, { refused: true })
     assert.deepEqual(await log(page), [])
   }, engine)
+
+  domTest(`phone gestures on ${engine.name()}: ordinary _blank links navigate once in place while guards stay intact`, async page => {
+    const context = page.context()
+    context.setDefaultTimeout(5000)
+    // Playwright's page.evaluate runs with user activation enabled; match Android's evaluateJavascript.
+    await context.addInitScript(() => {
+      Object.defineProperty(Navigator.prototype, "userActivation", {
+        configurable: true,
+        get: () => ({ isActive: false, hasBeenActive: false }),
+      })
+    })
+    await context.addInitScript({ content: readFileSync(new URL("../src/page_js/tab.js", import.meta.url), "utf8") })
+    const requests: string[] = []
+    const mainRequests: string[] = []
+    const popups: Page[] = []
+    context.on("page", popup => popups.push(popup))
+    const pages: Record<string, string> = {
+      "/": `<a target="_blank" href="/end-plain"><span>Plain</span></a>`,
+      "/end-plain": `<p>Arrived plain</p><a target="_blank" href="/old" id="rewrite">Rewrite</a>
+        <script>
+          let n = 0
+          document.getElementById("rewrite").onclick = function (e) {
+            n++
+            const tgt = this.getAttribute("target")
+            this.setAttribute("href", "/end-rewrite?n=" + n + "&trusted=" + e.isTrusted + "&active=" + navigator.userActivation.isActive + "&tgt=" + tgt)
+          }
+        </script>`,
+      "/end-rewrite": `<p>Arrived rewrite</p>
+        <a target="_blank" href="/never-cancel" onclick="event.preventDefault()">Cancel</a>
+        <a target="_blank" href="#kept">Hash</a>`,
+      "/base": `<base target="_blank"><a href="#base-hash">BaseHash</a><a href="/end-base">Base</a>`,
+      "/end-base": `<p>Arrived base</p>`,
+      "/guards": `<input aria-label="Draft">
+        <a id="spontaneous-link" target="_blank" href="/spontaneous">Spontaneous</a>
+        <a target="_blank" rel="opener" href="/opener-auth">Opener</a>
+        <a target="signin" href="/named-auth">Named</a>
+        <form method="post" target="_blank" action="/post-auth"><input type="hidden" name="k" value="v"><button type="submit">PostAuth</button></form>
+        <a target="_blank" download href="/dl">Download</a>
+        <a target="_blank" href="javascript:window.__jsRan=(window.__jsRan||0)+1" onclick="window.__jsClicked=(window.__jsClicked||0)+1">JsLink</a>
+        <iframe srcdoc='<a target="_blank" href="https://preview.test/frame-link">FrameLink</a>'></iframe>
+        <button onclick="window.open('/script-open', '_blank')">ScriptOpen</button>`,
+    }
+    await context.route("**/*", route => {
+      const request = route.request()
+      if (request.resourceType() !== "document") return route.abort()
+      const url = new URL(request.url())
+      const post = request.postData()
+      const line = `${request.method()} ${url.pathname}${url.search}${post ? " " + post : ""}`
+      requests.push(line)
+      try { if (request.frame() === page.mainFrame()) mainRequests.push(line) } catch { /* popup navigation has no frame yet */ }
+      const body = pages[url.pathname] ?? `<p>${url.pathname}</p>`
+      return route.fulfill({ contentType: "text/html", body })
+    })
+    const click = async (name: string) => {
+      const current = await gestures(page)
+      await performAction(current.session, { kind: "click", ...current.target(name) })
+    }
+
+    await page.goto("https://preview.test/")
+    await click("Plain")
+    await page.waitForURL("https://preview.test/end-plain")
+    assert.equal(popups.length, 0)
+
+    await click("Rewrite")
+    await page.waitForURL("https://preview.test/end-rewrite?n=1&trusted=false&active=false&tgt=_blank")
+    assert.equal(popups.length, 0)
+
+    await click("Cancel")
+    await page.waitForTimeout(150)
+    assert.equal(page.url(), "https://preview.test/end-rewrite?n=1&trusted=false&active=false&tgt=_blank")
+    assert.equal(await page.locator('a[href="/never-cancel"]').getAttribute("target"), "_blank")
+    assert.equal(popups.length, 0)
+
+    await click("Hash")
+    await page.waitForFunction(() => location.hash === "#kept")
+    assert.equal(await page.locator('a[href="#kept"]').getAttribute("target"), "_blank")
+    assert.equal(popups.length, 0)
+
+    await page.goto("https://preview.test/base")
+    await click("BaseHash")
+    await page.waitForFunction(() => location.hash === "#base-hash")
+    assert.equal(await page.locator('a[href="#base-hash"]').getAttribute("target"), null)
+    assert.equal(popups.length, 0)
+
+    await click("Base")
+    await page.waitForURL("https://preview.test/end-base")
+    assert.equal(popups.length, 0)
+
+    await page.goto("https://preview.test/guards")
+    await page.frameLocator("iframe").locator("a").waitFor()
+    await page.getByLabel("Draft").evaluate(el => { (el as HTMLInputElement).value = "keep" })
+    const stay = async () => {
+      await page.waitForTimeout(150)
+      assert.equal(page.url(), "https://preview.test/guards")
+      assert.equal(await page.getByLabel("Draft").inputValue(), "keep")
+      while (popups.length) await popups.pop()!.close().catch(() => {})
+    }
+
+    await page.evaluate(() => (document.getElementById("spontaneous-link") as HTMLAnchorElement).click())
+    await stay()
+    assert.equal(await page.locator("#spontaneous-link").getAttribute("target"), "_blank")
+
+    await click("Opener")
+    await stay()
+    assert.equal(await page.locator('a[rel="opener"]').getAttribute("target"), "_blank")
+
+    await click("Named")
+    await stay()
+    assert.equal(await page.locator('a[target="signin"]').getAttribute("target"), "signin")
+
+    await click("PostAuth")
+    await stay()
+
+    await click("Download")
+    await stay()
+    assert.equal(await page.locator("a[download]").getAttribute("target"), "_blank")
+
+    await click("JsLink")
+    await stay()
+    assert.equal(await page.evaluate(() => (window as any).__jsClicked), 1)
+    assert.equal(await page.evaluate(() => (window as any).__jsRan), undefined)
+    assert.equal(await page.locator('a[href^="javascript:"]').getAttribute("target"), "_blank")
+
+    await click("FrameLink")
+    await stay()
+    assert.equal(await page.frameLocator("iframe").locator("a").getAttribute("target"), "_blank")
+
+    await click("ScriptOpen")
+    await stay()
+
+    assert.equal(requests.filter(r => r === "GET /end-plain").length, 1)
+    assert.equal(requests.filter(r => r.startsWith("GET /end-rewrite")).length, 1)
+    assert.equal(requests.filter(r => r === "GET /end-base").length, 1)
+    assert.equal(requests.filter(r => r.includes("/never-cancel")).length, 0)
+    assert.equal(requests.filter(r => r === "GET /post-auth").length, 0)
+    assert.equal(mainRequests.filter(r => r === "GET /post-auth" || r === "POST /post-auth k=v").length, 0)
+    assert.equal(mainRequests.filter(r => r === "GET /spontaneous").length, 0)
+    assert.equal(mainRequests.filter(r => r === "GET /script-open").length, 0)
+    // Playwright WebKit rejects context.route() fulfillment when offline is true; every non-document request is aborted locally.
+  }, engine, false)
 }
 
 for (const engine of [chromium, webkit]) {

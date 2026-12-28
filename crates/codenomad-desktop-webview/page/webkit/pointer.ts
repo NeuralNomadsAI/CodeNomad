@@ -18,6 +18,12 @@ function path(item: Element | undefined): Element[] {
 }
 const keys = (modifiers = 0) => ({ altKey: !!(modifiers & 1), ctrlKey: !!(modifiers & 2), metaKey: !!(modifiers & 4), shiftKey: !!(modifiers & 8) })
 
+function httpLink(href: string, base: string): boolean {
+  if (!href.trim()) return false
+  try { return /^https?:$/.test(new URL(href, base).protocol) }
+  catch { return false }
+}
+
 export function pointer(state: Pointing, input: PointerInput, roots: Roots): void {
   const hit = hitTest(input.x, input.y, roots)
   if (!hit) { if (input.type === "mouseReleased") state.pressed = undefined; return }
@@ -69,9 +75,43 @@ export function pointer(state: Pointing, input: PointerInput, roots: Roots): voi
   const shared = path(target).find(item => held.includes(item))
   // The click goes to what both ends share, within one control: a drag between two elements clicks nothing.
   if (shared?.isConnected && shared.ownerDocument === target.ownerDocument
-    && (shared === target || shared === pressed || shared.closest(ACTIVATABLE)))
-    // A dispatched click runs the default action (check, follow, submit, label) and keeps its coordinates.
-    send(shared, "click", { detail: 1 })
+    && (shared === target || shared === pressed || shared.closest(ACTIVATABLE))) {
+    const doc = shared.ownerDocument, view = doc.defaultView!
+    const event = new view.MouseEvent("click", {
+      bubbles: true, cancelable: true, composed: true, view, clientX: hit.x, clientY: hit.y,
+      button: 0, buttons: input.buttons ?? 0, ...keys(input.modifiers), detail: 1,
+    })
+    // Phone clicks are untrusted, so tab.js skips them to keep spontaneous scripts blocked.
+    // Run last in the top window's bubble phase to steer ordinary _blank links in place once.
+    let restore: (() => void) | undefined
+    const follow = (current: Event) => {
+      if (current !== event || current.defaultPrevented || !current.cancelable || (current as MouseEvent).altKey) return
+      const isLink = (node: EventTarget): node is HTMLAnchorElement | HTMLAreaElement =>
+        node instanceof view.HTMLAnchorElement || node instanceof view.HTMLAreaElement
+      const anchor = current.composedPath().find(isLink)
+        ?? (shared.isConnected ? path(shared).find(isLink) : undefined)
+      if (!anchor || anchor.hasAttribute("download") || /(^|\s)opener(\s|$)/i.test(anchor.rel)
+        || !httpLink(anchor.href, doc.baseURI)) return
+      const raw = anchor.getAttribute("target")
+      const effective = raw || (doc.querySelector("base[target]") as HTMLBaseElement | null)?.target
+      if (effective?.toLowerCase() !== "_blank") return
+      anchor.target = "_self"
+      restore = () => {
+        if (anchor.target !== "_self") return
+        if (raw === null) anchor.removeAttribute("target")
+        else anchor.target = raw
+      }
+    }
+    const topLink = doc === document && view === view.top
+    if (topLink) view.addEventListener("click", follow)
+    try {
+      // A dispatched click runs the default action (check, follow, submit, label) and keeps its coordinates.
+      shared.dispatchEvent(event)
+    } finally {
+      if (topLink) view.removeEventListener("click", follow)
+      restore?.()
+    }
+  }
 }
 
 export function wheel(input: WheelInput, roots: Roots): void {
