@@ -209,7 +209,7 @@ impl PlatformWebView {
     }
 
     pub(crate) fn set_presentation(&mut self, visible: bool, rendering: bool) {
-        if self.closed || self.visible == visible {
+        if self.closed || (self.visible == visible && self.rendering.get() == rendering) {
             return;
         }
         if self.update_visibility(visible, rendering).is_ok() {
