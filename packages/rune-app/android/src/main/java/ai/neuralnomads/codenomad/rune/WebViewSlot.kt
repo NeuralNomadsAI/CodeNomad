@@ -87,16 +87,21 @@ internal object WebViewPageOps {
     fun screenshot(slot: WebViewSlot, request: Long, reply: (String?) -> Unit) {
         val view = slot.view ?: return reply(null)
         if (view.width <= 0 || view.height <= 0) return reply(null)
-        // A never-shown WebView starts allocating its text and image tiles on the
-        // first hardware draw. Give it a viewport before requesting the frame.
-        if (view.isHardwareAccelerated && !view.isShown) {
+        val hidden = view.isHardwareAccelerated && !view.isShown
+        fun prepare() {
             runCatching { target(view).use { render(view, it.surface) } }
         }
-        // Immediately after onResume the last frame can still belong to the previous document.
+        if (hidden) prepare()
         view.postVisualStateCallback(request, object : WebView.VisualStateCallback() {
+            var primed = !hidden
             override fun onComplete(requestId: Long) {
                 if (slot.view !== view) return reply(null)
-                capture(slot, view, reply)
+                if (primed) return capture(slot, view, reply)
+                // The first draw allocates tiles. Give the compositor the full
+                // viewport before asking it for the frame to copy.
+                primed = true
+                prepare()
+                view.postVisualStateCallback(request, this)
             }
         })
     }

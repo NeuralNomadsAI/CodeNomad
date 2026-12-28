@@ -228,8 +228,13 @@ and [WKWebView](../crates/codenomad-desktop-webview/src/apple_impl/page.rs) and
 [Android](../crates/codenomad-desktop-webview/src/android_impl/page.rs) the view bounds.
 On Android, [lay out the hidden view](../packages/rune-app/android/src/main/java/ai/neuralnomads/codenomad/rune/WebViewSlot.kt)
 before the first input. A resumed WebView can still hold the previous document's
-frame. Wait for `postVisualStateCallback`, draw the guest alone to a private
-surface and copy that surface with `PixelCopy`. The software fallback can
+frame. A [page opened in the background](../scripts/rune/QUALIFICATION.md#aperçu-masqué-sur-téléphone)
+can show the top of the form and its canvas while lower tiles are missing.
+For a hidden hardware view, draw once to allocate tiles, draw again after
+`postVisualStateCallback` to establish the full viewport, then wait for
+the next visual state before taking the image. For a visible view, one
+callback suffices. Draw the guest alone to a private surface and copy
+that surface with `PixelCopy`. The software fallback can
 omit accelerated canvas content. Never copy the activity window: it can belong
 to a different conversation.
 

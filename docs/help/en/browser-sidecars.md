@@ -56,7 +56,7 @@ Ask an agent to test your app, for example: "Open http://localhost:3000 and chec
 | --- | --- | --- | --- |
 | Open pages, read them, choose in drop-down lists | Yes | Yes | Yes |
 | Fill or clear text fields | Yes | Yes | Yes |
-| Take a screenshot of the preview | Yes | Yes | Yes |
+| Capture the preview at its current scroll position | Yes | Yes | Yes |
 | Click, hover and scroll | Yes | Yes | Yes |
 | Press keys | Yes | No | No |
 | Read console and network messages | Yes | No | No |
