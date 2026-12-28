@@ -218,9 +218,13 @@ On iOS the window compositor can return a transparent image of a hidden layer.
 Keep the window reference when creating the guest. A full-screen controller
 can temporarily remove the app root. Insert the view and convert its bounds
 against the same attached root before the reader records its geometry.
-Detach a hidden guest before input or a document snapshot, then reattach
-that same view just above the app, below any sheet. Keep the viewport and
-the visible field's keyboard focus intact.
+Hiding the view alone can leave its animation running. Detach an idle
+preview, including after sizing a new hidden page. For visual commands,
+the [UIKit host](../crates/codenomad-desktop-webview/src/apple_impl/ios.rs)
+gives that view a hidden, non-interactive window in its original scene.
+WebKit can then draw without taking the keyboard. Leave the window hidden
+so the snapshot comes from the document. On return, reattach the same view
+just above the app, below any sheet.
 The [lease check](../packages/rune-app/src/preview/native_browser_bridge/poll.rs)
 must still match the tab, connection and document when the image arrives.
 Try two pages with different text and switch tabs while capturing one. Check

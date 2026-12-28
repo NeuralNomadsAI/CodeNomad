@@ -58,10 +58,10 @@ fn snapshot_after_frame(
 ) {
     let target = Weak::from_retained(view);
     let window = view.window().map(|w| Weak::from_retained(&w));
-    let ready = RcBlock::new(move |_: *mut AnyObject, error: *mut NSError| {
-        // A late frame can belong to a closed window, even if the page is still alive.
-        if error.is_null()
-            && let Some(view) = target.load()
+    let ready = RcBlock::new(move |_: *mut AnyObject, _: *mut NSError| {
+        // A document without script support can still supply an image. The
+        // window must be the same and the bridge rechecks the document on reply.
+        if let Some(view) = target.load()
             && let Some(window) = window.as_ref().and_then(Weak::load)
             && view.window().is_some_and(|w| std::ptr::eq(&*w, &*window))
         {
@@ -73,7 +73,7 @@ fn snapshot_after_frame(
             capture.call((std::ptr::null_mut(), std::ptr::null_mut()));
         }
     });
-    // SAFETY: fixed program in a private world, without arguments or page data.
+    // SAFETY: fixed program isolated from the site, without arguments or page data.
     unsafe {
         view.callAsyncJavaScript_arguments_inFrame_inContentWorld_completionHandler(
             ns_string!(
