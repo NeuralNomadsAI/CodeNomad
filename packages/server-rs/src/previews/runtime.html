@@ -69,7 +69,8 @@ if(runeFrame){
   let parked,inertRoot=null,initialFocus;
   // A new document announces itself below. Hold its first focus request until
   // the wrapper answers, including when a hidden page navigates on its own.
-  for(const owner of [window,HTMLElement.prototype]){
+  for(const owner of [window,HTMLElement.prototype,SVGElement.prototype]){
+    if(typeof owner.focus!=="function")continue;
     owner.focus=new Proxy(owner.focus,{apply(focus,target,args){
       if(parked===undefined)initialFocus=()=>Reflect.apply(focus,target,args);
       else if(!parked)return Reflect.apply(focus,target,args)
@@ -78,14 +79,18 @@ if(runeFrame){
   const pending=new Map(),frame=window.requestAnimationFrame.bind(window);
   window.requestAnimationFrame=new Proxy(window.requestAnimationFrame,{apply(request,owner,args){
     const callback=args[0];
-    if(!parked||typeof callback!=="function")return Reflect.apply(request,owner,args);
+    if(typeof callback!=="function")return Reflect.apply(request,owner,args);
     const id=Reflect.apply(request,owner,[time=>{
-      if(parked)pending.set(id,callback);else callback.call(window,time)
+      // The tab may have changed since the site requested this frame.
+      if(parked===false)callback.call(window,time);else pending.set(id,callback)
     }]);
     return id
   }});
   window.cancelAnimationFrame=new Proxy(window.cancelAnimationFrame,{apply(cancel,owner,args){
-    if(pending.size&&args.length)pending.delete(args[0]=args[0]>>>0);
+    if(pending.size&&args.length){
+      args[0]=args[0]>>>0;
+      pending.delete(args[0])
+    }
     return Reflect.apply(cancel,owner,args)
   }});
   function setVisible(visible){

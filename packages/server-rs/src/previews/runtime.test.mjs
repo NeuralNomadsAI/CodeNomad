@@ -13,7 +13,8 @@ test("a parked preview leaves the keyboard alone and resumes only uncancelled fr
     const url = "https://preview.test/previews/T/"
     await page.route(url, route => route.fulfill({
       contentType: "text/html",
-      body: `<!doctype html><head><script>window.tick = requestAnimationFrame.bind(window)</script>${runtime}</head><input>`,
+      body: `<!doctype html><head><script>window.tick = requestAnimationFrame.bind(window)</script>${runtime}</head>
+        <input><svg tabindex="0"></svg>`,
     }))
     // Keep the frame displayed so Chromium keeps delivering ticks as WebKit does when hidden.
     await page.setContent("<input><iframe></iframe>")
@@ -27,11 +28,12 @@ test("a parked preview leaves the keyboard alone and resumes only uncancelled fr
     await guest.waitForFunction(() => document.documentElement.inert, null, { polling: 50 })
     expect(await guest.evaluate(async () => {
       document.querySelector("input").focus()
+      document.querySelector("svg").focus()
       window.drawn = []
       const id = requestAnimationFrame(() => drawn.push("cancelled"))
       requestAnimationFrame(() => drawn.push("kept"))
       await new Promise(tick)
-      cancelAnimationFrame(id)
+      cancelAnimationFrame(String(id))
       return drawn
     })).toEqual([])
     await page.keyboard.type(" 42")
