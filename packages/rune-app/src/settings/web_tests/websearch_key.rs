@@ -70,10 +70,14 @@ fn a_host_without_saved_servers_still_opens_the_web_search_key_field() {
     rt.state.settings.shared.borrow_mut().provider_target =
         Some(Target::fixture(backend, "owned", None));
     let step = |rt: &mut rune::Runtime<State>| {
-        rt.update(|s, _| {
+        rt.update(|s, tx| {
             let mut prefs = s.settings.shared.borrow_mut();
             let _ = prefs.poll();
             let _ = s.settings.web.poll(&mut prefs, &s.wake, true);
+            let _ = s
+                .settings
+                .web
+                .poll_stats(&mut prefs, &s.wake, true, 0.0, tx);
         });
         rt.frame(0.02);
         std::thread::sleep(Duration::from_millis(15));
