@@ -32,7 +32,9 @@ if form {
 }
 var green = 0, total = 0
 var low = CGFloat(1), high = CGFloat(0)
-for y in stride(from: h / 10, to: h * 9 / 10, by: 8) {
+// A sign-in page can fit all its controls in the top tenth. Full-screen
+// captures also run the ordinary check that excludes the status bar.
+for y in stride(from: preview ? 0 : h / 10, to: h * 9 / 10, by: 8) {
     for x in stride(from: w / 10, to: w * 9 / 10, by: 8) {
         total += 1
         guard let color = image.colorAt(x: x, y: y)?.usingColorSpace(preview ? .sRGB : .deviceRGB),
