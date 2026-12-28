@@ -223,9 +223,10 @@ preview, including after sizing a new hidden page. For visual commands,
 the [UIKit host](../crates/codenomad-desktop-webview/src/apple_impl/ios.rs)
 gives that view a hidden, non-interactive window in its original scene.
 WebKit can then draw without taking the keyboard. Leave the window hidden
-so the snapshot comes from the document. Position the guest above the
-keyboard's screen bounds: WebKit accounts for the other tab's keyboard
-when placing fixed content after a scroll. Restore the original frame
+so the snapshot comes from the document. Align the guest with the top
+of the drawing window's safe area. WebKit uses the window intersection
+to reveal a focused field and the keyboard's position for fixed content.
+Restore the original frame
 before reattaching the same view just above the app, below any sheet.
 If UIKit is replacing the scene, a detached view can still supply a
 software snapshot. Animation needs a live scene. During a tab switch,

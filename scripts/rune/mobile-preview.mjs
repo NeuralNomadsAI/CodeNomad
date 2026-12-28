@@ -39,7 +39,7 @@ addEventListener("wheel",()=>document.querySelector("span").textContent="Wheels:
 function position(){
   document.getElementById("position").textContent=scrollY>0?"Scrolled":"Top"
   const top = document.querySelector("header").getBoundingClientRect().top
-  document.getElementById("viewport").textContent="Scroll "+scrollY+" Header "+top+" Offset "+visualViewport.offsetTop+" Height "+visualViewport.height
+  document.getElementById("viewport").textContent="Scroll "+scrollY+" Header "+top+" Offset "+visualViewport.offsetTop+" Height "+visualViewport.height+" Scale "+visualViewport.scale
 }
 addEventListener("scroll",position)
 visualViewport.addEventListener("resize",position)
@@ -73,7 +73,7 @@ export async function exerciseHiddenPreview(port, browser, save, sample = () => 
       const text = await outline()
       const state = text.match(/Frames (\d+) Hidden (\d+) Changes \d+ Choice (\d+) Paint (\d+)/)
       assert(state, `Missing page counters at ${stage}`)
-      const viewport = text.match(/Scroll [-.\d]+ Header [-.\d]+ Offset [-.\d]+ Height [-.\d]+/)
+      const viewport = text.match(/Scroll [-.\d]+ Header [-.\d]+ Offset [-.\d]+ Height [-.\d]+ Scale [-.\d]+/)
       console.log(`[mobile-preview] motion ${stage} ${Date.now()} ${state[0]} ${viewport?.[0] ?? ''}`)
       sample(stage)
       const [, frames, hidden, choice, paint] = state.map(Number)
@@ -112,6 +112,7 @@ export async function exerciseHiddenPreview(port, browser, save, sample = () => 
     await delay(750)
     assert.deepEqual(await mark('afterChoice'), chosen, 'Selection kept the hidden page animating')
     await command('fill', {ref: ref('Note'), text: 'Field 42'})
+    await mark('filled')
     await command('click', {ref: ref('Count')})
     await command('scroll', {deltaY: 210})
     const hidden = await outline()

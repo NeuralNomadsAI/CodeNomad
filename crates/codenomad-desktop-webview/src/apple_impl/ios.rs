@@ -134,15 +134,16 @@ impl PlatformWebView {
             // Between scenes the detached view can still supply a software
             // snapshot. The bridge retries placement while frames are needed.
             if let Some(window) = drawing {
-                // WebKit subtracts the other tab's keyboard from the layout
-                // viewport even in a hidden window. Keep fixed elements in
-                // place after a scroll by drawing above the keyboard's bounds.
-                // SAFETY: this WKWebView is a UIView on its owning thread.
-                let frame: CGRect = unsafe { msg_send![&**view, frame] };
-                view.setFrame(CGRect::new(
-                    CGPoint::new(0., -frame.size.height),
-                    frame.size,
-                ));
+                // WebKit uses the keyboard's position for fixed elements and
+                // the window's intersection with the view to reveal a field.
+                // Keep the full viewport inside the window, at its top edge.
+                // SAFETY: both UIViews and the layout guide belong to this thread.
+                let (frame, safe): (CGRect, CGRect) = unsafe {
+                    let guide: Retained<AnyObject> = msg_send![&*window, safeAreaLayoutGuide];
+                    (msg_send![&**view, frame], msg_send![&*guide, layoutFrame])
+                };
+                let origin = CGPoint::new(frame.origin.x, safe.origin.y.min(frame.origin.y));
+                view.setFrame(CGRect::new(origin, frame.size));
                 // SAFETY: main-thread UIView and a UIWindow in its original scene.
                 let _: () = unsafe { msg_send![&*window, addSubview: &**view] };
                 self.drawing.replace(Some((window, frame)));
