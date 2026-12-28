@@ -185,7 +185,7 @@ pub(in crate::launcher) fn poll_boot(l: &mut Launcher) -> bool {
                     ))
                 });
             }
-            Err(_) => l.error = Some("rune.connect_error"),
+            Err(_) => l.error = Some("rune.local_server_error"),
         }
     }
     boot_changed

@@ -214,7 +214,7 @@ pub(super) fn dispatch_event(
             crate::timeline::failed(s, ticket);
             Step::Applied
         }
-        Event::ReaderNavigation { .. } => Step::Skip,
+        Event::ReaderNavigation { .. } | Event::Proven(..) => Step::Skip,
         Event::HistoryInvalidated => {
             connection::handle_history_invalidated(s);
             Step::Applied

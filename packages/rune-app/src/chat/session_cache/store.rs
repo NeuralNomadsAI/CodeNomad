@@ -159,6 +159,9 @@ impl Cache {
                 .find(|entry| {
                     scope.same_session(&entry.scope) && scope.placement == entry.scope.placement
                 })
+                // Only rows still proven go along. Those read back from the file are not: an undo
+                // committed meanwhile leaves the record of the conversation as it was.
+                .filter(|entry| entry.fence.as_ref().is_some_and(|fence| fence.is_current()))
                 .and_then(|entry| entry.disk.clone());
             let mut disk = kept.unwrap_or_else(|| position_only(bookmark.clone()));
             disk.bookmark = bookmark;

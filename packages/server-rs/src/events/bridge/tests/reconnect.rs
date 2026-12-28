@@ -22,6 +22,58 @@ use tokio_util::sync::CancellationToken;
 use super::super::lanes::ROUTING_JOBS;
 use super::{build_bridge_test_app, drain_hub};
 
+/// A client holds its read after `connected` until OpenCode's hello reaches it, so `connected` is
+/// announced only once OpenCode has greeted the server, and ahead of the relayed hello.
+#[tokio::test]
+async fn connected_follows_opencode_hello_and_precedes_its_relay() {
+    let dir = crate::shared::test_dir("bridge-greeting-first");
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let (app, _workspace) = build_bridge_test_app(&dir, &dir, listener.local_addr().unwrap());
+    // A first stream opens and says something else than the hello; the next one greets.
+    let subscriptions = Arc::new(AtomicUsize::new(0));
+    let native = Router::new().route(
+        "/api/event",
+        get(move || {
+            let kind = match subscriptions.fetch_add(1, Relaxed) {
+                0 => "config.updated",
+                _ => "server.connected",
+            };
+            async move {
+                Sse::new(async_stream::stream! {
+                    let event = json!({"type": kind, "data": {}});
+                    yield Ok::<_, Infallible>(Event::default().data(event.to_string()));
+                    std::future::pending::<()>().await;
+                })
+            }
+        }),
+    );
+    let http = tokio::spawn(async move { axum::serve(listener, native).await.unwrap() });
+    let sub = app.events.subscribe();
+    let shutdown = CancellationToken::new();
+    let bridge = tokio::spawn(crate::events::bridge(app.clone(), shutdown.clone()));
+    let mut seen = Vec::new();
+    timeout(Duration::from_secs(15), async {
+        loop {
+            for frame in drain_hub(&app, &sub) {
+                let word = frame["status"].as_str().or(frame["event"]["type"].as_str());
+                if let Some(word @ ("error" | "connected" | "server.connected")) = word {
+                    seen.push(word.to_owned());
+                }
+            }
+            if seen.iter().any(|word| word == "server.connected") {
+                return;
+            }
+            sub.ready.notified().await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(seen, ["error", "connected", "server.connected"]);
+    shutdown.cancel();
+    bridge.await.unwrap();
+    http.abort();
+}
+
 #[tokio::test]
 async fn lane_refusal_discards_buffered_frames_before_resubscribing() {
     let dir = crate::shared::test_dir("bridge-reconnect-backlog");

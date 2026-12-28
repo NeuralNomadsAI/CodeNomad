@@ -2077,6 +2077,7 @@
   "rune.latest": "אחרונים",
   "rune.list_error": "הטעינה נכשלה · רענן הפעלות",
   "rune.loading": "טוען",
+  "rune.local_server_error": "לא ניתן להתחבר לשרת במחשב הזה · בחרו קובץ ← יציאה מלאה ופתחו את CodeNomad מחדש",
   "rune.no": "לא",
   "rune.open_error": "הפתיחה נכשלה · בדוק תיקייה או הפעלה",
   "rune.opencode_installed": "OpenCode {version} מותקן",

@@ -100,7 +100,7 @@ impl PlatformWebView {
             #[cfg(target_os = "ios")]
             logical_origin: None,
             #[cfg(target_os = "ios")]
-            popup: None,
+            sheets: Vec::new(),
             #[cfg(target_os = "ios")]
             opener: std::rc::Weak::new(),
             wake,
@@ -397,6 +397,12 @@ impl PlatformWebView {
         let Some(webview) = self.webview.clone() else {
             return;
         };
+        // preview::poll resyncs the visible iOS page every 250 ms, including
+        // during dismissal of another controller.
+        #[cfg(target_os = "ios")]
+        if visible {
+            super::ios_popup::show_pending(&self.inner);
+        }
         let should_apply = self
             .inner
             .try_borrow()
@@ -464,7 +470,7 @@ impl PlatformWebView {
         }
         #[cfg(target_os = "ios")]
         {
-            let (cookies, popup) = self
+            let (cookies, sheets) = self
                 .inner
                 .try_borrow_mut()
                 .map(|mut guard| {
@@ -472,11 +478,11 @@ impl PlatformWebView {
                     guard.pending_initial_url = None;
                     (
                         std::mem::take(&mut guard.seeded_cookies),
-                        guard.popup.take(),
+                        std::mem::take(&mut guard.sheets),
                     )
                 })
                 .unwrap_or_default();
-            drop(popup);
+            drop(sheets);
             self.dismiss_dialog();
             if !cookies.is_empty()
                 && let Some(webview) = &self.webview

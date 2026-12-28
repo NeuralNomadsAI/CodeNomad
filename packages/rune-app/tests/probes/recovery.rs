@@ -415,6 +415,7 @@ pub fn run() {
     });
     canonical(&rt, 136, 200);
     check_anchor(&rt, &reading);
+    assert!(rt.state.history_error, "the cut request stays on offer");
     rt.update(request_older);
     wait(&mut rt, "oldest page", |s| {
         s.messages.len() == 152 && !s.paging

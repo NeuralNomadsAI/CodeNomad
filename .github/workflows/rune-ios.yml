@@ -17,6 +17,7 @@ on:
       - "scripts/rune/ios-frame.swift"
       - "scripts/rune/ios-sim-e2e.mjs"
       - "scripts/rune/mobile-html.mjs"
+      - "scripts/rune/mobile-popup.mjs"
       - "scripts/rune/mobile-preview.mjs"
       - "crates/**"
   workflow_dispatch:

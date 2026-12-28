@@ -93,7 +93,7 @@ use android_unconfirmed::sync_android_unconfirmed;
 use appearance::effective_contrast;
 #[cfg(not(any(target_arch = "wasm32", mobile)))]
 use appearance::render_with;
-pub(crate) use appearance::{app_dark, app_locale, render, selected_locale};
+pub(crate) use appearance::{app_dark, app_locale, limit_blank, render, selected_locale};
 #[cfg(test)]
 pub(crate) use connection::connection_event;
 #[cfg(not(target_arch = "wasm32"))]
@@ -273,6 +273,8 @@ pub(crate) struct Host {
     #[cfg(target_arch = "wasm32")]
     last_contrast: bool,
     last_display: Option<([&'static str; 3], String, String, bool, bool, bool)>,
+    /// See `appearance::limit_blank`.
+    blank: appearance::Blank,
     last_fonts: Option<(String, String)>,
     last_revision: u64,
     last_transcript: Option<[&'static str; transcript_preset::ROW_COUNT]>,
@@ -305,6 +307,7 @@ impl Host {
             #[cfg(target_arch = "wasm32")]
             last_contrast: false,
             last_display: None,
+            blank: Default::default(),
             last_fonts: None,
             last_revision: 0,
             last_transcript: None,

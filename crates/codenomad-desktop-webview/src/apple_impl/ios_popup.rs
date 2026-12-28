@@ -9,6 +9,20 @@ use objc2_foundation::MainThreadMarker;
 use objc2_web_kit::{WKNavigationAction, WKWebViewConfiguration, WKWindowFeatures};
 use std::{cell::RefCell, collections::VecDeque, rc::Rc};
 
+/// WebKit needs the real child immediately for the request, reply and window.close().
+/// Only presentation waits for the tab that owns it.
+pub(super) fn show_pending(inner: &RefCell<Inner>) {
+    let sheet = inner.try_borrow().ok().and_then(|state| {
+        if state.disposed || state.sheets.len() != 1 {
+            return None;
+        }
+        state.sheets.first()?.popup_sheet.clone()
+    });
+    if let Some(sheet) = sheet {
+        super::ios::present_popup(&sheet);
+    }
+}
+
 impl RuneWebViewDelegate {
     /// A `SideCar`'s new window goes to the system browser, as on Android.
     pub(super) fn handle_new_window(
@@ -57,9 +71,6 @@ impl RuneWebViewDelegate {
         }
 
         let mtm = MainThreadMarker::new()?;
-        // The popup it replaces leaves its sheet on screen for this one.
-        let previous = inner.try_borrow_mut().ok()?.popup.take();
-        let previous = previous.and_then(|mut popup| popup.popup_sheet.take());
         let state = Rc::new(RefCell::new(Inner {
             kind: ViewKind::WebPreview,
             disposed: false,
@@ -79,7 +90,7 @@ impl RuneWebViewDelegate {
             restricted,
             relay_prefix,
             logical_origin,
-            popup: None,
+            sheets: Vec::new(),
             opener: Rc::downgrade(&inner),
             wake,
         }));
@@ -101,7 +112,17 @@ impl RuneWebViewDelegate {
             child.setUIDelegate(Some(ProtocolObject::from_ref(&*delegate)));
             child
         };
-        let sheet = super::ios::present_popup(&child, &delegate, previous)?;
+        let (visible, first) = {
+            let owner = inner.try_borrow().ok()?;
+            (
+                owner.last_visible == Some(true),
+                owner.sheets.first().and_then(|p| p.popup_sheet.clone()),
+            )
+        };
+        let shown = first.filter(|sheet| super::ios::presented(sheet));
+        let reuse = visible && shown.as_deref().is_some_and(super::ios::can_replace);
+        let keep = !reuse && shown.is_some();
+        let sheet = super::ios::popup_sheet(&child, &delegate, shown.filter(|_| reuse))?;
         let popup = PlatformWebView {
             history: RefCell::default(),
             observed_location: ObservedLocation::default(),
@@ -110,9 +131,29 @@ impl RuneWebViewDelegate {
             _delegate: Some(delegate),
             drawing: RefCell::default(),
             parked_parent: RefCell::default(),
-            popup_sheet: Some(sheet),
+            popup_sheet: Some(sheet.clone()),
         };
-        inner.try_borrow_mut().ok()?.popup = Some(popup);
+        // A hidden request can replace another pending request, never the
+        // sheet the person is using. Drop old views outside the owner borrow.
+        let mut retired = {
+            let mut owner = inner.try_borrow_mut().ok()?;
+            let split = usize::from(keep && !owner.sheets.is_empty());
+            let retired = owner.sheets.split_off(split);
+            owner.sheets.push(popup);
+            retired
+        };
+        if let Some(old) = retired.first_mut()
+            && old
+                .popup_sheet
+                .as_deref()
+                .is_some_and(|s| std::ptr::eq(s, &*sheet))
+        {
+            old.popup_sheet = None;
+        }
+        drop(retired);
+        if visible {
+            super::ios::present_popup(&sheet);
+        }
         Some(child)
     }
 
@@ -120,13 +161,22 @@ impl RuneWebViewDelegate {
     pub(super) fn close_popup(&self) {
         // The popup owns this delegate: keep it until the callback has returned.
         let _ = Retained::autorelease_ptr(self.retain());
-        let popup = self
-            .ivars()
-            .inner
-            .upgrade()
-            .and_then(|inner| inner.try_borrow().ok().map(|state| state.opener.clone()))
+        let Some(child) = self.ivars().inner.upgrade() else {
+            return;
+        };
+        let popup = child
+            .try_borrow()
+            .ok()
+            .map(|state| state.opener.clone())
             .and_then(|opener| opener.upgrade())
-            .and_then(|opener| opener.try_borrow_mut().ok()?.popup.take());
+            .and_then(|opener| {
+                let mut owner = opener.try_borrow_mut().ok()?;
+                let i = owner
+                    .sheets
+                    .iter()
+                    .position(|p| Rc::ptr_eq(&p.inner, &child))?;
+                Some(owner.sheets.remove(i))
+            });
         drop(popup);
     }
 }

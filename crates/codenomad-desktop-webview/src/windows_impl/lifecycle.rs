@@ -143,12 +143,13 @@ impl PlatformWebView {
                 .inner
                 .try_borrow()
                 .map_err(|_| WebViewError::RuntimeInitFailed)?;
-            if self.popup.is_some() || state.kind != ViewKind::WebPreview || state.is_disposed() {
+            if state.kind != ViewKind::WebPreview || state.is_disposed() {
                 return Ok(());
             }
             state.last_bounds
         };
-        if active {
+        // A pending popup has its own unshown HWND, so its client bounds are safe.
+        if active && self.popup.is_none() {
             let parked = Bounds {
                 x: -(Bounds::MAX_EXTENT as i32),
                 y: 0,

@@ -79,16 +79,16 @@ struct Inner {
     #[cfg(target_os = "ios")]
     logical_origin: Option<String>,
     #[cfg(target_os = "macos")]
-    popups: Vec<PlatformWebView>,
+    popups: Vec<(PlatformWebView, bool)>,
     /// The file chooser last shown, to dismiss with the view.
     #[cfg(target_os = "macos")]
     file_panel: Option<objc2::rc::Weak<objc2_app_kit::NSOpenPanel>>,
     /// An agent activated the page since the person last did: its file chooser stays shut.
     #[cfg(target_os = "macos")]
     agent_activation: Rc<std::cell::Cell<bool>>,
-    /// The page's sign-in window, one at a time.
+    /// The sheet in use, plus the latest request from a hidden opener.
     #[cfg(target_os = "ios")]
-    popup: Option<PlatformWebView>,
+    sheets: Vec<PlatformWebView>,
     /// The page that opened this popup; empty otherwise.
     #[cfg(target_os = "ios")]
     opener: std::rc::Weak<RefCell<Inner>>,
@@ -324,7 +324,7 @@ impl PlatformWebView {
     }
 
     #[cfg(target_os = "macos")]
-    pub(crate) fn take_popups(&self) -> Vec<Self> {
+    pub(crate) fn take_popups(&self) -> Vec<(Self, bool)> {
         self.inner
             .try_borrow_mut()
             .map(|mut g| std::mem::take(&mut g.popups))
@@ -341,10 +341,29 @@ impl PlatformWebView {
     }
 
     #[cfg(target_os = "macos")]
+    pub(crate) fn show_popup(&self, activate: bool) {
+        if let (Some(window), Some(view)) = (&self.popup_window, &self.webview) {
+            self.stop_drawing(view);
+            if view.isHidden() {
+                window.setContentView(Some(view));
+                view.setHidden(false);
+            }
+            if let Ok(mut state) = self.inner.try_borrow_mut() {
+                state.last_visible = Some(true);
+            }
+            if activate {
+                window.makeKeyAndOrderFront(None);
+            } else {
+                window.orderFront(None);
+            }
+        }
+    }
+
+    #[cfg(target_os = "macos")]
     pub(crate) fn focus_popup(&self) {
         if let Some(window) = &self.popup_window {
             window.deminiaturize(None);
-            window.makeKeyAndOrderFront(None);
+            self.show_popup(true);
         }
     }
 }

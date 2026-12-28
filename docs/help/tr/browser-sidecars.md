@@ -40,7 +40,7 @@ Masaüstü uygulamasında mobil boyutlarda sayfa bir telefonda açıldığını 
 - Bir CodeNomad bildirimi önizlemeyi gizliyorsa sayfayı tekrar görmek için bildirimi kapatın.
 - Başka bir sunucudaki proje için `localhost`, bağlantı noktası yönlendirilse bile o sunucuyu gösterir. Orada service worker'lar kapalıdır.
 - Bilgisayarda, Android’de, iPhone ve iPad’de herkese açık siteler doğrudan cihazınızda yüklenir. Başka bir siteye geçtiğinizde adres çubuğu güncellenir.
-- Android, iPhone ve iPad’de bir sitenin oturum açma penceresi her seferinde tek olarak tam ekran açılır ve sayfaya yanıt verebilir. Dönmek için kapatın. Çubuğunda sitenin adresi, projenizin sayfalarında ise projenin kendi adresi görünür. Yeni sekme isteyen olağan bağlantılar önizlemede kalır.
+- Android, iPhone ve iPad’de oturum açma pencereleri tek tek tam ekran açılır. Pencere açılmadan önce sekme değiştirirseniz sayfaya arka planda yanıt verebilir. Döndüğünüzde hâlâ açıksa pencereyi görürsünüz. Çubukta sitenin adresi, proje sayfalarında ise projenin kendi adresi görünür. Sayfaya dönmek için pencereyi kapatın. Yeni sekme isteyen olağan bağlantılar önizlemede kalır.
 - Masaüstü uygulamasında önizlemeler, oturum açmaları ve site depolamasını projeler ve konuşmalar arasında paylaşır. Birinde bir siteden çıkış yapmak diğerlerinde de çıkış yaptırır.
 - Başka bir cihazda önizleme düğmesi, varsa, sunucunun bilgisayarındaki CodeNomad uygulamasının bu konuşma için gösterdiği sayfayı açar. Sayfa ayrı yüklenir: bir tarafta yazdığınız diğerinde görünmez ve oturumlar onunla gelmez.
 - Kullanıcı adı veya parola içeren adresler reddedilir. Kamera, mikrofon, konum ve bildirimler engellenir. Masaüstü indirmeleri, dosyaların üzerine yazmadan İndirilenler klasörünüze gider.
@@ -69,6 +69,7 @@ Bir ajandan uygulamanızı test etmesini isteyin, örneğin: "http://localhost:3
 - Ajan tıklarken, sayfayı kaydırırken veya ekran görüntüsü alırken başka bir sekmede yazmaya devam edebilirsiniz. Zaman aşımı olursa yeniden denemeden önce sayfayı kontrol edin. İşlem gerçekleşmiş olabilir.
 - Gizli önizlemedeki animasyonlar ajanın işlemleri arasında duraklayabilir. Kesintisiz izlemek için önizlemeyi ekranda tutun. Telefonda veya tablette başka bir uygulamaya geçmek de önizlemeyi duraklatabilir.
 - Masaüstünde sitenin açılır pencereleri ve ajanın açtığı ek sayfalar ayrı pencerelerde gösterilir. Her konuşmada en fazla sekiz pencere açılabilir. Başka bir sunucudaki projede, Windows’ta bu herkese açık siteler için de geçerlidir. O sunucunun kendi sayfalarında site oturum açma penceresi açabilir, ancak ajan ana sayfada kalır. SideCar’lar tek görünümde kalır.
+- Masaüstünde açılır pencere, yazmanızı kesintiye uğratmadan gizli önizlemeye yanıt verebilir. Hâlâ açık olan pencereleri görmek için önizlemeye dönün.
 - Ajan, son mesajınızın geldiği sekmenin önizlemesini kullanır. Yoksa önünüzdekini, sonra zaten kullandığını, sonra da CodeNomad'i çalıştıran bilgisayardakini tercih eder.
 - Bir sayfayı başka bir bilgisayarda veya telefonda açtırabilirsiniz; örneğin telefonunuzdan yazarken PC'nizde ya da tam tersi. Proje o cihazda CodeNomad'de açık olmalı. Sayfa orada bu konuşmanın önizlemesinde açılır, ekrandaki konuşma değişmez.
 

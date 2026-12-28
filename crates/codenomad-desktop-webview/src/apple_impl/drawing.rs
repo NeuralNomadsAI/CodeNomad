@@ -24,7 +24,6 @@ impl PlatformWebView {
             return Ok(());
         }
         if self.drawing.borrow().is_some()
-            || self.popup_window.is_some()
             || !view.isHidden()
             || !self
                 .inner

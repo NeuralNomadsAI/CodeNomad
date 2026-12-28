@@ -169,7 +169,7 @@ impl PlatformHost {
         view: EmbeddedWebView,
         document: Document,
     ) -> Option<String> {
-        if self.popups.len() >= Self::MAX_POPUPS {
+        if view.popup_closed() || self.popups.len() >= Self::MAX_POPUPS {
             return None;
         }
         let mut popup = Self::default();
@@ -221,18 +221,27 @@ impl PlatformHost {
         self.document.check_link(wake);
     }
 
+    fn show_site_popup(&mut self, activate: bool) {
+        self.document.visible = self.webview().is_some_and(|view| view.show_popup(activate));
+    }
+
+    fn site_popups(&self) -> impl Iterator<Item = (EmbeddedWebView, Document, Option<bool>)> {
+        self.webview()
+            .into_iter()
+            .flat_map(EmbeddedWebView::take_popups)
+            .map(|(view, was_visible)| {
+                let mut document = self.document.child();
+                document.visible = false;
+                (view, document, self.document.visible.then_some(was_visible))
+            })
+    }
+
     pub(super) fn poll_popups(&mut self, wake: &codenomad_client::Wake) {
-        let Some(added) = self.webview().map(EmbeddedWebView::take_popups) else {
-            return;
-        };
         if !matches!(self.active_key(), Some((ViewKind::WebPreview, _))) {
-            self.popups.clear();
+            self.close_popups();
             return;
         }
-        let mut added: Vec<_> = added
-            .into_iter()
-            .map(|view| (view, self.document.child()))
-            .collect();
+        let mut added: Vec<_> = self.site_popups().collect();
         self.popups.retain_mut(|child| {
             child.poll_child(wake);
             if child.unavailable_key().is_some()
@@ -240,20 +249,22 @@ impl PlatformHost {
             {
                 return false;
             }
-            if let Some(view) = child.webview() {
-                added.extend(
-                    view.take_popups()
-                        .into_iter()
-                        .map(|view| (view, child.document.child())),
-                );
+            // An unshown child is already live for postMessage and window.close().
+            // On return let it appear without taking the person's keyboard.
+            if self.document.visible && !child.document.visible && !child.document.geometry_held() {
+                child.show_site_popup(false);
             }
+            added.extend(child.site_popups());
             true
         });
-        for (view, document) in added {
+        for (view, document, show) in added {
             if let Some(registration) = self.push_popup(view, document)
                 && let Some(child) = self.popup_mut(&registration)
             {
                 child.poll_child(wake);
+                if let Some(activate) = show {
+                    child.show_site_popup(activate);
+                }
             }
         }
     }

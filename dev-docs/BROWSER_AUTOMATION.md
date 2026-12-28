@@ -669,6 +669,17 @@ page's `tabID` from `tabs.list({})`. Which actions keep this form alive?
    [`webkit-popup.js`](../crates/codenomad-desktop-webview/src/webkit-popup.js) when
    lacking a popup flag. The opening page stays live for `postMessage` and
    `window.closed`, subject to opener policy.
+   The native adapter creates the child before showing it.
+   [`poll_popups`](../packages/rune-app/src/preview/native.rs) decides when to
+   present a site request. Behind another tab the child may load, draw and
+   reply immediately. On return, show a surviving child once, without
+   activation. Capture the opener's visibility when the engine asks, before
+   GTK's `ready-to-show` or a tab change. Only activate a child if the opener
+   was visible then and is still visible when handling the request.
+   An explicit `tabs.focus` can raise it first. Its own visual
+   commands use the same [frame demand](../packages/rune-app/src/preview/native_browser_bridge/frames.rs)
+   as the primary. Keep title and close events with the child's actual
+   window during offscreen rendering.
 3. **The agent calls `tabs.open` again.** When `popupCapable` is true,
    [`Tab::run`](../packages/server-rs/src/native_browser/tab/actions.rs) dispatches
    `popup` via
@@ -723,8 +734,15 @@ The bar shows the committed page's origin and Close. Under the preview's relay p
 the project's own origin instead
 ([`popup_display_origin`](../crates/codenomad-desktop-webview/src/policy.rs), mirrored in
 `WebViewHost.kt`), as the preview was when the popup opened. The popup keeps the preview's URL
-guards, sends no address or history to the preview, and loads its own window requests in itself. It stays open
-while the preview is hidden and closes with the preview. Android's Back goes back in the popup,
+guards, sends no address or history to the preview, and loads its own window requests in itself.
+Create the child as soon as the engine asks, even behind another tab. Only
+present it when the opener is visible. A reply or `window.close()` may arrive
+first; keep the original request and never reopen a closed child. A window
+already shown stays open while the preview is hidden and closes with it.
+When the opener asks again from behind another tab, keep its latest pending
+child separate from the sheet in use. On iOS [preview polling](../packages/rune-app/src/preview/poll.rs)
+retries presentation while the opener is visible, including after a UIKit transition.
+Android's Back goes back in the popup,
 then closes it; iOS swipes through its history. SideCars hand new windows to the system
 browser when unrestricted.
 

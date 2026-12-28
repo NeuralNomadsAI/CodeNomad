@@ -25,6 +25,10 @@ Sur Mac et sous X11, la sonde vérifie aussi `painted` dans le titre avant de re
 
 Sur Mac, demander aussi la première capture d’une page qui dessine un `canvas` à l’image suivante, sans avoir affiché cette page. Vérifier le dessin, puis refaire le clic avec un champ actif dans une autre application qui couvre le centre de l’écran. La frappe et la sélection doivent rester dans ce champ. L’outil d’accessibilité doit toujours lister les mêmes fenêtres.
 
+La sonde ouvre ensuite une fenêtre de connexion depuis la page masquée. L’enfant doit dessiner, répondre par `postMessage` et conserver « Account 42 » à l’affichage. Il ouvre lui-même une autre fenêtre. Dans les deux cas, la sonde revient sur l’appelant avant de traiter la demande d’ouverture : le champ hôte doit garder le clavier. Seule la demande faite depuis l’enfant déjà visible appelle une activation.
+
+Dans l’application, refaire le geste depuis un autre onglet et continuer à saisir du texte. Vérifier l’apparition de la fenêtre au retour, puis sa fermeture avant le retour, puis une demande explicite `tabs.focus`. Avec la page visible, la fenêtre doit s’ouvrir dès la demande du site.
+
 Pour reproduire un échec de **Exercise native WebKit input behind another tab**, dans une session de test graphique :
 
 ```sh
@@ -49,6 +53,12 @@ Le pilote lance aussi une capture pendant chaque changement d’onglet. Dans `pr
 Sur l’émulateur Android, jumeler le client avec le serveur privé dont `syntheticOpenCode` utilise `preview: true`, puis ouvrir `ses_short`. Passer à [`exerciseHiddenPreview`](mobile-preview.mjs) le port de l’inspecteur, `upstream.browser` et une fonction qui enregistre le PNG. L’inspecteur commande les onglets et vérifie que le champ de l’accueil garde le focus. Les gestes sur la page passent par le serveur et le canal du projet jumelé.
 
 Pour vérifier le repos sur Android, utiliser une page qui dessine dans un `canvas` et affiche son compteur `requestAnimationFrame`. Masquer la page, lire le compteur deux fois, changer une option dont le gestionnaire affiche le choix à l’image suivante et relire après une seconde. Seule la sélection doit faire avancer le compteur. Vérifier la première capture après rechargement : le texte et le dessin doivent appartenir au nouveau document. Refaire le premier clic sur une page ouverte directement derrière l’onglet actif, sans la capturer au préalable.
+
+## Fenêtre de connexion sur téléphone
+
+Dans le [parcours iOS](mobile-popup.mjs), comparer `popup-closed.png` (le formulaire après fermeture par le site), `popup-away.png` (la saisie dans l’autre onglet) et `popup-returned.png` (la fenêtre de connexion). Le premier enfant répond puis se ferme avant le retour. Le second signale sa visibilité au formulaire par `postMessage` : `Child waiting` puis `Child visible`. Une seule requête par enfant, les deux saisies conservées.
+
+Sur Android, toucher un bouton dont le gestionnaire ouvre la fenêtre avec un court retard, puis changer d’onglet tout de suite. La fenêtre doit apparaître au retour, sauf si le site l’a déjà fermée. Refaire le geste sans changer d’onglet : la fenêtre apparaît dès la demande du site. La WebView peut ignorer l’ouverture demandée par un clic simulé.
 
 ## Lecteur HTML sur téléphone
 

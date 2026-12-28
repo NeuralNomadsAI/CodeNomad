@@ -84,6 +84,7 @@ internal class WebViewHost(
                 slot.applyRendering(resumed)
                 slot.popup?.view?.onResume()
             }
+            showPendingPopup()
         }
     }
 
@@ -280,6 +281,7 @@ internal class WebViewHost(
             if (visible) {
                 view.bringToFront()
                 container.bringToFront()
+                showPendingPopup()
             }
             updateContainer()
         }
@@ -573,15 +575,34 @@ internal class WebViewHost(
         }
     }
 
+    /** A pending sign-in can reply without covering a different tab or dialog. */
+    private fun showPendingPopup() {
+        if (destroyed || !resumed || activity.isFinishing || activity.isDestroyed) return
+        if (slots.values.any { it.popup != null }) return
+        val slot = slots.values.firstOrNull {
+            it.pendingPopup != null && it.view?.visibility == View.VISIBLE
+        } ?: return
+        val popup = slot.pendingPopup ?: return
+        slot.pendingPopup = null
+        slot.popup = popup
+        popup.show()
+        popup.view.onResume()
+    }
+
     /** A preview page's window, over the application, with its `window.opener`. */
     private fun openPopup(slot: WebViewSlot, resultMsg: Message?): Boolean {
         val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
-        slot.popup?.dismiss()
+        slot.pendingPopup?.dismiss()
+        if (resumed && slot.view?.visibility == View.VISIBLE) slot.popup?.dismiss()
         val child = WebView(activity)
         configure(child, slot, isSideCar = false)
         val window = PreviewPopup(activity, child, slot.relayPrefix, slot.logicalOrigin) {
-            slot.popup = null
-            cancelChooser(slot.generation)
+            if (slot.pendingPopup?.view === child) slot.pendingPopup = null
+            if (slot.popup?.view === child) {
+                slot.popup = null
+                cancelChooser(slot.generation)
+                mainHandler.post { showPendingPopup() }
+            }
         }
         child.webViewClient = popupClient(slot, window)
         child.webChromeClient = object : PreviewChrome(slot.generation) {
@@ -596,13 +617,16 @@ internal class WebViewHost(
                 isUserGesture: Boolean,
                 resultMsg: Message?,
             ): Boolean = isUserGesture && catchNewWindow(resultMsg) { target ->
-                if (slot.popup === window && isAllowedNavigationUrl(target)) child.loadUrl(target)
+                if ((slot.popup === window || slot.pendingPopup === window) &&
+                    isAllowedNavigationUrl(target)
+                ) child.loadUrl(target)
             }
         }
-        slot.popup = window
-        window.show()
+        slot.pendingPopup = window
         transport.webView = child
         resultMsg.sendToTarget()
+        showPendingPopup()
+        if (!window.isShowing) child.onPause()
         return true
     }
 
@@ -823,7 +847,9 @@ internal class WebViewHost(
 
     private fun destroyLocked(generation: Long, rendererGone: Boolean = false) {
         val slot = slots[generation] ?: return
-        if (rendererGone) slot.popup?.rendererLost() else slot.popup?.dismiss()
+        for (window in listOfNotNull(slot.popup, slot.pendingPopup)) {
+            if (rendererGone) window.rendererLost() else window.dismiss()
+        }
         slots.remove(generation)
         clearSeededSidecarCookiesLocked(slot)
         cancelChooser(generation)

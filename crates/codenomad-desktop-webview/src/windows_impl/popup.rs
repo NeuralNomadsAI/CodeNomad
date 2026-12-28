@@ -49,7 +49,6 @@ impl Window {
         width: i32,
         height: i32,
         position: Option<(i32, i32)>,
-        focus: bool,
         inner: &Rc<RefCell<Inner>>,
         disposed: Rc<Cell<bool>>,
         wake: Wake,
@@ -91,16 +90,23 @@ impl Window {
         // SAFETY: `hwnd` is our freshly created Win32 window; `WM_NCDESTROY` reclaims `raw`.
         unsafe {
             SetWindowLongPtrW(hwnd, GWLP_USERDATA, raw as isize);
+        }
+        Ok(window)
+    }
+
+    pub(super) fn show(&self, activate: bool) {
+        let Some(hwnd) = self.hwnd() else { return };
+        // SAFETY: this live top-level window belongs to the calling UI thread.
+        unsafe {
             let _ = ShowWindow(
                 hwnd,
-                if focus {
+                if activate {
                     SW_SHOWNORMAL
                 } else {
                     SW_SHOWNOACTIVATE
                 },
             );
         }
-        Ok(window)
     }
 
     fn hwnd(&self) -> Option<HWND> {
@@ -348,6 +354,7 @@ fn new_popup_inner(
         initial_cookies: Vec::new(),
         allowed_sidecar_scope: None,
         last_bounds: None,
+        on_screen: false,
         last_visible: Some(false),
         current_origin: origin,
         navigation: None,
@@ -365,7 +372,7 @@ pub(super) fn requested(
     parent_inner: &Rc<RefCell<Inner>>,
     args: ICoreWebView2NewWindowRequestedEventArgs,
 ) {
-    let Some((env, owner_hwnd, wake, origin, restricted)) =
+    let Some((env, owner_hwnd, wake, origin, restricted, visible)) =
         parent_inner.try_borrow().ok().and_then(|g| {
             if g.is_disposed() || !g.site_popups() || g.popups.len() >= MAX_QUEUED_POPUPS {
                 return None;
@@ -377,6 +384,7 @@ pub(super) fn requested(
                 g.wake.clone(),
                 g.current_origin.clone(),
                 g.restricted,
+                g.on_screen,
             ))
         })
     else {
@@ -431,7 +439,6 @@ pub(super) fn requested(
         width,
         height,
         position,
-        true,
         &child_inner,
         Rc::clone(&child_disposed),
         wake.clone(),
@@ -446,7 +453,7 @@ pub(super) fn requested(
     };
     if let Ok(mut guard) = child_inner.try_borrow_mut() {
         guard.pending.set_bounds(window.client_bounds(), 1.0);
-        guard.pending.set_visible(true);
+        guard.pending.set_visible(false);
     }
 
     let parent_weak = Rc::downgrade(parent_inner);
@@ -501,7 +508,7 @@ pub(super) fn requested(
         && !parent.is_disposed()
         && parent.popups.len() < MAX_QUEUED_POPUPS
     {
-        parent.popups.push(child);
+        parent.popups.push((child, visible));
     } else {
         let _ = unsafe { deferral.Complete() };
         return;
@@ -550,11 +557,11 @@ pub(super) fn open(
         DEFAULT_AGENT_SIZE.0,
         DEFAULT_AGENT_SIZE.1,
         None,
-        focus,
         &child_inner,
         Rc::clone(&child_disposed),
         wake,
     )?;
+    window.show(focus);
     let Some(popup_hwnd) = window.hwnd() else {
         window.close();
         return Err(WebViewError::RuntimeInitFailed);
@@ -562,6 +569,7 @@ pub(super) fn open(
     if let Ok(mut guard) = child_inner.try_borrow_mut() {
         guard.pending.set_bounds(window.client_bounds(), 1.0);
         guard.pending.set_visible(true);
+        guard.on_screen = true;
     }
 
     let child_mobile: Rc<RefCell<mobile::Mobile>> = Rc::default();

@@ -25,6 +25,7 @@ import {privateEnvironment} from '../../packages/rune-app/fixtures/private-profi
 import {syntheticOpenCode} from '../../packages/rune-app/fixtures/synthetic-opencode.mjs'
 import {accessibility, exerciseHtmlReader, request as inspect} from './mobile-html.mjs'
 import {exerciseHiddenPreview} from './mobile-preview.mjs'
+import {exercisePopup} from './mobile-popup.mjs'
 
 const UDID = process.env.UDID
 const BUNDLE_ID = process.env.BUNDLE_ID || 'ai.neuralnomads.codenomad'
@@ -606,6 +607,12 @@ try {
   for (const file of stages) execFileSync(IOS_FRAME_BIN, [file, '--form'], {stdio: 'inherit'})
   execFileSync(IOS_FRAME_BIN, [returned, '--preview'])
   console.log('[ios-e2e] verified: one click and the same form after a hidden preview capture')
+  await exercisePopup(chatPort, fixture.browser, async name => {
+    const file = path.join(SHOTS_DIR, `${name}.png`)
+    const away = path.join(SHOTS_DIR, 'popup-away.png')
+    await capture(chat.pid, file, name === 'popup-returned' ? away : chatDarkPath)
+    if (name !== 'popup-away') execFileSync(IOS_FRAME_BIN, [file, '--preview'])
+  })
   await terminateApp(chat.pid)
   activePid = null
 

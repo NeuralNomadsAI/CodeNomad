@@ -232,3 +232,36 @@ fn closed_gallery_channel_and_unverified_config_files_surface_error_alert() {
         "unverified backend in ConfigFiles must not mask connect_error behind loading: {cfg_tree}"
     );
 }
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn preferences_opened_past_the_blank_limit_of_a_frozen_local_server_are_drawn() {
+    // Never accepts: every request hangs.
+    let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let backend = crate::backend::Backend::unauthenticated(&format!(
+        "http://{}/",
+        silent.local_addr().unwrap()
+    ))
+    .unwrap();
+    let (boot, input) = codenomad_client::bounded(1);
+    let host = crate::platform::LocalHost::fixture(|| crate::platform::ManagedRenewal::Denied);
+    boot.try_send(Ok((backend, host))).unwrap();
+    let mut root = crate::init();
+    root.screen = crate::Screen::Launcher(Box::new(crate::launcher::Launcher::with_boot(
+        std::sync::Arc::new(|| {}),
+        Some(input),
+    )));
+    let mut main = Runtime::new(root, crate::view, (640.0, 800.0), Env::new(false, 1.0));
+    main.poll = Some(crate::poll);
+    main.frame(0.0);
+    let mut state = Window::default();
+    state.shared = main.state.settings.shared.clone();
+    let mut window = Runtime::new(state, view, chrome::WINDOW_SIZE, Env::new(false, 1.0));
+    window.frame(0.0);
+    assert!(window.find("preferences-bootstrap").is_some());
+    main.frame(2.0);
+    // In the application the preferences' waker redraws the window.
+    window.update(|_, _| {});
+    window.frame(0.0);
+    assert!(window.find("preferences-bootstrap").is_none());
+}

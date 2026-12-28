@@ -266,6 +266,9 @@ pub(in crate::stream) async fn relay(
         if (ready && apply_ready != was_ready) || (!ready && was_ready) {
             state.bump_history_revision();
         }
+        if !ready || apply_ready {
+            state.opencode_status(ready);
+        }
         if apply_ready && !was_ready {
             out.send(Input::Workspace(
                 epoch,
@@ -312,6 +315,7 @@ pub(in crate::stream) async fn relay(
                     | "session.renamed"
                     | "session.archived"
                     | "session.unarchived"
+                    | "session.permissions"
                     | "worktree.updated"
             )
         )
@@ -349,6 +353,11 @@ pub(in crate::stream) async fn relay(
             Some("session.moved" | "session.deleted" | "session.revert.committed")
         ) {
             state.bump_history_revision();
+        }
+        // Before queuing it, or the reader could take it and still sit out the wait. A read which
+        // starts in between is stamped with this version: it is not sent again if it caught up.
+        if native["type"] == "server.connected" {
+            state.greeted();
         }
         out.send(Input::Native(epoch, version, inbox_mark, native.clone()))
             .await?;
