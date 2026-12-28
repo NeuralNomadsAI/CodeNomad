@@ -36,19 +36,13 @@ animation paused. Timers, network requests and the browser's own queues
 remain under browser and site control. Verify that scrolling past a root
 styled `height: 100%` leaves the visible page active.
 
-`history.go()` traverses the browser's joint history. While another preview
-is open the toolbar uses the selected page's URL journal. Even after closing
-the other preview, its visits can still consume a step. [FrameSteps](../packages/rune-app/src/preview/bridge/steps.rs)
-keeps browser traversal for entries uninterrupted by another page's visit.
-It also observes iframe loads for pages without scripts. The first location
-can arrive before or after the element's load event. Use `pageshow` and
-`pagehide` from the current document to recognize a completed load. Closing
-a SideCar or an unconfirmed document invalidates browser traversal for
-older entries because these frames can leave unreported steps.
-Visit a link in each preview, return to the first and go back: the second
-page and its form must stay put. Repeat after closing the second preview:
-one click must still move the first page. With the second page left on its
-initial address, stepping between fragments preserves the first form.
+`history.go()` traverses the browser's joint history. Even a nested frame
+can leave steps behind after its preview closes. With several previews,
+the toolbar uses the selected page's URL journal, which can reload that page.
+[FrameSteps](../packages/rune-app/src/preview/bridge/steps.rs) allows native
+traversal for a single preview between entries observed since the last frame
+closed. Visit a link in a nested frame, close its preview, then go back in
+the other preview: one click must move the remaining page.
 
 After Back, a new visit can replace the forward branch without changing the
 history length. A reload can leave that same length and keep the branch.

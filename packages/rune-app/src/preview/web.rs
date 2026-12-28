@@ -80,13 +80,10 @@ impl PreviewHost for PlatformHost {
     }
 
     fn close(&mut self) {
-        // A SideCar or a guest closed mid-navigation can leave unreported steps.
-        if self.iframe.is_some() && self.bridge.as_ref().is_none_or(|b| !b.document_ready()) {
-            super::bridge::steps::FrameSteps::interrupt();
-        }
         self.bridge = None;
         self.wake = None;
         if let Some(iframe) = self.iframe.take() {
+            super::bridge::steps::FrameSteps::frame_closed();
             iframe.remove();
         }
         self.active_key = None;

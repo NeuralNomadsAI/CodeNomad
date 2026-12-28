@@ -18,15 +18,7 @@ test("a parked preview leaves the keyboard alone and resumes only uncancelled fr
     }))
     // Keep the frame displayed so Chromium keeps delivering ticks as WebKit does when hidden.
     await page.setContent("<input><iframe></iframe>")
-    const wrapper = page.frames()[1]
-    await wrapper.setContent(`<script>
-      window.shown = []
-      addEventListener("message", ({data}) => {
-        if (data.type === "codenomad-preview-pageshow") shown.push(data.documentID)
-        if (data.action === "load") window.loaded = data.documentID
-      })
-    </script><iframe sandbox="allow-scripts" src="${url}"></iframe>`)
-    await wrapper.waitForFunction(() => window.loaded && shown.includes(loaded))
+    await page.frames()[1].setContent(`<iframe sandbox="allow-scripts" src="${url}"></iframe>`)
     const guest = page.frame({ url })
     const show = visible => page.evaluate(visible => window.frames[0].frames[0].postMessage({
       type: "codenomad-preview-visibility", base: "/previews/T", visible,
