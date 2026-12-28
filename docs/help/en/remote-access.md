@@ -132,7 +132,7 @@ In the tab bar, a server icon marks a remote project.
 
 ### Details and limits {#remote-tabs-details}
 
-- **Recent tabs** keeps a separate history for each device. Choose a paired phone to see its recent and open tabs; opening one leaves it open on the phone.
+- Under **Browse**, choose a paired device under its computer or server. **Recent tabs** shows its recent and open tabs. Opening one here leaves it open on that device.
 - Local folders use your system's folder picker on computers.
 - To get tabs back after a restart, see [Restore remote tabs](projects.md#restore-remote-tabs).
 

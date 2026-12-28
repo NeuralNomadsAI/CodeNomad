@@ -132,7 +132,7 @@ CODENOMAD_ALLOWED_ORIGINS=https://code.example.test codenomad-rs serve --host 12
 
 ### 细节与限制 {#remote-tabs-details}
 
-- **最近的标签页** 为每台设备保留单独的历史。选择某部已配对手机可查看其最近和打开中的标签页；打开其中一个不会关闭它在手机上的打开状态。
+- 在 **浏览** 中，于对应电脑或服务器下方选择已配对设备。**最近的标签页** 会显示该设备的最近和打开中的标签页。在这里打开其中一个不会关闭它在该设备上的打开状态。
 - 在电脑上，本地文件夹使用系统的文件夹选择器。
 - 重启后要找回标签页，参阅[恢复远程标签页](projects.md#restore-remote-tabs)。
 
