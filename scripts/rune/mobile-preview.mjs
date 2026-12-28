@@ -48,7 +48,7 @@ export async function exerciseHiddenPreview(port, browser, save) {
     // Send to the focused control, without targeting it again after the page acts.
     const type = async (text, expected) => {
       await request(port, 'input', {events: [{type: 'paste', text, t: 0}], awaitFrame: true})
-      const nodes = await accessibility(port)
+      const nodes = await accessibility(port, field)
       assert(nodes.some(n => n.role === 'text-input' && n.value === expected), `Expected ${expected} in ${field}`)
     }
     await type('abc', 'abc')

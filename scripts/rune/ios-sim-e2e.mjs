@@ -573,6 +573,7 @@ try {
     return fixture.browser.ready()
   })
   const chatPort = await inspector(chat)
+  await dismissUpdate(chatPort)
   const hidden = path.join(SHOTS_DIR, 'preview-hidden.png')
   const returned = path.join(SHOTS_DIR, 'preview-returned.png')
   await exerciseHiddenPreview(chatPort, fixture.browser, png => writeFile(hidden, png))

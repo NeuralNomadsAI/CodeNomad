@@ -73,6 +73,9 @@ impl PlatformWebView {
             op,
             PageOp::Pointer(_) | PageOp::Wheel(_) | PageOp::Call { .. } | PageOp::InsertText { .. }
         );
+        if input {
+            op.validate()?;
+        }
         #[cfg(target_os = "ios")]
         if hidden && (input || matches!(op, PageOp::Screenshot)) {
             // A detached view cannot take the window's keyboard. UIKit would also
@@ -89,7 +92,7 @@ impl PlatformWebView {
         if matches!(op, PageOp::Screenshot) {
             #[cfg(target_os = "ios")]
             let config = hidden.then(|| {
-                // SAFETY: the snapshot cannot depend on a presentation in a window.
+                // SAFETY: `mtm` proves main-thread access. No window will present this frame.
                 unsafe {
                     let config = objc2_web_kit::WKSnapshotConfiguration::new(mtm);
                     config.setAfterScreenUpdates(false);
@@ -118,7 +121,6 @@ impl PlatformWebView {
         // A label or a click handler can focus a field only on mouse-up.
         #[cfg(target_os = "macos")]
         let callback = if input {
-            op.validate()?;
             self.park_for_input(view);
             crate::webkit_pointer::keep_keyboard(view, callback)
         } else {

@@ -21,11 +21,18 @@ export async function request(port, method, params) {
   }
 }
 
-export async function accessibility(port) {
-  const tree = await request(port, 'tree', {})
-  const nodes = [tree.accessibility ?? tree.tree?.accessibility ?? tree]
+function descendants(root) {
+  const nodes = [root]
   for (const node of nodes) nodes.push(...(node.children ?? []))
   return nodes
+}
+
+export async function accessibility(port, within) {
+  const tree = await request(port, 'tree', {})
+  const nodes = descendants(tree.accessibility ?? tree.tree?.accessibility ?? tree)
+  if (!within) return nodes
+  const root = nodes.find(node => node.key === within)
+  return root ? descendants(root) : []
 }
 
 export async function exerciseHtmlReader(port, capture) {
