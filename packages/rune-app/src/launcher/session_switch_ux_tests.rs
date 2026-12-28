@@ -17,6 +17,7 @@ mod reattach_selection;
 mod reconnect;
 mod record_after_rebind;
 mod reopen;
+mod saved_after_reconnect;
 mod selection;
 mod send_from_older_page;
 mod stale_restore;

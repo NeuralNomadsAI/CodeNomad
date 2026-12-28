@@ -174,6 +174,24 @@ fn recordable(s: &State) -> Option<Place> {
     })
 }
 
+/// The rows just installed were read after a lost connection, under `proof`: they are recorded
+/// under it again.
+pub(in crate::chat) fn adopt_read_proof(
+    s: &mut State,
+    proof: Option<(codenomad_client::backend::HistoryFence, String)>,
+) {
+    let Some(reader) = &mut s.reader else { return };
+    let Some((fence, stamp)) = proof.filter(|(fence, _)| fence.is_current()) else {
+        return;
+    };
+    if let Some((scope, old)) = reader.snapshot_scope.as_deref_mut() {
+        scope.placement = stamp;
+        *old = fence;
+        // The rows it would put back were read before the connection was lost.
+        reader.clear_sync_undo();
+    }
+}
+
 /// A conversation which cannot be saved as it is, offline or previewed, still keeps the place
 /// where it was read.
 pub(crate) fn remember(s: &mut State) {

@@ -57,6 +57,9 @@ impl Reader {
         let initial_window = self.initial_window.take().filter(|_| cold);
         let mut reused = false;
         let mut cold_fence = None;
+        // A lost connection outdated the proof of the rows on screen: this read gives a new one.
+        let proving = (*connection_lost && reading.is_some()).then(|| backend.proving());
+        let backend = proving.as_ref().unwrap_or(backend);
         let snapshot = async {
             if let Some(window) = &initial_window
                 && let Some(page) = window.read(backend, wake).await?
@@ -179,6 +182,7 @@ impl Reader {
                             explicit_endpoint,
                             initial_window.as_ref(),
                             navigation_fence,
+                            proving.as_ref().and_then(|b| b.read_proof()),
                         )
                         .await
                     }
@@ -237,6 +241,7 @@ impl Reader {
         explicit_endpoint: bool,
         initial_window: Option<&InitialWindow>,
         navigation_fence: Option<HistoryFence>,
+        proof: Option<(HistoryFence, String)>,
     ) -> history::Result<Turn> {
         let Lane {
             backend,
@@ -379,6 +384,10 @@ impl Reader {
             }
         } else {
             Event::Sync(page)
+        };
+        let event = match proof {
+            Some((fence, stamp)) => Event::Proven(fence, stamp, Box::new(event)),
+            None => event,
         };
         if !reader_event(reading, self.generation, out, wake, event).await {
             return Ok(Turn::Stop);

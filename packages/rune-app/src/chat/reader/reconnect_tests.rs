@@ -41,6 +41,54 @@ fn expect_refreshed_window(state: &mut crate::State, lane: &ReadingLane, id: &st
 }
 
 #[test]
+fn a_proof_whose_page_was_never_installed_vouches_for_no_other() {
+    let backend = crate::backend::Backend::unauthenticated("http://127.0.0.1:9").unwrap();
+    let mut state = init();
+    state.show_chat();
+    let (mut reader, lane) = Reader::open();
+    let scope = crate::chat::session_cache::Scope {
+        server: "server".into(),
+        root: "/root".into(),
+        session: "session".into(),
+        placement: "bound".into(),
+    };
+    reader.snapshot_scope = Some(Box::new((scope, backend.history_fence())));
+    state.reader = Some(reader);
+    let generation = lane.demand.current().generation;
+    let page = |id| Event::ReaderSync {
+        page: window(id),
+        version: 1,
+    };
+    let send = |connection, event| {
+        lane.events
+            .try_send((generation, connection, event))
+            .unwrap()
+    };
+    let proven =
+        |stamp: &str, id| Event::Proven(backend.history_fence(), stamp.into(), Box::new(page(id)));
+    let placement = |state: &crate::State| {
+        let (scope, _) = state
+            .reader
+            .as_ref()
+            .unwrap()
+            .snapshot_scope
+            .as_deref()
+            .unwrap();
+        scope.placement.clone()
+    };
+    // Its connection is gone: dropped.
+    send(1, proven("lost", "dropped"));
+    send(0, page("other"));
+    poll_chat(&mut state, 8);
+    assert_eq!(state.messages[0].id, "other");
+    assert_eq!(placement(&state), "bound", "adopted for another page");
+    send(0, proven("read-again", "installed"));
+    poll_chat(&mut state, 8);
+    assert_eq!(state.messages[0].id, "installed");
+    assert_eq!(placement(&state), "read-again");
+}
+
+#[test]
 fn audit_chat_cold_activity_alone_cannot_admit_a_follow_up() {
     let mut state = init();
     state.show_chat();

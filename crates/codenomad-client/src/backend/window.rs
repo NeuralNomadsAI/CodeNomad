@@ -35,10 +35,17 @@ impl Backend {
         if let Some(filter) = filter {
             request = request.header("x-codenomad-window-filter", filter);
         }
-        if prefetch {
+        let awaited = self.client.read_proof().and_then(|proof| proof.awaited());
+        if prefetch || awaited.is_some() {
             request = request.header(HISTORY_PLACEMENT_HEADER, "1");
         }
-        Ok(request.send().await?.error_for_status()?)
+        let response = request.send().await?.error_for_status()?;
+        if let Some(awaited) = awaited
+            && let Some(stamp) = history_stamp_header(&response)
+        {
+            let _ = awaited.set(stamp.to_owned());
+        }
+        Ok(response)
     }
 
     async fn read_latest_window(&self) -> Result<(Option<String>, Page, WindowMetadata)> {
