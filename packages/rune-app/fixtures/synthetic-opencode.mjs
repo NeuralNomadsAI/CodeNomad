@@ -58,17 +58,19 @@ export async function syntheticOpenCode({project,password,requests,root,preview=
       const url=new URL(req.url,'http://127.0.0.1')
       pathname=url.pathname
       if(req.headers.authorization!==authorization){note(401);res.writeHead(401);res.end();return}
+      // The preview result can include a 5 MiB PNG as base64.
+      const limit=browser&&pathname==='/api/rpc/experimental.browser/result'?8*1024*1024:262144
       const chunks=[];let bytes=0
       for await(const chunk of req){
         const buf=typeof chunk==='string'?Buffer.from(chunk):chunk
         bytes+=buf.length
-        if(bytes>262144){note(413);res.writeHead(413);res.end();return}
+        if(bytes>limit){note(413);res.writeHead(413);res.end();return}
         chunks.push(buf)
       }
       const raw=Buffer.concat(chunks,bytes).toString('utf8')
       const directory=url.searchParams.get('location[directory]')??project
       if(browser&&pathname==='/api/info')return json({version:'2.6.7'})
-      if(browser&&pathname.startsWith('/api/rpc/experimental.browser/')){
+      if(browser&&req.method==='POST'&&pathname.startsWith('/api/rpc/experimental.browser/')){
         return browser.rpc(pathname.split('/').at(-1),parseObject(raw).input,res,json)
       }
       for(const [id,record] of records)database.sync(record,stores.get(id).rows)

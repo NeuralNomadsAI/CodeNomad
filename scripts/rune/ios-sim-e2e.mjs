@@ -555,7 +555,10 @@ try {
   simctl(['ui', UDID, 'appearance', 'dark'])
   await capture(chat.pid, chatDarkPath, [chatLightPath, connDarkPath])
   assert(isAlive(chat.pid), 'Connected chat app exited after dark capture')
-  await pollUntil('browser attached to ses_short', 35000, fixture.browser.ready)
+  await pollUntil('browser attached to ses_short', 35000, () => {
+    assert(isAlive(chat.pid), 'App exited before attaching the preview')
+    return fixture.browser.ready()
+  })
   await exerciseHiddenPreview(await inspector(chat), fixture.browser, png =>
     writeFile(path.join(SHOTS_DIR, 'preview-hidden.png'), png))
   console.log('[ios-e2e] verified: one click and the same form after a hidden preview capture')
