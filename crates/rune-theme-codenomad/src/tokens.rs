@@ -67,10 +67,10 @@ pub fn tokens(dark: bool) -> &'static Tokens {
     static DARK: Tokens = Tokens { dark: true };
     if dark { &DARK } else { &LIGHT }
 }
-/// Hover fill, pressed fill and ink of a destructive icon button.
+/// Hover fill (65% opacity), full pressed fill and ink of a destructive icon button.
 pub(crate) fn danger_icon_colors(t: &Tokens) -> [Color; 3] {
     let (fill, ink) = (t.color("status-error"), t.color("text-on-error"));
-    [fill, crate::palettes::mix_oklab_color(fill, 0.85, ink), ink]
+    [fill.alpha(0.65), fill, ink]
 }
 /// Scales an accent rest/hover pair to the shared active icon-toggle fills
 /// (80% opacity at rest, 90% opacity on hover).
