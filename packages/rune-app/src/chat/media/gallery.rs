@@ -171,9 +171,7 @@ impl PictureFetch {
     }
 
     pub(super) fn in_flight(&self) -> bool {
-        !self.settled
-            && (self.request.is_some()
-                || self.image.as_ref().is_some_and(|image| !image.is_ready()))
+        !self.settled && (self.request.is_some() || self.image.is_some())
     }
 
     #[allow(clippy::too_many_arguments)]

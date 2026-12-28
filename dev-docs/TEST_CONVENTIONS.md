@@ -102,6 +102,13 @@ appear before the earlier `400 POST /api/session/ses_short/prompt`.
 Compare complete lines: a rejected session creation and a rejected prompt
 share the prefix `400 POST /api/session`.
 
+If session lookups start returning `500` while a synthetic reply streams,
+check [the fixture database](../packages/rune-app/fixtures/fixture-database.mjs).
+WAL lets the server finish reading a page while the fixture commits the
+next one. The Android server fixture test holds that read open, then
+checks that a failed copy leaves the last page intact and the next
+write can succeed.
+
 ## Diagnosing a native WebKit input failure
 
 The [native probe](../scripts/rune/QUALIFICATION.md#gestes-dans-les-aperçus-webkit)
