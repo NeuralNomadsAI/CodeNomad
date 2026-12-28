@@ -24,7 +24,6 @@ fn build_popup_view(
     size: CGSize,
     origin: Option<String>,
     wake: Wake,
-    focus: bool,
 ) -> (PlatformWebView, Retained<WKWebView>) {
     let frame = CGRect::new(CGPoint::new(0.0, 0.0), size);
     let state = Rc::new(RefCell::new(Inner {
@@ -45,8 +44,7 @@ fn build_popup_view(
         agent_activation: Rc::default(),
         wake,
     }));
-    let delegate = RuneWebViewDelegate::with_role(Rc::downgrade(&state), mtm, true);
-    let (window, child) = unsafe {
+    let (window, child, delegate) = unsafe {
         let window = NSWindow::initWithContentRect_styleMask_backing_defer(
             mtm.alloc(),
             frame,
@@ -55,20 +53,16 @@ fn build_popup_view(
             false,
         );
         window.setReleasedWhenClosed(false);
+        let delegate = RuneWebViewDelegate::with_role(Rc::downgrade(&state), mtm, Some(&window));
         let child = WKWebView::initWithFrame_configuration(mtm.alloc(), frame, configuration);
+        child.setHidden(true);
         child.setAllowsBackForwardNavigationGestures(false);
         child.setNavigationDelegate(Some(ProtocolObject::from_ref(&*delegate)));
         child.setUIDelegate(Some(ProtocolObject::from_ref(&*delegate)));
-        (window, child)
+        (window, child, delegate)
     };
     window.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
-    window.setContentView(Some(&child));
     window.center();
-    if focus {
-        window.makeKeyAndOrderFront(None);
-    } else {
-        window.orderFront(None);
-    }
     if let Ok(mut guard) = state.try_borrow_mut() {
         guard.push_event(WebViewEvent::Ready);
     }
@@ -136,8 +130,8 @@ pub(super) fn open_agent_popup(
             .setJavaScriptCanOpenWindowsAutomatically(false);
     }
     let size = CGSize::new(DEFAULT_AGENT_SIZE.0, DEFAULT_AGENT_SIZE.1);
-    let (mut host, child) =
-        build_popup_view(mtm, &wk_config, size, extract_origin(url), wake, focus);
+    let (mut host, child) = build_popup_view(mtm, &wk_config, size, extract_origin(url), wake);
+    host.show_popup(focus);
     if let Err(err) = load_url_on_webview(&child, url) {
         host.close();
         return Err(err);
@@ -185,7 +179,7 @@ impl RuneWebViewDelegate {
             height.map_or(800.0, |h| h.doubleValue().clamp(160.0, 1200.0)),
         );
         // WebKit binds window.opener only when we return a fresh view with its supplied configuration.
-        let (host, child) = build_popup_view(mtm, configuration, size, origin, wake.clone(), true);
+        let (host, child) = build_popup_view(mtm, configuration, size, origin, wake.clone());
         let mut pending = Some(host);
         let pushed = inner.try_borrow_mut().is_ok_and(|mut state| {
             if !state.disposed && state.popups.len() < MAX_QUEUED_POPUPS {

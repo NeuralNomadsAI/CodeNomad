@@ -15,7 +15,7 @@ use crate::{
     Bounds, ViewKind, Wake, WebViewError, WebViewEvent, extract_origin, sidecar_url_allowed,
     site_url_allowed,
 };
-use gtk::{glib, prelude::GtkWindowExt};
+use gtk::glib;
 use std::{
     cell::{Cell, RefCell},
     collections::VecDeque,
@@ -88,7 +88,7 @@ pub(crate) struct PlatformWebView {
     inner: Rc<RefCell<Inner>>,
     webview: Option<WebView>,
     x11: Option<X11Host>,
-    popup_window: Option<(gtk::Window, Rc<Cell<bool>>)>,
+    popup_window: Option<popup::Window>,
     _web_context: Option<WebContext>,
 }
 
@@ -240,12 +240,14 @@ impl PlatformWebView {
         self.inner.try_borrow().map_or(true, |g| g.disposed)
     }
 
-    pub(crate) fn focus_popup(&self) {
-        if let Some((window, destroyed)) = &self.popup_window
-            && !destroyed.get()
-        {
-            window.present();
+    pub(crate) fn show_popup(&self, activate: bool) {
+        if let (Some(popup), Some(view)) = (&self.popup_window, &self.webview) {
+            popup.show(view, activate);
         }
+    }
+
+    pub(crate) fn focus_popup(&self) {
+        self.show_popup(true);
     }
 }
 

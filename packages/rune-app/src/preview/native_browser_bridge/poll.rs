@@ -30,7 +30,14 @@ pub(in super::super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         for host in hosts.chain(preview.parked.iter_mut().map(|(_, host)| host)) {
             super::frames::sync(host, tx);
             #[cfg(not(mobile))]
-            host.poll_popups(&s.wake);
+            {
+                host.poll_popups(&s.wake);
+                for child in &host.popups {
+                    if child.document().ready {
+                        super::frames::sync(child, tx);
+                    }
+                }
+            }
         }
     }
     s.preview.parked.set_eviction_suspended(true);

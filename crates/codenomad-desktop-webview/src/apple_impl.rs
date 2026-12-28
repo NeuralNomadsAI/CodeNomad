@@ -339,10 +339,26 @@ impl PlatformWebView {
     }
 
     #[cfg(target_os = "macos")]
+    pub(crate) fn show_popup(&self, activate: bool) {
+        if let (Some(window), Some(view)) = (&self.popup_window, &self.webview) {
+            self.stop_drawing(view);
+            if view.isHidden() {
+                window.setContentView(Some(view));
+                view.setHidden(false);
+            }
+            if activate {
+                window.makeKeyAndOrderFront(None);
+            } else {
+                window.orderFront(None);
+            }
+        }
+    }
+
+    #[cfg(target_os = "macos")]
     pub(crate) fn focus_popup(&self) {
         if let Some(window) = &self.popup_window {
             window.deminiaturize(None);
-            window.makeKeyAndOrderFront(None);
+            self.show_popup(true);
         }
     }
 }

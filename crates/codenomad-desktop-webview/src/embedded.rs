@@ -61,6 +61,12 @@ impl EmbeddedWebView {
         self.inner.popup_closed()
     }
 
+    /// Present a site-created window once its opener is on screen.
+    #[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
+    pub fn show_popup(&self, activate: bool) {
+        self.inner.show_popup(activate);
+    }
+
     #[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
     pub fn focus_popup(&self) {
         self.inner.focus_popup()

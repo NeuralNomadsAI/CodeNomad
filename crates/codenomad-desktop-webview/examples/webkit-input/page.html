@@ -4,12 +4,14 @@
   body { margin: 0; height: 2000px }
   input, button, section { position: absolute; left: 164px; top: 38px; width: 96px; height: 35px }
   button { left: 300px }
+  #login { left: 10px; top: 110px }
   section { left: 243px; top: 120px; width: 48px; height: 48px; overflow: auto }
   div { height: 1200px }
 </style>
 <input aria-label="Name">
 <textarea aria-label="Note" cols="8">old</textarea>
 <button>Focus</button>
+<button id="login">Sign in</button>
 <section><div>List</div></section>
 <script>
   const field = document.querySelector("input"), list = document.querySelector("section")
@@ -41,4 +43,17 @@
     record()
   }, { passive: false })
   list.onscroll = window.onscroll = record
+  const login = document.getElementById("login")
+  if (location.pathname === "/account") {
+    requestAnimationFrame(() => { document.title = "Account" })
+    login.onclick = () => requestAnimationFrame(() => {
+      opener.postMessage(document.querySelector("textarea").value, location.origin)
+    })
+  } else {
+    let child
+    login.onclick = () => { child = window.open("/account", "login", "popup,width=480,height=320") }
+    addEventListener("message", event => {
+      if (event.source === child && event.origin === location.origin) document.title = event.data
+    })
+  }
 </script>

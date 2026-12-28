@@ -107,6 +107,22 @@ fn edit(
     assert_eq!(call("read-value", vec![])["value"], expected);
 }
 
+fn click(view: &EmbeddedWebView, token: &str, x: f64, y: f64) {
+    for kind in ["mouseMoved", "mousePressed", "mouseReleased"] {
+        let moving = kind == "mouseMoved";
+        let pointer = PointerEvent {
+            kind,
+            x,
+            y,
+            button: (!moving).then_some("left"),
+            buttons: (!moving).then_some(u32::from(kind == "mousePressed")),
+            click_count: (!moving).then_some(1),
+            modifiers: 0,
+        };
+        op(view, PageOp::Pointer(pointer), Some(token));
+    }
+}
+
 pub(super) fn exercise(parent: ParentWindow, check_focus: impl Fn()) {
     let store = tempfile::tempdir().unwrap();
     let config = CreateConfig {
@@ -159,18 +175,7 @@ pub(super) fn exercise(parent: ParentWindow, check_focus: impl Fn()) {
             view.set_hidden_rendering(true).unwrap();
         }
         let step = |op_code| op(&view, op_code, Some(token));
-        for kind in ["mouseMoved", "mousePressed", "mouseReleased"] {
-            let moving = kind == "mouseMoved";
-            step(PageOp::Pointer(PointerEvent {
-                kind,
-                x: if index % 2 == 0 { 180. } else { 316. },
-                y: 55.,
-                button: (!moving).then_some("left"),
-                buttons: (!moving).then_some(u32::from(kind == "mousePressed")),
-                click_count: (!moving).then_some(1),
-                modifiers: 0,
-            }));
-        }
+        click(&view, token, if index % 2 == 0 { 180. } else { 316. }, 55.);
         step(PageOp::Wheel(WheelEvent {
             x: 267.,
             y: 144.,
@@ -210,5 +215,36 @@ pub(super) fn exercise(parent: ParentWindow, check_focus: impl Fn()) {
         view.set_hidden_rendering(false).unwrap();
         assert_eq!(view.title().as_deref(), Some(last.as_str()));
     }
+    // Let the site sign in and paint its answer before either window is shown.
+    view.set_visible(false);
+    view.set_hidden_rendering(true).unwrap();
+    click(&view, token, 55., 130.);
+    let mut popup = until("site sign-in window", || view.take_popups().pop());
+    view.set_hidden_rendering(false).unwrap();
+    popup.set_hidden_rendering(true).unwrap();
+    until("child's first frame", || {
+        (popup.title()?.as_str() == "Account").then_some(())
+    });
+    let page = op(&popup, PageOp::Tree, None);
+    let child = page["document"].as_str().unwrap();
+    let reply = "Account 42";
+    edit(&popup, &page["result"], child, true, reply, reply);
+    click(&popup, child, 55., 130.);
+    until("reply to hidden opener", || {
+        (view.title()?.as_str() == reply).then_some(())
+    });
+    popup.set_hidden_rendering(false).unwrap();
+    check_focus();
+    popup.show_popup(false);
+    let shown = op(&popup, PageOp::Tree, Some(child));
+    assert!(
+        shown["result"]["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|node| node["name"] == "Note" && node["value"] == reply)
+    );
+    check_focus();
     view.close();
+    popup.close();
 }

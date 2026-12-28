@@ -49,7 +49,6 @@ impl Window {
         width: i32,
         height: i32,
         position: Option<(i32, i32)>,
-        focus: bool,
         inner: &Rc<RefCell<Inner>>,
         disposed: Rc<Cell<bool>>,
         wake: Wake,
@@ -91,16 +90,23 @@ impl Window {
         // SAFETY: `hwnd` is our freshly created Win32 window; `WM_NCDESTROY` reclaims `raw`.
         unsafe {
             SetWindowLongPtrW(hwnd, GWLP_USERDATA, raw as isize);
+        }
+        Ok(window)
+    }
+
+    pub(super) fn show(&self, activate: bool) {
+        let Some(hwnd) = self.hwnd() else { return };
+        // SAFETY: this live top-level window belongs to the calling UI thread.
+        unsafe {
             let _ = ShowWindow(
                 hwnd,
-                if focus {
+                if activate {
                     SW_SHOWNORMAL
                 } else {
                     SW_SHOWNOACTIVATE
                 },
             );
         }
-        Ok(window)
     }
 
     fn hwnd(&self) -> Option<HWND> {
@@ -431,7 +437,6 @@ pub(super) fn requested(
         width,
         height,
         position,
-        true,
         &child_inner,
         Rc::clone(&child_disposed),
         wake.clone(),
@@ -446,7 +451,7 @@ pub(super) fn requested(
     };
     if let Ok(mut guard) = child_inner.try_borrow_mut() {
         guard.pending.set_bounds(window.client_bounds(), 1.0);
-        guard.pending.set_visible(true);
+        guard.pending.set_visible(false);
     }
 
     let parent_weak = Rc::downgrade(parent_inner);
@@ -550,11 +555,11 @@ pub(super) fn open(
         DEFAULT_AGENT_SIZE.0,
         DEFAULT_AGENT_SIZE.1,
         None,
-        focus,
         &child_inner,
         Rc::clone(&child_disposed),
         wake,
     )?;
+    window.show(focus);
     let Some(popup_hwnd) = window.hwnd() else {
         window.close();
         return Err(WebViewError::RuntimeInitFailed);

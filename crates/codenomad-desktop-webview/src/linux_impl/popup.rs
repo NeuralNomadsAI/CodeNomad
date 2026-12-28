@@ -35,6 +35,63 @@ impl Pump {
     }
 }
 
+pub(super) struct Window {
+    window: gtk::Window,
+    destroyed: Rc<Cell<bool>>,
+    drawing: RefCell<Option<gtk::OffscreenWindow>>,
+}
+
+impl Window {
+    pub(super) fn draw(&self, view: &WebView, active: bool) {
+        if active {
+            if self.destroyed.get() || self.window.is_visible() || self.drawing.borrow().is_some() {
+                return;
+            }
+            // A widget needs a mapped GdkWindow for pointer events and a frame clock.
+            let surface = gtk::OffscreenWindow::new();
+            let (width, height) = self.window.default_size();
+            surface.set_default_size(width, height);
+            self.window.remove(view);
+            surface.add(view);
+            surface.show_all();
+            self.drawing.replace(Some(surface));
+        } else if let Some(surface) = self.drawing.take() {
+            surface.hide();
+            surface.remove(view);
+            if !self.destroyed.get() {
+                self.window.add(view);
+            }
+            // SAFETY: this temporary GTK container no longer has a child.
+            unsafe { surface.destroy() };
+        }
+    }
+
+    pub(super) fn show(&self, view: &WebView, activate: bool) {
+        self.draw(view, false);
+        if !self.destroyed.get() {
+            self.window.set_focus_on_map(activate);
+            self.window.show_all();
+            if activate {
+                self.window.present();
+            }
+        }
+    }
+
+    pub(super) fn close(self, view: Option<WebView>) {
+        if let Some(view) = view {
+            self.draw(&view, false);
+            if !self.destroyed.get() {
+                view.stop_loading();
+                view.hide();
+            }
+        }
+        if !self.destroyed.get() {
+            // SAFETY: this host owns the popup container and its remaining child.
+            unsafe { self.window.destroy() };
+        }
+    }
+}
+
 pub(super) fn install_feature_fallback(view: &WebView, manager: &UserContentManager) {
     if view
         .window_properties()
@@ -198,7 +255,6 @@ pub(super) fn create(
                     800
                 };
                 window.set_default_size(width.clamp(240, 1600), height.clamp(160, 1200));
-                window.show_all();
                 if let Ok(mut guard) = ready_state.try_borrow_mut() {
                     guard.push_event(WebViewEvent::Ready);
                     if let Some(current) =
@@ -213,7 +269,11 @@ pub(super) fn create(
                     inner: Rc::clone(&ready_state),
                     webview: Some(view.clone()),
                     x11: None,
-                    popup_window: Some((window, Rc::clone(&ready_destroyed))),
+                    popup_window: Some(Window {
+                        window,
+                        destroyed: Rc::clone(&ready_destroyed),
+                        drawing: RefCell::default(),
+                    }),
                     _web_context: view.context(),
                 };
                 let mut pending = Some(popup_view);
@@ -288,14 +348,15 @@ pub(super) fn open_agent_popup(
 
     let window = gtk::Window::new(gtk::WindowType::Toplevel);
     window.set_default_size(DEFAULT_AGENT_SIZE.0, DEFAULT_AGENT_SIZE.1);
-    window.set_focus_on_map(focus);
     let destroyed = wire_popup_window(&window, &child, &state, &pump, &wake);
 
     child.load_uri(url);
-    window.show_all();
-    if focus {
-        window.present();
-    }
+    let popup = Window {
+        window,
+        destroyed,
+        drawing: RefCell::default(),
+    };
+    popup.show(&child, focus);
     if let Ok(mut guard) = state.try_borrow_mut() {
         guard.push_event(WebViewEvent::Ready);
     }
@@ -307,7 +368,7 @@ pub(super) fn open_agent_popup(
         inner: state,
         webview: Some(child),
         x11: None,
-        popup_window: Some((window, destroyed)),
+        popup_window: Some(popup),
         _web_context: Some(web_context),
     })
 }

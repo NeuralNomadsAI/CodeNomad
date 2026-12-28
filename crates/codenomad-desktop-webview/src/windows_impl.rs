@@ -494,8 +494,16 @@ impl PlatformWebView {
         self.disposed.get() || self.popup.as_ref().is_some_and(|w| w.is_closed())
     }
 
+    pub(crate) fn show_popup(&self, activate: bool) {
+        if let Some(window) = &self.popup {
+            lifecycle::apply_visible(&self.inner, true);
+            window.show(activate);
+        }
+    }
+
     pub(crate) fn focus_popup(&self) {
         if let Some(window) = &self.popup {
+            lifecycle::apply_visible(&self.inner, true);
             window.focus();
         }
     }

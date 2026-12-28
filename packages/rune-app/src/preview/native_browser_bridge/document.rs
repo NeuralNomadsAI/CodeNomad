@@ -71,6 +71,9 @@ impl Document {
     #[cfg(not(mobile))]
     pub(in super::super) fn child(&self) -> Self {
         Self {
+            // The opening gesture can also draw in its child. Give a hidden
+            // controller its first frame and a real transition back to idle.
+            frames: std::cell::Cell::new(super::frames::Demand::Input),
             site: self.site.clone(),
             direct: self.direct,
             user_only: self.user_only || self.is_proxied(),

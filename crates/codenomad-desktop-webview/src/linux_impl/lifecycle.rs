@@ -319,6 +319,10 @@ impl PlatformWebView {
     }
 
     pub(crate) fn set_hidden_rendering(&self, active: bool) -> Result<(), WebViewError> {
+        if let (Some(popup), Some(view)) = (&self.popup_window, &self.webview) {
+            popup.draw(view, active);
+            return Ok(());
+        }
         if !active {
             self.end_hidden_input();
             return Ok(());
@@ -520,16 +524,8 @@ impl PlatformWebView {
             })
             .unwrap_or_default();
         drop(popups);
-        if let Some((window, destroyed)) = self.popup_window.take() {
-            let webview = self.webview.take();
-            if !destroyed.get() {
-                if let Some(view) = webview {
-                    view.stop_loading();
-                    view.hide();
-                }
-                // SAFETY: `window` is our top-level popup container; destroying it tears down its child webview once.
-                unsafe { window.destroy() };
-            }
+        if let Some(popup) = self.popup_window.take() {
+            popup.close(self.webview.take());
         } else {
             if let Some(webview) = self.webview.take() {
                 webview.stop_loading();

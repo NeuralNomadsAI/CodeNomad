@@ -656,6 +656,14 @@ page's `tabID` from `tabs.list({})`. Which actions keep this form alive?
    [`webkit-popup.js`](../crates/codenomad-desktop-webview/src/webkit-popup.js) when
    lacking a popup flag. The opening page stays live for `postMessage` and
    `window.closed`, subject to opener policy.
+   The native adapter creates the child before showing it.
+   [`poll_popups`](../packages/rune-app/src/preview/native.rs) decides when to
+   present a site request. Behind another tab the child may load, draw and
+   reply immediately. On return, show a surviving child once, without
+   activation. An explicit `tabs.focus` can raise it first. Its own visual
+   commands use the same [frame demand](../packages/rune-app/src/preview/native_browser_bridge/frames.rs)
+   as the primary. Keep title and close events with the child's actual
+   window during offscreen rendering.
 3. **The agent calls `tabs.open` again.** When `popupCapable` is true,
    [`Tab::run`](../packages/server-rs/src/native_browser/tab/actions.rs) dispatches
    `popup` via

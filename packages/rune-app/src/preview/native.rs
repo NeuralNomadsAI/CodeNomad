@@ -221,6 +221,13 @@ impl PlatformHost {
         self.document.check_link(wake);
     }
 
+    fn show_site_popup(&mut self, activate: bool) {
+        if let Some(view) = self.webview().filter(|v| !v.popup_closed()) {
+            view.show_popup(activate);
+            self.document.visible = true;
+        }
+    }
+
     pub(super) fn poll_popups(&mut self, wake: &codenomad_client::Wake) {
         let Some(added) = self.webview().map(EmbeddedWebView::take_popups) else {
             return;
@@ -231,7 +238,7 @@ impl PlatformHost {
         }
         let mut added: Vec<_> = added
             .into_iter()
-            .map(|view| (view, self.document.child()))
+            .map(|view| (view, self.document.child(), self.document.visible))
             .collect();
         self.popups.retain_mut(|child| {
             child.poll_child(wake);
@@ -240,20 +247,29 @@ impl PlatformHost {
             {
                 return false;
             }
+            // An unshown child is already live for postMessage and window.close().
+            // On return let it appear without taking the person's keyboard.
+            if self.document.visible && !child.document.visible && !child.document.geometry_held() {
+                child.show_site_popup(false);
+            }
             if let Some(view) = child.webview() {
                 added.extend(
                     view.take_popups()
                         .into_iter()
-                        .map(|view| (view, child.document.child())),
+                        .map(|view| (view, child.document.child(), child.document.visible)),
                 );
             }
             true
         });
-        for (view, document) in added {
+        for (view, mut document, show) in added {
+            document.visible = false;
             if let Some(registration) = self.push_popup(view, document)
                 && let Some(child) = self.popup_mut(&registration)
             {
                 child.poll_child(wake);
+                if show {
+                    child.show_site_popup(true);
+                }
             }
         }
     }
