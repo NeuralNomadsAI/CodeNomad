@@ -460,8 +460,9 @@ Native/HTTP deadlines bound developer automation tools, so dispatched work conti
 
 Linux requires an X11 parent handle, including under XWayland. With a native
 Wayland parent, [WebView creation](../crates/codenomad-desktop-webview/src/embedded.rs)
-returns `UnsupportedPlatform`. The conversation reports the unavailable
-preview; the [offline HTML reader](FILES_PANEL.md) shows the source.
+returns `UnsupportedPlatform`. The [preview panel](../packages/rune-app/src/preview/view.rs)
+reports the unavailable view; the [offline HTML reader](FILES_PANEL.md)
+shows the source.
 
 Windows pointer, key and text input use the WebView2 CDP target directly, and PNG capture uses its page surface. A hidden guest keeps its previous bounds, or starts with the session's configured viewport and applies its mobile profile before loading. Device emulation and compact viewport picker details are in [BROWSER_DEVICE_EMULATION.md](BROWSER_DEVICE_EMULATION.md).
 
@@ -738,15 +739,19 @@ Manual close, `window.close()`, `tabs.close({tabID})`, changing the site's grant
 closing the owning tab or detached window drops the child and its `tabID`: stale
 `tabID`s and targets fail in `Tab::run` and `route`
 ([`native_browser_bridge/mod.rs`](../packages/rune-app/src/preview/native_browser_bridge/mod.rs))
-without parent fallback, and `tabs.close` refuses the primary. Non-gesture popups are
-suppressed; desktop SideCars keep allowed site requests in place.
+without parent fallback, and `tabs.close` refuses the primary.
+
+Desktop SideCars load allowed window URLs in place. On macOS and Linux,
+an unrestricted SideCar can request that navigation from script without
+a gesture. [WebView2](../crates/codenomad-desktop-webview/src/windows_impl/handlers.rs)
+checks `IsUserInitiated` first.
 In a remote project, [macOS](../crates/codenomad-desktop-webview/src/apple_impl/popup.rs)
 and [Linux](../crates/codenomad-desktop-webview/src/linux_impl/signals.rs)
 also load an allowed window URL in the opener. This applies even to a public page
 loaded directly: the host's `restricted` flag follows the
 [project connection](../packages/rune-app/src/preview/session.rs).
 Test with a filled form: navigating the opener can replace that document.
-Offline HTML rejects both. Witnesses:
+Offline HTML blocks new windows. Witnesses:
 [links and POSTs](../crates/codenomad-desktop-webview/page/native-programs.test.ts),
 [`reparent_test.rs`](../crates/codenomad-desktop-webview/src/windows_impl/reparent_test.rs),
 [`tab_contract.rs`](../packages/server-rs/src/native_browser/tests/tab_contract.rs),

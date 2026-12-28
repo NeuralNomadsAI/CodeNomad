@@ -276,18 +276,25 @@ bounded reads. A jump can stay local when the current window contains the endpoi
 For a missed tap after reconnection, check [when the floating Latest button moves](RUNE_WEB.md#a-tap-on-latest-misses-after-scrolling-to-the-first-message).
 The reading position is kept with the
 [saved copy](CACHE_REFRESH_CONVENTIONS.md#returning-to-a-visited-conversation).
-In memory the copy holds the older page itself; the disk keeps the last messages
-and the position, with the sizes of the pictures in its message so that they keep
-their room before being decoded. Native applications write the file once the view
+In memory the copy can hold the older page itself. On disk, an older page
+keeps the position and carries forward the last messages only while their
+[history fence is current](../packages/rune-app/src/chat/session_cache/store.rs).
+After restart or a lost connection, reading an older page alone can leave
+just the position on disk. The [restart cases](../packages/rune-app/src/launcher/session_switch_ux_tests/saved_after_reconnect.rs)
+check that text removed elsewhere stays out of the next startup preview.
+Picture sizes at the bookmark reserve space before decoding.
+Native applications write the file once the view
 has been still for two seconds, at once when another conversation is opened or
 rows are dropped, and on closing (`packages/rune-app/src/chat/session_cache.rs`,
 `packages/rune-app/src/chat/session_cache/disk.rs`). The position is only read
 under a current placement proof: at startup, a proof outdated on arrival is asked
 once more, and the conversation opens at its end if that one is outdated too
 (`packages/rune-app/src/launcher/sessions/bind.rs`).
-Recording needs that proof too: a conversation bound without a click's (history
-navigation, a move, a rebind) takes the one of the session read which bound it
-(`Backend::read_proof`), and while outdated nothing is recorded.
+To save rows, a conversation bound through history navigation, a move
+or a rebind uses the binding read's proof (`Backend::read_proof`).
+After a disconnect, [installing a fresh page](../packages/rune-app/src/chat/events/sync.rs)
+can renew the proof for its own scope. A [rejected page](../packages/rune-app/src/chat/reader/reconnect_tests.rs)
+leaves no proof for a later one.
 Reopening reads the window around the position; one which
 reaches the latest message is admitted while the answer is still streaming. An
 older page shown before its read keeps that read owed, through failures and
@@ -652,7 +659,9 @@ use [**Retry** in the composer](../packages/rune-app/src/composer/view.rs).
 For a failed page, [`older`](../packages/rune-app/src/chat/reader/pages.rs)
 uses `page_retry` before defaulting to `Before`. In the [disconnect test](../packages/rune-app/src/chat/reader/tests/pagination_and_search_sync.rs),
 `After` and `Oldest` keep their direction whichever arrives first:
-`PageFailed` or the disconnect. A visible parked reader takes precedence
+`PageFailed` or the disconnect. A fresh read keeps the interrupted request
+on offer while there are more rows on that side. Reaching the edge or
+changing the content filter clears it. A visible parked reader takes precedence
 and uses [its own retry](../packages/rune-app/src/chat/reader/lifecycle.rs).
 
 **Did the gesture request a page?** Compare the [two edge handlers](../packages/rune-app/src/timeline/view.rs)

@@ -215,6 +215,17 @@ When the stream reopens, the conversation reads its worktree inventory
 follows the session read; if that one fails, the next successful one reads the
 list, once (`packages/rune-app/src/agent/session.rs`).
 
+On the first `connected` after losing OpenCode, the
+[stream](../crates/codenomad-client/src/stream.rs) allows up to 250 ms
+for `server.connected` so the two signals can share a conversation read.
+An initial subscription skips that wait. A [late hello](../crates/codenomad-client/src/recovery/transport/native_events.rs)
+can require another read if the installed page missed events.
+In the [live reply cases](../packages/rune-app/src/launcher/session_switch_ux_tests/live_return.rs),
+the reader recovers missing words while the reply is still streaming.
+The [read](../crates/codenomad-client/src/recovery/reader/sync.rs) starts
+with an empty event queue. At [admission](../crates/codenomad-client/src/recovery/reader/fence.rs),
+an unrelated workspace event in the queue alone cannot invalidate the page.
+
 ## Initial session hydration
 
 Rune resolves the selected conversation and its placement independently of

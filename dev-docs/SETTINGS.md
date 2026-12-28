@@ -441,6 +441,15 @@ for the sum: two waiting and one finished produce a count of three.
 
 ## Which settings changed on the event stream?
 
+At desktop startup, [the main window](../packages/rune-app/src/settings/appearance.rs)
+waits for the initial appearance. If its own server is still starting or
+has given its address but stopped answering, it draws after one second.
+[Preferences](../packages/rune-app/src/settings/view/render.rs) shares that
+decision. Check the [startup cases](../packages/rune-app/src/launcher/tests/selection_and_ui.rs)
+with a slow server and an early failure. Leaving the local host cancels
+the timer. Once Config and State have both arrived, later waits use the
+ordinary appearance path.
+
 The [event fixture](../packages/rune-app/src/settings/preferences/tests/events.rs)
 starts with English and system appearance. Opening the
 [stream](../crates/codenomad-client/src/settings/watch.rs) marks both Config
