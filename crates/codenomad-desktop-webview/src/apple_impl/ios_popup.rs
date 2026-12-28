@@ -13,10 +13,10 @@ use std::{cell::RefCell, collections::VecDeque, rc::Rc};
 /// Only presentation waits for the tab that owns it.
 pub(super) fn show_pending(inner: &RefCell<Inner>) {
     let sheet = inner.try_borrow().ok().and_then(|state| {
-        if state.disposed {
+        if state.disposed || state.sheets.len() != 1 {
             return None;
         }
-        state.popup.as_ref()?.popup_sheet.clone()
+        state.sheets.first()?.popup_sheet.clone()
     });
     if let Some(sheet) = sheet {
         super::ios::present_popup(&sheet);
@@ -90,9 +90,9 @@ impl RuneWebViewDelegate {
             restricted,
             relay_prefix,
             logical_origin,
-            popup: None,
+            sheets: Vec::new(),
             opener: Rc::downgrade(&inner),
-            wake: wake.clone(),
+            wake,
         }));
         let delegate = Self::with_role(Rc::downgrade(&state), mtm, true);
         // WebKit binds `window.opener` only to a new view with its configuration, and loads the
@@ -112,13 +112,17 @@ impl RuneWebViewDelegate {
             child.setUIDelegate(Some(ProtocolObject::from_ref(&*delegate)));
             child
         };
-        // Reuse a presented sheet only if its tab is still on screen.
-        let previous = inner
-            .try_borrow()
-            .ok()
-            .filter(|state| state.last_visible == Some(true))
-            .and_then(|state| state.popup.as_ref()?.popup_sheet.clone());
-        let sheet = super::ios::popup_sheet(&child, &delegate, previous)?;
+        let (visible, first) = {
+            let owner = inner.try_borrow().ok()?;
+            (
+                owner.last_visible == Some(true),
+                owner.sheets.first().and_then(|p| p.popup_sheet.clone()),
+            )
+        };
+        let shown = first.filter(|sheet| super::ios::presented(sheet));
+        let reuse = visible && shown.as_deref().is_some_and(super::ios::can_replace);
+        let keep = !reuse && shown.is_some();
+        let sheet = super::ios::popup_sheet(&child, &delegate, shown.filter(|_| reuse))?;
         let popup = PlatformWebView {
             history: RefCell::default(),
             observed_location: ObservedLocation::default(),
@@ -128,8 +132,16 @@ impl RuneWebViewDelegate {
             parked_parent: RefCell::default(),
             popup_sheet: Some(sheet.clone()),
         };
-        let previous = inner.try_borrow_mut().ok()?.popup.replace(popup);
-        if let Some(mut old) = previous
+        // A hidden request can replace another pending request, never the
+        // sheet the person is using. Drop old views outside the owner borrow.
+        let mut retired = {
+            let mut owner = inner.try_borrow_mut().ok()?;
+            let split = usize::from(keep && !owner.sheets.is_empty());
+            let retired = owner.sheets.split_off(split);
+            owner.sheets.push(popup);
+            retired
+        };
+        if let Some(old) = retired.first_mut()
             && old
                 .popup_sheet
                 .as_deref()
@@ -137,7 +149,10 @@ impl RuneWebViewDelegate {
         {
             old.popup_sheet = None;
         }
-        wake();
+        drop(retired);
+        if visible {
+            super::ios::present_popup(&sheet);
+        }
         Some(child)
     }
 
@@ -155,9 +170,11 @@ impl RuneWebViewDelegate {
             .and_then(|opener| opener.upgrade())
             .and_then(|opener| {
                 let mut owner = opener.try_borrow_mut().ok()?;
-                owner
-                    .popup
-                    .take_if(|popup| Rc::ptr_eq(&popup.inner, &child))
+                let i = owner
+                    .sheets
+                    .iter()
+                    .position(|p| Rc::ptr_eq(&p.inner, &child))?;
+                Some(owner.sheets.remove(i))
             });
         drop(popup);
     }

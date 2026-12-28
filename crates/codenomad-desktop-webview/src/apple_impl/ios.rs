@@ -172,13 +172,9 @@ pub(super) fn popup_sheet(
         ];
         let _: () = msg_send![&*bar, setLeftBarButtonItem: &*close];
         if let Some(sheet) = previous {
-            let presenting: Option<Retained<AnyObject>> =
-                msg_send![&*sheet, presentingViewController];
-            if presenting.is_some() {
-                let stack: Retained<AnyObject> = msg_send![arrays, arrayWithObject: &*controller];
-                let _: () = msg_send![&*sheet, setViewControllers: &*stack, animated: false];
-                return Some(sheet);
-            }
+            let stack: Retained<AnyObject> = msg_send![arrays, arrayWithObject: &*controller];
+            let _: () = msg_send![&*sheet, setViewControllers: &*stack, animated: false];
+            return Some(sheet);
         }
         let sheet: Allocated<AnyObject> = msg_send![navigations, alloc];
         let sheet: Retained<AnyObject> = msg_send![sheet, initWithRootViewController: &*controller];
@@ -189,11 +185,35 @@ pub(super) fn popup_sheet(
     }
 }
 
+pub(super) fn presented(sheet: &AnyObject) -> bool {
+    // SAFETY: this is a live UIKit controller on its main thread.
+    let current: Option<Retained<AnyObject>> =
+        unsafe { msg_send![sheet, presentingViewController] };
+    current.is_some()
+}
+
+/// A controller under another modal or in a transition cannot safely present
+/// a child or replace the sign-in form the person is using.
+pub(super) fn can_replace(controller: &AnyObject) -> bool {
+    // SAFETY: the controller and its scene are queried on the main thread.
+    unsafe {
+        let view: Option<Retained<AnyObject>> = msg_send![controller, viewIfLoaded];
+        let Some(view) = view else { return false };
+        let window: Option<Retained<AnyObject>> = msg_send![&*view, window];
+        let Some(window) = window else { return false };
+        let scene: Option<Retained<AnyObject>> = msg_send![&*window, windowScene];
+        let Some(scene) = scene else { return false };
+        let active: isize = msg_send![&*scene, activationState];
+        let modal: Option<Retained<AnyObject>> = msg_send![controller, presentedViewController];
+        let transition: Option<Retained<AnyObject>> = msg_send![controller, transitionCoordinator];
+        active == 0 && modal.is_none() && transition.is_none()
+    }
+}
+
 pub(super) fn present_popup(sheet: &AnyObject) {
     // SAFETY: the preview owns this navigation controller on the UIKit thread.
     unsafe {
-        let current: Option<Retained<AnyObject>> = msg_send![sheet, presentingViewController];
-        if current.is_some() {
+        if presented(sheet) {
             return;
         }
         // The active tab will try again once the current modal has gone away.
@@ -202,9 +222,7 @@ pub(super) fn present_popup(sheet: &AnyObject) {
         };
         let root: Option<Retained<AnyObject>> = msg_send![&*window, rootViewController];
         let Some(root) = root else { return };
-        let modal: Option<Retained<AnyObject>> = msg_send![&*root, presentedViewController];
-        let transition: Option<Retained<AnyObject>> = msg_send![&*root, transitionCoordinator];
-        if modal.is_some() || transition.is_some() {
+        if !can_replace(&root) {
             return;
         }
         // A page may close its window at once, which a running transition ignores.

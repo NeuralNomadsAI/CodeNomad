@@ -715,6 +715,9 @@ Create the child as soon as the engine asks, even behind another tab. Only
 present it when the opener is visible. A reply or `window.close()` may arrive
 first; keep the original request and never reopen a closed child. A window
 already shown stays open while the preview is hidden and closes with it.
+When the opener asks again from behind another tab, keep its latest pending
+child separate from the sheet in use. On iOS [preview polling](../packages/rune-app/src/preview/poll.rs)
+retries presentation while the opener is visible, including after a UIKit transition.
 Android's Back goes back in the popup,
 then closes it; iOS swipes through its history. SideCars hand new windows to the system
 browser when unrestricted.

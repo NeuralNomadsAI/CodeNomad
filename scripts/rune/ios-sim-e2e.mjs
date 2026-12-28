@@ -589,9 +589,12 @@ try {
   await capture(chat.pid, returned, chatDarkPath, chatPort)
   for (const image of [hidden, returned]) execFileSync(IOS_FRAME_BIN, [image, '--preview'])
   console.log('[ios-e2e] verified: one click and the same form after a hidden preview capture')
-  await exercisePopup(chatPort, fixture.browser, name => capture(
-    chat.pid, path.join(SHOTS_DIR, `${name}.png`), chatDarkPath, chatPort,
-  ))
+  await exercisePopup(chatPort, fixture.browser, async name => {
+    const file = path.join(SHOTS_DIR, `${name}.png`)
+    const away = path.join(SHOTS_DIR, 'popup-away.png')
+    await capture(chat.pid, file, name === 'popup-returned' ? away : chatDarkPath)
+    if (name !== 'popup-away') execFileSync(IOS_FRAME_BIN, [file, '--preview'])
+  })
   await terminateApp(chat.pid)
   activePid = null
 

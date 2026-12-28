@@ -48,7 +48,7 @@ Pour vérifier le repos sur Android, utiliser une page qui dessine dans un `canv
 
 ## Fenêtre de connexion sur téléphone
 
-Dans le [parcours iOS](mobile-popup.mjs), comparer `popup-away.png` (l’autre onglet) et `popup-returned.png` (la fenêtre de connexion). L’enfant signale sa visibilité au formulaire par `postMessage` : `Child waiting` puis `Child visible`, sans deuxième requête ni perte de saisie.
+Dans le [parcours iOS](mobile-popup.mjs), comparer `popup-closed.png` (le formulaire après fermeture par le site), `popup-away.png` (la saisie dans l’autre onglet) et `popup-returned.png` (la fenêtre de connexion). Le premier enfant répond puis se ferme avant le retour. Le second signale sa visibilité au formulaire par `postMessage` : `Child waiting` puis `Child visible`. Une seule requête par enfant, les deux saisies conservées.
 
 Sur Android, toucher un bouton dont le gestionnaire ouvre la fenêtre avec un court retard, puis changer d’onglet tout de suite. La fenêtre doit apparaître au retour, sauf si le site l’a déjà fermée. Refaire le geste sans changer d’onglet : la fenêtre apparaît dès la demande du site. La WebView peut ignorer l’ouverture demandée par un clic simulé.
 
