@@ -250,21 +250,37 @@ pub(super) fn change(
         Some(raw) => {
             merge_partial_profiles(playbook, &mission.profiles, raw, current_choices.as_ref())?
         }
-        None => (
-            edit.profiles
-                .clone()
-                .unwrap_or_else(|| mission.profiles.clone()),
-            current_choices,
-        ),
+        None => {
+            let mut choices = current_choices;
+            if edit.playbook.is_some()
+                && let Some(allowed) = crate::playbook::role_ids(playbook)
+                && let Some(saved) = choices.as_mut()
+            {
+                saved
+                    .roles
+                    .retain(|role, _| allowed.contains(&role.as_str()));
+            }
+            (
+                edit.profiles
+                    .clone()
+                    .unwrap_or_else(|| mission.profiles.clone()),
+                choices,
+            )
+        }
     };
     check(playbook, &merged_profiles)?;
     let next = Edit {
-        profiles: Some(merged_profiles),
+        profiles: Some(merged_profiles.clone()),
         ..edit.clone()
     };
     manage::apply(db, id, &next, now)?;
-    if raw_profiles.is_some() {
-        profiles::save_choices(db, id, merged_choices.as_ref(), true)?;
+    if raw_profiles.is_some() || edit.playbook.is_some() {
+        profiles::save_choices(db, id, merged_choices.as_ref())?;
+    }
+    if merged_profiles.coordinator != mission.profiles.coordinator {
+        profiles::queue_coordinator_sync(db, id)?;
+    } else if raw_profiles.is_some() || edit.profiles.is_some() {
+        profiles::clear_sync(db, id, None)?;
     }
     Ok(())
 }

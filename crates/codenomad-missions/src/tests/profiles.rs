@@ -1,4 +1,5 @@
 use super::*;
+use serde_json::Value;
 
 fn model_ref(provider: &str, id: &str, variant: Option<&str>) -> Model {
     Model {
@@ -405,4 +406,313 @@ fn existing_mission_without_choices_row_keeps_profiles_untouched() {
     assert!(doc.get("profileChoices").is_none());
     assert_eq!(doc["coordinatorDedicated"], json!(false));
     assert_eq!(doc["coordinatorSyncPending"], json!(false));
+}
+
+#[test]
+fn start_freezes_empty_initial_attempt_profile_across_mission_edit() {
+    let mut store = Store::in_memory().unwrap();
+    let defaults = ProfileDefaults::default();
+    let mission = store
+        .create(
+            &NewMission {
+                title: "Empty".into(),
+                playbook: "custom".into(),
+                session: Some("ses_empty".into()),
+                ..Default::default()
+            },
+            1,
+        )
+        .unwrap();
+    store.open_pass(&mission.id, &manual(), 2).unwrap();
+    call(
+        &mut store,
+        "ses_empty",
+        "plan",
+        json!({ "set": [{ "key": "work", "title": "Work", "brief": "B", "role": "specialist" }] }),
+        &defaults,
+        3,
+    );
+    let started = call(
+        &mut store,
+        "ses_empty",
+        "start",
+        json!({ "step": "work" }),
+        &defaults,
+        4,
+    );
+    assert!(started.get("profile").is_none());
+
+    let mut edited_profiles = Profiles::default();
+    edited_profiles.roles.insert(
+        "specialist".into(),
+        Execution {
+            agent: Some("general".into()),
+            model: Some(model_ref("p", "later", Some("high"))),
+        },
+    );
+    store
+        .edit(
+            &mission.id,
+            None,
+            &Edit {
+                profiles: Some(edited_profiles),
+                ..Default::default()
+            },
+            5,
+        )
+        .unwrap();
+    let linked = call(
+        &mut store,
+        "ses_empty",
+        "start",
+        json!({ "step": "work", "session": "ses_worker" }),
+        &defaults,
+        6,
+    );
+    assert_eq!(linked["already_started"], json!(true));
+    assert!(linked.get("profile").is_none());
+}
+
+#[test]
+fn dedicated_session_rejects_completed_mission_sharing_session() {
+    let mut store = Store::in_memory().unwrap();
+    let owned = store
+        .create(
+            &NewMission {
+                title: "Owned".into(),
+                ..Default::default()
+            },
+            1,
+        )
+        .unwrap();
+    let pass = store.open_pass(&owned.id, &manual(), 2).unwrap().unwrap();
+    let made = session_id(&pass.id);
+    store.give_session(&pass.id, &made).unwrap();
+    assert!(store.dedicated_session(&owned.id).unwrap());
+
+    let other = store
+        .create(
+            &NewMission {
+                title: "Done".into(),
+                session: Some(made),
+                ..Default::default()
+            },
+            3,
+        )
+        .unwrap();
+    let other_pass = store.open_pass(&other.id, &manual(), 4).unwrap().unwrap();
+    store
+        .close_pass(
+            &other_pass.id,
+            PassOutcome::Completed,
+            "",
+            Status::Completed,
+            5,
+        )
+        .unwrap();
+    assert_eq!(store.mission(&other.id).unwrap().status, Status::Completed);
+    assert!(!store.dedicated_session(&owned.id).unwrap());
+}
+
+#[test]
+fn merge_partial_profiles_clears_variant_on_null_model_and_ignores_null_role() {
+    let current = Profiles {
+        coordinator: Execution {
+            agent: Some("build".into()),
+            model: Some(model_ref("p", "m1", Some("high"))),
+        },
+        roles: [(
+            "specialist".into(),
+            Execution {
+                agent: Some("general".into()),
+                model: Some(model_ref("p", "m2", Some("medium"))),
+            },
+        )]
+        .into_iter()
+        .collect(),
+    };
+    let choices = ProfileChoices {
+        coordinator: ExecutionChoice {
+            agent: FieldChoice::Value("build".into()),
+            model: FieldChoice::Value(ModelId {
+                provider: "p".into(),
+                id: "m1".into(),
+            }),
+            variant: FieldChoice::Value("high".into()),
+        },
+        roles: [(
+            "specialist".into(),
+            ExecutionChoice {
+                agent: FieldChoice::Value("general".into()),
+                model: FieldChoice::Value(ModelId {
+                    provider: "p".into(),
+                    id: "m2".into(),
+                }),
+                variant: FieldChoice::Value("medium".into()),
+            },
+        )]
+        .into_iter()
+        .collect(),
+    };
+    let (next, next_choices) = merge_partial_profiles(
+        "custom",
+        &current,
+        &json!({
+            "coordinator": { "model": null, "variant": "high" },
+            "roles": { "specialist": { "model": { "providerID": "p", "id": "m2" } } }
+        }),
+        Some(&choices),
+    )
+    .unwrap();
+    let next_choices = next_choices.unwrap();
+    assert!(next.coordinator.model.is_none());
+    assert_eq!(next_choices.coordinator.model, FieldChoice::Default);
+    assert_eq!(next_choices.coordinator.variant, FieldChoice::Default);
+    assert_eq!(
+        next.roles.get("specialist").and_then(|e| e.model.as_ref()),
+        Some(&model_ref("p", "m2", Some("medium")))
+    );
+
+    let (kept, _) = merge_partial_profiles(
+        "custom",
+        &next,
+        &json!({ "roles": { "specialist": null } }),
+        Some(&next_choices),
+    )
+    .unwrap();
+    assert_eq!(kept.roles.get("specialist"), next.roles.get("specialist"));
+}
+
+#[test]
+fn parse_profile_defaults_prefers_all_and_ignores_malformed_all() {
+    let both = parse_profile_defaults(Some(&json!([
+        { "template": "all", "profiles": { "coordinator": { "agent": "build" } } },
+        { "template": "custom", "profiles": { "coordinator": { "agent": "plan" } } }
+    ])));
+    assert_eq!(
+        both.global.coordinator.agent,
+        FieldChoice::Value("build".into())
+    );
+    assert_eq!(
+        both.scenarios.get("custom").map(|c| &c.coordinator.agent),
+        Some(&FieldChoice::Value("plan".into()))
+    );
+
+    let malformed_all = parse_profile_defaults(Some(&json!([
+        { "template": "all", "profiles": "bad" },
+        { "template": "custom", "profiles": { "coordinator": { "agent": "plan" } } }
+    ])));
+    assert_eq!(
+        malformed_all.global.coordinator.agent,
+        FieldChoice::Value("plan".into())
+    );
+    assert!(!malformed_all.scenarios.contains_key("custom"));
+}
+
+#[test]
+fn store_edit_bumps_revision_once_and_clears_sync_on_legacy_replace() {
+    let mut store = Store::in_memory().unwrap();
+    let mission = store
+        .create(
+            &NewMission {
+                title: "Rev".into(),
+                playbook: "custom".into(),
+                ..Default::default()
+            },
+            1,
+        )
+        .unwrap();
+    let pass = store.open_pass(&mission.id, &manual(), 2).unwrap().unwrap();
+    let made = session_id(&pass.id);
+    store.give_session(&pass.id, &made).unwrap();
+    let before = store.mission(&mission.id).unwrap().revision;
+
+    let edited = store
+        .edit(
+            &mission.id,
+            None,
+            &Edit {
+                profiles: Some(Profiles {
+                    coordinator: Execution {
+                        agent: Some("build".into()),
+                        model: Some(model_ref("p", "m1", None)),
+                    },
+                    ..Default::default()
+                }),
+                profile_choices: Some(Some(ProfileChoices::default())),
+                sync_coordinator: true,
+                ..Default::default()
+            },
+            3,
+        )
+        .unwrap();
+    assert_eq!(edited.revision, before + 1);
+    assert!(store.coordinator_sync(&mission.id).unwrap().is_some());
+
+    store
+        .edit(
+            &mission.id,
+            None,
+            &Edit {
+                profiles: Some(Profiles {
+                    coordinator: Execution {
+                        agent: Some("plan".into()),
+                        model: Some(model_ref("p", "m2", None)),
+                    },
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+            4,
+        )
+        .unwrap();
+    assert!(store.coordinator_sync(&mission.id).unwrap().is_none());
+}
+
+#[test]
+fn plan_update_queues_child_coordinator_sync_and_bumps_revision_once() {
+    let mut store = Store::in_memory().unwrap();
+    let defaults = ProfileDefaults::default();
+    let parent = store
+        .create(
+            &NewMission {
+                title: "Parent".into(),
+                session: Some("ses_parent".into()),
+                ..Default::default()
+            },
+            1,
+        )
+        .unwrap();
+    store.open_pass(&parent.id, &manual(), 2).unwrap();
+    call(
+        &mut store,
+        "ses_parent",
+        "plan",
+        json!({ "set": [{ "key": "child", "title": "Child", "brief": "B", "playbook": "custom" }] }),
+        &defaults,
+        3,
+    );
+    let plan = store
+        .plan(&parent.id, store.mission(&parent.id).unwrap().plan)
+        .unwrap();
+    let child_id = match &plan[0].kind {
+        StepKind::Mission { id } => id.clone(),
+        _ => panic!("expected sub-mission"),
+    };
+    let child_pass = store.open_pass(&child_id, &manual(), 4).unwrap().unwrap();
+    store
+        .give_session(&child_pass.id, &session_id(&child_pass.id))
+        .unwrap();
+    let before = store.mission(&child_id).unwrap().revision;
+
+    call(
+        &mut store,
+        "ses_parent",
+        "plan",
+        json!({ "set": [{ "key": "child", "profiles": { "coordinator": { "agent": "plan" } } }] }),
+        &defaults,
+        5,
+    );
+    assert_eq!(store.mission(&child_id).unwrap().revision, before + 1);
+    assert!(store.coordinator_sync(&child_id).unwrap().is_some());
 }

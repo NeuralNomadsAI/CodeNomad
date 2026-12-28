@@ -303,7 +303,7 @@ pub fn parse_profile_defaults(value: Option<&Value>) -> ProfileDefaults {
         let Some(template) = map.get("template").and_then(Value::as_str) else {
             continue;
         };
-        let Some(profiles) = map.get("profiles") else {
+        let Some(profiles) = map.get("profiles").filter(|v| v.is_object()) else {
             continue;
         };
         let allowed = if template == "all" {
@@ -514,7 +514,7 @@ fn apply_execution_patch(
                 target.model = None;
                 if let Some(choice) = choice_target.as_deref_mut() {
                     choice.model = FieldChoice::Default;
-                    choice.variant = outer_variant.clone().unwrap_or(FieldChoice::Default);
+                    choice.variant = FieldChoice::Default;
                 }
             }
             _ => {
@@ -600,6 +600,9 @@ pub fn merge_partial_profiles(
                 return Err(Error::Invalid(format!(
                     "Playbook {playbook} has no role {role}"
                 )));
+            }
+            if patch.is_null() {
+                continue;
             }
             let target = next.roles.entry(role.clone()).or_default();
             let choice_target = next_choices

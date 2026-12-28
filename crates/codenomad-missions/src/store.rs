@@ -596,7 +596,7 @@ fn insert(db: &Connection, new: &NewMission, now: i64) -> Result<String> {
         ],
     )?;
     if let Some(choices) = &new.profile_choices {
-        profiles::save_choices(db, &id, Some(choices), false)?;
+        profiles::save_choices(db, &id, Some(choices))?;
     }
     Ok(id)
 }

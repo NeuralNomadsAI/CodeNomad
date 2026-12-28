@@ -142,10 +142,12 @@ impl Store {
         let tx = self.write()?;
         apply(&tx, &mission.id, edit, now)?;
         if let Some(choices) = &edit.profile_choices {
-            profiles::save_choices(&tx, &mission.id, choices.as_ref(), true)?;
+            profiles::save_choices(&tx, &mission.id, choices.as_ref())?;
         }
         if edit.sync_coordinator {
             profiles::queue_coordinator_sync(&tx, &mission.id)?;
+        } else if edit.profiles.is_some() {
+            profiles::clear_sync(&tx, &mission.id, None)?;
         }
         if let Some(parent) = edit.parent.as_ref().filter(|to| **to != mission.parent) {
             children::unlink(&tx, &mission, now)?;

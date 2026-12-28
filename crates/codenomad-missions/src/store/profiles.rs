@@ -42,7 +42,6 @@ pub(super) fn save_choices(
     db: &Connection,
     mission: &str,
     choices: Option<&ProfileChoices>,
-    bump_revision: bool,
 ) -> Result<()> {
     let before: Option<String> = db
         .query_row(
@@ -68,12 +67,6 @@ pub(super) fn save_choices(
                 [mission],
             )?;
         }
-    }
-    if bump_revision {
-        db.execute(
-            "UPDATE mission SET revision = revision + 1 WHERE id = ?1",
-            [mission],
-        )?;
     }
     Ok(())
 }
@@ -128,6 +121,7 @@ pub(super) fn queue_coordinator_sync(db: &Connection, mission: &str) -> Result<(
     Ok(())
 }
 
+/// Removes pending coordinator sync rows without bumping `mission.revision` (same background rule as `pass.halt`).
 pub(super) fn clear_sync(db: &Connection, mission: &str, generation: Option<i64>) -> Result<()> {
     match generation {
         Some(generation) => db.execute(
@@ -176,9 +170,7 @@ pub(super) fn save_attempt_profile(
     attempt_id: i64,
     profile: &Execution,
 ) -> Result<()> {
-    if profile.is_empty() {
-        return Ok(());
-    }
+    // Store `{}` even when empty so `None` stays reserved for attempts created before this table existed.
     db.execute(
         "INSERT OR IGNORE INTO attempt_profile (attempt, profile) VALUES (?1, ?2)",
         params![attempt_id, serde_json::to_string(profile)?],

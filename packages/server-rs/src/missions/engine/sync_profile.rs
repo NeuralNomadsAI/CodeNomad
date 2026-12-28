@@ -229,6 +229,11 @@ impl Engine {
         let Some(item) = self.record(move |store| store.coordinator_sync(&id)).await? else {
             return Ok(true);
         };
+        if let Some((err, until)) = self.sync_held.get(mission)
+            && Instant::now() < *until
+        {
+            return Err(err.clone());
+        }
         let done = self.sync_one(app, endpoint, &item, opened).await?;
         if done {
             self.sync_held.remove(mission);
@@ -294,14 +299,16 @@ impl Engine {
                 return Err(format!("Agent {agent} is unavailable"));
             }
         }
+        let need_model_check = item.model.is_some() && (need_agent || live.model.as_ref() != item.model.as_ref());
         let target_model = match &item.model {
-            Some(model) => {
+            Some(model) if need_model_check => {
                 let models = fetch_catalog(app, endpoint, &self.principal.0, "/api/model", directory).await?;
                 Some(
                     sanitize_variant(&models, model)
                         .ok_or_else(|| format!("Model {}/{} is unavailable", model.provider, model.id))?,
                 )
             }
+            Some(model) => Some(model.clone()),
             None => None,
         };
         let need_model = target_model.as_ref().is_some_and(|model| need_agent || live.model.as_ref() != Some(model));

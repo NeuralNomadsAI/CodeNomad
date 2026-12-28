@@ -25,6 +25,9 @@ struct StateData {
     sessions: std::collections::HashMap<String, Value>,
     active: bool,
     fail_model: bool,
+    jobs: Vec<Value>,
+    agent_reads: usize,
+    model_reads: usize,
     posts: Vec<(String, Value)>,
     created: Vec<Value>,
     agents: Vec<Value>,
@@ -51,10 +54,14 @@ async fn opencode(State(fake): State<Arc<Fake>>, request: Request) -> Response {
             .into_response();
     }
     if path == "/api/agent" {
-        return ok(json!(fake.data.lock().unwrap().agents.clone()));
+        let mut data = fake.data.lock().unwrap();
+        data.agent_reads += 1;
+        return ok(json!(data.agents.clone()));
     }
     if path == "/api/model" {
-        return ok(json!(fake.data.lock().unwrap().models.clone()));
+        let mut data = fake.data.lock().unwrap();
+        data.model_reads += 1;
+        return ok(json!(data.models.clone()));
     }
     if path == "/api/session/active" {
         let active = fake.data.lock().unwrap().active;
@@ -70,7 +77,7 @@ async fn opencode(State(fake): State<Arc<Fake>>, request: Request) -> Response {
         return ok(map);
     }
     if path == "/api/experimental/job" {
-        return ok(json!([]));
+        return ok(json!(fake.data.lock().unwrap().jobs.clone()));
     }
     if (&method, path.as_str()) == (&Method::POST, "/api/session") {
         let body = axum::body::to_bytes(request.into_body(), 1024 * 1024).await.unwrap();
@@ -157,6 +164,7 @@ impl Env {
                     json!({ "id": "build", "mode": "primary", "hidden": false }),
                     json!({ "id": "plan", "mode": "primary", "hidden": false }),
                     json!({ "id": "general", "mode": "subagent", "hidden": false }),
+                    json!({ "id": "ghost", "mode": "primary", "hidden": true }),
                 ],
                 models: vec![
                     json!({
@@ -517,4 +525,164 @@ async fn catalog_validation_strips_unavailable_variant_on_open_and_sync() {
         posts[0],
         (format!("POST /api/session/{session}/model"), json!({ "model": { "providerID": "p", "id": "novar" } }))
     );
+}
+
+#[tokio::test]
+async fn sync_clears_on_shared_attach_and_legacy_replace_checks_jobs_agents_and_projection() {
+    let mut env = Env::new("missions-profile-edge").await;
+    env.set_defaults(json!([{
+        "template": "all",
+        "profiles": {
+            "coordinator": { "agent": "build", "model": { "providerID": "p", "id": "m1" }, "variant": "low" }
+        }
+    }]));
+    let created = env
+        .rpc("create", json!({ "title": "M1", "objective": "O", "profileChoices": {}, "start": true }))
+        .await
+        .unwrap();
+    let id = created["id"].as_str().unwrap().to_owned();
+    let pass = env.record.lock().unwrap().current_pass(&id).unwrap().unwrap().id;
+    let session = session_id(&pass);
+    {
+        let mut store = env.record.lock().unwrap();
+        store.give_session(&pass, &session).unwrap();
+        let turn = store.prepare_opening(&pass, &session, "msg_1", 1000).unwrap();
+        store.confirm_turn(&turn.message, 1001).unwrap();
+    }
+    env.seed_session(&session, "build", json!({ "providerID": "p", "id": "m1", "variant": "low" }));
+
+    // Projection keeps the new fields beside `profiles`, never inside `profiles`.
+    env.set_defaults(json!([{
+        "template": "all",
+        "profiles": {
+            "coordinator": { "agent": "plan", "model": { "providerID": "p", "id": "m2" }, "variant": "high" }
+        }
+    }]));
+    env.rpc("update", json!({ "missionID": id, "profileChoices": {} })).await.unwrap();
+    let mapped = crate::missions::v3_reads::map(
+        State(env.app.clone()),
+        axum::extract::Path((env.opened.workspace.id.to_string(), id.clone())),
+    )
+    .await
+    .unwrap()
+    .0;
+    let view = &mapped["mission"];
+    assert!(view["profiles"].get("profileChoices").is_none());
+    assert!(view["profiles"].get("coordinatorDedicated").is_none());
+    assert!(view["profiles"].get("coordinatorSyncPending").is_none());
+    assert!(view.get("profileChoices").is_some());
+    assert_eq!(view["coordinatorDedicated"], json!(true));
+    assert_eq!(view["coordinatorSyncPending"], json!(true));
+
+    // Attaching a second Mission clears pending sync without posting.
+    let shared = env
+        .rpc("create", json!({ "title": "M2", "objective": "O", "sessionID": session, "start": false }))
+        .await
+        .unwrap();
+    env.engine.sync_coordinators(&env.app, &env.opened.endpoint).await;
+    assert!(env.fake.data.lock().unwrap().posts.is_empty());
+    assert!(env.record.lock().unwrap().coordinator_sync(&id).unwrap().is_none());
+    env.record.lock().unwrap().remove(shared["id"].as_str().unwrap(), 2).unwrap();
+
+    // Legacy full `profiles` replace clears any stale queued sync.
+    env.rpc("update", json!({ "missionID": id, "profileChoices": {} })).await.unwrap();
+    assert!(env.record.lock().unwrap().coordinator_sync(&id).unwrap().is_some());
+    env.rpc(
+        "update",
+        json!({
+            "missionID": id,
+            "profiles": { "coordinator": { "agent": "plan", "model": { "providerID": "p", "id": "m2" } } }
+        }),
+    )
+    .await
+    .unwrap();
+    assert!(env.record.lock().unwrap().coordinator_sync(&id).unwrap().is_none());
+
+    // Shell job started at/after `opened` blocks sync; job started before `opened` is ignored.
+    env.rpc("update", json!({ "missionID": id, "profileChoices": {} })).await.unwrap();
+    env.fake.data.lock().unwrap().jobs =
+        vec![json!({ "kind": "shell", "status": "running", "time": { "started": 1000 } })];
+    env.engine.sync_coordinators(&env.app, &env.opened.endpoint).await;
+    assert!(env.fake.data.lock().unwrap().posts.is_empty());
+    env.fake.data.lock().unwrap().jobs =
+        vec![json!({ "kind": "shell", "status": "running", "time": { "started": 999 } })];
+    env.engine.sync_coordinators(&env.app, &env.opened.endpoint).await;
+    assert_eq!(env.fake.data.lock().unwrap().posts.len(), 2);
+    assert!(env.record.lock().unwrap().coordinator_sync(&id).unwrap().is_none());
+    env.fake.data.lock().unwrap().jobs.clear();
+
+    // Subagent and hidden agents are rejected; `sync_coordinator_for` short-circuits while held.
+    for (name, bad_agent) in [("sub", "general"), ("hidden", "ghost")] {
+        let m = env
+            .rpc("create", json!({ "title": name, "objective": "O", "profileChoices": {}, "start": true }))
+            .await
+            .unwrap();
+        let mid = m["id"].as_str().unwrap().to_owned();
+        let mpass = env.record.lock().unwrap().current_pass(&mid).unwrap().unwrap().id;
+        let mses = session_id(&mpass);
+        env.record.lock().unwrap().give_session(&mpass, &mses).unwrap();
+        env.seed_session(&mses, "build", json!({ "providerID": "p", "id": "m1" }));
+        env.record
+            .lock()
+            .unwrap()
+            .edit(
+                &mid,
+                None,
+                &codenomad_missions::Edit {
+                    profiles: Some(Profiles {
+                        coordinator: Execution { agent: Some(bad_agent.into()), model: None },
+                        ..Default::default()
+                    }),
+                    sync_coordinator: true,
+                    ..Default::default()
+                },
+                3,
+            )
+            .unwrap();
+        let posts_before = env.fake.data.lock().unwrap().posts.len();
+        env.engine.sync_coordinators(&env.app, &env.opened.endpoint).await;
+        assert_eq!(env.fake.data.lock().unwrap().posts.len(), posts_before);
+        let reads_before = env.fake.data.lock().unwrap().agent_reads;
+        let err = env.engine.sync_coordinator_for(&env.app, &env.opened.endpoint, &mid, None).await.unwrap_err();
+        assert!(err.contains("unavailable"), "{err}");
+        assert_eq!(env.fake.data.lock().unwrap().agent_reads, reads_before);
+    }
+
+    // Matching live agent and model skips `/api/model` even if that model is absent from the catalog.
+    let kept = env
+        .rpc("create", json!({ "title": "Kept", "objective": "O", "profileChoices": {}, "start": true }))
+        .await
+        .unwrap();
+    let kid = kept["id"].as_str().unwrap().to_owned();
+    let kpass = env.record.lock().unwrap().current_pass(&kid).unwrap().unwrap().id;
+    let kses = session_id(&kpass);
+    env.record.lock().unwrap().give_session(&kpass, &kses).unwrap();
+    let deprecated = json!({ "providerID": "p", "id": "deprecated" });
+    env.seed_session(&kses, "plan", deprecated);
+    env.record
+        .lock()
+        .unwrap()
+        .edit(
+            &kid,
+            None,
+            &codenomad_missions::Edit {
+                profiles: Some(Profiles {
+                    coordinator: Execution {
+                        agent: Some("plan".into()),
+                        model: Some(Model { provider: "p".into(), id: "deprecated".into(), variant: None }),
+                    },
+                    ..Default::default()
+                }),
+                sync_coordinator: true,
+                ..Default::default()
+            },
+            4,
+        )
+        .unwrap();
+    let model_reads_before = env.fake.data.lock().unwrap().model_reads;
+    let posts_before = env.fake.data.lock().unwrap().posts.len();
+    env.engine.sync_coordinators(&env.app, &env.opened.endpoint).await;
+    assert_eq!(env.fake.data.lock().unwrap().model_reads, model_reads_before);
+    assert_eq!(env.fake.data.lock().unwrap().posts.len(), posts_before);
+    assert!(env.record.lock().unwrap().coordinator_sync(&kid).unwrap().is_none());
 }
