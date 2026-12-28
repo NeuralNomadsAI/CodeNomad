@@ -43,6 +43,22 @@ test("a parked preview leaves the keyboard alone and resumes only uncancelled fr
     expect(await guest.evaluate(() => drawn)).toEqual(["kept"])
     await guest.locator("input").fill("back")
     expect(await guest.locator("input").inputValue()).toBe("back")
+
+    // Independent updates keep arriving, unlike a loop requesting its own next frame.
+    await show(false)
+    await guest.waitForFunction(() => document.documentElement.inert, null, { polling: 50 })
+    const remaining = await guest.evaluate(async () => {
+      window.updates = []
+      for (let i = 0; i < 10; i++) {
+        requestAnimationFrame(() => updates.push(i))
+        await new Promise(tick)
+      }
+      return 10 - updates.length
+    })
+    expect(remaining).toBeLessThanOrEqual(1)
+    await show(true)
+    await guest.waitForFunction(() => updates.length >= 10)
+    expect(await guest.evaluate(() => updates)).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9])
   } finally {
     await browser.close()
   }
