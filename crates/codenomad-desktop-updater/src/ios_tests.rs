@@ -383,3 +383,63 @@ fn alpha_ios_includes_alpha_and_skips_entries_without_ipa() {
         assert_eq!(api_hits.load(Ordering::SeqCst), 0);
     });
 }
+
+#[test]
+fn preview_ios_api_fallback_skips_page_without_ipa() {
+    run_async(async {
+        let installed = "1.2.0-dev-20261201-090000-aaaa1111";
+        let target = "1.2.0-dev-20261215-090000-bbbb2222";
+        let ipa = ios_ipa_name(target);
+        let page1: Vec<serde_json::Value> = (0..100)
+            .map(|i| {
+                serde_json::json!({
+                    "tag_name": format!("v1.2.0-dev-20261220-{i:06}-dddd4444"),
+                    "draft": false,
+                    "prerelease": true,
+                    "published_at": "2026-12-20T09:00:00Z",
+                    "assets": [{"name": "latest-rune.json"}]
+                })
+            })
+            .collect();
+        let page2 = serde_json::json!([
+            {
+                "tag_name": format!("v{target}"),
+                "draft": false,
+                "prerelease": true,
+                "published_at": "2026-12-15T09:00:00Z",
+                "assets": [{"name": "latest-rune.json"}, {"name": ipa}]
+            },
+            {
+                "tag_name": format!("v{installed}"),
+                "draft": false,
+                "prerelease": true,
+                "published_at": "2026-12-01T09:00:00Z",
+                "assets": [{"name": "latest-rune.json"}]
+            }
+        ]);
+        let routes = BTreeMap::from([
+            (
+                format!("/repos/{REPO}/releases?per_page=100&page=1"),
+                Route::ok(serde_json::to_vec(&page1).unwrap()),
+            ),
+            (
+                format!("/repos/{REPO}/releases?per_page=100&page=2"),
+                Route::ok(serde_json::to_vec(&page2).unwrap()),
+            ),
+        ]);
+        let (base, api_hits) = start_server(routes).await;
+        let found = github::fetch_release_candidate_with_policy(
+            &base,
+            REPO,
+            installed,
+            UpdateFeed::Preview,
+            true,
+            ReleaseAssetFilter::IosIpa,
+        )
+        .await
+        .expect("ios preview api fallback succeeds")
+        .expect("page 2 ipa candidate selected");
+        assert_eq!(found.candidate.version, target);
+        assert_eq!(api_hits.load(Ordering::SeqCst), 2);
+    });
+}

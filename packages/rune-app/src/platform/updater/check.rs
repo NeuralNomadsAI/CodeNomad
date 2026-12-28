@@ -206,61 +206,55 @@ async fn run_check(
         Ok(None) => return CheckResult::UpToDate,
         Err(err) => return CheckResult::Failed(err.to_string()),
     };
-    let offer = VerifiedOffer {
+    let mut offer = VerifiedOffer {
         version: discovered.candidate.version.clone(),
         release_url: discovered.release_url,
         apk_url: None,
         feed,
         installable: None,
     };
-    #[cfg(target_os = "ios")]
-    return CheckResult::Available(offer);
-    #[cfg(not(target_os = "ios"))]
-    let mut offer = offer;
+    if cfg!(target_os = "ios") {
+        return CheckResult::Available(offer);
+    }
 
-    #[cfg(not(target_os = "ios"))]
-    {
-        let config = embedded_public_key()
-            .filter(|key| parse_public_key(key).is_ok())
-            .and_then(|key| {
-                UpdaterConfig::new(current_version, &discovered.manifest_url, key).ok()
-            });
-        let Some(cfg) = config else {
-            return if cfg!(target_os = "android") {
-                CheckResult::Failed("Android update verification unavailable".into())
-            } else {
-                CheckResult::Available(offer)
-            };
+    let config = embedded_public_key()
+        .filter(|key| parse_public_key(key).is_ok())
+        .and_then(|key| UpdaterConfig::new(current_version, &discovered.manifest_url, key).ok());
+    let Some(cfg) = config else {
+        return if cfg!(target_os = "android") {
+            CheckResult::Failed("Android update verification unavailable".into())
+        } else {
+            CheckResult::Available(offer)
         };
-        let cfg = cfg.with_release_candidate(&discovered.candidate);
+    };
+    let cfg = cfg.with_release_candidate(&discovered.candidate);
 
-        match check_for_update(&cfg).await {
-            Ok(UpdateCheckOutcome::Available(info)) => {
-                if cfg!(target_os = "android") {
-                    match discovered.candidate.android_apk_urls(repo) {
-                        Ok(urls) if urls.iter().any(|url| url.as_str() == info.url) => {
-                            offer.apk_url = Some(info.url.clone())
-                        }
-                        _ => {
-                            return CheckResult::Failed(
-                                "Android APK does not match the selected release".into(),
-                            );
-                        }
+    match check_for_update(&cfg).await {
+        Ok(UpdateCheckOutcome::Available(info)) => {
+            if cfg!(target_os = "android") {
+                match discovered.candidate.android_apk_urls(repo) {
+                    Ok(urls) if urls.iter().any(|url| url.as_str() == info.url) => {
+                        offer.apk_url = Some(info.url.clone())
+                    }
+                    _ => {
+                        return CheckResult::Failed(
+                            "Android APK does not match the selected release".into(),
+                        );
                     }
                 }
-                offer.installable = supported_for_current_install().then_some(InstallableUpdate {
-                    manifest_url: discovered.manifest_url,
-                    expected_version: discovered.candidate.version,
-                    preview_ordering: discovered.candidate.preview_ordering,
-                    info,
-                });
-                CheckResult::Available(offer)
             }
-            Ok(UpdateCheckOutcome::UpToDate { .. }) => CheckResult::UpToDate,
-            Err(UpdateError::TargetUnavailable { .. }) if !cfg!(target_os = "android") => {
-                CheckResult::Available(offer)
-            }
-            Err(err) => CheckResult::Failed(err.to_string()),
+            offer.installable = supported_for_current_install().then_some(InstallableUpdate {
+                manifest_url: discovered.manifest_url,
+                expected_version: discovered.candidate.version,
+                preview_ordering: discovered.candidate.preview_ordering,
+                info,
+            });
+            CheckResult::Available(offer)
         }
+        Ok(UpdateCheckOutcome::UpToDate { .. }) => CheckResult::UpToDate,
+        Err(UpdateError::TargetUnavailable { .. }) if !cfg!(target_os = "android") => {
+            CheckResult::Available(offer)
+        }
+        Err(err) => CheckResult::Failed(err.to_string()),
     }
 }

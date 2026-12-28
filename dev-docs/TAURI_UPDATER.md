@@ -53,17 +53,18 @@ skips such entries and keeps scanning), so the `run_check` APK cross-check
 stays exact. On iOS, `fetch_ios_release_candidate` probes
 `CodeNomad-ios-{version}-unsigned.ipa` without requiring
 `latest-rune.json.sig` (and skips releases without that IPA during API page
-scans), returning a manual release-page offer (`installable: None`,
+scans); `run_check` in `packages/rune-app/src/platform/updater/check.rs` turns
+that discovery into a manual release-page offer (`installable: None`,
 `apk_url: None`) so sideload installation stays distinct from in-place
 installers. Free-path requests carry a 5 s connect and 10 s total budget per
 request, independent of the API clients' timeouts. Every free-path miss (404,
-invalid redirect target, transport error, parse failure, incomplete Android
-probe set) silently falls back to the existing API page scans: Stable ranks
+invalid redirect target, transport error, parse failure, incomplete Android or
+iOS probe set) silently falls back to the existing API page scans: Stable ranks
 eligible published, non-prerelease releases with a Rune manifest by SemVer
 and requires a version strictly greater than the installed version. Preview
 excludes alpha-tagged releases; Alpha includes them. Both rank eligible
 releases by publication time. On desktop they stop at the first eligible
-page; Stable and Android compare candidates across pages. All scans are
+page; Stable, Android, and iOS compare candidates across pages. All scans are
 bounded at 20 pages. For Preview and Alpha, discovery uses the listed
 installed release as the baseline only if it carries `latest-rune.json`. With
 a candidate and no such listed baseline, discovery looks up the installed
