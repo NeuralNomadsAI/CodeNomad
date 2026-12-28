@@ -53,6 +53,26 @@ document.querySelector("button").onclick=()=>{
 }
 </script>`
 
+export async function previewFrame(command) {
+  const {files} = await command('screenshot')
+  assert.equal(files?.length, 1)
+  const png = Buffer.from(files[0].data, 'base64')
+  assert.equal(png.toString('hex', 0, 8), '89504e470d0a1a0a')
+  return {png, size: [png.readUInt32BE(16), png.readUInt32BE(20)]}
+}
+
+// Target the field once. Subsequent input must reach it through the current focus.
+export async function focusLauncher(port) {
+  // The keyboard can cover the recent tabs filter when we return.
+  const key = 'launcher-server-add-input'
+  assert((await request(port, 'wait', {key, timeout: 35})).matched, key)
+  await request(port, 'input', {type: 'tap', key, awaitFrame: true})
+  return async text => {
+    await request(port, 'input', {events: [{type: 'paste', text, t: 0}], awaitFrame: true})
+    return (await accessibility(port, key)).find(n => n.role === 'text-input')?.value
+  }
+}
+
 export async function exerciseHiddenPreview(port, browser, save, sample = () => {}) {
   const site = createServer((_, res) => res.writeHead(200, {'content-type': 'text/html'}).end(page))
   const wait = async key => assert((await request(port, 'wait', {key, timeout: 35})).matched, key)
@@ -89,11 +109,7 @@ export async function exerciseHiddenPreview(port, browser, save, sample = () => 
     // from the native view. Compare the actual PNG dimensions in both states.
     let size
     const capture = async () => {
-      const {files} = await command('screenshot')
-      assert.equal(files?.length, 1)
-      const png = Buffer.from(files[0].data, 'base64')
-      assert.equal(png.toString('hex', 0, 8), '89504e470d0a1a0a')
-      const dimensions = [png.readUInt32BE(16), png.readUInt32BE(20)]
+      const {png, size: dimensions} = await previewFrame(command)
       size ??= dimensions
       assert.deepEqual(dimensions, size, 'The preview changed size behind the other tab')
       return png
@@ -108,17 +124,8 @@ export async function exerciseHiddenPreview(port, browser, save, sample = () => 
     }
     await tap('project-tabs-new')
     await wait('launcher-browse-card')
-    const field = (await request(port, 'find', {key: 'recent-filter'})).matched
-      ? 'recent-filter' : 'launcher-server-add-input'
-    await wait(field)
-    await tap(field)
-    // Send to the focused control, without targeting it again after the page acts.
-    const type = async (text, expected) => {
-      await request(port, 'input', {events: [{type: 'paste', text, t: 0}], awaitFrame: true})
-      const nodes = await accessibility(port, field)
-      assert(nodes.some(n => n.role === 'text-input' && n.value === expected), `Expected ${expected} in ${field}`)
-    }
-    await type('abc', 'abc')
+    const paste = await focusLauncher(port)
+    assert.equal(await paste('abc'), 'abc')
     await delay(900)
     const idle = await mark('hidden')
     await delay(3000)
@@ -131,7 +138,9 @@ export async function exerciseHiddenPreview(port, browser, save, sample = () => 
     await delay(750)
     assert.deepEqual(await mark('afterChoice'), chosen, 'Selection kept the hidden page animating')
     await command('fill', {ref: ref('Note'), text: 'Field 42'})
-    assert.equal((await mark('filled')).scroll, 0, 'Filling a field moved the fixed form')
+    const filled = await mark('filled')
+    assert.equal(filled.scroll, 0, 'Filling a field moved the fixed form')
+    assert.equal(filled.header, front.header)
     await command('click', {ref: ref('Count')})
     await command('scroll', {deltaY: 210})
     const hidden = await outline()
@@ -153,7 +162,7 @@ export async function exerciseHiddenPreview(port, browser, save, sample = () => 
     assert.deepEqual(await mark('rest'), stopped, 'Standalone capture left the frame clock running')
     assert.equal(stopped.hidden, 1)
     assert((await request(port, 'find', {key: 'launcher-browse-card'})).matched, 'Preview took over the screen')
-    await type('def', 'abcdef')
+    assert.equal(await paste('def'), 'abcdef')
     await tap('t-tab-0')
     await wait('web-preview-close')
     const restored = await outline()
@@ -163,6 +172,7 @@ export async function exerciseHiddenPreview(port, browser, save, sample = () => 
     assert.match(restored, /Scrolled/)
     await delay(850)
     const returned = await mark('returned')
+    assert.equal(returned.hidden, 0)
     assert(front.frames > visible.frames && returned.frames > stopped.frames, 'Visible page did not animate')
     assert.equal(idle.hidden, 1)
     assert.deepEqual(read, idle, 'Reading the hidden preview ran its animation')

@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import {createServer} from 'node:http'
 import {setTimeout as delay} from 'node:timers/promises'
-import {accessibility, request} from './mobile-html.mjs'
+import {request} from './mobile-html.mjs'
+import {focusLauncher, previewFrame} from './mobile-preview.mjs'
 
 const head = '<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1">'
 const form = `${head}<title>Sign in</title><input aria-label="Draft">
@@ -73,6 +74,8 @@ export async function exercisePopup(port, browser, capture) {
     // click in the background, before the tab has ever laid it out.
     await tap('web-preview-close', 'session-composer')
     await tap('t-tab-1', 'launcher-browse-card')
+    const paste = await focusLauncher(port)
+    assert.equal(await paste('x'), 'abcdefx')
     const {value: tab} = await browser.send({type: 'tabs.open', url})
     assert(tab.id && !tab.loadError, tab.loadError)
     const send = (type, fields) => browser.send({type, tabID: tab.id, ...fields})
@@ -102,27 +105,20 @@ export async function exercisePopup(port, browser, capture) {
     console.log('[ios-e2e] sign-in before first display:', state.match(/Viewport [\dx]+ Scale [.\d]+ Button [-\d,]+/)?.[0])
     await send('click', {ref: ref('Finish')})
     await waitFor(/Closed away/)
-    const {files} = await send('screenshot')
-    const png = Buffer.from(files[0].data, 'base64')
+    const {png, size} = await previewFrame(send)
     await capture('popup-hidden', png)
-    console.log('[ios-e2e] sign-in hidden PNG:', png.readUInt32BE(16), png.readUInt32BE(20))
+    console.log('[ios-e2e] sign-in hidden PNG:', size.join('x'))
     assert((await request(port, 'find', {key: 'launcher-browse-card'})).matched, 'First edit revealed the page')
+    assert.equal(await paste('y'), 'abcdefxy')
     await tap('t-tab-0', 'web-preview-close')
     await capture('popup-closed')
     assert.match(await read(), /Keep this draft/)
 
     await tap('t-tab-1', 'launcher-browse-card')
-    const field = (await request(port, 'find', {key: 'recent-filter'})).matched
-      ? 'recent-filter' : 'launcher-server-add-input'
-    await request(port, 'input', {type: 'tap', key: field, awaitFrame: true})
-    const paste = async text => {
-      await request(port, 'input', {events: [{type: 'paste', text, t: 0}], awaitFrame: true})
-      return (await accessibility(port, field)).find(n => n.role === 'text-input')?.value
-    }
-    assert.match(await paste('xy'), /xy/)
+    const resume = await focusLauncher(port)
     await send('click', {ref: ref('Connect')})
     await waitFor(/Child waiting/)
-    assert.match(await paste('z'), /xyz/)
+    assert.equal(await resume('z'), 'abcdefxyz')
     await capture('popup-away')
     assert.match(await read(), /Child waiting/)
     await tap('t-tab-0', 'web-preview-close')
