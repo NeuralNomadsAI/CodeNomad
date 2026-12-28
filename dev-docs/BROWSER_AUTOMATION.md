@@ -191,6 +191,21 @@ On Windows and X11 verify a nested scroll area with and without
 after returning and compare the two captures. A plain accessibility read
 should leave the hidden page idle.
 
+For a file input on desktop WebKit, track who last activated that view.
+A page may open its chooser after the click handler returns.
+[AppKit](../crates/codenomad-desktop-webview/src/apple_impl/file_panel.rs)
+and [GTK](../crates/codenomad-desktop-webview/src/linux_impl/signals.rs)
+cancel an agent-triggered chooser until the person interacts with the view.
+Have the agent click a label that opens the chooser after a delay. Type in
+the composer, then click the input by hand. Only the last step should open
+a picker.
+
+On Android, [the picker](../packages/rune-app/android/src/main/java/ai/neuralnomads/codenomad/rune/PreviewFileChooser.kt)
+answers the pending WebView callback once, including on cancellation.
+Check multiple selection through `ClipData` and a single URI through
+`Intent.data`. On cancellation, inspect the input in the page: the engine
+decides whether to retain the previous selection.
+
 For `type`, the [page engine](../packages/rune-app/src/preview/native_browser_page/input.rs)
 resolves a field, prepares its selection and passes that field's handle with
 the text. WebView2 uses `Input.insertText`. The [WebKit reader](../crates/codenomad-desktop-webview/page/webkit/read.ts)
@@ -331,7 +346,22 @@ own links; an unconfirmed address keeps it out of the agent's list. A window tha
 relayed or unconfirmed page opened stays the user's for its whole life: the agent
 never lists or drives it. Back on a relayed page, the other child windows close.
 
-A saved server's SideCars use the same transport. Recent tabs and the active remote SideCar refresh the server's list through the relay five seconds after each read (`packages/rune-app/src/launcher/remote_sidecars.rs`). Settings manages the selected server's registrations and refreshes the list on resubscription (`packages/rune-app/src/settings/sidecars/target.rs`). Each tab binds to its connection for the run (`Entry::remote_sidecar`; the tab saves as blank). Activation resolves the registration afresh before requesting a capability for the server's own loopback address (`SideCarPreview::remote_target`, under `/sidecars/<id>/` in preserve mode). Endpoint changes replace the capability; a confirmed removal closes the tab. A failed refresh keeps the last successful list.
+[SideCarPreview::isolated](../packages/rune-app/src/preview/state.rs)
+selects the content capability for a relay or a TLS pin, including a phone
+connected directly to a pinned server. On activation, [verify the registration](../packages/rune-app/src/preview/sidecar.rs)
+before requesting the server's loopback address (`remote_target`, under
+`/sidecars/<id>/` in preserve mode). [Change the port](../packages/rune-app/src/preview/tests/lifecycle.rs)
+while that request is pending: the old request moves to `draining_proxy_flights`.
+The [poll loop](../packages/rune-app/src/preview/poll.rs) releases any late
+capability. Only the verified endpoint can supply the next page.
+
+[Recent tabs and the active remote SideCar](../packages/rune-app/src/launcher/remote_sidecars/refresh.rs)
+refresh the list over the selected connection five seconds after each read.
+[Settings](../packages/rune-app/src/settings/sidecars/target.rs)
+manages the selected server's registrations and refreshes the list on
+resubscription. Each tab binds to its connection for the run
+(`Entry::remote_sidecar`; the tab saves as blank). A confirmed removal
+closes the tab. A failed refresh keeps the last successful list.
 
 The SideCar shows in restricted mode without cookie seeding or a path prefix. The web client frames its exclusive capability origin like other capability content (an opaque path document stays without `allow-same-origin`), its content address never opens externally, and every path that drops the SideCar releases the capability. Never give a saved server's SideCar application-origin privileges.
 
@@ -441,7 +471,13 @@ Native/HTTP deadlines bound developer automation tools, so dispatched work conti
 | iOS | WKWebView (`crates/codenomad-desktop-webview/src/apple_impl.rs`, `packages/rune-app/src/preview/mobile.rs`) | Supported ([phones](#phones)) | Responsive canvas | Unavailable |
 | Web (WASM) | Sandboxed iframe (`packages/rune-app/src/preview/web.rs`, `web/bridge.rs`) | Unavailable | Dimensions only | Supported |
 
-Linux requires an X11 parent handle, including under XWayland. Rune passes a native Wayland parent through, and WebView creation returns `UnsupportedPlatform` (`packages/rune-app/src/preview/native.rs`, `crates/codenomad-desktop-webview/src/lib.rs`). Windows pointer, key and text input use the WebView2 CDP target directly, and PNG capture uses its page surface. A hidden guest keeps its previous bounds, or starts with the session's configured viewport and applies its mobile profile before loading. Device emulation and compact viewport picker details are in [BROWSER_DEVICE_EMULATION.md](BROWSER_DEVICE_EMULATION.md).
+Linux requires an X11 parent handle, including under XWayland. With a native
+Wayland parent, [WebView creation](../crates/codenomad-desktop-webview/src/embedded.rs)
+returns `UnsupportedPlatform`. The [preview panel](../packages/rune-app/src/preview/view.rs)
+reports the unavailable view; the [offline HTML reader](FILES_PANEL.md)
+shows the source.
+
+Windows pointer, key and text input use the WebView2 CDP target directly, and PNG capture uses its page surface. A hidden guest keeps its previous bounds, or starts with the session's configured viewport and applies its mobile profile before loading. Device emulation and compact viewport picker details are in [BROWSER_DEVICE_EMULATION.md](BROWSER_DEVICE_EMULATION.md).
 
 ### Phones
 
@@ -716,9 +752,19 @@ Manual close, `window.close()`, `tabs.close({tabID})`, changing the site's grant
 closing the owning tab or detached window drops the child and its `tabID`: stale
 `tabID`s and targets fail in `Tab::run` and `route`
 ([`native_browser_bridge/mod.rs`](../packages/rune-app/src/preview/native_browser_bridge/mod.rs))
-without parent fallback, and `tabs.close` refuses the primary. Non-gesture popups are
-suppressed; desktop SideCars and restricted macOS and Linux previews keep site requests in place.
-Offline HTML rejects both. Witnesses:
+without parent fallback, and `tabs.close` refuses the primary.
+
+Desktop SideCars load allowed window URLs in place. On macOS and Linux,
+an unrestricted SideCar can request that navigation from script without
+a gesture. [WebView2](../crates/codenomad-desktop-webview/src/windows_impl/handlers.rs)
+checks `IsUserInitiated` first.
+In a remote project, [macOS](../crates/codenomad-desktop-webview/src/apple_impl/popup.rs)
+and [Linux](../crates/codenomad-desktop-webview/src/linux_impl/signals.rs)
+also load an allowed window URL in the opener. This applies even to a public page
+loaded directly: the host's `restricted` flag follows the
+[project connection](../packages/rune-app/src/preview/session.rs).
+Test with a filled form: navigating the opener can replace that document.
+Offline HTML blocks new windows. Witnesses:
 [links and POSTs](../crates/codenomad-desktop-webview/page/native-programs.test.ts),
 [`reparent_test.rs`](../crates/codenomad-desktop-webview/src/windows_impl/reparent_test.rs),
 [`tab_contract.rs`](../packages/server-rs/src/native_browser/tests/tab_contract.rs),

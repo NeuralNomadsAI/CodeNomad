@@ -623,9 +623,16 @@ Undo sends `POST .../revert/stage` for `prompt`; see
 for the single retry on `SessionBusyError`. OpenCode handles the staged
 revert. CodeNomad hides `prompt` and later rows,
 revalidates the boundary and reloads history. Random IDs require broker sequence
-order: admitted windows hide later appends, unverified pages require a resident
-boundary, and detached pages survive reconnect only on the same confirmed boundary
-([boundaries.rs](../packages/rune-app/src/chat/message_actions/tests/boundaries.rs)).
+order: admitted windows hide later appends and unverified pages require a
+[resident boundary](../packages/rune-app/src/chat/message_actions/tests/boundaries.rs).
+
+An undo can also be committed while disconnected, leaving the same staged
+boundary. On reconnect, [message actions](../packages/rune-app/src/chat/message_actions/dispatch.rs)
+read the boundary again and invalidate saved rows if it changed.
+A visible older page needs a fresh read even when the boundary matches:
+it receives no tail sync. If that read fails, keep the current
+rows and position. The [reconnection cases](../packages/rune-app/src/launcher/session_switch_ux_tests/undone_place.rs)
+cover a missed undo, a committed one and an unreadable older page.
 
 [Row Undo](../packages/rune-app/src/chat/message_actions/dispatch.rs) can
 replace a draft that still matches the one present at dispatch. The
@@ -650,7 +657,10 @@ can restore visible rows while Redo still waits for the boundary.
 [`poll`](../packages/rune-app/src/chat/message_actions/dispatch.rs) keeps
 the receiver on `Empty`: the sender can queue the result and close before
 the next poll. A current response confirming the same boundary restores
-Redo without another page request.
+Redo. Without another pending refresh, a stale reply triggers an immediate
+reread and a failed current read schedules one after two seconds. Both
+paths share the [same single retry](../packages/rune-app/src/chat/message_actions/state.rs)
+per refresh.
 
 ## Draft recovery
 

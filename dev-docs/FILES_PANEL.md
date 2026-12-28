@@ -253,6 +253,10 @@ Stage, unstage and commit settlement invalidate shared Changes, History and
 Files data. A local Git preview refresh or action UI update requires the
 original checkout and tree epoch (`packages/rune-app/src/git/settle.rs`).
 
+On Linux, [creating the HTML view](../crates/codenomad-desktop-webview/src/embedded.rs)
+requires X11 or XWayland. With a native Wayland parent, the
+[reader](../packages/rune-app/src/files/html_preview/mod.rs) falls back to source.
+
 HTML previews on all six clients put the document in an `allow-scripts`-only
 sandbox inside a `frame-src 'none'` harness. The sandbox blocks modal
 dialogs, popups and downloads. The offline CSP allows inline scripts and
@@ -270,8 +274,14 @@ the source so that a crashing page cannot keep reopening. The user can
 still switch back to the preview. Android loads the HTML without a base URL in
 [OfflineHtmlView](../packages/rune-app/android/src/main/java/ai/neuralnomads/codenomad/rune/OfflineHtmlView.kt)
 and gives it a separate profile where WebView supports multiple profiles.
-Both Apple clients use a nonpersistent `WKWebsiteDataStore`. The reader
-applies interface zoom before converting to the [mobile view's coordinates](../packages/rune-app/src/preview/mobile.rs).
+Both Apple clients use a nonpersistent `WKWebsiteDataStore`.
+The [viewport measurement](../packages/rune-app/src/files/html_preview/mod.rs)
+applies interface zoom to the origin and size on every client. Web uses
+that rectangle in CSS pixels. For a native view, the reader calls
+[`Bounds::from_logical`](../crates/codenomad-desktop-webview/src/types.rs)
+with the display scale before handing physical pixels to `set_bounds`.
+At 150% zoom, check that the page stays inside the reader and leaves the
+composer accessible.
 Check a fragment link and an external link, then cover the reader with a
 menu and switch back to source. Only the fragment moves, the menu stays
 accessible and the unsaved text survives.
