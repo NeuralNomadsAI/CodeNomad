@@ -229,7 +229,7 @@ pub(super) fn add(
         objective: step.objective.clone().unwrap_or_default(),
         playbook,
         profiles,
-        profile_choices: (!choices.is_empty()).then_some(choices),
+        profile_choices: Some(choices),
         directory: parent.directory.clone(),
         ..Default::default()
     };
@@ -279,7 +279,7 @@ pub(super) fn change(
     }
     if merged_profiles.coordinator != mission.profiles.coordinator {
         profiles::queue_coordinator_sync(db, id)?;
-    } else if raw_profiles.is_some() || edit.profiles.is_some() {
+    } else if raw_profiles.is_none() && edit.profiles.is_some() {
         profiles::clear_sync(db, id, None)?;
     }
     Ok(())

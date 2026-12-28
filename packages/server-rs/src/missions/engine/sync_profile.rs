@@ -185,18 +185,44 @@ async fn post_selection(
 }
 
 impl Engine {
+    fn hold_sync(&mut self, mission: &str, generation: i64, err: String) {
+        if self.principal.live().is_err() {
+            return;
+        }
+        if self.sync_held.get(mission).is_none_or(|(last_gen, last_err, _)| *last_gen != generation || *last_err != err)
+        {
+            log_file::warn("missions", &format!("Mission {mission} coordinator sync waits: {err}"));
+        }
+        self.sync_held.insert(mission.to_owned(), (generation, err, Instant::now() + RETRY));
+    }
+
+    async fn sync_is_current(&self, item: &CoordinatorSync) -> Result<bool, String> {
+        let (check_id, expected_gen) = (item.mission.clone(), item.generation);
+        self.record(move |store| {
+            let current = store.coordinator_sync(&check_id)?;
+            Ok(current.is_some_and(|row| row.generation == expected_gen) && store.dedicated_session(&check_id)?)
+        })
+        .await
+    }
+
     /// Applies queued coordinator profile updates on dedicated sessions once they are at rest.
     pub(super) async fn sync_coordinators(&mut self, app: &Shared, endpoint: &Arc<Endpoint>) {
         let (syncs, running) = match self.record(|store| Ok((store.coordinator_syncs()?, store.running()?))).await {
             Ok(data) => data,
             Err(err) => return log_file::warn("missions", &err),
         };
-        self.sync_held.retain(|mission, _| syncs.iter().any(|item| item.mission == *mission));
+        self.sync_held.retain(|mission, (generation, _, _)| {
+            syncs.iter().any(|item| item.mission == *mission && item.generation == *generation)
+        });
         for item in syncs {
             if self.principal.live().is_err() {
                 return;
             }
-            if self.sync_held.get(&item.mission).is_some_and(|(_, until)| Instant::now() < *until) {
+            if self
+                .sync_held
+                .get(&item.mission)
+                .is_some_and(|(generation, _, until)| *generation == item.generation && Instant::now() < *until)
+            {
                 continue;
             }
             let opened = running.iter().find(|run| run.mission == item.mission).and_then(|run| run.opened);
@@ -204,15 +230,7 @@ impl Engine {
                 Ok(_) => {
                     self.sync_held.remove(&item.mission);
                 }
-                Err(err) => {
-                    if self.principal.live().is_err() {
-                        return;
-                    }
-                    if self.sync_held.get(&item.mission).is_none_or(|(last, _)| *last != err) {
-                        log_file::warn("missions", &format!("Mission {} coordinator sync waits: {err}", item.mission));
-                    }
-                    self.sync_held.insert(item.mission, (err, Instant::now() + RETRY));
-                }
+                Err(err) => self.hold_sync(&item.mission, item.generation, err),
             }
         }
     }
@@ -229,16 +247,25 @@ impl Engine {
         let Some(item) = self.record(move |store| store.coordinator_sync(&id)).await? else {
             return Ok(true);
         };
-        if let Some((err, until)) = self.sync_held.get(mission)
-            && Instant::now() < *until
+        if self
+            .sync_held
+            .get(mission)
+            .is_some_and(|(generation, _, until)| *generation == item.generation && Instant::now() < *until)
         {
-            return Err(err.clone());
+            return Ok(false);
         }
-        let done = self.sync_one(app, endpoint, &item, opened).await?;
-        if done {
-            self.sync_held.remove(mission);
+        match self.sync_one(app, endpoint, &item, opened).await {
+            Ok(done) => {
+                if done {
+                    self.sync_held.remove(mission);
+                }
+                Ok(done)
+            }
+            Err(err) => {
+                self.hold_sync(mission, item.generation, err);
+                Ok(false)
+            }
         }
-        Ok(done)
     }
 
     async fn sync_one(
@@ -312,14 +339,7 @@ impl Engine {
             None => None,
         };
         let need_model = target_model.as_ref().is_some_and(|model| need_agent || live.model.as_ref() != Some(model));
-        let (check_id, expected_gen) = (item.mission.clone(), item.generation);
-        let still_current = self
-            .record(move |store| {
-                let current = store.coordinator_sync(&check_id)?;
-                Ok(current.is_some_and(|row| row.generation == expected_gen) && store.dedicated_session(&check_id)?)
-            })
-            .await?;
-        if !still_current {
+        if !self.sync_is_current(item).await? {
             return Ok(false);
         }
         // Separate POSTs: if `/agent` succeeds and `/model` fails, the next tick sees the new agent and retries only `/model`.
@@ -332,6 +352,9 @@ impl Engine {
                 json!({ "agent": agent }),
             )
             .await?;
+            if need_model && !self.sync_is_current(item).await? {
+                return Ok(false);
+            }
         }
         if let Some(model) = target_model.as_ref().filter(|_| need_model) {
             post_selection(

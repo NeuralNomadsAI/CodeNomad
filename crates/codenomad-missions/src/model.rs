@@ -49,8 +49,8 @@ pub struct Edit {
     pub profiles: Option<Profiles>,
     /// `None` leaves saved choices untouched; `Some(None)` removes them.
     pub profile_choices: Option<Option<ProfileChoices>>,
-    /// Queues a coordinator agent/model sync on a dedicated session when saved.
-    pub sync_coordinator: bool,
+    /// `Some(true)` queues a coordinator sync, `Some(false)` clears it, `None` leaves it unchanged.
+    pub sync_coordinator: Option<bool>,
     pub calendar: Option<Vec<Rule>>,
     /// Suspends the calendar, or resumes it.
     pub suspended: Option<bool>,

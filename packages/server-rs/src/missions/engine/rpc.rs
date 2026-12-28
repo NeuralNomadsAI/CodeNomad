@@ -375,15 +375,18 @@ impl Request<'_> {
             None
         };
         let resolved_coord = next_profiles.as_ref().map(|p| &p.coordinator).unwrap_or(&current.profiles.coordinator);
-        let sync_coordinator = profiles_touched
-            && dedicated
-            && (resolved_coord.is_empty()
-                || match live {
-                    Some(live) => live != *resolved_coord,
-                    None if had_profile_choices => true,
-                    None if input.partial_profiles => *resolved_coord != current.profiles.coordinator,
-                    None => false,
-                });
+        let sync_coordinator = if !profiles_touched {
+            None
+        } else if !dedicated || resolved_coord.is_empty() {
+            Some(false)
+        } else {
+            match live {
+                Some(live) => Some(live != *resolved_coord),
+                None if had_profile_choices => Some(true),
+                None if input.partial_profiles => (*resolved_coord != current.profiles.coordinator).then_some(true),
+                None => Some(false),
+            }
+        };
         let changed = id.clone();
         self.with(move |store| {
             let edit = Edit {

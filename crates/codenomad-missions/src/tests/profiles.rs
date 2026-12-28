@@ -640,7 +640,7 @@ fn store_edit_bumps_revision_once_and_clears_sync_on_legacy_replace() {
                     ..Default::default()
                 }),
                 profile_choices: Some(Some(ProfileChoices::default())),
-                sync_coordinator: true,
+                sync_coordinator: Some(true),
                 ..Default::default()
             },
             3,
@@ -661,12 +661,76 @@ fn store_edit_bumps_revision_once_and_clears_sync_on_legacy_replace() {
                     },
                     ..Default::default()
                 }),
+                sync_coordinator: Some(false),
                 ..Default::default()
             },
             4,
         )
         .unwrap();
     assert!(store.coordinator_sync(&mission.id).unwrap().is_none());
+}
+
+#[test]
+fn null_role_is_accepted_on_create_and_role_only_plan_keeps_pending_sync() {
+    assert_eq!(
+        choices_from_partial_json("custom", &json!({ "roles": { "specialist": null } })).unwrap(),
+        ProfileChoices::default()
+    );
+
+    let mut store = Store::in_memory().unwrap();
+    let defaults = ProfileDefaults::default();
+    let parent = store
+        .create(
+            &NewMission {
+                title: "Parent".into(),
+                session: Some("ses_parent".into()),
+                ..Default::default()
+            },
+            1,
+        )
+        .unwrap();
+    store.open_pass(&parent.id, &manual(), 2).unwrap();
+    call(
+        &mut store,
+        "ses_parent",
+        "plan",
+        json!({ "set": [{ "key": "child", "title": "Child", "brief": "B", "playbook": "custom" }] }),
+        &defaults,
+        3,
+    );
+    let plan = store
+        .plan(&parent.id, store.mission(&parent.id).unwrap().plan)
+        .unwrap();
+    let child_id = match &plan[0].kind {
+        StepKind::Mission { id } => id.clone(),
+        _ => panic!("expected sub-mission"),
+    };
+    assert_eq!(
+        store.profile_choices(&child_id).unwrap(),
+        Some(ProfileChoices::default())
+    );
+    let child_pass = store.open_pass(&child_id, &manual(), 4).unwrap().unwrap();
+    store
+        .give_session(&child_pass.id, &session_id(&child_pass.id))
+        .unwrap();
+    call(
+        &mut store,
+        "ses_parent",
+        "plan",
+        json!({ "set": [{ "key": "child", "profiles": { "coordinator": { "agent": "plan" } } }] }),
+        &defaults,
+        5,
+    );
+    assert!(store.coordinator_sync(&child_id).unwrap().is_some());
+    call(
+        &mut store,
+        "ses_parent",
+        "plan",
+        json!({ "set": [{ "key": "child", "profiles": { "roles": { "specialist": { "agent": "general" } } } }] }),
+        &defaults,
+        6,
+    );
+    assert!(store.coordinator_sync(&child_id).unwrap().is_some());
 }
 
 #[test]

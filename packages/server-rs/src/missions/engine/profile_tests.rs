@@ -207,7 +207,7 @@ impl Env {
         let settings = crate::settings::Settings::new(crate::settings::document::Location::resolve(
             root.join("config.yaml").to_str().unwrap(),
         ));
-        let app = Arc::new(App::new(
+        let mut app = App::new(
             auth,
             0,
             root.clone(),
@@ -219,7 +219,9 @@ impl Env {
             Default::default(),
             None,
             crate::files::watch::Watches::new(tokio::sync::mpsc::channel(1).0),
-        ));
+        );
+        app.mission_reads = true;
+        let app = Arc::new(app);
         assert!(app.missions.set(record.clone()).is_ok());
         let workspace = Workspace {
             id: uuid::Uuid::new_v4(),
@@ -516,7 +518,7 @@ async fn catalog_validation_strips_unavailable_variant_on_open_and_sync() {
     env.record
         .lock()
         .unwrap()
-        .edit(&mission, None, &codenomad_missions::Edit { sync_coordinator: true, ..Default::default() }, 3)
+        .edit(&mission, None, &codenomad_missions::Edit { sync_coordinator: Some(true), ..Default::default() }, 3)
         .unwrap();
     env.engine.sync_coordinators(&env.app, &env.opened.endpoint).await;
     let posts = env.fake.data.lock().unwrap().posts.clone();
@@ -584,9 +586,22 @@ async fn sync_clears_on_shared_attach_and_legacy_replace_checks_jobs_agents_and_
     assert!(env.record.lock().unwrap().coordinator_sync(&id).unwrap().is_none());
     env.record.lock().unwrap().remove(shared["id"].as_str().unwrap(), 2).unwrap();
 
-    // Legacy full `profiles` replace clears any stale queued sync.
+    // Role-only partial update keeps pending coordinator sync queued.
     env.rpc("update", json!({ "missionID": id, "profileChoices": {} })).await.unwrap();
     assert!(env.record.lock().unwrap().coordinator_sync(&id).unwrap().is_some());
+    env.rpc(
+        "update",
+        json!({
+            "missionID": id,
+            "partialProfiles": true,
+            "profiles": { "roles": { "specialist": { "agent": "general" } } }
+        }),
+    )
+    .await
+    .unwrap();
+    assert!(env.record.lock().unwrap().coordinator_sync(&id).unwrap().is_some());
+
+    // Legacy full `profiles` replace clears any stale queued sync.
     env.rpc(
         "update",
         json!({
@@ -633,7 +648,7 @@ async fn sync_clears_on_shared_attach_and_legacy_replace_checks_jobs_agents_and_
                         coordinator: Execution { agent: Some(bad_agent.into()), model: None },
                         ..Default::default()
                     }),
-                    sync_coordinator: true,
+                    sync_coordinator: Some(true),
                     ..Default::default()
                 },
                 3,
@@ -643,9 +658,29 @@ async fn sync_clears_on_shared_attach_and_legacy_replace_checks_jobs_agents_and_
         env.engine.sync_coordinators(&env.app, &env.opened.endpoint).await;
         assert_eq!(env.fake.data.lock().unwrap().posts.len(), posts_before);
         let reads_before = env.fake.data.lock().unwrap().agent_reads;
-        let err = env.engine.sync_coordinator_for(&env.app, &env.opened.endpoint, &mid, None).await.unwrap_err();
-        assert!(err.contains("unavailable"), "{err}");
+        assert!(!env.engine.sync_coordinator_for(&env.app, &env.opened.endpoint, &mid, None).await.unwrap());
         assert_eq!(env.fake.data.lock().unwrap().agent_reads, reads_before);
+
+        // Fixing the coordinator bumps `generation`, so `sync_coordinator_for` retries immediately without waiting.
+        env.record
+            .lock()
+            .unwrap()
+            .edit(
+                &mid,
+                None,
+                &codenomad_missions::Edit {
+                    profiles: Some(Profiles {
+                        coordinator: Execution { agent: Some("plan".into()), model: None },
+                        ..Default::default()
+                    }),
+                    sync_coordinator: Some(true),
+                    ..Default::default()
+                },
+                4,
+            )
+            .unwrap();
+        assert!(env.engine.sync_coordinator_for(&env.app, &env.opened.endpoint, &mid, None).await.unwrap());
+        assert!(env.record.lock().unwrap().coordinator_sync(&mid).unwrap().is_none());
     }
 
     // Matching live agent and model skips `/api/model` even if that model is absent from the catalog.
@@ -673,7 +708,7 @@ async fn sync_clears_on_shared_attach_and_legacy_replace_checks_jobs_agents_and_
                     },
                     ..Default::default()
                 }),
-                sync_coordinator: true,
+                sync_coordinator: Some(true),
                 ..Default::default()
             },
             4,

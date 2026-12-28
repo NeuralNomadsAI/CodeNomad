@@ -257,6 +257,9 @@ fn parse_profile_choices(value: &Value) -> std::result::Result<ProfileChoices, S
             .as_object()
             .ok_or_else(|| "Profile roles must be an object".to_owned())?;
         for (role, entry) in raw_roles {
+            if entry.is_null() {
+                continue;
+            }
             let choice = parse_execution_choice(entry, true)?;
             if !choice.is_empty() {
                 roles.insert(role.clone(), choice);
@@ -318,12 +321,12 @@ pub fn parse_profile_defaults(value: Option<&Value>) -> ProfileDefaults {
             parse_profiles_lenient(profiles, &allowed),
         ));
     }
-    if !entries.iter().any(|(template, _)| template == "all")
-        && let Some((template, _)) = entries
-            .iter_mut()
-            .find(|(template, _)| template == "custom")
-    {
-        *template = "all".to_owned();
+    if !entries.iter().any(|(template, _)| template == "all") {
+        for (template, _) in &mut entries {
+            if template == "custom" {
+                *template = "all".to_owned();
+            }
+        }
     }
     let mut defaults = ProfileDefaults::default();
     for (template, choices) in entries {

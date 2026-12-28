@@ -235,8 +235,8 @@ struct Engine {
     principal: Principal,
     /// Missions whose last attempt failed, with its error and when to try again.
     held: HashMap<String, (String, Instant)>,
-    /// Missions whose queued coordinator profile sync failed, with its error and when to try again.
-    sync_held: HashMap<String, (String, Instant)>,
+    /// Missions whose queued coordinator profile sync failed, with its generation, error, and retry time.
+    sync_held: HashMap<String, (i64, String, Instant)>,
     /// Directory of each coordinator conversation.
     homes: HashMap<String, String>,
     /// Instructions last given to each coordinator conversation.
