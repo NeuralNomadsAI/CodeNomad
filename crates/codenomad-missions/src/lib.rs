@@ -3,6 +3,7 @@
 //! Contract: `dev-docs/MISSIONS_ENGINE.md`.
 mod agent;
 mod calendar;
+mod choices;
 mod document;
 mod model;
 mod old;
@@ -10,8 +11,13 @@ mod playbook;
 mod store;
 mod turn;
 
-pub use agent::{Action, act, tools};
+pub use agent::{Action, act, act_with_defaults, tools};
 pub use calendar::{Rule, RuleKind, When};
+pub use choices::{
+    CoordinatorSync, ExecutionChoice, FieldChoice, ModelId, ProfileChoices, ProfileDefaults,
+    choices_from_partial_json, merge_partial_profiles, parse_profile_defaults, resolve_profiles,
+    role_execution, validate_choices,
+};
 pub use document::{document, listed};
 pub use model::{
     Attempt, AttemptState, Edit, Execution, Mission, Model, NewMission, Owed, Pass, PassOutcome,

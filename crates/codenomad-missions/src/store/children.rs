@@ -1,13 +1,15 @@
 //! Sub-Missions. A step of the parent launches one, and how it ends is the result of that step.
 use super::plan::{check_links, read_plan, revise};
 use super::{
-    AT_WORK, Error, Result, Store, begin, calendar, close, insert, launch, manage, read_mission,
-    read_pass, set_plan, set_status, tag,
+    AT_WORK, Error, Result, Store, begin, calendar, close, insert, launch, manage, profiles,
+    read_mission, read_pass, set_plan, set_status, tag,
 };
 use crate::agent::{latest, waiting};
+use crate::choices::{ProfileDefaults, merge_child_profiles, merge_partial_profiles};
 use crate::model::*;
 use crate::playbook::check;
 use rusqlite::{Connection, params};
+use serde_json::Value;
 
 /// Kind of the passes a parent launches. Their cause is the ID of its attempt.
 const PARENT: &str = "parent";
@@ -208,16 +210,17 @@ pub(super) fn pause(db: &Connection, pass: &str, graceful: bool, now: i64) -> Re
     Ok(())
 }
 
-/// Creates the sub-Mission a new step describes. What the step does not say comes from the parent.
-pub(super) fn add(db: &Connection, parent: &Mission, step: &Edit, now: i64) -> Result<String> {
+/// Creates the sub-Mission a new step describes, merging child scenario defaults, parent profiles, and step overrides.
+pub(super) fn add(
+    db: &Connection,
+    parent: &Mission,
+    step: &Edit,
+    raw_profiles: Option<&Value>,
+    defaults: &ProfileDefaults,
+    now: i64,
+) -> Result<String> {
     let playbook = step.playbook.clone().unwrap_or_else(|| "custom".into());
-    let profiles = step.profiles.clone().unwrap_or_else(|| Profiles {
-        coordinator: parent.profiles.coordinator.clone(),
-        roles: match playbook == parent.playbook {
-            true => parent.profiles.roles.clone(),
-            false => Default::default(),
-        },
-    });
+    let (profiles, choices) = merge_child_profiles(parent, &playbook, raw_profiles, defaults)?;
     check(&playbook, &profiles)?;
     let new = NewMission {
         project: parent.project.clone(),
@@ -226,19 +229,44 @@ pub(super) fn add(db: &Connection, parent: &Mission, step: &Edit, now: i64) -> R
         objective: step.objective.clone().unwrap_or_default(),
         playbook,
         profiles,
+        profile_choices: (!choices.is_empty()).then_some(choices),
         directory: parent.directory.clone(),
         ..Default::default()
     };
     insert(db, &new, now)
 }
 
-pub(super) fn change(db: &Connection, id: &str, edit: &Edit, now: i64) -> Result<()> {
+pub(super) fn change(
+    db: &Connection,
+    id: &str,
+    edit: &Edit,
+    raw_profiles: Option<&Value>,
+    now: i64,
+) -> Result<()> {
     let mission = read_mission(db, id)?;
-    check(
-        edit.playbook.as_ref().unwrap_or(&mission.playbook),
-        edit.profiles.as_ref().unwrap_or(&mission.profiles),
-    )?;
-    manage::apply(db, id, edit, now)
+    let playbook = edit.playbook.as_ref().unwrap_or(&mission.playbook);
+    let current_choices = profiles::read_choices(db, id)?;
+    let (merged_profiles, merged_choices) = match raw_profiles {
+        Some(raw) => {
+            merge_partial_profiles(playbook, &mission.profiles, raw, current_choices.as_ref())?
+        }
+        None => (
+            edit.profiles
+                .clone()
+                .unwrap_or_else(|| mission.profiles.clone()),
+            current_choices,
+        ),
+    };
+    check(playbook, &merged_profiles)?;
+    let next = Edit {
+        profiles: Some(merged_profiles),
+        ..edit.clone()
+    };
+    manage::apply(db, id, &next, now)?;
+    if raw_profiles.is_some() {
+        profiles::save_choices(db, id, merged_choices.as_ref(), true)?;
+    }
+    Ok(())
 }
 
 /// Adds the step that stands for a Mission in the plan of its parent.

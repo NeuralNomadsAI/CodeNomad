@@ -1,8 +1,9 @@
 //! Answers the application for the Missions of this server: the methods and shapes behind every route and view.
 use axum::http::{Method, StatusCode as Status};
 use codenomad_missions::{
-    Edit, Mission, NewMission, Owed, PauseReason, Profiles, Rule, Store, Trigger, check, continue_text, document,
-    listed, session_id,
+    Edit, Execution, Mission, NewMission, Owed, PauseReason, ProfileChoices, Profiles, Rule, Store, Trigger, check,
+    choices_from_partial_json, continue_text, document, listed, merge_partial_profiles, resolve_profiles, session_id,
+    validate_choices,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -10,7 +11,7 @@ use serde_json::{Value, json};
 use super::{
     Record, changes, guide, now, observe,
     stop::{interrupt, send},
-    with,
+    sync_profile, with,
 };
 use crate::{App, Error, error, git::signals, host::log_file, missions::v3_rpc::OpenedWorkspace, worktrees::fence};
 
@@ -28,8 +29,10 @@ struct Create {
     notes: String,
     #[serde(default)]
     template: Option<String>,
+    profiles: Option<Value>,
+    profile_choices: Option<ProfileChoices>,
     #[serde(default)]
-    profiles: Profiles,
+    from_agent: bool,
     #[serde(rename = "sessionID")]
     session: Option<String>,
     #[serde(rename = "parentID")]
@@ -46,7 +49,12 @@ struct Update {
     objective: Option<String>,
     notes: Option<String>,
     template: Option<String>,
-    profiles: Option<Profiles>,
+    profiles: Option<Value>,
+    profile_choices: Option<ProfileChoices>,
+    expected_coordinator: Option<Execution>,
+    expected_resolved_coordinator: Option<Execution>,
+    #[serde(default)]
+    partial_profiles: bool,
     schedules: Option<Vec<Rule>>,
     schedule_enabled: Option<bool>,
 }
@@ -238,7 +246,26 @@ impl Request<'_> {
 
     async fn create(&self, input: Create) -> Reply {
         let playbook = input.template.unwrap_or_else(|| "custom".to_owned());
-        check(&playbook, &input.profiles).map_err(refused)?;
+        let defaults = sync_profile::read_defaults(self.app);
+        let (profiles, profile_choices) = match input.profile_choices {
+            Some(choices) => {
+                validate_choices(&playbook, &choices).map_err(refused)?;
+                (resolve_profiles(&playbook, &defaults, &choices), Some(choices))
+            }
+            None if input.from_agent => {
+                let choices = match input.profiles.as_ref() {
+                    Some(raw) => choices_from_partial_json(&playbook, raw).map_err(refused)?,
+                    None => ProfileChoices::default(),
+                };
+                (resolve_profiles(&playbook, &defaults, &choices), Some(choices))
+            }
+            None if input.profiles.is_none() => {
+                let choices = ProfileChoices::default();
+                (resolve_profiles(&playbook, &defaults, &choices), Some(choices))
+            }
+            None => (parse::<Profiles>(input.profiles.unwrap())?, None),
+        };
+        check(&playbook, &profiles).map_err(refused)?;
         check_conditions(&input.schedules)?;
         if let Some(session) = &input.session {
             let (_, _, record) =
@@ -259,7 +286,8 @@ impl Request<'_> {
             objective: input.objective,
             notes: input.notes,
             playbook,
-            profiles: input.profiles,
+            profiles,
+            profile_choices,
             directory: self.opened.dir.clone(),
             session: input.session,
             calendar: input.schedules,
@@ -288,16 +316,84 @@ impl Request<'_> {
         check_conditions(input.schedules.as_deref().unwrap_or_default())?;
         let seen = self.seen;
         let changed = id.clone();
+        let (current, current_choices, dedicated) = self
+            .with(move |store| {
+                let current = store.at_revision(&changed, seen)?;
+                let choices = store.profile_choices(&changed)?;
+                let dedicated = store.dedicated_session(&changed)?;
+                Ok((current, choices, dedicated))
+            })
+            .await?;
+        let playbook = input.template.clone().unwrap_or_else(|| current.playbook.clone());
+        let had_profile_choices = input.profile_choices.is_some();
+        let (next_profiles, next_choices, profiles_touched) = match (input.profile_choices, input.profiles) {
+            (Some(choices), _) => {
+                validate_choices(&playbook, &choices).map_err(refused)?;
+                let defaults = sync_profile::read_defaults(self.app);
+                let resolved = resolve_profiles(&playbook, &defaults, &choices);
+                if let Some(expected) = &input.expected_resolved_coordinator
+                    && *expected != resolved.coordinator
+                {
+                    return Err((
+                        Status::CONFLICT,
+                        axum::Json(json!({
+                            "error": "Mission defaults changed since the form opened",
+                            "code": "profiles-stale",
+                        })),
+                    ));
+                }
+                (Some(resolved), Some(Some(choices)), true)
+            }
+            (None, Some(raw)) if input.partial_profiles => {
+                let (merged, merged_choices) =
+                    merge_partial_profiles(&playbook, &current.profiles, &raw, current_choices.as_ref())
+                        .map_err(refused)?;
+                (Some(merged), merged_choices.map(Some), true)
+            }
+            (None, Some(raw)) => (Some(parse::<Profiles>(raw)?), Some(None), true),
+            (None, None) => (None, None, false),
+        };
+        check(&playbook, next_profiles.as_ref().unwrap_or(&current.profiles)).map_err(refused)?;
+        let live = if profiles_touched
+            && dedicated
+            && let Some(session) = current.session.as_deref()
+            && let Some(expected) = &input.expected_coordinator
+        {
+            let record = self.session(session).await?;
+            let live = sync_profile::session_selection(&record);
+            if live != *expected {
+                return Err((
+                    Status::CONFLICT,
+                    axum::Json(json!({
+                        "error": "Coordinator session selection changed since the form opened",
+                        "code": "session-selection-stale",
+                    })),
+                ));
+            }
+            Some(live)
+        } else {
+            None
+        };
+        let resolved_coord = next_profiles.as_ref().map(|p| &p.coordinator).unwrap_or(&current.profiles.coordinator);
+        let sync_coordinator = profiles_touched
+            && dedicated
+            && (resolved_coord.is_empty()
+                || match live {
+                    Some(live) => live != *resolved_coord,
+                    None if had_profile_choices => true,
+                    None if input.partial_profiles => *resolved_coord != current.profiles.coordinator,
+                    None => false,
+                });
+        let changed = id.clone();
         self.with(move |store| {
-            let mission = store.mission(&changed)?;
-            let playbook = input.template.as_ref().unwrap_or(&mission.playbook);
-            check(playbook, input.profiles.as_ref().unwrap_or(&mission.profiles))?;
             let edit = Edit {
                 title: input.title,
                 objective: input.objective,
                 notes: input.notes,
                 playbook: input.template,
-                profiles: input.profiles,
+                profiles: next_profiles,
+                profile_choices: next_choices,
+                sync_coordinator,
                 calendar: input.schedules,
                 suspended: input.schedule_enabled.map(|enabled| !enabled),
                 parent,

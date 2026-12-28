@@ -3,6 +3,7 @@ mod calendar;
 mod children;
 mod manage;
 mod plan;
+mod profiles;
 mod rows;
 mod takeover;
 
@@ -79,6 +80,7 @@ impl Store {
         if version(&tx)? == 0 {
             tx.execute_batch(include_str!("schema.sql"))?;
         }
+        profiles::ensure_tables(&tx)?;
         tx.commit()?;
         store.told = store.revisions()?;
         Ok(store)
@@ -116,17 +118,24 @@ impl Store {
         retire: &[String],
         now: i64,
     ) -> Result<i64> {
-        let set = set.iter().map(|step| (step.clone(), None)).collect();
-        self.change_parts(mission, set, retire, now)
+        let set = set.iter().map(|step| (step.clone(), None, None)).collect();
+        self.change_parts_with_defaults(
+            mission,
+            set,
+            retire,
+            &crate::choices::ProfileDefaults::default(),
+            now,
+        )
     }
 
-    /// `change_plan`, where a step done by a sub-Mission can come with what to change in it. A step without the ID of
-    /// its sub-Mission creates it.
-    pub(crate) fn change_parts(
+    /// `change_plan`, where a step done by a sub-Mission can come with what to change in it and a partial profiles
+    /// patch. A step without the ID of its sub-Mission creates it.
+    pub(crate) fn change_parts_with_defaults(
         &mut self,
         mission: &str,
-        set: Vec<(Step, Option<Edit>)>,
+        set: Vec<(Step, Option<Edit>, Option<Value>)>,
         retire: &[String],
+        defaults: &crate::choices::ProfileDefaults,
         now: i64,
     ) -> Result<i64> {
         let tx = self.write()?;
@@ -136,12 +145,15 @@ impl Store {
             plan += 1;
             revise(&tx, mission, key, None, plan, now)?;
         }
-        for (mut step, part) in set {
+        for (mut step, part, raw_profiles) in set {
             plan += 1;
             if let (StepKind::Mission { id }, Some(part)) = (&mut step.kind, &part) {
                 match id.is_empty() {
-                    true => *id = children::add(&tx, &owner, part, now)?,
-                    false => children::change(&tx, id, part, now)?,
+                    true => {
+                        *id =
+                            children::add(&tx, &owner, part, raw_profiles.as_ref(), defaults, now)?
+                    }
+                    false => children::change(&tx, id, part, raw_profiles.as_ref(), now)?,
                 }
             }
             revise(
@@ -583,6 +595,9 @@ fn insert(db: &Connection, new: &NewMission, now: i64) -> Result<String> {
             tag(&Status::Draft)?, now
         ],
     )?;
+    if let Some(choices) = &new.profile_choices {
+        profiles::save_choices(db, &id, Some(choices), false)?;
+    }
     Ok(id)
 }
 
@@ -635,9 +650,9 @@ fn begin(
             |r| r.get(0),
         )
         .optional()?;
-    if planned.flatten().is_none() {
-        return Err(Error::NotFound(format!("Step {step}")));
-    }
+    let spec = planned
+        .flatten()
+        .ok_or_else(|| Error::NotFound(format!("Step {step}")))?;
     let blocked = "SELECT EXISTS (
         SELECT 1 FROM attempt JOIN pass ON pass.id = attempt.pass WHERE pass.mission = ?1 AND (
           (attempt.ended IS NULL AND (attempt.step = ?2 OR attempt.effect = ?3))
@@ -654,7 +669,17 @@ fn begin(
          FROM attempt WHERE pass = ?1 AND step = ?2",
         params![pass, step, open.mission, session, effect, tag(&AttemptState::Running)?, now],
     )?;
-    read_attempt(db, db.last_insert_rowid())
+    let attempt = read_attempt(db, db.last_insert_rowid())?;
+    if let Ok(Step {
+        kind: StepKind::Task { role, .. },
+        ..
+    }) = serde_json::from_str::<Step>(&spec)
+    {
+        let mission = read_mission(db, &open.mission)?;
+        let exec = crate::choices::role_execution(&mission, &role);
+        profiles::save_attempt_profile(db, attempt.id, &exec)?;
+    }
+    Ok(attempt)
 }
 
 fn launch(

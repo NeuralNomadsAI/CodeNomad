@@ -65,7 +65,19 @@ fn project(doc: &Value) -> Value {
     copy(
         doc,
         &mut mission,
-        &["template", "profiles", "schedules", "autonomy", "stopPending", "gracefulPause", "createdAt", "projectCanonical"],
+        &[
+            "template",
+            "profiles",
+            "profileChoices",
+            "coordinatorDedicated",
+            "coordinatorSyncPending",
+            "schedules",
+            "autonomy",
+            "stopPending",
+            "gracefulPause",
+            "createdAt",
+            "projectCanonical",
+        ],
     );
     mission["scheduled"] = json!(!list("schedules").is_empty());
     if !list("schedules").is_empty() {
@@ -84,8 +96,20 @@ fn step(doc: &Value, node: &Value) -> Value {
         node,
         &mut step,
         &[
-            "id", "key", "kind", "title", "role", "status", "verdict", "stage", "round", "blockedBy", "sessionID",
-            "childMissionID", "createdAt", "updatedAt",
+            "id",
+            "key",
+            "kind",
+            "title",
+            "role",
+            "status",
+            "verdict",
+            "stage",
+            "round",
+            "blockedBy",
+            "sessionID",
+            "childMissionID",
+            "createdAt",
+            "updatedAt",
         ],
     );
     step["texts"] = texts([("brief", node["brief"].as_str().map(units))]);
