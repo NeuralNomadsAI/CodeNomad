@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import {createConnection} from 'node:net'
 
 // Rune's mobile inspector replies with one line of JSON-RPC per command.
-async function request(port, method, params) {
+export async function request(port, method, params) {
   const socket = createConnection({host: '127.0.0.1', port, signal: AbortSignal.timeout(40_000)})
   try {
     socket.setEncoding('utf8')
