@@ -61,16 +61,17 @@ export async function exerciseHiddenPreview(port, browser, save, sample = () => 
     }
     await wait('web-preview-close')
     const mark = async stage => {
-      const state = (await outline()).match(/Frames \d+ Hidden \d+ Changes \d+ Choice \d+ Paint \d+/)?.[0]
-      console.log(`[ios-e2e] motion ${stage} ${Date.now()} ${state ?? 'no counter'}`)
-      sample(stage)
+      const state = (await outline()).match(/Frames (\d+) Hidden (\d+) Changes \d+ Choice (\d+) Paint (\d+)/)
       assert(state, `Missing page counters at ${stage}`)
-      return state
+      console.log(`[mobile-preview] motion ${stage} ${Date.now()} ${state[0]}`)
+      sample(stage)
+      const [, frames, hidden, choice, paint] = state.map(Number)
+      return {frames, hidden, choice, paint}
     }
     await delay(800)
-    await mark('visible')
+    const visible = await mark('visible')
     await delay(3000)
-    await mark('visibleEnd')
+    const front = await mark('visibleEnd')
     const initial = await outline()
     const ref = label => {
       const match = initial.match(new RegExp(`"${label}" \\[(e\\d+)\\]`))
@@ -96,7 +97,7 @@ export async function exerciseHiddenPreview(port, browser, save, sample = () => 
     const read = await mark('hiddenEnd')
     await command('select', {ref: ref('Choice'), values: ['b']})
     await delay(850)
-    await mark('choice')
+    const chosen = await mark('choice')
     await command('fill', {ref: ref('Note'), text: 'Field 42'})
     await command('click', {ref: ref('Count')})
     await command('scroll', {deltaY: 210})
@@ -110,7 +111,9 @@ export async function exerciseHiddenPreview(port, browser, save, sample = () => 
     const png = Buffer.from(files[0].data, 'base64')
     assert.equal(png.toString('hex', 0, 8), '89504e470d0a1a0a')
     await save(png)
-    await mark('afterCapture')
+    // Let the final scroll settle before comparing two idle samples.
+    await delay(900)
+    const settled = await mark('afterCapture')
     await delay(3000)
     const painted = await mark('afterIdle')
     assert((await request(port, 'find', {key: 'launcher-browse-card'})).matched, 'Preview took over the screen')
@@ -123,9 +126,14 @@ export async function exerciseHiddenPreview(port, browser, save, sample = () => 
     assert.match(restored, /Wheels: 1\b/)
     assert.match(restored, /Scrolled/)
     await delay(850)
-    await mark('returned')
-    assert.equal(read, idle, 'Reading the hidden preview ran its animation')
-    assert.match(painted, /Hidden 1 .*Choice 2 Paint 1$/, 'Missing frame before returning to the preview')
+    const returned = await mark('returned')
+    assert(front.frames > visible.frames && returned.frames > painted.frames, 'Visible page did not animate')
+    assert.equal(idle.hidden, 1)
+    assert.deepEqual(read, idle, 'Reading the hidden preview ran its animation')
+    assert.equal(chosen.choice, 2, 'The selection did not draw before the next gesture')
+    assert.equal(painted.paint, 1, 'The click did not draw behind the other tab')
+    assert.equal(painted.hidden, 1)
+    assert.deepEqual(painted, settled, 'The hidden preview kept animating after capture')
   } finally {
     site.close()
     site.closeAllConnections()

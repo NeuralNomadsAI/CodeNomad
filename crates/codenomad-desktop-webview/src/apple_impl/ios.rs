@@ -123,7 +123,15 @@ impl PlatformWebView {
         }
         if active {
             let owner = self.parked_parent.borrow().as_ref().and_then(|p| p.load());
-            if let Some(window) = owner.as_deref().and_then(drawing_window) {
+            let drawing = owner.as_deref().and_then(drawing_window).or_else(|| {
+                // The scene may have replaced its window while the tab was parked.
+                let (owner, _) = rune_window()?;
+                let window = drawing_window(&owner)?;
+                self.parked_parent
+                    .replace(Some(objc2::rc::Weak::from_retained(&owner)));
+                Some(window)
+            });
+            if let Some(window) = drawing {
                 // SAFETY: main-thread UIView and a UIWindow in its original scene.
                 let _: () = unsafe { msg_send![&*window, addSubview: &**view] };
                 self.drawing.replace(Some(window));
