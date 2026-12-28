@@ -276,9 +276,12 @@ still switch back to the preview. Android loads the HTML without a base URL in
 and gives it a separate profile where WebView supports multiple profiles.
 Both Apple clients use a nonpersistent `WKWebsiteDataStore`.
 The [viewport measurement](../packages/rune-app/src/files/html_preview/mod.rs)
-applies interface zoom to the origin and size on every client. Native hosts
-then convert to physical pixels using the display scale. At 150% zoom, check
-that the page stays inside the reader and leaves the composer accessible.
+applies interface zoom to the origin and size on every client. Web uses
+that rectangle in CSS pixels. For a native view, the reader calls
+[`Bounds::from_logical`](../crates/codenomad-desktop-webview/src/types.rs)
+with the display scale before handing physical pixels to `set_bounds`.
+At 150% zoom, check that the page stays inside the reader and leaves the
+composer accessible.
 Check a fragment link and an external link, then cover the reader with a
 menu and switch back to source. Only the fragment moves, the menu stays
 accessible and the unsaved text survives.

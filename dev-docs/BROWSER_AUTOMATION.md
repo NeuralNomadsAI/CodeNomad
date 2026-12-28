@@ -338,12 +338,13 @@ selects the content capability for a relay or a TLS pin, including a phone
 connected directly to a pinned server. On activation, [verify the registration](../packages/rune-app/src/preview/sidecar.rs)
 before requesting the server's loopback address (`remote_target`, under
 `/sidecars/<id>/` in preserve mode). [Change the port](../packages/rune-app/src/preview/tests/lifecycle.rs)
-while that request is pending: release the late capability and show only
-the verified endpoint.
+while that request is pending: the old request moves to `draining_proxy_flights`.
+The [poll loop](../packages/rune-app/src/preview/poll.rs) releases any late
+capability. Only the verified endpoint can supply the next page.
 
-For a saved server, [Recent tabs](../packages/rune-app/src/launcher/remote_sidecars.rs)
-and the active remote SideCar refresh the list through the relay five
-seconds after each read. [Settings](../packages/rune-app/src/settings/sidecars/target.rs)
+[Recent tabs and the active remote SideCar](../packages/rune-app/src/launcher/remote_sidecars/refresh.rs)
+refresh the list over the selected connection five seconds after each read.
+[Settings](../packages/rune-app/src/settings/sidecars/target.rs)
 manages the selected server's registrations and refreshes the list on
 resubscription. Each tab binds to its connection for the run
 (`Entry::remote_sidecar`; the tab saves as blank). A confirmed removal
@@ -741,7 +742,7 @@ without parent fallback, and `tabs.close` refuses the primary. Non-gesture popup
 suppressed; desktop SideCars keep allowed site requests in place.
 In a remote project, [macOS](../crates/codenomad-desktop-webview/src/apple_impl/popup.rs)
 and [Linux](../crates/codenomad-desktop-webview/src/linux_impl/signals.rs)
-also load the requested URL in the opener. This applies even to a public page
+also load an allowed window URL in the opener. This applies even to a public page
 loaded directly: the host's `restricted` flag follows the
 [project connection](../packages/rune-app/src/preview/session.rs).
 Test with a filled form: navigating the opener can replace that document.

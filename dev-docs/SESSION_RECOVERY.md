@@ -657,8 +657,10 @@ can restore visible rows while Redo still waits for the boundary.
 [`poll`](../packages/rune-app/src/chat/message_actions/dispatch.rs) keeps
 the receiver on `Empty`: the sender can queue the result and close before
 the next poll. A current response confirming the same boundary restores
-Redo. A failed current boundary read schedules one retry after two seconds
-if no refresh or retry is already due.
+Redo. Without another pending refresh, a stale reply triggers an immediate
+reread and a failed current read schedules one after two seconds. Both
+paths share the [same single retry](../packages/rune-app/src/chat/message_actions/state.rs)
+per refresh.
 
 ## Draft recovery
 

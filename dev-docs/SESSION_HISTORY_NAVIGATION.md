@@ -800,7 +800,7 @@ the replacement position. This is how B ends up at −40 px.
 
 For a position measured from the bottom, `bottom_live_row_offset` looks
 backward for the last measured row. It checks queued prompts first on the
-live page, skipping IDs already in the transcript. A row anchor keeps the
+live page, skipping IDs already among the visible messages. A row anchor keeps the
 gesture aligned when the layout changes; without a measurement, `FromBottom`
 uses the calculated scroll offset. Compare the [wheel and touch cases](../packages/rune-app/src/chat/reader/resume_tests/deferred_sync_gestures.rs)
 when the history update and the gesture arrive in the same frame.
