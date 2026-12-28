@@ -177,9 +177,9 @@ On macOS a hidden web view can still become the window's first responder.
 Detaching it protects the keyboard but suspends `requestAnimationFrame`.
 The [drawing panel](../crates/codenomad-desktop-webview/src/apple_impl/drawing.rs)
 gives WebKit a window while the agent needs frames. Order the transparent,
-nonactivating panel at the floating window level **before** attaching the
-page so AppKit leaves the first field alone. A palette covering the panel
-can stall the frame clock even after the click has arrived. Keep the guest
+nonactivating panel **before** attaching the page so AppKit leaves the first
+field alone. Place it one level above floating windows. A palette raised
+during a gesture can otherwise stop the clock after the click arrives. Keep the guest
 outside the panel's clip and out of the list of accessible windows.
 Wait for a frame before the software snapshot so the
 first capture can include a canvas. Restore the origin before measuring
