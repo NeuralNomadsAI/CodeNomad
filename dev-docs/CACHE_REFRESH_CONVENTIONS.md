@@ -215,7 +215,8 @@ When the stream reopens, the conversation reads its worktree inventory
 follows the session read; if that one fails, the next successful one reads the
 list, once (`packages/rune-app/src/agent/session.rs`).
 
-On the first `connected` after losing OpenCode, the
+On the first [accepted `connected`](../crates/codenomad-client/src/stream/sessions/relay.rs)
+after losing OpenCode, the
 [stream](../crates/codenomad-client/src/stream.rs) allows up to 250 ms
 for `server.connected` so the two signals can share a conversation read.
 An initial subscription skips that wait. A [late hello](../crates/codenomad-client/src/recovery/transport/native_events.rs)

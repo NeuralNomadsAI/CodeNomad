@@ -292,8 +292,10 @@ once more, and the conversation opens at its end if that one is outdated too
 (`packages/rune-app/src/launcher/sessions/bind.rs`).
 To save rows, a conversation bound through history navigation, a move
 or a rebind uses the binding read's proof (`Backend::read_proof`).
-After a disconnect, [installing a fresh page](../packages/rune-app/src/chat/events/sync.rs)
-can renew the proof for its own scope. A [rejected page](../packages/rune-app/src/chat/reader/reconnect_tests.rs)
+After a disconnect, the [reader](../packages/rune-app/src/chat/reader/sync.rs)
+keeps each proof with its page until [dispatch](../packages/rune-app/src/chat/events/sync.rs).
+Only an installed page can renew the reader's proof. A
+[rejected page](../packages/rune-app/src/chat/reader/reconnect_tests.rs)
 leaves no proof for a later one.
 Reopening reads the window around the position; one which
 reaches the latest message is admitted while the answer is still streaming. An
@@ -810,8 +812,9 @@ the replacement position. This is how B ends up at −40 px.
 For a position measured from the bottom, `bottom_live_row_offset` looks
 backward for the last measured row. It checks queued prompts first on the
 live page, skipping IDs already among the visible messages. A row anchor keeps the
-gesture aligned when the layout changes; without a measurement, `FromBottom`
-uses the calculated scroll offset. Compare the [wheel and touch cases](../packages/rune-app/src/chat/reader/resume_tests/deferred_sync_gestures.rs)
+gesture aligned when the layout changes. `FromBottom` uses the full
+distance from the bottom for a measured row and clamps the absolute
+offset for its fallback. Compare the [wheel and touch cases](../packages/rune-app/src/chat/reader/resume_tests/deferred_sync_gestures.rs)
 when the history update and the gesture arrive in the same frame.
 
 If the user chose Edit, follow the [withdrawn text](PROMPT_DELIVERY.md#where-did-the-queued-prompt-go-after-edit)
