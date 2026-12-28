@@ -798,6 +798,13 @@ survives, it chooses `Latest`. The [replay code](../packages/rune-app/src/chat/r
 measures the changed layout and applies the accepted wheel movement from
 the replacement position. This is how B ends up at −40 px.
 
+For a position measured from the bottom, `bottom_live_row_offset` looks
+backward for the last measured row. It checks queued prompts first on the
+live page, skipping IDs already in the transcript. A row anchor keeps the
+gesture aligned when the layout changes; without a measurement, `FromBottom`
+uses the calculated scroll offset. Compare the [wheel and touch cases](../packages/rune-app/src/chat/reader/resume_tests/deferred_sync_gestures.rs)
+when the history update and the gesture arrive in the same frame.
+
 If the user chose Edit, follow the [withdrawn text](PROMPT_DELIVERY.md#where-did-the-queued-prompt-go-after-edit)
 separately from the reading position.
 
