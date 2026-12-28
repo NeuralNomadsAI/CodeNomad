@@ -298,9 +298,8 @@ fn local_source_row_stays_this_computer_and_opening_remote_folder_keeps_recent_t
                 .into_iter()
                 .filter_map(|(_, node)| {
                     let id = node.author_id()?;
-                    (source_keys.iter().any(|key| key == id)
-                        && node.toggled() == Some(rune::rune_a11y::Toggled::True))
-                    .then(|| id.to_owned())
+                    (source_keys.iter().any(|key| key == id) && crate::test_ui::is_checked(&node))
+                        .then(|| id.to_owned())
                 })
                 .collect()
         };
