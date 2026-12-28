@@ -173,6 +173,10 @@ pub fn decoded_size(image: &rune::Image) -> Option<[u32; 2]> {
     image.size()
 }
 
+pub fn avif_sequences_available() -> bool {
+    rune::avif_sequences_available()
+}
+
 pub fn picture_hover(image: &rune::Image, label: &str, anchor: &str) -> Option<El> {
     let image = picture_pixels(image, label)?.max_w(320.0).max_h(320.0);
     let dark = layout::dark();
