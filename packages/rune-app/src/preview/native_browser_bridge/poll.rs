@@ -21,17 +21,17 @@ pub(in super::super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     let Some(mut bridge) = s.preview.native_browser_bridge.take() else {
         return false;
     };
-    #[cfg(not(mobile))]
+    #[cfg(not(target_os = "ios"))]
     {
-        let wake = s.wake.clone();
         let preview = &mut s.preview;
-        for host in std::iter::once(&mut preview.platform)
-            .chain(preview.detached.iter_mut().map(|d| &mut d.platform))
-            .chain(preview.parked.iter_mut().map(|(_, host)| host))
-        {
-            #[cfg(any(target_os = "windows", target_os = "linux"))]
+        let hosts = std::iter::once(&mut preview.platform);
+        #[cfg(not(mobile))]
+        let hosts = hosts.chain(preview.detached.iter_mut().map(|d| &mut d.platform));
+        for host in hosts.chain(preview.parked.iter_mut().map(|(_, host)| host)) {
+            #[cfg(any(target_os = "windows", target_os = "linux", target_os = "android"))]
             super::frames::sync(host, tx);
-            host.poll_popups(&wake);
+            #[cfg(not(mobile))]
+            host.poll_popups(&s.wake);
         }
     }
     s.preview.parked.set_eviction_suspended(true);

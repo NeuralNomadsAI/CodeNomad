@@ -87,7 +87,7 @@ pub extern "system" fn Java_ai_neuralnomads_codenomad_rune_WebViewHost_nativeAtt
         let Some(set_bounds) = jni_method(env, cls_ref, c"setBounds", c"(JIIII)V") else {
             return;
         };
-        let Some(set_visible) = jni_method(env, cls_ref, c"setVisible", c"(JZ)V") else {
+        let Some(set_visible) = jni_method(env, cls_ref, c"setVisible", c"(JZZ)V") else {
             return;
         };
         let Some(go_back) = jni_method(env, cls_ref, c"goBack", c"(J)V") else {

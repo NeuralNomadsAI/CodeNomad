@@ -75,7 +75,7 @@ fn unconfirmed_target(reference: &str) -> String {
     format!("Cannot confirm the pointer target for {reference}; inspect again")
 }
 
-fn is_mutation(function: &str) -> Option<&'static str> {
+pub(super) fn is_mutation(function: &str) -> Option<&'static str> {
     Some(match function {
         "programmatic-click" => "click",
         "option-click" => "option selection",

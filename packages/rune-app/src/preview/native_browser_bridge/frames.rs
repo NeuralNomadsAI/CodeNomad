@@ -1,15 +1,19 @@
 //! A visual command keeps its viewport through completion, including across tab switches.
-use super::{Lease, PageOp, PlatformHost, WebViewError};
+use super::{Lease, PageOp, PlatformHost, WebViewError, native_browser_page::is_mutation};
 
 pub(super) fn prepare(
     host: &PlatformHost,
     lease: &mut Lease,
     op: &PageOp,
 ) -> Result<(), WebViewError> {
-    let input = matches!(
-        op,
-        PageOp::Pointer(_) | PageOp::Wheel(_) | PageOp::Keyboard(_) | PageOp::InsertText { .. }
-    );
+    let input = match op {
+        // A selection can finish without ever dispatching a pointer or a key.
+        PageOp::Call { function, .. } => is_mutation(function).is_some(),
+        _ => matches!(
+            op,
+            PageOp::Pointer(_) | PageOp::Wheel(_) | PageOp::Keyboard(_) | PageOp::InsertText { .. }
+        ),
+    };
     if input
         || matches!(
             op,
@@ -23,7 +27,7 @@ pub(super) fn prepare(
         lease
             .measured_input
             .get_or_insert_with(|| doc.geometry.clone());
-        #[cfg(any(target_os = "windows", target_os = "linux"))]
+        #[cfg(any(target_os = "windows", target_os = "linux", target_os = "android"))]
         {
             doc.frames.set(doc.frames.get().request(input));
             if !doc.visible
@@ -36,10 +40,10 @@ pub(super) fn prepare(
     Ok(())
 }
 
-#[cfg(any(target_os = "windows", target_os = "linux"))]
+#[cfg(any(target_os = "windows", target_os = "linux", target_os = "android"))]
 pub(super) use clock::{Demand, sync};
 
-#[cfg(any(target_os = "windows", target_os = "linux"))]
+#[cfg(any(target_os = "windows", target_os = "linux", target_os = "android"))]
 mod clock {
     use super::PlatformHost;
     use std::time::{Duration, Instant};
@@ -66,7 +70,7 @@ mod clock {
 
         fn after_command(self, now: Instant) -> Self {
             match self {
-                // Both WebView2 and GTK can acknowledge a wheel before the first scroll frame.
+                // Input can be acknowledged before the page draws its first changed frame.
                 Self::Input => Self::Settling(now + Duration::from_millis(500)),
                 Self::Settling(until) if until > now => self,
                 _ => Self::Idle,

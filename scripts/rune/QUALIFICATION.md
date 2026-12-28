@@ -40,6 +40,8 @@ Dans la conversation `ses_short`, [le parcours du simulateur](ios-sim-e2e.mjs) o
 
 Sur l’émulateur Android, jumeler le client avec le serveur privé dont `syntheticOpenCode` utilise `preview: true`, puis ouvrir `ses_short`. Passer à [`exerciseHiddenPreview`](mobile-preview.mjs) le port de l’inspecteur, `upstream.browser` et une fonction qui enregistre le PNG. L’inspecteur commande les onglets et vérifie que le champ de l’accueil garde le focus. Les gestes sur la page passent par le serveur et le canal du projet jumelé.
 
+Pour vérifier le repos sur Android, utiliser une page qui dessine dans un `canvas` et affiche son compteur `requestAnimationFrame`. Masquer la page, lire le compteur deux fois, changer une option dont le gestionnaire affiche le choix à l’image suivante et relire après une seconde. Seule la sélection doit faire avancer le compteur. Vérifier la première capture après rechargement : le texte et le dessin doivent appartenir au nouveau document. Refaire le premier clic sur une page ouverte directement derrière l’onglet actif, sans la capturer au préalable.
+
 ## Lecteur HTML sur téléphone
 
 Le [parcours iOS](ios-sim-e2e.mjs) rouvre `offline.html` dans le projet jumelé et utilise l’inspecteur de la seule application d’essai, sur un port local attribué au lancement. Le [scénario commun](mobile-html.mjs) passe du rendu à la source puis revient au rendu. Comparer les [captures du simulateur](../../dev-docs/TEST_CONVENTIONS.md#an-ios-run-ends-before-the-simulator-tests) : le texte « Script ran » doit apparaître dans la page.
