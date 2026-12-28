@@ -2,7 +2,8 @@
 use super::reading_position::{
     assert_same_place, choose, on_kept_page, open, place, pump_until, run,
 };
-use super::{Gates, ux_fixture};
+use super::undone_place::{lose_opencode, native, status};
+use super::{Gates, bounded, ux_fixture};
 use crate::State;
 use rune::Runtime;
 use serde_json::{Value, json};
@@ -24,12 +25,29 @@ pub(super) struct Reply {
     /// Notified for each word sent.
     sent: Arc<tokio::sync::Notify>,
     stopped: Arc<AtomicBool>,
+    /// Words written meanwhile never reach the client.
+    muted: Arc<AtomicBool>,
+    /// A window finds the answer begun and none of its text saved yet.
+    unsaved: Arc<AtomicBool>,
+    /// Nor does the message tail hold any of it.
+    untold: Arc<AtomicBool>,
 }
 
 impl Reply {
+    /// As a window of the history gives it.
     pub(super) fn row(&self, session: &str) -> Option<Value> {
+        self.row_without(session, &self.unsaved)
+    }
+
+    /// As the message tail gives it.
+    pub(super) fn tail_row(&self, session: &str) -> Option<Value> {
+        self.row_without(session, &self.untold)
+    }
+
+    fn row_without(&self, session: &str, hidden: &AtomicBool) -> Option<Value> {
         let text = self.text.lock().unwrap();
         let (_, text) = text.as_ref().filter(|(of, _)| *of == session)?;
+        let text = if hidden.load(SeqCst) { "" } else { text };
         Some(json!({
             "id": ROW,
             "type": "assistant",
@@ -55,27 +73,17 @@ impl Reply {
 
     /// A word every 40 ms, under the delays the reader waits for a quiet moment.
     pub(super) fn write(&self, session: &'static str, frames: codenomad_client::Sender<Value>) {
-        *self.text.lock().unwrap() = Some((session, "w0 ".into()));
+        // What no window holds yet is sent from its first word.
+        let held = if self.unsaved.load(SeqCst) { "" } else { "w0 " };
+        *self.text.lock().unwrap() = Some((session, held.into()));
         let reply = self.clone();
         crate::platform::spawn(async move {
-            for n in 1.. {
-                if reply.stopped.load(SeqCst) {
-                    break;
-                }
-                let word = format!("w{n} ");
-                reply
-                    .text
-                    .lock()
-                    .unwrap()
-                    .as_mut()
-                    .unwrap()
-                    .1
-                    .push_str(&word);
-                let frame = json!({"type": "instance.event", "instanceId": "owned",
-                    "event": {"type": "session.text.delta", "created": 1_700_000_100_000u64,
-                        "data": {"sessionID": session, "assistantMessageID": ROW,
-                            "ordinal": 0, "delta": word}}});
-                if frames.send(frame).await.is_err() {
+            while !reply.stopped.load(SeqCst) {
+                let (frame, muted) = {
+                    let mut text = reply.text.lock().unwrap();
+                    (next_word(&mut text), reply.muted.load(SeqCst))
+                };
+                if !muted && frames.send(frame).await.is_err() {
                     break;
                 }
                 reply.sent.notify_waiters();
@@ -84,11 +92,30 @@ impl Reply {
         });
     }
 
+    /// The stream is heard again: the next word travels between `before` and `after`, all three in
+    /// one write, and the words which follow are sent.
+    fn heard_again(&self, frames: &codenomad_client::Sender<Value>, before: Value, after: Value) {
+        let mut text = self.text.lock().unwrap();
+        let word = next_word(&mut text);
+        frames.try_send(json!([before, word, after])).unwrap();
+        self.muted.store(false, SeqCst);
+    }
     fn written(&self) -> Vec<String> {
         let text = self.text.lock().unwrap();
         let words = text.as_ref().unwrap().1.split_whitespace();
         words.map(str::to_owned).collect()
     }
+}
+
+/// Writes the next word of the answer and returns the frame which carries it.
+fn next_word(text: &mut Option<(&'static str, String)>) -> Value {
+    let (session, text) = text.as_mut().unwrap();
+    let word = format!("w{} ", text.split_whitespace().count());
+    text.push_str(&word);
+    json!({"type": "instance.event", "instanceId": "owned",
+        "event": {"type": "session.text.delta", "created": 1_700_000_100_000u64,
+            "data": {"sessionID": session, "assistantMessageID": ROW,
+                "ordinal": 0, "delta": word}}})
 }
 
 fn shown(s: &State) -> Vec<String> {
@@ -172,4 +199,109 @@ fn a_kept_older_page_whose_read_reaches_the_end_goes_live() {
         assert!(!rt.state.history_detached, "still taken for an older page");
         assert_same_place(&rt, &left);
     });
+}
+
+/// How the client came to miss words of an answer being written.
+#[derive(Clone, Copy)]
+enum Missed {
+    /// OpenCode was lost, and a word arrives before the read which follows its return.
+    Cut,
+    /// Its hello comes after that read, with words lost in between.
+    LateHello,
+    /// The server says frames were dropped.
+    Resync,
+}
+
+/// The missed words are on screen while the answer is still written, though no window ever holds
+/// them: each signal has one read, which does not wait for the stream to pause.
+fn missed_words_are_read(missed: Missed) {
+    crate::platform::block_on(async {
+        let gates = Gates::default();
+        let (backend, _server, frames) = ux_fixture(gates.clone()).await;
+        backend.attest_server().await.unwrap();
+        let mut rt = open(&backend, None);
+        let start = Instant::now();
+        run(&mut rt, start, 1000, 0.0).await;
+        let (reply, muted) = (&gates.reply, &gates.reply.muted);
+        // The answer is built on screen from live words alone, as one begun there.
+        reply.unsaved.store(true, SeqCst);
+        reply.untold.store(true, SeqCst);
+        let (release, held) = bounded::<()>(1);
+        *gates.window.lock().unwrap() = Some(held);
+        let asked = Instant::now();
+        rt.update(|s, tx| super::super::choose(s, "ses-rich".into(), tx));
+        // The second request is the conversation's own: it now hears the stream.
+        pump_until(&mut rt, start, "not asked", |_| {
+            gates.count_after("window", asked) > 1
+        })
+        .await;
+        reply.write("ses-rich", frames.clone());
+        run(&mut rt, start, 300, 0.0).await;
+        *gates.window.lock().unwrap() = None;
+        drop(release);
+        pump_until(&mut rt, start, "not opened", |s| !shown(s).is_empty()).await;
+        reply.untold.store(false, SeqCst);
+        run(&mut rt, start, 1000, 0.0).await;
+        let whole = shown(&rt.state);
+        assert_eq!(whole, reply.written()[..whole.len()], "before the cut");
+
+        if !matches!(missed, Missed::Resync) {
+            lose_opencode(&mut rt, start, &frames).await;
+        }
+        let since = Instant::now();
+        muted.store(true, SeqCst);
+        run(&mut rt, start, 500, 0.0).await;
+        if matches!(missed, Missed::LateHello) {
+            let lost = reply.written().len();
+            frames.send(status("connected")).await.unwrap();
+            muted.store(false, SeqCst);
+            // The read leaves without the hello and makes up for the cut; words are lost again.
+            pump_until(&mut rt, start, "the cut was not read", |s| {
+                let screen = shown(s);
+                screen.len() > lost && screen == reply.written()[..screen.len()]
+            })
+            .await;
+            muted.store(true, SeqCst);
+            let lost = reply.written().len() + 5;
+            pump_until(&mut rt, start, "not written", |_| {
+                reply.written().len() > lost
+            })
+            .await;
+        }
+        let before = gates.count_after("window", since);
+        let hello = native("server.connected", json!({}));
+        match missed {
+            // The word between the two arrives before the read can leave.
+            Missed::Cut => reply.heard_again(&frames, status("connected"), hello),
+            Missed::LateHello => frames.send(hello).await.unwrap(),
+            Missed::Resync => {
+                // A text too large to relay says the same as a dropped frame.
+                let data = json!({"sessionID": "ses-rich", "text": "x".repeat(300 * 1024)});
+                frames
+                    .send(native("session.synthetic", data))
+                    .await
+                    .unwrap();
+            }
+        }
+        muted.store(false, SeqCst);
+        run(&mut rt, start, 1000, 0.0).await;
+        let read = gates.count_after("window", since) - before;
+        follows(&mut rt, start, reply).await;
+        assert_eq!(read, 1);
+    });
+}
+
+#[test]
+fn words_missed_in_a_cut_are_read_while_the_answer_is_written() {
+    missed_words_are_read(Missed::Cut);
+}
+
+#[test]
+fn words_missed_before_a_late_hello_are_read_while_the_answer_is_written() {
+    missed_words_are_read(Missed::LateHello);
+}
+
+#[test]
+fn words_missed_in_a_resync_are_read_while_the_answer_is_written() {
+    missed_words_are_read(Missed::Resync);
 }

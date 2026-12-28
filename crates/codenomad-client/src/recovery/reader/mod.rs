@@ -84,6 +84,9 @@ pub(super) struct Reader {
     pub(super) overlap_fence: Option<u64>,
     pub(super) overlap_snapshot: OverlapSnapshot,
     pub(super) streaming_reconcile: bool,
+    /// Stamp of the first read installed since events may have been missed, which also read the
+    /// text no window holds yet; `None` until there is one.
+    pub(super) caught_up: Option<u64>,
     pub(super) inbox: Vec<crate::inbox::QueuedPrompt>,
     pub(super) inbox_dirty: bool,
     pub(super) inbox_supported: bool,
@@ -273,6 +276,7 @@ impl Reader {
             overlap_fence: None,
             overlap_snapshot: OverlapSnapshot::default(),
             streaming_reconcile: false,
+            caught_up: None,
             inbox: Vec::new(),
             inbox_dirty: true,
             inbox_supported: true,
@@ -286,18 +290,31 @@ impl Reader {
         }
     }
 
-    pub(super) fn stream_opened(&mut self, immediate: bool) {
+    /// Events may have been missed: unlike the reconcile of a reply being written, the read now
+    /// owed does not wait for the stream to pause.
+    pub(super) fn read_after(&mut self, delay: Duration) {
+        self.caught_up = None;
+        self.streaming_reconcile = false;
         self.dirty = true;
+        self.quiet = Instant::now() + delay;
+    }
+
+    /// Whether a signal stamped `version` may stand for events no installed read made up for. A read
+    /// which started before the signal was handled, without knowing of it, is not one.
+    pub(super) fn missed_since(&self, version: u64) -> bool {
+        self.caught_up.is_none_or(|read| version > read)
+    }
+
+    pub(super) fn stream_opened(&mut self, immediate: bool) {
+        self.read_after(if immediate {
+            Duration::ZERO
+        } else {
+            Duration::from_millis(100)
+        });
         // Another OpenCode or CodeNomad may answer.
         self.unreadable = false;
         self.unpark();
         self.last_repair_at = None;
-        self.quiet = Instant::now()
-            + if immediate {
-                Duration::ZERO
-            } else {
-                Duration::from_millis(100)
-            };
         self.schedule_inbox_sync(Duration::from_millis(100));
     }
 
@@ -407,6 +424,9 @@ impl Reader {
             // An older page shown before its read still has to be read.
             historical: self.historical && self.anchored.is_none(),
         })
-        .then_some(self.quiet)
+        .then(|| {
+            wire.hello_by()
+                .map_or(self.quiet, |hello| self.quiet.max(hello))
+        })
     }
 }

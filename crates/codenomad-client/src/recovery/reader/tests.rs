@@ -109,7 +109,6 @@ fn decide_sync_admission_distinguishes_quiescent_streaming_and_deferred() {
         wire_history_current: true,
         wire_valid_stamp: true,
         execution_revision_matches: true,
-        rx_empty: true,
         window_fence_current: true,
         cold_boundary_current: true,
     };
@@ -119,15 +118,6 @@ fn decide_sync_admission_distinguishes_quiescent_streaming_and_deferred() {
     assert_eq!(
         decide_sync_admission(SyncAdmissionInput {
             wire_valid_stamp: false,
-            ..base
-        }),
-        SyncAdmission::Streaming
-    );
-
-    // Non-empty rx queue prevents quiescence but still allows live streaming admission.
-    assert_eq!(
-        decide_sync_admission(SyncAdmissionInput {
-            rx_empty: false,
             ..base
         }),
         SyncAdmission::Streaming
@@ -158,7 +148,6 @@ fn decide_sync_admission_distinguishes_quiescent_streaming_and_deferred() {
             historical_target: true,
             page_has_newer: true,
             wire_valid_stamp: false,
-            rx_empty: false,
             ..base
         }),
         SyncAdmission::Quiescent
