@@ -157,6 +157,20 @@ export async function exerciseHiddenPreview(port, browser, save, sample = () => 
     assert.equal(painted.paint, 1, 'The click did not draw behind the other tab')
     assert.equal(painted.hidden, 1)
     assert.deepEqual(painted, settled, 'The hidden preview kept animating after capture')
+    // Let each request and the opposite tab transition overlap. Only the
+    // original document can supply the image, in either callback order.
+    for (const [stage, tab, target] of [
+      ['leaving', 't-tab-1', 'launcher-browse-card'],
+      ['returning', 't-tab-0', 'web-preview-close'],
+    ]) {
+      const [png] = await Promise.all([capture(), delay(75).then(() => tap(tab))])
+      await wait(target)
+      await save(png, stage)
+      const text = await outline()
+      assert.match(text, /Field 42/)
+      assert.match(text, /Clicks: 1\b/)
+      assert.match(text, /Wheels: 1\b/)
+    }
   } finally {
     site.close()
     site.closeAllConnections()

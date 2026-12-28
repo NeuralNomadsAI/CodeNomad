@@ -57,14 +57,20 @@ fn snapshot_after_frame(
     capture: RcBlock<dyn Fn(*mut Image, *mut NSError)>,
 ) {
     let target = Weak::from_retained(view);
-    let window = view.window().map(|w| Weak::from_retained(&w));
+    #[cfg(target_os = "macos")]
+    let panel = view.window().map(|w| Weak::from_retained(&w));
     let ready = RcBlock::new(move |_: *mut AnyObject, _: *mut NSError| {
-        // A document without script support can still supply an image. The
-        // window must be the same and the bridge rechecks the document on reply.
-        if let Some(view) = target.load()
-            && let Some(window) = window.as_ref().and_then(Weak::load)
-            && view.window().is_some_and(|w| std::ptr::eq(&*w, &*window))
-        {
+        // A visible iOS page may have moved into its drawing window in the
+        // meantime. The bridge checks registration and revision on reply.
+        let view = target.load();
+        #[cfg(target_os = "macos")]
+        let view = view.filter(|view| {
+            panel
+                .as_ref()
+                .and_then(Weak::load)
+                .is_some_and(|p| view.window().is_some_and(|w| std::ptr::eq(&*w, &*p)))
+        });
+        if let Some(view) = view {
             // SAFETY: main-thread view. The default rect is the guest's own bounds.
             unsafe {
                 view.takeSnapshotWithConfiguration_completionHandler(config.as_deref(), &capture)
@@ -107,8 +113,6 @@ impl PlatformWebView {
         }
         #[cfg(target_os = "macos")]
         let activation = state.agent_activation.clone();
-        #[cfg(target_os = "ios")]
-        let hidden = state.last_visible == Some(false) && self.popup_sheet.is_none();
         drop(state);
         let view = self
             .webview
@@ -123,13 +127,13 @@ impl PlatformWebView {
         }
         if matches!(op, PageOp::Screenshot) {
             #[cfg(target_os = "ios")]
-            let config = hidden.then(|| {
-                // SAFETY: `mtm` proves main-thread access. No window will present this frame.
-                unsafe {
-                    let config = WKSnapshotConfiguration::new(mtm);
-                    config.setAfterScreenUpdates(false);
-                    config
-                }
+            // Wait for the page's frame, not the current window's presentation:
+            // the person can switch tabs before WebKit delivers the image.
+            // SAFETY: `mtm` proves main-thread access.
+            let config = Some(unsafe {
+                let config = WKSnapshotConfiguration::new(mtm);
+                config.setAfterScreenUpdates(false);
+                config
             });
             #[cfg(target_os = "macos")]
             let config = None;
@@ -144,7 +148,11 @@ impl PlatformWebView {
                     .and_then(screenshot);
                 callback(result.ok_or(WebViewError::RuntimeInitFailed));
             });
-            if self.drawing.borrow().is_some() {
+            #[cfg(target_os = "ios")]
+            let wait_for_frame = view.window().is_some();
+            #[cfg(target_os = "macos")]
+            let wait_for_frame = self.drawing.borrow().is_some();
+            if wait_for_frame {
                 snapshot_after_frame(view, config, capture);
                 return Ok(());
             }
