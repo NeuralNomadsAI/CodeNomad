@@ -37,6 +37,7 @@ Lässt sich ein Worktree nicht öffnen, öffnen Sie seinen Ordner direkt. Lösch
 | Was Sie sehen | Was zu tun ist |
 | --- | --- |
 | **Verbindung fehlgeschlagen · Adresse und Passwort prüfen** | Prüfen Sie Adresse und Passwort des Servers und ob der Server läuft. |
+| **Keine Verbindung zum Server auf diesem Computer · Wählen Sie Datei → Vollständig beenden und öffnen Sie CodeNomad erneut** | Folgen Sie der Meldung. Der nächste Start kann bis zu einer Minute dauern. Erscheint sie wieder, starten Sie den Computer neu. |
 | **Erneut bei CodeNomad anmelden** | Geben Sie Benutzername und Passwort ein und wählen Sie **Anmelden**. Lassen Sie die Seite offen, um Ihre Entwürfe zu behalten. |
 | **Dieses Gerät erneut koppeln** | Siehe [Kopplung](#pairing). |
 | **Instanz getrennt** | Wählen Sie **Tab schließen**, prüfen Sie den Server und öffnen Sie dann den Ordner erneut. |

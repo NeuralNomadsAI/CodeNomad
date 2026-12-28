@@ -2077,6 +2077,7 @@
   "rune.latest": "最新",
   "rune.list_error": "読み込めません · セッションを更新",
   "rune.loading": "読み込み中",
+  "rune.local_server_error": "このコンピューターのサーバーに接続できません · ファイル → 完全に終了 を選び、CodeNomad を開き直してください",
   "rune.no": "いいえ",
   "rune.open_error": "開けません · フォルダーまたはセッションを確認",
   "rune.opencode_installed": "OpenCode {version} はインストール済みです",
