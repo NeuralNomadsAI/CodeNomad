@@ -1,7 +1,7 @@
 //! Linux `WebKitGTK` page automation operations, snapshots, scripts, title, and diagnostics.
-use super::PlatformWebView;
-use crate::{PageOp, ViewKind, WebViewError};
-use gtk::{cairo, gdk, gio, glib};
+use super::{PlatformWebView, X11Host};
+use crate::{Bounds, PageOp, ViewKind, WebViewError};
+use gtk::{cairo, gdk, gio, glib, prelude::*};
 use javascriptcore::ValueExt;
 use webkit2gtk::{
     BackForwardListExt, BackForwardListItemExt, SnapshotOptions, SnapshotRegion, WebViewExt,
@@ -17,7 +17,58 @@ fn screenshot(surface: cairo::Surface) -> Option<String> {
     Some(format!(r#"{{"data":"{data}"}}"#))
 }
 
+impl X11Host {
+    fn move_to(&self, x: i32, y: i32) {
+        // SAFETY: this display owns the realized child. X11 uses physical pixels.
+        unsafe {
+            (self.xlib.XMoveWindow)(self.x11_display.cast(), self.child_window, x, y);
+            (self.xlib.XFlush)(self.x11_display.cast());
+        }
+    }
+
+    pub(super) fn park(&self) {
+        self.move_to(-(Bounds::MAX_EXTENT as i32), 0);
+    }
+}
+
 impl PlatformWebView {
+    pub(crate) fn has_script_dialog(&self) -> bool {
+        // GTK 3 embeds the dialog inside the view, even when unmapped. Use
+        // the live child until WebKitGTK exposes a dialog-closed signal.
+        let mut waiting = false;
+        if let Some(view) = &self.webview {
+            view.forall(|child| waiting |= child.type_().name() == "WebKitScriptDialogImpl");
+        }
+        waiting
+    }
+
+    pub(crate) fn place_script_dialog(&self, pane: Option<Bounds>) {
+        let Some(host) = &self.x11 else { return };
+        if !host.hidden_input.get() {
+            return;
+        }
+        let area = pane.filter(|_| self.has_script_dialog());
+        if host.dialog_clip.replace(area) == area {
+            return;
+        }
+        let window = &host.gtk_window;
+        let Some(area) = area else {
+            host.park();
+            window.shape_combine_region(None);
+            return;
+        };
+        // WebKit can pause on mousedown. Resizing the page here could send
+        // mouseup to another control. Center and clip the existing surface.
+        let scale = window.scale_factor();
+        let w = area.width as i32 / scale;
+        let h = area.height as i32 / scale;
+        let x = (window.allocated_width() - w) / 2;
+        let y = (window.allocated_height() - h) / 2;
+        let clip = cairo::Region::create_rectangle(&cairo::RectangleInt::new(x, y, w, h));
+        window.shape_combine_region(Some(&clip));
+        host.move_to(area.x - x * scale, area.y - y * scale);
+    }
+
     pub(crate) fn page_op(
         &self,
         op: crate::PageOp,

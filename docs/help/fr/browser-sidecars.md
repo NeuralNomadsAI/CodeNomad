@@ -70,6 +70,7 @@ Demandez à un agent de tester votre application, par exemple : « Ouvre http://
 - Les animations d’un aperçu masqué peuvent s’arrêter entre deux actions de l’agent. Gardez l’onglet visible pour les suivre en continu.
 - Sur ordinateur, les fenêtres ouvertes par un site ou un agent sont limitées à huit par conversation. Dans un projet sur un autre serveur, cela vaut aussi pour les sites publics. Sur les pages propres à ce serveur, un site peut ouvrir une fenêtre de connexion, mais l’agent reste sur la page principale. Les SideCars gardent une seule vue.
 - Sur ordinateur, une fenêtre de connexion peut répondre à un aperçu masqué sans interrompre votre saisie. Revenez dans l’aperçu pour la voir si elle est encore ouverte.
+- Sous Windows et Linux, si un site vous demande de confirmer une action de l’agent, revenez dans l’onglet concerné pour répondre dans l’aperçu.
 - Un agent utilise l’aperçu de l’onglet d’où vient votre dernier message. Sinon, il préfère celui que vous avez sous les yeux, puis celui qu’il utilise déjà, puis celui de l’ordinateur qui exécute CodeNomad.
 - Vous pouvez demander une page sur un autre ordinateur ou téléphone, par exemple votre PC pendant que vous écrivez depuis votre téléphone, ou l’inverse. Le projet doit y être ouvert dans CodeNomad. La page s’y ouvre dans l’aperçu de cette conversation, sans changer la conversation affichée.
 

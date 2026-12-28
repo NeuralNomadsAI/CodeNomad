@@ -44,7 +44,9 @@
   }, { passive: false })
   list.onscroll = window.onscroll = record
   const login = document.getElementById("login")
-  if (location.pathname === "/finish") {
+  if (location.pathname === "/confirm") {
+    confirm("Keep this draft?")
+  } else if (location.pathname === "/finish") {
     requestAnimationFrame(() => window.close())
   } else if (location.pathname === "/nested") {
     opener.postMessage("Nested", location.origin)

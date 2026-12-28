@@ -85,6 +85,8 @@ impl EmbeddedHostOwner for PlatformHost {
         self.set_comment_mode(false);
         self.document.visible = false;
         if let Some(view) = &mut self.embedded.view {
+            #[cfg(target_os = "linux")]
+            view.place_script_dialog(None);
             if self.last_geometry == Some(CachedGeometry::Hidden) {
                 return;
             }
@@ -222,7 +224,12 @@ impl PlatformHost {
     }
 
     fn show_site_popup(&mut self, activate: bool) {
-        self.document.visible = self.webview().is_some_and(|view| view.show_popup(activate));
+        self.document.visible = self.webview().is_some_and(|view| {
+            let held = self.document.geometry_held();
+            #[cfg(target_os = "linux")]
+            let held = held && !view.has_script_dialog();
+            !held && view.show_popup(activate)
+        });
     }
 
     fn site_popups(&self) -> impl Iterator<Item = (EmbeddedWebView, Document, Option<bool>)> {
@@ -251,7 +258,7 @@ impl PlatformHost {
             }
             // An unshown child is already live for postMessage and window.close().
             // On return let it appear without taking the person's keyboard.
-            if self.document.visible && !child.document.visible && !child.document.geometry_held() {
+            if self.document.visible && !child.document.visible {
                 child.show_site_popup(false);
             }
             added.extend(child.site_popups());
@@ -405,6 +412,13 @@ impl PlatformHost {
             1.0
         };
         self.sync_geometry_on(&mut view, logical_rect, scale, visible, preset);
+        #[cfg(target_os = "linux")]
+        if !self.document.visible {
+            let pane = logical_rect
+                .filter(|_| visible && self.document.geometry_held())
+                .and_then(|r| Bounds::from_logical(r, scale));
+            view.place_script_dialog(pane);
+        }
         self.embedded.view = Some(view);
     }
 

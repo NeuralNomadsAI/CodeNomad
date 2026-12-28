@@ -125,13 +125,14 @@ fn click(view: &EmbeddedWebView, token: &str, x: f64, y: f64) {
 
 pub(super) fn exercise(parent: ParentWindow, check_focus: impl Fn()) {
     let store = tempfile::tempdir().unwrap();
+    let url = serve();
     let config = CreateConfig {
         parent,
         kind: ViewKind::WebPreview,
         data_store_identifier: StorageIdentity::new("trial-webkit", "webkit-input")
             .identifier("preview"),
         storage_directory: store.path().to_owned(),
-        initial_url: serve(),
+        initial_url: url.clone(),
         initial_mobile: None,
         restricted: false,
         initial_cookies: Vec::new(),
@@ -271,6 +272,26 @@ pub(super) fn exercise(parent: ParentWindow, check_focus: impl Fn()) {
     assert!(!nested.focus_popup());
     check_focus();
     nested.close();
+    #[cfg(target_os = "linux")]
+    {
+        assert!(!view.has_script_dialog());
+        view.set_hidden_rendering(true).unwrap();
+        view.navigate(&format!("{url}confirm")).unwrap();
+        until("confirmation in the hidden view", || {
+            view.has_script_dialog().then_some(())
+        });
+        check_focus();
+        view.place_script_dialog(Some(Bounds {
+            x: 27,
+            y: 33,
+            width: 400,
+            height: 240,
+        }));
+        pump();
+        view.place_script_dialog(None);
+        assert!(view.has_script_dialog());
+        check_focus();
+    }
     view.close();
     popup.close();
     exercise_relayed(parent, check_focus);
