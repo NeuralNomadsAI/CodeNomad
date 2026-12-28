@@ -308,8 +308,19 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let sidecars_supported =
         launcher::saved_server::host(l).is_some_and(|host| host.client.supports("sidecars"));
     let devices = super::device_tabs::devices(s, l);
-    let (phones, server_phones) = devices.split_at(devices.partition_point(|device| device.home));
-    let selected_device = devices.iter().find(|device| {
+    let (phones, raw_server_phones) =
+        devices.split_at(devices.partition_point(|device| device.home));
+    let selected_server = remote.and_then(|selected| {
+        saved_servers.iter().position(|profile| {
+            codenomad_client::settings::servers::same_destination(&selected.profile, profile)
+        })
+    });
+    let server_phones = if selected_server.is_some() && !remote::needs_inline_panel(l) {
+        raw_server_phones
+    } else {
+        &[]
+    };
+    let selected_device = phones.iter().chain(server_phones).find(|device| {
         super::device_tabs::source(l) == device.id && device.home == remote.is_none()
     });
     let browse_folder_label = t("hotkeys.action.browse-folder");
@@ -330,7 +341,9 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
             switch_blocked,
             sidecars_supported,
             saved_servers: &saved_servers,
+            selected_server,
             phones,
+            server_phones,
             selected_device,
             browse_folder_label,
             browse_folder_help: &browse_folder_help,
@@ -344,9 +357,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
             scope: &scope,
             waiting,
             busy,
-            switch_blocked,
             saved_servers: &saved_servers,
-            server_phones,
             selected_device,
             browse_folder_label,
             browse_folder_help: &browse_folder_help,
