@@ -10,7 +10,7 @@ Web uygulamanızı konuşmanın yanında görün, ajanlara test ettirin ve kendi
 
 Masaüstü uygulamasında **Kayan pencere** ve **Konuşmaya yerleştir** aynı sayfayı yeniden yüklemeden taşır. Pencereyi kapattığınızda önizleme de kapanır. Sayfayı yeniden yüklemeden veya önizlemeyi ya da sekmesini kapatmadan önce göndermediğiniz bilgileri kaydedin.
 
-CodeNomad Web en son kullandığınız dört önizlemeyi arka planda açık tutar. Daha eski sayfalar, geri döndüğünüzde yeniden yüklenebilir.
+CodeNomad Web en son kullandığınız dört önizlemeyi arka planda açık tutar. Daha eski sayfalar, geri döndüğünüzde yeniden yüklenebilir. **Geri** ve **İleri** düğmeleri de geçerli sayfayı yeniden yükleyebilir.
 
 ### Bağlantıların nerede açılacağını seçin {#links}
 

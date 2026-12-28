@@ -36,10 +36,14 @@ animation paused. Timers, network requests and the browser's own queues
 remain under browser and site control. Verify that scrolling past a root
 styled `height: 100%` leaves the visible page active.
 
-With more than one live preview, `history.go()` can traverse another frame
-in the browser's joint history. The toolbar uses the selected page's URL
-journal in this case. Visit a link in each preview, return to the first
-and go back: the second page and its form must stay put.
+`history.go()` traverses the browser's joint history. While another preview
+is open the toolbar uses the selected page's URL journal. Even after closing
+the other preview, its visits can still consume a step. [FrameSteps](../packages/rune-app/src/preview/bridge/steps.rs)
+keeps browser traversal for entries uninterrupted by another page's visit.
+Visit a link in each preview, return to the first and go back: the second
+page and its form must stay put. Repeat after closing the second preview:
+one click must still move the first page. With the second page left on its
+initial address, stepping between fragments preserves the first form.
 
 After Back, a new visit can replace the forward branch without changing the
 history length. A reload can leave that same length and keep the branch.

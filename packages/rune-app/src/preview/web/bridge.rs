@@ -1,4 +1,4 @@
-use crate::preview::bridge::{self, FrameScope, Message};
+use crate::preview::bridge::{self, FrameScope, Message, steps::FrameSteps};
 use codenomad_client::runtime::Instant;
 use std::{
     cell::{Cell, RefCell},
@@ -90,7 +90,7 @@ pub(super) struct FrameBridge {
     window: Window,
     scope: Rc<FrameScope>,
     document: Rc<RefCell<bridge::Document>>,
-    history: Rc<RefCell<VecDeque<String>>>,
+    history: Rc<RefCell<FrameSteps>>,
     mode: Rc<Cell<bool>>,
     visible: Rc<Cell<bool>>,
     events: Rc<RefCell<VecDeque<Message>>>,
@@ -111,7 +111,7 @@ impl FrameBridge {
         let mode = Rc::new(Cell::new(false));
         let visible = Rc::new(Cell::new(false));
         let document = Rc::new(RefCell::new(bridge::Document::default()));
-        let history = Rc::new(RefCell::new(VecDeque::<String>::new()));
+        let history = Rc::new(RefCell::new(FrameSteps::default()));
         let message = Closure::new({
             let iframe = iframe.clone();
             let scope = scope.clone();
@@ -172,13 +172,7 @@ impl FrameBridge {
                         {
                             *action = bridge::HistoryAction::SameLengthLoad;
                         }
-                        let mut history = history.borrow_mut();
-                        if !history.contains(key) {
-                            if history.len() == 128 {
-                                history.pop_front();
-                            }
-                            history.push_back(key.clone());
-                        }
+                        history.borrow_mut().record(key, *action);
                     }
                     let mut events = events.borrow_mut();
                     if rotated {
@@ -250,7 +244,7 @@ impl FrameBridge {
     }
 
     pub(super) fn step(&self, entry: &str, forward: bool) -> bool {
-        if !self.history.borrow().iter().any(|key| key == entry) {
+        if !self.history.borrow().can_step(entry) {
             return false;
         }
         post(

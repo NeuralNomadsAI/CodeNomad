@@ -10,7 +10,7 @@ See your web app beside the conversation, let agents test it, and open your own 
 
 On desktop, **Floating window** and **Dock in conversation** move the same page without reloading it. Closing the window closes the preview. Save unsent input before you reload the page or close the preview or its tab.
 
-CodeNomad Web keeps the four most recent previews open in the background. Older pages may reload when you return.
+CodeNomad Web keeps the four most recent previews open in the background. Older pages may reload when you return. **Back** and **Forward** can also reload the current page.
 
 ### Choose where links open {#links}
 

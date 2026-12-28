@@ -10,7 +10,7 @@ Voyez votre application web à côté de la conversation, laissez les agents la 
 
 Sur ordinateur, **Fenêtre flottante** et **Rattacher à la conversation** déplacent la même page sans la recharger. Fermer la fenêtre ferme l’aperçu. Enregistrez vos saisies avant de recharger la page ou de fermer l’aperçu ou son onglet.
 
-CodeNomad Web garde ouverts les quatre aperçus les plus récents en arrière-plan. Les pages plus anciennes peuvent se recharger à votre retour.
+CodeNomad Web garde les quatre derniers aperçus ouverts en arrière-plan. Les pages plus anciennes peuvent se recharger à votre retour. **Retour** et **Suivant** peuvent aussi recharger la page active.
 
 ### Choisir où ouvrir les liens {#links}
 
