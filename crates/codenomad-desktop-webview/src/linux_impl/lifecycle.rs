@@ -1,7 +1,5 @@
 //! Linux X11/GTK host window and `WebKitGTK` lifecycle, geometry, profile, visibility, and teardown.
-use super::{
-    Inner, PlatformWebView, X11Host, popup, pump_glib_nonblocking, signals::connect_signals,
-};
+use super::{Inner, PlatformWebView, X11Host, pump_glib_nonblocking, signals::connect_signals};
 use crate::{
     Bounds, CreateConfig, ParentWindow, ViewKind, Wake, WebViewError, WebViewEvent, extract_origin,
 };
@@ -117,8 +115,14 @@ impl PlatformWebView {
                 &[],
                 &[],
             ));
-            if !config.restricted && config.allowed_path_prefix.is_none() {
-                popup::install_feature_fallback(&webview, &manager);
+            if config.allowed_path_prefix.is_none() {
+                manager.add_script(&UserScript::new(
+                    include_str!("../page_js/tab.js"),
+                    UserContentInjectedFrames::TopFrame,
+                    UserScriptInjectionTime::Start,
+                    &[],
+                    &[],
+                ));
             }
         }
         // Remote previews behave like local ones; only offline documents stay locked down.
@@ -150,14 +154,10 @@ impl PlatformWebView {
         let allowed_sidecar_scope = config
             .allowed_path_prefix
             .and_then(|prefix| initial_origin.clone().map(|origin| (origin, prefix)));
-        let direct = config.kind == ViewKind::WebPreview
-            && !config.restricted
-            && allowed_sidecar_scope.is_none();
 
         let inner = Rc::new(RefCell::new(Inner {
             kind: config.kind,
             restricted: locked,
-            direct,
             disposed: false,
             allow_next_offline_load: false,
             load_failed: false,
@@ -166,6 +166,8 @@ impl PlatformWebView {
             popup_pump: Rc::default(),
             allowed_sidecar_scope,
             current_origin: initial_origin,
+            relay_prefix: None,
+            logical_origin: None,
             pending_initial_url: Some(config.initial_url.clone()),
             cookies_pending: config.initial_cookies.len(),
             last_bounds: None,
@@ -175,7 +177,7 @@ impl PlatformWebView {
             wake,
         }));
 
-        connect_signals(&inner, &web_context, &webview, !config.restricted);
+        connect_signals(&inner, &web_context, &webview);
 
         if config.initial_cookies.is_empty() {
             if let Ok(mut guard) = inner.try_borrow_mut() {
@@ -472,7 +474,6 @@ impl PlatformWebView {
         let inner = Rc::new(RefCell::new(Inner {
             kind: ViewKind::OfflineHtml,
             restricted: true,
-            direct: false,
             disposed: false,
             allow_next_offline_load: true,
             load_failed: false,
@@ -481,6 +482,8 @@ impl PlatformWebView {
             popup_pump: Rc::default(),
             allowed_sidecar_scope: None,
             current_origin: None,
+            relay_prefix: None,
+            logical_origin: None,
             pending_initial_url: None,
             cookies_pending: 0,
             last_bounds: None,
@@ -489,7 +492,7 @@ impl PlatformWebView {
             popups: Vec::new(),
             wake,
         }));
-        connect_signals(&inner, &web_context, &webview, false);
+        connect_signals(&inner, &web_context, &webview);
         webview.load_html(&initial_html, None);
         if let Ok(mut guard) = inner.try_borrow_mut() {
             guard.push_event(WebViewEvent::Ready);

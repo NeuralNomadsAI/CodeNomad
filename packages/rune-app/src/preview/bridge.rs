@@ -192,7 +192,12 @@ impl Site {
     }
 
     /// The origin the relayed content stands for.
-    #[cfg(mobile)]
+    #[cfg(any(
+        target_os = "android",
+        target_os = "ios",
+        target_os = "macos",
+        target_os = "linux"
+    ))]
     pub(super) fn logical_origin(&self) -> &str {
         &self.origin
     }

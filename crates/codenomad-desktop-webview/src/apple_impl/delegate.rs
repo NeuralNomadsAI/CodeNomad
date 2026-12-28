@@ -78,7 +78,9 @@ define_class!(
                     // the UI delegate checks a preview's.
                     !g.disposed
                         && g.kind != ViewKind::OfflineHtml
-                        && (cfg!(target_os = "ios") || g.url_allowed_for_view(&uri))
+                        && (cfg!(target_os = "ios")
+                            || uri.is_empty()
+                            || g.url_allowed_for_view(&uri))
                 });
                 decision_handler.call((if allowed {
                     WKNavigationActionPolicy::Allow
@@ -281,9 +283,12 @@ define_class!(
             }
             #[cfg(target_os = "macos")]
             if let Some(window) = self.popup_window() {
-                window.setTitle(&NSString::from_str(
-                    &url.as_deref().and_then(extract_origin).unwrap_or_default(),
-                ));
+                let fallback = inner_rc
+                    .try_borrow()
+                    .ok()
+                    .map(|g| g.popup_title(url.as_deref()))
+                    .unwrap_or_default();
+                window.setTitle(&NSString::from_str(&fallback));
             }
             let (can_go_back, can_go_forward) = read_history_flags(web_view);
             if let Ok(mut guard) = inner_rc.try_borrow_mut()
@@ -328,13 +333,16 @@ define_class!(
             }
             #[cfg(target_os = "macos")]
             if let Some(window) = self.popup_window() {
+                let fallback = inner_rc
+                    .try_borrow()
+                    .ok()
+                    .map(|g| g.popup_title(url.as_deref()))
+                    .unwrap_or_default();
                 let title = unsafe { web_view.title() }
                     .map(|t| t.to_string())
                     .filter(|t| !t.is_empty())
-                    .or_else(|| url.as_deref().and_then(extract_origin));
-                if let Some(title) = title {
-                    window.setTitle(&NSString::from_str(&title));
-                }
+                    .unwrap_or(fallback);
+                window.setTitle(&NSString::from_str(&title));
             }
         }
 
