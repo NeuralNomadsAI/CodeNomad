@@ -29,12 +29,12 @@ keeps each preview's wrapper, guest and message listener together. Switching
 between two forms must leave both documents loaded. Close one and check
 that only its frames disappear. The wrapper hides the inactive guest;
 the [guest runtime](../packages/server-rs/src/previews/runtime.html)
-keeps it from taking focus and pauses self-scheduling animation loops.
-If the browser delivers a second tick for independent updates, run both
-batches together so callbacks cannot accumulate across ticks. Timers,
-network requests and the browser's own queues remain under browser and site
-control. Verify that scrolling past a root styled `height: 100%` leaves
-the visible page active.
+keeps it from taking focus and pauses the foreground animation. Independent
+updates from a timer or new data use a separate queue. If the browser
+delivers a second tick, run both update batches together and leave the
+animation paused. Timers, network requests and the browser's own queues
+remain under browser and site control. Verify that scrolling past a root
+styled `height: 100%` leaves the visible page active.
 
 With more than one live preview, `history.go()` can traverse another frame
 in the browser's joint history. The toolbar uses the selected page's URL

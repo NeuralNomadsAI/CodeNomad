@@ -76,32 +76,48 @@ if(runeFrame){
       else if(!parked)return Reflect.apply(focus,target,args)
     }})
   }
-  const pending=new Map(),frame=window.requestAnimationFrame.bind(window);
+  const paused=new Map(),updates=new Map(),frame=window.requestAnimationFrame.bind(window);
   let pendingTime,deliveredTime;
-  function deliver(time){
-    deliveredTime=time;
-    for(const [id,callback] of pending){
-      pending.delete(id);
+  function deliver(queue,time){
+    for(const [id,callback] of queue){
+      queue.delete(id);
       try{callback.call(window,time)}catch(error){queueMicrotask(()=>{throw error})}
+    }
+  }
+  function resume(time){
+    if(parked===false){
+      deliver(paused,time);
+      deliver(updates,time)
     }
   }
   window.requestAnimationFrame=new Proxy(window.requestAnimationFrame,{apply(request,owner,args){
     const callback=args[0];
     if(typeof callback!=="function")return Reflect.apply(request,owner,args);
+    // Keep the foreground animation (or a new document's first frame) asleep
+    // even when a timer or incoming data requests a separate update.
+    const foreground=parked===false||(parked===undefined&&!paused.size);
     const id=Reflect.apply(request,owner,[time=>{
-      if(parked===false||time===deliveredTime)return callback.call(window,time);
-      // Pause a self-scheduling loop. If a timer or new data requests another
-      // frame, service both batches on that tick instead of building a backlog.
-      if(!pending.size)pendingTime=time;
-      pending.set(id,callback);
-      if(pendingTime!==time)deliver(time)
+      if(parked===false){
+        if(!paused.size&&!updates.size)return callback.call(window,time);
+        updates.set(id,callback);
+        return resume(time)
+      }
+      if(foreground){paused.set(id,callback);return}
+      if(time===deliveredTime)return callback.call(window,time);
+      if(!updates.size)pendingTime=time;
+      updates.set(id,callback);
+      if(pendingTime!==time){
+        deliveredTime=time;
+        deliver(updates,time)
+      }
     }]);
     return id
   }});
   window.cancelAnimationFrame=new Proxy(window.cancelAnimationFrame,{apply(cancel,owner,args){
-    if(pending.size&&args.length){
+    if((paused.size||updates.size)&&args.length){
       args[0]=args[0]>>>0;
-      pending.delete(args[0])
+      paused.delete(args[0]);
+      updates.delete(args[0])
     }
     return Reflect.apply(cancel,owner,args)
   }});
@@ -117,7 +133,7 @@ if(runeFrame){
       return
     }
     if(inertRoot){inertRoot.inert=false;inertRoot=null}
-    if(pending.size)frame(time=>{if(!parked)deliver(time)});
+    if(paused.size||updates.size)frame(resume);
     if(focus)focus()
   }
   // A nested site without a host can still focus once it is on screen.
