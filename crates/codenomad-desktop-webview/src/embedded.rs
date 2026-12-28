@@ -288,7 +288,12 @@ impl EmbeddedWebView {
     }
 
     /// Run the hidden guest's frame clock without showing it or taking focus.
-    #[cfg(any(target_os = "linux", target_os = "windows", target_os = "android"))]
+    #[cfg(any(
+        target_os = "linux",
+        target_os = "windows",
+        target_os = "android",
+        target_os = "macos"
+    ))]
     pub fn set_hidden_rendering(&self, active: bool) -> Result<(), WebViewError> {
         self.inner.set_hidden_rendering(active)
     }

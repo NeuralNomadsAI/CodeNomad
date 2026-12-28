@@ -267,6 +267,8 @@ impl PlatformWebView {
             #[cfg(target_os = "macos")]
             popup_window: None,
             #[cfg(target_os = "macos")]
+            drawing: RefCell::default(),
+            #[cfg(target_os = "macos")]
             parked_parent: RefCell::default(),
             #[cfg(target_os = "ios")]
             parked_parent: RefCell::new(Some(parent)),
@@ -291,6 +293,7 @@ impl PlatformWebView {
 
     #[cfg(target_os = "macos")]
     fn attach_parked(&self, view: &WKWebView) {
+        self.stop_drawing(view);
         if let Some(parent) = self.parked_parent.take().and_then(|p| p.load()) {
             parent.addSubview(view);
         }
@@ -337,6 +340,7 @@ impl PlatformWebView {
         }
         #[cfg(target_os = "macos")]
         let frame = {
+            self.stop_drawing(&webview);
             // SAFETY: `webview` is a live main-thread `WKWebView`.
             let Some(superview) = (unsafe { webview.superview() })
                 .or_else(|| self.parked_parent.borrow().as_ref()?.load())
@@ -488,6 +492,8 @@ impl PlatformWebView {
             }
         }
         if let Some(webview) = &self.webview {
+            #[cfg(target_os = "macos")]
+            self.stop_drawing(webview);
             // SAFETY: detach delegates before closing or removing from superview so no
             // callback fires into dropped state.
             unsafe {

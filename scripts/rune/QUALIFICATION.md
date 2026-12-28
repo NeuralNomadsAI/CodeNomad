@@ -21,6 +21,10 @@ La [sonde native](../../crates/codenomad-desktop-webview/examples/webkit-input/g
 
 Sous X11, WebKitGTK publie le texte sélectionné dans `PRIMARY` avant de le remplacer. La sonde vérifie que le brouillon de l’hôte garde sa sélection de texte, indépendante de la propriété de `PRIMARY` comme dans le composeur de CodeNomad.
 
+Sur Mac et sous X11, la sonde vérifie aussi `painted` dans le titre avant de revenir à l’onglet. Le gestionnaire du clic l’écrit dans `requestAnimationFrame` : chaque clic masqué doit avoir déclenché son rappel.
+
+Sur Mac, demander aussi la première capture d’une page qui dessine un `canvas` à l’image suivante, sans avoir affiché cette page. Vérifier le dessin, puis refaire le clic avec un champ actif dans une autre application qui couvre le centre de l’écran. La frappe et la sélection doivent rester dans ce champ. L’outil d’accessibilité doit toujours lister les mêmes fenêtres.
+
 Pour reproduire un échec de **Exercise native WebKit input behind another tab**, dans une session de test graphique :
 
 ```sh

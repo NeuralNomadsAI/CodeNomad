@@ -28,7 +28,6 @@ pub(in super::super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         #[cfg(not(mobile))]
         let hosts = hosts.chain(preview.detached.iter_mut().map(|d| &mut d.platform));
         for host in hosts.chain(preview.parked.iter_mut().map(|(_, host)| host)) {
-            #[cfg(any(target_os = "windows", target_os = "linux", target_os = "android"))]
             super::frames::sync(host, tx);
             #[cfg(not(mobile))]
             host.poll_popups(&s.wake);

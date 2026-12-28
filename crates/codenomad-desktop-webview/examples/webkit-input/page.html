@@ -25,12 +25,13 @@
     }
     target.onclick = event => {
       if (target !== field) field.focus()
-      state.clicks++
+      const click = ++state.clicks
       state.hover &&= moved === target && target.matches(":hover")
       moved = false
       state.trusted &&= event.isTrusted
       state.focused = document.activeElement === field
       record()
+      requestAnimationFrame(() => { state.painted = click; record() })
     }
   }
   list.addEventListener("wheel", event => {

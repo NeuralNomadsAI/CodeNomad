@@ -113,13 +113,18 @@ impl PlatformWebView {
                     .and_then(screenshot);
                 callback(result.ok_or(WebViewError::RuntimeInitFailed));
             });
+            #[cfg(target_os = "macos")]
+            if self.drawing.borrow().is_some() {
+                super::drawing::snapshot_after_frame(view, capture);
+                return Ok(());
+            }
             // SAFETY: main-thread WKWebView. The default rect is the guest's own bounds.
             unsafe { view.takeSnapshotWithConfiguration_completionHandler(config, &capture) };
             return Ok(());
         }
         // A label or a click handler can focus a field only on mouse-up.
         #[cfg(target_os = "macos")]
-        let callback = if input {
+        let callback = if input && self.drawing.borrow().is_none() {
             self.park_for_input(view);
             crate::webkit_pointer::keep_keyboard(view, callback)
         } else {
