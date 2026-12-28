@@ -15,7 +15,7 @@ use crate::{
     Bounds, ViewKind, Wake, WebViewError, WebViewEvent, extract_origin, sidecar_url_allowed,
     site_url_allowed,
 };
-use gtk::{glib, prelude::GtkWindowExt};
+use gtk::glib;
 use std::{
     cell::{Cell, RefCell},
     collections::VecDeque,
@@ -43,7 +43,7 @@ struct Inner {
     last_bounds: Option<(Bounds, i32, i32)>,
     last_visible: Option<bool>,
     events: VecDeque<WebViewEvent>,
-    popups: Vec<PlatformWebView>,
+    popups: Vec<(PlatformWebView, bool)>,
     wake: Wake,
 }
 
@@ -88,7 +88,7 @@ pub(crate) struct PlatformWebView {
     inner: Rc<RefCell<Inner>>,
     webview: Option<WebView>,
     x11: Option<X11Host>,
-    popup_window: Option<(gtk::Window, Rc<Cell<bool>>)>,
+    popup_window: Option<popup::Window>,
     _web_context: Option<WebContext>,
 }
 
@@ -229,7 +229,7 @@ impl PlatformWebView {
         popup::open_agent_popup(self, url, focus)
     }
 
-    pub(crate) fn take_popups(&self) -> Vec<Self> {
+    pub(crate) fn take_popups(&self) -> Vec<(Self, bool)> {
         self.inner
             .try_borrow_mut()
             .map(|mut g| std::mem::take(&mut g.popups))
@@ -240,12 +240,17 @@ impl PlatformWebView {
         self.inner.try_borrow().map_or(true, |g| g.disposed)
     }
 
-    pub(crate) fn focus_popup(&self) {
-        if let Some((window, destroyed)) = &self.popup_window
-            && !destroyed.get()
-        {
-            window.present();
+    pub(crate) fn show_popup(&self, activate: bool) {
+        if let (Some(popup), Some(view)) = (&self.popup_window, &self.webview) {
+            if let Ok(mut state) = self.inner.try_borrow_mut() {
+                state.last_visible = Some(true);
+            }
+            popup.show(view, activate);
         }
+    }
+
+    pub(crate) fn focus_popup(&self) {
+        self.show_popup(true);
     }
 }
 

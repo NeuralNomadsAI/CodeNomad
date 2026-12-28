@@ -83,6 +83,7 @@ fn test_inner() -> (Rc<RefCell<Inner>>, Rc<Cell<bool>>) {
         initial_cookies: Vec::new(),
         allowed_sidecar_scope: None,
         last_bounds: None,
+        on_screen: false,
         last_visible: None,
         current_origin: None,
         navigation: None,

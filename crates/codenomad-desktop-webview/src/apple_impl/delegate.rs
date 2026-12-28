@@ -38,7 +38,11 @@ use std::{cell::RefCell, rc::Weak};
 
 pub(super) struct DelegateIvars {
     pub(super) inner: Weak<RefCell<Inner>>,
+    #[cfg(target_os = "ios")]
     pub(super) is_popup: bool,
+    // While an unshown child draws, `web_view.window()` is the temporary panel.
+    #[cfg(target_os = "macos")]
+    popup: Option<objc2::rc::Weak<NSWindow>>,
 }
 
 define_class!(
@@ -276,9 +280,7 @@ define_class!(
                 }
             }
             #[cfg(target_os = "macos")]
-            if self.ivars().is_popup
-                && let Some(window) = web_view.window()
-            {
+            if let Some(window) = self.popup_window() {
                 window.setTitle(&NSString::from_str(
                     &url.as_deref().and_then(extract_origin).unwrap_or_default(),
                 ));
@@ -325,9 +327,7 @@ define_class!(
                 }
             }
             #[cfg(target_os = "macos")]
-            if self.ivars().is_popup
-                && let Some(window) = web_view.window()
-            {
+            if let Some(window) = self.popup_window() {
                 let title = unsafe { web_view.title() }
                     .map(|t| t.to_string())
                     .filter(|t| !t.is_empty())
@@ -484,19 +484,14 @@ define_class!(
 
     unsafe impl WKUIDelegate for RuneWebViewDelegate {
         #[unsafe(method(webViewDidClose:))]
-        fn web_view_did_close(&self, web_view: &WKWebView) {
+        fn web_view_did_close(&self, _web_view: &WKWebView) {
             #[cfg(target_os = "macos")]
-            if self.ivars().is_popup
-                && let Some(window) = web_view.window()
-            {
+            if let Some(window) = self.popup_window() {
                 window.close();
             }
             #[cfg(target_os = "ios")]
-            {
-                let _ = web_view;
-                if self.ivars().is_popup {
-                    self.close_popup();
-                }
+            if self.ivars().is_popup {
+                self.close_popup();
             }
         }
 
@@ -577,17 +572,27 @@ define_class!(
 
 impl RuneWebViewDelegate {
     pub(super) fn new(inner: Weak<RefCell<Inner>>, mtm: MainThreadMarker) -> Retained<Self> {
-        Self::with_role(inner, mtm, false)
+        Self::with_role(inner, mtm, Default::default())
+    }
+
+    #[cfg(target_os = "macos")]
+    fn popup_window(&self) -> Option<Retained<NSWindow>> {
+        self.ivars().popup.as_ref()?.load()
     }
 
     pub(super) fn with_role(
         inner: Weak<RefCell<Inner>>,
         mtm: MainThreadMarker,
-        is_popup: bool,
+        #[cfg(target_os = "ios")] is_popup: bool,
+        #[cfg(target_os = "macos")] popup: Option<&NSWindow>,
     ) -> Retained<Self> {
-        let alloc = mtm
-            .alloc::<Self>()
-            .set_ivars(DelegateIvars { inner, is_popup });
+        let alloc = mtm.alloc::<Self>().set_ivars(DelegateIvars {
+            inner,
+            #[cfg(target_os = "ios")]
+            is_popup,
+            #[cfg(target_os = "macos")]
+            popup: popup.map(objc2::rc::Weak::new),
+        });
         // SAFETY: `NSObject::init` on a freshly allocated subclass instance on the main thread.
         unsafe { msg_send![super(alloc), init] }
     }
