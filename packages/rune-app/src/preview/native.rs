@@ -169,7 +169,7 @@ impl PlatformHost {
         view: EmbeddedWebView,
         document: Document,
     ) -> Option<String> {
-        if self.popups.len() >= Self::MAX_POPUPS {
+        if view.popup_closed() || self.popups.len() >= Self::MAX_POPUPS {
             return None;
         }
         let mut popup = Self::default();

@@ -57,11 +57,11 @@ impl Window {
             self.drawing.replace(Some(surface));
         } else if let Some(surface) = self.drawing.take() {
             surface.hide();
-            surface.remove(view);
             if !self.destroyed.get() {
+                surface.remove(view);
                 self.window.add(view);
             }
-            // SAFETY: this temporary GTK container no longer has a child.
+            // SAFETY: this container owns the view only if its popup closed.
             unsafe { surface.destroy() };
         }
     }
@@ -78,12 +78,17 @@ impl Window {
     }
 
     pub(super) fn close(self, view: Option<WebView>) {
-        if let Some(view) = view {
-            self.draw(&view, false);
-            if !self.destroyed.get() {
-                view.stop_loading();
-                view.hide();
-            }
+        let surface = self.drawing.take();
+        if let Some(view) = view
+            && (surface.is_some() || !self.destroyed.get())
+        {
+            view.stop_loading();
+            view.hide();
+        }
+        if let Some(surface) = surface {
+            // SAFETY: window.close() may already have destroyed the empty
+            // top-level. The offscreen container still owns its WebView.
+            unsafe { surface.destroy() };
         }
         if !self.destroyed.get() {
             // SAFETY: this host owns the popup container and its remaining child.
