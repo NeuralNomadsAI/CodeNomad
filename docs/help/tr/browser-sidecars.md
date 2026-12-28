@@ -70,6 +70,7 @@ Bir ajandan uygulamanızı test etmesini isteyin, örneğin: "http://localhost:3
 - Gizli önizlemedeki animasyonlar ajanın işlemleri arasında duraklayabilir. Kesintisiz izlemek için sekmeyi görünür tutun.
 - Masaüstünde sitenin açılır pencereleri ve ajanın açtığı ek sayfalar ayrı pencerelerde gösterilir. Her konuşmada en fazla sekiz pencere açılabilir. Başka bir sunucudaki projede bu herkese açık siteler için de geçerlidir. O sunucunun kendi sayfalarında site oturum açma penceresi açabilir, ancak ajan ana sayfada kalır. SideCar’lar tek görünümde kalır.
 - Masaüstünde açılır pencere, yazmanızı kesintiye uğratmadan gizli önizlemeye yanıt verebilir. Hâlâ açık olan pencereleri görmek için önizlemeye dönün.
+- Windows ve Linux’ta bir site ajanın işlemini onaylamanızı isterse ilgili sekmeye dönüp önizlemede yanıt verin.
 - Ajan, son mesajınızın geldiği sekmenin önizlemesini kullanır. Yoksa önünüzdekini, sonra zaten kullandığını, sonra da CodeNomad'i çalıştıran bilgisayardakini tercih eder.
 - Bir sayfayı başka bir bilgisayarda veya telefonda açtırabilirsiniz; örneğin telefonunuzdan yazarken PC'nizde ya da tam tersi. Proje o cihazda CodeNomad'de açık olmalı. Sayfa orada bu konuşmanın önizlemesinde açılır, ekrandaki konuşma değişmez.
 

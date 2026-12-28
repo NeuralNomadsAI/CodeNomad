@@ -70,6 +70,7 @@ Ask an agent to test your app, for example: "Open http://localhost:3000 and chec
 - Animations in a hidden preview can pause between agent actions. Keep the tab visible to watch them continuously.
 - On desktop, site popups and extra pages opened by an agent get their own windows, up to eight per conversation. In a project on another server, this also holds for public sites. On that server's own pages, a site can open a sign-in window, but the agent stays on the main page. SideCars stay in one view.
 - A popup can reply to a hidden desktop preview without taking the keyboard. Return to the preview to see any window still open.
+- On Windows and Linux, if a site asks you to confirm an agent’s action, return to that tab to answer in the preview.
 - An agent uses the preview of the tab your last message came from. Otherwise it prefers the one in front of you, then the one it already uses, then the one on the computer running CodeNomad.
 - You can ask for a page on another computer or phone, for example your PC while you write from your phone, or the reverse. That device needs the project open in CodeNomad. The page opens in this conversation's preview there, without switching the conversation on screen.
 

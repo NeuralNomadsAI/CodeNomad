@@ -162,6 +162,15 @@ finish the scroll. A capture during that interval keeps the original deadline.
 On return, apply the user's bounds before showing the page. A late reply
 after a press cannot confirm navigation. Inspect the result before retrying.
 
+WebKitGTK displays a script dialog inside the page. JavaScript can pause
+while the bridge is waiting for a press, a release or even handle cleanup.
+On return to the tab, [center and clip the existing surface](../crates/codenomad-desktop-webview/src/linux_impl/dialog.rs)
+to the visible pane until the gesture finishes. A resize between `mousedown`
+and `mouseup` can put a different control under the pointer. Fit long messages
+by shrinking the dialog's scrolling area. Unmap the child before parking it
+again so an edited prompt releases the keyboard, including when a modal
+covers the preview. WebKit delivers the person's answer.
+
 On Android, `View.GONE` can leave a hidden page animating while the activity
 is visible. [WebViewHost](../packages/rune-app/android/src/main/java/ai/neuralnomads/codenomad/rune/WebViewHost.kt)
 pauses the individual preview and resumes it for the same visual commands.
