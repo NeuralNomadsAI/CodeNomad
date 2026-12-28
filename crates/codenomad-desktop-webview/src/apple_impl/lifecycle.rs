@@ -398,6 +398,11 @@ impl PlatformWebView {
         let Some(webview) = self.webview.clone() else {
             return;
         };
+        // The visible preview is polled even while another sheet is being dismissed.
+        #[cfg(target_os = "ios")]
+        if visible {
+            super::ios_popup::show_pending(&self.inner);
+        }
         let should_apply = self
             .inner
             .try_borrow()
@@ -426,10 +431,6 @@ impl PlatformWebView {
         webview.setHidden(!visible);
         if let Ok(mut guard) = self.inner.try_borrow_mut() {
             guard.last_visible = Some(visible);
-        }
-        #[cfg(target_os = "ios")]
-        if visible {
-            super::ios_popup::show_pending(&self.inner);
         }
         #[cfg(target_os = "ios")]
         if !visible {

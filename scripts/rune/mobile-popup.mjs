@@ -13,11 +13,15 @@ document.querySelector('button').onclick = () => {
   statusLine.textContent = child ? 'Waiting' : 'Blocked'
 }
 addEventListener('message', event => {
-  if (event.source === child && event.data === 'Ready') statusLine.textContent = 'Child replied'
+  if (event.source === child) statusLine.textContent = event.data
 })
 </script>`
 const popup = `${head}<title>Account</title><h1>Choose account</h1>
-<script>window.opener.postMessage('Ready', '*')</script>`
+<script>
+const report = () => opener.postMessage(document.hidden ? 'Child waiting' : 'Child visible', '*')
+addEventListener('visibilitychange', report)
+report()
+</script>`
 
 // Run after the preview exercise, with its launcher tab still open.
 export async function exercisePopup(port, browser, capture) {
@@ -38,6 +42,14 @@ export async function exercisePopup(port, browser, capture) {
     assert(tab.id && !tab.loadError, tab.loadError)
     const send = (type, fields) => browser.send({type, tabID: tab.id, ...fields})
     const read = async () => (await send('snapshot')).value.content
+    const waitFor = async expected => {
+      let text = await read()
+      for (let i = 0; i < 20 && !expected.test(text); i++) {
+        await delay(250)
+        text = await read()
+      }
+      return text
+    }
     const initial = await read()
     const ref = label => {
       const match = initial.match(new RegExp(`"${label}" \\[(e\\d+)\\]`))
@@ -47,17 +59,17 @@ export async function exercisePopup(port, browser, capture) {
     await send('fill', {ref: ref('Draft'), text: 'Keep this draft'})
     await tap('t-tab-1', 'launcher-browse-card')
     await send('click', {ref: ref('Connect')})
-    let reply = await read()
-    for (let i = 0; i < 20 && !/Child replied|Blocked/.test(reply); i++) {
-      await delay(250)
-      reply = await read()
-    }
-    console.log(`[ios-e2e] sign-in: ${visits} child requests, ${reply.match(/Child replied|Blocked|Waiting/)?.[0]}`)
+    await waitFor(/Child waiting|Child visible|Blocked/)
     await capture('popup-away')
+    const away = await read()
     await tap('t-tab-0', 'web-preview-close')
     await capture('popup-returned')
-    assert.match(reply, /Child replied/)
-    assert.match(await read(), /Keep this draft/)
+    const returned = await waitFor(/Child visible|Blocked/)
+    const status = text => text.match(/Child waiting|Child visible|Blocked|Waiting/)?.[0]
+    console.log(`[ios-e2e] sign-in: ${visits} child requests, ${status(away)} then ${status(returned)}`)
+    assert.match(away, /Child waiting/)
+    assert.match(returned, /Child visible/)
+    assert.match(returned, /Keep this draft/)
     assert.equal(visits, 1)
   } finally {
     site.close()

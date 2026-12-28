@@ -196,10 +196,20 @@ pub(super) fn present_popup(sheet: &AnyObject) {
         if current.is_some() {
             return;
         }
-        let Some(top) = top_controller() else { return };
+        // The active tab will try again once the current modal has gone away.
+        let Some((window, _)) = find_window(true) else {
+            return;
+        };
+        let root: Option<Retained<AnyObject>> = msg_send![&*window, rootViewController];
+        let Some(root) = root else { return };
+        let modal: Option<Retained<AnyObject>> = msg_send![&*root, presentedViewController];
+        let transition: Option<Retained<AnyObject>> = msg_send![&*root, transitionCoordinator];
+        if modal.is_some() || transition.is_some() {
+            return;
+        }
         // A page may close its window at once, which a running transition ignores.
         let _: () = msg_send![
-            &*top,
+            &*root,
             presentViewController: sheet,
             animated: false,
             completion: None::<&Block<dyn Fn()>>,

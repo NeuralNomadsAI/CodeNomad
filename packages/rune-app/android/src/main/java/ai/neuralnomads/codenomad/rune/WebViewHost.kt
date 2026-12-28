@@ -82,7 +82,9 @@ internal class WebViewHost(
             resumed = true
             for (slot in slots.values) {
                 slot.applyRendering(resumed)
+                slot.popup?.takeIf { it.isShowing }?.view?.onResume()
             }
+            showPendingPopup()
         }
     }
 
@@ -91,6 +93,7 @@ internal class WebViewHost(
             resumed = false
             for (slot in slots.values) {
                 slot.applyRendering(resumed)
+                slot.popup?.view?.onPause()
             }
         }
     }
@@ -278,6 +281,7 @@ internal class WebViewHost(
             if (visible) {
                 view.bringToFront()
                 container.bringToFront()
+                showPendingPopup()
             }
             updateContainer()
         }
@@ -571,6 +575,17 @@ internal class WebViewHost(
         }
     }
 
+    /** A pending sign-in can reply without covering a different tab or dialog. */
+    private fun showPendingPopup() {
+        if (destroyed || !resumed || activity.isFinishing || activity.isDestroyed) return
+        if (slots.values.any { it.popup?.isShowing == true }) return
+        val popup = slots.values.firstNotNullOfOrNull { slot ->
+            slot.popup?.takeIf { slot.view?.visibility == View.VISIBLE }
+        } ?: return
+        popup.show()
+        popup.view.onResume()
+    }
+
     /** A preview page's window, over the application, with its `window.opener`. */
     private fun openPopup(slot: WebViewSlot, resultMsg: Message?): Boolean {
         val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
@@ -580,6 +595,7 @@ internal class WebViewHost(
         val window = PreviewPopup(activity, child, slot.relayPrefix, slot.logicalOrigin) {
             slot.popup = null
             cancelChooser(slot.generation)
+            mainHandler.post { showPendingPopup() }
         }
         child.webViewClient = popupClient(slot, window)
         child.webChromeClient = object : PreviewChrome(slot.generation) {
@@ -598,9 +614,10 @@ internal class WebViewHost(
             }
         }
         slot.popup = window
-        slot.updatePopup(resumed)
         transport.webView = child
         resultMsg.sendToTarget()
+        showPendingPopup()
+        if (!window.isShowing) child.onPause()
         return true
     }
 
