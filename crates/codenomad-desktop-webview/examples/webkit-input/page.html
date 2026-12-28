@@ -49,7 +49,7 @@
     position()
     addEventListener("resize", position)
     let accepted
-    login.onmousedown = () => { accepted = confirm("Keep this draft?") }
+    login.onmousedown = () => { accepted = confirm("Keep this draft?\n".repeat(80)) }
     onmouseup = event => { document.title = `answer:${accepted} release:${event.target.id}` }
     document.title = "Ask"
   } else if (location.pathname === "/finish") {

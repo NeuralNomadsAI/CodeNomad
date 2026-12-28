@@ -93,7 +93,7 @@ struct X11Host {
     child_window: c_ulong,
     gtk_window: gtk::Window,
     hidden_input: Cell<bool>,
-    dialog_clip: Cell<Option<(Bounds, [i32; 3])>>,
+    dialog_clip: RefCell<Option<dialog::Clip>>,
 }
 
 pub(crate) struct PlatformWebView {

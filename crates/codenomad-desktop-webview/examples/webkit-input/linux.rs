@@ -30,19 +30,20 @@ pub(super) fn exercise_dialog(view: &EmbeddedWebView, check_focus: impl Fn()) {
         view.has_script_dialog().then_some(())
     });
     check_focus();
-    let pane = Some(Bounds {
-        x: 27,
-        y: 33,
-        width: 400,
-        height: 240,
-    });
-    view.place_script_dialog(pane);
-    pump();
+    let pane = |width, height| {
+        let area = Bounds::from_logical([27., 33., width, height], 1.).unwrap();
+        view.place_script_dialog(Some(area));
+        pump();
+    };
+    pane(400., 240.);
+    pane(340., 200.);
+    pane(340., 200.);
+    pane(400., 240.);
     view.place_script_dialog(None);
     check_focus();
     assert!(view.has_script_dialog());
     view.set_hidden_rendering(true).unwrap();
-    view.place_script_dialog(pane);
+    pane(400., 240.);
     let ok = until("dialog action", || {
         gtk::Window::list_toplevels()
             .iter()
