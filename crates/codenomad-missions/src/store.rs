@@ -305,6 +305,29 @@ impl Store {
         stop: Option<&str>,
         now: i64,
     ) -> Result<Mission> {
+        self.pause_inner(pass, reason, stop, false, now)
+    }
+
+    /// Pauses an open pass and, when `halt` is set for an immediate pause at work, marks its conversation to be
+    /// interrupted.
+    pub fn pause_and_halt(
+        &mut self,
+        pass: &str,
+        reason: PauseReason,
+        halt: bool,
+        now: i64,
+    ) -> Result<Mission> {
+        self.pause_inner(pass, reason, None, halt, now)
+    }
+
+    fn pause_inner(
+        &mut self,
+        pass: &str,
+        reason: PauseReason,
+        stop: Option<&str>,
+        halt: bool,
+        now: i64,
+    ) -> Result<Mission> {
         let tx = self.write()?;
         let open = read_open_pass(&tx, pass)?;
         let current = read_mission(&tx, &open.mission)?;
@@ -317,8 +340,10 @@ impl Store {
         let mission = if current.status == Status::Running && !resumed || now_only {
             set_status(&tx, &open.mission, Status::Paused, now)?;
             tx.execute(
-                "UPDATE pass SET paused = ?2, paused_at = ?3 WHERE id = ?1",
-                params![pass, tag(&reason)?, now],
+                &format!(
+                    "UPDATE pass SET paused = ?2, paused_at = ?3, halt = ?4 AND {AT_WORK} WHERE id = ?1"
+                ),
+                params![pass, tag(&reason)?, now, halt && reason == PauseReason::User],
             )?;
             if matches!(reason, PauseReason::User | PauseReason::Graceful) {
                 children::pause(&tx, pass, reason == PauseReason::Graceful, now)?;

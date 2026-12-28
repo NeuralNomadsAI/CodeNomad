@@ -52,6 +52,8 @@ struct Fake {
     guide: Mutex<Option<Value>>,
     /// Requests to stop or delete a conversation or a job.
     ended: Mutex<Vec<String>>,
+    /// Fail interrupt and job cancel requests with 503.
+    fail_interrupt: Mutex<bool>,
     /// The tools socket, once OpenCode has listed the tools.
     tools: tokio::sync::Mutex<Option<ToolsSocket>>,
     /// The database this OpenCode writes, for a move.
@@ -144,6 +146,9 @@ async fn opencode(State(fake): State<Arc<Fake>>, request: Request) -> Response {
     // A turn sent with memory disabled removes its entry.
     if path.ends_with("/instructions/entries/codenomad.memory") {
         return Status::NO_CONTENT.into_response();
+    }
+    if (path.ends_with("/interrupt") || path.ends_with("/cancel")) && *fake.fail_interrupt.lock().unwrap() {
+        return Status::SERVICE_UNAVAILABLE.into_response();
     }
     if method == Method::DELETE || path.ends_with("/interrupt") || path.ends_with("/cancel") {
         fake.ended.lock().unwrap().push(format!("{method} {path}"));
@@ -269,6 +274,7 @@ async fn open_code(directory: &Path) -> (Arc<Fake>, std::net::SocketAddr) {
         unlisted: Default::default(),
         guide: Default::default(),
         ended: Default::default(),
+        fail_interrupt: Default::default(),
         tools: Default::default(),
         database: Default::default(),
     });
@@ -914,4 +920,79 @@ async fn the_application_creates_controls_and_deletes_a_mission_of_the_server() 
     assert_eq!((status, &deleted["affectedIDs"]), (Status::OK, &json!([id])), "{deleted}");
     assert_eq!(f.fake.ended.lock().unwrap().last().unwrap(), &format!("DELETE /api/session/{session}"));
     assert_eq!(http(Method::GET, format!("/v3/{id}"), json!({})).await.0, Status::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn a_missed_interrupt_on_pause_or_stop_completes_after_restart() {
+    let mut f = fixture("missions-engine-durable-halt").await;
+    f.engine.store.lock().unwrap().remove(&f.mission, 9).unwrap();
+    let window = f.app.inner.lock().unwrap().workspaces[0].id;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}/api/workspaces/{window}/missions", listener.local_addr().unwrap());
+    let routes = crate::missions::routes().with_state(f.app.clone());
+    tokio::spawn(async move { axum::serve(listener, routes).await.unwrap() });
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    let http = async |method: Method, path: String, body: Value| {
+        let reply = client.request(method, format!("{base}{path}")).json(&body).send().await.unwrap();
+        (reply.status(), reply.json::<Value>().await.unwrap())
+    };
+    let created = http(Method::POST, String::new(), json!({ "objective": "OBJECTIVE", "start": true })).await.1;
+    let id = created["missionID"].as_str().unwrap().to_owned();
+    let session = created["coordinatorSessionId"].as_str().unwrap().to_owned();
+    f.stop("", "");
+    f.tick().await;
+    assert_eq!(f.sends(), 1);
+    let pass = f.engine.store.lock().unwrap().current_pass(&id).unwrap().unwrap().id;
+    let control = async |action: &str, rev: &Value, req: &str| {
+        let body = json!({ "requestId": req, "action": action, "expectedRevision": rev });
+        http(Method::POST, format!("/{id}/control"), body).await
+    };
+    let fake = f.fake.clone();
+    let halts = |engine: &Engine| engine.store.lock().unwrap().halts().unwrap();
+    let ended = || fake.ended.lock().unwrap().clone();
+    let fail = |on| *fake.fail_interrupt.lock().unwrap() = on;
+
+    // Immediate pause succeeds while OpenCode rejects interrupt; restart finishes it once.
+    f.fake.jobs.lock().unwrap().push(json!({ "id": "job_1", "status": "running" }));
+    fail(true);
+    let rev = http(Method::GET, format!("/v3/{id}"), json!({})).await.1["mission"]["revision"].clone();
+    let (status, paused) = control("pause", &rev, "req-pause-1").await;
+    assert_eq!((status, &paused["mission"]["runState"]), (Status::OK, &json!("paused")), "{paused}");
+    assert!(ended().is_empty());
+    assert_eq!(halts(&f.engine), [(pass.clone(), session.clone())]);
+
+    f.engine = Engine::new(reopen(&f.file), CancellationToken::new());
+    fail(false);
+    f.engine.tick(&f.app).await;
+    let interrupt_path = format!("POST /api/session/{session}/interrupt");
+    assert_eq!(ended(), [interrupt_path.clone(), "POST /api/experimental/job/job_1/cancel".into()]);
+    assert!(halts(&f.engine).is_empty());
+    f.engine.tick(&f.app).await;
+    assert_eq!(ended().len(), 2);
+
+    // Resuming before the retry clears the pending halt and sends no stale interrupt.
+    f.fake.jobs.lock().unwrap().clear();
+    let (status, resumed) = control("resume", &paused["mission"]["revision"], "req-resume-1").await;
+    assert_eq!((status, &resumed["mission"]["runState"]), (Status::OK, &json!("running")), "{resumed}");
+    f.tick().await;
+    fail(true);
+    let (status, paused2) = control("pause", &resumed["mission"]["revision"], "req-pause-2").await;
+    assert_eq!((status, halts(&f.engine)), (Status::OK, vec![(pass.clone(), session.clone())]), "{paused2}");
+    fail(false);
+    let (status, resumed2) = control("resume", &paused2["mission"]["revision"], "req-resume-2").await;
+    assert_eq!((status, &resumed2["mission"]["runState"]), (Status::OK, &json!("running")), "{resumed2}");
+    assert!(halts(&f.engine).is_empty());
+    f.engine.tick(&f.app).await;
+    assert_eq!(ended().len(), 2);
+
+    // Stop also persists halt until a restarted engine finishes interrupting.
+    fail(true);
+    let (status, stopped) = control("stop", &resumed2["mission"]["revision"], "req-stop").await;
+    assert_eq!((status, &stopped["mission"]["status"]), (Status::OK, &json!("stopped")), "{stopped}");
+    assert_eq!((ended().len(), halts(&f.engine)), (2, vec![(pass, session)]));
+    f.engine = Engine::new(reopen(&f.file), CancellationToken::new());
+    fail(false);
+    f.engine.tick(&f.app).await;
+    let done = ended();
+    assert_eq!((done.len(), done.last(), halts(&f.engine).is_empty()), (3, Some(&interrupt_path), true));
 }

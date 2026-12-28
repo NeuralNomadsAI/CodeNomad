@@ -1,5 +1,7 @@
 //! What the user does to a Mission from the application, and what the application reads of it.
-use super::{Error, Result, Store, calendar, children, close, read_mission, set_status, tag};
+use super::{
+    AT_WORK, Error, Result, Store, calendar, children, close, read_mission, set_status, tag,
+};
 use crate::model::*;
 use crate::turn::session_id;
 use rusqlite::{Connection, OptionalExtension, params};
@@ -167,13 +169,28 @@ impl Store {
 
     /// Stops a Mission for good, whether a pass is open or not.
     pub fn stop(&mut self, mission: &str, now: i64) -> Result<Mission> {
-        match self.current_pass(mission)? {
+        self.stop_and_halt(mission, false, now)
+    }
+
+    /// Stops a Mission for good and, when `halt` is set on an open pass at work, marks its conversation to be
+    /// interrupted.
+    pub fn stop_and_halt(&mut self, mission: &str, halt: bool, now: i64) -> Result<Mission> {
+        let tx = self.write()?;
+        let open = "SELECT id FROM pass WHERE mission = ?1 AND ended IS NULL";
+        let open: Option<String> = tx.query_row(open, [mission], |r| r.get(0)).optional()?;
+        match open {
             Some(pass) => {
-                self.close_pass(&pass.id, PassOutcome::Stopped, "", Status::Stopped, now)?;
+                close(&tx, &pass, PassOutcome::Stopped, "", Status::Stopped, now)?;
+                if halt {
+                    let mark = format!("UPDATE pass SET halt = {AT_WORK} WHERE id = ?1");
+                    tx.execute(&mark, [&pass])?;
+                }
             }
-            None => set_status(&self.db, mission, Status::Stopped, now)?,
+            None => set_status(&tx, mission, Status::Stopped, now)?,
         }
-        self.mission(mission)
+        let stopped = read_mission(&tx, mission)?;
+        tx.commit()?;
+        Ok(stopped)
     }
 
     /// The coordinator conversation was deleted. The pass fails, and the next one gets a new conversation.
