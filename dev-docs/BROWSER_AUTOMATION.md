@@ -210,7 +210,10 @@ decides whether to retain the previous selection.
 
 For `type`, the [page engine](../packages/rune-app/src/preview/native_browser_page/input.rs)
 scrolls the target into view, resolves a field, prepares its selection and
-passes that field's handle with the text. [Focus with `preventScroll`](../crates/codenomad-desktop-webview/page/functions.ts)
+passes that field's handle with the text. A label can point to a field
+[outside the visible area](../crates/codenomad-desktop-webview/page/native-programs.test.ts).
+Scroll just enough to reveal the field itself, then
+[focus with `preventScroll`](../crates/codenomad-desktop-webview/page/functions.ts)
 so iOS keeps the adjacent button in view when editing a small field.
 WebView2 uses `Input.insertText`. The [WebKit reader](../crates/codenomad-desktop-webview/page/webkit/read.ts)
 checks the document, live field, focus and editable selection immediately

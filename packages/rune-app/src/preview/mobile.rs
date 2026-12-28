@@ -59,10 +59,10 @@ impl EmbeddedHostOwner for PlatformHost {
     }
 
     fn hide_host(&mut self) {
-        let moving = self.document.visible && self.document.needs_frames();
         self.document.visible = false;
         if let Some(view) = &mut self.embedded.view {
-            if moving {
+            // A failed return to the app window can also detach the drawing view.
+            if self.document.needs_frames() {
                 view.hide_for_rendering();
             } else {
                 view.set_visible(false);

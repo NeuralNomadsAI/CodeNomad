@@ -123,6 +123,7 @@ export const ELEMENT_FUNCTIONS = {
   if (field.matches(":disabled")) throw new Error("codenomad:disabled");
   if (field.readOnly) throw new Error("codenomad:readonly");
   if (field instanceof HTMLInputElement && ${JSON.stringify(NOT_TEXT)}.includes(field.type)) throw new Error("codenomad:not-text");
+  field.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" });
   field.focus({ preventScroll: true });
   const active = field.getRootNode().activeElement;
   const editable = !(field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement);
