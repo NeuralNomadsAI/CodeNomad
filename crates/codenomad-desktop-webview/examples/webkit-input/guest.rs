@@ -5,7 +5,7 @@ use codenomad_desktop_webview::{
 use serde_json::Value;
 use std::{
     io::{BufRead, BufReader, Read, Write},
-    net::TcpListener,
+    net::{TcpListener, TcpStream},
     sync::{Arc, Mutex, mpsc},
     time::{Duration, Instant},
 };
@@ -15,15 +15,22 @@ use super::linux::pump;
 #[cfg(target_os = "macos")]
 use super::macos::pump;
 
+fn connections(server: &TcpListener) -> impl Iterator<Item = TcpStream> {
+    // One unusable socket must not stop either fixture from accepting the next request.
+    server.incoming().flatten().filter(|stream| {
+        stream
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .inspect_err(|err| eprintln!("WebKit fixture: setting the read timeout: {err}"))
+            .is_ok()
+    })
+}
+
 fn serve() -> String {
     let server = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}/", server.local_addr().unwrap());
     std::thread::spawn(move || {
         let body = include_str!("page.html");
-        for mut connection in server.incoming().flatten() {
-            connection
-                .set_read_timeout(Some(Duration::from_secs(2)))
-                .unwrap();
+        for mut connection in connections(&server) {
             if BufReader::new(&connection)
                 .lines()
                 .map_while(Result::ok)
@@ -320,8 +327,7 @@ fn serve_relayed() -> (String, Arc<Mutex<Vec<String>>>) {
     let requests = Arc::new(Mutex::new(Vec::new()));
     let log = Arc::clone(&requests);
     std::thread::spawn(move || {
-        for mut connection in server.incoming().flatten() {
-            let _ = connection.set_read_timeout(Some(Duration::from_secs(2)));
+        for mut connection in connections(&server) {
             let mut reader = BufReader::new(&connection);
             let mut request_line = String::new();
             if reader.read_line(&mut request_line).unwrap_or(0) == 0 {
