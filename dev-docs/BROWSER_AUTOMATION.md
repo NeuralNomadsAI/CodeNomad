@@ -174,9 +174,17 @@ with a `requestAnimationFrame` counter: the counter must stop after input,
 stay still during plain reads, and resume when the user returns.
 
 On macOS a hidden web view can still become the window's first responder.
-Keep it outside the responder chain during hidden input and attach the
-same view on return. With the page visible, type in the composer before
-and after an agent clicks a field, its label and a button that focuses the
+Detaching it protects the keyboard but suspends `requestAnimationFrame`.
+The [drawing panel](../crates/codenomad-desktop-webview/src/apple_impl/drawing.rs)
+gives WebKit a window while the agent needs frames. Order the transparent,
+nonactivating panel **before** attaching the page so AppKit leaves the first
+field alone. Keep the guest outside the panel's clip and out of the list of
+accessible windows. Wait for a frame before the software snapshot so the
+first capture can include a canvas. Restore the origin before measuring
+or reparenting the view.
+
+With the page visible, type in the composer before and after an agent
+clicks a field, its label and a button that focuses the
 field on release. The following keystrokes must still reach the composer.
 On Windows and X11 verify a nested scroll area with and without
 `preventDefault()` before returning to the tab. Check the same document

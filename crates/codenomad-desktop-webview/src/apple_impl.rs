@@ -6,6 +6,8 @@
 //! under `sidecars/shared-v1`.
 mod delegate;
 #[cfg(target_os = "macos")]
+mod drawing;
+#[cfg(target_os = "macos")]
 mod file_panel;
 #[cfg(target_os = "ios")]
 mod ios;
@@ -153,6 +155,8 @@ pub(crate) struct PlatformWebView {
     input_monitor: Option<file_panel::InputMonitor>,
     #[cfg(target_os = "macos")]
     popup_window: Option<Retained<objc2_app_kit::NSWindow>>,
+    #[cfg(target_os = "macos")]
+    drawing: RefCell<Option<drawing::Panel>>,
     parked_parent: RefCell<Option<objc2::rc::Weak<ParentView>>>,
     /// The `UINavigationController` showing a popup.
     #[cfg(target_os = "ios")]

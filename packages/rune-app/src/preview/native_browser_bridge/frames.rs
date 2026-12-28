@@ -27,7 +27,7 @@ pub(super) fn prepare(
         lease
             .measured_input
             .get_or_insert_with(|| doc.geometry.clone());
-        #[cfg(any(target_os = "windows", target_os = "linux", target_os = "android"))]
+        #[cfg(not(target_os = "ios"))]
         {
             doc.frames.set(doc.frames.get().request(input));
             if !doc.visible
@@ -40,10 +40,10 @@ pub(super) fn prepare(
     Ok(())
 }
 
-#[cfg(any(target_os = "windows", target_os = "linux", target_os = "android"))]
+#[cfg(not(target_os = "ios"))]
 pub(super) use clock::{Demand, sync};
 
-#[cfg(any(target_os = "windows", target_os = "linux", target_os = "android"))]
+#[cfg(not(target_os = "ios"))]
 mod clock {
     use super::PlatformHost;
     use std::time::{Duration, Instant};
