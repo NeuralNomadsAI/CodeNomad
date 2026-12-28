@@ -14,7 +14,8 @@ pub(super) fn handle_sync(
     let proof = s
         .reader
         .as_mut()
-        .and_then(|reader| reader.read_proof.take());
+        .and_then(|reader| reader.read_proof.take())
+        .map(|proof| *proof);
     let (page, reader_version, admitted_fence) = match event {
         Event::Sync(page) => (page, None, None),
         Event::ReaderSync { page, version } => (page, Some(version), None),

@@ -96,7 +96,7 @@ pub(crate) struct Reader {
         )>,
     >,
     /// Proves the page being dispatched, whose read followed a lost connection.
-    pub(crate) read_proof: Option<(codenomad_client::backend::HistoryFence, String)>,
+    pub(crate) read_proof: Option<Box<(codenomad_client::backend::HistoryFence, String)>>,
     pub(crate) cached_context_avail: Option<u64>,
     selection_suspended: bool,
     bookmark: Bookmark,
