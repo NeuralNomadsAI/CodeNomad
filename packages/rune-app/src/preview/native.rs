@@ -311,6 +311,14 @@ impl PlatformHost {
             self.document.forget_direct();
         }
         self.document.site = site;
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        if let Some(view) = &mut self.embedded.view {
+            let site = self.document.site.as_ref();
+            view.set_popup_site_origin(
+                site.map(bridge::Site::grant),
+                site.map(bridge::Site::logical_origin),
+            );
+        }
     }
 
     pub(super) fn webview(&self) -> Option<&EmbeddedWebView> {
