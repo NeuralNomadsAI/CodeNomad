@@ -50,7 +50,9 @@ fn message_fields(value: &JsValue) -> Option<serde_json::Value> {
                 "selector": read(&target, "selector", 1024),
             });
         }
-        "codenomad-preview-visit-intent" => {}
+        "codenomad-preview-visit-intent"
+        | "codenomad-preview-pageshow"
+        | "codenomad-preview-pagehide" => {}
         _ => return None,
     }
     Some(result)
@@ -136,12 +138,21 @@ impl FrameBridge {
                 let Some(data) = message_fields(&event.data()) else {
                     return;
                 };
-                if data["type"] == "codenomad-preview-visit-intent"
-                    && data["base"] == scope.base
+                if data["base"] == scope.base
                     && data["documentID"].as_str() == document.borrow().current()
                 {
-                    visit_intent.at.set(Some(Instant::now()));
-                    return;
+                    match data["type"].as_str() {
+                        Some("codenomad-preview-visit-intent") => {
+                            visit_intent.at.set(Some(Instant::now()));
+                            return;
+                        }
+                        Some("codenomad-preview-pageshow" | "codenomad-preview-pagehide") => {
+                            history.borrow_mut().ready =
+                                data["type"] == "codenomad-preview-pageshow";
+                            return;
+                        }
+                        _ => {}
+                    }
                 }
                 if let Some(mut message) = bridge::route(&scope.base, mode.get(), &data)
                     && let Some(id) = data["documentID"].as_str()
@@ -159,6 +170,7 @@ impl FrameBridge {
                                 at.elapsed() < std::time::Duration::from_secs(30)
                             });
                         if rotated {
+                            history.borrow_mut().ready = false;
                             visit_intent.bind(&event);
                             // An inline script can focus a field well before the last image loads.
                             post_visibility(&iframe, &scope, visible.get());
@@ -243,6 +255,10 @@ impl FrameBridge {
 
     pub(super) fn document(&self) -> Option<String> {
         self.document.borrow().current().map(str::to_owned)
+    }
+
+    pub(super) fn document_ready(&self) -> bool {
+        self.history.borrow().ready
     }
 
     pub(super) fn step(&self, entry: &str, forward: bool) -> bool {

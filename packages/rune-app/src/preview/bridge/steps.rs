@@ -13,6 +13,7 @@ pub(crate) struct FrameSteps {
     last_step: u64,
     keys: VecDeque<String>,
     loaded: bool,
+    pub(crate) ready: bool,
 }
 
 impl FrameSteps {

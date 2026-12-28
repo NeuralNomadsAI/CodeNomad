@@ -80,8 +80,8 @@ impl PreviewHost for PlatformHost {
     }
 
     fn close(&mut self) {
-        // SideCars and pages without a bridge can leave unreported browser steps.
-        if self.iframe.is_some() && self.document().is_none() {
+        // A SideCar or a guest closed mid-navigation can leave unreported steps.
+        if self.iframe.is_some() && self.bridge.as_ref().is_none_or(|b| !b.document_ready()) {
             super::bridge::steps::FrameSteps::interrupt();
         }
         self.bridge = None;

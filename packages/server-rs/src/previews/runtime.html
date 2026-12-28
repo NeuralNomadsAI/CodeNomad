@@ -192,6 +192,10 @@ addEventListener("hashchange",()=>notifyLocation("visit"));
 if(runeFrame)notifyLocation("load",performance.getEntriesByType("navigation")[0]?.type==="reload");
 else addEventListener("DOMContentLoaded",()=>notifyLocation("load"),{once:true});
 addEventListener("pageshow",event=>{if(event.persisted)notifyLocation("load")});
+// The first location can be sent while a new document is still loading.
+if(runeFrame)for(const name of ["pageshow","pagehide"]){
+  addEventListener(name,()=>parent.postMessage({type:"codenomad-preview-"+name,base,documentID},"*"))
+}
 let comments=false,last=null;
 // A handler can change the target or navigate after an async save.
 // The incoming document reports a reload independently of this hint.
