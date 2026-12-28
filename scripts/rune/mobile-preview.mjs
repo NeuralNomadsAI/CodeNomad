@@ -1,23 +1,50 @@
 import assert from 'node:assert/strict'
 import {createServer} from 'node:http'
+import {setTimeout as delay} from 'node:timers/promises'
 import {accessibility, request} from './mobile-html.mjs'
 
 const page = `<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Preview exercise</title>
 <style>body{height:3000px;font:20px sans-serif}header{position:fixed;top:10px}input,button{font:inherit}</style>
-<header><input aria-label="Note"><button>Count</button><p>Clicks: 0</p><span></span><div id="position"></div></header>
-<div style="padding-top:440px">Scroll marker</div>
+<header><input aria-label="Note"><button>Count</button><p>Clicks: 0</p><span></span><div id="position"></div>
+<select aria-label="Choice"><option value="a">Ready</option><option value="b">Done</option></select>
+<div id="frames"></div><canvas width="300" height="90"></canvas></header>
+<div style="padding-top:560px">Scroll marker</div>
 <script>
 let clicks=0,wheels=0
+let frames=0,painted=0,selected=0,visibleChanges=0
+const ctx=document.querySelector('canvas').getContext('2d')
+function statusLine(){
+  document.getElementById('frames').textContent='Frames '+frames+' Hidden '+Number(document.hidden)+' Changes '+visibleChanges+' Choice '+selected+' Paint '+painted
+}
+function pulse(){
+  frames++
+  ctx.clearRect(0,0,300,90)
+  for(let i=0;i<30;i++){
+    ctx.fillStyle='hsl('+((frames+10*i)%360)+' 80% 47%)'
+    ctx.fillRect(10*i,24+23*Math.sin(frames*.08+i*.2),9,40)
+  }
+  statusLine()
+  requestAnimationFrame(pulse)
+}
+statusLine()
+requestAnimationFrame(pulse)
+document.addEventListener('visibilitychange',()=>{visibleChanges++;statusLine()})
+document.querySelector('select').onchange=()=>{
+  selected=1
+  statusLine()
+  requestAnimationFrame(()=>{selected=2;statusLine()})
+}
 addEventListener("wheel",()=>document.querySelector("span").textContent="Wheels: "+ ++wheels)
 addEventListener("scroll",()=>document.getElementById("position").textContent=scrollY>0?"Scrolled":"Top")
 document.querySelector("button").onclick=()=>{
   document.querySelector("p").textContent="Clicks: "+ ++clicks
   document.body.style.background="#d1f6da"
+  requestAnimationFrame(()=>{painted++;statusLine()})
 }
 </script>`
 
-export async function exerciseHiddenPreview(port, browser, save) {
+export async function exerciseHiddenPreview(port, browser, save, sample = () => {}) {
   const site = createServer((_, res) => res.writeHead(200, {'content-type': 'text/html'}).end(page))
   const wait = async key => assert((await request(port, 'wait', {key, timeout: 35})).matched, key)
   const tap = key => request(port, 'input', {type: 'tap', key, awaitFrame: true})
@@ -33,6 +60,15 @@ export async function exerciseHiddenPreview(port, browser, save) {
       return value.content
     }
     await wait('web-preview-close')
+    const mark = async stage => {
+      const state = (await outline()).match(/Frames \d+ Hidden \d+ Changes \d+ Choice \d+ Paint \d+/)?.[0]
+      console.log(`[ios-e2e] motion ${stage} ${Date.now()} ${state ?? 'no counter'}`)
+      sample(stage)
+    }
+    await delay(800)
+    await mark('visible')
+    await delay(3000)
+    await mark('visibleEnd')
     const initial = await outline()
     const ref = label => {
       const match = initial.match(new RegExp(`"${label}" \\[(e\\d+)\\]`))
@@ -52,6 +88,13 @@ export async function exerciseHiddenPreview(port, browser, save) {
       assert(nodes.some(n => n.role === 'text-input' && n.value === expected), `Expected ${expected} in ${field}`)
     }
     await type('abc', 'abc')
+    await delay(900)
+    await mark('hidden')
+    await delay(3000)
+    await mark('hiddenEnd')
+    await command('select', {ref: ref('Choice'), values: ['b']})
+    await delay(850)
+    await mark('choice')
     await command('fill', {ref: ref('Note'), text: 'Field 42'})
     await command('click', {ref: ref('Count')})
     await command('scroll', {deltaY: 210})
@@ -59,11 +102,15 @@ export async function exerciseHiddenPreview(port, browser, save) {
     assert.match(hidden, /Field 42/)
     assert.match(hidden, /Clicks: 1\b/)
     assert.match(hidden, /Wheels: 1\b/)
+    await mark('input')
     const {files} = await command('screenshot')
     assert.equal(files?.length, 1)
     const png = Buffer.from(files[0].data, 'base64')
     assert.equal(png.toString('hex', 0, 8), '89504e470d0a1a0a')
     await save(png)
+    await mark('afterCapture')
+    await delay(3000)
+    await mark('afterIdle')
     assert((await request(port, 'find', {key: 'launcher-browse-card'})).matched, 'Preview took over the screen')
     await type('def', 'abcdef')
     await tap('t-tab-0')
@@ -73,6 +120,8 @@ export async function exerciseHiddenPreview(port, browser, save) {
     assert.match(restored, /Clicks: 1\b/)
     assert.match(restored, /Wheels: 1\b/)
     assert.match(restored, /Scrolled/)
+    await delay(850)
+    await mark('returned')
   } finally {
     site.close()
     site.closeAllConnections()
