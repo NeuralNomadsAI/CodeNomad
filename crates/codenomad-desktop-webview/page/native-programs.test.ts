@@ -127,6 +127,25 @@ async function gestures(page: Page) {
 const log = (page: Page) => page.evaluate(() => (window as any).log.splice(0) as string[])
 
 for (const engine of [chromium, webkit]) {
+  domTest(`filling through a label reveals its field within a scroll area on ${engine.name()}`, async page => {
+    await page.setContent(`<section style="height:100px;overflow:auto"><label for="draft">Draft</label>
+      <div style="height:370px"></div><input id="draft"></section>`)
+    const { session } = await gestures(page)
+    const label = (await session.driver.tree()).find(item => item.role === "LabelText")?.node
+    assert.ok(label)
+    const fill = () => performAction(session, { kind: "type", ref: `e${label}`, backendNodeId: label, text: "Saved", clear: true })
+    await page.locator("input").evaluate(field => { field.style.visibility = "hidden" })
+    await assert.rejects(fill(), /cannot take focus/)
+    assert.equal(await page.locator("section").evaluate(section => section.scrollTop), 0)
+    await page.locator("input").evaluate(field => { field.style.visibility = "" })
+    const result = await fill()
+    assert.equal(result.value, "Saved")
+    assert(await page.locator("input").evaluate(field => {
+      const box = field.getBoundingClientRect()
+      return document.elementFromPoint(box.x + 4, box.y + 4) === field
+    }))
+  }, engine)
+
   domTest(`phone gestures on ${engine.name()}: a click runs the control's default action once`, async page => {
     await page.setContent(`<button><span>Save</span></button> <a href="#next">Next</a> <input type="checkbox" aria-label="Agree">
       <label for="news">News</label><input type="checkbox" id="news" aria-label="Mail">

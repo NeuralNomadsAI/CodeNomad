@@ -6,7 +6,7 @@ use objc2::{
     runtime::{AnyObject, NSObject, ProtocolObject},
 };
 use objc2_core_foundation::CGRect;
-use objc2_foundation::{NSError, NSString, NSURL, NSURLRequest};
+use objc2_foundation::{NSDictionary, NSError, NSString, NSURL, NSURLRequest};
 use objc2_web_kit::{
     WKBackForwardList, WKBackForwardListItem, WKContentWorld, WKFrameInfo, WKNavigation,
     WKNavigationDelegate, WKSnapshotConfiguration, WKUIDelegate, WKWebViewConfiguration,
@@ -67,6 +67,17 @@ impl WKWebView {
         pub(super) unsafe fn evaluateJavaScript_inFrame_inContentWorld_completionHandler(
             &self,
             script: &NSString,
+            frame: Option<&WKFrameInfo>,
+            world: &WKContentWorld,
+            completion: Option<&block2::DynBlock<dyn Fn(*mut AnyObject, *mut NSError)>>,
+        );
+
+        #[unsafe(method(callAsyncJavaScript:arguments:inFrame:inContentWorld:completionHandler:))]
+        #[unsafe(method_family = none)]
+        pub(super) unsafe fn callAsyncJavaScript_arguments_inFrame_inContentWorld_completionHandler(
+            &self,
+            body: &NSString,
+            arguments: Option<&NSDictionary<NSString, AnyObject>>,
             frame: Option<&WKFrameInfo>,
             world: &WKContentWorld,
             completion: Option<&block2::DynBlock<dyn Fn(*mut AnyObject, *mut NSError)>>,
@@ -139,6 +150,10 @@ impl WKWebView {
         );
 
         // Inherited from `UIView`.
+        #[unsafe(method(window))]
+        #[unsafe(method_family = none)]
+        pub(super) fn window(&self) -> Option<Retained<AnyObject>>;
+
         #[unsafe(method(setHidden:))]
         #[unsafe(method_family = none)]
         pub(super) fn setHidden(&self, hidden: bool);

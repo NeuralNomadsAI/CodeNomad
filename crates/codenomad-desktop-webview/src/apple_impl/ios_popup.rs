@@ -129,6 +129,7 @@ impl RuneWebViewDelegate {
             inner: state,
             webview: Some(child.clone()),
             _delegate: Some(delegate),
+            drawing: RefCell::default(),
             parked_parent: RefCell::default(),
             popup_sheet: Some(sheet.clone()),
         };

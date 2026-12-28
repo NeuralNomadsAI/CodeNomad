@@ -11,10 +11,30 @@ func load(_ path: String) -> NSBitmapImageRep {
 guard CommandLine.arguments.count == 2 || CommandLine.arguments.count == 3 else { exit(1) }
 let image = load(CommandLine.arguments[1])
 let w = image.pixelsWide, h = image.pixelsHigh
-let preview = CommandLine.arguments.last == "--preview"
+let form = CommandLine.arguments.last == "--form"
+let preview = form || CommandLine.arguments.last == "--preview"
+if form {
+    // The form stays at the top even when the keyboard belongs to another
+    // tab. The green background alone also passes on a scrolled-off form.
+    var field = 0
+    for y in stride(from: 0, to: h / 10, by: 6) {
+        for x in stride(from: 0, to: w, by: 6) {
+            guard let c = image.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { continue }
+            if c.alphaComponent > 0.95 && c.redComponent > 0.94
+                && c.greenComponent > 0.80 && c.greenComponent < 0.94
+                && c.blueComponent > 0.58 && c.blueComponent < 0.76 { field += 1 }
+        }
+    }
+    guard field * 36 > w * h / 200 else {
+        print("Fixed form missing at the top of the hidden preview")
+        exit(1)
+    }
+}
 var green = 0, total = 0
 var low = CGFloat(1), high = CGFloat(0)
-for y in stride(from: h / 10, to: h * 9 / 10, by: 8) {
+// A sign-in page can fit all its controls in the top tenth. Full-screen
+// captures also run the ordinary check that excludes the status bar.
+for y in stride(from: preview ? 0 : h / 10, to: h * 9 / 10, by: 8) {
     for x in stride(from: w / 10, to: w * 9 / 10, by: 8) {
         total += 1
         guard let color = image.colorAt(x: x, y: y)?.usingColorSpace(preview ? .sRGB : .deviceRGB),

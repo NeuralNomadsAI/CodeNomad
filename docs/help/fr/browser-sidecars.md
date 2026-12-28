@@ -67,7 +67,7 @@ Demandez à un agent de tester votre application, par exemple : « Ouvre http://
 - Une pièce jointe vient de l’ordinateur qui exécute OpenCode : jusqu’à 8 fichiers et 5 Mio au total, avec la permission de les lire.
 - Pour garder la page et le formulaire en cours, demandez à l’agent d’afficher l’aperçu sans préciser d’adresse.
 - Vous pouvez continuer à écrire dans un autre onglet pendant que l’agent clique, fait défiler la page ou la capture. Sur Mac, vous pouvez laisser une fenêtre flottante au-dessus de CodeNomad. Si le délai expire, vérifiez la page avant de réessayer : l’action a pu avoir lieu.
-- Les animations d’un aperçu masqué peuvent s’arrêter entre deux actions de l’agent. Gardez l’onglet visible pour les suivre en continu.
+- Les animations d’un aperçu masqué peuvent s’arrêter entre deux actions de l’agent. Gardez l’aperçu visible pour les suivre en continu. Sur téléphone ou tablette, changer d’application peut aussi suspendre l’aperçu.
 - Sur ordinateur, les fenêtres ouvertes par un site ou un agent sont limitées à huit par conversation. Dans un projet sur un autre serveur, cela vaut aussi pour les sites publics. Sur les pages propres à ce serveur, un site peut ouvrir une fenêtre de connexion, mais l’agent reste sur la page principale. Les SideCars gardent une seule vue.
 - Sur ordinateur, une fenêtre de connexion peut répondre à un aperçu masqué sans interrompre votre saisie. Revenez dans l’aperçu pour la voir si elle est encore ouverte.
 - Sous Windows et Linux, si un site vous demande de confirmer une action de l’agent, revenez dans l’onglet concerné pour répondre dans l’aperçu.

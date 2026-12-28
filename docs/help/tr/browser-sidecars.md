@@ -67,7 +67,7 @@ Bir ajandan uygulamanızı test etmesini isteyin, örneğin: "http://localhost:3
 - Eklenen dosyalar OpenCode'u çalıştıran bilgisayardan gelir: en fazla 8 dosya ve toplam 5 MiB; onları okuma izni gerekir.
 - Geçerli sayfayı ve forma yazdıklarınızı korumak için adres vermeden ajandan önizlemeyi göstermesini isteyin.
 - Ajan tıklarken, sayfayı kaydırırken veya ekran görüntüsü alırken başka bir sekmede yazmaya devam edebilirsiniz. Mac’te CodeNomad’ın üzerinde kayan bir pencereyi açık bırakabilirsiniz. Zaman aşımı olursa yeniden denemeden önce sayfayı kontrol edin. İşlem gerçekleşmiş olabilir.
-- Gizli önizlemedeki animasyonlar ajanın işlemleri arasında duraklayabilir. Kesintisiz izlemek için sekmeyi görünür tutun.
+- Gizli önizlemedeki animasyonlar ajanın işlemleri arasında duraklayabilir. Kesintisiz izlemek için önizlemeyi ekranda tutun. Telefonda veya tablette başka bir uygulamaya geçmek de önizlemeyi duraklatabilir.
 - Masaüstünde sitenin açılır pencereleri ve ajanın açtığı ek sayfalar ayrı pencerelerde gösterilir. Her konuşmada en fazla sekiz pencere açılabilir. Başka bir sunucudaki projede bu herkese açık siteler için de geçerlidir. O sunucunun kendi sayfalarında site oturum açma penceresi açabilir, ancak ajan ana sayfada kalır. SideCar’lar tek görünümde kalır.
 - Masaüstünde açılır pencere, yazmanızı kesintiye uğratmadan gizli önizlemeye yanıt verebilir. Hâlâ açık olan pencereleri görmek için önizlemeye dönün.
 - Windows ve Linux’ta bir site ajanın işlemini onaylamanızı isterse ilgili sekmeye dönüp önizlemede yanıt verin.

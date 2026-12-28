@@ -174,8 +174,10 @@ covers the preview. WebKit delivers the person's answer.
 On Android, `View.GONE` can leave a hidden page animating while the activity
 is visible. [WebViewHost](../packages/rune-app/android/src/main/java/ai/neuralnomads/codenomad/rune/WebViewHost.kt)
 pauses the individual preview and resumes it for the same visual commands.
-The view stays `GONE` throughout. On activity resume, restore only the views
-that still need frames. `pauseTimers()` would affect every page in the process.
+The view stays `GONE` throughout. When leaving during a visual command,
+set visibility and rendering together so the page keeps drawing until
+the command finishes. On activity resume, restore only the views that
+still need frames. `pauseTimers()` would affect every page in the process.
 An option selection can trigger a frame without a pointer event. Use
 `native_browser_page::is_mutation` to distinguish it from reading the value.
 Check the [mobile journey](../scripts/rune/QUALIFICATION.md#aperçu-masqué-sur-téléphone)
@@ -219,8 +221,14 @@ Check multiple selection through `ClipData` and a single URI through
 decides whether to retain the previous selection.
 
 For `type`, the [page engine](../packages/rune-app/src/preview/native_browser_page/input.rs)
-resolves a field, prepares its selection and passes that field's handle with
-the text. WebView2 uses `Input.insertText`. The [WebKit reader](../crates/codenomad-desktop-webview/page/webkit/read.ts)
+scrolls the target into view, resolves a field, prepares its selection and
+passes that field's handle with the text. A label can point to a field
+[outside the visible area](../crates/codenomad-desktop-webview/page/native-programs.test.ts).
+[Focus with `preventScroll`](../crates/codenomad-desktop-webview/page/functions.ts)
+so iOS keeps the adjacent button in view when editing a small field.
+Once the field has focus, scroll just enough to reveal it. A hidden or
+inert field must leave its label in view if focus fails.
+WebView2 uses `Input.insertText`. The [WebKit reader](../crates/codenomad-desktop-webview/page/webkit/read.ts)
 checks the document, live field, focus and editable selection immediately
 before insertion or deletion in the field's own document. A focus change must leave
 the other field untouched. AppKit can discard the selection while returning
@@ -249,10 +257,29 @@ to a different conversation.
 On iOS the window compositor can return a transparent image of a hidden layer.
 Keep the window reference when creating the guest. A full-screen controller
 can temporarily remove the app root. Insert the view and convert its bounds
-against the same attached root before the reader records its geometry.
-Detach a hidden guest before input or a document snapshot, then reattach
-that same view just above the app, below any sheet. Keep the viewport and
-the visible field's keyboard focus intact.
+against the same attached root for on-screen placement. Give a new
+preview its [initial size](../packages/rune-app/src/preview/mobile.rs)
+at creation so an edit can precede the first on-screen layout. Rune
+already accounts for the safe area. On the embedded preview's scroll view,
+use `UIScrollViewContentInsetAdjustmentNever`: a second inset can push
+the first button above the viewport when another tab owns the keyboard.
+The sign-in sheet manages its own insets. Hiding the view alone can
+leave its animation running. Detach an idle preview.
+For visual commands,
+the [UIKit host](../crates/codenomad-desktop-webview/src/apple_impl/ios.rs)
+gives that view a hidden, non-interactive window in its original scene.
+WebKit can then draw without taking the keyboard. Leave the window hidden
+so the snapshot comes from the document. Move the guest up to the top
+of the drawing window's safe area if it starts lower. WebKit uses the
+window intersection to reveal a focused field and the keyboard's position
+for fixed content. Keep the drawing window until the app root is attached.
+Move the same view just above the app, below any sheet, and restore its frame.
+If UIKit is replacing the scene, a detached view can still supply a
+software snapshot. Animation needs a live scene. During a tab switch,
+move a pending visual command to the drawing window in the same turn.
+Even for a capture started on screen, wait for the page's frame and set
+`afterScreenUpdates` to false: the original window may stop presenting
+that page before the image arrives.
 The [lease check](../packages/rune-app/src/preview/native_browser_bridge/poll.rs)
 must still match the tab, connection and document when the image arrives.
 Try two pages with different text and switch tabs while capturing one. Check

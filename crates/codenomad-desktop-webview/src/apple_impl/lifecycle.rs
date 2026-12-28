@@ -161,6 +161,14 @@ impl PlatformWebView {
         let delegate = RuneWebViewDelegate::new(Rc::downgrade(&inner), mtm);
         unsafe {
             webview.setHidden(true);
+            #[cfg(target_os = "ios")]
+            if config.kind == ViewKind::WebPreview {
+                // Rune supplies the usable area. Applying the drawing window's
+                // safe area again can scroll the first row above the viewport.
+                let scroll: Retained<objc2::runtime::AnyObject> =
+                    objc2::msg_send![&*webview, scrollView];
+                let _: () = objc2::msg_send![&*scroll, setContentInsetAdjustmentBehavior: 2isize];
+            }
             #[cfg(target_os = "macos")]
             if config.initial_mobile.is_some() {
                 webview
@@ -250,7 +258,6 @@ impl PlatformWebView {
             _delegate: Some(delegate),
             #[cfg(target_os = "macos")]
             popup_window: None,
-            #[cfg(target_os = "macos")]
             drawing: RefCell::default(),
             #[cfg(target_os = "macos")]
             parked_parent: RefCell::default(),
@@ -337,8 +344,7 @@ impl PlatformWebView {
         };
         #[cfg(target_os = "ios")]
         let frame = {
-            let owner = self.parked_parent.borrow().as_ref().and_then(|p| p.load());
-            let frame = super::ios::frame_for_bounds(&webview, owner, bounds, scale)
+            let frame = super::ios::frame_for_bounds(self, &webview, bounds, scale)
                 .ok_or(WebViewError::InvalidWindowHandle)?;
             self.parked_parent.take();
             frame
@@ -379,6 +385,10 @@ impl PlatformWebView {
     }
 
     pub(crate) fn set_visible(&mut self, visible: bool) {
+        self.set_presentation(visible, false);
+    }
+
+    pub(crate) fn set_presentation(&mut self, visible: bool, _rendering: bool) {
         let Some(webview) = self.webview.clone() else {
             return;
         };
@@ -420,6 +430,7 @@ impl PlatformWebView {
         #[cfg(target_os = "ios")]
         if !visible {
             self.dismiss_dialog();
+            let _ = self.set_hidden_rendering(_rendering);
         }
     }
 
@@ -482,7 +493,6 @@ impl PlatformWebView {
             }
         }
         if let Some(webview) = &self.webview {
-            #[cfg(target_os = "macos")]
             self.stop_drawing(webview);
             // SAFETY: detach delegates before closing or removing from superview so no
             // callback fires into dropped state.

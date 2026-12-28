@@ -27,23 +27,18 @@ pub(super) fn prepare(
         lease
             .measured_input
             .get_or_insert_with(|| doc.geometry.clone());
-        #[cfg(not(target_os = "ios"))]
+        doc.frames.set(doc.frames.get().request(input));
+        if !doc.visible
+            && let Some(view) = host.webview()
         {
-            doc.frames.set(doc.frames.get().request(input));
-            if !doc.visible
-                && let Some(view) = host.webview()
-            {
-                view.set_hidden_rendering(true)?;
-            }
+            view.set_hidden_rendering(true)?;
         }
     }
     Ok(())
 }
 
-#[cfg(not(target_os = "ios"))]
 pub(super) use clock::{Demand, sync};
 
-#[cfg(not(target_os = "ios"))]
 mod clock {
     use super::PlatformHost;
     use std::time::{Duration, Instant};

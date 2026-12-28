@@ -67,7 +67,7 @@ Pide a un agente que pruebe tu aplicación, por ejemplo: «Abre http://localhost
 - Un adjunto sale del equipo que ejecuta OpenCode: hasta 8 archivos y 5 MiB en total, con permiso para leerlos.
 - Para conservar la página y el formulario actuales, pide al agente que muestre la vista previa sin indicar una dirección.
 - Puedes seguir escribiendo en otra pestaña mientras el agente hace clic, se desplaza por la página o toma una captura. En Mac, puedes dejar una ventana flotante sobre CodeNomad. Si se agota el tiempo de espera, revisa la página antes de volver a intentarlo: la acción puede haberse realizado.
-- Las animaciones de una vista previa oculta pueden detenerse entre las acciones del agente. Mantén la pestaña visible para verlas sin interrupciones.
+- Las animaciones de una vista previa oculta pueden detenerse entre las acciones del agente. Mantén la vista previa en pantalla para verlas sin interrupciones. En el móvil o la tableta, cambiar de aplicación también puede pausar la vista previa.
 - En el escritorio, las ventanas emergentes de un sitio y las páginas adicionales que abre un agente tienen sus propias ventanas, hasta ocho por conversación. En un proyecto de otro servidor, esto vale también para los sitios públicos. En las páginas propias de ese servidor, un sitio puede abrir una ventana de inicio de sesión, pero el agente permanece en la página principal. Los SideCars mantienen una sola vista.
 - En el escritorio, una ventana emergente puede responder a una vista previa oculta sin interrumpir lo que escribes. Vuelve a la vista previa para ver las ventanas que sigan abiertas.
 - En Windows y Linux, si un sitio te pide que confirmes una acción del agente, vuelve a esa pestaña para responder en la vista previa.

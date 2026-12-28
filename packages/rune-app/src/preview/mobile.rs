@@ -17,6 +17,13 @@ pub(crate) const PARENT: ParentWindow = ParentWindow::Android;
 #[cfg(target_os = "ios")]
 pub(crate) const PARENT: ParentWindow = ParentWindow::UiKit;
 
+fn hidden_size(preset: Preset) -> Option<[u32; 2]> {
+    preset
+        .dimensions()
+        .or_else(|| Preset::Mobile.dimensions())
+        .map(|size| size.map(|px| px as u32))
+}
+
 /// Android lays out physical pixels. UIKit converts the bounds back to points.
 pub(crate) fn view_scale(window: Option<&WindowHandle>) -> f64 {
     #[cfg(target_os = "android")]
@@ -54,7 +61,11 @@ impl EmbeddedHostOwner for PlatformHost {
     fn hide_host(&mut self) {
         self.document.visible = false;
         if let Some(view) = &mut self.embedded.view {
-            view.set_visible(false);
+            if self.document.needs_frames() {
+                view.hide_for_rendering();
+            } else {
+                view.set_visible(false);
+            }
         }
     }
 
@@ -74,7 +85,7 @@ impl PlatformHost {
         url: &str,
         restricted: bool,
         sidecar_auth: Option<(&Backend, &str)>,
-        _preset: Preset,
+        preset: Preset,
         wake: codenomad_client::Wake,
     ) {
         if self.embedded.is_ready_or_failed(&key, restricted) {
@@ -96,17 +107,25 @@ impl PlatformHost {
             );
             identity.identifier(key.0.domain())
         };
+        // A new WKWebView can load behind another tab while a full-screen
+        // sheet has temporarily removed the root needed for visible placement.
+        let initial = if cfg!(target_os = "ios") && key.0 == ViewKind::WebPreview {
+            hidden_size(preset)
+        } else {
+            None
+        };
         let config = create_config(
             PARENT,
             key.0,
             PathBuf::new(),
             store,
             url,
-            None,
+            initial,
             restricted,
             sidecar_auth,
         );
         if self.embedded.create_view(config, key, restricted, wake) {
+            self.has_bounds = initial.is_some();
             self.document = Document::new();
         }
     }
@@ -154,9 +173,9 @@ impl PlatformHost {
         let scale = view_scale(None);
         if !self.has_bounds
             && !self.document.geometry_held()
+            && !self.document.needs_frames()
             && let Some(view) = &mut self.embedded.view
-            && let Some([width, height]) =
-                preset.dimensions().or_else(|| Preset::Mobile.dimensions())
+            && let Some([width, height]) = hidden_size(preset)
             && let Some(bounds) =
                 Bounds::from_logical([0.0, 0.0, width as f32, height as f32], scale)
         {
@@ -172,12 +191,8 @@ impl PlatformHost {
     ) {
         // A failed page leaves the application's error in view.
         let visible = visible && self.unavailable_key().is_none();
-        let Some(view) = &mut self.embedded.view else {
-            return;
-        };
         if !visible {
-            self.document.visible = false;
-            view.set_visible(false);
+            self.hide_host();
             return;
         }
         // Keep the coordinates of an agent's operation until it completes.
@@ -185,16 +200,16 @@ impl PlatformHost {
             return;
         }
         let scale = view_scale(window);
-        if let Some(rect) = logical_rect
+        if let Some(view) = &mut self.embedded.view
+            && let Some(rect) = logical_rect
             && let Some(bounds) = Bounds::from_logical(rect, scale)
+            && view.set_bounds(bounds, scale).is_ok()
         {
-            let bounds_ok = view.set_bounds(bounds, scale).is_ok();
-            self.has_bounds |= bounds_ok;
-            self.document.visible = bounds_ok;
-            view.set_visible(bounds_ok);
+            self.has_bounds = true;
+            self.document.visible = true;
+            view.set_visible(true);
         } else {
-            self.document.visible = false;
-            view.set_visible(false);
+            self.hide_host();
         }
     }
 }

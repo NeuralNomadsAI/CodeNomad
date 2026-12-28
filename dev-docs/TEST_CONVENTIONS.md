@@ -33,6 +33,10 @@ The [connected journey](../scripts/rune/ios-sim-e2e.mjs) opens a preview
 in `ses_short`, then [edits and captures it behind another tab](../scripts/rune/mobile-preview.mjs).
 Check `preview-hidden.png` for the green page with `Field 42`, one click
 and one wheel. Compare it with the page in `preview-returned.png`.
+In the `motion` lines, the two idle reads should show the same counter.
+Check `Choice 2 Paint 1` before returning: a green background alone only
+proves that the click handler ran. Compare the WebKit process counters
+as described in [mobile qualification](../scripts/rune/QUALIFICATION.md#aperçu-masqué-sur-téléphone).
 The [fixture](../packages/rune-app/fixtures/preview-agent.mjs)
 supplies browser commands through the server; the app supplies the image.
 

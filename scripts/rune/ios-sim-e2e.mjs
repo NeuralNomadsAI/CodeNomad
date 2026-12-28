@@ -575,24 +575,43 @@ try {
   const chatPort = await inspector(chat)
   await dismissUpdate(chatPort)
   const hidden = path.join(SHOTS_DIR, 'preview-hidden.png')
+  const stages = [hidden]
   const returned = path.join(SHOTS_DIR, 'preview-returned.png')
   // Measure only this app process. WebKit's content and GPU processes are separate.
   const sample = stage => console.log(`[ios-e2e] app ${stage} ${Date.now()} CPU time / RSS KiB: ` +
     run('ps', ['-p', String(chat.pid), '-o', 'time=,rss=']).trim())
+  // Keep only roles and counters for the test client and WebKit services in this simulator.
+  const processes = stage => {
+    const rows = run('ps', ['-axww', '-o', 'pid=,ppid=,time=,rss=,comm=']).split('\n')
+      .map(line => line.match(/^\s*(\d+)\s+(\d+)\s+([\d:.]+)\s+(\d+)\s+(.+)$/)).filter(Boolean)
+    const parent = rows.find(row => Number(row[1]) === chat.pid)?.[2]
+    for (const [, pid, ppid, time, rss, path] of rows) {
+      const role = Number(pid) === chat.pid ? 'client' : path.match(/com\.apple\.WebKit\.(WebContent|GPU|Networking)/)?.[1]
+      if (role && ppid === parent) console.log(`[ios-e2e] process ${stage} ${role} ${pid} ${time} ${rss}`)
+    }
+  }
+  processes('baseline')
   sample('before')
-  await exerciseHiddenPreview(chatPort, fixture.browser, async png => {
+  await exerciseHiddenPreview(chatPort, fixture.browser, async (png, stage) => {
+    if (stage) {
+      const file = path.join(SHOTS_DIR, `preview-${stage}.png`)
+      stages.push(file)
+      return writeFile(file, png)
+    }
     sample('captured')
     await writeFile(hidden, png)
     await capture(chat.pid, path.join(SHOTS_DIR, 'preview-away.png'), chatDarkPath)
     sample('idle')
-  })
+  }, processes)
   await capture(chat.pid, returned, chatDarkPath, chatPort)
-  for (const image of [hidden, returned]) execFileSync(IOS_FRAME_BIN, [image, '--preview'])
+  for (const file of stages) execFileSync(IOS_FRAME_BIN, [file, '--form'], {stdio: 'inherit'})
+  execFileSync(IOS_FRAME_BIN, [returned, '--preview'])
   console.log('[ios-e2e] verified: one click and the same form after a hidden preview capture')
-  await exercisePopup(chatPort, fixture.browser, async name => {
+  await exercisePopup(chatPort, fixture.browser, async (name, png) => {
     const file = path.join(SHOTS_DIR, `${name}.png`)
     const away = path.join(SHOTS_DIR, 'popup-away.png')
-    await capture(chat.pid, file, name === 'popup-returned' ? away : chatDarkPath)
+    if (png) await writeFile(file, png)
+    else await capture(chat.pid, file, name === 'popup-returned' ? away : chatDarkPath)
     if (name !== 'popup-away') execFileSync(IOS_FRAME_BIN, [file, '--preview'])
   })
   await terminateApp(chat.pid)

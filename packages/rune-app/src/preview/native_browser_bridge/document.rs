@@ -11,7 +11,6 @@ pub(in super::super) struct Document {
     // A visual operation retains this token from measurement to release.
     // It follows the document even when the bridge is temporarily out of State.
     pub(in super::super) geometry: std::rc::Rc<()>,
-    #[cfg(not(target_os = "ios"))]
     pub(super) frames: std::cell::Cell<super::frames::Demand>,
     pub(in super::super) registration: String,
     pub(in super::super) revision: u64,
@@ -124,6 +123,11 @@ impl Document {
 
     pub(in super::super) fn geometry_held(&self) -> bool {
         std::rc::Rc::strong_count(&self.geometry) > 1
+    }
+
+    #[cfg(mobile)]
+    pub(in super::super) fn needs_frames(&self) -> bool {
+        self.frames.get() != super::frames::Demand::Idle
     }
 
     pub(super) fn page_op_refusal(&self, op: &PageOp) -> Option<&'static str> {

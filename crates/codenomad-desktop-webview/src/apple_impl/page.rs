@@ -1,8 +1,12 @@
 //! `WKWebView` page automation operations, snapshots, scripts, title, and diagnostics.
-use super::PlatformWebView;
+use super::{PlatformWebView, WKWebView};
 use crate::{PageOp, ViewKind, WebViewError};
 use block2::RcBlock;
-use objc2::{rc::Retained, runtime::AnyObject};
+use objc2::{
+    MainThreadOnly,
+    rc::{Retained, Weak},
+    runtime::AnyObject,
+};
 #[cfg(target_os = "macos")]
 use objc2_app_kit::{NSBitmapImageFileType, NSBitmapImageRep, NSImage as Image};
 #[cfg(target_os = "macos")]
@@ -10,7 +14,7 @@ use objc2_foundation::NSDictionary;
 use objc2_foundation::{
     MainThreadMarker, NSData, NSDataBase64EncodingOptions, NSError, NSString, ns_string,
 };
-use objc2_web_kit::WKContentWorld;
+use objc2_web_kit::{WKContentWorld, WKSnapshotConfiguration};
 use std::cell::RefCell;
 
 /// A `UIImage`: `objc2-ui-kit` is not a dependency.
@@ -45,6 +49,60 @@ fn screenshot(image: &Image) -> Option<String> {
     Some(format!(r#"{{"data":"{data}"}}"#))
 }
 
+/// WebKit's software snapshot can precede even the first animation frame.
+/// Still take the snapshot if the OS suspends the frame clock.
+fn snapshot_after_frame(
+    owner: &PlatformWebView,
+    view: &Retained<WKWebView>,
+    config: Option<Retained<WKSnapshotConfiguration>>,
+    capture: RcBlock<dyn Fn(*mut Image, *mut NSError)>,
+) {
+    let owner = std::rc::Rc::downgrade(&owner.inner);
+    let target = Weak::from_retained(view);
+    #[cfg(target_os = "macos")]
+    let panel = view.window().map(|w| Weak::from_retained(&w));
+    let ready = RcBlock::new(move |_: *mut AnyObject, _: *mut NSError| {
+        // A visible iOS page may have moved into its drawing window in the
+        // meantime. The bridge checks registration and revision on reply.
+        // WebKit can retain the native view after its host has closed.
+        let view = target.load().filter(|_| {
+            owner
+                .upgrade()
+                .is_some_and(|s| s.try_borrow().is_ok_and(|s| !s.disposed))
+        });
+        #[cfg(target_os = "macos")]
+        let view = view.filter(|view| {
+            panel
+                .as_ref()
+                .and_then(Weak::load)
+                .is_some_and(|p| view.window().is_some_and(|w| std::ptr::eq(&*w, &*p)))
+        });
+        if let Some(view) = view {
+            // SAFETY: main-thread view. The default rect is the guest's own bounds.
+            unsafe {
+                view.takeSnapshotWithConfiguration_completionHandler(config.as_deref(), &capture)
+            };
+        } else {
+            capture.call((std::ptr::null_mut(), std::ptr::null_mut()));
+        }
+    });
+    // SAFETY: fixed program isolated from the site, without arguments or page data.
+    unsafe {
+        view.callAsyncJavaScript_arguments_inFrame_inContentWorld_completionHandler(
+            ns_string!(
+                "return new Promise(done => {
+                    const id = requestAnimationFrame(() => { clearTimeout(timer); done() })
+                    const timer = setTimeout(() => { cancelAnimationFrame(id); done() }, 500)
+                })"
+            ),
+            None,
+            None,
+            &WKContentWorld::defaultClientWorld(view.mtm()),
+            Some(&ready),
+        )
+    };
+}
+
 impl PlatformWebView {
     pub(crate) fn page_op(
         &self,
@@ -62,8 +120,6 @@ impl PlatformWebView {
         }
         #[cfg(target_os = "macos")]
         let activation = state.agent_activation.clone();
-        #[cfg(target_os = "ios")]
-        let hidden = state.last_visible == Some(false) && self.popup_sheet.is_none();
         drop(state);
         let view = self
             .webview
@@ -76,30 +132,16 @@ impl PlatformWebView {
         if input {
             op.validate()?;
         }
-        #[cfg(target_os = "ios")]
-        if hidden && (input || matches!(op, PageOp::Screenshot)) {
-            // A detached view cannot take the window's keyboard. UIKit would also
-            // capture its hidden layer as transparent instead of drawing the page.
-            // SAFETY: this main-thread view stays retained until the host closes.
-            let parent: Option<Retained<AnyObject>> = unsafe { objc2::msg_send![&**view, window] };
-            if let Some(parent) = parent {
-                self.parked_parent
-                    .replace(Some(objc2::rc::Weak::from_retained(&parent)));
-                view.removeFromSuperview();
-            }
-        }
         if matches!(op, PageOp::Screenshot) {
             #[cfg(target_os = "ios")]
-            let config = hidden.then(|| {
-                // SAFETY: `mtm` proves main-thread access. No window will present this frame.
-                unsafe {
-                    let config = objc2_web_kit::WKSnapshotConfiguration::new(mtm);
-                    config.setAfterScreenUpdates(false);
-                    config
-                }
+            // Wait for the page's frame, not the current window's presentation:
+            // the person can switch tabs before WebKit delivers the image.
+            // SAFETY: `mtm` proves main-thread access.
+            let config = Some(unsafe {
+                let config = WKSnapshotConfiguration::new(mtm);
+                config.setAfterScreenUpdates(false);
+                config
             });
-            #[cfg(target_os = "ios")]
-            let config = config.as_deref();
             #[cfg(target_os = "macos")]
             let config = None;
             let callback = RefCell::new(Some(callback));
@@ -113,13 +155,18 @@ impl PlatformWebView {
                     .and_then(screenshot);
                 callback(result.ok_or(WebViewError::RuntimeInitFailed));
             });
+            #[cfg(target_os = "ios")]
+            let wait_for_frame = view.window().is_some();
             #[cfg(target_os = "macos")]
-            if self.drawing.borrow().is_some() {
-                super::drawing::snapshot_after_frame(view, capture);
+            let wait_for_frame = self.drawing.borrow().is_some();
+            if wait_for_frame {
+                snapshot_after_frame(self, view, config, capture);
                 return Ok(());
             }
             // SAFETY: main-thread WKWebView. The default rect is the guest's own bounds.
-            unsafe { view.takeSnapshotWithConfiguration_completionHandler(config, &capture) };
+            unsafe {
+                view.takeSnapshotWithConfiguration_completionHandler(config.as_deref(), &capture)
+            };
             return Ok(());
         }
         // A label or a click handler can focus a field only on mouse-up.
