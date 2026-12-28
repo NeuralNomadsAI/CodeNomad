@@ -12,7 +12,7 @@ use super::{
     stop::{interrupt, send},
     with,
 };
-use crate::{App, Error, error, git::signals, missions::v3_rpc::OpenedWorkspace, worktrees::fence};
+use crate::{App, Error, error, git::signals, host::log_file, missions::v3_rpc::OpenedWorkspace, worktrees::fence};
 
 const TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 const PAGE: usize = 50;
@@ -323,23 +323,33 @@ impl Request<'_> {
     }
 
     async fn pause(&self, mission: Mission, graceful: bool) -> Reply {
-        let (seen, id) = (self.seen, mission.id.clone());
+        let (seen, id, asker) = (self.seen, mission.id.clone(), self.asker.to_vec());
         let reason = if graceful { PauseReason::Graceful } else { PauseReason::User };
-        let session = self
+        let pending = self
             .with(move |store| {
                 store.at_revision(&id, seen)?;
                 let Some(pass) = store.current_pass(&id)? else {
                     store.suspend(&id, true, now())?;
                     return Ok(None);
                 };
+                let current = store.mission(&id)?;
+                let active =
+                    current.status == codenomad_missions::Status::Running || pass.paused == Some(PauseReason::Graceful);
+                if !active {
+                    store.pause_and_halt(&pass.id, reason, false, now())?;
+                    return Ok(None);
+                }
                 let at_work = store.at_work(&pass.id)?;
-                store.pause(&pass.id, reason, None, now())?;
-                Ok(at_work.then(|| mission.session.unwrap_or_else(|| session_id(&pass.id))))
+                let session = at_work.then(|| current.session.clone().unwrap_or_else(|| session_id(&pass.id)));
+                let mark =
+                    !graceful && at_work && current.session.as_ref().is_some_and(|session| !asker.contains(session));
+                store.pause_and_halt(&pass.id, reason, mark, now())?;
+                Ok(session.filter(|_| !graceful).map(|session| (pass.id, session, mark)))
             })
             .await?;
         // Paused first: from here the engine sends nothing, and what follows only stops what already runs.
-        if let Some(session) = session.filter(|_| !graceful) {
-            interrupt(self.app, &self.opened.endpoint, &session, self.asker).await?;
+        if let Some((pass, session, mark)) = pending {
+            self.interrupt_or_keep_halt(&mission.id, pass, &session, mark).await?;
         }
         self.affected(mission.id).await
     }
@@ -394,20 +404,48 @@ impl Request<'_> {
     }
 
     async fn stop(&self, mission: Mission) -> Reply {
-        let (seen, id) = (self.seen, mission.id.clone());
-        let at_work = self
+        let (seen, id, asker) = (self.seen, mission.id.clone(), self.asker.to_vec());
+        let pending = self
             .with(move |store| {
                 store.at_revision(&id, seen)?;
+                let current = store.mission(&id)?;
                 let pass = store.current_pass(&id)?;
-                let at_work = pass.map(|pass| store.at_work(&pass.id)).transpose()?;
-                store.stop(&id, now())?;
-                Ok(at_work == Some(true))
+                let mark = current.session.as_ref().is_some_and(|session| !asker.contains(session));
+                store.stop_and_halt(&id, mark, now())?;
+                // Checked after `close` drops unsent turns, matching what `stop_and_halt` marked.
+                let at_work = pass.as_ref().map(|pass| store.at_work(&pass.id)).transpose()? == Some(true);
+                let session = current.session.filter(|_| at_work);
+                Ok(pass.zip(session).map(|(pass, session)| (pass.id, session, mark)))
             })
             .await?;
-        if let Some(session) = mission.session.as_deref().filter(|_| at_work) {
-            interrupt(self.app, &self.opened.endpoint, session, self.asker).await?;
+        if let Some((pass, session, mark)) = pending {
+            self.interrupt_or_keep_halt(&mission.id, pass, &session, mark).await?;
         }
         self.affected(mission.id).await
+    }
+
+    async fn interrupt_or_keep_halt(
+        &self,
+        mission: &str,
+        pass: String,
+        session: &str,
+        mark: bool,
+    ) -> Result<(), Error> {
+        match interrupt(self.app, &self.opened.endpoint, session, self.asker).await {
+            Ok(()) if mark => {
+                if let Err((_, body)) = self.with(move |store| store.halted(&pass)).await {
+                    let err = body["error"].as_str().unwrap_or_default();
+                    log_file::warn("missions", &format!("Mission {mission} halt flag stays set: {err}"));
+                }
+                Ok(())
+            }
+            Ok(()) => Ok(()),
+            Err(_) if mark => {
+                log_file::warn("missions", &format!("Interrupting Mission {mission} waits for OpenCode"));
+                Ok(())
+            }
+            Err(err) => Err(err),
+        }
     }
 
     /// Removes the Mission first: whatever fails next, no engine sends its agent anything anymore.

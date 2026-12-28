@@ -122,7 +122,7 @@ A server that stops halfway starts the steps again. When one fails before the fi
 
 `engine/rpc.rs` answers the routes of the application. `document.rs` in the crate writes the Mission they read.
 
-A pause is recorded before the conversation is interrupted and its background jobs are cancelled, so the engine sends nothing in between. A graceful pause only stops the next turns. Resume saves the turn owed for the interruption it caused. Deletion removes the record first; with `deleteManagedSessions`, only conversations created for the Mission are deleted.
+A pause is recorded before the conversation is interrupted and its background jobs are cancelled, so the engine sends nothing in between. An immediate pause or a stop marks `halt` in that same change when the Mission has a conversation and is at work in it (unless the calling conversation acts on its own Mission), and clears it once the interruption succeeds, so a failed or interrupted request finishes on the next check or after a restart; resuming clears a pending `halt`. A graceful pause only stops the next turns. Resume saves the turn owed for the interruption it caused. Deletion removes the record first; with `deleteManagedSessions`, only conversations created for the Mission are deleted.
 
 Unchecking **Missions** in the application (`PATCH /plugin-controls` for `codenomad.missions`) creates `missions.off` next to the record: nothing is sent or launched, agents lose the tools and requests answer 503. Checking it again removes the file, and every Mission goes on from where it was. When OpenCode's global configuration switches the plugin off at the takeover, the engine starts switched off.
 

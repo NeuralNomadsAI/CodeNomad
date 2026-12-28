@@ -106,7 +106,7 @@ impl Store {
         Ok(held)
     }
 
-    /// Passes that stopped with another Mission, and the conversation that still has to be interrupted.
+    /// Passes whose conversation still has to be interrupted.
     pub fn halts(&self) -> Result<Vec<(String, String)>> {
         let mut statement = self.db.prepare(
             "SELECT pass.id, mission.session FROM pass JOIN mission ON mission.id = pass.mission
