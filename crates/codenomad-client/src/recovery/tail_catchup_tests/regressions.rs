@@ -419,3 +419,76 @@ fn paging_back_to_live_settles_an_execution_finished_in_history() {
         ));
     });
 }
+
+#[test]
+fn permissions_during_a_reconnection_read_do_not_schedule_another_read() {
+    with_session(async |mut s| {
+        let _gen = s.demand.publish(Some(demand::Target::Latest));
+        let body = serde_json::from_str::<Value>(&window_body(
+            json!([{"id": "u1", "type": "user", "text": "hello"}]),
+            false,
+        ))
+        .unwrap();
+        s.window("latest", body.clone(), Some(false)).await;
+        assert!(matches!(s.next_content().await, Event::ReaderSync { .. }));
+
+        s.sse
+            .write_all(&status_frame("disconnected"))
+            .await
+            .unwrap();
+        while !matches!(s.events.recv().await.unwrap(), Event::ConnectionLost) {}
+        s.sse.write_all(&status_frame("connected")).await.unwrap();
+        s.send("server.connected", json!({})).await;
+
+        let (mut socket, _) = loop {
+            let (mut socket, line, _) = s.request().await;
+            if line.contains("/session-history/window") {
+                break (socket, line);
+            }
+            write_http_response(&mut socket, 200, r#"{"data":[]}"#).await;
+        };
+        // Give the SSE relay time to process session.permissions and enqueue its workspace event
+        // while the read stays in flight; TransportLoop does not drain rx during sync().
+        s.send("session.permissions", json!({"sessionID": "session"}))
+            .await;
+        s.send("command.updated", json!({})).await;
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        write_http_response(&mut socket, 200, &body.to_string()).await;
+        let (mut status, line, _) = s.request().await;
+        assert!(line.starts_with("GET /workspaces/workspace/instance/api/session/session "));
+        write_http_response(
+            &mut status,
+            200,
+            r#"{"id":"session","time":{"busy":1,"idle":2}}"#,
+        )
+        .await;
+        assert!(matches!(s.next_content().await, Event::ReaderSync { .. }));
+        let mut mode_changed = false;
+        loop {
+            match s.events.recv().await.unwrap() {
+                Event::Workspace(crate::transport::WorkspaceEvent::PermissionModeChanged {
+                    root: Some(root),
+                }) if root == "session" => mode_changed = true,
+                Event::Workspace(crate::transport::WorkspaceEvent::CommandsChanged) => break,
+                _ => {}
+            }
+        }
+        assert!(mode_changed);
+
+        // A Streaming admission would schedule a second read after 1.5 s.
+        let extra = tokio::time::timeout(Duration::from_millis(1900), async {
+            loop {
+                let (mut socket, line, _) = s.request().await;
+                if line.contains("/session-history/window") {
+                    break;
+                }
+                write_http_response(&mut socket, 200, "{}").await;
+            }
+        })
+        .await;
+        assert!(
+            extra.is_err(),
+            "session.permissions triggered a second read"
+        );
+    });
+}

@@ -350,9 +350,8 @@ impl<'a> TransportLoop<'a> {
             }
             Some(Input::Hint(e, v, mark)) if e == self.epoch => {
                 self.reader.schedule_inbox_sync(Duration::from_millis(100));
-                if v > self.reader.fence {
-                    self.reader.dirty = true;
-                    self.reader.quiet = Instant::now() + Duration::from_millis(100);
+                if self.reader.missed_since(v) {
+                    self.reader.read_after(Duration::from_millis(100));
                     if !self.stream_gap && self.reading.is_none() && !self.reader.historical {
                         publish(&self.out, &self.wake, Event::Reconnecting).await;
                     }
@@ -492,6 +491,7 @@ impl<'a> TransportLoop<'a> {
                 self.connection_closed = false;
                 self.epoch += 1;
                 self.reader.fence = 0;
+                self.reader.caught_up = None;
                 self.reader.clear_overlap();
                 self.reader.streaming_reconcile = false;
                 self.reader.last_repair_at = None;

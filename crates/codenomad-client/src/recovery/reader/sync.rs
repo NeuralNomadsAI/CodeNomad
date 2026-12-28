@@ -57,6 +57,9 @@ impl Reader {
         let initial_window = self.initial_window.take().filter(|_| cold);
         let mut reused = false;
         let mut cold_fence = None;
+        // A lost connection outdated the proof of the rows on screen: this read gives a new one.
+        let proving = (*connection_lost && reading.is_some()).then(|| backend.proving());
+        let backend = proving.as_ref().unwrap_or(backend);
         let snapshot = async {
             if let Some(window) = &initial_window
                 && let Some(page) = window.read(backend, wake).await?
@@ -107,7 +110,7 @@ impl Reader {
             }
         };
         let resident = &self.resident;
-        let missed_events = *connection_lost;
+        let missed_events = self.caught_up.is_none();
         let snapshot = async {
             let (mut page, errors) = snapshot.await?;
             // Rows followed without a gap keep their own text through the merge below.
@@ -159,7 +162,6 @@ impl Reader {
                     wire_valid_stamp: wire.valid(stamp),
                     execution_revision_matches: wire.execution_revision.load(SeqCst)
                         == execution_revision,
-                    rx_empty: rx.is_empty(),
                     window_fence_current,
                     cold_boundary_current: cold_boundary
                         .as_ref()
@@ -179,6 +181,7 @@ impl Reader {
                             explicit_endpoint,
                             initial_window.as_ref(),
                             navigation_fence,
+                            proving.as_ref().and_then(|b| b.read_proof()),
                         )
                         .await
                     }
@@ -237,6 +240,7 @@ impl Reader {
         explicit_endpoint: bool,
         initial_window: Option<&InitialWindow>,
         navigation_fence: Option<HistoryFence>,
+        proof: Option<(HistoryFence, String)>,
     ) -> history::Result<Turn> {
         let Lane {
             backend,
@@ -278,6 +282,7 @@ impl Reader {
         dedup::retain_unclosed_owed_text(&mut self.owed, &page.rows);
         self.fence = stamp;
         *connection_lost = false;
+        self.caught_up.get_or_insert(stamp);
         self.read_retries = 0;
         self.unreadable = false;
         self.initial = false;
@@ -379,6 +384,10 @@ impl Reader {
             }
         } else {
             Event::Sync(page)
+        };
+        let event = match proof {
+            Some((fence, stamp)) => Event::Proven(fence, stamp, Box::new(event)),
+            None => event,
         };
         if !reader_event(reading, self.generation, out, wake, event).await {
             return Ok(Turn::Stop);

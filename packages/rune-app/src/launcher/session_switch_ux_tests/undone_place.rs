@@ -21,7 +21,7 @@ enum Change {
     Cleanup,
 }
 
-fn native(kind: &str, data: Value) -> Value {
+pub(super) fn native(kind: &str, data: Value) -> Value {
     json!({"type": "instance.event", "instanceId": "owned",
         "event": {"type": kind, "created": 1_700_000_100_000u64, "data": data}})
 }
@@ -269,7 +269,7 @@ fn a_connection_lost_after_an_undo_does_not_stop_the_place_being_kept() {
 }
 
 /// The server loses OpenCode: what happens until `find_opencode` is never announced.
-async fn lose_opencode(rt: &mut Runtime<State>, start: Instant, frames: &Sender<Value>) {
+pub(super) async fn lose_opencode(rt: &mut Runtime<State>, start: Instant, frames: &Sender<Value>) {
     frames.send(status("disconnected")).await.unwrap();
     pump_until(rt, start, "not disconnected", |s| {
         !s.conversation_stream_connected
@@ -283,7 +283,7 @@ async fn find_opencode(frames: &Sender<Value>) {
     frames.send(connected).await.unwrap();
 }
 
-fn status(status: &str) -> Value {
+pub(super) fn status(status: &str) -> Value {
     json!({"type": "instance.eventStatus", "instanceId": "owned", "status": status})
 }
 
@@ -356,12 +356,15 @@ fn an_undo_missed_while_disconnected_leaves_an_older_page_once_read_again() {
 
 /// An undo committed while disconnected leaves the boundary as it was: only reading again shows it.
 /// The current page is read on every reconnection, an older one once too, and stays if it cannot be.
+/// `connected` and OpenCode's hello announce one connection: one read, however slow the server is.
 #[test]
 fn an_undo_committed_while_disconnected_is_read_again_once() {
-    for (older_page, unreadable, from, last) in [
-        (true, false, "cold-10", "cold-09"),
-        (true, true, "cold-10", "cold-15"),
-        (false, false, "cold-30", "cold-29"),
+    for (older_page, unreadable, slow, from, last) in [
+        (true, false, false, "cold-10", "cold-09"),
+        (true, false, true, "cold-10", "cold-09"),
+        (true, true, false, "cold-10", "cold-15"),
+        (false, false, false, "cold-30", "cold-29"),
+        (false, false, true, "cold-30", "cold-29"),
     ] {
         crate::platform::block_on(async {
             let gates = Gates::default();
@@ -382,18 +385,17 @@ fn an_undo_committed_while_disconnected_is_read_again_once() {
             lose_opencode(&mut rt, start, &frames).await;
             *gates.committed.lock().unwrap() = Some(from.into());
             gates.unreadable_around.store(unreadable, SeqCst);
+            let (release, held) = bounded::<()>(1);
+            if slow {
+                *gates.window.lock().unwrap() = Some(held);
+            }
+            let mut release = Some(release);
             let since = Instant::now();
-            // `connected` reads the page once. OpenCode's hello follows it, and may have the client
-            // library ask once more: sent apart here, as timing decides whether the two merge.
-            frames.send(status("connected")).await.unwrap();
-            let mut hello = None;
-            // Long enough on each side of the hello to see a read too many.
+            find_opencode(&frames).await;
+            // Long enough, before and after a slow answer, to see a read too many.
             while since.elapsed().as_secs() < 5 {
-                if hello.is_none() && since.elapsed().as_secs() >= 2 {
-                    assert_eq!(gates.count_after("window", since), 1);
-                    hello = Some(Instant::now());
-                    let connected = native("server.connected", json!({}));
-                    frames.send(connected).await.unwrap();
+                if since.elapsed().as_secs() >= 2 && release.take().is_some() {
+                    *gates.window.lock().unwrap() = None;
                 }
                 run(&mut rt, start, 1, 0.0).await;
                 let rows = rt
@@ -406,7 +408,7 @@ fn an_undo_committed_while_disconnected_is_read_again_once() {
                     assert_same_place(&rt, left);
                 }
             }
-            assert!(gates.count_after("window", hello.unwrap()) <= 1);
+            assert_eq!(gates.count_after("window", since), 1);
             let rows = rt
                 .state
                 .transcript_display
@@ -415,4 +417,37 @@ fn an_undo_committed_while_disconnected_is_read_again_once() {
             assert_eq!(rows.last().map(|row| row.id.as_str()), Some(last));
         });
     }
+}
+
+/// The hello may come after the read which did not wait for it any longer: it still has the page
+/// read again, so a change made in between, which nothing else announces, is shown.
+#[test]
+fn a_change_made_between_connected_and_the_hello_is_shown() {
+    crate::platform::block_on(async {
+        let gates = Gates::default();
+        gates.paged.store(true, SeqCst);
+        let (backend, _server, frames) = ux_fixture(gates.clone()).await;
+        backend.attest_server().await.unwrap();
+        let mut rt = open(&backend, None);
+        let start = Instant::now();
+        choose(&mut rt, start, "ses-cold").await;
+        run(&mut rt, start, 1500, 0.0).await;
+
+        lose_opencode(&mut rt, start, &frames).await;
+        let since = Instant::now();
+        frames.send(status("connected")).await.unwrap();
+        run(&mut rt, start, 1500, 0.0).await;
+        // With no hello in sight, the read leaves by itself.
+        assert!(gates.count_after("window", since) > 0);
+        assert!(shows(&rt.state, "cold-30"), "read before the change");
+
+        *gates.committed.lock().unwrap() = Some("cold-30".into());
+        let hello = native("server.connected", json!({}));
+        frames.send(hello).await.unwrap();
+        pump_until(&mut rt, start, "the change was not shown", |s| {
+            !shows(s, "cold-30")
+        })
+        .await;
+        assert!(shows(&rt.state, "cold-29"));
+    });
 }

@@ -157,8 +157,14 @@ pub(crate) fn admit_page(
     let (_ticket, edge) = s.transcript_display.timeline.paging.take()?;
     s.paging = false;
     let accepted = admit();
-    s.history_error = !accepted;
-    s.transcript_display.timeline.page_retry = (!accepted).then_some(edge);
+    // A read may have reached that end meanwhile: there is then nothing to offer again.
+    let left = if edge == HistoryEdge::After {
+        s.history_detached
+    } else {
+        s.can_older
+    };
+    s.history_error = !accepted && left;
+    s.transcript_display.timeline.page_retry = s.history_error.then_some(edge);
     accepted.then_some(edge)
 }
 

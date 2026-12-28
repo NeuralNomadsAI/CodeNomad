@@ -37,6 +37,7 @@ Si un worktree no se puede abrir, abre directamente su carpeta. No fuerces su el
 | Qué ves | Qué hacer |
 | --- | --- |
 | **Error de conexión · Revisa dirección y contraseña** | Comprueba la dirección y la contraseña del servidor, y que el servidor está en marcha. |
+| **No se puede conectar con el servidor de este equipo · Elige Archivo → Salir por completo y vuelve a abrir CodeNomad** | Haz lo que indica. El siguiente arranque puede tardar hasta un minuto. Si el mensaje vuelve, reinicia el equipo. |
 | **Volver a iniciar sesión en CodeNomad** | Escribe el usuario y la contraseña y pulsa **Iniciar sesión**. Deja la página abierta para conservar tus borradores. |
 | **Vincular de nuevo este dispositivo** | Consulta [emparejamiento](#pairing). |
 | **Instancia desconectada** | Elige **Cerrar pestaña**, comprueba el servidor y vuelve a abrir la carpeta. |

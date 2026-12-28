@@ -37,6 +37,9 @@ pub use staleness::probe_stale;
 #[path = "stream_browser.rs"]
 mod browser;
 
+/// How long a read waits for the hello which follows a reconnection's `connected`.
+const HELLO_WAIT: Duration = Duration::from_millis(250);
+
 pub(super) type SessionDeletedHook = Arc<(Arc<dyn Fn() + Send + Sync>, AtomicBool)>;
 
 struct PlacementSignal {
@@ -77,6 +80,9 @@ pub struct State {
     pub running: AtomicBool,
     pub upstream: Arc<AtomicBool>,
     pub(crate) disconnect_mark: Arc<AtomicU64>,
+    /// OpenCode was lost, and no `connected` status said since that it is back.
+    lost: AtomicBool,
+    hello_by: std::sync::Mutex<Option<runtime::Instant>>,
     pub(crate) auth_expired: Arc<AtomicBool>,
     pub(crate) history_revision: Arc<AtomicU64>,
     pub(crate) interruption_revision: AtomicU64,
@@ -103,6 +109,8 @@ impl Default for State {
             running: AtomicBool::new(false),
             upstream: Arc::new(AtomicBool::new(false)),
             disconnect_mark: Arc::new(AtomicU64::new(0)),
+            lost: AtomicBool::new(false),
+            hello_by: Default::default(),
             auth_expired: Arc::new(AtomicBool::new(false)),
             history_revision: Arc::new(AtomicU64::new(0)),
             interruption_revision: AtomicU64::new(0),
@@ -234,6 +242,28 @@ impl State {
         let next = self.version.fetch_add(1, SeqCst) + 1;
         self.fence_watch.notify();
         next
+    }
+
+    /// The server follows the `connected` of a reconnection with OpenCode's hello at once: a read
+    /// started between the two would only be sent again. A subscriber's first `connected` may have
+    /// no hello behind it, and waits for none.
+    fn opencode_status(&self, connected: bool) {
+        let mut hello_by = self.hello_by.lock().unwrap_or_else(|e| e.into_inner());
+        if !connected {
+            self.lost.store(true, SeqCst);
+            *hello_by = None;
+        } else if self.lost.swap(false, SeqCst) {
+            *hello_by = Some(runtime::Instant::now() + HELLO_WAIT);
+        }
+    }
+
+    fn greeted(&self) {
+        *self.hello_by.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    }
+
+    /// Until when reading waits for OpenCode's hello. Past once it no longer matters.
+    pub(crate) fn hello_by(&self) -> Option<runtime::Instant> {
+        *self.hello_by.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     pub(crate) fn bump_history_revision(&self) {

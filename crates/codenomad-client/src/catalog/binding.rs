@@ -314,7 +314,7 @@ impl Backend {
         backend.fresh_mode = fresh;
         backend.client_id = crate::http::client_id()?;
         let stamp = crate::backend::history_stamp(row);
-        asked.prove(&mut backend, &stamp);
+        asked.prove(&mut backend, stamp.clone().into());
         let revert_boundary = row["revert"]["messageID"]
             .as_str()
             .filter(|id| valid_id(id))

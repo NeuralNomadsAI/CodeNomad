@@ -2077,6 +2077,7 @@
   "rune.latest": "Derniers messages",
   "rune.list_error": "Chargement impossible · Actualisez les sessions",
   "rune.loading": "Chargement",
+  "rune.local_server_error": "Connexion au serveur de cet ordinateur impossible · Choisissez Fichier → Quitter complètement, puis relancez CodeNomad",
   "rune.no": "Non",
   "rune.open_error": "Ouverture impossible · Vérifiez le dossier ou la session",
   "rune.opencode_installed": "OpenCode {version} est installé",

@@ -515,7 +515,6 @@ impl Launcher {
     pub fn has_owned_server(&self) -> bool {
         self.host.is_some()
     }
-    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn booting(&self) -> bool {
         self.boot.is_some()
     }
@@ -592,7 +591,7 @@ impl Launcher {
         launcher.github_stars = github_stars::GithubStars::start(wake);
         launcher
     }
-    fn with_boot(
+    pub(crate) fn with_boot(
         wake: rune::Waker,
         boot: Option<Receiver<Result<(Backend, crate::platform::LocalHost)>>>,
     ) -> Self {

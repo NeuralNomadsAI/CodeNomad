@@ -28,6 +28,7 @@ impl Reader {
             return;
         }
         match event {
+            Event::Proven(_, _, page) => self.record_settled_inbox(page),
             Event::InboxDelta(codenomad_client::inbox::InboxDelta::Upsert(item)) => {
                 self.settled_inbox.push(item.id.clone());
             }
@@ -221,6 +222,16 @@ impl Reader {
         }));
     }
 
+    /// A proof is held only while its own page is dispatched.
+    fn open_proof(&mut self, event: Event) -> Event {
+        let (proof, event) = match event {
+            Event::Proven(fence, stamp, page) => (Some((fence, stamp)), *page),
+            event => (None, event),
+        };
+        self.read_proof = proof;
+        event
+    }
+
     pub(crate) fn take_next(
         &mut self,
         defer_sync: bool,
@@ -243,7 +254,7 @@ impl Reader {
                 }
                 if !defer_sync || !self.resume_pending {
                     self.last_taken = Some((deferred.generation, deferred.connection));
-                    return Some(deferred.event);
+                    return Some(self.open_proof(deferred.event));
                 }
                 let scroll_seq = reading.scroll_seq();
                 if reading.awaiting_wheel_replay() {
@@ -267,7 +278,7 @@ impl Reader {
                             .is_some());
                 if ready || deferred.stage >= 4 {
                     self.last_taken = Some((deferred.generation, deferred.connection));
-                    return Some(deferred.event);
+                    return Some(self.open_proof(deferred.event));
                 }
                 deferred.stage += 1;
                 deferred.last_clock = clock;
@@ -286,6 +297,7 @@ impl Reader {
                     && matches!(
                         event,
                         Event::ReaderSync { .. }
+                            | Event::Proven(..)
                             | Event::GuardedReaderSync { .. }
                             | Event::ReaderNavigation { preview: false, .. }
                     )
@@ -302,7 +314,7 @@ impl Reader {
                     return None;
                 }
                 self.last_taken = Some((generation, connection));
-                return Some(event);
+                return Some(self.open_proof(event));
             }
             self.record_settled_inbox(&event);
         }
