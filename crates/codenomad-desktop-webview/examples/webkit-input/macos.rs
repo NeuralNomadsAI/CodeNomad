@@ -1,24 +1,32 @@
 use codenomad_desktop_webview::ParentWindow;
-use objc2::{class, msg_send, rc::Retained, runtime::AnyObject};
-use objc2_app_kit::{NSBackingStoreType, NSTextField, NSWindow, NSWindowStyleMask};
+use objc2::rc::Retained;
+use objc2_app_kit::{
+    NSApplication, NSBackingStoreType, NSEventMask, NSTextField, NSWindow, NSWindowStyleMask,
+};
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
-use objc2_foundation::{MainThreadMarker, NSRange, ns_string};
+use objc2_foundation::{MainThreadMarker, NSDate, NSDefaultRunLoopMode, NSRange, ns_string};
 
 pub(super) fn pump() {
-    #[link(name = "CoreFoundation", kind = "framework")]
-    unsafe extern "C" {
-        static kCFRunLoopDefaultMode: *const std::ffi::c_void;
-        fn CFRunLoopRunInMode(mode: *const std::ffi::c_void, seconds: f64, wake: u8) -> i32;
+    // AppKit must dispatch window occlusion changes for WebKit to resume drawing.
+    let app = NSApplication::sharedApplication(MainThreadMarker::new().unwrap());
+    let until = NSDate::dateWithTimeIntervalSinceNow(0.008);
+    if let Some(event) = app.nextEventMatchingMask_untilDate_inMode_dequeue(
+        NSEventMask::Any,
+        Some(&until),
+        // SAFETY: Foundation's built-in default mode on the process main thread.
+        unsafe { NSDefaultRunLoopMode },
+        true,
+    ) {
+        app.sendEvent(&event);
     }
-    // SAFETY: pump AppKit on the process main thread with its built-in mode.
-    unsafe { CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.008, 0) };
+    app.updateWindows();
 }
 
 pub(super) fn run() {
     let mtm = MainThreadMarker::new().unwrap();
-    // SAFETY: initialize AppKit on the main thread and keep ownership through close.
+    let _app = NSApplication::sharedApplication(mtm);
+    // SAFETY: create the window on the main thread and keep ownership through close.
     let window = unsafe {
-        let _: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
         let window = NSWindow::initWithContentRect_styleMask_backing_defer(
             mtm.alloc(),
             CGRect::new(CGPoint::new(50., 60.), CGSize::new(600., 450.)),

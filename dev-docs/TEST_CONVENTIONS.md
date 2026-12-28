@@ -108,10 +108,14 @@ write can succeed.
 ## Diagnosing a native WebKit input failure
 
 The [native probe](../scripts/rune/QUALIFICATION.md#gestes-dans-les-aperçus-webkit)
-exercises the macOS and Linux adapters on the same form. Check which of the
-hidden and visible steps failed. A wheel event with an unchanged inner scroll
-position on the first step points to the hidden view's frame clock. A changed
-outer position points to the coordinates sent to the view.
+exercises the macOS and Linux adapters on the same form. For `Timeout: load`,
+check the [fixture listener](../crates/codenomad-desktop-webview/examples/webkit-input/guest.rs).
+Both listeners log a socket that cannot take a read timeout and continue
+accepting connections. After load, compare `clicks`, `painted` and `inner`.
+If `inner` reaches 120 but `painted` trails `clicks`, check the hidden
+view's frame clock. On macOS, the [probe's event loop](../crates/codenomad-desktop-webview/examples/webkit-input/macos.rs)
+must dispatch AppKit events so WebKit sees the window's occlusion change.
+A changed `outer` points to the coordinates sent to the view.
 
 ## Diagnosing a Chromium preview failure
 
