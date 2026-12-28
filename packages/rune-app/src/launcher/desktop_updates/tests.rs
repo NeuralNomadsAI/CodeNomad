@@ -66,7 +66,7 @@ fn manual_ios_shaped_offer_notifies_release_page_instead_of_install_or_apk() {
     assert_eq!(updates.offer().unwrap().url, offer.release_url);
 
     let mut s = crate::init();
-    s.desktop_updates = updates;
+    s.desktop_updates = Box::new(updates);
     notifications::measure_notices(&mut s, [0.0, 0.0, 1000.0, 720.0], &mut rune::Tx::default());
     desktop_notice(
         &mut s,
