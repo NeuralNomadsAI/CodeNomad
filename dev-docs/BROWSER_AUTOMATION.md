@@ -190,8 +190,8 @@ and [WKWebView](../crates/codenomad-desktop-webview/src/apple_impl/page.rs) and
 [Android](../crates/codenomad-desktop-webview/src/android_impl/page.rs) the view bounds.
 On iOS the window compositor can return a transparent image of a hidden layer.
 Detach the hidden guest before input or a document snapshot, then reattach
-that same view to its saved parent when shown. Keep the viewport and the
-visible field's keyboard focus intact.
+that same view just above the application in its original window, below
+any sheet. Keep the viewport and the visible field's keyboard focus intact.
 The [lease check](../packages/rune-app/src/preview/native_browser_bridge/poll.rs)
 must still match the tab, connection and document when the image arrives.
 Try two pages with different text and switch tabs while capturing one. Check

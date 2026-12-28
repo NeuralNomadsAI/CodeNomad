@@ -197,7 +197,7 @@ impl PlatformWebView {
             parent_ptr.as_ref().addSubview(&webview);
         }
         #[cfg(target_os = "ios")]
-        if !super::ios::attach(&webview) {
+        if !super::ios::attach(&webview, None) {
             return Err(WebViewError::InvalidWindowHandle);
         }
 
@@ -415,14 +415,12 @@ impl PlatformWebView {
             }
         }
         #[cfg(target_os = "ios")]
-        if visible && let Some(parent) = self.parked_parent.take() {
-            if let Some(window) = parent.load() {
-                // SAFETY: restore the same main-thread UIView to its original window.
-                let _: () = unsafe { objc2::msg_send![&*window, addSubview: &*webview] };
-            } else if !super::ios::attach(&webview) {
-                self.parked_parent.replace(Some(parent));
-                return;
-            }
+        if visible
+            && let Some(parent) = self.parked_parent.take()
+            && !super::ios::attach(&webview, parent.load())
+        {
+            self.parked_parent.replace(Some(parent));
+            return;
         }
         webview.setHidden(!visible);
         if let Ok(mut guard) = self.inner.try_borrow_mut() {

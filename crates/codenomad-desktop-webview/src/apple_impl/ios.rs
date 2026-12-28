@@ -39,9 +39,20 @@ fn elements(array: &AnyObject) -> impl Iterator<Item = Retained<AnyObject>> {
     (0..count).map(move |index| unsafe { msg_send![array, objectAtIndex: index] })
 }
 
+fn rune_root(window: &AnyObject) -> Option<Retained<AnyObject>> {
+    let rune = AnyClass::get(c"RuneView")?;
+    // SAFETY: the preview only passes a live UIWindow on the main thread.
+    unsafe {
+        let controller: Option<Retained<AnyObject>> = msg_send![window, rootViewController];
+        let view: Option<Retained<AnyObject>> = msg_send![&*controller?, view];
+        let view = view?;
+        let is_rune: bool = msg_send![&*view, isKindOfClass: rune];
+        is_rune.then_some(view)
+    }
+}
+
 /// The window showing Rune and Rune's root view.
 fn rune_window() -> Option<(Retained<AnyObject>, Retained<AnyObject>)> {
-    let rune = AnyClass::get(c"RuneView")?;
     let application = AnyClass::get(c"UIApplication")?;
     let window_scene = AnyClass::get(c"UIWindowScene")?;
     // SAFETY: documented UIKit getters, only called from the main thread that owns the preview.
@@ -56,17 +67,8 @@ fn rune_window() -> Option<(Retained<AnyObject>, Retained<AnyObject>)> {
             }
             let windows: Retained<AnyObject> = msg_send![&*scene, windows];
             for window in elements(&windows) {
-                let controller: Option<Retained<AnyObject>> =
-                    msg_send![&*window, rootViewController];
-                let Some(controller) = controller else {
-                    continue;
-                };
-                let view: Option<Retained<AnyObject>> = msg_send![&*controller, view];
-                if let Some(view) = view {
-                    let is_rune: bool = msg_send![&*view, isKindOfClass: rune];
-                    if is_rune {
-                        return Some((window, view));
-                    }
+                if let Some(view) = rune_root(&window) {
+                    return Some((window, view));
                 }
             }
         }
@@ -74,13 +76,24 @@ fn rune_window() -> Option<(Retained<AnyObject>, Retained<AnyObject>)> {
     None
 }
 
-/// Adds the view above Rune's, as a sibling: Rune's gestures and accessibility list stay apart.
-pub(super) fn attach(view: &WKWebView) -> bool {
-    let Some((window, _)) = rune_window() else {
+/// Keep the guest above Rune but below any sheets presented over the window.
+pub(super) fn attach(view: &WKWebView, owner: Option<Retained<AnyObject>>) -> bool {
+    let target = match owner {
+        Some(window) => rune_root(&window).map(|root| (window, root)),
+        None => rune_window(),
+    };
+    let Some((window, root)) = target else {
         return false;
     };
-    // SAFETY: both are live main-thread views; `WKWebView` is a `UIView`.
-    let _: () = unsafe { msg_send![&*window, addSubview: view] };
+    // SAFETY: find the window's direct child containing the main-thread root
+    // view. UIKit can wrap that view in a transition container.
+    let children: Retained<AnyObject> = unsafe { msg_send![&*window, subviews] };
+    let Some(anchor) = elements(&children)
+        .find(|child| unsafe { msg_send![&*root, isDescendantOfView: &**child] })
+    else {
+        return false;
+    };
+    let _: () = unsafe { msg_send![&*window, insertSubview: view, aboveSubview: &*anchor] };
     true
 }
 
