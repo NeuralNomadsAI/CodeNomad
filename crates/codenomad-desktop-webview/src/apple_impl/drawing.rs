@@ -1,61 +1,17 @@
 //! AppKit stops frame callbacks for a detached view. Keeping it in the user's
 //! window instead lets a page take the keyboard, even outside the window's clip.
 use super::{PlatformWebView, ViewKind, WKWebView, WebViewError};
-use block2::RcBlock;
-use objc2::{
-    MainThreadOnly,
-    rc::{Retained, Weak},
-    runtime::AnyObject,
-};
+use objc2::{MainThreadOnly, rc::Retained};
 use objc2_app_kit::{
-    NSAccessibility, NSBackingStoreType, NSImage, NSPanel, NSWindowAnimationBehavior,
+    NSAccessibility, NSBackingStoreType, NSPanel, NSWindowAnimationBehavior,
     NSWindowCollectionBehavior as Behavior, NSWindowStyleMask,
 };
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
-use objc2_foundation::{NSArray, NSError, ns_string};
-use objc2_web_kit::WKContentWorld;
+use objc2_foundation::NSArray;
 
 pub(super) struct Panel {
     window: Retained<NSPanel>,
     origin: CGPoint,
-}
-
-/// AppKit's software snapshot can precede even the first animation frame.
-/// Still take the snapshot if the OS suspends the frame clock.
-pub(super) fn snapshot_after_frame(
-    view: &Retained<WKWebView>,
-    capture: RcBlock<dyn Fn(*mut NSImage, *mut NSError)>,
-) {
-    let target = Weak::from_retained(view);
-    let panel = view.window().map(|w| Weak::from_retained(&w));
-    let ready = RcBlock::new(move |_: *mut AnyObject, _: *mut NSError| {
-        // A document without script support can still supply an image. The
-        // panel must be the same and the bridge rechecks the document on reply.
-        if let Some(view) = target.load()
-            && let Some(panel) = panel.as_ref().and_then(Weak::load)
-            && view.window().as_deref() == Some(&*panel)
-        {
-            // SAFETY: main-thread view. The default rect is the guest's own bounds.
-            unsafe { view.takeSnapshotWithConfiguration_completionHandler(None, &capture) };
-        } else {
-            capture.call((std::ptr::null_mut(), std::ptr::null_mut()));
-        }
-    });
-    // SAFETY: fixed program isolated from the site, without arguments or page data.
-    unsafe {
-        view.callAsyncJavaScript_arguments_inFrame_inContentWorld_completionHandler(
-            ns_string!(
-                "return new Promise(done => {
-                    const id = requestAnimationFrame(() => { clearTimeout(timer); done() })
-                    const timer = setTimeout(() => { cancelAnimationFrame(id); done() }, 500)
-                })"
-            ),
-            None,
-            None,
-            &WKContentWorld::defaultClientWorld(view.mtm()),
-            Some(&ready),
-        )
-    };
 }
 
 impl PlatformWebView {

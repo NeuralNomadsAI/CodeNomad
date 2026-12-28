@@ -157,6 +157,8 @@ pub(crate) struct PlatformWebView {
     popup_window: Option<Retained<objc2_app_kit::NSWindow>>,
     #[cfg(target_os = "macos")]
     drawing: RefCell<Option<drawing::Panel>>,
+    #[cfg(target_os = "ios")]
+    drawing: RefCell<Option<Retained<ParentView>>>,
     parked_parent: RefCell<Option<objc2::rc::Weak<ParentView>>>,
     /// The `UINavigationController` showing a popup.
     #[cfg(target_os = "ios")]

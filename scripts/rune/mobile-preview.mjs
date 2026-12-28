@@ -64,6 +64,8 @@ export async function exerciseHiddenPreview(port, browser, save, sample = () => 
       const state = (await outline()).match(/Frames \d+ Hidden \d+ Changes \d+ Choice \d+ Paint \d+/)?.[0]
       console.log(`[ios-e2e] motion ${stage} ${Date.now()} ${state ?? 'no counter'}`)
       sample(stage)
+      assert(state, `Missing page counters at ${stage}`)
+      return state
     }
     await delay(800)
     await mark('visible')
@@ -89,9 +91,9 @@ export async function exerciseHiddenPreview(port, browser, save, sample = () => 
     }
     await type('abc', 'abc')
     await delay(900)
-    await mark('hidden')
+    const idle = await mark('hidden')
     await delay(3000)
-    await mark('hiddenEnd')
+    const read = await mark('hiddenEnd')
     await command('select', {ref: ref('Choice'), values: ['b']})
     await delay(850)
     await mark('choice')
@@ -110,7 +112,7 @@ export async function exerciseHiddenPreview(port, browser, save, sample = () => 
     await save(png)
     await mark('afterCapture')
     await delay(3000)
-    await mark('afterIdle')
+    const painted = await mark('afterIdle')
     assert((await request(port, 'find', {key: 'launcher-browse-card'})).matched, 'Preview took over the screen')
     await type('def', 'abcdef')
     await tap('t-tab-0')
@@ -122,6 +124,8 @@ export async function exerciseHiddenPreview(port, browser, save, sample = () => 
     assert.match(restored, /Scrolled/)
     await delay(850)
     await mark('returned')
+    assert.equal(read, idle, 'Reading the hidden preview ran its animation')
+    assert.match(painted, /Hidden 1 .*Choice 2 Paint 1$/, 'Missing frame before returning to the preview')
   } finally {
     site.close()
     site.closeAllConnections()

@@ -161,6 +161,8 @@ impl PlatformHost {
                 Bounds::from_logical([0.0, 0.0, width as f32, height as f32], scale)
         {
             self.has_bounds = view.set_bounds(bounds, scale).is_ok();
+            // UIKit attaches the view to the app window to convert its first bounds.
+            let _ = view.set_hidden_rendering(false);
         }
     }
 

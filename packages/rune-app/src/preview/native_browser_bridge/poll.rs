@@ -21,7 +21,6 @@ pub(in super::super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     let Some(mut bridge) = s.preview.native_browser_bridge.take() else {
         return false;
     };
-    #[cfg(not(target_os = "ios"))]
     {
         let preview = &mut s.preview;
         let hosts = std::iter::once(&mut preview.platform);

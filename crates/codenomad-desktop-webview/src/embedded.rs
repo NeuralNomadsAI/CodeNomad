@@ -292,6 +292,7 @@ impl EmbeddedWebView {
         target_os = "linux",
         target_os = "windows",
         target_os = "android",
+        target_os = "ios",
         target_os = "macos"
     ))]
     pub fn set_hidden_rendering(&self, active: bool) -> Result<(), WebViewError> {

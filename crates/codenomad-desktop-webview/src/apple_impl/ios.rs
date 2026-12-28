@@ -2,8 +2,8 @@
 //! JavaScript dialogs.
 //! Rune gives no window handle on iOS, so both are found through `UIApplication`, as the
 //! Android host attaches through its activity.
-use super::WKWebView;
-use crate::Bounds;
+use super::{PlatformWebView, WKWebView};
+use crate::{Bounds, ViewKind, WebViewError};
 use block2::{Block, RcBlock};
 use objc2::{
     msg_send,
@@ -93,6 +93,69 @@ pub(super) fn parent() -> Option<objc2::rc::Weak<AnyObject>> {
     rune_window().map(|(window, _)| objc2::rc::Weak::from_retained(&window))
 }
 
+impl PlatformWebView {
+    /// WebKit keeps running while the view has a window, even with `isHidden`.
+    /// Use a separate, never shown window so the app keeps its keyboard and
+    /// WebKit snapshots the document instead of a transparent layer.
+    pub(crate) fn set_hidden_rendering(&self, active: bool) -> Result<(), WebViewError> {
+        let Some(view) = &self.webview else {
+            return Ok(());
+        };
+        if self.popup_sheet.is_some()
+            || !self.inner.try_borrow().is_ok_and(|state| {
+                !state.disposed
+                    && state.kind == ViewKind::WebPreview
+                    && state.last_visible == Some(false)
+            })
+        {
+            return Ok(());
+        }
+        if self.drawing.borrow().is_some() {
+            if !active {
+                self.stop_drawing(view);
+            }
+            return Ok(());
+        }
+        if let Some(owner) = view.window() {
+            self.parked_parent
+                .replace(Some(objc2::rc::Weak::from_retained(&owner)));
+            view.removeFromSuperview();
+        }
+        if active {
+            let owner = self.parked_parent.borrow().as_ref().and_then(|p| p.load());
+            if let Some(window) = owner.as_deref().and_then(drawing_window) {
+                // SAFETY: main-thread UIView and a UIWindow in its original scene.
+                let _: () = unsafe { msg_send![&*window, addSubview: &**view] };
+                self.drawing.replace(Some(window));
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn stop_drawing(&self, view: &WKWebView) {
+        if let Some(window) = self.drawing.take() {
+            view.removeFromSuperview();
+            // SAFETY: release this private window's association with the scene.
+            let _: () = unsafe { msg_send![&*window, setWindowScene: None::<&AnyObject>] };
+        }
+    }
+}
+
+fn drawing_window(owner: &AnyObject) -> Option<Retained<AnyObject>> {
+    let class = AnyClass::get(c"UIWindow")?;
+    // SAFETY: the owner is the preview's live UIWindow, on the UIKit thread.
+    unsafe {
+        let scene: Option<Retained<AnyObject>> = msg_send![owner, windowScene];
+        let scene = scene?;
+        let window: Allocated<AnyObject> = msg_send![class, alloc];
+        let window: Retained<AnyObject> = msg_send![window, initWithWindowScene: &*scene];
+        let _: () = msg_send![&*window, setHidden: true];
+        let _: () = msg_send![&*window, setUserInteractionEnabled: false];
+        let _: () = msg_send![&*window, setAccessibilityElementsHidden: true];
+        Some(window)
+    }
+}
+
 fn attached_root(
     window: Retained<AnyObject>,
 ) -> Option<(Retained<AnyObject>, Retained<AnyObject>)> {
@@ -105,9 +168,7 @@ fn placement(
     view: &WKWebView,
     owner: Option<Retained<AnyObject>>,
 ) -> Option<(Retained<AnyObject>, Retained<AnyObject>)> {
-    // SAFETY: this main-thread UIView belongs to a UIWindow or is detached.
-    let current: Option<Retained<AnyObject>> = unsafe { msg_send![view, window] };
-    if let Some(pair) = current.and_then(attached_root) {
+    if let Some(pair) = view.window().and_then(attached_root) {
         return Some(pair);
     }
     let (window, root) = owner
