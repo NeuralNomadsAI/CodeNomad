@@ -37,7 +37,6 @@ mod native_browser_page;
 mod native_browser_snapshot;
 #[cfg(not(target_arch = "wasm32"))]
 mod native_browser_upload;
-#[cfg(not(target_arch = "wasm32"))]
 mod native_browser_views;
 mod navigation;
 pub(crate) mod persistence;
@@ -153,7 +152,6 @@ pub(crate) struct Host {
     pub(crate) native_browser_hold: native_browser_hold::SessionHolds,
     #[cfg(not(target_arch = "wasm32"))]
     native_browser_bridge: Option<native_browser_bridge::Bridge>,
-    #[cfg(not(target_arch = "wasm32"))]
     parked: native_browser_views::ParkedViews,
     /// The session preview shown in its own window, if any.
     #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
@@ -215,7 +213,6 @@ impl Host {
             native_browser_hold: Default::default(),
             #[cfg(not(target_arch = "wasm32"))]
             native_browser_bridge: None,
-            #[cfg(not(target_arch = "wasm32"))]
             parked: Default::default(),
             #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
             detached: None,

@@ -6,6 +6,71 @@ const runtime = (await readFile(new URL("./runtime.html", import.meta.url), "utf
   .replace("__CN_PREVIEW_BASE__", "/previews/T")
   .replace("__CN_PREVIEW_ORIGIN__", "http://localhost:3000")
 
+test("a parked preview leaves the keyboard alone and resumes only uncancelled frames", async () => {
+  const browser = await chromium.launch({ headless: true, executablePath: chromium.executablePath() })
+  try {
+    const page = await browser.newPage()
+    const url = "https://preview.test/previews/T/"
+    await page.route(url, route => route.fulfill({
+      contentType: "text/html",
+      body: `<!doctype html><head><script>window.tick = requestAnimationFrame.bind(window)</script>${runtime}</head>
+        <input><svg tabindex="0"></svg>`,
+    }))
+    // Keep the frame displayed so Chromium keeps delivering ticks as WebKit does when hidden.
+    await page.setContent("<input><iframe></iframe>")
+    await page.frames()[1].setContent(`<iframe sandbox="allow-scripts" src="${url}"></iframe>`)
+    const guest = page.frame({ url })
+    const show = visible => page.evaluate(visible => window.frames[0].frames[0].postMessage({
+      type: "codenomad-preview-visibility", base: "/previews/T", visible,
+    }, "*"), visible)
+    await page.locator("input").fill("draft")
+    await show(false)
+    await guest.waitForFunction(() => document.documentElement.inert, null, { polling: 50 })
+    expect(await guest.evaluate(async () => {
+      document.querySelector("input").focus()
+      document.querySelector("svg").focus()
+      window.drawn = []
+      const id = requestAnimationFrame(() => drawn.push("cancelled"))
+      requestAnimationFrame(() => drawn.push("kept"))
+      await new Promise(tick)
+      cancelAnimationFrame(String(id))
+      return drawn
+    })).toEqual([])
+    await page.keyboard.type(" 42")
+    expect(await page.locator("input").inputValue()).toBe("draft 42")
+    await show(true)
+    await guest.waitForFunction(() => drawn.length > 0)
+    expect(await guest.evaluate(() => drawn)).toEqual(["kept"])
+    await guest.locator("input").fill("back")
+    expect(await guest.locator("input").inputValue()).toBe("back")
+
+    // Independent updates keep arriving, unlike a loop requesting its own next frame.
+    await guest.evaluate(() => {
+      window.paints = 0
+      requestAnimationFrame(function paint() { paints++; requestAnimationFrame(paint) })
+    })
+    await guest.waitForFunction(() => paints >= 2)
+    await show(false)
+    await guest.waitForFunction(() => document.documentElement.inert, null, { polling: 50 })
+    const paused = await guest.evaluate(() => paints)
+    const remaining = await guest.evaluate(async () => {
+      window.updates = []
+      for (let i = 0; i < 10; i++) {
+        requestAnimationFrame(() => updates.push(i))
+        await new Promise(tick)
+      }
+      return 10 - updates.length
+    })
+    expect(remaining).toBeLessThanOrEqual(1)
+    expect(await guest.evaluate(() => paints)).toBe(paused)
+    await show(true)
+    await guest.waitForFunction(previous => paints > previous && updates.length >= 10, paused)
+    expect(await guest.evaluate(() => updates)).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9])
+  } finally {
+    await browser.close()
+  }
+}, 15000)
+
 test.each(["https://preview.test", "https://preview.test:8443"])("absolute and relative requests use the preview origin %s", async origin => {
   const browser = await chromium.launch({ headless: true, executablePath: chromium.executablePath() })
   try {

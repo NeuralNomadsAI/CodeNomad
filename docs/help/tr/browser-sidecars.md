@@ -10,6 +10,8 @@ Web uygulamanızı konuşmanın yanında görün, ajanlara test ettirin ve kendi
 
 Masaüstü uygulamasında **Kayan pencere** ve **Konuşmaya yerleştir** aynı sayfayı yeniden yüklemeden taşır. Pencereyi kapattığınızda önizleme de kapanır. Sayfayı yeniden yüklemeden veya önizlemeyi ya da sekmesini kapatmadan önce göndermediğiniz bilgileri kaydedin.
 
+CodeNomad Web en son kullandığınız dört önizlemeyi arka planda açık tutar. Daha eski sayfalar, geri döndüğünüzde yeniden yüklenebilir. **Geri** ve **İleri** düğmeleri de geçerli sayfayı yeniden yükleyebilir.
+
 ### Bağlantıların nerede açılacağını seçin {#links}
 
 Yüklü uygulamalarda, konuşmadaki bir web veya dosya bağlantısına tıklayınca ya da dokununca bağlantı CodeNomad'da açılır. Ctrl+tıklama (Mac'te Cmd+tıklama) veya orta tuş bağlantıyı dışarıda açar. İki işlemi değiştirmek için **Ayarlar → Genel → Bağlantıları varsayılan olarak CodeNomad dışında aç** seçeneğini etkinleştirin. Sağ tıklayarak veya basılı tutarak açılacağı yeri seçebilir ya da bağlantıyı kopyalayabilirsiniz. iPhone ve iPad'de bir dosya dışarıda paylaşım menüsüyle açılır.

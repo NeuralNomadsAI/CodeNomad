@@ -1,5 +1,8 @@
 //! Decode only the messages emitted by the current sandboxed preview document.
 #[cfg(any(test, target_arch = "wasm32"))]
+pub(super) mod steps;
+
+#[cfg(any(test, target_arch = "wasm32"))]
 pub(super) use codenomad_client::previews::FrameHistoryAction as HistoryAction;
 #[cfg(any(test, not(any(target_os = "android", target_os = "ios"))))]
 use serde_json::Value;

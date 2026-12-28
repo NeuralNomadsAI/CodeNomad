@@ -1,4 +1,6 @@
 //! Preview viewport measurement, geometry clipping, and platform host synchronization.
+#[cfg(not(target_arch = "wasm32"))]
+use super::SessionPreview;
 #[cfg(any(
     target_arch = "wasm32",
     target_os = "windows",
@@ -10,10 +12,8 @@ use super::comment;
 use super::detached;
 use super::{
     PreviewHost, PreviewKey, ViewKind, active_page, is_active_sidecar, is_occluded,
-    is_showing_for_active_session, viewport_picker,
+    is_showing_for_active_session, native_browser_views, viewport_picker,
 };
-#[cfg(not(target_arch = "wasm32"))]
-use super::{SessionPreview, native_browser_views};
 use crate::State;
 use rune::Tx;
 
@@ -127,7 +127,6 @@ pub(crate) fn sync(s: &mut State) {
             .get(&key)
             .is_some_and(|entry| entry.error.is_some());
     if !occluded {
-        #[cfg(not(target_arch = "wasm32"))]
         native_browser_views::select(s, kind, &key);
         let auth_ref = sidecar_auth
             .as_ref()

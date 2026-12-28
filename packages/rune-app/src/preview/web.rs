@@ -72,6 +72,9 @@ impl PreviewHost for PlatformHost {
             && self.last_visible
         {
             let _ = iframe.style().set_property("display", "none");
+            if let Some(bridge) = &self.bridge {
+                bridge.set_visible(false);
+            }
             self.last_visible = false;
         }
     }
@@ -80,6 +83,7 @@ impl PreviewHost for PlatformHost {
         self.bridge = None;
         self.wake = None;
         if let Some(iframe) = self.iframe.take() {
+            super::bridge::steps::FrameSteps::frame_closed();
             iframe.remove();
         }
         self.active_key = None;
@@ -244,6 +248,9 @@ impl PlatformHost {
         }
         if !self.last_visible {
             let _ = style.set_property("display", "block");
+            if let Some(bridge) = &self.bridge {
+                bridge.set_visible(true);
+            }
             self.last_visible = true;
         }
     }

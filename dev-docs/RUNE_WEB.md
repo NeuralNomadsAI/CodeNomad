@@ -24,6 +24,26 @@ After a stream drop, [recover the same conversation](#the-server-restarts-while-
 
 ## Web preview iframe navigation after Back
 
+The [view store](../packages/rune-app/src/preview/native_browser_views.rs)
+keeps each preview's wrapper, guest and message listener together. Switching
+between two forms must leave both documents loaded. Close one and check
+that only its frames disappear. The wrapper hides the inactive guest;
+the [guest runtime](../packages/server-rs/src/previews/runtime.html)
+keeps it from taking focus and pauses the foreground animation. Independent
+updates from a timer or new data use a separate queue. If the browser
+delivers a second tick, run both update batches together and leave the
+animation paused. Timers, network requests and the browser's own queues
+remain under browser and site control. Verify that scrolling past a root
+styled `height: 100%` leaves the visible page active.
+
+`history.go()` traverses the browser's joint history. Even a nested frame
+can leave steps behind after its preview closes. With several previews,
+the toolbar uses the selected page's URL journal, which can reload that page.
+[FrameSteps](../packages/rune-app/src/preview/bridge/steps.rs) allows native
+traversal for a single preview between entries observed since the last frame
+closed. Visit a link in a nested frame, close its preview, then go back in
+the other preview: one click must move the remaining page.
+
 After Back, a new visit can replace the forward branch without changing the
 history length. A reload can leave that same length and keep the branch.
 To distinguish them, trace two signals from
