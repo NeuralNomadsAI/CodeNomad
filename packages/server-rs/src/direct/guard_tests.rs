@@ -1,11 +1,11 @@
 use super::{
-    bridge,
+    bridge, delivery,
     tests::{call_route, fixture},
 };
 use crate::{auth::Principal, worktrees::fence};
 use axum::http::{Method, StatusCode as Status};
 use serde_json::json;
-use std::time::Duration;
+use std::{sync::atomic::Ordering, time::Duration};
 use tokio_util::sync::CancellationToken;
 
 #[tokio::test]
@@ -383,6 +383,57 @@ async fn delivery_refuses_deleted_nested_worktree_directory() {
         fake.prompts.lock().unwrap().is_empty(),
         "deleted nested worktree path must be refused before POST /prompt"
     );
+
+    server.abort();
+}
+
+#[tokio::test]
+async fn direct_priority_spoken_framing_and_background_isolation() {
+    let (app, fake, _opened, server) = fixture().await;
+    let published = bridge(&app, "direct-publish", "ses_orion_a", Some(json!({ "text": "Question" }))).await.unwrap().0;
+    let tid = published["result"]["thread"]["id"].as_str().unwrap().to_owned();
+    let principal = Principal(CancellationToken::new());
+    let path = format!("/api/direct/threads/{tid}/replies?spoken=true");
+
+    for (cid, bg_status) in [("spoken-409", 409u16), ("spoken-500", 500u16)] {
+        fake.background_status.store(bg_status, Ordering::SeqCst);
+        let (st, body) = call_route(
+            &app,
+            Method::POST,
+            &path,
+            principal.clone(),
+            None,
+            Some(json!({ "clientMessageId": cid, "text": "Status?" })),
+        )
+        .await;
+        assert_eq!(st, Status::OK);
+        assert_eq!(body["message"]["delivery"]["status"], "delivered", "background {bg_status} must not fail delivery");
+    }
+    let prompt_text = fake.prompts.lock().unwrap()[0].body["text"].as_str().unwrap().to_owned();
+    assert!(
+        prompt_text.starts_with(&format!(
+            "[Direct {tid} · reply in Direct first, before continuing · read aloud: a few plain sentences]\n\nStatus?"
+        )),
+        "unexpected spoken prompt framing: {prompt_text}"
+    );
+    assert_eq!(fake.backgrounds.lock().unwrap().len(), 2);
+
+    // Non-Direct `send_guarded` callers (e.g. voice conversation / forms / missions) never trigger `/background`.
+    let endpoint = app.native.endpoint().unwrap();
+    delivery::send_guarded(
+        &app,
+        &endpoint,
+        &principal,
+        "ses_orion_a",
+        Method::POST,
+        "prompt",
+        &json!({ "id": "msg_000000000001nonDirect001", "text": "Plain send" }),
+        || Ok(()),
+    )
+    .await
+    .unwrap();
+    assert_eq!(fake.prompts.lock().unwrap().len(), 3);
+    assert_eq!(fake.backgrounds.lock().unwrap().len(), 2);
 
     server.abort();
 }

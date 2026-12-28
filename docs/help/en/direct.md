@@ -12,7 +12,7 @@ Ask the agent in its conversation, for example: "Send me your results on Direct.
 
 ## Reply {#reply}
 
-Open the thread, write your answer and press Enter. It reaches the agent even while it is working. You can also choose one of the answers it offers, or fill in its question form.
+Open the thread, write your answer and press Enter. It reaches the agent even while it is working: compatible running tools move to the background without being cancelled so the agent answers in Direct first before continuing. You can also choose one of the answers it offers, or fill in its question form.
 
 To send images or files, paste them, drop them or use the paperclip: up to 10 files and 20 MiB in total.
 

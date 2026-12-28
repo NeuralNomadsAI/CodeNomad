@@ -12,7 +12,7 @@ Bitten Sie den Agenten in seiner Unterhaltung, zum Beispiel: „Schick mir deine
 
 ## Antworten {#reply}
 
-Öffnen Sie den Thread, schreiben Sie Ihre Antwort und drücken Sie Enter. Sie erreicht den Agenten auch, während er arbeitet. Sie können auch eine der angebotenen Antworten wählen oder sein Fragenformular ausfüllen.
+Öffnen Sie den Thread, schreiben Sie Ihre Antwort und drücken Sie Enter. Sie erreicht den Agenten auch, während er arbeitet: kompatible laufende Werkzeuge wechseln ohne Abbruch in den Hintergrund, damit der Agent zuerst im Direkt-Thread antwortet, bevor er weitermacht. Sie können auch eine der angebotenen Antworten wählen oder sein Fragenformular ausfüllen.
 
 Um Bilder oder Dateien zu senden, fügen Sie sie ein, ziehen Sie sie hinein oder nutzen Sie die Büroklammer: bis zu 10 Dateien und insgesamt 20 MiB.
 

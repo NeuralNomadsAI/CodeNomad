@@ -18,6 +18,7 @@ const SESSION_TIMEOUT: Duration = Duration::from_secs(4);
 const RECONCILE_TIMEOUT: Duration = Duration::from_secs(5);
 const PRE_SEND_TIMEOUT: Duration = Duration::from_secs(5);
 const PROMPT_TIMEOUT: Duration = Duration::from_secs(15);
+const BACKGROUND_TIMEOUT: Duration = Duration::from_secs(2);
 /// The native message returns its attached files inline; the client's prompt recovery reads it under the same bound.
 const MAX_MESSAGE_BYTES: usize = 2 * crate::opencode::prompt::BODY_LIMIT;
 const MAX_ERROR_BYTES: usize = 4096;
@@ -393,12 +394,22 @@ pub async fn deliver_reply(
             })
             .collect();
     }
-    send_guarded(app, &endpoint, principal, &thread.target.session_id, Method::POST, "prompt", &payload, || {
-        app.direct.record_delivery_attempt(&thread.id, &reply.id).map(drop).map_err(|err| {
-            eprintln!("direct delivery attempt persistence failed: {err:?}");
-            "failed to persist delivery attempt".to_owned()
-        })
-    })
+    send_guarded_inner(
+        app,
+        &endpoint,
+        principal,
+        &thread.target.session_id,
+        Method::POST,
+        "prompt",
+        &payload,
+        true,
+        || {
+            app.direct.record_delivery_attempt(&thread.id, &reply.id).map(drop).map_err(|err| {
+                eprintln!("direct delivery attempt persistence failed: {err:?}");
+                "failed to persist delivery attempt".to_owned()
+            })
+        },
+    )
     .await?;
     Ok(DeliveryOutcome { reconciled: false })
 }
@@ -414,6 +425,21 @@ pub(crate) async fn send_guarded(
     method: Method,
     route: &str,
     payload: &Value,
+    before_send: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
+    send_guarded_inner(app, endpoint, principal, session_id, method, route, payload, false, before_send).await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn send_guarded_inner(
+    app: &App,
+    endpoint: &Arc<opencode_wire::Endpoint>,
+    principal: &Principal,
+    session_id: &str,
+    method: Method,
+    route: &str,
+    payload: &Value,
+    background_after: bool,
     before_send: impl FnOnce() -> Result<(), String>,
 ) -> Result<(), String> {
     let env_snapshot = session_environment::start_snapshot(app.settings.location.config.clone())
@@ -503,7 +529,7 @@ pub(crate) async fn send_guarded(
     let mut request = app
         .native
         .request_at(endpoint, method, &format!("/api/session/{session_id}/{route}"))
-        .header("x-opencode-directory", encoded_dir)
+        .header("x-opencode-directory", &encoded_dir)
         .timeout(PROMPT_TIMEOUT);
     if !payload.is_null() {
         request = request.header(header::CONTENT_TYPE, "application/json").json(payload);
@@ -512,6 +538,15 @@ pub(crate) async fn send_guarded(
 
     if !response.status().is_success() {
         return Err(format!("target session rejected message with HTTP {}", response.status().as_u16()));
+    }
+    if background_after && ensure_delivery_live(app, endpoint, principal, &final_target, &checkout_key).is_ok() {
+        let _ = app
+            .native
+            .request_at(endpoint, Method::POST, &format!("/api/session/{session_id}/background"))
+            .header("x-opencode-directory", &encoded_dir)
+            .timeout(BACKGROUND_TIMEOUT)
+            .send()
+            .await;
     }
     Ok(())
 }

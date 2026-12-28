@@ -463,3 +463,104 @@ fn the_call_and_the_thread_voice_never_run_together() {
     assert_eq!(rt.state.direct_call.phase(), LivePhase::Closed);
     assert!(rt.state.shell.direct.talk.is_some());
 }
+
+#[test]
+fn settled_thread_and_reply_start_voice_typing_reading_on_the_same_poll() {
+    let _speaker = mock_playback(true);
+    let mut rt = desktop_runtime((1100.0, 800.0));
+    rt.update(|s, _| {
+        s.shell.direct.opened = true;
+        s.shell.direct.view = View::Thread(THREAD.into());
+        s.shell
+            .direct
+            .details
+            .insert(THREAD.into(), thread(&["before"]));
+        let mut talk = Talk::new(THREAD.into());
+        talk.listener = Some(Listener::System(SystemDictation::VoiceTyping));
+        s.shell.direct.talk = Some(Box::new(talk));
+    });
+    // First poll records `seen = {"before"}`.
+    rt.update_if(poll);
+
+    let (thread_tx, thread_rx) = bounded(1);
+    let (send_tx, send_rx) = bounded(1);
+    thread_tx
+        .try_send(Ok(thread(&["before", "after"])))
+        .unwrap();
+    send_tx
+        .try_send(Ok(ReplyResponse {
+            thread: thread(&["before", "after"]),
+            message: agent_msg(THREAD, "reply", MessageKind::Reply, "ok", vec![], None),
+            deduplicated: false,
+        }))
+        .unwrap();
+    rt.update(|s, _| {
+        let generation = s.shell.direct.generation;
+        let (_ct, _cr) = bounded(1);
+        s.shell.direct.thread_in_flight = Some(super::InFlightThread {
+            generation,
+            thread_id: THREAD.into(),
+            rx: thread_rx,
+            _cancel: _ct,
+        });
+        s.shell.direct.send_in_flight.insert(
+            THREAD.into(),
+            super::InFlightSend {
+                generation,
+                client_message_id: "cid-1".into(),
+                draft_text: None,
+                choice_key: None,
+                spoken: None,
+                rx: send_rx,
+            },
+        );
+    });
+    rt.update_if(poll);
+    let talk = rt.state.shell.direct.talk.as_ref().unwrap();
+    assert_eq!(
+        talk.reading.queue,
+        [("after".to_owned(), "after".to_owned())],
+        "new message from thread_in_flight must be queued on the same poll"
+    );
+
+    // When a ready PCM piece waits behind an in-flight reply, settlement clears hold immediately.
+    let (send_tx2, send_rx2) = bounded(1);
+    send_tx2
+        .try_send(Ok(ReplyResponse {
+            thread: thread(&["before", "after"]),
+            message: agent_msg(THREAD, "reply2", MessageKind::Reply, "ok", vec![], None),
+            deduplicated: false,
+        }))
+        .unwrap();
+    rt.update(|s, _| {
+        let talk = s.shell.direct.talk.as_mut().unwrap();
+        talk.reading.voice = Some(Source::Device);
+        talk.reading.queue.clear();
+        talk.reading.current = Some(piece("after"));
+        let generation = s.shell.direct.generation;
+        s.shell.direct.send_in_flight.insert(
+            THREAD.into(),
+            super::InFlightSend {
+                generation,
+                client_message_id: "cid-2".into(),
+                draft_text: None,
+                choice_key: None,
+                spoken: None,
+                rx: send_rx2,
+            },
+        );
+    });
+    rt.update_if(poll);
+    assert!(
+        rt.state
+            .shell
+            .direct
+            .talk
+            .as_ref()
+            .unwrap()
+            .reading
+            .playing
+            .is_some(),
+        "playback must start on the same poll that drained send_in_flight"
+    );
+}

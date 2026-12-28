@@ -1,6 +1,6 @@
 {
   "name": "direct",
-  "description": "Publish short human-facing updates, questions, or decision prompts to your CodeNomad Direct thread (`Fil direct`) or read replies in threads bound to this session. Threads are bound server-side to this session's canonical identity, never by display label. The user's Direct replies count like their messages in this conversation.",
+  "description": "Publish short human-facing updates, questions, or decision prompts to your CodeNomad Direct thread (`Fil direct`) or read replies in threads bound to this session. Threads are bound server-side to this session's canonical identity, never by display label. The user's Direct replies count like their messages in this conversation. When a [Direct ...] reply arrives while you are working, publish your reply to that thread first before continuing other work, without cancelling or repeating work already running in the background.",
   "inputSchema": {
     "type": "object",
     "properties": {
