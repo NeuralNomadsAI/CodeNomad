@@ -268,6 +268,7 @@ pub fn rows(s: &State, touch: bool) -> El {
     .virtual_rows_version((
         row_keys_ver,
         touch,
+        super::tools::reveal_header_actions_global(s, touch),
         (!pending.is_empty()).then(|| (super::queue::available(s), super::queue::can_edit(s))),
     ))
 }
@@ -338,7 +339,14 @@ pub fn rows_for_preview(
         },
     )
     .key("rows")
-    .virtual_rows_version((session_id, count, first_ptr, last_ptr, touch))
+    .virtual_rows_version((
+        session_id,
+        count,
+        first_ptr,
+        last_ptr,
+        touch,
+        super::tools::reveal_header_actions_global(s, touch),
+    ))
 }
 
 #[cfg(test)]
