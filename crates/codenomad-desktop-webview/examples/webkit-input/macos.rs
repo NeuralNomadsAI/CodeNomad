@@ -33,6 +33,9 @@ pub(super) fn run() {
     let field = NSTextField::textFieldWithString(ns_string!("Draft"), mtm);
     field.setFrame(CGRect::new(CGPoint::new(30., 20.), CGSize::new(200., 30.)));
     parent.addSubview(&field);
+    // Cover the drawing panel's location with a floating window.
+    window.center();
+    window.setLevel(objc2_app_kit::NSFloatingWindowLevel);
     window.orderBack(None);
     assert!(window.makeFirstResponder(Some(&field)));
     let editor = field.currentEditor().unwrap();

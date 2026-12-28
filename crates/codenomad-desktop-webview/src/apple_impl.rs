@@ -46,8 +46,6 @@ use web_view::WKWebView;
 
 struct Inner {
     kind: ViewKind,
-    #[cfg(target_os = "macos")]
-    direct: bool,
     disposed: bool,
     allow_next_offline_load: bool,
     allowed_sidecar_scope: Option<(String, String)>,
@@ -74,9 +72,7 @@ struct Inner {
     restricted: bool,
     /// The relayed project a popup's bar names by `logical_origin`; a popup keeps the pair it
     /// opened with.
-    #[cfg(target_os = "ios")]
     relay_prefix: Option<String>,
-    #[cfg(target_os = "ios")]
     logical_origin: Option<String>,
     #[cfg(target_os = "macos")]
     popups: Vec<(PlatformWebView, bool)>,
@@ -123,13 +119,17 @@ impl Inner {
     }
 
     /// What a popup's bar names for `url`.
-    #[cfg(target_os = "ios")]
     fn popup_title(&self, url: Option<&str>) -> String {
         crate::policy::popup_display_origin(
             url.unwrap_or_default(),
             self.relay_prefix.as_deref(),
             self.logical_origin.as_deref(),
         )
+    }
+
+    #[cfg(target_os = "macos")]
+    fn site_popups(&self) -> bool {
+        self.kind == ViewKind::WebPreview && self.allowed_sidecar_scope.is_none()
     }
 
     fn url_allowed_for_view(&self, uri: &str) -> bool {
@@ -221,7 +221,6 @@ impl PlatformWebView {
         load_url_on_webview(&webview, url)
     }
 
-    #[cfg(target_os = "ios")]
     pub(crate) fn set_popup_site_origin(
         &mut self,
         relay_prefix: Option<&str>,
@@ -315,7 +314,7 @@ impl PlatformWebView {
     pub(crate) fn supports_popups(&self) -> bool {
         self.inner
             .try_borrow()
-            .is_ok_and(|g| !g.disposed && g.direct)
+            .is_ok_and(|g| !g.disposed && g.site_popups())
     }
 
     #[cfg(target_os = "macos")]

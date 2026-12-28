@@ -9,10 +9,18 @@
     try { return /^https?:$/.test(new URL(url, document.baseURI).protocol) }
     catch { return false }
   }
+  // WebKitGTK clears `navigator.userActivation.isActive` during an isolated-world
+  // checkpoint between press and release; track live trusted input gestures too.
+  const trusted = new Set()
+  const track = event => {
+    if (!event.isTrusted) return
+    trusted.add(event)
+    setTimeout(() => trusted.delete(event), 0)
+  }
+  const active = () => trusted.size > 0 || Boolean(navigator.userActivation?.isActive)
   const follow = event => {
-    // iOS before 16.4 has no `navigator.userActivation`.
     if (event.defaultPrevented || !event.cancelable || event.altKey ||
-        !(navigator.userActivation?.isActive ?? event.isTrusted)) return
+        !(event.isTrusted || active())) return
     const middle = event.type === "auxclick" && event.button === 1
     if (!middle && event.button !== 0) return
     const a = event.composedPath().find(node => node instanceof HTMLAnchorElement || node instanceof HTMLAreaElement)
@@ -38,6 +46,9 @@
   }
   window.addEventListener("click", follow)
   window.addEventListener("auxclick", follow)
+  for (const type of ["click", "auxclick", "mousedown", "mouseup", "pointerdown", "pointerup", "keydown", "keyup", "touchend"]) {
+    window.addEventListener(type, track, true)
+  }
   // In an inline handler, open(url, name, features) can resolve to document.open.
   for (const owner of [window, Document.prototype]) owner.open = new Proxy(owner.open, {
     apply(open, receiver, args) {
@@ -48,7 +59,7 @@
       // Opener and referrer flags alone still request a tab.
       const tab = !features || (typeof features === "string" && features.split(/[,\s]+/)
         .every(flag => !flag || /^(noopener|noreferrer)(=(yes|true|1)?)?$/i.test(flag)))
-      if (navigator.userActivation?.isActive && tab && link(url) &&
+      if (active() && tab && link(url) &&
           (!name || (typeof name === "string" && name.toLowerCase() === "_blank"))) {
         args[1] = "_self"
       }

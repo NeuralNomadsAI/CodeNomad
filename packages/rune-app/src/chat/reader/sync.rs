@@ -225,7 +225,7 @@ impl Reader {
     /// A proof is held only while its own page is dispatched.
     fn open_proof(&mut self, event: Event) -> Event {
         let (proof, event) = match event {
-            Event::Proven(fence, stamp, page) => (Some((fence, stamp)), *page),
+            Event::Proven(fence, stamp, page) => (Some(Box::new((fence, stamp))), *page),
             event => (None, event),
         };
         self.read_proof = proof;

@@ -23,7 +23,7 @@ Sous X11, WebKitGTK publie le texte sélectionné dans `PRIMARY` avant de le rem
 
 Sur Mac et sous X11, la sonde vérifie aussi `painted` dans le titre avant de revenir à l’onglet. Le gestionnaire du clic l’écrit dans `requestAnimationFrame` : chaque clic masqué doit avoir déclenché son rappel.
 
-Sur Mac, demander aussi la première capture d’une page qui dessine un `canvas` à l’image suivante, sans avoir affiché cette page. Vérifier le dessin, puis refaire le clic avec un champ actif dans une autre application qui couvre le centre de l’écran. La frappe et la sélection doivent rester dans ce champ. L’outil d’accessibilité doit toujours lister les mêmes fenêtres.
+Sur Mac, la fenêtre de la sonde flotte au centre de l’écran. Si `clicks` avance et que `painted` reste absent, vérifier si une fenêtre recouvre le panneau de dessin. Dans l’application, demander aussi la première capture d’une page qui dessine un `canvas` à l’image suivante, sans avoir affiché cette page. Refaire le clic avec un champ actif dans une fenêtre flottante d’une autre application qui couvre le centre de l’écran. Ramener cette fenêtre au premier plan pendant le geste. La frappe et la sélection doivent rester dans ce champ. L’outil d’accessibilité doit toujours lister les mêmes fenêtres. Au repos, le panneau doit disparaître et le compteur `requestAnimationFrame` s’arrêter.
 
 La sonde ouvre ensuite une fenêtre de connexion depuis la page masquée. L’enfant doit dessiner, répondre par `postMessage` et conserver « Account 42 » à l’affichage. Il ouvre lui-même une autre fenêtre. Dans les deux cas, la sonde revient sur l’appelant avant de traiter la demande d’ouverture : le champ hôte doit garder le clavier. Seule la demande faite depuis l’enfant déjà visible appelle une activation.
 
@@ -61,6 +61,8 @@ Pour vérifier le repos sur Android, utiliser une page qui dessine dans un `canv
 Dans le [parcours iOS](mobile-popup.mjs), comparer `popup-hidden.png` (le formulaire avant son premier affichage), `popup-closed.png` (le même formulaire au retour), `popup-away.png` (la saisie dans l’autre onglet) et `popup-returned.png` (la fenêtre de connexion). Le clavier est déjà ouvert dans l’autre onglet lors de la première saisie. Vérifier le cadrage du champ et du bouton `Finish` en haut du PNG, puis `abcdefxyz` dans le champ de l’accueil. Le premier enfant répond puis se ferme avant le retour. Le second signale sa visibilité au formulaire par `postMessage` : `Child waiting` puis `Child visible`. Une seule requête par enfant, les deux saisies conservées.
 
 Sur Android, toucher un bouton dont le gestionnaire ouvre la fenêtre avec un court retard, puis changer d’onglet tout de suite. La fenêtre doit apparaître au retour, sauf si le site l’a déjà fermée. Refaire le geste sans changer d’onglet : la fenêtre apparaît dès la demande du site. La WebView peut ignorer l’ouverture demandée par un clic simulé.
+
+Sur Android, faire deux demandes de connexion depuis deux conversations. Retarder la première jusqu’à la saisie dans la seconde fenêtre. Faire renvoyer à chaque page son compteur `requestAnimationFrame` par `postMessage`. Seul celui de la fenêtre affichée doit avancer. Terminer la saisie, fermer cette fenêtre et revenir à la première conversation. Vérifier la reprise de l’animation, les deux réponses et un seul POST par formulaire.
 
 ## Lecteur HTML sur téléphone
 

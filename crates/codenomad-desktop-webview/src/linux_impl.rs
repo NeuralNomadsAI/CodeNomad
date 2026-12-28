@@ -29,7 +29,6 @@ use x11_dl::xlib::Xlib;
 struct Inner {
     kind: ViewKind,
     restricted: bool,
-    direct: bool,
     disposed: bool,
     allow_next_offline_load: bool,
     load_failed: bool,
@@ -38,6 +37,8 @@ struct Inner {
     popup_pump: Rc<popup::Pump>,
     allowed_sidecar_scope: Option<(String, String)>,
     current_origin: Option<String>,
+    relay_prefix: Option<String>,
+    logical_origin: Option<String>,
     pending_initial_url: Option<String>,
     cookies_pending: usize,
     last_bounds: Option<(Bounds, i32, i32)>,
@@ -48,6 +49,17 @@ struct Inner {
 }
 
 impl Inner {
+    fn site_popups(&self) -> bool {
+        self.kind == ViewKind::WebPreview && self.allowed_sidecar_scope.is_none()
+    }
+
+    fn popup_title(&self, url: Option<&str>) -> String {
+        crate::policy::popup_display_origin(
+            url.unwrap_or_default(),
+            self.relay_prefix.as_deref(),
+            self.logical_origin.as_deref(),
+        )
+    }
     fn push_event(&mut self, event: WebViewEvent) {
         if let WebViewEvent::HistoryChanged {
             can_go_back,
@@ -219,10 +231,21 @@ impl PlatformWebView {
             .unwrap_or_default()
     }
 
+    pub(crate) fn set_popup_site_origin(
+        &mut self,
+        relay_prefix: Option<&str>,
+        logical_origin: Option<&str>,
+    ) {
+        if let Ok(mut guard) = self.inner.try_borrow_mut() {
+            guard.relay_prefix = relay_prefix.map(str::to_owned);
+            guard.logical_origin = logical_origin.map(str::to_owned);
+        }
+    }
+
     pub(crate) fn supports_popups(&self) -> bool {
         self.inner
             .try_borrow()
-            .is_ok_and(|g| !g.disposed && g.direct)
+            .is_ok_and(|g| !g.disposed && g.site_popups())
     }
 
     pub(crate) fn open_popup(&self, url: &str, focus: bool) -> Result<Self, WebViewError> {

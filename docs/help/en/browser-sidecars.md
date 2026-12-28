@@ -40,7 +40,7 @@ In the desktop app, the mobile sizes also make the page see a phone, and switchi
 - If a CodeNomad notification hides the preview, dismiss it to see the page again.
 - For a project on another server, `localhost` means that server, even over a forwarded port. Service workers are off there.
 - In the desktop, Android, iPhone and iPad apps, public sites load directly on your device. The address bar follows links to other sites.
-- On Android, iPhone and iPad, sign-in windows open full screen, one at a time. If you switch tabs before one opens, it can reply to the page in the background. You’ll see it when you return if it’s still open. The bar shows the site’s address or your project’s own address for its pages. Close the window to return. Ordinary new-tab links stay in the preview.
+- On Android, iPhone and iPad, sign-in windows open full screen, one at a time. If you switch tabs before one opens, it can reply to the page even if its animations pause. You’ll see it when you return if it’s still open. The bar shows the site’s address or your project’s own address for its pages. Close the window to return. Ordinary new-tab links stay in the preview.
 - In the desktop app, previews share sign-ins and site storage across projects and conversations. Signing out of a site in one signs you out in the others.
 - From another device, the preview button opens the page the CodeNomad app shows for this conversation on the server's computer, if there is one. The page loads separately: what you type on one side does not appear on the other, and sign-ins do not follow.
 - Addresses with a user name or password are refused. Camera, microphone, geolocation and notifications are blocked. Desktop downloads go to your Downloads folder without overwriting files.
@@ -66,9 +66,9 @@ Ask an agent to test your app, for example: "Open http://localhost:3000 and chec
 - On Android, iPhone and iPad, clicks and scrolling are simulated by script: menus that open only with CSS `:hover` stay closed, and some pages ignore simulated clicks. Frames from another site are out of reach.
 - An attachment comes from the computer running OpenCode: up to 8 files and 5 MiB in total, with permission to read them.
 - Ask the agent to show the preview without giving an address to keep the current page and form.
-- You can keep typing in another tab while the agent clicks, scrolls or takes a screenshot. If a command times out, check the page before trying again: the action may have taken effect.
+- You can keep typing in another tab while the agent clicks, scrolls or takes a screenshot. On a Mac, you can leave a floating window over CodeNomad. If a command times out, check the page before trying again: the action may have taken effect.
 - Animations in a hidden preview can pause between agent actions. Keep the preview visible to watch them continuously. On a phone or tablet, switching apps can also pause the preview.
-- On desktop, site popups and extra pages opened by an agent get their own windows, up to eight per conversation. In a project on another server, this also holds for public sites on Windows. On that server's own pages, a site can open a sign-in window, but the agent stays on the main page. SideCars stay in one view.
+- On desktop, site popups and extra pages opened by an agent get their own windows, up to eight per conversation. In a project on another server, this also holds for public sites. On that server's own pages, a site can open a sign-in window, but the agent stays on the main page. SideCars stay in one view.
 - A popup can reply to a hidden desktop preview without taking the keyboard. Return to the preview to see any window still open.
 - An agent uses the preview of the tab your last message came from. Otherwise it prefers the one in front of you, then the one it already uses, then the one on the computer running CodeNomad.
 - You can ask for a page on another computer or phone, for example your PC while you write from your phone, or the reverse. That device needs the project open in CodeNomad. The page opens in this conversation's preview there, without switching the conversation on screen.

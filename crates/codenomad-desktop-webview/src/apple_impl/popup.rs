@@ -1,4 +1,4 @@
-//! AppKit floating host windows for direct macOS `WKWebView` site popups and agent child views.
+//! AppKit floating host windows for macOS `WKWebView` site popups and agent child views.
 use super::{
     Inner, PlatformWebView,
     delegate::RuneWebViewDelegate,
@@ -23,12 +23,13 @@ fn build_popup_view(
     configuration: &WKWebViewConfiguration,
     size: CGSize,
     origin: Option<String>,
+    relay_prefix: Option<String>,
+    logical_origin: Option<String>,
     wake: Wake,
 ) -> (PlatformWebView, Retained<WKWebView>) {
     let frame = CGRect::new(CGPoint::new(0.0, 0.0), size);
     let state = Rc::new(RefCell::new(Inner {
         kind: ViewKind::WebPreview,
-        direct: true,
         disposed: false,
         allow_next_offline_load: false,
         allowed_sidecar_scope: None,
@@ -39,6 +40,8 @@ fn build_popup_view(
         last_frame: None,
         last_visible: Some(false),
         events: VecDeque::new(),
+        relay_prefix,
+        logical_origin,
         popups: Vec::new(),
         file_panel: None,
         agent_activation: Rc::default(),
@@ -90,12 +93,18 @@ pub(super) fn open_agent_popup(
     focus: bool,
 ) -> Result<PlatformWebView, WebViewError> {
     let mtm = MainThreadMarker::new().ok_or(WebViewError::RuntimeInitFailed)?;
-    let wake = parent
+    let (wake, relay_prefix, logical_origin) = parent
         .inner
         .try_borrow()
         .ok()
-        .filter(|g| !g.disposed && g.direct)
-        .map(|g| g.wake.clone())
+        .filter(|g| !g.disposed && g.site_popups())
+        .map(|g| {
+            (
+                g.wake.clone(),
+                g.relay_prefix.clone(),
+                g.logical_origin.clone(),
+            )
+        })
         .ok_or(WebViewError::RuntimeInitFailed)?;
     let parent_view = parent
         .webview
@@ -117,20 +126,28 @@ pub(super) fn open_agent_popup(
                 &world,
             );
         controller.addUserScript(&history_script);
-        let popup_script = WKUserScript::initWithSource_injectionTime_forMainFrameOnly(
+        let tab_script = WKUserScript::initWithSource_injectionTime_forMainFrameOnly(
             mtm.alloc(),
-            &NSString::from_str(include_str!("../webkit-popup.js")),
+            &NSString::from_str(include_str!("../page_js/tab.js")),
             WKUserScriptInjectionTime::AtDocumentStart,
-            false,
+            true,
         );
-        controller.addUserScript(&popup_script);
+        controller.addUserScript(&tab_script);
         #[allow(deprecated)]
         wk_config
             .preferences()
             .setJavaScriptCanOpenWindowsAutomatically(false);
     }
     let size = CGSize::new(DEFAULT_AGENT_SIZE.0, DEFAULT_AGENT_SIZE.1);
-    let (mut host, child) = build_popup_view(mtm, &wk_config, size, extract_origin(url), wake);
+    let (mut host, child) = build_popup_view(
+        mtm,
+        &wk_config,
+        size,
+        extract_origin(url),
+        relay_prefix,
+        logical_origin,
+        wake,
+    );
     host.show_popup(focus);
     if let Err(err) = load_url_on_webview(&child, url) {
         host.close();
@@ -148,39 +165,51 @@ impl RuneWebViewDelegate {
         features: &WKWindowFeatures,
     ) -> Option<Retained<WKWebView>> {
         let inner = self.ivars().inner.upgrade()?;
-        let uri = unsafe { action.request().URL() }?
-            .absoluteString()?
-            .to_string();
+        // `window.open("")` carries no address yet.
+        let uri = unsafe { action.request().URL() }
+            .and_then(|u| u.absoluteString())
+            .map(|s| s.to_string())
+            .unwrap_or_default();
         let state = inner.try_borrow().ok()?;
         if state.disposed
             || state.kind == ViewKind::OfflineHtml
-            || !state.url_allowed_for_view(&uri)
+            || (!uri.is_empty() && !state.url_allowed_for_view(&uri))
         {
             return None;
         }
-        let direct = state.direct;
+        let site_popups = state.site_popups();
         let origin = state.current_origin.clone();
+        let relay_prefix = state.relay_prefix.clone();
+        let logical_origin = state.logical_origin.clone();
         let wake = state.wake.clone();
         let visible = state.last_visible == Some(true);
         let queue_full = state.popups.len() >= MAX_QUEUED_POPUPS;
         drop(state);
-        let (width, height) = unsafe { (features.width(), features.height()) };
-        let popup = unsafe { features.toolbarsVisibility() }
-            .map_or(width.is_some() || height.is_some(), |v| !v.boolValue());
-        if !direct || !popup {
-            let _ = load_url_on_webview(web_view, &uri);
+        if !site_popups {
+            if !uri.is_empty() {
+                let _ = load_url_on_webview(web_view, &uri);
+            }
             return None;
         }
         if queue_full {
             return None;
         }
+        let (width, height) = unsafe { (features.width(), features.height()) };
         let mtm = MainThreadMarker::new()?;
         let size = CGSize::new(
             width.map_or(600.0, |w| w.doubleValue().clamp(240.0, 1600.0)),
             height.map_or(800.0, |h| h.doubleValue().clamp(160.0, 1200.0)),
         );
         // WebKit binds window.opener only when we return a fresh view with its supplied configuration.
-        let (host, child) = build_popup_view(mtm, configuration, size, origin, wake.clone());
+        let (host, child) = build_popup_view(
+            mtm,
+            configuration,
+            size,
+            origin,
+            relay_prefix,
+            logical_origin,
+            wake.clone(),
+        );
         let mut pending = Some(host);
         let pushed = inner.try_borrow_mut().is_ok_and(|mut state| {
             if !state.disposed && state.popups.len() < MAX_QUEUED_POPUPS {

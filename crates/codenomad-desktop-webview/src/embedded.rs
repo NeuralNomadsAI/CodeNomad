@@ -84,7 +84,12 @@ impl EmbeddedWebView {
 
     /// A popup's bar names `logical_origin` for the pages the relay serves under `relay_prefix`.
     /// A popup keeps the pair it opened with.
-    #[cfg(any(target_os = "android", target_os = "ios"))]
+    #[cfg(any(
+        target_os = "android",
+        target_os = "ios",
+        target_os = "macos",
+        target_os = "linux"
+    ))]
     pub fn set_popup_site_origin(
         &mut self,
         relay_prefix: Option<&str>,

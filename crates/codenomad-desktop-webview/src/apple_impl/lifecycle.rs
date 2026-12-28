@@ -54,6 +54,7 @@ impl PlatformWebView {
         let allowed_sidecar_scope = config
             .allowed_path_prefix
             .and_then(|prefix| initial_origin.clone().map(|origin| (origin, prefix)));
+        let site_preview = config.kind == ViewKind::WebPreview && allowed_sidecar_scope.is_none();
 
         let cookies: Vec<Retained<NSHTTPCookie>> = config
             .initial_cookies
@@ -63,10 +64,6 @@ impl PlatformWebView {
 
         let inner = Rc::new(RefCell::new(Inner {
             kind: config.kind,
-            #[cfg(target_os = "macos")]
-            direct: config.kind == ViewKind::WebPreview
-                && !config.restricted
-                && allowed_sidecar_scope.is_none(),
             disposed: false,
             allow_next_offline_load: false,
             allowed_sidecar_scope,
@@ -95,9 +92,7 @@ impl PlatformWebView {
                 .unwrap_or_default(),
             #[cfg(target_os = "ios")]
             restricted: config.restricted,
-            #[cfg(target_os = "ios")]
             relay_prefix: None,
-            #[cfg(target_os = "ios")]
             logical_origin: None,
             #[cfg(target_os = "ios")]
             sheets: Vec::new(),
@@ -123,8 +118,7 @@ impl PlatformWebView {
                 wk_config.userContentController().addUserScript(&script);
             }
             // Ordinary links stay in the view; a popup shares this configuration.
-            #[cfg(target_os = "ios")]
-            if config.kind == ViewKind::WebPreview {
+            if site_preview {
                 let script = WKUserScript::initWithSource_injectionTime_forMainFrameOnly(
                     mtm.alloc(),
                     &NSString::from_str(include_str!("../page_js/tab.js")),
@@ -144,16 +138,6 @@ impl PlatformWebView {
                         false,
                         &world,
                     );
-                wk_config.userContentController().addUserScript(&script);
-            }
-            #[cfg(target_os = "macos")]
-            if inner.borrow().direct {
-                let script = WKUserScript::initWithSource_injectionTime_forMainFrameOnly(
-                    mtm.alloc(),
-                    &NSString::from_str(include_str!("../webkit-popup.js")),
-                    WKUserScriptInjectionTime::AtDocumentStart,
-                    false,
-                );
                 wk_config.userContentController().addUserScript(&script);
             }
             let prefs = wk_config.preferences();
