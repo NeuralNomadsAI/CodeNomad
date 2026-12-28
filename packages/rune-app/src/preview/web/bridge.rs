@@ -188,10 +188,12 @@ impl FrameBridge {
         });
         let load = Closure::new({
             let iframe = iframe.clone();
+            let history = history.clone();
             let mode = mode.clone();
             let visible = visible.clone();
             let scope = scope.clone();
             move || {
+                history.borrow_mut().loaded();
                 post_visibility(&iframe, &scope, visible.get());
                 post_comment_mode(&iframe, &scope, mode.get());
             }

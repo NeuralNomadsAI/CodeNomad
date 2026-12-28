@@ -80,6 +80,10 @@ impl PreviewHost for PlatformHost {
     }
 
     fn close(&mut self) {
+        // SideCars and pages without a bridge can leave unreported browser steps.
+        if self.iframe.is_some() && self.document().is_none() {
+            super::bridge::steps::FrameSteps::interrupt();
+        }
         self.bridge = None;
         self.wake = None;
         if let Some(iframe) = self.iframe.take() {

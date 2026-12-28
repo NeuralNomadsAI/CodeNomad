@@ -40,6 +40,9 @@ styled `height: 100%` leaves the visible page active.
 is open the toolbar uses the selected page's URL journal. Even after closing
 the other preview, its visits can still consume a step. [FrameSteps](../packages/rune-app/src/preview/bridge/steps.rs)
 keeps browser traversal for entries uninterrupted by another page's visit.
+It also observes iframe loads for pages without scripts. Closing a SideCar
+or a guest with no document report invalidates browser traversal for older
+entries because those frames can navigate without sending a message.
 Visit a link in each preview, return to the first and go back: the second
 page and its form must stay put. Repeat after closing the second preview:
 one click must still move the first page. With the second page left on its
