@@ -626,7 +626,11 @@ internal class WebViewHost(
         transport.webView = child
         resultMsg.sendToTarget()
         showPendingPopup()
-        if (!window.isShowing) child.onPause()
+        // The transport message replaces the child's initial web contents.
+        // Pausing before that handoff leaves the new page animating.
+        mainHandler.post {
+            if (slot.pendingPopup === window) child.onPause()
+        }
         return true
     }
 

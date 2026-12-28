@@ -58,6 +58,8 @@ Dans le [parcours iOS](mobile-popup.mjs), comparer `popup-closed.png` (le formul
 
 Sur Android, toucher un bouton dont le gestionnaire ouvre la fenêtre avec un court retard, puis changer d’onglet tout de suite. La fenêtre doit apparaître au retour, sauf si le site l’a déjà fermée. Refaire le geste sans changer d’onglet : la fenêtre apparaît dès la demande du site. La WebView peut ignorer l’ouverture demandée par un clic simulé.
 
+Sur Android, faire deux demandes de connexion depuis deux conversations. Retarder la première jusqu’à la saisie dans la seconde fenêtre. Faire renvoyer à chaque page son compteur `requestAnimationFrame` par `postMessage`. Seul celui de la fenêtre affichée doit avancer. Terminer la saisie, fermer cette fenêtre et revenir à la première conversation. Vérifier la reprise de l’animation, les deux réponses et un seul POST par formulaire.
+
 ## Lecteur HTML sur téléphone
 
 Le [parcours iOS](ios-sim-e2e.mjs) rouvre `offline.html` dans le projet jumelé et utilise l’inspecteur de la seule application d’essai, sur un port local attribué au lancement. Le [scénario commun](mobile-html.mjs) passe du rendu à la source puis revient au rendu. Comparer les [captures du simulateur](../../dev-docs/TEST_CONVENTIONS.md#an-ios-run-ends-before-the-simulator-tests) : le texte « Script ran » doit apparaître dans la page.

@@ -780,9 +780,14 @@ already shown stays open while the preview is hidden and closes with it.
 When the opener asks again from behind another tab, keep its latest pending
 child separate from the sheet in use. On iOS [preview polling](../packages/rune-app/src/preview/poll.rs)
 retries presentation while the opener is visible, including after a UIKit transition.
-Android's Back goes back in the popup,
-then closes it; iOS swipes through its history. SideCars hand new windows to the system
-browser when unrestricted.
+
+On Android, the `WebViewTransport` message [replaces the child’s web contents](https://chromium.googlesource.com/chromium/src/+/main/android_webview/docs/how-does-on-create-window-work.md).
+Queue `onPause()` behind that message and check that the same child is
+still pending. An earlier pause can leave the actual page animating.
+Use [two sign-in forms](../scripts/rune/QUALIFICATION.md#fenêtre-de-connexion-sur-téléphone)
+to check that the visible one keeps its keyboard and animation.
+Android's Back goes back in the popup, then closes it; iOS swipes through its history.
+SideCars hand new windows to the system browser when unrestricted.
 
 On Android every view sharing a lost renderer must handle
 [`onRenderProcessGone`](../packages/rune-app/android/src/main/java/ai/neuralnomads/codenomad/rune/WebViewSlot.kt)
