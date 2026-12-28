@@ -350,11 +350,9 @@ fn slow_local_server_shows_the_loading_home_then_its_theme() {
 
     boot.try_send(Ok(own_server(base))).unwrap();
 
-    let mut now = 2.0;
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
-        now += 0.05;
-        runtime.frame(now);
+        runtime.frame(0.05);
         assert!(runtime.find("preferences-bootstrap").is_none());
         if reads.load(SeqCst) >= 2 {
             release.store(true, SeqCst);
@@ -437,6 +435,108 @@ fn local_server_frozen_after_its_address_leaves_the_window_drawn() {
     });
     runtime.frame(0.1);
     assert!(runtime.find("preferences-bootstrap").is_none());
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn starting(
+    boot: codenomad_client::Receiver<crate::history::Result<(Backend, crate::platform::LocalHost)>>,
+) -> rune::Runtime<crate::State> {
+    let mut state = crate::init();
+    state.screen = crate::Screen::Launcher(Box::new(Launcher::with_boot(
+        std::sync::Arc::new(|| {}),
+        Some(boot),
+    )));
+    let mut runtime = rune::Runtime::new(
+        state,
+        crate::view,
+        (640.0, 800.0),
+        rune::Env::new(false, 1.0),
+    );
+    runtime.poll = Some(crate::poll);
+    runtime.frame(0.0);
+    runtime
+}
+
+// Connects the launcher to a server that answers nothing and has no local host.
+#[cfg(not(target_arch = "wasm32"))]
+fn assert_another_server_is_awaited_blank(runtime: &mut rune::Runtime<crate::State>) {
+    let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let mut other = own_server(format!("http://{}/", silent.local_addr().unwrap())).0;
+    other.client_id = "other".into();
+    runtime.update(|s, _| {
+        let launcher = s.screen.launcher_mut().unwrap();
+        launcher.host = None;
+        launcher.connection = Some(other);
+    });
+    runtime.frame(0.1);
+    runtime.frame(2.0);
+    assert!(runtime.find("preferences-bootstrap").is_some());
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_local_server_that_fails_before_the_limit_leaves_none_behind() {
+    let (boot, input) = bounded(1);
+    let mut runtime = starting(input);
+    boot.try_send(Err("no server".into())).unwrap();
+    runtime.frame(0.2);
+    assert!(
+        runtime
+            .wake_deadline()
+            .is_none_or(|due| (due - 1.0).abs() > 1e-3)
+    );
+    assert_another_server_is_awaited_blank(&mut runtime);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_failed_appearance_read_before_the_limit_leaves_none_behind() {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}/", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for mut socket in listener.incoming().flatten() {
+            let mut buffer = [0; 2048];
+            let read = socket.read(&mut buffer).unwrap_or(0);
+            let request = &buffer[..read];
+            // The preferences are read once the server is attested.
+            let (status, body) = if request.starts_with(b"GET /api/meta ") {
+                (
+                    "200 OK",
+                    r#"{"apiContract":1,"serverId":"srv","capabilities":[]}"#,
+                )
+            } else if request.starts_with(b"GET /api/workspaces ") {
+                ("200 OK", "[]")
+            } else if request.starts_with(b"GET /api/storage/config/ui") {
+                ("200 OK", "{}")
+            } else {
+                ("500 Internal Server Error", "{}")
+            };
+            let response = format!(
+                "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = socket.write_all(response.as_bytes());
+        }
+    });
+    let (boot, input) = bounded(1);
+    boot.try_send(Ok(own_server(base))).unwrap();
+    let mut runtime = starting(input);
+    for _ in 0..500 {
+        if runtime.find("preferences-bootstrap").is_none() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        runtime.frame(0.001);
+    }
+    assert!(runtime.find("preferences-bootstrap").is_none());
+    assert!(runtime.clock < 1.0);
+    assert!(
+        runtime
+            .wake_deadline()
+            .is_none_or(|due| (due - 1.0).abs() > 1e-3)
+    );
+    assert_another_server_is_awaited_blank(&mut runtime);
 }
 
 // Web, Android and another server's sign-in: more than a second is ordinary there.

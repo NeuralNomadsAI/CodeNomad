@@ -591,7 +591,7 @@ impl Launcher {
         launcher.github_stars = github_stars::GithubStars::start(wake);
         launcher
     }
-    fn with_boot(
+    pub(crate) fn with_boot(
         wake: rune::Waker,
         boot: Option<Receiver<Result<(Backend, crate::platform::LocalHost)>>>,
     ) -> Self {

@@ -113,6 +113,8 @@ pub(crate) struct Preferences {
     show_speech: bool,
     show_sidecars: bool,
     pub(super) window_wake: Option<rune::Waker>,
+    /// The main window stopped waiting blank for the appearance: see `appearance::limit_blank`.
+    pub(super) blank_over: bool,
     pub(super) main_wake: Option<rune::Waker>,
     pub(super) server_open: Option<super::servers::OpenRequest>,
     pub(super) revision: u64,
