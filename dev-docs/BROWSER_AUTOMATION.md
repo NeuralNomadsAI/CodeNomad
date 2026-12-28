@@ -162,6 +162,17 @@ finish the scroll. A capture during that interval keeps the original deadline.
 On return, apply the user's bounds before showing the page. A late reply
 after a press cannot confirm navigation. Inspect the result before retrying.
 
+On Android, `View.GONE` can leave a hidden page animating while the activity
+is visible. [WebViewHost](../packages/rune-app/android/src/main/java/ai/neuralnomads/codenomad/rune/WebViewHost.kt)
+pauses the individual preview and resumes it for the same visual commands.
+The view stays `GONE` throughout. On activity resume, restore only the views
+that still need frames. `pauseTimers()` would affect every page in the process.
+An option selection can trigger a frame without a pointer event. Use
+`native_browser_page::is_mutation` to distinguish it from reading the value.
+Check the [mobile journey](../scripts/rune/QUALIFICATION.md#aperçu-masqué-sur-téléphone)
+with a `requestAnimationFrame` counter: the counter must stop after input,
+stay still during plain reads, and resume when the user returns.
+
 On macOS a hidden web view can still become the window's first responder.
 Keep it outside the responder chain during hidden input and attach the
 same view on return. With the page visible, type in the composer before
@@ -188,6 +199,13 @@ Rebuild the embedded reader with
 [WebKitGTK](../crates/codenomad-desktop-webview/src/linux_impl/page.rs) the visible region of the page,
 and [WKWebView](../crates/codenomad-desktop-webview/src/apple_impl/page.rs) and
 [Android](../crates/codenomad-desktop-webview/src/android_impl/page.rs) the view bounds.
+On Android, [lay out the hidden view](../packages/rune-app/android/src/main/java/ai/neuralnomads/codenomad/rune/WebViewSlot.kt)
+before the first input. A resumed WebView can still hold the previous document's
+frame. Wait for `postVisualStateCallback`, draw the guest alone to a private
+surface and copy that surface with `PixelCopy`. The software fallback can
+omit accelerated canvas content. Never copy the activity window: it can belong
+to a different conversation.
+
 On iOS the window compositor can return a transparent image of a hidden layer.
 Keep the window reference when creating the guest. A full-screen controller
 can temporarily remove the app root. Insert the view and convert its bounds

@@ -11,7 +11,7 @@ pub(in super::super) struct Document {
     // A visual operation retains this token from measurement to release.
     // It follows the document even when the bridge is temporarily out of State.
     pub(in super::super) geometry: std::rc::Rc<()>,
-    #[cfg(any(target_os = "windows", target_os = "linux"))]
+    #[cfg(any(target_os = "windows", target_os = "linux", target_os = "android"))]
     pub(super) frames: std::cell::Cell<super::frames::Demand>,
     pub(in super::super) registration: String,
     pub(in super::super) revision: u64,

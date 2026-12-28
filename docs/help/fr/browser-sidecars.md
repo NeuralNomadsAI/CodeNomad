@@ -67,6 +67,7 @@ Demandez à un agent de tester votre application, par exemple : « Ouvre http://
 - Une pièce jointe vient de l’ordinateur qui exécute OpenCode : jusqu’à 8 fichiers et 5 Mio au total, avec la permission de les lire.
 - Pour garder la page et le formulaire en cours, demandez à l’agent d’afficher l’aperçu sans préciser d’adresse.
 - Vous pouvez continuer à écrire dans un autre onglet pendant que l’agent clique, fait défiler la page ou la capture. Si le délai expire, vérifiez la page avant de réessayer : l’action a pu avoir lieu.
+- Sur Android, les animations d’un aperçu masqué peuvent s’arrêter entre deux actions de l’agent. Revenez dans l’onglet pour les suivre en continu.
 - Sur ordinateur, les fenêtres ouvertes par un site ou un agent sont limitées à huit par conversation. Dans un projet sur un autre serveur, cela vaut aussi pour les sites publics sous Windows. Sur les pages propres à ce serveur, un site peut ouvrir une fenêtre de connexion, mais l’agent reste sur la page principale. Les SideCars gardent une seule vue.
 - Un agent utilise l’aperçu de l’onglet d’où vient votre dernier message. Sinon, il préfère celui que vous avez sous les yeux, puis celui qu’il utilise déjà, puis celui de l’ordinateur qui exécute CodeNomad.
 - Vous pouvez demander une page sur un autre ordinateur ou téléphone, par exemple votre PC pendant que vous écrivez depuis votre téléphone, ou l’inverse. Le projet doit y être ouvert dans CodeNomad. La page s’y ouvre dans l’aperçu de cette conversation, sans changer la conversation affichée.

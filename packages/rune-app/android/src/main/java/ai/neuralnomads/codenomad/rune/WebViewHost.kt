@@ -56,6 +56,7 @@ internal class WebViewHost(
     private var chooserOwner: Long = 0L
     private var attachedToNative: Boolean = false
     private var destroyed: Boolean = false
+    private var resumed = false
 
     init {
         val params = FrameLayout.LayoutParams(
@@ -78,8 +79,9 @@ internal class WebViewHost(
 
     fun onResume() {
         runOnUi {
+            resumed = true
             for (slot in slots.values) {
-                slot.view?.onResume()
+                slot.applyRendering(resumed)
                 slot.popup?.view?.onResume()
             }
         }
@@ -87,8 +89,9 @@ internal class WebViewHost(
 
     fun onPause() {
         runOnUi {
+            resumed = false
             for (slot in slots.values) {
-                slot.view?.onPause()
+                slot.applyRendering(resumed)
                 slot.popup?.view?.onPause()
             }
         }
@@ -161,6 +164,7 @@ internal class WebViewHost(
                 normOrigin,
                 normPrefix,
                 extractOrigin(initialUrl),
+                preview = !sideCar,
             )
             slots[generation] = slot
 
@@ -183,6 +187,7 @@ internal class WebViewHost(
         slot.view = view
         view.visibility = View.GONE
         container.addView(view, FrameLayout.LayoutParams(1, 1, Gravity.TOP or Gravity.START))
+        slot.applyRendering(resumed)
     }
 
     @Suppress("unused")
@@ -247,8 +252,6 @@ internal class WebViewHost(
             } else {
                 height.coerceAtLeast(1)
             }
-            slot.width = clampedW
-            slot.height = clampedH
             val lp = (view.layoutParams as? FrameLayout.LayoutParams)
                 ?: FrameLayout.LayoutParams(clampedW, clampedH)
             if (lp.width != clampedW || lp.height != clampedH ||
@@ -261,14 +264,19 @@ internal class WebViewHost(
                 lp.topMargin = clampedY
                 view.layoutParams = lp
             }
+            slot.layoutHidden(lp)
         }
     }
 
     @Suppress("unused")
-    fun setVisible(generation: Long, visible: Boolean) {
+    fun setVisible(generation: Long, visible: Boolean, rendering: Boolean) {
         runOnUi {
-            val view = live(generation)?.view ?: return@runOnUi
+            val slot = live(generation) ?: return@runOnUi
+            val view = slot.view ?: return@runOnUi
+            // GONE hides the pixels but WebView still animates in a visible activity.
+            slot.rendering = rendering
             view.visibility = if (visible) View.VISIBLE else View.GONE
+            slot.applyRendering(resumed)
             if (visible) {
                 view.bringToFront()
                 container.bringToFront()
@@ -318,10 +326,8 @@ internal class WebViewHost(
     @Suppress("unused")
     fun screenshot(generation: Long, request: Long) {
         runOnUi {
-            val png = live(generation)?.let { slot ->
-                slot.view?.let { WebViewPageOps.screenshot(it, slot.width, slot.height) }
-            }
-            reply(generation, request, png)
+            val slot = live(generation) ?: return@runOnUi reply(generation, request, null)
+            WebViewPageOps.screenshot(slot, request) { reply(generation, request, it) }
         }
     }
 

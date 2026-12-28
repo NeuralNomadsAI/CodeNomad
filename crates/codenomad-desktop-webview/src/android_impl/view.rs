@@ -20,7 +20,8 @@ pub(crate) struct PlatformWebView {
     pub(super) generation: u64,
     pub(super) kind: ViewKind,
     last_bounds: Option<Bounds>,
-    last_visible: Option<bool>,
+    visible: bool,
+    rendering: Cell<bool>,
     /// The relay prefix and logical origin Kotlin holds; empty without a site.
     popup_origin: (String, String),
     pub(super) closed: bool,
@@ -73,7 +74,8 @@ impl PlatformWebView {
             generation,
             kind: config.kind,
             last_bounds: None,
-            last_visible: Some(false),
+            visible: false,
+            rendering: Cell::new(config.kind != ViewKind::WebPreview),
             popup_origin: Default::default(),
             closed: false,
             requests: Cell::new(0),
@@ -203,9 +205,27 @@ impl PlatformWebView {
     }
 
     pub(crate) fn set_visible(&mut self, visible: bool) {
-        if self.closed || self.last_visible == Some(visible) {
+        if self.closed || self.visible == visible {
             return;
         }
+        let rendering = visible || self.kind != ViewKind::WebPreview;
+        if self.update_visibility(visible, rendering).is_ok() {
+            self.visible = visible;
+        }
+    }
+
+    pub(crate) fn set_hidden_rendering(&self, active: bool) -> Result<(), WebViewError> {
+        if self.closed
+            || self.visible
+            || self.kind != ViewKind::WebPreview
+            || self.rendering.get() == active
+        {
+            return Ok(());
+        }
+        self.update_visibility(false, active)
+    }
+
+    fn update_visibility(&self, visible: bool, rendering: bool) -> Result<(), WebViewError> {
         let ok = with_host_call(
             |h| h.set_visible,
             |env, host_obj, method| unsafe {
@@ -219,15 +239,20 @@ impl PlatformWebView {
                     jvalue {
                         z: if visible { JNI_TRUE } else { JNI_FALSE },
                     },
+                    jvalue {
+                        z: if rendering { JNI_TRUE } else { JNI_FALSE },
+                    },
                 ];
                 call_void(env, host_obj, method, args.as_ptr());
                 !jni_clear_exception(env)
             },
         )
         .unwrap_or(false);
-        if ok {
-            self.last_visible = Some(visible);
+        if !ok {
+            return Err(WebViewError::RuntimeInitFailed);
         }
+        self.rendering.set(rendering);
+        Ok(())
     }
 
     pub(crate) fn set_popup_site_origin(

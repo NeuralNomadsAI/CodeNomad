@@ -287,9 +287,8 @@ impl EmbeddedWebView {
         }
     }
 
-    /// Keep a hidden guest drawing outside the parent's clip. The host reapplies its
-    /// on-screen bounds before showing the guest and releases rendering when idle.
-    #[cfg(any(target_os = "linux", target_os = "windows"))]
+    /// Run the hidden guest's frame clock without showing it or taking focus.
+    #[cfg(any(target_os = "linux", target_os = "windows", target_os = "android"))]
     pub fn set_hidden_rendering(&self, active: bool) -> Result<(), WebViewError> {
         self.inner.set_hidden_rendering(active)
     }
