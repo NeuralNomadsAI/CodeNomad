@@ -131,6 +131,8 @@ impl PlatformWebView {
                     .replace(Some(objc2::rc::Weak::from_retained(&owner)));
                 Some(window)
             });
+            // Between scenes the detached view can still supply a software
+            // snapshot. The bridge retries placement while frames are needed.
             if let Some(window) = drawing {
                 // WebKit subtracts the other tab's keyboard from the layout
                 // viewport even in a hidden window. Keep fixed elements in

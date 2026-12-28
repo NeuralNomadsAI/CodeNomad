@@ -122,6 +122,11 @@ impl Document {
         std::rc::Rc::strong_count(&self.geometry) > 1
     }
 
+    #[cfg(mobile)]
+    pub(in super::super) fn needs_frames(&self) -> bool {
+        self.frames.get() != super::frames::Demand::Idle
+    }
+
     pub(super) fn page_op_refusal(&self, op: &PageOp) -> Option<&'static str> {
         (self.is_proxied() && matches!(op, PageOp::Evaluate { .. }))
             .then_some("JavaScript evaluation is not supported in proxied previews")

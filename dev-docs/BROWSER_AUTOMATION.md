@@ -227,6 +227,9 @@ so the snapshot comes from the document. Position the guest above the
 keyboard's screen bounds: WebKit accounts for the other tab's keyboard
 when placing fixed content after a scroll. Restore the original frame
 before reattaching the same view just above the app, below any sheet.
+If UIKit is replacing the scene, a detached view can still supply a
+software snapshot. Animation needs a live scene. During a tab switch,
+move a pending visual command to the drawing window in the same turn.
 The [lease check](../packages/rune-app/src/preview/native_browser_bridge/poll.rs)
 must still match the tab, connection and document when the image arrives.
 Try two pages with different text and switch tabs while capturing one. Check

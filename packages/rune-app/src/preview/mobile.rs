@@ -52,9 +52,15 @@ impl EmbeddedHostOwner for PlatformHost {
     }
 
     fn hide_host(&mut self) {
+        let moving = self.document.visible && self.document.needs_frames();
         self.document.visible = false;
         if let Some(view) = &mut self.embedded.view {
             view.set_visible(false);
+            // A gesture or snapshot can already be in flight when the
+            // person switches tabs. Move the frame clock in the same turn.
+            if moving {
+                let _ = view.set_hidden_rendering(true);
+            }
         }
     }
 
@@ -154,6 +160,7 @@ impl PlatformHost {
         let scale = view_scale(None);
         if !self.has_bounds
             && !self.document.geometry_held()
+            && !self.document.needs_frames()
             && let Some(view) = &mut self.embedded.view
             && let Some([width, height]) =
                 preset.dimensions().or_else(|| Preset::Mobile.dimensions())
@@ -174,12 +181,8 @@ impl PlatformHost {
     ) {
         // A failed page leaves the application's error in view.
         let visible = visible && self.unavailable_key().is_none();
-        let Some(view) = &mut self.embedded.view else {
-            return;
-        };
         if !visible {
-            self.document.visible = false;
-            view.set_visible(false);
+            self.hide_host();
             return;
         }
         // Keep the coordinates of an agent's operation until it completes.
@@ -187,16 +190,16 @@ impl PlatformHost {
             return;
         }
         let scale = view_scale(window);
-        if let Some(rect) = logical_rect
+        if let Some(view) = &mut self.embedded.view
+            && let Some(rect) = logical_rect
             && let Some(bounds) = Bounds::from_logical(rect, scale)
+            && view.set_bounds(bounds, scale).is_ok()
         {
-            let bounds_ok = view.set_bounds(bounds, scale).is_ok();
-            self.has_bounds |= bounds_ok;
-            self.document.visible = bounds_ok;
-            view.set_visible(bounds_ok);
+            self.has_bounds = true;
+            self.document.visible = true;
+            view.set_visible(true);
         } else {
-            self.document.visible = false;
-            view.set_visible(false);
+            self.hide_host();
         }
     }
 }
