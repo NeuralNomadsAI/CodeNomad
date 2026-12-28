@@ -143,9 +143,8 @@ pub(super) fn window_bounds() -> Option<CGRect> {
     Some(unsafe { msg_send![&*window, bounds] })
 }
 
-/// Shows a popup's view under a bar with its origin and Close, which sends `closePopup:` to
-/// `target`. `previous` is the sheet of the popup it replaces. Returns the sheet.
-pub(super) fn present_popup(
+/// Prepare the child and its origin bar even when the opener is behind another tab.
+pub(super) fn popup_sheet(
     view: &WKWebView,
     target: &AnyObject,
     previous: Option<Retained<AnyObject>>,
@@ -173,28 +172,66 @@ pub(super) fn present_popup(
         ];
         let _: () = msg_send![&*bar, setLeftBarButtonItem: &*close];
         if let Some(sheet) = previous {
-            let presenting: Option<Retained<AnyObject>> =
-                msg_send![&*sheet, presentingViewController];
-            if presenting.is_some() {
-                let stack: Retained<AnyObject> = msg_send![arrays, arrayWithObject: &*controller];
-                let _: () = msg_send![&*sheet, setViewControllers: &*stack, animated: false];
-                return Some(sheet);
-            }
+            let stack: Retained<AnyObject> = msg_send![arrays, arrayWithObject: &*controller];
+            let _: () = msg_send![&*sheet, setViewControllers: &*stack, animated: false];
+            return Some(sheet);
         }
-        let top = top_controller()?;
         let sheet: Allocated<AnyObject> = msg_send![navigations, alloc];
         let sheet: Retained<AnyObject> = msg_send![sheet, initWithRootViewController: &*controller];
         // `UIModalPresentationOverFullScreen` leaves Rune's view, and the preview above it, in
         // place; it has no swipe to dismiss.
         let _: () = msg_send![&*sheet, setModalPresentationStyle: 5isize];
-        // Not animated: a page may close its window at once, which a running transition ignores.
+        Some(sheet)
+    }
+}
+
+pub(super) fn presented(sheet: &AnyObject) -> bool {
+    // SAFETY: this is a live UIKit controller on its main thread.
+    let current: Option<Retained<AnyObject>> =
+        unsafe { msg_send![sheet, presentingViewController] };
+    current.is_some()
+}
+
+/// A controller under another modal or in a transition cannot safely present
+/// a child or replace the sign-in form the person is using.
+pub(super) fn can_replace(controller: &AnyObject) -> bool {
+    // SAFETY: the controller and its scene are queried on the main thread.
+    unsafe {
+        let view: Option<Retained<AnyObject>> = msg_send![controller, viewIfLoaded];
+        let Some(view) = view else { return false };
+        let window: Option<Retained<AnyObject>> = msg_send![&*view, window];
+        let Some(window) = window else { return false };
+        let scene: Option<Retained<AnyObject>> = msg_send![&*window, windowScene];
+        let Some(scene) = scene else { return false };
+        let active: isize = msg_send![&*scene, activationState];
+        let modal: Option<Retained<AnyObject>> = msg_send![controller, presentedViewController];
+        let transition: Option<Retained<AnyObject>> = msg_send![controller, transitionCoordinator];
+        active == 0 && modal.is_none() && transition.is_none()
+    }
+}
+
+pub(super) fn present_popup(sheet: &AnyObject) {
+    // SAFETY: the preview owns this navigation controller on the UIKit thread.
+    unsafe {
+        if presented(sheet) {
+            return;
+        }
+        // The active tab will try again once the current modal has gone away.
+        let Some((window, _)) = find_window(true) else {
+            return;
+        };
+        let root: Option<Retained<AnyObject>> = msg_send![&*window, rootViewController];
+        let Some(root) = root else { return };
+        if !can_replace(&root) {
+            return;
+        }
+        // A page may close its window at once, which a running transition ignores.
         let _: () = msg_send![
-            &*top,
-            presentViewController: &*sheet,
+            &*root,
+            presentViewController: sheet,
             animated: false,
             completion: None::<&Block<dyn Fn()>>,
         ];
-        Some(sheet)
     }
 }
 

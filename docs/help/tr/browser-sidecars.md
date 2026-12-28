@@ -40,7 +40,7 @@ Masaüstü uygulamasında mobil boyutlarda sayfa bir telefonda açıldığını 
 - Bir CodeNomad bildirimi önizlemeyi gizliyorsa sayfayı tekrar görmek için bildirimi kapatın.
 - Başka bir sunucudaki proje için `localhost`, bağlantı noktası yönlendirilse bile o sunucuyu gösterir. Orada service worker'lar kapalıdır.
 - Bilgisayarda, Android’de, iPhone ve iPad’de herkese açık siteler doğrudan cihazınızda yüklenir. Başka bir siteye geçtiğinizde adres çubuğu güncellenir.
-- Android, iPhone ve iPad’de bir sitenin oturum açma penceresi her seferinde tek olarak tam ekran açılır ve sayfaya yanıt verebilir. Dönmek için kapatın. Çubuğunda sitenin adresi, projenizin sayfalarında ise projenin kendi adresi görünür. Yeni sekme isteyen olağan bağlantılar önizlemede kalır.
+- Android, iPhone ve iPad’de oturum açma pencereleri tek tek tam ekran açılır. Pencere açılmadan önce sekme değiştirirseniz sayfaya arka planda yanıt verebilir. Döndüğünüzde hâlâ açıksa pencereyi görürsünüz. Çubukta sitenin adresi, proje sayfalarında ise projenin kendi adresi görünür. Sayfaya dönmek için pencereyi kapatın. Yeni sekme isteyen olağan bağlantılar önizlemede kalır.
 - Masaüstü uygulamasında önizlemeler, oturum açmaları ve site depolamasını projeler ve konuşmalar arasında paylaşır. Birinde bir siteden çıkış yapmak diğerlerinde de çıkış yaptırır.
 - Başka bir cihazda önizleme düğmesi, varsa, sunucunun bilgisayarındaki CodeNomad uygulamasının bu konuşma için gösterdiği sayfayı açar. Sayfa ayrı yüklenir: bir tarafta yazdığınız diğerinde görünmez ve oturumlar onunla gelmez.
 - Kullanıcı adı veya parola içeren adresler reddedilir. Kamera, mikrofon, konum ve bildirimler engellenir. Masaüstü indirmeleri, dosyaların üzerine yazmadan İndirilenler klasörünüze gider.

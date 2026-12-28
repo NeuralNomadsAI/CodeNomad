@@ -86,9 +86,9 @@ struct Inner {
     /// An agent activated the page since the person last did: its file chooser stays shut.
     #[cfg(target_os = "macos")]
     agent_activation: Rc<std::cell::Cell<bool>>,
-    /// The page's sign-in window, one at a time.
+    /// The sheet in use, plus the latest request from a hidden opener.
     #[cfg(target_os = "ios")]
-    popup: Option<PlatformWebView>,
+    sheets: Vec<PlatformWebView>,
     /// The page that opened this popup; empty otherwise.
     #[cfg(target_os = "ios")]
     opener: std::rc::Weak<RefCell<Inner>>,
