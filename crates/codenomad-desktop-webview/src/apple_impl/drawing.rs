@@ -2,7 +2,11 @@
 //! window instead lets a page take the keyboard, even outside the window's clip.
 use super::{PlatformWebView, ViewKind, WKWebView, WebViewError};
 use block2::RcBlock;
-use objc2::{MainThreadOnly, rc::Retained, runtime::AnyObject};
+use objc2::{
+    MainThreadOnly,
+    rc::{Retained, Weak},
+    runtime::AnyObject,
+};
 use objc2_app_kit::{
     NSAccessibility, NSBackingStoreType, NSImage, NSPanel, NSWindowAnimationBehavior,
     NSWindowCollectionBehavior as Behavior, NSWindowStyleMask,
@@ -22,9 +26,15 @@ pub(super) fn snapshot_after_frame(
     view: &Retained<WKWebView>,
     capture: RcBlock<dyn Fn(*mut NSImage, *mut NSError)>,
 ) {
-    let target = objc2::rc::Weak::from_retained(view);
-    let ready = RcBlock::new(move |_: *mut AnyObject, _: *mut NSError| {
-        if let Some(view) = target.load() {
+    let target = Weak::from_retained(view);
+    let panel = view.window().map(|w| Weak::from_retained(&w));
+    let ready = RcBlock::new(move |_: *mut AnyObject, error: *mut NSError| {
+        // A late frame can belong to a closed panel, even if the page is still alive.
+        if error.is_null()
+            && let Some(view) = target.load()
+            && let Some(panel) = panel.as_ref().and_then(Weak::load)
+            && view.window().as_deref() == Some(&*panel)
+        {
             // SAFETY: main-thread view. The default rect is the guest's own bounds.
             unsafe { view.takeSnapshotWithConfiguration_completionHandler(None, &capture) };
         } else {
@@ -57,7 +67,8 @@ impl PlatformWebView {
             self.stop_drawing(view);
             return Ok(());
         }
-        if self.popup_window.is_some()
+        if self.drawing.borrow().is_some()
+            || self.popup_window.is_some()
             || !view.isHidden()
             || !self
                 .inner

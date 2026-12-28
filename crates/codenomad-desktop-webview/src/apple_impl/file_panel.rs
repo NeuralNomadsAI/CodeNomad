@@ -155,7 +155,14 @@ impl RuneWebViewDelegate {
         // Sent by hand: the bindings need `objc2-app-kit/block2`, which Cargo.lock does not have.
         // SAFETY: live main-thread objects, and the block matches `void (^)(NSModalResponse)`.
         unsafe {
-            match web_view.window().filter(|window| window.isVisible()) {
+            // A temporary drawing panel cannot present a person's file chooser.
+            let shown = inner
+                .try_borrow()
+                .is_ok_and(|g| g.last_visible == Some(true));
+            match web_view
+                .window()
+                .filter(|window| shown && window.isVisible())
+            {
                 Some(window) => {
                     let _: () = msg_send![
                         &*panel,
