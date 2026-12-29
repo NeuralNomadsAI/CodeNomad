@@ -6,6 +6,7 @@ use rune::{El, Key, KeyEvent, Tx, col, edit::TextEdit};
 use rune_theme_codenomad::{
     Space,
     composer::model_picker::{self, ModelPickerFrame, ThinkingPickerFrame},
+    layout::Layout,
     settings as chrome,
 };
 
