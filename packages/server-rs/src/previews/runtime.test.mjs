@@ -1,4 +1,4 @@
-import { test, expect } from "bun:test"
+import { afterAll, beforeEach, expect, onTestFinished, test } from "bun:test"
 import { readFile } from "node:fs/promises"
 import { chromium } from "playwright"
 
@@ -6,10 +6,23 @@ const runtime = (await readFile(new URL("./runtime.html", import.meta.url), "utf
   .replace("__CN_PREVIEW_BASE__", "/previews/T")
   .replace("__CN_PREVIEW_ORIGIN__", "http://localhost:3000")
 
-test("a parked preview leaves the keyboard alone and resumes only uncancelled frames", async () => {
-  const browser = await chromium.launch({ headless: true, executablePath: chromium.executablePath() })
-  try {
-    const page = await browser.newPage()
+let browser
+beforeEach(async () => {
+  // Bun kills Chromium when a test times out.
+  if (!browser?.isConnected()) browser = await chromium.launch({ executablePath: chromium.executablePath() })
+})
+afterAll(() => browser?.close())
+
+async function previewPage() {
+  const page = await browser.newPage()
+  onTestFinished(() => page.close())
+  return page
+}
+
+test.serial(
+  "a parked preview leaves the keyboard alone and resumes only uncancelled frames",
+  async () => {
+    const page = await previewPage()
     const url = "https://preview.test/previews/T/"
     await page.route(url, route => route.fulfill({
       contentType: "text/html",
@@ -66,15 +79,14 @@ test("a parked preview leaves the keyboard alone and resumes only uncancelled fr
     await show(true)
     await guest.waitForFunction(previous => paints > previous && updates.length >= 10, paused)
     expect(await guest.evaluate(() => updates)).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9])
-  } finally {
-    await browser.close()
-  }
-}, 15000)
+  },
+  15000,
+)
 
-test.each(["https://preview.test", "https://preview.test:8443"])("absolute and relative requests use the preview origin %s", async origin => {
-  const browser = await chromium.launch({ headless: true, executablePath: chromium.executablePath() })
-  try {
-    const page = await browser.newPage()
+test.serial.each(["https://preview.test", "https://preview.test:8443"])(
+  "absolute and relative requests use the preview origin %s",
+  async origin => {
+    const page = await previewPage()
     const url = `${origin}/previews/T/`
     await page.context().route("**/*", route => route.request().url() === url
       ? route.fulfill({ contentType: "text/html", body: `<!doctype html><head>${runtime}</head>` })
@@ -109,12 +121,11 @@ test.each(["https://preview.test", "https://preview.test:8443"])("absolute and r
     const navigation = page.waitForRequest(req => req.isNavigationRequest(), { timeout: 3000 })
     await page.evaluate(() => { window.open("next?test=1", "_self") })
     expect((await navigation).url()).toBe(`${url}docs/next?test=1`)
-  } finally {
-    await browser.close()
-  }
-}, 15000)
+  },
+  15000,
+)
 
-test.each([
+test.serial.each([
   ["#link", "reload"],
   ["#cancel", "reload"],
   ["result", "reload"],
@@ -126,10 +137,10 @@ test.each([
   ["#save-link", "visit"],
   ["#relative-link", "visit"],
   ["#absolute-link", "visit"],
-])("after Back, %s leads to a %s in the guest", async (trigger, expected) => {
-  const browser = await chromium.launch({ headless: true, executablePath: chromium.executablePath() })
-  try {
-    const page = await browser.newPage()
+])(
+  "after Back, %s leads to a %s in the guest",
+  async (trigger, expected) => {
+    const page = await previewPage()
     const timeout = 3000
     page.setDefaultTimeout(timeout)
     const url = "https://preview.test/previews/T/"
@@ -246,15 +257,14 @@ test.each([
       await guest.waitForFunction(() => history.state !== null)
       expect(await guest.evaluate(() => history.state)).toEqual(trigger === "#scroll" ? { scroll: 0 } : "current")
     }
-  } finally {
-    await browser.close()
-  }
-}, 15000)
+  },
+  15000,
+)
 
-test("comment selection keeps up to 120 Unicode code points without splitting emoji", async () => {
-  const browser = await chromium.launch({ headless: true, executablePath: chromium.executablePath() })
-  try {
-    const page = await browser.newPage()
+test.serial(
+  "comment selection keeps up to 120 Unicode code points without splitting emoji",
+  async () => {
+    const page = await previewPage()
     const guest = "https://preview.test/previews/T/"
     await page.route("**/*", route => route.request().url() === guest
       ? route.fulfill({
@@ -294,7 +304,6 @@ test("comment selection keeps up to 120 Unicode code points without splitting em
     expect(labels[0]).toEqual({ length: 119, last: "1f600" })
     expect(labels[1]).toEqual({ length: 120, last: "1f600" })
     expect(labels[2]).toEqual({ length: 120, last: "1f600" })
-  } finally {
-    await browser.close()
-  }
-}, 15000)
+  },
+  15000,
+)
