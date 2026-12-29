@@ -45,7 +45,7 @@ impl Speech {
     }
 
     /// Why the chosen engine cannot dictate. Hex's list entry and download row say what it needs.
-    pub(super) fn dictation_problem(&self) -> Option<&'static str> {
+    pub(super) fn dictation_problem(&self, server_connected: bool) -> Option<&'static str> {
         let microphone = || {
             (!platform::speech::microphone_available()).then_some("voice.microphone.unavailable")
         };
@@ -71,8 +71,8 @@ impl Speech {
             DeviceEngine::Hex => return microphone(),
             DeviceEngine::Api => {}
         }
-        // The page's retry row covers a server that cannot be read.
-        if self.cap_failed() {
+        // The page's retry row or server status card covers an unreachable server.
+        if !server_connected || self.cap_failed() {
             return None;
         }
         match self.cap_state() {
@@ -89,11 +89,11 @@ impl Speech {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn view_dictation_card<S: 'static>(
         &self,
-        shared: &Rc<RefCell<Preferences>>,
+        shared: Option<&Rc<RefCell<Preferences>>>,
         device: &Rc<RefCell<Preferences>>,
-        prefs: &Preferences,
+        prefs: Option<&Preferences>,
         active: bool,
-        add: El,
+        add: Option<El>,
         layers: &mut Vec<El>,
         access: fn(&mut S) -> &mut Self,
     ) -> El {
@@ -136,12 +136,12 @@ impl Speech {
         let through_server = self.shown_engine() == DeviceEngine::Api;
         // The test records for the server's transcription only; a running one keeps its Stop.
         let testing = !matches!(self.test_input, TestInputPhase::Idle);
-        let test = (through_server || testing).then(|| {
+        let test = (shared.is_some() && (through_server || testing)).then(|| {
             let (label, icon, disabled, busy) = match &self.test_input {
                 TestInputPhase::Idle => (
                     t("settings.speech.testInput.action"),
                     "mic",
-                    !self.can_test_input(prefs),
+                    !prefs.is_some_and(|p| self.can_test_input(p)),
                     false,
                 ),
                 TestInputPhase::Recording { started: false, .. } => {
@@ -157,17 +157,22 @@ impl Speech {
                     true,
                 ),
             };
-            let owner = shared.clone();
+            let owner = shared.cloned();
             chrome::tool_icon_button(icon, label, disabled, move |s: &mut S, _| {
-                let prefs = owner.borrow();
-                access(s).toggle_test_input(&prefs);
+                if let Some(owner) = &owner {
+                    let prefs = owner.borrow();
+                    access(s).toggle_test_input(&prefs);
+                }
             })
             .busy(busy)
             .key("speech-test-input")
         });
 
         let mut notes = Vec::new();
-        notes.extend(self.dictation_problem().map(|key| inline_error(t(key))));
+        notes.extend(
+            self.dictation_problem(prefs.is_some())
+                .map(|key| inline_error(t(key))),
+        );
         #[cfg(not(target_arch = "wasm32"))]
         if self.device.read_failed && !self.device.must_choose() {
             notes.push(retry_row(
@@ -198,7 +203,7 @@ impl Speech {
             };
             notes.push(inline_error(t(err_key)).key("speech-device-hex-error"));
         }
-        if self.save_failed(prefs, Card::Dictation) {
+        if prefs.is_some_and(|p| self.save_failed(p, Card::Dictation)) {
             notes.push(inline_error(t("settings.speech.save.error")));
         }
         if self.device.save_failed {
@@ -233,7 +238,7 @@ impl Speech {
         let engine_row = chrome::aligned_picker_row(
             t("settings.voice.dictation.title"),
             engine_picker,
-            [Some(add), test].into_iter().flatten(),
+            [add, test].into_iter().flatten(),
         );
         #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
         let mut rows = vec![
@@ -336,8 +341,8 @@ impl Speech {
     /// system's or browser's engine where there is one.
     fn engine_picker<S: 'static>(
         &self,
-        shared: &Rc<RefCell<Preferences>>,
-        prefs: &Preferences,
+        shared: Option<&Rc<RefCell<Preferences>>>,
+        prefs: Option<&Preferences>,
         active: bool,
         layers: &mut Vec<El>,
         access: fn(&mut S) -> &mut Self,
@@ -349,7 +354,7 @@ impl Speech {
             Api,
             Device(DeviceEngine),
         }
-        let caps = self.loaded_capabilities();
+        let caps = prefs.and_then(|_| self.loaded_capabilities());
         let chosen = caps.and_then(|caps| caps.stt_provider.clone());
         let system_label = t(if cfg!(windows) {
             "settings.speech.device.windowsDictation"
@@ -372,7 +377,7 @@ impl Speech {
             _ => vec![(
                 Choice::Api,
                 t("settings.speech.device.api").to_owned(),
-                false,
+                prefs.is_none(),
             )],
         };
         let api = match &chosen {
@@ -413,9 +418,10 @@ impl Speech {
         let current_index = options.iter().position(|option| option.0 == current);
         #[cfg(not(target_arch = "wasm32"))]
         let current_index = current_index.filter(|_| !self.device.must_choose());
-        let disabled = !active || !device_ready || prefs.speech.saving() || options.is_empty();
+        let saving = prefs.is_some_and(|p| p.speech.saving());
+        let disabled = !active || !device_ready || saving || options.is_empty();
         let open = self.open_picker == Some(Picker::DeviceEngine) && !disabled;
-        let owner = shared.clone();
+        let owner = shared.cloned();
         let choices = options.clone();
         chrome::build_stacked_picker(
             chrome::wide_picker(
@@ -442,9 +448,11 @@ impl Speech {
                 if let Choice::Provider(id) = choice
                     && chosen.as_deref() != Some(id)
                 {
-                    let patch = json!({"speech": {"sttProvider": id}});
-                    let started = sp.save(&mut owner.borrow_mut(), Card::Dictation, patch);
-                    sp.device_follows_save = started.then_some(Card::Dictation);
+                    if let Some(owner) = &owner {
+                        let patch = json!({"speech": {"sttProvider": id}});
+                        let started = sp.save(&mut owner.borrow_mut(), Card::Dictation, patch);
+                        sp.device_follows_save = started.then_some(Card::Dictation);
+                    }
                     return;
                 }
                 if let Some(wake) = sp.wake.clone() {

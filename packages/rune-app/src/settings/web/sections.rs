@@ -262,19 +262,23 @@ pub(super) fn body(
         }
         Section::Voice => {
             let server = server_slot(s, prefs, layers);
+            let (shared, status) = match server.prefs {
+                Ok(owner) => (Some(owner), None),
+                Err(status) => (None, Some(status)),
+            };
             col()
                 .full_width()
                 .separate(Space::Md)
-                .children(server.page(|owner| {
-                    panel.speech.view(
-                        owner,
-                        &s.settings.shared,
-                        panel.shown && panel.section == Section::Voice,
-                        layers,
-                        |s: &mut State| &mut s.settings.web.speech,
-                        |s: &mut State, _| crate::settings::open_providers(s),
-                    )
-                }))
+                .children(server.selector)
+                .child(panel.speech.view(
+                    shared.as_ref(),
+                    status,
+                    &s.settings.shared,
+                    panel.shown && panel.section == Section::Voice,
+                    layers,
+                    |s: &mut State| &mut s.settings.web.speech,
+                    |s: &mut State, _| crate::settings::open_providers(s),
+                ))
         }
         Section::Notifications => col()
             .full_width()
