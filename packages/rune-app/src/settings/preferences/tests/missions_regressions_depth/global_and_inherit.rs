@@ -179,9 +179,10 @@ fn global_uses_prompt_selectors_without_native_default_and_model_default_row() {
         // Prompt agent popover searches and picks an agent without clearing the model.
         click(&mut rt, "mission-agent-coordinator-trigger");
         tick(&mut rt);
-        assert!(rt.find("mission-default-agent-search").is_some());
-        rt.update(|_, tx| tx.focus("mission-default-agent-search", true));
-        rt.frame(0.02);
+        assert_eq!(
+            rt.presented_focus_key(),
+            Some("mission-default-agent-search")
+        );
         rt.key(rune::Key::Text("pla".into()).into());
         rt.frame(0.02);
         assert!(rt.find("agent-option-plan").is_some());
@@ -191,6 +192,10 @@ fn global_uses_prompt_selectors_without_native_default_and_model_default_row() {
         rt.frame(0.02);
         rt.key(rune::Key::Enter.into());
         tick(&mut rt);
+        assert_eq!(
+            rt.presented_focus_key(),
+            Some("mission-default-agent-search")
+        );
         assert!(rt.find("agent-option-build").is_some());
         assert!(
             timeout(Duration::from_millis(120), listener.accept())
@@ -198,8 +203,6 @@ fn global_uses_prompt_selectors_without_native_default_and_model_default_row() {
                 .is_err(),
             "Enter on the clear button must not commit an agent"
         );
-        rt.update(|_, tx| tx.focus("mission-default-agent-search", true));
-        rt.frame(0.02);
         rt.key(rune::Key::Text("pla".into()).into());
         rt.frame(0.02);
         assert!(rt.find("agent-option-plan").is_some());
@@ -367,6 +370,16 @@ fn compare_arms_have_no_inherit_model_row_while_judge_inherits_coordinator() {
         assert!(tree.contains("Blind judge: general / Sonnet / high"));
 
         // Model A arm has no Inherit (`model-default`) row and displays None.
+        let elements = rt.elements();
+        let arm_a = elements
+            .iter()
+            .find(|e| e.key.as_deref() == Some("mission-model-model-a-trigger"))
+            .unwrap();
+        assert!(
+            elements
+                .iter()
+                .any(|e| e.path.starts_with(&arm_a.path) && e.text.as_deref() == Some("None"))
+        );
         click(&mut rt, "mission-model-model-a-trigger");
         tick(&mut rt);
         assert!(rt.find("model-default").is_none());
@@ -400,8 +413,10 @@ fn unavailable_rows_are_skipped_by_keyboard_and_global_null_variant_selects_defa
         click(&mut rt, "mission-agent-coordinator-trigger");
         tick(&mut rt);
         assert!(rt.find("agent-unavailable-ghost").is_some());
-        rt.update(|_, tx| tx.focus("mission-default-agent-search", true));
-        rt.frame(0.02);
+        assert_eq!(
+            rt.presented_focus_key(),
+            Some("mission-default-agent-search")
+        );
         rt.key(rune::Key::Enter.into());
         let saved = reply_patch_and_get(&listener, &shared, &mut rt).await;
         assert_eq!(saved[0]["profiles"]["coordinator"]["agent"], json!("build"));

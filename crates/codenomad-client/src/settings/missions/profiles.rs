@@ -219,7 +219,7 @@ pub fn summary_groups(
         let requested = if role == "coordinator" {
             profiles.and_then(|p| p.coordinator.clone())
         } else {
-            role_profile(template, profiles, role)
+            profiles.and_then(|p| p.role(role)).cloned()
         };
         let execution = requested.filter(|e| !e.is_empty());
         if let Some((list, _)) = groups
@@ -527,5 +527,26 @@ mod tests {
         assert!(
             mission_defaults_for(&null_model_with_variant, MissionTemplate::Debug, true).is_none()
         );
+
+        let compare_null_comparator = normalize_mission_defaults(Some(&json!([
+            {
+                "template": "all",
+                "profiles": {
+                    "coordinator": { "model": { "providerID": "p", "id": "sonnet" }, "variant": "high" }
+                }
+            },
+            {
+                "template": "compare",
+                "profiles": { "roles": { "comparator": { "model": null } } }
+            }
+        ])));
+        let resolved_compare =
+            mission_defaults_for(&compare_null_comparator, MissionTemplate::Compare, true);
+        let groups = summary_groups(resolved_compare.as_ref(), MissionTemplate::Compare);
+        let judge_exec = groups
+            .iter()
+            .find(|(roles, _)| roles.contains(&"comparator"))
+            .and_then(|(_, exec)| exec.as_ref());
+        assert!(judge_exec.and_then(|e| e.model.as_ref()).is_none());
     }
 }

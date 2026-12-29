@@ -314,7 +314,10 @@ pub(crate) fn agent_view<F: AgentField>(
             move |s: &mut F::State, tx| {
                 if clear_field.highlight(s).is_some() {
                     *clear_field.search(s) = TextEdit::new("");
-                    set_highlight(clear_field.highlight(s), 0, "", "");
+                    if let Some((active, active_id)) = clear_field.highlight(s) {
+                        *active = None;
+                        *active_id = None;
+                    }
                     tx.focus(frame.search, tx.focus_visible());
                 }
             },
