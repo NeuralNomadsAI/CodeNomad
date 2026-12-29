@@ -92,6 +92,13 @@ and its reader must leave the provisional state. For the deliberately held
 reads, compare `cancelled-window` and `cancelled-outline` with the end of
 the next placement check. Each socket must close first.
 
+When a [reopened conversation](../packages/rune-app/src/launcher/session_switch_ux_tests/record_after_rebind.rs)
+lands on the next message, compare the bookmark on disk with the row on screen.
+The [switch fixture](../packages/rune-app/src/launcher/session_switch_ux_tests.rs)
+answers permission receipt reads with `{"receipts":[]}`. A malformed page adds
+a [retry control](../packages/rune-app/src/chat/receipts/view.rs) to the assistant
+row, changing its height between reads.
+
 ## Checking the synthetic OpenCode request log
 
 The [Android server fixture test](../packages/rune-app/fixtures/android-native-serve.test.mjs)
