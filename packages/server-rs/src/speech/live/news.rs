@@ -1,7 +1,8 @@
 //! Agent messages and conversation events a live voice call announces by itself, in a silence.
 use std::{
     collections::{HashMap, HashSet},
-    future::pending,
+    future::{Future, pending},
+    pin::Pin,
     sync::Mutex,
     time::Duration,
 };
@@ -62,6 +63,20 @@ struct PendingNotice {
     event_id: Option<String>,
     summary: String,
     walk_parent: bool,
+}
+
+#[derive(Clone, Debug)]
+struct ResolvedNotice {
+    notice: PendingNotice,
+    root_id: String,
+    title: String,
+}
+
+type ResolveFuture = Pin<Box<dyn Future<Output = Option<ResolvedNotice>> + Send>>;
+
+async fn resolve_notice(app: Shared, notice: PendingNotice) -> Option<ResolvedNotice> {
+    let (root_id, title) = voice_conversation::owned_root(&app, &notice.session_id, notice.walk_parent).await?;
+    Some(ResolvedNotice { notice, root_id, title })
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -211,8 +226,13 @@ pub(super) struct News {
     session_events: Option<broadcast::Receiver<SessionNotice>>,
     /// Threads to announce, oldest first.
     waiting: Vec<String>,
-    /// Conversation notices waiting for a silence, oldest first.
+    /// Conversation notices waiting to be checked for ownership, oldest first.
     pending_notices: Vec<PendingNotice>,
+    /// In-flight ownership lookup so `run_session` never blocks on OpenCode HTTP calls.
+    resolving: Option<ResolveFuture>,
+    in_flight: Option<PendingNotice>,
+    /// Verified notices waiting for a silence, oldest first.
+    resolved: Vec<ResolvedNotice>,
     /// Tracked sessions currently working.
     working: HashSet<String>,
     /// Recent announcements keyed by `(root_session_id, kind, summary)`.
@@ -229,6 +249,9 @@ impl News {
             session_events: None,
             waiting: Vec::new(),
             pending_notices: Vec::new(),
+            resolving: None,
+            in_flight: None,
+            resolved: Vec::new(),
             working: HashSet::new(),
             recent: HashMap::new(),
             last_voice: Instant::now(),
@@ -247,6 +270,9 @@ impl News {
             session_events: follow_conversations.then(|| app.live_voice.subscribe_sessions()),
             waiting,
             pending_notices: Vec::new(),
+            resolving: None,
+            in_flight: None,
+            resolved: Vec::new(),
             working: HashSet::new(),
             recent: HashMap::new(),
             last_voice: Instant::now(),
@@ -279,6 +305,9 @@ impl News {
             session_events: Some(app.live_voice.subscribe_sessions()),
             waiting: Vec::new(),
             pending_notices: Vec::new(),
+            resolving: None,
+            in_flight: None,
+            resolved: Vec::new(),
             working,
             recent: HashMap::new(),
             last_voice: Instant::now(),
@@ -372,6 +401,23 @@ impl News {
         }
     }
 
+    fn cancel_matching(&mut self, mut matches: impl FnMut(&PendingNotice) -> bool) {
+        self.pending_notices.retain(|existing| !matches(existing));
+        self.resolved.retain(|item| !matches(&item.notice));
+        if self.in_flight.as_ref().is_some_and(&mut matches) {
+            self.resolving = None;
+            self.in_flight = None;
+        }
+    }
+
+    fn start_next_resolve(&mut self, app: &Shared) {
+        if self.resolving.is_none() && !self.pending_notices.is_empty() {
+            let next = self.pending_notices.remove(0);
+            self.in_flight = Some(next.clone());
+            self.resolving = Some(Box::pin(resolve_notice(app.clone(), next)));
+        }
+    }
+
     fn apply_session_notice(&mut self, app: &Shared, notice: SessionNotice) -> bool {
         let before = !self.working.is_empty();
         match notice {
@@ -379,9 +425,9 @@ impl News {
                 self.working.clear();
             }
             SessionNotice::Started { session_id } => {
-                self.pending_notices.retain(|existing| {
-                    !(existing.session_id == session_id
-                        && matches!(existing.kind, NoticeKind::Finished | NoticeKind::Failed))
+                self.cancel_matching(|existing| {
+                    existing.session_id == session_id
+                        && matches!(existing.kind, NoticeKind::Finished | NoticeKind::Failed)
                 });
                 if self.tracks_session(app, &session_id) {
                     self.working.insert(session_id);
@@ -426,9 +472,8 @@ impl News {
                 }
             }
             SessionNotice::PermissionReplied { request_id } => {
-                self.pending_notices.retain(|existing| {
-                    !(existing.kind == NoticeKind::Permission
-                        && existing.event_id.as_deref() == Some(request_id.as_str()))
+                self.cancel_matching(|existing| {
+                    existing.kind == NoticeKind::Permission && existing.event_id.as_deref() == Some(request_id.as_str())
                 });
             }
             SessionNotice::QuestionAsked { session_id, form_id, summary } => {
@@ -444,8 +489,8 @@ impl News {
                 }
             }
             SessionNotice::QuestionSettled { form_id } => {
-                self.pending_notices.retain(|existing| {
-                    !(existing.kind == NoticeKind::Question && existing.event_id.as_deref() == Some(form_id.as_str()))
+                self.cancel_matching(|existing| {
+                    existing.kind == NoticeKind::Question && existing.event_id.as_deref() == Some(form_id.as_str())
                 });
             }
         }
@@ -455,8 +500,9 @@ impl News {
     /// Resolves when working state changes or once there is news and the silence lasted `pause`.
     pub(super) async fn due(&mut self, app: &Shared, pause: Option<Duration>) -> NewsEvent {
         loop {
+            self.start_next_resolve(app);
             let silence = self.last_voice + pause.unwrap_or_default();
-            let has_news = !self.waiting.is_empty() || !self.pending_notices.is_empty();
+            let has_news = !self.waiting.is_empty() || !self.resolved.is_empty();
             let arrival = async {
                 match self.arrivals.as_mut() {
                     Some(arrivals) => arrivals.recv().await,
@@ -466,6 +512,12 @@ impl News {
             let session_event = async {
                 match self.session_events.as_mut() {
                     Some(events) => events.recv().await,
+                    None => pending().await,
+                }
+            };
+            let resolving = async {
+                match self.resolving.as_mut() {
+                    Some(fut) => fut.await,
                     None => pending().await,
                 }
             };
@@ -487,6 +539,16 @@ impl News {
                     Err(RecvError::Lagged(_)) => {}
                     Err(RecvError::Closed) => self.session_events = None,
                 },
+                done = resolving => {
+                    self.resolving = None;
+                    self.in_flight = None;
+                    if let Some(item) = done {
+                        self.resolved.push(item);
+                        if self.resolved.len() > MAX_PENDING_NOTICES {
+                            self.resolved.remove(0);
+                        }
+                    }
+                }
                 () = sleep_until(silence), if pause.is_some() && has_news => return NewsEvent::Announce,
             }
         }
@@ -530,7 +592,9 @@ impl News {
     }
 
     pub(super) fn told_session_read(&mut self, session_id: &str) {
-        self.pending_notices.retain(|notice| notice.session_id != session_id);
+        self.cancel_matching(|notice| {
+            notice.session_id == session_id && matches!(notice.kind, NoticeKind::Finished | NoticeKind::Failed)
+        });
     }
 
     fn record_sent(&mut self, key: (String, NoticeKind, String)) -> bool {
@@ -549,40 +613,36 @@ impl News {
     }
 
     /// What to say now, without items the user has dealt with or duplicates inside 30 s.
-    pub(super) async fn take(&mut self, app: &Shared) -> Option<String> {
+    pub(super) fn take(&mut self, app: &Shared) -> Option<String> {
         if !self.waiting.is_empty()
             && let Some(text) = voice::news(app, &std::mem::take(&mut self.waiting))
         {
             return Some(text);
         }
-        while !self.pending_notices.is_empty() {
-            let notice = self.pending_notices.remove(0);
-            let Some((root_id, title)) =
-                voice_conversation::owned_root(app, &notice.session_id, notice.walk_parent).await
-            else {
-                continue;
-            };
-            if !self.tracks_session(app, &root_id) {
+        while !self.resolved.is_empty() {
+            let item = self.resolved.remove(0);
+            if !self.tracks_session(app, &item.root_id) {
                 continue;
             }
-            let key = (root_id, notice.kind, notice.summary.clone());
+            let key = (item.root_id, item.notice.kind, item.notice.summary.clone());
             if !self.record_sent(key) {
                 continue;
             }
-            let text = match notice.kind {
+            let text = match item.notice.kind {
                 NoticeKind::Finished => {
-                    format!("[CodeNomad] Conversation finished: {}.", json!({ "title": title }))
+                    format!("[CodeNomad] Conversation finished: {}.", json!({ "title": item.title }))
                 }
-                NoticeKind::Failed => {
-                    format!("[CodeNomad] Conversation failed: {}.", json!({ "title": title, "error": notice.summary }))
-                }
+                NoticeKind::Failed => format!(
+                    "[CodeNomad] Conversation failed: {}.",
+                    json!({ "title": item.title, "error": item.notice.summary })
+                ),
                 NoticeKind::Permission => format!(
                     "[CodeNomad] Permission requested in conversation: {}.",
-                    json!({ "title": title, "permission": notice.summary })
+                    json!({ "title": item.title, "permission": item.notice.summary })
                 ),
                 NoticeKind::Question => format!(
                     "[CodeNomad] Question waiting in conversation: {}.",
-                    json!({ "title": title, "question": notice.summary })
+                    json!({ "title": item.title, "question": item.notice.summary })
                 ),
             };
             return Some(text);

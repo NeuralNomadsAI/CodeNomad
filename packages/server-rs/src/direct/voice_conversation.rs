@@ -86,15 +86,22 @@ async fn endpoint(app: &Shared) -> Result<Arc<Endpoint>, &'static str> {
     app.native.acquire(deadline).await.map_err(|_| "OpenCode is unavailable.")
 }
 
+const NOTICE_TIMEOUT: Duration = Duration::from_secs(3);
+
 /// Verifies ownership of `session` (walking `parentID` up to 16 hops when `walk_parent` is true,
 /// e.g. for subagent permission requests) and returns `(root_session_id, title)` if owned.
 pub(crate) async fn owned_root(app: &Shared, session: &str, walk_parent: bool) -> Option<(String, String)> {
     let endpoint = app.native.endpoint()?;
     let mut id = session.to_owned();
     if walk_parent {
+        let mut visited = std::collections::HashSet::new();
         let mut found_root = false;
         for _ in 0..16 {
-            let record = opencode_wire::session_record_with_timeout_at(app, &endpoint, &id, READ_TIMEOUT).await.ok()?;
+            if !visited.insert(id.clone()) {
+                return None;
+            }
+            let record =
+                opencode_wire::session_record_with_timeout_at(app, &endpoint, &id, NOTICE_TIMEOUT).await.ok()?;
             if record["id"] != id.as_str() || opencode_wire::is_carrier_session(&id, &record) {
                 return None;
             }
@@ -110,7 +117,11 @@ pub(crate) async fn owned_root(app: &Shared, session: &str, walk_parent: bool) -
             return None;
         }
     }
-    let record = delivery::verify_owned_session_at(app, &endpoint, &id).await.ok()?.2;
+    let record = tokio::time::timeout(NOTICE_TIMEOUT, delivery::verify_owned_session_at(app, &endpoint, &id))
+        .await
+        .ok()?
+        .ok()?
+        .2;
     Some((id, title(&record)))
 }
 

@@ -570,7 +570,7 @@ async fn run_session(
             }
             event = news.due(&app, protocol.as_ref().and_then(VoiceProviderProtocol::pause)) => {
                 if event == NewsEvent::Announce
-                    && let Some(text) = news.take(&app).await
+                    && let Some(text) = news.take(&app)
                     && let Some(proto) = protocol.as_mut()
                 {
                     actions.clear();
@@ -619,11 +619,10 @@ async fn run_session(
                                             }
                                         }
                                         let mut started = VoiceProviderProtocol::new(&settings, &scope);
-                                        if let Some(memory) = memory {
-                                            started.recall(&memory);
-                                        }
                                         if let Some(history) = history {
                                             started.resume(&history);
+                                        } else if let Some(memory) = memory {
+                                            started.recall(&memory);
                                         }
                                         protocol = Some(started);
                                         pending_connect = Some(Box::pin(connect_upstream(

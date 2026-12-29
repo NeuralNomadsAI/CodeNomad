@@ -61,7 +61,7 @@ fn toggle(s: &mut State, _: &mut Tx) {
     }
     let (tx, rx) = bounded(1);
     // Only one call at a time: the user is leaving the other one for this one.
-    live_voice::dismiss(s);
+    s.composer.live_voice.hang_up();
     hang_up(s);
     super::stop_talking(s);
     s.shell.direct.call.setup = Some(rx);

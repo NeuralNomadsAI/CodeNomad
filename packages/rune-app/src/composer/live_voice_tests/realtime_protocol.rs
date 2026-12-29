@@ -375,4 +375,25 @@ fn waiting_status_and_fifteen_minute_reconnect_ceiling_apply_cleanly() {
     assert!(live.rt.state.composer.live_voice.check_resume_for_test(
         codenomad_client::live_voice::LiveVoiceCloseReason::ProviderDisconnected
     ));
+
+    // Closing an active Session dock saves its transcript for callback.
+    let backend = live.rt.state.composer.picker.backend().unwrap().clone();
+    live.receive([LiveVoiceServerMessage::Transcript {
+        role: LiveVoiceTranscriptRole::User,
+        text: "Check CI status".into(),
+        finalized: true,
+        item_id: None,
+        replace: false,
+    }]);
+    live.rt.state.composer.live_voice.save_call_memory();
+    live.rt.state.composer.live_voice.dismiss();
+    assert_eq!(
+        live.rt
+            .state
+            .composer
+            .live_voice
+            .recall_memory(live_voice::Owner::Session, &backend)
+            .as_deref(),
+        Some("User: Check CI status")
+    );
 }

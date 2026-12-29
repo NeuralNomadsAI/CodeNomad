@@ -299,7 +299,7 @@ impl LiveVoice {
         self.fixture_engine(engine);
     }
 
-    pub(super) fn save_call_memory(&mut self) {
+    pub(crate) fn save_call_memory(&mut self) {
         if let Some(scope) = self.runtime.as_ref().and_then(|rt| rt.memory_scope.clone())
             && let Some(captured) =
                 memory::CallMemory::capture(scope, &self.transcript, memory::now_ms())

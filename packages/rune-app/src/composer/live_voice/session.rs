@@ -103,7 +103,7 @@ pub(super) fn start_live_inner(
         crate::latest(s, tx);
     }
     silence_other_voices(s);
-    s.direct_call.dismiss();
+    s.direct_call.hang_up();
     let updates =
         super::super::speech::loaded_capabilities(s).is_some_and(|caps| caps.live_voice_updates);
     let memory = updates

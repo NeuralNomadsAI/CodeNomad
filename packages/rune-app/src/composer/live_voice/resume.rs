@@ -139,8 +139,16 @@ impl LiveVoice {
     /// The first message of a connection.
     pub(super) fn opening(&self, rt: &ActiveRuntime) -> LiveVoiceClientMessage {
         if rt.redial.as_ref().is_some_and(|redial| redial.resumed) {
+            let mut start = rt.start.clone();
+            match &mut start {
+                LiveVoiceClientMessage::Start { memory, .. }
+                | LiveVoiceClientMessage::StartDirect { memory, .. } => {
+                    *memory = None;
+                }
+                _ => {}
+            }
             LiveVoiceClientMessage::Resume {
-                start: Box::new(rt.start.clone()),
+                start: Box::new(start),
                 history: history(&self.transcript),
             }
         } else {
@@ -188,5 +196,75 @@ mod tests {
         assert!(text.len() <= HISTORY_BYTES && !text.contains('x'));
         assert!(text.starts_with("Assistant: y") && text.ends_with("\nUser: question 3"));
         assert!(text.find("question 2") < text.find("question 3"));
+    }
+
+    #[test]
+    fn opening_strips_memory_on_mid_call_resume_only() {
+        use codenomad_client::{
+            bounded,
+            live_voice::{LiveVoiceContext, LiveVoiceEngine, LiveVoiceSocket},
+        };
+        use std::sync::Arc;
+
+        let (_guard, _) = crate::platform::speech::live_audio::test_mock::install_mock();
+        let audio = crate::platform::speech::live_audio::start_live_audio(
+            16_000,
+            24_000,
+            false,
+            Arc::new(|| {}),
+        )
+        .unwrap();
+        let (_events, rx) = bounded(1);
+        let (tx, _out) = bounded(1);
+        let start = LiveVoiceClientMessage::Start {
+            context: LiveVoiceContext {
+                project: "demo".into(),
+                branch: "main".into(),
+                worktree: String::new(),
+                title: "Chat".into(),
+                status: "idle",
+                session_id: Some("ses_a".into()),
+            },
+            memory: Some("User: previous call".into()),
+        };
+        let mut live = LiveVoice::default();
+        live.begin(
+            LiveVoiceEngine::GeminiLive,
+            LiveVoiceSocket::from_test_channels(rx, tx),
+            audio,
+            start,
+            None,
+        );
+        let backend = Backend::unauthenticated("http://127.0.0.1:19/").unwrap();
+        let wake: Wake = Arc::new(|| {});
+        let redial = Redial::new(&backend, &wake);
+        let rt = live.runtime.as_mut().unwrap();
+        rt.redial = Some(redial);
+        let initial = live.opening(live.runtime.as_ref().unwrap());
+        assert!(matches!(
+            initial,
+            LiveVoiceClientMessage::Start {
+                memory: Some(ref mem),
+                ..
+            } if mem == "User: previous call"
+        ));
+
+        live.append_row(TranscriptRole::User, "hello".into(), true, None);
+        live.runtime
+            .as_mut()
+            .unwrap()
+            .redial
+            .as_mut()
+            .unwrap()
+            .resumed = true;
+        let resumed = live.opening(live.runtime.as_ref().unwrap());
+        assert!(matches!(
+            resumed,
+            LiveVoiceClientMessage::Resume {
+                start,
+                history,
+            } if matches!(*start, LiveVoiceClientMessage::Start { memory: None, .. })
+                && history == "User: hello"
+        ));
     }
 }

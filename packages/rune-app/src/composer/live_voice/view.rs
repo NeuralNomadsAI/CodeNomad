@@ -207,6 +207,7 @@ pub(crate) fn overlay(s: &State, layer: &mut Vec<El>) {
             owner,
             (t("voice.live.target"), &current_session_title(s)),
             |s, tx| {
+                s.composer.live_voice.save_call_memory();
                 dismiss_inner(s, Some(tx));
             },
             layer,

@@ -94,6 +94,28 @@ async fn mock_opencode(app: &Shared, dir: &PathBuf) -> tokio::task::JoinHandle<(
                             "data": { "id": "ses_cn_schedule_1", "title": "Carrier", "location": { "directory": ws_str } }
                         })),
                     ),
+                    "ses_cyc_a" => (
+                        Status::OK,
+                        Json(json!({
+                            "data": {
+                                "id": "ses_cyc_a",
+                                "parentID": "ses_cyc_b",
+                                "title": "Cycle A",
+                                "location": { "directory": ws_str }
+                            }
+                        })),
+                    ),
+                    "ses_cyc_b" => (
+                        Status::OK,
+                        Json(json!({
+                            "data": {
+                                "id": "ses_cyc_b",
+                                "parentID": "ses_cyc_a",
+                                "title": "Cycle B",
+                                "location": { "directory": ws_str }
+                            }
+                        })),
+                    ),
                     _ => (Status::NOT_FOUND, Json(json!({ "_tag": "SessionNotFoundError", "sessionID": id }))),
                 }
             }
@@ -388,6 +410,10 @@ async fn session_call_announces_owned_events_dedups_and_cancels_settled_requests
     }));
     h.app.live_voice.observe_event(&json!({
         "type": "permission.asked",
+        "data": { "sessionID": "ses_cyc_a", "id": "perm_cycle", "permission": "shell" }
+    }));
+    h.app.live_voice.observe_event(&json!({
+        "type": "permission.asked",
         "data": { "sessionID": "ses_sub", "id": "perm_live", "permission": "edit" }
     }));
     h.app.live_voice.observe_event(&json!({
@@ -514,4 +540,21 @@ async fn working_agent_suspends_idle_timeout_until_completion_or_ceiling() {
     assert_eq!(next_json(&mut client2).await, json!({ "type": "waiting", "active": false }));
     assert_eq!(next_close(&mut client2).await, (4000, "idle".into()));
     server2.abort();
+}
+
+#[tokio::test]
+async fn start_with_history_and_memory_prefers_resume_instructions() {
+    let h = LiveHarness::new(
+        "live-resume-vs-memory",
+        "server:\n  voiceConversation:\n    geminiLive:\n      apiKey: fixture-key\n      model: fixture-model\n",
+    );
+    let mut start = sample_start();
+    start["history"] = json!("Assistant: in progress");
+    start["memory"] = json!("User: older call");
+    let (_client, mut ws, server) = connect_pair(&h, "gemini-live", start).await;
+    let setup = next_json(&mut ws).await;
+    let instructions = setup["setup"]["systemInstruction"]["parts"][0]["text"].as_str().unwrap();
+    assert!(instructions.contains("do not greet the user again"), "{instructions}");
+    assert!(!instructions.contains("greet normally"), "{instructions}");
+    server.abort();
 }
