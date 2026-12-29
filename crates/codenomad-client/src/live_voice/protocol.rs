@@ -6,6 +6,8 @@ pub const LIVE_VOICE_PATH: &str = "api/speech/conversation/live";
 pub const LIVE_VOICE_OUTPUT_RATE: u32 = 24_000;
 pub const LIVE_VOICE_PROVIDER_BYTES: usize = 256 * 1024;
 pub const LIVE_VOICE_IDLE_MS: u64 = 2 * 60_000;
+pub const LIVE_VOICE_WORK_IDLE_MS: u64 = 15 * 60_000;
+pub const LIVE_VOICE_MEMORY_BYTES: usize = 4 * 1024;
 pub const LIVE_VOICE_ESTABLISH_MS: u64 = 10_000;
 pub const LIVE_VOICE_MAX_CALLS: usize = 256;
 
@@ -60,6 +62,7 @@ pub struct LiveVoiceContext {
     pub worktree: String,
     pub title: String,
     pub status: &'static str,
+    pub session_id: Option<String>,
 }
 
 impl LiveVoiceContext {
@@ -73,13 +76,17 @@ impl LiveVoiceContext {
                 })
                 .collect()
         };
-        json!({
+        let mut value = json!({
             "project": clip(&self.project),
             "branch": clip(&self.branch),
             "worktree": clip(&self.worktree),
             "title": clip(&self.title),
             "status": self.status,
-        })
+        });
+        if let Some(id) = self.session_id.as_deref().filter(|id| !id.is_empty()) {
+            value["sessionId"] = json!(id);
+        }
+        value
     }
 }
 
@@ -95,12 +102,14 @@ pub enum LiveVoiceTool {
 pub enum LiveVoiceClientMessage {
     Start {
         context: LiveVoiceContext,
+        memory: Option<String>,
     },
     /// A call about the Direct threads, which the server reads and answers itself. A server that
     /// also reaches ordinary conversations is told the one open on screen, `Some(None)` when none
     /// is; `None` keeps the call to the threads.
     StartDirect {
         conversation: Option<Option<String>>,
+        memory: Option<String>,
     },
     /// The conversation now open on screen, during such a call.
     Conversation {
@@ -137,11 +146,23 @@ impl LiveVoiceClientMessage {
 
     fn to_json(&self) -> Value {
         match self {
-            Self::Start { context } => json!({ "type": "start", "context": context.to_json() }),
-            Self::StartDirect { conversation } => {
+            Self::Start { context, memory } => {
+                let mut value = json!({ "type": "start", "context": context.to_json() });
+                if let Some(mem) = memory.as_deref().filter(|m| !m.is_empty()) {
+                    value["memory"] = json!(mem);
+                }
+                value
+            }
+            Self::StartDirect {
+                conversation,
+                memory,
+            } => {
                 let mut value = json!({ "type": "start", "scope": "direct" });
                 if let Some(open) = conversation {
                     value["conversation"] = json!(open);
+                }
+                if let Some(mem) = memory.as_deref().filter(|m| !m.is_empty()) {
+                    value["memory"] = json!(mem);
                 }
                 value
             }
@@ -212,6 +233,9 @@ pub enum LiveVoiceServerMessage {
         thinking: bool,
     },
     Activity,
+    Waiting {
+        active: bool,
+    },
     Interrupted,
     ToolCall {
         id: String,
@@ -317,6 +341,9 @@ pub fn parse_server_message(engine: LiveVoiceEngine, raw: &str) -> Option<LiveVo
             })
         }
         "activity" => Some(LiveVoiceServerMessage::Activity),
+        "waiting" => Some(LiveVoiceServerMessage::Waiting {
+            active: obj.get("active")?.as_bool()?,
+        }),
         "speech-start" => Some(LiveVoiceServerMessage::SpeechStart),
         "thinking" => {
             let response_id = match obj.get("responseId") {

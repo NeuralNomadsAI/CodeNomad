@@ -15,10 +15,11 @@ mod web;
 pub use native::accept_key;
 
 pub use protocol::{
-    LIVE_VOICE_ESTABLISH_MS, LIVE_VOICE_IDLE_MS, LIVE_VOICE_MAX_CALLS, LIVE_VOICE_OUTPUT_RATE,
-    LIVE_VOICE_PATH, LIVE_VOICE_PROVIDER_BYTES, LiveVoiceClientMessage, LiveVoiceCloseReason,
-    LiveVoiceContext, LiveVoiceEngine, LiveVoiceEvent, LiveVoiceServerMessage, LiveVoiceTool,
-    LiveVoiceTranscriptRole, parse_server_message,
+    LIVE_VOICE_ESTABLISH_MS, LIVE_VOICE_IDLE_MS, LIVE_VOICE_MAX_CALLS, LIVE_VOICE_MEMORY_BYTES,
+    LIVE_VOICE_OUTPUT_RATE, LIVE_VOICE_PATH, LIVE_VOICE_PROVIDER_BYTES, LIVE_VOICE_WORK_IDLE_MS,
+    LiveVoiceClientMessage, LiveVoiceCloseReason, LiveVoiceContext, LiveVoiceEngine,
+    LiveVoiceEvent, LiveVoiceServerMessage, LiveVoiceTool, LiveVoiceTranscriptRole,
+    parse_server_message,
 };
 
 use crate::{Receiver, Sender, Wake, backend::Backend, bounded};

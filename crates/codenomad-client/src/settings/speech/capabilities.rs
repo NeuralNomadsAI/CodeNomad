@@ -79,6 +79,8 @@ pub struct SpeechCapabilities {
     pub desktop_live_voice_consents: HashMap<String, u64>,
     /// A Direct call of this server also acts on ordinary conversations.
     pub direct_call_conversations: bool,
+    /// Supports sessionId, cross-call memory, waiting status, and conversation news.
+    pub live_voice_updates: bool,
 }
 
 impl SpeechCapabilities {
@@ -203,6 +205,10 @@ pub fn parse_speech_capabilities(value: &Value) -> Option<SpeechCapabilities> {
         .get("directCallConversations")
         .and_then(Value::as_bool)
         .unwrap_or(false);
+    let live_voice_updates = map
+        .get("liveVoiceUpdates")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
     Some(SpeechCapabilities {
         available,
         configured,
@@ -237,6 +243,7 @@ pub fn parse_speech_capabilities(value: &Value) -> Option<SpeechCapabilities> {
         desktop_voice_conversation_engine,
         desktop_live_voice_consents,
         direct_call_conversations,
+        live_voice_updates,
     })
 }
 

@@ -48,7 +48,8 @@ The call needs **Gemini Live** or **OpenAI Realtime**, [set up in Voice](voice.m
 
 ### Details and limits {#voice-call-details}
 
-- The call ends after two minutes without speech. Starting another voice conversation ends it.
+- The call announces new Direct messages as well as when a followed conversation finishes, fails, or waits for a permission. It ends after two minutes without speech, paused while a tracked agent works up to 15 minutes without speech. Starting another voice conversation ends it.
+- The app keeps a short summary of the previous call in memory for up to 45 minutes on the same server (never saved to disk, cleared when you change server or close the app).
 - While CodeNomad is on screen, a call keeps the screen on (a browser may refuse). In the iPhone and iPad app, the call goes on when the screen locks. In the Android app, locking the phone or switching apps pauses the call.
 - Google or OpenAI receives your audio, your Direct threads and their messages, and your conversations' titles, folders, status, last replies and recent errors. The app asks you to agree first, and your account may be charged.
 

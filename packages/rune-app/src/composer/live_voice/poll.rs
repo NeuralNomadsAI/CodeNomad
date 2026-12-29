@@ -202,6 +202,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
             .as_ref()
             .is_none_or(|ctx| !ctx.matches(s))
     {
+        s.composer.live_voice.clear_memory();
         dismiss_inner(s, Some(tx));
         return true;
     }

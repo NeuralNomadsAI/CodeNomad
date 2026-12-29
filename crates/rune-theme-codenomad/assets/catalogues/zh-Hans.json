@@ -3119,6 +3119,7 @@
   "voice.live.status.stopped": "对话已停止",
   "voice.live.status.thinking": "正在思考",
   "voice.live.status.unconfigured": "请在语音设置中配置提供商",
+  "voice.live.status.waiting": "等待代理",
   "voice.live.stop": "停止",
   "voice.live.stopPlayback": "停止播放",
   "voice.live.target": "会话",

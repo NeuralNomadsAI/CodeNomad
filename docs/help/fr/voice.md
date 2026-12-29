@@ -93,7 +93,8 @@ L’assistant en direct connaît l’état de la conversation, la dernière rép
 
 ### Détails et limites {#conversation-details}
 
-- Une conversation en direct se termine après deux minutes sans parole, quand vous changez de conversation ou d’onglet, ou quand vous fermez la fenêtre. Après une coupure réseau, elle se reconnecte toute seule.
+- Une conversation en direct annonce quand l’agent termine, échoue ou attend une permission ou une réponse à une question. Elle se termine après deux minutes sans parole (suspendu tant que l’agent travaille, jusqu’à 15 minutes sans parole), quand vous changez de conversation ou d’onglet, ou quand vous fermez la fenêtre. Après une coupure réseau ou une erreur passagère du fournisseur, elle se reconnecte toute seule.
+- L’application garde en mémoire un court résumé de l’appel précédent pendant 45 minutes au plus dans la même conversation (jamais enregistré sur le disque, effacé au changement de conversation ou à la fermeture).
 - Une seule conversation en direct à la fois par utilisateur ou appareil appairé. En démarrer une met fin à l’autre.
 - **Interrompre la réponse** (OpenAI) annule la réponse. **Arrêter la lecture** (Gemini) la rend seulement muette ici : Gemini peut continuer et envoyer encore des demandes.
 - Sur un serveur distant enregistré, ce sont les fournisseurs du serveur qui sont utilisés, et chaque serveur demande votre accord.

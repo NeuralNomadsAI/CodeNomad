@@ -86,6 +86,34 @@ async fn endpoint(app: &Shared) -> Result<Arc<Endpoint>, &'static str> {
     app.native.acquire(deadline).await.map_err(|_| "OpenCode is unavailable.")
 }
 
+/// Verifies ownership of `session` (walking `parentID` up to 16 hops when `walk_parent` is true,
+/// e.g. for subagent permission requests) and returns `(root_session_id, title)` if owned.
+pub(crate) async fn owned_root(app: &Shared, session: &str, walk_parent: bool) -> Option<(String, String)> {
+    let endpoint = app.native.endpoint()?;
+    let mut id = session.to_owned();
+    if walk_parent {
+        let mut found_root = false;
+        for _ in 0..16 {
+            let record = opencode_wire::session_record_with_timeout_at(app, &endpoint, &id, READ_TIMEOUT).await.ok()?;
+            if record["id"] != id.as_str() || opencode_wire::is_carrier_session(&id, &record) {
+                return None;
+            }
+            match record["parentID"].as_str().filter(|parent| opencode_wire::valid_id(parent)) {
+                Some(parent) => id = parent.to_owned(),
+                None => {
+                    found_root = true;
+                    break;
+                }
+            }
+        }
+        if !found_root {
+            return None;
+        }
+    }
+    let record = delivery::verify_owned_session_at(app, &endpoint, &id).await.ok()?.2;
+    Some((id, title(&record)))
+}
+
 /// The session's record, only when this server owns the conversation.
 async fn owned(app: &Shared, endpoint: &Arc<Endpoint>, session: Option<&str>) -> Result<Value, &'static str> {
     let session = session.ok_or("No conversation is open. Use list_conversations and ask the user which one.")?;

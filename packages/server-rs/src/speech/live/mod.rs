@@ -2,6 +2,7 @@
 //! matching `packages/server/src/speech/live-voice-gateway.ts`.
 pub(crate) mod contract;
 mod dictation;
+pub(super) mod errors;
 mod gemini;
 mod news;
 mod openai;
@@ -50,10 +51,10 @@ use super::config::{
 };
 use contract::{
     LIVE_VOICE_CLIENT_BYTES, LIVE_VOICE_ESTABLISH_MS, LIVE_VOICE_IDLE_MS, LIVE_VOICE_PROVIDER_BYTES,
-    LiveVoiceClientMessage, LiveVoiceEndReason, LiveVoiceEngine, LiveVoiceScope, pcm_bytes_str, read_client_message,
-    read_object,
+    LIVE_VOICE_WORK_IDLE_MS, LiveVoiceClientMessage, LiveVoiceEndReason, LiveVoiceEngine, LiveVoiceScope,
+    pcm_bytes_str, read_client_message, read_object,
 };
-use news::News;
+use news::{News, NewsEvent, SessionWatcher};
 use protocol::{ProtocolAction, VoiceProviderProtocol, voice_provider_connection};
 use writer::{WriterCmd, WsWriter};
 
@@ -73,6 +74,7 @@ pub(crate) struct TestOverrides {
     pub upstream_url: Option<String>,
     pub establish_ms: Option<u64>,
     pub idle_ms: Option<u64>,
+    pub work_idle_ms: Option<u64>,
 }
 
 /// The running call of each user or device, cancelled when they start another.
@@ -83,11 +85,24 @@ pub struct LiveVoiceGateway {
     calls: Calls,
     /// Held apart from `calls`, so that a dictation and a call never end each other.
     dictations: Calls,
+    watcher: SessionWatcher,
     #[cfg(test)]
     test_overrides: Mutex<Option<TestOverrides>>,
 }
 
 impl LiveVoiceGateway {
+    pub(crate) fn observe_event(&self, event: &Value) {
+        self.watcher.observe_event(event);
+    }
+
+    pub(super) fn subscribe_sessions(&self) -> tokio::sync::broadcast::Receiver<news::SessionNotice> {
+        self.watcher.subscribe()
+    }
+
+    pub(super) fn is_running(&self, session_id: &str) -> bool {
+        self.watcher.is_running(session_id)
+    }
+
     #[cfg(test)]
     pub(crate) fn set_test_overrides(&self, overrides: TestOverrides) {
         *self.test_overrides.lock().unwrap() = Some(overrides);
@@ -107,6 +122,14 @@ impl LiveVoiceGateway {
             return Duration::from_millis(ms);
         }
         Duration::from_millis(LIVE_VOICE_IDLE_MS)
+    }
+
+    fn work_idle_duration(&self) -> Duration {
+        #[cfg(test)]
+        if let Some(ms) = self.test_overrides.lock().unwrap().as_ref().and_then(|o| o.work_idle_ms) {
+            return Duration::from_millis(ms);
+        }
+        Duration::from_millis(LIVE_VOICE_WORK_IDLE_MS)
     }
 
     fn upstream_url_override(&self) -> Option<String> {
@@ -434,6 +457,7 @@ async fn run_session(
     let (encoded_key, uri_key) = secret_needles(&settings.api_key);
     let establish = app.live_voice.establish_duration();
     let idle_duration = app.live_voice.idle_duration();
+    let work_idle_duration = app.live_voice.work_idle_duration();
 
     let setup_sleep = tokio::time::sleep(establish);
     tokio::pin!(setup_sleep);
@@ -443,7 +467,11 @@ async fn run_session(
 
     let idle_sleep = tokio::time::sleep(Duration::from_secs(3600));
     tokio::pin!(idle_sleep);
+    let work_idle_sleep = tokio::time::sleep(Duration::from_secs(3600));
+    tokio::pin!(work_idle_sleep);
     let mut idle_active = false;
+    let mut waiting_for_agent = false;
+    let mut waiting_sent = false;
 
     let mut client_messages = Budget::new(120.0, 120.0);
     let audio_bps = (engine.input_rate() * 2) as f64;
@@ -501,7 +529,8 @@ async fn run_session(
             _ = upstream_write_failed.cancelled() => Err((LiveVoiceEndReason::Connection, true)),
             _ = &mut setup_sleep, if setup_active => Err((LiveVoiceEndReason::SetupTimeout, false)),
             _ = call.replaced.cancelled() => Err((LiveVoiceEndReason::Busy, false)),
-            _ = &mut idle_sleep, if idle_active => Err((LiveVoiceEndReason::Idle, false)),
+            _ = &mut idle_sleep, if idle_active && !waiting_for_agent => Err((LiveVoiceEndReason::Idle, false)),
+            _ = &mut work_idle_sleep, if idle_active => Err((LiveVoiceEndReason::Idle, false)),
             _ = ping.tick() => {
                 let _ = client_writer.tx.try_send(WriterCmd::Ping);
                 Ok(())
@@ -539,10 +568,12 @@ async fn run_session(
                 }
                 Ok(())
             }
-            () = news.due(protocol.as_ref().and_then(VoiceProviderProtocol::pause)) => {
-                if let Some(text) = news.take(&app)
+            event = news.due(&app, protocol.as_ref().and_then(VoiceProviderProtocol::pause)) => {
+                if event == NewsEvent::Announce
+                    && let Some(text) = news.take(&app).await
                     && let Some(proto) = protocol.as_mut()
                 {
+                    actions.clear();
                     proto.announce(&text, &mut actions);
                 }
                 Ok(())
@@ -567,16 +598,30 @@ async fn run_session(
                             match parsed {
                                 None => Err((LiveVoiceEndReason::InvalidMessage, false)),
                                 Some(LiveVoiceClientMessage::Stop) => Err((LiveVoiceEndReason::Stopped, false)),
-                                Some(LiveVoiceClientMessage::Start { scope, history }) => {
+                                Some(LiveVoiceClientMessage::Start { scope, history, memory }) => {
                                     if protocol.is_some() {
                                         Err((LiveVoiceEndReason::InvalidMessage, false))
                                     } else {
-                                        if let LiveVoiceScope::Direct(conversation) = &scope {
-                                            open.clone_from(conversation);
-                                            context_read = open.clone().map(|open| voice_conversation::context(&app, open));
-                                            news = News::follow(&app, history.is_some());
+                                        match &scope {
+                                            LiveVoiceScope::Direct(conversation) => {
+                                                open.clone_from(conversation);
+                                                context_read = open
+                                                    .clone()
+                                                    .map(|open| voice_conversation::context(&app, open));
+                                                news = News::follow_direct(&app, conversation, history.is_some());
+                                            }
+                                            LiveVoiceScope::Session(ctx) => {
+                                                news = News::follow_session(
+                                                    &app,
+                                                    ctx.session_id.clone(),
+                                                    ctx.status == "running",
+                                                );
+                                            }
                                         }
                                         let mut started = VoiceProviderProtocol::new(&settings, &scope);
+                                        if let Some(memory) = memory {
+                                            started.recall(&memory);
+                                        }
                                         if let Some(history) = history {
                                             started.resume(&history);
                                         }
@@ -592,6 +637,7 @@ async fn run_session(
                                 Some(LiveVoiceClientMessage::Conversation { session }) => match open.as_mut() {
                                     Some(open) => {
                                         open.clone_from(&session);
+                                        news.set_open_session(&app, session.clone());
                                         context_read = Some(voice_conversation::context(&app, session));
                                         Ok(())
                                     }
@@ -604,6 +650,15 @@ async fn run_session(
                                         {
                                             Err((LiveVoiceEndReason::Limit, false))
                                         } else {
+                                            if let LiveVoiceClientMessage::ToolResult { ref id, .. } = other
+                                                && matches!(
+                                                    proto.pending_tool_name(id),
+                                                    Some("get_session_status" | "get_last_reply" | "get_recent_errors")
+                                                )
+                                                && let Some(sid) = news.session_id().map(str::to_owned)
+                                            {
+                                                news.told_session_read(&sid);
+                                            }
                                             actions.clear();
                                             proto.client(other, &mut actions);
                                             Ok(())
@@ -621,7 +676,14 @@ async fn run_session(
                 match msg {
                     None => Err((LiveVoiceEndReason::ProviderDisconnected, false)),
                     Some(Err(_)) => Err((LiveVoiceEndReason::ProviderDisconnected, false)),
-                    Some(Ok(WsMessage::Close(_))) => Err((LiveVoiceEndReason::ProviderDisconnected, false)),
+                    Some(Ok(WsMessage::Close(frame))) => {
+                        let reason = if settings.provider == VoiceConversationProvider::GeminiLive {
+                            errors::classify_gemini_close(frame.as_ref())
+                        } else {
+                            LiveVoiceEndReason::ProviderDisconnected
+                        };
+                        Err((reason, false))
+                    }
                     Some(Ok(WsMessage::Ping(_) | WsMessage::Pong(_) | WsMessage::Frame(_))) => Ok(()),
                     Some(Ok(WsMessage::Text(text))) => {
                         let bytes = text.as_bytes();
@@ -671,7 +733,9 @@ async fn run_session(
                     news.sent(&val);
                     if val.get("type").and_then(Value::as_str) == Some("ready") {
                         setup_active = false;
-                        idle_sleep.as_mut().reset(tokio::time::Instant::now() + idle_duration);
+                        let now = tokio::time::Instant::now();
+                        idle_sleep.as_mut().reset(now + idle_duration);
+                        work_idle_sleep.as_mut().reset(now + work_idle_duration);
                         idle_active = true;
                     }
                     if let Err(reason) = send_client_json(&client_writer, &val, &encoded_key, &uri_key) {
@@ -679,7 +743,7 @@ async fn run_session(
                     }
                 }
                 ProtocolAction::RunTool { id, tool } => {
-                    news.told(&tool);
+                    news.told(&app, &tool, open.as_ref().and_then(Option::as_deref));
                     let (app, principal, device) = (app.clone(), principal.clone(), device.clone());
                     let (done, open) = (tool_done.clone(), open.clone().flatten());
                     tokio::spawn(async move {
@@ -687,19 +751,34 @@ async fn run_session(
                         let _ = done.send((id, output));
                     });
                 }
-                ProtocolAction::SpeechActivity => {
+                ProtocolAction::SpeechActivity { human } => {
                     news.heard();
-                    idle_sleep.as_mut().reset(tokio::time::Instant::now() + idle_duration);
-                    idle_active = true;
-                    let activity = json!({ "type": "activity" });
-                    if let Err(reason) = send_client_json(&client_writer, &activity, &encoded_key, &uri_key) {
-                        break 'session (reason, false);
+                    let now = tokio::time::Instant::now();
+                    idle_sleep.as_mut().reset(now + idle_duration);
+                    if human {
+                        work_idle_sleep.as_mut().reset(now + work_idle_duration);
+                        let activity = json!({ "type": "activity" });
+                        if let Err(reason) = send_client_json(&client_writer, &activity, &encoded_key, &uri_key) {
+                            break 'session (reason, false);
+                        }
                     }
                 }
                 ProtocolAction::Stop(reason) => {
                     break 'session (reason, false);
                 }
             }
+        }
+        let now_waiting = news.has_working_agent();
+        if waiting_for_agent && !now_waiting && idle_active {
+            idle_sleep.as_mut().reset(tokio::time::Instant::now() + idle_duration);
+        }
+        waiting_for_agent = now_waiting;
+        if idle_active && waiting_sent != waiting_for_agent {
+            let msg = json!({ "type": "waiting", "active": waiting_for_agent });
+            if let Err(reason) = send_client_json(&client_writer, &msg, &encoded_key, &uri_key) {
+                break 'session (reason, false);
+            }
+            waiting_sent = waiting_for_agent;
         }
     };
 

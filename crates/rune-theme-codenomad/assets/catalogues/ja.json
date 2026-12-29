@@ -3119,6 +3119,7 @@
   "voice.live.status.stopped": "会話を停止しました",
   "voice.live.status.thinking": "考えています",
   "voice.live.status.unconfigured": "音声設定でプロバイダーを設定してください",
+  "voice.live.status.waiting": "エージェントを待機中",
   "voice.live.stop": "停止",
   "voice.live.stopPlayback": "再生を停止",
   "voice.live.target": "セッション",

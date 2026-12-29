@@ -40,7 +40,10 @@ impl Call {
                 LiveVoiceEngine::GeminiLive,
                 LiveVoiceSocket::from_test_channels(rx, tx),
                 audio,
-                LiveVoiceClientMessage::StartDirect { conversation },
+                LiveVoiceClientMessage::StartDirect {
+                    conversation,
+                    memory: None,
+                },
             );
         });
         let mut call = Self {
@@ -166,5 +169,52 @@ fn a_call_follows_the_open_conversation_of_its_own_server_only() {
     assert_eq!(
         open(Some("http://127.0.0.1:19/")),
         r#"{"sessionId":null,"type":"conversation"}"#
+    );
+}
+
+#[test]
+fn hanging_up_keeps_memory_for_same_server_and_server_switch_clears_it() {
+    let mut call = Call::start();
+    let backend = call
+        .rt
+        .state
+        .screen
+        .launcher()
+        .unwrap()
+        .connection
+        .clone()
+        .unwrap();
+    call.rt.update(|s, _| {
+        s.direct_call.bind_memory_for_test(Owner::Direct, &backend);
+    });
+    call.receive(LiveVoiceEvent::Message(
+        LiveVoiceServerMessage::Transcript {
+            role: codenomad_client::live_voice::LiveVoiceTranscriptRole::User,
+            text: "Summarize Orion".into(),
+            finalized: true,
+            item_id: None,
+            replace: false,
+        },
+    ));
+    call.rt.update(|s, _| super::hang_up(s));
+    let recalled = call
+        .rt
+        .state
+        .direct_call
+        .recall_memory(Owner::Direct, &backend);
+    assert_eq!(recalled.as_deref(), Some("User: Summarize Orion"));
+
+    // A server switch clears the stored memory.
+    call.rt.update(|s, _| {
+        let other = crate::backend::Backend::unauthenticated("http://127.0.0.1:19/").unwrap();
+        s.screen.launcher_mut().unwrap().connection = Some(other);
+    });
+    call.rt.update_if(crate::shell::direct::poll);
+    assert!(
+        call.rt
+            .state
+            .direct_call
+            .recall_memory(Owner::Direct, &backend)
+            .is_none()
     );
 }

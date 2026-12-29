@@ -3123,6 +3123,7 @@
   "voice.live.status.stopped": "השיחה נעצרה",
   "voice.live.status.thinking": "חושב",
   "voice.live.status.unconfigured": "יש להגדיר את הספק בהגדרות הקול",
+  "voice.live.status.waiting": "ממתין לסוכן",
   "voice.live.stop": "עצירה",
   "voice.live.stopPlayback": "עצור ניגון",
   "voice.live.target": "סשן",

@@ -1,6 +1,7 @@
 //! Parity tests for `/api/speech/conversation/live` WebSocket gateway:
 //! Gemini Live + OpenAI Realtime handshakes, tool calls, truncation, cancel race,
 //! busy/unconfigured close codes, secret redaction, origin/protocol guards, revocation, and remote admission.
+mod call_updates;
 mod dictation;
 
 use std::{
@@ -321,6 +322,7 @@ async fn a_direct_call_runs_its_tools_on_the_server() {
         upstream_url: Some(format!("ws://{upstream_addr}")),
         establish_ms: None,
         idle_ms: None,
+        work_idle_ms: None,
     });
     let (addr, server) = h.serve(CancellationToken::new()).await;
     let url = format!("ws://{addr}/api/speech/conversation/live?engine=gemini-live");
@@ -415,6 +417,7 @@ async fn a_direct_call_tells_the_model_what_is_on_screen() {
         upstream_url: Some(format!("ws://{upstream_addr}")),
         establish_ms: None,
         idle_ms: None,
+        work_idle_ms: None,
     });
     let (addr, server) = h.serve(CancellationToken::new()).await;
     let url = format!("ws://{addr}/api/speech/conversation/live?engine=gemini-live");
@@ -469,6 +472,7 @@ async fn a_direct_call_announces_agent_messages_only_in_a_silence() {
         upstream_url: Some(format!("ws://{upstream_addr}")),
         establish_ms: None,
         idle_ms: None,
+        work_idle_ms: None,
     });
     let before = agent_says(&h.app, "orion", "Waiting before the call");
     let (addr, server) = h.serve(CancellationToken::new()).await;
@@ -516,6 +520,7 @@ async fn a_direct_call_never_repeats_the_news_it_just_gave() {
         upstream_url: Some(format!("ws://{upstream_addr}")),
         establish_ms: None,
         idle_ms: None,
+        work_idle_ms: None,
     });
     let (addr, server) = h.serve(CancellationToken::new()).await;
     let url = format!("ws://{addr}/api/speech/conversation/live?engine=gemini-live");
@@ -638,6 +643,7 @@ async fn live_voice_gemini_handshake_turn_tool_and_secret_redaction() {
         upstream_url: Some(format!("ws://{upstream_addr}")),
         establish_ms: Some(4000),
         idle_ms: Some(4000),
+        work_idle_ms: None,
     });
     let cancel = CancellationToken::new();
     let (addr, server) = h.serve(cancel).await;
@@ -772,6 +778,7 @@ async fn live_voice_openai_handshake_tool_truncate_and_cancel_race() {
         upstream_url: Some(format!("ws://{upstream_addr}")),
         establish_ms: Some(4000),
         idle_ms: Some(4000),
+        work_idle_ms: None,
     });
     let cancel = CancellationToken::new();
     let (addr, server) = h.serve(cancel).await;
@@ -825,6 +832,7 @@ async fn live_voice_guards_busy_unconfigured_revoked_and_remote_admission() {
         upstream_url: None,
         establish_ms: Some(500),
         idle_ms: Some(500),
+        work_idle_ms: None,
     });
     let cancel = CancellationToken::new();
     let (addr, server) = h.serve(cancel.clone()).await;

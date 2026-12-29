@@ -93,7 +93,8 @@ El asistente en vivo conoce el estado de la conversación, su última respuesta 
 
 ### Detalles y límites {#conversation-details}
 
-- Una conversación en vivo termina tras dos minutos sin voz, cuando cambias de conversación o de pestaña, o cuando cierras la ventana. Tras un corte de red, se reconecta sola.
+- Una conversación en vivo avisa cuando el agente termina, falla o espera un permiso o una respuesta a una pregunta. Termina tras dos minutos sin voz (en pausa mientras el agente trabaja, hasta 15 minutos sin voz), cuando cambias de conversación o de pestaña, o cuando cierras la ventana. Tras un corte de red o un error temporal del proveedor, se reconecta sola.
+- La aplicación guarda en memoria un breve resumen de la llamada anterior hasta 45 minutos dentro de la misma conversación (nunca en disco; se borra al cambiar de conversación o cerrar la aplicación).
 - Una sola conversación en vivo a la vez por usuario o dispositivo emparejado. Empezar una termina la otra.
 - **Interrumpir la respuesta** (OpenAI) cancela la contestación. **Detener reproducción** (Gemini) solo la silencia aquí: Gemini puede continuar y seguir enviando peticiones.
 - En un servidor remoto guardado se usan los proveedores de ese servidor, y cada servidor pide tu consentimiento.

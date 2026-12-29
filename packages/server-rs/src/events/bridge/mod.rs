@@ -349,6 +349,7 @@ async fn bridge_inner(app: Shared, shutdown: CancellationToken, routes: Arc<Rout
                 permissions.enqueue(&app, &endpoint, &lanes.failed, &event);
                 crate::direct::forms::observe(&app, &endpoint, &event);
                 crate::push::observe(&app, &endpoint, &event);
+                app.live_voice.observe_event(&event);
                 if kind == "server.connected" {
                     let source_key =
                         format!("{}\0{}\0{}\0{}", endpoint.url, endpoint.password, endpoint.pid, endpoint.version);

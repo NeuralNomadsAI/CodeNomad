@@ -3,6 +3,7 @@
 //! `live-voice-session.ts`, `live-voice-agent.ts`, and `live-voice-conversation-window.tsx`.
 mod availability;
 mod guard;
+mod memory;
 mod poll;
 mod resume;
 mod runtime;
@@ -193,6 +194,9 @@ struct ActiveRuntime {
     interrupted_responses: InterruptedResponses,
     seen_calls: HashSet<String>,
     item_order: Vec<String>,
+    waiting_for_agent: bool,
+    memory_scope: Option<memory::MemoryScope>,
+    last_human_ms: u64,
 }
 
 pub(crate) struct LiveVoice {
@@ -207,6 +211,7 @@ pub(crate) struct LiveVoice {
     runtime: Option<ActiveRuntime>,
     transcript: Vec<TranscriptRow>,
     next_row_id: u64,
+    last_call: Option<memory::CallMemory>,
     consent_acknowledged_origins: HashSet<(String, VoiceConversationEngine)>,
     floating: FloatingWindow,
 }
@@ -225,6 +230,7 @@ impl Default for LiveVoice {
             runtime: None,
             transcript: Vec::new(),
             next_row_id: 1,
+            last_call: None,
             consent_acknowledged_origins: HashSet::new(),
             floating: FloatingWindow::default(),
         }
@@ -293,6 +299,66 @@ impl LiveVoice {
         self.fixture_engine(engine);
     }
 
+    pub(super) fn save_call_memory(&mut self) {
+        if let Some(scope) = self.runtime.as_ref().and_then(|rt| rt.memory_scope.clone())
+            && let Some(captured) =
+                memory::CallMemory::capture(scope, &self.transcript, memory::now_ms())
+        {
+            self.last_call = Some(captured);
+        }
+    }
+
+    pub(crate) fn recall_memory(
+        &mut self,
+        owner: Owner,
+        backend: &crate::backend::Backend,
+    ) -> Option<String> {
+        let scope = memory::MemoryScope::for_call(owner, backend)?;
+        let recalled = self
+            .last_call
+            .as_ref()
+            .and_then(|mem| mem.recall(&scope, memory::now_ms()))
+            .map(str::to_owned);
+        if recalled.is_none() {
+            self.last_call = None;
+        }
+        recalled
+    }
+
+    pub(crate) fn clear_memory(&mut self) {
+        self.last_call = None;
+    }
+
+    pub(crate) fn hang_up(&mut self) -> bool {
+        self.save_call_memory();
+        self.dismiss()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn bind_memory_for_test(&mut self, owner: Owner, backend: &crate::backend::Backend) {
+        if let Some(rt) = self.runtime.as_mut() {
+            rt.memory_scope = memory::MemoryScope::for_call(owner, backend);
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_last_human_age_ms_for_test(&mut self, age_ms: u64) {
+        if let Some(rt) = self.runtime.as_mut() {
+            rt.last_human_ms = memory::now_ms().saturating_sub(age_ms);
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn check_resume_for_test(&mut self, reason: LiveVoiceCloseReason) -> bool {
+        if let Some(rt) = self.runtime.as_mut()
+            && rt.redial.is_none()
+        {
+            rt.ready = true;
+            return !Self::ceiling_elapsed(rt);
+        }
+        matches!(self.resume(reason), resume::ResumeOutcome::Reconnecting)
+    }
+
     pub(crate) fn dismiss(&mut self) -> bool {
         let had = self.phase != LivePhase::Closed
             || self.runtime.is_some()
@@ -307,6 +373,7 @@ impl LiveVoice {
 
     pub(crate) fn reset(&mut self) {
         self.dismiss();
+        self.clear_memory();
         self.engine_backend_key = None;
         self.engine_loaded = false;
         self.engine_read_failed = false;
@@ -321,6 +388,7 @@ impl LiveVoice {
             | LivePhase::Ended(e, _) => e,
             LivePhase::Closed => return,
         };
+        self.save_call_memory();
         self.close_runtime(reason == LiveStopReason::Stopped);
         self.phase = LivePhase::Ended(engine, reason);
     }

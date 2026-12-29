@@ -4,15 +4,21 @@ use std::time::Duration;
 
 use codenomad_client::{
     Receiver, TryRecvError, Wake, bounded,
-    live_voice::{LiveVoiceClientMessage, LiveVoiceCloseReason},
+    live_voice::{LIVE_VOICE_WORK_IDLE_MS, LiveVoiceClientMessage, LiveVoiceCloseReason},
     runtime,
 };
 
 use super::{
     ActiveRuntime, LiveActivity, LivePhase, LiveVoice, TranscriptRole, TranscriptRow,
-    guard::InterruptedResponses, runtime::dial,
+    guard::InterruptedResponses, memory, runtime::dial,
 };
 use crate::{backend::Backend, platform};
+
+pub(super) enum ResumeOutcome {
+    Reconnecting,
+    CeilingReached,
+    Stop,
+}
 
 /// Seconds before each new attempt, until someone is heard again.
 const WAITS: [u64; 6] = [0, 1, 2, 4, 8, 15];
@@ -49,13 +55,18 @@ impl Redial {
 }
 
 impl LiveVoice {
+    pub(super) fn ceiling_elapsed(rt: &ActiveRuntime) -> bool {
+        memory::now_ms().saturating_sub(rt.last_human_ms) >= LIVE_VOICE_WORK_IDLE_MS
+    }
+
     /// Whether the call goes on after its connection closed for this reason.
-    pub(super) fn resume(&mut self, reason: LiveVoiceCloseReason) -> bool {
+    pub(super) fn resume(&mut self, reason: LiveVoiceCloseReason) -> ResumeOutcome {
         let Some(rt) = self.runtime.as_mut() else {
-            return false;
+            return ResumeOutcome::Stop;
         };
+        let elapsed = Self::ceiling_elapsed(rt);
         let Some(redial) = rt.redial.as_mut() else {
-            return false;
+            return ResumeOutcome::Stop;
         };
         let cut = matches!(
             reason,
@@ -64,10 +75,13 @@ impl LiveVoice {
                 | LiveVoiceCloseReason::ProviderDisconnected
         );
         if !cut || !(rt.ready || redial.resumed) {
-            return false;
+            return ResumeOutcome::Stop;
+        }
+        if elapsed {
+            return ResumeOutcome::CeilingReached;
         }
         let Some(wait) = WAITS.get(redial.attempts).copied() else {
-            return false;
+            return ResumeOutcome::Stop;
         };
         redial.attempts += 1;
         redial.resumed = true;
@@ -89,6 +103,7 @@ impl LiveVoice {
         rt.discard_response = false;
         rt.silence_gemini_reply = false;
         rt.gemini_thinking = false;
+        rt.waiting_for_agent = false;
         rt.activity = LiveActivity::Listening;
         rt.interrupted_responses = InterruptedResponses::default();
         rt.seen_calls.clear();
@@ -99,7 +114,7 @@ impl LiveVoice {
             row.item_id = None;
             row.finalized = true;
         }
-        true
+        ResumeOutcome::Reconnecting
     }
 
     /// Opens the next connection once its wait is over.

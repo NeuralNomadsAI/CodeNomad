@@ -344,3 +344,35 @@ fn final_input_openai_interrupt_between_chunks_truncates_at_played_duration() {
         ]
     );
 }
+
+#[test]
+fn waiting_status_and_fifteen_minute_reconnect_ceiling_apply_cleanly() {
+    let mut live = Realtime::new();
+    live.receive([LiveVoiceServerMessage::Waiting { active: true }]);
+    let waiting_label = crate::strings::t("voice.live.status.waiting");
+    assert_eq!(
+        live_voice::status(&live.rt.state.composer.live_voice).label,
+        waiting_label
+    );
+    live.receive([LiveVoiceServerMessage::Waiting { active: false }]);
+    assert_ne!(
+        live_voice::status(&live.rt.state.composer.live_voice).label,
+        waiting_label
+    );
+
+    // Past the 15-minute ceiling without human speech, reconnect is refused.
+    live.rt
+        .state
+        .composer
+        .live_voice
+        .set_last_human_age_ms_for_test(codenomad_client::live_voice::LIVE_VOICE_WORK_IDLE_MS + 1);
+    assert!(!live.rt.state.composer.live_voice.check_resume_for_test(
+        codenomad_client::live_voice::LiveVoiceCloseReason::ProviderDisconnected
+    ));
+
+    // Human activity resets the ceiling.
+    live.receive([LiveVoiceServerMessage::Activity]);
+    assert!(live.rt.state.composer.live_voice.check_resume_for_test(
+        codenomad_client::live_voice::LiveVoiceCloseReason::ProviderDisconnected
+    ));
+}
