@@ -97,7 +97,7 @@ The server reads its listening mode, HTTPS port, certificates and environment
 when it starts. Reopening a window does not apply a change to them; restarting
 the server or quitting completely and reopening does. After
 `POST /api/server/restart`, the
-[replacement server](SETTINGS.md#did-the-server-restart) keeps the bound ports.
+[replacement server](SETTINGS_STATS_NOTIFICATIONS_UPDATES.md#did-the-server-restart) keeps the bound ports.
 While `ui.settings.keepComputerAwake` is enabled or a session works, the desktop server
 [keeps the computer awake](../packages/server-rs/src/host/wake_lock.rs) (display
 sleep still permitted), even with no window open, observing config changes live
@@ -116,7 +116,7 @@ that stops with its owner.
 - **Native `/workspaces/:id/instance/api/*`** is an explicit method/path allowlist (`packages/server-rs/src/opencode/allowlist.txt`). The [proxy](../packages/server-rs/src/opencode_proxy/) supplies shared-service authentication, validates prompt files and selectors, and checks session location against the selected workspace and live linked checkouts. Admission and forwarding retain the same daemon connection. Review every upstream addition before exposing it.
 - **Desktop automation** uses the token-authenticated local bridge in `packages/server-rs/src/automation/`, with project/session ownership checks and a channel to the desktop process for host operations: an authenticated long poll per attached window (`automation/developer/{windows,channel}.rs`), from the server's PC or a connected computer, or `host/native_parent.rs` for a child backend.
 - **Remote ingress** pairs devices on an admissible direct HTTPS origin or through OpenTunnel (`packages/server-rs/src/auth/remote.rs`, `remote_control/`). The gate uses `route_path` to validate and interpret the target before applying its origin, device and method/path policy. Keep the route decision on the validated path. A revoked device loses its bound sockets; paired browsers and paired servers share the closed paths (`auth_types/paths.rs`). Headless `serve --remote-control` starts or resumes the tunnel under the owner lease. The `pair` CLI uses the private loopback route in `packages/server-rs/src/remote_control/cli_pair.rs`.
-- **Conversation permission mode** is CodeNomad's owned rule block (`packages/server-rs/src/sessions/permission_mode/`). OpenCode evaluates and settles the same native rules for both CodeNomad and the terminal. `session.permissions` invalidates the displayed mode. See [conversation permissions](NATIVE_INTERRUPTION_UX.md#conversation-permissions).
+- **Conversation permission mode** is CodeNomad's owned rule block (`packages/server-rs/src/sessions/permission_mode/`). OpenCode evaluates and settles the same native rules for both CodeNomad and the terminal. `session.permissions` invalidates the displayed mode. See [conversation permissions](NATIVE_INTERRUPTION_PERMISSIONS.md#conversation-permissions).
 
 ### Discarding a temporary project
 
@@ -158,7 +158,7 @@ before interpreting [the tab's recovery](SESSION_DRAFTS_RECOVERY.md#when-a-tempo
 [`PUT /api/workspaces/{id}/files/content`](../packages/server-rs/src/files/mod.rs)
 caps JSON bodies at 32 MiB and `contents` at 5 MiB
 ([`put.rs`](../packages/server-rs/src/files/put.rs)).
-Trace [the editor's preflight](FILES_PANEL.md#saving-a-source-file) before
+Trace [the editor's preflight](FILES_PANEL_READER.md#saving-a-source-file) before
 this request and [draft recovery](RUNE_MODULES.md#settling-a-file-save-after-put)
 after the response.
 
@@ -218,7 +218,7 @@ maps `opencode-global-config` to `opencode.json` and
 
 Success returns 204 with the new version in `ETag`. In the partial write
 test, only the first byte of `{}` reaches the writer. The server returns
-500 with `config_file_partial_write`. Follow [draft recovery](SETTINGS.md#recovering-a-config-files-draft)
+500 with `config_file_partial_write`. Follow [draft recovery](SETTINGS_STATE_AND_DRAFTS.md#recovering-a-config-files-draft)
 to see what the editor keeps.
 
 ### Git commit replacement path
@@ -320,8 +320,8 @@ across its reads. In the [timeout fixture](../crates/codenomad-client/src/agent_
 the session takes 500 ms and the form takes 700 ms. A 900 ms budget
 expires during the form read; 2,000 ms returns the title `Notify`.
 If verification succeeds but the alert is missing, check
-[notification routing](SETTINGS.md#when-a-notification-waits-for-settings)
-and [whether another tab already claimed the event](SETTINGS.md#why-do-two-tabs-produce-one-system-notification).
+[notification routing](SETTINGS_STATS_NOTIFICATIONS_UPDATES.md#when-a-notification-waits-for-settings)
+and [whether another tab already claimed the event](SETTINGS_STATS_NOTIFICATIONS_UPDATES.md#why-do-two-tabs-produce-one-system-notification).
 
 ### Following a notification back to its conversation
 

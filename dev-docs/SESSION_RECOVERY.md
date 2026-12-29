@@ -136,7 +136,7 @@ separately.
 
 **B's main conversation finishes silently.** An activity refresh can clear
 a Working marker. A completion alert also requires a verified event. If
-you are working in A, check [window focus and System routing](SETTINGS.md#when-a-notification-waits-for-settings)
+you are working in A, check [window focus and System routing](SETTINGS_STATS_NOTIFICATIONS_UPDATES.md#when-a-notification-waits-for-settings)
 first. The [remote notification test](../packages/rune-app/src/shell/notifications/tests.rs)
 leaves the home tab selected and the window unfocused. Once the `Studio`
 watch connects, the fixture sends `session.execution.succeeded` with ID
@@ -147,7 +147,7 @@ The [background queue](../packages/rune-app/src/shell/notifications/background.r
 reads from the launcher and background watches. A pending check belongs to
 one watch ID and generation. Trace the [workspace on the source server](../packages/rune-app/src/workspace/state/notification.rs)
 through `workspace_notification_for`, then check the [root session and idle evidence](architecture.md#checking-a-question-or-completion-before-notifying).
-The queue checks for a [previous System claim](SETTINGS.md#why-do-two-tabs-produce-one-system-notification)
+The queue checks for a [previous System claim](SETTINGS_STATS_NOTIFICATIONS_UPDATES.md#why-do-two-tabs-produce-one-system-notification)
 before starting the read and again before using its result.
 
 **Only A has a watch.** For a bound hidden tab, [`entry_workspace_attention`](../packages/rune-app/src/workspace/state/observation.rs)
@@ -237,7 +237,7 @@ have their [own coverage rules](#pending-request-recovery-after-reconnect).
 Suppose two global Forms were open before a disconnect. Another client
 answered the one in `/wt/a`. On reconnect the first scan covers `/wt/a`
 but fails to read `/wt/b`. For the server route, batching and fallback rules, see
-[pending recovery](NATIVE_INTERRUPTION_UX.md#pending-recovery).
+[pending recovery](NATIVE_INTERRUPTION_PERMISSIONS.md#pending-recovery).
 
 Both [live conversations](../packages/rune-app/src/chat/events/connection.rs)
 and [tabs without a live agent](../packages/rune-app/src/workspace/state/idle_markers/hydration.rs)
