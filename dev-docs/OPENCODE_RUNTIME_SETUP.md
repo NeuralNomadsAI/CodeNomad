@@ -2,7 +2,7 @@
 
 | Guide | Contents |
 | --- | --- |
-| [OPENCODE_SETUP_RECOVERY.md](OPENCODE_SETUP_RECOVERY.md) | Managed runtime installation, upgrades, bundled Bun, repair, and setup recovery |
+| [OPENCODE_SETUP_RECOVERY.md](OPENCODE_SETUP_RECOVERY.md) | Setup surfaces, version probe expiry, selecting/removing a local executable, installation/updates, older installations, shared service actions, Config Files directory, and global log snapshots |
 
 ## Admission
 
