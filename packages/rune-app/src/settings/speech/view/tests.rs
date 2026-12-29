@@ -280,14 +280,20 @@ fn voice_keeps_local_controls_when_selected_server_is_unavailable() {
         rt.state.speech.open_picker == Some(super::super::Picker::PlaybackProvider),
         "playback picker must open without a server when System voice is available"
     );
-    let tree = rt.accessibility_json().to_string();
+    fn find_option_by_name(node: &rune::rune_json::Value, name: &str) -> Option<String> {
+        if node["role"] == "list-box-option" && node["name"] == name {
+            return node["key"].as_str().map(str::to_owned);
+        }
+        node["children"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find_map(|child| find_option_by_name(child, name))
+    }
+    let a11y = rt.accessibility_json();
+    let tree = a11y.to_string();
     assert!(tree.contains("System"), "picker must list System: {tree}");
-    let opt = rt
-        .elements()
-        .into_iter()
-        .find(|el| el.role == "list-box-option" && el.label.as_deref() == Some("System"))
-        .and_then(|el| el.key)
-        .expect("System option");
+    let opt = find_option_by_name(&a11y, "System").expect("System option");
     let (ox, oy) = rt.find(&opt).unwrap();
     rt.pointer_down(ox, oy);
     rt.pointer_up(ox, oy);
