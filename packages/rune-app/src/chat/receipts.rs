@@ -27,7 +27,7 @@ pub(super) use view::{for_message, session};
 pub(crate) struct Receipts {
     backend: Option<Backend>,
     entries: HashMap<Option<String>, Entry>,
-    pub(crate) input_frame: Option<f64>,
+    pending: Option<(Rc<()>, String, Option<u64>)>,
 }
 
 #[derive(Default)]
@@ -37,7 +37,6 @@ struct Entry {
     visible: Option<Weak<()>>,
     on_screen: bool,
     holds_place: bool,
-    deferred_at: Option<f64>,
     suspended: bool,
     job: Option<Job>,
     dirty: bool,
@@ -55,6 +54,37 @@ impl Entry {
     fn has_banner(&self) -> bool {
         !self.receipt.is_empty() || self.next.is_some() || self.failed
     }
+
+    fn receive(&mut self) -> bool {
+        let Some(job) = &self.job else { return false };
+        let Ok(result) = job.result.try_recv() else {
+            return false;
+        };
+        let more = job.more;
+        self.job = None;
+        if self.dirty {
+            return false;
+        }
+        if let Some(page) = result {
+            if !more {
+                self.receipt.clear();
+            }
+            let mut seen: HashSet<_> = self
+                .receipt
+                .iter()
+                .map(|row| row.request_id.clone())
+                .collect();
+            self.receipt.extend(
+                page.receipts
+                    .into_iter()
+                    .filter(|row| seen.insert(row.request_id.clone())),
+            );
+            self.next = page.next;
+        } else {
+            self.failed = true;
+        }
+        true
+    }
 }
 
 impl Receipts {
@@ -71,10 +101,12 @@ impl Receipts {
     }
 
     pub(crate) fn clear(&mut self) {
+        self.pending = None;
         self.entries.clear();
     }
 
     pub(super) fn suspend(&mut self) {
+        self.pending = None;
         for (message, entry) in &mut self.entries {
             entry.on_screen = message.is_none();
             entry.suspended = message.is_some();
@@ -134,7 +166,7 @@ impl Receipts {
             entry.on_screen = visible;
             entry.holds_place = holds_place;
             entry.visible = Some(Rc::downgrade(lease));
-            entry.suspended = false;
+            entry.suspended &= !visible;
             if !visible {
                 entry.dirty |= entry.job.take().is_some();
             }
@@ -197,7 +229,6 @@ impl Receipts {
         entry.dirty = false;
         entry.failed = false;
         entry.retry_more = more;
-        entry.deferred_at = None;
         let (cancel, cancelled) = bounded(1);
         let (out, result) = bounded(1);
         entry.job = Some(Job {
@@ -232,7 +263,6 @@ impl Receipts {
     pub(crate) fn poll(s: &mut State, visible: bool) -> bool {
         let active = visible && Self::active(s);
         let receipts = &mut s.transcript_display.receipts;
-        let input_frame = receipts.input_frame.take();
         if !visible {
             receipts.suspend();
             return false;
@@ -259,50 +289,20 @@ impl Receipts {
         let mut preserve_place = false;
         let mut load = Vec::new();
         for (key, entry) in &mut receipts.entries {
-            if entry.holds_place
-                && let Some(frame) = input_frame
+            if let Some(id) = key
+                && entry.holds_place
+                && !entry.dirty
                 && let Some(job) = &entry.job
             {
-                if job.result.is_empty() {
-                    continue;
+                if !job.result.is_empty() && receipts.pending.is_none() {
+                    receipts.pending = Some((s.input_scope.clone(), id.clone(), None));
                 }
-                // Poll runs before input and again after the handlers in the same frame.
-                if *entry.deferred_at.get_or_insert(frame) == frame {
-                    (s.wake)();
-                    continue;
-                }
+                continue;
             }
-            if let Some((more, result)) = entry
-                .job
-                .as_ref()
-                .and_then(|job| job.result.try_recv().ok().map(|result| (job.more, result)))
-            {
-                entry.job = None;
-                if !entry.dirty {
-                    let had_banner = entry.has_banner();
-                    if let Some(page) = result {
-                        if !more {
-                            entry.receipt.clear();
-                        }
-                        let mut seen: HashSet<_> = entry
-                            .receipt
-                            .iter()
-                            .map(|row| row.request_id.clone())
-                            .collect();
-                        entry.receipt.extend(
-                            page.receipts
-                                .into_iter()
-                                .filter(|row| seen.insert(row.request_id.clone())),
-                        );
-                        entry.next = page.next;
-                    } else {
-                        entry.failed = true;
-                    }
-                    // Releasing a tall reservation can clamp the viewport to the end.
-                    preserve_place |= std::mem::take(&mut entry.holds_place)
-                        || key.is_none() && (had_banner || entry.has_banner());
-                    changed = true;
-                }
+            let had_banner = entry.has_banner();
+            if entry.receive() {
+                preserve_place |= key.is_none() && (had_banner || entry.has_banner());
+                changed = true;
             }
             if entry.on_screen && entry.dirty && entry.job.is_none() {
                 load.push(key.clone());
@@ -315,5 +315,51 @@ impl Receipts {
             super::reader::preserve_anchor_in_place(s);
         }
         changed
+    }
+
+    pub(crate) fn release_pending(&mut self, tx: &mut rune::Tx) {
+        let Some((scope, id, first)) = self.pending.take() else {
+            return;
+        };
+        // The Web client can poll before delivering an already queued wheel.
+        // Leave this frame to the gesture, even if Rune polls again.
+        let frame = tx.frame_id();
+        if frame != 0 && first.is_none_or(|f| f == frame) {
+            self.pending = Some((scope, id, Some(frame)));
+            tx.wake_after(std::time::Duration::ZERO);
+            return;
+        }
+        // A direct scroll can already have moved the viewport before its observer runs.
+        tx.read_scroll_offset("history", move |s: &mut State, at, tx| {
+            if !s.current_scope(&scope) || !Self::active(s) {
+                tx.live_only();
+                return;
+            }
+            if s.transcript_display.reading().unreported_scroll(at) {
+                tx.wake_after(std::time::Duration::ZERO);
+                tx.live_only();
+                return;
+            }
+            let receipts = &mut s.transcript_display.receipts;
+            if let Some(entry) = receipts.entries.get_mut(&Some(id.clone()))
+                && entry.on_screen
+                && entry.holds_place
+                && !entry.dirty
+                && entry.receive()
+            {
+                entry.holds_place = false;
+                // A shortened reply can unmount before the final layout. Keep
+                // its answer until the newly visible row claims it.
+                entry.suspended = true;
+                entry.on_screen = false;
+                s.revision += 1;
+                s.transcript_display
+                    .reading_mut()
+                    .measure_reply(&id, s.revision, frame);
+                tx.instant();
+            } else {
+                tx.live_only();
+            }
+        });
     }
 }

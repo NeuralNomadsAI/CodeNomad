@@ -486,30 +486,59 @@ fn scrollable_history() -> (State, codenomad_client::recovery::ReadingLane) {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone, Copy, Debug)]
+enum DecisionReturn {
+    Same,
+    Shorter,
+    Empty,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone, Copy, Debug)]
+enum Wheel {
+    Direct,
+    Notch,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn returning_inside_a_decision_reads_it_and_keeps_it_in_view() {
-    check_decision_return(5.0, false);
+    check_decision_return(23, DecisionReturn::Same, None);
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn a_shorter_list_keeps_the_last_decision_in_view() {
-    check_decision_return(1700.0, false);
+    check_decision_return(23, DecisionReturn::Shorter, None);
+    check_decision_return(23, DecisionReturn::Empty, None);
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn a_wheel_on_the_frame_that_loads_decisions_moves_the_visible_text_once() {
-    check_decision_return(36.0, true);
+    check_decision_return(23, DecisionReturn::Same, Some((0, Wheel::Direct)));
+    check_decision_return(37, DecisionReturn::Same, Some((0, Wheel::Notch)));
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn check_decision_return(depth: f32, wheel: bool) {
+#[test]
+fn a_wheel_during_remeasurement_starts_from_the_last_drawn_text() {
+    use DecisionReturn::{Empty, Same, Shorter};
+    use Wheel::{Direct, Notch};
+    check_decision_return(23, Same, Some((1, Notch)));
+    check_decision_return(37, Shorter, Some((1, Direct)));
+    check_decision_return(23, Shorter, Some((1, Notch)));
+    check_decision_return(23, Empty, Some((2, Direct)));
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn check_decision_return(index: usize, case: DecisionReturn, wheel: Option<(usize, Wheel)>) {
     use crate::{chat::reading::Bookmark, files::test_http};
+    use DecisionReturn::{Empty, Same, Shorter};
 
     crate::platform::block_on(async {
         let (mut s, _lane) = scrollable_history();
-        s.messages[23] = crate::history::decode_message(&json!({
+        s.messages[index] = crate::history::decode_message(&json!({
             "id":"reply", "type":"assistant", "time":{"completed":1},
             "content":[{"type":"text","text":"Read the file."}]
         }))
@@ -524,10 +553,15 @@ fn check_decision_return(depth: f32, wheel: bool) {
         for _ in 0..8 {
             rt.frame(0.02);
         }
-        // The place can also be deep inside a list that now has just one decision.
+        let depth = match case {
+            Same if wheel.is_some() => 36.0,
+            Same => 5.0,
+            Shorter | Empty => 1700.0,
+        };
+        let original = rt.presented("reply").unwrap().0[3];
         let saved = Bookmark::Message {
             id: "reply".into(),
-            offset: -rt.presented("reply").unwrap().0[3] - depth,
+            offset: -original - depth,
         };
         let http = test_http::Http::new().await;
         let mut backend = http.backend.clone();
@@ -542,47 +576,63 @@ fn check_decision_return(depth: f32, wheel: bool) {
         for _ in 0..8 {
             rt.frame(0.02);
         }
-        let top = rt.presented("history").unwrap().0[1];
+        let [left, top, width, height] = rt.presented("history").unwrap().0;
         let [_, y, _, h] = rt.presented("reply").unwrap().0;
         assert!(y <= top && y + h > top, "the reply left the viewport");
         let request = http.accept().await;
         assert!(request.header.contains("messageId=reply"));
-        request.reply(200, json!({"receipts":[{
+        let mut page = json!({"receipts":[{
             "requestId":"perm", "sessionId":"ses_fixture", "decision":"once",
             "origin":"native", "resources":["file"], "source":{"messageId":"reply","callId":"read"}
-        }]})).await;
-        if wheel {
-            test_http::settle_until(&notify, "decision before the wheel frame", || {
-                rt.state.transcript_display.receipts.entries[&Some("reply".into())]
-                    .job
-                    .as_ref()
-                    .is_some_and(|job| !job.result.is_empty())
-            })
-            .await;
-            let [x, y, w, h] = rt.presented("history").unwrap().0;
-            let before = rt.presented("message-00027").unwrap().0[1];
-            rt.wheel(x + w * 0.5, y + h * 0.5, -120.0);
-            for _ in 0..8 {
-                rt.frame(0.02);
-            }
-            let after = rt.presented("message-00027").unwrap().0[1];
-            assert!((before - after - 120.0).abs() < 2.0, "{before} to {after}");
-            return;
+        }]});
+        if matches!(case, Empty) {
+            page["receipts"] = json!([]);
         }
-        test_http::settle_until(&notify, "the saved decision", || {
-            rt.frame(0.02);
-            rt.presented("receipts-reply").is_some()
+        request.reply(200, page).await;
+        test_http::settle_until(&notify, "decision response queued", || {
+            rt.state.transcript_display.receipts.entries[&Some("reply".into())]
+                .job
+                .as_ref()
+                .is_some_and(|job| !job.result.is_empty())
         })
         .await;
-        for _ in 0..8 {
+        let (x, y) = (left + width * 0.5, top + height * 0.5);
+        let marker = format!("message-{:05}", index + 4);
+        let position = |rt: &Runtime<State>| rt.presented(&marker).unwrap().0[1] - top;
+        let mut before = None;
+        for frame in 0..24 {
+            if let Some((when, kind)) = wheel
+                && frame == when
+            {
+                before = Some(position(&rt));
+                match kind {
+                    Wheel::Direct => rt.wheel(x, y, -120.0),
+                    Wheel::Notch => {
+                        rt.wheel_event(rune::WheelEvent::new(0.0, -120.0).at(x, y).notch(true))
+                    }
+                }
+            }
             rt.frame(0.02);
+            let at = position(&rt);
+            assert!((0.0..height).contains(&at), "{case:?}: text at {at}");
         }
-        let [_, y, _, h] = rt.presented("perm").unwrap().0;
-        assert!(
-            y <= top && y + h > top,
-            "lost the decision: {y} + {h} vs {top}"
-        );
         assert!(!rt.state.transcript_display.reading().restore_settling());
+        if let Some(before) = before {
+            let after = position(&rt);
+            assert!(
+                (before - after - 120.0).abs() < 2.0,
+                "{index} {case:?} {wheel:?}: {before} to {after}"
+            );
+        } else {
+            let empty = matches!(case, Empty);
+            let key = if empty { "reply" } else { "perm" };
+            let [_, y, _, h] = rt.presented(key).unwrap().0;
+            assert!(y <= top && y + h > top, "lost {key}: {y} + {h} vs {top}");
+            if empty {
+                assert!((h - original).abs() < 1.0, "height: {h} vs {original}");
+            }
+            http.quiet().await;
+        }
     });
 }
 
@@ -608,29 +658,7 @@ fn a_bookmarked_reply_gets_a_read_even_when_all_receipt_slots_are_visible() {
     let receipts = &mut s.transcript_display.receipts;
     assert!(receipts.entries.contains_key(&None));
     assert_eq!(receipts.entries.len(), 24);
-    let entry = receipts.entries.get_mut(&Some("reply".into())).unwrap();
-    let (cancel, _closed) = bounded(1);
-    let (out, result) = bounded(1);
-    out.try_send(Some(ReceiptPage {
-        receipts: vec![],
-        next: None,
-    }))
-    .unwrap();
-    entry.dirty = false;
-    entry.job = Some(Job {
-        _cancel: cancel,
-        result,
-        more: false,
-    });
-    // Both polls on the input frame defer. Continuous input on the next frame must not starve it.
-    for frame in [1.0, 1.0, 1.1] {
-        s.transcript_display.receipts.input_frame = Some(frame);
-        Receipts::poll(&mut s, true);
-        assert_eq!(
-            s.transcript_display.receipts.awaiting_first_page("reply"),
-            frame == 1.0
-        );
-    }
+    assert!(receipts.awaiting_first_page("reply"));
 }
 
 #[test]

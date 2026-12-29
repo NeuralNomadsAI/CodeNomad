@@ -91,6 +91,21 @@ pub(crate) fn inner_diff_scroller(el: El, can_x: bool, can_y: bool) -> El {
     })
 }
 
+fn note_reply_wheel(s: &mut State, tx: &mut Tx) {
+    let reading = s.transcript_display.reading_mut();
+    reading.reply_input_clock = Some(tx.clock());
+    // A timer can lay out the decisions before Rune delivers this frame's wheel.
+    // Start the whole movement from the text the user could see.
+    if let Some((frame, shift)) = reading.receipt_shift.take()
+        && frame != 0
+        && frame == tx.frame_id()
+        && shift.abs() > 0.5
+    {
+        tx.shift_scroll_ends("history", [0.0, shift], [0.0, shift]);
+    }
+    release_long_reply(s);
+}
+
 fn watching_wheel(s: &State) -> bool {
     s.transcript_display.reading().resize_anchor.is_some()
         || s.transcript_display
@@ -122,8 +137,7 @@ pub(crate) fn handle_forwarded_history_wheel(
     };
     let (dx, dy) = effective_wheel_delta(ev);
     if dy.abs() > dx.abs().max(0.5) {
-        s.transcript_display.reading_mut().reply_input_clock = Some(tx.clock());
-        release_long_reply(s);
+        note_reply_wheel(s, tx);
     }
     if ev.phase == rune_theme_codenomad::timeline::GesturePhase::Ended {
         s.transcript_display.reading_mut().end_wheel_gesture();
@@ -283,10 +297,9 @@ pub(crate) fn viewport(s: &State, history: El, scroll_stack: bool) -> El {
         let (dx, dy) = effective_wheel_delta(&ev);
         let transcript_wheel = same_scope && !inner_can_scroll.1 && dy.abs() > dx.abs().max(0.5);
         if transcript_wheel {
-            s.transcript_display.reading_mut().reply_input_clock = Some(tx.clock());
             // Rune can latch the rest of this wheel run and skip our handler.
             // Give the gesture ownership of this reply before that happens.
-            release_long_reply(s);
+            note_reply_wheel(s, tx);
         }
         // A downward notch at the live end would do nothing. Keep it with
         // this handler so a reversal is offered here before Rune starts easing.

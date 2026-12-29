@@ -1,5 +1,5 @@
 use rune::Tx;
-use rune_theme_codenomad::layout::DrawnRect;
+use rune_theme_codenomad::{layout::DrawnRect, timeline::ScrollPosition};
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
@@ -180,6 +180,7 @@ pub(crate) struct Reading {
     reply_hold_probe: u64,
     reply_hold_armed: bool,
     reply_input_clock: Option<f64>,
+    receipt_shift: Option<(u64, f32)>,
     top: Option<(String, f32, f32)>,
     top_manual_seq: u64,
     min_record_revision: u64,
@@ -243,6 +244,7 @@ impl Default for Reading {
             reply_hold_probe: 0,
             reply_hold_armed: false,
             reply_input_clock: None,
+            receipt_shift: None,
             top: None,
             top_manual_seq: 0,
             min_record_revision: 0,
@@ -296,6 +298,14 @@ impl Reading {
         self.scroll_state.get().manual_seq
     }
 
+    pub(super) fn unreported_scroll(&self, at: Option<ScrollPosition>) -> bool {
+        let last = self.scroll_state.get();
+        at.is_some_and(|p| {
+            (p.offset[1] - last.offset).abs() > 0.5
+                || p.target.is_some_and(|t| (t[1] - p.offset[1]).abs() > 0.5)
+        })
+    }
+
     pub(super) fn scroll_seq(&self) -> u64 {
         self.scroll_state.get().seq
     }
@@ -307,6 +317,7 @@ impl Reading {
 
     // A directed jump supersedes the last drawn passage and any queued rail reflow.
     pub(crate) fn discard_passage(&mut self) {
+        self.receipt_shift = None;
         self.passage = None;
         self.deferred_passage = None;
         self.deferred_passage_manual_seq = None;

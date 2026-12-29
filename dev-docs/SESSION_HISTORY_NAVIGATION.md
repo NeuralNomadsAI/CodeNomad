@@ -289,12 +289,20 @@ saved depth in the reply without reading decisions. Then hold the first page
 of decisions, as in the [receipt test](../packages/rune-app/src/chat/receipts/tests.rs).
 The [bound reply](../packages/rune-app/src/chat/reading/anchor.rs) must still
 reach the reading line or it can scroll out of view and cancel its own read.
-If the list shrinks past the saved point, its last line should stay visible.
-Repeat with a wheel event in the frame that receives the decisions. The
-[receipt reader](../packages/rune-app/src/chat/receipts.rs) gives the reserved
-reply a slot even in a full cache. It releases the height after that input
-frame, once the new reading position is known. Ongoing input can continue
-while the decisions appear.
+The [receipt reader](../packages/rune-app/src/chat/receipts.rs) gives that
+reply a slot even in a full cache. Keep the reservation outside the reply
+while measuring its new height. If the list shrinks or disappears, the text
+below stays in view while the reader brings back the last remaining line.
+
+Scroll as the decisions arrive, then repeat one and two frames later.
+Measure the same visible message from its last drawn position before the
+gesture. Give an already queued wheel the frame in which the reserved
+reply becomes ready. `Tx::read_scroll_offset` can show a direct scroll before the
+viewport observer, or a wheel notch with a `target` still to reach.
+An instant scroll would stop that glide. If a timer lays out the reply
+before the wheel in the same frame, [shift both ends of the movement](../packages/rune-app/src/chat/reading/viewport.rs)
+by the newly visible height. Compare nonzero `Tx::frame_id` values: the
+clock can advance between two polls in one frame.
 
 Native applications write the file once the view
 has been still for two seconds, at once when another conversation is opened or

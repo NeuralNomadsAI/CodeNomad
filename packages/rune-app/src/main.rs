@@ -460,9 +460,9 @@ fn poll_window(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     let chat_poll = if timeline::input_precedes_admission(s, tx) {
         chat::events::ChatPoll::default()
     } else {
-        s.transcript_display.receipts.input_frame = tx.input_waiting().then_some(tx.clock());
         chat::events::poll_chat_for_window(s, 64, defer_reader_sync, tx.clock())
     };
+    s.transcript_display.receipts.release_pending(tx);
     let chat = chat_poll.changed;
     if chat
         && (loading_or_provisional
