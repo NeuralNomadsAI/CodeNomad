@@ -97,4 +97,36 @@ async fn a_new_memory_title_never_rewrites_an_already_written_conversation() {
     sync(&h, false).await.unwrap();
     sync(&h, true).await.unwrap();
     assert_eq!(h.native.memory_writes.lock().unwrap().as_slice(), [Method::PUT, Method::DELETE, Method::PUT]);
+
+    // An unrelated server setting change must not force another rewrite.
+    crate::settings::patch_owner(
+        &h.app,
+        crate::settings::Kind::Config,
+        "server",
+        serde_json::json!({ "environmentVariables": { "X": "1" } }),
+    )
+    .unwrap();
+    sync(&h, true).await.unwrap();
+    assert_eq!(h.native.memory_writes.lock().unwrap().as_slice(), [Method::PUT, Method::DELETE, Method::PUT]);
+
+    // Toggling memoryEnabled false -> true without an intermediate sync(false) still rewrites on the next turn.
+    crate::settings::patch_owner(
+        &h.app,
+        crate::settings::Kind::Config,
+        "server",
+        serde_json::json!({ "memoryEnabled": false }),
+    )
+    .unwrap();
+    crate::settings::patch_owner(
+        &h.app,
+        crate::settings::Kind::Config,
+        "server",
+        serde_json::json!({ "memoryEnabled": true }),
+    )
+    .unwrap();
+    sync(&h, true).await.unwrap();
+    assert_eq!(
+        h.native.memory_writes.lock().unwrap().as_slice(),
+        [Method::PUT, Method::DELETE, Method::PUT, Method::PUT]
+    );
 }

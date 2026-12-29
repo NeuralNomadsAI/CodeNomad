@@ -84,7 +84,7 @@ conversation while memory stays enabled, avoiding repeated full-list appends int
 running history after later saves or renames. It removes the entry when memory is
 disabled, and rewrites it when memory is re-enabled, after a client write through
 the proxy, or on a new OpenCode connection. A removal made by anything else stands
-until the conversation is reset or the server restarts. The two-second memory budget is
+until memory is toggled, a client writes through the proxy, the OpenCode connection changes, or the server restarts. The two-second memory budget is
 advisory; the caller's ownership and connection fences remain mandatory.
 
 After reading the titles, `session_titles` (`packages/server-rs/src/memory/service.rs`) rechecks the session's owned Location, re-resolves any project identity it obtained before the read, then checks the session Location and enablement again. A move, a changed remote identity or disabled memory invalidates the prepared title list.

@@ -86,6 +86,7 @@ impl Drop for ClientWrite<'_> {
 struct Slots {
     /// Another OpenCode can have another database.
     endpoint: Weak<Endpoint>,
+    memory_enabled: Option<bool>,
     sessions: HashMap<String, Arc<Slot>>,
     order: VecDeque<String>,
 }
@@ -95,11 +96,13 @@ impl Written {
         self.slots.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    fn slot(&self, endpoint: &Arc<Endpoint>, session: &str) -> Arc<Slot> {
+    fn slot(&self, endpoint: &Arc<Endpoint>, session: &str, memory_enabled: bool) -> Arc<Slot> {
         let mut slots = self.lock();
         let now = Arc::downgrade(endpoint);
         if !slots.endpoint.ptr_eq(&now) {
-            *slots = Slots { endpoint: now, ..Default::default() };
+            *slots = Slots { endpoint: now, memory_enabled: Some(memory_enabled), ..Default::default() };
+        } else {
+            slots.memory_enabled.get_or_insert(memory_enabled);
         }
         if let Some(slot) = slots.sessions.get(session) {
             return slot.clone();
@@ -111,6 +114,14 @@ impl Written {
         }
         slots.order.push_back(session.to_owned());
         slots.sessions.entry(session.to_owned()).or_default().clone()
+    }
+
+    /// A `server` config write: forget held memory entries only when `memoryEnabled` actually changed.
+    pub fn memory_enabled(&self, enabled: bool) {
+        let mut slots = self.lock();
+        if slots.memory_enabled.replace(enabled) == Some(!enabled) {
+            slots.sessions.values().for_each(|slot| slot.changed());
+        }
     }
 
     #[cfg(test)]
@@ -147,7 +158,7 @@ where
     Check: Future<Output = bool>,
 {
     let work = async {
-        let slot = app.instructions.slot(endpoint, session);
+        let slot = app.instructions.slot(endpoint, session, memory_enabled);
         let mut held = slot.held.lock().await;
         if app.link_shared.load(Relaxed) && !speaks(app, endpoint, session).await {
             // What the other server writes meanwhile is unknown.
@@ -186,7 +197,7 @@ where
             if put(app, endpoint, session, key, value).await {
                 *remembered = Some(wanted);
             } else if value.is_some() && owns().await && put(app, endpoint, session, key, None).await {
-                // An uncertain put can leave the preceding entry installed: never replay it.
+                // An uncertain put can leave the preceding entry installed: remove it and retry next turn.
                 *remembered = Some(false);
             }
         };
