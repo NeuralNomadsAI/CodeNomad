@@ -170,13 +170,13 @@ const draftA='Brouillon Alpha\nété · 日本語 · 🦀',draftB='Brouillon Bet
 const retryDraft='Brouillon Beta enregistré après retry 🦀',unsaved='Dernière saisie volontairement non enregistrée 🧪'
 const palette=JSON.parse(await readFile(path.join(root,'crates/rune-theme-codenomad/assets/theme.json'),'utf8'))
 const assets=await bundleAssetPaths(path.resolve(root,process.env.RUNE_WEB_DIR??'target/rune-web-connected'))
-const resetKeyboard=()=>new Promise((resolve,reject)=>{
-  assert(typeof process.send==='function','Keyboard viewport runner requires fixture IPC channel')
-  const onReply=reply=>{cleanup();reply?.ok?resolve():reject(Error(`Keyboard reset failed: ${JSON.stringify(reply)}`))}
-  const onExit=()=>cleanup()||reject(Error('Fixture IPC closed before keyboard reset reply'))
+const fixtureAction=action=>new Promise((resolve,reject)=>{
+  assert(typeof process.send==='function',`${action} requires fixture IPC`)
+  const onReply=reply=>{cleanup();reply?.ok?resolve():reject(Error(`${action} failed: ${JSON.stringify(reply)}`))}
+  const onExit=()=>cleanup()||reject(Error(`Fixture IPC closed during ${action}`))
   const cleanup=()=>{process.off('message',onReply);process.off('disconnect',onExit)}
   process.once('message',onReply);process.once('disconnect',onExit)
-  process.send('reset-keyboard')
+  process.send(action)
 })
   for(const spec of sizes) {
     if(values.outline&&spec.touch)continue
@@ -184,7 +184,7 @@ const resetKeyboard=()=>new Promise((resolve,reject)=>{
     results.push(record)
     let context,page,forbidRelease=false,sequence=0,outlineGate,metaGate,specError=null,capture=null,localProof=null
     try {
-    if(values['keyboard-viewport'])await resetKeyboard()
+    if(values['keyboard-viewport'])await fixtureAction('reset-keyboard')
     // Keep the launcher's folder controls on screen before entering the short landscape session.
     const landscape=values['keyboard-viewport']&&spec.width>spec.height
     const viewport=landscape?{width:spec.height,height:spec.width}:{width:spec.width,height:spec.height}
@@ -463,7 +463,7 @@ const resetKeyboard=()=>new Promise((resolve,reject)=>{
       await openSessions();await press(sessionRow('Existing history'));await reading('ses_existing');await type(m['rune.prompt'],draftA)
       if(values.outline){
         record.outline=await outlineRestore({page,m,boot,draft:()=>reading('ses_existing',draftA),
-          holdNext:gate=>{outlineGate=gate}})
+          holdNext:gate=>{outlineGate=gate},changeOutline:()=>fixtureAction('change-outline')})
         assert.deepEqual(record.errors,[])
         assert.deepEqual(record.forbidden,[])
         record.result='pass'

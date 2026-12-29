@@ -586,6 +586,12 @@ saved markers show `old` and `gone`. Revalidation keeps `old` and replaces
 | The markers appear, then the first request omits `known`. | Check [`has_complete_metadata`](../crates/codenomad-client/src/timeline/saved.rs). One step with two tools and only `toolName` forces a full scan. `read` followed by `edit` or `grep` gives the same `XX` layout. Only `toolNames` distinguishes the second tool. |
 | The request includes `known`. | Count `changed: false` ranges in the response. `Scan::accept_with` copies those entries from the saved index. A change of [projection](#read-contract) changes the digests. The live tail is rebuilt on every scan. |
 
+In the [Web restore fixture](../scripts/rune/web-outline-restore.mjs), the first
+512 rows fill a checkpoint. The [launcher](../packages/rune-app/fixtures/launcher-history.mjs)
+keeps the next step outside the loaded messages, where a resident row would
+hide the indexed tool. On retry, look for `outline-delta` in both the fresh
+response and the timeline.
+
 ### Markers and the active marker
 
 `packages/rune-app/src/timeline/` combines indexed history with resident blocks

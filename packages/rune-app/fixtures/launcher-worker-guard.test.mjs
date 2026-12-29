@@ -2,12 +2,13 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {needsOwnedWindowsWorker} from './launcher-worker-guard.mjs'
 
-test('Windows Job Object worker wraps mobile, keyboard viewport, and mobile drawers fixtures', () => {
+test('Windows Job Object worker owns browser fixtures with a separate control channel', () => {
   for (const flag of [
     '--web-mobile',
     '--web-android',
     '--web-mobile-more-actions',
     '--web-keyboard-viewport',
+    '--web-outline-restore',
     '--web-mobile-drawers',
     '--web-subsessions',
   ]) {

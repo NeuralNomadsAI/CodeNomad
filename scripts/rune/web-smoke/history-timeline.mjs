@@ -56,7 +56,7 @@ export async function runTouchHistory({page, context, messages, history, control
   const release = Promise.withResolvers()
   const isBefore = res => res.url().endsWith('/session-history/window') && res.postDataJSON()?.target?.kind === 'before'
   const requestedBody = history.findLast(r => r.input.sessionID === 'ses_existing' && r.input.target.kind === 'latest').body
-  assert.equal(requestedBody.messages.length, 12)
+  assert.equal(requestedBody.messages.length, 200)
   assert.deepEqual(requestedBody.older, {kind: 'before', messageID: requestedBody.messages[0].id})
   const mirror = page.locator('[data-rune-a11y]')
   const regionName = messages['settings.voice.conversation.title']
@@ -108,10 +108,10 @@ export async function runTouchHistory({page, context, messages, history, control
   }
   const older = await (await received).json()
   assert.equal(older.status, 'window')
-  assert.equal(older.messages.length, 196)
+  assert.equal(older.messages.length, 200)
   assert.deepEqual(
-    older.messages.slice(-12).map(row => row.id),
-    requestedBody.messages.map(row => row.id),
+    older.messages.slice(-16).map(row => row.id),
+    requestedBody.messages.slice(0, 16).map(row => row.id),
   )
   await loading.waitFor({state: 'detached'})
   await viewport.getByText('Fixture passage 209', {exact: true}).waitFor({state: 'attached'})
@@ -159,7 +159,7 @@ export async function runDesktopTimeline({
   assert(toolBox)
   const pages = () => routes.filter(route => route.path.endsWith('/session-history/window')).length
   const noPage = pages()
-  const tip = mirror.locator('p').and(mirror.getByText('Indexed tool excerpt message-00000', {exact: true}))
+  const tip = mirror.locator('p').and(mirror.getByText('Tool output', {exact: true}))
   await page.mouse.move(box.x - 420, box.y + 190)
   const cdp = await context.newCDPSession(page)
   const touchPoint = {x: toolBox.x + toolBox.width / 2, y: toolBox.y + toolBox.height / 2}
@@ -177,7 +177,7 @@ export async function runDesktopTimeline({
   await described.waitFor()
   assert.equal(
     await described.getAttribute('aria-description'),
-    'Indexed tool excerpt message-00000 ' + 'Additional visible text. '.repeat(25) + 'Final token',
+    'read Tool output ' + 'Additional visible text. '.repeat(25) + 'Final token',
   )
   assert.equal(pages(), noPage, 'Preview must not page the transcript')
   const tipBox = await tip.boundingBox()
