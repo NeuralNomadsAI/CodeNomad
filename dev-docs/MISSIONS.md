@@ -12,11 +12,11 @@ Never modify OpenCode for Missions autonomy: use and qualify existing native ser
 
 ### Which profile does Save apply?
 
-The [form](../packages/rune-app/src/missions/one_time/drafts.rs) resolves **Agent**, **Model** and **Thinking** independently. **Inherit** omits the field from `profileChoices`; the [resolver](../crates/codenomad-client/src/settings/missions/profiles.rs) looks next at the playbook, then **Global**. **Default** writes `null` and stops that lookup. **Freeze choices** fills inherited fields with their resolved values or `null` when empty.
+The [form](../packages/rune-app/src/missions/one_time/drafts.rs) resolves **Agent**, **Model** and **Thinking** separately. **Inherit** omits the field from `profileChoices`. The [resolver](../crates/codenomad-client/src/settings/missions/profiles.rs) checks the Mission, then the playbook, then **Global** (**Coordinator** or **Tasks**). **Default** writes `null` and stops the lookup. **Freeze choices** copies the resolved values into inherited fields. An empty value or a thinking level the catalog lists as incompatible becomes `null`.
 
-In **Compare two models**, A and B take their models from the Mission or the playbook. The judge falls back to the coordinator for its model and thinking level. Keep the [engine's resolution](../crates/codenomad-missions/src/choices.rs) in step with the form.
+In **Compare two models**, the model lookup for A and B stops at the playbook. Their agent and thinking level can come from **Tasks** (`specialist`). After the playbook, the judge takes its model and thinking level from the coordinator and its agent from **Tasks**. Keep the [engine's resolution](../crates/codenomad-missions/src/choices.rs) in step with the form.
 
-Changing a preset leaves the [saved profiles](MISSIONS_ENGINE.md#for-the-application) in place. On edit, [Agents and models](../packages/rune-app/src/missions/one_time_view/profiles.rs) compares those profiles with the draft. For a dedicated coordinator it uses the live conversation selection once loaded.
+Changing **Global** or playbook defaults leaves the [saved profiles](MISSIONS_ENGINE.md#for-the-application) in place. On edit, [Agents and models](../packages/rune-app/src/missions/one_time_view/profiles.rs) compares those profiles with the draft once the defaults load. For a dedicated coordinator it uses the live conversation selection once available.
 
 An edit that sends `profileChoices` can get either of two coordinator conflicts. The [panel](../packages/rune-app/src/missions/one_time/poll.rs) reloads preferences for `profiles-stale` and the conversation for `session-selection-stale`. It keeps the draft and prepares a fresh request ID for the next Save. In the [conflict test](../packages/rune-app/src/missions/one_time/tests/profiles_inherit.rs), poll the panel after each 409 to start that read.
 
