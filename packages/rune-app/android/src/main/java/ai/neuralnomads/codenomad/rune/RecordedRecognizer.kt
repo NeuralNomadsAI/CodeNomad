@@ -313,8 +313,15 @@ object RecordedRecognizer : Transcription {
                     val remaining = audio.size - written
                     val chunk = minOf(stepBytes, remaining).let { if (it > 1) it and 1.inv() else it }
                     try {
-                        val wrote = Os.write(sink.fileDescriptor, audio, written, chunk)
-                        written += wrote
+                        val wrote = synchronized(sourceLock) {
+                            if (!feeding || closed) {
+                                -1
+                            } else {
+                                Os.write(sink.fileDescriptor, audio, written, chunk)
+                                    .also { written += it }
+                            }
+                        }
+                        if (wrote < 0) break
                         noteActivity()
                         val pause = (wrote.toLong() * 1_000L / pacedBytesPerSecond).coerceAtLeast(1L)
                         nextAt = SystemClock.elapsedRealtime() + pause
