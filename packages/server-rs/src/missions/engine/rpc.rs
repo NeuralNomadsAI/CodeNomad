@@ -55,6 +55,8 @@ struct Update {
     expected_resolved_coordinator: Option<Execution>,
     #[serde(default)]
     partial_profiles: bool,
+    #[serde(default)]
+    preserve_unchanged_profiles: bool,
     schedules: Option<Vec<Rule>>,
     schedule_enabled: Option<bool>,
 }
@@ -350,7 +352,18 @@ impl Request<'_> {
                         .map_err(refused)?;
                 (Some(merged), merged_choices.map(Some), true)
             }
-            (None, Some(raw)) => (Some(parse::<Profiles>(raw)?), Some(None), true),
+            (None, Some(raw)) => {
+                let parsed = parse::<Profiles>(raw)?;
+                if input.preserve_unchanged_profiles
+                    && input.expected_coordinator.is_none()
+                    && playbook == current.playbook
+                    && parsed == current.profiles
+                {
+                    (None, None, false)
+                } else {
+                    (Some(parsed), Some(None), true)
+                }
+            }
             (None, None) => (None, None, false),
         };
         check(&playbook, next_profiles.as_ref().unwrap_or(&current.profiles)).map_err(refused)?;

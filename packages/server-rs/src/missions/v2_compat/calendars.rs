@@ -251,6 +251,7 @@ pub(super) fn build_calendar_save_input(
             input.insert(key.into(), v.clone());
         }
     }
+    super::mark_legacy_profiles(obj, &mut input);
     let mut saw_unchanged_schedules = false;
     match extract_calendar_schedules(raw, cfg, Some(calendar_id), stored_doc)? {
         CalendarSchedulesUpdate::Replace(schedules) => {
