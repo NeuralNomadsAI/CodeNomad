@@ -250,6 +250,11 @@ impl Reading {
         self.live_rows.borrow_mut().clear();
     }
 
+    fn depth_in(&self, id: &str) -> Option<f32> {
+        let (top, offset, _) = self.top.as_ref()?;
+        (id == top && *offset < 0.0 && !self.following && self.top_is_fresh()).then_some(-offset)
+    }
+
     pub(super) fn hits_probe(top: f32, [_, y, _, height]: [f32; 4]) -> bool {
         let probe = top + 0.5;
         top.is_finite()
@@ -276,6 +281,17 @@ impl Reading {
                     .is_some_and(|observed| cur.user_scrolled_from(observed)))
         {
             self.resize_anchor = None;
+        }
+        // The first receipt page can leave a restored row shorter than its reserved depth.
+        // Clamp only if the row still sits exactly where the reader left it.
+        if self.resize_anchor.is_none()
+            && revision >= self.min_record_revision
+            && rect[3] > 0.0
+            && let Some(depth) = self.depth_in(id)
+            && rect[3] <= depth + 0.5
+            && (rect[1] - top + depth).abs() <= 0.5
+        {
+            self.arm_resize_anchor(revision, id.into(), -depth, false);
         }
         if let Some(anchor) = &mut self.resize_anchor
             && anchor.id == id
@@ -521,7 +537,7 @@ pub(crate) fn restore_position(s: &mut State, tx: &mut Tx) {
         .restore_position(s.reader.as_ref(), history_bounds, tx);
 }
 
-pub(in crate::chat) fn row(s: &State, id: String, view: El) -> El {
+pub(in crate::chat) fn row(s: &State, id: String, view: El, nonempty: bool) -> El {
     let reading = s.transcript_display.reading();
     let reading_scope = reading.scope();
     let (row_alive, row_rect) = reading.live_row_handle(&id);
@@ -537,6 +553,18 @@ pub(in crate::chat) fn row(s: &State, id: String, view: El) -> El {
     let receipt = can_have_receipts
         .then(|| super::super::receipts::for_message(s, &id))
         .flatten();
+    // A place inside a decision would put the shorter reply above the viewport,
+    // cancelling the very read that brings the decision back.
+    let view = if nonempty
+        && can_have_receipts
+        && receipt.is_none()
+        && let Some(depth) = reading.depth_in(&id)
+        && s.transcript_display.receipts.awaiting_first_page(&id)
+    {
+        rune_theme_codenomad::transcript::reserve_reading_depth(view, depth)
+    } else {
+        view
+    };
     view.drawn_rect_into(&row_rect)
         .children(receipt)
         .on_drawn_layout_tx(move |s: &mut State, rect, tx| {
@@ -550,7 +578,7 @@ pub(in crate::chat) fn row(s: &State, id: String, view: El) -> El {
                     let visible = bounds[3] > 0.0
                         && rect[3] > 0.0
                         && rect[1] < bounds[1] + bounds[3]
-                        && rect[1] + rect[3] > bounds[1];
+                        && rect[1] + rect[3] > bounds[1] + 0.5;
                     if super::super::receipts::Receipts::demand(s, &id, visible, lease) {
                         tx.wake_after(std::time::Duration::ZERO);
                     }

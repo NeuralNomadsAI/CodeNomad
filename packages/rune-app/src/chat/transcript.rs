@@ -252,14 +252,13 @@ pub fn rows(s: &State, touch: bool) -> El {
                     pictures.drawing(None);
                     #[cfg(test)]
                     note_test_row_build(nonempty);
-                    #[cfg(not(test))]
-                    let _ = nonempty;
-                    super::reading::row(s, s.messages[i].id.clone(), body)
+                    super::reading::row(s, s.messages[i].id.clone(), body, nonempty)
                 } else {
                     #[cfg(test)]
                     note_test_row_build(true);
                     let item = &s.transcript_display.queue.items()[queued_row(i)];
-                    super::reading::row(s, item.id.clone(), super::queue::message(s, item, touch))
+                    let body = super::queue::message(s, item, touch);
+                    super::reading::row(s, item.id.clone(), body, true)
                 }
             })
         },

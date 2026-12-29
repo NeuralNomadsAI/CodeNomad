@@ -55,6 +55,8 @@ Puedes aprobar cuando se carguen los detalles y tras llegar a la última página
 
 Busca **Decisiones de permisos** junto a la respuesta correspondiente, o **Decisiones de permisos de la sesión** para las demás. Elige **Cargar más decisiones** mientras aparezca.
 
+Al volver a una conversación, CodeNomad mantiene tu posición de lectura mientras se cargan las decisiones. Si te desplazas, conserva la nueva posición.
+
 Estos registros son solo de lectura. La búsqueda, la copia y la exportación no los incluyen, y al eliminar la conversación se borran. Pueden faltar las decisiones tomadas mientras CodeNomad no estaba en ejecución.
 
 ## Decidir cuánto se pregunta {#conversation-mode}

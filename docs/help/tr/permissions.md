@@ -55,6 +55,8 @@ Ayrıntılar yüklendikten ve uzun bir komutun son sayfasına ulaştıktan sonra
 
 İlgili yanıtın yanında **İzin kararları** öğesini, diğerleri için **Oturum izin kararları (…)** öğesini arayın. Gösterildiği sürece **Daha fazla karar yükle** seçeneğini kullanın.
 
+Konuşmaya döndüğünüzde kararlar yüklenirken CodeNomad kaldığınız yeri korur. Bu sırada kaydırırsanız yeni konumunuz korunur.
+
 Bu kayıtlar yalnızca okunur. Arama, kopyalama ve dışa aktarma bunları içermez; konuşmayı silmek onları da kaldırır. CodeNomad çalışmıyorken verilen kararlar eksik olabilir.
 
 ## Ne kadar sorulacağını belirleyin {#conversation-mode}

@@ -85,6 +85,14 @@ impl Receipts {
         }
     }
 
+    pub(super) fn awaiting_first_page(&self, message: &str) -> bool {
+        self.backend.is_some()
+            && self
+                .entries
+                .get(&Some(message.into()))
+                .is_none_or(|entry| entry.dirty || entry.job.is_some())
+    }
+
     pub(super) fn lease(s: &State, message: &str) -> Rc<()> {
         s.transcript_display
             .receipts

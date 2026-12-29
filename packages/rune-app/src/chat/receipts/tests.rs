@@ -503,11 +503,10 @@ fn non_assistant_rows_skip_per_message_permission_receipt_reads() {
     });
 }
 
-#[test]
-fn session_receipt_banner_mutation_preserves_reading_anchor() {
+fn scrollable_history() -> (State, codenomad_client::recovery::ReadingLane) {
     let mut s = crate::init();
     s.phase = crate::Phase::Ready;
-    let (mut reader, _lane) = crate::chat::reader::Reader::open();
+    let (mut reader, lane) = crate::chat::reader::Reader::open();
     reader.install(false);
     s.reader = Some(reader);
     for i in 0..50usize {
@@ -521,6 +520,71 @@ fn session_receipt_banner_mutation_preserves_reading_anchor() {
             .into(),
         );
     }
+    (s, lane)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn returning_inside_a_decision_reads_it_and_keeps_it_in_view() {
+    use crate::{chat::reading::Bookmark, files::test_http};
+
+    crate::platform::block_on(async {
+        let (mut s, _lane) = scrollable_history();
+        s.messages[23] = crate::history::decode_message(&json!({
+            "id":"reply", "type":"assistant", "time":{"completed":1},
+            "content":[{"type":"text","text":"Read the file."}]
+        }))
+        .unwrap()
+        .into();
+        let (wake, notify) = test_http::wake_signal();
+        s.wake = wake;
+        let mut rt = Runtime::new(s, crate::view, (1100.0, 920.0), Env::new(false, 1.0));
+        rt.poll = Some(crate::poll);
+        rt.frame(0.0);
+        rt.update(|_, tx| tx.scroll_key_to("reply", 0.0));
+        for _ in 0..8 {
+            rt.frame(0.02);
+        }
+        // The saved place is just past the prose, in the decision still to be read.
+        let saved = Bookmark::Message {
+            id: "reply".into(),
+            offset: -rt.presented("reply").unwrap().0[3] - 5.0,
+        };
+        let http = test_http::Http::new().await;
+        let mut backend = http.backend.clone();
+        backend.session = "ses_fixture".into();
+        rt.update(|s, tx| {
+            let receipts = &mut s.transcript_display.receipts;
+            receipts.bind(backend);
+            receipts.entries.insert(None, Entry::default());
+            s.reader.as_mut().unwrap().anchor_in_place(saved);
+            crate::chat::reader::renderer_ready(s, tx);
+        });
+        for _ in 0..8 {
+            rt.frame(0.02);
+        }
+        let top = rt.presented("history").unwrap().0[1];
+        let [_, y, _, h] = rt.presented("reply").unwrap().0;
+        assert!(y <= top && y + h > top, "the reply left the viewport");
+        let request = http.accept().await;
+        assert!(request.header.contains("messageId=reply"));
+        request.reply(200, json!({"receipts":[{
+            "requestId":"perm", "sessionId":"ses_fixture", "decision":"once",
+            "origin":"native", "resources":["file"], "source":{"messageId":"reply","callId":"read"}
+        }]})).await;
+        test_http::settle_until(&notify, "the saved decision", || {
+            rt.frame(0.02);
+            rt.presented("receipts-reply").is_some()
+        })
+        .await;
+        let [_, y, _, h] = rt.presented("receipts-reply").unwrap().0;
+        assert!(y <= top && y + h > top, "lost the decision after loading");
+    });
+}
+
+#[test]
+fn session_receipt_banner_mutation_preserves_reading_anchor() {
+    let (s, _lane) = scrollable_history();
     let mut rt = Runtime::new(
         s,
         |s, cx| crate::strings::with_locale("en", || crate::view(s, cx)),
