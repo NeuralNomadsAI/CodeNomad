@@ -48,7 +48,7 @@ Word comparison counts only unique tokens containing a Unicode letter. The flag 
 
 Every paired browser and computer reaches the memory routes on direct HTTPS, the tunnel and through the saved-profile relay (`packages/server-rs/src/auth/remote.rs`). Unpaired callers are refused. Workspace file operations follow the authorized file scope, which can include configuration or memory files the host exposes there.
 
-Agent lists return `{ entries }` with headers; reads return `{ entry }` with `entry: null` for a miss. Human lists additionally return `scopeKey`, `observedAt` captured before the read, and `cleanupWritable`. A human list with project context, including a global-scope list, separately authorizes and rechecks the context to return `cleanupDirectory`, the canonical execution-host directory. Lists, reads and delete acknowledgements recheck namespace, ownership and applicable enablement after storage work. Saves acknowledge the Git result for the target authorized under the repository lock, even if the session subsequently moves. Human global reads, saves and deletes use the global namespace independently of any supplied project context. The dedicated preference write merges the current server owner on disk and can disable memory even if a scope is malformed.
+Agent lists return `{ entries }` with `{ title, type }` objects; reads return `{ entry }` with `entry: null` for a miss. Human lists additionally return `scopeKey`, `observedAt` captured before the read, and `cleanupWritable`. A human list with project context, including a global-scope list, separately authorizes and rechecks the context to return `cleanupDirectory`, the canonical execution-host directory. Lists, reads and delete acknowledgements recheck namespace, ownership and applicable enablement after storage work. Saves acknowledge the Git result for the target authorized under the repository lock, even if the session subsequently moves. Human global reads, saves and deletes use the global namespace independently of any supplied project context. The dedicated preference write merges the current server owner on disk and can disable memory even if a scope is malformed.
 
 ## Native tool
 
@@ -58,7 +58,7 @@ While another running server advertises an automation bridge, each server links 
 
 The calling conversation is the one in `_meta["ai.opencode/sessionID"]`; its arguments cannot name one. Calls run four at a time per folder, 64 wait, and one more is refused. A call OpenCode cancels gets no answer: a change not yet journaled is not made. The result is JSON after one space, so that OpenCode hands a script a text and not an object. A result over 512 KiB is refused. OpenCode asks the `codenomad_memory` permission.
 
-Every action requires `scope: "global" | "project"`. Read takes `query`; save takes top-level `title`, `type` and `text`, plus `id` and `revision` for an explicit edit; delete takes `id` and `revision`. Both paths nest the save fields in `content` when constructing the operation.
+Every action requires `scope: "global" | "project"`. Read takes `query` (or `title` as an alias in the native tool); save takes top-level `title`, `type` and `text`, plus `id` and `revision` for an explicit edit; delete takes `id` and `revision`. Both paths nest the save fields in `content` when constructing the operation.
 
 The server checks session ownership again for the actual operation (`packages/server-rs/src/memory/tool.rs`). Use fresh ID/revision for explicit writes; after an unconfirmed mutation, list/read the result before deciding on another write. Tool cancellation cancels a write up to the journal; an admitted storage transaction follows journal recovery.
 
@@ -108,7 +108,7 @@ with the text `Run bun run build.`.
 - **B needs the text**: Even before that refresh, B can call
   `tools.codenomad.memory({action:"read",scope:"project",query:"Build"})`
   for the [committed text and revision](../packages/server-rs/src/memory/service.rs).
-  `list` includes safe headers even for omitted titles.
+  `list` includes safe `{ title, type }` entries even for omitted titles.
 
 A native child gets its own instruction entry as it starts working.
 

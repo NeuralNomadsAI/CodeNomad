@@ -173,8 +173,7 @@ pub fn versioned(e: &Entry) -> Value {
         "updatedAt":e.updated_at,"sessionId":e.session_id,"revision":revision(e)})
 }
 pub fn header(e: &Entry) -> Value {
-    json!({"id":e.id,"title":e.title,"type":e.kind,"createdAt":e.created_at,
-        "updatedAt":e.updated_at,"sessionId":e.session_id,"revision":revision(e)})
+    json!({"title":e.title,"type":e.kind})
 }
 pub fn reviewed(e: &Entry, flagged: bool) -> Value {
     let mut v = versioned(e);

@@ -34,16 +34,24 @@ pub async fn call(app: &Shared, session: &str, input: &Value, cancel: Cancellati
 /// The tool takes the content of a save flat.
 fn operation(input: &Value) -> Option<Value> {
     let mut operation = input.as_object()?.clone();
-    if operation.get("action")?.as_str()? == "save" {
-        let mut content = Map::new();
-        for key in ["title", "type", "text"] {
-            if let Some(value) = operation.remove(key) {
-                content.insert(key.to_owned(), value);
+    match operation.get("action")?.as_str()? {
+        "save" => {
+            let mut content = Map::new();
+            for key in ["title", "type", "text"] {
+                if let Some(value) = operation.remove(key) {
+                    content.insert(key.to_owned(), value);
+                }
+            }
+            if operation.insert("content".to_owned(), content.into()).is_some() {
+                return None;
             }
         }
-        if operation.insert("content".to_owned(), content.into()).is_some() {
-            return None;
+        "read" if !operation.contains_key("query") => {
+            if let Some(title) = operation.remove("title") {
+                operation.insert("query".to_owned(), title);
+            }
         }
+        _ => {}
     }
     let operation = Value::Object(operation);
     service::parse_operation(&operation).is_some().then_some(operation)
