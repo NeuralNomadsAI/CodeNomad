@@ -361,24 +361,13 @@ fn edit_drifted_header_resave_and_stale_conflicts_preserve_user_edits() {
         );
         assert_eq!(patch1.body["expectedCoordinator"]["model"]["id"], "manual");
         patch1.reply(409, json!({ "code": "profiles-stale" })).await;
-        let prefs_reload = http.accept().await;
-        assert!(
-            prefs_reload
-                .header
-                .starts_with("GET /api/storage/config/ui ")
+        // Polling the panel consumes each conflict and starts the corresponding refresh.
+        poll_until(&mut panel, |p| p.one_time.prefs_loading).await;
+        answer_defaults(&http, &mut panel, defaults_with_coord("beta", None)).await;
+        assert_eq!(
+            panel.one_time.error,
+            Some("missions.control.profiles.staleDefaults")
         );
-        prefs_reload
-            .reply(
-                200,
-                json!({ "settings": { "missionProfileDefaults": defaults_with_coord("beta", None) } }),
-            )
-            .await;
-        poll_until(&mut panel, |p| {
-            !p.one_time.busy
-                && !p.one_time.prefs_loading
-                && p.one_time.error == Some("missions.control.profiles.staleDefaults")
-        })
-        .await;
         assert_eq!(
             panel.one_time.form_mut().unwrap().objective.text,
             "Keep this objective"
@@ -391,6 +380,7 @@ fn edit_drifted_header_resave_and_stale_conflicts_preserve_user_edits() {
         patch2
             .reply(409, json!({ "code": "session-selection-stale" }))
             .await;
+        poll_until(&mut panel, |p| !p.one_time.busy).await;
         let session_reload = http.accept().await;
         assert!(
             session_reload
@@ -404,9 +394,16 @@ fn edit_drifted_header_resave_and_stale_conflicts_preserve_user_edits() {
             )
             .await;
         poll_until(&mut panel, |p| {
-            !p.one_time.busy && p.one_time.error == Some("missions.control.profiles.staleSession")
+            matches!(&p.one_time.mode, Some(Mode::Edit(edit)) if edit.live_coordinator
+                .as_ref()
+                .and_then(|profile| profile.model.as_ref())
+                .is_some_and(|model| model.id == "beta"))
         })
         .await;
+        assert_eq!(
+            panel.one_time.error,
+            Some("missions.control.profiles.staleSession")
+        );
         assert_eq!(
             panel.one_time.form_mut().unwrap().objective.text,
             "Keep this objective"
