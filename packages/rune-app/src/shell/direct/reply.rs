@@ -1,8 +1,6 @@
 //! Sending a thread's reply: the field's text and files, a choice, or a failed message again.
 
-use super::{
-    InFlightSend, PendingDraftRetry, View, active_backend, files, latest_unanswered_agent_message,
-};
+use super::{InFlightSend, PendingDraftRetry, View, files, latest_unanswered_agent_message};
 use crate::{State, composer::draft::Attachment, platform};
 use codenomad_client::{
     bounded,
@@ -130,12 +128,12 @@ pub(super) fn submit_choice_reply(
         Some(choice_key),
         tx,
     );
-    focus_reply(tx);
+    focus_reply(s, tx);
 }
 
 /// The pressed button goes away with the delivery: the keyboard goes on from the field.
-fn focus_reply(tx: &mut Tx) {
-    if tx.focus_visible() {
+fn focus_reply(s: &State, tx: &mut Tx) {
+    if !s.shell.touch() && tx.focus_visible() {
         tx.focus(theme::REPLY_INPUT_KEY, true);
     }
 }
@@ -164,7 +162,7 @@ pub(super) fn retry_failed_message(
         None,
         tx,
     );
-    focus_reply(tx);
+    focus_reply(s, tx);
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -181,7 +179,7 @@ pub(super) fn dispatch_reply(
     choice_key: Option<(String, String, String)>,
     tx: &mut Tx,
 ) {
-    let Some(backend) = active_backend(s) else {
+    let Some(backend) = super::bound_active_backend(s) else {
         s.shell.direct.send_error = Some((thread_id, "direct.error.send"));
         tx.instant();
         return;

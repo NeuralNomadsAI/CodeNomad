@@ -18,6 +18,7 @@ await mkdir(out, {recursive: true})
 const env = {...process.env, CODENOMAD_PROFILE: 'trial-rune-headless'}
 for (const key of Object.keys(env)) if (key.startsWith('RUNE_')) delete env[key]
 env.RUNE_STATE_DIR = path.join(out, 'rune-state')
+if (process.platform === 'win32') env.RUNE_GPU_LOG = '1'
 const script = path.join(root, 'scripts/rune/headless-interaction.json')
 const files = []
 async function run(theme, at, name) {
@@ -28,7 +29,10 @@ async function run(theme, at, name) {
   const log = await new Promise((resolve, reject) => {
     const child = spawn(values.binary, args, {cwd: root, env, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe']})
     let output = ''
-    const timer = setTimeout(() => {child.kill(); reject(Error('Rune headless timed out'))}, 120_000)
+    const timer = setTimeout(() => {
+      child.kill()
+      reject(Error(`Rune headless timed out at ${name}-${theme}: ${output.slice(-4000)}`))
+    }, 120_000)
     for (const stream of [child.stdout, child.stderr]) stream.on('data', chunk => {
       output += chunk
       if (output.length > 4 * 1024 * 1024) child.kill()

@@ -17,11 +17,19 @@ async function json(response, status = 200) {
   return JSON.parse(text)
 }
 
-let holdRefresh, beforeNativeCreate, beforeRemove
+let holdRefresh, beforeNativeCreate, beforeRemove, holdPlacement
 let refreshes = 0
 await withCodenomadRs({
   cli: process.argv[2],
   async onNativeRequest({ method }, _res, url) {
+    if (method === "GET" && holdPlacement && url.pathname === `/api/session/${holdPlacement.id}`) {
+      const { arrived, release } = holdPlacement
+      holdPlacement = undefined
+      return async (_status, body) => {
+        arrived.resolve(JSON.parse(body).data.location.directory)
+        await release.promise
+      }
+    }
     if (method === "POST" && url.pathname === "/api/worktree/refresh") {
       refreshes++
       await holdRefresh?.()
@@ -49,6 +57,8 @@ await withCodenomadRs({
   await writeFile(path.join(linked, "uncommitted.txt"), "stay here")
   await git(root, "clone", "--no-hardlinks", repo, clone)
 
+  // Create before opening the project, so the move is the first event this tab sees.
+  const quiet = await client.session.create({ location: { directory: repo }, title: "Already idle" })
   const workspace = await openWorkspace(repo)
   const api = `${workspace.proxyPath}/api`
   const worktrees = `/api/workspaces/${workspace.id}/worktrees`
@@ -83,6 +93,31 @@ await withCodenomadRs({
   await subscribeEvents(event => events.push(event))
   await until(() => events.some(event => event.instanceId === workspace.id &&
     event.type === "instance.eventStatus" && event.status === "connected"), "Rust relay connected", 20_000, signal)
+
+  const placement = () => fetch(`${api}/session/${quiet.id}`, { headers: { "x-codenomad-session-placement": "1" } })
+  assert.equal((await json(placement())).data.listWorktreeSlug, "root")
+  const move = async directory => {
+    const start = events.length
+    await client.session.move({ sessionID: quiet.id, directory }, { signal })
+    await until(() => events.slice(start).some(e => e.instanceId === workspace.id &&
+      e.event?.type === "session.moved" && e.event.data.sessionID === quiet.id),
+    "the original tab learns of the move", 10_000, signal)
+  }
+  await move(clone)
+  assert.equal((await json(placement(), 403)).reason, "session_located_elsewhere")
+
+  // The clone is still closed. A late reply must not retire a conversation that came back.
+  const returning = holdPlacement = {
+    id: quiet.id, arrived: Promise.withResolvers(), release: Promise.withResolvers(),
+  }
+  const reading = placement()
+  try {
+    assert.equal(await Promise.race([returning.arrived.promise, reading]), cloneLocation.directory)
+    await move(repo)
+  } finally {
+    returning.release.resolve()
+  }
+  assert.equal((await json(reading)).data.location.directory, rootLocation.directory)
 
   let entered = false
   const release = Promise.withResolvers()

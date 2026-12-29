@@ -4,7 +4,7 @@ Unter Direkt schreiben Ihnen Agenten kurze Nachrichten und Fragen, sodass Sie ni
 
 ## Ihre Threads lesen {#threads}
 
-Öffnen Sie **Direkt** in der oberen Leiste, auf schmalen Bildschirmen über deren Menü. Jeder Thread gehört zu einer Unterhaltung. **Antwort nötig** zeigt die Threads, in denen eine Frage oder Entscheidung auf Sie wartet.
+Öffnen Sie **Direkt** in der oberen Leiste, auf schmalen Bildschirmen über deren Menü. Auf Smartphones füllt Direkt den gesamten Bildschirm, sodass Sie zwischen Threads wechseln können, ohne zur Entwicklungsansicht zurückzukehren. Jeder Thread gehört zu einer Unterhaltung. Das Suchfeld filtert nach Agent, Titel, Projektordner oder letzter Nachricht, und **Antwort nötig** zeigt die Anzahl der Threads, in denen eine Frage oder Entscheidung auf Sie wartet. In einem Thread zeigt ein Abzeichen neben **Zurück** ungelesene Nachrichten in anderen Threads, und die Schaltfläche in der Kopfzeile öffnet die zugehörige Unterhaltung.
 
 ## Einen Thread beginnen {#start-thread}
 
@@ -48,7 +48,8 @@ Für den Anruf ist **Gemini Live** oder **OpenAI Realtime** nötig, [eingerichte
 
 ### Details und Grenzen {#voice-call-details}
 
-- Der Anruf endet, wenn zwei Minuten lang niemand spricht. Auch der Start eines anderen Sprachgesprächs beendet ihn.
+- Der Anruf meldet neue Direktnachrichten sowie Abschluss, Fehlschlag oder ausstehende Berechtigungen verfolgter Unterhaltungen. Er endet nach zwei Minuten ohne Sprache (pausiert, solange ein verfolgter Agent arbeitet, bis zu 15 Minuten ohne Sprache). Auch der Start eines anderen Sprachgesprächs beendet ihn.
+- Die App behält eine kurze Zusammenfassung des vorherigen Anrufs bis zu 45 Minuten lang im Arbeitsspeicher desselben Servers (nie auf der Festplatte, gelöscht beim Serverwechsel oder beim Schließen).
 - Solange CodeNomad auf dem Bildschirm ist, bleibt dieser während eines Anrufs an (ein Browser kann das ablehnen). In der App für iPhone und iPad läuft der Anruf bei gesperrtem Bildschirm weiter. In der Android-App pausiert der Anruf beim Sperren des Smartphones oder beim App-Wechsel.
 - Google oder OpenAI erhält Ihr Audio, Ihre Direkt-Threads und deren Nachrichten sowie die Titel, Ordner, Status, letzten Antworten und aktuellen Fehler Ihrer Unterhaltungen. Die App holt zuerst Ihre Zustimmung ein, und Ihr Konto kann belastet werden.
 

@@ -17,9 +17,10 @@ use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
+pub(super) use self::routes::Routes;
 use self::{
     lanes::{Lanes, ROUTING_BYTES},
-    routes::{Routes, lane},
+    routes::lane,
 };
 use super::upstream;
 use crate::{App, Shared, sessions::pruned};
@@ -181,7 +182,8 @@ pub async fn bridge(app: Shared, shutdown: CancellationToken) {
 }
 
 pub async fn bridge_with_boot(app: Shared, shutdown: CancellationToken, eager_opencode: bool) {
-    bridge_inner(app, shutdown, Arc::default(), eager_opencode).await;
+    let routes = app.events.routes.clone();
+    bridge_inner(app, shutdown, routes, eager_opencode).await;
 }
 
 #[cfg(test)]
@@ -349,6 +351,7 @@ async fn bridge_inner(app: Shared, shutdown: CancellationToken, routes: Arc<Rout
                 permissions.enqueue(&app, &endpoint, &lanes.failed, &event);
                 crate::direct::forms::observe(&app, &endpoint, &event);
                 crate::push::observe(&app, &endpoint, &event);
+                app.live_voice.observe_event(&event);
                 if kind == "server.connected" {
                     let source_key =
                         format!("{}\0{}\0{}\0{}", endpoint.url, endpoint.password, endpoint.pid, endpoint.version);

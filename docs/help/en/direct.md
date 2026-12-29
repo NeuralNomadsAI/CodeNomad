@@ -4,7 +4,7 @@ Direct is where agents write you short messages and questions, so you do not hav
 
 ## Read your threads {#threads}
 
-Open **Direct** from the top bar, or from its menu on a narrow screen. Each thread belongs to one conversation. **Needs reply** shows the threads where a question or a decision waits for you.
+Open **Direct** from the top bar, or from its menu on a narrow screen. On phones, Direct fills the screen so you can switch between threads without returning to the coding view. Each thread belongs to one conversation. Use the search field to filter by agent, title, project folder or latest message, and **Needs reply** shows how many threads wait for a question or a decision. Inside a thread, a badge beside **Back** counts unread messages in other threads, and the header button opens that thread's conversation.
 
 ## Start a thread {#start-thread}
 
@@ -48,7 +48,8 @@ The call needs **Gemini Live** or **OpenAI Realtime**, [set up in Voice](voice.m
 
 ### Details and limits {#voice-call-details}
 
-- The call ends after two minutes without speech. Starting another voice conversation ends it.
+- The call announces new Direct messages as well as when a followed conversation finishes, fails, or waits for a permission. It ends after two minutes without speech, paused while a tracked agent works up to 15 minutes without speech. Starting another voice conversation ends it.
+- The app keeps a short summary of the previous call in memory for up to 45 minutes on the same server (never saved to disk, cleared when you change server or close the app).
 - While CodeNomad is on screen, a call keeps the screen on (a browser may refuse). In the iPhone and iPad app, the call goes on when the screen locks. In the Android app, locking the phone or switching apps pauses the call.
 - Google or OpenAI receives your audio, your Direct threads and their messages, and your conversations' titles, folders, status, last replies and recent errors. The app asks you to agree first, and your account may be charged.
 

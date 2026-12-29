@@ -11,6 +11,10 @@ pub const LIVE_VOICE_PROVIDER_BYTES: usize = 256 * 1024;
 pub const LIVE_VOICE_OUTPUT_RATE: u32 = 24_000;
 pub const LIVE_VOICE_TRACKED_IDS: usize = 32;
 pub const LIVE_VOICE_IDLE_MS: u64 = 2 * 60_000;
+/// Ceiling without human speech while a tracked agent works.
+pub const LIVE_VOICE_WORK_IDLE_MS: u64 = 15 * 60_000;
+/// Maximum size of a client-supplied summary from a recent previous call.
+pub const LIVE_VOICE_MEMORY_BYTES: usize = 4 * 1024;
 /// What a resumed call may repeat of its transcript.
 const HISTORY_BYTES: usize = 16 * 1024;
 pub const LIVE_VOICE_ESTABLISH_MS: u64 = 10_000;
@@ -103,6 +107,7 @@ pub struct LiveVoiceContext {
     pub worktree: String,
     pub title: String,
     pub status: &'static str,
+    pub session_id: Option<String>,
 }
 
 impl LiveVoiceContext {
@@ -174,9 +179,11 @@ impl LiveVoiceTool {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LiveVoiceClientMessage {
     /// `history` is what was said before the connection was cut, when the call resumes.
+    /// `memory` is a bounded summary of a recent previous call in the same scope.
     Start {
         scope: LiveVoiceScope,
         history: Option<String>,
+        memory: Option<String>,
     },
     Audio {
         pcm: String,
@@ -333,19 +340,30 @@ fn read_start(mut obj: Map<String, Value>) -> Option<LiveVoiceClientMessage> {
         Some(Value::String(text)) if text.len() <= HISTORY_BYTES => Some(text),
         Some(_) => return None,
     };
+    let memory = match obj.remove("memory") {
+        None => None,
+        Some(Value::String(text)) if text.len() <= LIVE_VOICE_MEMORY_BYTES => {
+            (!js_trim(&text).is_empty()).then_some(text)
+        }
+        Some(_) => return None,
+    };
     if obj.contains_key("scope") {
         let open = match obj.remove("conversation") {
             None => None,
             Some(value) => Some(read_open_conversation(&value)?),
         };
         return (keys_match(&obj, &["type", "scope"]) && obj["scope"] == "direct")
-            .then_some(LiveVoiceClientMessage::Start { scope: LiveVoiceScope::Direct(open), history });
+            .then_some(LiveVoiceClientMessage::Start { scope: LiveVoiceScope::Direct(open), history, memory });
     }
     if !keys_match(&obj, &["type", "context"]) {
         return None;
     }
-    let ctx = obj.get("context")?.as_object()?;
-    if !keys_match(ctx, &["project", "branch", "worktree", "title", "status"]) {
+    let mut ctx = obj.get("context")?.as_object()?.clone();
+    let session_id = match ctx.remove("sessionId") {
+        None => None,
+        Some(value) => Some(valid_identifier(Some(&value))?.to_owned()),
+    };
+    if !keys_match(&ctx, &["project", "branch", "worktree", "title", "status"]) {
         return None;
     }
     let label =
@@ -364,8 +382,10 @@ fn read_start(mut obj: Map<String, Value>) -> Option<LiveVoiceClientMessage> {
             worktree: label("worktree")?,
             title: label("title")?,
             status,
+            session_id,
         }),
         history,
+        memory,
     })
 }
 

@@ -75,7 +75,7 @@ the consumer immediately. Compare event counts and wake counts separately.
 
 If the last lines seem frozen and the hidden count grows, [reveal more](../packages/rune-app/src/chat/document/text_window.rs).
 If the marker is already in the tree but outside the viewport, check
-[scroll ownership](SESSION_HISTORY_NAVIGATION.md#transcript-scroll-ownership).
+[scroll ownership](SESSION_HISTORY_UI.md#transcript-scroll-ownership).
 With **Hold long assistant replies** enabled, the [long reply test](../packages/rune-app/src/chat/reading/long_reply.rs)
 keeps the start in view until the reader scrolls. **Latest** resumes following.
 
@@ -194,7 +194,7 @@ The card can still show `running` with a fixed duration.
 and whether the header is visible inside the transcript and any nested pane.
 The shared clock schedules ticks only while a live timer is visible.
 
-For a background task, follow [the child's latest report](RUNE.md#matching-a-report-to-a-subagent-launch).
+For a background task, follow [the child's latest report](RUNE_MODULES.md#matching-a-report-to-a-subagent-launch).
 For a tool inside its steps, inspect the [child snapshot](../packages/rune-app/src/chat/tools/children/snapshot.rs)
 and the [child watcher](../packages/rune-app/src/chat/tools/children/watcher/reconcile.rs).
 
@@ -279,7 +279,7 @@ The [merge](../crates/codenomad-client/src/content/merge.rs) can extend an
 open prefix for a matching message. On timeout or a failed read the
 reader keeps the history page. Check the next end event and settled history.
 
-If the preview is visible but [paging still waits](SESSION_HISTORY_NAVIGATION.md#earlier-messages-are-missing-at-the-top),
+If the preview is visible but [paging still waits](SESSION_HISTORY_UI.md#earlier-messages-are-missing-at-the-top),
 check the second event. In the [preview expiry test](../packages/rune-app/src/chat/reader/tests/preview_and_bookmarks.rs),
 two successive previews expire back to `confirmed` and its original
 `can_older` value.
@@ -355,7 +355,7 @@ The [reader fixture](../crates/codenomad-client/src/recovery/reader/tests.rs)
 shows how a missing pending row can survive a refresh within page limits.
 The [retry schedule](../crates/codenomad-client/src/recovery/reader/reconcile.rs)
 bounds that tracking. For the visible result, follow
-[the launch and its card](RUNE.md#matching-a-report-to-a-subagent-launch).
+[the launch and its card](RUNE_MODULES.md#matching-a-report-to-a-subagent-launch).
 
 ## If the fragment never reached the reader
 

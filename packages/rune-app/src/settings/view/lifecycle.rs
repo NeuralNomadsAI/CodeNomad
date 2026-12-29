@@ -294,10 +294,7 @@ pub(in crate::settings) fn spec() -> AppSpec<Window> {
                     }
                     s.server_settings
                         .with_prefs(&mut prefs, |prefs| s.speech.poll(prefs, &wake, visible))
-                        .unwrap_or_else(|| {
-                            s.speech.close();
-                            false
-                        })
+                        .unwrap_or_else(|| s.speech.poll_without_server(&wake, visible))
                 });
                 let leave_servers = s.section == Section::Servers
                     && (!prefs.multi_backend() || s.host_support.servers_unsupported(&prefs));

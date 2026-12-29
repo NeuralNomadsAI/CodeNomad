@@ -4,7 +4,6 @@ pub(crate) use crate::session_snapshot::{Scope, Snapshot};
 use crate::{Message, State, history::Row};
 use std::collections::VecDeque;
 
-#[cfg(not(target_arch = "wasm32"))]
 mod disk;
 mod store;
 #[cfg(test)]
@@ -12,7 +11,6 @@ mod tests;
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 pub(crate) use disk::FILE;
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) use disk::{flush, poll};
 
 const MAX_DISK_SESSIONS: usize = 12;
@@ -96,7 +94,6 @@ pub(crate) struct Cache {
     entries: VecDeque<Entry>,
     max_sessions: Option<usize>,
     max_warm_bytes: usize,
-    #[cfg(not(target_arch = "wasm32"))]
     disk: disk::Disk,
     /// The position on screen, and when to record it.
     seen: Option<(String, crate::chat::reading::Bookmark, Option<f64>)>,
@@ -111,7 +108,6 @@ impl Default for Cache {
             entries: VecDeque::new(),
             max_sessions,
             max_warm_bytes,
-            #[cfg(not(target_arch = "wasm32"))]
             disk: disk::Disk::default(),
             seen: None,
             still_at: 0.0,
@@ -355,7 +351,6 @@ pub(super) fn invalidate_current(s: &mut State) {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn forget_saved(s: &mut State, erased: bool) {
     if erased {
         s.session_snapshots.clear_saved();

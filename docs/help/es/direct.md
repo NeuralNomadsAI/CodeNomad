@@ -4,7 +4,7 @@ En Directo los agentes te escriben mensajes cortos y preguntas, para que no teng
 
 ## Leer tus hilos {#threads}
 
-Abre **Directo** desde la barra superior, o desde su menú en una pantalla estrecha. Cada hilo pertenece a una conversación. **Requiere respuesta** muestra los hilos en los que te espera una pregunta o una decisión.
+Abre **Directo** desde la barra superior, o desde su menú en una pantalla estrecha. En teléfonos, Directo ocupa toda la pantalla para cambiar entre hilos sin volver a la vista de código. Cada hilo pertenece a una conversación. El campo de búsqueda filtra por agente, título, carpeta del proyecto o último mensaje, y **Requiere respuesta** muestra cuántos hilos esperan una pregunta o decisión. Dentro de un hilo, un contador junto a **Volver** indica los mensajes sin leer en otros hilos, y el botón del encabezado abre la conversación del hilo.
 
 ## Empezar un hilo {#start-thread}
 
@@ -48,7 +48,8 @@ La llamada necesita **Gemini Live** u **OpenAI Realtime**, [configurados en Voz]
 
 ### Detalles y límites {#voice-call-details}
 
-- La llamada termina tras dos minutos sin voz. Empezar otra conversación de voz la termina.
+- La llamada avisa de nuevos mensajes directos y de cuando una conversación seguida termina, falla o espera un permiso. Termina tras dos minutos sin voz (en pausa mientras un agente seguido trabaja, hasta 15 minutos sin voz). Empezar otra conversación de voz la termina.
+- La aplicación guarda en memoria un breve resumen de la llamada anterior hasta 45 minutos en el mismo servidor (nunca en disco; se borra al cambiar de servidor o cerrar la aplicación).
 - Mientras CodeNomad está en pantalla, una llamada la mantiene encendida (un navegador puede negarse). En la aplicación para iPhone y iPad, la llamada sigue con la pantalla bloqueada. En la aplicación de Android, bloquear el teléfono o cambiar de aplicación pausa la llamada.
 - Google u OpenAI reciben tu audio, tus hilos directos y sus mensajes, y los títulos, carpetas, estados, últimas respuestas y errores recientes de tus conversaciones. La aplicación te pide antes tu consentimiento, y puede que se te cobre en tu cuenta.
 

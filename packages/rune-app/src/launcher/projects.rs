@@ -11,8 +11,31 @@ impl Launcher {
             self.linked = Default::default();
             self.bump_sessions_revision();
             self.adopt_recovered_for = None;
+            self.moved_session = None;
+            self.move_destination = None;
         }
         self.project = project;
+    }
+
+    pub(super) fn moved_target(&self, s: &State) -> Option<crate::workspace::NotificationTarget> {
+        let ui = s.workspace.as_ref()?;
+        let host = self.connection.as_ref()?;
+        let id = self.moved_session.as_deref()?;
+        // The destination tab may not have listed the arriving conversation yet.
+        let backend = if let Some(dir) = &self.move_destination {
+            let target = crate::workspace::directory_backend(s, host, dir)?;
+            let project = self.project.as_ref()?;
+            if target.workspace == project.id
+                && !codenomad_client::same_server_path(&project.path, dir)
+            {
+                return None;
+            }
+            target
+        } else {
+            ui.open_session_tab_target(s, host, id)?.1
+        };
+        ui.workspace_notification_for(s, &backend, &backend.workspace, id)
+            .map(|(target, _, _)| target)
     }
 
     pub(crate) fn matches_saved_backend(&self, saved: &crate::workspace::Workspace) -> bool {

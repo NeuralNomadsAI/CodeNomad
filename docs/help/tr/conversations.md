@@ -5,9 +5,11 @@ Konuşma, bir ajandan bir şey istediğiniz ve çalışmasını takip ettiğiniz
 ## Konuşma başlatın veya yeniden açın {#navigate-conversations}
 
 - Yeni bir konuşma için **Yeni Oturum** seçeneğini seçin. Varsayılan ajanınız ve izinlerinizle başlar.
-- Bir konuşmayı yeniden açmak için **Oturumlar** altından seçin. Liste uzunsa **Oturum ara…** alanını kullanın.
+- Bir konuşmayı yeniden açmak için **Oturumlar** altından seçin. Liste uzunsa **Oturum ara…** alanını kullanın. Bir konuşmaya döndüğünüzde okumaya kaldığınız yerden devam edersiniz.
 
 Bu klasörde bir görevin başlattığı veya başka bir cihazdan başlattığınız konuşmalar listede otomatik olarak görünür. Göremediğiniz bir konuşma başka bir klasöre veya worktree'ye ait olabilir ya da [arşivlenmiş](#archive) olabilir.
+
+**Önceki durumu geri yükle** açıkken masaüstü ve mobil uygulamalar konuşmayı kaldığınız yerden açar. O mesaj artık yoksa son mesajları görürsünüz.
 
 ## Yazın ve ekleyin {#drafts-attachments}
 

@@ -148,7 +148,8 @@ fn a_renewed_connection_keeps_the_answer_and_waits_for_the_thread() {
     rt.update(|s, _| {
         let direct = &mut s.shell.direct;
         direct.forms.sending_for_test("form_1", "dth_form", rx);
-        direct.renew_backend(None);
+        let backend = direct.bound.clone();
+        direct.renew_backend(backend);
     });
     settle(&mut rt);
     assert!(!rt.state.shell.direct.forms.is_sending("form_1"));

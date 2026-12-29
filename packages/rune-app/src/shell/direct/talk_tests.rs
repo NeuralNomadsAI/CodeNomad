@@ -532,7 +532,10 @@ fn the_call_and_the_thread_voice_never_run_together() {
             LiveVoiceEngine::GeminiLive,
             LiveVoiceSocket::from_test_channels(incoming, outgoing),
             audio,
-            LiveVoiceClientMessage::StartDirect { conversation: None },
+            LiveVoiceClientMessage::StartDirect {
+                conversation: None,
+                memory: None,
+            },
         );
     });
     click(&mut rt, "direct-talk");

@@ -332,6 +332,17 @@ pub(super) fn apply(s: &mut State, result: Result<Reply>, ctx: ReplyContext, tx:
         }
         Ok(Reply::Selected(_occurrence, missing, selection, dismiss)) => {
             let selection_blocked = blocked;
+            // A manual reload can prove a move before the stream reports it.
+            let moved = selected.as_ref().filter(|id| {
+                selection.is_none() && missing.iter().any(|(m, deleted)| m == *id && !deleted)
+            });
+            if let Some(id) = moved
+                && (stale_connection || s.composer.pending() || s.status_permissions.writing())
+            {
+                l.rebind_after_send = Some(id.clone());
+                tx.instant();
+                return true;
+            }
             let unavailable_ids: Vec<String> = missing.iter().map(|(id, _)| id.clone()).collect();
             l.sessions.retain(|row| !unavailable_ids.contains(&row.id));
             l.linked
@@ -371,7 +382,7 @@ pub(super) fn apply(s: &mut State, result: Result<Reply>, ctx: ReplyContext, tx:
                 }
             }
             if let Some(id) = selected.as_deref().filter(|id| {
-                (s.phase == Phase::Failed || sel.rebinding_failed)
+                (s.phase == Phase::Failed || sel.rebinding_failed || moved.is_some())
                     && unavailable_ids.iter().any(|m| m == id)
             }) {
                 let is_deleted = missing.iter().any(|(m, deleted)| m == id && *deleted);

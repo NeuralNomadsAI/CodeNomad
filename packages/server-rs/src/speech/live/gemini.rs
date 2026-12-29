@@ -33,6 +33,7 @@ impl VoiceProviderProtocol {
                     "responseModalities": ["AUDIO"],
                     "speechConfig": { "voiceConfig": { "prebuiltVoiceConfig": { "voiceName": voice_name } } },
                 },
+                // Keep Gemini's default VAD: its prefixPaddingMs delays barge-in and can drop short words.
                 "realtimeInputConfig": { "activityHandling": "START_OF_ACTIVITY_INTERRUPTS" },
                 "inputAudioTranscription": {},
                 "outputAudioTranscription": {},
@@ -209,7 +210,7 @@ impl VoiceProviderProtocol {
             interim_user.and_then(|u| transcript_text(u.get("text"))).is_some_and(|t| !js_trim(t).is_empty());
         if matches!(activity, Some("ACTIVITY_START" | "ACTIVITY_END")) || user_has_text || interim_has_text {
             self.floor = Floor::Awaited;
-            actions.push(ProtocolAction::SpeechActivity);
+            actions.push(ProtocolAction::SpeechActivity { human: true });
         }
         if activity == Some("ACTIVITY_START") {
             self.user_speaking = true;

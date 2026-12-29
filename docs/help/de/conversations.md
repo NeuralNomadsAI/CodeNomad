@@ -5,9 +5,11 @@ In einer Unterhaltung bitten Sie einen Agenten um etwas und verfolgen seine Arbe
 ## Eine Unterhaltung starten oder wieder öffnen {#navigate-conversations}
 
 - Um eine zu starten, wählen Sie **Neue Sitzung**. Sie beginnt mit Ihrem Standard-Agenten und Ihren Standard-Berechtigungen.
-- Um eine wieder zu öffnen, wählen Sie sie unter **Sitzungen**. Ist die Liste lang, verwenden Sie **Sitzungen suchen...**.
+- Um eine wieder zu öffnen, wählen Sie sie unter **Sitzungen**. Ist die Liste lang, verwenden Sie **Sitzungen suchen...**. Beim Zurückwechseln lesen Sie an derselben Stelle weiter.
 
 Unterhaltungen, die eine Mission oder ein anderes Gerät in diesem Ordner startet, erscheinen automatisch in der Liste. Eine fehlende Unterhaltung gehört vielleicht zu einem anderen Ordner oder Worktree oder ist [archiviert](#archive).
+
+Ist **Vorherigen Zustand wiederherstellen** aktiviert, öffnet die App auf dem Computer und auf Mobilgeräten die Unterhaltung an der gespeicherten Leseposition. Fehlt die Nachricht, sehen Sie die neuesten Nachrichten.
 
 ## Schreiben und anhängen {#drafts-attachments}
 

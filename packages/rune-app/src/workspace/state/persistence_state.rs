@@ -255,7 +255,6 @@ impl Ui {
         self.persistence.restore_enabled
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn transcript_cache_store(&self) -> Option<&crate::platform::storage::Store> {
         self.persistence
             .store
@@ -267,7 +266,6 @@ impl Ui {
         !self.persistence.mutating
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn forget_transcript_cache(&mut self) {
         for cache in self
             .entries
