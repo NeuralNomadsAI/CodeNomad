@@ -1,8 +1,6 @@
 //! Sending a thread's reply: the field's text and files, a choice, or a failed message again.
 
-use super::{
-    InFlightSend, PendingDraftRetry, View, active_backend, files, latest_unanswered_agent_message,
-};
+use super::{InFlightSend, PendingDraftRetry, View, files, latest_unanswered_agent_message};
 use crate::{State, composer::draft::Attachment, platform};
 use codenomad_client::{
     bounded,
@@ -181,7 +179,7 @@ pub(super) fn dispatch_reply(
     choice_key: Option<(String, String, String)>,
     tx: &mut Tx,
 ) {
-    let Some(backend) = active_backend(s) else {
+    let Some(backend) = super::bound_active_backend(s) else {
         s.shell.direct.send_error = Some((thread_id, "direct.error.send"));
         tx.instant();
         return;

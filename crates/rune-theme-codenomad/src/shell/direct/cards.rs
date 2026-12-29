@@ -65,6 +65,10 @@ pub fn filter_bar<S: 'static>(
     }
 }
 
+pub fn inbox_toolbar(filter: El, search: Option<El>) -> El {
+    col().full_width().child(filter).children(search)
+}
+
 pub struct ThreadRow<'a> {
     pub id: &'a str,
     pub title: &'a str,
@@ -307,12 +311,15 @@ pub fn talk_button<S: 'static>(
     on: bool,
     invoke: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
-    IconButton::toggle(&composer::icons::MIC, label, on)
+    let mut btn = IconButton::toggle(&composer::icons::MIC, label, on)
         .profile(IconButtonProfile::Compact)
         .key("direct-talk")
         .help(label)
-        .on_press_tx(invoke)
-        .build()
+        .on_press_tx(invoke);
+    if layout::touch_controls() {
+        btn = btn.size(super::control_size());
+    }
+    btn.build()
 }
 
 /// Picks files for the reply.
@@ -321,13 +328,16 @@ pub fn attach_button<S: 'static>(
     disabled: bool,
     invoke: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
-    IconButton::action(&composer::icons::PAPERCLIP, label)
+    let mut btn = IconButton::action(&composer::icons::PAPERCLIP, label)
         .profile(IconButtonProfile::Compact)
         .key("direct-attach")
         .help(label)
         .disabled(disabled)
-        .on_press_tx(invoke)
-        .build()
+        .on_press_tx(invoke);
+    if layout::touch_controls() {
+        btn = btn.size(super::control_size());
+    }
+    btn.build()
 }
 
 /// The prompt fills the footer edge to edge, its buttons beside its last line.
@@ -354,15 +364,18 @@ pub fn reply_footer<S: 'static>(
         Length::Control
     });
 
-    let send_btn = IconButton::action(&shell_icons::FORWARD, send_label)
+    let mut send_btn = IconButton::action(&shell_icons::FORWARD, send_label)
         .profile(IconButtonProfile::Compact)
         .key(REPLY_SEND_KEY)
         .help(send_label)
         .mirror_in_rtl(true)
         .disabled(send_disabled)
         .activate_on_space(true)
-        .on_press_tx(on_send)
-        .build();
+        .on_press_tx(on_send);
+    if layout::touch_controls() {
+        send_btn = send_btn.size(super::control_size());
+    }
+    let send_btn = send_btn.build();
 
     let mut actions = row().h(height.px()).center_y().gap(xs).pr(xs);
     actions = actions.children(attach).children(talk);

@@ -126,8 +126,12 @@ pub(super) fn render_native_window(s: &State, reduced_motion: bool) -> El {
     let (content, on_escape) = match &s.shell.direct.view {
         View::Inbox => {
             s.shell.direct.rendered_last_message.borrow_mut().take();
-            let toolbar = Some(build_filter_toolbar(s, &scope));
+            let toolbar = Some(build_inbox_toolbar(s, &scope));
             let items = build_inbox_items(s, &scope);
+            let on_escape = (!s.shell.direct.query.text.is_empty()).then(|| {
+                Box::new(screen::action_tx(&scope, inbox_escape))
+                    as Box<dyn Fn(&mut State, &mut Tx)>
+            });
             (
                 theme::single_column_body(
                     call::strip(s, &scope),
@@ -137,7 +141,7 @@ pub(super) fn render_native_window(s: &State, reduced_motion: bool) -> El {
                     None,
                     false,
                 ),
-                None,
+                on_escape,
             )
         }
         View::Thread(thread_id) => {
@@ -151,6 +155,8 @@ pub(super) fn render_native_window(s: &State, reduced_motion: bool) -> El {
                 header_info.agent_label,
                 header_info.title_is_agent,
                 back,
+                other_unread_badge(s, thread_id),
+                open_conversation_action(s, thread_id, &scope),
             ));
             (
                 theme::single_column_body(
@@ -211,12 +217,84 @@ fn on_resize(
     }
 }
 
-fn build_filter_toolbar(s: &State, scope: &std::rc::Rc<()>) -> El {
+fn inbox_escape(s: &mut State, tx: &mut Tx) {
+    if !s.shell.direct.query.text.is_empty() {
+        s.shell.direct.query = rune::TextEdit::new("");
+        tx.instant();
+    }
+}
+
+fn build_search_bar(s: &State, scope: &std::rc::Rc<()>) -> Option<El> {
+    if s.shell.direct.threads.is_empty() && s.shell.direct.query.text.is_empty() {
+        return None;
+    }
+    use rune_theme_codenomad::{
+        layout,
+        search_field::{FieldSize, SearchBorder, SearchField},
+    };
+    let edit_scope = scope.clone();
+    let key_scope = scope.clone();
+    Some(
+        SearchField::row(
+            layout::hinted_field(&s.shell.direct.query, t("direct.search.placeholder"))
+                .label(t("direct.search.label"))
+                .input_mode(rune::InputMode::Search)
+                .autofill(rune::Autofill::Off)
+                .on_edit(move |s: &mut State| {
+                    if s.current_scope(&edit_scope) {
+                        &mut s.shell.direct.query
+                    } else {
+                        &mut s.rejected_edit
+                    }
+                })
+                .on_key(move |s: &mut State, event, tx| {
+                    if event.key == rune::Key::Escape
+                        && event.mods == rune::Mods::default()
+                        && s.current_scope(&key_scope)
+                        && !s.shell.direct.query.text.is_empty()
+                    {
+                        if !tx.key_repeat() {
+                            s.shell.direct.query = rune::TextEdit::new("");
+                            tx.focus("direct-inbox-search", tx.focus_visible());
+                        }
+                        return true;
+                    }
+                    false
+                }),
+            "direct-inbox-search",
+        )
+        .field_size(FieldSize::Compact)
+        .clear_button(
+            !s.shell.direct.query.text.is_empty(),
+            t("sessionList.status.clear"),
+            screen::action_tx(scope, |s, tx| {
+                s.shell.direct.query = rune::TextEdit::new("");
+                tx.focus("direct-inbox-search", tx.focus_visible());
+            }),
+        )
+        .bottom_border(SearchBorder::Row)
+        .build(),
+    )
+}
+
+fn build_inbox_toolbar(s: &State, scope: &std::rc::Rc<()>) -> El {
+    let waiting = s
+        .shell
+        .direct
+        .threads
+        .iter()
+        .filter(|t| t.needs_reply)
+        .count();
+    let needs_reply_label = if waiting > 0 {
+        t("direct.filter.needsReplyCount").replace("{count}", &waiting.to_string())
+    } else {
+        t("direct.filter.needsReply").to_owned()
+    };
     let labels = [
         (theme::Filter::All, t("direct.filter.all")),
-        (theme::Filter::NeedsReply, t("direct.filter.needsReply")),
+        (theme::Filter::NeedsReply, needs_reply_label.as_str()),
     ];
-    theme::filter_bar(
+    let filter = theme::filter_bar(
         t("direct.filter.label"),
         s.shell.direct.filter,
         labels,
@@ -230,7 +308,104 @@ fn build_filter_toolbar(s: &State, scope: &std::rc::Rc<()>) -> El {
                 }
             }
         },
-    )
+    );
+    theme::inbox_toolbar(filter, build_search_bar(s, scope))
+}
+
+fn directory_basename(directory: &str) -> &str {
+    directory
+        .rsplit(['/', '\\'])
+        .find(|part| !part.is_empty())
+        .unwrap_or("")
+}
+
+fn matches_query(item: &codenomad_client::direct::DirectThreadSummary, raw: &str) -> bool {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return true;
+    }
+    let title = item.title.to_lowercase();
+    let label = item
+        .label
+        .as_deref()
+        .map(str::to_lowercase)
+        .unwrap_or_default();
+    let folder = directory_basename(&item.target.directory).to_lowercase();
+    let preview = item
+        .last_message
+        .as_ref()
+        .map(|m| m.readable_text().to_lowercase())
+        .unwrap_or_default();
+    trimmed.split_whitespace().all(|term| {
+        let needle = term.to_lowercase();
+        title.contains(&needle)
+            || label.contains(&needle)
+            || folder.contains(&needle)
+            || preview.contains(&needle)
+    })
+}
+
+fn other_unread_badge(s: &State, thread_id: &str) -> Option<(String, String)> {
+    let other_unread: usize = s
+        .shell
+        .direct
+        .threads
+        .iter()
+        .filter(|t| t.id != thread_id)
+        .map(|t| t.unread_count as usize)
+        .sum();
+    crate::shell::tab_strip_menu::unread_badge(other_unread, "direct.unread")
+}
+
+fn open_thread_conversation(s: &mut State, thread_id: &str, tx: &mut Tx) {
+    let target = s
+        .shell
+        .direct
+        .details
+        .get(thread_id)
+        .map(|t| t.target.clone())
+        .or_else(|| {
+            s.shell
+                .direct
+                .threads
+                .iter()
+                .find(|t| t.id == thread_id)
+                .map(|t| t.target.clone())
+        });
+    let Some(target) = target.filter(|t| !t.directory.is_empty() && !t.session_id.is_empty())
+    else {
+        return;
+    };
+    close(s, tx);
+    super::push_conversation::start(s, target.directory, target.session_id, None);
+}
+
+fn open_conversation_action(s: &State, thread_id: &str, scope: &std::rc::Rc<()>) -> Option<El> {
+    let has_target = s
+        .shell
+        .direct
+        .details
+        .get(thread_id)
+        .map(|t| &t.target)
+        .or_else(|| {
+            s.shell
+                .direct
+                .threads
+                .iter()
+                .find(|t| t.id == thread_id)
+                .map(|t| &t.target)
+        })
+        .is_some_and(|target| !target.directory.is_empty() && !target.session_id.is_empty());
+    if !has_target {
+        return None;
+    }
+    let tid = thread_id.to_owned();
+    Some(theme::open_conversation_button(
+        t("direct.openConversation"),
+        screen::action_tx(scope, move |s, tx| {
+            open_thread_conversation(s, &tid, tx);
+        }),
+    ))
 }
 
 fn build_inbox_items(s: &State, scope: &std::rc::Rc<()>) -> Vec<El> {
@@ -243,6 +418,7 @@ fn build_inbox_items(s: &State, scope: &std::rc::Rc<()>) -> Vec<El> {
             theme::Filter::All => true,
             theme::Filter::NeedsReply => item.needs_reply,
         })
+        .filter(|item| matches_query(item, &s.shell.direct.query.text))
         .collect();
 
     if s.shell.direct.is_loading_list() && filtered.is_empty() {
@@ -261,11 +437,14 @@ fn build_inbox_items(s: &State, scope: &std::rc::Rc<()>) -> Vec<El> {
             )),
         )]
     } else if filtered.is_empty() {
-        let key = if s.shell.direct.filter == theme::Filter::NeedsReply {
-            "direct.empty.needsReply"
-        } else {
-            "direct.empty"
-        };
+        let key =
+            if !s.shell.direct.query.text.trim().is_empty() && !s.shell.direct.threads.is_empty() {
+                "direct.empty.search"
+            } else if s.shell.direct.filter == theme::Filter::NeedsReply {
+                "direct.empty.needsReply"
+            } else {
+                "direct.empty"
+            };
         vec![theme::status_state::<State>(
             "direct-inbox-empty",
             t(key),
@@ -464,8 +643,11 @@ fn render_inbox_overlay(s: &State, scope: &std::rc::Rc<()>, rtl: bool, output: &
     s.shell.direct.rendered_last_message.borrow_mut().take();
     let unread_chip =
         crate::shell::tab_strip_menu::exact_unread_badge(unread_count(s), "direct.unread");
-    let toolbar = Some(build_filter_toolbar(s, scope));
+    let toolbar = Some(build_inbox_toolbar(s, scope));
     let body_items = build_inbox_items(s, scope);
+    let on_escape = (!s.shell.direct.query.text.is_empty()).then(|| {
+        Box::new(screen::action_tx(scope, inbox_escape)) as Box<dyn Fn(&mut State, &mut Tx)>
+    });
 
     output.push(theme::panel(
         theme::PanelChrome {
@@ -474,6 +656,8 @@ fn render_inbox_overlay(s: &State, scope: &std::rc::Rc<()>, rtl: bool, output: &
             title_is_agent: false,
             unread_badge: unread_chip,
             back_control: None,
+            back_unread_badge: None,
+            trailing_action: None,
             close_control: close_button(CloseKind::Window, t("direct.close"), close)
                 .key(theme::CLOSE_KEY),
             toolbar,
@@ -489,7 +673,7 @@ fn render_inbox_overlay(s: &State, scope: &std::rc::Rc<()>, rtl: bool, output: &
         on_drag(scope),
         on_resize(scope),
         close,
-        None,
+        on_escape,
     ));
 }
 
@@ -513,6 +697,8 @@ fn render_thread_overlay(
             title_is_agent: header_info.title_is_agent,
             unread_badge: None,
             back_control: back,
+            back_unread_badge: other_unread_badge(s, thread_id),
+            trailing_action: open_conversation_action(s, thread_id, scope),
             close_control: close_button(CloseKind::Window, t("direct.close"), close)
                 .key(theme::CLOSE_KEY),
             toolbar: None,

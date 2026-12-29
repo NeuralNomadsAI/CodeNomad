@@ -4,7 +4,7 @@ Direct is where agents write you short messages and questions, so you do not hav
 
 ## Read your threads {#threads}
 
-Open **Direct** from the top bar, or from its menu on a narrow screen. Each thread belongs to one conversation. **Needs reply** shows the threads where a question or a decision waits for you.
+Open **Direct** from the top bar, or from its menu on a narrow screen. On phones, Direct fills the screen so you can switch between threads without returning to the coding view. Each thread belongs to one conversation. Use the search field to filter by agent, title, project folder or latest message, and **Needs reply** shows how many threads wait for a question or a decision. Inside a thread, a badge beside **Back** counts unread messages in other threads, and the header button opens that thread's conversation.
 
 ## Start a thread {#start-thread}
 

@@ -187,7 +187,7 @@ fn toggle(s: &mut State, tx: &mut Tx) {
         return;
     };
     let thread = thread.clone();
-    let Some(backend) = active_backend(s) else {
+    let Some(backend) = super::bound_active_backend(s) else {
         return;
     };
     // The button stays while a device is missing: the press asks again.
@@ -273,7 +273,7 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     let send = !talk.words.is_empty()
         && !talk.hearing()
         && !s.shell.direct.is_sending(&talk.thread)
-        && active_backend(s).is_some();
+        && super::bound_active_backend(s).is_some();
     let words = send.then(|| (talk.thread.clone(), std::mem::take(&mut talk.words)));
     let error = talk.error.take().map(|key| (talk.thread.clone(), key));
     s.shell.direct.talk = Some(talk);

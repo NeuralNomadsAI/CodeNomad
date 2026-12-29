@@ -1,5 +1,5 @@
 //! Question forms answered inside a Direct thread.
-use super::{View, active_backend};
+use super::View;
 use crate::{
     State,
     agent_api::{Form, FormKind, FormOwner},
@@ -57,6 +57,11 @@ impl Forms {
 
     pub(crate) fn is_sending(&self, form: &str) -> bool {
         self.sending.contains_key(form)
+    }
+
+    #[cfg(test)]
+    pub(super) fn is_failed(&self, form: &str) -> bool {
+        self.failed.contains(form)
     }
 
     #[cfg(test)]
@@ -158,7 +163,7 @@ fn submit(s: &mut State, thread: &str, id: &str, dismiss: bool, tx: &mut Tx) {
         .push((thread.to_owned(), id.to_owned(), answer.clone()));
     forms.failed.remove(id);
     tx.instant();
-    let Some(backend) = active_backend(s) else {
+    let Some(backend) = super::bound_active_backend(s) else {
         s.shell.direct.forms.failed.insert(id.to_owned());
         return;
     };

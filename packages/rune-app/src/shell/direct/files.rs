@@ -1,7 +1,7 @@
 //! Files of a thread's reply field: pasted, dropped or picked, under the composer's limits. They
 //! stay with their thread like its text draft, and with a sent reply until it is delivered.
 
-use super::{View, active_backend};
+use super::View;
 use crate::{
     State,
     composer::{
@@ -42,6 +42,16 @@ pub(super) struct Files {
 }
 
 impl Files {
+    pub(super) fn restore_fields(&mut self, kept: HashMap<String, Draft>) {
+        self.fields.extend(kept);
+    }
+
+    pub(super) fn take_fields(&mut self) -> HashMap<String, Draft> {
+        let mut fields = std::mem::take(&mut self.fields);
+        fields.retain(|_, draft| !draft.attachments.is_empty());
+        fields
+    }
+
     pub(super) fn field(&self, thread: &str) -> &[Attachment] {
         self.fields
             .get(thread)
@@ -179,7 +189,8 @@ pub(super) fn prompt_file(part: &Attachment) -> Option<prompt::File> {
 
 /// Whether the server takes files in a reply.
 pub(super) fn supported(s: &State) -> bool {
-    active_backend(s).is_some_and(|backend| backend.client.supports(direct::ATTACHMENTS_CAPABILITY))
+    super::bound_active_backend(s)
+        .is_some_and(|backend| backend.client.supports(direct::ATTACHMENTS_CAPABILITY))
 }
 
 fn open_thread_id(s: &State) -> Option<String> {
@@ -251,6 +262,9 @@ pub(super) fn drop_handles(s: &mut State, files: &[rune::file_dialog::FileHandle
 
 /// Opens the device's file picker for the open thread.
 fn choose(s: &mut State, tx: &mut Tx) {
+    if super::bound_active_backend(s).is_none() {
+        return;
+    }
     let Some(thread) = open_thread_id(s) else {
         return;
     };
@@ -342,7 +356,9 @@ pub(super) fn chips(s: &State, thread: &str, scope: &Rc<()>) -> Option<El> {
             t("sessionView.attachments.removeAriaLabel"),
             screen::action_tx(scope, move |s: &mut State, tx| {
                 s.shell.direct.files.remove(&thread, index, &captured);
-                tx.focus(theme::REPLY_INPUT_KEY, false);
+                if tx.focus_visible() {
+                    tx.focus(theme::REPLY_INPUT_KEY, true);
+                }
             }),
         )
         .key(format!("direct-remove-{index}"));

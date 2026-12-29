@@ -4,7 +4,7 @@ Doğrudan, ajanların size kısa mesajlar ve sorular yazdığı yerdir; böylece
 
 ## Konularınızı okuyun {#threads}
 
-**Doğrudan** bölümünü üst çubuktan, dar ekranda ise çubuğun menüsünden açın. Her konu tek bir konuşmaya aittir. **Yanıt gerekli**, bir sorunun veya kararın sizi beklediği konuları gösterir.
+**Doğrudan** bölümünü üst çubuktan, dar ekranda ise çubuğun menüsünden açın. Telefonda Doğrudan tüm ekranı kaplar; böylece geliştirme görünümüne dönmeden konular arasında geçiş yapabilirsiniz. Her konu tek bir konuşmaya aittir. Arama alanı aracıya, başlığa, proje klasörüne veya son mesaja göre filtreler ve **Yanıt gerekli** bir soru ya da karar bekleyen konu sayısını gösterir. Bir konunun içinde **Geri** yanındaki rozet diğer konulardaki okunmamış mesaj sayısını gösterir ve üst çubuktaki düğme konunun konuşmasını açar.
 
 ## Konu başlatın {#start-thread}
 
