@@ -361,6 +361,12 @@ fn edit_drifted_header_resave_and_stale_conflicts_preserve_user_edits() {
         );
         assert_eq!(patch1.body["expectedCoordinator"]["model"]["id"], "manual");
         patch1.reply(409, json!({ "code": "profiles-stale" })).await;
+        poll_until(&mut panel, |p| {
+            !p.one_time.busy
+                && p.one_time.prefs_loading
+                && p.one_time.error == Some("missions.control.profiles.staleDefaults")
+        })
+        .await;
         let prefs_reload = http.accept().await;
         assert!(
             prefs_reload
@@ -391,6 +397,10 @@ fn edit_drifted_header_resave_and_stale_conflicts_preserve_user_edits() {
         patch2
             .reply(409, json!({ "code": "session-selection-stale" }))
             .await;
+        poll_until(&mut panel, |p| {
+            !p.one_time.busy && p.one_time.error == Some("missions.control.profiles.staleSession")
+        })
+        .await;
         let session_reload = http.accept().await;
         assert!(
             session_reload
@@ -404,7 +414,17 @@ fn edit_drifted_header_resave_and_stale_conflicts_preserve_user_edits() {
             )
             .await;
         poll_until(&mut panel, |p| {
-            !p.one_time.busy && p.one_time.error == Some("missions.control.profiles.staleSession")
+            !p.one_time.busy
+                && p.one_time.error == Some("missions.control.profiles.staleSession")
+                && matches!(
+                    &p.one_time.mode,
+                    Some(Mode::Edit(d))
+                        if d.live_coordinator
+                            .as_ref()
+                            .and_then(|c| c.model.as_ref())
+                            .map(|m| m.id.as_str())
+                            == Some("beta")
+                )
         })
         .await;
         assert_eq!(
