@@ -103,7 +103,7 @@ fn phone_portrait_and_landscape_fill_screen_and_reflow_for_keyboard() {
     assert_full_screen(&rt, (390.0, 844.0));
 
     // Simulate soft keyboard shrinking the viewport height.
-    rt.resize((390.0, 360.0));
+    rt.set_viewport((390.0, 360.0), 1.0);
     settle(&mut rt);
     assert_full_screen(&rt, (390.0, 360.0));
     let footer = rect_of(&rt, "direct-reply-footer");
