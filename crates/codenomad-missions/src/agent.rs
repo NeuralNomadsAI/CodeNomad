@@ -400,55 +400,55 @@ pub fn tools() -> Value {
     json!([
         {
             "name": "read",
-            "description": "Read the Mission you coordinate: objective, notes, and each step of the plan with its state and latest attempt. Pass a step to read all its attempts in this pass.",
-            "inputSchema": { "type": "object", "properties": { "step": text("Key of one step") } }
+            "description": "Read this Mission (objective, notes, plan, latest attempts); pass step for all its attempts.",
+            "inputSchema": { "type": "object", "properties": { "step": text("Step key") } }
         },
         {
             "name": "plan",
-            "description": "Change the plan: add steps, change the given fields of existing ones, retire steps. All changes apply together or not at all. When work loops, such as fix then review, add new steps for each round with the same stage and the next round number.",
+            "description": "Atomically add, update, or retire steps. Loops add new steps with same stage and next round.",
             "inputSchema": { "type": "object", "properties": {
                 "set": { "type": "array", "items": { "type": "object", "required": ["key"], "properties": {
-                    "key": text("Short stable name. A retired key cannot be used again."),
-                    "title": text("Required for a new step"),
-                    "role": text("Who does it. A new step needs a role, or a playbook"),
-                    "brief": text("What to do and what result is expected. Required for a new step"),
-                    "playbook": { "type": "string", "enum": ids(), "description": "Makes the step a sub-Mission with this playbook and its own coordinator" },
-                    "profiles": { "type": "object", "description": "Agents and models of a sub-Mission, when they differ from yours: { coordinator, roles: { <role>: … } }, each { agent, model: { providerID, id, variant } }" },
-                    "blocked_by": list("Keys of the steps that must succeed first"),
-                    "stage": text("Part of the work this step belongs to, such as review"),
-                    "round": { "type": "integer", "minimum": 1, "description": "Which time around the loop, from 1" }
+                    "key": text("Stable step key (retired keys cannot be reused)"),
+                    "title": text("New step title"),
+                    "role": text("Role (or set playbook)"),
+                    "brief": text("Scope and expected result"),
+                    "playbook": { "type": "string", "enum": ids(), "description": "Run step as sub-Mission" },
+                    "profiles": { "type": "object", "description": "Sub-Mission overrides: { coordinator, roles: { <role>: { agent, model: { providerID, id, variant } } } }" },
+                    "blocked_by": list("Prerequisite step keys"),
+                    "stage": text("Loop stage name"),
+                    "round": { "type": "integer", "minimum": 1, "description": "Loop round (>=1)" }
                 } } },
-                "retire": list("Keys of steps that will not be done")
+                "retire": list("Step keys to drop")
             } }
         },
         {
             "name": "start",
-            "description": "Record that work on a step starts, before it does. Returns the assignment to give its subagent, or launches its sub-Mission. Call it again with session once the subagent has a conversation: the attempt stays the same.",
+            "description": "Start a step (returns assignment or launches sub-Mission). Call again with session once created.",
             "inputSchema": { "type": "object", "required": ["step"], "properties": {
-                "step": text("Key of the step"),
-                "session": text("Conversation of the subagent that does it"),
-                "effect": text("Stable name of an action outside this machine that must not happen twice, such as a delivery")
+                "step": text("Step key"),
+                "session": text("Subagent session ID"),
+                "effect": text("Idempotent name for external action")
             } }
         },
         {
             "name": "report",
-            "description": "Record how the started attempt at a step ended. A sub-Mission records its own result: report its step only to give it up, as cancelled, which stops it.",
+            "description": "Record a step attempt outcome. Sub-Missions self-report (use cancelled only to stop one).",
             "inputSchema": { "type": "object", "required": ["step", "state", "summary"], "properties": {
-                "step": text("Key of the step"),
+                "step": text("Step key"),
                 "state": { "type": "string", "enum": ["succeeded", "failed", "cancelled", "unconfirmed"],
-                    "description": "Whether the work was done, whatever it concluded. unconfirmed: an outside action may have happened; check it, then report again." },
-                "verdict": text("What it concluded, such as pass or changes-required"),
-                "summary": text("Result in a few sentences"),
-                "evidence": list("Proof: commands and their result, links, files"),
-                "artifact": { "description": "The structured deliverable, when the role defines one" }
+                    "description": "Work completion (unconfirmed: verify external action then re-report)" },
+                "verdict": text("Conclusion, e.g. pass | changes-required"),
+                "summary": text("Short outcome"),
+                "evidence": list("Commands, outputs, links, files"),
+                "artifact": { "description": "Role deliverable JSON" }
             } }
         },
         {
             "name": "finish",
-            "description": "End the Mission. completed requires a final result for every step; failed names what is missing.",
+            "description": "End the Mission (completed needs all steps settled; failed names what is missing).",
             "inputSchema": { "type": "object", "required": ["outcome", "summary"], "properties": {
                 "outcome": { "type": "string", "enum": ["completed", "failed"] },
-                "summary": text("What the user should know")
+                "summary": text("Final user summary")
             } }
         }
     ])

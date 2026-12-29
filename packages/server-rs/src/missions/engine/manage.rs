@@ -135,30 +135,29 @@ pub(super) fn all_tools() -> Value {
     let mut tools = tools();
     let step = &tools[1]["inputSchema"]["properties"]["set"]["items"]["properties"];
     let (playbook, mut profiles) = (step["playbook"]["enum"].clone(), step["profiles"].clone());
-    profiles["description"] = json!(
-        "Agents and models: { coordinator, roles: { <role>: … } }, each { agent, model: { providerID, id, variant } }"
-    );
+    profiles["description"] =
+        json!("{ coordinator, roles: { <role>: { agent, model: { providerID, id, variant } } } }");
     let calendar = json!({
         "type": "array",
         "items": { "type": "object", "required": ["name", "kind", "trigger"], "properties": {
-            "id": text("Keep it to change an existing rule"),
-            "name": text("What it is for"),
-            "kind": { "type": "string", "enum": ["mission", "prompt"], "description": "mission does the objective again; prompt adds its own request to it" },
-            "prompt": text("The request, for prompt"),
+            "id": text("Existing rule ID"),
+            "name": text("Rule purpose"),
+            "kind": { "type": "string", "enum": ["mission", "prompt"], "description": "mission repeats objective; prompt adds prompt" },
+            "prompt": text("Request (for kind=prompt)"),
             "enabled": { "type": "boolean" },
-            "trigger": { "type": "object", "description": "{ type: \"cron\", cron: \"0 4 * * *\", tz: \"Europe/Paris\" }, { type: \"every\", every: \"2 hours\" } or { type: \"at\", at: \"2027-01-31T09:00\", tz } once" },
-            "conditions": { "type": "array", "items": { "type": "object" }, "description": "Launch only when one of these changed since the last look: { kind: \"files-changed\", paths }, { kind: \"branch-commits\", ref }, { kind: \"remote-branch-commits\", provider, host, repository, ref }, { kind: \"repository-activity\", provider, host, repository, event: issue-created | pull-request-opened | pull-request-merged, or activity: issues | pull-requests | releases | all, author }, { kind: \"github-issue\" | \"github-pull-request\" | \"github-security-alert\" | \"github-notification\", repository }. provider is github, gitlab or gitea" }
+            "trigger": { "type": "object", "description": "{type:\"cron\",cron:\"0 4 * * *\",tz:\"Europe/Paris\"} | {type:\"every\",every:\"2 hours\"} | {type:\"at\",at:\"2027-01-31T09:00\",tz}" },
+            "conditions": { "type": "array", "items": { "type": "object" }, "description": "Run on change: files-changed(paths) | branch-commits(ref) | remote-branch-commits(provider,host,repository,ref) | repository-activity(provider,host,repository,event|activity,author) | github-issue|github-pull-request|github-security-alert|github-notification(repository); provider: github|gitlab|gitea" }
         } },
-        "description": "When the Mission launches by itself. It replaces the whole calendar"
+        "description": "Replaces whole schedule"
     });
     let fields = json!({
-        "title": text("A few words"),
-        "objective": text("What must be true at the end, with everything its coordinator needs: it does not see this conversation"),
-        "notes": text("Constraints and preferences"),
-        "playbook": { "type": "string", "enum": playbook, "description": "How the work is organized" },
+        "title": text("Short title"),
+        "objective": text("Self-contained goal (coordinator does not see this chat)"),
+        "notes": text("Constraints/preferences"),
+        "playbook": { "type": "string", "enum": playbook, "description": "Playbook ID" },
         "profiles": profiles,
         "calendar": calendar,
-        "parent": text("ID of the Mission it becomes a part of; empty for none"),
+        "parent": text("Parent Mission ID (empty = none)"),
     });
     let with = |more: Value| {
         let mut fields = fields.clone();
@@ -168,37 +167,37 @@ pub(super) fn all_tools() -> Value {
     let own = [
         json!({
             "name": "list",
-            "description": "List the Missions of this project, the latest first, by 50. Pass a mission to read all of it.",
+            "description": "List project Missions (50/page, newest first); pass mission for full details.",
             "inputSchema": { "type": "object", "properties": {
-                "mission": text("ID of one Mission"),
+                "mission": text("Mission ID"),
                 "offset": { "type": "integer", "minimum": 0 }
             } }
         }),
         json!({
             "name": "create",
-            "description": "Create a Mission when the user asks for one: long work that a coordinator plans and drives alone, in its own conversation, without questions until the end. It starts at once, unless it has a calendar. For a part of the Mission you coordinate, plan a step with a playbook instead.",
+            "description": "Create an autonomous Mission when requested (starts now unless scheduled). For a sub-part, plan a playbook step instead.",
             "inputSchema": { "type": "object", "required": ["title", "objective"], "properties": with(json!({
-                "start": { "type": "boolean", "description": "Whether it starts now" },
-                "here": { "type": "boolean", "description": "Coordinate it from this conversation instead of a new one" }
+                "start": { "type": "boolean", "description": "Start now" },
+                "here": { "type": "boolean", "description": "Coordinate in this chat" }
             })) }
         }),
         json!({
             "name": "update",
-            "description": "Change the given fields of a Mission. The rest stays.",
+            "description": "Patch given fields of a Mission.",
             "inputSchema": { "type": "object", "required": ["mission", "revision"], "properties": with(json!({
-                "mission": text("Its ID"),
-                "revision": { "type": "integer", "description": "The one you read: refused if the Mission changed since" },
-                "calendar_enabled": { "type": "boolean", "description": "Suspend or resume its calendar" }
+                "mission": text("Mission ID"),
+                "revision": { "type": "integer", "description": "Expected revision" },
+                "calendar_enabled": { "type": "boolean", "description": "Pause/resume calendar" }
             })) }
         }),
         json!({
             "name": "control",
-            "description": "Start, pause, resume, stop or delete a Mission and its sub-Missions, when the user asks for it.",
+            "description": "Control a Mission and its sub-Missions when requested.",
             "inputSchema": { "type": "object", "required": ["mission", "action"], "properties": {
-                "mission": text("Its ID"),
+                "mission": text("Mission ID"),
                 "action": { "type": "string", "enum": ["start", "pause", "resume", "stop", "delete"] },
-                "conversations": { "type": "boolean", "description": "On delete, also delete the conversations created for it, except the one that asks" },
-                "graceful": { "type": "boolean", "description": "Pause once the work under way is done" }
+                "conversations": { "type": "boolean", "description": "delete: also remove spawned chats" },
+                "graceful": { "type": "boolean", "description": "pause: wait for running work" }
             } }
         }),
     ];
