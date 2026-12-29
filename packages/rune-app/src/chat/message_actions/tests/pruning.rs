@@ -411,6 +411,7 @@ fn turn_wide_eraser_covers_preceding_technical_messages_and_tts_respects_playbac
             desktop_voice_conversation_engine: false,
             desktop_live_voice_consents: Default::default(),
             direct_call_conversations: false,
+            live_voice_updates: false,
         };
 
         // Streaming playback mode (default) with supports_streaming_tts = false must hide Speak.

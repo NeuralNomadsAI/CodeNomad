@@ -79,8 +79,8 @@ pub(crate) use accessors::{
     icon_session_status, invalidate_device_requests, invalidate_discord_status,
     invalidate_project_visibility, invalidate_slack_status, invalidate_telegram_status,
     is_model_visible, keep_unseen_subagent_idle_status, match_shortcut, message_usage_visibility,
-    multi_backend, queues_follow_ups, recent_models, remote_servers_snapshot,
-    scroll_controls_in_timeline_corner, show_prompt_voice_input,
+    mission_preferences_snapshot, multi_backend, queues_follow_ups, recent_models,
+    remote_servers_snapshot, scroll_controls_in_timeline_corner, show_prompt_voice_input,
     show_provider_usage_credit_balance, show_timeline, speech_playback_mode, speech_tts_format,
     state_loaded, stop_confirming_mission_delete, transcript_mode, transcript_visibility_mask,
     window_filter_header,
@@ -232,7 +232,6 @@ pub(crate) struct Hooks {
     pub(crate) refresh_chat_for_filter_change: fn(&mut State),
     pub(crate) unbind_pictures_for_connection:
         fn(&mut State, &codenomad_client::http::Http) -> bool,
-    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) forget_saved_transcripts: fn(&mut State, bool),
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) expire_direct_authentication:

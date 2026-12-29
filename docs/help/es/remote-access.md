@@ -132,7 +132,7 @@ En la barra de pestañas, un icono de servidor marca un proyecto remoto.
 
 ### Detalles y límites {#remote-tabs-details}
 
-- En **Explorar**, elige un dispositivo emparejado debajo de su equipo o servidor. **Pestañas recientes** muestra sus pestañas recientes y abiertas. Si abres una aquí, sigue abierta en ese dispositivo.
+- En **Explorar**, el dispositivo en uso aparece primero y queda seleccionado de forma predeterminada aunque esté vacío. Elige otro dispositivo emparejado debajo de su equipo o servidor. **Pestañas recientes** muestra sus pestañas recientes y abiertas. Si abres una aquí, sigue abierta en ese dispositivo.
 - En los equipos, las carpetas locales usan el selector de carpetas de tu sistema.
 - Para recuperar las pestañas tras un reinicio, consulta [Restaurar pestañas remotas](projects.md#restore-remote-tabs).
 

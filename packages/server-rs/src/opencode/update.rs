@@ -19,7 +19,7 @@ use super::{
 };
 use crate::{Shared, shared::fastify};
 
-const RECOMMENDED_VERSION: &str = "2.6.7";
+const RECOMMENDED_VERSION: &str = "2.7.0";
 const PROBE_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// One bounded `execFile`: exit status, spawn or timeout error (`missing` for ENOENT) and output.

@@ -26,6 +26,7 @@ impl DeviceSpeech {
         self.flight = Some(rx);
         let wake = wake.clone();
         platform::spawn(async move {
+            platform::speech::probe_engines().await;
             let reply = tokio::task::spawn_blocking(|| {
                 let pref = match choice_file_path() {
                     Some(path) => read_choice_preference(&path).map_err(|_| ()),

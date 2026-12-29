@@ -29,7 +29,8 @@ rune = { workspace = true, features = ["autohint", "bmp", "gif", "icc", "ico", "
 rune = { workspace = true, features = ["aat", "metal-backend"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
-rune = { workspace = true, features = ["dx12-backend"] }
+# Rune needs runtime WGSL on WARP to avoid the precompiled Windfoil shaders that can stall a frame.
+rune = { workspace = true, features = ["dx12-backend", "wgsl-compiler"] }
 
 [build-dependencies]
 miniz_oxide = "0.9"

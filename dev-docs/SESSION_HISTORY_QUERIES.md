@@ -68,7 +68,7 @@ behavior after `part_rows` is disabled.
 The [timeline index](../packages/server-rs/src/sessions/history/native/project.rs)
 projects markers directly, combining message and split-part sizes and update
 times for
-[checkpoint reuse](SESSION_HISTORY_NAVIGATION.md#a-restored-timeline-scans-every-message-again).
+[checkpoint reuse](SESSION_HISTORY_UI.md#a-restored-timeline-scans-every-message-again).
 For changed ranges it checks part ownership, ordinal, type and tool call ID; a
 foreign part or mismatched call ID blocks the outline.
 

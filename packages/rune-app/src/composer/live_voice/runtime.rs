@@ -7,12 +7,15 @@ use codenomad_client::{
     live_voice::{
         LIVE_VOICE_MAX_CALLS, LIVE_VOICE_OUTPUT_RATE, LiveVoiceClientMessage, LiveVoiceCloseReason,
         LiveVoiceEngine, LiveVoiceEvent, LiveVoiceServerMessage, LiveVoiceSocket, LiveVoiceTool,
+        LiveVoiceTranscriptRole,
     },
 };
 
 use super::{
     ActiveRuntime, LiveActivity, LivePhase, LiveStopReason, LiveVoice, TranscriptRole,
-    guard::InterruptedResponses, resume::Redial,
+    guard::InterruptedResponses,
+    memory::{self, MemoryScope},
+    resume::{Redial, ResumeOutcome},
 };
 use crate::{
     backend::Backend,
@@ -47,6 +50,7 @@ impl LiveVoice {
         backend: &Backend,
         engine: LiveVoiceEngine,
         start: LiveVoiceClientMessage,
+        memory_scope: Option<MemoryScope>,
         wake: &Wake,
     ) {
         self.close_runtime(true);
@@ -62,7 +66,13 @@ impl LiveVoice {
                 return;
             }
         };
-        self.begin(engine, dial(backend, engine, wake), audio, start);
+        self.begin(
+            engine,
+            dial(backend, engine, wake),
+            audio,
+            start,
+            memory_scope,
+        );
         if let Some(rt) = &mut self.runtime {
             rt.redial = Some(Redial::new(backend, wake));
         }
@@ -74,6 +84,7 @@ impl LiveVoice {
         socket: LiveVoiceSocket,
         audio: LiveAudioHandle,
         start: LiveVoiceClientMessage,
+        memory_scope: Option<MemoryScope>,
     ) {
         self.transcript.clear();
         self.phase = LivePhase::Starting(engine);
@@ -101,6 +112,9 @@ impl LiveVoice {
             interrupted_responses: InterruptedResponses::default(),
             seen_calls: HashSet::new(),
             item_order: Vec::new(),
+            waiting_for_agent: false,
+            memory_scope,
+            last_human_ms: memory::now_ms(),
         });
     }
 
@@ -111,6 +125,7 @@ impl LiveVoice {
         };
         let LiveVoiceClientMessage::StartDirect {
             conversation: Some(told),
+            ..
         } = &mut rt.start
         else {
             return;
@@ -228,8 +243,14 @@ impl LiveVoice {
                     let _ = rt.socket.send(&self.opening(rt));
                 }
                 LiveVoiceEvent::Closed(reason) => {
-                    if !self.resume(reason) {
-                        self.stop_with_reason(LiveStopReason::from_close(reason));
+                    match self.resume(reason) {
+                        ResumeOutcome::Reconnecting => {}
+                        ResumeOutcome::CeilingReached => {
+                            self.stop_with_reason(LiveStopReason::Idle);
+                        }
+                        ResumeOutcome::Stop => {
+                            self.stop_with_reason(LiveStopReason::from_close(reason));
+                        }
                     }
                     return (true, Vec::new());
                 }
@@ -326,6 +347,7 @@ impl LiveVoice {
                 rt.tell_conversation();
             }
             LiveVoiceServerMessage::SpeechStart => {
+                rt.last_human_ms = memory::now_ms();
                 if (rt.playing || rt.response_spoken) && !rt.response_open {
                     self.interrupt(false);
                 }
@@ -355,6 +377,9 @@ impl LiveVoice {
                 item_id,
                 replace,
             } => {
+                if role == LiveVoiceTranscriptRole::User {
+                    rt.last_human_ms = memory::now_ms();
+                }
                 if let Some(redial) = &mut rt.redial {
                     redial.settled();
                 }
@@ -380,7 +405,13 @@ impl LiveVoice {
                     rt.seen_calls.insert(id);
                 }
             }
-            LiveVoiceServerMessage::Activity | LiveVoiceServerMessage::ToolCall { .. } => {}
+            LiveVoiceServerMessage::Activity => {
+                rt.last_human_ms = memory::now_ms();
+            }
+            LiveVoiceServerMessage::Waiting { active } => {
+                rt.waiting_for_agent = active;
+            }
+            LiveVoiceServerMessage::ToolCall { .. } => {}
         }
     }
 }
@@ -390,6 +421,7 @@ impl ActiveRuntime {
     fn tell_conversation(&self) {
         if let LiveVoiceClientMessage::StartDirect {
             conversation: Some(open),
+            ..
         } = &self.start
         {
             let _ = self.socket.send(&LiveVoiceClientMessage::Conversation {

@@ -93,7 +93,8 @@ Canlı asistan konuşmanın durumunu, son yanıtını ve son hatalarını bilir,
 
 ### Ayrıntılar ve sınırlar {#conversation-details}
 
-- Canlı konuşma; iki dakika konuşulmazsa, konuşma veya sekme değiştirdiğinizde ya da pencereyi kapattığınızda sona erer. Ağ kesintisinden sonra kendiliğinden yeniden bağlanır.
+- Canlı konuşma, aracının işi bitirdiğini, başarısız olduğunu veya izin ya da soru yanıtı beklediğini bildirir. İki dakika konuşulmazsa (aracı çalışırken en fazla 15 dakikaya kadar duraklatılır), konuşma veya sekme değiştirdiğinizde ya da pencereyi kapattığınızda sona erer. Ağ kesintisi veya geçici sağlayıcı hatasından sonra kendiliğinden yeniden bağlanır.
+- Uygulama, önceki aramanın kısa bir özetini aynı konuşma içinde en fazla 45 dakika bellekte tutar (diske kaydedilmez, konuşma değiştiğinde veya uygulama kapandığında silinir).
 - Kullanıcı veya eşleştirilmiş cihaz başına aynı anda bir canlı konuşma olur. Birini başlatmak diğerini bitirir.
 - **Yanıtı kes** (OpenAI) yanıtı iptal eder. **Oynatmayı durdur** (Gemini) yalnızca burada susturur: Gemini devam edip yine istek gönderebilir.
 - Kayıtlı bir uzak sunucuda sunucunun sağlayıcıları kullanılır ve her sunucu onayınızı ister.

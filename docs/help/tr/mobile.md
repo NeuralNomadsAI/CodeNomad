@@ -55,5 +55,5 @@ Mikrofon ve diğer özellikler için tarayıcının, tam ad veya IP adresiyle e�
 
 - Çevrimdışı hiçbir şey çalışmaz: bilgisayarı [uyanık](settings.md#keep-computer-awake), CodeNomad'ı çalışır tutun. Penceresini kapatabilirsiniz. [Tamamen çıkmak](desktop.md#windows-tabs) erişimi keser.
 - Eklediğiniz dosyalar telefondan gelir. Proje dosyaları bilgisayardan okunur.
-- Tarayıcı sekmesi yeniden yüklendiğinde projelerini ve taslaklarını geri getirir. Yeni sekme boş başlar.
+- **Önceki durumu geri yükle** açıkken aynı tarayıcı sekmesini yenilediğinizde projeleriniz, taslaklarınız ve konuşmalarda kaldığınız yerler geri gelir. Yeni sekme boş başlar.
 - Bağlantı koptuktan sonra bir işlemi yinelemeden önce gerçekleşip gerçekleşmediğini kontrol edin.

@@ -59,7 +59,9 @@ fn reveal_viewport(tx: &mut Tx, key: &'static str) {
 }
 
 /// Permanent inner mode viewport with its own `ScrollBookmark`, bounded minimum height and
-/// automatic outer-panel reveal on focus entry and internal keyboard navigation.
+/// automatic outer-panel reveal on focus entry and arrow/page keyboard navigation (`Tab` relies
+/// on Rune's native multi-ancestor focus reveal so previewing an outer reveal cannot suppress the
+/// inner viewport's focus reveal).
 pub fn saved_scroll<S: 'static>(key: &'static str, bookmark: &ScrollBookmark) -> El {
     let min_height = list_min_height();
     bookmark
@@ -77,8 +79,7 @@ pub fn saved_scroll<S: 'static>(key: &'static str, bookmark: &ScrollBookmark) ->
             if matches!(ev.mods, Mods::NONE | Mods::SHIFT)
                 && matches!(
                     ev.key,
-                    Key::Tab
-                        | Key::Up
+                    Key::Up
                         | Key::Down
                         | Key::Left
                         | Key::Right

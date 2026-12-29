@@ -15,6 +15,8 @@ Le scénario `headless-interaction.json` utilise la scène synthétique de 10 00
 
 Le lanceur retire les variables `RUNE_*` héritées et impose la scène synthétique ; les essais utilisent `trial-rune-headless`. Les interactions restent internes au runtime, y compris le collage simulé. Le script reçoit un chemin absolu de binaire compilé et effectue uniquement des lancements avec `--tree` et `--snap`.
 
+Sous Windows, comparer la sélection automatique à un passage avec `WGPU_ADAPTER_NAME=Microsoft Basic Render Driver` limité au processus d’essai. Ce second passage exerce WARP, le moteur logiciel de DirectX 12. Utiliser le même binaire et deux dossiers `--out` neufs. Vérifier l’adaptateur dans la ligne `rune: GPU` des journaux, les quatre captures et `qualification.json`.
+
 ## Gestes dans les aperçus WebKit
 
 La [sonde native](../../crates/codenomad-desktop-webview/examples/webkit-input/guest.rs) ouvre une page locale dans la vue intégrée. L’agent remplace du texte sans clic préalable, puis en ajoute et l’efface dans la page masquée. La sonde compare ensuite la même page masquée puis visible, avec un zoom de 75 %. Dans chaque état, l’agent clique une fois sur le champ puis sur un bouton qui lui rend le focus. La première impulsion de la molette fait défiler la liste ; la page annule la seconde. À chaque passage, le survol doit atteindre la cible, les positions se stabiliser et la capture aboutir. Le champ de la fenêtre hôte conserve le clavier, son brouillon et sa sélection.

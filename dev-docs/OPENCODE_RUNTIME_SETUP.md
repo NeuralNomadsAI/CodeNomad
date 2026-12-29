@@ -268,7 +268,7 @@ after PID 112 takes over. The CLI's start log stays empty.
 
 Opening the [log window](../packages/rune-app/src/settings/opencode/logs.rs)
 or pressing **Refresh** requests `GET /api/opencode/logs`. The file may
-contain private data. The host and its [paired devices](REMOTE_CONTROL.md#opencode-log-access)
+contain private data. The host and its [paired devices](REMOTE_RELAY.md#opencode-log-access)
 can read it.
 The response uses `Cache-Control: no-store`.
 
@@ -333,7 +333,7 @@ Check which request failed before retrying:
 - **A saved server returned 401.** In the [Buildbox fixture](../packages/rune-app/src/settings/opencode/remote_recovery_tests/post_admission_auth.rs),
   `login-start-human-required` leaves the server connected and the error
   on the card. With `auth`, the server becomes unauthorized. **Try again**
-  obtains a new [relay proof](REMOTE_CONTROL.md#saved-profile-relay)
+  obtains a new [relay proof](REMOTE_RELAY.md#saved-profile-relay)
   before refreshing status.
 
 ## Validation and release gates

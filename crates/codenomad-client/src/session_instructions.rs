@@ -10,17 +10,14 @@ pub const VOICE_MODE_INSTRUCTION_KEY: &str = "codenomad.voice-mode";
 
 // Written into every conversation: the details are the server's `help` topic `worktrees`.
 const PLACEMENT_INSTRUCTION: &str = concat!(
-    "This session is being used through CodeNomad. The opened local repository and its Git worktrees form one CodeNomad project. Creating a worktree does not move this conversation.\n\n",
-    "Use session_move only for an authorized change of the conversation's working context; otherwise use workdir.\n\n",
+    "CodeNomad session: the local repo and its Git worktrees share one project; creating a worktree does not move this conversation. ",
+    "Use session_move only for an authorized context change, else workdir. ",
     "Before creating a worktree or moving a conversation, read tools.codenomad.help({topic:\"worktrees\"}) in Code Mode.",
 );
 
 const VOICE_MODE_INSTRUCTION: &str = concat!(
-    "Voice conversation mode is enabled.\n\n",
-    "Prepend your reply with a fenced code block using language `spoken`.\n\n",
-    "The `spoken` block should be a concise, natural spoken gist of the full response in 2 to 4 sentences.\n\n",
-    "Do not include code, bullet lists, markdown formatting, or long technical detail in the spoken block.\n\n",
-    "After the `spoken` block, continue with your normal detailed response.",
+    "Voice mode enabled. Start your reply with a ```spoken fenced block: a concise, natural spoken summary in 2-4 sentences (no code, bullets, markdown, or long technical detail). ",
+    "Follow it with your normal detailed response.",
 );
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

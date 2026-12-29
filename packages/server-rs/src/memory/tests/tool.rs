@@ -118,6 +118,25 @@ async fn the_tool_acts_only_for_the_named_conversation_and_a_cancelled_write_is_
     tell(&mut socket, call(8, "ses_memory", json!({ "action": "list", "scope": "global" }))).await;
     let listed = hear(&mut socket).await;
     assert_eq!(listed["id"], 8, "a cancelled call gets no answer: {listed}");
+    let listed_body: Value =
+        serde_json::from_str(listed["result"]["content"][0]["text"].as_str().unwrap().trim_start()).unwrap();
+    assert_eq!(listed_body, json!({ "entries": [{ "title": "Kept", "type": "fact" }] }));
+
+    tell(&mut socket, call(10, "ses_memory", json!({ "action": "read", "scope": "global", "title": "Kept" }))).await;
+    let read_by_title = hear(&mut socket).await;
+    assert!(!refused(&read_by_title), "{read_by_title}");
+    let entry: Value =
+        serde_json::from_str(read_by_title["result"]["content"][0]["text"].as_str().unwrap().trim_start()).unwrap();
+    assert!(entry["entry"]["id"].is_string() && entry["entry"]["revision"].is_string(), "{entry}");
+    assert_eq!(entry["entry"]["text"], "Text.");
+
+    tell(
+        &mut socket,
+        call(11, "ses_memory", json!({ "action": "read", "scope": "global", "query": "Kept", "title": "Kept" })),
+    )
+    .await;
+    let read_both = hear(&mut socket).await;
+    assert!(refused(&read_both), "{read_both}");
 
     let off = json!({ "memoryEnabled": false });
     assert!(app.settings.patch(crate::settings::Kind::Config, "server", &off).is_ok());

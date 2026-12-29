@@ -92,7 +92,6 @@ impl StartupState {
                     cleanup_ok,
                 }),
             ) => {
-                #[cfg(not(target_arch = "wasm32"))]
                 if !enabled {
                     let forget_saved = s.settings.hooks.forget_saved_transcripts;
                     forget_saved(s, cleanup_ok);
@@ -134,11 +133,8 @@ impl StartupState {
                     .set_result_feedback("settings.appearance.startup.updateError", true);
             }
             (Command::Clear, Ok(CommandOutcome::Cleared(outcome))) => {
-                #[cfg(not(target_arch = "wasm32"))]
-                {
-                    let forget_saved = s.settings.hooks.forget_saved_transcripts;
-                    forget_saved(s, outcome.transcripts_ok);
-                }
+                let forget_saved = s.settings.hooks.forget_saved_transcripts;
+                forget_saved(s, outcome.transcripts_ok);
                 if outcome.preview_history_ok {
                     s.preview.discard_saved_histories();
                 }

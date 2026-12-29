@@ -120,6 +120,15 @@ pub(crate) fn toggle_message_timeline(s: &State) -> bool {
     true
 }
 
+/// Current `missionDeleteSessions` and `missionProfileDefaults` snapshot from `Owner::Config`.
+pub(crate) fn mission_preferences_snapshot(
+    s: &State,
+) -> Option<codenomad_client::missions::MissionPreferencesSnapshot> {
+    let prefs = s.settings.shared.borrow();
+    let doc = prefs.saved(codenomad_client::settings::Owner::Config)?;
+    Some(codenomad_client::missions::MissionPreferencesSnapshot::from_ui_config(doc))
+}
+
 /// Whether deleting a Mission asks first (`confirmMissionDelete`, on until confirmed off).
 pub(crate) fn confirm_mission_delete(s: &State) -> bool {
     use preferences::behavior::GeneralToggle;

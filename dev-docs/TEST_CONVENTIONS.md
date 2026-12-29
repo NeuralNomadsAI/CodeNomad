@@ -85,12 +85,19 @@ where the stream stays closed, follow `cold_switch_can_paint_while_the_stream_is
 in [`cold_open.rs`](../packages/rune-app/src/launcher/cold_switch_tests/cold_open.rs).
 
 `window-response` marks the start of the reply. A switch can cancel a
-window, outline or [fast tail](SESSION_HISTORY_NAVIGATION.md#cold-session-selection-and-fast-tail)
+window, outline or [fast tail](SESSION_HISTORY_UI.md#cold-session-selection-and-fast-tail)
 read while the [fixture writes the body](../packages/rune-app/src/files/test_http.rs).
 In the timed case, `ses-b` must show `First cold transcript`
 and its reader must leave the provisional state. For the deliberately held
 reads, compare `cancelled-window` and `cancelled-outline` with the end of
 the next placement check. Each socket must close first.
+
+When a [reopened conversation](../packages/rune-app/src/launcher/session_switch_ux_tests/record_after_rebind.rs)
+lands on the next message, compare the bookmark on disk with the row on screen.
+The [switch fixture](../packages/rune-app/src/launcher/session_switch_ux_tests.rs)
+answers permission receipt reads with `{"receipts":[]}`. A malformed page adds
+a [retry control](../packages/rune-app/src/chat/receipts/view.rs) to the assistant
+row, changing its height between reads.
 
 ## Checking the synthetic OpenCode request log
 

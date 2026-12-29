@@ -1,9 +1,6 @@
 //! Real-time full-duplex PCM16 streaming audio for Live Voice Conversation
 //! (Windows `winmm`, macOS and iOS AudioToolbox, Android `AudioRecord` and `AudioTrack`, Linux
 //! recorder and player pipes, Web `AudioContext`, and test mock).
-#[cfg(target_os = "android")]
-mod android;
-#[cfg(any(target_os = "windows", all(unix, not(target_os = "android"))))]
 mod echo;
 #[cfg(any(target_os = "windows", target_os = "macos", mobile))]
 mod native;

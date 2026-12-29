@@ -1,5 +1,6 @@
 //! Field-by-field Mission execution choices (`agent`, `model`, `variant`) matching server `choices.rs`.
 use super::valid_execution_id;
+use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error as _};
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 
@@ -150,6 +151,75 @@ impl ProfileChoices {
         }
         Value::Object(map)
     }
+
+    pub fn has_inheriting_field(&self, template: super::MissionTemplate) -> bool {
+        let has = |choice: &ExecutionChoice| {
+            choice.agent.is_inherit() || choice.model.is_inherit() || choice.variant.is_inherit()
+        };
+        if has(&self.coordinator) {
+            return true;
+        }
+        let empty = ExecutionChoice::default();
+        template
+            .roles()
+            .iter()
+            .any(|&role| has(self.roles.get(role).unwrap_or(&empty)))
+    }
+}
+
+impl Serialize for ProfileChoices {
+    fn serialize<S: Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
+        self.to_json().serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for ProfileChoices {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
+        let value = Value::deserialize(deserializer)?;
+        parse_profile_choices_unfiltered(&value)
+            .ok_or_else(|| D::Error::custom("invalid Mission profile choices"))
+    }
+}
+
+/// Converts legacy applied profiles to explicit `Value`/`Default` choices without turning
+/// absent fields into `Inherit`.
+pub fn profile_choices_from_legacy(
+    template: super::MissionTemplate,
+    profiles: Option<&super::MissionProfiles>,
+) -> ProfileChoices {
+    let from_exec = |exec: Option<&super::MissionExecution>| {
+        let agent = match exec.and_then(|e| e.agent.as_ref()) {
+            Some(agent) => FieldChoice::Value(agent.clone()),
+            None => FieldChoice::Default,
+        };
+        let (model, variant) = match exec.and_then(|e| e.model.as_ref()) {
+            Some(model) => (
+                FieldChoice::Value(MissionModelId {
+                    provider_id: model.provider_id.clone(),
+                    id: model.id.clone(),
+                }),
+                match &model.variant {
+                    Some(variant) => FieldChoice::Value(variant.clone()),
+                    None => FieldChoice::Default,
+                },
+            ),
+            None => (FieldChoice::Default, FieldChoice::Default),
+        };
+        ExecutionChoice {
+            agent,
+            model,
+            variant,
+        }
+    };
+    let coordinator = from_exec(profiles.and_then(|p| p.coordinator.as_ref()));
+    let mut roles = BTreeMap::new();
+    for &role in template.roles() {
+        roles.insert(
+            role.to_owned(),
+            from_exec(profiles.and_then(|p| p.roles.get(role))),
+        );
+    }
+    ProfileChoices { coordinator, roles }
 }
 
 pub fn set_profile_choice_role(
@@ -223,10 +293,7 @@ pub fn parse_execution_choice(value: &Value) -> Option<ExecutionChoice> {
     })
 }
 
-pub(super) fn parse_profile_choices(
-    value: &Value,
-    allowed_roles: &[&str],
-) -> Option<ProfileChoices> {
+pub fn parse_profile_choices_unfiltered(value: &Value) -> Option<ProfileChoices> {
     let map = value.as_object()?;
     if map.keys().any(|key| key != "coordinator" && key != "roles") {
         return None;
@@ -241,7 +308,7 @@ pub(super) fn parse_profile_choices(
     {
         let raw_roles = raw_roles.as_object()?;
         for (role, entry) in raw_roles {
-            if !allowed_roles.contains(&role.as_str()) {
+            if !valid_execution_id(role) {
                 return None;
             }
             if entry.is_null() {
@@ -254,4 +321,19 @@ pub(super) fn parse_profile_choices(
         }
     }
     Some(ProfileChoices { coordinator, roles })
+}
+
+pub(super) fn parse_profile_choices(
+    value: &Value,
+    allowed_roles: &[&str],
+) -> Option<ProfileChoices> {
+    let choices = parse_profile_choices_unfiltered(value)?;
+    if choices
+        .roles
+        .keys()
+        .any(|role| !allowed_roles.contains(&role.as_str()))
+    {
+        return None;
+    }
+    Some(choices)
 }

@@ -132,6 +132,9 @@ pub(crate) fn status(live: &LiveVoice) -> theme_live::CallStatus<'static> {
         LivePhase::Starting(_) => "voice.live.status.connecting",
         LivePhase::Live(_) if muted => "voice.live.status.muted",
         LivePhase::Live(_) => match rt.map_or(LiveActivity::Listening, |r| r.activity) {
+            LiveActivity::Listening if rt.is_some_and(|r| r.waiting_for_agent) => {
+                "voice.live.status.waiting"
+            }
             LiveActivity::Listening => "voice.live.status.listening",
             LiveActivity::Thinking => "voice.live.status.thinking",
             LiveActivity::Speaking => "voice.live.status.speaking",
@@ -204,6 +207,7 @@ pub(crate) fn overlay(s: &State, layer: &mut Vec<El>) {
             owner,
             (t("voice.live.target"), &current_session_title(s)),
             |s, tx| {
+                s.composer.live_voice.save_call_memory();
                 dismiss_inner(s, Some(tx));
             },
             layer,

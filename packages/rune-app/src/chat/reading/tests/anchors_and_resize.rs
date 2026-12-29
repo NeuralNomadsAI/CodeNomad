@@ -27,6 +27,38 @@ fn a_bookmark_captures_the_native_row_and_its_signed_viewport_offset() {
 }
 
 #[test]
+fn returning_to_a_conversation_waits_for_its_own_scroll_measurement() {
+    let mut reading = Reading::default();
+    let place = Bookmark::Message {
+        id: "reply".into(),
+        offset: -36.0,
+    };
+    let observed = ScrollObserved {
+        offset: 1400.0,
+        prev_offset: 1400.0,
+        max: 2000.0,
+        seq: 5,
+        manual_seq: 2,
+        ..Default::default()
+    };
+    let old = reading.scroll_state();
+    old.set(observed);
+    reading.apply_restored(&place, 1, false);
+    reading.clear_row_guard();
+
+    // A final report from the detached view can arrive while the copy is on screen.
+    old.set(ScrollObserved { seq: 6, ..observed });
+    reading.apply_restored(&place, 2, false);
+    reading.arm_frame_restore_for(&place, false, false);
+    assert!(!reading.has_pending_restore_probe());
+    assert_eq!(reading.bookmark(false), place);
+
+    reading.scroll_state().set(observed);
+    reading.arm_frame_restore_for(&place, false, false);
+    assert!(reading.has_pending_restore_probe());
+}
+
+#[test]
 fn resize_guard_blocks_stale_rows_clamps_rotation_and_keeps_clamped_anchor() {
     let mut reading = Reading::default();
     reading.on_at_bottom(false, false, false);

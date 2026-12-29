@@ -48,7 +48,7 @@ Word comparison counts only unique tokens containing a Unicode letter. The flag 
 
 Every paired browser and computer reaches the memory routes on direct HTTPS, the tunnel and through the saved-profile relay (`packages/server-rs/src/auth/remote.rs`). Unpaired callers are refused. Workspace file operations follow the authorized file scope, which can include configuration or memory files the host exposes there.
 
-Agent lists return `{ entries }` with headers; reads return `{ entry }` with `entry: null` for a miss. Human lists additionally return `scopeKey`, `observedAt` captured before the read, and `cleanupWritable`. A human list with project context, including a global-scope list, separately authorizes and rechecks the context to return `cleanupDirectory`, the canonical execution-host directory. Lists, reads and delete acknowledgements recheck namespace, ownership and applicable enablement after storage work. Saves acknowledge the Git result for the target authorized under the repository lock, even if the session subsequently moves. Human global reads, saves and deletes use the global namespace independently of any supplied project context. The dedicated preference write merges the current server owner on disk and can disable memory even if a scope is malformed.
+Agent lists return `{ entries }` with `{ title, type }` objects; reads return `{ entry }` with `entry: null` for a miss. Human lists additionally return `scopeKey`, `observedAt` captured before the read, and `cleanupWritable`. A human list with project context, including a global-scope list, separately authorizes and rechecks the context to return `cleanupDirectory`, the canonical execution-host directory. Lists, reads and delete acknowledgements recheck namespace, ownership and applicable enablement after storage work. Saves acknowledge the Git result for the target authorized under the repository lock, even if the session subsequently moves. Human global reads, saves and deletes use the global namespace independently of any supplied project context. The dedicated preference write merges the current server owner on disk and can disable memory even if a scope is malformed.
 
 ## Native tool
 
@@ -58,7 +58,7 @@ While another running server advertises an automation bridge, each server links 
 
 The calling conversation is the one in `_meta["ai.opencode/sessionID"]`; its arguments cannot name one. Calls run four at a time per folder, 64 wait, and one more is refused. A call OpenCode cancels gets no answer: a change not yet journaled is not made. The result is JSON after one space, so that OpenCode hands a script a text and not an object. A result over 512 KiB is refused. OpenCode asks the `codenomad_memory` permission.
 
-Every action requires `scope: "global" | "project"`. Read takes `query`; save takes top-level `title`, `type` and `text`, plus `id` and `revision` for an explicit edit; delete takes `id` and `revision`. Both paths nest the save fields in `content` when constructing the operation.
+Every action requires `scope: "global" | "project"`. Read takes `query` (or `title` as an alias in the native tool); save takes top-level `title`, `type` and `text`, plus `id` and `revision` for an explicit edit; delete takes `id` and `revision`. Both paths nest the save fields in `content` when constructing the operation.
 
 The server checks session ownership again for the actual operation (`packages/server-rs/src/memory/tool.rs`). Use fresh ID/revision for explicit writes; after an unconfirmed mutation, list/read the result before deciding on another write. Tool cancellation cancels a write up to the journal; an admitted storage transaction follows journal recovery.
 
@@ -79,10 +79,12 @@ writes it for the server:
   then reach only the second model request of the turn. OpenCode appends a changed
   entry after the history, so the beginning of the prompt stays cached.
 
-The server remembers what it last wrote for 512 conversations, and an unchanged
-entry makes no request. It forgets on a settings change, a client write through
-the proxy or a new OpenCode connection; a removal made by anything else stands
-until the titles change or the server restarts. The two-second memory budget is
+The server remembers up to 512 conversations and writes `codenomad.memory` once per
+conversation while memory stays enabled, avoiding repeated full-list appends into
+running history after later saves or renames. It removes the entry when memory is
+disabled, and rewrites it when memory is re-enabled, after a client write through
+the proxy, or on a new OpenCode connection. A removal made by anything else stands
+until memory is toggled, a client writes through the proxy, the OpenCode connection changes, or the server restarts. The two-second memory budget is
 advisory; the caller's ownership and connection fences remain mandatory.
 
 After reading the titles, `session_titles` (`packages/server-rs/src/memory/service.rs`) rechecks the session's owned Location, re-resolves any project identity it obtained before the read, then checks the session Location and enablement again. A move, a changed remote identity or disabled memory invalidates the prepared title list.
@@ -98,17 +100,14 @@ With memory enabled, open A and B on the same backend and in the same
 with the text `Run bun run build.`.
 
 - **After A's save**: Git storage commits `Build` and `memory.changed` fires. B's
-  `codenomad.memory` entry stays unchanged until B's next synchronized turn.
-- **B's next proxied prompt or command**: A successful refresh includes
-  `{"title":"Build","type":"fact"}` if it fits the title budget. OpenCode
-  delivers the entry in the first model request's system instructions and
-  reports changes through a context-update notice on resumed turns.
-  [Session shells](SESSION_ENVIRONMENT.md#two-conversations-after-a-settings-change)
-  skip this refresh.
-- **B needs the text**: Even before that refresh, B can call
+  `codenomad.memory` entry stays unchanged.
+- **B's next proxied prompt or command**: While memory stays enabled, B keeps its
+  initial `codenomad.memory` entry without rewriting it. A new conversation receives
+  `{"title":"Build","type":"fact"}` if it fits the title budget.
+- **B needs the text**: B can call
   `tools.codenomad.memory({action:"read",scope:"project",query:"Build"})`
   for the [committed text and revision](../packages/server-rs/src/memory/service.rs).
-  `list` includes safe headers even for omitted titles.
+  `list` includes safe `{ title, type }` entries even for omitted titles.
 
 A native child gets its own instruction entry as it starts working.
 

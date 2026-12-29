@@ -125,6 +125,7 @@ pub(crate) fn no_session_view(s: &State, cx: &mut Cx<State>) -> El {
                 .key("no-session-empty-viewport")
                 .role("region")
                 .label(t("settings.voice.conversation.title"))
+                .children(crate::launcher::view::moved_conversation(s))
                 .child(branded_empty_state(
                     s,
                     cx,

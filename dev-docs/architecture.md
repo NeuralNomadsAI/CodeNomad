@@ -19,7 +19,7 @@ The server gives OpenCode its agent tools over `client-mcp` (`packages/server-rs
 
 ## Shared Service And Locations
 
-`packages/server-rs/src/opencode/{mod,daemon,launch,admission,update}.rs` uses the selected host CLI's `service status`, `service start` and `service get password` commands. It authenticates the loopback endpoint and qualifies its API before use. The minimum and recommended version is 2.6.7; unfamiliar version labels receive an authenticated contract check. Acquisitions after the 30-second recheck interval rediscover the daemon. A failed discovery can retain a working connection; a different authenticated endpoint supersedes it, and relay or stream failures can retire it. Only an explicit service action stops or restarts the daemon. The installer in `opencode/install/` downloads and installs verified artifacts directly.
+`packages/server-rs/src/opencode/{mod,daemon,launch,admission,update}.rs` uses the selected host CLI's `service status`, `service start` and `service get password` commands. It authenticates the loopback endpoint and qualifies its API before use. The minimum version is 2.6.7 and the recommended version is 2.7.0; unfamiliar version labels receive an authenticated contract check. Acquisitions after the 30-second recheck interval rediscover the daemon. A failed discovery can retain a working connection; a different authenticated endpoint supersedes it, and relay or stream failures can retire it. Only an explicit service action stops or restarts the daemon. The installer in `opencode/install/` downloads and installs verified artifacts directly.
 
 On Windows, a standalone server (`packages/server-rs/src/opencode/login_start_windows.rs`) can register **Launch at startup** for a WSL executable by running `wsl.exe --distribution … --exec … serve --service` for the selected distribution. The daemon acquisition and service-action routes require a host executable.
 
@@ -33,7 +33,7 @@ OpenCode owns its service database and startup environment. When starting a miss
 
 `packages/rune-app/src/preview/` owns session preview targets. `crates/codenomad-desktop-webview` supplies WebView2, WKWebView, WebKitGTK (X11 or XWayland), Android WebView and iOS WKWebView hosts. The WebAssembly client uses sandboxed preview frames and a source-checked bridge for element comments. Native right-panel extensions use the permission-scoped `crates/codenomad-panel-script` runtime (`packages/rune-app/src/panel_scripts/`). The signed desktop and Android update path is in `crates/codenomad-desktop-updater` ([updates](TAURI_UPDATER.md#rune)).
 
-`packages/server-rs/src/previews/` serves capability-scoped HTTP and WebSocket previews and strips request cookies and response `Set-Cookie`. Direct path-proxied content (`proxy.rs`) uses an opaque sandbox CSP and `Referrer-Policy: same-origin`. For saved-server content (`remote.rs`), the application host path uses an opaque sandbox with `Referrer-Policy: no-referrer`; the separate per-token `preview.localhost` host uses `allow-same-origin` and `Referrer-Policy: same-origin` to retain its own origin. The bounded document rewrite and `previews/runtime.html` bridge route root-relative resources, browser requests and navigation through the capability; storage receives a per-page memory fallback when the opaque origin rejects it. A Referer asset fallback is constrained by preview and listener authority. See [remote preview transport](BROWSER_AUTOMATION.md#remote-preview-content-transport).
+`packages/server-rs/src/previews/` serves capability-scoped HTTP and WebSocket previews and strips request cookies and response `Set-Cookie`. Direct path-proxied content (`proxy.rs`) uses an opaque sandbox CSP and `Referrer-Policy: same-origin`. For saved-server content (`remote.rs`), the application host path uses an opaque sandbox with `Referrer-Policy: no-referrer`; the separate per-token `preview.localhost` host uses `allow-same-origin` and `Referrer-Policy: same-origin` to retain its own origin. The bounded document rewrite and `previews/runtime.html` bridge route root-relative resources, browser requests and navigation through the capability; storage receives a per-page memory fallback when the opaque origin rejects it. A Referer asset fallback is constrained by preview and listener authority. See [remote preview transport](BROWSER_PAGE_ENGINE.md#remote-preview-content-transport).
 
 ### From a desktop launch to a connected window
 
@@ -97,7 +97,7 @@ The server reads its listening mode, HTTPS port, certificates and environment
 when it starts. Reopening a window does not apply a change to them; restarting
 the server or quitting completely and reopening does. After
 `POST /api/server/restart`, the
-[replacement server](SETTINGS.md#did-the-server-restart) keeps the bound ports.
+[replacement server](SETTINGS_STATS_NOTIFICATIONS_UPDATES.md#did-the-server-restart) keeps the bound ports.
 While `ui.settings.keepComputerAwake` is enabled or a session works, the desktop server
 [keeps the computer awake](../packages/server-rs/src/host/wake_lock.rs) (display
 sleep still permitted), even with no window open, observing config changes live
@@ -116,7 +116,7 @@ that stops with its owner.
 - **Native `/workspaces/:id/instance/api/*`** is an explicit method/path allowlist (`packages/server-rs/src/opencode/allowlist.txt`). The [proxy](../packages/server-rs/src/opencode_proxy/) supplies shared-service authentication, validates prompt files and selectors, and checks session location against the selected workspace and live linked checkouts. Admission and forwarding retain the same daemon connection. Review every upstream addition before exposing it.
 - **Desktop automation** uses the token-authenticated local bridge in `packages/server-rs/src/automation/`, with project/session ownership checks and a channel to the desktop process for host operations: an authenticated long poll per attached window (`automation/developer/{windows,channel}.rs`), from the server's PC or a connected computer, or `host/native_parent.rs` for a child backend.
 - **Remote ingress** pairs devices on an admissible direct HTTPS origin or through OpenTunnel (`packages/server-rs/src/auth/remote.rs`, `remote_control/`). The gate uses `route_path` to validate and interpret the target before applying its origin, device and method/path policy. Keep the route decision on the validated path. A revoked device loses its bound sockets; paired browsers and paired servers share the closed paths (`auth_types/paths.rs`). Headless `serve --remote-control` starts or resumes the tunnel under the owner lease. The `pair` CLI uses the private loopback route in `packages/server-rs/src/remote_control/cli_pair.rs`.
-- **Conversation permission mode** is CodeNomad's owned rule block (`packages/server-rs/src/sessions/permission_mode/`). OpenCode evaluates and settles the same native rules for both CodeNomad and the terminal. `session.permissions` invalidates the displayed mode. See [conversation permissions](NATIVE_INTERRUPTION_UX.md#conversation-permissions).
+- **Conversation permission mode** is CodeNomad's owned rule block (`packages/server-rs/src/sessions/permission_mode/`). OpenCode evaluates and settles the same native rules for both CodeNomad and the terminal. `session.permissions` invalidates the displayed mode. See [conversation permissions](NATIVE_INTERRUPTION_PERMISSIONS.md#conversation-permissions).
 
 ### Discarding a temporary project
 
@@ -145,7 +145,7 @@ Follow `POST /api/workspaces/{id}/discard` from the
 
 If the caller disconnects, the spawned task can finish. Compare the
 [failure cases](../packages/server-rs/src/temporary_workspaces/tests/discard.rs)
-before interpreting [the tab's recovery](SESSION_RECOVERY.md#when-a-temporary-project-closes):
+before interpreting [the tab's recovery](SESSION_DRAFTS_RECOVERY.md#when-a-temporary-project-closes):
 
 | Last failure | What remains |
 |---|---|
@@ -158,8 +158,8 @@ before interpreting [the tab's recovery](SESSION_RECOVERY.md#when-a-temporary-pr
 [`PUT /api/workspaces/{id}/files/content`](../packages/server-rs/src/files/mod.rs)
 caps JSON bodies at 32 MiB and `contents` at 5 MiB
 ([`put.rs`](../packages/server-rs/src/files/put.rs)).
-Trace [the editor's preflight](FILES_PANEL.md#saving-a-source-file) before
-this request and [draft recovery](RUNE.md#settling-a-file-save-after-put)
+Trace [the editor's preflight](FILES_PANEL_READER.md#saving-a-source-file) before
+this request and [draft recovery](RUNE_MODULES.md#settling-a-file-save-after-put)
 after the response.
 
 1. **Scope and selector.**
@@ -218,7 +218,7 @@ maps `opencode-global-config` to `opencode.json` and
 
 Success returns 204 with the new version in `ETag`. In the partial write
 test, only the first byte of `{}` reaches the writer. The server returns
-500 with `config_file_partial_write`. Follow [draft recovery](SETTINGS.md#recovering-a-config-files-draft)
+500 with `config_file_partial_write`. Follow [draft recovery](SETTINGS_STATE_AND_DRAFTS.md#recovering-a-config-files-draft)
 to see what the editor keeps.
 
 ### Git commit replacement path
@@ -282,7 +282,7 @@ History windows and message-list reads opt in with `x-codenomad-media: deferred`
 
 `packages/server-rs/src/previews/backend/` owns the authenticated profile, exact server identity, saved origin and TLS policy, and checks request principals and transfer authority through dispatch and publication. Credentials stay in the private `remote-server-credentials.json` beside the config. Forget and destination changes revoke current generations and their credentials. Requests and streams retain the admitted principal; another principal's cancellation leaves the saved connection available. `/api/meta` reports separate profile use, management and secret-entry flags; keep paired browser exceptions within the reviewed relay admission routes.
 
-A saved `ssh: { host }` uses `packages/server-rs/src/previews/ssh.rs` for an on-demand private loopback forward with the saved origin retained for HTTP and TLS identity. OpenSSH resolves the host and provides host-key and key/agent authentication. Destination changes, Forget and shutdown dispose of their owned forwards. The host reads `ui.settings.multiBackend` authoritatively for remote admission; missing defaults to enabled and invalid values are refused. See [saved-profile relay](REMOTE_CONTROL.md#saved-profile-relay) and [opening ownership](PROJECTS.md#remote-opening-ownership).
+A saved `ssh: { host }` uses `packages/server-rs/src/previews/ssh.rs` for an on-demand private loopback forward with the saved origin retained for HTTP and TLS identity. OpenSSH resolves the host and provides host-key and key/agent authentication. Destination changes, Forget and shutdown dispose of their owned forwards. The host reads `ui.settings.multiBackend` authoritatively for remote admission; missing defaults to enabled and invalid values are refused. See [saved-profile relay](REMOTE_RELAY.md#saved-profile-relay) and [opening ownership](PROJECTS.md#remote-opening-ownership).
 
 ### Checking a question or completion before notifying
 
@@ -320,8 +320,8 @@ across its reads. In the [timeout fixture](../crates/codenomad-client/src/agent_
 the session takes 500 ms and the form takes 700 ms. A 900 ms budget
 expires during the form read; 2,000 ms returns the title `Notify`.
 If verification succeeds but the alert is missing, check
-[notification routing](SETTINGS.md#when-a-notification-waits-for-settings)
-and [whether another tab already claimed the event](SETTINGS.md#why-do-two-tabs-produce-one-system-notification).
+[notification routing](SETTINGS_STATS_NOTIFICATIONS_UPDATES.md#when-a-notification-waits-for-settings)
+and [whether another tab already claimed the event](SETTINGS_STATS_NOTIFICATIONS_UPDATES.md#why-do-two-tabs-produce-one-system-notification).
 
 ### Following a notification back to its conversation
 
@@ -395,4 +395,4 @@ Start at [`packages/server-rs/src/main.rs`](../packages/server-rs/src/main.rs) f
 
 ## Agent conventions
 
-- SideCars served by the web UI’s own backend are trusted tools and use same-origin framing. Rune marks SideCars opened from saved servers as restricted: the iframe has an opaque sandbox origin on the application-host path or retains its isolated per-token `*.preview.localhost` origin (`packages/rune-app/src/preview/{mod,web}.rs`). The loopback router requires a valid local principal through `auth::admit` before dispatching `/sidecars/` to `packages/server-rs/src/sidecars/proxy.rs`. With `server.sidecarsOverDirectHttps` enabled, paired browsers on verified direct HTTPS origins can also access SideCar HTTP and WebSocket content. The proxy filters CodeNomad cookies in both directions, preserves service cookies, removes upstream `X-Frame-Options` and `frame-ancestors` directives from `Content-Security-Policy` and `Content-Security-Policy-Report-Only` while preserving other CSP directives, and appends `Content-Security-Policy: frame-ancestors 'self'`. OpenTunnel keeps `/sidecars/` closed. See [Remote Control admission](REMOTE_CONTROL.md#admission) and keep preview capabilities and SideCar authority separate.
+- SideCars served by the web UI’s own backend are trusted tools and use same-origin framing. Rune marks SideCars opened from saved servers as restricted: the iframe has an opaque sandbox origin on the application-host path or retains its isolated per-token `*.preview.localhost` origin (`packages/rune-app/src/preview/{mod,web}.rs`). The loopback router requires a valid local principal through `auth::admit` before dispatching `/sidecars/` to `packages/server-rs/src/sidecars/proxy.rs`. With `server.sidecarsOverDirectHttps` enabled, paired browsers on verified direct HTTPS origins can also access SideCar HTTP and WebSocket content. The proxy filters CodeNomad cookies in both directions, preserves service cookies, removes upstream `X-Frame-Options` and `frame-ancestors` directives from `Content-Security-Policy` and `Content-Security-Policy-Report-Only` while preserving other CSP directives, and appends `Content-Security-Policy: frame-ancestors 'self'`. OpenTunnel keeps `/sidecars/` closed. See [Remote Control admission](REMOTE_ACCESS_ADMISSION.md#admission) and keep preview capabilities and SideCar authority separate.
