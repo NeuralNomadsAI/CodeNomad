@@ -79,6 +79,95 @@ fn message_content_is_a_named_non_modal_popover() {
 }
 
 #[test]
+fn timeline_controls_follow_chat_visibility_and_preserve_independent_choices() {
+    use rune::{Env, Runtime};
+    let mut s = crate::init();
+    s.phase = crate::Phase::Ready;
+    {
+        let mut prefs = s.settings.shared.borrow_mut();
+        prefs.fixture();
+        prefs.backend =
+            Some(crate::backend::Backend::unauthenticated("http://127.0.0.1:1").unwrap());
+    }
+    let mut rt = Runtime::new(
+        s,
+        |s, cx| crate::strings::with_locale("en", || crate::view(s, cx)),
+        (960.0, 820.0),
+        Env::new(false, 1.0),
+    );
+    rt.frame(0.02);
+    let click = |rt: &mut Runtime<State>, key: &str| {
+        let (x, y) = rt.find(key).unwrap();
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.02);
+    };
+    click(&mut rt, TRIGGER);
+    let thinking = "filters-showThinkingBlocks/timeline-visibility";
+    click(&mut rt, thinking);
+    assert!(
+        rt.state
+            .settings
+            .shared
+            .borrow()
+            .timeline_visible("thinking")
+    );
+    assert!(
+        rt.find("filters-diagnosticsExpansion/timeline-visibility")
+            .is_none()
+    );
+    for key in ["user", "assistant", "compaction", "toolGroupVisibility"] {
+        assert!(
+            rt.find(&format!("filters-{key}/timeline-visibility"))
+                .is_none()
+        );
+    }
+    let read = "filters-read/timeline-visibility";
+    let timeline_x = rt.find(read).unwrap().0;
+    assert!(rt.find("filters-read/visibility").unwrap().0 < timeline_x);
+    assert!(timeline_x < rt.find("filters-read/expansion").unwrap().0);
+    rt.update(|s, _| {
+        s.settings
+            .shared
+            .borrow_mut()
+            .fixture_transcript(serde_json::json!({
+                "showMessageTimeline": false, "timelineVisibility": {"bash": false}
+            }));
+    });
+    rt.frame(0.02);
+    click(&mut rt, read);
+    click(&mut rt, "filters-bash/timeline-visibility");
+    assert!(
+        rt.accessibility_json()
+            .to_string()
+            .contains("Show read on the timeline")
+    );
+    {
+        let prefs = rt.state.settings.shared.borrow();
+        assert!(prefs.timeline_visible("read"));
+        assert!(!prefs.timeline_visible("bash"));
+    }
+    rt.update(|s, _| s.settings.shared.borrow_mut().fixture());
+    rt.frame(0.02);
+    click(&mut rt, read);
+    assert_eq!(
+        rt.state
+            .settings
+            .shared
+            .borrow()
+            .transcript_preset_display(),
+        "custom"
+    );
+    click(&mut rt, "filters-showThinkingBlocks/visibility");
+    click(&mut rt, thinking);
+    click(&mut rt, "filters-showThinkingBlocks/visibility");
+    click(&mut rt, "filters-showThinkingBlocks/visibility");
+    let prefs = rt.state.settings.shared.borrow();
+    assert!(!prefs.timeline_visible("thinking"));
+    assert!(!prefs.timeline_visible("read"));
+}
+
+#[test]
 fn the_popup_uses_the_active_occurrence_and_dismisses_on_escape() {
     use rune::{Env, Key, KeyEvent, Runtime};
     let mut s = crate::init();

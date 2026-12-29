@@ -22,7 +22,10 @@ pub(super) fn reproject(s: &mut State) -> bool {
                     {
                         let id = Marker::from(b.marker).id;
                         if let Some(head) = heads.get(group) {
-                            folded_tools.insert(id, head.clone());
+                            let key = crate::settings::TranscriptRow::tool_key(
+                                b.marker.tool_name.unwrap_or_default(),
+                            );
+                            folded_tools.insert(id, (head.clone(), key));
                             return None;
                         }
                         heads.insert(group, id);

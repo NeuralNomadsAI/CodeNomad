@@ -11,8 +11,10 @@ use codenomad_client::{
 use rune::Tx;
 
 fn rail_target(t: &Timeline, id: &str) -> Option<Marker> {
-    let id = t.folded_tools.get(id).map_or(id, String::as_str);
-    t.markers.iter().find(|m| m.id == id).cloned()
+    let id = t.folded_tools.get(id).map_or(id, |(head, _)| head.as_str());
+    let index = t.markers.iter().position(|m| m.id == id)?;
+    t.rail_index(index)?;
+    Some(t.markers[index].clone())
 }
 
 pub(in crate::timeline) fn select(s: &mut State, id: &str, tx: &mut Tx) {

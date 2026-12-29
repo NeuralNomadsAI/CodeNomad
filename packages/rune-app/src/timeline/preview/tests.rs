@@ -31,11 +31,11 @@ fn a_target_precedes_nearby_unique_messages_and_recent_absences_are_cached() {
         marker(2, MarkerKind::Tool),
     ];
     visible.extend(markers);
-    let ids = candidates(&s, &visible, Some("marker-39"), 20.0);
+    let ids = candidates(&s, visible.iter(), Some("marker-39"), 20.0);
     assert_eq!(ids[0], "message-39");
     assert_eq!(ids.len(), PREVIEW_BATCH);
     assert!(!ids.contains(&"message-1".into()));
-    assert!(candidates(&s, &visible[..4], None, 41.0).contains(&"message-1".into()));
+    assert!(candidates(&s, visible[..4].iter(), None, 41.0).contains(&"message-1".into()));
 }
 
 fn runtime(text: String, size: (f32, f32)) -> Runtime<State> {

@@ -172,7 +172,9 @@ pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
     if std::mem::take(&mut t.changed) || (t.resident.is_empty() && !s.messages.is_empty()) {
         changed |= reproject(s);
     }
-    let shown = owner(s).has_raw_markers || !owner(s).markers.is_empty();
+    changed |= navigation::poll(s, tx);
+    changed |= super::rail::sync(s, tx);
+    let shown = owner(s).has_rail();
     if !shown {
         owner(s).rail_bounds.0.set([0.0; 4]);
     }
@@ -181,7 +183,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
         changed = true;
         on_rail_visibility_change(s, tx, input_waiting, false);
     }
-    changed | navigation::poll(s, tx) | preview::poll(s, tx)
+    changed | preview::poll(s, tx)
 }
 
 #[cfg(test)]

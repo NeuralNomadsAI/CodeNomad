@@ -22,8 +22,14 @@ Aktivieren Sie **Werkzeuge und Denkblöcke einbeziehen**, um auch diese zu durch
 
 Die **Nachrichten-Zeitleiste** zeigt die gesamte Unterhaltung. Fahren Sie mit der Maus über eine Markierung, um einen Auszug zu sehen, und klicken Sie darauf, um dorthin zu springen. Die Pfeile führen zur ersten und zur neuesten Nachricht.
 
-- Werkzeugmarkierungen folgen **Nachrichteninhalt**: Ein ausgeblendetes Werkzeug hat keine, außer es wartet auf eine Berechtigung.
-- Eine eingeklappte Werkzeuggruppe hat eine einzige Markierung.
+Benutzernachrichten, Assistententext und Komprimierungen erscheinen immer. Wähle in **Nachrichteninhalt** mit dem Zeitleistensymbol zwischen Auge und Pfeil weitere Markierungen für alle Unterhaltungen. Beim Ausblenden im Chat wird die Zeitleistenoption deaktiviert und deine Wahl gespeichert.
+
+Mit **Minimal** bleiben Werkzeuge im Chat eingeklappt. Standardmäßig erscheinen nur die Werkzeugmarkierungen für **shell** und **subagent**.
+
+Beim Scrollen hebt die Zeitleiste den letzten sichtbaren Nachrichtenteil über dem Eingabefeld hervor. Ist er nur in der Zeitleiste ausgeblendet, erscheinen die Markierungen dieser Nachricht vorübergehend bis zum nächsten sichtbaren Teil.
+
+- Eine eingeklappte Gruppe hat eine Markierung, wenn mindestens eines ihrer Werkzeuge auf der Zeitleiste erscheint. Werkzeuge, die auf Eingaben warten, bleiben sichtbar.
+- Wenn du **Nachrichten-Zeitleiste anzeigen** ausschaltest, werden alle Zeitleistenschalter in **Nachrichteninhalt** deaktiviert. Deine Auswahl bleibt erhalten.
 - Ist die Unterhaltung zu schmal, wird die Zeitleiste ausgeblendet.
 - Um die Pfeile unter die Zeitleiste zu verschieben, verwenden Sie **Pfeile für erste/neueste Nachricht unter der Zeitleiste anzeigen** unter **Einstellungen → Allgemein**.
 

@@ -22,8 +22,14 @@ Activez **Inclure les outils et réflexions** pour les chercher aussi. Un résul
 
 La **Chronologie des messages** montre la conversation entière. Survolez un repère pour voir un extrait et cliquez dessus pour y aller. Les flèches mènent au premier et au dernier message.
 
-- Les repères d’outils suivent **Contenu des messages** : un outil masqué n’en a pas, sauf s’il attend une permission.
-- Un groupe d’outils replié a un seul repère.
+Les messages utilisateur, le texte de l’assistant et les compactages apparaissent toujours. Dans **Contenu des messages**, utilisez l’icône de chronologie entre l’œil et le chevron pour choisir les autres repères de toutes les conversations. Masquer un contenu dans la conversation désactive sa commande et mémorise votre choix.
+
+Avec **Minimal**, les outils restent repliés dans la conversation. Par défaut, seuls les outils **shell** et **subagent** ont un repère.
+
+Quand vous faites défiler la conversation, la chronologie met en évidence la dernière partie visible au-dessus du champ de saisie. Si cette partie est masquée uniquement dans la chronologie, les repères du message apparaissent jusqu’à la prochaine partie visible.
+
+- Un groupe replié a un repère si au moins un de ses outils figure dans la chronologie. Les outils en attente de réponse restent visibles.
+- Désactiver **Afficher la chronologie des messages** désactive toutes les commandes de chronologie dans **Contenu des messages** et conserve vos choix.
 - La chronologie est masquée quand la conversation est trop étroite.
 - Pour mettre les flèches sous la chronologie, utilisez **Placer les flèches premier/dernier message sous la chronologie** dans **Paramètres → Général**.
 

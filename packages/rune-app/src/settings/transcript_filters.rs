@@ -10,6 +10,7 @@ use std::{
 mod sweep;
 #[cfg(test)]
 mod tests;
+mod timeline;
 mod view;
 
 pub(crate) use view::{overlay, overlay_anchored, trigger};
@@ -22,6 +23,7 @@ pub(super) struct Filters {
     preset_open: Cell<bool>,
     last_visible: BTreeMap<TranscriptRow, &'static str>,
     sweep: sweep::Sweep,
+    timeline_sweep: rune_theme_codenomad::toggle_sweep::Sweep<&'static str>,
 }
 
 impl Filters {

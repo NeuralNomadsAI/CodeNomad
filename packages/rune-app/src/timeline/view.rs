@@ -529,16 +529,23 @@ pub(crate) fn wrap_session_with_rail(s: &State, cx: &rune::Cx<State>, session: E
             )
         });
     let rail_scope = s.input_scope.clone();
-    let rail_version = t.version ^ super::search::marker_version(s);
-    let rail_col = (super::demanded(s) && (t.has_raw_markers || !t.markers.is_empty()))
+    let rail_version = t.rail_version() ^ super::search::marker_version(s);
+    let rail_col = (super::demanded(s) && t.has_rail())
         .then(|| {
             timeline::view(
                 t.width,
                 locale,
-                t.markers.len(),
+                t.rail_len(),
                 rail_version,
-                |s: &State, i| s.transcript_display.timeline.markers[i].id.as_str().into(),
-                move |s: &State, i| crate::strings::with_locale(locale, || glyph(s, i)),
+                |s: &State, i| {
+                    let t = &s.transcript_display.timeline;
+                    t.markers[t.source_index(i)].id.as_str().into()
+                },
+                move |s: &State, i| {
+                    crate::strings::with_locale(locale, || {
+                        glyph(s, s.transcript_display.timeline.source_index(i))
+                    })
+                },
                 move |s, id, tx| {
                     if s.current_scope(&rail_scope) {
                         super::dismiss_preview(s);
@@ -546,7 +553,18 @@ pub(crate) fn wrap_session_with_rail(s: &State, cx: &rune::Cx<State>, session: E
                     }
                 },
                 move |s, i, button| {
-                    crate::strings::with_locale(locale, || super::preview::marker(s, i, button))
+                    let t = &s.transcript_display.timeline;
+                    let index = t.source_index(i);
+                    let button = if t.temporary(index)
+                        && t.jump.active.as_ref() != Some(&t.markers[index].id)
+                        && super::search::marker_match(s, &t.markers[index])
+                            == timeline::SearchMark::None
+                    {
+                        timeline::temporary_marker(button)
+                    } else {
+                        button
+                    };
+                    crate::strings::with_locale(locale, || super::preview::marker(s, index, button))
                 },
             )
         })

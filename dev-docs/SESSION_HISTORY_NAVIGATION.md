@@ -608,7 +608,8 @@ visible fixed-height bands of 64 markers through `crates/rune-theme-codenomad/sr
 previews and transcript measurements leave its extent unchanged.
 
 A click holds the active marker until a transcript gesture. Otherwise the
-reading line selects from drawn blocks. Manual rail browsing suspends
+reading line selects the lowest visible block that starts more than four
+layout units above the bottom of the history viewport. Manual rail browsing suspends
 automatic reveals until a transcript gesture. A conversation narrower than
 420 layout units hides the rail. The saved timeline preference governs
 visibility on wider conversations; the optional scroll corner

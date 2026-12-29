@@ -22,8 +22,14 @@ Araçlarda ve düşüncelerde de aramak için **Araçları ve düşünceleri dah
 
 **Mesaj zaman çizelgesi** tüm konuşmayı gösterir. Bir alıntı görmek için işaretin üzerine gelin, oraya gitmek için tıklayın. Oklar ilk ve son mesaja götürür.
 
-- Araç işaretleri **Mesaj içeriği** ayarını izler: gizli bir aracın, izin beklemiyorsa işareti yoktur.
-- Daraltılmış bir araç grubunun tek bir işareti vardır.
+Kullanıcı mesajları, asistan metni ve sıkıştırmalar her zaman görünür. **Mesaj içeriği** bölümünde göz ile ok arasındaki zaman çizelgesi simgesiyle tüm konuşmalarda gösterilecek diğer işaretleri seçin. Sohbette gizlenen içeriğin denetimi devre dışı kalır, seçiminiz korunur.
+
+**Minimal** seçildiğinde araçlar sohbette daraltılmış kalır. Varsayılan olarak yalnızca **shell** ve **subagent** araçlarının işaretleri görünür.
+
+Kaydırırken zaman çizelgesi, giriş alanının üzerinde görünen son mesaj bölümünü vurgular. Bu bölüm yalnızca zaman çizelgesinde gizliyse görünür bir bölüme ulaşana kadar mesajın işaretleri geçici olarak gösterilir.
+
+- Daraltılmış gruptaki en az bir araç zaman çizelgesinde görünüyorsa grup için tek işaret gösterilir. Yanıt bekleyen araçlar görünür kalır.
+- **Mesaj zaman çizelgesini göster** seçeneğini kapattığınızda **Mesaj içeriği** bölümündeki tüm zaman çizelgesi düğmeleri devre dışı kalır. Seçimleriniz korunur.
 - Konuşma çok dar olduğunda zaman çizelgesi gizlenir.
 - Okları zaman çizelgesinin altına taşımak için **Ayarlar → Genel** bölümünde **İlk/en son mesaj oklarını zaman çizelgesinin altına yerleştir** seçeneğini kullanın.
 

@@ -70,7 +70,7 @@ pub(in crate::timeline) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         false
     } else {
         t.jump.reading_line_due = None;
-        let next = t.reading_line.first(bounds);
+        let next = t.reading_line.last(bounds);
         if next != t.jump.requested_active || t.jump.active_version != Some(t.version) {
             t.jump.requested_active = next;
             t.jump.active_version = Some(t.version);
@@ -133,33 +133,30 @@ fn halt_obsolete_glide(
 
 const RAIL_GLIDE_WATCHDOG: std::time::Duration = std::time::Duration::from_millis(50);
 
+impl Timeline {
+    pub(in crate::timeline) fn active_source(&mut self) -> Option<usize> {
+        let index = self.jump.active.as_deref().and_then(|active| {
+            self.jump
+                .active_index
+                .filter(|&(version, idx)| {
+                    version == self.version && self.markers.get(idx).is_some_and(|m| m.id == active)
+                })
+                .map(|(_, idx)| idx)
+                .or_else(|| self.markers.iter().position(|m| m.id == active))
+        });
+        self.jump.active_index = index.map(|i| (self.version, i));
+        index
+    }
+}
+
 pub(in crate::timeline) fn reveal_active(s: &mut State, tx: &mut Tx, input_waiting: bool) -> bool {
     let t = owner(s);
     let at = t.scroll.get().at;
-    let index = match t.jump.active.as_deref() {
-        None => {
-            t.jump.active_index = None;
-            halt_obsolete_glide(t, at, tx);
-            return false;
-        }
-        Some(active) => {
-            let cached = t
-                .jump
-                .active_index
-                .filter(|&(version, idx)| {
-                    version == t.version && t.markers.get(idx).is_some_and(|m| m.id == active)
-                })
-                .map(|(_, idx)| idx);
-            let Some(idx) = cached.or_else(|| t.markers.iter().position(|m| m.id == active)) else {
-                t.jump.active_index = None;
-                halt_obsolete_glide(t, at, tx);
-                return false;
-            };
-            t.jump.active_index = Some((t.version, idx));
-            idx
-        }
-    };
-    let Some(target) = rune_theme_codenomad::timeline::reveal_target(index, at) else {
+    let Some(target) = t
+        .active_source()
+        .and_then(|index| t.rail_index(index))
+        .and_then(|i| rune_theme_codenomad::timeline::reveal_target(i, at))
+    else {
         halt_obsolete_glide(t, at, tx);
         return false;
     };

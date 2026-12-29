@@ -377,7 +377,12 @@ pub(super) fn reselect(s: &mut State) {
 }
 
 pub(super) fn visible_id(t: &super::Timeline, active: &str) -> Option<String> {
-    if let Some(first) = t.folded_tools.get(active).or_else(|| t.folded.get(active)) {
+    if let Some(first) = t
+        .folded_tools
+        .get(active)
+        .map(|(head, _)| head)
+        .or_else(|| t.folded.get(active))
+    {
         return Some(first.clone());
     }
     if t.markers.iter().any(|marker| marker.id == active) {

@@ -26,6 +26,7 @@ pub(super) fn cancel_scan(t: &mut Timeline) {
 pub(super) fn revoke_outline(t: &mut Timeline) {
     t.outline = None;
     t.markers.clear();
+    t.rail = Default::default();
     t.folded.clear();
     t.folded_tools.clear();
     t.has_raw_markers = false;
@@ -68,6 +69,7 @@ pub(super) fn drop_uncacheable_outline(t: &mut Timeline) -> bool {
     if t.outline.as_ref().is_some_and(|index| !index.cacheable) {
         t.outline = None;
         t.markers = Vec::new();
+        t.rail = Default::default();
         t.folded = HashMap::new();
         t.folded_tools = HashMap::new();
         t.has_raw_markers = false;
@@ -262,9 +264,7 @@ pub(crate) fn bump_width_probe(s: &mut State) {
 
 pub(crate) fn uses_scroll_corner(s: &State) -> bool {
     let t = &s.transcript_display.timeline;
-    crate::settings::scroll_controls_in_timeline_corner(s)
-        && demanded(s)
-        && (t.has_raw_markers || !t.markers.is_empty())
+    crate::settings::scroll_controls_in_timeline_corner(s) && demanded(s) && t.has_rail()
 }
 
 pub(crate) fn demanded(s: &State) -> bool {
@@ -296,9 +296,8 @@ pub(crate) fn rail_layout_pending(s: &State, history_w: f32) -> bool {
     } else {
         history_w
     };
-    let rail_should_mount = enabled
-        && rune_theme_codenomad::timeline::fits(container_w)
-        && (t.has_raw_markers || !t.markers.is_empty());
+    let rail_should_mount =
+        enabled && rune_theme_codenomad::timeline::fits(container_w) && t.has_rail();
     if enabled
         && rune_theme_codenomad::timeline::fits(history_w)
         && (!rune_theme_codenomad::timeline::fits(t.width)

@@ -191,6 +191,9 @@ pub(crate) fn overlay_anchored(
                         sweep::click(s, row, true);
                     }),
                 ),
+                row.timeline_key().map(|key| {
+                    super::timeline::toggle(s, &prefs, key, title, visible, touch, disabled)
+                }),
                 disabled,
                 t("commands.common.disabled"),
                 index + 1 == total_rows,

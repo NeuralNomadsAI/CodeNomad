@@ -7,6 +7,7 @@ mod navigation;
 mod poll;
 mod preview;
 mod projection;
+mod rail;
 mod reading_line;
 mod reflow;
 pub(crate) mod search;
@@ -199,8 +200,10 @@ pub(crate) struct Timeline {
     width: f32,
     width_probe: WidthProbe,
     markers: Vec<Marker>,
+    rail: rail::Rail,
     folded: HashMap<String, String>,
-    folded_tools: HashMap<String, String>,
+    // Member marker ID → (collapsed header ID, member's tool filter key).
+    folded_tools: HashMap<String, (String, &'static str)>,
     filters_changed: bool,
     filter_revision: u64,
     has_raw_markers: bool,
@@ -308,6 +311,7 @@ impl Timeline {
         }
         self.outline = None;
         self.markers.clear();
+        self.rail = Default::default();
         self.folded.clear();
         self.folded_tools.clear();
         self.has_raw_markers = false;

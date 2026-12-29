@@ -79,7 +79,6 @@ impl Navigation {
         self.flight.is_some()
     }
 
-    #[cfg(test)]
     pub(super) fn is_browsing(&self) -> bool {
         self.browse
     }

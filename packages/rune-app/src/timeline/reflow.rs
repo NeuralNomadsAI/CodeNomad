@@ -53,7 +53,7 @@ pub(super) fn apply_width(s: &mut State, width: f32, tx: &mut rune::Tx) -> bool 
     }
     let was_shown = t.rail_shown;
     t.width = width;
-    let shown = demanded(s) && (owner(s).has_raw_markers || !owner(s).markers.is_empty());
+    let shown = demanded(s) && owner(s).has_rail();
     if !shown {
         owner(s).rail_bounds.0.set([0.0; 4]);
     }

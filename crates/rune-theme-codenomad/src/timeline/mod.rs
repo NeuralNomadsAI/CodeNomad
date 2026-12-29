@@ -344,7 +344,7 @@ pub fn visible_markers(at: rune::ScrollPos, count: usize) -> std::ops::Range<usi
     first.min(count)..last.min(count)
 }
 
-fn row_top(index: usize) -> f32 {
+pub fn row_top(index: usize) -> f32 {
     let (height, gap) = geometry();
     ((f64::from(height) + f64::from(gap)) * index as f64) as f32
 }
@@ -529,6 +529,10 @@ impl MarkerStyle {
             found: crate::kit(dark).find_highlight_colors(),
         }
     }
+}
+
+pub fn temporary_marker(button: El) -> El {
+    button.fill(tokens(layout::dark()).color("accent-primary").alpha(0.08))
 }
 
 fn button(style: &MarkerStyle, marker: Marker<'_>) -> El {

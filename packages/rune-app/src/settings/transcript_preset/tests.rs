@@ -1,6 +1,28 @@
 use super::*;
 
 #[test]
+fn minimal_keeps_shell_and_subagent_markers_without_expanding_tools() {
+    let mut minimal = patch("minimal");
+    for &tool in TOOLS {
+        assert_eq!(Row::Tool(tool).mode(&minimal), "collapsed");
+        assert_eq!(
+            timeline_filters(&minimal)[tool],
+            matches!(tool, "bash" | "task")
+        );
+    }
+    for name in ["shell", "subagent"] {
+        assert_eq!(timeline_filters(&minimal)[Row::tool_key(name)], true);
+    }
+    minimal["timelineVisibility"]["read"] = json!(true);
+    assert_eq!(selected(&minimal), "custom");
+    let preset = patch_for("minimal", &minimal);
+    assert_eq!(timeline_filters(&preset)["read"], false);
+    let restored = patch_for("custom", &preset);
+    assert_eq!(timeline_filters(&restored)["read"], true);
+    assert_eq!(timeline_filters(&restored)["grep"], false);
+}
+
+#[test]
 fn audit_prefs_tool_override_survives_named_preset_round_trip() {
     let mut saved = patch("balanced");
     saved["toolCallExpansionDefaults"]["tools"]["read"] = json!("hidden");

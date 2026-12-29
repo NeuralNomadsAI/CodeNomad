@@ -13,7 +13,7 @@ use crate::{
 use rune::{El, Icon, ScrollSpec, TextStyle, Tx, col, icon, row, text};
 use rune_kit::Placement;
 
-const POPOVER_WIDTH: f32 = 288.0;
+const POPOVER_WIDTH: f32 = 320.0;
 const MIN_POPOVER_WIDTH: f32 = 220.0;
 const ROW_BUTTON_SIZE: f32 = 24.0;
 const ROW_ICON_SIZE: f32 = 16.0;
@@ -237,26 +237,47 @@ pub fn popup<S: 'static>(
     )
 }
 
+static TIMELINE: Icon = Icon {
+    name: "timeline-markers",
+    view: 24.0,
+    body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><path d="M6 7v10M12 5h9M12 12h6M12 19h9"/></g>"#,
+};
+
+pub fn timeline_toggle<S: 'static>(
+    label: &str,
+    on: bool,
+    disabled: bool,
+    tag: &str,
+    press: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
+    toggle_cell(
+        IconButton::toggle(&TIMELINE, label, on).icon_size(15.0),
+        disabled,
+        tag,
+        press,
+    )
+    .key("timeline-visibility")
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn filter_row<S: 'static>(
     kind: RowIcon,
     label: &str,
     visibility: (&str, bool, impl Fn(&mut S, &mut Tx) + 'static),
     expansion: (&str, bool, impl Fn(&mut S, &mut Tx) + 'static),
+    timeline: Option<El>,
     disabled: bool,
     disabled_tag: &str,
     is_last: bool,
     decorate: impl Fn(El, bool) -> El,
 ) -> El {
-    let dark = layout::dark();
-    let t = tokens(dark);
+    let t = tokens(layout::dark());
     let (visibility_name, visible, set_visibility) = visibility;
     let (expansion_name, expanded, set_expansion) = expansion;
+    let row_divider = t.color("border-base").alpha(0.25);
     let label_size = t.number("font-size-sm").px();
     let label_font = TextStyle::new(label_size, t.number("font-weight-regular").px())
         .lh(label_size * t.number("line-height-normal").px());
-    let row_divider = t.color("border-base").alpha(0.25);
-
     let line = row()
         .role("group")
         .label(label)
@@ -276,6 +297,7 @@ pub fn filter_row<S: 'static>(
                 .color(t.color("text-secondary"))
                 .grow(1.0)
                 .shrink()
+                .min_w(0.0)
                 .truncate(),
         )
         .child(decorate(
@@ -293,6 +315,7 @@ pub fn filter_row<S: 'static>(
             .key("visibility"),
             false,
         ))
+        .child(timeline.unwrap_or_else(|| rune::el().w(ROW_BUTTON_SIZE).a11y_hidden()))
         .child(decorate(
             toggle_cell(
                 crate::disclosure::button(

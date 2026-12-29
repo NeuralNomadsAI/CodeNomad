@@ -55,29 +55,10 @@ impl Preferences {
     }
 
     pub(in crate::settings) fn transcript_preset_display(&self) -> &'static str {
-        let Some((pending, base_preset, pending_usage_exp)) = self
-            .config
-            .pending_transcript_preset(transcript_preset::saved_preset(self.transcript_settings()))
-        else {
-            return self.transcript_preset();
-        };
-        if pending != "custom" {
-            return pending;
-        }
-        if base_preset == "custom" {
-            return "custom";
-        }
-        let usage_expansion = pending_usage_exp
-            .unwrap_or_else(|| transcript_preset::usage_expansion(self.transcript_settings()));
-        if transcript_preset::matches_named_details(
-            base_preset,
-            |row| self.transcript_mode(row, true),
-            usage_expansion,
-        ) {
-            base_preset
-        } else {
-            "custom"
-        }
+        self.config
+            .simulated_transcript_settings()
+            .as_ref()
+            .map_or_else(|| self.transcript_preset(), transcript_preset::selected)
     }
 
     pub(in crate::settings) fn transcript_ready(&self) -> bool {
@@ -85,6 +66,35 @@ impl Preferences {
             && self.can_retry()
             && !self.config.read_failed()
             && !self.transport_lost
+    }
+
+    pub(in crate::settings) fn timeline_visible(&self, key: &'static str) -> bool {
+        let pending = self.config.simulated_transcript_settings();
+        let settings = pending
+            .as_ref()
+            .unwrap_or_else(|| self.transcript_settings());
+        transcript_preset::timeline_filters(settings)[key] != false
+    }
+
+    pub(crate) fn timeline_filters(&self) -> &Value {
+        transcript_preset::timeline_filters(self.transcript_settings())
+    }
+
+    pub(in crate::settings) fn set_timeline_visibility(
+        &mut self,
+        changes: impl IntoIterator<Item = (&'static str, bool)>,
+    ) {
+        if !self.transcript_ready() || !self.show_timeline() {
+            return;
+        }
+        let batch: Vec<_> = changes
+            .into_iter()
+            .filter(|&(key, on)| self.timeline_visible(key) != on)
+            .map(|(key, on)| (Choice::Timeline(key), if on { "true" } else { "false" }))
+            .collect();
+        if self.config.stage_transcript_batch(batch) {
+            self.revision += 1;
+        }
     }
 
     pub(in crate::settings) fn set_transcript(&mut self, row: Option<Row>, mode: &'static str) {

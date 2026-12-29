@@ -259,13 +259,18 @@ pub(super) fn marker(s: &State, index: usize, button: El) -> El {
     })
 }
 
-fn candidates(s: &State, visible: &[Marker], target: Option<&str>, now: f64) -> Vec<String> {
+fn candidates<'a>(
+    s: &State,
+    visible: impl ExactSizeIterator<Item = &'a Marker> + Clone,
+    target: Option<&str>,
+    now: f64,
+) -> Vec<String> {
     let p = &s.transcript_display.timeline.previews;
     let center = visible.len() / 2;
-    let mut nearby: Vec<_> = visible.iter().enumerate().collect();
+    let mut nearby: Vec<_> = visible.clone().enumerate().collect();
     nearby.sort_by_key(|(i, _)| i.abs_diff(center));
     let missing = target
-        .and_then(|id| visible.iter().find(|m| m.id == id))
+        .and_then(|id| visible.clone().find(|m| m.id == id))
         .into_iter()
         .chain(nearby.into_iter().map(|(_, marker)| marker));
     let mut ids = Vec::<&str>::new();
@@ -303,19 +308,19 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         t.width,
         s.window_size,
     );
-    let range = rune_theme_codenomad::timeline::visible_markers(position, t.markers.len());
-    let plan = (range.start, range.end, t.version, t.online);
-    let visible = &t.markers[range];
+    let range = rune_theme_codenomad::timeline::visible_markers(position, t.rail_len());
+    let plan = (range.start, range.end, t.rail_version(), t.online);
+    let visible = range.map(|i| &t.markers[t.source_index(i)]);
     let focus = tx
         .focused()
-        .filter(|id| tx.focus_visible() && visible.iter().any(|m| m.id == *id))
+        .filter(|id| tx.focus_visible() && visible.clone().any(|m| m.id == *id))
         .map(str::to_owned);
     let p = &t.previews;
     let rail_scrolled = p.placement.is_some_and(|old| old != placement);
     let hovered = p
         .hover
         .as_deref()
-        .filter(|id| visible.iter().any(|m| m.id == *id));
+        .filter(|id| visible.clone().any(|m| m.id == *id));
     let focus_moved = p.focus != focus;
     let keyboard_moved = focus_moved && focus.is_some();
     let wanted_target = if keyboard_moved {
@@ -532,9 +537,11 @@ pub(super) fn covers_point(s: &State, x: f32, y: f32) -> bool {
     let Some(id) = t.previews.target.as_deref() else {
         return false;
     };
-    let visible =
-        rune_theme_codenomad::timeline::visible_markers(t.scroll.get().at, t.markers.len());
-    let Some(marker) = t.markers[visible].iter().find(|m| m.id == id) else {
+    let visible = rune_theme_codenomad::timeline::visible_markers(t.scroll.get().at, t.rail_len());
+    let Some(marker) = visible
+        .map(|i| &t.markers[t.source_index(i)])
+        .find(|m| m.id == id)
+    else {
         return false;
     };
     if preview_text(s, marker).is_none() {
@@ -550,9 +557,10 @@ pub(crate) fn overlay(s: &State) -> Option<El> {
     }
     let t = &s.transcript_display.timeline;
     let id = t.previews.target.as_deref()?;
-    let visible =
-        rune_theme_codenomad::timeline::visible_markers(t.scroll.get().at, t.markers.len());
-    let marker = t.markers[visible].iter().find(|m| m.id == id)?;
+    let visible = rune_theme_codenomad::timeline::visible_markers(t.scroll.get().at, t.rail_len());
+    let marker = visible
+        .map(|i| &t.markers[t.source_index(i)])
+        .find(|m| m.id == id)?;
     let text = preview_text(s, marker)?;
     let accent = if marker.kind == MarkerKind::User {
         rune_theme_codenomad::markdown::ProseAccent::User
