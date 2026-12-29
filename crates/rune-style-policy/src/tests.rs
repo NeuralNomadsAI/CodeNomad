@@ -888,6 +888,10 @@ fn rune_el_visual_and_semantic_apis_respect_boundary() {
         "fn v(el: rune::El) { let _ = el.render_effect(fx); }",
         "fn v(el: rune::El) { let _ = el.text_wrap(w); }",
         "fn v(el: rune::El) { let _ = el.span_hover(0..1, paint); }",
+        "fn v(el: rune::El) { let _ = el.contents(); }",
+        "fn v(el: rune::El) { let _ = el.self_center_clamped(); }",
+        "fn v(el: rune::El) { let _ = el.focus_reveal(spec); }",
+        "fn v(el: rune::El) { let _ = el.inline_code_box(box_); }",
     ] {
         assert!(!check(rejected).unwrap().is_empty(), "accepted {rejected}");
     }
