@@ -72,9 +72,9 @@ Bir Görevi sonradan değiştirmek için **Diğer eylemler → Seçili görevi d
 
 Her rolün **Ajan**, **Model** ve **Düşünme** düzeyini ayarlamak için **Ajanlar ve modeller** bölümünü açın.
 
-- Varsayılanlarınızı **Ayarlar → Görevler** bölümünde **Tüm görevler** veya tek bir rehber için belirleyin. Yeni Görevlere uygulanırlar.
+- Varsayılanlarınızı **Ayarlar → Görevler** bölümünde **Genel** veya tek bir rehber için belirleyin. Rehberde her alan değiştirilene kadar **Devral** olarak kalır. Yeni Görevlere uygulanırlar.
 - Koordinatörün seçimi, konuşması oluşturulduğunda uygulanır. Sonradan değiştirmek için o konuşmanın seçicilerini kullanın.
-- **İki modeli karşılaştır** iki farklı model gerektirir. Kör hakem, başka birini seçmezseniz koordinatörün modelini kullanır.
+- **İki modeli karşılaştır** iki farklı model gerektirir; **Model A** ve **Model B** genel modeli devralmaz. Kör hakem, başka birini seçmezseniz koordinatörün modelini kullanır.
 
 ### Yapılandırmayı kaydedin {#saved-briefs}
 

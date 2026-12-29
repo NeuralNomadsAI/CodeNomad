@@ -39,8 +39,12 @@ pub(crate) struct Choices<'a> {
     pub models: &'a [ProfileModel],
     pub known_names: Option<&'a BTreeMap<(String, String), String>>,
     pub current: Option<&'a MissionModelRef>,
-    /// The "no model" row.
-    pub default_label: &'a str,
+    /// True when the field explicitly stores `null` (`FieldChoice::Default`) rather than inheriting.
+    pub explicit_empty: bool,
+    /// Optional first row representing "no explicit model" (e.g. `Inherit`).
+    pub top_choice: Option<&'a str>,
+    /// Closed trigger label when `current` and `top_choice` are both `None`.
+    pub empty_label: &'a str,
 }
 
 impl Choices<'_> {
@@ -62,7 +66,11 @@ impl Choices<'_> {
 
     fn closed_label(&self) -> String {
         let Some(saved) = self.current else {
-            return self.default_label.to_owned();
+            return if self.explicit_empty {
+                self.empty_label.to_owned()
+            } else {
+                self.top_choice.unwrap_or(self.empty_label).to_owned()
+            };
         };
         let Some(model) = self.catalogued() else {
             return self.unavailable_name(saved);
@@ -111,7 +119,10 @@ impl Choices<'_> {
                 unavailable: true,
             });
         }
-        let mut all = vec![Entry::default_choice(self.default_label)];
+        let mut all = Vec::with_capacity(candidates.len() + usize::from(self.top_choice.is_some()));
+        if let Some(top) = self.top_choice {
+            all.push(Entry::default_choice(top));
+        }
         all.extend(entries(candidates));
         all
     }
@@ -121,6 +132,7 @@ struct FieldHost<F> {
     field: F,
     trigger: String,
     current: Option<MissionModelRef>,
+    explicit_empty: bool,
     preferences: Rc<dyn ModelPreferences>,
 }
 
@@ -147,7 +159,7 @@ impl<F: Field> Host for FieldHost<F> {
             Some(current) => {
                 current.provider_id == entry.provider_id && current.id == entry.model_id
             }
-            None => entry.default,
+            None => entry.default && !self.explicit_empty,
         };
         if !same {
             // Switching models drops the variant.
@@ -214,14 +226,19 @@ pub(crate) fn view<F: Field>(
         })
         .build_trigger();
     if let Some(state) = open {
-        let current = choices.current.map(
-            |m| serde_json::json!({ "providerID": m.provider_id.as_str(), "id": m.id.as_str() }),
-        );
+        let current = if choices.explicit_empty {
+            Some(serde_json::Value::Null)
+        } else {
+            choices.current.map(|m| {
+                serde_json::json!({ "providerID": m.provider_id.as_str(), "id": m.id.as_str() })
+            })
+        };
         overlay(
             FieldHost {
                 field,
                 trigger: trigger.clone(),
                 current: choices.current.cloned(),
+                explicit_empty: choices.explicit_empty,
                 preferences: view.preferences,
             },
             Listing {

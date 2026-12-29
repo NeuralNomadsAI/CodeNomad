@@ -62,6 +62,56 @@ impl ModelPickerFrame {
         list: "mission-default-model-list",
         placement: Placement::BottomStart,
     };
+    pub const AGENT_COMPOSER: Self = Self {
+        menu: "composer-agent-menu",
+        scrim: "composer-agent-menu-scrim",
+        search: "agent-search",
+        list: "agent-list",
+        placement: Placement::TopStart,
+    };
+    pub const AGENT_MISSION_DEFAULTS: Self = Self {
+        menu: "mission-default-agent-menu",
+        scrim: "mission-default-agent-menu-scrim",
+        search: "mission-default-agent-search",
+        list: "mission-default-agent-list",
+        placement: Placement::BottomStart,
+    };
+    pub const AGENT_MISSION_FORM: Self = Self {
+        menu: "mission-form-agent-menu",
+        scrim: "mission-form-agent-menu-scrim",
+        search: "mission-form-agent-search",
+        list: "mission-form-agent-list",
+        placement: Placement::BottomStart,
+    };
+}
+
+/// Keys and preferred side of one thinking-level list.
+pub struct ThinkingPickerFrame {
+    pub menu: &'static str,
+    scrim: &'static str,
+    pub list: &'static str,
+    placement: Placement,
+}
+
+impl ThinkingPickerFrame {
+    pub const COMPOSER: Self = Self {
+        menu: "composer-thinking-menu",
+        scrim: "composer-thinking-menu-scrim",
+        list: "thinking-list",
+        placement: Placement::TopStart,
+    };
+    pub const MISSION_DEFAULTS: Self = Self {
+        menu: "mission-default-thinking-menu",
+        scrim: "mission-default-thinking-menu-scrim",
+        list: "mission-default-thinking-list",
+        placement: Placement::BottomStart,
+    };
+    pub const MISSION_FORM: Self = Self {
+        menu: "mission-form-thinking-menu",
+        scrim: "mission-form-thinking-menu-scrim",
+        list: "mission-form-thinking-list",
+        placement: Placement::BottomStart,
+    };
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -264,10 +314,10 @@ pub fn model_picker_popover<S: 'static>(
     );
 }
 
-/// Floating popover anchored to `"composer-agent-selector"` with search input and two-line
-/// agent rows, matching Solid `AgentSelector`.
+/// Floating popover anchored to `anchor` with search input and two-line agent rows.
 #[allow(clippy::too_many_arguments)]
-pub fn agent_picker_popover<S: 'static>(
+pub fn agent_picker_popover_in<S: 'static>(
+    frame: &ModelPickerFrame,
     anchor: &str,
     label: &str,
     search: &rune::TextEdit,
@@ -283,11 +333,11 @@ pub fn agent_picker_popover<S: 'static>(
     layer: &mut Vec<El>,
 ) {
     searchable_picker_popover(
-        "composer-agent-menu",
-        "composer-agent-menu-scrim",
-        "agent-search",
-        "agent-list",
-        Placement::TopStart,
+        frame.menu,
+        frame.scrim,
+        frame.search,
+        frame.list,
+        frame.placement,
         anchor,
         label,
         search,
@@ -306,12 +356,49 @@ pub fn agent_picker_popover<S: 'static>(
     );
 }
 
-/// Floating popover anchored to `"composer-thinking-selector"`, with 40px rows and a
-/// right-aligned blue checkmark matching Solid `ThinkingSelector`.
+/// Floating popover anchored to `"composer-agent-selector"` with search input and two-line
+/// agent rows, matching Solid `AgentSelector`.
 #[allow(clippy::too_many_arguments)]
-pub fn thinking_picker_popover<S: 'static>(
+pub fn agent_picker_popover<S: 'static>(
     anchor: &str,
     label: &str,
+    search: &rune::TextEdit,
+    placeholder: &str,
+    clear_label: &str,
+    active_descendant: Option<String>,
+    on_edit: impl Fn(&mut S) -> &mut rune::TextEdit + 'static,
+    on_clear: impl Fn(&mut S, &mut Tx) + 'static,
+    on_key_preview: impl Fn(&mut S, &KeyEvent, &mut Tx) -> bool + 'static,
+    on_dismiss: impl Fn(&mut S, &mut Tx) + 'static,
+    list: El,
+    viewport_width: Option<f32>,
+    layer: &mut Vec<El>,
+) {
+    agent_picker_popover_in(
+        &ModelPickerFrame::AGENT_COMPOSER,
+        anchor,
+        label,
+        search,
+        placeholder,
+        clear_label,
+        active_descendant,
+        on_edit,
+        on_clear,
+        on_key_preview,
+        on_dismiss,
+        list,
+        viewport_width,
+        layer,
+    );
+}
+
+/// Floating thinking-level popover anchored to `anchor`, with 40px rows and a right-aligned checkmark.
+#[allow(clippy::too_many_arguments)]
+pub fn thinking_picker_popover_in<S: 'static>(
+    frame: &ThinkingPickerFrame,
+    anchor: &str,
+    label: &str,
+    active_descendant: Option<String>,
     on_key_preview: impl Fn(&mut S, &KeyEvent, &mut Tx) -> bool + 'static,
     on_dismiss: impl Fn(&mut S, &mut Tx) + 'static,
     list: El,
@@ -321,7 +408,7 @@ pub fn thinking_picker_popover<S: 'static>(
     let t = tokens(layout::dark());
 
     let scroll = fit_scroll_viewport(
-        "thinking-list",
+        frame.list,
         list,
         LIST_MAX_HEIGHT,
         Some(t.space(Space::Xs).px()),
@@ -333,7 +420,10 @@ pub fn thinking_picker_popover<S: 'static>(
     let blur_dismiss = dismiss.clone();
     let scrim_dismiss = dismiss;
     let anchor_key = anchor.to_owned();
-    let surface = overlay_listbox("composer-thinking-menu", label)
+    let mut surface = overlay_listbox(frame.menu, label)
+        .focusable(true)
+        .tab_index(-1)
+        .no_focus_ring()
         .on_key_preview(on_key_preview)
         .on_focus_within_change(move |s: &mut S, within, tx| {
             if !within && tx.focused() != Some(anchor_key.as_str()) {
@@ -347,15 +437,43 @@ pub fn thinking_picker_popover<S: 'static>(
         .preserve_focus_on_press(true)
         .on_press(|_: &mut S| {})
         .child(scroll);
+    if let Some(active) = active_descendant {
+        surface = surface.active_descendant(active);
+    }
 
     mount_scrim_picker(
         surface,
-        "composer-thinking-menu-scrim",
+        frame.scrim,
         anchor,
-        Placement::TopStart,
+        frame.placement,
         crate::tokens::POPOVER_ATTACHED_GAP,
         true,
         move |s: &mut S, tx| scrim_dismiss(s, tx),
+        layer,
+    );
+}
+
+/// Floating popover anchored to `"composer-thinking-selector"`, with 40px rows and a
+/// right-aligned blue checkmark matching Solid `ThinkingSelector`.
+#[allow(clippy::too_many_arguments)]
+pub fn thinking_picker_popover<S: 'static>(
+    anchor: &str,
+    label: &str,
+    on_key_preview: impl Fn(&mut S, &KeyEvent, &mut Tx) -> bool + 'static,
+    on_dismiss: impl Fn(&mut S, &mut Tx) + 'static,
+    list: El,
+    viewport_width: Option<f32>,
+    layer: &mut Vec<El>,
+) {
+    thinking_picker_popover_in(
+        &ThinkingPickerFrame::COMPOSER,
+        anchor,
+        label,
+        None,
+        on_key_preview,
+        on_dismiss,
+        list,
+        viewport_width,
         layer,
     );
 }

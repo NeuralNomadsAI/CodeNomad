@@ -72,9 +72,9 @@ A las tareas se les dice que no hagan commit ni push, no abran pull requests ni 
 
 Abre **Agentes y modelos** para ajustar el **Agente**, el **Modelo** y el nivel de **Razonamiento** de cada función.
 
-- Fija tus valores predeterminados en **Configuración → Misiones**, para **Todas las misiones** o para un guion. Se aplican a las Misiones nuevas.
+- Fija tus valores predeterminados en **Configuración → Misiones**, para **Global** o para un guion. En un guion, cada campo queda en **Heredar** hasta que lo cambies. Se aplican a las Misiones nuevas.
 - La elección del coordinador se aplica cuando se crea su conversación. Para cambiarla después, usa los selectores de esa conversación.
-- **Comparar dos modelos** necesita dos modelos distintos. El juez a ciegas usa el modelo del coordinador, salvo que elijas otro.
+- **Comparar dos modelos** necesita dos modelos distintos, y **Modelo A** y **Modelo B** no heredan el modelo global. El juez a ciegas usa el modelo del coordinador, salvo que elijas otro.
 
 ### Guardar una configuración {#saved-briefs}
 
