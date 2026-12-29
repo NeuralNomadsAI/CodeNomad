@@ -12,7 +12,7 @@ Geçmişi okumak ve temizlik yapmak için CodeNomad'ın OpenCode ile aynı siste
 
 Araçlarda ve düşüncelerde de aramak için **Araçları ve düşünceleri dahil et** seçeneğini açın. Başka bir konuşmadaki sonuç bir önizleme açar: oraya gitmek için **Oturumda aç** seçeneğini seçin.
 
-Düşünme satırını genişletmek için seçin. Soluk ok, gösterilecek ayrıntı olmadığını belirtir.
+Düşünme satırını genişletmek için seçin. Soluk ok, gösterilecek ayrıntı olmadığını belirtir. Gruplanmış satırlarda toplam süre, satırın sonunda ise adım sayısı görünür.
 
 ### Ayrıntılar ve sınırlar {#search-details}
 

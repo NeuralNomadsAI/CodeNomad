@@ -2,7 +2,7 @@ use super::{
     tool_parts::{ToolStatus, tool_status},
     typography::{
         HEADER_BAR_MIN_HEIGHT, duration_font, header_label_font, header_mono, header_title_font,
-        header_type_font,
+        header_type_font, reasoning_model_font,
     },
 };
 use crate::{
@@ -111,7 +111,7 @@ pub fn group_header_with_actions<S: 'static>(
         .filter(|m| !m.is_empty())
         .map(|meta| {
             text(format!("· {meta}"))
-                .font(header_title_font())
+                .font(reasoning_model_font())
                 .color(t.color("text-muted"))
                 .truncate()
                 .shrink()
@@ -127,6 +127,10 @@ pub fn group_header_with_actions<S: 'static>(
             .font(duration_font())
             .color(t.color("text-muted"))
     });
+    let mut chevron = crate::disclosure::transcript_chevron(expanded);
+    if disabled {
+        chevron = chevron.opacity(t.metric("actionMenuDisabled", "opacity").px());
+    }
     crate::disclosure::DisclosureHeader::new(expanded)
         .key(toggle_key)
         .disabled(disabled)
@@ -134,11 +138,11 @@ pub fn group_header_with_actions<S: 'static>(
         .py(t.space(Space::Xs).px())
         .pr(t.space(Space::Sm).px())
         .hover(crate::disclosure::HoverFill::None)
-        .chevron(crate::disclosure::transcript_chevron(expanded))
+        .chevron(chevron)
         .maybe_child(spinner)
-        .maybe_child(agent_meta)
         .maybe_child(label_el)
         .maybe_child(detail)
+        .maybe_child(agent_meta)
         .children(meta_els)
         .row_pr(t.space(Space::Md).px())
         .row_hover(crate::disclosure::HoverFill::Overlay)

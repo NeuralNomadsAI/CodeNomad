@@ -116,7 +116,7 @@ pub(super) fn build_header(s: &State, spec: HeaderSpec<'_>) -> El {
     let status_el = if probe {
         status_badge
     } else {
-        duration::view(s, key, timing, status_badge)
+        duration::view(s, key, timing, status_badge, transcript::duration_row)
     };
     let mut header_actions = Vec::new();
     if is_task

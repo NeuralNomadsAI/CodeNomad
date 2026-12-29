@@ -87,6 +87,10 @@ pub fn duration_row(status: El, label: Option<String>) -> El {
         .children(label.map(duration_text))
 }
 
+pub fn reasoning_title(title: El, duration: Option<String>) -> El {
+    duration_row(title, duration.map(|label| format!("· {label}")))
+}
+
 /// Primary title styling for reasoning and group headers matching Solid `.message-part-header-title`.
 pub fn part_header_title(el: El) -> El {
     let t = tokens(dark());

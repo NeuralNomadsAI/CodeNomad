@@ -12,7 +12,7 @@ Reading history and cleaning up need CodeNomad to run on the same system as Open
 
 Turn on **Include tools and thinking** to search them too. A result in another conversation opens a preview: choose **Open in session** to go there.
 
-Select a thinking row to expand it. A dimmed arrow means there are no details to show.
+Select a thinking row to expand it. A dimmed arrow means there are no details to show. Grouped rows show the total duration and end with the step count.
 
 ### Details and limits {#search-details}
 

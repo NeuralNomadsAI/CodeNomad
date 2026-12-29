@@ -12,7 +12,7 @@ Um den Verlauf zu lesen und aufzuräumen, muss CodeNomad auf demselben System wi
 
 Aktivieren Sie **Werkzeuge und Denkblöcke einbeziehen**, um auch diese zu durchsuchen. Ein Ergebnis aus einer anderen Unterhaltung öffnet eine Vorschau: Wählen Sie **In Sitzung öffnen**, um dorthin zu wechseln.
 
-Wähle eine Zeile mit Gedanken aus, um sie aufzuklappen. Ein blasser Pfeil bedeutet, dass keine Details vorliegen.
+Wähle eine Zeile mit Gedanken aus, um sie aufzuklappen. Ein blasser Pfeil bedeutet, dass keine Details vorliegen. Gruppierte Zeilen zeigen die Gesamtdauer und am Ende die Anzahl der Schritte.
 
 ### Details und Grenzen {#search-details}
 

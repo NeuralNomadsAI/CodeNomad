@@ -1,8 +1,6 @@
 use super::{
     icons::{CHECK, CHECK_CIRCLE, CIRCLE_ELLIPSIS, LOADER, MINUS_CIRCLE, PAUSE_CIRCLE, X_CIRCLE},
-    typography::{
-        HEADER_BAR_MIN_HEIGHT, header_title_font, header_type_font, reasoning_model_font,
-    },
+    typography::header_title_font,
 };
 use crate::{Space, TextRole, layout::dark, shell::icons as shell_icons, tokens};
 use rune::{El, TextStyle, col, icon, row, text};
@@ -96,60 +94,6 @@ pub fn tool_card_framed(header: El, body: Option<El>, diagnostics: Option<El>) -
         card
     };
     card.children(diagnostics)
-}
-
-/// Reasoning card header matching Solid `.message-reasoning-header`: chevron, muted type label,
-/// primary truncated title + duration + optional inline muted agent/model metadata, and borderless
-/// right-side actions (Copy / Delete) revealed on hover or keyboard focus on desktop.
-#[allow(clippy::too_many_arguments)]
-pub fn reasoning_header<S: 'static>(
-    toggle_key: String,
-    type_label: &str,
-    title_el: El,
-    agent_meta: Option<&str>,
-    actions: Vec<El>,
-    reveal_actions: bool,
-    expanded: bool,
-    disabled: bool,
-    press: impl Fn(&mut S) + 'static,
-) -> El {
-    let t = tokens(dark());
-    let type_el = (!type_label.is_empty()).then(|| {
-        text(type_label)
-            .font(header_type_font())
-            .color(t.color("message-part-header-type"))
-    });
-    let meta_el = agent_meta
-        .map(str::trim)
-        .filter(|m| !m.is_empty())
-        .map(|meta| {
-            text(meta)
-                .font(reasoning_model_font())
-                .color(t.color("text-muted"))
-                .truncate()
-                .shrink()
-                .min_w(0.0)
-        });
-    let mut chevron = crate::disclosure::transcript_chevron(expanded);
-    if disabled {
-        chevron = chevron.opacity(t.metric("actionMenuDisabled", "opacity").px());
-    }
-    crate::disclosure::DisclosureHeader::new(expanded)
-        .key(toggle_key)
-        .disabled(disabled)
-        .min_h(HEADER_BAR_MIN_HEIGHT)
-        .py(t.space(Space::Xs).px())
-        .pr(t.space(Space::Sm).px())
-        .hover(crate::disclosure::HoverFill::None)
-        .chevron(chevron)
-        .maybe_child(type_el)
-        .child(title_el.shrink().min_w(0.0))
-        .maybe_child(meta_el)
-        .row_pr(t.space(Space::Md).px())
-        .row_hover(crate::disclosure::HoverFill::Overlay)
-        .hover_actions(actions, reveal_actions)
-        .on_toggle(press)
-        .build()
 }
 
 /// Borderless reasoning card matching Solid `.message-reasoning-card` with `.message-reasoning-body`

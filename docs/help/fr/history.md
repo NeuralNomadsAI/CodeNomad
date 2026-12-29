@@ -12,7 +12,7 @@ Pour lire l’historique et nettoyer, CodeNomad doit tourner sur le même systè
 
 Activez **Inclure les outils et réflexions** pour les chercher aussi. Un résultat d’une autre conversation ouvre un aperçu : choisissez **Ouvrir dans la session** pour y aller.
 
-Sélectionnez une ligne de réflexion pour la déplier. Une flèche estompée indique qu’il n’y a aucun détail à afficher.
+Sélectionnez une ligne de réflexion pour la déplier. Une flèche estompée indique qu’il n’y a aucun détail à afficher. Les lignes groupées affichent la durée totale et, à la fin, le nombre d’étapes.
 
 ### Détails et limites {#search-details}
 

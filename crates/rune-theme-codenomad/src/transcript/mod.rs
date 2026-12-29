@@ -28,9 +28,11 @@ pub use sections::{
     patch_file_card,
 };
 pub use tool_parts::{
-    TodoStatus, ToolStatus, reasoning_card, reasoning_group_parts, reasoning_header,
-    technical_group, technical_group_parts, todo_empty, todo_item, todo_list, tool_card,
-    tool_card_framed, tool_status,
+    TodoStatus, ToolStatus, reasoning_card, reasoning_group_parts, technical_group,
+    technical_group_parts, todo_empty, todo_item, todo_list, tool_card, tool_card_framed,
+    tool_status,
 };
 pub(crate) use typography::part_header_text;
-pub use typography::{duration_row, part_header_title, reasoning_text, system_text};
+pub use typography::{
+    duration_row, part_header_title, reasoning_text, reasoning_title, system_text,
+};

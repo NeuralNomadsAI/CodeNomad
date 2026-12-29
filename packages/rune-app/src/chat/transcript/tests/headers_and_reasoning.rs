@@ -96,7 +96,7 @@ fn reasoning_only_assistant_renders_single_compact_line_without_speaker_header()
     assert!(
         elements.iter().any(|el| {
             el.path.starts_with(&toggle.path)
-                && el.text.as_deref() == Some("Build • Fable 5.2 • high")
+                && el.text.as_deref() == Some("· Build • Fable 5.2 • high")
         }),
         "inline agent/model meta inside single reasoning line"
     );
@@ -107,12 +107,20 @@ fn reasoning_only_assistant_renders_single_compact_line_without_speaker_header()
         .iter()
         .find(|el| el.key.as_deref() == Some("toggle-reasoning-r-group:0"))
         .expect("reasoning group toggle");
-    assert!(
-        elements.iter().any(|el| {
-            el.path.starts_with(&group_toggle.path)
-                && el.text.as_deref() == Some("· Build • Fable 5.2 • high")
-        }),
-        "multi-step reasoning group header must display inline agent/model meta"
+    let header = elements
+        .iter()
+        .filter(|el| el.path.starts_with(&group_toggle.path))
+        .filter_map(|el| el.text.as_deref())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        header,
+        [
+            "Thinking",
+            "Step two",
+            "· 4s",
+            "· Build • Fable 5.2 • high",
+            "· 2 steps"
+        ]
     );
     let (gx, gy) = rt.find("toggle-reasoning-r-group:0").unwrap();
     rt.pointer_down(gx, gy);

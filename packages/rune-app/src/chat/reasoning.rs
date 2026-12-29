@@ -335,14 +335,7 @@ pub(super) fn view_chunk<'a>(
         .title
         .filter(|title| !is_generic_reasoning_title(title));
     let (base, title) = match distinct_title {
-        Some(title) => (
-            t(if group.completed {
-                "messageBlock.reasoning.thoughtLabel"
-            } else {
-                "messageBlock.reasoning.thinkingLabel"
-            }),
-            title,
-        ),
+        Some(title) => (t("messageBlock.reasoning.thinkingLabel"), title),
         None => ("", t("messageBlock.reasoning.thoughtsFallback")),
     };
     let steps = catalogue::format(
@@ -354,14 +347,10 @@ pub(super) fn view_chunk<'a>(
     let toggle = group.keys.to_vec();
     let expanded = group.expanded;
     let search_id = group.search_id;
-    let mut meta = vec![steps];
-    if let Some(duration) = duration {
-        meta.push(duration);
-    }
+    let title = transcript::reasoning_title(transcript::part_header_title(text(title)), duration);
     let mut group_actions = Vec::new();
     let mut group_deleting = false;
-    if group.count > 1
-        && group.completed
+    if group.completed
         && group.all_completed
         && group.members.len() == group.count
         && message_actions::has_backend(s)
@@ -399,11 +388,11 @@ pub(super) fn view_chunk<'a>(
         format!("toggle-{}", group.key),
         group.agent_meta,
         base,
-        Some(transcript::part_header_title(text(title))),
-        meta,
+        Some(title),
+        vec![steps],
         group_actions,
         reveal_group_actions,
-        false,
+        !group.completed && s.phase == crate::Phase::Streaming,
         expanded,
         false,
         screen::action(&s.input_scope, move |s| {
@@ -604,11 +593,12 @@ fn reasoning_card(
         let distinct_title = summary
             .title
             .filter(|title| !is_generic_reasoning_title(title));
+        let thinking = t("messageBlock.reasoning.thinkingLabel");
         let (type_label, title_el) = match distinct_title {
             Some(title) => {
                 let shown = bounded_prefix(title, document::search_limit_for(s, fragment, query));
                 (
-                    t("messageBlock.reasoning.thinkingLabel"),
+                    if card_key.is_some() { "" } else { thinking },
                     transcript::part_header_title(rune_theme_codenomad::timeline::search::ink(
                         text(shown),
                         shown,
@@ -618,18 +608,24 @@ fn reasoning_card(
             }
             None => (
                 "",
-                transcript::part_header_title(text(t(if completed {
-                    "messageBlock.reasoning.thoughtsFallback"
+                transcript::part_header_title(text(if completed {
+                    t("messageBlock.reasoning.thoughtsFallback")
                 } else {
-                    "messageBlock.reasoning.thinkingLabel"
-                }))),
+                    thinking
+                })),
             ),
         };
         let timing = part
             .created
             .map(|start| (start, part.completed))
             .filter(|(_, end)| end.is_some() || streaming);
-        let meta = super::tools::duration::view(s, fragment, timing, title_el);
+        let meta = super::tools::duration::view(
+            s,
+            fragment,
+            timing,
+            title_el,
+            transcript::reasoning_title,
+        );
         let mut card_actions = Vec::new();
         if !part.text.trim().is_empty() {
             let owner = message.to_owned();
@@ -686,13 +682,15 @@ fn reasoning_card(
                 .key(delete_key),
             );
         }
-        let header = transcript::reasoning_header(
+        let header = transcript::group_header_with_actions(
             toggle_key.clone(),
-            type_label,
-            meta,
             agent_meta,
+            type_label,
+            Some(meta),
+            Vec::new(),
             card_actions,
             reveal_actions,
+            card_key.is_none() && streaming && !completed && part.completed.is_none(),
             open,
             !has_body,
             screen::action(&s.input_scope, move |s| {

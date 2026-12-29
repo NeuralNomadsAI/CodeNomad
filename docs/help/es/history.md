@@ -12,7 +12,7 @@ Para leer el historial y limpiarlo, CodeNomad tiene que ejecutarse en el mismo s
 
 Activa **Incluir herramientas y razonamiento** para buscar también en ellos. Un resultado de otra conversación abre una vista previa: elige **Abrir en la sesión** para ir allí.
 
-Selecciona una fila de razonamiento para desplegarla. Una flecha atenuada indica que no hay detalles que mostrar.
+Selecciona una fila de razonamiento para desplegarla. Una flecha atenuada indica que no hay detalles que mostrar. Las filas agrupadas muestran la duración total y, al final, el número de pasos.
 
 ### Detalles y límites {#search-details}
 
