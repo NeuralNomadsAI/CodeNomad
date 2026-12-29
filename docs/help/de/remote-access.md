@@ -132,7 +132,7 @@ In der Tab-Leiste kennzeichnet ein Serversymbol ein entferntes Projekt.
 
 ### Details und Grenzen {#remote-tabs-details}
 
-- Unter **Durchsuchen** erscheint ein gekoppeltes Gerät zuerst und ist standardmäßig ausgewählt, auch wenn es leer ist. Wählen Sie ein anderes gekoppeltes Gerät unter seinem Computer oder Server. **Zuletzt verwendete Tabs** zeigt seine zuletzt verwendeten und offenen Tabs. Wenn Sie einen hier öffnen, bleibt er auf diesem Gerät offen.
+- Auf einem gekoppelten Gerät zeigt **Durchsuchen** das verwendete Gerät zuerst und wählt es standardmäßig aus, auch wenn es leer ist. Wählen Sie ein anderes gekoppeltes Gerät unter seinem Computer oder Server. **Zuletzt verwendete Tabs** zeigt seine zuletzt verwendeten und offenen Tabs. Wenn Sie einen hier öffnen, bleibt er auf diesem Gerät offen.
 - Lokale Ordner verwenden auf Computern die Ordnerauswahl Ihres Systems.
 - Um Tabs nach einem Neustart zurückzubekommen, siehe [Entfernte Tabs wiederherstellen](projects.md#restore-remote-tabs).
 

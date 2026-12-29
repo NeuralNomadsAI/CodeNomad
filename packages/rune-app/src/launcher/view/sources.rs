@@ -200,7 +200,11 @@ pub(super) fn browse_card(s: &State, l: &launcher::Launcher, props: BrowseCard<'
             props.switch_blocked || l.project.is_some()
         };
         let (caller, other_phones) = match props.phones.split_first() {
-            Some((first, rest)) if first.id == "mobile" => (Some(first), rest),
+            Some((first, rest))
+                if first.id == "mobile" && launcher::device_tabs::caller_first(l) =>
+            {
+                (Some(first), rest)
+            }
             _ => (None, props.phones),
         };
         let mut body = col()

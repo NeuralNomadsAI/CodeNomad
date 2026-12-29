@@ -131,6 +131,10 @@ fn supports_history(l: &Launcher, host: &Backend) -> bool {
     !paired(l) || host.client.supports("device-tabs")
 }
 
+pub(super) fn caller_first(l: &Launcher) -> bool {
+    paired(l) && saved_server::host(l).is_some_and(|host| supports_history(l, host))
+}
+
 pub(crate) use crate::workspace::device_tab_key as key;
 
 fn record(

@@ -658,22 +658,26 @@ fn paired_browse_lists_active_device_first_even_when_empty() {
         assert!(recent::collect_recent_entries(&rt.state).is_empty());
 
         // Unpaired computer keeps This computer above paired devices.
-        let mut local = connected_home_state();
-        settings::fixture_state(
-            &mut local,
-            serde_json::json!({
-                "locale": "en",
-                "deviceTabs": {
-                    (other_phone): { "os": "android", "deviceName": "Other phone" }
-                }
-            }),
-        );
-        let mut local_rt = Runtime::new(local, crate::view, (1120.0, 760.0), Env::new(false, 1.0));
-        local_rt.frame(0.0);
-        local_rt.frame(0.02);
-        let (_, local_browse_y) = local_rt.find("browse").expect("computer row");
-        let (_, local_other_y) = local_rt.find(&other_key).expect("paired phone row");
-        assert!(local_browse_y < local_other_y);
+        #[cfg(not(mobile))]
+        {
+            let mut local = connected_home_state();
+            settings::fixture_state(
+                &mut local,
+                serde_json::json!({
+                    "locale": "en",
+                    "deviceTabs": {
+                        (other_phone): { "os": "android", "deviceName": "Other phone" }
+                    }
+                }),
+            );
+            let mut local_rt =
+                Runtime::new(local, crate::view, (1120.0, 760.0), Env::new(false, 1.0));
+            local_rt.frame(0.0);
+            local_rt.frame(0.02);
+            let (_, local_browse_y) = local_rt.find("browse").expect("computer row");
+            let (_, local_other_y) = local_rt.find(&other_key).expect("paired phone row");
+            assert!(local_browse_y < local_other_y);
+        }
     });
 
     stop.store(true, Ordering::SeqCst);
