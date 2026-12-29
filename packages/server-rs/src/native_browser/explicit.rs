@@ -23,7 +23,7 @@ const REFUSED: &str =
 pub(crate) fn definition() -> Value {
     json!({
         "name": "preview",
-        "description": "Show the web preview on another tab or computer (browser.tabs.open uses the last message's tab). targets lists tabs; open attaches there and returns tabID for tools.browser.*.",
+        "description": "Show the web preview on another tab or computer (browser.tabs.open uses the last message's tab). targets lists tabs; open attaches there (no url keeps its page) and returns tabID for tools.browser.*.",
         "inputSchema": {
             "type": "object",
             "properties": {

@@ -8,7 +8,7 @@
       "scope": { "type": "string", "enum": ["global", "project"] },
       "query": { "type": "string", "description": "read: exact id or title" },
       "title": { "type": "string", "description": "save: max 60 chars; read alias for query" },
-      "type": { "type": "string", "enum": ["fact", "preference", "reference"] },
+      "type": { "type": "string", "enum": ["fact", "preference", "reference"], "description": "save only" },
       "text": { "type": "string", "description": "save: Markdown, max 2000 chars" },
       "id": { "type": "string", "description": "edit/delete: id from fresh read" },
       "revision": { "type": "string", "description": "edit/delete: revision from read" }
