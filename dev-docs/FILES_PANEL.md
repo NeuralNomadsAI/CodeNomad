@@ -70,7 +70,7 @@ validation:
   The checkout's index stays locked through signing and publication of that
   exact tree. Git must still find the expected old ref value. `post-commit`
   runs best-effort after the lock drops.
-- **Replace.** The [displayed branch and commit](RUNE.md#staging-and-replacing-a-commit-in-changes)
+- **Replace.** The [displayed branch and commit](RUNE_MODULES.md#staging-and-replacing-a-commit-in-changes)
   identify the target. [Replacement](architecture.md#git-commit-replacement-path)
   skips commit hooks and can change just the message. The subfolder check
   still applies. Shallow boundaries and unsupported commit headers such as
@@ -419,7 +419,7 @@ the second read.
    A successful response can carry the next version in `ETag`. A `409` or
    transport failure preserves the draft. Follow the
    [server write](architecture.md#conditional-file-write-path) and
-   [the draft after the response](RUNE.md#settling-a-file-save-after-put).
+   [the draft after the response](RUNE_MODULES.md#settling-a-file-save-after-put).
 
 ### Hide whitespace-only changes
 

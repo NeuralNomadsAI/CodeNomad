@@ -160,7 +160,7 @@ endpoint untouched.
 
 When the configured transcription model is `gpt-live-transcribe` (typed in Providers → Voice), capabilities report `supportsLiveStt` and the server can return the words while the user speaks. The provider side is one Realtime transcription session with a manual commit (`packages/server-rs/src/speech/live_transcription.rs`), at `<STT base URL>/realtime?intent=transcription` over `ws`/`wss`, with the STT key rules of the file route.
 
-The client opens the [live voice upgrade](REMOTE_CONTROL.md#live-voice-upgrades) with `engine=dictation` (`crates/codenomad-client/src/live_voice/dictation.rs`):
+The client opens the [live voice upgrade](REMOTE_ACCESS_ADMISSION.md#live-voice-upgrades) with `engine=dictation` (`crates/codenomad-client/src/live_voice/dictation.rs`):
 
 | Client sends | Server sends |
 | --- | --- |
@@ -263,7 +263,7 @@ before the client applies a late result.
 
 ## Live voice conversation
 
-`packages/server-rs/src/speech/live/contract.rs` defines the wire contract. The user selects Classic (shown as **Dictation and playback**), Gemini Live or OpenAI Realtime. The two realtime engines use the dedicated [voice upgrade](REMOTE_CONTROL.md#live-voice-upgrades); the target backend supplies their provider configuration, keys and tool declarations (`packages/server-rs/src/speech/config.rs`, `packages/server-rs/src/speech/live/`).
+`packages/server-rs/src/speech/live/contract.rs` defines the wire contract. The user selects Classic (shown as **Dictation and playback**), Gemini Live or OpenAI Realtime. The two realtime engines use the dedicated [voice upgrade](REMOTE_ACCESS_ADMISSION.md#live-voice-upgrades); the target backend supplies their provider configuration, keys and tool declarations (`packages/server-rs/src/speech/config.rs`, `packages/server-rs/src/speech/live/`).
 
 - The gateway fixes the upstream WebSocket destination per provider (`packages/server-rs/src/speech/live/protocol.rs`). It sends the Gemini key as `x-goog-api-key` to `generativelanguage.googleapis.com` and the OpenAI key as `Authorization: Bearer …` to `wss://api.openai.com/v1/realtime`.
 - The gateway translates event envelopes while leaving PCM samples unchanged: [Gemini Live](https://ai.google.dev/api/live) (`BidiGenerateContent`) uses 16 kHz PCM input and 24 kHz PCM output; [OpenAI Realtime](https://developers.openai.com/api/docs/guides/realtime-conversations/) (`/v1/realtime`) uses 24 kHz in both directions.
