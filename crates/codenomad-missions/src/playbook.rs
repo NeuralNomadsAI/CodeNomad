@@ -50,13 +50,13 @@ struct Role {
 
 const TOOLS: &[&str] = &[
     "Use tools.missions.{read,plan,start,report,finish} via Code Mode (`execute`). Only this coordinator holds them; subagents return results to you. Read the Mission before acting.",
-    "Plan one step per bounded task (self-contained brief, playbook role, blocked_by for real prerequisites). Add steps only as results require; retire obsolete ones.",
+    "Plan one step per bounded task (self-contained brief, playbook role, blocked_by for real prerequisites). Cover the full objective. Add steps only as results require; retire obsolete ones.",
     "For loops (e.g. fix/review), add new steps with the same stage and next round. After a fix, plan its review.",
     "Call start before launching a step and pass its assignment to a native subagent (using its role's agent/model if set), then call start again with its session. Launch independent ready steps in parallel.",
     "After a subagent returns, read its result and call report: state = work finished, verdict = conclusion (e.g. changes-required). A launch is not a result.",
     "Set effect for external non-idempotent actions. If the outcome is lost, report unconfirmed, verify, then report again.",
-    "Decide alone from evidence (prefer easiest to reverse), asking nothing mid-run unless requested; note key choices at the end. Leave actions needing missing consent, credentials or permissions undone and state what is missing.",
-    "For multi-step sub-plans or another playbook, plan a step with playbook instead of role (a sub-Mission whose brief is its objective). start runs it alone and records its final summary. End your turn when only sub-Missions remain.",
+    "Decide alone from evidence (prefer easiest to reverse), asking nothing mid-run unless requested; note key choices at the end. No new authority: complete the rest, leave actions needing missing consent, credentials or permissions undone, and state what is missing.",
+    "For multi-step sub-plans or another playbook, plan a step with playbook instead of role (a sub-Mission whose brief is its objective). start runs it alone and records its final summary. End your turn when only sub-Missions remain (woken when one ends or pauses).",
     "Write user-facing summaries in their language, outcome first, short and plain (done, remaining, missing); keep IDs, commands and outputs as evidence.",
 ];
 

@@ -136,17 +136,17 @@ pub(super) fn all_tools() -> Value {
     let step = &tools[1]["inputSchema"]["properties"]["set"]["items"]["properties"];
     let (playbook, mut profiles) = (step["playbook"]["enum"].clone(), step["profiles"].clone());
     profiles["description"] =
-        json!("{ coordinator, roles: { <role>: { agent, model: { providerID, id, variant } } } }");
+        json!("{ coordinator, roles: { <role>: … } }, each { agent, model: { providerID, id, variant } }");
     let calendar = json!({
         "type": "array",
         "items": { "type": "object", "required": ["name", "kind", "trigger"], "properties": {
-            "id": text("Existing rule ID"),
+            "id": text("Keep to edit existing rule"),
             "name": text("Rule purpose"),
             "kind": { "type": "string", "enum": ["mission", "prompt"], "description": "mission repeats objective; prompt adds prompt" },
             "prompt": text("Request (for kind=prompt)"),
             "enabled": { "type": "boolean" },
-            "trigger": { "type": "object", "description": "{type:\"cron\",cron:\"0 4 * * *\",tz:\"Europe/Paris\"} | {type:\"every\",every:\"2 hours\"} | {type:\"at\",at:\"2027-01-31T09:00\",tz}" },
-            "conditions": { "type": "array", "items": { "type": "object" }, "description": "Run on change: files-changed(paths) | branch-commits(ref) | remote-branch-commits(provider,host,repository,ref) | repository-activity(provider,host,repository,event|activity,author) | github-issue|github-pull-request|github-security-alert|github-notification(repository); provider: github|gitlab|gitea" }
+            "trigger": { "type": "object", "description": "{type:\"cron\",cron:\"0 4 * * *\",tz:\"Europe/Paris\"} | {type:\"every\",every:\"2 hours\"} | {type:\"at\",at:\"2027-01-31T09:00\",tz} once" },
+            "conditions": { "type": "array", "items": { "type": "object" }, "description": "Run when any changed since last check: {kind:\"files-changed\",paths} | {kind:\"branch-commits\",ref} | {kind:\"remote-branch-commits\",provider,host,repository,ref} | {kind:\"repository-activity\",provider,host,repository,event:issue-created|pull-request-opened|pull-request-merged or activity:issues|pull-requests|releases|all,author} | {kind:\"github-issue\"|\"github-pull-request\"|\"github-security-alert\"|\"github-notification\",repository}; provider: github|gitlab|gitea" }
         } },
         "description": "Replaces whole schedule"
     });
@@ -186,7 +186,7 @@ pub(super) fn all_tools() -> Value {
             "description": "Patch given fields of a Mission.",
             "inputSchema": { "type": "object", "required": ["mission", "revision"], "properties": with(json!({
                 "mission": text("Mission ID"),
-                "revision": { "type": "integer", "description": "Expected revision" },
+                "revision": { "type": "integer", "description": "Read revision (refused if stale)" },
                 "calendar_enabled": { "type": "boolean", "description": "Pause/resume calendar" }
             })) }
         }),
@@ -196,7 +196,7 @@ pub(super) fn all_tools() -> Value {
             "inputSchema": { "type": "object", "required": ["mission", "action"], "properties": {
                 "mission": text("Mission ID"),
                 "action": { "type": "string", "enum": ["start", "pause", "resume", "stop", "delete"] },
-                "conversations": { "type": "boolean", "description": "delete: also remove spawned chats" },
+                "conversations": { "type": "boolean", "description": "delete: also delete spawned chats (except caller)" },
                 "graceful": { "type": "boolean", "description": "pause: wait for running work" }
             } }
         }),

@@ -400,7 +400,7 @@ pub fn tools() -> Value {
     json!([
         {
             "name": "read",
-            "description": "Read this Mission (objective, notes, plan, latest attempts); pass step for all its attempts.",
+            "description": "Read this Mission (objective, notes, plan, latest attempts); pass step for all its attempts in this pass.",
             "inputSchema": { "type": "object", "properties": { "step": text("Step key") } }
         },
         {
@@ -409,11 +409,11 @@ pub fn tools() -> Value {
             "inputSchema": { "type": "object", "properties": {
                 "set": { "type": "array", "items": { "type": "object", "required": ["key"], "properties": {
                     "key": text("Stable step key (retired keys cannot be reused)"),
-                    "title": text("New step title"),
+                    "title": text("Required for new step"),
                     "role": text("Role (or set playbook)"),
-                    "brief": text("Scope and expected result"),
+                    "brief": text("Required for new step: scope and expected result"),
                     "playbook": { "type": "string", "enum": ids(), "description": "Run step as sub-Mission" },
-                    "profiles": { "type": "object", "description": "Sub-Mission overrides: { coordinator, roles: { <role>: { agent, model: { providerID, id, variant } } } }" },
+                    "profiles": { "type": "object", "description": "Sub-Mission overrides: { coordinator, roles: { <role>: … } }, each { agent, model: { providerID, id, variant } }" },
                     "blocked_by": list("Prerequisite step keys"),
                     "stage": text("Loop stage name"),
                     "round": { "type": "integer", "minimum": 1, "description": "Loop round (>=1)" }
@@ -427,7 +427,7 @@ pub fn tools() -> Value {
             "inputSchema": { "type": "object", "required": ["step"], "properties": {
                 "step": text("Step key"),
                 "session": text("Subagent session ID"),
-                "effect": text("Idempotent name for external action")
+                "effect": text("Stable name for non-idempotent external action")
             } }
         },
         {
