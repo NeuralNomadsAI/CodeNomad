@@ -12,7 +12,9 @@ Never modify OpenCode for Missions autonomy: use and qualify existing native ser
 
 ### Which profile does Save apply?
 
-The [form](../packages/rune-app/src/missions/one_time/drafts.rs) resolves **Agent**, **Model** and **Thinking** separately. **Inherit** omits the field from `profileChoices`. The [resolver](../crates/codenomad-client/src/settings/missions/profiles.rs) checks the Mission, then the playbook, then **Global** (**Coordinator** or **Tasks**). **Default** writes `null` and stops the lookup. **Freeze choices** copies the resolved values into inherited fields. An empty value or a thinking level the catalog lists as incompatible becomes `null`.
+The [form](../packages/rune-app/src/missions/one_time/drafts.rs) resolves **Agent**, **Model** and **Thinking** separately. **Inherit** omits the field from `profileChoices`. The [resolver](../crates/codenomad-client/src/settings/missions/profiles.rs) checks the Mission, then the playbook, then **Global** (**Coordinator** or **Tasks**). In the Mission's **Thinking** picker, **Default** writes `null` and stops that lookup.
+
+**Freeze choices** fills only inherited fields. It copies each resolved value, using `null` for an empty field or an inherited thinking level the cataloged model lacks.
 
 In **Compare two models**, the model lookup for A and B stops at the playbook. Their agent and thinking level can come from **Tasks** (`specialist`). After the playbook, the judge takes its model and thinking level from the coordinator and its agent from **Tasks**. Keep the [engine's resolution](../crates/codenomad-missions/src/choices.rs) in step with the form.
 

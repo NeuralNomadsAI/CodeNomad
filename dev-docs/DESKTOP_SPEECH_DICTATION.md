@@ -64,7 +64,7 @@ endpoint untouched.
 - The shortcut's release reaches the router through `on_key_up` on the shell root ([`shell/render.rs`](../packages/rune-app/src/shell/render.rs)), mounted only while the shortcut is held: Rune's typing fast path is off while a key-up handler is mounted. The press turns **Dictation mode** on, opens Voice settings when setup is missing, and focuses the composer.
 - Send while listening or transcribing records the request on the dictation. [`poll.rs`](../packages/rune-app/src/composer/speech/poll.rs) sends only after it has inserted the words; recovery, an error, an empty transcript or a cancelled dictation send nothing.
 - Escape cancels before any other Escape action of the composer.
-- A recording is cancelled when the window loses focus (which covers Android going to the background), the conversation changes, the composer is hidden, covered by in-window Settings, locked or in Shell mode, or a voice call or a [Direct thread's voice](DIRECT_CHANNEL.md#thread-voice) starts. Keyboard focus moving elsewhere keeps a dictation left running. The capture limit ends it with its words.
+- A recording is cancelled when the window loses focus (which covers Android going to the background), the conversation changes, the composer is hidden, covered by in-window Settings, locked or in Shell mode, or a voice call or a [Direct thread's voice](DIRECT_CHANNEL_VOICE_UI.md#thread-voice) starts. Keyboard focus moving elsewhere keeps a dictation left running. The capture limit ends it with its words.
 
 ## System dictation
 
@@ -72,7 +72,7 @@ endpoint untouched.
 
 ### Windows voice typing
 
-- [`composer/speech/voice_typing.rs`](../packages/rune-app/src/composer/speech/voice_typing.rs) acts on the release of a click, of Enter or Space, or of the dictation shortcut. It focuses the composer, then sends Win+H once, unless another engine was chosen meanwhile: at least 100 ms after the first try, when the field has the focus and no modifier is held. A [Direct thread's microphone](DIRECT_CHANNEL.md#thread-voice) follows the same rule (`try_shortcut`). From there Windows owns the dictation: it draws its own bar, records, types into the field and handles stop, language and consent.
+- [`composer/speech/voice_typing.rs`](../packages/rune-app/src/composer/speech/voice_typing.rs) acts on the release of a click, of Enter or Space, or of the dictation shortcut. It focuses the composer, then sends Win+H once, unless another engine was chosen meanwhile: at least 100 ms after the first try, when the field has the focus and no modifier is held. A [Direct thread's microphone](DIRECT_CHANNEL_VOICE_UI.md#thread-voice) follows the same rule (`try_shortcut`). From there Windows owns the dictation: it draws its own bar, records, types into the field and handles stop, language and consent.
 - [`open_voice_typing`](../crates/codenomad-host-process/src/voice_typing.rs) sends the four key events in one `SendInput` call. While Shift, Ctrl, Alt or a Windows key is held, or another application is in front, it sends nothing; the request is dropped after two seconds.
 - Voice typing is Microsoft's [online speech recognition](https://support.microsoft.com/windows/use-voice-typing-to-talk-instead-of-type-on-your-pc-fec94565-c4bd-329d-e59a-af033fa5689f): the voice leaves the device.
 

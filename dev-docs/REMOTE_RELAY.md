@@ -50,7 +50,7 @@ A replacement forward normally attests the same remote installation through an i
 ### OpenCode log access
 
 Select a paired server in [desktop Preferences](../packages/rune-app/src/settings/view/sections.rs)
-and open its [log snapshot](OPENCODE_RUNTIME_SETUP.md#global-log-snapshots).
+and open its [log snapshot](OPENCODE_SETUP_RECOVERY.md#global-log-snapshots).
 A paired browser opens the same window for its own server. The
 [HTTPS gate](../packages/server-rs/src/auth/remote/gate.rs) admits `GET /api/opencode/logs`
 from paired browsers and paired servers, and the relay forwards it for local and remote callers.

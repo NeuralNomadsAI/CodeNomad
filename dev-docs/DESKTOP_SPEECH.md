@@ -32,7 +32,7 @@ Providers → **Voice** registers them and the Voice page chooses among them. Th
 
 [`platform/speech/choice.rs`](../packages/rune-app/src/platform/speech/choice.rs) holds one rule for each.
 
-`listener` serves the composer and [Direct threads](DIRECT_CHANNEL.md#thread-voice):
+`listener` serves the composer and [Direct threads](DIRECT_CHANNEL_VOICE_UI.md#thread-voice):
 
 | Route | Engine |
 | --- | --- |
