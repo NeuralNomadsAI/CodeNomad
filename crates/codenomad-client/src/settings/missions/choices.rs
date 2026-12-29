@@ -211,14 +211,11 @@ pub fn parse_execution_choice(value: &Value) -> Option<ExecutionChoice> {
             (FieldChoice::Value(model_id), legacy_var)
         }
     };
-    let mut variant = match map.get("variant") {
+    let variant = match map.get("variant") {
         Some(Value::Null) => FieldChoice::Default,
         Some(v) => FieldChoice::Value(non_empty_id(v)?),
         None => legacy_variant.unwrap_or(FieldChoice::Inherit),
     };
-    if model.is_default() && matches!(variant, FieldChoice::Value(_)) {
-        variant = FieldChoice::Default;
-    }
     Some(ExecutionChoice {
         agent,
         model,

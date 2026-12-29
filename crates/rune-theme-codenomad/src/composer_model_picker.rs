@@ -398,6 +398,7 @@ pub fn thinking_picker_popover_in<S: 'static>(
     frame: &ThinkingPickerFrame,
     anchor: &str,
     label: &str,
+    active_descendant: Option<String>,
     on_key_preview: impl Fn(&mut S, &KeyEvent, &mut Tx) -> bool + 'static,
     on_dismiss: impl Fn(&mut S, &mut Tx) + 'static,
     list: El,
@@ -419,7 +420,10 @@ pub fn thinking_picker_popover_in<S: 'static>(
     let blur_dismiss = dismiss.clone();
     let scrim_dismiss = dismiss;
     let anchor_key = anchor.to_owned();
-    let surface = overlay_listbox(frame.menu, label)
+    let mut surface = overlay_listbox(frame.menu, label)
+        .focusable(true)
+        .tab_index(-1)
+        .no_focus_ring()
         .on_key_preview(on_key_preview)
         .on_focus_within_change(move |s: &mut S, within, tx| {
             if !within && tx.focused() != Some(anchor_key.as_str()) {
@@ -433,6 +437,9 @@ pub fn thinking_picker_popover_in<S: 'static>(
         .preserve_focus_on_press(true)
         .on_press(|_: &mut S| {})
         .child(scroll);
+    if let Some(active) = active_descendant {
+        surface = surface.active_descendant(active);
+    }
 
     mount_scrim_picker(
         surface,
@@ -462,6 +469,7 @@ pub fn thinking_picker_popover<S: 'static>(
         &ThinkingPickerFrame::COMPOSER,
         anchor,
         label,
+        None,
         on_key_preview,
         on_dismiss,
         list,

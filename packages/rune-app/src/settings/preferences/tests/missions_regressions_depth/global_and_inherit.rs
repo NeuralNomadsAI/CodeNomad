@@ -186,6 +186,24 @@ fn global_uses_prompt_selectors_without_native_default_and_model_default_row() {
         rt.frame(0.02);
         assert!(rt.find("agent-option-plan").is_some());
         assert!(rt.find("agent-option-build").is_none());
+        // Enter on the clear button must clear the search rather than commit an agent.
+        rt.update(|_, tx| tx.focus("mission-default-agent-search-clear", true));
+        rt.frame(0.02);
+        rt.key(rune::Key::Enter.into());
+        tick(&mut rt);
+        assert!(rt.find("agent-option-build").is_some());
+        assert!(
+            timeout(Duration::from_millis(120), listener.accept())
+                .await
+                .is_err(),
+            "Enter on the clear button must not commit an agent"
+        );
+        rt.update(|_, tx| tx.focus("mission-default-agent-search", true));
+        rt.frame(0.02);
+        rt.key(rune::Key::Text("pla".into()).into());
+        rt.frame(0.02);
+        assert!(rt.find("agent-option-plan").is_some());
+        assert!(rt.find("agent-option-build").is_none());
         click(&mut rt, "agent-option-plan");
         let saved = reply_patch_and_get(&listener, &shared, &mut rt).await;
         assert_eq!(
@@ -414,5 +432,93 @@ fn unavailable_rows_are_skipped_by_keyboard_and_global_null_variant_selects_defa
             saved[0]["profiles"]["roles"]["specialist"]["variant"],
             json!("low")
         );
+    });
+}
+
+fn has_listbox_active_descendant(node: &Value, expected: &str) -> bool {
+    let matches_self = node.get("role").and_then(Value::as_str) == Some("listbox")
+        && node.get("activeDescendant").and_then(Value::as_str) == Some(expected);
+    matches_self
+        || node
+            .get("children")
+            .and_then(Value::as_array)
+            .is_some_and(|children| {
+                children
+                    .iter()
+                    .any(|child| has_listbox_active_descendant(child, expected))
+            })
+}
+
+#[test]
+fn thinking_focuses_listbox_with_active_descendant_and_null_model_reverts_to_inherit() {
+    platform::block_on(async {
+        let initial = json!([
+            {
+                "template": "all",
+                "profiles": {
+                    "coordinator": { "model": { "providerID": "p", "id": "sonnet" }, "variant": "high" }
+                }
+            },
+            {
+                "template": "debug",
+                "profiles": {
+                    "roles": { "validator": { "model": null } }
+                }
+            }
+        ]);
+        let (listener, shared, mut rt) = open_with_catalog(initial).await;
+        click(&mut rt, "trigger");
+        tick(&mut rt);
+
+        // Opening Thinking focuses the listbox itself and exposes the selected row as activeDescendant.
+        click(&mut rt, "mission-variant-coordinator-trigger");
+        tick(&mut rt);
+        assert_eq!(
+            rt.presented_focus_key(),
+            Some("mission-default-thinking-menu")
+        );
+        assert!(has_listbox_active_descendant(
+            &rt.accessibility_json(),
+            "thinking-option-2"
+        ));
+        rt.key(rune::Key::Up.into());
+        rt.frame(0.02);
+        rt.key(rune::Key::Enter.into());
+        let saved = reply_patch_and_get(&listener, &shared, &mut rt).await;
+        assert_eq!(
+            saved[0]["profiles"]["coordinator"]["variant"],
+            json!("medium")
+        );
+
+        // Scenario `"model": null` shows None instead of Inherit and clicking Inherit clears it.
+        click(&mut rt, "mission-scope-trigger");
+        click_option(&mut rt, "mission-scope", "Debugging");
+        tick(&mut rt);
+        let elements = rt.elements();
+        let trigger = elements
+            .iter()
+            .find(|e| e.key.as_deref() == Some("mission-model-validator-trigger"))
+            .unwrap();
+        assert!(
+            elements
+                .iter()
+                .any(|e| e.path.starts_with(&trigger.path) && e.text.as_deref() == Some("None"))
+        );
+        assert!(
+            !elements
+                .iter()
+                .any(|e| e.path.starts_with(&trigger.path) && e.text.as_deref() == Some("Inherit"))
+        );
+        click(&mut rt, "mission-model-validator-trigger");
+        tick(&mut rt);
+        click(&mut rt, "model-default");
+        let saved = reply_patch_and_get(&listener, &shared, &mut rt).await;
+        let debug_validator = saved
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["template"] == "debug")
+            .and_then(|row| row["profiles"]["roles"].get("validator"));
+        assert!(debug_validator.is_none());
     });
 }

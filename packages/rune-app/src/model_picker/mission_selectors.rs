@@ -367,6 +367,7 @@ pub(crate) fn agent_view<F: AgentField>(
                 }
                 if event.key == Key::Enter
                     && !tx.key_repeat()
+                    && in_search
                     && let Some(choice) = key_items[key_selectable[current_pos]].choice.clone()
                 {
                     commit_agent(&key_field, s, &key_current, choice, &key_trigger, true, tx);
@@ -555,6 +556,7 @@ pub(crate) fn thinking_view<F: ThinkingField>(
             .unwrap_or(0);
         let highlighted = resolve_highlight(state.active(), &identities, default_index);
         let highlighted_item = selectable.get(highlighted).copied();
+        let active_descendant = highlighted_item.map(|idx| items[idx].row_key.clone());
 
         let mut list = col()
             .key("thinking-items")
@@ -621,6 +623,7 @@ pub(crate) fn thinking_view<F: ThinkingField>(
             frame,
             &trigger,
             view.label,
+            active_descendant,
             move |s: &mut F::State, event: &KeyEvent, tx: &mut Tx| {
                 if event.mods != rune::Mods::default() || key_field.highlight(s).is_none() {
                     return false;

@@ -121,6 +121,7 @@ pub fn inherited_variant_for(
             .find(|item| item.template == scope)
             .map(|item| &item.profiles.coordinator)
             .unwrap_or(&empty);
+        resolve_choice_field(&scen_coord.model, global_coord.model.as_value())?;
         return resolve_choice_field(&scen_coord.variant, global_coord.variant.as_value());
     }
     global_task.variant.as_value().cloned()
@@ -461,6 +462,70 @@ mod tests {
                 .as_ref()
                 .map(|m| (m.id.as_str(), m.variant.as_deref())),
             Some(("sonnet", Some("xhigh")))
+        );
+    }
+
+    #[test]
+    fn compare_inherited_variant_requires_coordinator_model_and_preserves_null_model_variant() {
+        let global_no_model = normalize_mission_defaults(Some(&json!([{
+            "template": "all",
+            "profiles": { "coordinator": { "variant": "high" } }
+        }])));
+        assert_eq!(
+            inherited_variant_for(
+                &global_no_model,
+                MissionDefaultScope::Template(MissionTemplate::Compare),
+                "comparator"
+            ),
+            None
+        );
+
+        let compare_null_model = normalize_mission_defaults(Some(&json!([
+            {
+                "template": "all",
+                "profiles": {
+                    "coordinator": { "model": { "providerID": "p", "id": "sonnet" }, "variant": "high" }
+                }
+            },
+            {
+                "template": "compare",
+                "profiles": { "coordinator": { "model": null } }
+            }
+        ])));
+        assert_eq!(
+            inherited_variant_for(
+                &compare_null_model,
+                MissionDefaultScope::Template(MissionTemplate::Compare),
+                "comparator"
+            ),
+            None
+        );
+
+        let with_model = normalize_mission_defaults(Some(&json!([{
+            "template": "all",
+            "profiles": {
+                "coordinator": { "model": { "providerID": "p", "id": "sonnet" }, "variant": "high" }
+            }
+        }])));
+        assert_eq!(
+            inherited_variant_for(
+                &with_model,
+                MissionDefaultScope::Template(MissionTemplate::Compare),
+                "comparator"
+            )
+            .as_deref(),
+            Some("high")
+        );
+
+        let null_model_with_variant = normalize_mission_defaults(Some(&json!([{
+            "template": "all",
+            "profiles": { "coordinator": { "model": null, "variant": "high" } }
+        }])));
+        let coord = &null_model_with_variant[0].profiles.coordinator;
+        assert_eq!(coord.model, FieldChoice::Default);
+        assert_eq!(coord.variant, FieldChoice::Value("high".to_owned()));
+        assert!(
+            mission_defaults_for(&null_model_with_variant, MissionTemplate::Debug, true).is_none()
         );
     }
 }

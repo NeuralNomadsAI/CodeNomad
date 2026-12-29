@@ -276,6 +276,7 @@ pub(super) fn build_model_picker<S: 'static>(
             models: catalog_models,
             known_names: Some(known_names),
             current: current_ref.as_ref(),
+            explicit_empty: own.model.is_default(),
             top_choice,
             empty_label: t("modelSelector.none"),
         },
