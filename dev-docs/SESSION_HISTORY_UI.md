@@ -333,6 +333,12 @@ from the saved markers to the first `outline` request. In the
 saved markers show `old` and `gone`. Revalidation keeps `old` and replaces
 `gone` with `new`.
 
+In the [Web restore fixture](../scripts/rune/web-outline-restore.mjs), the first
+512 rows fill a checkpoint. The [launcher](../packages/rune-app/fixtures/launcher-history.mjs)
+keeps the next step outside the loaded messages, where a resident row would
+hide the indexed tool. On retry, look for `outline-delta` in both the fresh
+response and the timeline.
+
 | Observation | What to check |
 |---|---|
 | `show_saved` receives `None` for a supplied index. | Compare the server, project, root, session, directory and undo boundary. Changing just the undo boundary rejects the saved view. |

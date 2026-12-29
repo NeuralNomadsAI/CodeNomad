@@ -1,11 +1,16 @@
 import assert from 'node:assert/strict'
 
-export function seedHistory({stores,webTimeline,webMobile,webAndroid,webSearch}) {
+export function seedHistory({stores,webTimeline,webTouchHistory,webOutline,webMobile,webAndroid,webSearch}) {
   const store=stores.get('ses_existing')
-  if(webTimeline){
+  const emptySteps=count=>{
+    for(let i=0;i<count;i++)store.append('assistant','').content=[]
+  }
+  let outlineStep
+  if(webTimeline||webOutline){
+    const output='**Tool output**\n\n'+'Additional visible text.\n\n'.repeat(25)+'Final `token`'
     store.append('assistant','Lead before the anchor').content.push(
       {type:'reasoning',text:'First fixture reasoning'},
-      {type:'tool',id:'timeline-anchor',name:'read',state:{status:'completed',input:{file:'timeline.txt'},content:[{type:'text',text:'Tool output'}]}},
+      {type:'tool',id:'timeline-anchor',name:'read',state:{status:'completed',input:{file:'timeline.txt'},content:[{type:'text',text:output}]}},
       {type:'text',text:'Exact position in the old message'},
       {type:'reasoning',text:'**Second fixture reasoning**'},
     )
@@ -13,7 +18,13 @@ export function seedHistory({stores,webTimeline,webMobile,webAndroid,webSearch})
       {id:'timeline-compaction',type:'compaction',reason:'auto',status:'completed',summary:'Native compacted passage',time:{created:2,completed:3}},
       {id:'timeline-system',type:'system',text:'Native conversation context',time:{created:4}},
     )
-    for(let i=0;i<220;i++)store.append('assistant',`Fixture passage ${i}`)
+    if(webOutline){
+      // Complete a native range with markerless steps so both tools fit in the first rail viewport.
+      emptySteps(512-store.rows.length)
+      outlineStep=store.append('assistant','Step in the second range')
+    }
+    // The changed step must stay outside the transcript, even after an adjacent page loads.
+    for(let i=0;i<(webOutline?420:220);i++)store.append('assistant',`Fixture passage ${i}`)
   }
   if(webMobile)for(let i=0;i<(webAndroid?70:210);i++)store.append('assistant',`Mobile history row ${i}`)
   // Give the answer room to center and break same-millisecond ranking ties with the prompt.
@@ -25,6 +36,8 @@ export function seedHistory({stores,webTimeline,webMobile,webAndroid,webSearch})
     prompt.time={created:now-1,completed:now-1}
   }
   store.append('assistant','Existing answer')
+  // Keep the first of twelve visible rows within one swipe on the native 200-row page.
+  if(webTouchHistory)emptySteps(200-12)
   if(webSearch){
     const tool=store.append('assistant','Technical search fixture')
     tool.content.push(
@@ -45,6 +58,7 @@ export function seedHistory({stores,webTimeline,webMobile,webAndroid,webSearch})
       {type:'tool',id:'remote-tool',name:'grep',state:{status:'completed',content:[{type:'text',text:'Existing remote tool match'}]}},
     )
   }
+  return outlineStep
 }
 
 export function historyPreview(store,action){
