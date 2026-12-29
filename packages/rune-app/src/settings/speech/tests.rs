@@ -52,15 +52,15 @@ fn audit_prefs_voice_api_input_test_does_not_test_local_hex() {
             &json!({"available":true, "configured":true, "supportsStt":true}),
         );
         sp.toggle_test_input(&prefs);
-        sp.poll_tests(&prefs, &wake);
+        sp.poll_tests(Some(&prefs), &wake);
         sp.toggle_test_input(&prefs);
-        sp.poll_tests(&prefs, &wake);
+        sp.poll_tests(Some(&prefs), &wake);
         let request = http.accept().await;
         assert!(request.header.starts_with("POST /api/speech/transcribe "));
         assert_eq!(request.body["audioBase64"], "AQID");
         request.reply(200, json!({"text":"test API"})).await;
         wait(async {
-            while !sp.poll_tests(&prefs, &wake) {
+            while !sp.poll_tests(Some(&prefs), &wake) {
                 tokio::task::yield_now().await;
             }
         })
@@ -88,7 +88,7 @@ fn poll_tests_recovers_from_closed_recording_transcribing_and_playback_channels(
         handle,
     };
     drop(event_tx);
-    assert!(sp.poll_tests(&prefs, &wake));
+    assert!(sp.poll_tests(Some(&prefs), &wake));
     assert!(matches!(sp.test_input, TestInputPhase::Idle));
     assert_eq!(
         sp.test_input_error,
@@ -103,7 +103,7 @@ fn poll_tests_recovers_from_closed_recording_transcribing_and_playback_channels(
         replies: reply_rx,
     };
     drop(reply_tx);
-    assert!(sp.poll_tests(&prefs, &wake));
+    assert!(sp.poll_tests(Some(&prefs), &wake));
     assert!(matches!(sp.test_input, TestInputPhase::Idle));
 
     // 3. Closed TTS synthesis reply channel resets Generating -> Idle.
@@ -114,7 +114,7 @@ fn poll_tests_recovers_from_closed_recording_transcribing_and_playback_channels(
         replies: synth_rx,
     };
     drop(synth_tx);
-    assert!(sp.poll_tests(&prefs, &wake));
+    assert!(sp.poll_tests(Some(&prefs), &wake));
     assert!(matches!(sp.test_playback, TestPlaybackPhase::Idle));
 }
 
@@ -147,7 +147,7 @@ fn poll_tests_processes_buffered_finished_and_permission_denied_before_closed_ch
             )))
             .unwrap();
         drop(event_tx);
-        assert!(sp.poll_tests(&prefs, &wake));
+        assert!(sp.poll_tests(Some(&prefs), &wake));
         assert!(matches!(sp.test_input, TestInputPhase::Idle));
         assert_eq!(
             sp.test_input_error,
@@ -174,7 +174,7 @@ fn poll_tests_processes_buffered_finished_and_permission_denied_before_closed_ch
             )))
             .unwrap();
         drop(event_tx);
-        assert!(sp.poll_tests(&prefs, &wake));
+        assert!(sp.poll_tests(Some(&prefs), &wake));
         assert!(matches!(sp.test_input, TestInputPhase::Idle));
         assert_eq!(sp.test_input_error, Some("settings.speech.testInput.empty"));
     }
@@ -188,7 +188,7 @@ fn poll_tests_processes_buffered_finished_and_permission_denied_before_closed_ch
     };
     reply_tx.try_send(Ok("hello world".into())).unwrap();
     drop(reply_tx);
-    assert!(sp.poll_tests(&prefs, &wake));
+    assert!(sp.poll_tests(Some(&prefs), &wake));
     assert!(matches!(sp.test_input, TestInputPhase::Idle));
     assert_eq!(sp.test_input_result.as_deref(), Some("hello world"));
     assert_eq!(sp.test_input_error, None);

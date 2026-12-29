@@ -120,7 +120,7 @@ endpoint untouched.
 
 ## System voices
 
-[`platform/speech/system_voice.rs`](../packages/rune-app/src/platform/speech/system_voice.rs) turns text into mono PCM with the device's own synthesis, without playing it. A browser reports it unavailable. Its PCM is wrapped as WAV and follows the server voice's playback path (`playback::synthesize_device`). The playback test of Settings → Voice reads with it when **System** is chosen. A dropped request cancels the synthesis.
+[`platform/speech/system_voice.rs`](../packages/rune-app/src/platform/speech/system_voice.rs) turns text into mono PCM with the device's own synthesis, without playing it. A browser reports it unavailable. Its PCM is wrapped as WAV and follows the server voice's playback path (`playback::synthesize_device`). The playback test of Settings → Voice reads with it when **System** is chosen. Settings → Voice keeps local device dictation and **System** playback controls visible and usable when the selected server is unavailable or fails to load capabilities. A dropped request cancels the synthesis.
 
 | Platform | Engine |
 | --- | --- |

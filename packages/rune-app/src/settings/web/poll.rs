@@ -219,10 +219,7 @@ impl Panel {
             }
             self.server_settings
                 .with_prefs(prefs, |prefs| self.speech.poll(prefs, wake, visible))
-                .unwrap_or_else(|| {
-                    self.speech.close();
-                    false
-                })
+                .unwrap_or_else(|| self.speech.poll_without_server(wake, visible))
         } else {
             self.speech.suspend_for_auth();
             false
