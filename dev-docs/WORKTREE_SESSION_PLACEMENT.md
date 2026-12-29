@@ -302,6 +302,7 @@ last good list while the server checks a request.
 | [Session placement lookup](../packages/server-rs/src/worktrees/mod.rs) | A read (`placement_for`) accepts any spelling of the opened folder and resolves a linked checkout without waiting for Git. `placement_verified`, used by writes and cleanup, accepts the exact opened Location directly and looks a linked checkout up in current inventory. A [family move](#family-transactions) starts with a fresh inventory. |
 | [Git](../packages/server-rs/src/git/mod.rs) | `repo_target` resolves a slug, including `root`, to a direct folder. On a cached hit, check which identity the root proof already covers and which `target_tree_live` verifies separately. |
 | [Files](../packages/server-rs/src/files/resolve.rs) | `select` can use the opened folder directly. For a linked target, `pick_tree` requires the slug and directory to identify the same tree when both are supplied. |
+| [Conversation owner](../packages/server-rs/src/worktrees/ownership/mod.rs) | `resolve_session_ownership` prefers an exact open folder. The [agent tools](../packages/server-rs/src/tool_link.rs) can look up a linked conversation before the first display read or after `worktree.updated`. A current registration and live checkout suffice. |
 
 When these lookups need inventory, check
 [`is_http_inventory_warm`](../packages/server-rs/src/worktrees/inventory/cache.rs).
@@ -310,7 +311,9 @@ A current, idle discovery entry under ten seconds old goes straight to
 discovery. A registered scan reads `GET /api/worktree` and checks the Git
 checkout. If the root is registered but the requested sibling is absent
 from that list, the lookup falls back to `Validated`, which can reuse a
-current discovery result. A missing **root registration** makes
+current discovery result. For a conversation owner, a missing root or a
+failed registration probe takes the same path. A failed discovery ends the
+lookup for that workspace. For the other three lookups a missing root makes
 the [HTTP reader](../packages/server-rs/src/worktrees/inventory/cache/http.rs)
 request `Fresh` discovery itself.
 
