@@ -437,8 +437,10 @@ fn unavailable_rows_are_skipped_by_keyboard_and_global_null_variant_selects_defa
         click(&mut rt, "mission-variant-specialist-trigger");
         tick(&mut rt);
         assert!(rt.find("thinking-option-unavailable-legacy").is_some());
-        rt.update(|_, tx| tx.focus("mission-default-thinking-menu", true));
-        rt.frame(0.02);
+        assert_eq!(
+            rt.presented_focus_key(),
+            Some("mission-default-thinking-menu")
+        );
         rt.key(rune::Key::Down.into());
         rt.frame(0.02);
         rt.key(rune::Key::Enter.into());
@@ -450,18 +452,15 @@ fn unavailable_rows_are_skipped_by_keyboard_and_global_null_variant_selects_defa
     });
 }
 
-fn has_listbox_active_descendant(node: &Value, expected: &str) -> bool {
-    let matches_self = node.get("role").and_then(Value::as_str) == Some("listbox")
-        && node.get("activeDescendant").and_then(Value::as_str) == Some(expected);
-    matches_self
-        || node
-            .get("children")
-            .and_then(Value::as_array)
-            .is_some_and(|children| {
-                children
-                    .iter()
-                    .any(|child| has_listbox_active_descendant(child, expected))
-            })
+fn has_listbox_active_descendant(node: &rune::rune_json::Value, expected: &str) -> bool {
+    if node["role"] == "list-box" && node["activeDescendant"] == expected {
+        return true;
+    }
+    node["children"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(|child| has_listbox_active_descendant(child, expected))
 }
 
 #[test]
