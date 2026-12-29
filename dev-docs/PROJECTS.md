@@ -231,7 +231,7 @@ Paired Android and iOS clients (native, browser or PWA) publish open folder
 and SideCar references there. Each pairing keeps up to 32 nonempty browser
 pages. A displaced page republishes when capacity returns. Browser cleanup
 uses Web Locks scoped to a storage partition. Selecting a phone cancels a pending folder
-open while retaining the connection to the phone's host. Browse lists each host's paired devices under that host: the primary computer's paired devices follow it, and a connected saved server lists its own paired devices under its row while limiting reopening to that server. Recent tabs shows only folders and SideCars.
+open while retaining the connection to the phone's host. On a paired client, Browse lists the device in use first (selected by default even when empty), followed by the paired computer and its other paired devices. Elsewhere, Browse lists each host's paired devices under that host: the primary computer's paired devices follow it, and a connected saved server lists its own paired devices under its row while limiting reopening to that server. Recent tabs shows only folders and SideCars.
 A reference records the saved profile and server identity for reopening.
 Restoring a tab preserves recency order.
 

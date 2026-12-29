@@ -547,3 +547,140 @@ fn home_browse_lists_saved_servers_between_this_computer_and_sidecars_and_opens_
     let _ = std::net::TcpStream::connect(addr);
     let _ = server.join();
 }
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn paired_browse_lists_active_device_first_even_when_empty() {
+    use std::{
+        io::{Read, Write},
+        net::TcpListener,
+        sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        },
+    };
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind loopback");
+    let addr = listener.local_addr().unwrap();
+    let stop = Arc::new(AtomicBool::new(false));
+    let stop_flag = stop.clone();
+    let server = std::thread::spawn(move || {
+        let meta = r#"{"serverId":"srv-paired","apiContract":1,"serverVersion":"1.2.0-dev","localRequest":false,"capabilities":["device-tabs"],"ui":{"version":"1.2.0-dev","source":"bundled"}}"#;
+        while !stop_flag.load(Ordering::SeqCst) {
+            let Ok((mut stream, _)) = listener.accept() else {
+                break;
+            };
+            if stop_flag.load(Ordering::SeqCst) {
+                break;
+            }
+            let mut buf = [0u8; 4096];
+            let _ = stream.read(&mut buf);
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                meta.len(),
+                meta
+            );
+            let _ = stream.write_all(response.as_bytes());
+        }
+    });
+    let backend = crate::backend::Backend::connect_with_device_cookie_for_loopback_test(
+        &format!("http://{addr}"),
+        "https://studio.tailnet.ts.net",
+        "0123456789abcdef0123456789abcdef",
+    )
+    .unwrap();
+    let attest = backend.clone();
+    let (done_tx, done_rx) = crate::bounded(1);
+    crate::platform::spawn(async move {
+        let _ = done_tx.try_send(attest.attest_server().await.is_ok());
+    });
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    loop {
+        if let Ok(ok) = done_rx.try_recv() {
+            assert!(ok, "attest_server failed against mock loopback");
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "attest_server timeout"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+
+    let other_phone = "11111111-2222-4333-8444-555555555555";
+    let other_key = format!("launcher-device-{other_phone}");
+    crate::strings::with_locale("en", || {
+        // Paired client with empty recents and non-empty computer recents keeps caller first.
+        let mut s = connected_home_state();
+        if let Some(l) = s.screen.launcher_mut() {
+            l.connection = Some(backend.clone());
+            l.server_id = Some("srv-paired".into());
+            l.saved_pairing_origin = Some("https://studio.tailnet.ts.net".into());
+            l.version_meta = Some(launcher::VersionMeta {
+                server_version: Some("1.2.0-dev".into()),
+                local_request: Some(false),
+                ..Default::default()
+            });
+        }
+        settings::fixture_state(
+            &mut s,
+            serde_json::json!({
+                "locale": "en",
+                "recentFolders": [{ "path": "/pc-only", "lastAccessed": 5000 }],
+                "deviceTabs": {
+                    (other_phone): { "os": "android", "deviceName": "Other phone" }
+                }
+            }),
+        );
+        let mut rt = Runtime::new(s, crate::view, (390.0, 844.0), Env::new(false, 1.0));
+        rt.frame(0.0);
+        rt.frame(0.02);
+
+        let ordered_keys: Vec<_> = rt
+            .elements()
+            .into_iter()
+            .filter_map(|el| el.key)
+            .filter(|k| {
+                matches!(k.as_str(), "launcher-device-mobile" | "browse") || k == &other_key
+            })
+            .collect();
+        assert_eq!(
+            ordered_keys,
+            vec!["launcher-device-mobile", "browse", other_key.as_str()]
+        );
+        let (_, mobile_y) = rt.find("launcher-device-mobile").expect("mobile row");
+        let (_, browse_y) = rt.find("browse").expect("paired computer row");
+        let (_, other_y) = rt.find(&other_key).expect("other paired phone row");
+        assert!(mobile_y < browse_y && browse_y < other_y);
+        assert_eq!(
+            launcher::device_tabs::source(rt.state.screen.launcher().unwrap()),
+            "mobile"
+        );
+        assert!(recent::collect_recent_entries(&rt.state).is_empty());
+
+        // Unpaired computer keeps This computer above paired devices.
+        #[cfg(not(mobile))]
+        {
+            let mut local = connected_home_state();
+            settings::fixture_state(
+                &mut local,
+                serde_json::json!({
+                    "locale": "en",
+                    "deviceTabs": {
+                        (other_phone): { "os": "android", "deviceName": "Other phone" }
+                    }
+                }),
+            );
+            let mut local_rt =
+                Runtime::new(local, crate::view, (1120.0, 760.0), Env::new(false, 1.0));
+            local_rt.frame(0.0);
+            local_rt.frame(0.02);
+            let (_, local_browse_y) = local_rt.find("browse").expect("computer row");
+            let (_, local_other_y) = local_rt.find(&other_key).expect("paired phone row");
+            assert!(local_browse_y < local_other_y);
+        }
+    });
+
+    stop.store(true, Ordering::SeqCst);
+    let _ = std::net::TcpStream::connect(addr);
+    let _ = server.join();
+}
