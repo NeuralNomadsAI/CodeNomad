@@ -283,13 +283,14 @@ After restart or a lost connection, reading an older page alone can leave
 just the position on disk. The [restart cases](../packages/rune-app/src/launcher/session_switch_ux_tests/saved_after_reconnect.rs)
 check that text removed elsewhere stays out of the next startup preview.
 Picture sizes at the bookmark reserve space before decoding.
-When the reading line falls inside a permission decision, the
-[reply](../packages/rune-app/src/chat/reading/anchor.rs) must still reach that
-line while its first receipt page loads. Otherwise the shorter row scrolls out
-of view and cancels its own read. The [receipt test](../packages/rune-app/src/chat/receipts/tests.rs)
-holds the response until the conversation is back on screen. If the list
-shrinks past the saved point, its last line should stay visible. Scroll to
-another message before releasing the response to check that the new position wins.
+For a place inside a permission decision, [hold the placement read](../packages/rune-app/src/launcher/session_switch_ux_tests/warm_preview.rs) first.
+The [cached preview](../packages/rune-app/src/chat/transcript.rs) reserves the
+saved depth in the reply without reading decisions. Then hold the first page
+of decisions, as in the [receipt test](../packages/rune-app/src/chat/receipts/tests.rs).
+The [bound reply](../packages/rune-app/src/chat/reading/anchor.rs) must still
+reach the reading line or it can scroll out of view and cancel its own read.
+If the list shrinks past the saved point, its last line should stay visible.
+Scroll before releasing the response to check that the new position wins.
 
 Native applications write the file once the view
 has been still for two seconds, at once when another conversation is opened or
