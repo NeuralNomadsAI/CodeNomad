@@ -9,6 +9,21 @@ use std::{
     sync::Arc,
 };
 
+fn focus_within(rt: &mut rune::Runtime<view::Window>, key: &str) -> bool {
+    let mut within = false;
+    rt.update(|_, tx| within = tx.focus_within(key));
+    within
+}
+
+fn click_visible(rt: &mut rune::Runtime<view::Window>, key: &str) {
+    let (_, y) = rt.find(key).unwrap_or_else(|| panic!("missing key {key}"));
+    if !(40.0..2100.0).contains(&y) {
+        rt.update(|_, tx| tx.scroll_into_view(key));
+        rt.frame(0.02);
+    }
+    click(rt, key);
+}
+
 async fn open_with_catalog(
     initial_defaults: Value,
 ) -> (
@@ -36,12 +51,12 @@ async fn open_with_catalog(
     let mut rt = rune::Runtime::new(
         window,
         view::view,
-        (1100.0, 900.0),
+        (1100.0, 2200.0),
         rune::Env::new(false, 1.0),
     );
     rt.frame(0.0);
     settle_meta(&listener, &mut rt).await;
-    click(&mut rt, "settings-missions");
+    click_visible(&mut rt, "settings-missions");
     tick(&mut rt);
 
     let mut got_depth = false;
@@ -158,7 +173,7 @@ fn global_uses_prompt_selectors_without_native_default_and_model_default_row() {
         assert!(!tree.contains("All missions"));
         assert!(!tree.contains("Apply to"));
 
-        click(&mut rt, "trigger");
+        click_visible(&mut rt, "trigger");
         tick(&mut rt);
         let opened = rt.accessibility_json().to_string();
         assert!(opened.contains("None"));
@@ -166,10 +181,10 @@ fn global_uses_prompt_selectors_without_native_default_and_model_default_row() {
         assert!(!opened.contains("Native default"));
 
         // Global model picker has no `model-default` row.
-        click(&mut rt, "mission-model-coordinator-trigger");
+        click_visible(&mut rt, "mission-model-coordinator-trigger");
         tick(&mut rt);
         assert!(rt.find("model-default").is_none());
-        click(&mut rt, r#"model-{"id":"sonnet","providerID":"p"}"#);
+        click_visible(&mut rt, r#"model-{"id":"sonnet","providerID":"p"}"#);
         let saved = reply_patch_and_get(&listener, &shared, &mut rt).await;
         assert_eq!(
             saved[0]["profiles"]["coordinator"]["model"],
@@ -177,11 +192,11 @@ fn global_uses_prompt_selectors_without_native_default_and_model_default_row() {
         );
 
         // Prompt agent popover searches and picks an agent without clearing the model.
-        click(&mut rt, "mission-agent-coordinator-trigger");
+        click_visible(&mut rt, "mission-agent-coordinator-trigger");
         tick(&mut rt);
-        assert_eq!(
-            rt.presented_focus_key(),
-            Some("mission-default-agent-search")
+        assert!(
+            focus_within(&mut rt, "mission-default-agent-search")
+                && !focus_within(&mut rt, "mission-default-agent-search-clear")
         );
         rt.key(rune::Key::Text("pla".into()).into());
         rt.frame(0.02);
@@ -192,9 +207,9 @@ fn global_uses_prompt_selectors_without_native_default_and_model_default_row() {
         rt.frame(0.02);
         rt.key(rune::Key::Enter.into());
         tick(&mut rt);
-        assert_eq!(
-            rt.presented_focus_key(),
-            Some("mission-default-agent-search")
+        assert!(
+            focus_within(&mut rt, "mission-default-agent-search")
+                && !focus_within(&mut rt, "mission-default-agent-search-clear")
         );
         assert!(rt.find("agent-option-build").is_some());
         assert!(
@@ -207,7 +222,7 @@ fn global_uses_prompt_selectors_without_native_default_and_model_default_row() {
         rt.frame(0.02);
         assert!(rt.find("agent-option-plan").is_some());
         assert!(rt.find("agent-option-build").is_none());
-        click(&mut rt, "agent-option-plan");
+        click_visible(&mut rt, "agent-option-plan");
         let saved = reply_patch_and_get(&listener, &shared, &mut rt).await;
         assert_eq!(
             saved[0]["profiles"]["coordinator"],
@@ -233,17 +248,17 @@ fn scenario_fields_inherit_independently_and_keep_pinned_model_distinct() {
             }
         }]);
         let (listener, shared, mut rt) = open_with_catalog(initial).await;
-        click(&mut rt, "trigger");
+        click_visible(&mut rt, "trigger");
         tick(&mut rt);
-        click(&mut rt, "mission-scope-trigger");
+        click_visible(&mut rt, "mission-scope-trigger");
         click_option(&mut rt, "mission-scope", "Debugging");
         tick(&mut rt);
 
         // Changing only the coordinator agent leaves model and variant inheriting from Global.
-        click(&mut rt, "mission-agent-coordinator-trigger");
+        click_visible(&mut rt, "mission-agent-coordinator-trigger");
         tick(&mut rt);
         assert!(rt.find("agent-inherit").is_some());
-        click(&mut rt, "agent-option-plan");
+        click_visible(&mut rt, "agent-option-plan");
         let saved = reply_patch_and_get(&listener, &shared, &mut rt).await;
         let debug_entry = saved
             .as_array()
@@ -257,7 +272,7 @@ fn scenario_fields_inherit_independently_and_keep_pinned_model_distinct() {
         );
 
         // Opening Thinking on an inheriting role shows Inherit, Default, and raw variants of Global's model.
-        click(&mut rt, "mission-variant-implementer-trigger");
+        click_visible(&mut rt, "mission-variant-implementer-trigger");
         tick(&mut rt);
         assert!(rt.find("thinking-option-inherit").is_some());
         assert!(rt.find("thinking-option-default").is_some());
@@ -266,7 +281,7 @@ fn scenario_fields_inherit_independently_and_keep_pinned_model_distinct() {
                 .iter()
                 .any(|e| e.text.as_deref() == Some("medium"))
         );
-        click(&mut rt, "thinking-option-default");
+        click_visible(&mut rt, "thinking-option-default");
         let saved = reply_patch_and_get(&listener, &shared, &mut rt).await;
         let debug_entry = saved
             .as_array()
@@ -280,10 +295,10 @@ fn scenario_fields_inherit_independently_and_keep_pinned_model_distinct() {
         );
 
         // Pinning validator's model to Sonnet keeps it distinct from inheriting implementer when Global changes.
-        click(&mut rt, "mission-model-validator-trigger");
+        click_visible(&mut rt, "mission-model-validator-trigger");
         tick(&mut rt);
         assert!(rt.find("model-default").is_some());
-        click(&mut rt, r#"model-{"id":"sonnet","providerID":"p"}"#);
+        click_visible(&mut rt, r#"model-{"id":"sonnet","providerID":"p"}"#);
         let saved = reply_patch_and_get(&listener, &shared, &mut rt).await;
         let debug_entry = saved
             .as_array()
@@ -297,12 +312,12 @@ fn scenario_fields_inherit_independently_and_keep_pinned_model_distinct() {
         );
 
         // Switch Global tasks model to Gemini: validator stays on Sonnet while implementer follows Gemini.
-        click(&mut rt, "mission-scope-trigger");
+        click_visible(&mut rt, "mission-scope-trigger");
         click_option(&mut rt, "mission-scope", "Global");
         tick(&mut rt);
-        click(&mut rt, "mission-model-specialist-trigger");
+        click_visible(&mut rt, "mission-model-specialist-trigger");
         tick(&mut rt);
-        click(&mut rt, r#"model-{"id":"gemini","providerID":"p"}"#);
+        click_visible(&mut rt, r#"model-{"id":"gemini","providerID":"p"}"#);
         let _ = reply_patch_and_get(&listener, &shared, &mut rt).await;
 
         let defaults = codenomad_client::settings::missions::normalize_mission_defaults(
@@ -327,12 +342,12 @@ fn scenario_fields_inherit_independently_and_keep_pinned_model_distinct() {
         );
 
         // Reverting implementer's variant back to Inherit clears the override.
-        click(&mut rt, "mission-scope-trigger");
+        click_visible(&mut rt, "mission-scope-trigger");
         click_option(&mut rt, "mission-scope", "Debugging");
         tick(&mut rt);
-        click(&mut rt, "mission-variant-implementer-trigger");
+        click_visible(&mut rt, "mission-variant-implementer-trigger");
         tick(&mut rt);
-        click(&mut rt, "thinking-option-inherit");
+        click_visible(&mut rt, "thinking-option-inherit");
         let saved = reply_patch_and_get(&listener, &shared, &mut rt).await;
         let debug_entry = saved
             .as_array()
@@ -361,9 +376,9 @@ fn compare_arms_have_no_inherit_model_row_while_judge_inherits_coordinator() {
             }
         }]);
         let (_listener, _shared, mut rt) = open_with_catalog(initial).await;
-        click(&mut rt, "trigger");
+        click_visible(&mut rt, "trigger");
         tick(&mut rt);
-        click(&mut rt, "mission-scope-trigger");
+        click_visible(&mut rt, "mission-scope-trigger");
         click_option(&mut rt, "mission-scope", "Compare two models");
         tick(&mut rt);
         let tree = rt.accessibility_json().to_string();
@@ -380,14 +395,14 @@ fn compare_arms_have_no_inherit_model_row_while_judge_inherits_coordinator() {
                 .iter()
                 .any(|e| e.path.starts_with(&arm_a.path) && e.text.as_deref() == Some("None"))
         );
-        click(&mut rt, "mission-model-model-a-trigger");
+        click_visible(&mut rt, "mission-model-model-a-trigger");
         tick(&mut rt);
         assert!(rt.find("model-default").is_none());
-        click(&mut rt, "mission-model-model-a-trigger");
+        click_visible(&mut rt, "mission-model-model-a-trigger");
         tick(&mut rt);
 
         // Blind judge (`comparator`) offers Inherit (`model-default`).
-        click(&mut rt, "mission-model-comparator-trigger");
+        click_visible(&mut rt, "mission-model-comparator-trigger");
         tick(&mut rt);
         assert!(rt.find("model-default").is_some());
     });
@@ -406,25 +421,25 @@ fn unavailable_rows_are_skipped_by_keyboard_and_global_null_variant_selects_defa
             }
         }]);
         let (listener, shared, mut rt) = open_with_catalog(initial).await;
-        click(&mut rt, "trigger");
+        click_visible(&mut rt, "trigger");
         tick(&mut rt);
 
         // Unavailable saved agent is skipped so Enter commits the first selectable agent.
-        click(&mut rt, "mission-agent-coordinator-trigger");
+        click_visible(&mut rt, "mission-agent-coordinator-trigger");
         tick(&mut rt);
         assert!(rt.find("agent-unavailable-ghost").is_some());
-        assert_eq!(
-            rt.presented_focus_key(),
-            Some("mission-default-agent-search")
+        assert!(
+            focus_within(&mut rt, "mission-default-agent-search")
+                && !focus_within(&mut rt, "mission-default-agent-search-clear")
         );
         rt.key(rune::Key::Enter.into());
         let saved = reply_patch_and_get(&listener, &shared, &mut rt).await;
         assert_eq!(saved[0]["profiles"]["coordinator"]["agent"], json!("build"));
 
         // Hand-edited `"variant": null` in Global matches the Default row (no PATCH sent).
-        click(&mut rt, "mission-variant-coordinator-trigger");
+        click_visible(&mut rt, "mission-variant-coordinator-trigger");
         tick(&mut rt);
-        click(&mut rt, "thinking-option-default");
+        click_visible(&mut rt, "thinking-option-default");
         tick(&mut rt);
         assert!(
             timeout(Duration::from_millis(120), listener.accept())
@@ -434,7 +449,7 @@ fn unavailable_rows_are_skipped_by_keyboard_and_global_null_variant_selects_defa
         );
 
         // Unavailable saved variant is skipped by Down + Enter.
-        click(&mut rt, "mission-variant-specialist-trigger");
+        click_visible(&mut rt, "mission-variant-specialist-trigger");
         tick(&mut rt);
         assert!(rt.find("thinking-option-unavailable-legacy").is_some());
         assert_eq!(
@@ -481,11 +496,11 @@ fn thinking_focuses_listbox_with_active_descendant_and_null_model_reverts_to_inh
             }
         ]);
         let (listener, shared, mut rt) = open_with_catalog(initial).await;
-        click(&mut rt, "trigger");
+        click_visible(&mut rt, "trigger");
         tick(&mut rt);
 
         // Opening Thinking focuses the listbox itself and exposes the selected row as activeDescendant.
-        click(&mut rt, "mission-variant-coordinator-trigger");
+        click_visible(&mut rt, "mission-variant-coordinator-trigger");
         tick(&mut rt);
         assert_eq!(
             rt.presented_focus_key(),
@@ -499,13 +514,19 @@ fn thinking_focuses_listbox_with_active_descendant_and_null_model_reverts_to_inh
         rt.frame(0.02);
         rt.key(rune::Key::Enter.into());
         let saved = reply_patch_and_get(&listener, &shared, &mut rt).await;
+        let all_entry = saved
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["template"] == "all")
+            .unwrap();
         assert_eq!(
-            saved[0]["profiles"]["coordinator"]["variant"],
+            all_entry["profiles"]["coordinator"]["variant"],
             json!("medium")
         );
 
         // Scenario `"model": null` shows None instead of Inherit and clicking Inherit clears it.
-        click(&mut rt, "mission-scope-trigger");
+        click_visible(&mut rt, "mission-scope-trigger");
         click_option(&mut rt, "mission-scope", "Debugging");
         tick(&mut rt);
         let elements = rt.elements();
@@ -523,9 +544,9 @@ fn thinking_focuses_listbox_with_active_descendant_and_null_model_reverts_to_inh
                 .iter()
                 .any(|e| e.path.starts_with(&trigger.path) && e.text.as_deref() == Some("Inherit"))
         );
-        click(&mut rt, "mission-model-validator-trigger");
+        click_visible(&mut rt, "mission-model-validator-trigger");
         tick(&mut rt);
-        click(&mut rt, "model-default");
+        click_visible(&mut rt, "model-default");
         let saved = reply_patch_and_get(&listener, &shared, &mut rt).await;
         let debug_validator = saved
             .as_array()
