@@ -6,14 +6,14 @@
     "properties": {
       "action": { "type": "string", "enum": ["publish", "read"] },
       "text": { "type": "string", "description": "publish: 1-4000 chars" },
-      "kind": { "type": "string", "enum": ["info", "update", "question", "decision"], "description": "default: update" },
+      "kind": { "type": "string", "enum": ["info", "update", "question", "decision"], "description": "publish: default update" },
       "threadId": { "type": "string", "description": "dth_* owned by this session" },
-      "title": { "type": "string", "description": "thread title (max 120)" },
-      "label": { "type": "string", "description": "short label (max 64)" },
-      "missionId": { "type": "string", "description": "msn_* metadata" },
+      "title": { "type": "string", "description": "publish: thread title (max 120 chars)" },
+      "label": { "type": "string", "description": "publish: short label (max 64 chars)" },
+      "missionId": { "type": "string", "description": "publish: msn_* metadata" },
       "choices": {
         "type": "array",
-        "description": "quick-reply choices (max 8)",
+        "description": "publish: quick-reply choices (max 8)",
         "items": {
           "type": "object",
           "properties": {
@@ -26,7 +26,7 @@
       },
       "sourceRef": {
         "type": "object",
-        "description": "source artifact ref",
+        "description": "publish: source artifact ref",
         "properties": {
           "kind": { "type": "string" },
           "id": { "type": "string" },
@@ -35,7 +35,7 @@
         "required": ["kind", "id"],
         "additionalProperties": false
       },
-      "clientMessageId": { "type": "string", "description": "idempotency key" }
+      "clientMessageId": { "type": "string", "description": "publish: idempotency key" }
     },
     "required": ["action"],
     "additionalProperties": false

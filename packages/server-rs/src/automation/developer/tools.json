@@ -19,7 +19,7 @@
         },
         "target": {
           "type": "string",
-          "description": "Window id from targets:true"
+          "description": "target from targets:true"
         }
       },
       "additionalProperties": false
@@ -94,7 +94,7 @@
         },
         "key": {
           "type": "string",
-          "description": "press: key/chord (e.g. Enter, Shift+Tab, Mod+K)"
+          "description": "press: key/chord (e.g. Enter, Shift+Tab, Control+K, Mod+K; Meta on macOS)"
         },
         "gone": {
           "type": "boolean",

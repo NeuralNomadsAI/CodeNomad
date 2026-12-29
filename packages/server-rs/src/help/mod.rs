@@ -8,9 +8,9 @@ const INVALID: &str = "Unknown help topic. Use topic: browser or worktrees.";
 const WORKTREES: &str = concat!(
     "CodeNomad treats the opened repository and its Git worktrees as one project. A session's location is its execution directory; creating a branch or worktree never moves it.\n\n",
     "Asking to continue this conversation's task in a worktree authorizes moving it unless told to keep the current location. For one-off commands/tests elsewhere, use absolute paths and workdir, not session_move. Follow instructions in the files you edit.\n\n",
-    "Never move a session just to fix UI classification, and never relocate a child independently (moving cascades to same-location children; CodeNomad's UI moves split families). Use the destination's exact directory spelling; do not infer attachment from the last tool directory.\n\n",
+    "Never move a session just to fix UI classification, and never relocate a child independently (moving cascades to same-location children; CodeNomad's UI moves split families). Use the destination's exact directory spelling; do not infer attachment from the last tool directory. An explicit attachment change becomes the new choice to preserve.\n\n",
     "Default worktree parent: local main checkout's .codenomad/worktrees (not nested under a linked checkout). Branch from current HEAD unless told otherwise; uncommitted changes stay in the original worktree. Never force or reset to bypass Git's branch-in-use refusal.\n\n",
-    "Prefer native worktree tools (detached checkouts can switch/create the named branch without resetting). With raw Git, create an ordinary registered linked worktree, exclude .codenomad/worktrees via Git's resolved info/exclude, and report directory and branch. CodeNomad discovers registered worktrees either way.",
+    "Prefer native worktree tools (from a detached checkout, switch to or create the named branch without resetting). With raw Git, create an ordinary registered linked worktree, exclude .codenomad/worktrees via Git's resolved info/exclude, and report exact directory and branch. CodeNomad discovers registered worktrees either way.",
 );
 
 pub fn tool_definition() -> Value {

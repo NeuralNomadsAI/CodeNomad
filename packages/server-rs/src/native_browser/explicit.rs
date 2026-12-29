@@ -28,7 +28,7 @@ pub(crate) fn definition() -> Value {
             "type": "object",
             "properties": {
                 "action": {"type": "string", "enum": ["targets", "open"]},
-                "target": {"type": "string", "description": "open: id from targets"},
+                "target": {"type": "string", "description": "open: target from targets"},
                 "url": {"type": "string", "description": "open: HTTP(S) URL"},
             },
             "required": ["action"],
