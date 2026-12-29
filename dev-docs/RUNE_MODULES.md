@@ -396,10 +396,10 @@ also require a current selection and authoritative history. During a
 provisional preview or a pending reconnect sync, visible rows can still be
 waiting for confirmation. Keep disabled menu entries inert and explain their state.
 
-- [**Fork after this message**](SESSION_HISTORY_NAVIGATION.md#forking-from-an-existing-message)
+- [**Fork after this message**](SESSION_HISTORY_UI.md#forking-from-an-existing-message)
   copies context through the chosen message. Rune checks the returned
   boundary before opening the new conversation.
-- [Undo from a user message](SESSION_RECOVERY.md#undo-and-redo-on-a-message)
+- [Undo from a user message](SESSION_DRAFTS_RECOVERY.md#undo-and-redo-on-a-message)
   stages a revert in the same conversation.
   The [receipt handler](../packages/rune-app/src/chat/message_actions/dispatch.rs)
   can replace an existing unsent draft with the original prompt text.
@@ -413,7 +413,7 @@ waiting for confirmation. Keep disabled menu entries inert and explain their sta
 ### Composer and delivery
 
 - The composer adapts to viewport room, reserving accessible chrome and keeping a focused field or caret reachable. When the conversation runs, the alternate follow-up action inverts the confirmed delivery preference. More actions also owns file selection, recall, jump and undoable clear.
-- `composer/clipboard.rs`, `draft.rs` and `draft_storage.rs` scope picked, pasted and dropped attachments to the current draft. A clipboard read blocks sending until admission and checks the original conversation, draft and selection. Native history must confirm `userFiles: "reference-v1"` before device attachment admission; lost restored parts require **Keep text only**. Snapshots can retain up to 64 MiB of digest-bound device blobs and sweep unreferenced blobs: native ones in profile files, Web ones [in IndexedDB per tab](SESSION_RECOVERY.md#web-attachment-bytes). Long pastes expand placeholders within the 32 MiB serialized prompt budget; literal fallback bypasses mention interpretation.
+- `composer/clipboard.rs`, `draft.rs` and `draft_storage.rs` scope picked, pasted and dropped attachments to the current draft. A clipboard read blocks sending until admission and checks the original conversation, draft and selection. Native history must confirm `userFiles: "reference-v1"` before device attachment admission; lost restored parts require **Keep text only**. Snapshots can retain up to 64 MiB of digest-bound device blobs and sweep unreferenced blobs: native ones in profile files, Web ones [in IndexedDB per tab](SESSION_DRAFTS_RECOVERY.md#web-attachment-bytes). Long pastes expand placeholders within the 32 MiB serialized prompt budget; literal fallback bypasses mention interpretation.
 - On an older page, Send and Enter show the latest messages as **Latest** does and
   keep the draft, its attachments and the caret; nothing is sent. Once there, the
   composer applies as usual. Starting live voice goes there first.
@@ -424,7 +424,7 @@ waiting for confirmation. Keep disabled menu entries inert and explain their sta
 
 An SSE drop alone keeps the bound session's HTTP send authority. For a lost
 response, check [delivery evidence](PROMPT_DELIVERY.md#which-evidence-settles-the-attempt)
-before [recovering the draft](SESSION_RECOVERY.md#unconfirmed-sends).
+before [recovering the draft](SESSION_DRAFTS_RECOVERY.md#unconfirmed-sends).
 A slash command needs its exact receipt. An unmarked `401` leaves Shell
 delivery uncertain. Autosave sheds the oldest receipts for sessions without an open tab first,
 drops empty archives and prioritizes archives with drafts. Open tabs stay

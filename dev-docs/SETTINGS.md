@@ -99,7 +99,7 @@ editing anything else. Both messages return:
 After an explicit clear with restoration on, B's unchanged revision
 [suppresses the snapshot](../packages/rune-app/src/workspace/persistence/snapshot.rs)
 even on exit. An edit made in B after it starts applying the clear lets it
-[rejoin the restart list](SESSION_RECOVERY.md#another-window-starts-the-clear).
+[rejoin the restart list](SESSION_DRAFTS_RECOVERY.md#another-window-starts-the-clear).
 
 The [two-window test](../packages/rune-app/src/chat/cross_lot_f01_tests/multi_window_restart.rs)
 also covers a window that misses the disabled step, and a clear that lands
@@ -158,7 +158,7 @@ the two revision checks:
 If a file edit arrives **during** Clear, its revision exceeds `base_drafts`.
 That branch schedules a fresh save while the window is still open.
 For a message with an attachment, follow the
-[composer draft through restart](SESSION_RECOVERY.md#trace-a-desktop-draft-through-restart).
+[composer draft through restart](SESSION_DRAFTS_RECOVERY.md#trace-a-desktop-draft-through-restart).
 
 ### A closed web preview returns after clearing startup state
 

@@ -75,7 +75,7 @@ the conversation family.
    family's actual placement and [releases the hold](../packages/rune-app/src/launcher/reply.rs)
    even if the conversation stayed in its original checkout. Never automatically
    replay `POST .../worktree`. If another window receives
-   `session.moved`, follow [rebinding](SESSION_RECOVERY.md#rebinding-after-a-worktree-move)
+   `session.moved`, follow [rebinding](SESSION_LIFECYCLE_RECOVERY.md#rebinding-after-a-worktree-move)
    separately from this request's outcome.
 
 See tests for
@@ -152,7 +152,7 @@ lists the host's own projects.
    requests a new workspace, lists its sessions and returns `Restored::Empty`.
    Selecting a conversation is a separate step. The [server](../packages/server-rs/src/workspaces.rs)
    assigns a new ID. In the [duplicate-tab test](../packages/rune-app/src/launcher/disconnected.rs),
-   closing `ws-dup-b` leaves `ws-dup-a` active. Check [draft ownership](SESSION_RECOVERY.md#closing-and-reopening-a-project-tab)
+   closing `ws-dup-b` leaves `ws-dup-a` active. Check [draft ownership](SESSION_DRAFTS_RECOVERY.md#closing-and-reopening-a-project-tab)
    before using close and reopen as a recovery step. If the active tab is
    occupied, [`prepare_open`](../packages/rune-app/src/workspace/state/lifecycle.rs)
    needs room for another tab.
@@ -290,7 +290,7 @@ recent project folder. A typed destination is passed to the backend (`packages/r
   (`packages/rune-app/src/platform/storage/mod.rs`,
   `packages/rune-app/src/platform/storage/web.rs`).
 - Drafts and attachments stay occurrence-scoped and can be reclaimed after
-  reopening under the [draft recovery rules](SESSION_RECOVERY.md#draft-recovery).
+  reopening under the [draft recovery rules](SESSION_DRAFTS_RECOVERY.md#draft-recovery).
   Local preview state follows its owned session; live preview resources and
   remote state retain their originating tab/backend scope.
 - Missing Git allows directory-only conversations. Authority stays with the
@@ -319,7 +319,7 @@ captures live state and stops if `busy` or `close_blocked` applies.
    [close dialog](../packages/rune-app/src/shell/temporary/dialog.rs).
    **Cancel** starts focused. Escape cancels, as does Enter unless **Keep**
    or **Discard** has focus. **Discard** sends `/discard` with
-   `onlyIfEmpty: false`. Follow [tab recovery](SESSION_RECOVERY.md#when-a-temporary-project-closes)
+   `onlyIfEmpty: false`. Follow [tab recovery](SESSION_DRAFTS_RECOVERY.md#when-a-temporary-project-closes)
    if the reply fails or arrives after `workspace.stopped`.
 3. **Why did Keep leave the tab open?** The dialog sends
    `POST /api/workspaces/{id}/keep` while the tab stays live. Try attaching
