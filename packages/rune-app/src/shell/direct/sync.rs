@@ -48,18 +48,19 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
             }
         }
         super::talk::end(s);
-        let local = s.screen.launcher().is_some_and(|l| l.local_connection());
-        let former = s.shell.direct.bound.as_ref();
-        if local
-            && former
-                .zip(current.as_ref())
-                .is_some_and(|(a, b)| a.same_server(b))
-        {
+        let same_server = s
+            .shell
+            .direct
+            .bound
+            .as_ref()
+            .zip(current.as_ref())
+            .is_some_and(|(a, b)| a.same_server(b));
+        if same_server {
             s.shell.direct.renew_backend(current.clone());
         } else {
             s.shell.direct.reset_for_backend(current.clone());
+            s.direct_call.clear_memory();
         }
-        s.direct_call.clear_memory();
         s.direct_call.dismiss();
         changed = true;
     }

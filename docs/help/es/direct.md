@@ -4,7 +4,7 @@ En Directo los agentes te escriben mensajes cortos y preguntas, para que no teng
 
 ## Leer tus hilos {#threads}
 
-Abre **Directo** desde la barra superior, o desde su menú en una pantalla estrecha. Cada hilo pertenece a una conversación. **Requiere respuesta** muestra los hilos en los que te espera una pregunta o una decisión.
+Abre **Directo** desde la barra superior, o desde su menú en una pantalla estrecha. En teléfonos, Directo ocupa toda la pantalla para cambiar entre hilos sin volver a la vista de código. Cada hilo pertenece a una conversación. El campo de búsqueda filtra por agente, título, carpeta del proyecto o último mensaje, y **Requiere respuesta** muestra cuántos hilos esperan una pregunta o decisión. Dentro de un hilo, un contador junto a **Volver** indica los mensajes sin leer en otros hilos, y el botón del encabezado abre la conversación del hilo.
 
 ## Empezar un hilo {#start-thread}
 

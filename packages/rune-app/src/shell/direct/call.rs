@@ -45,7 +45,7 @@ pub(super) fn hang_up(s: &mut State) {
     s.direct_call.hang_up();
 }
 
-fn toggle(s: &mut State, _: &mut Tx) {
+fn toggle(s: &mut State, tx: &mut Tx) {
     if active(s) {
         hang_up(s);
         return;
@@ -58,6 +58,12 @@ fn toggle(s: &mut State, _: &mut Tx) {
     if !live_audio_available() {
         live_voice::fail(s, Owner::Direct, missing_device());
         return;
+    }
+    if s.shell.touch()
+        && (s.shell.direct.active_draft().is_some_and(|d| d.focused)
+            || s.shell.direct.query.focused)
+    {
+        rune_theme_codenomad::layout::clear_focus(tx);
     }
     let (tx, rx) = bounded(1);
     // Only one call at a time: the user is leaving the other one for this one.
