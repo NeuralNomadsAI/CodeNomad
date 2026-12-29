@@ -244,6 +244,11 @@ pub(crate) fn ids() -> Vec<&'static str> {
     ids.collect()
 }
 
+pub(crate) fn role_ids(id: &str) -> Option<Vec<&'static str>> {
+    let playbook = SOURCE.playbooks.iter().find(|playbook| playbook.id == id)?;
+    Some(playbook.roles.iter().map(|role| role.id.as_str()).collect())
+}
+
 pub(crate) fn has_role(id: &str, role: &str) -> bool {
     playbook(id).roles.iter().any(|known| known.id == role)
 }
@@ -287,17 +292,7 @@ pub fn check(id: &str, profiles: &Profiles) -> Result<()> {
 
 /// The agent and model chosen for a role, as the subagent tool takes them.
 fn execution(mission: &Mission, role: &str) -> Option<String> {
-    let mut chosen = mission
-        .profiles
-        .roles
-        .get(role)
-        .cloned()
-        .unwrap_or_default();
-    // Compared with one of the two models it judges, the comparator would favour it.
-    if mission.playbook == "compare" && role == "comparator" && chosen.model.is_none() {
-        chosen.model = mission.profiles.coordinator.model.clone();
-    }
-    let Execution { agent, model } = chosen;
+    let Execution { agent, model } = crate::choices::role_execution(mission, role);
     let agent = agent.map(|agent| format!("agent {agent}"));
     let model = model.map(|model| {
         let variant = model

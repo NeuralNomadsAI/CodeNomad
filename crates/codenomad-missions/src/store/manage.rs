@@ -1,6 +1,7 @@
 //! What the user does to a Mission from the application, and what the application reads of it.
 use super::{
-    AT_WORK, Error, Result, Store, calendar, children, close, read_mission, set_status, tag,
+    AT_WORK, Error, Result, Store, calendar, children, close, profiles, read_mission, set_status,
+    tag,
 };
 use crate::model::*;
 use crate::turn::session_id;
@@ -140,6 +141,14 @@ impl Store {
         let mission = self.at_revision(mission, seen)?;
         let tx = self.write()?;
         apply(&tx, &mission.id, edit, now)?;
+        if let Some(choices) = &edit.profile_choices {
+            profiles::save_choices(&tx, &mission.id, choices.as_ref())?;
+        }
+        match edit.sync_coordinator {
+            Some(true) => profiles::queue_coordinator_sync(&tx, &mission.id)?,
+            Some(false) => profiles::clear_sync(&tx, &mission.id, None)?,
+            None => {}
+        }
         if let Some(parent) = edit.parent.as_ref().filter(|to| **to != mission.parent) {
             children::unlink(&tx, &mission, now)?;
             tx.execute(
@@ -199,8 +208,9 @@ impl Store {
         let closed = self.close_pass(pass, PassOutcome::Failed, lost, Status::Failed, now)?;
         self.db.execute(
             "UPDATE mission SET session = NULL WHERE id = ?1",
-            [closed.mission],
+            [&closed.mission],
         )?;
+        profiles::clear_sync(&self.db, &closed.mission, None)?;
         Ok(())
     }
 

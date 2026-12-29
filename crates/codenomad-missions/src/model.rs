@@ -1,4 +1,5 @@
 use crate::calendar::Rule;
+use crate::choices::ProfileChoices;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -46,6 +47,10 @@ pub struct Edit {
     pub notes: Option<String>,
     pub playbook: Option<String>,
     pub profiles: Option<Profiles>,
+    /// `None` leaves saved choices untouched; `Some(None)` removes them.
+    pub profile_choices: Option<Option<ProfileChoices>>,
+    /// `Some(true)` queues a coordinator sync, `Some(false)` clears it, `None` leaves it unchanged.
+    pub sync_coordinator: Option<bool>,
     pub calendar: Option<Vec<Rule>>,
     /// Suspends the calendar, or resumes it.
     pub suspended: Option<bool>,
@@ -62,6 +67,7 @@ pub struct NewMission {
     pub notes: String,
     pub playbook: String,
     pub profiles: Profiles,
+    pub profile_choices: Option<ProfileChoices>,
     pub directory: String,
     pub session: Option<String>,
     pub calendar: Vec<Rule>,
@@ -76,12 +82,24 @@ pub struct Profiles {
     pub roles: BTreeMap<String, Execution>,
 }
 
+impl Profiles {
+    pub fn is_empty(&self) -> bool {
+        self.coordinator.is_empty() && self.roles.values().all(Execution::is_empty)
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Execution {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<Model>,
+}
+
+impl Execution {
+    pub fn is_empty(&self) -> bool {
+        self.agent.is_none() && self.model.is_none()
+    }
 }
 
 /// In OpenCode's own shape.

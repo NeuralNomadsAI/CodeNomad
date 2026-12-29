@@ -8,9 +8,12 @@ pub(crate) mod manage;
 mod observe;
 mod old;
 mod open;
+#[cfg(test)]
+mod profile_tests;
 pub(super) mod rpc;
 mod stop;
 mod switch;
+mod sync_profile;
 #[cfg(test)]
 mod tests;
 
@@ -79,8 +82,12 @@ async fn drive(app: Shared, stop: CancellationToken) -> bool {
             };
             // Before the first pause, the plugin still runs them.
             let held = |message: &String| match switch::halfway(&app) {
-                true => format!("Missions are paused while they move to the CodeNomad server, which tries again: {message}"),
-                false => format!("Missions stay with the OpenCode plugin while the CodeNomad server tries again: {message}"),
+                true => {
+                    format!("Missions are paused while they move to the CodeNomad server, which tries again: {message}")
+                }
+                false => {
+                    format!("Missions stay with the OpenCode plugin while the CodeNomad server tries again: {message}")
+                }
             };
             *app.missions_held.lock().unwrap() = moved.as_ref().err().map(held);
             if let Err(message) = moved {
@@ -124,7 +131,10 @@ async fn drive(app: Shared, stop: CancellationToken) -> bool {
                 }
                 Err(err) => {
                     if kept.as_ref() != Some(&err) {
-                        log_file::warn("missions", &format!("The plugin of an older CodeNomad stays in OpenCode: {err}"));
+                        log_file::warn(
+                            "missions",
+                            &format!("The plugin of an older CodeNomad stays in OpenCode: {err}"),
+                        );
                     }
                     kept = Some(err);
                     retire_at = Instant::now() + RETRY;
@@ -225,6 +235,8 @@ struct Engine {
     principal: Principal,
     /// Missions whose last attempt failed, with its error and when to try again.
     held: HashMap<String, (String, Instant)>,
+    /// Missions whose queued coordinator profile sync failed, with its generation, error, and retry time.
+    sync_held: HashMap<String, (i64, String, Instant)>,
     /// Directory of each coordinator conversation.
     homes: HashMap<String, String>,
     /// Instructions last given to each coordinator conversation.
@@ -239,6 +251,7 @@ impl Engine {
             store,
             principal: Principal(stop),
             held: HashMap::new(),
+            sync_held: HashMap::new(),
             homes: HashMap::new(),
             guides: HashMap::new(),
             links,
@@ -255,6 +268,7 @@ impl Engine {
         if let Some(endpoint) = app.native.endpoint() {
             self.halt(app, &endpoint).await;
             self.retire_guides(app, &endpoint).await;
+            self.sync_coordinators(app, &endpoint).await;
         }
         self.held.retain(|id, _| running.iter().any(|run| run.mission == *id));
         for run in running {
@@ -325,6 +339,9 @@ impl Engine {
             if !self.tools_ready(app, &endpoint, &session).await? {
                 return Ok(());
             }
+            if !self.sync_coordinator_for(app, &endpoint, &run.mission, None).await? {
+                return Ok(());
+            }
             crate::sessions::permission_mode::allow_mission_tools(app, &endpoint, &session, &link::actions())
                 .await
                 .map_err(|(_, body)| body["error"].as_str().unwrap_or_default().to_owned())?;
@@ -366,6 +383,9 @@ impl Engine {
             self.guide(app, &endpoint, run, &session).await?;
         }
         if !self.tools_ready(app, &endpoint, &session).await? {
+            return Ok(());
+        }
+        if !self.sync_coordinator_for(app, &endpoint, &run.mission, run.opened).await? {
             return Ok(());
         }
         let (pass, text) = (run.pass.clone(), continue_text(run.stalled));

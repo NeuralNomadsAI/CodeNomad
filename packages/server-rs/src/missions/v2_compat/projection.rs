@@ -400,6 +400,14 @@ pub(super) fn project_map_header(doc: &Value, project: &str, canonical: &str, di
     if let Some(profiles) = profiles {
         header["root"]["profiles"] = profiles;
     }
+    if let Some(choices) = doc.get("profileChoices").filter(|v| v.is_object()) {
+        header["root"]["profileChoices"] = choices.clone();
+    }
+    for key in ["coordinatorDedicated", "coordinatorSyncPending"] {
+        if let Some(flag) = doc.get(key).and_then(Value::as_bool) {
+            header["root"][key] = json!(flag);
+        }
+    }
     if doc["status"] == "paused" && doc["stopPending"] == true {
         header["root"]["stopPending"] = json!(true);
     } else {

@@ -39,8 +39,12 @@ pub(crate) struct Choices<'a> {
     pub models: &'a [ProfileModel],
     pub known_names: Option<&'a BTreeMap<(String, String), String>>,
     pub current: Option<&'a MissionModelRef>,
-    /// The "no model" row.
-    pub default_label: &'a str,
+    /// True when the field explicitly stores `null` (`FieldChoice::Default`) rather than inheriting.
+    pub explicit_empty: bool,
+    /// Optional first row representing "no explicit model" (e.g. `Inherit`).
+    pub top_choice: Option<&'a str>,
+    /// Closed trigger label when `current` and `top_choice` are both `None`.
+    pub empty_label: &'a str,
 }
 
 impl Choices<'_> {
@@ -62,7 +66,11 @@ impl Choices<'_> {
 
     fn closed_label(&self) -> String {
         let Some(saved) = self.current else {
-            return self.default_label.to_owned();
+            return if self.explicit_empty {
+                self.empty_label.to_owned()
+            } else {
+                self.top_choice.unwrap_or(self.empty_label).to_owned()
+            };
         };
         let Some(model) = self.catalogued() else {
             return self.unavailable_name(saved);
@@ -111,7 +119,10 @@ impl Choices<'_> {
                 unavailable: true,
             });
         }
-        let mut all = vec![Entry::default_choice(self.default_label)];
+        let mut all = Vec::with_capacity(candidates.len() + usize::from(self.top_choice.is_some()));
+        if let Some(top) = self.top_choice {
+            all.push(Entry::default_choice(top));
+        }
         all.extend(entries(candidates));
         all
     }
@@ -121,6 +132,7 @@ struct FieldHost<F> {
     field: F,
     trigger: String,
     current: Option<MissionModelRef>,
+    explicit_empty: bool,
     preferences: Rc<dyn ModelPreferences>,
 }
 
@@ -147,7 +159,7 @@ impl<F: Field> Host for FieldHost<F> {
             Some(current) => {
                 current.provider_id == entry.provider_id && current.id == entry.model_id
             }
-            None => entry.default,
+            None => entry.default && !self.explicit_empty,
         };
         if !same {
             // Switching models drops the variant.
@@ -214,14 +226,19 @@ pub(crate) fn view<F: Field>(
         })
         .build_trigger();
     if let Some(state) = open {
-        let current = choices.current.map(
-            |m| serde_json::json!({ "providerID": m.provider_id.as_str(), "id": m.id.as_str() }),
-        );
+        let current = if choices.explicit_empty {
+            Some(serde_json::Value::Null)
+        } else {
+            choices.current.map(|m| {
+                serde_json::json!({ "providerID": m.provider_id.as_str(), "id": m.id.as_str() })
+            })
+        };
         overlay(
             FieldHost {
                 field,
                 trigger: trigger.clone(),
                 current: choices.current.cloned(),
+                explicit_empty: choices.explicit_empty,
                 preferences: view.preferences,
             },
             Listing {
@@ -242,21 +259,6 @@ pub(crate) fn view<F: Field>(
     control
 }
 
-/// A role's agent or variant select: the default choice over the offered values.
-pub(crate) struct Select<'a> {
-    pub key: &'a str,
-    pub role: &'a str,
-    /// The field's name; it also tells apart a value spelled like the default.
-    pub kind: &'a str,
-    /// Fills its row instead of taking the settings picker width.
-    pub fill: bool,
-    pub disabled: bool,
-    pub open: bool,
-    /// The saved value, listed as unavailable when `available` lacks it.
-    pub current: Option<&'a str>,
-    pub default_label: &'a str,
-}
-
 /// Appends `candidate`, telling it apart with `disambiguator` when already listed.
 pub(crate) fn push_unique_label(labels: &mut Vec<String>, candidate: String, disambiguator: &str) {
     if !labels.contains(&candidate) {
@@ -270,69 +272,4 @@ pub(crate) fn push_unique_label(labels: &mut Vec<String>, candidate: String, dis
         suffix += 1;
     }
     labels.push(unique);
-}
-
-/// The labels and values of a [`Select`], and the saved value's position.
-fn options<'a>(
-    view: &Select<'_>,
-    available: impl IntoIterator<Item = &'a str>,
-) -> (Vec<String>, Vec<Option<String>>, usize) {
-    let available: Vec<&str> = available.into_iter().collect();
-    let mut labels = vec![view.default_label.to_owned()];
-    let mut values: Vec<Option<String>> = vec![None];
-    if let Some(saved) = view.current
-        && !available.iter().any(|&item| item == saved)
-    {
-        let unavailable = t("missions.control.profiles.unavailable");
-        push_unique_label(&mut labels, format!("{saved} · {unavailable}"), saved);
-        values.push(Some(saved.to_owned()));
-    }
-    for item in available {
-        let candidate = if item == view.default_label || labels.iter().any(|label| label == item) {
-            format!("{item} · {}", view.kind)
-        } else {
-            item.to_owned()
-        };
-        push_unique_label(&mut labels, candidate, item);
-        values.push(Some(item.to_owned()));
-    }
-    let current_index = view
-        .current
-        .and_then(|saved| values.iter().position(|v| v.as_deref() == Some(saved)))
-        .unwrap_or(0);
-    (labels, values, current_index)
-}
-
-/// `choose` receives every pick, the current value included, after the list closes.
-pub(crate) fn select<'a, S: 'static>(
-    view: Select<'_>,
-    available: impl IntoIterator<Item = &'a str>,
-    set_open: impl Fn(&mut S, bool) + Clone + 'static,
-    choose: impl Fn(&mut S, Option<String>) + 'static,
-    layers: &mut Vec<El>,
-) -> El {
-    let (labels, values, current_index) = options(&view, available);
-    let refs: Vec<&str> = labels.iter().map(String::as_str).collect();
-    let label = format!("{} · {}", view.role, view.kind);
-    let picker = if view.fill {
-        chrome::full_picker(view.key, &label, &refs)
-    } else {
-        chrome::picker(view.key, &label, &refs)
-    };
-    let is_open = view.open && !view.disabled;
-    let toggle = set_open.clone();
-    let close = set_open.clone();
-    let control = picker
-        .current(Some(refs[current_index]))
-        .disabled(view.disabled)
-        .open(is_open)
-        .on_toggle(move |s: &mut S| toggle(s, !is_open))
-        .on_close(move |s: &mut S| close(s, false));
-    let control = control.on_choose(move |s: &mut S, value, _| {
-        set_open(s, false);
-        if let Some(pos) = labels.iter().position(|label| label == value) {
-            choose(s, values[pos].clone());
-        }
-    });
-    chrome::build_picker(control, layers)
 }

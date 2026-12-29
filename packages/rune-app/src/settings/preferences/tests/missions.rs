@@ -154,11 +154,11 @@ fn missions_without_project_context_makes_no_project_reads_and_persists_global_d
         shared.borrow_mut().missions.queue_role_edit(
             codenomad_client::settings::missions::MissionDefaultScope::All,
             "coordinator",
-            None,
-            Some(codenomad_client::settings::missions::MissionExecution {
-                agent: Some("lead".into()),
-                model: None,
-            }),
+            codenomad_client::settings::missions::ExecutionChoice::default(),
+            codenomad_client::settings::missions::ExecutionChoice {
+                agent: codenomad_client::settings::missions::FieldChoice::Value("lead".into()),
+                ..Default::default()
+            },
         );
         tick(&mut rt);
         let mode_patch = request(&listener).await;
@@ -826,9 +826,9 @@ fn missions_french_scope_switch_same_model_keeps_variant_and_tab_switch_cancels_
         let debug = rt.accessibility_json().to_string();
         assert!(debug.contains("Débogage") && debug.contains("Claude / high"));
 
-        // Switch back to "Toutes les missions", verify summary includes variant "high".
+        // Switch back to "Global", verify summary includes variant "high".
         click(&mut rt, "mission-scope-trigger");
-        click_option(&mut rt, "mission-scope", "Toutes les missions");
+        click_option(&mut rt, "mission-scope", "Global");
         tick(&mut rt);
         assert!(
             rt.accessibility_json()
@@ -871,10 +871,10 @@ fn missions_french_scope_switch_same_model_keeps_variant_and_tab_switch_cancels_
         assert!(
             elements
                 .iter()
-                .any(|e| e.path.starts_with(&judge.path) && e.text.as_deref() == Some("high"))
+                .any(|e| e.path.starts_with(&judge.path) && e.text.as_deref() == Some("Hériter"))
         );
         click(&mut rt, "mission-scope-trigger");
-        click_option(&mut rt, "mission-scope", "Toutes les missions");
+        click_option(&mut rt, "mission-scope", "Global");
         tick(&mut rt);
 
         // Trigger a catalog refresh, switch away to General while the batch is in flight,

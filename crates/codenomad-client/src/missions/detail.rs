@@ -54,6 +54,14 @@ pub struct Header {
     #[serde(default)]
     bodies: HashMap<String, BodyDescriptor>,
     profiles: Option<Value>,
+    #[serde(default)]
+    profile_choices: Option<Value>,
+    #[serde(default)]
+    coordinator_dedicated: bool,
+    #[serde(default)]
+    coordinator_sync_pending: bool,
+    #[serde(default)]
+    has_recorded_session: bool,
     autonomy: Option<Autonomy>,
     edit: Option<EditConfiguration>,
 }
@@ -107,6 +115,29 @@ impl Header {
 
     pub fn profiles(&self) -> Option<Profiles> {
         serde_json::from_value(self.profiles.clone()?).ok()
+    }
+
+    pub fn profile_choices(&self) -> Option<crate::settings::missions::ProfileChoices> {
+        let mut choices = crate::settings::missions::parse_profile_choices_unfiltered(
+            self.profile_choices.as_ref()?,
+        )?;
+        let allowed = self.template.allowed_roles();
+        choices
+            .roles
+            .retain(|role, _| allowed.contains(&role.as_str()));
+        Some(choices)
+    }
+
+    pub fn coordinator_dedicated(&self) -> bool {
+        self.coordinator_dedicated
+    }
+
+    pub fn coordinator_sync_pending(&self) -> bool {
+        self.coordinator_sync_pending
+    }
+
+    pub fn has_recorded_session(&self) -> bool {
+        self.has_recorded_session
     }
 
     pub fn project_canonical(&self) -> &str {

@@ -62,6 +62,7 @@ mod http_limits {
                     coordinator: Some(profile.clone()),
                     roles: Some(BTreeMap::from([("specialist".into(), profile)])),
                 }),
+                profile_choices: None,
                 task_mode: Some(TaskMode::Native),
                 coordinator_session_id: None,
                 parent_id: None,

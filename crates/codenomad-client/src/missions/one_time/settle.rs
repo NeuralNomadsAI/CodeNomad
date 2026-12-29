@@ -3,7 +3,7 @@ use super::{
     MissionPreferencesSnapshot, UpdateMissionOutcome,
 };
 use crate::{
-    missions::{directory::panel_id, lifecycle::LifecycleTarget},
+    missions::{ExecutionProfile, ModelRef, directory::panel_id, lifecycle::LifecycleTarget},
     settings::missions::{normalize_mission_defaults, valid_mission_defaults},
 };
 use reqwest::StatusCode;
@@ -144,10 +144,38 @@ pub(crate) fn settle_update(status: StatusCode, body: &Value) -> UpdateMissionOu
         StatusCode::FORBIDDEN => UpdateMissionOutcome::Forbidden,
         StatusCode::CONFLICT => match error_code(body).as_deref() {
             Some("request-conflict") => UpdateMissionOutcome::RequestConflict,
+            Some("profiles-stale") => UpdateMissionOutcome::ProfilesStale,
+            Some("session-selection-stale") => UpdateMissionOutcome::SessionSelectionStale,
             _ => UpdateMissionOutcome::Conflict,
         },
         _ => UpdateMissionOutcome::Failed,
     }
+}
+
+/// Normalizes OpenCode's live session selection (`""` and `"default"` variant map to `None`).
+pub(crate) fn parse_session_selection(record: &Value) -> ExecutionProfile {
+    let text = |value: &Value| {
+        value
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+    };
+    let agent = record.get("agent").and_then(text);
+    let model = record
+        .get("model")
+        .and_then(Value::as_object)
+        .and_then(|m| {
+            let provider_id = m.get("providerID").and_then(text)?;
+            let id = m.get("id").and_then(text)?;
+            let variant = m.get("variant").and_then(text).filter(|v| v != "default");
+            Some(ModelRef {
+                provider_id,
+                id,
+                variant,
+            })
+        });
+    ExecutionProfile { agent, model }
 }
 
 pub(crate) fn settle_delete(status: StatusCode, body: &Value) -> DeleteMissionOutcome {

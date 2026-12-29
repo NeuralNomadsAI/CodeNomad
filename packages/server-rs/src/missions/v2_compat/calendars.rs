@@ -182,6 +182,9 @@ pub(super) fn build_calendar_create_input(raw: &Value, calendar_id: Option<&str>
     if let Some(profiles) = cfg.get("profiles").filter(|v| v.is_object()) {
         input["profiles"] = profiles.clone();
     }
+    if let Some(choices) = cfg.get("profileChoices").filter(|v| v.is_object()) {
+        input["profileChoices"] = choices.clone();
+    }
     if let Some(parent_id) = cfg["parentID"].as_str().or_else(|| raw["parentID"].as_str()).filter(|s| valid_id(s, 240))
     {
         input["parentID"] = json!(parent_id);
@@ -234,7 +237,16 @@ pub(super) fn build_calendar_save_input(
     };
     let mut input = serde_json::Map::new();
     input.insert("missionID".into(), json!(mission_id));
-    for key in ["title", "objective", "notes", "template", "profiles"] {
+    for key in [
+        "title",
+        "objective",
+        "notes",
+        "template",
+        "profiles",
+        "profileChoices",
+        "expectedCoordinator",
+        "expectedResolvedCoordinator",
+    ] {
         if let Some(v) = obj.get(key).filter(|v| !v.is_null()) {
             input.insert(key.into(), v.clone());
         }

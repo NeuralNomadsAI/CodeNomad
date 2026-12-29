@@ -70,11 +70,11 @@ Aufgaben erhalten die Anweisung, nicht zu committen, nicht zu pushen, keine Pull
 
 ### Agenten und Modelle wählen {#agents-models}
 
-Öffnen Sie **Agenten und Modelle**, um für jede Rolle **Agent**, **Modell** und die Stufe **Denken** festzulegen.
+Öffnen Sie **Agenten und Modelle**, um für jede Rolle **Agent**, **Modell** und die Stufe **Denken** festzulegen. Die Kopfzeile zeigt die aktive Auswahl und beim Bearbeiten `aktuell → neu`, wenn das Speichern sie ändert.
 
-- Ihre Vorgaben legen Sie unter **Einstellungen → Missionen** fest, für **Alle Missionen** oder für ein Playbook. Sie gelten für neue Missionen.
-- Die Wahl für den Koordinator gilt, wenn seine Unterhaltung erstellt wird. Um sie später zu ändern, verwenden Sie die Auswahlfelder dieser Unterhaltung.
-- **Zwei Modelle vergleichen** braucht zwei verschiedene Modelle. Der blinde Gutachter verwendet das Modell des Koordinators, wenn Sie kein anderes wählen.
+- Ihre Vorgaben legen Sie unter **Einstellungen → Missionen** fest, für **Global** oder für ein Playbook. Felder auf **Erben** folgen dem Playbook und dann **Global**. Wählen Sie **Auswahl einfrieren**, um die aufgelösten Werte in diese Mission zu übernehmen.
+- Beim Speichern einer bearbeiteten Mission werden künftige Aufgaben aktualisiert und, wenn der Koordinator eine eigene Unterhaltung hat, diese im Leerlauf angepasst. Eine geteilte Unterhaltung behält ihre Auswahl.
+- **Zwei Modelle vergleichen** braucht zwei verschiedene Modelle; **Modell A** und **Modell B** übernehmen das globale Modell nicht. Der blinde Gutachter verwendet das Modell des Koordinators, wenn Sie kein anderes wählen.
 
 ### Eine Konfiguration speichern {#saved-briefs}
 

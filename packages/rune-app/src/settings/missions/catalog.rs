@@ -12,9 +12,10 @@ use crate::{
 use codenomad_client::{
     Receiver, Sender, bounded, same_server_path,
     settings::missions::{
-        MissionCatalog, MissionDefaultScope, MissionExecution, MissionModelRef, MissionProfiles,
-        MissionTaskMode, MissionTemplate, execution_label, legal_profile_agents,
-        read_mission_catalog, summary_groups,
+        ExecutionChoice, MissionCatalog, MissionDefaultScope, MissionModelRef,
+        MissionProfileDefault, MissionProfiles, MissionTaskMode, MissionTemplate, ProfileChoices,
+        execution_label, inherited_variant_for, legal_profile_agents, read_mission_catalog,
+        sanitize_profiles_with_catalog, summary_groups,
     },
 };
 use rune::{El, col, text};
@@ -54,6 +55,11 @@ impl State {
 
     pub(super) fn loading(&self) -> bool {
         self.flight.is_some()
+    }
+
+    #[cfg(test)]
+    pub(super) fn loaded(&self) -> bool {
+        self.catalog.is_some()
     }
 
     pub(super) fn model_name(&self, model: &MissionModelRef) -> Option<String> {
@@ -189,17 +195,21 @@ impl State {
         profiles: Option<&MissionProfiles>,
         template: MissionTemplate,
     ) -> Option<String> {
-        let groups = summary_groups(profiles, template);
+        let sanitized = profiles.map(|p| match &self.catalog {
+            Some(catalog) => sanitize_profiles_with_catalog(p.clone(), &catalog.models),
+            None => p.clone(),
+        });
+        let groups = summary_groups(sanitized.as_ref(), template);
         if groups.len() == 1 && groups[0].1.is_none() {
             return None;
         }
-        let native = t("missions.control.execution.nativeDefault");
+        let empty = t("modelSelector.none");
         let parts: Vec<_> = groups
             .into_iter()
             .map(|(roles, execution)| {
                 let role_names: Vec<_> = roles.into_iter().map(role_label).collect();
                 let value = execution_label(execution.as_ref(), |m| self.model_name(m))
-                    .unwrap_or_else(|| native.to_owned());
+                    .unwrap_or_else(|| empty.to_owned());
                 format!("{}: {value}", role_names.join(", "))
             })
             .collect();
@@ -210,22 +220,23 @@ impl State {
     pub(super) fn view_profiles<S: 'static>(
         &self,
         scope: MissionDefaultScope,
-        own_profiles: Option<&MissionProfiles>,
-        inherited: Option<&MissionProfiles>,
+        defaults: &[MissionProfileDefault],
+        own_profiles: Option<&ProfileChoices>,
+        resolved_profiles: Option<&MissionProfiles>,
         disabled: bool,
         reset_disabled: bool,
         open_picker: Option<Picker>,
         model_state: &PickerState,
         model_lists: &ModelLists<S>,
         layers: &mut Vec<El>,
-        set_picker: impl Fn(&mut S, Option<Picker>) + Copy + 'static,
-        change_role: impl Fn(&mut S, &'static str, Option<MissionExecution>) + Clone + 'static,
+        change_role: impl Fn(&mut S, &'static str, ExecutionChoice) + Clone + 'static,
         reset_profiles: impl Fn(&mut S) + Clone + 'static,
         reload_catalog: impl Fn(&mut S) + Clone + 'static,
     ) -> El {
         let all_roles: Vec<&'static str> = std::iter::once("coordinator")
             .chain(scope.roles().iter().copied())
             .collect();
+        let catalog_loaded = self.catalog.is_some();
         let catalog_agents = self
             .catalog
             .as_ref()
@@ -243,17 +254,17 @@ impl State {
             .full_width()
             .separate(Space::Sm);
 
-        let effective = |role: &str| {
-            own_profiles
-                .and_then(|p| p.role(role))
-                .or_else(|| inherited.and_then(|p| p.role(role)))
-        };
+        let is_scenario = scope.exception().is_some();
         for (index, &role) in all_roles.iter().enumerate() {
-            let own = own_profiles.and_then(|p| p.role(role));
-            let customized = own.is_some();
-            let selected = effective(role).cloned();
+            let own = own_profiles
+                .map(|p| p.role_or_default(role))
+                .unwrap_or_default();
+            let customized = !own.is_empty();
+            let effective_model = resolved_profiles
+                .and_then(|p| p.role(role))
+                .and_then(|exec| exec.model.as_ref());
             let title = role_label(role);
-            let header = if inherited.is_some() {
+            let header = if is_scenario {
                 let trailing = if customized {
                     let revert_label = catalogue::format(
                         locale(),
@@ -264,7 +275,7 @@ impl State {
                     chrome::secondary_action(
                         t("missions.preferences.reset"),
                         disabled,
-                        move |s: &mut S| change_role(s, role, None),
+                        move |s: &mut S| change_role(s, role, ExecutionChoice::default()),
                     )
                     .key(format!("mission-revert-{role}"))
                     .label(revert_label.clone())
@@ -287,17 +298,19 @@ impl State {
             let agent_picker = build_agent_picker(
                 index,
                 &title,
+                scope,
                 role,
-                selected.as_ref(),
+                &own,
                 &available_agents,
+                catalog_loaded,
                 disabled,
-                open_picker,
+                (open_picker == Some(Picker::RoleAgent(index))).then_some(model_state),
                 layers,
-                set_picker,
+                model_lists,
                 change_role.clone(),
             );
-            let selected_model = selected.as_ref().and_then(|exec| {
-                let model = exec.model.as_ref()?;
+            let inherited_variant = inherited_variant_for(defaults, scope, role);
+            let selected_model = effective_model.and_then(|model| {
                 catalog_models
                     .iter()
                     .find(|m| m.provider_id == model.provider_id && m.id == model.id)
@@ -305,8 +318,11 @@ impl State {
             let model_picker = build_model_picker(
                 index,
                 &title,
+                scope,
                 role,
-                selected.as_ref(),
+                &own,
+                effective_model,
+                inherited_variant.as_deref(),
                 catalog_models,
                 &self.known_names,
                 disabled,
@@ -315,23 +331,18 @@ impl State {
                 model_lists,
                 change_role.clone(),
             );
-            let inherited_variant =
-                if role == "comparator" && selected.as_ref().is_none_or(|e| e.model.is_none()) {
-                    effective("coordinator").and_then(|e| e.model.as_ref()?.variant.as_deref())
-                } else {
-                    None
-                };
             let variant_picker = build_variant_picker(
                 index,
                 &title,
+                scope,
                 role,
-                selected.as_ref(),
+                &own,
+                effective_model,
                 selected_model,
-                inherited_variant,
                 disabled,
-                open_picker,
+                (open_picker == Some(Picker::RoleVariant(index))).then_some(model_state),
                 layers,
-                set_picker,
+                model_lists,
                 change_role.clone(),
             );
 
@@ -358,7 +369,7 @@ impl State {
             );
         }
 
-        let has_any = own_profiles.is_some_and(MissionProfiles::has_any);
+        let has_any = own_profiles.is_some_and(ProfileChoices::has_any);
         stack = stack.child(
             layout::action_row().child(
                 layout::button(

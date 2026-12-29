@@ -86,6 +86,11 @@ pub fn document(store: &Store, mission: &Mission, canonical: &str) -> Result<Val
     document["notes"] = json!(mission.notes);
     document["template"] = json!(mission.playbook);
     document["profiles"] = json!(mission.profiles);
+    if let Some(choices) = store.profile_choices(&mission.id)? {
+        document["profileChoices"] = json!(choices);
+    }
+    document["coordinatorDedicated"] = json!(store.dedicated_session(&mission.id)?);
+    document["coordinatorSyncPending"] = json!(store.coordinator_sync(&mission.id)?.is_some());
     document["autoReport"] = json!(mission.parent.is_some());
     document["nodes"] = json!(nodes);
     let calendar = store.calendar(&mission.id)?;

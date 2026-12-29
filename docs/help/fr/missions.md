@@ -70,11 +70,11 @@ Les tâches reçoivent la consigne de ne pas faire de commit ni de push, de ne p
 
 ### Choisir les agents et les modèles {#agents-models}
 
-Ouvrez **Agents et modèles** pour régler l’**Agent**, le **Modèle** et le niveau de **Réflexion** de chaque rôle.
+Ouvrez **Agents et modèles** pour régler l’**Agent**, le **Modèle** et le niveau de **Réflexion** de chaque rôle. Son en-tête affiche la sélection active et, en édition, `actuel → suivant` dès que l’enregistrement la met à jour.
 
-- Réglez vos valeurs par défaut dans **Paramètres → Missions**, pour **Toutes les missions** ou pour un scénario. Elles s’appliquent aux nouvelles Missions.
-- Le choix du coordinateur s’applique à la création de sa conversation. Pour le changer ensuite, utilisez les sélecteurs de cette conversation.
-- **Comparer deux modèles** demande deux modèles différents. Le juge à l’aveugle utilise le modèle du coordinateur, sauf si vous en choisissez un autre.
+- Réglez vos valeurs par défaut dans **Paramètres → Missions**, pour **Global** ou pour un scénario. Les champs sur **Hériter** suivent le scénario puis **Global** ; cliquez sur **Figer les choix** pour copier les valeurs résolues dans cette Mission.
+- Enregistrer une Mission éditée met à jour les prochaines tâches et, si le coordinateur utilise sa propre conversation dédiée, cette conversation au repos. Une conversation partagée garde sa sélection.
+- **Comparer deux modèles** demande deux modèles différents, et **Modèle A** et **Modèle B** ne reprennent pas le modèle global. Le juge à l’aveugle utilise le modèle du coordinateur, sauf si vous en choisissez un autre.
 
 ### Enregistrer une configuration {#saved-briefs}
 

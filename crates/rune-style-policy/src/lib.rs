@@ -271,6 +271,11 @@ fn forbidden(name: &str) -> bool {
             "clear_render_effect",
             "blur_mask",
             "blur_mask_radius",
+            "contents",
+            "set_contents",
+            "self_center_clamped",
+            "focus_reveal",
+            "inline_code_box",
         ]
         .contains(&name)
 }

@@ -70,11 +70,11 @@ Tasks are told not to commit, push, open pull requests or change issues unless t
 
 ### Choose agents and models {#agents-models}
 
-Open **Agents and models** to set the **Agent**, **Model** and **Thinking** level of each role.
+Open **Agents and models** to set the **Agent**, **Model** and **Thinking** level of each role. Its header shows the active selection and, when editing, `current → next` whenever saving would update it.
 
-- Set your defaults in **Settings → Missions**, for **All missions** or for one playbook. They apply to new Missions.
-- The coordinator's choice applies when its conversation is created. To change it later, use the selectors of that conversation.
-- **Compare two models** needs two different models. The blind judge uses the coordinator's model unless you choose another.
+- Set your defaults in **Settings → Missions**, for **Global** or for one playbook. Fields set to **Inherit** follow the playbook, then **Global**; choose **Freeze choices** to copy the resolved values into this Mission.
+- Saving an edited Mission updates future tasks and, when the coordinator uses its own dedicated conversation, updates that conversation when idle. A shared conversation keeps its own selection.
+- **Compare two models** needs two different models, and **Model A** and **Model B** do not inherit the global model. The blind judge uses the coordinator's model unless you choose another.
 
 ### Save a configuration {#saved-briefs}
 
