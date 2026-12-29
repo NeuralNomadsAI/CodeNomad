@@ -173,7 +173,12 @@ fn piece(message: &str) -> Piece {
 fn head(rt: &Runtime<State>) -> Option<(&str, bool)> {
     let talk = rt.state.shell.direct.talk.as_ref().unwrap();
     let current = talk.reading.current.as_ref();
-    current.map(|piece| (piece.message.as_str(), piece.sent > 0))
+    current.map(|piece| {
+        (
+            piece.message.as_str(),
+            !talk.reading.paused && piece.sent > 0,
+        )
+    })
 }
 
 #[test]
@@ -248,6 +253,77 @@ fn a_noise_resumes_the_reading_and_words_drop_only_the_message_heard() {
         }
         assert_eq!(head(&rt), Some((resumed, true)));
     }
+}
+
+#[test]
+fn a_pause_mid_piece_resumes_without_restarting_from_zero() {
+    let (mut rt, _guard, mock) = talking();
+    rt.update(|s, _| {
+        let talk = s.shell.direct.talk.as_mut().unwrap();
+        talk.reading.current = Some(piece("first"));
+    });
+    rt.update_if(poll);
+    assert_eq!(head(&rt), Some(("first", true)));
+
+    // Pretend 600 ms of the first queued second have already played out of the speaker.
+    rt.update(|s, _| {
+        let reading = &mut s.shell.direct.talk.as_mut().unwrap().reading;
+        reading.ends =
+            Some(codenomad_client::runtime::Instant::now() + std::time::Duration::from_millis(400));
+    });
+    for _ in 0..20 {
+        let chunk = LiveAudioEvent::InputPcm {
+            pcm_base64: STANDARD.encode([0; 640]),
+            rms: 0.5,
+        };
+        mock.event_tx.try_send(chunk).unwrap();
+    }
+    rt.update_if(poll);
+    assert_eq!(mock.flush_count.load(Ordering::Acquire), 1);
+    assert_eq!(head(&rt), Some(("first", false)));
+    let paused_sent = rt
+        .state
+        .shell
+        .direct
+        .talk
+        .as_ref()
+        .unwrap()
+        .reading
+        .current
+        .as_ref()
+        .unwrap()
+        .sent;
+    assert!(
+        (24_000..=36_000).contains(&paused_sent),
+        "paused_sent={paused_sent}"
+    );
+
+    let (cancel, _) = bounded(1);
+    let (done, replies) = bounded(1);
+    done.try_send(Ok("...".to_owned())).unwrap();
+    rt.update(|s, _| {
+        let talk = s.shell.direct.talk.as_mut().unwrap();
+        talk.detector.discard();
+        talk.transcription = Some((cancel, replies));
+    });
+    rt.update_if(poll);
+    assert_eq!(head(&rt), Some(("first", true)));
+    let resumed_sent = rt
+        .state
+        .shell
+        .direct
+        .talk
+        .as_ref()
+        .unwrap()
+        .reading
+        .current
+        .as_ref()
+        .unwrap()
+        .sent;
+    assert!(
+        resumed_sent >= paused_sent,
+        "resumed_sent={resumed_sent} < paused_sent={paused_sent}"
+    );
 }
 
 #[test]
