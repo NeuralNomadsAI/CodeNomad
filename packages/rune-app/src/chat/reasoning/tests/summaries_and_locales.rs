@@ -96,6 +96,12 @@ fn standalone_and_title_only_reasoning_cards_match_solid_summary_rules() {
         .unwrap();
     assert!(!only_toggle.focusable);
     assert_eq!(only_toggle.expanded, Some(false));
+    let [x, y, w, h] = only_toggle.rect;
+    assert!(rt.elements().iter().any(|el| {
+        el.key.as_deref() == Some("disclosure-chevron")
+            && (x..x + w).contains(&el.rect[0])
+            && (y..y + h).contains(&el.rect[1])
+    }));
     assert!(tree.contains("\"disabled\""));
 }
 

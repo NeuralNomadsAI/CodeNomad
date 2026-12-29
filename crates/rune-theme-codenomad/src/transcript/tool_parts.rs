@@ -130,6 +130,10 @@ pub fn reasoning_header<S: 'static>(
                 .shrink()
                 .min_w(0.0)
         });
+    let mut chevron = crate::disclosure::transcript_chevron(expanded);
+    if disabled {
+        chevron = chevron.opacity(t.metric("actionMenuDisabled", "opacity").px());
+    }
     crate::disclosure::DisclosureHeader::new(expanded)
         .key(toggle_key)
         .disabled(disabled)
@@ -137,7 +141,7 @@ pub fn reasoning_header<S: 'static>(
         .py(t.space(Space::Xs).px())
         .pr(t.space(Space::Sm).px())
         .hover(crate::disclosure::HoverFill::None)
-        .maybe_chevron((!disabled).then(|| crate::disclosure::transcript_chevron(expanded)))
+        .chevron(chevron)
         .maybe_child(type_el)
         .child(title_el.shrink().min_w(0.0))
         .maybe_child(meta_el)
