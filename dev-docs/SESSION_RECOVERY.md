@@ -146,7 +146,7 @@ and `Remote Task`, with the remote tab as its click target.
 The [background queue](../packages/rune-app/src/shell/notifications/background.rs)
 reads from the launcher and background watches. A pending check belongs to
 one watch ID and generation. Trace the [workspace on the source server](../packages/rune-app/src/workspace/state/notification.rs)
-through `workspace_notification_for`, then check the [root session and idle evidence](architecture.md#checking-a-question-or-completion-before-notifying).
+through `workspace_notification_for`, then check the [root session and idle evidence](ARCHITECTURE_BOUNDARIES.md#checking-a-question-or-completion-before-notifying).
 The queue checks for a [previous System claim](SETTINGS_STATS_NOTIFICATIONS_UPDATES.md#why-do-two-tabs-produce-one-system-notification)
 before starting the read and again before using its result.
 

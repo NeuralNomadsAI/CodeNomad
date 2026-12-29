@@ -215,7 +215,7 @@ after PID 112 takes over. The CLI's start log stays empty.
 3. If the endpoint is retired and discovery reports a stopped service,
    listing, reading and saving return 503. The existing file stays intact.
    If the directory changes during a save, follow
-   [the final destination check](architecture.md#saving-an-opencode-configuration-file).
+   [the final destination check](ARCHITECTURE_BOUNDARIES.md#saving-an-opencode-configuration-file).
 
 ### Global log snapshots
 
