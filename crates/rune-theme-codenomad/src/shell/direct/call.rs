@@ -29,7 +29,7 @@ pub fn call_button<S: 'static>(
         .profile(IconButtonProfile::Compact)
         .key("direct-call")
         .help(label)
-        .size(t.length(Length::ControlSmall).px())
+        .size(super::control_size())
         .icon_size(t.length(Length::Icon).px())
         .on_press_tx(invoke)
         .build()

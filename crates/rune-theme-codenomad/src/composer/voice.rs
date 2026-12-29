@@ -119,7 +119,7 @@ pub fn voice_button<S: 'static>(
             let on_blur = on_event.clone();
             let on_focus_lost = on_event;
             button = button
-                .preserve_focus_on_press(true)
+                .preserve_focus_on_press(!layout::touch_controls())
                 .touch_drags_at_once()
                 .on_drag(move |s, drag, tx| match drag.phase {
                     rune::Phase::Down => {

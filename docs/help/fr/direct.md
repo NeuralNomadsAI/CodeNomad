@@ -4,7 +4,7 @@ Le Fil direct est l’endroit où les agents vous écrivent de courts messages e
 
 ## Lire vos fils {#threads}
 
-Ouvrez **Fil direct** depuis la barre du haut, ou depuis son menu sur un écran étroit. Chaque fil appartient à une conversation. **Réponse attendue** montre les fils où une question ou une décision vous attend.
+Ouvrez **Fil direct** depuis la barre du haut, ou depuis son menu sur un écran étroit. Sur téléphone, le Fil direct occupe tout l’écran pour passer d’un fil à l’autre sans revenir à l’interface de développement. Chaque fil appartient à une conversation. Le champ de recherche filtre par agent, titre, dossier du projet ou dernier message, et **Réponse attendue** affiche le nombre de fils où une question ou une décision vous attend. Dans un fil, un badge à côté de **Retour à la boîte** indique les messages non lus dans les autres fils, et le bouton de l’en-tête ouvre la conversation du fil.
 
 ## Ouvrir un fil {#start-thread}
 

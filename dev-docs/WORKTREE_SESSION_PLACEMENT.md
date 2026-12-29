@@ -203,7 +203,7 @@ In the [pre-init fixture](../packages/server-rs/src/opencode_proxy/regression_pr
 project `"global"`. The Git project list is empty. Compare both requests
 from the main checkout and again from the linked checkout:
 
-| Evidence for `ses_pre_init` | Paginated activity | [Unpaginated activity for cleanup](SESSION_RECOVERY.md#cleanup-stops-before-the-first-post) |
+| Evidence for `ses_pre_init` | Paginated activity | [Unpaginated activity for cleanup](SESSION_LIFECYCLE_RECOVERY.md#cleanup-stops-before-the-first-post) |
 |---|---|---|
 | The individual session read returns its owned directory. | Running | Running |
 | The read fails with 500 and the directory list contains the session. | HTTP 200, `incomplete: true` | HTTP 502 |

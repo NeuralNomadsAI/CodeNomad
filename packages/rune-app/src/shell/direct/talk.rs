@@ -180,6 +180,9 @@ pub(super) fn end(s: &mut State) {
 fn toggle(s: &mut State, tx: &mut Tx) {
     tx.instant();
     if s.shell.direct.talk.is_some() {
+        if s.shell.touch() && s.shell.direct.active_draft().is_some_and(|d| d.focused) {
+            rune_theme_codenomad::layout::clear_focus(tx);
+        }
         end(s);
         return;
     }
@@ -187,7 +190,7 @@ fn toggle(s: &mut State, tx: &mut Tx) {
         return;
     };
     let thread = thread.clone();
-    let Some(backend) = active_backend(s) else {
+    let Some(backend) = super::bound_active_backend(s) else {
         return;
     };
     // The button stays while a device is missing: the press asks again.
@@ -212,6 +215,8 @@ fn toggle(s: &mut State, tx: &mut Tx) {
         // A thread never typed in has no draft to hold the focus yet.
         s.shell.direct.active_draft_mut();
         tx.focus(theme::REPLY_INPUT_KEY, false);
+    } else if s.shell.touch() && s.shell.direct.active_draft().is_some_and(|d| d.focused) {
+        rune_theme_codenomad::layout::clear_focus(tx);
     }
     let (done, setup) = bounded(1);
     talk.setup = Some(setup);
@@ -273,7 +278,7 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     let send = !talk.words.is_empty()
         && !talk.hearing()
         && !s.shell.direct.is_sending(&talk.thread)
-        && active_backend(s).is_some();
+        && super::bound_active_backend(s).is_some();
     let words = send.then(|| (talk.thread.clone(), std::mem::take(&mut talk.words)));
     let error = talk.error.take().map(|key| (talk.thread.clone(), key));
     s.shell.direct.talk = Some(talk);

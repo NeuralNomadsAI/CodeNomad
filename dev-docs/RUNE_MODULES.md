@@ -70,13 +70,13 @@ eligible child would exceed the limit, the retained total is partial.
 
 ### Files and Git
 
-- The [tree](FILES_PANEL.md#large-inventories) and [central reader](FILES_PANEL.md#central-reader) have independent visibility and demand. Tree suspension cancels obsolete reads. Native ICU and browser Intl preserve input order on ties. A failed refresh retains the last complete listing.
+- The [tree](FILES_PANEL.md#large-inventories) and [central reader](FILES_PANEL_READER.md#central-reader) have independent visibility and demand. Tree suspension cancels obsolete reads. Native ICU and browser Intl preserve input order on ties. A failed refresh retains the last complete listing.
 - File previews, Git diffs and Mission readers share the central region. Status and history use the platform's [shared read budget](CACHE_REFRESH_CONVENTIONS.md#implementations-and-limits); preview and diff reads have a separate slot through decode or cancellation.
 - [Row actions](../packages/rune-app/src/files/view/actions.rs) copy relative paths from the displayed row. Local shell, open and reveal actions revalidate the host checkout. For focus and clipping see [short panels](FILES_PANEL.md#can-you-click-the-last-row-in-a-short-panel).
 - On Windows, the Files panel classifies the resolved file by extension before opening it (`platform/workspace_open/windows.rs`). Scripts such as `.ps1` use the Windows **Edit** verb and fall back to **Choose an application** if it fails. Executables such as `.exe` go directly to the chooser.
 - `files/document/` classifies strict UTF-8/BOM text and falls back to binary. Source wrap is window-wide and Web shares it through localStorage. Source selection and scroll restore per checkout/path using line and UTF-16 column, clamped to valid UTF-8 boundaries. Markdown `<details>` uses a keyboard disclosure; source and rendered scroll positions are retained independently.
 - The reader owns both scroll axes. `document_reader/editor.rs` builds `rune_kit::TextArea` on `code_kit` with external scrolling and the reader's syntax and search spans. Read-only views pair a selectable `file-source-text` element with `LineNumberGutter` or the projected `file-line-numbers` gutter and localized `file-fold-*` controls. `files/document/folding.rs` derives visible lines and a reusable `FoldByteMap` from `FoldMap` on each fold change. `document_reader/editor/anchor.rs` converts UTF-16 columns to bytes and queries `CodeLayoutSnapshot` on the target line.
-- [Draft recovery](FILES_PANEL.md#central-reader) and [saving the file](FILES_PANEL.md#saving-a-source-file) have different destinations. **Restore previous state** gates the close-time checkpoint. A successful checkpoint can still leave over-budget drafts for copying. If disabled or failed, offer all dirty drafts. Preserve malformed store bytes.
+- [Draft recovery](FILES_PANEL_READER.md#central-reader) and [saving the file](FILES_PANEL_READER.md#saving-a-source-file) have different destinations. **Restore previous state** gates the close-time checkpoint. A successful checkpoint can still leave over-budget drafts for copying. If disabled or failed, offer all dirty drafts. Preserve malformed store bytes.
 - [Browsing a checkout](FILES_PANEL.md#which-checkout-did-the-user-select) and [moving a conversation](PROJECTS.md#moving-a-conversation-to-another-worktree) have different owners. Git mutations retain the captured checkout and selection, including both paths for renames. Refresh index authority before dependent writes.
 
 ### Settling a file save after PUT
@@ -396,10 +396,10 @@ also require a current selection and authoritative history. During a
 provisional preview or a pending reconnect sync, visible rows can still be
 waiting for confirmation. Keep disabled menu entries inert and explain their state.
 
-- [**Fork after this message**](SESSION_HISTORY_NAVIGATION.md#forking-from-an-existing-message)
+- [**Fork after this message**](SESSION_HISTORY_UI.md#forking-from-an-existing-message)
   copies context through the chosen message. Rune checks the returned
   boundary before opening the new conversation.
-- [Undo from a user message](SESSION_RECOVERY.md#undo-and-redo-on-a-message)
+- [Undo from a user message](SESSION_DRAFTS_RECOVERY.md#undo-and-redo-on-a-message)
   stages a revert in the same conversation.
   The [receipt handler](../packages/rune-app/src/chat/message_actions/dispatch.rs)
   can replace an existing unsent draft with the original prompt text.
@@ -413,7 +413,7 @@ waiting for confirmation. Keep disabled menu entries inert and explain their sta
 ### Composer and delivery
 
 - The composer adapts to viewport room, reserving accessible chrome and keeping a focused field or caret reachable. When the conversation runs, the alternate follow-up action inverts the confirmed delivery preference. More actions also owns file selection, recall, jump and undoable clear.
-- `composer/clipboard.rs`, `draft.rs` and `draft_storage.rs` scope picked, pasted and dropped attachments to the current draft. A clipboard read blocks sending until admission and checks the original conversation, draft and selection. Native history must confirm `userFiles: "reference-v1"` before device attachment admission; lost restored parts require **Keep text only**. Snapshots can retain up to 64 MiB of digest-bound device blobs and sweep unreferenced blobs: native ones in profile files, Web ones [in IndexedDB per tab](SESSION_RECOVERY.md#web-attachment-bytes). Long pastes expand placeholders within the 32 MiB serialized prompt budget; literal fallback bypasses mention interpretation.
+- `composer/clipboard.rs`, `draft.rs` and `draft_storage.rs` scope picked, pasted and dropped attachments to the current draft. A clipboard read blocks sending until admission and checks the original conversation, draft and selection. Native history must confirm `userFiles: "reference-v1"` before device attachment admission; lost restored parts require **Keep text only**. Snapshots can retain up to 64 MiB of digest-bound device blobs and sweep unreferenced blobs: native ones in profile files, Web ones [in IndexedDB per tab](SESSION_DRAFTS_RECOVERY.md#web-attachment-bytes). Long pastes expand placeholders within the 32 MiB serialized prompt budget; literal fallback bypasses mention interpretation.
 - On an older page, Send and Enter show the latest messages as **Latest** does and
   keep the draft, its attachments and the caret; nothing is sent. Once there, the
   composer applies as usual. Starting live voice goes there first.
@@ -424,7 +424,7 @@ waiting for confirmation. Keep disabled menu entries inert and explain their sta
 
 An SSE drop alone keeps the bound session's HTTP send authority. For a lost
 response, check [delivery evidence](PROMPT_DELIVERY.md#which-evidence-settles-the-attempt)
-before [recovering the draft](SESSION_RECOVERY.md#unconfirmed-sends).
+before [recovering the draft](SESSION_DRAFTS_RECOVERY.md#unconfirmed-sends).
 A slash command needs its exact receipt. An unmarked `401` leaves Shell
 delivery uncertain. Autosave sheds the oldest receipts for sessions without an open tab first,
 drops empty archives and prioritizes archives with drafts. Open tabs stay

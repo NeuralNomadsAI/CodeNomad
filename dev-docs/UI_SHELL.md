@@ -100,7 +100,7 @@ session listing.
    target's placement, walks its parents and saves their IDs with the child
    in `state.yaml`. The response lists the favorite IDs with a source and
    revision. The child and its recorded ancestors are protected during
-   [blank-session cleanup](SESSION_RECOVERY.md#blank-session-cleanup).
+   [blank-session cleanup](SESSION_LIFECYCLE_RECOVERY.md#blank-session-cleanup).
 2. [`apply_favorites`](../packages/rune-app/src/shell/session_actions/mod.rs)
    accepts newer revisions from the same source. In the
    [ordering fixture](../packages/rune-app/src/shell/session_actions/tests/favorites_sync.rs),

@@ -307,3 +307,65 @@ fn escape_cancels_the_dictation_and_leaves_the_session_running() {
     assert_eq!(hits.load(Ordering::SeqCst), 0);
     assert!(prompts(&sent).is_empty());
 }
+
+#[test]
+fn touch_dictation_keeps_composer_unfocused_during_and_after_transcription() {
+    let (base, hits) = spawn_transcribe_mock(1, "hands free touch");
+    let _mic = mock_capture(true, Some(Ok(sample_audio())));
+    let _route = mock_dictation_route(DictationRoute::Api);
+    let (mut rt, _sent) = sending_runtime(&base, "");
+    rt.set_touch_controls(true);
+    rt.update(|s, _| s.shell.touch_override = true);
+    rt.frame(0.02);
+    rt.frame(0.02);
+    assert!(rt.state.draft.focused);
+
+    tap(&mut rt);
+    assert!(rt.state.composer.voice.is_recording());
+    assert!(!rt.state.draft.focused);
+
+    tap(&mut rt);
+    wait_until(&mut rt, |s| s.draft.text == "hands free touch");
+    assert_eq!(hits.load(Ordering::SeqCst), 1);
+    assert!(!rt.state.draft.focused);
+
+    click(&mut rt, "composer");
+    assert!(rt.state.draft.focused);
+
+    rt.update(|_, tx| rune_theme_codenomad::layout::clear_focus(tx));
+    rt.frame(0.02);
+    let (tx_reply, rx_reply) = bounded::<Result<String, &'static str>>(1);
+    rt.update(|s, _| {
+        let _ = fixture_transcribing(s, rx_reply);
+        s.composer.shell_mode = true;
+    });
+    tx_reply.try_send(Ok("more words".into())).unwrap();
+    rt.frame(0.02);
+    rt.update(|s, _| s.composer.shell_mode = false);
+    rt.frame(0.02);
+    click(&mut rt, "composer-dictation-recovery-insert");
+    assert_eq!(rt.state.draft.text, "hands free touch more words");
+    assert!(!rt.state.draft.focused);
+
+    let (tx_reply, rx_reply) = bounded::<Result<String, &'static str>>(1);
+    rt.update(|s, _| {
+        let _ = fixture_transcribing(s, rx_reply);
+        s.composer.shell_mode = true;
+    });
+    tx_reply.try_send(Ok("drop me".into())).unwrap();
+    rt.frame(0.02);
+    click(&mut rt, "composer-dictation-recovery-discard");
+    assert!(!rt.state.draft.focused);
+
+    let (tx_reply, rx_reply) = bounded::<Result<String, &'static str>>(1);
+    rt.update(|s, _| {
+        let _ = fixture_transcribing(s, rx_reply);
+    });
+    tx_reply
+        .try_send(Err("promptInput.voiceInput.error.transcribe"))
+        .unwrap();
+    rt.frame(0.02);
+    rt.frame(0.02);
+    click(&mut rt, "composer-voice-error-dismiss");
+    assert!(!rt.state.draft.focused);
+}

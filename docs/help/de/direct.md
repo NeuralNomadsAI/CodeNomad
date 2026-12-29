@@ -4,7 +4,7 @@ Unter Direkt schreiben Ihnen Agenten kurze Nachrichten und Fragen, sodass Sie ni
 
 ## Ihre Threads lesen {#threads}
 
-Öffnen Sie **Direkt** in der oberen Leiste, auf schmalen Bildschirmen über deren Menü. Jeder Thread gehört zu einer Unterhaltung. **Antwort nötig** zeigt die Threads, in denen eine Frage oder Entscheidung auf Sie wartet.
+Öffnen Sie **Direkt** in der oberen Leiste, auf schmalen Bildschirmen über deren Menü. Auf Smartphones füllt Direkt den gesamten Bildschirm, sodass Sie zwischen Threads wechseln können, ohne zur Entwicklungsansicht zurückzukehren. Jeder Thread gehört zu einer Unterhaltung. Das Suchfeld filtert nach Agent, Titel, Projektordner oder letzter Nachricht, und **Antwort nötig** zeigt die Anzahl der Threads, in denen eine Frage oder Entscheidung auf Sie wartet. In einem Thread zeigt ein Abzeichen neben **Zurück** ungelesene Nachrichten in anderen Threads, und die Schaltfläche in der Kopfzeile öffnet die zugehörige Unterhaltung.
 
 ## Einen Thread beginnen {#start-thread}
 

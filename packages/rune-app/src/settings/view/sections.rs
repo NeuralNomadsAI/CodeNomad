@@ -130,23 +130,27 @@ pub(super) fn content(
         ),
         Section::Voice => {
             let server = server_slot(s, prefs, layers);
+            let (shared, status) = match server.prefs {
+                Ok(owner) => (Some(owner), None),
+                Err(status) => (None, Some(status)),
+            };
             (
                 "voice",
                 col()
                     .full_width()
                     .separate(Space::Md)
-                    .children(server.page(|owner| {
-                        s.speech.view(
-                            owner,
-                            &s.shared,
-                            !s.closing && s.confirm_close.is_none(),
-                            layers,
-                            |s: &mut Window| &mut *s.speech,
-                            |s: &mut Window, tx| {
-                                s.select_nav_section(Section::Providers.nav_key(), Some(tx));
-                            },
-                        )
-                    })),
+                    .children(server.selector)
+                    .child(s.speech.view(
+                        shared.as_ref(),
+                        status,
+                        &s.shared,
+                        !s.closing && s.confirm_close.is_none(),
+                        layers,
+                        |s: &mut Window| &mut *s.speech,
+                        |s: &mut Window, tx| {
+                            s.select_nav_section(Section::Providers.nav_key(), Some(tx));
+                        },
+                    )),
             )
         }
         Section::Providers => {

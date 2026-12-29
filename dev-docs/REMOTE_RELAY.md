@@ -28,7 +28,7 @@ Metadata returns the proof after verifying the destination. Connect and relay lo
 
 For a current, non-legacy password profile, metadata can restore the session after a credential refusal. For a known direct destination it attests the installation identity before sending the saved password, then retries metadata after login. Connect can restore the saved password session after a negative auth-status result when called without fresh credentials or a pairing link (`packages/server-rs/src/previews/backend/endpoints.rs`).
 
-The host binds a relay proof to the destination generation and server identity. The business relay requires the exact live generation proof before upstream I/O: `X-CodeNomad-Backend-Authority`, or `__codenomad_authority` for EventSource, the live voice WebSocket and the [file reader's video element](FILES_PANEL.md#seeking-in-a-video). The relay consumes the proof locally.
+The host binds a relay proof to the destination generation and server identity. The business relay requires the exact live generation proof before upstream I/O: `X-CodeNomad-Backend-Authority`, or `__codenomad_authority` for EventSource, the live voice WebSocket and the [file reader's video element](FILES_PANEL_READER.md#seeking-in-a-video). The relay consumes the proof locally.
 
 [`business`](../packages/server-rs/src/previews/backend/relay.rs) applies
 the same `paired_server_path` rule to the destination path. Device approval
@@ -59,4 +59,4 @@ from paired browsers and paired servers, and the relay forwards it for local and
 
 - Relay dispatch carries the captured request principal and exact destination generation through upstream I/O and response streaming. Closing or revoking that authority ends its transfers. A mutation already dispatched may complete remotely; reconcile before retrying.
 - Browse, Connect and Forget use the same local/paired-browser guard. Browse returns HTTP 409 `needs_credentials` before requesting a folder listing if the destination reports that it is unauthenticated. A successful Browse can open and retain an SSH forward before any relay generation is published. The forward registry keys it by saved profile ID and reuses it for the same destination, independently of the waiting request. Check the profile again at credential or result publication (`packages/server-rs/src/previews/backend/relay.rs`, `packages/server-rs/src/previews/backend.rs`).
-- Preview grants retain their own ownership checks; see [remote-client path capabilities](BROWSER_AUTOMATION.md#remote-client-path-capabilities) for content and revocation. Relayed live voice is the only supported business WebSocket upgrade.
+- Preview grants retain their own ownership checks; see [remote-client path capabilities](BROWSER_PAGE_ENGINE.md#remote-client-path-capabilities) for content and revocation. Relayed live voice is the only supported business WebSocket upgrade.

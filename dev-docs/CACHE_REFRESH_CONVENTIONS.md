@@ -14,7 +14,7 @@ Share a read only across matching identities and authority. Coalesce
 invalidations during that read into one follow-up. TTL expiry marks the
 entry stale for its next demand.
 
-**Shared writes.** [Preferences reattachment](SETTINGS.md#which-language-choice-survives-a-reconnect)
+**Shared writes.** [Preferences reattachment](SETTINGS_STATE_AND_DRAFTS.md#which-language-choice-survives-a-reconnect)
 preserves a write barrier only for the same verified owner. Preferences and
 conditional Missions writes also serialize against each other on `config/ui`.
 If a Missions write invalidates the snapshot, publish a fresh read before
@@ -27,7 +27,7 @@ and [document settlement](../packages/rune-app/src/settings/preferences/document
 | --- | --- | --- |
 | Secondary client reads | Two shared slots on WebAssembly, eight on native. Visible requests advance ahead of queued background work, yielding after four consecutive overtakes. One independent preview slot; waiting and loaded reads observe cancellation. | `packages/rune-app/src/platform/reads.rs` |
 | Recent transcript | On native desktop, the warm cache retains settled sessions up to 120 rows and 4 MiB per session within a byte budget sized to ~1.5% of physical memory (clamped to 32–512 MiB) with no fixed session-count cap. Mobile keeps 12 sessions, 4 MiB/session and 24 MiB overall; WebAssembly keeps 12 sessions, 2 MiB/session and 8 MiB overall. A current history fence qualifies reuse of live entries. Native startup's separate prose-only display cache admits up to 12 sessions, 32 rows and 48 KiB per session; scoped disk entries and evicted disk stubs paint on click while a fresh point read verifies the saved identity and placement. The live window settles send authority. | `packages/rune-app/src/chat/session_cache.rs`, `packages/rune-app/src/chat/reader/` |
-| Timeline | One outline scan lane, separate from transcript and previews. [First draw and reader state](SESSION_HISTORY_NAVIGATION.md#markers-appear-before-the-outline-request) govern when checkpoint revalidation can start. The excerpt cache revalidates on demand. | `packages/rune-app/src/timeline/`; [navigation](SESSION_HISTORY_NAVIGATION.md) |
+| Timeline | One outline scan lane, separate from transcript and previews. [First draw and reader state](SESSION_HISTORY_UI.md#markers-appear-before-the-outline-request) govern when checkpoint revalidation can start. The excerpt cache revalidates on demand. | `packages/rune-app/src/timeline/`; [navigation](SESSION_HISTORY_NAVIGATION.md) |
 | Files and Git | Physical checkout snapshots and scoped invalidations; one in-flight request plus coalesced demand per read lane. Hiding or changing scope cancels obsolete reads. Local readers can stay demanded even with the panel hidden. | `packages/rune-app/src/files/`, `packages/rune-app/src/git/`; [Files panel](FILES_PANEL.md) |
 | Worktree display and authority | Display freshness is ten seconds; lazy revalidation can serve the last good snapshot while scanning. Initial display reads and blocking invalidations await a current scan. [Placement, Git and Files](WORKTREE_SESSION_PLACEMENT.md#why-does-a-checkout-lookup-wait-for-discovery) try native registrations when discovery is cold. Validated reads wait for current discovery data; explicit fresh callers join a fresh scan. Event reads run separately. | `packages/server-rs/src/worktrees/inventory/cache.rs`, `packages/server-rs/src/worktrees/ownership/` |
 | Status services | Background Shells and Automations read on visible demand, with dirty state for trailing invalidations. Automations also refresh around due times. The goal waits for a settled conversation display. Permissions uses confirmed readback for edits. | `packages/rune-app/src/shell/status_background_shells/`, `packages/rune-app/src/shell/status_automations/`, `packages/rune-app/src/shell/status_goal.rs`, `packages/rune-app/src/shell/status_permissions.rs` |
@@ -76,7 +76,7 @@ with the capabilities confirmed for that server:
   the changed cells.
 
 For an alert arriving during the save, follow
-[the confirmed configuration](SETTINGS.md#when-a-notification-waits-for-settings).
+[the confirmed configuration](SETTINGS_STATS_NOTIFICATIONS_UPDATES.md#when-a-notification-waits-for-settings).
 
 ### A bulk Git action spans several requests
 
@@ -131,7 +131,7 @@ discovery identity is still unknown (`crates/codenomad-client/src/settings/stats
 
 When both `scope` and `tools` are omitted, the
 [handler](../packages/server-rs/src/usage/mod.rs) requests native `session.stats`
-with `tools: none`. [Filtered reads](SETTINGS.md#reading-project-stats-without-changing-the-saved-period)
+with `tools: none`. [Filtered reads](SETTINGS_STATS_NOTIFICATIONS_UPDATES.md#reading-project-stats-without-changing-the-saved-period)
 bypass period selection and cache publication.
 
 For unfiltered reads the handler assigns receipt order before connection
@@ -254,7 +254,7 @@ leave a conversation mid-history and return. Compare three moments:
    checks server, project, workspace, history fence and filter, serving scoped
    disk stubs after restart or pressure eviction when no live hydrated entry
    exists. A readable hydrated hit skips the
-   [fast tail](SESSION_HISTORY_NAVIGATION.md#cold-session-selection-and-fast-tail)
+   [fast tail](SESSION_HISTORY_UI.md#cold-session-selection-and-fast-tail)
    but can still [prefetch the history window](../packages/rune-app/src/launcher/sessions/select.rs);
    an unhydrated disk stub or an uncached selection also runs the fast tail and
    promotes arrived prefetch rows into the pending preview while placement is in
