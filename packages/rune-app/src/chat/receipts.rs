@@ -27,6 +27,7 @@ pub(super) use view::{for_message, session};
 pub(crate) struct Receipts {
     backend: Option<Backend>,
     entries: HashMap<Option<String>, Entry>,
+    pub(crate) input_frame: Option<f64>,
 }
 
 #[derive(Default)]
@@ -36,6 +37,7 @@ struct Entry {
     visible: Option<Weak<()>>,
     on_screen: bool,
     holds_place: bool,
+    deferred_at: Option<f64>,
     suspended: bool,
     job: Option<Job>,
     dirty: bool,
@@ -47,6 +49,12 @@ struct Job {
     _cancel: Sender<()>,
     result: Receiver<Option<ReceiptPage>>,
     more: bool,
+}
+
+impl Entry {
+    fn has_banner(&self) -> bool {
+        !self.receipt.is_empty() || self.next.is_some() || self.failed
+    }
 }
 
 impl Receipts {
@@ -132,15 +140,18 @@ impl Receipts {
             }
             active && receipts.backend.is_some() && visible && entry.dirty && entry.job.is_none()
         } else if visible && receipts.backend.is_some() {
-            if receipts.entries.len() >= 24
-                && let Some(victim) = receipts.entries.iter().find_map(|(key, entry)| {
-                    (key.is_some() && !entry.on_screen && entry.suspended).then(|| key.clone())
-                })
-            {
-                receipts.entries.remove(&victim);
-            }
             if receipts.entries.len() >= 24 {
-                return false;
+                // A reserved row needs its first reply to release the extra height.
+                let victim = receipts
+                    .entries
+                    .iter()
+                    .filter(|(key, e)| {
+                        key.is_some() && (holds_place || !e.on_screen && e.suspended)
+                    })
+                    .min_by_key(|(_, e)| (e.on_screen, e.has_banner(), e.job.is_some()))
+                    .map(|(key, _)| key.clone());
+                let Some(victim) = victim else { return false };
+                receipts.entries.remove(&victim);
             }
             receipts.entries.entry(key).or_insert_with(|| Entry {
                 visible: Some(Rc::downgrade(lease)),
@@ -186,6 +197,7 @@ impl Receipts {
         entry.dirty = false;
         entry.failed = false;
         entry.retry_more = more;
+        entry.deferred_at = None;
         let (cancel, cancelled) = bounded(1);
         let (out, result) = bounded(1);
         entry.job = Some(Job {
@@ -220,6 +232,7 @@ impl Receipts {
     pub(crate) fn poll(s: &mut State, visible: bool) -> bool {
         let active = visible && Self::active(s);
         let receipts = &mut s.transcript_display.receipts;
+        let input_frame = receipts.input_frame.take();
         if !visible {
             receipts.suspend();
             return false;
@@ -246,6 +259,19 @@ impl Receipts {
         let mut preserve_place = false;
         let mut load = Vec::new();
         for (key, entry) in &mut receipts.entries {
+            if entry.holds_place
+                && let Some(frame) = input_frame
+                && let Some(job) = &entry.job
+            {
+                if job.result.is_empty() {
+                    continue;
+                }
+                // Poll runs before input and again after the handlers in the same frame.
+                if *entry.deferred_at.get_or_insert(frame) == frame {
+                    (s.wake)();
+                    continue;
+                }
+            }
             if let Some((more, result)) = entry
                 .job
                 .as_ref()
@@ -253,8 +279,7 @@ impl Receipts {
             {
                 entry.job = None;
                 if !entry.dirty {
-                    let had_banner =
-                        !entry.receipt.is_empty() || entry.next.is_some() || entry.failed;
+                    let had_banner = entry.has_banner();
                     if let Some(page) = result {
                         if !more {
                             entry.receipt.clear();
@@ -273,11 +298,9 @@ impl Receipts {
                     } else {
                         entry.failed = true;
                     }
-                    let has_banner =
-                        !entry.receipt.is_empty() || entry.next.is_some() || entry.failed;
                     // Releasing a tall reservation can clamp the viewport to the end.
                     preserve_place |= std::mem::take(&mut entry.holds_place)
-                        || key.is_none() && (had_banner || has_banner);
+                        || key.is_none() && (had_banner || entry.has_banner());
                     changed = true;
                 }
             }

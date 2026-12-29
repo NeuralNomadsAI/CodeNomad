@@ -488,22 +488,28 @@ fn scrollable_history() -> (State, codenomad_client::recovery::ReadingLane) {
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn returning_inside_a_decision_reads_it_and_keeps_it_in_view() {
-    check_decision_return(5.0);
+    check_decision_return(5.0, false);
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn a_shorter_list_keeps_the_last_decision_in_view() {
-    check_decision_return(1700.0);
+    check_decision_return(1700.0, false);
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn check_decision_return(depth: f32) {
+#[test]
+fn a_wheel_on_the_frame_that_loads_decisions_moves_the_visible_text_once() {
+    check_decision_return(36.0, true);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn check_decision_return(depth: f32, wheel: bool) {
     use crate::{chat::reading::Bookmark, files::test_http};
 
     crate::platform::block_on(async {
         let (mut s, _lane) = scrollable_history();
-        s.messages[37] = crate::history::decode_message(&json!({
+        s.messages[23] = crate::history::decode_message(&json!({
             "id":"reply", "type":"assistant", "time":{"completed":1},
             "content":[{"type":"text","text":"Read the file."}]
         }))
@@ -545,6 +551,24 @@ fn check_decision_return(depth: f32) {
             "requestId":"perm", "sessionId":"ses_fixture", "decision":"once",
             "origin":"native", "resources":["file"], "source":{"messageId":"reply","callId":"read"}
         }]})).await;
+        if wheel {
+            test_http::settle_until(&notify, "decision before the wheel frame", || {
+                rt.state.transcript_display.receipts.entries[&Some("reply".into())]
+                    .job
+                    .as_ref()
+                    .is_some_and(|job| !job.result.is_empty())
+            })
+            .await;
+            let [x, y, w, h] = rt.presented("history").unwrap().0;
+            let before = rt.presented("message-00027").unwrap().0[1];
+            rt.wheel(x + w * 0.5, y + h * 0.5, -120.0);
+            for _ in 0..8 {
+                rt.frame(0.02);
+            }
+            let after = rt.presented("message-00027").unwrap().0[1];
+            assert!((before - after - 120.0).abs() < 2.0, "{before} to {after}");
+            return;
+        }
         test_http::settle_until(&notify, "the saved decision", || {
             rt.frame(0.02);
             rt.presented("receipts-reply").is_some()
@@ -560,6 +584,53 @@ fn check_decision_return(depth: f32) {
         );
         assert!(!rt.state.transcript_display.reading().restore_settling());
     });
+}
+
+#[test]
+fn a_bookmarked_reply_gets_a_read_even_when_all_receipt_slots_are_visible() {
+    let (mut s, _lane) = scrollable_history();
+    let mut backend = Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
+    backend.session = "ses_fixture".into();
+    let receipts = &mut s.transcript_display.receipts;
+    receipts.bind(backend);
+    receipts.entries.insert(None, Entry::default());
+    for i in 0..23 {
+        receipts.entries.insert(
+            Some(format!("seen-{i}")),
+            Entry {
+                on_screen: true,
+                ..Entry::default()
+            },
+        );
+    }
+    let lease = Rc::new(());
+    assert!(Receipts::demand(&mut s, "reply", true, true, &lease));
+    let receipts = &mut s.transcript_display.receipts;
+    assert!(receipts.entries.contains_key(&None));
+    assert_eq!(receipts.entries.len(), 24);
+    let entry = receipts.entries.get_mut(&Some("reply".into())).unwrap();
+    let (cancel, _closed) = bounded(1);
+    let (out, result) = bounded(1);
+    out.try_send(Some(ReceiptPage {
+        receipts: vec![],
+        next: None,
+    }))
+    .unwrap();
+    entry.dirty = false;
+    entry.job = Some(Job {
+        _cancel: cancel,
+        result,
+        more: false,
+    });
+    // Both polls on the input frame defer. Continuous input on the next frame must not starve it.
+    for frame in [1.0, 1.0, 1.1] {
+        s.transcript_display.receipts.input_frame = Some(frame);
+        Receipts::poll(&mut s, true);
+        assert_eq!(
+            s.transcript_display.receipts.awaiting_first_page("reply"),
+            frame == 1.0
+        );
+    }
 }
 
 #[test]

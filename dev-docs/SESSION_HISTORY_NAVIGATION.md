@@ -290,7 +290,11 @@ of decisions, as in the [receipt test](../packages/rune-app/src/chat/receipts/te
 The [bound reply](../packages/rune-app/src/chat/reading/anchor.rs) must still
 reach the reading line or it can scroll out of view and cancel its own read.
 If the list shrinks past the saved point, its last line should stay visible.
-Scroll before releasing the response to check that the new position wins.
+Repeat with a wheel event in the frame that receives the decisions. The
+[receipt reader](../packages/rune-app/src/chat/receipts.rs) gives the reserved
+reply a slot even in a full cache. It releases the height after that input
+frame, once the new reading position is known. Ongoing input can continue
+while the decisions appear.
 
 Native applications write the file once the view
 has been still for two seconds, at once when another conversation is opened or

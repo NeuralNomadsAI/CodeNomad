@@ -354,7 +354,7 @@ impl Reading {
     pub(crate) fn restore_settling(&self) -> bool {
         self.resize_anchor
             .as_ref()
-            .is_some_and(|anchor| anchor.settling)
+            .is_some_and(|anchor| anchor.settling && anchor.manual_seq == self.manual_scroll_seq())
     }
 
     pub(super) fn set_jump(&mut self, id: String) {
