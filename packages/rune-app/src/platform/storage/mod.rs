@@ -87,6 +87,7 @@ pub(crate) struct WebRestoreKeys<'a> {
     pub released: &'a str,
     pub file_drafts: &'a str,
     pub outlines: &'a str,
+    pub reading_places: &'a str,
     pub preview_history: &'a str,
     pub restore_disabled: &'a str,
 }
@@ -108,14 +109,14 @@ pub(crate) fn remove_web_startup_keys(
     let released_ok = storage.remove_item(keys.released).is_ok();
     let drafts_ok = storage.remove_item(keys.file_drafts).is_ok();
     let outlines_ok = storage.remove_item(keys.outlines).is_ok();
+    let transcripts_ok = storage.remove_item(keys.reading_places).is_ok();
     let preview_history_ok = storage.remove_item(keys.preview_history).is_ok();
     ClearOutcome {
         state_ok: key_ok && released_ok,
         outlines_ok,
         drafts_ok,
         preview_history_ok,
-        #[cfg(not(target_arch = "wasm32"))]
-        transcripts_ok: true,
+        transcripts_ok,
     }
 }
 
@@ -263,17 +264,16 @@ pub struct ClearOutcome {
     pub outlines_ok: bool,
     pub drafts_ok: bool,
     pub preview_history_ok: bool,
-    #[cfg(not(target_arch = "wasm32"))]
     pub transcripts_ok: bool,
 }
 
 impl ClearOutcome {
     pub fn all_ok(self) -> bool {
-        let cleared =
-            self.state_ok && self.outlines_ok && self.drafts_ok && self.preview_history_ok;
-        #[cfg(not(target_arch = "wasm32"))]
-        let cleared = cleared && self.transcripts_ok;
-        cleared
+        self.state_ok
+            && self.outlines_ok
+            && self.drafts_ok
+            && self.preview_history_ok
+            && self.transcripts_ok
     }
 }
 

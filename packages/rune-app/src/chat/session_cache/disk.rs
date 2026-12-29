@@ -3,10 +3,14 @@ use super::Cache;
 use super::store::position_only;
 use super::{Entry, MAX_BYTES_PER_SESSION, MAX_DISK_SESSIONS, MAX_ROWS, Scope, weight};
 use crate::chat::media::MAX_SAVED;
-use crate::{Message, State, chat::reading::Bookmark, platform, platform::storage::Store};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::platform::{self, storage::Store};
+use crate::{Message, State, chat::reading::Bookmark};
+#[cfg(not(target_arch = "wasm32"))]
 use codenomad_client::{Receiver, bounded};
 use serde_json::{Value, json};
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const FILE: &str = crate::platform::storage::TRANSCRIPTS_CACHE_FILE;
 const FILE_BYTES: usize = 1024 * 1024;
 /// Further from the top of its message than any layout reaches.
@@ -17,8 +21,11 @@ pub(super) struct Disk {
     started: bool,
     dirty: bool,
     /// Text left the cache: the file is written without waiting for the view to stop.
+    #[cfg(not(target_arch = "wasm32"))]
     removed: bool,
+    #[cfg(not(target_arch = "wasm32"))]
     loading: Option<Receiver<Vec<Entry>>>,
+    #[cfg(not(target_arch = "wasm32"))]
     saving: Option<Receiver<()>>,
     /// How many times the file was marked for writing.
     #[cfg(test)]
@@ -47,8 +54,11 @@ impl Disk {
     pub(super) fn invalidated(&mut self) {
         // A pre-invalidation disk read can't restore erased rows.
         self.started = true;
-        self.loading = None;
-        self.removed = true;
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.loading = None;
+            self.removed = true;
+        }
         self.changed();
     }
 }
@@ -61,15 +71,27 @@ pub(super) struct DiskPayload {
 }
 
 impl DiskPayload {
-    pub(super) fn from_entries(entries: &std::collections::VecDeque<Entry>) -> Vec<Self> {
+    pub(super) fn from_entries(
+        entries: &std::collections::VecDeque<Entry>,
+        positions_only: bool,
+    ) -> Vec<Self> {
         let mut payloads: Vec<Self> = entries
             .iter()
             .rev()
             .filter_map(|entry| {
+                let mut scope = entry.scope.clone();
+                // A tab keeps positions and picture dimensions, never the prose.
+                let disk = if positions_only {
+                    let copy = entry.disk.as_ref().or(entry.warm.as_ref())?;
+                    scope.placement.clear();
+                    position_only(copy.bookmark.clone())
+                } else {
+                    entry.disk.clone()?
+                };
                 Self {
-                    scope: entry.scope.clone(),
+                    scope,
                     fence: entry.fence.clone(),
-                    disk: entry.disk.clone()?,
+                    disk,
                     sizes: entry.sizes.clone(),
                 }
                 .writable()
@@ -190,7 +212,7 @@ pub(super) fn decode(bytes: &[u8]) -> Vec<Entry> {
                 _ => Bookmark::Latest,
             };
             if !scope.valid()
-                || scope.placement.is_empty() && !rows.is_empty()
+                || (scope.placement.is_empty() || cfg!(target_arch = "wasm32")) && !rows.is_empty()
                 || rows.is_empty() && bookmark == Bookmark::Latest
                 || rows.len() > MAX_ROWS
             {
@@ -251,6 +273,61 @@ pub(super) fn decode(bytes: &[u8]) -> Vec<Entry> {
         .collect()
 }
 
+fn install(cache: &mut super::Cache, entries: Vec<Entry>) {
+    let live = std::mem::take(&mut cache.entries);
+    for entry in entries {
+        if !live.iter().any(|now| now.scope.same_session(&entry.scope))
+            && !cache
+                .entries
+                .iter()
+                .any(|old| old.scope.same_session(&entry.scope))
+        {
+            cache.insert(entry);
+        }
+    }
+    for entry in live {
+        cache.insert(entry);
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+fn checkpoint_tab(s: &mut State) {
+    let Some(store) = s
+        .workspace
+        .as_ref()
+        .and_then(|ui| ui.transcript_cache_store())
+    else {
+        return;
+    };
+    let cache = &mut *s.session_snapshots;
+    if !std::mem::replace(&mut cache.disk.started, true)
+        && let Some(bytes) = store.reading_places()
+    {
+        install(cache, decode(bytes.as_bytes()));
+    }
+    cache.drop_outdated_rows();
+    if std::mem::take(&mut cache.disk.dirty) {
+        store.save_reading_places(&encode(DiskPayload::from_entries(&cache.entries, true)));
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn poll(s: &mut State, _: f64, _: &mut rune::Tx) {
+    checkpoint_tab(s);
+}
+
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn flush(s: &mut State) {
+    if let Some(mut place) = super::recordable(s)
+        && s.session_snapshots.moved(&place.scope, &place.bookmark)
+    {
+        place.with_rows = false;
+        super::record(s, place);
+    }
+    checkpoint_tab(s);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn poll(s: &mut State, now: f64, tx: &mut rune::Tx) {
     let Some(store) = s
         .workspace
@@ -286,20 +363,7 @@ pub(crate) fn poll(s: &mut State, now: f64, tx: &mut rune::Tx) {
             Err(codenomad_client::TryRecvError::Empty) => return,
         };
         cache.disk.loading = None;
-        let live = std::mem::take(&mut cache.entries);
-        for entry in entries {
-            if !live.iter().any(|now| now.scope.same_session(&entry.scope))
-                && !cache
-                    .entries
-                    .iter()
-                    .any(|old| old.scope.same_session(&entry.scope))
-            {
-                cache.insert(entry);
-            }
-        }
-        for entry in live {
-            cache.insert(entry);
-        }
+        install(cache, entries);
     }
     if cache
         .disk
@@ -328,13 +392,14 @@ pub(crate) fn poll(s: &mut State, now: f64, tx: &mut rune::Tx) {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn save(cache: &mut super::Cache, store: &Store) -> impl Future<Output = ()> + Send + 'static {
     #[cfg(test)]
     {
         cache.disk.writes += 1;
     }
     cache.disk.removed = false;
-    let payloads = DiskPayload::from_entries(&cache.entries);
+    let payloads = DiskPayload::from_entries(&cache.entries, false);
     let write = store.start_save_startup_cache(FILE, FILE_BYTES, move || encode(payloads));
     async move {
         let _ = write.await;
@@ -342,6 +407,7 @@ fn save(cache: &mut super::Cache, store: &Store) -> impl Future<Output = ()> + S
 }
 
 /// Closing leaves no frame to write from: the place on screen and what is owed go out before.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn flush(s: &mut State) {
     super::remember(s);
     let Some(store) = s
@@ -368,7 +434,7 @@ pub(crate) fn flush(s: &mut State) {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(target_arch = "wasm32")))]
 #[test]
 fn disk_keeps_only_bounded_scoped_prose() {
     let mut cache = Cache::default();
@@ -401,7 +467,7 @@ fn disk_keeps_only_bounded_scoped_prose() {
         None,
         crate::chat::reading::Bookmark::Latest,
     );
-    let bytes = encode(DiskPayload::from_entries(&cache.entries));
+    let bytes = encode(DiskPayload::from_entries(&cache.entries, false));
     assert!(!String::from_utf8_lossy(&bytes).contains("technical content"));
     let mut restored = Cache::default();
     restored.insert(decode(&bytes).pop().unwrap());

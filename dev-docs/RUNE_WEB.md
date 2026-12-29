@@ -22,6 +22,28 @@ After a stream drop, [recover the same conversation](#the-server-restarts-while-
 
 **Right-panel scripts** run in Rune Web through PsychoScript (`codenomad-panel-script`), sharing the same right-panel tabs, activation toggles in **Customize right panel**, `@codenomad` host calls and `session.context` updates as desktop apps (floating detached windows and direct loopback viewport streams stay desktop-only). `bun packages/rune-app/fixtures/panel-scripts-web-fixture.mjs target/rune-web-connected` verifies `.tsx` rendering, `formatTime`, `session.context`, `preferences.set` and activation toggling in Chromium.
 
+## Reading position after reloading the tab
+
+With **Restore previous state** on, the [browser store](../packages/rune-app/src/platform/storage/web.rs)
+keeps positions in this tab's `sessionStorage`. The [transcript cache](../packages/rune-app/src/chat/session_cache/disk.rs)
+saves the message ID, offset and picture dimensions for up to twelve recent
+conversations, scoped to the server and folder. The server supplies the text.
+Clearing startup state or turning restoration off removes the positions.
+If a draft or startup write runs out of space, the store drops the positions
+and retries that write once.
+
+On `pagehide`, [Rune’s quit callback](../packages/rune-app/src/lifecycle.rs)
+saves a last scroll that is still waiting for the view to settle. This also
+runs for a cached page, so it leaves the workspace open. Only the browser
+store handles departure and the release of server records.
+
+Scroll up in a long conversation and reload the tab as soon as the text moves.
+Check the first `session-history/window` request for `around` and the saved
+message ID. Compare that message's position on screen before and after reload.
+If the message is gone, expect a second read for `latest`. Open the same
+conversation in a separate tab and verify that scrolling there leaves the
+first tab's position intact.
+
 ## Web preview iframe navigation after Back
 
 The [view store](../packages/rune-app/src/preview/native_browser_views.rs)
