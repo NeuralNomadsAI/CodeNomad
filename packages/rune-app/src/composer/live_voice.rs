@@ -329,6 +329,17 @@ impl LiveVoice {
         self.last_call = None;
     }
 
+    pub(super) fn retain_memory(&mut self, scope: Option<&memory::MemoryScope>) {
+        let keep = scope.is_some_and(|scope| {
+            self.last_call
+                .as_ref()
+                .is_some_and(|mem| mem.recall(scope, memory::now_ms()).is_some())
+        });
+        if !keep {
+            self.last_call = None;
+        }
+    }
+
     pub(crate) fn hang_up(&mut self) -> bool {
         self.save_call_memory();
         self.dismiss()

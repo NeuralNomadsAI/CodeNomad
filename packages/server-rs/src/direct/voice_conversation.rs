@@ -92,37 +92,38 @@ const NOTICE_TIMEOUT: Duration = Duration::from_secs(3);
 /// e.g. for subagent permission requests) and returns `(root_session_id, title)` if owned.
 pub(crate) async fn owned_root(app: &Shared, session: &str, walk_parent: bool) -> Option<(String, String)> {
     let endpoint = app.native.endpoint()?;
-    let mut id = session.to_owned();
-    if walk_parent {
-        let mut visited = std::collections::HashSet::new();
-        let mut found_root = false;
-        for _ in 0..16 {
-            if !visited.insert(id.clone()) {
-                return None;
-            }
-            let record =
-                opencode_wire::session_record_with_timeout_at(app, &endpoint, &id, NOTICE_TIMEOUT).await.ok()?;
-            if record["id"] != id.as_str() || opencode_wire::is_carrier_session(&id, &record) {
-                return None;
-            }
-            match record["parentID"].as_str().filter(|parent| opencode_wire::valid_id(parent)) {
-                Some(parent) => id = parent.to_owned(),
-                None => {
-                    found_root = true;
-                    break;
+    tokio::time::timeout(NOTICE_TIMEOUT, async {
+        let mut id = session.to_owned();
+        if walk_parent {
+            let mut visited = std::collections::HashSet::new();
+            let mut found_root = false;
+            for _ in 0..16 {
+                if !visited.insert(id.clone()) {
+                    return None;
+                }
+                let record =
+                    crate::opencode::session_record_with_timeout_at(app, &endpoint, &id, NOTICE_TIMEOUT).await.ok()?;
+                if record["id"] != id.as_str() || opencode_wire::is_carrier_session(&id, &record) {
+                    return None;
+                }
+                match record["parentID"].as_str().filter(|parent| opencode_wire::valid_id(parent)) {
+                    Some(parent) => id = parent.to_owned(),
+                    None => {
+                        found_root = true;
+                        break;
+                    }
                 }
             }
+            if !found_root {
+                return None;
+            }
         }
-        if !found_root {
-            return None;
-        }
-    }
-    let record = tokio::time::timeout(NOTICE_TIMEOUT, delivery::verify_owned_session_at(app, &endpoint, &id))
-        .await
-        .ok()?
-        .ok()?
-        .2;
-    Some((id, title(&record)))
+        let record = delivery::verify_owned_session_at(app, &endpoint, &id).await.ok()?.2;
+        Some((id, title(&record)))
+    })
+    .await
+    .ok()
+    .flatten()
 }
 
 /// The session's record, only when this server owns the conversation.
