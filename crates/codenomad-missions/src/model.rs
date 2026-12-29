@@ -137,6 +137,22 @@ pub struct Step {
     pub kind: StepKind,
 }
 
+/// What the user changes on an upcoming task step (`pending` or `ready`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct StepEdit {
+    pub title: Option<String>,
+    pub brief: Option<String>,
+    pub role: Option<String>,
+}
+
+/// Optional short reason recorded with one plan revision.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlanNote {
+    pub plan: i64,
+    pub reason: String,
+    pub at: i64,
+}
+
 fn first_round() -> u32 {
     1
 }

@@ -86,9 +86,7 @@ pub(super) fn resolve_task_reports_json(doc: &Value, task_key: &str) -> Option<S
 
 /// The reports of a step, the oldest first, then a result written directly on it.
 pub(super) fn task_results(doc: &Value, task_key: &str) -> Vec<Value> {
-    let node = doc["nodes"]
-        .as_array()
-        .and_then(|nodes| nodes.iter().find(|n| n["key"].as_str() == Some(task_key)));
+    let node = doc["nodes"].as_array().and_then(|nodes| nodes.iter().find(|n| n["key"].as_str() == Some(task_key)));
     let display_key = projected_key(task_key);
     let mut items: Vec<Value> = Vec::new();
     if let Some(reports) = doc["reports"].as_array() {
@@ -149,7 +147,9 @@ pub(super) fn task_results(doc: &Value, task_key: &str) -> Vec<Value> {
 
 pub(super) fn report_field(rep: &Value, field: &str) -> Option<(String, bool)> {
     match field {
-        "summary" => rep[field].as_str().filter(|s| !s.is_empty()).map(|s| (s.to_owned(), false)),
+        "summary" | "brief" | "assignment" => {
+            rep[field].as_str().filter(|s| !s.is_empty()).map(|s| (s.to_owned(), false))
+        }
         "evidence" | "next" => rep[field].as_array().map(|_| (rep[field].to_string(), true)),
         "artifact" if !rep[field].is_null() => Some((rep[field].to_string(), true)),
         _ => None,
@@ -177,7 +177,7 @@ pub(super) fn resolve_body(
                 .iter()
                 .find(|node| node["key"].as_str().is_some_and(|raw| projected_key(raw) == key))?;
             match field {
-                "brief" => node["brief"].as_str().filter(|s| !s.is_empty()).map(|s| (s.to_owned(), false)),
+                "brief" | "assignment" => node[field].as_str().filter(|s| !s.is_empty()).map(|s| (s.to_owned(), false)),
                 "reports" => resolve_task_reports_json(doc, node["key"].as_str()?).map(|s| (s, true)),
                 _ => None,
             }

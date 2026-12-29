@@ -202,12 +202,13 @@ pub(super) fn build_tasks_envelope(project: &str, mission_id: &str, doc: &Value,
     })
 }
 
-fn build_task_marks_envelope(project: &str, mission_id: &str, doc: &Value, req: &Value) -> Value {
+pub(super) fn build_task_marks_envelope(project: &str, mission_id: &str, doc: &Value, req: &Value) -> Value {
     let rev = doc["revision"].as_u64().unwrap_or(1).min(JS_MAX);
-    let nodes = doc["nodes"].as_array().map(Vec::as_slice).unwrap_or(&[]);
+    let nodes: Vec<&Value> =
+        doc["nodes"].as_array().into_iter().flatten().filter(|node| node["retired"] != true).collect();
     let mut marks: Vec<(bool, f64, String)> = Vec::with_capacity(nodes.len());
     let mut through = doc["updatedAt"].as_f64().filter(|v| v.is_finite() && *v >= 0.0).unwrap_or(0.0);
-    for (index, node) in nodes.iter().enumerate() {
+    for (index, node) in nodes.iter().copied().enumerate() {
         let status = map_node_status(node["status"].as_str().unwrap_or("ready"));
         let id = node["id"]
             .as_str()
