@@ -165,16 +165,20 @@ pub fn inherited_variant_for_mission(
         return resolve_choice_field(&scen_coord.variant, global_coord.variant.as_value());
     }
     if template == MissionTemplate::Compare && role == "comparator" {
-        resolve_three_tier(
+        let scen = specific.and_then(|p| p.roles.get(role)).unwrap_or(&empty);
+        let coord_variant = resolve_three_tier(
             &choices.coordinator.model,
             &scen_coord.model,
             global_coord.model.as_value(),
-        )?;
-        return resolve_three_tier(
-            &choices.coordinator.variant,
-            &scen_coord.variant,
-            global_coord.variant.as_value(),
-        );
+        )
+        .and_then(|_| {
+            resolve_three_tier(
+                &choices.coordinator.variant,
+                &scen_coord.variant,
+                global_coord.variant.as_value(),
+            )
+        });
+        return resolve_choice_field(&scen.variant, coord_variant.as_ref());
     }
     let scen = specific.and_then(|p| p.roles.get(role)).unwrap_or(&empty);
     resolve_choice_field(&scen.variant, global_task.variant.as_value())

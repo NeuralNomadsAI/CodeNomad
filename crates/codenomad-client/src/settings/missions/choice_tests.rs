@@ -130,6 +130,49 @@ fn compare_arms_inherit_scenario_only_and_comparator_tracks_mission_coordinator(
             .as_deref(),
         Some("xhigh")
     );
+    let compare_override = normalize_mission_defaults(Some(&json!([
+        {
+            "template": "all",
+            "profiles": {
+                "coordinator": { "model": { "providerID": "p", "id": "coord-global" }, "variant": "low" }
+            }
+        },
+        {
+            "template": "compare",
+            "profiles": { "roles": { "comparator": { "variant": "high" } } }
+        }
+    ])));
+    assert_eq!(
+        inherited_variant_for_mission(
+            &compare_override,
+            MissionTemplate::Compare,
+            &ProfileChoices::default(),
+            "comparator"
+        )
+        .as_deref(),
+        Some("high")
+    );
+    let compare_null_override = normalize_mission_defaults(Some(&json!([
+        {
+            "template": "all",
+            "profiles": {
+                "coordinator": { "model": { "providerID": "p", "id": "coord-global" }, "variant": "low" }
+            }
+        },
+        {
+            "template": "compare",
+            "profiles": { "roles": { "comparator": { "variant": null } } }
+        }
+    ])));
+    assert_eq!(
+        inherited_variant_for_mission(
+            &compare_null_override,
+            MissionTemplate::Compare,
+            &ProfileChoices::default(),
+            "comparator"
+        ),
+        None
+    );
     assert_eq!(
         inherited_variant_for_mission(&defaults, MissionTemplate::Debug, &choices, "diagnostician")
             .as_deref(),

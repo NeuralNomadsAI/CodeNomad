@@ -539,3 +539,119 @@ fn form_opens_prompt_agent_and_thinking_pickers_and_freezes() {
             .has_inheriting_field(Template::Custom)
     );
 }
+
+#[test]
+fn round_one_review_fixes_hold_across_thinking_legacy_template_brief_and_loading_header() {
+    crate::platform::block_on(async {
+        // 1. Legacy Edit without model hides Thinking picker (never enabled with no model).
+        let http = Http::new().await;
+        let mut panel = make_panel(&http);
+        panel.one_time.prefs_loaded = true;
+        panel.one_time.catalog = Some(sample_catalog());
+        panel.detail.snapshot = Some(edit_snapshot(
+            "msn_legacy",
+            "Legacy",
+            Some(json!({ "coordinator": { "agent": "plan" } })),
+            None,
+            "ses_shared",
+            false,
+            false,
+        ));
+        panel.open_edit_mission("msn_legacy");
+        let Some(Mode::Edit(edit)) = &mut panel.one_time.mode else {
+            panic!("expected edit mode");
+        };
+        edit.form.profiles_open = true;
+        let mut rt = render_panel(panel);
+        rt.frame(0.0);
+        assert!(
+            rt.find("mission-one-time-variant-coordinator-trigger")
+                .is_none()
+        );
+
+        // 2. Switching template on a legacy Mission keeps new playbook roles inheriting.
+        let prefs = MissionPreferencesSnapshot::from_ui_config(&json!({
+            "settings": { "missionProfileDefaults": defaults_with_coord("sonnet", Some("low")) }
+        }));
+        let Some(Mode::Edit(edit)) = &mut rt.state.0.one_time.mode else {
+            panic!("expected edit mode");
+        };
+        edit.form.set_template(Template::Debug, &prefs);
+        assert_eq!(
+            edit.form.choices.coordinator.agent,
+            FieldChoice::Value("plan".into())
+        );
+        assert!(
+            edit.form
+                .choices
+                .role_or_default("diagnostician")
+                .model
+                .is_inherit()
+        );
+        assert_eq!(
+            edit.form
+                .execution_for("diagnostician")
+                .and_then(|e| e.model)
+                .map(|m| m.id)
+                .as_deref(),
+            Some("task-m")
+        );
+
+        // 3. Partial brief omitting `coordinator` keeps coordinator inheriting Global.
+        let models = normalize_mission_models(Some(&json!([{
+            "version": 1,
+            "id": "004633fb-53c4-477c-8b01-4cc5c177724c",
+            "name": "Partial role brief",
+            "objective": "Run debug",
+            "notes": "",
+            "template": "debug",
+            "profiles": { "roles": { "diagnostician": { "agent": "general" } } }
+        }])));
+        let mut draft = CreateDraft::new(&prefs);
+        draft.apply_brief(models[0].clone(), &prefs);
+        assert!(draft.choices.coordinator.agent.is_inherit());
+        assert!(draft.choices.coordinator.model.is_inherit());
+        assert_eq!(
+            draft
+                .execution_for("coordinator")
+                .and_then(|e| e.model)
+                .map(|m| m.id)
+                .as_deref(),
+            Some("sonnet")
+        );
+        assert_eq!(
+            draft.choices.role_or_default("diagnostician").agent,
+            FieldChoice::Value("general".into())
+        );
+        assert!(
+            draft
+                .choices
+                .role_or_default("diagnostician")
+                .model
+                .is_inherit()
+        );
+
+        // 4. Before preferences finish loading, Edit header does not flash `→ None`.
+        let mut loading_panel = make_panel(&http);
+        loading_panel.one_time.catalog = Some(sample_catalog());
+        loading_panel.detail.snapshot = Some(edit_snapshot(
+            "msn_wait",
+            "Waiting",
+            Some(
+                json!({ "coordinator": { "agent": "plan", "model": { "providerID": "p", "id": "sonnet" } } }),
+            ),
+            Some(json!({})),
+            "ses_shared",
+            false,
+            false,
+        ));
+        loading_panel.open_edit_mission("msn_wait");
+        let mut rt_wait = render_panel(loading_panel);
+        rt_wait.frame(0.0);
+        let tree = rt_wait.accessibility_json().to_string();
+        assert!(
+            tree.contains("Sonnet") && !tree.contains("→ None"),
+            "{tree}"
+        );
+    });
+}

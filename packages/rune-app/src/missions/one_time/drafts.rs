@@ -7,10 +7,10 @@ use codenomad_client::{
         UpdateMissionRequest, request_id,
     },
     settings::missions::{
-        FieldChoice, MissionBrief, MissionExecution, MissionModelId, MissionModelRef,
-        MissionProfiles, ProfileChoices, ProfileModel, UserMissionModel, freeze_mission_choices,
-        inherited_variant_for_mission, profile_choices_from_legacy, resolve_mission_choices,
-        set_profile_choice_role,
+        ExecutionChoice, FieldChoice, MissionBrief, MissionExecution, MissionModelId,
+        MissionModelRef, MissionProfiles, ProfileChoices, ProfileModel, UserMissionModel,
+        freeze_mission_choices, inherited_variant_for_mission, profile_choices_from_legacy,
+        resolve_mission_choices, set_profile_choice_role,
     },
 };
 use rune::edit::TextEdit;
@@ -119,6 +119,7 @@ impl CreateDraft {
         if self.template == next {
             return;
         }
+        let prev_template = self.template;
         let prev_profiles = self.profiles.clone();
         let was_legacy = !self.uses_choices;
         self.template = next;
@@ -126,7 +127,7 @@ impl CreateDraft {
         self.validation_error = None;
         if was_legacy {
             self.uses_choices = true;
-            self.choices = profile_choices_from_legacy(next, prev_profiles.as_ref());
+            self.choices = profile_choices_from_legacy(prev_template, prev_profiles.as_ref());
         }
         self.sync_resolved(prefs);
         if next == Template::Compare {
@@ -150,15 +151,56 @@ impl CreateDraft {
                     .as_ref()
                     .is_some_and(|roles| !roles.is_empty())
         });
+        let partial_choice = |exec: &ExecutionProfile| {
+            if exec.agent.is_none() && exec.model.is_none() {
+                ExecutionChoice {
+                    agent: FieldChoice::Default,
+                    model: FieldChoice::Default,
+                    variant: FieldChoice::Default,
+                }
+            } else {
+                let agent = exec
+                    .agent
+                    .clone()
+                    .map_or(FieldChoice::Inherit, FieldChoice::Value);
+                let (model, variant) = match exec.model.as_ref() {
+                    Some(m) => (
+                        FieldChoice::Value(MissionModelId {
+                            provider_id: m.provider_id.clone(),
+                            id: m.id.clone(),
+                        }),
+                        m.variant
+                            .clone()
+                            .map_or(FieldChoice::Inherit, FieldChoice::Value),
+                    ),
+                    None => (FieldChoice::Inherit, FieldChoice::Inherit),
+                };
+                ExecutionChoice {
+                    agent,
+                    model,
+                    variant,
+                }
+            }
+        };
         self.uses_choices = true;
         match non_empty_profiles {
             Some(raw) => {
-                let parsed = from_wire_profiles(raw);
                 self.brief_empty_coordinator = raw
                     .coordinator
                     .as_ref()
                     .is_some_and(|c| c.agent.is_none() && c.model.is_none());
-                self.choices = profile_choices_from_legacy(self.template, Some(&parsed));
+                let coordinator = raw
+                    .coordinator
+                    .as_ref()
+                    .map(partial_choice)
+                    .unwrap_or_default();
+                let roles = raw
+                    .roles
+                    .iter()
+                    .flatten()
+                    .map(|(role, exec)| (role.clone(), partial_choice(exec)))
+                    .collect();
+                self.choices = ProfileChoices { coordinator, roles };
                 self.profiles_custom = true;
             }
             None => {

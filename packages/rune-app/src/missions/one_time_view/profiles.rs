@@ -253,6 +253,10 @@ pub(super) fn header_label(
         edit.initial_template,
         ctrl.catalog.as_ref(),
     );
+    if edit.form.uses_choices && (!ctrl.prefs_loaded || ctrl.prefs_loading) {
+        return current_text
+            .map_or_else(|| base.to_owned(), |summary| format!("{base} · {summary}"));
+    }
     if current_text == next_text {
         return current_text
             .map_or_else(|| base.to_owned(), |summary| format!("{base} · {summary}"));
@@ -443,9 +447,11 @@ pub(super) fn profiles_section<S: 'static>(
         let available_variants: &[String] =
             selected_model.map(|m| m.variants.as_slice()).unwrap_or(&[]);
         let has_variants = !available_variants.is_empty()
-            || !own.variant.is_inherit()
+            || matches!(own.variant, FieldChoice::Value(_))
             || effective_model_ref.is_some_and(|m| m.variant.is_some());
-        if (effective_model_ref.is_some() || !own.variant.is_inherit()) && has_variants {
+        if (effective_model_ref.is_some() && has_variants)
+            || matches!(own.variant, FieldChoice::Value(_))
+        {
             let variant_open =
                 draft.open_picker.as_ref() == Some(&CreatePicker::RoleVariant(role.to_owned()));
             let variant_picker = mission_selectors::thinking_view(
@@ -458,7 +464,9 @@ pub(super) fn profiles_section<S: 'static>(
                     label: &format!("{role_name} · {}", t("missions.control.execution.variant")),
                     fill: true,
                     frame: &ThinkingPickerFrame::MISSION_FORM,
-                    disabled: locked || (effective_model_ref.is_none() && own.variant.is_inherit()),
+                    disabled: locked
+                        || (effective_model_ref.is_none()
+                            && !matches!(own.variant, FieldChoice::Value(_))),
                     open: variant_open.then_some(&draft.model_picker),
                 },
                 ThinkingChoices {
