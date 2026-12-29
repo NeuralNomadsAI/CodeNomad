@@ -180,6 +180,9 @@ pub(super) fn end(s: &mut State) {
 fn toggle(s: &mut State, tx: &mut Tx) {
     tx.instant();
     if s.shell.direct.talk.is_some() {
+        if s.shell.touch() && s.shell.direct.active_draft().is_some_and(|d| d.focused) {
+            rune_theme_codenomad::layout::clear_focus(tx);
+        }
         end(s);
         return;
     }
@@ -212,6 +215,8 @@ fn toggle(s: &mut State, tx: &mut Tx) {
         // A thread never typed in has no draft to hold the focus yet.
         s.shell.direct.active_draft_mut();
         tx.focus(theme::REPLY_INPUT_KEY, false);
+    } else if s.shell.touch() && s.shell.direct.active_draft().is_some_and(|d| d.focused) {
+        rune_theme_codenomad::layout::clear_focus(tx);
     }
     let (done, setup) = bounded(1);
     talk.setup = Some(setup);

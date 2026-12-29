@@ -356,7 +356,7 @@ pub(super) fn chips(s: &State, thread: &str, scope: &Rc<()>) -> Option<El> {
             t("sessionView.attachments.removeAriaLabel"),
             screen::action_tx(scope, move |s: &mut State, tx| {
                 s.shell.direct.files.remove(&thread, index, &captured);
-                if tx.focus_visible() {
+                if !s.shell.touch() && tx.focus_visible() {
                     tx.focus(theme::REPLY_INPUT_KEY, true);
                 }
             }),

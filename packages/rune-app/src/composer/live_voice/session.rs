@@ -97,10 +97,13 @@ pub(super) fn start_live_inner(
     }
 
     // What the call sends needs the latest messages, and cannot be said twice.
-    if s.history_detached
-        && let Some(tx) = tx
-    {
-        crate::latest(s, tx);
+    if let Some(tx) = tx {
+        if s.history_detached {
+            crate::latest(s, tx);
+        }
+        if s.shell.touch() && s.draft.focused {
+            rune_theme_codenomad::layout::clear_focus(tx);
+        }
     }
     silence_other_voices(s);
     s.direct_call.hang_up();

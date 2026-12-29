@@ -128,12 +128,12 @@ pub(super) fn submit_choice_reply(
         Some(choice_key),
         tx,
     );
-    focus_reply(tx);
+    focus_reply(s, tx);
 }
 
 /// The pressed button goes away with the delivery: the keyboard goes on from the field.
-fn focus_reply(tx: &mut Tx) {
-    if tx.focus_visible() {
+fn focus_reply(s: &State, tx: &mut Tx) {
+    if !s.shell.touch() && tx.focus_visible() {
         tx.focus(theme::REPLY_INPUT_KEY, true);
     }
 }
@@ -162,7 +162,7 @@ pub(super) fn retry_failed_message(
         None,
         tx,
     );
-    focus_reply(tx);
+    focus_reply(s, tx);
 }
 
 #[allow(clippy::too_many_arguments)]

@@ -437,3 +437,94 @@ fn destination_and_file_safety_across_server_switches() {
         );
     });
 }
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn touch_voice_and_secondary_actions_keep_prompts_unfocused() {
+    use crate::platform::speech::{DictationRoute, live_audio, mock_dictation_route};
+    use std::sync::Arc;
+
+    let (_guard, _) = live_audio::test_mock::install_mock();
+    let _route = mock_dictation_route(DictationRoute::Api);
+    let mut rt = phone_runtime((390.0, 844.0));
+    rt.set_touch_controls(true);
+    let thread = make_thread(
+        "dth_touch",
+        "Voice check",
+        0,
+        vec![agent_msg(
+            "dth_touch",
+            "dmsg_t1",
+            MessageKind::Update,
+            "Ready",
+            vec![],
+            None,
+        )],
+    );
+    rt.update(|s, tx| {
+        s.shell.direct.apply_thread(thread);
+        open_inbox(s, tx);
+        s.shell.direct.query = TextEdit::new("voice");
+    });
+    settle(&mut rt);
+
+    rt.click("direct-inbox-search-clear");
+    settle(&mut rt);
+    assert!(rt.state.shell.direct.query.text.is_empty());
+    assert!(!rt.state.shell.direct.query.focused);
+
+    rt.update(|s, tx| open_thread(s, "dth_touch".into(), tx));
+    settle(&mut rt);
+
+    let (wake, ready) = std::sync::mpsc::channel();
+    rt.update(|s, _| {
+        s.wake = Arc::new(move || {
+            let _ = wake.send(());
+        });
+        let offer = crate::platform::device_picker::document_offer(
+            rune::file_dialog::FileHandle::from_bytes("note.txt", b"hi"),
+        );
+        files::add(s, "dth_touch", [offer]);
+    });
+    while rt.state.shell.direct.files.is_reading("dth_touch") {
+        ready
+            .recv_timeout(std::time::Duration::from_secs(3))
+            .unwrap();
+        rt.update(|s, _| {
+            files::poll(s);
+        });
+    }
+    settle(&mut rt);
+
+    rt.click("direct-remove-0");
+    settle(&mut rt);
+    assert_eq!(rt.state.shell.direct.kept_files_count("dth_touch"), 0);
+    assert!(
+        !rt.state
+            .shell
+            .direct
+            .active_draft()
+            .is_some_and(|d| d.focused)
+    );
+
+    rt.click(theme::REPLY_INPUT_KEY);
+    settle(&mut rt);
+    assert!(
+        rt.state
+            .shell
+            .direct
+            .active_draft()
+            .is_some_and(|d| d.focused)
+    );
+
+    rt.click("direct-talk");
+    settle(&mut rt);
+    assert!(rt.state.shell.direct.talk.is_some());
+    assert!(
+        !rt.state
+            .shell
+            .direct
+            .active_draft()
+            .is_some_and(|d| d.focused)
+    );
+}

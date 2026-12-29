@@ -255,7 +255,9 @@ fn build_search_bar(s: &State, scope: &std::rc::Rc<()>) -> Option<El> {
                     {
                         if !tx.key_repeat() {
                             s.shell.direct.query = rune::TextEdit::new("");
-                            tx.focus("direct-inbox-search", tx.focus_visible());
+                            if !s.shell.touch() {
+                                tx.focus("direct-inbox-search", tx.focus_visible());
+                            }
                         }
                         return true;
                     }
@@ -269,7 +271,9 @@ fn build_search_bar(s: &State, scope: &std::rc::Rc<()>) -> Option<El> {
             t("sessionList.status.clear"),
             screen::action_tx(scope, |s, tx| {
                 s.shell.direct.query = rune::TextEdit::new("");
-                tx.focus("direct-inbox-search", tx.focus_visible());
+                if !s.shell.touch() {
+                    tx.focus("direct-inbox-search", tx.focus_visible());
+                }
             }),
         )
         .bottom_border(SearchBorder::Row)
