@@ -5,7 +5,7 @@ Una conversación es donde pides algo a un agente y sigues su trabajo. Pertenece
 ## Empezar o reabrir una conversación {#navigate-conversations}
 
 - Para empezar una, elige **Nueva sesión**. Empieza con tu agente y tus permisos predeterminados.
-- Para reabrir una, selecciónala en **Sesiones**. Si la lista es larga, usa **Buscar sesiones…**.
+- Para reabrir una, selecciónala en **Sesiones**. Si la lista es larga, usa **Buscar sesiones…**. Cuando vuelves a una conversación, retomas la lectura donde la dejaste.
 
 Si una Misión inicia una conversación en esta carpeta o la inicias desde otro dispositivo, aparece automáticamente en la lista. Una conversación que no ves puede pertenecer a otra carpeta o worktree, o estar [archivada](#archive).
 
