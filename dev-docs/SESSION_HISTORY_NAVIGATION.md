@@ -287,8 +287,9 @@ When the reading line falls inside a permission decision, the
 [reply](../packages/rune-app/src/chat/reading/anchor.rs) must still reach that
 line while its first receipt page loads. Otherwise the shorter row scrolls out
 of view and cancels its own read. The [receipt test](../packages/rune-app/src/chat/receipts/tests.rs)
-holds the response until the conversation is back on screen. Scroll to another
-message before releasing it to check that the new position wins.
+holds the response until the conversation is back on screen. If the list
+shrinks past the saved point, its last line should stay visible. Scroll to
+another message before releasing the response to check that the new position wins.
 
 Native applications write the file once the view
 has been still for two seconds, at once when another conversation is opened or

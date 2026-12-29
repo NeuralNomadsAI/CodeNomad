@@ -282,17 +282,6 @@ impl Reading {
         {
             self.resize_anchor = None;
         }
-        // The first receipt page can leave a restored row shorter than its reserved depth.
-        // Clamp only if the row still sits exactly where the reader left it.
-        if self.resize_anchor.is_none()
-            && revision >= self.min_record_revision
-            && rect[3] > 0.0
-            && let Some(depth) = self.depth_in(id)
-            && rect[3] <= depth + 0.5
-            && (rect[1] - top + depth).abs() <= 0.5
-        {
-            self.arm_resize_anchor(revision, id.into(), -depth, false);
-        }
         if let Some(anchor) = &mut self.resize_anchor
             && anchor.id == id
             && (!anchor.rescued || revision >= self.min_record_revision)
@@ -306,12 +295,14 @@ impl Reading {
             }
             if anchor.offset < 0.0 {
                 let target_visible = match anchor.height {
+                    // A loading row may have held just one pixel past the bookmark.
+                    // If the passage is gone, leave the last line in view.
+                    _ if rect[3] + anchor.offset <= 0.5 => Some(ROTATION_VISIBLE_FLOOR),
                     Some(prev_h) if rect[3] < prev_h - 0.5 => Some(
                         (prev_h + anchor.offset)
                             .max(0.0)
                             .min(ROTATION_VISIBLE_FLOOR),
                     ),
-                    None if rect[3] + anchor.offset <= 0.5 => Some(ROTATION_VISIBLE_FLOOR),
                     _ => None,
                 };
                 let actual = rect[1] - top;
@@ -555,12 +546,13 @@ pub(in crate::chat) fn row(s: &State, id: String, view: El, nonempty: bool) -> E
         .flatten();
     // A place inside a decision would put the shorter reply above the viewport,
     // cancelling the very read that brings the decision back.
-    let view = if nonempty
-        && can_have_receipts
-        && receipt.is_none()
-        && let Some(depth) = reading.depth_in(&id)
-        && s.transcript_display.receipts.awaiting_first_page(&id)
-    {
+    let reserved = reading.depth_in(&id).filter(|_| {
+        nonempty
+            && can_have_receipts
+            && receipt.is_none()
+            && s.transcript_display.receipts.awaiting_first_page(&id)
+    });
+    let view = if let Some(depth) = reserved {
         rune_theme_codenomad::transcript::reserve_reading_depth(view, depth)
     } else {
         view
@@ -579,7 +571,8 @@ pub(in crate::chat) fn row(s: &State, id: String, view: El, nonempty: bool) -> E
                         && rect[3] > 0.0
                         && rect[1] < bounds[1] + bounds[3]
                         && rect[1] + rect[3] > bounds[1] + 0.5;
-                    if super::super::receipts::Receipts::demand(s, &id, visible, lease) {
+                    let held = reserved.is_some_and(|depth| rect[3] <= depth + 1.5);
+                    if super::super::receipts::Receipts::demand(s, &id, visible, held, lease) {
                         tx.wake_after(std::time::Duration::ZERO);
                     }
                 }

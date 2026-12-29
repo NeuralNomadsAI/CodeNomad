@@ -35,6 +35,7 @@ struct Entry {
     next: Option<String>,
     visible: Option<Weak<()>>,
     on_screen: bool,
+    holds_place: bool,
     suspended: bool,
     job: Option<Job>,
     dirty: bool,
@@ -111,12 +112,19 @@ impl Receipts {
             && matches!(s.phase, crate::Phase::Ready | crate::Phase::Streaming)
     }
 
-    pub(super) fn demand(s: &mut State, message: &str, visible: bool, lease: &Rc<()>) -> bool {
+    pub(super) fn demand(
+        s: &mut State,
+        message: &str,
+        visible: bool,
+        holds_place: bool,
+        lease: &Rc<()>,
+    ) -> bool {
         let active = Self::active(s);
         let key = Some(message.to_owned());
         let receipts = &mut s.transcript_display.receipts;
         if let Some(entry) = receipts.entries.get_mut(&key) {
             entry.on_screen = visible;
+            entry.holds_place = holds_place;
             entry.visible = Some(Rc::downgrade(lease));
             entry.suspended = false;
             if !visible {
@@ -137,6 +145,7 @@ impl Receipts {
             receipts.entries.entry(key).or_insert_with(|| Entry {
                 visible: Some(Rc::downgrade(lease)),
                 on_screen: true,
+                holds_place,
                 dirty: true,
                 ..Entry::default()
             });
@@ -234,7 +243,7 @@ impl Receipts {
                     .is_none_or(|lease| lease.strong_count() != 0)
         });
         let mut changed = false;
-        let mut session_changed = false;
+        let mut preserve_place = false;
         let mut load = Vec::new();
         for (key, entry) in &mut receipts.entries {
             if let Some((more, result)) = entry
@@ -266,9 +275,9 @@ impl Receipts {
                     }
                     let has_banner =
                         !entry.receipt.is_empty() || entry.next.is_some() || entry.failed;
-                    if key.is_none() && (had_banner || has_banner) {
-                        session_changed = true;
-                    }
+                    // Releasing a tall reservation can clamp the viewport to the end.
+                    preserve_place |= std::mem::take(&mut entry.holds_place)
+                        || key.is_none() && (had_banner || has_banner);
                     changed = true;
                 }
             }
@@ -279,7 +288,7 @@ impl Receipts {
         for key in load {
             receipts.start(&key, false, &s.reads, &s.wake);
         }
-        if session_changed {
+        if preserve_place {
             super::reader::preserve_anchor_in_place(s);
         }
         changed

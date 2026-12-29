@@ -488,11 +488,22 @@ fn scrollable_history() -> (State, codenomad_client::recovery::ReadingLane) {
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn returning_inside_a_decision_reads_it_and_keeps_it_in_view() {
+    check_decision_return(5.0);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_shorter_list_keeps_the_last_decision_in_view() {
+    check_decision_return(1700.0);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn check_decision_return(depth: f32) {
     use crate::{chat::reading::Bookmark, files::test_http};
 
     crate::platform::block_on(async {
         let (mut s, _lane) = scrollable_history();
-        s.messages[23] = crate::history::decode_message(&json!({
+        s.messages[37] = crate::history::decode_message(&json!({
             "id":"reply", "type":"assistant", "time":{"completed":1},
             "content":[{"type":"text","text":"Read the file."}]
         }))
@@ -507,10 +518,10 @@ fn returning_inside_a_decision_reads_it_and_keeps_it_in_view() {
         for _ in 0..8 {
             rt.frame(0.02);
         }
-        // The saved place is just past the prose, in the decision still to be read.
+        // The place can also be deep inside a list that now has just one decision.
         let saved = Bookmark::Message {
             id: "reply".into(),
-            offset: -rt.presented("reply").unwrap().0[3] - 5.0,
+            offset: -rt.presented("reply").unwrap().0[3] - depth,
         };
         let http = test_http::Http::new().await;
         let mut backend = http.backend.clone();
@@ -539,8 +550,15 @@ fn returning_inside_a_decision_reads_it_and_keeps_it_in_view() {
             rt.presented("receipts-reply").is_some()
         })
         .await;
-        let [_, y, _, h] = rt.presented("receipts-reply").unwrap().0;
-        assert!(y <= top && y + h > top, "lost the decision after loading");
+        for _ in 0..8 {
+            rt.frame(0.02);
+        }
+        let [_, y, _, h] = rt.presented("perm").unwrap().0;
+        assert!(
+            y <= top && y + h > top,
+            "lost the decision: {y} + {h} vs {top}"
+        );
+        assert!(!rt.state.transcript_display.reading().restore_settling());
     });
 }
 
