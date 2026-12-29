@@ -79,7 +79,7 @@ The server prints its loopback HTTP address (`127.0.0.1`) as **Local
 Connection URL**. The desktop [Port field](../packages/rune-app/src/settings/remote/direct/port.rs)
 sets the HTTPS preference for the next launch. If the browser shows
 different settings on these two addresses, check
-[`localRequest` and the OpenCode section](OPENCODE_RUNTIME_SETUP.md#reload-opencode-configuration-is-missing).
+[`localRequest` and the OpenCode section](OPENCODE_SETUP_RECOVERY.md#reload-opencode-configuration-is-missing).
 
 | Launch | How the HTTP port is chosen |
 |---|---|
