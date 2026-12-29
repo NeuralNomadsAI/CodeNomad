@@ -2177,6 +2177,7 @@
   "sessionList.loadError.retry": "נסה שוב",
   "sessionList.loading.initial": "טוען סשנים…",
   "sessionList.loading.more": "טוען עוד סשנים…",
+  "sessionList.moved": "השיחה הועברה לפרויקט אחר.",
   "sessionList.reload.error": "לא ניתן לטעון מחדש את הסשן",
   "sessionList.rename.error": "לא ניתן לשנות שם הסשן",
   "sessionList.restore.error": "השחזור לא אושר. יש לרענן את רשימת השיחות.",

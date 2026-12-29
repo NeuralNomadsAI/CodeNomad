@@ -2177,6 +2177,7 @@
   "sessionList.loadError.retry": "पुन: प्रयास गर्नुहोस्",
   "sessionList.loading.initial": "सत्रहरू लोड गर्दै...",
   "sessionList.loading.more": "थप सत्रहरू लोड गर्दै...",
+  "sessionList.moved": "यो कुराकानी अर्को परियोजनामा सारिएको छ।",
   "sessionList.reload.error": "सत्र पुन: लोड गर्न असमर्थ",
   "sessionList.rename.error": "सत्र पुन: नामकरण गर्न असमर्थ",
   "sessionList.restore.error": "पुनर्स्थापना पुष्टि भएन। सत्र सूची ताजा गर्नुहोस्।",

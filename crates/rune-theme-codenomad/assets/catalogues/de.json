@@ -2177,6 +2177,7 @@
   "sessionList.loadError.retry": "Erneut versuchen",
   "sessionList.loading.initial": "Sitzungen werden geladen...",
   "sessionList.loading.more": "Weitere Sitzungen werden geladen...",
+  "sessionList.moved": "Diese Unterhaltung wurde in ein anderes Projekt verschoben.",
   "sessionList.reload.error": "Sitzung konnte nicht neu geladen werden",
   "sessionList.rename.error": "Sitzung konnte nicht umbenannt werden",
   "sessionList.restore.error": "Wiederherstellung nicht bestätigt. Sitzungsliste aktualisieren.",

@@ -25,8 +25,8 @@ pub(super) const ENTITY_LOCATION_LIMIT: usize = 1024;
 const ROUTING_RESYNC_MIN: Duration = Duration::from_secs(1);
 const ROUTING_RESYNC_MAX: Duration = Duration::from_secs(30);
 
-/// Workspaces that received a session's events (TS `sessionRecipients`, same
-/// bound): a move reaches them even when its envelope names only the destination.
+/// Workspaces that read a session's placement or received its events. A move
+/// reaches them even when OpenCode names only the destination.
 #[derive(Default)]
 pub(super) struct Held {
     pub(super) order: VecDeque<String>,
@@ -170,7 +170,7 @@ fn shell_info_location(kind: &str, data: &Value) -> Option<CachedLocation> {
 }
 
 #[derive(Default)]
-pub(super) struct Routes {
+pub(in crate::events) struct Routes {
     pub(super) held: Lock<Held>,
     pub(super) locations: Lock<(u64, LocationCaches)>,
     resyncs: Lock<(u64, HashMap<Uuid, ResyncState>)>,

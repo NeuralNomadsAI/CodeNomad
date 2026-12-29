@@ -362,6 +362,18 @@ pub(super) fn apply_hints_for_source(
                 .then_some((hint.session.as_str(), hint.observed))
         })
         .collect();
+    if is_launcher_source
+        && !source_auth_blocked
+        && !moved_sessions.is_empty()
+        && let Some(l) = s.screen.launcher_mut()
+        && let Some(id) = header_session.as_ref().or(l.moved_session.as_ref())
+        && let Some(hint) = hints
+            .iter()
+            .rev()
+            .find(|h| &h.session == id && matches!(h.kind, SessionActivityKind::Moved))
+    {
+        l.move_destination.clone_from(&hint.directory);
+    }
     for (index, entry) in ui.entries.iter_mut().enumerate() {
         let matches_source = source
             .as_ref()

@@ -178,9 +178,8 @@ pub(in crate::worktrees) async fn resolve_read_placement(app: &App, w: &Workspac
                 let folder = Some(target.clone());
                 FastPlacement::Owned(VerifiedPlacement { slug: "root".into(), tree: None, any_spelling: false, folder })
             }
-            // Departure is never claimed here.
-            FsGitCheck::CleanNonGit | FsGitCheck::NestedForeign => FastPlacement::NotOwned { elsewhere: false },
-            FsGitCheck::ForeignExternal => FastPlacement::NotOwned { elsewhere: true },
+            FsGitCheck::CleanNonGit => FastPlacement::NotOwned { elsewhere: false },
+            FsGitCheck::NestedForeign | FsGitCheck::ForeignExternal => FastPlacement::NotOwned { elsewhere: true },
             FsGitCheck::Indeterminate => FastPlacement::Indeterminate,
         }
     })

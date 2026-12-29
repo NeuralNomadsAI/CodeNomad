@@ -178,6 +178,10 @@ impl Default for Host {
 }
 
 impl Host {
+    pub(crate) const fn activate_notice_fn(&self) -> fn(&mut State, Target) {
+        activate_notice
+    }
+
     pub(crate) const fn relay_notice_fn(
         &self,
     ) -> fn(&mut State, codenomad_client::transport::WorkspaceEvent) {
@@ -473,8 +477,7 @@ impl Host {
 }
 
 fn activate_notice(s: &mut State, target: Target) {
-    s.notifications.supersede_navigation();
-    let ticket = s.notifications.navigation_ticket();
+    let ticket = s.notifications.supersede_navigation();
     s.notifications.click_check = crate::workspace::check_notification(s, &target)
         .map(|check| (Click { target, ticket }, check));
     (s.wake)();

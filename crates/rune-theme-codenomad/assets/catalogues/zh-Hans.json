@@ -2177,6 +2177,7 @@
   "sessionList.loadError.retry": "重试",
   "sessionList.loading.initial": "正在加载会话…",
   "sessionList.loading.more": "正在加载更多会话…",
+  "sessionList.moved": "此对话已移至另一个项目。",
   "sessionList.reload.error": "无法重新加载会话",
   "sessionList.rename.error": "无法重命名会话",
   "sessionList.restore.error": "无法确认恢复。请刷新会话列表。",

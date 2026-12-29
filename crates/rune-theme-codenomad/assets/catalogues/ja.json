@@ -2177,6 +2177,7 @@
   "sessionList.loadError.retry": "再試行",
   "sessionList.loading.initial": "セッションを読み込んでいます…",
   "sessionList.loading.more": "セッションをさらに読み込んでいます…",
+  "sessionList.moved": "この会話は別のプロジェクトに移動しました。",
   "sessionList.reload.error": "セッションを再読み込みできません",
   "sessionList.rename.error": "セッション名を変更できません",
   "sessionList.restore.error": "復元を確認できません。セッション一覧を更新してください。",
