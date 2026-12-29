@@ -24,6 +24,7 @@ fn create_request_validates_fields_and_compare_distinct_models() {
         notes: Some("Keep it simple".into()),
         template: Template::Custom,
         profiles: None,
+        profile_choices: None,
         task_mode: Some(TaskMode::Native),
         directory: None,
         parent_id: None,
@@ -213,5 +214,51 @@ fn settle_create_update_delete_and_preferences_decode_wire_shapes() {
     assert_eq!(
         settle_creation_receipt("req-1", StatusCode::UNAUTHORIZED, &Value::Null),
         CreationReceipt::AuthExpired
+    );
+    assert_eq!(
+        settle_update(StatusCode::CONFLICT, &json!({"code": "profiles-stale"})),
+        UpdateMissionOutcome::ProfilesStale
+    );
+    assert_eq!(
+        settle_update(
+            StatusCode::CONFLICT,
+            &json!({"code": "session-selection-stale"})
+        ),
+        UpdateMissionOutcome::SessionSelectionStale
+    );
+}
+
+#[test]
+fn session_selection_and_profile_choice_fields_match_server_contract() {
+    assert_eq!(
+        parse_session_selection(&json!({
+            "agent": "  plan ",
+            "model": { "providerID": "anthropic", "id": "claude", "variant": "default" }
+        })),
+        ExecutionProfile {
+            agent: Some("plan".into()),
+            model: Some(ModelRef {
+                provider_id: "anthropic".into(),
+                id: "claude".into(),
+                variant: None,
+            }),
+        }
+    );
+    assert_eq!(
+        parse_session_selection(
+            &json!({ "agent": "   ", "model": { "providerID": "", "id": "x" } })
+        ),
+        ExecutionProfile::default()
+    );
+    let mut update = UpdateMissionRequest::new(2, "Obj".into(), None).unwrap();
+    update.profile_choices = Some(Default::default());
+    update.expected_coordinator = Some(ExecutionProfile::default());
+    update.expected_resolved_coordinator = Some(sample_model("p", "m"));
+    let wire = serde_json::to_value(&update).unwrap();
+    assert_eq!(wire["profileChoices"], json!({}));
+    assert_eq!(wire["expectedCoordinator"], json!({}));
+    assert_eq!(
+        wire["expectedResolvedCoordinator"],
+        json!({"model": {"providerID": "p", "id": "m"}})
     );
 }

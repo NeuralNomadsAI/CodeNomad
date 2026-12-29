@@ -11,6 +11,7 @@ use super::{
 use crate::{
     backend::{Backend, read_json_limited},
     history::{Result, valid_id},
+    settings::missions::ProfileChoices,
 };
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use reqwest::{StatusCode, Url};
@@ -368,6 +369,8 @@ pub struct CalendarConfiguration {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub profiles: Option<Profiles>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile_choices: Option<ProfileChoices>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub task_mode: Option<TaskMode>,
     #[serde(
         rename = "coordinatorSessionID",
@@ -388,6 +391,7 @@ impl CalendarConfiguration {
             && self.notes.is_none()
             && self.template.is_none()
             && self.profiles.is_none()
+            && self.profile_choices.is_none()
             && self.launch.is_none()
     }
 

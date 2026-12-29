@@ -147,7 +147,7 @@ impl Panel {
         {
             self.reread();
         }
-        let (one_time_changed, one_time_effect) = self.one_time.poll(&self.backend);
+        let (one_time_changed, one_time_effect) = self.one_time.poll(&self.backend, &self.wake);
         changed |= one_time_changed;
         changed |= self.briefs.poll();
         match one_time_effect {

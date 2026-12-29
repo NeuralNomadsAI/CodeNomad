@@ -42,6 +42,7 @@ fn edit_objective_preserves_existing_unicode_notes_at_the_scalar_limit() {
         let http = Http::new().await;
         for mut notes in ["a".repeat(19_999) + "😀", "😀".repeat(10_001)] {
             let mut panel = make_panel(&http);
+            panel.one_time.prefs_loaded = true;
             panel.detail.snapshot = Some(detail_snapshot(
                 "msn_1",
                 "project",
@@ -87,6 +88,7 @@ fn edit_visible_during_rebind_reloads_the_interrupted_body() {
     crate::platform::block_on(async {
         let http = Http::new().await;
         let mut panel = make_panel(&http);
+        panel.one_time.prefs_loaded = true;
         panel.fixture_set_visible(true);
         panel.detail.snapshot = Some(detail_snapshot("msn_1", "project", "Alpha", 4, None));
         panel.open_edit_mission("msn_1");
@@ -307,6 +309,7 @@ fn edit_blocks_save_until_complete_bodies_load_and_recovers_after_failure_or_hid
         // 4. Hiding panel while edit bodies load cancels cleanly and flags reload without sticking.
         panel.fixture_set_visible(true);
         panel.one_time.close();
+        panel.one_time.prefs_stale = false;
         panel.open_edit_mission("msn_safe");
         let cancelled_req = http.accept().await;
         panel.show(false);
