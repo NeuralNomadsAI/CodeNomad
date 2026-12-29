@@ -9,6 +9,8 @@ Konuşma, bir ajandan bir şey istediğiniz ve çalışmasını takip ettiğiniz
 
 Bu klasörde bir görevin başlattığı veya başka bir cihazdan başlattığınız konuşmalar listede otomatik olarak görünür. Göremediğiniz bir konuşma başka bir klasöre veya worktree'ye ait olabilir ya da [arşivlenmiş](#archive) olabilir.
 
+**Önceki durumu geri yükle** açıkken masaüstü ve mobil uygulamalar konuşmayı kaldığınız yerden açar. O mesaj artık yoksa son mesajları görürsünüz.
+
 ## Yazın ve ekleyin {#drafts-attachments}
 
 Mesaj alanına yazın ve göndermek için Enter'a basın. Yeni satır için Shift+Enter kullanın. Konuşma değiştirdiğinizde taslağınız kendi konuşmasında kalır.

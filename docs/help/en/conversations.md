@@ -9,6 +9,8 @@ A conversation is where you ask an agent for something and follow its work. It b
 
 When a Mission or another device starts a conversation in this folder, it appears in the list automatically. A missing conversation may belong to another folder or worktree, or be [archived](#archive).
 
+With **Restore previous state** on, the desktop and mobile apps reopen the conversation at your saved reading position. If the message is gone, you return to the latest messages.
+
 ## Write and attach {#drafts-attachments}
 
 Write in the message field and press Enter to send. Use Shift+Enter for a new line. Your draft stays with its conversation when you switch.

@@ -28,6 +28,13 @@ pub(super) struct Disk {
     pub(super) writes: usize,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+impl super::Cache {
+    pub(crate) fn awaiting_saved_places(&self) -> bool {
+        !self.disk.started || self.disk.loading.is_some()
+    }
+}
+
 impl Disk {
     pub(super) fn changed(&mut self) {
         self.dirty = true;
@@ -355,7 +362,7 @@ pub(crate) fn flush(s: &mut State) {
         return;
     }
     // Before the file was read, what is held would replace the other conversations in it.
-    if cache.disk.started && cache.disk.loading.is_none() && std::mem::take(&mut cache.disk.dirty) {
+    if !cache.awaiting_saved_places() && std::mem::take(&mut cache.disk.dirty) {
         let write = save(cache, store);
         let _ = platform::block_on(async { tokio::time::timeout_at(deadline, write).await });
     }
