@@ -281,7 +281,7 @@ Witnesses in
 - `form_reply_sse_race_avoids_duplicate_workspace_sweep_end_to_end`: one
   `SessionForms`, one `worktrees`, and one `pending-requests` GET after POST.
 
-For permission requests, trace [review of the exact patch](RUNE_MODULES.md#reviewing-a-permission-patch)
+For permission requests, trace [review of the exact patch](RUNE_MODULES_TRANSCRIPT.md#reviewing-a-permission-patch)
 before following the [decision receipt](NATIVE_INTERRUPTION_PERMISSIONS.md#transcript-history).
 
 ### The same Form ID now describes a different request

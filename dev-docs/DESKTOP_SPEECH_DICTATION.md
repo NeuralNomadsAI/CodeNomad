@@ -97,7 +97,7 @@ endpoint untouched.
 
 When the configured transcription model is `gpt-live-transcribe` (typed in Providers → Voice), capabilities report `supportsLiveStt` and the server can return the words while the user speaks. The provider side is one Realtime transcription session with a manual commit (`packages/server-rs/src/speech/live_transcription.rs`), at `<STT base URL>/realtime?intent=transcription` over `ws`/`wss`, with the STT key rules of the file route.
 
-The client opens the [live voice upgrade](REMOTE_ACCESS_ADMISSION.md#live-voice-upgrades) with `engine=dictation` (`crates/codenomad-client/src/live_voice/dictation.rs`):
+The client opens the [live voice upgrade](REMOTE_ACCESS_HTTPS_AND_LOCAL.md#live-voice-upgrades) with `engine=dictation` (`crates/codenomad-client/src/live_voice/dictation.rs`):
 
 | Client sends | Server sends |
 | --- | --- |
