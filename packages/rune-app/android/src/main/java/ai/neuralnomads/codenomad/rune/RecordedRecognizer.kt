@@ -44,6 +44,13 @@ object RecordedRecognizer : Transcription {
 
     /** The time a recognizer has on top of the recording's own length. */
     private const val GRACE_MS = 30_000L
+    /** Feed recorded audio at 4x real-time so the on-device recognizer's queue does not overflow. */
+    private const val PACING_SPEED = 4
+    private const val PACE_STEP_MS = 20L
+    /** Wait this long without recognizer callbacks after draining the pipe before sending EOF. */
+    private const val IDLE_CLOSE_MS = 300L
+    /** Up to 1.5 s of trailing quiet may go unread, covering Direct's 1.4 s end-of-utterance quiet. */
+    private const val TRAILING_QUIET_MS = 1_500L
 
     private val main = Handler(Looper.getMainLooper())
     private lateinit var app: Context
@@ -103,6 +110,8 @@ object RecordedRecognizer : Transcription {
         private val languages = ArrayDeque(VoiceRecognizer.tags(language))
         private var recognizer: SpeechRecognizer? = null
         private var pipe: Pipe? = null
+        /** Unfinalized words of the current segment, promoted if the session closes without a final segment. */
+        private var partial = ""
         /** A tag the recognizer knows but has no model for yet. */
         private var missing: String? = null
 
@@ -136,13 +145,16 @@ object RecordedRecognizer : Transcription {
             val recognizer = recognizer ?: return
             try {
                 pipe?.close()
-                val feed = Pipe(audio).also { pipe = it }
+                text = ""
+                partial = ""
+                val feed = Pipe(audio, rate, deadline).also { pipe = it }
                 recognizer.startListening(
                     intent(languages.first())
                         .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE, feed.source)
                         .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_CHANNEL_COUNT, 1)
                         .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_ENCODING, AudioFormat.ENCODING_PCM_16BIT)
                         .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_SAMPLING_RATE, rate)
+                        .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
                         // A pause ends a segment; the session ends with the audio.
                         .putExtra(RecognizerIntent.EXTRA_SEGMENTED_SESSION, RecognizerIntent.EXTRA_AUDIO_SOURCE),
                 )
@@ -151,31 +163,58 @@ object RecordedRecognizer : Transcription {
             }
         }
 
-        private fun heard(results: Bundle?) {
-            if (state != RUNNING) return
-            val words = results
-                ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                ?.firstOrNull()?.trim().orEmpty()
-            text = listOf(text, words).filter { it.isNotEmpty() }.joinToString(" ")
+        private fun words(results: Bundle?) = results
+            ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+            ?.firstOrNull()?.trim().orEmpty()
+
+        private fun append(segment: String) {
+            if (segment.isEmpty()) return
+            text = listOf(text, segment).filter { it.isNotEmpty() }.joinToString(" ")
+        }
+
+        private fun flushPartial() {
+            if (partial.isNotEmpty()) {
+                append(partial)
+                partial = ""
+            }
         }
 
         /**
-         * The words count only if the recognizer read the whole recording: an engine that ignores
-         * `EXTRA_AUDIO_SOURCE` listens to the microphone and leaves the pipe full. The quiet that
-         * ends the recording may be skipped.
+         * The words count only if the recognizer read the recording: an engine that ignores
+         * `EXTRA_AUDIO_SOURCE` listens to the microphone and leaves the pipe unread. Up to
+         * [TRAILING_QUIET_MS] of closing quiet may be skipped.
          */
         private fun finish() {
             if (state != RUNNING) return
-            val unread = audio.size - (pipe?.read() ?: 0)
-            state = if (unread <= 2 * rate) DONE else FAILED
+            val read = pipe?.read() ?: 0
+            pipe?.stopFeeding()
+            val allowedUnread = rate.toLong() * 2L * TRAILING_QUIET_MS / 1_000L
+            val unread = (audio.size - read).toLong()
+            state = if (audio.isEmpty() || (read > 0 && unread <= allowedUnread)) DONE else FAILED
         }
 
-        override fun onSegmentResults(segmentResults: Bundle) = heard(segmentResults)
+        override fun onSegmentResults(segmentResults: Bundle) {
+            if (state != RUNNING) return
+            pipe?.noteActivity()
+            partial = ""
+            append(words(segmentResults))
+        }
 
-        override fun onEndOfSegmentedSession() = finish()
+        override fun onEndOfSegmentedSession() {
+            if (state != RUNNING) return
+            flushPartial()
+            finish()
+        }
 
         override fun onResults(results: Bundle?) {
-            heard(results)
+            if (state != RUNNING) return
+            val heard = words(results)
+            if (heard.isNotEmpty()) {
+                partial = ""
+                append(heard)
+            } else {
+                flushPartial()
+            }
             finish()
         }
 
@@ -201,44 +240,108 @@ object RecordedRecognizer : Transcription {
                     // The recognition service is already gone.
                 }
             }
+            pipe?.stopFeeding()
             state = FAILED
         }
 
-        override fun onReadyForSpeech(params: Bundle?) = Unit
-        override fun onBeginningOfSpeech() = Unit
+        override fun onReadyForSpeech(params: Bundle?) {
+            pipe?.noteActivity()
+        }
+        override fun onBeginningOfSpeech() {
+            pipe?.noteActivity()
+        }
         override fun onRmsChanged(rmsdB: Float) = Unit
         override fun onBufferReceived(buffer: ByteArray?) = Unit
-        override fun onEndOfSpeech() = Unit
-        override fun onPartialResults(partialResults: Bundle?) = Unit
+        override fun onEndOfSpeech() {
+            pipe?.noteActivity()
+        }
+        override fun onPartialResults(partialResults: Bundle?) {
+            if (state != RUNNING) return
+            val heard = words(partialResults)
+            if (heard.isNotEmpty()) {
+                pipe?.noteActivity()
+                partial = heard
+            }
+        }
         override fun onEvent(eventType: Int, params: Bundle?) = Unit
     }
 
-    /** Feeds [audio] into a pipe from a thread of its own. */
+    /**
+     * Feeds [audio] into a pipe at a capped pace from a thread of its own, then waits briefly for
+     * the recognizer to drain and go quiet before closing the write end (EOF).
+     */
     @TargetApi(33)
-    private class Pipe(private val audio: ByteArray) : Runnable {
+    private class Pipe(
+        private val audio: ByteArray,
+        private val rate: Int,
+        private val deadline: Long,
+    ) : Runnable {
         private val ends = ParcelFileDescriptor.createPipe()
         /** The recognizer's end, kept open until [close]: it is sent after `startListening`. */
         val source: ParcelFileDescriptor = ends[0]
         private val sink = ends[1]
+        private val sourceLock = Any()
+        private val thread: Thread
         @Volatile private var written = 0
+        @Volatile private var lastActivity = SystemClock.elapsedRealtime()
+        @Volatile private var feeding = true
         @Volatile private var closed = false
 
         init {
             // Never blocks: a pipe that nobody reads would hold the thread for ever.
             Os.fcntlInt(sink.fileDescriptor, OsConstants.F_SETFL, OsConstants.O_NONBLOCK)
-            Thread(this, "recorded-speech").start()
+            thread = Thread(this, "recorded-speech").also { it.start() }
+        }
+
+        fun noteActivity() {
+            lastActivity = SystemClock.elapsedRealtime()
         }
 
         override fun run() {
             try {
-                while (written < audio.size && !closed) {
+                val pacedBytesPerSecond = rate.toLong() * 2L * PACING_SPEED
+                val stepBytes = ((pacedBytesPerSecond * PACE_STEP_MS) / 1_000L)
+                    .coerceAtLeast(2L)
+                    .toInt() and 1.inv()
+                var nextAt = SystemClock.elapsedRealtime()
+                while (written < audio.size && feeding) {
+                    val wait = nextAt - SystemClock.elapsedRealtime()
+                    if (wait > 0L) {
+                        Thread.sleep(wait)
+                        continue
+                    }
+                    val remaining = audio.size - written
+                    val chunk = minOf(stepBytes, remaining).let { if (it > 1) it and 1.inv() else it }
                     try {
-                        written += Os.write(sink.fileDescriptor, audio, written, audio.size - written)
+                        val wrote = synchronized(sourceLock) {
+                            if (!feeding || closed) {
+                                -1
+                            } else {
+                                Os.write(sink.fileDescriptor, audio, written, chunk)
+                                    .also { written += it }
+                            }
+                        }
+                        if (wrote < 0) break
+                        noteActivity()
+                        val pause = (wrote.toLong() * 1_000L / pacedBytesPerSecond).coerceAtLeast(1L)
+                        nextAt = SystemClock.elapsedRealtime() + pause
                     } catch (e: ErrnoException) {
                         if (e.errno != OsConstants.EAGAIN) throw e
                         Thread.sleep(10)
                     }
                 }
+                if (audio.isNotEmpty()) {
+                    while (feeding && SystemClock.elapsedRealtime() < deadline) {
+                        if (buffered() > 0) {
+                            noteActivity()
+                        } else if (SystemClock.elapsedRealtime() - lastActivity >= IDLE_CLOSE_MS) {
+                            break
+                        }
+                        Thread.sleep(PACE_STEP_MS)
+                    }
+                }
+            } catch (_: InterruptedException) {
+                // Stopped by stopFeeding() or close().
             } catch (_: Exception) {
                 // The reader is gone.
             } finally {
@@ -247,17 +350,39 @@ object RecordedRecognizer : Transcription {
             }
         }
 
+        private fun buffered(): Int = synchronized(sourceLock) {
+            if (closed) return 0
+            try {
+                // Not closed: the descriptor belongs to [source].
+                FileInputStream(source.fileDescriptor).available()
+            } catch (_: IOException) {
+                0
+            }
+        }
+
         /** How many bytes the recognizer took: those written and no longer in the pipe. */
-        fun read(): Int = try {
-            // Not closed: the descriptor belongs to [source].
-            written - FileInputStream(source.fileDescriptor).available()
-        } catch (_: IOException) {
-            0
+        fun read(): Int = synchronized(sourceLock) {
+            if (closed) return 0
+            try {
+                // Not closed: the descriptor belongs to [source].
+                written - FileInputStream(source.fileDescriptor).available()
+            } catch (_: IOException) {
+                0
+            }
+        }
+
+        fun stopFeeding() {
+            feeding = false
+            thread.interrupt()
         }
 
         fun close() {
-            closed = true
-            closeQuietly(source)
+            stopFeeding()
+            synchronized(sourceLock) {
+                if (closed) return
+                closed = true
+                closeQuietly(source)
+            }
         }
 
         private fun closeQuietly(end: ParcelFileDescriptor) {
