@@ -324,7 +324,9 @@ export function workspacePolicy({origin,project,assets=new Set(),androidPrompt,m
       if(keyboardActions&&scoped&&workspaces.size===1&&workspaces.has(scoped[1])&&method==='DELETE'&&scoped[2]==='session/ses_another/form/form-keyboard')
         return true
       if(scoped&&workspaces.has(scoped[1])&&method==='GET'){
-        // The forms refresh falls back to the workspace root when the previous worktree inventory disappears.
+        if(smoke&&(mobilePreferences||historySearch)&&scoped[2]==='location')
+          return query.size===1&&query.get('location[directory]')===project
+        // The forms refresh falls back to the workspace root when restart or revocation interrupts the inventory.
         if(smoke&&mobilePreferences&&this.restarting.has(scoped[1])&&scoped[2]==='form')
           return !query.size&&body==null
         if(missions&&/^session\/(active|ses_actor\/(permission|form))$/.test(scoped[2])&&query.size===0)return true

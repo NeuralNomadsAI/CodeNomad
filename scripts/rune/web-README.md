@@ -49,7 +49,9 @@ node packages/rune-app/fixtures/launcher-fixture.mjs --web-mobile
 
 Il vérifie l'appairage HTTPS depuis une autre origine, les sessions du dossier et des worktrees liés sans recherche, la recherche hors page, le SSE et sa reprise après la coupure de l'amont puis après un vrai redémarrage du serveur Rust sur le même port. Le toucher au centre, l'IME injectée, le redimensionnement et la conservation du brouillon lors du redémarrage et du réappairage sont vérifiés. Le profil Chromium Android portrait couvre clair, sombre et DPR 1. Pour vérifier « Aller au premier message » pendant la reconnexion puis [le recentrage de « Derniers messages »](../../dev-docs/RUNE_WEB.md#a-tap-on-latest-misses-after-scrolling-to-the-first-message), suivre les requêtes de `ses_existing`.
 
-Le contrôle `--web-mobile --same-origin-pairing` ouvre les liens sans page référente ; son rapport distingue ce contrôle du parcours complet avec `Referer`.
+Le contrôle `--web-mobile --same-origin-pairing` ouvre les liens sans page référente ; son rapport distingue ce contrôle du parcours complet avec `Referer`. Dans les deux cas, le navigateur jumelé doit se retrouver dans la [liste des appareils](../../dev-docs/REMOTE_CONTROL.md#admission) du serveur d’essai. La page `/login` reste réservée à l’accès local.
+
+Pour isoler la reprise d’une page de sessions liée à un worktree, le banc retient l’inventaire complet du projet. Cet inventaire remplacerait les deux listes et leurs curseurs. Dès la saisie dans la recherche, il libère l’inventaire : la deuxième page du dossier principal occupe déjà l’un des [deux créneaux de lecture du navigateur](../../packages/rune-app/src/platform/reads.rs). La recherche doit trouver la session avant l’arrivée de cette page.
 
 `--web-mobile --history-return-only` isole le retour à une conversation déjà lue : la fixture retient le GET du rappel des envois, puis exige le texte du fil avant de libérer ce GET. Le rapport contient `transcriptWhileRecallHeld`.
 
