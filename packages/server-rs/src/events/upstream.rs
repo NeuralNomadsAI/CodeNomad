@@ -137,6 +137,7 @@ impl Decoder {
 }
 
 /// Decodes a response body into events. The stream ends after the first error.
+#[cfg(test)]
 pub fn events<T, S, E>(body: S) -> impl Stream<Item = Result<T, Error>> + Send
 where
     T: DeserializeOwned + Send,

@@ -55,7 +55,7 @@ impl LiveVoiceEngine {
         }
     }
 
-    pub fn provider(self) -> VoiceConversationProvider {
+    pub(in crate::speech) fn provider(self) -> VoiceConversationProvider {
         match self {
             Self::GeminiLive => VoiceConversationProvider::GeminiLive,
             Self::OpenAiRealtime => VoiceConversationProvider::OpenAiRealtime,

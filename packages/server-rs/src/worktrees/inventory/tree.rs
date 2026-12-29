@@ -413,6 +413,7 @@ impl Catalogue {
 
     /// Classifies `dir` against this catalogue, separating a confirmed inventory miss (`Ok(None)`)
     /// from a registered tree whose live physical/identity/Git-layout check failed (`Err(())`).
+    #[cfg(test)]
     pub(crate) fn classify_directory(&self, dir: &str) -> Result<Option<&Tree>, ()> {
         let dir = crate::fs_util::paths::normalize_git_output(dir);
         if !crate::fs_util::paths::admits_for(Path::new(""), &self.main, dir.as_ref()) {

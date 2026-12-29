@@ -462,10 +462,6 @@ impl VerifiedPlacement {
 /// Owned session location with its list slug (TS `resolveLocationPlacement`).
 /// `Err(true)` only when a fresh read proves another owner; an unreadable
 /// path or inventory is `Err(false)`, which denies without claiming departure.
-pub async fn placement(app: &App, w: &Workspace, location: &serde_json::Value) -> Result<String, bool> {
-    placement_verified(app, w, location).await.map(|p| p.slug)
-}
-
 pub async fn placement_verified(
     app: &App,
     w: &Workspace,

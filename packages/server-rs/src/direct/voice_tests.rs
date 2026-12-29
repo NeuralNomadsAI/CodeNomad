@@ -9,7 +9,7 @@ async fn a_call_reads_a_thread_and_answers_its_open_question_once_asked() {
     let long = format!("Quelle base ? {}", "é\"".repeat(1_900));
     for (kind, text) in [("info", "Bonjour"), ("question", long.as_str())] {
         let message = json!({ "title": "Base", "label": "Orion", "kind": kind, "text": text });
-        bridge(&app, "direct-publish", "ses_orion_a", Some(message)).await.unwrap();
+        let _ = bridge(&app, "direct-publish", "ses_orion_a", Some(message)).await.unwrap();
     }
     let principal = Principal(CancellationToken::new());
     let run = async |tool| -> Value {

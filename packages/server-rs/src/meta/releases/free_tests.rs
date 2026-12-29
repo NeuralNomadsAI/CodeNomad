@@ -788,7 +788,6 @@ async fn atom_walk_stops_probing_past_the_aggregate_deadline() {
     let parsed = parse_atom(feed.as_bytes()).expect("feed parses");
     routes = routes.route("/NeuralNomadsAI/CodeNomad/releases.atom", get(move || async move { feed }));
     let (base, server) = serve(routes).await;
-    let client = Client::builder().no_proxy().build().unwrap();
     let free = free::FreeSources::new(base.clone(), "CodeNomad-CLI").unwrap();
     let started = std::time::Instant::now();
     let (list, matched) =
