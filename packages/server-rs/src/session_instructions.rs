@@ -100,7 +100,11 @@ impl Written {
         let mut slots = self.lock();
         let now = Arc::downgrade(endpoint);
         if !slots.endpoint.ptr_eq(&now) {
-            *slots = Slots { endpoint: now, memory_enabled: Some(memory_enabled), ..Default::default() };
+            *slots = Slots {
+                endpoint: now,
+                memory_enabled: slots.memory_enabled.or(Some(memory_enabled)),
+                ..Default::default()
+            };
         } else {
             slots.memory_enabled.get_or_insert(memory_enabled);
         }

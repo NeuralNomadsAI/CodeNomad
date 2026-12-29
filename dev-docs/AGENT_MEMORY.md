@@ -101,7 +101,7 @@ with the text `Run bun run build.`.
 
 - **After A's save**: Git storage commits `Build` and `memory.changed` fires. B's
   `codenomad.memory` entry stays unchanged.
-- **B's next proxied prompt or command**: while memory stays enabled, B keeps its
+- **B's next proxied prompt or command**: While memory stays enabled, B keeps its
   initial `codenomad.memory` entry without rewriting it. A new conversation receives
   `{"title":"Build","type":"fact"}` if it fits the title budget.
 - **B needs the text**: B can call

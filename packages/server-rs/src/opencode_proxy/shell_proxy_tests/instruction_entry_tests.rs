@@ -105,6 +105,7 @@ async fn a_new_memory_title_never_rewrites_an_already_written_conversation() {
         "server",
         serde_json::json!({ "environmentVariables": { "X": "1" } }),
     )
+    .map_err(|e| e.message())
     .unwrap();
     sync(&h, true).await.unwrap();
     assert_eq!(h.native.memory_writes.lock().unwrap().as_slice(), [Method::PUT, Method::DELETE, Method::PUT]);
@@ -116,6 +117,7 @@ async fn a_new_memory_title_never_rewrites_an_already_written_conversation() {
         "server",
         serde_json::json!({ "memoryEnabled": false }),
     )
+    .map_err(|e| e.message())
     .unwrap();
     crate::settings::patch_owner(
         &h.app,
@@ -123,6 +125,7 @@ async fn a_new_memory_title_never_rewrites_an_already_written_conversation() {
         "server",
         serde_json::json!({ "memoryEnabled": true }),
     )
+    .map_err(|e| e.message())
     .unwrap();
     sync(&h, true).await.unwrap();
     assert_eq!(
