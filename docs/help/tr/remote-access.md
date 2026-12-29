@@ -132,7 +132,7 @@ Sekme çubuğunda uzak projeyi bir sunucu simgesi işaretler.
 
 ### Ayrıntılar ve sınırlar {#remote-tabs-details}
 
-- **Gözat** altında bilgisayarının veya sunucusunun altından eşleştirilmiş bir cihaz seçin. **Son sekmeler** bu cihazın son ve açık sekmelerini gösterir. Birini buradan açmak onu o cihazda da açık bırakır.
+- **Gözat** altında kullanılan eşleştirilmiş cihaz ilk sırada görünür ve boş olsa bile varsayılan olarak seçilidir. Başka bir eşleştirilmiş cihazı bilgisayarının veya sunucusunun altından seçin. **Son sekmeler** bu cihazın son ve açık sekmelerini gösterir. Birini buradan açmak onu o cihazda da açık bırakır.
 - Bilgisayarlarda yerel klasörler sisteminizin klasör seçicisini kullanır.
 - Yeniden başlatmadan sonra sekmeleri geri almak için [Uzak sekmeleri geri yükleme](projects.md#restore-remote-tabs) bölümüne bakın.
 
