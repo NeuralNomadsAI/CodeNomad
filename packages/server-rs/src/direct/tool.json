@@ -1,19 +1,19 @@
 {
   "name": "direct",
-  "description": "Publish short human-facing updates, questions, or decision prompts to your CodeNomad Direct thread (`Fil direct`) or read replies in threads bound to this session. Threads are bound server-side to this session's canonical identity, never by display label. The user's Direct replies count like their messages in this conversation. When a [Direct ...] reply arrives while you are working, publish your reply to that thread first before continuing other work, without cancelling or repeating work already running in the background.",
+  "description": "Publish/read human-facing messages in this session's Direct thread (`Fil direct`), bound server-side by canonical session identity (never label). Direct replies count like user messages. When [Direct ...] arrives while working, reply in Direct first without cancelling or repeating background work.",
   "inputSchema": {
     "type": "object",
     "properties": {
       "action": { "type": "string", "enum": ["publish", "read"] },
-      "text": { "type": "string", "description": "publish: concise human-facing message (1-4000 chars)" },
-      "kind": { "type": "string", "enum": ["info", "update", "question", "decision"], "description": "publish: message kind (default: update)" },
-      "threadId": { "type": "string", "description": "optional existing dth_* thread ID owned by this session" },
-      "title": { "type": "string", "description": "publish: display title for the thread (max 120 chars)" },
-      "label": { "type": "string", "description": "publish: optional short display label (max 64 chars)" },
-      "missionId": { "type": "string", "description": "publish: optional msn_* mission link metadata" },
+      "text": { "type": "string", "description": "publish: 1-4000 chars" },
+      "kind": { "type": "string", "enum": ["info", "update", "question", "decision"], "description": "default: update" },
+      "threadId": { "type": "string", "description": "dth_* owned by this session" },
+      "title": { "type": "string", "description": "thread title (max 120)" },
+      "label": { "type": "string", "description": "short label (max 64)" },
+      "missionId": { "type": "string", "description": "msn_* metadata" },
       "choices": {
         "type": "array",
-        "description": "publish: optional quick-reply choices (max 8)",
+        "description": "quick-reply choices (max 8)",
         "items": {
           "type": "object",
           "properties": {
@@ -26,7 +26,7 @@
       },
       "sourceRef": {
         "type": "object",
-        "description": "publish: optional typed reference to a source request/deliverable and version",
+        "description": "source artifact ref",
         "properties": {
           "kind": { "type": "string" },
           "id": { "type": "string" },
@@ -35,7 +35,7 @@
         "required": ["kind", "id"],
         "additionalProperties": false
       },
-      "clientMessageId": { "type": "string", "description": "publish: optional idempotency key for safe retries" }
+      "clientMessageId": { "type": "string", "description": "idempotency key" }
     },
     "required": ["action"],
     "additionalProperties": false

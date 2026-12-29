@@ -23,16 +23,13 @@ const REFUSED: &str =
 pub(crate) fn definition() -> Value {
     json!({
         "name": "preview",
-        "description": "Choose where the web preview shows. browser.tabs.open goes to the tab of the user's last message: \
-            use this only to show a page elsewhere, such as on the computer running CodeNomad while they write from a \
-            phone or tablet. targets lists the tabs that can show it; open shows it on one, as browser.tabs.open does \
-            (without url, the page there stays as it is), and returns the tabID to pass to tools.browser.*.",
+        "description": "Show the web preview on another tab or computer (browser.tabs.open uses the last message's tab). targets lists tabs; open attaches there and returns tabID for tools.browser.*.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "action": {"type": "string", "enum": ["targets", "open"]},
-                "target": {"type": "string", "description": "open: a target from targets"},
-                "url": {"type": "string", "description": "open: HTTP(S) address to show"},
+                "target": {"type": "string", "description": "open: id from targets"},
+                "url": {"type": "string", "description": "open: HTTP(S) URL"},
             },
             "required": ["action"],
             "additionalProperties": false,
