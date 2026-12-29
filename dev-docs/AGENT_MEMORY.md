@@ -79,10 +79,12 @@ writes it for the server:
   then reach only the second model request of the turn. OpenCode appends a changed
   entry after the history, so the beginning of the prompt stays cached.
 
-The server remembers what it last wrote for 512 conversations, and an unchanged
-entry makes no request. It forgets on a settings change, a client write through
-the proxy or a new OpenCode connection; a removal made by anything else stands
-until the titles change or the server restarts. The two-second memory budget is
+The server remembers up to 512 conversations and writes `codenomad.memory` once per
+conversation while memory stays enabled, avoiding repeated full-list appends into
+running history after later saves or renames. It removes the entry when memory is
+disabled, and rewrites it when memory is re-enabled, after a client write through
+the proxy, or on a new OpenCode connection. A removal made by anything else stands
+until memory is toggled, a client writes through the proxy, the OpenCode connection changes, or the server restarts. The two-second memory budget is
 advisory; the caller's ownership and connection fences remain mandatory.
 
 After reading the titles, `session_titles` (`packages/server-rs/src/memory/service.rs`) rechecks the session's owned Location, re-resolves any project identity it obtained before the read, then checks the session Location and enablement again. A move, a changed remote identity or disabled memory invalidates the prepared title list.
@@ -98,14 +100,11 @@ With memory enabled, open A and B on the same backend and in the same
 with the text `Run bun run build.`.
 
 - **After A's save**: Git storage commits `Build` and `memory.changed` fires. B's
-  `codenomad.memory` entry stays unchanged until B's next synchronized turn.
-- **B's next proxied prompt or command**: A successful refresh includes
-  `{"title":"Build","type":"fact"}` if it fits the title budget. OpenCode
-  delivers the entry in the first model request's system instructions and
-  reports changes through a context-update notice on resumed turns.
-  [Session shells](SESSION_ENVIRONMENT.md#two-conversations-after-a-settings-change)
-  skip this refresh.
-- **B needs the text**: Even before that refresh, B can call
+  `codenomad.memory` entry stays unchanged.
+- **B's next proxied prompt or command**: While memory stays enabled, B keeps its
+  initial `codenomad.memory` entry without rewriting it. A new conversation receives
+  `{"title":"Build","type":"fact"}` if it fits the title budget.
+- **B needs the text**: B can call
   `tools.codenomad.memory({action:"read",scope:"project",query:"Build"})`
   for the [committed text and revision](../packages/server-rs/src/memory/service.rs).
   `list` includes safe `{ title, type }` entries even for omitted titles.

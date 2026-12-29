@@ -74,3 +74,62 @@ async fn with_another_server_the_texts_are_written_in_open_projects_only() {
     sync(&h, true).await.unwrap();
     assert_eq!(writes(), 1, "no open project");
 }
+
+#[tokio::test]
+async fn a_new_memory_title_never_rewrites_an_already_written_conversation() {
+    let _git = crate::git::test_git_serial().await;
+    let h = Harness::new("instruction-freeze").await;
+    std::fs::write(&h.app.settings.location.config, "server:\n  memoryEnabled: true\n").unwrap();
+    sync(&h, true).await.unwrap();
+    assert_eq!(h.native.memory_writes.lock().unwrap().as_slice(), [Method::PUT]);
+
+    let save = serde_json::json!({
+        "action": "save",
+        "scope": "global",
+        "title": "Second",
+        "type": "fact",
+        "text": "Saved.",
+    });
+    crate::memory::tool_call(&h.app, SESSION, &save, tokio_util::sync::CancellationToken::new()).await.unwrap();
+    sync(&h, true).await.unwrap();
+    assert_eq!(h.native.memory_writes.lock().unwrap().as_slice(), [Method::PUT]);
+
+    sync(&h, false).await.unwrap();
+    sync(&h, true).await.unwrap();
+    assert_eq!(h.native.memory_writes.lock().unwrap().as_slice(), [Method::PUT, Method::DELETE, Method::PUT]);
+
+    // An unrelated server setting change must not force another rewrite.
+    crate::settings::patch_owner(
+        &h.app,
+        crate::settings::Kind::Config,
+        "server",
+        serde_json::json!({ "environmentVariables": { "X": "1" } }),
+    )
+    .map_err(|e| e.message())
+    .unwrap();
+    sync(&h, true).await.unwrap();
+    assert_eq!(h.native.memory_writes.lock().unwrap().as_slice(), [Method::PUT, Method::DELETE, Method::PUT]);
+
+    // Toggling memoryEnabled false -> true without an intermediate sync(false) still rewrites on the next turn.
+    crate::settings::patch_owner(
+        &h.app,
+        crate::settings::Kind::Config,
+        "server",
+        serde_json::json!({ "memoryEnabled": false }),
+    )
+    .map_err(|e| e.message())
+    .unwrap();
+    crate::settings::patch_owner(
+        &h.app,
+        crate::settings::Kind::Config,
+        "server",
+        serde_json::json!({ "memoryEnabled": true }),
+    )
+    .map_err(|e| e.message())
+    .unwrap();
+    sync(&h, true).await.unwrap();
+    assert_eq!(
+        h.native.memory_writes.lock().unwrap().as_slice(),
+        [Method::PUT, Method::DELETE, Method::PUT, Method::PUT]
+    );
+}
