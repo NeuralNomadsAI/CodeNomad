@@ -5,6 +5,7 @@ use std::{collections::VecDeque, fmt, time::Duration};
 
 use bytes::Bytes;
 use futures_util::{Stream, StreamExt};
+#[cfg(test)]
 use serde::de::DeserializeOwned;
 use tokio::time::{Instant, timeout_at};
 
