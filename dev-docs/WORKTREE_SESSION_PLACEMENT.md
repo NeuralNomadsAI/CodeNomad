@@ -278,6 +278,11 @@ the proxy repeats the read under its original deadline, including when a
 late refusal would hide a conversation that just returned. Directory probes
 and refused reads leave the recipients unchanged. Compare both orders in
 [the unopened clone fixture](../scripts/test-opencode-location-native.mjs).
+For a nested repository, compare the [filesystem check](../packages/server-rs/src/worktrees/ownership/media_path/read_fast.rs)
+with the [inventory path](../packages/server-rs/src/worktrees/mod.rs) when
+Git configuration includes another file. A plain folder can lose the
+conversation to a repository inside it. In a Git project, a successful
+inventory miss and two distinct Git common directories prove departure.
 
 For a move with a payload destination directory and no `workspaceID` in
 that Location, the relay sends to owners of the resolved local event location,

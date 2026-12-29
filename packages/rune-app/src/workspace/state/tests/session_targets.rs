@@ -344,6 +344,62 @@ fn placement_excludes_nested_open_tab_and_unowned_directories() {
 }
 
 #[test]
+fn a_move_can_use_a_listed_checkout_but_not_an_ancestor_or_an_old_listing() {
+    let (mut s, conn) = two_tab_state();
+    let target = |s: &State, id, dir| {
+        s.workspace
+            .as_ref()
+            .unwrap()
+            .moved_session_backend(s, &conn, id, Some(dir))
+            .map(|b| b.workspace)
+    };
+    let other = Some("proj-b".to_owned());
+    assert_eq!(target(&s, "ses_new", "/repo-b"), other);
+    assert_eq!(target(&s, "ses_new", "/repo-b/separate"), None);
+    conn.client
+        .record_session_meta("proj-b", [("ses_beta_01".into(), "/repo-b".into(), 10)]);
+    assert_eq!(target(&s, "ses_beta_01", "/checkout"), None);
+    conn.client
+        .record_session_meta("proj-b", [("ses_beta_01".into(), "/checkout".into(), 11)]);
+    assert_eq!(target(&s, "ses_beta_01", "/checkout"), other);
+    let dirs = HashSet::from([catalogue::families::exact_key("/checkout").unwrap()]);
+    s.workspace.as_mut().unwrap().entries[1].owned_directories = Some(("proj-b".into(), dirs));
+    assert_eq!(target(&s, "ses_new", "/checkout"), other);
+    let another = Backend::unauthenticated("http://127.0.0.1:8081/").unwrap();
+    assert!(
+        s.workspace
+            .as_ref()
+            .unwrap()
+            .moved_session_backend(&s, &another, "ses_new", Some("/checkout"))
+            .is_none()
+    );
+}
+
+#[test]
+fn both_move_orders_keep_the_tab_that_can_refresh_the_checkout() {
+    use codenomad_client::stream::{SessionActivityHint, SessionActivityKind};
+    let (mut s, _) = two_tab_state();
+    let l = s.screen.launcher_mut().unwrap();
+    for order in [["proj-a", "proj-b"], ["proj-b", "proj-a"]] {
+        l.move_destination = None;
+        l.moved_session = None;
+        for workspace in order {
+            l.note_move(&SessionActivityHint {
+                workspace: workspace.into(),
+                session: "ses_alpha_01".into(),
+                kind: SessionActivityKind::Moved,
+                directory: Some("/checkout".into()),
+                observed: 1,
+            });
+        }
+        l.moved_session = Some("ses_alpha_01".into());
+        assert_eq!(l.moved_hint(), Some(("proj-b", "/checkout")));
+        l.moved_session = Some("ses_alpha_02".into());
+        assert_eq!(l.moved_hint(), None);
+    }
+}
+
+#[test]
 fn duplicate_occurrences_preserve_tab_identity_drafts_unsaved_files_and_ticket() {
     let mut s = draft_state();
     let conn = s.screen.launcher().unwrap().connection.clone().unwrap();
@@ -378,6 +434,14 @@ fn duplicate_occurrences_preserve_tab_identity_drafts_unsaved_files_and_ticket()
         "ses_dup_01",
     );
     select(&mut s, "tab-0", &mut tx);
+
+    let ui = s.workspace.as_ref().unwrap();
+    for destination in [None, Some("/other")] {
+        assert!(
+            ui.moved_session_backend(&s, &conn, "ses_dup_01", destination)
+                .is_none()
+        );
+    }
 
     // Put a composer draft and an unsaved file editor on tab-0.
     s.draft = TextEdit::new("unsent draft on tab-0");

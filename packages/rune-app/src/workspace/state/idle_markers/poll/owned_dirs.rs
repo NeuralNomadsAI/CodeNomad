@@ -125,7 +125,18 @@ fn launch_if_needed(
     let (Some(backend), Some(project)) = (ctx.backend.as_ref(), ctx.project.as_ref()) else {
         return;
     };
-    if !(in_nested_pair
+    // Closing the old reader can invalidate the inventory after the move arrived.
+    let moved = !ctx.is_active
+        && s.screen.launcher().is_some_and(|l| {
+            l.moved_hint().is_some_and(|(workspace, dir)| {
+                workspace == project.id && !codenomad_client::same_server_path(dir, &project.path)
+            }) && l
+                .connection
+                .as_ref()
+                .is_some_and(|b| b.same_authority(backend))
+        });
+    if !(moved
+        || in_nested_pair
         || !entry.idle_markers.deferred_requests.is_empty()
         || entry.idle_markers.has_foreign_directory_marker(
             root,
