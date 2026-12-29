@@ -82,7 +82,7 @@ eligible child would exceed the limit, the retained total is partial.
 ### Settling a file save after PUT
 
 Suppose the editor sends `b` for `first.txt` and the user types `c` before
-the [server](architecture.md#conditional-file-write-path) responds. A
+the [server](ARCHITECTURE_BOUNDARIES.md#conditional-file-write-path) responds. A
 successful save establishes `b` as the new baseline. The editor must keep
 `c` as an unsaved change, even if the user has opened another file.
 
@@ -159,7 +159,7 @@ the displayed target as well as the text in the editor.
    ([`worktrees_and_placement.rs`](../packages/rune-app/src/git/tests/worktrees_and_placement.rs),
    [`mutations_and_history.rs`](../packages/rune-app/src/git/tests/mutations_and_history.rs)).
    On the original checkout and epoch, success clears an unchanged draft
-   and exits **Replace**. A [branch conflict](architecture.md#git-commit-replacement-path)
+   and exits **Replace**. A [branch conflict](ARCHITECTURE_BOUNDARIES.md#git-commit-replacement-path)
    keeps the draft, clears the prefill marker and requests fresh worktree data.
 
 ### Missions
@@ -178,7 +178,7 @@ the displayed target as well as the text in the editor.
 - `chat/session_cache.rs` retains settled warm snapshots (up to 120 rows and 4 MiB per session on native, 2 MiB on WebAssembly), including message parts. On native desktop, total warm retention is sized to ~1.5% of physical memory (clamped to 32–512 MiB) without a fixed session-count cap; mobile keeps up to 12 sessions and 24 MiB, and WebAssembly keeps up to 12 sessions and 8 MiB. The separate prose-only startup snapshot retains up to 12 sessions, 32 rows and 48 KiB per session; the native disk file is capped at 1 MiB (`chat/session_cache/disk.rs`).
 - `chat/reading/` and `timeline/` own bookmarks, directed edge paging and jump cancellation. **Hold long assistant replies** detaches following when the start of the active reply would scroll out and allows a return to the tail while it streams (`chat/reading/long_reply.rs`). The rail follows the first mounted message crossing the reading line. Outlines restore as bounded checked structure with per-open-session invalidation, and revalidate by checkpoint. Hover/keyboard previews use resident text or cancellable `outlinePreview` batches. The non-modal search separates literal and ranked broker reads, checks current filtering and placement on a jump, and can open the matching tool/reasoning content without changing saved filters.
 - `chat/transcript.rs` and `chat/tools/` display ordered native text, reasoning and tool snapshots. Live deltas retain native identity and phase; bounded authoritative history repairs missing transitions. Filters preserve the visible message-relative reading anchor and keep pending input tools reachable. Token lines group relevant assistant steps and format counts in the active locale. Tool source, ANSI output, JSON, diffs and Mermaid use bounded presentation and preserve copyable native content. Expanded root running shell/bash cards with a valid `metadata.shellID` and empty `metadata.output` stream live output by cursor through `chat/tools/live_shell.rs` (256 KiB tail per card, up to 8 cards, visible read lane with transient backoff, silent stop on 404/405/501, and last live text preserved across pending backfill until authoritative final output arrives). Native inbox entries at the live tail reconcile independently of history and retain an edit/recovery slot when an in-flight cancellation meets a changed draft.
-- `chat/media.rs` and `chat/attachments.rs` keep image sources, filenames and owned download authority separate. `chat/document/local_images.rs` can match an exact normalized absolute path to a completed tool image in the owning conversation. A relative suffix must resolve uniquely and requires complete history: the root history must be attached with no older pages, and a child uses its own verified tool history with no older pages. Unmatched paths fall back to their labels. Public HTTP images load without credentials or a referrer, and Web requires CORS for bytes. Passive raster decoding enforces format, byte and dimension bounds. Owned images can use [deferred references](architecture.md#deferred-transcript-media). Attachment enlargement is keyboard-operable and restores focus on close.
+- `chat/media.rs` and `chat/attachments.rs` keep image sources, filenames and owned download authority separate. `chat/document/local_images.rs` can match an exact normalized absolute path to a completed tool image in the owning conversation. A relative suffix must resolve uniquely and requires complete history: the root history must be attached with no older pages, and a child uses its own verified tool history with no older pages. Unmatched paths fall back to their labels. Public HTTP images load without credentials or a referrer, and Web requires CORS for bytes. Passive raster decoding enforces format, byte and dimension bounds. Owned images can use [deferred references](ARCHITECTURE_BOUNDARIES.md#deferred-transcript-media). Attachment enlargement is keyboard-operable and restores focus on close.
 - Permission receipts are demand-loaded read-only annotations: visible message rows request anchored receipts, and the session disclosure shows unanchored receipts. Automatic refresh starts each mounted scope at its first page. **Load more decisions** follows the latest server cursor one page at a time, including through empty pages. Hidden tabs retain invalidations and suspend reads. See [Reviewing a permission patch](#reviewing-a-permission-patch) for dock patch approval and denial. Native answers preserve free text across display reveals.
 - Inbox entries appear in authoritative order at the live tail; committed history wins over overlapping rows. Cached entries stay inert until the active reader generation has revalidated the inbox. One in-flight queue mutation disables its controls. An edit cancellation that settles after the draft changes or the conversation suspends saves the cancelled text in the original conversation's recovery slot.
 
@@ -293,7 +293,7 @@ has a download button. Its valid inline image is available without a backend.
 The two `file:` URLs and the invalid image bytes supply no downloadable source.
 
 [`download_source`](../packages/rune-app/src/chat/attachments.rs) prefers a
-[stored file reference](architecture.md#deferred-transcript-media) when present.
+[stored file reference](ARCHITECTURE_BOUNDARIES.md#deferred-transcript-media) when present.
 `Reader::request_source` checks that the source still belongs to the transcript,
 then acquires a preview read permit. Follow two ways to lose the source:
 

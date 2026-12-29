@@ -88,7 +88,7 @@ confirmed settings, retries that entry and records one System notification.
 
 If the count stays at zero, check two things:
 
-- **Is the question still open?** After [the initial check](architecture.md#checking-a-question-or-completion-before-notifying),
+- **Is the question still open?** After [the initial check](ARCHITECTURE_BOUNDARIES.md#checking-a-question-or-completion-before-notifying),
   [`collect`](../packages/rune-app/src/shell/notifications/attention.rs)
   removes deferred requests that disappear from the updated list.
   On retry, [`observes_notification`](../packages/rune-app/src/workspace/state/notification.rs)

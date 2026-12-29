@@ -293,7 +293,7 @@ occurrence.
 ### When a temporary project closes
 
 After [Discard](PROJECTS.md#temporary-projects), the tab can disappear before
-the [server finishes deleting the project](architecture.md#discarding-a-temporary-project).
+the [server finishes deleting the project](ARCHITECTURE_BOUNDARIES.md#discarding-a-temporary-project).
 [`stash_for_discard`](../packages/rune-app/src/workspace/state/temporary/lifecycle.rs)
 sets the tab aside. If active, it yields to a neighbor or a blank tab.
 [`snapshot_with_stashed`](../packages/rune-app/src/workspace/state/snapshot.rs)

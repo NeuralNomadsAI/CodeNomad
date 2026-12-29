@@ -214,7 +214,7 @@ matches the submitted bytes. A readback missing the path or hash
 leaves the save unconfirmed.
 
 Before investigating a failed save, distinguish the HTTP response from the
-worker's reply. Config Files and [Memory](AGENT_MEMORY.md#did-the-memory-change-survive-a-lost-reply)
+worker's reply. Config Files and [Memory](AGENT_MEMORY_PREFERENCES.md#did-the-memory-change-survive-a-lost-reply)
 keep the receiver [after an empty poll](PROMPT_DELIVERY.md#a-reply-arrives-between-polls).
 Only `TryRecvError::Closed` means the worker ended with no result left.
 A queued `Saved` result advances the baseline even when the editor is hidden.

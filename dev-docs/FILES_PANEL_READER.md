@@ -225,7 +225,7 @@ the second read.
    checks that the version passes through unchanged, including embedded quotes.
    A successful response can carry the next version in `ETag`. A `409` or
    transport failure preserves the draft. Follow the
-   [server write](architecture.md#conditional-file-write-path) and
+   [server write](ARCHITECTURE_BOUNDARIES.md#conditional-file-write-path) and
    [the draft after the response](RUNE_MODULES.md#settling-a-file-save-after-put).
 
 ### Hide whitespace-only changes

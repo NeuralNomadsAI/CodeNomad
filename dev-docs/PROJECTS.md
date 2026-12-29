@@ -312,7 +312,7 @@ captures live state and stops if `busy` or `close_blocked` applies.
    `untouched`. For an untouched tab,
    [`request_close`](../packages/rune-app/src/shell/temporary/actions.rs)
    sets the tab aside and sends `POST /api/workspaces/{id}/discard` with
-   `onlyIfEmpty: true`. The [server](architecture.md#discarding-a-temporary-project)
+   `onlyIfEmpty: true`. The [server](ARCHITECTURE_BOUNDARIES.md#discarding-a-temporary-project)
    independently checks for conversations and directory entries before
    removing an empty folder through the registry root handle.
 2. **Which action did the user choose?** The short draft opens the

@@ -75,7 +75,7 @@ validation:
   exact tree. Git must still find the expected old ref value. `post-commit`
   runs best-effort after the lock drops.
 - **Replace.** The [displayed branch and commit](RUNE_MODULES.md#staging-and-replacing-a-commit-in-changes)
-  identify the target. [Replacement](architecture.md#git-commit-replacement-path)
+  identify the target. [Replacement](ARCHITECTURE_BOUNDARIES.md#git-commit-replacement-path)
   skips commit hooks and can change just the message. The subfolder check
   still applies. Shallow boundaries and unsupported commit headers such as
   signatures and merge tags block replacement.
