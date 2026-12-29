@@ -3,6 +3,7 @@ use super::{
     wire::{create_error_key, delete_error_key},
 };
 use crate::platform;
+use crate::platform::reads::Reads;
 use codenomad_client::{
     Wake,
     backend::Backend,
@@ -10,7 +11,6 @@ use codenomad_client::{
         CreateMissionOutcome, CreationReceipt, DeleteMissionOutcome, DeleteMissionRequest,
         UpdateMissionOutcome, is_auth_expired, never_sent, request_id,
     },
-    settings::missions::mission_defaults_for,
 };
 use rune::edit::TextEdit;
 
@@ -254,7 +254,11 @@ impl OneTimeController {
         });
     }
 
-    pub(in crate::missions) fn poll(&mut self, backend: &Backend) -> (bool, PollEffect) {
+    pub(in crate::missions) fn poll(
+        &mut self,
+        backend: &Backend,
+        wake: &Wake,
+    ) -> (bool, PollEffect) {
         let mut changed = false;
         if let Some(Mode::Create(draft)) = &mut self.mode
             && let Some(calendar) = draft.calendar.as_mut()
@@ -274,21 +278,40 @@ impl OneTimeController {
                     if let Ok(prefs) = result {
                         self.prefs = prefs;
                         self.prefs_loaded = true;
+                        self.prefs_stale = false;
                         match &mut self.mode {
-                            Some(Mode::Create(d)) => {
-                                if !d.profiles_custom && self.prefs.defaults_valid {
-                                    d.profiles = mission_defaults_for(
-                                        &self.prefs.defaults,
-                                        d.template,
-                                        true,
-                                    );
-                                }
-                            }
+                            Some(Mode::Create(d)) => d.sync_resolved(&self.prefs),
+                            Some(Mode::Edit(d)) => d.form.sync_resolved(&self.prefs),
                             Some(Mode::Delete(d)) if !d.attempted => {
                                 d.delete_managed_sessions = self.prefs.delete_managed_sessions;
                             }
                             _ => {}
                         }
+                    }
+                }
+                Event::LiveCoordinatorLoaded {
+                    session_serial,
+                    mission_id,
+                    result,
+                } => {
+                    if session_serial != self.session_serial {
+                        continue;
+                    }
+                    self.session_cancel = None;
+                    if let Some(Mode::Edit(draft)) = &mut self.mode
+                        && draft.mission_id == mission_id
+                    {
+                        match result {
+                            Ok(selection) => {
+                                draft.live_coordinator = Some(selection);
+                                draft.live_coordinator_loaded = true;
+                            }
+                            Err(()) => {
+                                draft.live_coordinator = None;
+                                draft.live_coordinator_loaded = false;
+                            }
+                        }
+                        changed = true;
                     }
                 }
                 Event::CatalogLoaded(signal, result) => {
@@ -365,6 +388,7 @@ impl OneTimeController {
                                 Some(Mode::Create(draft)) => draft.parent_id,
                                 _ => None,
                             };
+                            self.prefs_stale = true;
                             self.error = None;
                             effect = PollEffect::Created {
                                 id: created.id,
@@ -404,6 +428,7 @@ impl OneTimeController {
                                     .and_then(|draft| draft.parent_id.clone()),
                             };
                             self.held_creation = None;
+                            self.prefs_stale = true;
                             self.error = None;
                             effect = PollEffect::Created {
                                 id: created.id,
@@ -440,6 +465,7 @@ impl OneTimeController {
                     match outcome {
                         UpdateMissionOutcome::Saved { .. } => {
                             self.mode = None;
+                            self.prefs_stale = true;
                             self.error = None;
                             effect = PollEffect::Updated;
                         }
@@ -449,6 +475,34 @@ impl OneTimeController {
                             }
                             self.error = Some("missions.control.mutation.conflict");
                             effect = PollEffect::RefreshDirectory;
+                        }
+                        UpdateMissionOutcome::ProfilesStale => {
+                            if let Some(Mode::Edit(draft)) = &mut self.mode {
+                                draft.form.last_payload = None;
+                                if let Ok(fresh) = request_id() {
+                                    draft.form.request_id = fresh;
+                                }
+                            }
+                            self.load_prefs(backend, &Reads::default(), wake);
+                            self.error = Some("missions.control.profiles.staleDefaults");
+                        }
+                        UpdateMissionOutcome::SessionSelectionStale => {
+                            let target = match &mut self.mode {
+                                Some(Mode::Edit(draft)) => {
+                                    draft.form.last_payload = None;
+                                    if let Ok(fresh) = request_id() {
+                                        draft.form.request_id = fresh;
+                                    }
+                                    (!draft.coordinator.is_empty()).then(|| {
+                                        (draft.mission_id.clone(), draft.coordinator.clone())
+                                    })
+                                }
+                                _ => None,
+                            };
+                            if let Some((mid, sid)) = target {
+                                self.load_edit_coordinator(backend, wake, &mid, &sid);
+                            }
+                            self.error = Some("missions.control.profiles.staleSession");
                         }
                         UpdateMissionOutcome::RequestConflict => {
                             self.error = Some("missions.control.mutation.requestConflict");

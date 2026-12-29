@@ -230,8 +230,13 @@ impl Panel {
         if let Some(one_time::Mode::Edit(draft)) = &mut self.one_time.mode
             && draft.mission_id == id
         {
-            draft.populate(snap_root);
+            draft.populate(snap_root, &self.one_time.prefs);
             self.calendars.feedback = None;
+            if draft.coordinator_dedicated && !draft.coordinator.is_empty() {
+                let coordinator = draft.coordinator.clone();
+                self.one_time
+                    .load_edit_coordinator(&self.backend, &self.wake, id, &coordinator);
+            }
         }
         (self.wake)();
     }
@@ -251,7 +256,7 @@ impl Panel {
             && let Some(snap) = self.detail.snapshot.as_ref()
             && revision.is_some_and(|rev| rev > draft.expected_revision)
         {
-            draft.populate(&snap.header.root);
+            draft.populate(&snap.header.root, &self.one_time.prefs);
         }
         let project = self.project.as_deref().or_else(|| {
             self.detail
@@ -262,7 +267,27 @@ impl Panel {
         });
         self.one_time
             .retry_edit_bodies(&self.backend, &self.reads, &self.wake, project, revision);
+        if let Some(one_time::Mode::Edit(draft)) = &self.one_time.mode
+            && draft.mission_id == mission_id
+            && draft.coordinator_dedicated
+            && !draft.coordinator.is_empty()
+        {
+            let coordinator = draft.coordinator.clone();
+            self.one_time.load_edit_coordinator(
+                &self.backend,
+                &self.wake,
+                &mission_id,
+                &coordinator,
+            );
+        }
         (self.wake)();
+    }
+
+    pub(crate) fn sync_live_prefs(
+        &mut self,
+        prefs: &codenomad_client::missions::MissionPreferencesSnapshot,
+    ) {
+        self.one_time.sync_live_prefs(prefs);
     }
 
     pub(in crate::missions) fn open_delete_mission(&mut self, id: &str) {

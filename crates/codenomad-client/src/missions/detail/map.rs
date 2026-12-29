@@ -45,6 +45,12 @@ struct Mission {
     template: Option<Value>,
     profiles: Option<Value>,
     #[serde(default)]
+    profile_choices: Option<Value>,
+    #[serde(default)]
+    coordinator_dedicated: bool,
+    #[serde(default)]
+    coordinator_sync_pending: bool,
+    #[serde(default)]
     schedules: Vec<Value>,
     launch: Option<CalendarLaunch>,
     control: Option<Value>,
@@ -138,6 +144,10 @@ fn decode(answer: Answer, project: &str, id: &str) -> Result<MissionMap> {
         .iter()
         .filter_map(|step| step.updated_at)
         .fold(mission.updated_at, |through, at| through.max(at as f64));
+    let has_recorded_session = mission
+        .session_id
+        .as_deref()
+        .is_some_and(|session| !session.is_empty());
     let coordinator = coordinator(mission.session_id.clone(), id);
     let (tasks, reports) = steps(mission.plan, &coordinator)?;
     let (status, run_state) = state(
@@ -201,6 +211,10 @@ fn decode(answer: Answer, project: &str, id: &str) -> Result<MissionMap> {
         task_mode: Some(TaskMode::Native),
         bodies: bodies(mission.texts),
         profiles: mission.profiles,
+        profile_choices: mission.profile_choices,
+        coordinator_dedicated: mission.coordinator_dedicated,
+        coordinator_sync_pending: mission.coordinator_sync_pending,
+        has_recorded_session,
         autonomy,
         edit,
     };

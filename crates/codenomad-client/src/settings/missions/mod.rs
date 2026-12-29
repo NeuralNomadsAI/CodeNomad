@@ -1,5 +1,7 @@
 //! Mission Preferences HTTP contracts: conditional UI preferences, native profile catalog,
 //! and Location-scoped subagent depth.
+#[cfg(test)]
+mod choice_tests;
 mod choices;
 mod depth;
 mod library;

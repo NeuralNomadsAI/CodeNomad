@@ -2,8 +2,9 @@
 //! Deletion confirms in a floating dialog (`delete_confirmation`).
 mod create_parts;
 mod parent;
+mod profiles;
 pub(crate) use self::create_parts::ModelAccess;
-use self::create_parts::{coordinator_picker, profiles_section};
+use self::create_parts::coordinator_picker;
 use super::{
     briefs::Editor as BriefEditor,
     briefs_view,
@@ -251,9 +252,10 @@ fn form_view<S: 'static>(
     )
     .key("mission-editor-playbook");
 
+    let profiles_header = profiles::header_label(ctrl, draft, edit);
     let profiles_toggle_owner = owner.clone();
     let profiles_toggle = mtheme::reader_disclosure_trigger(
-        t("missions.create.agents"),
+        &profiles_header,
         draft.profiles_open,
         move |state: &mut S, tx| {
             if let Some(panel) = profiles_toggle_owner.get(state).0 {
@@ -337,9 +339,10 @@ fn form_view<S: 'static>(
         .child(profiles_toggle);
 
     if draft.profiles_open {
-        body = body.child(profiles_section(
+        body = body.child(profiles::profiles_section(
             ui,
             draft,
+            edit,
             locked,
             owner.clone(),
             models,

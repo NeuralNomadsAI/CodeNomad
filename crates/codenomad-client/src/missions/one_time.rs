@@ -16,7 +16,10 @@ use super::{
     directory::panel_id,
     lifecycle::{LifecycleTarget, request_id, request_id_valid},
 };
-use crate::{history::Result, settings::missions::MissionProfileDefault};
+use crate::{
+    history::Result,
+    settings::missions::{MissionProfileDefault, ProfileChoices},
+};
 use serde::Serialize;
 use serde_json::Value;
 
@@ -37,6 +40,8 @@ pub struct CreateMissionRequest {
     pub template: Template,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub profiles: Option<Profiles>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub profile_choices: Option<ProfileChoices>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub task_mode: Option<TaskMode>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -133,6 +138,12 @@ pub struct UpdateMissionRequest {
     pub template: Option<Template>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub profiles: Option<Profiles>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub profile_choices: Option<ProfileChoices>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub expected_coordinator: Option<super::ExecutionProfile>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub expected_resolved_coordinator: Option<super::ExecutionProfile>,
     // Omit unchanged links and criteria; explicit null detaches or unschedules.
     #[serde(rename = "parentID", skip_serializing_if = "Option::is_none")]
     pub parent_id: Option<Option<String>>,
@@ -153,6 +164,9 @@ impl UpdateMissionRequest {
             title: None,
             template: None,
             profiles: None,
+            profile_choices: None,
+            expected_coordinator: None,
+            expected_resolved_coordinator: None,
             parent_id: None,
             launch: None,
             schedule_enabled: None,
@@ -204,6 +218,8 @@ pub enum UpdateMissionOutcome {
     Saved { revision: u64 },
     Conflict,
     RequestConflict,
+    ProfilesStale,
+    SessionSelectionStale,
     Forbidden,
     AuthExpired,
     Failed,

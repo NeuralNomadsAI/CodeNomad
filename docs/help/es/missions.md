@@ -70,10 +70,10 @@ A las tareas se les dice que no hagan commit ni push, no abran pull requests ni 
 
 ### Elegir agentes y modelos {#agents-models}
 
-Abre **Agentes y modelos** para ajustar el **Agente**, el **Modelo** y el nivel de **Razonamiento** de cada función.
+Abre **Agentes y modelos** para ajustar el **Agente**, el **Modelo** y el nivel de **Razonamiento** de cada función. Su encabezado muestra la selección activa y, al editar, `actual → siguiente` cuando guardar la actualizará.
 
-- Fija tus valores predeterminados en **Configuración → Misiones**, para **Global** o para un guion. En un guion, cada campo queda en **Heredar** hasta que lo cambies. Se aplican a las Misiones nuevas.
-- La elección del coordinador se aplica cuando se crea su conversación. Para cambiarla después, usa los selectores de esa conversación.
+- Fija tus valores predeterminados en **Configuración → Misiones**, para **Global** o para un guion. Los campos en **Heredar** siguen al guion y luego a **Global**; elige **Fijar elecciones** para copiar los valores resueltos en esta Misión.
+- Al guardar una Misión editada se actualizan las próximas tareas y, si el coordinador usa una conversación propia dedicada, esa conversación se actualiza en inactividad. Una conversación compartida conserva su selección.
 - **Comparar dos modelos** necesita dos modelos distintos, y **Modelo A** y **Modelo B** no heredan el modelo global. El juez a ciegas usa el modelo del coordinador, salvo que elijas otro.
 
 ### Guardar una configuración {#saved-briefs}

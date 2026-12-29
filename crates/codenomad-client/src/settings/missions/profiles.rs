@@ -13,6 +13,18 @@ fn resolve_choice_field<T: Clone>(own: &FieldChoice<T>, global: Option<&T>) -> O
     }
 }
 
+fn resolve_three_tier<T: Clone>(
+    own: &FieldChoice<T>,
+    scen: &FieldChoice<T>,
+    global: Option<&T>,
+) -> Option<T> {
+    match own {
+        FieldChoice::Value(value) => Some(value.clone()),
+        FieldChoice::Default => None,
+        FieldChoice::Inherit => resolve_choice_field(scen, global),
+    }
+}
+
 fn build_execution(
     agent: Option<String>,
     model: Option<MissionModelId>,
@@ -33,6 +45,25 @@ pub fn mission_defaults_for(
     template: MissionTemplate,
     exceptions: bool,
 ) -> Option<MissionProfiles> {
+    let empty = ProfileChoices::default();
+    resolve_with_scope(defaults, template, exceptions, &empty)
+}
+
+/// Resolves `Mission -> Scenario -> Global` field by field, matching `codenomad_missions::resolve_profiles`.
+pub fn resolve_mission_choices(
+    defaults: &[MissionProfileDefault],
+    template: MissionTemplate,
+    choices: &ProfileChoices,
+) -> Option<MissionProfiles> {
+    resolve_with_scope(defaults, template, true, choices)
+}
+
+fn resolve_with_scope(
+    defaults: &[MissionProfileDefault],
+    template: MissionTemplate,
+    exceptions: bool,
+    choices: &ProfileChoices,
+) -> Option<MissionProfiles> {
     let empty = ExecutionChoice::default();
     let base = defaults
         .iter()
@@ -52,9 +83,21 @@ pub fn mission_defaults_for(
         .unwrap_or(&empty);
     let scen_coord = specific.map(|p| &p.coordinator).unwrap_or(&empty);
     let coordinator = build_execution(
-        resolve_choice_field(&scen_coord.agent, global_coord.agent.as_value()),
-        resolve_choice_field(&scen_coord.model, global_coord.model.as_value()),
-        resolve_choice_field(&scen_coord.variant, global_coord.variant.as_value()),
+        resolve_three_tier(
+            &choices.coordinator.agent,
+            &scen_coord.agent,
+            global_coord.agent.as_value(),
+        ),
+        resolve_three_tier(
+            &choices.coordinator.model,
+            &scen_coord.model,
+            global_coord.model.as_value(),
+        ),
+        resolve_three_tier(
+            &choices.coordinator.variant,
+            &scen_coord.variant,
+            global_coord.variant.as_value(),
+        ),
     );
     let coord_model_id = coordinator.as_ref().and_then(|e| {
         e.model.as_ref().map(|m| MissionModelId {
@@ -67,25 +110,26 @@ pub fn mission_defaults_for(
         .and_then(|e| e.model.as_ref()?.variant.as_ref());
     let mut roles = BTreeMap::new();
     for &role in template.roles() {
+        let own = choices.roles.get(role).unwrap_or(&empty);
         let scen = specific.and_then(|p| p.roles.get(role)).unwrap_or(&empty);
-        let agent = resolve_choice_field(&scen.agent, global_task.agent.as_value());
+        let agent = resolve_three_tier(&own.agent, &scen.agent, global_task.agent.as_value());
         let (model, variant) =
             if template == MissionTemplate::Compare && matches!(role, "model-a" | "model-b") {
-                // Compare arms never inherit Global's model.
+                // Compare arms inherit their playbook override if set, never Global's model.
                 (
-                    resolve_choice_field(&scen.model, None),
-                    resolve_choice_field(&scen.variant, global_task.variant.as_value()),
+                    resolve_three_tier(&own.model, &scen.model, None),
+                    resolve_three_tier(&own.variant, &scen.variant, global_task.variant.as_value()),
                 )
             } else if template == MissionTemplate::Compare && role == "comparator" {
                 // Blind judge falls back to the coordinator's model and variant.
                 (
-                    resolve_choice_field(&scen.model, coord_model_id.as_ref()),
-                    resolve_choice_field(&scen.variant, coord_variant),
+                    resolve_three_tier(&own.model, &scen.model, coord_model_id.as_ref()),
+                    resolve_three_tier(&own.variant, &scen.variant, coord_variant),
                 )
             } else {
                 (
-                    resolve_choice_field(&scen.model, global_task.model.as_value()),
-                    resolve_choice_field(&scen.variant, global_task.variant.as_value()),
+                    resolve_three_tier(&own.model, &scen.model, global_task.model.as_value()),
+                    resolve_three_tier(&own.variant, &scen.variant, global_task.variant.as_value()),
                 )
             };
         if let Some(execution) = build_execution(agent, model, variant) {
@@ -94,6 +138,104 @@ pub fn mission_defaults_for(
     }
     let result = MissionProfiles { coordinator, roles };
     result.has_any().then_some(result)
+}
+
+/// Returns the variant `role` inherits in a Mission form when its own `variant` is `Inherit`.
+pub fn inherited_variant_for_mission(
+    defaults: &[MissionProfileDefault],
+    template: MissionTemplate,
+    choices: &ProfileChoices,
+    role: &str,
+) -> Option<String> {
+    let empty = ExecutionChoice::default();
+    let base = defaults
+        .iter()
+        .find(|item| item.template == MissionDefaultScope::All)
+        .map(|item| &item.profiles);
+    let specific = defaults
+        .iter()
+        .find(|item| item.template == MissionDefaultScope::Template(template))
+        .map(|item| &item.profiles);
+    let global_coord = base.map(|p| &p.coordinator).unwrap_or(&empty);
+    let global_task = base
+        .and_then(|p| p.roles.get("specialist"))
+        .unwrap_or(&empty);
+    let scen_coord = specific.map(|p| &p.coordinator).unwrap_or(&empty);
+    if role == "coordinator" {
+        return resolve_choice_field(&scen_coord.variant, global_coord.variant.as_value());
+    }
+    if template == MissionTemplate::Compare && role == "comparator" {
+        resolve_three_tier(
+            &choices.coordinator.model,
+            &scen_coord.model,
+            global_coord.model.as_value(),
+        )?;
+        return resolve_three_tier(
+            &choices.coordinator.variant,
+            &scen_coord.variant,
+            global_coord.variant.as_value(),
+        );
+    }
+    let scen = specific.and_then(|p| p.roles.get(role)).unwrap_or(&empty);
+    resolve_choice_field(&scen.variant, global_task.variant.as_value())
+}
+
+/// Replaces every `Inherit` field with its sanitized resolved value, or `Default` when empty.
+pub fn freeze_mission_choices(
+    defaults: &[MissionProfileDefault],
+    template: MissionTemplate,
+    choices: &ProfileChoices,
+    models: &[ProfileModel],
+) -> ProfileChoices {
+    let resolved = resolve_mission_choices(defaults, template, choices)
+        .map(|profiles| sanitize_profiles_with_catalog(profiles, models));
+    let freeze_role = |own: &ExecutionChoice, exec: Option<&MissionExecution>| {
+        let agent = match &own.agent {
+            FieldChoice::Inherit => exec
+                .and_then(|e| e.agent.clone())
+                .map_or(FieldChoice::Default, FieldChoice::Value),
+            other => other.clone(),
+        };
+        let model = match &own.model {
+            FieldChoice::Inherit => {
+                exec.and_then(|e| e.model.as_ref())
+                    .map_or(FieldChoice::Default, |m| {
+                        FieldChoice::Value(MissionModelId {
+                            provider_id: m.provider_id.clone(),
+                            id: m.id.clone(),
+                        })
+                    })
+            }
+            other => other.clone(),
+        };
+        let variant = match &own.variant {
+            FieldChoice::Inherit => exec
+                .and_then(|e| e.model.as_ref()?.variant.clone())
+                .map_or(FieldChoice::Default, FieldChoice::Value),
+            other => other.clone(),
+        };
+        ExecutionChoice {
+            agent,
+            model,
+            variant,
+        }
+    };
+    let coordinator = freeze_role(
+        &choices.coordinator,
+        resolved.as_ref().and_then(|p| p.coordinator.as_ref()),
+    );
+    let empty = ExecutionChoice::default();
+    let mut roles = BTreeMap::new();
+    for &role in template.roles() {
+        roles.insert(
+            role.to_owned(),
+            freeze_role(
+                choices.roles.get(role).unwrap_or(&empty),
+                resolved.as_ref().and_then(|p| p.roles.get(role)),
+            ),
+        );
+    }
+    ProfileChoices { coordinator, roles }
 }
 
 /// Returns the variant `role` inherits when its own `variant` field is `FieldChoice::Inherit`.

@@ -92,6 +92,7 @@ pub(in crate::workspace::state) fn poll_missions(
     }
     let brief_host = crate::settings::bound_backend(s);
     let confirm_delete = crate::settings::confirm_mission_delete(s);
+    let mission_prefs = crate::settings::mission_preferences_snapshot(s);
     for (index, entry) in ui.entries.iter_mut().enumerate() {
         if index != ui.active {
             if let Some(panel) = &mut entry.missions {
@@ -148,6 +149,13 @@ pub(in crate::workspace::state) fn poll_missions(
         if let Some(panel) = &mut entry.missions {
             panel.bind_brief_host(brief_host.as_ref());
             panel.confirm_delete = confirm_delete;
+            if let Some(prefs) = mission_prefs.as_ref()
+                && brief_host
+                    .as_ref()
+                    .is_some_and(|host| host.base == panel.backend.base)
+            {
+                panel.sync_live_prefs(prefs);
+            }
             changed |= panel.sync_task_seen(&mut shared_task_seen, &mut task_seen_changes);
             if replaced {
                 panel.suspend();
