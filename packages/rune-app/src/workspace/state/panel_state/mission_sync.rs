@@ -149,12 +149,8 @@ pub(in crate::workspace::state) fn poll_missions(
         if let Some(panel) = &mut entry.missions {
             panel.bind_brief_host(brief_host.as_ref());
             panel.confirm_delete = confirm_delete;
-            if let Some(prefs) = mission_prefs.as_ref()
-                && brief_host
-                    .as_ref()
-                    .is_some_and(|host| host.base == panel.backend.base)
-            {
-                panel.sync_live_prefs(prefs);
+            if let Some(prefs) = mission_prefs.as_ref() {
+                panel.sync_live_prefs(brief_host.as_ref(), prefs);
             }
             changed |= panel.sync_task_seen(&mut shared_task_seen, &mut task_seen_changes);
             if replaced {

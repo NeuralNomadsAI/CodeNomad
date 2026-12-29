@@ -8,9 +8,9 @@ use codenomad_client::{
     },
     settings::missions::{
         ExecutionChoice, FieldChoice, MissionBrief, MissionExecution, MissionModelId,
-        MissionModelRef, MissionProfiles, ProfileChoices, ProfileModel, UserMissionModel,
-        freeze_mission_choices, inherited_variant_for_mission, profile_choices_from_legacy,
-        resolve_mission_choices, set_profile_choice_role,
+        MissionProfiles, ProfileChoices, ProfileModel, UserMissionModel, freeze_mission_choices,
+        inherited_variant_for_mission, profile_choices_from_legacy, resolve_mission_choices,
+        set_profile_choice_role,
     },
 };
 use rune::edit::TextEdit;
@@ -378,7 +378,7 @@ impl CreateDraft {
     pub(in crate::missions) fn set_role_model(
         &mut self,
         role: &str,
-        model: Option<MissionModelRef>,
+        model: Option<codenomad_client::settings::missions::MissionModelRef>,
     ) {
         let prefs = MissionPreferencesSnapshot::default();
         match model {

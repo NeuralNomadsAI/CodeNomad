@@ -285,9 +285,12 @@ impl Panel {
 
     pub(crate) fn sync_live_prefs(
         &mut self,
+        host: Option<&codenomad_client::backend::Backend>,
         prefs: &codenomad_client::missions::MissionPreferencesSnapshot,
     ) {
-        self.one_time.sync_live_prefs(prefs);
+        if host.is_some_and(|h| h.base == self.backend.base) {
+            self.one_time.sync_live_prefs(prefs);
+        }
     }
 
     pub(in crate::missions) fn open_delete_mission(&mut self, id: &str) {
