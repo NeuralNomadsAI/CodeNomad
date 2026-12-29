@@ -148,22 +148,8 @@ pub(super) fn all_tools() -> Value {
             "trigger": { "type": "object", "description": "{type:\"cron\",cron:\"0 4 * * *\",tz:\"Europe/Paris\"} | {type:\"every\",every:\"2 hours\"} | {type:\"at\",at:\"2027-01-31T09:00\",tz} once" },
             "conditions": { "type": "array", "items": { "type": "object" }, "description": "Run when any changed since last check: {kind:\"files-changed\",paths} | {kind:\"branch-commits\",ref} | {kind:\"remote-branch-commits\",provider,host,repository,ref} | {kind:\"repository-activity\",provider,host,repository,event:issue-created|pull-request-opened|pull-request-merged or activity:issues|pull-requests|releases|all,author} | {kind:\"github-issue\"|\"github-pull-request\"|\"github-security-alert\"|\"github-notification\",repository}; provider: github|gitlab|gitea" }
         } },
-        "description": "Replaces whole schedule"
+        "description": "Schedule rules"
     });
-    let fields = json!({
-        "title": text("Short title"),
-        "objective": text("Self-contained goal (coordinator does not see this chat)"),
-        "notes": text("Constraints/preferences"),
-        "playbook": { "type": "string", "enum": playbook, "description": "Playbook ID" },
-        "profiles": profiles,
-        "calendar": calendar,
-        "parent": text("Parent Mission ID (empty = none)"),
-    });
-    let with = |more: Value| {
-        let mut fields = fields.clone();
-        fields.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
-        fields
-    };
     let own = [
         json!({
             "name": "list",
@@ -176,19 +162,33 @@ pub(super) fn all_tools() -> Value {
         json!({
             "name": "create",
             "description": "Create an autonomous Mission when requested (starts now unless scheduled). For a sub-part, plan a playbook step instead.",
-            "inputSchema": { "type": "object", "required": ["title", "objective"], "properties": with(json!({
+            "inputSchema": { "type": "object", "required": ["title", "objective"], "properties": {
+                "title": text("Short title"),
+                "objective": text("Self-contained goal (coordinator does not see this chat)"),
+                "notes": text("Constraints/preferences"),
+                "playbook": { "type": "string", "enum": playbook.clone(), "description": "Playbook ID" },
+                "profiles": profiles,
+                "calendar": calendar,
+                "parent": text("Parent Mission ID (empty = none)"),
                 "start": { "type": "boolean", "description": "Start now" },
                 "here": { "type": "boolean", "description": "Coordinate in this chat" }
-            })) }
+            } }
         }),
         json!({
             "name": "update",
             "description": "Patch given fields of a Mission.",
-            "inputSchema": { "type": "object", "required": ["mission", "revision"], "properties": with(json!({
+            "inputSchema": { "type": "object", "required": ["mission", "revision"], "properties": {
                 "mission": text("Mission ID"),
                 "revision": { "type": "integer", "description": "Read revision (refused if stale)" },
+                "title": { "type": "string" },
+                "objective": { "type": "string" },
+                "notes": { "type": "string" },
+                "playbook": { "type": "string", "enum": playbook },
+                "profiles": { "type": "object", "description": "Same shape as create.profiles" },
+                "calendar": { "type": "array", "items": { "type": "object" }, "description": "Replaces whole schedule (same rule shape as create.calendar)" },
+                "parent": text("Parent Mission ID (empty clears)"),
                 "calendar_enabled": { "type": "boolean", "description": "Pause/resume calendar" }
-            })) }
+            } }
         }),
         json!({
             "name": "control",
