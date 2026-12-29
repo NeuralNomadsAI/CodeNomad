@@ -2,7 +2,6 @@
 //! ignores a value that did not change.
 use std::{
     collections::{HashMap, HashSet, VecDeque},
-    hash::{DefaultHasher, Hash as _, Hasher as _},
     sync::{
         Arc, LazyLock, Mutex, MutexGuard, Weak,
         atomic::{AtomicU64, Ordering::Relaxed},
@@ -46,8 +45,8 @@ pub(crate) static GUIDE: LazyLock<Guide> = LazyLock::new(|| {
 struct Held {
     /// The count of outside changes it was last written under.
     seen: u64,
-    /// The memory titles: `None` when unknown, `Some(None)` once removed.
-    memory: Option<Option<u64>>,
+    /// Whether this server holds `codenomad.memory` written (`Some(true)`) or removed (`Some(false)`).
+    memory: Option<bool>,
     /// Never forgotten with the memory entry: OpenCode would give the guide again to a user who removed it.
     guide: bool,
 }
@@ -114,7 +113,8 @@ impl Written {
         slots.sessions.entry(session.to_owned()).or_default().clone()
     }
 
-    /// A setting changed what the entries hold.
+    #[cfg(test)]
+    /// Forget what each conversation holds.
     pub fn invalidate(&self) {
         self.lock().sessions.values().for_each(|slot| slot.changed());
     }
@@ -136,15 +136,9 @@ impl Written {
     }
 }
 
-fn digest(value: &str) -> u64 {
-    let mut hasher = DefaultHasher::new();
-    value.hash(&mut hasher);
-    hasher.finish()
-}
-
-/// Before a turn: writes into `session` what it does not hold already of the memory titles, removed while memory is
-/// disabled, and of the preview's guide while a preview can be driven. Advisory, within `BUDGET`. `owns` is asked
-/// right before writing.
+/// Before a turn: writes `codenomad.memory` once per conversation while memory stays enabled, removes it while memory
+/// is disabled, and writes the preview's guide while a preview can be driven. Advisory, within `BUDGET`. `owns` is
+/// asked right before writing.
 ///
 /// The guide is never removed: a removal is the user's wish, and it is not given again.
 pub(crate) async fn sync<F, Check>(app: &App, endpoint: &Arc<Endpoint>, session: &str, memory_enabled: bool, owns: F)
@@ -166,14 +160,15 @@ where
             held.seen = changes;
             held.memory = None;
         }
-        let context = if memory_enabled {
+        let need_memory = held.memory != Some(memory_enabled);
+        let context = if memory_enabled && need_memory {
             memory::prepare_with_enabled(app, session, true).await
         } else {
             json!({ "supported": true })
         };
         let value = context["value"].as_str();
-        let wanted = value.map(digest);
-        let rewrite = context["supported"] == true && held.memory != Some(wanted);
+        let wanted = value.is_some();
+        let rewrite = need_memory && context["supported"] == true && held.memory != Some(wanted);
         // Without the entries route, nothing is asked at each turn.
         let give =
             !held.guide && crate::automation::preview_available(app) && memory::capability(app).await == "supported";
@@ -192,7 +187,7 @@ where
                 *remembered = Some(wanted);
             } else if value.is_some() && owns().await && put(app, endpoint, session, key, None).await {
                 // An uncertain put can leave the preceding entry installed: never replay it.
-                *remembered = Some(None);
+                *remembered = Some(false);
             }
         };
         let guide = async {
