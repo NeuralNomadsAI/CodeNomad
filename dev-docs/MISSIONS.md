@@ -10,6 +10,18 @@ Never modify OpenCode for Missions autonomy: use and qualify existing native ser
 - `GET /api/missions/playbooks` gives the Playbook view what the same functions write (`playbook::playbooks`), with placeholders for what belongs to one Mission. `GET /api/missions/v3/playbooks` gives the summaries.
 - Every Mission coordinator conversation, sub-Missions included, is a root OpenCode session: a child session would count as a subagent and, at OpenCode's default depth, could not delegate. The tree lives in the documents (`parentID`).
 
+### Which profile does Save apply?
+
+The [form](../packages/rune-app/src/missions/one_time/drafts.rs) resolves **Agent**, **Model** and **Thinking** separately. **Inherit** omits the field from `profileChoices`. The [resolver](../crates/codenomad-client/src/settings/missions/profiles.rs) checks the Mission, then the playbook, then **Global** (**Coordinator** or **Tasks**). In the Mission's **Thinking** picker, **Default** writes `null` and stops that lookup.
+
+**Freeze choices** fills only inherited fields. It copies each resolved value, using `null` for an empty field or an inherited thinking level the cataloged model lacks.
+
+In **Compare two models**, the model lookup for A and B stops at the playbook. Their agent and thinking level can come from **Tasks** (`specialist`). After the playbook, the judge takes its model and thinking level from the coordinator and its agent from **Tasks**. Keep the [engine's resolution](../crates/codenomad-missions/src/choices.rs) in step with the form.
+
+Changing **Global** or playbook defaults leaves the [saved profiles](MISSIONS_ENGINE.md#for-the-application) in place. On edit, [Agents and models](../packages/rune-app/src/missions/one_time_view/profiles.rs) compares those profiles with the draft once the defaults load. For a dedicated coordinator it uses the live conversation selection once available.
+
+An edit that sends `profileChoices` can get either of two coordinator conflicts. The [panel](../packages/rune-app/src/missions/one_time/poll.rs) reloads preferences for `profiles-stale` and the conversation for `session-selection-stale`. It keeps the draft and prepares a fresh request ID for the next Save. In the [conflict test](../packages/rune-app/src/missions/one_time/tests/profiles_inherit.rs), poll the panel after each 409 to start that read.
+
 ## Server routes
 `packages/server-rs/src/missions/` validates workspace ownership, physical host identity, and display fences (`v3_rpc.rs`) before asking the engine (`engine/rpc.rs`):
 - `GET /api/missions/v3/playbooks`
