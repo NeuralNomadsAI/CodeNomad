@@ -71,6 +71,8 @@ pub(super) struct Reading {
     pub(super) playing: Option<PlaybackHandle>,
     /// The last message some of which was heard.
     heard: Option<String>,
+    /// Playback was paused in the middle of `current` and resumes from `sent`.
+    pub(super) paused: bool,
 }
 
 impl Source {
@@ -238,15 +240,20 @@ impl Reading {
                 || self.next.is_some())
     }
 
-    /// Silences the live stream at once. The piece being heard starts again at the next
-    /// [`Self::advance`] that is not held.
+    /// Silences the live stream at once. The piece being heard resumes from where playback paused
+    /// at the next [`Self::advance`] that is not held.
     pub(super) fn pause(&mut self, audio: &LiveAudioHandle) {
         self.retire();
         audio.flush_playback();
-        self.ends = None;
+        let unplayed = self.ends.take().map_or(Duration::ZERO, |ends| {
+            ends.saturating_duration_since(Instant::now())
+        });
+        let unplayed_bytes =
+            ((unplayed.as_micros() * u128::from(2 * OUTPUT_RATE) / 1_000_000) as usize) & !1;
         if let Some(piece) = &mut self.current {
-            piece.sent = 0;
+            piece.sent = piece.sent.saturating_sub(unplayed_bytes);
         }
+        self.paused = self.current.is_some();
     }
 
     /// Words were said: what is left of the message being heard is not read.
@@ -256,6 +263,9 @@ impl Reading {
         };
         self.queue.retain(|(id, _)| *id != heard);
         self.current.take_if(|piece| piece.message == heard);
+        if self.current.is_none() {
+            self.paused = false;
+        }
         self.next.take_if(|piece| piece.message == heard);
     }
 
@@ -307,9 +317,13 @@ impl Reading {
                 &mut self.next
             }) = Some(piece);
         }
-        let begun = self.playing.is_some() || self.current.as_ref().is_some_and(|p| p.sent > 0);
+        let begun = self.playing.is_some()
+            || (!self.paused && self.current.as_ref().is_some_and(|p| p.sent > 0));
         if hold && !begun {
             return;
+        }
+        if !hold {
+            self.paused = false;
         }
         match audio {
             Some(audio) => self.stream(audio),
