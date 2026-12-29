@@ -39,7 +39,9 @@ the local database (`sessions/history/native/search/`), and `history` with
 - A search gets no answer on: a busy or unknown database, JSON that SQLite
   accepts and `serde_json` refuses, a repeated key, an unpaired surrogate in a
   returned text, an oversized parsed message, a directory Git discovery cannot
-  settle, or Git discovery variables set on the server.
+  settle, or Git discovery overrides on the server. In an [isolated Rust
+  fixture](NATIVE_FIXTURES.md#rust-server-fixtures), ranked search uses the
+  `GIT_CEILING_DIRECTORIES` boundary verified at startup.
 
 ## Agent search tool
 

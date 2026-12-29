@@ -37,8 +37,8 @@ fn common(directory: &Path) -> Result<Option<PathBuf>, ReadError> {
 }
 
 fn read_root(path: &str) -> Result<Root, ReadError> {
-    // The plugin refuses every directory under a ceiling setting.
-    if std::env::var_os("GIT_CEILING_DIRECTORIES").is_some() {
+    // The isolated launcher verifies its ceiling at startup. Strict Git discovery still observes it.
+    if std::env::var_os("GIT_CEILING_DIRECTORIES").is_some() && !crate::bench::isolated_opencode() {
         return Err(DOUBT);
     }
     let identity = |path: &Path| crate::fs_util::directory_identity(path).map_err(|_| DOUBT);

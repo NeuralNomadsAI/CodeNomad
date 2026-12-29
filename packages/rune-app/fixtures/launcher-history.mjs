@@ -16,12 +16,14 @@ export function seedHistory({stores,webTimeline,webMobile,webAndroid,webSearch})
     for(let i=0;i<220;i++)store.append('assistant',`Fixture passage ${i}`)
   }
   if(webMobile)for(let i=0;i<(webAndroid?70:210);i++)store.append('assistant',`Mobile history row ${i}`)
-  if(webSearch){
-    const older=store.append('assistant','Existing older result')
-    older.time.created-=3*60*60*1000
-    older.time.completed=older.time.created
+  // Give the answer room to center and break same-millisecond ranking ties with the prompt.
+  const lead=webSearch&&store.append('assistant','Earlier passage')
+  const prompt=store.append('user','Existing project history')
+  if(lead){
+    const now=prompt.time.created
+    lead.time={created:now-2,completed:now-2}
+    prompt.time={created:now-1,completed:now-1}
   }
-  store.append('user','Existing project history')
   store.append('assistant','Existing answer')
   if(webSearch){
     const tool=store.append('assistant','Technical search fixture')
