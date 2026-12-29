@@ -389,23 +389,14 @@ fn launcher_chat_and_inactive_transcript_do_not_spin_receipt_wakes() {
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn non_assistant_rows_skip_per_message_permission_receipt_reads() {
-    use std::time::Duration;
-    use tokio::{
-        io::{AsyncReadExt, AsyncWriteExt},
-        net::TcpListener,
-        time::timeout,
-    };
+    use crate::files::test_http;
 
     crate::platform::block_on(async {
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let mut backend =
-            Backend::connect(&format!("http://{}", listener.local_addr().unwrap()), "")
-                .await
-                .unwrap();
-        backend.workspace = "workspace".into();
+        let http = test_http::Http::new().await;
+        let mut backend = http.backend.clone();
         backend.session = "ses_fixture".into();
         let mut s = crate::init();
-        let (wake, wake_notify) = crate::files::test_http::wake_signal();
+        let (wake, wake_notify) = test_http::wake_signal();
         s.wake = wake;
         s.phase = crate::Phase::Ready;
         for row in [
@@ -425,35 +416,14 @@ fn non_assistant_rows_skip_per_message_permission_receipt_reads() {
         s.transcript_display.receipts.bind(backend);
 
         let server = tokio::spawn(async move {
+            // The session read can arrive before the first frame draws the assistant.
             let mut urls = Vec::new();
-            while let Ok(Ok((mut socket, _))) =
-                timeout(Duration::from_millis(500), listener.accept()).await
-            {
-                let mut req = Vec::new();
-                while !req.ends_with(b"\r\n\r\n") && req.len() < 4096 {
-                    let Ok(byte) = socket.read_u8().await else {
-                        break;
-                    };
-                    req.push(byte);
-                }
-                let line = String::from_utf8_lossy(&req)
-                    .lines()
-                    .next()
-                    .unwrap_or_default()
-                    .to_owned();
-                urls.push(line);
-                let body = r#"{"receipts":[],"next":null}"#;
-                let _ = socket
-                    .write_all(
-                        format!(
-                            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                            body.len()
-                        )
-                        .as_bytes(),
-                    )
-                    .await;
+            for _ in 0..2 {
+                let request = http.accept().await;
+                urls.push(request.header.lines().next().unwrap().to_owned());
+                request.reply(200, json!({"receipts":[]})).await;
             }
-            urls
+            (http, urls)
         });
 
         let mut rt = Runtime::new(
@@ -464,32 +434,24 @@ fn non_assistant_rows_skip_per_message_permission_receipt_reads() {
         );
         rt.poll = Some(crate::poll);
         rt.frame(0.0);
-        crate::files::test_http::settle_until(
-            &wake_notify,
-            "assistant permission receipts",
-            || {
-                rt.frame(1.0 / 60.0);
-                rt.state
-                    .transcript_display
-                    .receipts
-                    .entries
-                    .get(&Some("msg_asst".into()))
-                    .is_some_and(|entry| !entry.dirty && entry.job.is_none())
-            },
-        )
+        test_http::settle_until(&wake_notify, "assistant permission receipts", || {
+            rt.frame(1.0 / 60.0);
+            let entries = &rt.state.transcript_display.receipts.entries;
+            [None, Some("msg_asst".into())].iter().all(|key| {
+                entries
+                    .get(key)
+                    .is_some_and(|entry| !entry.dirty && entry.job.is_none() && !entry.failed)
+            })
+        })
         .await;
         let entries = &rt.state.transcript_display.receipts.entries;
+        assert_eq!(entries.len(), 2);
+        let (http, urls) = server.await.unwrap();
+        http.quiet().await;
         assert!(
-            entries.contains_key(&Some("msg_asst".into())),
-            "assistant row must request per-message permission receipts"
+            urls.iter().any(|u| u.contains("unanchored=true")),
+            "{urls:?}"
         );
-        for non_asst in ["msg_user", "msg_compaction", "msg_shell"] {
-            assert!(
-                !entries.contains_key(&Some(non_asst.into())),
-                "non-assistant row {non_asst} must not request per-message permission receipts"
-            );
-        }
-        let urls = server.await.unwrap();
         assert!(
             urls.iter().any(|u| u.contains("messageId=msg_asst")),
             "expected assistant messageId fetch, got: {urls:?}"
