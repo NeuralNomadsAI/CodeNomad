@@ -1,7 +1,7 @@
 //! `missions/v3/{mission}/map` read, and what the panel derives from its facts.
 use super::{
-    AssignmentState, AttemptState, Autonomy, EditConfiguration, Header, MapHeader, MissionMap,
-    PlanNote, Report, ReportOutcome, Task, TaskStatus,
+    Autonomy, EditConfiguration, Header, MapHeader, MissionMap, PlanNote, Report, ReportOutcome,
+    Task, TaskStatus,
 };
 use crate::{
     backend::{Backend, read_json_typed_limited},

@@ -1,5 +1,5 @@
 use super::*;
-use crate::missions::{RunState, Status};
+use crate::missions::{AssignmentState, AttemptState, RunState, Status};
 use serde_json::json;
 
 fn step(key: &str, status: &str, changes: Value) -> Value {
