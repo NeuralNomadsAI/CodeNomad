@@ -16,7 +16,7 @@ pub fn definition() -> Value {
 /// The result as JSON, or the words of its error.
 pub async fn call(app: &Shared, session: &str, input: &Value, cancel: CancellationToken) -> Result<String, String> {
     let Some(operation) = operation(input) else {
-        return Err("Invalid memory input. Use list; read with query; save with title, type and text; delete with id and revision. Always supply scope.".to_owned());
+        return Err("Invalid memory input. Use list; read with query or title; save with title, type and text; delete with id and revision. Always supply scope.".to_owned());
     };
     let mutation = matches!(operation["action"].as_str(), Some("save" | "delete"));
     let (task_app, target) = (app.clone(), Target::Session(session.to_owned()));
@@ -31,7 +31,7 @@ pub async fn call(app: &Shared, session: &str, input: &Value, cancel: Cancellati
     Ok(text)
 }
 
-/// The tool takes the content of a save flat.
+/// Adapts tool input: `save` takes content flat, and `read` accepts `title` as an alias for `query`.
 fn operation(input: &Value) -> Option<Value> {
     let mut operation = input.as_object()?.clone();
     match operation.get("action")?.as_str()? {
