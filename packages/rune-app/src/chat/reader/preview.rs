@@ -442,7 +442,6 @@ impl Reader {
         true
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn forget_cached_preview(&mut self) -> bool {
         self.snapshot_scope = None;
         if self.cached_preview {
