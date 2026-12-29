@@ -49,7 +49,14 @@ A 403 with `session_located_elsewhere` on the selected conversation also
 settles a manual reload that got ahead of the event. [Retiring the reader](../packages/rune-app/src/launcher/sessions/lifecycle.rs)
 keeps the [draft and attachments](SESSION_DRAFTS_RECOVERY.md#draft-recovery) with the original tab.
 The [move destination](../crates/codenomad-client/src/stream/catalogue/activity.rs)
-can identify an open tab before its first listing includes the conversation.
+can identify an open tab by its exact folder or a known checkout before the
+conversation appears in its list. A parent folder can contain a separate
+repository. A second tab on the old folder can still list the departed
+conversation. Check [the listed directory](../packages/rune-app/src/workspace/state/session_targets/authorize.rs)
+against the move. When the old reader closes, its connection can need
+verification again. Keep the destination hint in either delivery order;
+the [destination tab](../packages/rune-app/src/workspace/state/idle_markers/poll/owned_dirs.rs)
+can then refresh its worktrees on the verified connection.
 [Open conversation](../packages/rune-app/src/launcher/projects.rs) uses the
 [notification check](../packages/rune-app/src/workspace/state/notification.rs)
 to verify that server, tab and conversation again. A newer navigation wins.

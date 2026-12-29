@@ -171,14 +171,18 @@ pub(in crate::worktrees) async fn resolve_read_placement(app: &App, w: &Workspac
                 FastPlacement::Owned(VerifiedPlacement { folder, ..VerifiedPlacement::with_tree(target_tree) })
             }
             FsGitCheck::SameRepo { .. } => FastPlacement::Indeterminate,
-            // Without Git, a folder of the opened one that holds no repository of its own.
-            FsGitCheck::CleanNonGit
-                if target.starts_with(&opened) && matches!(strict_discover_checkout(&target), Ok(None)) =>
-            {
-                let folder = Some(target.clone());
-                FastPlacement::Owned(VerifiedPlacement { slug: "root".into(), tree: None, any_spelling: false, folder })
-            }
-            FsGitCheck::CleanNonGit => FastPlacement::NotOwned { elsewhere: false },
+            FsGitCheck::CleanNonGit => match strict_discover_checkout(&target) {
+                Ok(None) if target.starts_with(&opened) => {
+                    let folder = Some(target.clone());
+                    FastPlacement::Owned(VerifiedPlacement {
+                        slug: "root".into(),
+                        tree: None,
+                        any_spelling: false,
+                        folder,
+                    })
+                }
+                result => FastPlacement::NotOwned { elsewhere: result.is_ok() },
+            },
             FsGitCheck::NestedForeign | FsGitCheck::ForeignExternal => FastPlacement::NotOwned { elsewhere: true },
             FsGitCheck::Indeterminate => FastPlacement::Indeterminate,
         }

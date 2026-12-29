@@ -27,6 +27,26 @@ use tokio_util::sync::CancellationToken;
 
 const FAST_BUDGET: Duration = Duration::from_millis(500);
 
+#[tokio::test]
+async fn a_nested_repository_proves_departure_from_a_plain_folder_or_after_an_inventory_read() {
+    let _git = crate::git::test_git_serial().await;
+    for git in [false, true] {
+        let h = Harness::new("nested-departure", git, false).await;
+        if git {
+            std::fs::write(h.ws.path.join(".git/extra.cfg"), "[user]\n\tname = Fixture\n").unwrap();
+            git_fixture(&h.ws.path, &["config", "include.path", "extra.cfg"]).await;
+        }
+        let child = h.ws.path.join("child");
+        std::fs::create_dir(&child).unwrap();
+        let location = json!({"directory": child});
+        if !git {
+            assert!(placement_for(&h.app, &h.ws, &location, true).await.is_ok());
+        }
+        git_fixture(&child, &["init", "--quiet"]).await;
+        assert_eq!(placement_for(&h.app, &h.ws, &location, true).await.err(), Some(true));
+    }
+}
+
 fn other_case(path: &std::path::Path) -> String {
     let path = path.to_string_lossy();
     if cfg!(windows) { path.to_uppercase() } else { path.into_owned() }

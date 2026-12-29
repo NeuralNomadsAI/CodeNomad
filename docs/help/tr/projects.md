@@ -18,7 +18,7 @@ Boş sekme açmak için **+** düğmesini seçin veya Ctrl+N'ye basın (macOS'ta
 
 ### Taşınan konuşmayı bulun {#moved-conversation}
 
-Bir ajan konuşmayı başka bir projeye taşırsa o projenin sekmesinde devam etmek için **Konuşmayı aç** seçeneğini kullanın. **Klasör seç** düğmesini görüyorsanız hedef klasörü açıp konuşmayı seçin. Taslağınız ilk sekmede kalır.
+Bir ajan konuşmayı açık bir projeye veya o projenin worktree’lerinden birine taşırsa projenin sekmesinde devam etmek için **Konuşmayı aç** seçeneğini kullanın. **Klasör seç** düğmesini görüyorsanız doğrudan hedef klasörü açıp konuşmayı seçin. Taslağınız ve ekleri ilk sekmede kalır.
 
 ### Depo klonlayın {#clone-repository}
 

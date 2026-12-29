@@ -536,6 +536,12 @@ pub(crate) async fn placement_for(
     if let Some(tree) = owned {
         return Ok(VerifiedPlacement::with_tree(tree));
     }
+    // A Git configuration include can leave the filesystem check undecided.
+    // After a successful inventory miss, only two distinct repositories prove a nested move.
+    if read && path.starts_with(&w.path) && path.starts_with(&app.scope) {
+        let (source, target) = tokio::join!(ownership::common_directory(&w.path), ownership::common_directory(&path));
+        return Err(matches!((source, target), (Some(a), Some(b)) if a != b));
+    }
     // Reads already admitted the folders inside a checkout; writes stay closed to
     // them, and a non-Git folder fails rather than refuses.
     Err(!path.starts_with(&w.path) && crate::worktrees::linked::readable_checkout(&path).await)
