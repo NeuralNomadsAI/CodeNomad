@@ -2177,6 +2177,7 @@
   "sessionList.loadError.retry": "Повторить",
   "sessionList.loading.initial": "Загрузка сессий…",
   "sessionList.loading.more": "Загрузка дополнительных сессий…",
+  "sessionList.moved": "Разговор перенесён в другой проект.",
   "sessionList.reload.error": "Не удалось обновить сессию",
   "sessionList.rename.error": "Не удалось переименовать сессию",
   "sessionList.restore.error": "Восстановление не подтверждено. Обновите список сессий.",

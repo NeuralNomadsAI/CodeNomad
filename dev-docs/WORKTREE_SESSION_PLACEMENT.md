@@ -269,6 +269,16 @@ between two `LocationUnavailable` reads
 `packages/rune-app/src/launcher/sessions/`). An authoritative departure
 clears the affected conversation's display projection and preserves drafts.
 
+The first event after opening an idle conversation can be a move naming
+only its destination. The [placement GET](../packages/server-rs/src/opencode_proxy/prepare.rs)
+by ID alone registers its workspace with the relay on successful admission.
+The [delivery lock](../packages/server-rs/src/events/bridge/delivery.rs)
+orders registration against a move. If the move arrived during the read,
+the proxy repeats the read under its original deadline, including when a
+late refusal would hide a conversation that just returned. Directory probes
+and refused reads leave the recipients unchanged. Compare both orders in
+[the unopened clone fixture](../scripts/test-opencode-location-native.mjs).
+
 For a move with a payload destination directory and no `workspaceID` in
 that Location, the relay sends to owners of the resolved local event location,
 verified destination owners, and remembered recipients. It resolves the event

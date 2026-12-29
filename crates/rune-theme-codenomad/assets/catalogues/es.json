@@ -2177,6 +2177,7 @@
   "sessionList.loadError.retry": "Reintentar",
   "sessionList.loading.initial": "Cargando sesiones…",
   "sessionList.loading.more": "Cargando más sesiones…",
+  "sessionList.moved": "Esta conversación se ha movido a otro proyecto.",
   "sessionList.reload.error": "No se pudo recargar la sesión",
   "sessionList.rename.error": "No se pudo renombrar la sesión",
   "sessionList.restore.error": "Restauración no confirmada. Actualiza la lista de sesiones.",

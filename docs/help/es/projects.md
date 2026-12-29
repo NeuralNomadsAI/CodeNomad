@@ -16,6 +16,10 @@ Para abrir una pestaña vacía, elige **+** o pulsa Ctrl+N (Cmd+N en macOS).
 
 Cuando eliges un servidor en **Explorar**, ves sus carpetas, no las de tu dispositivo. Consulta [Abrir un proyecto remoto en una pestaña](remote-access.md#remote-project-tabs). **Clonar repo Git** y **Pestaña temporal** actúan entonces también en ese servidor.
 
+### Encontrar una conversación trasladada {#moved-conversation}
+
+Si un agente mueve la conversación a otro proyecto, elige **Abrir conversación** para continuar en la pestaña de ese proyecto. Si aparece **Buscar una carpeta**, abre la carpeta de destino y selecciona la conversación. El borrador se queda en la pestaña de origen.
+
 ### Clonar un repositorio {#clone-repository}
 
 Introduce la **URL del repositorio**, comprueba la **Carpeta de destino** que propone CodeNomad y elige **Clonar**.

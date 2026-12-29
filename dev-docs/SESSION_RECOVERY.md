@@ -369,6 +369,17 @@ checkout-bound surfaces, starts a fresh transport and keeps the reading anchor.
 The separate `retry_cold_selection` branch handles a placement change during
 cold prefetch of a different conversation.
 
+A 403 with `session_located_elsewhere` on the selected conversation also
+settles a manual reload that got ahead of the event. [Retiring the reader](../packages/rune-app/src/launcher/sessions/lifecycle.rs)
+keeps the [draft and attachments](#draft-recovery) with the original tab.
+The [move destination](../crates/codenomad-client/src/stream/catalogue/activity.rs)
+can identify an open tab before its first listing includes the conversation.
+[Open conversation](../packages/rune-app/src/launcher/projects.rs) uses the
+[notification check](../packages/rune-app/src/workspace/state/notification.rs)
+to verify that server, tab and conversation again. A newer navigation wins.
+Without an open target, **Browse for a folder** uses the project computer's
+folders. Compare [a reload and an announced move](../packages/rune-app/src/launcher/session_switch_ux_tests/record_after_rebind.rs).
+
 Witnesses:
 [filtering.rs](../crates/codenomad-client/src/stream/hub_tests/filtering.rs),
 [overflow.rs](../crates/codenomad-client/src/stream/hub_tests/overflow.rs),

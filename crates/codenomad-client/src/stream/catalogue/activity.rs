@@ -231,9 +231,14 @@ impl Signals {
             }
             _ => return false,
         };
-        let directory = event["location"]["directory"]
+        let location = if kind == SessionActivityKind::Moved {
+            &data["location"]
+        } else {
+            &event["location"]
+        };
+        let directory = location["directory"]
             .as_str()
-            .filter(|_| event["location"].get("workspaceID").is_none())
+            .filter(|_| location.get("workspaceID").is_none())
             .filter(|dir| crate::server_path::absolute(dir))
             .map(str::to_owned);
         let session = match (session, &kind) {

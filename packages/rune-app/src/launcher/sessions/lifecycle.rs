@@ -291,7 +291,8 @@ pub(in crate::launcher) fn retire_session(s: &mut State, id: &str, recover_draft
     if let Some(l) = s.screen.launcher_mut() {
         l.sessions.retain(|row| row.id != id);
         l.bump_sessions_revision();
-        l.error = Some("rune.open_error");
+        l.error = recover_draft.then_some("rune.open_error");
+        l.moved_session = (!recover_draft).then(|| id.to_owned());
     }
 }
 

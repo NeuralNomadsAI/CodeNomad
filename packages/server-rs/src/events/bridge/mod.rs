@@ -17,9 +17,10 @@ use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
+pub(super) use self::routes::Routes;
 use self::{
     lanes::{Lanes, ROUTING_BYTES},
-    routes::{Routes, lane},
+    routes::lane,
 };
 use super::upstream;
 use crate::{App, Shared, sessions::pruned};
@@ -181,7 +182,8 @@ pub async fn bridge(app: Shared, shutdown: CancellationToken) {
 }
 
 pub async fn bridge_with_boot(app: Shared, shutdown: CancellationToken, eager_opencode: bool) {
-    bridge_inner(app, shutdown, Arc::default(), eager_opencode).await;
+    let routes = app.events.routes.clone();
+    bridge_inner(app, shutdown, routes, eager_opencode).await;
 }
 
 #[cfg(test)]
