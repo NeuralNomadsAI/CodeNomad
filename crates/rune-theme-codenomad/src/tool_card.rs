@@ -54,9 +54,15 @@ fn tool_lines(lines: usize) -> f32 {
     lines as f32 * 1.4 * tokens(dark()).number("font-size-xs").px()
 }
 
-/// Tool call header matching Solid `.tool-call-header`: chevron, tool name, detail, status/duration,
-/// optional pinned actions (e.g. background while running), and right-side actions revealed on hover
-/// or keyboard focus on desktop (always visible on touch).
+pub fn timed_status(label: El, duration: Option<String>) -> El {
+    transcript::duration_row(
+        label.grow(1.0).shrink().min_w(0.0).truncate(),
+        duration,
+        Space::Xs,
+    )
+}
+
+/// The status icon stays in the trigger. Desktop actions cover only the caption and timer.
 #[allow(clippy::too_many_arguments)]
 pub fn tool_header<S: 'static>(
     toggle_key: String,
@@ -64,26 +70,41 @@ pub fn tool_header<S: 'static>(
     tool_type: &str,
     detail: Option<&str>,
     expanded: bool,
+    status_icon: El,
     status: El,
-    pinned_actions: Vec<El>,
     actions: Vec<El>,
     reveal_actions: bool,
+    persistent_actions: bool,
     press: impl Fn(&mut S) + 'static,
 ) -> El {
     let t = tokens(dark());
+    let has_actions = !actions.is_empty();
+    let overlay = has_actions && !persistent_actions;
+    let caption = (!has_actions || overlay).then(|| {
+        let caption = row()
+            .w(transcript::tool_caption_width())
+            .items_center()
+            .child(status.grow(1.0).shrink().min_w(0.0));
+        if overlay {
+            caption
+                .motion(rune::Spring::NONE)
+                .group_opacity(if reveal_actions { 0.0 } else { 1.0 }, 0.0)
+        } else {
+            caption
+        }
+    });
     crate::disclosure::DisclosureHeader::new(expanded)
         .key(toggle_key)
         .min_h(HEADER_BAR_MIN_HEIGHT)
         .py(t.space(Space::Xs).px())
-        .pr(t.space(Space::Sm).px())
         .hover(crate::disclosure::HoverFill::None)
         .chevron(crate::disclosure::transcript_chevron(expanded))
         .child(transcript::part_header_text(tool_type, detail))
-        .child(status)
+        .child(status_icon)
+        .maybe_child(caption)
         .row_pr(t.space(Space::Md).px())
         .row_hover(crate::disclosure::HoverFill::Overlay)
-        .instant_hover(true)
-        .trailing(pinned_actions)
+        .overlay_actions(overlay)
         .hover_actions_keyed(
             actions_key,
             actions,

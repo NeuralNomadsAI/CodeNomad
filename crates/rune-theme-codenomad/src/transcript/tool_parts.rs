@@ -1,8 +1,8 @@
 use super::{
     icons::{CHECK, CHECK_CIRCLE, CIRCLE_ELLIPSIS, LOADER, MINUS_CIRCLE, PAUSE_CIRCLE, X_CIRCLE},
-    typography::header_title_font,
+    typography::{duration_font, header_title_font},
 };
-use crate::{Space, TextRole, layout::dark, shell::icons as shell_icons, tokens};
+use crate::{Space, TextRole, catalogue, layout::dark, shell::icons as shell_icons, tokens};
 use rune::{El, TextStyle, col, icon, row, text};
 
 const STATUS_ICON_SIZE: f32 = 12.0;
@@ -27,22 +27,60 @@ pub enum TodoStatus {
 }
 
 pub fn tool_status(status: ToolStatus, label: &str) -> El {
-    let t = tokens(dark());
-    let (glyph, color) = match status {
-        ToolStatus::Completed => (Some(&CHECK), t.color("status-success")),
-        ToolStatus::Running => (Some(&LOADER), t.color("status-warning")),
-        ToolStatus::Error => (Some(&X_CIRCLE), t.color("status-error")),
-        ToolStatus::Pending => (Some(&shell_icons::HOURGLASS), t.color("text-secondary")),
-        ToolStatus::Unknown => (None, t.color("text-secondary")),
-    };
-    let mut style = t.text(TextRole::Small);
-    style.weight = t.number("font-weight-medium").px();
+    let (glyph, label) = tool_status_parts(status, label);
     row()
         .items_center()
-        .gap(t.space(Space::Xs).px())
-        .role("status")
-        .children(glyph.map(|g| icon(g, STATUS_ICON_SIZE).color(color).a11y_hidden()))
-        .child(text(label).font(style).color(color))
+        .gap(tokens(dark()).space(Space::Xs).px())
+        .child(glyph)
+        .child(label)
+}
+
+fn status_font() -> TextStyle {
+    let t = tokens(dark());
+    t.with_weight(t.text(TextRole::Small), "font-weight-medium")
+}
+
+/// Reserve the widest translated status plus a localized `999m 59s` timer.
+pub(crate) fn tool_caption_width() -> f32 {
+    let locale = catalogue::render_locale(|| "en");
+    let style = status_font();
+    let label = [
+        "toolCall.status.completed",
+        "toolCall.status.running",
+        "toolCall.status.error",
+        "toolCall.status.pending",
+        "toolCall.status.unknown",
+    ]
+    .into_iter()
+    .filter_map(|key| catalogue::message(locale, key))
+    .map(|value| rune::text::advance(value, style))
+    .fold(0.0, f32::max);
+    let unit = |key, count| {
+        let digits = crate::usage::numbers::plain(locale, count, 1);
+        catalogue::format(locale, key, &[("count", &digits)])
+    };
+    let minutes = unit("toolCall.duration.minutes", 999);
+    let seconds = unit("toolCall.duration.seconds", 59);
+    let timer = rune::text::advance(&format!("{minutes} {seconds}"), duration_font());
+    label.ceil() + tokens(dark()).space(Space::Xs).px() + timer.ceil()
+}
+
+pub fn tool_status_parts(status: ToolStatus, label: &str) -> (El, El) {
+    let t = tokens(dark());
+    let (glyph, color) = match status {
+        ToolStatus::Completed => (&CHECK, t.color("status-success")),
+        ToolStatus::Running => (&LOADER, t.color("status-warning")),
+        ToolStatus::Error => (&X_CIRCLE, t.color("status-error")),
+        ToolStatus::Pending => (&shell_icons::HOURGLASS, t.color("text-secondary")),
+        ToolStatus::Unknown => (&CIRCLE_ELLIPSIS, t.color("text-secondary")),
+    };
+    (
+        icon(glyph, STATUS_ICON_SIZE)
+            .color(color)
+            .role("status")
+            .label(label),
+        text(label).font(status_font()).color(color).a11y_hidden(),
+    )
 }
 
 /// Borderless tool container with a single bordered `surface-code` inset body, matching Solid `.tool-call`.

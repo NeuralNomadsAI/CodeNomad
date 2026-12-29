@@ -2,6 +2,52 @@ use super::*;
 use rune::{Env, Runtime};
 
 #[test]
+fn tool_actions_share_the_caption_area_without_moving_the_status_icon() {
+    let mut rt = Runtime::new(
+        0usize,
+        |_, _| {
+            col().w_full().children((0..=3).map(|count| {
+                let (icon, label) =
+                    transcript::tool_status_parts(transcript::ToolStatus::Completed, "Completed");
+                let actions = (0..count)
+                    .map(|i| {
+                        transcript::copy_action("Copy", |s: &mut usize, _| *s += 1)
+                            .key(format!("copy-{count}-{i}"))
+                    })
+                    .collect();
+                tool_header(
+                    format!("toggle-{count}"),
+                    format!("actions-{count}"),
+                    "read",
+                    Some("a long file name that must yield space to the status"),
+                    false,
+                    icon.key(format!("status-{count}")),
+                    timed_status(label, (count > 0).then(|| "12s".into())),
+                    actions,
+                    count > 0,
+                    false,
+                    |_: &mut usize| panic!("action toggled the row"),
+                )
+            }))
+        },
+        (400.0, 200.0),
+        Env::new(false, 1.0),
+    );
+    rt.frame(0.0);
+    let x = rt.find("status-0").unwrap().0;
+    for count in 1..=3 {
+        assert_eq!(rt.find(&format!("status-{count}")).unwrap().0, x);
+    }
+    let (button_x, y) = rt.find("copy-3-2").unwrap();
+    assert_eq!(button_x, rt.find("copy-1-0").unwrap().0);
+    assert!(rt.find("copy-3-0").unwrap().0 > x);
+    rt.pointer_down(button_x, y);
+    rt.pointer_up(button_x, y);
+    rt.frame(0.02);
+    assert_eq!(rt.state, 1);
+}
+
+#[test]
 fn io_section_header_keeps_toggle_and_copy_distinct_and_formats_language() {
     #[derive(Default)]
     struct State {

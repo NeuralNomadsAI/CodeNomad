@@ -14,6 +14,8 @@ Araçlarda ve düşüncelerde de aramak için **Araçları ve düşünceleri dah
 
 Düşünme satırını genişletmek için seçin. Soluk ok, gösterilecek ayrıntı olmadığını belirtir. Gruplanmış satırlarda toplam süre, satırın sonunda ise adım sayısı görünür.
 
+İşaretçiyi araç satırının üzerine getirin veya klavyeyle satıra odaklanın. Durum metni ve süre yerine eylemler görünür. Durum simgesi görünür kalır. Dokunmatik ekranlarda eylemler hemen görünür.
+
 ### Ayrıntılar ve sınırlar {#search-details}
 
 - **Tüm oturum** tam ifadeyi, en yeniden başlayarak bulur. **Sonraki sonuçlar** daha eskileri gösterir.

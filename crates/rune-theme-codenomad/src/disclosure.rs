@@ -341,7 +341,7 @@ pub(crate) struct DisclosureHeader<S: 'static> {
     row_pr: Option<f32>,
     row_fill: Option<Color>,
     row_hover: HoverFill,
-    instant_hover: bool,
+    overlay_actions: bool,
     inline_trailing: Vec<El>,
     trailing: Vec<El>,
     hover_actions: Option<HoverActions>,
@@ -375,7 +375,7 @@ impl<S: 'static> DisclosureHeader<S> {
             row_pr: None,
             row_fill: None,
             row_hover: HoverFill::None,
-            instant_hover: false,
+            overlay_actions: false,
             inline_trailing: Vec::new(),
             trailing: Vec::new(),
             hover_actions: None,
@@ -515,8 +515,8 @@ impl<S: 'static> DisclosureHeader<S> {
         self
     }
 
-    pub(crate) fn instant_hover(mut self, instant: bool) -> Self {
-        self.instant_hover = instant;
+    pub(crate) fn overlay_actions(mut self, overlay: bool) -> Self {
+        self.overlay_actions = overlay;
         self
     }
 
@@ -532,11 +532,8 @@ impl<S: 'static> DisclosureHeader<S> {
         self
     }
 
-    pub(crate) fn maybe_trailing(mut self, item: Option<El>) -> Self {
-        if let Some(item) = item {
-            self.trailing.push(item);
-        }
-        self
+    pub(crate) fn maybe_trailing(self, item: Option<El>) -> Self {
+        self.trailing(item)
     }
 
     pub(crate) fn hover_actions(mut self, items: Vec<El>, reveal: bool) -> Self {
@@ -651,7 +648,7 @@ impl<S: 'static> DisclosureHeader<S> {
         if self.row_hover != HoverFill::None || has_hover_actions {
             bar = bar.hover_group();
         }
-        if self.instant_hover {
+        if self.overlay_actions {
             bar = bar.hover_motion(Anim::INSTANT, Anim::INSTANT);
         }
         bar = self.row_hover.apply(bar, t);
@@ -679,6 +676,9 @@ impl<S: 'static> DisclosureHeader<S> {
                 .motion(Spring::NONE)
                 .group_opacity(rest_opacity, 1.0)
                 .children(actions.items);
+            if self.overlay_actions {
+                group = group.pin(None, Some(0.0), self.row_pr, Some(0.0));
+            }
             if let Some(key) = actions.key {
                 group = group.key(key);
             }

@@ -14,6 +14,8 @@ Activez **Inclure les outils et réflexions** pour les chercher aussi. Un résul
 
 Sélectionnez une ligne de réflexion pour la déplier. Une flèche estompée indique qu’il n’y a aucun détail à afficher. Les lignes groupées affichent la durée totale et, à la fin, le nombre d’étapes.
 
+Survolez une ligne d’outil ou placez-y le focus au clavier pour afficher les actions à la place du texte d’état et de la durée. L’icône d’état reste visible. Sur écran tactile, les actions s’affichent immédiatement.
+
 ### Détails et limites {#search-details}
 
 - **Session entière** trouve la phrase exacte, la plus récente d’abord. **Résultats suivants** montre les plus anciennes.

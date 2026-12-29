@@ -14,6 +14,8 @@ Turn on **Include tools and thinking** to search them too. A result in another c
 
 Select a thinking row to expand it. A dimmed arrow means there are no details to show. Grouped rows show the total duration and end with the step count.
 
+Hover over a tool row or focus it with the keyboard to see its actions in place of the status text and duration. The status icon stays visible. On touchscreens, actions appear immediately.
+
 ### Details and limits {#search-details}
 
 - **Entire session** finds the exact phrase, newest first. **Next results** shows older ones.
