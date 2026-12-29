@@ -446,12 +446,9 @@ pub(super) fn profiles_section<S: 'static>(
 
         let available_variants: &[String] =
             selected_model.map(|m| m.variants.as_slice()).unwrap_or(&[]);
-        let has_variants = !available_variants.is_empty()
-            || matches!(own.variant, FieldChoice::Value(_))
-            || effective_model_ref.is_some_and(|m| m.variant.is_some());
-        if (effective_model_ref.is_some() && has_variants)
-            || matches!(own.variant, FieldChoice::Value(_))
-        {
+        let has_variants = effective_model_ref
+            .is_some_and(|m| !available_variants.is_empty() || m.variant.is_some());
+        if has_variants || matches!(own.variant, FieldChoice::Value(_)) {
             let variant_open =
                 draft.open_picker.as_ref() == Some(&CreatePicker::RoleVariant(role.to_owned()));
             let variant_picker = mission_selectors::thinking_view(
@@ -464,9 +461,7 @@ pub(super) fn profiles_section<S: 'static>(
                     label: &format!("{role_name} · {}", t("missions.control.execution.variant")),
                     fill: true,
                     frame: &ThinkingPickerFrame::MISSION_FORM,
-                    disabled: locked
-                        || (effective_model_ref.is_none()
-                            && !matches!(own.variant, FieldChoice::Value(_))),
+                    disabled: locked,
                     open: variant_open.then_some(&draft.model_picker),
                 },
                 ThinkingChoices {

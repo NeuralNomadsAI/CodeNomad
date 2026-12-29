@@ -368,11 +368,13 @@ impl CreateDraft {
         self.sync_resolved(prefs);
     }
 
+    #[cfg(test)]
     pub(in crate::missions) fn set_role_agent(&mut self, role: &str, agent: Option<String>) {
         let choice = agent.map_or(FieldChoice::Default, FieldChoice::Value);
         self.set_role_agent_choice(role, choice, &MissionPreferencesSnapshot::default());
     }
 
+    #[cfg(test)]
     pub(in crate::missions) fn set_role_model(
         &mut self,
         role: &str,

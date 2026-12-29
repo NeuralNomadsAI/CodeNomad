@@ -72,7 +72,7 @@ pub(super) fn delete_error_key(outcome: DeleteMissionOutcome) -> &'static str {
     }
 }
 
-pub(in crate::missions) fn to_wire_exec(exec: &MissionExecution) -> ExecutionProfile {
+fn to_wire_exec(exec: &MissionExecution) -> ExecutionProfile {
     ExecutionProfile {
         agent: exec.agent.clone(),
         model: exec.model.as_ref().map(|m| ModelRef {
