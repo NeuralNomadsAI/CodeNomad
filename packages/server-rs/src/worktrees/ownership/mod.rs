@@ -1,6 +1,6 @@
 //! Location ownership for `subagent-depth` and `pending-requests`: `WorkspaceManager.getServiceDirectoryForPath` /
 //! `ownsLocation` / `getWorktreeIdentityForPath` through `resolveOwnedWorktree` (non-strict, host
-//! paths). Unlike the exact `worktrees::owns`/`placement` used by every other prototype route, a
+//! paths). Unlike the exact `worktrees::owns`/`placement_verified` used by every other prototype route, a
 //! subfolder of an owned checkout is admitted, including one that does not exist yet:
 //! - the opened folder through any alias is the root;
 //! - a physical target outside the opened folder must share its Git common directory

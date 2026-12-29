@@ -258,6 +258,7 @@ impl Devices {
             && !self.revocation_locked
             && self.doc.devices.iter().any(|d| d.id == id && d.origin.as_deref() == origin && d.live())
     }
+    #[cfg(test)]
     pub(crate) fn is_authorized(&self, id: Uuid, tunnel_active: bool) -> bool {
         if self.disabled_by_admin || self.revocation_locked {
             return false;
