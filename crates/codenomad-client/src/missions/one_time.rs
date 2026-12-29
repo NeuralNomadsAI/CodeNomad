@@ -7,8 +7,8 @@ mod settle;
 mod tests;
 
 pub(crate) use settle::{
-    parse_preferences_snapshot, settle_create, settle_creation_receipt, settle_delete,
-    settle_update,
+    parse_preferences_snapshot, parse_session_selection, settle_create, settle_creation_receipt,
+    settle_delete, settle_update,
 };
 
 use super::{

@@ -94,7 +94,7 @@ pub(in crate::missions) fn from_wire_exec(execution: &ExecutionProfile) -> Missi
     }
 }
 
-pub(super) fn from_wire_profiles(profiles: &Profiles) -> MissionProfiles {
+pub(in crate::missions) fn from_wire_profiles(profiles: &Profiles) -> MissionProfiles {
     MissionProfiles {
         coordinator: profiles.coordinator.as_ref().map(from_wire_exec),
         roles: profiles

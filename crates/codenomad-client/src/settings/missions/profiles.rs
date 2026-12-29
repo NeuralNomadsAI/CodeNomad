@@ -1,7 +1,8 @@
 //! Mission execution-profile inheritance, mutation, and inline summary helpers.
 use super::{
     ExecutionChoice, FieldChoice, MissionDefaultScope, MissionExecution, MissionModelId,
-    MissionModelRef, MissionProfileDefault, MissionProfiles, MissionTemplate, ProfileModel,
+    MissionModelRef, MissionProfileDefault, MissionProfiles, MissionTemplate, ProfileChoices,
+    ProfileModel,
 };
 use std::collections::BTreeMap;
 
