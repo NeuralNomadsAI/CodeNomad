@@ -132,6 +132,7 @@ async fn update(
     if obj.is_empty() {
         return Err(error(Status::BAD_REQUEST, "Empty Mission update payload"));
     }
+    obj.remove("preserveUnchangedProfiles");
     obj.insert("missionID".into(), json!(mission_id));
     let (opened, output) = call_rpc(&app, &wid, "update", body, true).await?;
     if !opened.owns_doc(&output) {

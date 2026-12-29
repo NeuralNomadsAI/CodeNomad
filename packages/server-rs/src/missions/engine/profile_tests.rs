@@ -152,6 +152,13 @@ struct Env {
     file: PathBuf,
 }
 
+async fn listen(router: Router) -> std::net::SocketAddr {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    address
+}
+
 impl Env {
     async fn new(name: &str) -> Self {
         let root = crate::shared::test_dir(name);
@@ -183,10 +190,7 @@ impl Env {
                 ..Default::default()
             }),
         });
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let address = listener.local_addr().unwrap();
-        let router = Router::new().fallback(opencode).with_state(fake.clone());
-        tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        let address = listen(Router::new().fallback(opencode).with_state(fake.clone())).await;
         let native = Native::test_connection(address);
         let endpoint = native.endpoint().unwrap();
         let file = root.join(FILE);
@@ -529,6 +533,43 @@ async fn catalog_validation_strips_unavailable_variant_on_open_and_sync() {
         posts[0],
         (format!("POST /api/session/{session}/model"), json!({ "model": { "providerID": "p", "id": "novar" } }))
     );
+}
+
+#[tokio::test]
+async fn renaming_from_an_older_form_preserves_inheritance_and_pending_sync() {
+    let env = Env::new("missions-profile-rename").await;
+    let mission = env.rpc("create", json!({ "title": "M", "objective": "O", "start": true })).await.unwrap();
+    let id = mission["id"].as_str().unwrap();
+    {
+        let mut store = env.record.lock().unwrap();
+        let pass = store.current_pass(id).unwrap().unwrap().id;
+        store.give_session(&pass, &session_id(&pass)).unwrap();
+    }
+    let address = listen(crate::missions::routes().with_state(env.app.clone())).await;
+    let base = format!("http://{address}/api/workspaces/{}/missions", env.opened.workspace.id);
+    let client = reqwest::Client::builder().no_proxy().timeout(Duration::from_secs(5)).build().unwrap();
+    let profiles = json!({ "coordinator": { "agent": "plan" } });
+    let rule = json!({ "name": "D", "kind": "mission", "trigger": { "type": "cron", "cron": "0 4 * * *" } });
+    let edit = json!({ "title": "Renamed", "template": "custom", "profiles": profiles });
+    let replace = json!({ "profiles": profiles, "profileChoices": null });
+    for (request, keep) in [
+        (client.patch(format!("{base}/{id}")).json(&edit), true),
+        (client.put(format!("{base}/calendars/{id}")).json(&json!({ "configuration": edit })), true),
+        (client.put(format!("{base}/calendars/{id}")).json(&json!({ "configuration": replace })), false),
+        (client.patch(format!("{base}/{id}")).json(&replace), false),
+        (client.patch(format!("{base}/v3/{id}")).json(&edit), false),
+        (client.patch(format!("{base}/{id}")).json(&json!({ "profiles": { "coordinator": {} } })), false),
+        (client.patch(format!("{base}/{id}")).json(&json!({ "profiles": profiles, "template": "debug" })), false),
+    ] {
+        env.rpc("update", json!({ "missionID": id, "profileChoices": profiles, "schedules": [rule] })).await.unwrap();
+        let before = env.record.lock().unwrap().profile_choices(id).unwrap().unwrap();
+        assert!(env.record.lock().unwrap().coordinator_sync(id).unwrap().is_some());
+        let response = request.send().await.unwrap();
+        assert_eq!(response.status(), Status::OK, "{}", response.text().await.unwrap());
+        let store = env.record.lock().unwrap();
+        assert_eq!(store.profile_choices(id).unwrap(), keep.then_some(before));
+        assert_eq!(store.coordinator_sync(id).unwrap().is_some(), keep);
+    }
 }
 
 #[tokio::test]
