@@ -552,7 +552,15 @@ pub(crate) async fn resolve_session_ownership(app: &App, directory: &str) -> Opt
     }
 
     for w in workspaces {
-        if let Some(owned) = resolve(app, &w, directory).await
+        // A background tool link can arrive before the first display read or during discovery.
+        let owner = if !super::inventory::is_http_inventory_warm(app, w.id)
+            && let Ok(owner) = resolve_checked_in(app, &w, directory, false, ResolveMode::RegisteredFirst).await
+        {
+            owner
+        } else {
+            resolve(app, &w, directory).await
+        };
+        if let Some(owned) = owner
             && app.workspace_current(&w)
         {
             return Some((w, owned));

@@ -3,7 +3,7 @@
 use super::Harness;
 use crate::{
     files, git,
-    worktrees::{linked, placement_verified},
+    worktrees::{linked, ownership::resolve_session_ownership, placement_verified},
 };
 use axum::{
     Json, Router,
@@ -111,6 +111,17 @@ async fn registered_fast_path_skips_refresh_and_falls_back_on_unregistered_workt
     let by_slug: files::Input = serde_json::from_value(json!({"worktree": linked_slug})).unwrap();
     assert!(files::list(State(h.app.clone()), Path(ws_id), Query(by_slug)).await.is_ok());
     assert_eq!(refreshes.load(Ordering::SeqCst), 1);
+
+    // The agent tools look up the conversation independently of the visible worktree list.
+    for hidden in [false, true] {
+        linked::invalidate_blocking(&h.app);
+        require_refresh.store(hidden, Ordering::SeqCst);
+        refreshes.store(0, Ordering::SeqCst);
+        let (owner, place) = resolve_session_ownership(&h.app, &linked_str).await.unwrap();
+        assert_eq!(owner.id, h.id);
+        assert_eq!(place.checkout, linked_path);
+        assert_eq!(refreshes.load(Ordering::SeqCst), usize::from(hidden));
+    }
 
     server.abort();
 }
