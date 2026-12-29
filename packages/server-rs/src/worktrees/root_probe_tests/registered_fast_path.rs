@@ -1,5 +1,5 @@
 //! Cold `ReadMode::Registered` fast path and discovery-refresh fallback for
-//! `placement_verified`, `git::repo` (`repo_target`), and `files::list` (`files::resolve::select`).
+//! placement, Git, files and conversation ownership.
 use super::Harness;
 use crate::{
     files, git,
@@ -28,11 +28,14 @@ async fn registered_fast_path_skips_refresh_and_falls_back_on_unregistered_workt
     let linked_str = linked_path.to_string_lossy().into_owned();
     let require_refresh = Arc::new(AtomicBool::new(false));
     let refreshes = Arc::new(AtomicUsize::new(0));
+    let fail_refresh = Arc::new(AtomicBool::new(false));
 
     let router = Router::new().fallback(any({
+        let fail_refresh = fail_refresh.clone();
         let (root, linked_path, require_refresh, refreshes) =
             (root.clone(), linked_path.clone(), require_refresh.clone(), refreshes.clone());
         move |req: Request<Body>| {
+            let fail_refresh = fail_refresh.clone();
             let (root, linked_path, require_refresh, refreshes) =
                 (root.clone(), linked_path.clone(), require_refresh.clone(), refreshes.clone());
             async move {
@@ -44,6 +47,9 @@ async fn registered_fast_path_skips_refresh_and_falls_back_on_unregistered_workt
                     .into_response(),
                     (Method::POST, "/api/worktree/refresh") => {
                         refreshes.fetch_add(1, Ordering::SeqCst);
+                        if fail_refresh.load(Ordering::SeqCst) {
+                            return StatusCode::SERVICE_UNAVAILABLE.into_response();
+                        }
                         StatusCode::NO_CONTENT.into_response()
                     }
                     (Method::GET, "/api/worktree") => {
@@ -113,13 +119,19 @@ async fn registered_fast_path_skips_refresh_and_falls_back_on_unregistered_workt
     assert_eq!(refreshes.load(Ordering::SeqCst), 1);
 
     // The agent tools look up the conversation independently of the visible worktree list.
-    for hidden in [false, true] {
+    for (hidden, fail) in [(false, false), (true, false), (true, true)] {
         linked::invalidate_blocking(&h.app);
         require_refresh.store(hidden, Ordering::SeqCst);
+        fail_refresh.store(fail, Ordering::SeqCst);
         refreshes.store(0, Ordering::SeqCst);
-        let (owner, place) = resolve_session_ownership(&h.app, &linked_str).await.unwrap();
-        assert_eq!(owner.id, h.id);
-        assert_eq!(place.checkout, linked_path);
+        let owner = resolve_session_ownership(&h.app, &linked_str).await;
+        if fail {
+            assert!(owner.is_none());
+        } else {
+            let (workspace, place) = owner.unwrap();
+            assert_eq!(workspace.id, h.id);
+            assert_eq!(place.checkout, linked_path);
+        }
         assert_eq!(refreshes.load(Ordering::SeqCst), usize::from(hidden));
     }
 

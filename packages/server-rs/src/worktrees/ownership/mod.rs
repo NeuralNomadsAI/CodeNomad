@@ -526,6 +526,7 @@ impl HistoryInventory {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ResolveMode {
     Validated,
+    Session,
     RegisteredFirst,
     RegisteredOnly,
 }
@@ -552,15 +553,7 @@ pub(crate) async fn resolve_session_ownership(app: &App, directory: &str) -> Opt
     }
 
     for w in workspaces {
-        // A background tool link can arrive before the first display read or during discovery.
-        let owner = if !super::inventory::is_http_inventory_warm(app, w.id)
-            && let Ok(owner) = resolve_checked_in(app, &w, directory, false, ResolveMode::RegisteredFirst).await
-        {
-            owner
-        } else {
-            resolve(app, &w, directory).await
-        };
-        if let Some(owned) = owner
+        if let Ok(Some(owned)) = resolve_checked_in(app, &w, directory, false, ResolveMode::Session).await
             && app.workspace_current(&w)
         {
             return Some((w, owned));
@@ -665,10 +658,18 @@ async fn resolve_checked_in(
         return Ok(None);
     }
     use super::inventory::{HttpSnapshot, ReadMode, http_read};
-    if matches!(mode, ResolveMode::RegisteredFirst | ResolveMode::RegisteredOnly) {
-        let registered = crate::diagnostics::suppress(http_read(app, w, ReadMode::Registered)).await.map_err(|_| ())?;
-        let registered_only = registered.registered_only;
-        match registered.snapshot {
+    let registration = match mode {
+        ResolveMode::Session if !super::inventory::is_http_inventory_warm(app, w.id) => {
+            HttpSnapshot::registration_probe(app, w).await.map(|snapshot| (snapshot, true))
+        }
+        ResolveMode::RegisteredFirst | ResolveMode::RegisteredOnly => {
+            let hit = crate::diagnostics::suppress(http_read(app, w, ReadMode::Registered)).await.map_err(|_| ())?;
+            Some((hit.snapshot, hit.registered_only))
+        }
+        _ => None,
+    };
+    if let Some((snapshot, registered_only)) = registration {
+        match snapshot {
             HttpSnapshot::Git(catalogue) => {
                 let path = resolved.clone();
                 let owner = super::inventory::inventory_read(move || {

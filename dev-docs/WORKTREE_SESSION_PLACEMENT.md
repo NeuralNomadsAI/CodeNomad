@@ -301,7 +301,9 @@ A current, idle discovery entry under ten seconds old goes straight to
 discovery. A registered scan reads `GET /api/worktree` and checks the Git
 checkout. If the root is registered but the requested sibling is absent
 from that list, the lookup falls back to `Validated`, which can reuse a
-current discovery result. A missing **root registration** makes
+current discovery result. For a conversation owner, a missing root or a
+failed registration probe takes the same path. A failed discovery ends the
+lookup for that workspace. For the other three lookups a missing root makes
 the [HTTP reader](../packages/server-rs/src/worktrees/inventory/cache/http.rs)
 request `Fresh` discovery itself.
 
