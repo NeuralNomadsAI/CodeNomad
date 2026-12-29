@@ -1,5 +1,7 @@
+#[cfg(test)]
+use super::Cache;
 use super::store::position_only;
-use super::{Cache, Entry, MAX_BYTES_PER_SESSION, MAX_DISK_SESSIONS, MAX_ROWS, Scope, weight};
+use super::{Entry, MAX_BYTES_PER_SESSION, MAX_DISK_SESSIONS, MAX_ROWS, Scope, weight};
 use crate::chat::media::MAX_SAVED;
 use crate::{Message, State, chat::reading::Bookmark, platform, platform::storage::Store};
 use codenomad_client::{Receiver, bounded};
@@ -26,7 +28,8 @@ pub(super) struct Disk {
     pub(super) writes: usize,
 }
 
-impl Cache {
+#[cfg(not(target_arch = "wasm32"))]
+impl super::Cache {
     pub(crate) fn awaiting_saved_places(&self) -> bool {
         !self.disk.started || self.disk.loading.is_some()
     }
@@ -325,7 +328,7 @@ pub(crate) fn poll(s: &mut State, now: f64, tx: &mut rune::Tx) {
     }
 }
 
-fn save(cache: &mut Cache, store: &Store) -> impl Future<Output = ()> + Send + 'static {
+fn save(cache: &mut super::Cache, store: &Store) -> impl Future<Output = ()> + Send + 'static {
     #[cfg(test)]
     {
         cache.disk.writes += 1;

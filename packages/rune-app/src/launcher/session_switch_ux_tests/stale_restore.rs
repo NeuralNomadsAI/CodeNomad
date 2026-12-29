@@ -184,15 +184,21 @@ fn a_current_proof_restores_the_place_in_one_read() {
 fn a_restore_reply_before_the_file_still_opens_at_the_saved_message() {
     use super::reading_position;
     use crate::{chat::session_cache::FILE, files::test_http};
+    use std::sync::atomic::Ordering::SeqCst;
 
     crate::platform::block_on(async {
         let gates = Gates::default();
-        gates.paged.store(true, std::sync::atomic::Ordering::SeqCst);
+        gates.paged.store(true, SeqCst);
+        // Leave enough content below the target to place it at the top even on a tall screen.
+        gates.around_to_end.store(true, SeqCst);
         let (backend, _server, _frames) = ux_fixture(gates.clone()).await;
         backend.attest_server().await.unwrap();
         let mut visit = reading_position::open(&backend, None);
         reading_position::open_result(&mut visit, Instant::now(), &backend).await;
         let left = reading_position::place(&visit);
+        let top = visit.presented("history").unwrap().0[1];
+        let before = visit.presented(&left.0).unwrap().0[1] - top;
+        assert!((before - left.1).abs() < 1.0, "{before} vs {left:?}");
         let bytes = visit.state.session_snapshots.encode_disk_bytes_for_test();
         drop(visit);
         let store = store().await;
@@ -215,12 +221,13 @@ fn a_restore_reply_before_the_file_still_opens_at_the_saved_message() {
                 && s.reader
                     .as_ref()
                     .is_some_and(|r| r.has_visible_window() && !r.defers_scroll())
+                && crate::chat::session_cache::place_recorded(s)
         })
         .await;
         assert_eq!(gates.count_after("latest-cold", start), 0);
         let top = rt.presented("history").unwrap().0[1];
         let row = rt.presented(&left.0).unwrap().0;
-        assert!((row[1] - top - left.1).abs() < 1.0, "{row:?} vs {left:?}");
+        assert!((row[1] - top - before).abs() < 1.0, "{row:?} vs {before}");
     });
 }
 
