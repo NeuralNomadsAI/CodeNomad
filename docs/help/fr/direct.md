@@ -48,7 +48,8 @@ L’appel a besoin de **Gemini Live** ou d’**OpenAI Realtime**, [à configurer
 
 ### Détails et limites {#voice-call-details}
 
-- L’appel se termine après deux minutes sans parole. Démarrer une autre conversation vocale y met fin.
+- L’appel annonce les nouveaux messages directs ainsi que la fin, l’échec ou l’attente de permission d’une conversation suivie. Il se termine après deux minutes sans parole (suspendu tant qu’un agent suivi travaille, jusqu’à 15 minutes sans parole). Démarrer une autre conversation vocale y met fin.
+- L’application garde en mémoire un court résumé de l’appel précédent pendant 45 minutes au plus sur le même serveur (jamais enregistré sur le disque, effacé au changement de serveur ou à la fermeture).
 - Tant que CodeNomad est à l’écran, un appel garde l’écran allumé (un navigateur peut refuser). Dans l’application iPhone et iPad, l’appel continue écran verrouillé. Dans l’application Android, verrouiller le téléphone ou changer d’application met l’appel en pause.
 - Google ou OpenAI reçoit votre audio, vos fils directs et leurs messages, ainsi que les titres, dossiers, états, dernières réponses et erreurs récentes de vos conversations. L’application vous demande d’abord votre accord, et votre compte peut être facturé.
 

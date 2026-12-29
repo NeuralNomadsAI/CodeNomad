@@ -3124,6 +3124,7 @@
   "voice.live.status.stopped": "Conversation arrêtée",
   "voice.live.status.thinking": "Réfléchit",
   "voice.live.status.unconfigured": "Configurer le fournisseur dans les réglages vocaux",
+  "voice.live.status.waiting": "En attente de l’agent",
   "voice.live.stop": "Arrêter",
   "voice.live.stopPlayback": "Arrêter la lecture",
   "voice.live.target": "Session",

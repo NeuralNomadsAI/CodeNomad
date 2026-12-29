@@ -59,6 +59,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         } else {
             s.shell.direct.reset_for_backend(current.clone());
         }
+        s.direct_call.clear_memory();
         s.direct_call.dismiss();
         changed = true;
     }

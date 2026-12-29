@@ -3126,6 +3126,7 @@
   "voice.live.status.stopped": "Разговор остановлен",
   "voice.live.status.thinking": "Думает",
   "voice.live.status.unconfigured": "Настройте провайдера в настройках голоса",
+  "voice.live.status.waiting": "Ожидание агента",
   "voice.live.stop": "Остановить",
   "voice.live.stopPlayback": "Остановить воспроизведение",
   "voice.live.target": "Сессия",

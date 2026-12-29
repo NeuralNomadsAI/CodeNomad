@@ -103,9 +103,19 @@ pub(super) fn start_live_inner(
         crate::latest(s, tx);
     }
     silence_other_voices(s);
-    s.direct_call.dismiss();
+    s.direct_call.hang_up();
+    let updates =
+        super::super::speech::loaded_capabilities(s).is_some_and(|caps| caps.live_voice_updates);
+    let memory = updates
+        .then(|| {
+            s.composer
+                .live_voice
+                .recall_memory(Owner::Session, &backend)
+        })
+        .flatten();
     let start = LiveVoiceClientMessage::Start {
-        context: build_context(s),
+        context: build_context(s, updates),
+        memory,
     };
     connect(s, Owner::Session, &backend, engine, start);
 }
@@ -137,10 +147,11 @@ pub(crate) fn connect(
     start: LiveVoiceClientMessage,
 ) {
     let context = OpenContext::capture(s, engine);
+    let memory_scope = super::memory::MemoryScope::for_call(owner, backend);
     let wake = s.wake.clone();
     let live = owner.live_mut(s);
     live.open_context = Some(context);
-    live.open_call(backend, engine, start, &wake);
+    live.open_call(backend, engine, start, memory_scope, &wake);
 }
 
 /// Stops dictation, spoken replies and a thread's voice before a call claims the microphone and
@@ -158,8 +169,11 @@ pub(crate) fn start_live_with_test_socket(
     socket: LiveVoiceSocket,
     audio: LiveAudioHandle,
 ) {
-    let context = build_context(s);
-    let start = LiveVoiceClientMessage::Start { context };
+    let context = build_context(s, true);
+    let start = LiveVoiceClientMessage::Start {
+        context,
+        memory: None,
+    };
     connect_test_socket(s, Owner::Session, engine, socket, audio, start);
 }
 
@@ -173,10 +187,15 @@ pub(crate) fn connect_test_socket(
     start: LiveVoiceClientMessage,
 ) {
     let context = OpenContext::capture(s, engine);
+    let memory_scope = s
+        .composer
+        .picker
+        .backend()
+        .and_then(|backend| super::memory::MemoryScope::for_call(owner, backend));
     let live = owner.live_mut(s);
     live.close_runtime(true);
     live.open_context = Some(context);
-    live.begin(engine, socket, audio, start);
+    live.begin(engine, socket, audio, start, memory_scope);
 }
 
 #[cfg(test)]

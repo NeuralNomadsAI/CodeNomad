@@ -3122,6 +3122,7 @@
   "voice.live.status.stopped": "कुराकानी रोकियो",
   "voice.live.status.thinking": "सोच्दै",
   "voice.live.status.unconfigured": "ध्वनि सेटिङमा प्रदायक सेटअप गर्नुहोस्",
+  "voice.live.status.waiting": "एजेन्टको प्रतीक्षामा",
   "voice.live.stop": "रोक्नुहोस्",
   "voice.live.stopPlayback": "प्लेब्याक रोक्नुहोस्",
   "voice.live.target": "सत्र",

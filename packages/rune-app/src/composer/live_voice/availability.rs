@@ -218,20 +218,21 @@ pub(super) fn current_session_title(s: &State) -> String {
     }
 }
 
-pub(super) fn build_context(s: &State) -> LiveVoiceContext {
-    let project = s
-        .composer
-        .picker
-        .backend()
-        .map(|b| b.workspace.clone())
-        .unwrap_or_default();
+pub(super) fn build_context(s: &State, include_session_id: bool) -> LiveVoiceContext {
+    let backend = s.composer.picker.backend();
+    let project = backend.map(|b| b.workspace.clone()).unwrap_or_default();
     let branch = crate::git::current_branch(s).unwrap_or_default();
     let worktree = crate::git::placement(s).unwrap_or_default().to_owned();
+    let session_id = include_session_id
+        .then(|| backend.map(|b| b.session.clone()))
+        .flatten()
+        .filter(|id| !id.is_empty());
     LiveVoiceContext {
         project,
         branch,
         worktree,
         title: current_session_title(s),
         status: current_session_status(s),
+        session_id,
     }
 }

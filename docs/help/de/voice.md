@@ -93,7 +93,8 @@ Der Live-Assistent kennt Status, letzte Antwort und aktuelle Fehler der Unterhal
 
 ### Details und Grenzen {#conversation-details}
 
-- Ein Live-Gespräch endet, wenn zwei Minuten lang niemand spricht, beim Wechsel der Unterhaltung oder des Tabs und beim Schließen des Fensters. Nach einer Netzunterbrechung verbindet es sich von selbst neu.
+- Ein Live-Gespräch meldet, wenn der Agent fertig ist, fehlschlägt oder auf eine Berechtigung oder Antwort wartet. Es endet nach zwei Minuten ohne Sprache (pausiert, solange der Agent arbeitet, bis zu 15 Minuten ohne Sprache), beim Wechsel der Unterhaltung oder des Tabs und beim Schließen des Fensters. Nach einer Netzunterbrechung oder einem vorübergehenden Anbieterfehler verbindet es sich von selbst neu.
+- Die App behält eine kurze Zusammenfassung des vorherigen Anrufs bis zu 45 Minuten lang im Arbeitsspeicher derselben Unterhaltung (nie auf der Festplatte, gelöscht beim Wechsel der Unterhaltung oder beim Schließen).
 - Pro Benutzer oder gekoppeltem Gerät läuft nur ein Live-Gespräch gleichzeitig. Wird eines gestartet, endet das andere.
 - **Antwort unterbrechen** (OpenAI) bricht die Antwort ab. **Wiedergabe stoppen** (Gemini) schaltet sie nur hier stumm: Gemini kann weitermachen und weiter Aufträge senden.
 - Auf einem gespeicherten Remote-Server werden dessen Anbieter verwendet, und jeder Server fragt nach Ihrer Zustimmung.

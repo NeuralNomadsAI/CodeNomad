@@ -42,7 +42,7 @@ fn active(s: &State) -> bool {
 
 pub(super) fn hang_up(s: &mut State) {
     s.shell.direct.call.setup = None;
-    s.direct_call.dismiss();
+    s.direct_call.hang_up();
 }
 
 fn toggle(s: &mut State, _: &mut Tx) {
@@ -61,7 +61,7 @@ fn toggle(s: &mut State, _: &mut Tx) {
     }
     let (tx, rx) = bounded(1);
     // Only one call at a time: the user is leaving the other one for this one.
-    live_voice::dismiss(s);
+    s.composer.live_voice.hang_up();
     hang_up(s);
     super::stop_talking(s);
     s.shell.direct.call.setup = Some(rx);
@@ -192,12 +192,19 @@ fn start(s: &mut State, backend: &Backend, engine: LiveVoiceEngine) {
     let conversation = caps
         .is_some_and(|caps| caps.direct_call_conversations)
         .then(|| open_conversation(s, backend));
+    let memory = caps
+        .is_some_and(|caps| caps.live_voice_updates)
+        .then(|| s.direct_call.recall_memory(Owner::Direct, backend))
+        .flatten();
     live_voice::connect(
         s,
         Owner::Direct,
         backend,
         engine,
-        LiveVoiceClientMessage::StartDirect { conversation },
+        LiveVoiceClientMessage::StartDirect {
+            conversation,
+            memory,
+        },
     );
 }
 

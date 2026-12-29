@@ -3122,6 +3122,7 @@
   "voice.live.status.stopped": "Konuşma durduruldu",
   "voice.live.status.thinking": "Düşünüyor",
   "voice.live.status.unconfigured": "Ses ayarlarından sağlayıcıyı ayarlayın",
+  "voice.live.status.waiting": "Aracı bekleniyor",
   "voice.live.stop": "Durdur",
   "voice.live.stopPlayback": "Oynatmayı durdur",
   "voice.live.target": "Oturum",
