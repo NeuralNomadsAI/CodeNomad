@@ -39,8 +39,10 @@ pub(crate) struct Choices<'a> {
     pub models: &'a [ProfileModel],
     pub known_names: Option<&'a BTreeMap<(String, String), String>>,
     pub current: Option<&'a MissionModelRef>,
-    /// The "no model" row.
-    pub default_label: &'a str,
+    /// Optional first row representing "no explicit model" (e.g. `Inherit`).
+    pub top_choice: Option<&'a str>,
+    /// Closed trigger label when `current` and `top_choice` are both `None`.
+    pub empty_label: &'a str,
 }
 
 impl Choices<'_> {
@@ -62,7 +64,7 @@ impl Choices<'_> {
 
     fn closed_label(&self) -> String {
         let Some(saved) = self.current else {
-            return self.default_label.to_owned();
+            return self.top_choice.unwrap_or(self.empty_label).to_owned();
         };
         let Some(model) = self.catalogued() else {
             return self.unavailable_name(saved);
@@ -111,7 +113,10 @@ impl Choices<'_> {
                 unavailable: true,
             });
         }
-        let mut all = vec![Entry::default_choice(self.default_label)];
+        let mut all = Vec::with_capacity(candidates.len() + usize::from(self.top_choice.is_some()));
+        if let Some(top) = self.top_choice {
+            all.push(Entry::default_choice(top));
+        }
         all.extend(entries(candidates));
         all
     }

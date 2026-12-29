@@ -5,7 +5,8 @@ use crate::{
     strings::t,
 };
 use codenomad_client::settings::missions::{
-    MissionDefaultScope, MissionExecution, MissionPreferenceExpectation, mission_defaults_for,
+    ExecutionChoice, MissionDefaultScope, MissionPreferenceExpectation, MissionTemplate,
+    mission_defaults_for,
 };
 use rune::{El, col, text};
 use rune_theme_codenomad::{
@@ -191,9 +192,7 @@ impl Missions {
         let own_profiles = entry.map(|item| &item.profiles);
         let summary_profiles = exception
             .map(|tpl| mission_defaults_for(&shown, tpl, true))
-            .unwrap_or_else(|| own_profiles.cloned());
-        let inherited_profiles =
-            exception.map(|tpl| mission_defaults_for(&shown, tpl, false).unwrap_or_default());
+            .unwrap_or_else(|| mission_defaults_for(&shown, MissionTemplate::Custom, false));
         let disclosure_label = match self
             .catalog
             .inline_summary(summary_profiles.as_ref(), scope.template())
@@ -206,18 +205,21 @@ impl Missions {
         let shared_reset_profiles = shared.clone();
         let profiles_body = self.catalog.view_profiles(
             scope,
+            &shown,
             own_profiles,
-            inherited_profiles.as_ref(),
+            summary_profiles.as_ref(),
             disabled || !has_target,
             disabled,
             self.open_picker,
             &self.model_picker,
             model_lists,
             layers,
-            set_picker,
-            move |s: &mut S, role, execution: Option<MissionExecution>| {
+            move |s: &mut S, role, execution: ExecutionChoice| {
                 if access(s).is_some() {
-                    let basis = shown_profiles.as_ref().and_then(|p| p.role(role)).cloned();
+                    let basis = shown_profiles
+                        .as_ref()
+                        .map(|p| p.role_or_default(role))
+                        .unwrap_or_default();
                     shared_role.borrow_mut().missions.defaults.queue(
                         defaults::DefaultsEdit::Role {
                             scope,

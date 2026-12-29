@@ -72,9 +72,9 @@ Aufgaben erhalten die Anweisung, nicht zu committen, nicht zu pushen, keine Pull
 
 Öffnen Sie **Agenten und Modelle**, um für jede Rolle **Agent**, **Modell** und die Stufe **Denken** festzulegen.
 
-- Ihre Vorgaben legen Sie unter **Einstellungen → Missionen** fest, für **Alle Missionen** oder für ein Playbook. Sie gelten für neue Missionen.
+- Ihre Vorgaben legen Sie unter **Einstellungen → Missionen** fest, für **Global** oder für ein Playbook. In einem Playbook bleibt jedes Feld auf **Erben**, bis Sie es ändern. Sie gelten für neue Missionen.
 - Die Wahl für den Koordinator gilt, wenn seine Unterhaltung erstellt wird. Um sie später zu ändern, verwenden Sie die Auswahlfelder dieser Unterhaltung.
-- **Zwei Modelle vergleichen** braucht zwei verschiedene Modelle. Der blinde Gutachter verwendet das Modell des Koordinators, wenn Sie kein anderes wählen.
+- **Zwei Modelle vergleichen** braucht zwei verschiedene Modelle; **Modell A** und **Modell B** übernehmen das globale Modell nicht. Der blinde Gutachter verwendet das Modell des Koordinators, wenn Sie kein anderes wählen.
 
 ### Eine Konfiguration speichern {#saved-briefs}
 

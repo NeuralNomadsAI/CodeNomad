@@ -72,9 +72,9 @@ Tasks are told not to commit, push, open pull requests or change issues unless t
 
 Open **Agents and models** to set the **Agent**, **Model** and **Thinking** level of each role.
 
-- Set your defaults in **Settings → Missions**, for **All missions** or for one playbook. They apply to new Missions.
+- Set your defaults in **Settings → Missions**, for **Global** or for one playbook. In a playbook, each field stays on **Inherit** until you set it. They apply to new Missions.
 - The coordinator's choice applies when its conversation is created. To change it later, use the selectors of that conversation.
-- **Compare two models** needs two different models. The blind judge uses the coordinator's model unless you choose another.
+- **Compare two models** needs two different models, and **Model A** and **Model B** do not inherit the global model. The blind judge uses the coordinator's model unless you choose another.
 
 ### Save a configuration {#saved-briefs}
 

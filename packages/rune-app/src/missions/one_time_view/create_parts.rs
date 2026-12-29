@@ -323,11 +323,12 @@ pub(super) fn profiles_section<S: 'static>(
                 models: catalog_models,
                 known_names: ctrl.catalog.as_ref().map(|cat| &cat.all_model_names),
                 current: selected_model_ref,
-                default_label: if role == "comparator" {
+                top_choice: Some(if role == "comparator" {
                     t("missions.control.profiles.role.coordinator")
                 } else {
                     default_label
-                },
+                }),
+                empty_label: default_label,
             },
             layers,
         );

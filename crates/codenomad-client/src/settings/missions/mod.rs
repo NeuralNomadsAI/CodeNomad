@@ -1,9 +1,11 @@
 //! Mission Preferences HTTP contracts: conditional UI preferences, native profile catalog,
 //! and Location-scoped subagent depth.
+mod choices;
 mod depth;
 mod library;
 mod model;
 mod profiles;
+pub use choices::*;
 pub use depth::*;
 pub use library::*;
 pub use model::*;
@@ -127,6 +129,8 @@ pub async fn patch_mission_preferences_checked(
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ProfileAgent {
     pub id: String,
+    pub name: String,
+    pub description: String,
     pub mode: String,
     pub hidden: bool,
 }
@@ -255,8 +259,16 @@ fn parse_mission_catalog(
         let Some(mode) = agent["mode"].as_str() else {
             continue;
         };
+        let name = agent["name"]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(id);
+        let description = agent["description"].as_str().unwrap_or("").to_owned();
         agents.push(ProfileAgent {
             id: id.to_owned(),
+            name: name.to_owned(),
+            description,
             mode: mode.to_owned(),
             hidden: agent["hidden"] == true,
         });

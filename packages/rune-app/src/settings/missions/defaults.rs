@@ -4,10 +4,9 @@ use crate::platform;
 use codenomad_client::{
     Receiver, bounded,
     settings::missions::{
-        MissionDefaultScope, MissionExecution, MissionPatchOutcome, MissionPreferenceExpectation,
-        MissionProfileDefault, MissionProfiles, change_mission_profile, encode_mission_defaults,
-        normalize_mission_defaults, patch_mission_preferences_checked, set_mission_profile_role,
-        valid_mission_defaults,
+        ExecutionChoice, MissionDefaultScope, MissionPatchOutcome, MissionPreferenceExpectation,
+        MissionProfileDefault, ProfileChoices, encode_mission_defaults, normalize_mission_defaults,
+        patch_mission_preferences_checked, set_profile_choice_role, valid_mission_defaults,
     },
 };
 use serde_json::{Value, json};
@@ -18,8 +17,8 @@ pub(super) enum DefaultsEdit {
     Role {
         scope: MissionDefaultScope,
         role: &'static str,
-        basis: Option<MissionExecution>,
-        next: Option<MissionExecution>,
+        basis: ExecutionChoice,
+        next: ExecutionChoice,
     },
     ResetProfiles {
         scope: MissionDefaultScope,
@@ -62,14 +61,16 @@ pub(super) struct State {
     pub(super) reloading: bool,
 }
 
-fn role_choice(profiles: Option<&MissionProfiles>, role: &str) -> Option<MissionExecution> {
-    profiles.and_then(|p| p.role(role)).cloned()
+fn role_choice(profiles: Option<&ProfileChoices>, role: &str) -> ExecutionChoice {
+    profiles
+        .map(|p| p.role_or_default(role))
+        .unwrap_or_default()
 }
 
 fn with_profiles(
     defaults: &[MissionProfileDefault],
     scope: MissionDefaultScope,
-    profiles: Option<MissionProfiles>,
+    profiles: Option<ProfileChoices>,
 ) -> Vec<MissionProfileDefault> {
     let task_mode = defaults
         .iter()
@@ -108,14 +109,11 @@ pub(super) fn apply_edit(
             if role_choice(existing, role) != *basis {
                 return None;
             }
-            let profiles = match scope {
-                MissionDefaultScope::All => {
-                    change_mission_profile(existing, role, next.clone().unwrap_or_default())
-                }
-                MissionDefaultScope::Template(_) => {
-                    set_mission_profile_role(existing, role, next.clone())
-                }
+            let normalized = match scope {
+                MissionDefaultScope::All => next.clone().normalize_global(),
+                MissionDefaultScope::Template(_) => next.clone(),
             };
+            let profiles = set_profile_choice_role(existing, role, normalized);
             Some(with_profiles(defaults, *scope, profiles))
         }
         DefaultsEdit::ResetProfiles { scope, .. } => Some(with_profiles(defaults, *scope, None)),

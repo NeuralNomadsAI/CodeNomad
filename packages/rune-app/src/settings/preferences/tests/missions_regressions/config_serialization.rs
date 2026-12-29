@@ -308,11 +308,11 @@ fn native_flush_exits_promptly_when_missions_queued_edit_cannot_start_after_tran
         shared.borrow_mut().missions.queue_role_edit(
             codenomad_client::settings::missions::MissionDefaultScope::All,
             "coordinator",
-            None,
-            Some(codenomad_client::settings::missions::MissionExecution {
-                agent: Some("lead".into()),
-                model: None,
-            }),
+            codenomad_client::settings::missions::ExecutionChoice::default(),
+            codenomad_client::settings::missions::ExecutionChoice {
+                agent: codenomad_client::settings::missions::FieldChoice::Value("lead".into()),
+                ..Default::default()
+            },
         );
         tick(&mut rt);
         assert!(

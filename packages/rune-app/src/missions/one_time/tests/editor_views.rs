@@ -266,6 +266,8 @@ fn create_model_picker_searches_stars_and_chooses_by_keyboard() {
         directory: "/repo".into(),
         agents: vec![ProfileAgent {
             id: "build".into(),
+            name: "Build".into(),
+            description: String::new(),
             mode: "primary".into(),
             hidden: false,
         }],

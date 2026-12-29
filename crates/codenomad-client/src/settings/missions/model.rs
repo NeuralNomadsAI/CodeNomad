@@ -1,4 +1,5 @@
-//! Mission defaults domain model matching `server/src/missions/profile-defaults.ts`.
+//! Mission defaults domain model matching server `choices.rs`.
+use super::{ProfileChoices, parse_profile_choices};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
@@ -254,7 +255,7 @@ impl MissionProfiles {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MissionProfileDefault {
     pub template: MissionDefaultScope,
-    pub profiles: MissionProfiles,
+    pub profiles: ProfileChoices,
     pub task_mode: Option<MissionTaskMode>,
 }
 
@@ -268,70 +269,6 @@ impl MissionProfileDefault {
         }
         Value::Object(map)
     }
-}
-
-fn non_empty_id(value: &Value) -> Option<String> {
-    value
-        .as_str()
-        .filter(|text| valid_execution_id(text))
-        .map(str::to_owned)
-}
-
-fn parse_execution(value: &Value) -> Option<MissionExecution> {
-    let map = value.as_object()?;
-    if map.keys().any(|key| key != "agent" && key != "model") {
-        return None;
-    }
-    let agent = match map.get("agent") {
-        None => None,
-        Some(value) => Some(non_empty_id(value)?),
-    };
-    let model = match map.get("model") {
-        None => None,
-        Some(value) => {
-            let model = value.as_object()?;
-            if model
-                .keys()
-                .any(|key| !matches!(key.as_str(), "providerID" | "id" | "variant"))
-            {
-                return None;
-            }
-            let provider_id = non_empty_id(model.get("providerID")?)?;
-            let id = non_empty_id(model.get("id")?)?;
-            let variant = match model.get("variant") {
-                None => None,
-                Some(v) => Some(non_empty_id(v)?),
-            };
-            Some(MissionModelRef {
-                provider_id,
-                id,
-                variant,
-            })
-        }
-    };
-    Some(MissionExecution { agent, model })
-}
-
-pub(super) fn parse_profiles(value: &Value, allowed_roles: &[&str]) -> Option<MissionProfiles> {
-    let map = value.as_object()?;
-    if map.keys().any(|key| key != "coordinator" && key != "roles") {
-        return None;
-    }
-    let coordinator = match map.get("coordinator") {
-        None => None,
-        Some(v) => Some(parse_execution(v)?),
-    };
-    let mut roles = BTreeMap::new();
-    if let Some(raw_roles) = map.get("roles") {
-        let raw_roles = raw_roles.as_object()?;
-        for (role, execution) in raw_roles {
-            if !allowed_roles.contains(&role.as_str()) {
-                return None;
-            }
-            roles.insert(role.clone(), parse_execution(execution)?);
-        }
-    }
-    Some(MissionProfiles { coordinator, roles })
 }
 
 fn parse_mission_defaults_strict(value: &Value) -> Option<Vec<MissionProfileDefault>> {
@@ -359,7 +296,7 @@ fn parse_mission_defaults_strict(value: &Value) -> Option<Vec<MissionProfileDefa
             None => None,
             Some(v) => Some(MissionTaskMode::parse(v.as_str()?)?),
         };
-        let profiles = parse_profiles(map.get("profiles")?, template.roles())?;
+        let profiles = parse_profile_choices(map.get("profiles")?, template.roles())?;
         result.push(MissionProfileDefault {
             template,
             profiles,
@@ -403,7 +340,7 @@ pub fn encode_mission_defaults(defaults: &[MissionProfileDefault]) -> Value {
         encoded.push(
             MissionProfileDefault {
                 template: MissionDefaultScope::All,
-                profiles: MissionProfiles::default(),
+                profiles: ProfileChoices::default(),
                 task_mode: None,
             }
             .to_json(),
