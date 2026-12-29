@@ -21,7 +21,8 @@ pub use choices::{
 pub use document::{document, listed};
 pub use model::{
     Attempt, AttemptState, Edit, Execution, Mission, Model, NewMission, Owed, Pass, PassOutcome,
-    PauseReason, Profiles, Running, Settlement, Status, Step, StepKind, Trigger, Turn,
+    PauseReason, PlanNote, Profiles, Running, Settlement, Status, Step, StepEdit, StepKind,
+    Trigger, Turn,
 };
 pub use old::Old;
 pub use playbook::{check, instructions, playbooks};

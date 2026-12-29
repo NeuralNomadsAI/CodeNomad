@@ -1,9 +1,9 @@
 //! Answers the application for the Missions of this server: the methods and shapes behind every route and view.
 use axum::http::{Method, StatusCode as Status};
 use codenomad_missions::{
-    Edit, Execution, Mission, NewMission, Owed, PauseReason, ProfileChoices, Profiles, Rule, Store, Trigger, check,
-    choices_from_partial_json, continue_text, document, listed, merge_partial_profiles, resolve_profiles, session_id,
-    validate_choices,
+    Edit, Execution, Mission, NewMission, Owed, PauseReason, ProfileChoices, Profiles, Rule, StepEdit, Store, Trigger,
+    check, choices_from_partial_json, continue_text, document, listed, merge_partial_profiles, resolve_profiles,
+    session_id, validate_choices,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -59,6 +59,15 @@ struct Update {
     preserve_unchanged_profiles: bool,
     schedules: Option<Vec<Rule>>,
     schedule_enabled: Option<bool>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct UpdateStep {
+    step_key: String,
+    title: Option<String>,
+    brief: Option<String>,
+    role: Option<String>,
 }
 
 pub(in crate::missions) async fn call(
@@ -124,6 +133,7 @@ impl Request<'_> {
                         let parent = input.get("parentID").map(|parent| parent.as_str().map(str::to_owned));
                         self.update(id, parent, parse(input)?).await
                     }
+                    "update_step" => self.update_step(id, parse(input)?).await,
                     "delete" => {
                         self.delete(mission, input["deleteManagedSessions"] == true || input["deleteSessions"] == true)
                             .await
@@ -420,6 +430,21 @@ impl Request<'_> {
         self.read(id).await
     }
 
+    async fn update_step(&self, id: String, input: UpdateStep) -> Reply {
+        let seen = self.seen;
+        let changed = id.clone();
+        let edit = StepEdit { title: input.title, brief: input.brief, role: input.role };
+        with(self.record, move |store| store.edit_step(&changed, seen, &input.step_key, &edit, now())).await.map_err(
+            |err| match err {
+                codenomad_missions::Error::NotFound(message) => {
+                    (Status::NOT_FOUND, axum::Json(json!({ "error": message, "code": "step-not-found" })))
+                }
+                other => refused(other),
+            },
+        )?;
+        self.read(id).await
+    }
+
     async fn affected(&self, id: String) -> Reply {
         Ok(json!({ "affectedIDs": [id.clone()], "mission": self.read(id).await? }))
     }
@@ -647,7 +672,7 @@ fn rollup(root: &Value, documents: &[Value]) -> Value {
     let tasks: Vec<&Value> = tree
         .iter()
         .flat_map(|mission| mission["nodes"].as_array().into_iter().flatten())
-        .filter(|node| node["kind"] == "task")
+        .filter(|node| node["kind"] == "task" && node["retired"] != true)
         .collect();
     let steps = |status: &str| tasks.iter().filter(|node| node["status"] == status).count();
     let scheduled = tree
@@ -675,9 +700,10 @@ fn rollup(root: &Value, documents: &[Value]) -> Value {
 /// What a page of the inventory shows: no body of a step, no report.
 fn row(mut mission: Value) -> Value {
     let nodes = mission["nodes"].as_array().map(Vec::as_slice).unwrap_or_default();
+    let active: Vec<&Value> = nodes.iter().filter(|node| node["retired"] != true).collect();
     let sessions: std::collections::HashSet<&str> =
-        nodes.iter().chain([&mission]).filter_map(|actor| actor["sessionID"].as_str()).collect();
-    let (tasks, actors) = (nodes.len(), sessions.len());
+        active.iter().copied().chain([&mission]).filter_map(|actor| actor["sessionID"].as_str()).collect();
+    let (tasks, actors) = (active.len(), sessions.len());
     let scheduled = mission["schedules"].as_array().is_some_and(|schedules| !schedules.is_empty());
     if let Some(fields) = mission.as_object_mut() {
         for field in ["nodes", "reports", "autonomy"] {

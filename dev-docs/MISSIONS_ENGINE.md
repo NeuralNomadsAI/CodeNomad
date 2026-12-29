@@ -34,11 +34,13 @@ A Mission is its own workflow: steps and their dependencies are the nodes and li
 
 | Tool | Effect |
 |---|---|
-| `read` | The Mission and the state of each step: `waiting`, `ready`, or the state of its latest attempt. With `step`, all its attempts in this pass. |
-| `plan` | Adds steps, changes the given fields of others, retires steps. One transaction: a refused change leaves nothing. |
-| `start` | Opens an attempt, once every step it waits for has succeeded, and returns the assignment of its subagent or launches its sub-Mission. Called again while it runs, it returns the same attempt and can name its conversation. |
+| `read` | The Mission and the state of each step: `waiting`, `ready`, or the state of its latest attempt. Reading the Mission clears pending user step-edit notices. With `step`, all its attempts in this pass. |
+| `plan` | Adds steps, changes the given fields of others, retires steps, and records an optional short `reason` on the resulting plan revision (`plan_note`). One transaction: a refused change leaves nothing. |
+| `start` | Opens an attempt, once every step it waits for has succeeded, freezes its resolved profile (`attempt_profile`) and assignment text (`attempt_assignment`), and returns them or launches its sub-Mission. Called again while it runs, it returns the same frozen attempt, profile, and assignment, and can name its conversation. On an older attempt without stored snapshots, it returns `assignment_state: "unrecorded"` and `profile_frozen: false` without rebuilding from current Mission state. |
 | `report` | Settles the open attempt. A repeated report is refused, so a lost answer never records twice. |
 | `finish` | Ends the pass. `completed` requires a final result for every step. |
+
+Side tables (`workflow.rs`, keeping `PRAGMA user_version = 1`): `attempt_assignment` freezes the exact task prompt at the first `start` so later root objective or role changes never rewrite past or running attempts (`document` labels them `delivered`, `prepared`, or `unrecorded` when absent, and computes `upcoming` live); `plan_note` stores the optional short `reason` for a plan revision; `pending_step_edit` records upcoming task steps edited by the user via `Store::edit_step` while a pass is open so the next coordinator turn includes a one-time notice until the turn is saved, the opening runs, `read` refreshes the plan, or the pass closes. Retired steps that have an attempt in the current pass stay in `document`'s `nodes` with `retired: true` without inflating active task counts.
 
 The user can still talk to a paused agent: it reads, reports, corrects the plan or ends the Mission, but starts no step.
 

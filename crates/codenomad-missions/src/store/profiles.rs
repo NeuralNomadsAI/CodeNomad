@@ -4,6 +4,7 @@ use crate::choices::{CoordinatorSync, ProfileChoices};
 use crate::model::{Execution, Model};
 use crate::turn::session_id;
 use rusqlite::{Connection, OptionalExtension, params};
+use std::collections::HashMap;
 
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS mission_profile_choices (
@@ -188,6 +189,20 @@ pub(super) fn read_attempt_profile(db: &Connection, attempt_id: i64) -> Result<O
     .map_err(Into::into)
 }
 
+pub(super) fn read_attempt_profiles(
+    db: &Connection,
+    mission: &str,
+) -> Result<HashMap<i64, Execution>> {
+    let mut statement = db.prepare(
+        "SELECT ap.attempt, ap.profile FROM attempt_profile ap
+         JOIN attempt a ON a.id = ap.attempt
+         JOIN pass p ON p.id = a.pass
+         WHERE p.mission = ?1",
+    )?;
+    let rows = statement.query_map([mission], |r| Ok((r.get(0)?, json(r, 1)?)))?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
 impl Store {
     pub fn profile_choices(&self, mission: &str) -> Result<Option<ProfileChoices>> {
         read_choices(&self.db, mission)
@@ -211,5 +226,9 @@ impl Store {
 
     pub fn attempt_profile(&self, attempt_id: i64) -> Result<Option<Execution>> {
         read_attempt_profile(&self.db, attempt_id)
+    }
+
+    pub(crate) fn attempt_profiles(&self, mission: &str) -> Result<HashMap<i64, Execution>> {
+        read_attempt_profiles(&self.db, mission)
     }
 }
