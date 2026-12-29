@@ -4,7 +4,7 @@ use super::{
     tests::{agent_msg, make_thread},
     *,
 };
-use codenomad_client::direct::{Choice, MessageKind};
+use codenomad_client::direct::MessageKind;
 use rune::{Cx, El, Env, Key, KeyEvent, Mods, Runtime, TextEdit};
 
 fn english(s: &State, cx: &mut Cx<State>) -> El {
@@ -261,7 +261,7 @@ fn destination_and_file_safety_across_server_switches() {
     };
     use codenomad_client::{
         bounded,
-        direct::FormStatus,
+        direct::{Choice, FormStatus},
         live_voice::{
             LiveVoiceClientMessage, LiveVoiceEngine, LiveVoiceEvent, LiveVoiceServerMessage,
             LiveVoiceSocket,
@@ -355,6 +355,7 @@ fn destination_and_file_safety_across_server_switches() {
     });
     rt.click("direct-form-submit-form_1");
     settle(&mut rt);
+    assert!(rt.state.shell.direct.forms.test_requests.is_empty());
     assert!(!rt.state.shell.direct.forms.is_sending("form_1"));
     assert!(rt.state.shell.direct.forms.is_failed("form_1"));
 

@@ -330,7 +330,7 @@ impl Host {
         self.drafts.get(thread_id).map(|draft| draft.text.as_str())
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, not(target_arch = "wasm32")))]
     pub(crate) fn kept_files_count(&self, thread_id: &str) -> usize {
         self.files.field(thread_id).len()
     }
@@ -418,13 +418,13 @@ impl Host {
             }
         }
         self.bound = next;
+        self.files = files::Files::default();
         self.restore_kept();
         self.query = TextEdit::new("");
         self.view = View::Inbox;
         self.threads.clear();
         self.details.clear();
         self.thread_revisions.clear();
-        self.files = files::Files::default();
         self.images.clear();
         self.forms = forms::Forms::default();
         self.call = call::Call::default();
