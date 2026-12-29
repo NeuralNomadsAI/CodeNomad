@@ -116,7 +116,7 @@ Session archive and restore send the native patch `{ "archived": true|false }` t
 The [broker](../packages/server-rs/src/sessions/pending.rs) reads
 `/api/debug/location`, `/api/form` and `/api/permission/request`, present from
 OpenCode 2.4.2; its read bounds and partial answers are in the
-[pending recovery contract](NATIVE_INTERRUPTION_UX.md#pending-recovery).
+[pending recovery contract](NATIVE_INTERRUPTION_PERMISSIONS.md#pending-recovery).
 Preserve read bounds, per-kind mutation fences and settlement tombstones.
 
 Require a distinct result for each admitted directory. Follow

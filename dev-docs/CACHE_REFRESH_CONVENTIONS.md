@@ -14,7 +14,7 @@ Share a read only across matching identities and authority. Coalesce
 invalidations during that read into one follow-up. TTL expiry marks the
 entry stale for its next demand.
 
-**Shared writes.** [Preferences reattachment](SETTINGS.md#which-language-choice-survives-a-reconnect)
+**Shared writes.** [Preferences reattachment](SETTINGS_STATE_AND_DRAFTS.md#which-language-choice-survives-a-reconnect)
 preserves a write barrier only for the same verified owner. Preferences and
 conditional Missions writes also serialize against each other on `config/ui`.
 If a Missions write invalidates the snapshot, publish a fresh read before
@@ -76,7 +76,7 @@ with the capabilities confirmed for that server:
   the changed cells.
 
 For an alert arriving during the save, follow
-[the confirmed configuration](SETTINGS.md#when-a-notification-waits-for-settings).
+[the confirmed configuration](SETTINGS_STATS_NOTIFICATIONS_UPDATES.md#when-a-notification-waits-for-settings).
 
 ### A bulk Git action spans several requests
 
@@ -131,7 +131,7 @@ discovery identity is still unknown (`crates/codenomad-client/src/settings/stats
 
 When both `scope` and `tools` are omitted, the
 [handler](../packages/server-rs/src/usage/mod.rs) requests native `session.stats`
-with `tools: none`. [Filtered reads](SETTINGS.md#reading-project-stats-without-changing-the-saved-period)
+with `tools: none`. [Filtered reads](SETTINGS_STATS_NOTIFICATIONS_UPDATES.md#reading-project-stats-without-changing-the-saved-period)
 bypass period selection and cache publication.
 
 For unfiltered reads the handler assigns receipt order before connection

@@ -82,7 +82,7 @@ explains the difference. For a current jump with a visible destination:
 3. [`install_anchor`](../packages/rune-app/src/chat/reader/pages.rs)
    installs the window and leaves those new events queued for the chat poll.
 
-The same decision controls [recent errors](DESKTOP_SPEECH.md#why-a-failed-command-can-be-missing-from-recent-errors).
+The same decision controls [recent errors](DESKTOP_SPEECH_LIVE_HEX.md#why-a-failed-command-can-be-missing-from-recent-errors).
 In the [client fixture](../crates/codenomad-client/src/timeline/tests.rs),
 accepting a window marked `latest` replaces `known execution error` with
 `from the offered window`. Invalidate the history revision or supersede

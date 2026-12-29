@@ -25,7 +25,7 @@ can release its own busy state even when it has lost permission to edit.
 
 | Decision | Counterexample to reproduce |
 |---|---|
-| [Composer: insert dictated text](DESKTOP_SPEECH.md#where-a-late-dictation-result-goes) | [Switch away and back](../packages/rune-app/src/chat/cross_lot_f01_tests/composer_switch.rs) or [edit in place](../packages/rune-app/src/composer/gesture_tests.rs). Keep the newer draft and attachment when the transcript arrives. |
+| [Composer: insert dictated text](DESKTOP_SPEECH_DICTATION.md#where-a-late-dictation-result-goes) | [Switch away and back](../packages/rune-app/src/chat/cross_lot_f01_tests/composer_switch.rs) or [edit in place](../packages/rune-app/src/composer/gesture_tests.rs). Keep the newer draft and attachment when the transcript arrives. |
 | [Navigation: center a search hit](SESSION_HISTORY_UI.md#a-search-result-moves-after-a-filter-change) | Cancel after a filter change, then repeat with a manual scroll. The [reading position](../packages/rune-app/src/chat/reading/passage_tests.rs) belongs to the last gesture. |
 | [Files and Git: offer a linked branch](PANEL_EXTENSIONS.md#opening-a-work-item-in-a-worktree) | Recreate one of [two branches at the same commit](../packages/server-rs/src/git/p95_tests/commit_and_amend.rs). Only the surviving link remains valid. |
 | [History search: publish a ranked page](SESSION_HISTORY_QUERIES.md#workspace-search-publication-and-continuations) | Move a session while ranking. Recheck placement before publishing. A continuation must advance or require a restart. |
@@ -43,7 +43,7 @@ the [display snapshot and the read that authorizes the action](CACHE_REFRESH_CON
 
 | Decision | Counterexample to reproduce |
 |---|---|
-| [Settings: confirm a SideCar deletion](SETTINGS.md#when-a-sidecar-disappears-after-delete) | Lose the receipt. The same tools can appear in [partial and complete lists](../packages/rune-app/src/settings/sidecars/tests/audit.rs). Only complete coverage confirms absence and permits [closing the tab](../packages/rune-app/src/workspace/state/tests/tabs/sidecar.rs). |
+| [Settings: confirm a SideCar deletion](SETTINGS_STATE_AND_DRAFTS.md#when-a-sidecar-disappears-after-delete) | Lose the receipt. The same tools can appear in [partial and complete lists](../packages/rune-app/src/settings/sidecars/tests/audit.rs). Only complete coverage confirms absence and permits [closing the tab](../packages/rune-app/src/workspace/state/tests/tabs/sidecar.rs). |
 | [Shared client: settle the transcript](STREAMING.md#execution-ended-but-the-last-message-is-incomplete) | End execution with text still pending or while the user is reading older history. Check [final text and tool state](../crates/codenomad-client/src/recovery/tail_catchup_tests/regressions.rs) at the live end. |
 | [Sidebar: clear Working](SESSION_RECOVERY.md#the-last-activity-page-is-empty-but-working-remains) | Compare a successful retry of page two with a [move behind the cursor](WORKTREE_SESSION_PLACEMENT.md#what-does-an-activity-cursor-cover). Only the successful retry completes the read in these examples. |
 | [Launcher: install an offered update](TAURI_UPDATER.md#a-desktop-update-is-visible-but-installation-is-unavailable) | Compare no selected backend with an [offline saved server](../packages/rune-app/src/launcher/desktop_updates/tests.rs). Both can display the offer. Only the former permits confirmation from that check. |
