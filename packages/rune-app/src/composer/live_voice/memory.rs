@@ -144,7 +144,7 @@ mod tests {
     fn memory_is_scoped_bounded_and_expires_after_ttl() {
         let s1 = scope("http://a", Some("id-1"), Some(("ws", "ses-1")));
         let rows = [
-            row(1, TranscriptRole::User, &"x".repeat(3000)),
+            row(1, TranscriptRole::User, &"x".repeat(MEMORY_BYTES)),
             row(2, TranscriptRole::Interrupted, "ignored"),
             row(3, TranscriptRole::User, "   "),
             row(4, TranscriptRole::Assistant, "Short reply."),
@@ -153,9 +153,7 @@ mod tests {
         let mem = CallMemory::capture(s1.clone(), &rows, 1_000).unwrap();
         let text = mem.recall(&s1, 1_000 + MEMORY_TTL_MS).unwrap();
         assert!(text.len() <= MEMORY_BYTES);
-        assert!(text.contains("Assistant: Short reply."));
-        assert!(text.ends_with("\nUser: Follow up."));
-        assert!(!text.contains('x') && !text.contains("ignored"));
+        assert_eq!(text, "Assistant: Short reply.\nUser: Follow up.");
 
         // Expires once past TTL.
         assert!(mem.recall(&s1, 1_000 + MEMORY_TTL_MS + 1).is_none());
