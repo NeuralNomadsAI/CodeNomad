@@ -263,6 +263,21 @@ test('only the Missions fixture reads its three Mission maps',async()=>{
     assert.equal(json.mission.plan.length,52)
   }},map('gamma')))
 })
+test('mobile and history search read the project identity for their own checkout',()=>{
+  const route='/workspaces/one/instance/api/location'
+  for(const options of [{mobilePreferences:true},{historySearch:true}]){
+    const p=workspacePolicy({origin,project,smoke:true,...options}),input=creation('own')
+    const read=(query,url=route)=>p.allows('GET',url,null,{query:new URLSearchParams(query)})
+    const here={'location[directory]':project}
+    assert(!read(here))
+    p.allows('POST','/api/workspaces',input);p.admit(input,response('one','own'),origin)
+    assert(read(here))
+    assert(!read(here,route.replace('/one/','/other/')))
+    assert(!read({'location[directory]':'/other'}))
+    assert(!read({...here,other:'x'}))
+    assert(!read({directory:project}))
+  }
+})
 test('only the mobile conversation reads the linked session tail with the fixture page bounds',()=>{
   const route='/workspaces/one/instance/api/session/ses_linked_next/message'
   for(const [smoke,mobilePreferences,expected] of [[true,true,true],[true,false,false],[false,true,false]]){
@@ -278,7 +293,7 @@ test('only the mobile conversation reads the linked session tail with the fixtur
     assert(!read(undefined,route.replace('ses_linked_next','ses_linked')))
   }
 })
-test('mobile restart can read forms only on the owned pre-restart workspace',()=>{
+test('mobile recovery can read forms only on the affected workspace',()=>{
   const p=workspacePolicy({origin,project,smoke:true,mobilePreferences:true}),input=creation('own')
   const route='/workspaces/one/instance/api/form'
   p.allows('POST','/api/workspaces',input);p.admit(input,response('one','own'),origin)

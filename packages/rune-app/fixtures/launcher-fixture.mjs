@@ -382,12 +382,15 @@ const upstream=fixtureEndpoint(async(req,res)=>{
       const cursor=url.searchParams.get('cursor')
       const parentID=url.searchParams.get('parentID')
       const childrenOnly=!cursor&&parentID&&parentID!=='null'
-      if(gitPanel&&url.searchParams.get('project')==='fixture_project'){
+      const projectId=url.searchParams.get('project')
+      const search=url.searchParams.get('search')?.toLowerCase()
+      const matches=row=>(!projectId||row.projectID===projectId)&&(!search||row.title.toLowerCase().includes(search))
+      if((gitPanel||linked)&&projectId==='fixture_project'){
         assert.equal(url.searchParams.get('directory'),null)
         const order=url.searchParams.get('order')
         if(order==='asc')assert.equal(url.searchParams.get('limit'),'100')
         else assert.equal(order,'desc')
-        if(!childrenOnly)return json({data:[...records.values()],cursor:{}})
+        if(!childrenOnly)return json({data:[...records.values()].filter(matches),cursor:{}})
       }
       if(childrenOnly){
         return json({data:[...records.values()].filter(row=>row.parentID===parentID),cursor:{}})
@@ -396,12 +399,11 @@ const upstream=fixtureEndpoint(async(req,res)=>{
       const directory=decodedCursor?decodedCursor.directory:url.searchParams.get('directory')
       assert(directory===project||linked&&directory===linked||gitPanel&&directory===review,'An ordinary page uses its own checkout')
       const rootsOnly=decodedCursor?Boolean(decodedCursor.rootsOnly):parentID==='null'
-      let rows=[...records.values()].filter(row=>row.location.directory===directory&&(!rootsOnly||!row.parentID))
+      let rows=[...records.values()].filter(row=>row.location.directory===directory&&(!rootsOnly||!row.parentID)&&matches(row))
       let next
       if(!cursor){
         assert.equal(url.searchParams.get('limit'),'200')
-        const search=url.searchParams.get('search')
-        if((webMobile||webMobileDrawers)&&search!==null)return json({data:rows.filter(row=>row.title.toLowerCase().includes(search.toLowerCase())),cursor:{}})
+        if((webMobile||webMobileDrawers)&&search!==undefined)return json({data:rows,cursor:{}})
         if(rows.length>1)next=Buffer.from(JSON.stringify({directory,rootsOnly,anchor:{id:rows[0].id,time:1,direction:'next'}})).toString('base64url')
         rows=rows.slice(0,1)
       }else rows=rows.slice(1)
