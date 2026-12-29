@@ -30,8 +30,8 @@ can release its own busy state even when it has lost permission to edit.
 | [Files and Git: offer a linked branch](PANEL_EXTENSIONS.md#opening-a-work-item-in-a-worktree) | Recreate one of [two branches at the same commit](../packages/server-rs/src/git/p95_tests/commit_and_amend.rs). Only the surviving link remains valid. |
 | [History search: publish a ranked page](SESSION_HISTORY_QUERIES.md#workspace-search-publication-and-continuations) | Move a session while ranking. Recheck placement before publishing. A continuation must advance or require a restart. |
 
-For a connection change, distinguish [the tab displaying an attachment](RUNE.md#when-attachment-names-appear-before-their-thumbnails)
-from [the connection granting access](RUNE.md#which-tabs-lose-access-when-a-connection-expires).
+For a connection change, distinguish [the tab displaying an attachment](RUNE_MODULES.md#when-attachment-names-appear-before-their-thumbnails)
+from [the connection granting access](RUNE_MODULES.md#which-tabs-lose-access-when-a-connection-expires).
 The [two-server fixture](../packages/rune-app/src/chat/media/binding_tests/connections.rs)
 expires one connection while the other tab is active.
 
@@ -64,7 +64,7 @@ on the operation:
 |---|---|
 | [Ordinary prompt](PROMPT_DELIVERY.md#which-evidence-settles-the-attempt) | Look for the attempted ID in native history or the inbox. [Keep as draft](SESSION_RECOVERY.md#unconfirmed-sends) can release the hold after verified absence and idle activity. It never resends. |
 | [Direct reply](DIRECT_CHANNEL.md#did-the-reply-reach-the-session) | Retry with the same client ID. The server checks the recorded native message before deciding whether another POST is safe. |
-| [File save](RUNE.md#settling-a-file-save-after-put) | Compare disk bytes with the submitted snapshot. Preserve later edits even when the submitted version reached disk. |
+| [File save](RUNE_MODULES.md#settling-a-file-save-after-put) | Compare disk bytes with the submitted snapshot. Preserve later edits even when the submitted version reached disk. |
 | [Calendar change](MISSIONS.md#a-calendar-write-succeeds-but-the-page-order-expires) | An expired page order can restart the inventory read. Count one mutation across the pages. |
 | [Bulk Git action](CACHE_REFRESH_CONVENTIONS.md#a-bulk-git-action-spans-several-requests) or [session deletion](SESSION_RECOVERY.md#when-a-bulk-session-deletion-stops-midway) | Record acknowledged items, the failing request and untouched work separately. Recheck the remaining targets before retrying. |
 
@@ -84,7 +84,7 @@ older writers.
 
 ## What did the user reach?
 
-- **Shared controls.** Use a [long deletion title](RUNE.md#deletion-dialog-actions-with-a-long-title).
+- **Shared controls.** Use a [long deletion title](RUNE_UI.md#deletion-dialog-actions-with-a-long-title).
   Check which [action](../crates/rune-theme-codenomad/src/shell/dialogs.rs)
   receives the click, where keyboard focus lands and whether the same action
   is visible. Cancel before any destructive effect.

@@ -1,6 +1,6 @@
 # UI rules
 
-Rules for everything users see. Shared components and their ownership are in [RUNE.md](RUNE.md#ui-rules).
+Rules for everything users see. Shared components and their ownership are in [RUNE.md](RUNE_UI.md#ui-rules).
 
 ## Text, corners and surfaces
 

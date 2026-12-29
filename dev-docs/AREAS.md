@@ -5,7 +5,7 @@ Find the area you are about to change and read its document first. Its rules bin
 Paths are under `packages/rune-app/src/` (Rune) or `packages/server-rs/src/` (server) unless stated.
 
 - **What users see** (controls, colours, text, translations): [UI_RULES.md](UI_RULES.md).
-- **Native Rune application** (`packages/rune-app/`, `crates/codenomad-client/`, `crates/rune-theme-codenomad/`, `crates/codenomad-host-process/`, `scripts/rune/`; composer, transcript and their Rune modules): [RUNE.md](RUNE.md).
+- **Native Rune application** (`packages/rune-app/`, `crates/codenomad-client/`, `crates/rune-theme-codenomad/`, `crates/codenomad-host-process/`, `scripts/rune/`; composer, transcript and their Rune modules): [RUNE.md](RUNE.md), UI rules [RUNE_UI.md](RUNE_UI.md), modules [RUNE_MODULES.md](RUNE_MODULES.md).
 - **Missions** (server `missions/`; `crates/codenomad-missions/playbooks/`; Rune `missions/`, `settings/missions/`): [MISSIONS.md](MISSIONS.md); Rust engine (`crates/codenomad-missions/`) [MISSIONS_ENGINE.md](MISSIONS_ENGINE.md); calendar rules [MISSIONS_RECURRING.md](MISSIONS_RECURRING.md).
 - **Questions, permissions and pending-request recovery** (server `opencode/controls.rs`, `sessions/`; Rune `agent/`, `shell/status_permissions.rs` and `shell/status_permissions/`; theme `crates/rune-theme-codenomad/src/interruption.rs`): [NATIVE_INTERRUPTION_UX.md](NATIVE_INTERRUPTION_UX.md).
 - **Long text**: display bounds [TEXT_DISPLAY_BOUNDS.md](TEXT_DISPLAY_BOUNDS.md).
@@ -22,10 +22,10 @@ Paths are under `packages/rune-app/src/` (Rune) or `packages/server-rs/src/` (se
 - **Worktrees and event ownership** (server `worktrees/`, `events/`): [WORKTREE_SESSION_PLACEMENT.md](WORKTREE_SESSION_PLACEMENT.md).
 - **OpenCode runtime, setup, upgrades and OpenCode settings**: [OPENCODE_RUNTIME_SETUP.md](OPENCODE_RUNTIME_SETUP.md); the minimum version, the files CodeNomad writes in OpenCode and runtime qualification: [OPENCODE_COMPATIBILITY.md](OPENCODE_COMPATIBILITY.md); the Design agent and skills: [PANEL_EXTENSIONS.md](PANEL_EXTENSIONS.md); connection budget: [CACHE_REFRESH_CONVENTIONS.md](CACHE_REFRESH_CONVENTIONS.md); session environment: [SESSION_ENVIRONMENT.md](SESSION_ENVIRONMENT.md); pruning: [SESSION_PRUNING_RPC.md](SESSION_PRUNING_RPC.md).
 - **OpenCode integrations** (server `integrations/`): [OPENCODE_INTEGRATIONS.md](OPENCODE_INTEGRATIONS.md); native fixtures (`scripts/fixtures/fake-npm-registry.mjs`) [NATIVE_FIXTURES.md](NATIVE_FIXTURES.md).
-- **Remote Control and Remote Access settings**: [REMOTE_CONTROL.md](REMOTE_CONTROL.md); **SideCars**: [architecture.md](architecture.md).
+- **Remote Control and Remote Access settings**: [REMOTE_CONTROL.md](REMOTE_CONTROL.md), CLI/admission [REMOTE_ACCESS_ADMISSION.md](REMOTE_ACCESS_ADMISSION.md), relay [REMOTE_RELAY.md](REMOTE_RELAY.md); **SideCars**: [architecture.md](architecture.md).
 - **Browser previews and automation**: [BROWSER_AUTOMATION.md](BROWSER_AUTOMATION.md), [BROWSER_DEVICE_EMULATION.md](BROWSER_DEVICE_EMULATION.md).
 - **Desktop hosts**: data profiles [DESKTOP_DATA_PROFILES.md](DESKTOP_DATA_PROFILES.md); updates and update feed [TAURI_UPDATER.md](TAURI_UPDATER.md); vendored crates [vendor/README.md](../vendor/README.md).
-- **Public help** (`docs/help/`, help entry points): [USER_HELP.md](USER_HELP.md).
+- **Public help** (`docs/help/`, help entry points): [USER_HELP.md](USER_HELP.md), build/release/publishing [USER_HELP_RELEASE.md](USER_HELP_RELEASE.md).
 - **Rust server** (`packages/server-rs/`): [packages/server-rs/README.md](../packages/server-rs/README.md).
 - **Caches and refreshes** (display snapshots, coalesced trailing refreshes, stale-response fencing, authoritative mutation reads): [CACHE_REFRESH_CONVENTIONS.md](CACHE_REFRESH_CONVENTIONS.md). Check existing feature semantics before adding another cache or refresh policy.
 - **Tests, probes and qualification drivers**: [TEST_CONVENTIONS.md](TEST_CONVENTIONS.md).

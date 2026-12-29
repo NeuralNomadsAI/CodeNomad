@@ -194,7 +194,7 @@ The card can still show `running` with a fixed duration.
 and whether the header is visible inside the transcript and any nested pane.
 The shared clock schedules ticks only while a live timer is visible.
 
-For a background task, follow [the child's latest report](RUNE.md#matching-a-report-to-a-subagent-launch).
+For a background task, follow [the child's latest report](RUNE_MODULES.md#matching-a-report-to-a-subagent-launch).
 For a tool inside its steps, inspect the [child snapshot](../packages/rune-app/src/chat/tools/children/snapshot.rs)
 and the [child watcher](../packages/rune-app/src/chat/tools/children/watcher/reconcile.rs).
 
@@ -355,7 +355,7 @@ The [reader fixture](../crates/codenomad-client/src/recovery/reader/tests.rs)
 shows how a missing pending row can survive a refresh within page limits.
 The [retry schedule](../crates/codenomad-client/src/recovery/reader/reconcile.rs)
 bounds that tracking. For the visible result, follow
-[the launch and its card](RUNE.md#matching-a-report-to-a-subagent-launch).
+[the launch and its card](RUNE_MODULES.md#matching-a-report-to-a-subagent-launch).
 
 ## If the fragment never reached the reader
 
