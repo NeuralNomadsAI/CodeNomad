@@ -77,6 +77,34 @@ fn workspace_matches(live: &crate::Workspace, captured: &crate::Workspace) -> bo
         && live.created_at == captured.created_at
 }
 
+impl App {
+    /// A move can be the first event since opening the conversation. Under the
+    /// delivery lock, join its recipients or repeat a read overtaken in either direction.
+    pub(crate) fn finish_placement_read(
+        &self,
+        workspace: &crate::Workspace,
+        endpoint: &Arc<crate::opencode::Endpoint>,
+        session: &str,
+        since: u64,
+        owned: bool,
+    ) -> bool {
+        let store = self.inner.lock().unwrap();
+        if self.session_placement_snapshot() != since
+            && self.session_placement_changed_since(since, &[session.to_owned()])
+        {
+            return false;
+        }
+        if owned {
+            let Some(_current) = self.native.guard_current(endpoint) else { return false };
+            if !store.workspaces.iter().any(|w| workspace_matches(w, workspace)) {
+                return false;
+            }
+            self.events.routes.held.lock().unwrap().remember(session, workspace.id);
+        }
+        true
+    }
+}
+
 fn stream_live_in_store(
     status: &str,
     store_generation: u64,

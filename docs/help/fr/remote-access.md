@@ -132,7 +132,7 @@ Dans la barre d’onglets, une icône de serveur signale un projet distant.
 
 ### Détails et limites {#remote-tabs-details}
 
-- Dans **Parcourir**, choisissez un appareil jumelé sous son ordinateur ou son serveur. **Onglets récents** affiche ses onglets récents et ouverts. En ouvrir un ici le laisse ouvert sur cet appareil.
+- Dans **Parcourir**, l’appareil utilisé apparaît en premier, sélectionné par défaut même s’il est vide. Choisissez un autre appareil jumelé sous son ordinateur ou son serveur. **Onglets récents** affiche ses onglets récents et ouverts. En ouvrir un ici le laisse ouvert sur cet appareil.
 - Les dossiers locaux utilisent le sélecteur de dossiers de votre système sur les ordinateurs.
 - Pour retrouver les onglets après un redémarrage, voir [Restaurer des onglets distants](projects.md#restore-remote-tabs).
 

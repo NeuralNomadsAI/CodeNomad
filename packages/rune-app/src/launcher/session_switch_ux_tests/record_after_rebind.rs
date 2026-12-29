@@ -123,6 +123,42 @@ fn a_scroll_after_an_announced_move_is_recorded() {
 }
 
 #[test]
+fn a_move_out_of_the_project_retires_the_reader_and_keeps_its_draft() {
+    crate::platform::block_on(async {
+        let gates = Gates::default();
+        let (backend, _server, frames) = ux_fixture(gates.clone()).await;
+        backend.attest_server().await.unwrap();
+        let mut rt = super::reading_position::open(&backend, None);
+        let start = Instant::now();
+        for announced in [false, true] {
+            choose(&mut rt, start, "ses-cold").await;
+            rt.state.draft = rune::TextEdit::new("keep this");
+            gates.moved.lock().unwrap().insert("ses-cold".into());
+            if announced {
+                let event = json!({"type": "session.moved",
+                    "data": {"sessionID": "ses-cold", "location": {"directory": "/other"}}});
+                let frame =
+                    json!({"type": "instance.event", "instanceId": "owned", "event": event});
+                frames.send(frame).await.unwrap();
+            } else {
+                rt.update(|s, tx| crate::launcher::reload_session(s, "ses-cold".into(), tx));
+            }
+            pump_until(&mut rt, start, "session still active", |s| {
+                crate::workspace::active_session(s).is_none()
+            })
+            .await;
+            assert!(rt.state.messages.is_empty());
+            assert!(rt.state.screen.launcher().unwrap().error.is_none());
+            let saved = crate::workspace::fixture_drafts(&rt.state, "/private");
+            assert!(saved.contains(&("ses-cold".into(), "keep this".into())));
+            gates.moved.lock().unwrap().clear();
+        }
+        choose(&mut rt, start, "ses-cold").await;
+        assert_eq!(rt.state.draft.text, "keep this");
+    });
+}
+
+#[test]
 fn closing_right_after_an_announced_move_keeps_the_place() {
     reopens_where_left(Bound::Announced, false);
 }

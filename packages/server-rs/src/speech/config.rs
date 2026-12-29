@@ -375,6 +375,8 @@ pub(super) fn capabilities_json(settings: &Settings) -> Result<Value, ()> {
     out.insert("desktopVoiceConversationEngine".into(), json!(desktop_engine));
     // A Direct call of this server also acts on ordinary conversations.
     out.insert("directCallConversations".into(), json!(true));
+    // Supports sessionId, cross-call memory, working-agent wait status, and conversation news.
+    out.insert("liveVoiceUpdates".into(), json!(true));
     let live = |provider| json!({ "configured": conversation_provider(&registry, provider).is_some() });
     out.insert(
         "voiceConversation".into(),

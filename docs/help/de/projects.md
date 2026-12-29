@@ -16,6 +16,10 @@ Einen leeren Tab erhalten Sie mit **+** oder Ctrl+N (Cmd+N unter macOS).
 
 Wenn Sie unter **Durchsuchen** einen Server wählen, sehen Sie dessen Ordner, nicht die Ihres Geräts. Siehe [Ein entferntes Projekt in einem Tab öffnen](remote-access.md#remote-project-tabs). **Git-Repo klonen** und **Temporärer Tab** arbeiten dann auch auf diesem Server.
 
+### Eine verschobene Unterhaltung finden {#moved-conversation}
+
+Wenn ein Agent die Unterhaltung in ein anderes Projekt verschiebt, wählen Sie **Unterhaltung öffnen**, um sie im Tab dieses Projekts fortzusetzen. Sehen Sie stattdessen **Ordner auswählen**, öffnen Sie den Zielordner und wählen Sie die Unterhaltung aus. Ihr Entwurf bleibt im ursprünglichen Tab.
+
 ### Ein Repository klonen {#clone-repository}
 
 Geben Sie die **Repository-URL** ein, prüfen Sie den von CodeNomad vorgeschlagenen **Zielordner** und wählen Sie dann **Klonen**.

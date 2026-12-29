@@ -182,7 +182,7 @@ fn warm_cache_preserves_parts_tool_only_rows_and_empty_sessions_while_disk_stays
 
     #[cfg(not(target_arch = "wasm32"))]
     {
-        let encoded = disk::encode(disk::DiskPayload::from_entries(&cache.entries));
+        let encoded = cache.encode_disk_bytes_for_test();
         let decoded = disk::decode(&encoded);
         // Disk format strips parts, omits tool-only rows and empty sessions, and marks stubs non-hydrated.
         assert_eq!(decoded.len(), 1);
@@ -229,7 +229,7 @@ fn oversized_warm_tool_payload_still_retains_prose_for_disk_and_fallback() {
 
     #[cfg(not(target_arch = "wasm32"))]
     {
-        let encoded = disk::encode(disk::DiskPayload::from_entries(&cache.entries));
+        let encoded = cache.encode_disk_bytes_for_test();
         let decoded = disk::decode(&encoded);
         assert_eq!(decoded.len(), 1);
         let disk_snap = decoded[0].disk.as_ref().unwrap();
@@ -772,6 +772,32 @@ fn inside() -> crate::chat::reading::Bookmark {
         id: "msg-1".into(),
         offset: -4.0,
     }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_browser_tab_keeps_the_position_and_picture_size_without_message_text() {
+    let mut cache = Cache::default();
+    let here = scope("/checkout", "ses-a");
+    cache.save(
+        here.clone(),
+        "owned",
+        None,
+        &[row("msg-1", "private body".into())],
+        false,
+        None,
+        inside(),
+    );
+    cache.keep_sizes(&here, vec![(7, [320, 160])]);
+    let bytes = disk::encode(disk::DiskPayload::from_entries(&cache.entries, true));
+    assert!(!String::from_utf8_lossy(&bytes).contains("private body"));
+    let mut tab = Cache::default();
+    tab.load_disk_bytes_for_test(&bytes);
+    let saved = tab.get(&here).unwrap();
+    assert!(saved.messages.is_empty());
+    assert_eq!(saved.bookmark, inside());
+    assert_eq!(tab.entries[0].sizes, [(7, [320, 160])]);
+    assert!(tab.get(&scope("/other", "ses-a")).is_none());
 }
 
 #[cfg(not(target_arch = "wasm32"))]

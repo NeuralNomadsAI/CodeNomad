@@ -232,6 +232,8 @@ fn bind_at(
         s.notifications.navigation_ticket(),
     );
     if let Some(l) = s.screen.launcher_mut() {
+        l.moved_session = None;
+        l.move_destination = None;
         l.visits
             .record(&b.session, visit, l.listed_sessions.contains(&b.session));
         let covered = if let Some((backend, project)) =

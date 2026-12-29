@@ -100,6 +100,8 @@ pub(crate) fn run_app() {
         },
         workspace::on_rest,
         workspace::on_memory_warning,
+        #[cfg(target_arch = "wasm32")]
+        |s, _| crate::chat::session_cache::flush(s),
     );
     // On Android this point is the launch: Rune returns at once and the activity runs the app.
     if cfg!(target_os = "android") {

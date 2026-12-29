@@ -93,7 +93,8 @@ The live assistant knows the conversation's status, last reply and recent errors
 
 ### Details and limits {#conversation-details}
 
-- A live conversation ends after two minutes without speech, when you change conversation or tab, or when you close the window. After a network cut it reconnects by itself.
+- A live conversation announces when the agent finishes, fails, or needs a permission or question answered. It ends after two minutes without speech, paused while the agent works up to 15 minutes without speech, when you change conversation or tab, or when you close the window. After a network cut or transient provider error it reconnects by itself.
+- The app keeps a short summary of the previous call in memory for up to 45 minutes within the same conversation (never saved to disk, cleared when you switch conversation or close the app).
 - One live conversation at a time per user or paired device. Starting one ends the other.
 - **Interrupt reply** (OpenAI) cancels the answer. **Stop playback** (Gemini) only silences it here: Gemini may continue and still send requests.
 - On a saved remote server, the server's providers are used, and each server asks for your agreement.

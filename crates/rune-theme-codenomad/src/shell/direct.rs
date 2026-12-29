@@ -5,7 +5,8 @@ mod cards;
 pub use call::{CallBar, call_bar, call_button, call_consent};
 pub use cards::{
     ChoiceAction, DeliveryTone, Filter, MessageCard, ThreadRow, attach_button, filter_bar,
-    message_card, question_form, reply_footer, status_state, talk_button, thread_row,
+    inbox_toolbar, message_card, question_form, reply_footer, status_state, talk_button,
+    thread_row,
 };
 
 use crate::{
@@ -28,10 +29,12 @@ pub const RESIZE_LEFT_KEY: &str = "direct-panel-resize-left";
 pub const RESIZE_RIGHT_KEY: &str = "direct-panel-resize-right";
 pub const CLOSE_KEY: &str = "direct-panel-close";
 pub const BACK_KEY: &str = "direct-thread-back";
+pub const OPEN_CONVERSATION_KEY: &str = "direct-open-conversation";
 pub const REPLY_INPUT_KEY: &str = "direct-reply-input";
 pub const REPLY_SEND_KEY: &str = "direct-reply-send";
 
 const MOBILE_BREAKPOINT: f32 = 720.0;
+const PHONE_LANDSCAPE_MAX_HEIGHT: f32 = 500.0;
 pub const NATIVE_DEFAULT_SIZE: (f32, f32) = (440.0, 620.0);
 pub const NATIVE_MIN_SIZE: (f32, f32) = (320.0, 400.0);
 pub const DESKTOP_MIN_WIDTH: f32 = 320.0;
@@ -40,6 +43,21 @@ pub const DESKTOP_MAX_WIDTH: f32 = 960.0;
 
 pub fn is_mobile_viewport(width: f32) -> bool {
     width > 0.0 && width <= MOBILE_BREAKPOINT
+}
+
+pub fn is_phone_viewport(viewport: (f32, f32), touch: bool) -> bool {
+    is_mobile_viewport(viewport.0)
+        || (touch && viewport.1 > 0.0 && viewport.1 <= PHONE_LANDSCAPE_MAX_HEIGHT)
+}
+
+fn control_size() -> f32 {
+    tokens(layout::dark())
+        .length(if layout::touch_controls() {
+            Length::TouchTarget
+        } else {
+            Length::ControlSmall
+        })
+        .px()
 }
 
 pub fn trigger<S: 'static>(
@@ -71,6 +89,8 @@ pub struct PanelChrome<'a> {
     pub title_is_agent: bool,
     pub unread_badge: Option<(String, String)>,
     pub back_control: Option<El>,
+    pub back_unread_badge: Option<(String, String)>,
+    pub trailing_action: Option<El>,
     pub close_control: El,
     pub toolbar: Option<El>,
     /// The voice call, between the header and the list.
@@ -80,6 +100,18 @@ pub struct PanelChrome<'a> {
     pub stick_bottom: bool,
 }
 
+fn back_unread_chip(badge: Option<(String, String)>) -> Option<El> {
+    badge.map(|(count_text, aria_label)| {
+        Chip::new(count_text)
+            .key("direct-back-unread-badge")
+            .tone(ChipTone::AccentSoft)
+            .compact()
+            .a11y_label(aria_label)
+            .hide_inner_text()
+            .build()
+    })
+}
+
 pub fn back_button<S: 'static>(label: &str, invoke: impl Fn(&mut S, &mut Tx) + 'static) -> El {
     let t = tokens(layout::dark());
     IconButton::action(&super::icons::BACK, label)
@@ -87,7 +119,22 @@ pub fn back_button<S: 'static>(label: &str, invoke: impl Fn(&mut S, &mut Tx) + '
         .key(BACK_KEY)
         .help(label)
         .mirror_in_rtl(true)
-        .size(t.length(Length::ControlSmall).px())
+        .size(control_size())
+        .icon_size(t.length(Length::Icon).px())
+        .on_press_tx(invoke)
+        .build()
+}
+
+pub fn open_conversation_button<S: 'static>(
+    label: &str,
+    invoke: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
+    let t = tokens(layout::dark());
+    IconButton::action(&crate::icons::APP_WINDOW, label)
+        .profile(IconButtonProfile::Compact)
+        .key(OPEN_CONVERSATION_KEY)
+        .help(label)
+        .size(control_size())
         .icon_size(t.length(Length::Icon).px())
         .on_press_tx(invoke)
         .build()
@@ -146,12 +193,14 @@ pub fn thread_header(
     agent_label: Option<&str>,
     title_is_agent: bool,
     back_control: Option<El>,
+    back_unread_badge: Option<(String, String)>,
+    trailing_action: Option<El>,
 ) -> El {
     let t = tokens(layout::dark());
     let xs = t.space(Space::Xs).px();
     let sm = t.space(Space::Sm).px();
     let md = t.space(Space::Md).px();
-    let chrome_h = t.length(Length::Chrome).px();
+    let chrome_h = t.length(Length::Chrome).px().max(control_size());
 
     let mut header = row()
         .key("direct-thread-header")
@@ -166,7 +215,10 @@ pub fn thread_header(
     if let Some(back) = back_control {
         header = header.child(back);
     }
-    header.child(title_and_agent(title, agent_label, title_is_agent))
+    header
+        .children(back_unread_chip(back_unread_badge))
+        .child(title_and_agent(title, agent_label, title_is_agent))
+        .children(trailing_action)
 }
 
 pub fn single_column_body(
@@ -269,7 +321,7 @@ pub fn panel<S: 'static>(
     let icon_size = t.length(Length::Icon).px();
     let vw = if viewport.0 > 0.0 { viewport.0 } else { 1100.0 };
     let vh = if viewport.1 > 0.0 { viewport.1 } else { 800.0 };
-    let mobile = is_mobile_viewport(viewport.0);
+    let phone = is_phone_viewport(viewport, layout::touch_controls());
 
     let mut title_row = row().center_y().gap(sm).min_w(0.0).grow(1.0);
     if chrome.back_control.is_none() {
@@ -295,7 +347,7 @@ pub fn panel<S: 'static>(
                 .build(),
         );
     }
-    let title_part = if mobile {
+    let title_part = if phone {
         title_row
     } else {
         floating_window::drag_surface(title_row.key(DRAG_HANDLE_KEY).min_h(control_h), on_drag)
@@ -305,14 +357,52 @@ pub fn panel<S: 'static>(
     if let Some(back) = chrome.back_control {
         header_left = header_left.child(back);
     }
-    header_left = header_left.child(title_part);
+    header_left = header_left
+        .children(back_unread_chip(chrome.back_unread_badge))
+        .child(title_part);
 
     let header = crate::window_frame::UtilityHeader::custom_heading(header_left)
         .surface(crate::window_frame::HeaderSurface::Chrome)
-        .min_height_px(chrome_h)
+        .min_height_px(chrome_h.max(control_size()))
         .pad_xy(Space::Md, Space::Xs)
+        .actions(chrome.trailing_action)
         .close_control(chrome.close_control)
         .build();
+
+    if phone {
+        let body = col()
+            .key(chrome.body_key)
+            .full_width()
+            .grow(1.0)
+            .min_h(0.0)
+            .scroll(ScrollSpec {
+                stick_bottom: chrome.stick_bottom,
+            })
+            .children(body_items)
+            .hover_scrollbar();
+        let mut screen = col()
+            .key(PANEL_KEY)
+            .absolute(0.0, 0.0)
+            .full_width()
+            .full_height()
+            .min_w(0.0)
+            .min_h(0.0)
+            .fill(t.color("surface-canvas"))
+            .role("dialog")
+            .label(chrome.title)
+            .child(header)
+            .children(chrome.toolbar)
+            .children(chrome.call)
+            .child(body)
+            .children(chrome.footer);
+        if let Some(escape_action) = on_escape {
+            screen = screen.on_escape(move |s: &mut S, tx: &mut Tx| escape_action(s, tx));
+        }
+        return screen
+            .modal_tx(true, on_close)
+            .modal_click_outside(false)
+            .raise();
+    }
 
     let overhead = chrome_h
         + if chrome.toolbar.is_some() {
@@ -326,11 +416,7 @@ pub fn panel<S: 'static>(
             0.0
         }
         + 4.0;
-    let panel_max_h = if mobile {
-        (vh * 0.80).max(200.0)
-    } else {
-        (vh - chrome_h - lg).max(220.0)
-    };
+    let panel_max_h = (vh - chrome_h - lg).max(220.0);
     let list_max_h = (panel_max_h - overhead).max(120.0);
 
     let mut frame = crate::window_frame::WindowFrame::new(chrome.title)
@@ -360,43 +446,34 @@ pub fn panel<S: 'static>(
         frame = frame.on_escape(move |s: &mut S, tx: &mut Tx| escape_action(s, tx));
     }
 
-    if mobile {
-        frame
-            .w(viewport.0)
-            .max_h(panel_max_h)
-            .pin(Some(0.0), None, Some(0.0), Some(0.0))
-            .modal_tx(true, on_close)
-            .raise()
-    } else {
-        let inset = sm;
-        let width = floating.width_in(
-            DESKTOP_WIDTH,
-            DESKTOP_MIN_WIDTH,
-            DESKTOP_MAX_WIDTH,
-            vw,
-            inset,
-        );
-        let default_top = (chrome_h + sm).min((vh - inset).max(inset));
-        let default_left = if rtl { md } else { (vw - width - md).max(md) };
-        let [left, top] = floating.pin_in([default_left, default_top], [vw, vh], width, inset);
-        let resizable = frame
-            .w(width)
-            .max_h(panel_max_h)
-            .child(floating_window::horizontal_resize_handle(
-                RESIZE_LEFT_KEY,
-                ResizeEdge::Left,
-                on_resize.clone(),
-            ))
-            .child(floating_window::horizontal_resize_handle(
-                RESIZE_RIGHT_KEY,
-                ResizeEdge::Right,
-                on_resize,
-            ));
-        floating
-            .track_frame::<S>(resizable)
-            .pin(Some(left), Some(top), None, None)
-            .unmirrored()
-            .modal_tx(true, on_close)
-            .raise()
-    }
+    let inset = sm;
+    let width = floating.width_in(
+        DESKTOP_WIDTH,
+        DESKTOP_MIN_WIDTH,
+        DESKTOP_MAX_WIDTH,
+        vw,
+        inset,
+    );
+    let default_top = (chrome_h + sm).min((vh - inset).max(inset));
+    let default_left = if rtl { md } else { (vw - width - md).max(md) };
+    let [left, top] = floating.pin_in([default_left, default_top], [vw, vh], width, inset);
+    let resizable = frame
+        .w(width)
+        .max_h(panel_max_h)
+        .child(floating_window::horizontal_resize_handle(
+            RESIZE_LEFT_KEY,
+            ResizeEdge::Left,
+            on_resize.clone(),
+        ))
+        .child(floating_window::horizontal_resize_handle(
+            RESIZE_RIGHT_KEY,
+            ResizeEdge::Right,
+            on_resize,
+        ));
+    floating
+        .track_frame::<S>(resizable)
+        .pin(Some(left), Some(top), None, None)
+        .unmirrored()
+        .modal_tx(true, on_close)
+        .raise()
 }

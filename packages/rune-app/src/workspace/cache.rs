@@ -64,7 +64,6 @@ pub(super) fn has_composer_input(edit: &TextEdit, composer: &crate::composer::Ow
 }
 
 impl Cache {
-    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn forget_transcript_cache(&mut self) {
         if self
             .reader

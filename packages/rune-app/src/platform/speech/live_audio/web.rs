@@ -2,6 +2,7 @@ use std::{
     cell::RefCell,
     rc::Rc,
     sync::atomic::{AtomicU64, Ordering},
+    time::Duration,
 };
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
@@ -14,21 +15,15 @@ use web_sys::{
 };
 
 use super::super::CaptureError;
+use super::echo::Echo;
 use super::{
     LiveAudioEvent, LiveAudioHandle, LiveOutputCommand, pcm16_rms, send_event, zero_pcm_base64,
 };
 
-fn downsample_f32_to_pcm16(samples: &[f32], src_rate: f32, dst_rate: u32) -> Vec<u8> {
-    if samples.is_empty() || src_rate <= 0.0 || dst_rate == 0 {
-        return Vec::new();
-    }
-    let ratio = (src_rate / dst_rate as f32).max(0.1);
-    let out_len = ((samples.len() as f32) / ratio).floor() as usize;
-    let mut out = Vec::with_capacity(out_len * 2);
-    for i in 0..out_len {
-        let pos = (i as f32) * ratio;
-        let idx = (pos as usize).min(samples.len() - 1);
-        let s = samples[idx].clamp(-1.0, 1.0);
+fn f32_to_pcm16_bytes(samples: &[f32]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(samples.len() * 2);
+    for &raw in samples {
+        let s = raw.clamp(-1.0, 1.0);
         let sample = (s * 32767.0).round() as i16;
         out.extend_from_slice(&sample.to_le_bytes());
     }
@@ -72,6 +67,8 @@ pub(super) fn start(
         .or_else(|_| AudioContext::new())
         .map_err(|_| CaptureError::Unavailable)?;
 
+    let src_rate = ctx.sample_rate().round().max(1.0) as u32;
+    let echo = Echo::new_resampled(src_rate, input_rate, output_rate);
     let (mut handle, event_tx, output_rx) = LiveAudioHandle::new();
     let closed = Rc::new(RefCell::new(false));
 
@@ -86,6 +83,7 @@ pub(super) fn start(
 
     struct WebLiveState {
         ctx: Option<AudioContext>,
+        echo: Echo,
         stream: Option<MediaStream>,
         source: Option<MediaStreamAudioSourceNode>,
         processor: Option<ScriptProcessorNode>,
@@ -100,6 +98,7 @@ pub(super) fn start(
         fn flush_sources(&mut self, played_bytes: &AtomicU64) -> bool {
             let had_active = !self.active_sources.is_empty();
             let now = self.ctx.as_ref().map(|c| c.current_time()).unwrap_or(0.0);
+            self.echo.flush_at(Duration::from_secs_f64(now.max(0.0)));
             let mut partial_played: u64 = 0;
             for entry in self.active_sources.drain(..) {
                 let dur = (entry.end_time - entry.start_time).max(1e-6);
@@ -143,6 +142,7 @@ pub(super) fn start(
 
     let state = Rc::new(RefCell::new(WebLiveState {
         ctx: Some(ctx.clone()),
+        echo: echo.clone(),
         stream: None,
         source: None,
         processor: None,
@@ -190,17 +190,18 @@ pub(super) fn start(
             return;
         };
         #[allow(deprecated)]
-        let Ok(processor) = ctx.create_script_processor_with_buffer_size_and_number_of_input_channels_and_number_of_output_channels(2048, 1, 1) else {
+        let Ok(processor) = ctx.create_script_processor_with_buffer_size_and_number_of_input_channels_and_number_of_output_channels(1024, 1, 1) else {
             send_event(&mic_tx, LiveAudioEvent::Error(CaptureError::Failed));
             mic_wake();
             return;
         };
-        let src_rate = ctx.sample_rate();
         let proc_closed = mic_closed.clone();
         let proc_muted = mic_muted.clone();
         let proc_level = mic_level.clone();
         let proc_tx = mic_tx.clone();
         let proc_wake = mic_wake.clone();
+        let proc_echo = echo.clone();
+        let proc_ctx = ctx.clone();
         let onprocess = Closure::wrap(Box::new(move |ev: AudioProcessingEvent| {
             if *proc_closed.borrow() {
                 return;
@@ -209,23 +210,22 @@ pub(super) fn start(
             let Ok(channel) = buf.get_channel_data(0) else {
                 return;
             };
-            if proc_muted.load(Ordering::Acquire) {
-                proc_level.store(0.0f32.to_bits(), Ordering::Relaxed);
-                if send_silence_when_muted {
-                    let out_len = ((channel.len() as f32) / (src_rate / input_rate as f32).max(0.1))
-                        .floor() as usize;
-                    if out_len > 0 {
-                        let _ = proc_tx.try_send(LiveAudioEvent::InputPcm {
-                            pcm_base64: zero_pcm_base64(out_len * 2),
-                            rms: 0.0,
-                        });
-                        proc_wake();
-                    }
-                }
+            let raw = f32_to_pcm16_bytes(&channel);
+            let muted = proc_muted.load(Ordering::Acquire);
+            let now = Duration::from_secs_f64(proc_ctx.current_time().max(0.0));
+            let pcm = proc_echo.hear_at(&raw, muted, now);
+            if pcm.is_empty() {
                 return;
             }
-            let pcm = downsample_f32_to_pcm16(&channel, src_rate, input_rate);
-            if pcm.is_empty() {
+            if muted {
+                proc_level.store(0.0f32.to_bits(), Ordering::Relaxed);
+                if send_silence_when_muted {
+                    let _ = proc_tx.try_send(LiveAudioEvent::InputPcm {
+                        pcm_base64: zero_pcm_base64(pcm.len()),
+                        rms: 0.0,
+                    });
+                    proc_wake();
+                }
                 return;
             }
             let rms = pcm16_rms(&pcm);
@@ -336,6 +336,8 @@ pub(super) fn start(
                     node.set_onended(Some(onended.as_ref().unchecked_ref()));
 
                     let was_empty = st.active_sources.is_empty();
+                    st.echo
+                        .play_at(&bytes, Duration::from_secs_f64(start_at.max(0.0)));
                     let _ = node.start_with_when(start_at);
                     st.active_sources.push(ScheduledSource {
                         id: source_id,

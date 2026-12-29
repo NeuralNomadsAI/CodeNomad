@@ -9,7 +9,7 @@ function placementBody(body,project){
   const [instruction,parent,...extra]=body.value.split('\n\nThe default worktree parent for this CodeNomad project is: ')
   if(extra.length||parent!==undefined&&parent.replaceAll('\\','/')!==`${project.replaceAll('\\','/')}/.codenomad/worktrees`)return false
   // Pin the client's PLACEMENT_INSTRUCTION without duplicating it or admitting arbitrary text.
-  return createHash('sha256').update(instruction).digest('hex')==='3679cb3cdbc5aedc4aa45a1c28114558ba60e224cd48ccc58283e50b23a9fc9c'
+  return createHash('sha256').update(instruction).digest('hex')==='b441a6f64153fb73eba80b2cd05578bf08c20356d2524e1d87cdaf47bd0dd2f1'
 }
 
 export async function guardJourney(context,{origin,project,web,refused,attestedFetch,cookieHeader}){

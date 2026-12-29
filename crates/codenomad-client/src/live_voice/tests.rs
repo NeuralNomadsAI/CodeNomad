@@ -14,11 +14,43 @@ fn audit_prefs_live_start_clips_title_to_gateway_utf16_budget() {
         worktree: String::new(),
         title: format!("{}🚀!", "a".repeat(254)),
         status: "idle",
+        session_id: None,
     };
-    let wire = LiveVoiceClientMessage::Start { context }.to_json_string();
+    let wire = LiveVoiceClientMessage::Start {
+        context,
+        memory: None,
+    }
+    .to_json_string();
     let start: Value = serde_json::from_str(&wire).unwrap();
     assert_eq!(start["context"]["title"], format!("{}🚀", "a".repeat(254)));
     assert_eq!(start["context"]["branch"], "b".repeat(255));
+    assert!(start["context"].get("sessionId").is_none());
+    assert!(start.get("memory").is_none());
+
+    let with_updates = LiveVoiceClientMessage::Start {
+        context: LiveVoiceContext {
+            project: "demo".into(),
+            branch: "main".into(),
+            worktree: String::new(),
+            title: "Chat".into(),
+            status: "running",
+            session_id: Some("ses_123".into()),
+        },
+        memory: Some("User: Hi".into()),
+    }
+    .to_json_string();
+    let parsed: Value = serde_json::from_str(&with_updates).unwrap();
+    assert_eq!(parsed["context"]["sessionId"], "ses_123");
+    assert_eq!(parsed["memory"], "User: Hi");
+
+    let direct_wire = LiveVoiceClientMessage::StartDirect {
+        conversation: Some(Some("ses_9".into())),
+        memory: Some("Assistant: Ready".into()),
+    }
+    .to_json_string();
+    let direct: Value = serde_json::from_str(&direct_wire).unwrap();
+    assert_eq!(direct["conversation"], "ses_9");
+    assert_eq!(direct["memory"], "Assistant: Ready");
 }
 
 #[test]
@@ -60,6 +92,24 @@ fn parse_server_messages_validates_protocol() {
             LiveVoiceEngine::OpenAiRealtime,
             r#"{"type":"tool-call","id":"call_1","name":"get_session_status","arguments":{}}"#,
         ),
+        None
+    );
+    assert_eq!(
+        parse_server_message(
+            LiveVoiceEngine::GeminiLive,
+            r#"{"type":"waiting","active":true}"#,
+        ),
+        Some(LiveVoiceServerMessage::Waiting { active: true })
+    );
+    assert_eq!(
+        parse_server_message(
+            LiveVoiceEngine::OpenAiRealtime,
+            r#"{"type":"waiting","active":false}"#,
+        ),
+        Some(LiveVoiceServerMessage::Waiting { active: false })
+    );
+    assert_eq!(
+        parse_server_message(LiveVoiceEngine::OpenAiRealtime, r#"{"type":"waiting"}"#),
         None
     );
     assert_eq!(
@@ -178,7 +228,9 @@ fn native_websocket_client_handshakes_exchanges_json_and_handles_close() {
                 worktree: String::new(),
                 title: "Chat".into(),
                 status: "idle",
+                session_id: None,
             },
+            memory: None,
         }));
         assert_eq!(
             sock.events.recv().await.unwrap(),

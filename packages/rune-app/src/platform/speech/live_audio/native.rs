@@ -11,9 +11,6 @@ use codenomad_host_process::audio::{
 };
 
 use super::super::CaptureError;
-#[cfg(target_os = "android")]
-use super::android::Echo;
-#[cfg(not(target_os = "android"))]
 use super::echo::Echo;
 #[cfg(not(windows))]
 use super::{super::device, OutputStreamCmd};

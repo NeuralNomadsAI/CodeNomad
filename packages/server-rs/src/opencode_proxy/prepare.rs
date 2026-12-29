@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 
 use super::admission::{self, AdmittedSession, input_proof_error};
 use super::guards::{
-    check_ordinary_session, directory_identity, foreign, same_directory, same_directory_off_thread,
+    check_ordinary_session, directory_identity, foreign, is_session_row, same_directory, same_directory_off_thread,
     verify_ordinary_session_before,
 };
 use super::request::{self, IntakeOutcome, ParsedRequest, invalid_path};
@@ -42,13 +42,29 @@ pub(super) async fn prepare_relay(
     };
     let has_cursor = cursor.is_some();
     let enforce_proof_budget = req.global_form || (req.session.is_some() && !req.message_list);
-    let admission = Box::pin(admission::admit_location_and_session(&app, &mut req, &proof_budget));
-    let admitted = if enforce_proof_budget {
-        tokio::time::timeout_at(proof_budget.deadline, admission)
-            .await
-            .map_err(|_| if send_input_hint { pre_dispatch_unavailable() } else { upstream_error() })??
-    } else {
-        admission.await?
+    let placement_read = req.head.method == Method::GET
+        && is_session_row(&req.route)
+        && req.head.headers.get(SESSION_PLACEMENT_HEADER).is_some_and(|v| v == "1");
+    // The client looks up the conversation by ID to attach it. A probe of a
+    // particular directory can still fail its context checks below.
+    let binding = placement_read && req.head.uri.query().is_none() && req.parsed_location_context.is_none();
+    let admitted = loop {
+        let since = binding.then(|| app.session_placement_snapshot());
+        let admission = Box::pin(admission::admit_location_and_session(&app, &mut req, &proof_budget));
+        let admitted = if enforce_proof_budget {
+            tokio::time::timeout_at(proof_budget.deadline, admission)
+                .await
+                .map_err(|_| if send_input_hint { pre_dispatch_unavailable() } else { upstream_error() })?
+        } else {
+            admission.await
+        };
+        if let (Some(since), Some(session)) = (since, &req.session)
+            && !req.principal.0.is_cancelled()
+            && !app.finish_placement_read(&req.workspace, &req.endpoint, session, since, admitted.is_ok())
+        {
+            continue;
+        }
+        break admitted?;
     };
     let ParsedRequest {
         head,
@@ -381,9 +397,7 @@ pub(super) async fn prepare_relay(
                     result = verify_ordinary_session_before(&app, &endpoint, session_id, &directory, None, record, &proof_budget) => result?,
                 }
             }
-        } else if route.strip_prefix("/api/session/").is_some_and(|rest| !rest.contains('/'))
-            && head.headers.get(SESSION_PLACEMENT_HEADER).is_some_and(|v| v == "1")
-        {
+        } else if placement_read {
             let mut data = record.clone();
             if let Some(slug) = &list_slug {
                 data["listWorktreeSlug"] = json!(slug);

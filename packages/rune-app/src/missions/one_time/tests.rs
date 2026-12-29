@@ -2,6 +2,7 @@ mod creation;
 mod delete;
 mod edit;
 mod editor_views;
+mod profiles_inherit;
 
 use crate::{files::test_http::Http, missions::directory::Panel, platform::reads::Reads};
 use codenomad_client::missions::{MapHeader, MissionMap, RunState, Status, Summary, Template};
@@ -105,6 +106,7 @@ async fn answer_prefs(http: &Http, panel: &mut Panel, delete_sessions: bool) {
 
 fn edit_panel(http: &Http) -> Panel {
     let mut panel = make_panel(http);
+    panel.one_time.prefs_loaded = true;
     panel.one_time.open_edit(
         &panel.backend,
         &panel.reads,

@@ -1,10 +1,10 @@
 use super::{
-    Bookmark, ObservedAnchor, ROTATION_VISIBLE_FLOOR, Reading, ResizeAnchor,
+    Bookmark, ObservedAnchor, ROTATION_VISIBLE_FLOOR, Reading, ResizeAnchor, ScrollObserved,
     rearm_replay_on_layout_change,
 };
 use crate::State;
 use rune::{El, Tx};
-use std::rc::Rc;
+use std::{cell::Cell, rc::Rc};
 
 impl Reading {
     pub(crate) fn restore_position(
@@ -242,6 +242,13 @@ impl Reading {
         self.min_record_revision = 0;
         self.frame_restore = None;
         self.end_wheel_gesture();
+        // The cached rows can be a shorter window. Comparing their offset to the old
+        // viewport before the new one reports a scroll would replay a phantom gesture.
+        self.scroll_state = Rc::new(Cell::new(ScrollObserved {
+            manual_seq: self.manual_scroll_seq(),
+            ..Default::default()
+        }));
+        self.last_touch_probe_seq.set(0);
         // A row drawn again starts shorter than it ends: a height kept from before would read as a
         // narrower row and move the place.
         if let Some((_, _, height)) = &mut self.top {

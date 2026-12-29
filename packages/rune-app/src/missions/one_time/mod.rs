@@ -7,7 +7,9 @@ pub(super) use self::drafts::{
     CreateDraft, CreatePicker, DeleteDraft, EditDraft, Mode, PollEffect, ReadFieldError,
 };
 use self::wire::read_whole_field;
-pub(super) use self::wire::{read_brief_field, to_wire_profiles};
+pub(super) use self::wire::{
+    from_wire_exec, from_wire_profiles, read_brief_field, to_wire_profiles,
+};
 use super::{
     detail::{CancelSignal, CancelToken},
     lifecycle::LifecycleUpdates,
@@ -19,7 +21,7 @@ use codenomad_client::{
     bounded,
     missions::{
         CreateMissionOutcome, CreationReceipt, DeleteMissionOutcome, DeleteMissionRequest,
-        MissionPreferencesSnapshot, Template, UpdateMissionOutcome, request_id,
+        ExecutionProfile, MissionPreferencesSnapshot, Template, UpdateMissionOutcome, request_id,
     },
     settings::missions::{MissionCatalog, read_mission_catalog},
 };
@@ -32,6 +34,11 @@ enum Event {
         read_serial: u64,
         mission_id: String,
         result: Result<(Option<String>, Option<String>), ReadFieldError>,
+    },
+    LiveCoordinatorLoaded {
+        session_serial: u64,
+        mission_id: String,
+        result: Result<ExecutionProfile, ()>,
     },
     CreateDone {
         serial: u64,
@@ -61,6 +68,7 @@ pub(super) struct OneTimeController {
     incoming: Receiver<Event>,
     serial: u64,
     read_serial: u64,
+    session_serial: u64,
     pub(super) mode: Option<Mode>,
     held_creation: Option<Box<CreateDraft>>,
     pub(super) busy: bool,
@@ -72,10 +80,13 @@ pub(super) struct OneTimeController {
     pub(super) catalog_failed: bool,
     pub(super) prefs: MissionPreferencesSnapshot,
     pub(super) prefs_loaded: bool,
+    pub(super) prefs_stale: bool,
     pub(super) prefs_loading: bool,
+    last_synced_prefs: Option<MissionPreferencesSnapshot>,
     active_mutation: Option<u64>,
     pending_deletes: std::collections::HashMap<String, DeleteMissionRequest>,
     read_cancel: Option<CancelToken>,
+    session_cancel: Option<CancelToken>,
     catalog_cancel: Option<CancelToken>,
     prefs_cancel: Option<CancelToken>,
     auth_expired: Option<Backend>,
@@ -89,6 +100,7 @@ impl Default for OneTimeController {
             incoming,
             serial: 0,
             read_serial: 0,
+            session_serial: 0,
             mode: None,
             held_creation: None,
             busy: false,
@@ -100,10 +112,13 @@ impl Default for OneTimeController {
             catalog_failed: false,
             prefs: MissionPreferencesSnapshot::default(),
             prefs_loaded: false,
+            prefs_stale: false,
             prefs_loading: false,
+            last_synced_prefs: None,
             active_mutation: None,
             pending_deletes: Default::default(),
             read_cancel: None,
+            session_cancel: None,
             catalog_cancel: None,
             prefs_cancel: None,
             auth_expired: None,
@@ -167,6 +182,10 @@ impl OneTimeController {
                 draft.needs_reload = true;
             }
         }
+        if let Some(cancel) = self.session_cancel.take() {
+            cancel.cancel();
+            self.session_serial = self.session_serial.wrapping_add(1);
+        }
         if let Some(cancel) = self.catalog_cancel.take() {
             cancel.cancel();
             self.catalog_loading = false;
@@ -187,15 +206,25 @@ impl OneTimeController {
         if self.mode.is_none() {
             return;
         }
-        if !self.prefs_loaded && !self.prefs_loading {
+        let needs_prefs = !self.prefs_loaded
+            || (self.prefs_stale && matches!(self.mode, Some(Mode::Create(_) | Mode::Edit(_))));
+        if needs_prefs && !self.prefs_loading {
             self.load_prefs(backend, reads, wake);
         }
         if !self.catalog_failed && self.form_mut().is_some_and(|draft| draft.profiles_open) {
             self.ensure_catalog(backend, wake);
         }
+        let mut load_session = None;
         match &mut self.mode {
             Some(Mode::Create(_)) => {}
             Some(Mode::Edit(draft)) => {
+                if draft.coordinator_dedicated
+                    && !draft.live_coordinator_loaded
+                    && self.session_cancel.is_none()
+                    && !draft.coordinator.is_empty()
+                {
+                    load_session = Some((draft.mission_id.clone(), draft.coordinator.clone()));
+                }
                 if !draft.bodies_ready && !draft.loading_bodies && draft.needs_reload {
                     if draft.project_id.is_empty()
                         && let Some(hint) = project_hint
@@ -225,6 +254,25 @@ impl OneTimeController {
             }
             Some(Mode::Delete(_)) | None => {}
         }
+        if let Some((mid, sid)) = load_session {
+            self.load_edit_coordinator(backend, wake, &mid, &sid);
+        }
+    }
+
+    pub(super) fn sync_live_prefs(&mut self, prefs: &MissionPreferencesSnapshot) {
+        if self.last_synced_prefs.as_ref() == Some(prefs) {
+            return;
+        }
+        self.last_synced_prefs = Some(prefs.clone());
+        self.prefs = prefs.clone();
+        match &mut self.mode {
+            Some(Mode::Create(d)) => d.sync_resolved(&self.prefs),
+            Some(Mode::Edit(d)) => d.form.sync_resolved(&self.prefs),
+            Some(Mode::Delete(d)) if !d.attempted => {
+                d.delete_managed_sessions = self.prefs.delete_managed_sessions;
+            }
+            _ => {}
+        }
     }
 
     pub(super) fn reset_for_rebind(&mut self) {
@@ -239,7 +287,9 @@ impl OneTimeController {
         self.catalog_failed = false;
         self.prefs = MissionPreferencesSnapshot::default();
         self.prefs_loaded = false;
+        self.prefs_stale = false;
         self.prefs_loading = false;
+        self.last_synced_prefs = None;
     }
 
     pub(super) fn close(&mut self) {
@@ -247,6 +297,9 @@ impl OneTimeController {
             return;
         }
         self.cancel_reads();
+        if matches!(self.mode, Some(Mode::Create(_) | Mode::Edit(_))) {
+            self.prefs_stale = true;
+        }
         if let Some(Mode::Create(draft)) = self.mode.take()
             && (draft.uncertain_request.is_some()
                 || draft
@@ -290,7 +343,7 @@ impl OneTimeController {
         let mut draft = CreateDraft::new(&self.prefs);
         draft.parent_id = parent_id;
         self.mode = Some(Mode::Create(Box::new(draft)));
-        if !self.prefs_loaded {
+        if !self.prefs_loaded || self.prefs_stale {
             self.load_prefs(backend, reads, wake);
         }
     }
@@ -353,6 +406,12 @@ impl OneTimeController {
             initial_notes: String::new(),
             initial_template: template,
             initial_profiles: None,
+            initial_choices: None,
+            coordinator_dedicated: false,
+            coordinator_sync_pending: false,
+            has_recorded_session: false,
+            live_coordinator: None,
+            live_coordinator_loaded: false,
             initial: None,
             coordinator: String::new(),
             project_id: project_id.to_owned(),
@@ -368,6 +427,9 @@ impl OneTimeController {
             conflict: false,
         };
         self.mode = Some(Mode::Edit(Box::new(draft)));
+        if !self.prefs_loaded || self.prefs_stale {
+            self.load_prefs(backend, reads, wake);
+        }
         if loading_bodies {
             self.load_edit_bodies(
                 backend,
@@ -545,7 +607,7 @@ impl OneTimeController {
         });
     }
 
-    fn load_prefs(&mut self, backend: &Backend, _reads: &Reads, wake: &Wake) {
+    pub(super) fn load_prefs(&mut self, backend: &Backend, _reads: &Reads, wake: &Wake) {
         self.prefs_loading = true;
         let (cancel, signal) = CancelToken::new();
         self.prefs_cancel = Some(cancel);
@@ -564,6 +626,45 @@ impl OneTimeController {
             if let Some(result) = result
                 && !signal.is_cancelled()
                 && out.send(Event::PrefsLoaded(signal, result)).await.is_ok()
+            {
+                wake();
+            }
+        });
+    }
+
+    pub(super) fn load_edit_coordinator(
+        &mut self,
+        backend: &Backend,
+        wake: &Wake,
+        mission_id: &str,
+        session_id: &str,
+    ) {
+        if let Some(cancel) = self.session_cancel.take() {
+            cancel.cancel();
+        }
+        let (cancel, signal) = CancelToken::new();
+        self.session_cancel = Some(cancel);
+        self.session_serial = self.session_serial.wrapping_add(1);
+        let session_serial = self.session_serial;
+        let backend = backend.clone();
+        let out = self.out.clone();
+        let wake = wake.clone();
+        let mid = mission_id.to_owned();
+        let sid = session_id.to_owned();
+        platform::spawn(async move {
+            let outcome = signal
+                .run(async { backend.read_session_selection(&sid).await.map_err(|_| ()) })
+                .await;
+            if let Some(result) = outcome
+                && !signal.is_cancelled()
+                && out
+                    .send(Event::LiveCoordinatorLoaded {
+                        session_serial,
+                        mission_id: mid,
+                        result,
+                    })
+                    .await
+                    .is_ok()
             {
                 wake();
             }

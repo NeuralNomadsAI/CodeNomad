@@ -55,5 +55,5 @@ Für das Mikrofon und andere Funktionen braucht ein Browser vertrauenswürdiges 
 
 - Offline funktioniert nichts: Halten Sie den Computer [wach](settings.md#keep-computer-awake) und CodeNomad am Laufen. Sie können sein Fenster schließen. [Vollständiges Beenden](desktop.md#windows-tabs) kappt den Zugriff.
 - Angehängte Dateien kommen vom Smartphone. Projektdateien werden auf dem Computer gelesen.
-- Ein Browser-Tab holt beim Neuladen seine Projekte und Entwürfe zurück. Ein neuer Tab beginnt leer.
+- Ist **Vorherigen Zustand wiederherstellen** aktiviert, lädt derselbe Browser-Tab beim Neuladen Ihre Projekte, Entwürfe und Lesepositionen. Ein neuer Tab beginnt leer.
 - Prüfen Sie nach einem Verbindungsabbruch, ob eine Aktion ausgeführt wurde, bevor Sie sie wiederholen.

@@ -344,3 +344,56 @@ fn final_input_openai_interrupt_between_chunks_truncates_at_played_duration() {
         ]
     );
 }
+
+#[test]
+fn waiting_status_and_fifteen_minute_reconnect_ceiling_apply_cleanly() {
+    let mut live = Realtime::new();
+    live.receive([LiveVoiceServerMessage::Waiting { active: true }]);
+    let waiting_label = crate::strings::t("voice.live.status.waiting");
+    assert_eq!(
+        live_voice::status(&live.rt.state.composer.live_voice).label,
+        waiting_label
+    );
+    live.receive([LiveVoiceServerMessage::Waiting { active: false }]);
+    assert_ne!(
+        live_voice::status(&live.rt.state.composer.live_voice).label,
+        waiting_label
+    );
+
+    // Past the 15-minute ceiling without human speech, reconnect is refused.
+    live.rt
+        .state
+        .composer
+        .live_voice
+        .set_last_human_age_ms_for_test(codenomad_client::live_voice::LIVE_VOICE_WORK_IDLE_MS + 1);
+    assert!(!live.rt.state.composer.live_voice.check_resume_for_test(
+        codenomad_client::live_voice::LiveVoiceCloseReason::ProviderDisconnected
+    ));
+
+    // Human activity resets the ceiling.
+    live.receive([LiveVoiceServerMessage::Activity]);
+    assert!(live.rt.state.composer.live_voice.check_resume_for_test(
+        codenomad_client::live_voice::LiveVoiceCloseReason::ProviderDisconnected
+    ));
+
+    // Closing an active Session dock saves its transcript for callback.
+    let backend = live.rt.state.composer.picker.backend().unwrap().clone();
+    live.receive([LiveVoiceServerMessage::Transcript {
+        role: LiveVoiceTranscriptRole::User,
+        text: "Check CI status".into(),
+        finalized: true,
+        item_id: None,
+        replace: false,
+    }]);
+    live.rt.state.composer.live_voice.save_call_memory();
+    live.rt.state.composer.live_voice.dismiss();
+    assert_eq!(
+        live.rt
+            .state
+            .composer
+            .live_voice
+            .recall_memory(live_voice::Owner::Session, &backend)
+            .as_deref(),
+        Some("User: Check CI status")
+    );
+}

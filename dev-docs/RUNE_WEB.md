@@ -8,7 +8,7 @@ The client, state, and screens in `packages/rune-app` target desktop, browser (`
 
 Desktop capabilities stay isolated behind platform adapters (`packages/rune-app/src/platform/`). Selecting a server folder retains an explicit path on the web. Local process launch belongs to the desktop host. Multi-window, file, notification, and clipboard features report their available capabilities before presenting controls.
 
-The pairing page (`scripts/rune/bundle-web.mjs`) embeds the generated theme and strings for every app locale and removes the one-time code from the URL fragment before exchange. On stream loss, the browser checks [device access](REMOTE_CONTROL.md#admission) and keeps the open document and draft through [pairing recovery](#the-pairing-dialog-appears-after-pairing-in-another-tab).
+The pairing page (`scripts/rune/bundle-web.mjs`) embeds the generated theme and strings for every app locale and removes the one-time code from the URL fragment before exchange. On stream loss, the browser checks [device access](REMOTE_ACCESS_ADMISSION.md#admission) and keeps the open document and draft through [pairing recovery](#the-pairing-dialog-appears-after-pairing-in-another-tab).
 
 Host the Rune web bundle on a dedicated origin so browser storage and service-worker scopes stay isolated from other web applications. Before importing `./app.js`, `scripts/rune/web-bootstrap.mjs` (`boot.js`) performs a bounded service-worker self-heal derived from its bundle scope (`new URL('./', import.meta.url).href`): it unregisters only registrations whose absolute `scope` equals that bundle scope and whose worker slots (`active`, `waiting`, `installing`) all resolve to `<scope>sw.js` (excluding any entries in `OWN_SERVICE_WORKERS`). A lingering `<scope>sw.js` `controller` also triggers recovery when no non-legacy registration occupies that scope, lacks a valid absolute `scope`, or references `<scope>sw.js`. When healing with no owned worker registered, it deletes only Workbox's scope-qualified precache entry (`workbox-precache-v2-<scope>`) and reloads at most once per tab behind the `codenomadRuneSwHeal` `sessionStorage` guard. Third-party workers, sibling-path registrations and caches, registrations with missing, malformed, mismatched, or mixed worker slots, and unscoped generic caches (such as `asset-cache` or bare `workbox-precache-v2`) stay untouched. `scripts/rune/web-sw-self-heal.test.mjs` and `scripts/rune/bundle-web.test.mjs` verify this contract across dedicated and shared-origin scenarios.
 
@@ -21,6 +21,28 @@ After a stream drop, [recover the same conversation](#the-server-restarts-while-
 **Stats** reads the OpenCode service cache and aggregate through the project's backend in the browser's time zone. Hiding the document cancels reads and pending requests; returning to the foreground revalidates. Activity counts stay readable in the accessibility mirror. `bun packages/rune-app/fixtures/providers-web-fixture.mjs target/rune-web-connected --stats` exercises Stats.
 
 **Right-panel scripts** run in Rune Web through PsychoScript (`codenomad-panel-script`), sharing the same right-panel tabs, activation toggles in **Customize right panel**, `@codenomad` host calls and `session.context` updates as desktop apps (floating detached windows and direct loopback viewport streams stay desktop-only). `bun packages/rune-app/fixtures/panel-scripts-web-fixture.mjs target/rune-web-connected` verifies `.tsx` rendering, `formatTime`, `session.context`, `preferences.set` and activation toggling in Chromium.
+
+## Reading position after reloading the tab
+
+With **Restore previous state** on, the [browser store](../packages/rune-app/src/platform/storage/web.rs)
+keeps positions in this tab's `sessionStorage`. The [transcript cache](../packages/rune-app/src/chat/session_cache/disk.rs)
+saves the message ID, offset and picture dimensions for up to twelve recent
+conversations, scoped to the server and folder. The server supplies the text.
+Clearing startup state or turning restoration off removes the positions.
+If a draft or startup write runs out of space, the store drops the positions
+and retries that write once.
+
+On `pagehide`, [Rune’s quit callback](../packages/rune-app/src/lifecycle.rs)
+saves a last scroll that is still waiting for the view to settle. This also
+runs for a cached page, so it leaves the workspace open. Only the browser
+store handles departure and the release of server records.
+
+Scroll up in a long conversation and reload the tab as soon as the text moves.
+Check the first `session-history/window` request for `around` and the saved
+message ID. Compare that message's position on screen before and after reload.
+If the message is gone, expect a second read for `latest`. Open the same
+conversation in a separate tab and verify that scrolling there leaves the
+first tab's position intact.
 
 ## Web preview iframe navigation after Back
 
@@ -292,4 +314,4 @@ bun ./node_modules/playwright/cli.js install chromium
 
 Set `CODENOMAD_BROWSER_PATH` to use an existing Chromium instead. On Windows and macOS, also run `cargo +1.99.1 build --locked -p codenomad-host-process --bin codenomad-fixture-job` or set `CODENOMAD_FIXTURE_JOB_EXE` to the built executable's absolute path.
 
-`bun scripts/rune/web-loopback-links.mjs <bundle>` uses the `transcript-loopback` scene from a `test-support` bundle in mobile Chromium. Without a project connection, the browser opens the page. A long press offers **Open in browser** and **Copy link**. In a paired browser, check a remote `localhost` page with a tap and a mouse click separately. Rune delivers the tap to [the application](FILES_PANEL.md#where-a-link-opens); the browser follows a hovered HTML link itself. Changing **Open links outside CodeNomad by default** leaves those destinations unchanged.
+`bun scripts/rune/web-loopback-links.mjs <bundle>` uses the `transcript-loopback` scene from a `test-support` bundle in mobile Chromium. Without a project connection, the browser opens the page. A long press offers **Open in browser** and **Copy link**. In a paired browser, check a remote `localhost` page with a tap and a mouse click separately. Rune delivers the tap to [the application](FILES_PANEL_READER.md#where-a-link-opens); the browser follows a hovered HTML link itself. Changing **Open links outside CodeNomad by default** leaves those destinations unchanged.

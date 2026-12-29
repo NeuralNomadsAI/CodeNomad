@@ -100,6 +100,37 @@ fn source_action(
     })
 }
 
+pub(crate) fn moved_conversation(s: &State) -> Option<El> {
+    use rune_theme_codenomad::feedback::{Feedback, FeedbackTone};
+    let l = s.screen.launcher()?;
+    let id = l.moved_session.clone()?;
+    let target = l.moved_target(s);
+    let label = if target.is_some() {
+        "missionsPanel.action.openConversation"
+    } else {
+        "hotkeys.action.browse-folder"
+    };
+    let open = source_action(&s.input_scope, l, move |s, tx| {
+        let Some(l) = s.screen.launcher() else { return };
+        if l.pending || l.moved_session.as_ref() != Some(&id) || l.moved_target(s) != target {
+            return;
+        }
+        if let Some(target) = &target {
+            let activate = s.notifications.activate_notice_fn();
+            activate(s, target.clone());
+        } else {
+            launcher::browse(s, tx);
+        }
+    });
+    let disabled = l.pending || l.authentication_required || !workspace::input_ready(s);
+    let action = rune_theme_codenomad::layout::button_tx(t(label), disabled, open);
+    Some(
+        Feedback::banner(FeedbackTone::Info, t("sessionList.moved"))
+            .action(action.key("open-moved-session"))
+            .build(),
+    )
+}
+
 fn hero_section(s: &State) -> El {
     let scope = s.input_scope.clone();
     let loc = locale();

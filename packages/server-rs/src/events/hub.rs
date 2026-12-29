@@ -50,6 +50,7 @@ pub enum Next {
 #[derive(Default)]
 pub struct Hub {
     subs: Lock<Vec<Arc<Sub>>>,
+    pub(super) routes: Arc<super::bridge::Routes>,
     /// Latest `instance.eventStatus` per workspace, replayed to new subscribers and
     /// closing a resync, as the TS bus does.
     statuses: Lock<HashMap<String, (u64, Arc<Frame>)>>,

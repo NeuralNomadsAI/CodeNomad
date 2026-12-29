@@ -12,7 +12,6 @@ impl Cache {
             entries: std::collections::VecDeque::new(),
             max_sessions,
             max_warm_bytes,
-            #[cfg(not(target_arch = "wasm32"))]
             disk: super::disk::Disk::default(),
             seen: None,
             still_at: 0.0,
@@ -43,7 +42,7 @@ impl Cache {
 
     #[cfg(all(test, not(target_arch = "wasm32")))]
     pub(crate) fn encode_disk_bytes_for_test(&self) -> Vec<u8> {
-        super::disk::encode(super::disk::DiskPayload::from_entries(&self.entries))
+        super::disk::encode(super::disk::DiskPayload::from_entries(&self.entries, false))
     }
 
     fn trim_storage(&mut self) {
@@ -196,7 +195,6 @@ impl Cache {
                 sizes,
             });
         }
-        #[cfg(not(target_arch = "wasm32"))]
         self.disk.changed();
     }
 
@@ -323,7 +321,6 @@ impl Cache {
             .as_ref()
             .is_some_and(|fence| !fence.content_current())
         {
-            #[cfg(not(target_arch = "wasm32"))]
             self.disk.invalidated();
             entry = entry.position_alone()?;
         }
@@ -383,7 +380,6 @@ impl Cache {
                     bytes: size_of::<Entry>(),
                     sizes: Vec::new(),
                 });
-                #[cfg(not(target_arch = "wasm32"))]
                 self.disk.changed();
             }
             return;
@@ -392,7 +388,6 @@ impl Cache {
         // At the end, a position alone says nothing.
         if !older && entry.scope.placement.is_empty() {
             self.entries.remove(index);
-            #[cfg(not(target_arch = "wasm32"))]
             self.disk.changed();
             return;
         }
@@ -407,7 +402,6 @@ impl Cache {
         if entry.message() != held_message(&bookmark) {
             entry.sizes.clear();
         }
-        #[cfg(not(target_arch = "wasm32"))]
         let written = entry
             .disk
             .as_ref()
@@ -420,7 +414,6 @@ impl Cache {
             None if older => entry.disk = Some(alone()),
             None => return,
         }
-        #[cfg(not(target_arch = "wasm32"))]
         if !written {
             self.disk.changed();
         }
@@ -434,7 +427,6 @@ impl Cache {
         else {
             return;
         };
-        #[cfg(not(target_arch = "wasm32"))]
         let before = entry.sizes.clone();
         for (slot, size) in drawn {
             match entry.sizes.iter_mut().find(|kept| kept.0 == slot) {
@@ -443,7 +435,6 @@ impl Cache {
             }
         }
         entry.sizes.truncate(MAX_SAVED);
-        #[cfg(not(target_arch = "wasm32"))]
         if entry.sizes != before {
             self.disk.changed();
         }
@@ -466,12 +457,9 @@ impl Cache {
             entry.sizes.retain(|kept| kept.0 != slot);
             forgotten |= entry.sizes.len() != before;
         }
-        #[cfg(not(target_arch = "wasm32"))]
         if forgotten {
             self.disk.changed();
         }
-        #[cfg(target_arch = "wasm32")]
-        let _ = forgotten;
     }
 
     /// Keeps where a conversation was read and nothing of it: no row, identity or fence comes in.
@@ -508,7 +496,6 @@ impl Cache {
         if let Some(entry) = Entry::alone(scope, workspace, bookmark) {
             self.insert(entry);
         }
-        #[cfg(not(target_arch = "wasm32"))]
         self.disk.changed();
     }
 
@@ -533,7 +520,6 @@ impl Cache {
 
     /// A history which changes off screen writes nothing by itself: the rows read before it go,
     /// from the file too. Only the newest entries, which the file holds, are looked at each time.
-    #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn drop_outdated_rows(&mut self) {
         let outdated = |entry: &Entry| {
             entry
@@ -555,7 +541,6 @@ impl Cache {
                 && read.is_none_or(|scope| scope.same_session(&entry.scope))
                 && entry.workspace.as_deref().is_none_or(|id| id == workspace)
         });
-        #[cfg(not(target_arch = "wasm32"))]
         self.disk.invalidated();
     }
 
@@ -564,7 +549,6 @@ impl Cache {
         let dropped = self.keep_positions_of(|entry| {
             scope.same_session(&entry.scope) && !scope.finds(&entry.scope)
         });
-        #[cfg(not(target_arch = "wasm32"))]
         if dropped {
             self.disk.invalidated();
         }
@@ -577,7 +561,6 @@ impl Cache {
                 || entry.workspace.as_deref().is_some_and(|id| id != workspace)
         });
         self.trim_storage();
-        #[cfg(not(target_arch = "wasm32"))]
         self.disk.invalidated();
     }
 
@@ -585,18 +568,15 @@ impl Cache {
         self.entries
             .retain(|entry| entry.workspace.as_deref().is_some_and(|id| id != workspace));
         self.trim_storage();
-        #[cfg(not(target_arch = "wasm32"))]
         self.disk.invalidated();
     }
 
     pub(crate) fn clear(&mut self) {
         self.entries.clear();
         self.entries.shrink_to_fit();
-        #[cfg(not(target_arch = "wasm32"))]
         self.disk.invalidated();
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn clear_saved(&mut self) {
         self.entries.clear();
         self.entries.shrink_to_fit();
