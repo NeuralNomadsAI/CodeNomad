@@ -202,7 +202,7 @@ verification can race publication.
 [`PUT /api/config-files/{id}/content`](../packages/server-rs/src/settings/config_files.rs)
 maps `opencode-global-config` to `opencode.json` and
 `opencode-global-config-jsonc` to `opencode.jsonc` in the
-[daemon's global directory](OPENCODE_RUNTIME_SETUP.md#finding-the-config-files-directory).
+[daemon's global directory](OPENCODE_SETUP_RECOVERY.md#finding-the-config-files-directory).
 
 1. **Destination.** In the [directory change fixture](../packages/server-rs/src/opencode_settings/tests/config_and_panel.rs),
    the daemon switches to `new-global` during Save. `save_current` checks

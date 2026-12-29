@@ -16,7 +16,7 @@ Part of [BROWSER_AUTOMATION.md](BROWSER_AUTOMATION.md).
 Linux requires an X11 parent handle, including under XWayland. With a native
 Wayland parent, [WebView creation](../crates/codenomad-desktop-webview/src/embedded.rs)
 returns `UnsupportedPlatform`. The [preview panel](../packages/rune-app/src/preview/view.rs)
-reports the unavailable view; the [offline HTML reader](FILES_PANEL.md)
+reports the unavailable view; the [offline HTML reader](FILES_PANEL_READER.md)
 shows the source.
 
 Windows pointer, key and text input use the WebView2 CDP target directly, and PNG capture uses its page surface. A hidden guest keeps its previous bounds, or starts with the session's configured viewport and applies its mobile profile before loading. Device emulation and compact viewport picker details are in [BROWSER_DEVICE_EMULATION.md](BROWSER_DEVICE_EMULATION.md).
@@ -340,7 +340,7 @@ On Android every view sharing a lost renderer must handle
 [`onRenderProcessGone`](../packages/rune-app/android/src/main/java/ai/neuralnomads/codenomad/rune/WebViewSlot.kt)
 or the system closes the whole application. Discard each affected view. Leave
 site requests to an explicit reload: the last action could have submitted a form.
-The [offline reader](FILES_PANEL.md) can render the draft again locally.
+The [offline reader](FILES_PANEL_READER.md) can render the draft again locally.
 
 ### The cursor moves but typing still goes to the page
 

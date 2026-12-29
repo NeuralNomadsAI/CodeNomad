@@ -93,4 +93,4 @@ and goes to the conversation, or opens Notification History when the route
 names none. In both cases the request to close Settings
 passes through the [draft and save checks](../packages/rune-app/src/settings/web/close.rs).
 If a previous thread is still loading, follow
-[the change of thread](DIRECT_CHANNEL.md#switching-threads-during-a-read).
+[the change of thread](DIRECT_CHANNEL_VOICE_UI.md#switching-threads-during-a-read).
