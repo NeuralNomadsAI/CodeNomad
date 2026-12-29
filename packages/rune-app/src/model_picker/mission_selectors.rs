@@ -220,19 +220,30 @@ pub(crate) fn agent_view<F: AgentField>(
 
     if let Some(state) = open {
         let items = choices.options(&state.search.text);
-        let identities: Vec<(String, String)> = items.iter().map(|i| i.identity.clone()).collect();
-        let default_index = items
+        let selectable: Vec<usize> = items
             .iter()
-            .position(|i| i.choice.as_ref() == Some(choices.current))
+            .enumerate()
+            .filter_map(|(idx, item)| (!item.disabled).then_some(idx))
+            .collect();
+        let identities: Vec<(String, String)> = selectable
+            .iter()
+            .map(|&idx| items[idx].identity.clone())
+            .collect();
+        let default_index = selectable
+            .iter()
+            .position(|&idx| items[idx].choice.as_ref() == Some(choices.current))
             .unwrap_or(0);
         let highlighted = resolve_highlight(state.active(), &identities, default_index);
-        let active_descendant = items.get(highlighted).map(|item| item.row_key.clone());
+        let highlighted_item = selectable.get(highlighted).copied();
+        let active_descendant = highlighted_item.map(|idx| items[idx].row_key.clone());
         let current_value = choices.current.clone();
 
         let mut list = col().key("agent-items").full_width().separate(Space::Xxs);
+        let mut selectable_pos = 0usize;
         for (idx, item) in items.iter().enumerate() {
             let selected = item.choice.as_ref() == Some(&current_value);
-            let is_highlighted = !item.disabled && highlighted == idx;
+            let is_highlighted = highlighted_item == Some(idx);
+            let hover_index = selectable_pos;
             let press_field = field.clone();
             let hover_field = field.clone();
             let press_choice = item.choice.clone();
@@ -265,11 +276,19 @@ pub(crate) fn agent_view<F: AgentField>(
                 },
                 move |s: &mut F::State, inside, tx| {
                     if inside && !hover_disabled && hover_field.highlight(s).is_some() {
-                        set_highlight(hover_field.highlight(s), idx, &hover_id.0, &hover_id.1);
+                        set_highlight(
+                            hover_field.highlight(s),
+                            hover_index,
+                            &hover_id.0,
+                            &hover_id.1,
+                        );
                         tx.live_only();
                     }
                 },
             ));
+            if !item.disabled {
+                selectable_pos += 1;
+            }
         }
         if items.is_empty() {
             list = list.child(model_picker::model_picker_empty(t("unifiedPicker.empty")));
@@ -280,6 +299,7 @@ pub(crate) fn agent_view<F: AgentField>(
         let key_field = field.clone();
         let dismiss_field = field;
         let key_items = items;
+        let key_selectable = selectable;
         let key_current = current_value;
         let key_trigger = trigger.clone();
         model_picker::agent_picker_popover_in(
@@ -323,18 +343,19 @@ pub(crate) fn agent_view<F: AgentField>(
                     }
                     return true;
                 }
-                if key_items.is_empty() {
+                if key_selectable.is_empty() {
                     return false;
                 }
                 let current_pos = match key_field.highlight(s) {
                     Some((active, id)) => {
-                        resolve_highlight((*active, id.as_deref()), &identities, default_index)
+                        resolve_highlight((*active, id.as_ref()), &identities, default_index)
                     }
                     None => return false,
                 };
-                if let Some(next) = picker_step(&event.key, current_pos, key_items.len(), in_search)
+                if let Some(next) =
+                    picker_step(&event.key, current_pos, key_selectable.len(), in_search)
                 {
-                    let next_item = &key_items[next];
+                    let next_item = &key_items[key_selectable[next]];
                     set_highlight(
                         key_field.highlight(s),
                         next,
@@ -346,7 +367,7 @@ pub(crate) fn agent_view<F: AgentField>(
                 }
                 if event.key == Key::Enter
                     && !tx.key_repeat()
-                    && let Some(choice) = key_items[current_pos].choice.clone()
+                    && let Some(choice) = key_items[key_selectable[current_pos]].choice.clone()
                 {
                     commit_agent(&key_field, s, &key_current, choice, &key_trigger, true, tx);
                     return true;
@@ -515,25 +536,39 @@ pub(crate) fn thinking_view<F: ThinkingField>(
 
     if let Some(state) = open {
         let items = choices.options();
-        let identities: Vec<(String, String)> = items.iter().map(|i| i.identity.clone()).collect();
-        let default_index = items
+        let effective_current = match (choices.inherit_label, choices.current) {
+            (None, FieldChoice::Default) => FieldChoice::Inherit,
+            (_, choice) => choice.clone(),
+        };
+        let selectable: Vec<usize> = items
             .iter()
-            .position(|i| i.choice.as_ref() == Some(choices.current))
+            .enumerate()
+            .filter_map(|(idx, item)| (!item.disabled).then_some(idx))
+            .collect();
+        let identities: Vec<(String, String)> = selectable
+            .iter()
+            .map(|&idx| items[idx].identity.clone())
+            .collect();
+        let default_index = selectable
+            .iter()
+            .position(|&idx| items[idx].choice.as_ref() == Some(&effective_current))
             .unwrap_or(0);
         let highlighted = resolve_highlight(state.active(), &identities, default_index);
-        let current_value = choices.current.clone();
+        let highlighted_item = selectable.get(highlighted).copied();
 
         let mut list = col()
             .key("thinking-items")
             .full_width()
             .separate(Space::Xxs);
+        let mut selectable_pos = 0usize;
         for (idx, item) in items.iter().enumerate() {
-            let selected = item.choice.as_ref() == Some(&current_value);
-            let is_highlighted = !item.disabled && highlighted == idx;
+            let selected = item.choice.as_ref() == Some(&effective_current);
+            let is_highlighted = highlighted_item == Some(idx);
+            let hover_index = selectable_pos;
             let press_field = field.clone();
             let hover_field = field.clone();
             let press_choice = item.choice.clone();
-            let press_current = current_value.clone();
+            let press_current = effective_current.clone();
             let press_trigger = trigger.clone();
             let hover_id = item.identity.clone();
             let disabled = item.disabled;
@@ -562,13 +597,21 @@ pub(crate) fn thinking_view<F: ThinkingField>(
                     },
                     move |s: &mut F::State, inside, tx| {
                         if inside && !disabled && hover_field.highlight(s).is_some() {
-                            set_highlight(hover_field.highlight(s), idx, &hover_id.0, &hover_id.1);
+                            set_highlight(
+                                hover_field.highlight(s),
+                                hover_index,
+                                &hover_id.0,
+                                &hover_id.1,
+                            );
                             tx.live_only();
                         }
                     },
                 )
                 .tab_index(-1),
             );
+            if !item.disabled {
+                selectable_pos += 1;
+            }
         }
 
         let key_field = field.clone();
@@ -589,14 +632,17 @@ pub(crate) fn thinking_view<F: ThinkingField>(
                     }
                     return true;
                 }
+                if selectable.is_empty() {
+                    return false;
+                }
                 let current_pos = match key_field.highlight(s) {
                     Some((active, id)) => {
-                        resolve_highlight((*active, id.as_deref()), &identities, default_index)
+                        resolve_highlight((*active, id.as_ref()), &identities, default_index)
                     }
                     None => return false,
                 };
-                if let Some(next) = picker_step(&event.key, current_pos, items.len(), false) {
-                    let next_item = &items[next];
+                if let Some(next) = picker_step(&event.key, current_pos, selectable.len(), false) {
+                    let next_item = &items[selectable[next]];
                     set_highlight(
                         key_field.highlight(s),
                         next,
@@ -609,12 +655,12 @@ pub(crate) fn thinking_view<F: ThinkingField>(
                 let is_space = matches!(&event.key, Key::Text(ch) if ch == " ");
                 if (event.key == Key::Enter || is_space)
                     && !tx.key_repeat()
-                    && let Some(choice) = items[current_pos].choice.clone()
+                    && let Some(choice) = items[selectable[current_pos]].choice.clone()
                 {
                     commit_thinking(
                         &key_field,
                         s,
-                        &current_value,
+                        &effective_current,
                         choice,
                         &key_trigger,
                         true,

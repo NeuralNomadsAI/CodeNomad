@@ -88,6 +88,11 @@ impl Missions {
         &mut self.model_picker.search
     }
 
+    #[cfg(test)]
+    pub(in crate::settings) fn catalog_loaded(&self) -> bool {
+        self.catalog.loaded()
+    }
+
     pub fn close(&mut self) {
         self.open_picker = None;
         self.info_open = None;

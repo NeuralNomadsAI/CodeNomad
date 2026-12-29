@@ -106,7 +106,7 @@ async fn open_with_catalog(
     }
     wait_until(|| {
         tick(&mut rt);
-        rt.accessibility_json().to_string().contains("Global")
+        rt.state.missions_catalog_loaded()
     })
     .await;
     (listener, shared, rt)
@@ -114,6 +114,7 @@ async fn open_with_catalog(
 
 async fn reply_patch_and_get(
     listener: &TcpListener,
+    shared: &Rc<RefCell<Preferences>>,
     rt: &mut rune::Runtime<view::Window>,
 ) -> Value {
     let patch = next_request(listener, rt).await;
@@ -140,7 +141,7 @@ async fn reply_patch_and_get(
     .await;
     wait_until(|| {
         tick(rt);
-        !rt.accessibility_json().to_string().contains("Loading")
+        !shared.borrow().missions.has_unconfirmed()
     })
     .await;
     saved
@@ -169,7 +170,7 @@ fn global_uses_prompt_selectors_without_native_default_and_model_default_row() {
         tick(&mut rt);
         assert!(rt.find("model-default").is_none());
         click(&mut rt, r#"model-{"id":"sonnet","providerID":"p"}"#);
-        let saved = reply_patch_and_get(&listener, &mut rt).await;
+        let saved = reply_patch_and_get(&listener, &shared, &mut rt).await;
         assert_eq!(
             saved[0]["profiles"]["coordinator"]["model"],
             json!({ "providerID": "p", "id": "sonnet" })
@@ -179,12 +180,14 @@ fn global_uses_prompt_selectors_without_native_default_and_model_default_row() {
         click(&mut rt, "mission-agent-coordinator-trigger");
         tick(&mut rt);
         assert!(rt.find("mission-default-agent-search").is_some());
-        rt.text_input("pla");
+        rt.update(|_, tx| tx.focus("mission-default-agent-search", true));
+        rt.frame(0.02);
+        rt.key(rune::Key::Text("pla".into()).into());
         rt.frame(0.02);
         assert!(rt.find("agent-option-plan").is_some());
         assert!(rt.find("agent-option-build").is_none());
         click(&mut rt, "agent-option-plan");
-        let saved = reply_patch_and_get(&listener, &mut rt).await;
+        let saved = reply_patch_and_get(&listener, &shared, &mut rt).await;
         assert_eq!(
             saved[0]["profiles"]["coordinator"],
             json!({
@@ -220,7 +223,7 @@ fn scenario_fields_inherit_independently_and_keep_pinned_model_distinct() {
         tick(&mut rt);
         assert!(rt.find("agent-inherit").is_some());
         click(&mut rt, "agent-option-plan");
-        let saved = reply_patch_and_get(&listener, &mut rt).await;
+        let saved = reply_patch_and_get(&listener, &shared, &mut rt).await;
         let debug_entry = saved
             .as_array()
             .unwrap()
@@ -243,7 +246,7 @@ fn scenario_fields_inherit_independently_and_keep_pinned_model_distinct() {
                 .any(|e| e.text.as_deref() == Some("medium"))
         );
         click(&mut rt, "thinking-option-default");
-        let saved = reply_patch_and_get(&listener, &mut rt).await;
+        let saved = reply_patch_and_get(&listener, &shared, &mut rt).await;
         let debug_entry = saved
             .as_array()
             .unwrap()
@@ -260,7 +263,7 @@ fn scenario_fields_inherit_independently_and_keep_pinned_model_distinct() {
         tick(&mut rt);
         assert!(rt.find("model-default").is_some());
         click(&mut rt, r#"model-{"id":"sonnet","providerID":"p"}"#);
-        let saved = reply_patch_and_get(&listener, &mut rt).await;
+        let saved = reply_patch_and_get(&listener, &shared, &mut rt).await;
         let debug_entry = saved
             .as_array()
             .unwrap()
@@ -279,7 +282,7 @@ fn scenario_fields_inherit_independently_and_keep_pinned_model_distinct() {
         click(&mut rt, "mission-model-specialist-trigger");
         tick(&mut rt);
         click(&mut rt, r#"model-{"id":"gemini","providerID":"p"}"#);
-        let _ = reply_patch_and_get(&listener, &mut rt).await;
+        let _ = reply_patch_and_get(&listener, &shared, &mut rt).await;
 
         let defaults = codenomad_client::settings::missions::normalize_mission_defaults(
             shared
@@ -309,7 +312,7 @@ fn scenario_fields_inherit_independently_and_keep_pinned_model_distinct() {
         click(&mut rt, "mission-variant-implementer-trigger");
         tick(&mut rt);
         click(&mut rt, "thinking-option-inherit");
-        let saved = reply_patch_and_get(&listener, &mut rt).await;
+        let saved = reply_patch_and_get(&listener, &shared, &mut rt).await;
         let debug_entry = saved
             .as_array()
             .unwrap()
@@ -356,5 +359,60 @@ fn compare_arms_have_no_inherit_model_row_while_judge_inherits_coordinator() {
         click(&mut rt, "mission-model-comparator-trigger");
         tick(&mut rt);
         assert!(rt.find("model-default").is_some());
+    });
+}
+
+#[test]
+fn unavailable_rows_are_skipped_by_keyboard_and_global_null_variant_selects_default() {
+    platform::block_on(async {
+        let initial = json!([{
+            "template": "all",
+            "profiles": {
+                "coordinator": { "agent": "ghost", "model": { "providerID": "p", "id": "sonnet" }, "variant": null },
+                "roles": {
+                    "specialist": { "agent": "general", "model": { "providerID": "p", "id": "sonnet" }, "variant": "legacy" }
+                }
+            }
+        }]);
+        let (listener, shared, mut rt) = open_with_catalog(initial).await;
+        click(&mut rt, "trigger");
+        tick(&mut rt);
+
+        // Unavailable saved agent is skipped so Enter commits the first selectable agent.
+        click(&mut rt, "mission-agent-coordinator-trigger");
+        tick(&mut rt);
+        assert!(rt.find("agent-unavailable-ghost").is_some());
+        rt.update(|_, tx| tx.focus("mission-default-agent-search", true));
+        rt.frame(0.02);
+        rt.key(rune::Key::Enter.into());
+        let saved = reply_patch_and_get(&listener, &shared, &mut rt).await;
+        assert_eq!(saved[0]["profiles"]["coordinator"]["agent"], json!("build"));
+
+        // Hand-edited `"variant": null` in Global matches the Default row (no PATCH sent).
+        click(&mut rt, "mission-variant-coordinator-trigger");
+        tick(&mut rt);
+        click(&mut rt, "thinking-option-default");
+        tick(&mut rt);
+        assert!(
+            timeout(Duration::from_millis(120), listener.accept())
+                .await
+                .is_err(),
+            "selecting Default when Global already has variant: null must not send a PATCH"
+        );
+
+        // Unavailable saved variant is skipped by Down + Enter.
+        click(&mut rt, "mission-variant-specialist-trigger");
+        tick(&mut rt);
+        assert!(rt.find("thinking-option-unavailable-legacy").is_some());
+        rt.update(|_, tx| tx.focus("mission-default-thinking-menu", true));
+        rt.frame(0.02);
+        rt.key(rune::Key::Down.into());
+        rt.frame(0.02);
+        rt.key(rune::Key::Enter.into());
+        let saved = reply_patch_and_get(&listener, &shared, &mut rt).await;
+        assert_eq!(
+            saved[0]["profiles"]["roles"]["specialist"]["variant"],
+            json!("low")
+        );
     });
 }

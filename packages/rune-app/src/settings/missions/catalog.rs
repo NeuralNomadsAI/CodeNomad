@@ -57,6 +57,11 @@ impl State {
         self.flight.is_some()
     }
 
+    #[cfg(test)]
+    pub(super) fn loaded(&self) -> bool {
+        self.catalog.is_some()
+    }
+
     pub(super) fn model_name(&self, model: &MissionModelRef) -> Option<String> {
         self.known_names
             .get(&(model.provider_id.clone(), model.id.clone()))
