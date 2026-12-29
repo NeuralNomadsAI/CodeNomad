@@ -301,6 +301,12 @@ async fn ux_fixture(
                         .await;
                     return;
                 }
+                if path.ends_with("/permission-receipts") {
+                    crate::files::test_http::expect_reply_or_disconnect(
+                        request.try_reply(200, json!({"receipts": []})).await,
+                    );
+                    return;
+                }
                 if path.ends_with("/session-history/window")
                     || path.ends_with("/session-history/outline")
                 {
