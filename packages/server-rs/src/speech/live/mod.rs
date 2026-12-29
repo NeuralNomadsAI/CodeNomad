@@ -95,11 +95,11 @@ impl LiveVoiceGateway {
         self.watcher.observe_event(event);
     }
 
-    pub(super) fn subscribe_sessions(&self) -> tokio::sync::broadcast::Receiver<news::SessionNotice> {
+    fn subscribe_sessions(&self) -> tokio::sync::broadcast::Receiver<news::SessionNotice> {
         self.watcher.subscribe()
     }
 
-    pub(super) fn is_running(&self, session_id: &str) -> bool {
+    fn is_running(&self, session_id: &str) -> bool {
         self.watcher.is_running(session_id)
     }
 

@@ -196,7 +196,7 @@ fn hanging_up_keeps_memory_for_same_server_and_server_switch_clears_it() {
             replace: false,
         },
     ));
-    call.rt.update(|s, _| super::hang_up(s));
+    call.rt.update(|s, _| super::call::hang_up(s));
     let recalled = call
         .rt
         .state

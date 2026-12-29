@@ -13,14 +13,14 @@ const BREAKER_LIMIT: usize = 3;
 const BREAKER_WINDOW: Duration = Duration::from_secs(30);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum ErrorClass {
+pub(in crate::speech) enum ErrorClass {
     BenignRace,
     Reconnectable,
     Fatal,
 }
 
 /// Classifies an OpenAI Realtime error strictly from structured `code` and `type` fields.
-pub(super) fn classify_openai_error(err: &Map<String, Value>) -> ErrorClass {
+pub(in crate::speech) fn classify_openai_error(err: &Map<String, Value>) -> ErrorClass {
     let code = err.get("code").and_then(Value::as_str);
     let kind = err.get("type").and_then(Value::as_str);
     match code {
@@ -44,7 +44,7 @@ pub(super) fn classify_openai_error(err: &Map<String, Value>) -> ErrorClass {
 }
 
 /// Classifies a Gemini Live JSON error payload from structured `status` and HTTP/gRPC `code`.
-pub(super) fn classify_gemini_error(err: &Map<String, Value>) -> LiveVoiceEndReason {
+pub(in crate::speech) fn classify_gemini_error(err: &Map<String, Value>) -> LiveVoiceEndReason {
     let status = err.get("status").and_then(Value::as_str);
     let code = err.get("code").and_then(Value::as_u64);
     let transient =
@@ -54,7 +54,7 @@ pub(super) fn classify_gemini_error(err: &Map<String, Value>) -> LiveVoiceEndRea
 }
 
 /// Classifies a Gemini Live WebSocket close frame. Only `1007` (invalid payload) is fatal.
-pub(super) fn classify_gemini_close(frame: Option<&CloseFrame>) -> LiveVoiceEndReason {
+pub(in crate::speech) fn classify_gemini_close(frame: Option<&CloseFrame>) -> LiveVoiceEndReason {
     if matches!(frame, Some(f) if f.code == CloseCode::Invalid) {
         LiveVoiceEndReason::ProviderError
     } else {
@@ -64,13 +64,13 @@ pub(super) fn classify_gemini_close(frame: Option<&CloseFrame>) -> LiveVoiceEndR
 
 /// Caps repeated benign provider races so a broken loop ends cleanly instead of spinning forever.
 #[derive(Default)]
-pub(super) struct ErrorBreaker {
+pub(in crate::speech) struct ErrorBreaker {
     hits: VecDeque<Instant>,
 }
 
 impl ErrorBreaker {
     /// Records one hit and returns `true` once `BREAKER_LIMIT` hits fall within `BREAKER_WINDOW`.
-    pub(super) fn trip(&mut self, now: Instant) -> bool {
+    pub(in crate::speech) fn trip(&mut self, now: Instant) -> bool {
         while self.hits.front().is_some_and(|at| now.saturating_duration_since(*at) > BREAKER_WINDOW) {
             self.hits.pop_front();
         }

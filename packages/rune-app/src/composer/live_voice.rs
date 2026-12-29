@@ -329,7 +329,7 @@ impl LiveVoice {
         self.last_call = None;
     }
 
-    pub(super) fn retain_memory(&mut self, scope: Option<&memory::MemoryScope>) {
+    fn retain_memory(&mut self, scope: Option<&memory::MemoryScope>) {
         let keep = scope.is_some_and(|scope| {
             self.last_call
                 .as_ref()
