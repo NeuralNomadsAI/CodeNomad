@@ -202,3 +202,214 @@ fn a_created_mission_carries_its_lifecycle_target() {
     );
     assert_eq!(target.coordinator_location, Some(("/repo".into(), None)));
 }
+
+#[test]
+fn a_map_decodes_nodal_metadata_and_tolerates_unknown_future_values() {
+    let read = map(json!({
+        "planNote": { "plan": 4, "reason": "  Split review step  ", "at": 100 },
+        "plan": [
+            step("api", "completed", json!({
+                "stage": "build",
+                "round": 2,
+                "plan": 4,
+                "verdict": "passed",
+                "attemptID": "att_10",
+                "attemptNumber": 2,
+                "attemptState": "succeeded",
+                "attemptPlan": 3,
+                "effect": "deploy-v2",
+                "profile": {
+                    "agent": "builder",
+                    "model": { "providerID": "anthropic", "id": "claude-x", "variant": "high" }
+                },
+                "profileFrozen": true,
+                "assignmentState": "delivered",
+                "texts": { "brief": 12, "assignment": 48 },
+                "results": [
+                    {
+                        "id": "att_9",
+                        "sessionID": "ses_worker",
+                        "outcome": "failed",
+                        "late": false,
+                        "createdAt": 10,
+                        "excerpt": "timeout",
+                        "attemptNumber": 1,
+                        "attemptState": "unconfirmed",
+                        "verdict": "retry",
+                        "effect": "deploy-v2",
+                        "plan": 2,
+                        "profile": { "agent": "builder" },
+                        "profileFrozen": true,
+                        "assignmentState": "prepared",
+                        "texts": { "summary": 7, "brief": 11, "assignment": 40 }
+                    },
+                    {
+                        "id": "att_10",
+                        "sessionID": "ses_worker",
+                        "outcome": "completed",
+                        "late": false,
+                        "createdAt": 20,
+                        "excerpt": "done",
+                        "attemptNumber": 2,
+                        "attemptState": "succeeded",
+                        "verdict": "passed",
+                        "plan": 3,
+                        "profileFrozen": false,
+                        "assignmentState": "unrecorded",
+                        "texts": { "summary": 4 }
+                    }
+                ]
+            })),
+            step("next", "ready", json!({
+                "stage": "  ",
+                "round": 1,
+                "assignmentState": "upcoming",
+                "profile": {
+                    "agent": "tester",
+                    "model": { "providerID": "openai", "id": "gpt-x", "futureModelField": 1 },
+                    "futureField": true
+                }
+            })),
+            step("future", "ready", json!({
+                "round": null,
+                "attemptState": "future_state",
+                "assignmentState": "future_assignment",
+                "profile": { "agent": "reviewer", "model": { "bad": 1 } }
+            }))
+        ]
+    }))
+    .unwrap();
+
+    let note = read.header.root.plan_note().expect("plan note");
+    assert_eq!(
+        note,
+        &PlanNote {
+            plan: 4,
+            reason: "Split review step".into(),
+            at: 100
+        }
+    );
+
+    let api = &read.tasks[0];
+    assert_eq!(api.stage(), Some("build"));
+    assert_eq!(api.round(), 2);
+    assert_eq!(api.plan(), Some(4));
+    assert!(!api.retired());
+    assert_eq!(api.verdict(), Some("passed"));
+    assert_eq!(api.attempt_id(), Some("att_10"));
+    assert_eq!(api.attempt_number(), Some(2));
+    assert_eq!(api.attempt_state(), Some(AttemptState::Succeeded));
+    assert_eq!(api.attempt_plan(), Some(3));
+    assert_eq!(api.effect(), Some("deploy-v2"));
+    assert!(api.profile_frozen());
+    assert_eq!(
+        api.profile().and_then(|p| p.agent.as_deref()),
+        Some("builder")
+    );
+    assert_eq!(
+        api.profile()
+            .and_then(|p| p.model.as_ref())
+            .and_then(|m| m.variant.as_deref()),
+        Some("high")
+    );
+    assert_eq!(api.assignment_state(), Some(AssignmentState::Delivered));
+    assert_eq!(api.body("assignment").unwrap().characters, 48);
+
+    let current = api.report().unwrap();
+    assert_eq!(current.attempt_number(), Some(2));
+    assert_eq!(current.attempt_state(), Some(AttemptState::Succeeded));
+    assert_eq!(current.verdict(), Some("passed"));
+    assert_eq!(current.plan(), Some(3));
+    assert!(!current.profile_frozen());
+    assert!(current.profile().is_none());
+    assert_eq!(
+        current.assignment_state(),
+        Some(AssignmentState::Unrecorded)
+    );
+
+    let earlier = read.reports.iter().find(|r| r.id == "att_9").unwrap();
+    assert_eq!(earlier.attempt_state(), Some(AttemptState::Unconfirmed));
+    assert_eq!(earlier.verdict(), Some("retry"));
+    assert_eq!(earlier.effect(), Some("deploy-v2"));
+    assert_eq!(earlier.assignment_state(), Some(AssignmentState::Prepared));
+    assert!(earlier.profile_frozen());
+    assert_eq!(earlier.body("brief").unwrap().characters, 11);
+    assert_eq!(earlier.body("assignment").unwrap().characters, 40);
+
+    let next = &read.tasks[1];
+    assert!(next.stage().is_none());
+    assert_eq!(next.assignment_state(), Some(AssignmentState::Upcoming));
+    let next_profile = next.profile().expect("profile preserved");
+    assert_eq!(next_profile.agent.as_deref(), Some("tester"));
+    let next_model = next_profile.model.as_ref().expect("model preserved");
+    assert_eq!(
+        (
+            next_model.provider_id.as_str(),
+            next_model.id.as_str(),
+            next_model.variant.as_deref(),
+        ),
+        ("openai", "gpt-x", None)
+    );
+
+    let future = &read.tasks[2];
+    assert_eq!(future.round(), 1);
+    assert!(future.attempt_state().is_none());
+    assert!(future.assignment_state().is_none());
+    let future_profile = future.profile().expect("agent preserved");
+    assert_eq!(future_profile.agent.as_deref(), Some("reviewer"));
+    assert!(future_profile.model.is_none());
+
+    assert!(
+        map(json!({ "planNote": { "plan": 4, "reason": "   ", "at": 100 } }))
+            .unwrap()
+            .header
+            .root
+            .plan_note()
+            .is_none()
+    );
+    assert!(
+        map(json!({ "planNote": { "bad": true } }))
+            .unwrap()
+            .header
+            .root
+            .plan_note()
+            .is_none()
+    );
+}
+
+#[test]
+fn retired_steps_preserve_state_without_inflating_dependents_or_running_workers() {
+    let read = map(json!({
+        "status": "paused",
+        "gracefulPause": true,
+        "plan": [
+            step("api", "completed", json!({})),
+            step("retired_done", "completed", json!({
+                "retired": true,
+                "verdict": "passed",
+                "blockedBy": ["api"]
+            })),
+            step("retired_running", "running", json!({
+                "retired": true,
+                "sessionID": "ses_retired",
+                "blockedBy": ["api"]
+            })),
+            step("active_next", "pending", json!({ "blockedBy": ["api"] })),
+            step("active_worker", "running", json!({ "sessionID": "ses_live" }))
+        ]
+    }))
+    .unwrap();
+
+    assert_eq!(read.tasks[0].dependents(), 1);
+    let done = &read.tasks[1];
+    assert_eq!(done.status, TaskStatus::Completed);
+    assert!(done.retired());
+    assert_eq!(done.verdict(), Some("passed"));
+    let running = &read.tasks[2];
+    assert!(running.retired());
+    assert!(!running.outstanding_execution());
+    assert_eq!(
+        read.header.root.running_task_session_ids.as_deref(),
+        Some(["ses_live".into()].as_slice())
+    );
+}

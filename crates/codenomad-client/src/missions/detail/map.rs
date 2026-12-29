@@ -1,13 +1,14 @@
 //! `missions/v3/{mission}/map` read, and what the panel derives from its facts.
 use super::{
-    Autonomy, EditConfiguration, Header, MapHeader, MissionMap, Report, ReportOutcome, Task,
-    TaskStatus,
+    AssignmentState, AttemptState, Autonomy, EditConfiguration, Header, MapHeader, MissionMap,
+    PlanNote, Report, ReportOutcome, Task, TaskStatus,
 };
 use crate::{
     backend::{Backend, read_json_typed_limited},
     history::{Result, valid_id},
     missions::{
-        BodyDescriptor, CalendarLaunch, ControlReceipt, TaskMode, Template,
+        BodyDescriptor, CalendarLaunch, ControlReceipt, ExecutionProfile, ModelRef, TaskMode,
+        Template,
         directory::{DEADLINE, JS_MAX, TRANSFERS, invalid, panel_id},
         summaries::{coordinator, state, title, truncate_utf16},
     },
@@ -61,6 +62,8 @@ struct Mission {
     project_canonical: Option<String>,
     #[serde(default)]
     texts: HashMap<String, u64>,
+    #[serde(default)]
+    plan_note: Option<Value>,
     plan: Vec<Step>,
 }
 
@@ -82,6 +85,32 @@ struct Step {
     created_at: Option<u64>,
     updated_at: Option<u64>,
     #[serde(default)]
+    stage: Option<String>,
+    #[serde(default)]
+    round: Option<u32>,
+    #[serde(default)]
+    plan: Option<u64>,
+    #[serde(default)]
+    retired: bool,
+    #[serde(default)]
+    verdict: Option<String>,
+    #[serde(default, rename = "attemptID")]
+    attempt_id: Option<String>,
+    #[serde(default)]
+    attempt_number: Option<u64>,
+    #[serde(default)]
+    attempt_state: Option<Value>,
+    #[serde(default)]
+    attempt_plan: Option<u64>,
+    #[serde(default)]
+    effect: Option<String>,
+    #[serde(default)]
+    profile: Option<Value>,
+    #[serde(default)]
+    profile_frozen: bool,
+    #[serde(default)]
+    assignment_state: Option<Value>,
+    #[serde(default)]
     texts: HashMap<String, u64>,
     #[serde(default)]
     results: Vec<Outcome>,
@@ -99,6 +128,22 @@ struct Outcome {
     late: bool,
     created_at: u64,
     excerpt: String,
+    #[serde(default)]
+    attempt_number: Option<u64>,
+    #[serde(default)]
+    attempt_state: Option<Value>,
+    #[serde(default)]
+    verdict: Option<String>,
+    #[serde(default)]
+    effect: Option<String>,
+    #[serde(default)]
+    plan: Option<u64>,
+    #[serde(default)]
+    profile: Option<Value>,
+    #[serde(default)]
+    profile_frozen: bool,
+    #[serde(default)]
+    assignment_state: Option<Value>,
     #[serde(default)]
     texts: HashMap<String, u64>,
 }
@@ -217,6 +262,7 @@ fn decode(answer: Answer, project: &str, id: &str) -> Result<MissionMap> {
         has_recorded_session,
         autonomy,
         edit,
+        plan_note: parse_plan_note(mission.plan_note),
     };
     Ok(MissionMap {
         header: MapHeader {
@@ -231,9 +277,13 @@ fn decode(answer: Answer, project: &str, id: &str) -> Result<MissionMap> {
 }
 
 fn steps(plan: Vec<Step>, coordinator: &str) -> Result<(Vec<Task>, Vec<Report>)> {
-    let total = plan.len() as u64;
+    let active_total = plan.iter().filter(|step| !step.retired).count() as u64;
     let mut dependents: HashMap<String, u64> = HashMap::new();
-    for key in plan.iter().flat_map(|step| &step.blocked_by) {
+    for key in plan
+        .iter()
+        .filter(|step| !step.retired)
+        .flat_map(|step| &step.blocked_by)
+    {
         *dependents.entry(key.clone()).or_default() += 1;
     }
     let mut tasks = Vec::with_capacity(plan.len());
@@ -275,6 +325,14 @@ fn steps(plan: Vec<Step>, coordinator: &str) -> Result<(Vec<Task>, Vec<Report>)>
                 late: result.late,
                 excerpt: Some(result.excerpt),
                 bodies: bodies(result.texts),
+                attempt_number: result.attempt_number.map(|n| n.min(JS_MAX)),
+                attempt_state: parse_typed(result.attempt_state),
+                verdict: parse_label(result.verdict),
+                effect: parse_label(result.effect),
+                plan: result.plan.map(|n| n.min(JS_MAX)),
+                profile: parse_profile(result.profile),
+                profile_frozen: result.profile_frozen,
+                assignment_state: parse_typed(result.assignment_state),
             };
             if Some(index) == current {
                 report = Some(kept.clone());
@@ -298,13 +356,26 @@ fn steps(plan: Vec<Step>, coordinator: &str) -> Result<(Vec<Task>, Vec<Report>)>
                 .filter(|role| panel_id(role))
                 .unwrap_or_else(|| "worker".into()),
             updated_at,
-            dependents: dependents.get(&key).copied().unwrap_or(0).min(total),
-            outstanding_execution: status == TaskStatus::Dispatching,
+            dependents: dependents.get(&key).copied().unwrap_or(0).min(active_total),
+            outstanding_execution: !step.retired && status == TaskStatus::Dispatching,
             report,
             actor_session_id: step.session_id.filter(|id| panel_id(id)),
             child_mission_id: step.child_mission_id.filter(|id| panel_id(id)),
             kind: step.kind.or_else(|| Some("task".into())),
             bodies: bodies(step.texts),
+            stage: parse_label(step.stage),
+            round: step.round.unwrap_or(1),
+            plan: step.plan.map(|n| n.min(JS_MAX)),
+            retired: step.retired,
+            verdict: parse_label(step.verdict),
+            attempt_id: step.attempt_id.filter(|id| panel_id(id)),
+            attempt_number: step.attempt_number.map(|n| n.min(JS_MAX)),
+            attempt_state: parse_typed(step.attempt_state),
+            attempt_plan: step.attempt_plan.map(|n| n.min(JS_MAX)),
+            effect: parse_label(step.effect),
+            profile: parse_profile(step.profile),
+            profile_frozen: step.profile_frozen,
+            assignment_state: parse_typed(step.assignment_state),
             id,
             key,
         });
@@ -318,7 +389,9 @@ fn running_workers(tasks: &[Task], coordinator: &str) -> Vec<String> {
     tasks
         .iter()
         .filter(|task| {
-            task.kind.as_deref() == Some("task") && task.status == TaskStatus::Dispatching
+            task.kind.as_deref() == Some("task")
+                && !task.retired
+                && task.status == TaskStatus::Dispatching
         })
         .filter_map(Task::actor_session_id)
         .filter(|&id| id != "global" && id != coordinator && valid_id(id) && seen.insert(id))
@@ -344,6 +417,63 @@ fn bodies(texts: HashMap<String, u64>) -> HashMap<String, BodyDescriptor> {
         .into_iter()
         .map(|(field, characters)| (field, BodyDescriptor { characters }))
         .collect()
+}
+
+fn parse_plan_note(raw: Option<Value>) -> Option<PlanNote> {
+    let mut note: PlanNote = serde_json::from_value(raw?).ok()?;
+    let reason = note.reason.trim();
+    if reason.is_empty() {
+        return None;
+    }
+    note.plan = note.plan.min(JS_MAX);
+    note.at = note.at.min(JS_MAX);
+    note.reason = truncate_utf16(reason, 1000);
+    Some(note)
+}
+
+fn parse_label(raw: Option<String>) -> Option<String> {
+    let trimmed = raw?.trim().to_owned();
+    (!trimmed.is_empty()).then(|| truncate_utf16(&trimmed, 240))
+}
+
+fn parse_typed<T: serde::de::DeserializeOwned>(raw: Option<Value>) -> Option<T> {
+    raw.and_then(|value| serde_json::from_value(value).ok())
+}
+
+#[derive(Deserialize)]
+struct WireModel {
+    #[serde(rename = "providerID")]
+    provider_id: String,
+    id: String,
+    #[serde(default)]
+    variant: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct WireProfile {
+    #[serde(default)]
+    agent: Option<String>,
+    #[serde(default)]
+    model: Option<Value>,
+}
+
+fn parse_profile(raw: Option<Value>) -> Option<ExecutionProfile> {
+    let wire: WireProfile = serde_json::from_value(raw?).ok()?;
+    let agent = parse_label(wire.agent);
+    let model = wire
+        .model
+        .and_then(|value| serde_json::from_value::<WireModel>(value).ok())
+        .and_then(|m| {
+            let provider_id = parse_label(Some(m.provider_id))?;
+            let id = parse_label(Some(m.id))?;
+            let variant = parse_label(m.variant);
+            Some(ModelRef {
+                provider_id,
+                id,
+                variant,
+            })
+        });
+    (agent.is_some() || model.is_some()).then_some(ExecutionProfile { agent, model })
 }
 
 #[cfg(test)]

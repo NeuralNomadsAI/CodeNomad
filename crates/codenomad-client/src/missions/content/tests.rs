@@ -90,6 +90,83 @@ fn a_text_is_read_whole_and_structured_fields_keep_the_server_json() {
     });
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn step_and_report_assignment_and_brief_reads_decode_text_or_missing() {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    rt.block_on(async {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let replies = [
+                (
+                    200,
+                    json!({"revision": 5, "content": "Frozen prompt"}).to_string(),
+                ),
+                (
+                    200,
+                    json!({"revision": 5, "content": "Historic brief"}).to_string(),
+                ),
+                (
+                    200,
+                    json!({"revision": 5, "content": "Historic prompt"}).to_string(),
+                ),
+                (404, json!({"error": "Mission text not found"}).to_string()),
+            ];
+            let mut seen = Vec::new();
+            for (status, body) in replies {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                let mut buf = [0u8; 4096];
+                let n = stream.read(&mut buf).await.unwrap();
+                let request = String::from_utf8_lossy(&buf[..n]);
+                seen.push(request.lines().next().unwrap_or_default().to_owned());
+                let response = format!(
+                    "HTTP/1.1 {status} OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                stream.write_all(response.as_bytes()).await.unwrap();
+            }
+            seen
+        });
+        let mut backend = Backend::unauthenticated(&format!("http://{addr}/")).unwrap();
+        backend.workspace = "ws_1".into();
+        let text = |value: &str| ContentOutcome::Text {
+            revision: 5,
+            text: value.into(),
+        };
+        for (selector, expected) in [
+            (
+                ContentSelector::task("step-1", "assignment"),
+                text("Frozen prompt"),
+            ),
+            (
+                ContentSelector::report("att_1", "brief"),
+                text("Historic brief"),
+            ),
+            (
+                ContentSelector::report("att_1", "assignment"),
+                text("Historic prompt"),
+            ),
+            (
+                ContentSelector::report("att_old", "assignment"),
+                ContentOutcome::Missing,
+            ),
+        ] {
+            let read = backend.mission_text("msn_1", &selector).await.unwrap();
+            assert_eq!(read, expected);
+        }
+        let seen = server.await.unwrap();
+        let path = "GET /api/workspaces/ws_1/missions/v3/msn_1/text?field=";
+        assert!(seen[0].starts_with(&format!("{path}assignment&step=step-1 ")));
+        assert!(seen[1].starts_with(&format!("{path}brief&result=att_1 ")));
+        assert!(seen[2].starts_with(&format!("{path}assignment&result=att_1 ")));
+        assert!(seen[3].starts_with(&format!("{path}assignment&result=att_old ")));
+    });
+}
+
 #[test]
 fn saved_state_names_stay_stable() {
     // Node's `crypto.createHash('sha256').update(s, 'utf16le').digest('base64url')`, over 2 KiB.

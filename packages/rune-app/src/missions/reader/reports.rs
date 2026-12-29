@@ -28,7 +28,7 @@ pub(super) fn overview_progress<'a>(
     let mut recorded = Vec::new();
     let mut blockers = Vec::new();
     for task in snapshot.tasks.iter() {
-        if task.status == TaskStatus::Withdrawn {
+        if task.retired() || task.status == TaskStatus::Withdrawn {
             continue;
         }
         let Some(report) = current_task_report(task) else {
