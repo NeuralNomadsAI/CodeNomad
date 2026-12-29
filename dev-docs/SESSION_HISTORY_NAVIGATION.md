@@ -279,6 +279,15 @@ The reading position is kept with the
 In memory the copy can hold the older page itself. On disk, an older page
 keeps the position and carries forward the last messages only while their
 [history fence is current](../packages/rune-app/src/chat/session_cache/store.rs).
+
+When returning to a conversation, compare the message and its position on
+screen. A shorter cached window can put the same message at a different
+scroll offset. [Switching conversations](../packages/rune-app/src/chat/reading/anchor.rs)
+detaches the old scroll observer. [Gesture detection](../packages/rune-app/src/chat/reading/replay.rs)
+needs a measurement from the new view before it can interpret an offset
+change. Check this with the timeline hidden, when restoration can run
+before the first measurement, then scroll while the history read is pending.
+
 After restart or a lost connection, reading an older page alone can leave
 just the position on disk. The [restart cases](../packages/rune-app/src/launcher/session_switch_ux_tests/saved_after_reconnect.rs)
 check that text removed elsewhere stays out of the next startup preview.
