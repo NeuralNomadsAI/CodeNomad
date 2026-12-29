@@ -181,6 +181,50 @@ fn a_current_proof_restores_the_place_in_one_read() {
 }
 
 #[test]
+fn a_restore_reply_before_the_file_still_opens_at_the_saved_message() {
+    use super::reading_position;
+    use crate::{chat::session_cache::FILE, files::test_http};
+
+    crate::platform::block_on(async {
+        let gates = Gates::default();
+        gates.paged.store(true, std::sync::atomic::Ordering::SeqCst);
+        let (backend, _server, _frames) = ux_fixture(gates.clone()).await;
+        backend.attest_server().await.unwrap();
+        let mut visit = reading_position::open(&backend, None);
+        reading_position::open_result(&mut visit, Instant::now(), &backend).await;
+        let left = reading_position::place(&visit);
+        let bytes = visit.state.session_snapshots.encode_disk_bytes_for_test();
+        drop(visit);
+        let store = store().await;
+        assert!(
+            store
+                .start_save_startup_cache(FILE, 1 << 20, move || bytes)
+                .await
+                .unwrap()
+        );
+        let mut rt = open(&backend, &store, None);
+        // The server answers before the first frame starts the file read.
+        let (wake, notify) = test_http::wake_signal();
+        rt.state.screen.launcher_mut().unwrap().wake = wake;
+        let start = Instant::now();
+        restore(&mut rt);
+        let reply = rt.state.screen.launcher().unwrap().result.as_ref().unwrap();
+        test_http::settle_until(&notify, "restored project", || !reply.is_empty()).await;
+        pump_until(&mut rt, start, "restored conversation", |s| {
+            crate::workspace::active_session(s) == Some("ses-cold")
+                && s.reader
+                    .as_ref()
+                    .is_some_and(|r| r.has_visible_window() && !r.defers_scroll())
+        })
+        .await;
+        assert_eq!(gates.count_after("latest-cold", start), 0);
+        let top = rt.presented("history").unwrap().0[1];
+        let row = rt.presented(&left.0).unwrap().0;
+        assert!((row[1] - top - left.1).abs() < 1.0, "{row:?} vs {left:?}");
+    });
+}
+
+#[test]
 fn an_outdated_proof_at_startup_still_restores_the_place() {
     restored(true, Meanwhile::Nothing);
 }

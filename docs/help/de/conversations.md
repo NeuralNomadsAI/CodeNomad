@@ -9,6 +9,8 @@ In einer Unterhaltung bitten Sie einen Agenten um etwas und verfolgen seine Arbe
 
 Unterhaltungen, die eine Mission oder ein anderes Gerät in diesem Ordner startet, erscheinen automatisch in der Liste. Eine fehlende Unterhaltung gehört vielleicht zu einem anderen Ordner oder Worktree oder ist [archiviert](#archive).
 
+Ist **Vorherigen Zustand wiederherstellen** aktiviert, öffnet die App auf dem Computer und auf Mobilgeräten die Unterhaltung an der gespeicherten Leseposition. Fehlt die Nachricht, sehen Sie die neuesten Nachrichten.
+
 ## Schreiben und anhängen {#drafts-attachments}
 
 Schreiben Sie in das Eingabefeld und drücken Sie Enter, um zu senden. Mit Shift+Enter beginnen Sie eine neue Zeile. Beim Wechseln bleibt Ihr Entwurf bei seiner Unterhaltung.

@@ -95,7 +95,7 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
         }
         None
     });
-    let mut started_deferred_rebind = false;
+    let mut defer_reply = false;
     if let Some(action) = deferred_rebind {
         if let Some(l) = s.screen.launcher_mut() {
             l.rebind_after_send = None;
@@ -106,7 +106,7 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
                 s.phase = Phase::Failed;
             }
             choose_destination(s, id, None, tx);
-            started_deferred_rebind = s.screen.launcher().is_some_and(|l| l.pending);
+            defer_reply = s.screen.launcher().is_some_and(|l| l.pending);
             relayed = true;
         }
     }
@@ -173,7 +173,18 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
         }
         return changed;
     };
-    let Some(result) = (!started_deferred_rebind)
+    // The folder can reopen before the file arrives. Binding now would record the end
+    // over the saved place. The file read wakes the window when it finishes.
+    #[cfg(not(target_arch = "wasm32"))]
+    if l.pending_restore_intent.is_some()
+        && s.session_snapshots.awaiting_saved_places()
+        && s.workspace
+            .as_ref()
+            .is_some_and(|ui| ui.transcript_cache_store().is_some())
+    {
+        defer_reply = true;
+    }
+    let Some(result) = (!defer_reply)
         .then(|| l.result.as_ref().and_then(|rx| rx.try_recv().ok()))
         .flatten()
     else {

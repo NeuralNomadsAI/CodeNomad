@@ -1,7 +1,5 @@
-#[cfg(test)]
-use super::Cache;
 use super::store::position_only;
-use super::{Entry, MAX_BYTES_PER_SESSION, MAX_DISK_SESSIONS, MAX_ROWS, Scope, weight};
+use super::{Cache, Entry, MAX_BYTES_PER_SESSION, MAX_DISK_SESSIONS, MAX_ROWS, Scope, weight};
 use crate::chat::media::MAX_SAVED;
 use crate::{Message, State, chat::reading::Bookmark, platform, platform::storage::Store};
 use codenomad_client::{Receiver, bounded};
@@ -26,6 +24,12 @@ pub(super) struct Disk {
     /// How many times it was written.
     #[cfg(test)]
     pub(super) writes: usize,
+}
+
+impl Cache {
+    pub(crate) fn awaiting_saved_places(&self) -> bool {
+        !self.disk.started || self.disk.loading.is_some()
+    }
 }
 
 impl Disk {
@@ -321,7 +325,7 @@ pub(crate) fn poll(s: &mut State, now: f64, tx: &mut rune::Tx) {
     }
 }
 
-fn save(cache: &mut super::Cache, store: &Store) -> impl Future<Output = ()> + Send + 'static {
+fn save(cache: &mut Cache, store: &Store) -> impl Future<Output = ()> + Send + 'static {
     #[cfg(test)]
     {
         cache.disk.writes += 1;
@@ -355,7 +359,7 @@ pub(crate) fn flush(s: &mut State) {
         return;
     }
     // Before the file was read, what is held would replace the other conversations in it.
-    if cache.disk.started && cache.disk.loading.is_none() && std::mem::take(&mut cache.disk.dirty) {
+    if !cache.awaiting_saved_places() && std::mem::take(&mut cache.disk.dirty) {
         let write = save(cache, store);
         let _ = platform::block_on(async { tokio::time::timeout_at(deadline, write).await });
     }

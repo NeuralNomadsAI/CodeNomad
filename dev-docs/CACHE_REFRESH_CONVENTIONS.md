@@ -240,6 +240,13 @@ older activity read (`packages/rune-app/src/launcher/sessions/`,
 
 ### Returning to a visited conversation
 
+At native startup the folder and the [saved positions](../packages/rune-app/src/chat/session_cache/disk.rs)
+load in parallel. The [launcher](../packages/rune-app/src/launcher/poll.rs) leaves
+the restore reply queued until the positions are loaded or the file is unavailable.
+Binding early would save the end of the conversation over the unread position.
+The [startup fixture](../packages/rune-app/src/launcher/session_switch_ux_tests/stale_restore.rs)
+delivers the folder first and checks the drawn message and the absence of a latest read.
+
 In the [warm preview fixture](../packages/rune-app/src/launcher/session_switch_ux_tests/warm_preview.rs),
 leave a conversation mid-history and return. Compare three moments:
 

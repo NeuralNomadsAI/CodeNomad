@@ -9,6 +9,8 @@ Une conversation sert à demander quelque chose à un agent et à suivre son tra
 
 Une conversation lancée dans ce dossier par une Mission ou depuis un autre appareil apparaît automatiquement dans la liste. Si elle manque, elle peut appartenir à un autre dossier ou à un autre worktree, ou être [archivée](#archive).
 
+Si **Restaurer l’état précédent** est activé, l’application rouvre la conversation là où vous en étiez, sur ordinateur comme sur mobile. Si le message a disparu, vous retrouvez les derniers messages.
+
 ## Écrire et joindre {#drafts-attachments}
 
 Écrivez dans le champ de message et appuyez sur Entrée pour envoyer. Maj+Entrée va à la ligne. Votre brouillon reste avec sa conversation quand vous en changez.

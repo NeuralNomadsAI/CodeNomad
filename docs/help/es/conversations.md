@@ -9,6 +9,8 @@ Una conversación es donde pides algo a un agente y sigues su trabajo. Pertenece
 
 Si una Misión inicia una conversación en esta carpeta o la inicias desde otro dispositivo, aparece automáticamente en la lista. Una conversación que no ves puede pertenecer a otra carpeta o worktree, o estar [archivada](#archive).
 
+Con **Restaurar el estado anterior** activado, la aplicación de escritorio y la móvil vuelven a abrir la conversación donde dejaste de leer. Si el mensaje ya no está, verás los últimos mensajes.
+
 ## Escribir y adjuntar {#drafts-attachments}
 
 Escribe en el campo de mensaje y pulsa Intro para enviar. Usa Mayús+Intro para una línea nueva. Tu borrador se queda con su conversación cuando cambias a otra.
