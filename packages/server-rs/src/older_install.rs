@@ -3,6 +3,7 @@
 use std::{
     fs, io,
     path::{Path, PathBuf},
+    sync::LazyLock,
 };
 
 use serde_json::Value;
@@ -167,24 +168,30 @@ fn entries(config: &Path, missions: bool) -> impl Iterator<Item = io::Result<Pat
 /// The exact entry the installer wrote.
 fn generated(feature: &str, source: &str) -> bool {
     let marker = format!("// Managed by CodeNomad: {} lifecycle v1\n", feature.replace('-', " "));
-    let shape = regex::Regex::new(
-        r#"^import \{ (desktopPlugin|missionsPlugin) \} from "file:(?:[^"\\]|\\.)*"\nexport default (desktopPlugin|missionsPlugin)\(.+\)\n$"#,
-    )
-    .expect("static entry pattern");
-    source.strip_prefix(&marker).and_then(|rest| shape.captures(rest)).is_some_and(|found| found[1] == found[2])
+    static SHAPE: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(
+            r#"^import \{ (desktopPlugin|missionsPlugin) \} from "file:(?:[^"\\]|\\.)*"\nexport default (desktopPlugin|missionsPlugin)\(.+\)\n$"#,
+        )
+        .expect("static entry pattern")
+    });
+    source.strip_prefix(&marker).and_then(|rest| SHAPE.captures(rest)).is_some_and(|found| found[1] == found[2])
 }
 
 /// The entry of CodeNomad before its lifecycle entries: a re-export of its server's own plugin file.
 fn legacy_automation(source: &str) -> bool {
-    let shape = regex::Regex::new(r#"^export \{ default \} from ("(?:[^"\\]|\\.)*")\s*$"#).expect("static pattern");
-    let Some(found) = shape.captures(source) else { return false };
+    static SHAPE: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(r#"^export \{ default \} from ("(?:[^"\\]|\\.)*")\s*$"#).expect("static pattern")
+    });
+    let Some(found) = SHAPE.captures(source) else { return false };
     let Some(url) = serde_json::from_str::<String>(&found[1]).ok().and_then(|url| reqwest::Url::parse(&url).ok())
     else {
         return false;
     };
-    let tail = regex::Regex::new(r"(?:/server/dist|/packages/server/src)/opencode/automation-plugin\.(?:js|ts)$")
-        .expect("static pattern");
-    url.scheme() == "file" && tail.is_match(url.path())
+    let path = url.path();
+    let prefix = path
+        .strip_suffix("/opencode/automation-plugin.js")
+        .or_else(|| path.strip_suffix("/opencode/automation-plugin.ts"));
+    url.scheme() == "file" && prefix.is_some_and(|p| p.ends_with("/server/dist") || p.ends_with("/packages/server/src"))
 }
 
 #[cfg(test)]

@@ -47,17 +47,37 @@ impl From<String> for Refusal {
     }
 }
 
+fn parse_release_triplet(version: &str) -> Option<[f64; 3]> {
+    let (core, build) = match version.split_once('+') {
+        Some((core, build)) => (core, Some(build)),
+        None => (version, None),
+    };
+    if let Some(build) = build
+        && (build.is_empty() || !build.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-')))
+    {
+        return None;
+    }
+    let mut parts = core.split('.');
+    let major = parts.next()?;
+    let minor = parts.next()?;
+    let patch = parts.next()?;
+    if parts.next().is_some() {
+        return None;
+    }
+    let parse_part = |s: &str| -> Option<f64> {
+        (!s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())).then(|| s.parse::<f64>().unwrap_or(f64::INFINITY))
+    };
+    Some([parse_part(major)?, parse_part(minor)?, parse_part(patch)?])
+}
+
 /// `isBelowOpenCodeMinimum`: historical V2 betas, or a plain release below the minimum; other labels pass.
 pub fn below_minimum(version: &str) -> bool {
-    static RELEASE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
-        regex::Regex::new(r"^(?:0\.0\.0-beta-[0-9]+|([0-9]+)\.([0-9]+)\.([0-9]+)(?:\+[A-Za-z0-9_.-]+)?)$").unwrap()
-    });
-    let Some(found) = RELEASE.captures(version) else { return false };
-    let Some(major) = found.get(1) else { return true };
-    let number = |m: Option<regex::Match>| m.map_or(0.0, |m| m.as_str().parse::<f64>().unwrap_or(f64::INFINITY));
-    let release = [number(Some(major)), number(found.get(2)), number(found.get(3))];
-    let minimum = MINIMUM_VERSION.split('.').map(|p| p.parse::<f64>().unwrap()).collect::<Vec<_>>();
-    release.as_slice() < minimum.as_slice()
+    if let Some(beta) = version.strip_prefix("0.0.0-beta-") {
+        return !beta.is_empty() && beta.bytes().all(|b| b.is_ascii_digit());
+    }
+    let Some(release) = parse_release_triplet(version) else { return false };
+    let Some(minimum) = parse_release_triplet(MINIMUM_VERSION) else { return false };
+    release < minimum
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -98,37 +118,37 @@ pub async fn inspect(client: &Client, endpoint: &Endpoint) -> Result<Capabilitie
 
 /// The declared contract checks of `negotiateRuntime`.
 pub fn contract(document: &Value) -> Result<Capabilities, &'static str> {
+    fn resolve_schema<'a>(schemas: &'a Value, schema: &'a Value) -> &'a Value {
+        match schema["$ref"].as_str().and_then(|r| r.strip_prefix("#/components/schemas/")) {
+            Some(name) => &schemas[name],
+            None => schema,
+        }
+    }
     let schemas = &document["components"]["schemas"];
-    let resolve = |schema: &Value| match schema["$ref"].as_str().and_then(|r| r.strip_prefix("#/components/schemas/")) {
-        Some(name) => schemas[name].clone(),
-        None => schema.clone(),
-    };
     let paths = &document["paths"];
     let has = |path: &str, method: &str| paths[path][method].is_object();
     let body = |path: &str, field: &str, method: &str| {
         let schema = &paths[path][method]["requestBody"]["content"]["application/json"]["schema"];
-        resolve(schema)["properties"].get(field).is_some()
+        resolve_schema(schemas, schema)["properties"].get(field).is_some()
     };
-    let session = "/api/session/{sessionID}";
-    let inbox = resolve(&schemas["Session.Inbox.User"]);
-    let inbox = &inbox["properties"];
-    let modern = has(session, "patch")
+    let inbox = &resolve_schema(schemas, &schemas["Session.Inbox.User"])["properties"];
+    let modern = has("/api/session/{sessionID}", "patch")
         && has("/api/form", "get")
-        && has(&format!("{session}/form/{{formID}}"), "delete")
+        && has("/api/session/{sessionID}/form/{formID}", "delete")
         && has("/api/experimental/session/{sessionID}/wait", "post")
-        && body(&format!("{session}/fork"), "before", "post")
-        && body(&format!("{session}/command"), "name", "post")
-        && body(&format!("{session}/permission/{{requestID}}/reply"), "decision", "post")
+        && body("/api/session/{sessionID}/fork", "before", "post")
+        && body("/api/session/{sessionID}/command", "name", "post")
+        && body("/api/session/{sessionID}/permission/{requestID}/reply", "decision", "post")
         && inbox.get("time").is_some()
         && inbox.get("timeCreated").is_none();
     if !modern {
         return Err("canonical_api");
     }
-    if !body(&format!("{session}/environment"), "variables", "put") {
+    if !body("/api/session/{sessionID}/environment", "variables", "put") {
         return Err("session_environment");
     }
-    let fields = |name: &str| schemas[name]["properties"].clone();
-    let (text, compaction) = (fields("Session.Message.Assistant.Text"), fields("Session.Message.Compaction.Completed"));
+    let text = &schemas["Session.Message.Assistant.Text"]["properties"];
+    let compaction = &schemas["Session.Message.Compaction.Completed"]["properties"];
     if text.get("native").is_none()
         || text.get("state").is_some()
         || compaction.get("metadata").is_none()
@@ -143,4 +163,28 @@ pub fn contract(document: &Value) -> Result<Capabilities, &'static str> {
         automation_update: has("/api/experimental/automation/{automationID}", "patch"),
         session_import: has("/api/experimental/session/import", "post"),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn below_minimum_matches_release_triplet_and_beta_rules() {
+        for version in ["0.0.0-beta-12", "2.6.6", "2.6.6+build.1_a-b"] {
+            assert!(below_minimum(version), "expected below minimum: {version}");
+        }
+        for version in [
+            "0.0.0-beta-",
+            "0.0.0-beta-12+foo",
+            "2.6.7",
+            "2.6.6+",
+            "2.6.6+a+b",
+            "2.6.6-rc.1",
+            "2.6.6\n",
+            "999999999999999999999999999999.0.0",
+        ] {
+            assert!(!below_minimum(version), "expected admitted: {version}");
+        }
+    }
 }
