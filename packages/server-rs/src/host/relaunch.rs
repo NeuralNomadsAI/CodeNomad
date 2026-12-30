@@ -232,15 +232,16 @@ fn current_path() -> Option<OsString> {
     ])
 }
 
-/// Every folder of `paths` once, in order.
+/// Every folder of `paths` once, in order. None past what Windows accepts in a variable.
 #[cfg(windows)]
 fn merged_path(paths: &[OsString]) -> Option<OsString> {
+    use std::os::windows::ffi::OsStrExt;
     let mut seen = std::collections::HashSet::new();
     let folders = paths.iter().flat_map(|path| env::split_paths(path)).filter(|folder| {
         let name = folder.to_string_lossy().trim_end_matches(['\\', '/']).to_lowercase();
         !name.is_empty() && seen.insert(name)
     });
-    env::join_paths(folders).ok()
+    env::join_paths(folders).ok().filter(|path| path.encode_wide().count() < 32_767)
 }
 
 pub(crate) fn startup_exe() -> Option<&'static Path> {

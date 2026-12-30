@@ -21,8 +21,13 @@ impl ServerAdmin {
     ) -> Option<El> {
         let can_restart = capable(meta, "server-restart");
         let can_stop = capable(meta, "server-shutdown");
+        let notice = self
+            .notice
+            .as_ref()
+            .filter(|_| self.notice_below)
+            .map(|notice| Self::notice_line(notice, false));
         if !can_restart && !can_stop {
-            return None;
+            return notice.map(chrome::card);
         }
         let busy = self.busy();
         let mut actions = layout::action_row();
@@ -87,13 +92,12 @@ impl ServerAdmin {
             },
         )
         .key("info-server-troubleshooting");
-        let notice = self.notice.as_ref().filter(|_| self.notice_below);
         Some(chrome::card(
             col()
                 .full_width()
                 .separate(Space::Sm)
                 .child(section)
-                .children(notice.map(|notice| Self::notice_line(notice, false))),
+                .children(notice),
         ))
     }
 }

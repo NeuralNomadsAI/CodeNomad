@@ -13,7 +13,7 @@ use std::{
 
 pub(crate) const RUNTIME_FILE: &str = "runtime.json";
 pub(crate) const LOCK_FILE: &str = "server.lock";
-const STOP_FILE: &str = "stop-request";
+pub(crate) const STOP_FILE: &str = "stop-request";
 const MAX_RUNTIME_BYTES: u64 = 8 * 1024;
 const MAX_HTTP_RESPONSE_BYTES: usize = 16 * 1024;
 /// Servers up to 2.1.2 put the release notes of the offered update in `/api/meta`.

@@ -235,7 +235,7 @@ See [desktop handoff](TAURI_UPDATER.md#updating-the-computer-selected-in-info).
 
 [Server controls](../packages/rune-app/src/settings/info/server_admin.rs)
 use the selected server. Its [metadata](../packages/server-rs/src/meta.rs)
-reports `serverSelfUpdate.supported` and `server-restart` separately.
+reports `serverSelfUpdate.supported` and `server-restart` separately, and a `startId` that is new at each start.
 `server-shutdown` announces `POST /api/host/shutdown` to every signed-in client;
 Info shows Troubleshooting, with **Restart server** and **Stop server**, only for what the selected server reports.
 Any signed-in client (local caller, paired browser or paired server) can call

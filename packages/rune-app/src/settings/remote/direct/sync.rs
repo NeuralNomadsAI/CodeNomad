@@ -13,6 +13,33 @@ use codenomad_client::{
 };
 use rune::{TextEdit, Waker};
 
+/// Restarts the server and waits for the new one: the old one answers until its work is done.
+async fn restart(backend: &Backend) -> Result<(), ErrorText> {
+    const FAILED: ErrorText = ErrorText::Key("settings.info.actions.failed");
+    let before = metadata(backend).await.map_err(|_| FAILED)?["startId"].clone();
+    server_admin::restart(backend)
+        .await
+        .map_err(|error| match error {
+            server_admin::Error::Server(message) => ErrorText::Raw(message),
+            _ => FAILED,
+        })?;
+    let mut lost = false;
+    for _ in 0..60 {
+        platform::sleep(std::time::Duration::from_secs(2)).await;
+        match metadata(backend).await {
+            // A server that reports no `startId` is new once its address went silent.
+            Ok(meta) if meta["startId"] != before || (lost && before.is_null()) => return Ok(()),
+            answer => lost = answer.is_err(),
+        }
+    }
+    // Silent for good is also what a new HTTPS port does to a client of the old one.
+    Err(if lost {
+        ErrorText::Key("remoteBrowse.unreachable")
+    } else {
+        FAILED
+    })
+}
+
 impl DirectAccess {
     pub fn refresh(&mut self, prefs: &Preferences, backend: &Backend, wake: &Waker) {
         if self.meta_flight.is_some() || self.mutating(prefs) {
@@ -365,11 +392,9 @@ impl DirectAccess {
             && let result @ (Ok(_) | Err(TryRecvError::Closed)) = flight.try_recv()
         {
             self.restart_flight = None;
-            self.mode_error = match result {
-                Ok(Ok(())) => None,
-                Ok(Err(server_admin::Error::Server(message))) => Some(ErrorText::Raw(message)),
-                _ => Some(ErrorText::Key("settings.info.actions.failed")),
-            };
+            self.mode_error = result
+                .unwrap_or(Err(ErrorText::Key("settings.info.actions.failed")))
+                .err();
             self.pending_refresh = true;
             changed = true;
         }
@@ -430,7 +455,7 @@ impl DirectAccess {
         });
     }
 
-    /// Applies the saved mode and port. Settles once the server answers again.
+    /// Applies the saved mode and port. Settles once the new server answers.
     pub(super) fn start_restart(&mut self, prefs: &Preferences, backend: &Backend, wake: &Waker) {
         if self.mutating(prefs) || !self.form_matches_backend(prefs, backend) {
             return;
@@ -440,16 +465,7 @@ impl DirectAccess {
         self.restart_flight = Some(input);
         let (backend, wake) = (backend.clone(), wake.clone());
         platform::spawn(async move {
-            let result = server_admin::restart(&backend).await;
-            if result.is_ok() {
-                for _ in 0..20 {
-                    // It still answers while it finishes its work.
-                    platform::sleep(std::time::Duration::from_secs(3)).await;
-                    if metadata(&backend).await.is_ok() {
-                        break;
-                    }
-                }
-            }
+            let result = restart(&backend).await;
             let _ = out.send(result).await;
             wake();
         });

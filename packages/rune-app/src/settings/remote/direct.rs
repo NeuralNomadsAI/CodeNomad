@@ -8,12 +8,9 @@ use super::{ErrorText, Preferences, Remote, pairing_view, qr};
 use crate::backend::Backend;
 use codenomad_client::{
     Receiver, Sender,
-    settings::{
-        remote::{
-            self, AuthStatus, DirectAccessMeta, DirectSetting, ListeningMode, NetworkAddress,
-            PasswordSaved, split_remote_addresses,
-        },
-        server_admin,
+    settings::remote::{
+        self, AuthStatus, DirectAccessMeta, DirectSetting, ListeningMode, NetworkAddress,
+        PasswordSaved, split_remote_addresses,
     },
 };
 use rune::TextEdit;
@@ -35,7 +32,7 @@ pub(super) struct DirectAccess {
     meta_flight: Option<(u64, FlightStamp, Sender<()>, Receiver<MetaReply>)>,
     mode_flight: Option<(FlightStamp, Receiver<ModeReply>)>,
     password_flight: Option<(FlightStamp, Receiver<PasswordReply>)>,
-    restart_flight: Option<Receiver<server_admin::Result<()>>>,
+    restart_flight: Option<Receiver<Result<(), ErrorText>>>,
     #[cfg(any(mobile, test))]
     unconfirmed: bool,
     /// As in `Remote`: writes on servers this card has left.

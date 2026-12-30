@@ -162,4 +162,13 @@ fn a_folded_troubleshooting_still_says_what_became_of_the_server() {
     rt.update(|s, _| s.info.server_admin.troubleshooting_open = true);
     rt.frame(0.1);
     assert!(rt.find("info-server-restart").is_some() && rt.find("info-server-stop").is_some());
+
+    // A server that no longer reports either control.
+    rt.update(|s, _| {
+        s.info
+            .fixture_meta(&s.prefs.borrow(), serde_json::json!({"localRequest":true}))
+    });
+    rt.frame(0.2);
+    let tree = rt.accessibility_json().to_string();
+    assert!(tree.contains(t("loadingScreen.status.stopped")));
 }

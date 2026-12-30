@@ -20,6 +20,8 @@ const VERSION_UPGRADE_GRACE: Duration = Duration::from_secs(5);
 /// What a closing window gives a server it is starting again to publish, before ending it. With
 /// one attach already under way, this stays within what `settle_server_starts` allows.
 const CLOSING_GRACE: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 7 });
+/// How long a server that other windows may use stays silent before Retry stops it.
+const SILENCE: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 10 });
 
 pub(crate) struct DetachedHost {
     pub(crate) backend: Backend,
@@ -166,17 +168,42 @@ pub(crate) fn connect_or_start(
     attach_or_start(config, stopping, true)
 }
 
-/// Retry after a failed start. A server that holds the profile without answering is asked to stop,
-/// which it does by itself when hung; the launch path then starts another one.
+/// Retry after a failed start. A server that holds the profile and stays silent for `SILENCE` is
+/// asked to stop, which it does by itself when hung. It is never attached to after that: the launch
+/// path runs once it is gone.
 pub(crate) fn replace_or_start(
     config: &LaunchConfig,
     stopping: &AtomicBool,
 ) -> io::Result<DetachedHost> {
     if let Some(data_dir) = config.config_file.parent()
-        && runtime::is_server_lock_held(data_dir)
-        && matches!(renew_session(data_dir).0, ManagedRenewal::Transient)
+        && let Some(silent) = runtime::read_verified(data_dir)
     {
-        let _ = runtime::request_graceful_shutdown(data_dir, VERSION_UPGRADE_GRACE);
+        let present = || {
+            runtime::is_server_lock_held(data_dir)
+                && runtime::read_verified(data_dir).is_some_and(|r| r.start_id == silent.start_id)
+        };
+        let mut deadline = Instant::now() + SILENCE;
+        let mut condemned = false;
+        while present() {
+            if stopping.load(Ordering::SeqCst) {
+                return Err(cancelled());
+            }
+            if !condemned && !matches!(renew_session(data_dir).0, ManagedRenewal::Transient) {
+                break;
+            }
+            if Instant::now() >= deadline {
+                if condemned {
+                    return Err(io::Error::new(
+                        io::ErrorKind::TimedOut,
+                        "Timed out waiting for the silent desktop server to stop",
+                    ));
+                }
+                condemned = true;
+                deadline = Instant::now() + config.startup_timeout;
+                let _ = runtime::request_graceful_shutdown(data_dir, Duration::ZERO);
+            }
+            std::thread::sleep(POLL_INTERVAL);
+        }
     }
     connect_or_start(config, stopping)
 }

@@ -397,6 +397,8 @@ fn a_restart_takes_the_current_path_and_keeps_what_the_process_added() {
         r"c:\windows\System32\;D:\shims;C:\Users\me\bin".into(),
     ]);
     assert_eq!(merged.unwrap(), OsStr::new(r"C:\Windows\system32;C:\Program Files\Git\cmd;C:\Users\me\bin\;D:\shims"));
+    // Too long for Windows: the process keeps its own.
+    assert_eq!(merged_path(&["a".repeat(32_767).into()]), None);
     // Whatever the registry gives, nothing the process had is lost.
     let current = current_path().unwrap();
     let kept: Vec<_> = env::split_paths(&current).map(|dir| dir.to_string_lossy().to_lowercase()).collect();
