@@ -7,9 +7,9 @@ mod tests;
 use super::Backend;
 use serde_json::Value;
 
-pub(super) use ingress::{
-    is_history_mutation, note_inbox_frame, note_inbox_frame_routed, note_inbox_value,
-};
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub(super) use ingress::note_inbox_frame;
+pub(super) use ingress::{is_history_mutation, note_inbox_frame_routed, note_inbox_value};
 pub(super) use relay::relay;
 
 /// Returns `true` when `native` is a `session.moved` event for `session`

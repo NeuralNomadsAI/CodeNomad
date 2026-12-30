@@ -543,6 +543,7 @@ fn routed_instance_classification_matches_unrouted_across_unicode_and_control_ev
         "ses_a".into(),
     );
     let inbox = crate::inbox::InboxWire::default();
+    let rev = Arc::new(std::sync::atomic::AtomicU64::new(0));
     let sub = Subscriber::with_signals(
         1,
         None,
@@ -550,6 +551,7 @@ fn routed_instance_classification_matches_unrouted_across_unicode_and_control_ev
         SubscriberSignals {
             conversation: Some(("ws_a".into(), "ses_a".into())),
             inbox: Some(inbox),
+            history_revision: Some(rev.clone()),
             ..SubscriberSignals::default()
         },
     );
@@ -664,4 +666,45 @@ fn routed_instance_classification_matches_unrouted_across_unicode_and_control_ev
             "quota hook mismatch for {frame}"
         );
     }
+
+    // Routed undo hook updates and clears the staged boundary on real revert events.
+    let staged = r#"{"type":"instance.event","instanceId":"ws_a","event":{"type":"session.revert.staged","data":{"sessionID":"ses_a","revert":{"messageID":"msg_1"}}}}"#;
+    let cleared = r#"{"type":"instance.event","instanceId":"ws_a","event":{"type":"session.revert.cleared","data":{"sessionID":"ses_a"}}}"#;
+    let staged_route = route_instance_event("message", staged);
+    assert!(staged_route.is_some());
+    hub.note_undo_event_routed(staged, staged_route.as_ref());
+    assert_eq!(hub.undo_boundary("ws_a", "ses_a").as_deref(), Some("msg_1"));
+    let cleared_route = route_instance_event("message", cleared);
+    assert!(cleared_route.is_some());
+    hub.note_undo_event_routed(cleared, cleared_route.as_ref());
+    assert_eq!(hub.undo_boundary("ws_a", "ses_a"), None);
+
+    // History boundary with data.form.sessionID only still bumps history_revision on the routed path.
+    let rev_before = rev.load(SeqCst);
+    let form_only = r#"{"type":"instance.event","instanceId":"ws_a","event":{"type":"session.revert.staged","data":{"form":{"sessionID":"ses_a"}}}}"#;
+    let form_route = route_instance_event("message", form_only);
+    assert!(
+        form_route
+            .as_ref()
+            .is_some_and(|route| route.session.is_none())
+    );
+    assert_eq!(
+        sub.note_inbox_frame_routed("message", form_only, form_route.as_ref()),
+        0
+    );
+    assert_eq!(rev.load(SeqCst), rev_before + 1);
+
+    // Non-string data.sessionID makes route_instance_event return None and exercises unrouted fallback.
+    let malformed = r#"{"type":"instance.event","instanceId":"ws_a","event":{"type":"session.revert.staged","data":{"sessionID":123,"form":{"sessionID":"ses_a"}}}}"#;
+    assert!(route_instance_event("message", malformed).is_none());
+    assert_eq!(
+        class_tag(classify_frame_routed("message", malformed, None)),
+        class_tag(classify_frame("message", malformed))
+    );
+    assert_eq!(
+        class_tag(classify_frame_routed("message", malformed, None)),
+        "none"
+    );
+    assert_eq!(sub.note_inbox_frame_routed("message", malformed, None), 0);
+    assert_eq!(rev.load(SeqCst), rev_before + 2);
 }

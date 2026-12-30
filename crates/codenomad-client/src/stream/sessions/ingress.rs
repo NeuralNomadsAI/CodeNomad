@@ -7,6 +7,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64};
 
 /// Advance `inbox` ingress, `upstream` disconnect state, and `history_revision` synchronously on
 /// frame arrival before any routing queue or side send.
+#[cfg(all(test, not(target_arch = "wasm32")))]
 #[allow(clippy::too_many_arguments)]
 pub(in crate::stream) fn note_inbox_frame(
     workspace: &str,
@@ -33,7 +34,7 @@ pub(in crate::stream) fn note_inbox_frame(
     )
 }
 
-/// Same as [`note_inbox_frame`], reusing an already-parsed [`InstanceEventRoute`] to skip
+/// Same as `note_inbox_frame`, reusing an already-parsed `InstanceEventRoute` to skip
 /// substring scans and JSON parsing for irrelevant routed events.
 #[allow(clippy::too_many_arguments)]
 pub(in crate::stream) fn note_inbox_frame_routed(
