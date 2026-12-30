@@ -1,7 +1,7 @@
 use crate::{kit, layout::dark};
 use rune::El;
 pub use rune_kit::markdown::ImageFrame;
-use rune_kit::{CodeFrame, DiffFrame, Markdown, MarkdownStyle, MissingImage};
+use rune_kit::{CodeFrame, DiffFrame, Markdown, MarkdownRenderers, MarkdownStyle, MissingImage};
 
 pub mod bare_paths;
 mod blank_lines;
@@ -18,6 +18,7 @@ mod style;
 #[cfg(test)]
 mod tests;
 
+pub use normalize::escape_inline;
 pub(crate) use normalize::{file_markdown, literal_breaks};
 use normalize::{literal_breaks_with_images, push_escaped_image_fallback, push_escaped_markdown};
 pub use panes::{
@@ -336,4 +337,36 @@ pub fn prose_with_images<S: 'static>(
     } else {
         el
     }
+}
+
+thread_local! {
+    static PREVIEW_RENDERERS: MarkdownRenderers =
+        MarkdownRenderers::new().with_diagram(|_, _| None);
+}
+
+/// Passive chat prose for bounded overlays: syntax-highlighted wrapped code, no media requests.
+/// Callers pass `source` already normalized with [`literal_breaks`].
+pub(crate) fn preview_prose(source: &str, width: f32) -> El {
+    let dark = dark();
+    let kit = &*kit(dark);
+    let mut style = prose_style(kit, dark, true);
+    *style = (*style).text_width(width);
+    let md = Box::new(
+        Markdown::new(source.to_owned())
+            .style(*style)
+            .tasks_read_only()
+            .scroll_wide(true)
+            .wrap_anywhere(true)
+            .renderers(PREVIEW_RENDERERS.with(Clone::clone))
+            .images(|_| None)
+            .missing_image(MissingImage::AltText),
+    );
+    prose_markdown_frames(
+        md,
+        dark,
+        |_, _| true,
+        |body, frame| crate::transcript::code_block_frame(frame.language, vec![], body),
+        |body, _| crate::transcript::code_block_frame(Some("diff"), vec![], body),
+        kit,
+    )
 }

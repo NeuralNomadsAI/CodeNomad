@@ -78,7 +78,7 @@ fn diff_stats(patch: &str) -> (usize, usize) {
     (additions, deletions)
 }
 
-fn files(tool: &Tool) -> &[Value] {
+pub(super) fn files(tool: &Tool) -> &[Value] {
     tool.metadata["files"].as_array().map_or(&[], Vec::as_slice)
 }
 
@@ -86,7 +86,7 @@ pub(super) fn handles(tool: &Tool) -> bool {
     tool.name == "apply_patch" || (tool.name == "patch" && files(tool).len() > 1)
 }
 
-fn patch(file: &Value) -> &str {
+pub(super) fn patch(file: &Value) -> &str {
     string(file, &["diff", "patch"])
 }
 

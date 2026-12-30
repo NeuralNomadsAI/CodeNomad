@@ -6,9 +6,9 @@ mod navigation;
 pub(super) use native::SLOT_WAIT;
 pub(super) use native::images as native_images;
 pub(super) use native::images_conversation as native_images_conversation;
+pub(super) use native::media_visible;
 #[cfg(test)]
 pub(crate) use native::name_test_database;
-pub(super) use native::outline_preview as native_outline_preview;
 pub(super) use native::search::{RankedTarget, answer as native_search, answer_ranked_batch as native_ranked_batch};
 pub(super) use native::serve as cleanup;
 pub(crate) use native::{cache_directory, proven_database, storage::open_readonly};

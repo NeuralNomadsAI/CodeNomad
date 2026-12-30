@@ -23,6 +23,7 @@ Activez **Inclure les outils et réflexions** pour les chercher aussi. Un résul
 La **Chronologie des messages** montre la conversation entière. Survolez un repère pour voir un extrait et cliquez dessus pour y aller. Les flèches mènent au premier et au dernier message.
 
 - Les repères d’outils suivent **Contenu des messages** : un outil masqué n’en a pas, sauf s’il attend une permission.
+- Les repères de sous-agents utilisent une icône de robot discrète. Survoler un repère d’outil ou de sous-agent chargé affiche les détails et la sortie disponible de cet appel.
 - Un groupe d’outils replié a un seul repère.
 - La chronologie est masquée quand la conversation est trop étroite.
 - Pour mettre les flèches sous la chronologie, utilisez **Placer les flèches premier/dernier message sous la chronologie** dans **Paramètres → Général**.
