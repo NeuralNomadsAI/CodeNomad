@@ -12,7 +12,9 @@ use axum::{
     response::{IntoResponse, Response},
     routing::get,
 };
-use codenomad_missions::{NewMission, Rule, RuleKind, Status as MissionStatus, Store, Trigger, When};
+use codenomad_missions::{
+    Execution, NewMission, Profiles, Rule, RuleKind, Status as MissionStatus, Store, Trigger, When,
+};
 use serde_json::{Value, json};
 
 use super::{
@@ -130,6 +132,7 @@ impl TestEnv {
                     parent,
                     title: title.to_owned(),
                     objective: format!("Objective {title}"),
+                    playbook: "custom".into(),
                     directory: dir.to_str().unwrap().to_owned(),
                     calendar,
                     ..Default::default()
@@ -239,6 +242,7 @@ async fn reattaches_old_project_id_preserving_running_state_and_rolls_back() {
     let rolled = env.rpc(&opened_267, "summaries", json!({})).await.unwrap();
     let rolled_ids = ids(&rolled, "missions");
     assert!(rolled_ids.contains(&root_id) && rolled_ids.contains(&child_id) && rolled_ids.contains(&fresh_id));
+    assert!(rolled["missions"].as_array().unwrap().iter().all(|doc| opened_267.owns_doc(doc)));
     for id in [&root_id, &child_id, &fresh_id] {
         assert_eq!(env.record.lock().unwrap().mission(id).unwrap().project, "old_267");
     }
@@ -275,24 +279,20 @@ async fn isolates_two_clones_sharing_the_same_remote_project_id() {
         env.rpc(&opened_a, "update", json!({ "missionID": b_id, "title": "Steal" })).await.unwrap_err().0,
         Status::NOT_FOUND
     );
-    assert_eq!(
-        env.rpc(&opened_a, "create", json!({ "title": "Sub", "objective": "O", "parentID": b_id }))
-            .await
-            .unwrap_err()
-            .0,
-        Status::CONFLICT
-    );
-    assert_eq!(
-        env.rpc(&opened_a, "update", json!({ "missionID": a_id, "parentID": b_id })).await.unwrap_err().0,
-        Status::CONFLICT
-    );
-    assert_eq!(
-        env.rpc(&opened_a, "create", json!({ "title": "S", "objective": "O", "sessionID": "ses_clone_b" }))
-            .await
-            .unwrap_err()
-            .0,
-        Status::BAD_REQUEST
-    );
+    let (status, Json(body)) =
+        env.rpc(&opened_a, "create", json!({ "title": "Sub", "objective": "O", "parentID": b_id })).await.unwrap_err();
+    assert_eq!(status, Status::CONFLICT, "{body}");
+    assert!(body["error"].as_str().unwrap_or_default().contains("parent"), "{body}");
+    let (status, Json(body)) =
+        env.rpc(&opened_a, "update", json!({ "missionID": a_id, "parentID": b_id })).await.unwrap_err();
+    assert_eq!(status, Status::CONFLICT, "{body}");
+    assert!(body["error"].as_str().unwrap_or_default().contains("parent"), "{body}");
+    let (status, Json(body)) = env
+        .rpc(&opened_a, "create", json!({ "title": "S", "objective": "O", "sessionID": "ses_clone_b" }))
+        .await
+        .unwrap_err();
+    assert_eq!(status, Status::BAD_REQUEST, "{body}");
+    assert!(body["error"].as_str().unwrap_or_default().contains("another project"), "{body}");
 }
 
 #[test]
@@ -444,4 +444,115 @@ async fn normalizes_windows_case_separators_drive_root_and_verbatim_prefixes() {
     let opened = env.open(&repo, "new_id");
     assert_eq!(ids(&env.rpc(&opened, "summaries", json!({})).await.unwrap(), "missions"), vec![mission_id.clone()]);
     assert_eq!(env.record.lock().unwrap().mission(&mission_id).unwrap().project, "new_id");
+}
+
+#[tokio::test]
+async fn legacy_unknown_or_empty_playbook_allows_rename_and_calendar_edit_while_rejecting_invalid_template() {
+    let env = TestEnv::new("missions-scope-legacy-playbook").await;
+    let clone_a = env.root.join("clone-a");
+    let clone_b = env.root.join("clone-b");
+    make_git_repo(&clone_a);
+    make_git_repo(&clone_b);
+
+    let legacy_profiles = Profiles {
+        coordinator: Execution { agent: Some("coord".into()), ..Default::default() },
+        roles: [("removed_role".into(), Execution { agent: Some("old".into()), ..Default::default() })].into(),
+    };
+    let legacy_id = env
+        .record
+        .lock()
+        .unwrap()
+        .create(
+            &NewMission {
+                project: "shared_270".into(),
+                title: "Legacy".into(),
+                objective: "Obj".into(),
+                playbook: "removed_playbook".into(),
+                profiles: legacy_profiles.clone(),
+                directory: clone_a.to_str().unwrap().to_owned(),
+                ..Default::default()
+            },
+            10,
+        )
+        .unwrap()
+        .id;
+    let empty_id = env
+        .record
+        .lock()
+        .unwrap()
+        .create(
+            &NewMission {
+                project: "shared_270".into(),
+                title: "Empty".into(),
+                objective: "Obj".into(),
+                playbook: String::new(),
+                directory: clone_a.to_str().unwrap().to_owned(),
+                ..Default::default()
+            },
+            11,
+        )
+        .unwrap()
+        .id;
+    let other_clone_id = env.seed("shared_270", &clone_b, "Other", None, vec![]);
+    let opened_a = env.open(&clone_a, "shared_270");
+
+    let renamed = env.rpc(&opened_a, "update", json!({ "missionID": legacy_id, "title": "Renamed" })).await.unwrap();
+    assert_eq!(renamed["title"], "Renamed");
+    assert_eq!(env.record.lock().unwrap().mission(&legacy_id).unwrap().playbook, "removed_playbook");
+
+    env.rpc(
+        &opened_a,
+        "update",
+        json!({ "missionID": legacy_id, "schedules": [hourly_rule()], "scheduleEnabled": false }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(env.record.lock().unwrap().mission(&legacy_id).unwrap().playbook, "removed_playbook");
+
+    let unchanged_profiles = serde_json::to_value(&legacy_profiles).unwrap();
+    env.rpc(
+        &opened_a,
+        "update",
+        json!({
+            "missionID": legacy_id,
+            "title": "Renamed again",
+            "profiles": unchanged_profiles,
+            "preserveUnchangedProfiles": true,
+        }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(env.record.lock().unwrap().mission(&legacy_id).unwrap().playbook, "removed_playbook");
+
+    let (status, Json(body)) =
+        env.rpc(&opened_a, "update", json!({ "missionID": legacy_id, "parentID": other_clone_id })).await.unwrap_err();
+    assert_eq!(status, Status::CONFLICT, "{body}");
+    assert!(body["error"].as_str().unwrap_or_default().contains("parent"), "{body}");
+
+    for bad in ["nonexistent", ""] {
+        let (status, Json(body)) =
+            env.rpc(&opened_a, "update", json!({ "missionID": legacy_id, "template": bad })).await.unwrap_err();
+        assert_eq!(status, Status::BAD_REQUEST, "{bad}: {body}");
+        assert!(body["error"].as_str().unwrap_or_default().contains("Playbook"), "{bad}: {body}");
+    }
+
+    env.rpc(&opened_a, "update", json!({ "missionID": legacy_id, "profileChoices": {} })).await.unwrap();
+    assert_eq!(env.record.lock().unwrap().mission(&legacy_id).unwrap().playbook, "custom");
+
+    env.rpc(&opened_a, "update", json!({ "missionID": empty_id, "title": "Empty renamed" })).await.unwrap();
+    assert_eq!(env.record.lock().unwrap().mission(&empty_id).unwrap().playbook, "");
+    env.rpc(
+        &opened_a,
+        "update",
+        json!({
+            "missionID": empty_id,
+            "profiles": { "coordinator": { "agent": "build" } },
+            "partialProfiles": true,
+        }),
+    )
+    .await
+    .unwrap();
+    let updated_empty = env.record.lock().unwrap().mission(&empty_id).unwrap();
+    assert_eq!(updated_empty.playbook, "custom");
+    assert_eq!(updated_empty.profiles.coordinator.agent.as_deref(), Some("build"));
 }

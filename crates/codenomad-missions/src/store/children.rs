@@ -244,7 +244,13 @@ pub(super) fn change(
     now: i64,
 ) -> Result<()> {
     let mission = read_mission(db, id)?;
-    let playbook = edit.playbook.as_ref().unwrap_or(&mission.playbook);
+    let legacy_fallback =
+        edit.playbook.is_none() && !crate::playbook::known_playbook(&mission.playbook);
+    let playbook = match edit.playbook.as_deref() {
+        Some(playbook) => playbook,
+        None if legacy_fallback => "custom",
+        None => mission.playbook.as_str(),
+    };
     let current_choices = profiles::read_choices(db, id)?;
     let (merged_profiles, merged_choices) = match raw_profiles {
         Some(raw) => {
@@ -252,7 +258,7 @@ pub(super) fn change(
         }
         None => {
             let mut choices = current_choices;
-            if edit.playbook.is_some()
+            if (edit.playbook.is_some() || (legacy_fallback && edit.profiles.is_some()))
                 && let Some(allowed) = crate::playbook::role_ids(playbook)
                 && let Some(saved) = choices.as_mut()
             {
@@ -268,13 +274,20 @@ pub(super) fn change(
             )
         }
     };
-    check(playbook, &merged_profiles)?;
+    let profiles_touched = raw_profiles.is_some() || edit.profiles.is_some();
+    if edit.playbook.is_some() || profiles_touched {
+        check(playbook, &merged_profiles)?;
+    }
     let next = Edit {
+        playbook: edit
+            .playbook
+            .clone()
+            .or_else(|| (profiles_touched && legacy_fallback).then(|| "custom".into())),
         profiles: Some(merged_profiles.clone()),
         ..edit.clone()
     };
     manage::apply(db, id, &next, now)?;
-    if raw_profiles.is_some() || edit.playbook.is_some() {
+    if raw_profiles.is_some() || next.playbook.is_some() {
         profiles::save_choices(db, id, merged_choices.as_ref())?;
     }
     if merged_profiles.coordinator != mission.profiles.coordinator {

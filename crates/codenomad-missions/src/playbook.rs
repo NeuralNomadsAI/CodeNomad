@@ -244,6 +244,11 @@ pub(crate) fn ids() -> Vec<&'static str> {
     ids.collect()
 }
 
+/// Whether `id` is a built-in playbook currently defined in `playbooks.json`.
+pub fn known_playbook(id: &str) -> bool {
+    SOURCE.playbooks.iter().any(|playbook| playbook.id == id)
+}
+
 pub(crate) fn role_ids(id: &str) -> Option<Vec<&'static str>> {
     let playbook = SOURCE.playbooks.iter().find(|playbook| playbook.id == id)?;
     Some(playbook.roles.iter().map(|role| role.id.as_str()).collect())
