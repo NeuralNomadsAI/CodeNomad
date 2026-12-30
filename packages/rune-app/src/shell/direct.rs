@@ -160,7 +160,7 @@ pub(crate) struct Host {
     pub(super) pending_retry_client_id: HashMap<String, PendingDraftRetry>,
     pub(super) pending_choice_client_id: HashMap<(String, String, String), String>,
     pub(super) read_in_flight: Option<InFlightRead>,
-    pub(super) alerts: alerts::Alerts,
+    alerts: alerts::Alerts,
     pub(super) pending_push_route: Option<String>,
     pub(super) push_route_in_flight:
         Option<(u64, Receiver<Result<Option<PushRouteTarget>, push::Error>>)>,

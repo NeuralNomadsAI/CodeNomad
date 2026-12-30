@@ -234,7 +234,7 @@ pub(in crate::settings) struct Sound {
     selected: Option<String>,
     pub(in crate::settings) form: Option<Form>,
     /// A removal awaiting its second press.
-    pub(super) confirm: Option<(String, Removal)>,
+    confirm: Option<(String, Removal)>,
     /// The dialog closes once its save is confirmed.
     pub(super) submitted: bool,
 }

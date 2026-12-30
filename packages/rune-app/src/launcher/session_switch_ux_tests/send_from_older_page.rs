@@ -3,7 +3,7 @@ use super::super::bounded;
 use super::reconnect::{frame, opened};
 use super::{SETTLE_DEADLINE, numbered_messages, session_record, ux_state};
 use crate::{State, backend::Backend, composer::draft::Attachment, files::test_http::Http};
-use codenomad_client::{Receiver, Sender};
+use codenomad_client::Receiver;
 use rune::{Env, Key, KeyEvent, Mods, Runtime, TextEdit};
 use serde_json::{Value, json};
 use std::{
