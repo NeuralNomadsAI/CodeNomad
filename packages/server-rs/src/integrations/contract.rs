@@ -22,15 +22,51 @@ const MAX_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
 
 static DRIVE_PATH_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?:^|[^\p{L}\p{N}])\p{L}:").expect("valid drive regex"));
-static HOME_PATH_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?:^|[\s\u{feff}])~").expect("valid home regex"));
-static SEMVER_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$")
-        .expect("valid semver regex")
-});
+
+fn has_home_tilde(value: &str) -> bool {
+    if !value.contains('~') {
+        return false;
+    }
+    let mut prev = None;
+    for ch in value.chars() {
+        if ch == '~' && prev.is_none_or(|p: char| p.is_whitespace() || p == '\u{feff}') {
+            return true;
+        }
+        prev = Some(ch);
+    }
+    false
+}
+
+fn is_semver_number(part: &str) -> bool {
+    part == "0"
+        || part.as_bytes().first().is_some_and(|b| matches!(b, b'1'..=b'9')) && part.bytes().all(|b| b.is_ascii_digit())
+}
+
+fn is_semver_tag(part: &str) -> bool {
+    !part.is_empty() && part.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-'))
+}
+
+fn is_semver(value: &str) -> bool {
+    let (without_build, build) = match value.split_once('+') {
+        Some((rest, build)) => (rest, Some(build)),
+        None => (value, None),
+    };
+    let (core, pre) = match without_build.split_once('-') {
+        Some((core, pre)) => (core, Some(pre)),
+        None => (without_build, None),
+    };
+    let mut parts = core.split('.');
+    let valid_core = matches!(
+        (parts.next(), parts.next(), parts.next(), parts.next()),
+        (Some(major), Some(minor), Some(patch), None)
+            if is_semver_number(major) && is_semver_number(minor) && is_semver_number(patch)
+    );
+    valid_core && pre.is_none_or(is_semver_tag) && build.is_none_or(is_semver_tag)
+}
 
 /// Display strings that resemble a filesystem path (separator, drive letter or home `~`).
 pub(crate) fn looks_like_path(value: &str) -> bool {
-    value.contains('/') || value.contains('\\') || DRIVE_PATH_RE.is_match(value) || HOME_PATH_RE.is_match(value)
+    value.contains('/') || value.contains('\\') || DRIVE_PATH_RE.is_match(value) || has_home_tilde(value)
 }
 
 /// Reviewed documentation link of an integration (`docs-url.ts`).
@@ -81,12 +117,13 @@ pub(crate) fn valid_native_session_id(value: &str) -> bool {
 }
 
 fn valid_semver(value: &str) -> bool {
-    value.chars().count() <= 64 && SEMVER_RE.is_match(value)
+    value.len() <= 64 && is_semver(value)
 }
 
 fn valid_display(value: &str, max_code_points: usize) -> bool {
-    let cp = value.chars().count();
-    (1..=max_code_points).contains(&cp) && !value.chars().any(|c| c == '/' || c == '\\' || c.is_control())
+    !value.is_empty()
+        && (value.len() <= max_code_points || value.chars().count() <= max_code_points)
+        && !value.chars().any(|c| c == '/' || c == '\\' || c.is_control())
 }
 
 fn valid_notice(value: &str) -> bool {
@@ -366,5 +403,26 @@ pub(crate) fn parse_binding_read_output(value: &Value) -> Option<BindingReadOutp
             _ => None,
         },
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{has_home_tilde, is_semver};
+
+    #[test]
+    fn home_tilde_and_semver_match_reference_boundaries() {
+        for matched in ["~foo", "a ~b", "\u{feff}~"] {
+            assert!(has_home_tilde(matched), "{matched:?} should match");
+        }
+        for unmatched in ["", "a~b"] {
+            assert!(!has_home_tilde(unmatched), "{unmatched:?} should not match");
+        }
+        for valid in ["0.0.0", "1.2.3+build-1", "1.2.3-rc.1+build-2"] {
+            assert!(is_semver(valid), "{valid:?} should match");
+        }
+        for invalid in ["", "01.2.3", "1.2.3-", "1.2.3+", "1.2.3+a+b", "1.2.3\n"] {
+            assert!(!is_semver(invalid), "{invalid:?} should not match");
+        }
     }
 }
