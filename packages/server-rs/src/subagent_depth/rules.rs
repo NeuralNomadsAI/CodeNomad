@@ -167,7 +167,7 @@ pub fn masked_by(entries: &[Value], target: &str) -> Option<usize> {
         .position(|e| is(e, "directory") && path_of(e).is_some_and(|x| same_layer(x, &p.dirname(target))));
     let order = own.map(|o| o as f64).or(dir.map(|d| d as f64 - 0.5)).unwrap_or(entries.len() as f64);
     let has = |e: &Value| is(e, "document") && e["info"].get("experimental").is_some();
-    entries.iter().enumerate().filter(|(i, e)| (*i as f64) < order && has(e)).map(|(i, _)| i).last()
+    entries.iter().enumerate().filter(|(i, e)| (*i as f64) < order && has(e)).map(|(i, _)| i).next_back()
 }
 
 // ---- subagent-nesting.ts ----

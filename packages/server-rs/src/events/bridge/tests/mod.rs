@@ -16,11 +16,14 @@ use uuid::Uuid;
 use super::{
     IntegrationRelay,
     delivery::is_global,
-    integration_event_for_relay, normalize_raw_json,
+    integration_event_for_relay,
+    lanes::ROUTING_BYTES,
+    normalize_raw_json,
     routes::{
         CachedLocation, ENTITY_LOCATION_LIMIT, EntityLocations, Held, LOCATION_TTL, Routes, SESSION_RECIPIENT_LIMIT,
         lane,
     },
+    value_bytes,
 };
 use crate::{App, Shared};
 
@@ -318,6 +321,58 @@ fn normalize_raw_json_keeps_single_line_wire_and_compacts_multiline() {
     );
     assert_eq!(normalize_raw_json(Some(format!(" {raw} ")), &event), event.to_string());
     assert_eq!(normalize_raw_json(None, &event), event.to_string());
+}
+
+#[test]
+fn value_bytes_counts_shallow_deep_and_oversized_values() {
+    let entry_overhead = std::mem::size_of::<Value>() + 64;
+    let shallow = json!({ "a": ["hello", 1, true, null] });
+    let Value::Object(ref shallow_map) = shallow else { unreachable!() };
+    let (sk, sv) = shallow_map.iter().next().unwrap();
+    let Value::Array(ref arr) = *sv else { unreachable!() };
+    let Value::String(ref hello_str) = arr[0] else { unreachable!() };
+    let expected_shallow = std::mem::size_of::<Value>()
+        + entry_overhead
+        + sk.capacity()
+        + arr.capacity() * std::mem::size_of::<Value>()
+        + hello_str.capacity();
+    assert_eq!(value_bytes(&shallow), expected_shallow);
+
+    // 80 alternating levels cross the depth=32 spill boundary twice without overflowing the stack.
+    let mut deep = Value::String("leaf".to_owned());
+    for i in 0..80 {
+        deep = if i % 2 == 0 {
+            Value::Array(vec![deep])
+        } else {
+            let mut map = serde_json::Map::new();
+            map.insert("k".to_owned(), deep);
+            Value::Object(map)
+        };
+    }
+    let mut expected_deep = std::mem::size_of::<Value>();
+    let mut cursor = &deep;
+    loop {
+        match cursor {
+            Value::String(s) => {
+                expected_deep += s.capacity();
+                break;
+            }
+            Value::Array(items) => {
+                expected_deep += items.capacity() * std::mem::size_of::<Value>();
+                cursor = &items[0];
+            }
+            Value::Object(map) => {
+                let (k, v) = map.iter().next().unwrap();
+                expected_deep += entry_overhead + k.capacity();
+                cursor = v;
+            }
+            _ => unreachable!(),
+        }
+    }
+    assert_eq!(value_bytes(&deep), expected_deep);
+
+    let huge = json!({ "payload": "x".repeat(ROUTING_BYTES + 1) });
+    assert!(value_bytes(&huge) > ROUTING_BYTES);
 }
 
 pub(super) fn drain_hub(app: &App, sub: &crate::events::hub::Sub) -> Vec<Value> {

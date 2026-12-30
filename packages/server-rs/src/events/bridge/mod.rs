@@ -90,30 +90,56 @@ fn integration_event_for_relay(event: Value) -> IntegrationRelay {
 /// Estimates the in-memory footprint of a retained `serde_json::Value` so dense numeric/object
 /// arrays cannot exceed `ROUTING_BYTES` even when their serialized JSON text is compact.
 fn value_bytes(value: &Value) -> usize {
-    let mut total = std::mem::size_of::<Value>();
-    let mut stack = vec![value];
-    while let Some(v) = stack.pop() {
+    fn visit<'a>(v: &'a Value, depth: usize, total: &mut usize, spill: &mut Vec<&'a Value>) {
         match v {
             Value::Null | Value::Bool(_) | Value::Number(_) => {}
-            Value::String(s) => total = total.saturating_add(s.capacity()),
+            Value::String(s) => *total = total.saturating_add(s.capacity()),
             Value::Array(items) => {
-                total = total.saturating_add(items.capacity().saturating_mul(std::mem::size_of::<Value>()));
-                for item in items {
-                    stack.push(item);
+                *total = total.saturating_add(items.capacity().saturating_mul(std::mem::size_of::<Value>()));
+                if *total > ROUTING_BYTES {
+                    return;
+                }
+                if depth < 32 {
+                    for item in items {
+                        visit(item, depth + 1, total, spill);
+                        if *total > ROUTING_BYTES {
+                            return;
+                        }
+                    }
+                } else {
+                    spill.extend(items.iter());
                 }
             }
             Value::Object(map) => {
-                // Account for `BTreeMap` node/entry overhead plus owned key strings.
-                total = total.saturating_add(map.len().saturating_mul(std::mem::size_of::<Value>() + 64));
+                *total = total.saturating_add(map.len().saturating_mul(std::mem::size_of::<Value>() + 64));
+                if *total > ROUTING_BYTES {
+                    return;
+                }
                 for (k, val) in map {
-                    total = total.saturating_add(k.capacity());
-                    stack.push(val);
+                    *total = total.saturating_add(k.capacity());
+                    if *total > ROUTING_BYTES {
+                        return;
+                    }
+                    if depth < 32 {
+                        visit(val, depth + 1, total, spill);
+                        if *total > ROUTING_BYTES {
+                            return;
+                        }
+                    } else {
+                        spill.push(val);
+                    }
                 }
             }
         }
+    }
+    let mut total = std::mem::size_of::<Value>();
+    let mut spill = Vec::new();
+    visit(value, 0, &mut total, &mut spill);
+    while let Some(v) = spill.pop() {
         if total > ROUTING_BYTES {
             return total;
         }
+        visit(v, 0, &mut total, &mut spill);
     }
     total
 }
@@ -325,13 +351,14 @@ async fn bridge_inner(app: Shared, shutdown: CancellationToken, routes: Arc<Rout
                     }
                 };
                 let mut raw = (!was_integration).then_some(raw);
-                let Some(kind) = event["type"].as_str().map(str::to_owned) else { break };
+                let Some(initial_kind) = event["type"].as_str() else { break };
                 let received = (Instant::now(), jiff::Timestamp::now().as_millisecond());
                 if !connected {
-                    if kind != "server.connected" {
+                    if initial_kind != "server.connected" {
                         keep_connection = true;
-                        disconnect_reason =
-                            format!("Expected initial OpenCode event \"server.connected\", received \"{kind}\"");
+                        disconnect_reason = format!(
+                            "Expected initial OpenCode event \"server.connected\", received \"{initial_kind}\""
+                        );
                         break;
                     }
                     connected = true;
@@ -345,7 +372,7 @@ async fn bridge_inner(app: Shared, shutdown: CancellationToken, routes: Arc<Rout
                     tokio::spawn(crate::direct::forms::reconcile(app.clone(), endpoint.clone()));
                     tokio::spawn(lanes.receipts.clone().run(app.clone(), endpoint.clone(), lanes.failed.clone()));
                 }
-                if kind == crate::native_browser::CONTROL_EVENT {
+                if initial_kind == crate::native_browser::CONTROL_EVENT {
                     app.native_browser.control(&endpoint, &event["data"]);
                     continue;
                 }
@@ -353,7 +380,8 @@ async fn bridge_inner(app: Shared, shutdown: CancellationToken, routes: Arc<Rout
                 crate::direct::forms::observe(&app, &endpoint, &event);
                 crate::push::observe(&app, &endpoint, &event);
                 app.live_voice.observe_event(&event);
-                if kind == "server.connected" {
+                let is_server_connected = initial_kind == "server.connected";
+                if is_server_connected {
                     let source_key =
                         format!("{}\0{}\0{}\0{}", endpoint.url, endpoint.password, endpoint.pid, endpoint.version);
                     let daemon = match &daemon_source {
@@ -373,6 +401,7 @@ async fn bridge_inner(app: Shared, shutdown: CancellationToken, routes: Arc<Rout
                     event["data"]["daemon"] = json!(daemon);
                     raw = None;
                 }
+                let Some(kind) = event["type"].as_str() else { break };
                 if kind.starts_with("worktree.") {
                     if let Some(project) = event["data"]["projectID"].as_str().filter(|p| !p.is_empty()) {
                         crate::worktrees::linked::invalidate_project(&app, project);
@@ -381,7 +410,7 @@ async fn bridge_inner(app: Shared, shutdown: CancellationToken, routes: Arc<Rout
                         crate::worktrees::linked::invalidate(&app);
                         lanes.receipts.rescan();
                     }
-                } else if kind == "server.connected" {
+                } else if is_server_connected {
                     crate::worktrees::linked::invalidate(&app);
                     lanes.receipts.schedule();
                 }
@@ -390,11 +419,11 @@ async fn bridge_inner(app: Shared, shutdown: CancellationToken, routes: Arc<Rout
                 {
                     lanes.receipts.retire(id);
                 }
-                app.wake_lock.observe_event(&kind, &event["data"]);
+                app.wake_lock.observe_event(kind, &event["data"]);
                 // Here rather than after routing: quota is followed with every window closed.
                 app.provider_usage.accounts.observe_event(&app, &endpoint, &event);
-                crate::tool_link::seen(&app, &kind, &event);
-                crate::session_instructions::observe(&app, &endpoint, &kind, &event);
+                crate::tool_link::seen(&app, kind, &event);
+                crate::session_instructions::observe(&app, &endpoint, kind, &event);
                 let (raw_event, bytes) = match routing_payload(&mut event, raw) {
                     Ok(payload) => payload,
                     Err(limit) => {
