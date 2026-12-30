@@ -329,3 +329,95 @@ async fn http_route_respects_gitignore_workspace_ownership_and_busy_limit() {
 
     server.abort();
 }
+
+#[test]
+fn matcher_prefilter_anchor_fallback_and_unicode_parity() {
+    let mut scratch = ScanScratch::default();
+
+    let exact = Matcher::new("Needle", true);
+    assert!(exact.may_match_text("prefix Needle suffix", true));
+    assert!(!exact.may_match_text("prefix needle suffix", true));
+    assert!(exact.may_match_text("é Needle", false));
+    assert!(!exact.may_match_text("é needle", false));
+
+    let sym = Matcher::new("foo_bar", false);
+    assert!(sym.may_match_text("xx FOO_BAR yy", true));
+    assert!(!sym.may_match_text("xx foo bar yy", true));
+    let (line, subs) = sym.match_line_ascii("a FOO_BAR b foo_bar c", true, &mut scratch).unwrap();
+    assert_eq!(line, "a FOO_BAR b foo_bar c");
+    assert_eq!(subs, vec![Submatch { start: 2, end: 9 }, Submatch { start: 12, end: 19 }]);
+
+    // Exceed both line-level (> 32) and file-level (> 64) anchor false positives before matching.
+    let needle = Matcher::new("needle", false);
+    let false_hits = "needlx ".repeat(40);
+    let long_line = format!("{false_hits}NEEDLE mid nEeDlE");
+    assert!(needle.may_match_text(&"needlx ".repeat(70), true));
+    let (excerpt, subs) = needle.match_line_ascii(&long_line, true, &mut scratch).unwrap();
+    assert_eq!(subs.len(), 2);
+    assert_eq!(&excerpt[subs[0].start..subs[0].end], "NEEDLE");
+    assert_eq!(&excerpt[subs[1].start..subs[1].end], "nEeDlE");
+
+    // Non-ASCII text keeps conservative prefilter so Kelvin sign folds to 'k'.
+    let k_matcher = Matcher::new("k", false);
+    let kelvin = "x\u{212A}y";
+    let lines = LineIter::new(kelvin);
+    assert!(!lines.text().is_ascii());
+    assert!(k_matcher.may_match_text(lines.text(), false));
+    let (text, subs) = k_matcher.match_line_ascii(kelvin, false, &mut scratch).unwrap();
+    assert_eq!(subs, vec![Submatch { start: 1, end: 4 }]);
+    assert_eq!(&text[subs[0].start..subs[0].end], "\u{212A}");
+
+    // Only a single leading BOM is stripped; a second BOM stays on line 1.
+    let mut double_bom = LineIter::new("\u{FEFF}\u{FEFF}needle");
+    assert!(needle.may_match_text(double_bom.text(), double_bom.text().is_ascii()));
+    assert_eq!(double_bom.next(), Some("\u{FEFF}needle"));
+    assert_eq!(double_bom.next(), None);
+}
+
+#[test]
+fn scanner_respects_ignore_hints_and_exact_response_byte_budget() {
+    let top = crate::shared::test_dir("content-search-hints-budget");
+    let _cleanup = CleanupDir(top.clone());
+    let root = top.join("project");
+    std::fs::create_dir_all(root.join(".git")).unwrap();
+    std::fs::create_dir_all(root.join("plain")).unwrap();
+    std::fs::write(root.join(".gitignore"), "drop.txt\n").unwrap();
+    std::fs::write(root.join(".ignore"), "!drop.txt\nignoreme.txt\n").unwrap();
+    std::fs::write(root.join("drop.txt"), "needle one\n").unwrap();
+    std::fs::write(root.join("ignoreme.txt"), "needle ignored\n").unwrap();
+    std::fs::write(root.join("plain").join("keep.txt"), "needle two\n").unwrap();
+
+    let cancel = AtomicBool::new(false);
+    let full = search_root(&root, "needle", false, 10, true, &cancel, Limits::DEFAULT);
+    assert!(!full.truncated);
+    let paths: Vec<&str> = full.items.iter().map(|i| i.path.as_str()).collect();
+    assert_eq!(paths, vec!["drop.txt", "plain/keep.txt"]);
+
+    // Exact serialized budget (32-byte envelope + first item + 1 separator byte) keeps 1 item and truncates at item 2,
+    // while 1 byte less truncates before item 1.
+    let first_encoded = serde_json::to_vec(&full.items[0]).unwrap().len() + 1;
+    let exact_cap = search_root(
+        &root,
+        "needle",
+        false,
+        10,
+        true,
+        &cancel,
+        Limits { max_response_bytes: 32 + first_encoded, ..Limits::DEFAULT },
+    );
+    assert!(exact_cap.truncated);
+    assert_eq!(exact_cap.items.len(), 1);
+    assert_eq!(exact_cap.items[0].path, "drop.txt");
+
+    let one_short = search_root(
+        &root,
+        "needle",
+        false,
+        10,
+        true,
+        &cancel,
+        Limits { max_response_bytes: 32 + first_encoded - 1, ..Limits::DEFAULT },
+    );
+    assert!(one_short.truncated);
+    assert!(one_short.items.is_empty());
+}
