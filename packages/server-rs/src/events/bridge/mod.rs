@@ -8,7 +8,7 @@ mod routes;
 mod tests;
 
 use std::{
-    sync::{Arc, LazyLock},
+    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -26,9 +26,16 @@ use super::upstream;
 use crate::{App, Shared, sessions::pruned};
 
 /// Integration notifications carry invalidation only (`integrations/events.ts:4-10`).
-static INTEGRATION_RPC_EVENT: LazyLock<regex::Regex> = LazyLock::new(|| {
-    regex::Regex::new(r"^rpc\.neuralnomads\.[a-z][a-z0-9-]{0,31}\.(status_changed|hosts_changed)$").unwrap()
-});
+fn is_integration_rpc_event(kind: &str) -> bool {
+    let Some(rest) = kind.strip_prefix("rpc.neuralnomads.") else { return false };
+    let Some(app) = rest.strip_suffix(".status_changed").or_else(|| rest.strip_suffix(".hosts_changed")) else {
+        return false;
+    };
+    let bytes = app.as_bytes();
+    (1..=32).contains(&bytes.len())
+        && bytes[0].is_ascii_lowercase()
+        && bytes[1..].iter().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'-')
+}
 
 #[derive(Debug, PartialEq)]
 enum IntegrationRelay {
@@ -48,7 +55,7 @@ fn integration_event_for_relay(event: Value) -> IntegrationRelay {
     if !kind.starts_with("rpc.neuralnomads.") {
         return IntegrationRelay::Relay(event);
     }
-    if !INTEGRATION_RPC_EVENT.is_match(kind) {
+    if !is_integration_rpc_event(kind) {
         return IntegrationRelay::Drop;
     }
     let Some(raw_location) = event.get("location") else {
