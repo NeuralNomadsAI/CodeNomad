@@ -37,7 +37,6 @@ const BOARD_ORIGIN: [f32; 2] = [24.0, 24.0];
 
 pub(super) struct SubSnapshotView<'a> {
     pub snapshot: Option<&'a Snapshot>,
-    pub loading: bool,
     pub failed: bool,
 }
 

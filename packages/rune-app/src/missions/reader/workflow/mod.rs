@@ -537,7 +537,6 @@ impl WorkflowState {
                     id.clone(),
                     scene::SubSnapshotView {
                         snapshot: entry.snapshot.as_ref(),
-                        loading: entry.flight.is_some(),
                         failed: entry.failed,
                     },
                 )

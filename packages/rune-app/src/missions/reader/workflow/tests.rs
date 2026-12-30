@@ -215,7 +215,6 @@ fn layout_places_root_above_dependencies_and_bounds_expanded_sub_mission_groups(
         "msn_child".into(),
         SubSnapshotView {
             snapshot: Some(&child_snap),
-            loading: false,
             failed: false,
         },
     );
@@ -223,7 +222,6 @@ fn layout_places_root_above_dependencies_and_bounds_expanded_sub_mission_groups(
         "msn_1".into(),
         SubSnapshotView {
             snapshot: Some(&parent_snap),
-            loading: false,
             failed: false,
         },
     );
