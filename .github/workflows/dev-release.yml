@@ -16,6 +16,11 @@ on:
         required: false
         default: true
         type: boolean
+      sha:
+        description: "Full SHA of the dev commit to publish (empty: the head of dev)"
+        required: false
+        default: ""
+        type: string
 
 permissions:
   actions: read
@@ -39,6 +44,7 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REQUESTED_SHA: ${{ inputs.sha }}
         run: |
           set -euo pipefail
 
@@ -62,14 +68,16 @@ jobs:
           fi
           if [[ -n "$PREVIOUS" ]]; then
             read -r DEV_SHA PREVIOUS_TAG <<< "$PREVIOUS"
+          elif [[ -n "$REQUESTED_SHA" ]]; then
+            DEV_SHA="$REQUESTED_SHA"
           else
             DEV_SHA=$(api "https://api.github.com/repos/${GITHUB_REPOSITORY}/git/ref/heads/dev" | jq -r '.object.sha')
           fi
           if ! [[ "$DEV_SHA" =~ ^[0-9a-f]{40}$ ]]; then
-            echo "Failed to resolve dev head SHA" >&2
+            echo "Failed to resolve the dev commit SHA" >&2
             exit 1
           fi
-          if [[ -n "$PREVIOUS" ]]; then
+          if [[ -n "$PREVIOUS$REQUESTED_SHA" ]]; then
             api "https://api.github.com/repos/${GITHUB_REPOSITORY}/compare/${DEV_SHA}...refs/heads/dev" \
               | jq -e '.status == "identical" or .status == "ahead"' >/dev/null
           fi
