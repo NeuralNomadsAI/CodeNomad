@@ -82,7 +82,7 @@ Memory lets agents keep useful facts and preferences from one conversation to th
 
 Show or hide the side panels with **Left panel** and **Right panel** at the corners of the header, and drag a panel's inner edge to resize it. In a narrow window, a panel opens over the conversation.
 
-**Customize right panel** chooses the tabs and the sections of **Status**. Drag tabs to reorder them (on a touch screen, hold the tab first when they don't all fit), drag a section by its grip to move it, and use **Reset** to restore the built-in layout.
+**Customize right panel** chooses the tabs and the sections of **Status**. Drag tabs to reorder them (on a touch screen, hold the tab first when they don't all fit), drag a section by its grip to move it, and use **Reset** to restore the built-in layout. New project tabs open on the first visible tab (**Status** by default).
 
 - Hiding a section does not turn off its service or withdraw permissions.
 - The **Missions** checkbox also [turns Missions off](missions.md#activation), and an extension checkbox [runs its code](extensions.md#activate-scope) for every project.

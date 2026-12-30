@@ -328,9 +328,10 @@ fn view_state(value: Option<&Value>) -> Result<ViewState, Error> {
         return Err(Error::Unsupported);
     }
     let right_panel = match value.get("rightPanelTab").map(|key| key.as_str()) {
-        None | Some(Some("files")) => RightPanelTab::Files,
-        Some(Some("status")) => RightPanelTab::Status,
-        Some(Some("missions")) => RightPanelTab::Missions,
+        None => None,
+        Some(Some("files")) => Some(RightPanelTab::Files),
+        Some(Some("status")) => Some(RightPanelTab::Status),
+        Some(Some("missions")) => Some(RightPanelTab::Missions),
         _ => return Err(Error::Unsupported),
     };
     let files_mode = match value.get("filesMode") {
@@ -399,7 +400,7 @@ fn view_state(value: Option<&Value>) -> Result<ViewState, Error> {
     Ok(ViewState {
         restore_parent_session: None,
         right_panel,
-        files_mode: files_mode.or((right_panel == RightPanelTab::Files).then_some("workspace")),
+        files_mode: files_mode.or(Some("workspace")),
         selected_mission,
         preview_open,
         open_file,

@@ -124,8 +124,8 @@ pub(crate) use panel_state::{
     has_unopened_detached_panels, mission_confirmation, mission_delete_open, mission_event,
     mission_has_reader, mission_navigation_still_valid, mission_panel, mission_reader,
     mission_supported, missions_composing, reconcile_detached_online, restore_mission_reader_focus,
-    retry_stale_mission_follow, right_panel_tab, set_detached_online, set_right_panel_tab,
-    stop_unlisted_detached,
+    retry_stale_mission_follow, right_panel_tab, saved_right_panel_tab, set_detached_online,
+    set_right_panel_tab, stop_unlisted_detached,
 };
 #[cfg(test)]
 pub(crate) use panel_state::{files_tab, mission_observation_project};

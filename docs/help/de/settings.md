@@ -82,7 +82,7 @@ Mit dem Gedächtnis behalten Agenten nützliche Fakten und Vorlieben von einer U
 
 Die Seitenleisten blenden Sie mit **Linke Seitenleiste** und **Rechte Seitenleiste** in den Ecken der Kopfzeile ein oder aus; ziehen Sie am inneren Rand, um die Breite zu ändern. In einem schmalen Fenster öffnet sich eine Seitenleiste über der Unterhaltung.
 
-**Rechtes Panel anpassen** bestimmt die Tabs und die Abschnitte von **Status**. Ziehen Sie Tabs, um sie neu zu ordnen (auf einem Touchscreen zuerst gedrückt halten, wenn nicht alle hineinpassen), ziehen Sie einen Abschnitt an seinem Griff, um ihn zu verschieben, und stellen Sie mit **Zurücksetzen** das mitgelieferte Layout wieder her.
+**Rechtes Panel anpassen** bestimmt die Tabs und die Abschnitte von **Status**. Ziehen Sie Tabs, um sie neu zu ordnen (auf einem Touchscreen zuerst gedrückt halten, wenn nicht alle hineinpassen), ziehen Sie einen Abschnitt an seinem Griff, um ihn zu verschieben, und stellen Sie mit **Zurücksetzen** das mitgelieferte Layout wieder her. Neue Projekt-Tabs öffnen den ersten sichtbaren Tab (standardmäßig **Status**).
 
 - Das Ausblenden eines Abschnitts schaltet seinen Dienst nicht ab und entzieht keine Berechtigungen.
 - Das Kontrollkästchen **Missionen** [schaltet außerdem die Missionen ab](missions.md#activation), und das Kontrollkästchen einer Erweiterung [führt ihren Code für alle Projekte aus](extensions.md#activate-scope).

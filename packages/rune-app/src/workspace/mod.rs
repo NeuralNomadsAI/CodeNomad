@@ -92,15 +92,15 @@ pub(crate) use state::{
     recover_missing_session_draft, remove_cleaned_session, remove_closed_recent, rename_folder,
     rename_tab, renew_connection, restore_files_mode, restore_mission_reader_focus,
     restore_stashed, resume, resume_restored_draft_checks, resume_saved_server, retry,
-    retry_stale_mission_follow, right_panel_tab, schedule_blank_cleanup, schedule_catalogue,
-    schedule_catalogue_refresh, select, select_index, select_relative, server_browse_slot,
-    session_badge_state, session_children_ids, session_cleanup_protected, session_live_ids,
-    session_pending_input_ids, session_status_version, set_detached_online, set_right_panel_tab,
-    settle_unconfirmed_pending, stash_for_discard, stashed_has_in_memory_state, status,
-    stop_unlisted_detached, sync_no_session_draft, tab_folder, tab_is_temporary_workspace,
-    tab_rename_seed, tab_strip_projection, take_background_attention, temporary_recent_folder,
-    temporary_tab_info, unbind_pictures_for_connection, unselect_missing, unselect_session,
-    viewed_session, visit_loaded_session_targets, workspace_notification_for,
+    retry_stale_mission_follow, right_panel_tab, saved_right_panel_tab, schedule_blank_cleanup,
+    schedule_catalogue, schedule_catalogue_refresh, select, select_index, select_relative,
+    server_browse_slot, session_badge_state, session_children_ids, session_cleanup_protected,
+    session_live_ids, session_pending_input_ids, session_status_version, set_detached_online,
+    set_right_panel_tab, settle_unconfirmed_pending, stash_for_discard,
+    stashed_has_in_memory_state, status, stop_unlisted_detached, sync_no_session_draft, tab_folder,
+    tab_is_temporary_workspace, tab_rename_seed, tab_strip_projection, take_background_attention,
+    temporary_recent_folder, temporary_tab_info, unbind_pictures_for_connection, unselect_missing,
+    unselect_session, viewed_session, visit_loaded_session_targets, workspace_notification_for,
     workspace_recent_folders,
 };
 #[cfg(test)]
@@ -347,7 +347,7 @@ pub(crate) struct SavedOpenFile {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ViewState {
     pub(crate) restore_parent_session: Option<String>,
-    right_panel: RightPanelTab,
+    right_panel: Option<RightPanelTab>,
     files_mode: Option<&'static str>,
     selected_mission: Option<String>,
     pub(crate) preview_open: bool,
@@ -379,7 +379,7 @@ impl Default for ViewState {
     fn default() -> Self {
         Self {
             restore_parent_session: None,
-            right_panel: RightPanelTab::Files,
+            right_panel: None,
             files_mode: Some("workspace"),
             selected_mission: None,
             preview_open: false,
@@ -397,7 +397,7 @@ impl Default for ViewState {
 
 impl ViewState {
     fn has_panel_view_state(&self) -> bool {
-        self.right_panel != RightPanelTab::Files
+        self.right_panel.is_some()
             || self.files_mode != Some("workspace")
             || self.selected_mission.is_some()
             || self.preview_open
@@ -431,7 +431,7 @@ pub(crate) enum RightPanelTab {
 
 impl Default for RightPanelTab {
     fn default() -> Self {
-        Self::Files
+        Self::Status
     }
 }
 

@@ -21,6 +21,7 @@ pub(crate) struct ShellHooks {
     pub(crate) launcher_replaces_project: fn(&State) -> bool,
     pub(crate) right_panel_visible: fn(&State) -> bool,
     pub(crate) right_panel_shown_tab: fn(&State) -> RightPanelTab,
+    pub(crate) resolve_right_panel_tab: fn(Option<RightPanelTab>, bool) -> RightPanelTab,
     pub(crate) panel_reads_deferred: fn(&State) -> bool,
     pub(crate) abort_blank_cleanup_for_session: fn(&mut State, &str),
     pub(crate) abort_blank_cleanup_for_project: fn(&mut State, &str),
@@ -82,6 +83,10 @@ fn enforce_recall_budget(s: &mut State, protected_recall_id: i64) {
 }
 
 impl ShellHooks {
+    pub(crate) fn right_panel_is_status(&self, s: &State) -> bool {
+        (self.right_panel_shown_tab)(s) == RightPanelTab::Status
+    }
+
     #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
     pub(crate) fn can_new_tab(&self, s: &State) -> bool {
         super::state::can_new(s)
@@ -155,6 +160,14 @@ pub(super) fn right_panel_visible(s: &State) -> bool {
 
 pub(super) fn right_panel_shown_tab(s: &State) -> RightPanelTab {
     (s.workspace_hooks.right_panel_shown_tab)(s)
+}
+
+pub(super) fn resolve_right_panel_tab(
+    s: &State,
+    saved: Option<RightPanelTab>,
+    mission_supported: bool,
+) -> RightPanelTab {
+    (s.workspace_hooks.resolve_right_panel_tab)(saved, mission_supported)
 }
 
 pub(super) fn panel_reads_deferred(s: &State) -> bool {

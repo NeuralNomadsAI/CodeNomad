@@ -84,7 +84,7 @@ pub(in crate::shell) fn popover_view(
         if !s.current_scope(&scope) || !s.status_services.customize.popover_open {
             return;
         }
-        let current_tab = crate::workspace::right_panel_tab(s);
+        let current_tab = super::super::right_panel::effective_active_tab(s);
         let hide_current = !on && choices.contains(&Visibility::Tab(current_tab));
         if mutate(|cfg| {
             let mut changed = false;
@@ -96,8 +96,9 @@ pub(in crate::shell) fn popover_view(
             }
             changed
         }) {
-            if hide_current {
-                crate::workspace::set_right_panel_tab(s, RightPanelTab::Status);
+            if hide_current && crate::workspace::saved_right_panel_tab(s) == Some(current_tab) {
+                let fallback = super::super::right_panel::effective_active_tab(s);
+                crate::workspace::set_right_panel_tab(s, fallback);
             }
             tx.instant();
         }
