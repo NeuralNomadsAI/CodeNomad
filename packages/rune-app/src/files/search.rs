@@ -122,19 +122,18 @@ pub fn find_matches(haystack: &str, needle: &str) -> Vec<Range<usize>> {
     }
     if haystack.is_ascii() && needle.is_ascii() {
         let h_bytes = haystack.as_bytes();
-        let n_lower: Vec<u8> = needle.bytes().map(|b| b.to_ascii_lowercase()).collect();
-        let n_len = n_lower.len();
+        let n_bytes = needle.as_bytes();
+        let n_len = n_bytes.len();
         if n_len > h_bytes.len() {
             return Vec::new();
         }
+        let first = n_bytes[0];
         let mut out = Vec::new();
         let mut i = 0;
         let limit = h_bytes.len() - n_len;
         while i <= limit && out.len() < MAX_SEARCH_MATCHES {
-            if h_bytes[i..i + n_len]
-                .iter()
-                .zip(&n_lower)
-                .all(|(&a, &b)| a.to_ascii_lowercase() == b)
+            if h_bytes[i].eq_ignore_ascii_case(&first)
+                && h_bytes[i..i + n_len].eq_ignore_ascii_case(n_bytes)
             {
                 out.push(i..i + n_len);
                 i += n_len;

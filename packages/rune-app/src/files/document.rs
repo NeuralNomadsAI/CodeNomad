@@ -12,25 +12,34 @@ pub enum Content<'a> {
     Binary,
 }
 
-fn extension(path: &str) -> String {
-    path.rsplit_once('.')
-        .map_or("", |(_, ext)| ext)
-        .to_ascii_lowercase()
+fn extension(path: &str) -> &str {
+    path.rsplit_once('.').map_or("", |(_, ext)| ext)
+}
+
+fn image_mime(ext: &str) -> Option<&'static str> {
+    if ext.eq_ignore_ascii_case("png") {
+        Some("image/png")
+    } else if ext.eq_ignore_ascii_case("jpg") || ext.eq_ignore_ascii_case("jpeg") {
+        Some("image/jpeg")
+    } else if ext.eq_ignore_ascii_case("webp") {
+        Some("image/webp")
+    } else if ext.eq_ignore_ascii_case("gif") {
+        Some("image/gif")
+    } else if ext.eq_ignore_ascii_case("svg") {
+        Some("image/svg+xml")
+    } else if ext.eq_ignore_ascii_case("ico") {
+        Some("image/x-icon")
+    } else if ext.eq_ignore_ascii_case("bmp") {
+        Some("image/bmp")
+    } else if ext.eq_ignore_ascii_case("avif") {
+        Some("image/avif")
+    } else {
+        None
+    }
 }
 
 pub fn content<'a>(path: &str, bytes: &'a [u8]) -> Content<'a> {
-    let mime = match extension(path).as_str() {
-        "png" => Some("image/png"),
-        "jpg" | "jpeg" => Some("image/jpeg"),
-        "webp" => Some("image/webp"),
-        "gif" => Some("image/gif"),
-        "svg" => Some("image/svg+xml"),
-        "ico" => Some("image/x-icon"),
-        "bmp" => Some("image/bmp"),
-        "avif" => Some("image/avif"),
-        _ => None,
-    };
-    if let Some(mime) = mime {
+    if let Some(mime) = image_mime(extension(path)) {
         return Content::Image(mime);
     }
     let Ok(text) = std::str::from_utf8(bytes) else {
@@ -46,11 +55,15 @@ pub fn content<'a>(path: &str, bytes: &'a [u8]) -> Content<'a> {
 }
 
 pub fn text_format(path: &str) -> Format {
-    match extension(path).as_str() {
-        "md" | "markdown" => Format::Markdown,
-        "mmd" => Format::Mermaid,
-        "html" | "htm" => Format::Html,
-        _ => Format::Source,
+    let ext = extension(path);
+    if ext.eq_ignore_ascii_case("md") || ext.eq_ignore_ascii_case("markdown") {
+        Format::Markdown
+    } else if ext.eq_ignore_ascii_case("mmd") {
+        Format::Mermaid
+    } else if ext.eq_ignore_ascii_case("html") || ext.eq_ignore_ascii_case("htm") {
+        Format::Html
+    } else {
+        Format::Source
     }
 }
 

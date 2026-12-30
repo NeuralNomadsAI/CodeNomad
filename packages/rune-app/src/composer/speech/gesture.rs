@@ -26,15 +26,15 @@ pub(super) struct ShortcutKey {
 impl ShortcutKey {
     fn matches(&self, event: &KeyEvent, physical: Option<PhysicalKeyCode>) -> bool {
         // Without a physical key, a release after its modifiers can report text for a command.
-        let letter = |key: &Key| match key {
-            Key::Command(c) => Some(c.to_ascii_lowercase().to_string()),
-            Key::Text(text) => Some(text.to_ascii_lowercase()),
-            _ => None,
-        };
         match (self.physical, physical) {
             (Some(down), Some(up)) => down == up,
-            _ => match (letter(&self.key), letter(&event.key)) {
-                (Some(down), Some(up)) => down == up,
+            _ => match (&self.key, &event.key) {
+                (Key::Command(a), Key::Command(b)) => a.eq_ignore_ascii_case(b),
+                (Key::Text(a), Key::Text(b)) => a.eq_ignore_ascii_case(b),
+                (Key::Command(c), Key::Text(text)) | (Key::Text(text), Key::Command(c)) => {
+                    let mut buf = [0u8; 4];
+                    c.encode_utf8(&mut buf).eq_ignore_ascii_case(text)
+                }
                 _ => self.key == event.key,
             },
         }
@@ -247,4 +247,56 @@ pub(crate) fn send_after_words(s: &mut State, alternate: bool) -> bool {
         pending.send.get_or_insert(alternate);
     }
     true
+}
+
+#[cfg(test)]
+mod shortcut_match_tests {
+    use super::ShortcutKey;
+    use rune::{Key, KeyEvent, Mods, PhysicalKeyCode};
+
+    fn ev(key: Key) -> KeyEvent {
+        KeyEvent {
+            key,
+            mods: Mods::default(),
+        }
+    }
+
+    #[test]
+    fn matches_ignores_ascii_case_without_folding_non_ascii_and_prefers_physical_key() {
+        let cmd_a = ShortcutKey {
+            physical: None,
+            key: Key::Command('A'),
+        };
+        assert!(cmd_a.matches(&ev(Key::Command('a')), None));
+        assert!(cmd_a.matches(&ev(Key::Text("a".into())), None));
+        assert!(!cmd_a.matches(&ev(Key::Text("ab".into())), None));
+
+        let text_m = ShortcutKey {
+            physical: None,
+            key: Key::Text("M".into()),
+        };
+        assert!(text_m.matches(&ev(Key::Text("m".into())), None));
+        assert!(text_m.matches(&ev(Key::Command('m')), None));
+
+        let cmd_e_acute = ShortcutKey {
+            physical: None,
+            key: Key::Command('é'),
+        };
+        assert!(cmd_e_acute.matches(&ev(Key::Text("é".into())), None));
+        assert!(!cmd_e_acute.matches(&ev(Key::Text("É".into())), None));
+
+        let escape = ShortcutKey {
+            physical: None,
+            key: Key::Escape,
+        };
+        assert!(escape.matches(&ev(Key::Escape), None));
+        assert!(!escape.matches(&ev(Key::Enter), None));
+
+        let phys = ShortcutKey {
+            physical: Some(PhysicalKeyCode::KeyA),
+            key: Key::Command('a'),
+        };
+        assert!(phys.matches(&ev(Key::Text("q".into())), Some(PhysicalKeyCode::KeyA)));
+        assert!(!phys.matches(&ev(Key::Command('a')), Some(PhysicalKeyCode::KeyB)));
+    }
 }
