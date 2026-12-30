@@ -377,7 +377,7 @@ impl Store {
                 }
             };
             // Case-only filename collisions are refused on every host.
-            if entries.iter().any(|e| e.id != id && e.id.to_lowercase() == id.to_lowercase()) {
+            if entries.iter().any(|e| e.id != id && e.id.eq_ignore_ascii_case(&id)) {
                 return Err(fail(Code::Conflict, "Memory entry filename conflicts"));
             }
             store.git.initialize().await?;
@@ -441,7 +441,7 @@ impl Store {
             }
             let text = read_bounded(&directory.join(&name))?.ok_or_else(|| storage())?;
             let entry = yaml::decode_entry(&text)?;
-            if format!("{}.md", entry.id) != name {
+            if name.strip_suffix(".md") != Some(entry.id.as_str()) {
                 return Err(fail(Code::Malformed, "Memory filename and id differ"));
             }
             if !seen_ids.insert(entry.id.to_ascii_lowercase()) {
