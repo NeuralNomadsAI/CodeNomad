@@ -14,6 +14,19 @@ use serde_json::Value;
 use std::{sync::atomic::Ordering::SeqCst, time::Duration};
 
 impl Reader {
+    fn restore_cancelled_sync_flight(&mut self, was_streaming_reconcile: Option<bool>) {
+        if let Some(was_reconcile) = was_streaming_reconcile
+            && !self.dirty
+            && !self.historical
+            && !self.parked
+        {
+            self.dirty = true;
+            self.streaming_reconcile = was_reconcile;
+            self.quiet =
+                Instant::now() + Duration::from_millis(if was_reconcile { 1500 } else { 100 });
+        }
+    }
+
     pub(in crate::recovery) async fn page(
         &mut self,
         lane: &Lane<'_>,
@@ -51,6 +64,7 @@ impl Reader {
                     || self.historical)
                 && wire.upstream.load(SeqCst)
         }) {
+            let cancelled_flight = self.sync_flight.as_ref().map(|f| f.was_streaming_reconcile);
             self.invalidate_sync_flight();
             let revision = wire.history_revision.load(SeqCst);
             let stamp = wire.version.load(SeqCst);
@@ -75,6 +89,8 @@ impl Reader {
                     self.dirty = true;
                     self.quiet = Instant::now() + Duration::from_millis(100);
                     reader_event(reading, self.generation, out, wake, failed()).await;
+                } else {
+                    self.restore_cancelled_sync_flight(cancelled_flight);
                 }
                 return Ok(Turn::Next);
             };
@@ -99,6 +115,7 @@ impl Reader {
                         )
                         .await
                         {
+                            self.restore_cancelled_sync_flight(cancelled_flight);
                             return Ok(Turn::Next);
                         }
                         errors.publish(backend);
@@ -178,6 +195,7 @@ impl Reader {
                     return Ok(Turn::AuthenticationExpired);
                 }
                 Err(PageFailure::Read(_)) => {
+                    self.restore_cancelled_sync_flight(cancelled_flight);
                     reader_event(reading, self.generation, out, wake, failed()).await;
                 }
             }
@@ -215,6 +233,7 @@ impl Reader {
             .await;
             return Turn::Next;
         }
+        let cancelled_flight = self.sync_flight.as_ref().map(|f| f.was_streaming_reconcile);
         self.invalidate_sync_flight();
         match jump
             .offer(backend, &self.resident, wire, async |event| {
@@ -266,7 +285,10 @@ impl Reader {
                 }
                 Turn::Next
             }
-            crate::timeline::JumpOffer::Failed => Turn::Next,
+            crate::timeline::JumpOffer::Failed => {
+                self.restore_cancelled_sync_flight(cancelled_flight);
+                Turn::Next
+            }
             crate::timeline::JumpOffer::AuthenticationExpired => {
                 expire_reading(reading, wire, out).await;
                 Turn::AuthenticationExpired

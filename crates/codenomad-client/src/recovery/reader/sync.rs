@@ -89,8 +89,11 @@ impl Reader {
             if wire.is_placement_changed() || cancelled.is_closed() {
                 return;
             }
+            let fence = Fence::History(revision);
             let result = if wire.is_stream_closed() {
                 Some(Err(PageFailure::StreamClosed))
+            } else if !fence.valid(&wire) {
+                None
             } else {
                 let read = async {
                     let page = async {
@@ -115,7 +118,6 @@ impl Reader {
                         other => other.map_err(PageFailure::Read),
                     }
                 };
-                let fence = Fence::History(revision);
                 let Some(raw) = futures_lite::future::race(
                     async {
                         let _ = cancelled.recv().await;

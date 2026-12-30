@@ -43,7 +43,7 @@ async fn read_request(stream: &mut BufReader<TcpStream>) -> Option<(String, Stri
 }
 
 async fn write_http(stream: &mut BufReader<TcpStream>, status: u16, reason: &str, body: &str) {
-    stream
+    let _ = stream
         .get_mut()
         .write_all(
             format!(
@@ -52,9 +52,8 @@ async fn write_http(stream: &mut BufReader<TcpStream>, status: u16, reason: &str
             )
             .as_bytes(),
         )
-        .await
-        .unwrap();
-    stream.get_mut().flush().await.unwrap();
+        .await;
+    let _ = stream.get_mut().flush().await;
 }
 
 async fn write_json(stream: &mut BufReader<TcpStream>, body: &str) {
@@ -147,6 +146,35 @@ async fn next_content_event(snapshots: &crate::Receiver<(u64, u64, Event)>) -> (
     }
 }
 
+async fn next_content_event_serving(
+    listener: &TcpListener,
+    snapshots: &crate::Receiver<(u64, u64, Event)>,
+) -> (u64, Event) {
+    loop {
+        match futures_lite::future::or(async { Ok(snapshots.recv().await.unwrap()) }, async {
+            Err(listener.accept().await.unwrap().0)
+        })
+        .await
+        {
+            Ok((generation, _, event)) if !matches!(event, Event::Inbox { .. }) => {
+                return (generation, event);
+            }
+            Ok(_) => {}
+            Err(socket) => {
+                let mut stream = BufReader::new(socket);
+                let Some((req, _)) = read_request(&mut stream).await else {
+                    continue;
+                };
+                if req.contains("/inbox") || req.contains("/message?") {
+                    write_json(&mut stream, r#"{"data":[]}"#).await;
+                } else {
+                    panic!("unexpected request while awaiting snapshot: {req}");
+                }
+            }
+        }
+    }
+}
+
 struct Harness {
     listener: TcpListener,
     sse: BufReader<TcpStream>,
@@ -154,6 +182,7 @@ struct Harness {
     snapshots: crate::Receiver<(u64, u64, Event)>,
     commands: crate::Sender<Command>,
     demand_tx: demand::Demand,
+    shell_seq: u64,
     task: tokio::task::JoinHandle<history::Result<()>>,
 }
 
@@ -203,7 +232,7 @@ impl Harness {
         let (mut window_sock, _, _) = accept_window_request(&listener).await;
         answer_window_and_status(&listener, &mut window_sock, initial_window, initial_status).await;
         loop {
-            match next_content_event(&snapshots).await {
+            match next_content_event_serving(&listener, &snapshots).await {
                 (g, Event::ReaderSync { .. }) if g == generation => break,
                 _ => {}
             }
@@ -216,6 +245,7 @@ impl Harness {
                 snapshots,
                 commands,
                 demand_tx,
+                shell_seq: 0,
                 task,
             },
             generation,
@@ -223,12 +253,14 @@ impl Harness {
     }
 
     async fn trigger_background_sync(&mut self) -> (BufReader<TcpStream>, String, String) {
+        self.shell_seq += 1;
+        let seq = self.shell_seq;
         send_native(
             &mut self.sse,
             json!({
-                "id": format!("evt_shell_{}", std::time::SystemTime::now().elapsed().unwrap_or_default().as_nanos()),
+                "id": format!("evt_shell_{seq}"),
                 "type": "session.shell.started",
-                "data": { "sessionID": "session", "shellID": "sh_1" }
+                "data": { "sessionID": "session", "shellID": format!("sh_{seq}") }
             }),
         )
         .await;
@@ -259,12 +291,16 @@ fn background_sync_delivers_live_deltas_immediately_without_loss_or_duplication(
             let initial = r#"{"status":"window","latest":true,"older":null,"newer":null,"messages":[{"id":"u1","type":"user","text":"hi"},{"id":"m1","type":"assistant","time":{"created":1},"content":[{"type":"text","text":"Base"}]}]}"#;
             let (mut h, generation) = Harness::start(initial, r#"{"id":"session","time":{"busy":1}}"#).await;
 
-            // (a) Live step + delta arrive BEFORE HTTP replies, and missing new row is preserved.
+            // (a) Live step + text.started + delta arrive BEFORE HTTP replies, and missing new row is preserved.
             let (mut win1, _, body1) = h.trigger_background_sync().await;
             assert!(body1.contains("\"around\"") && body1.contains("\"u1\""), "got {body1}");
             send_native(&mut h.sse, json!({
                 "id": "e1", "type": "session.step.started",
                 "data": { "sessionID": "session", "assistantMessageID": "m2" }
+            })).await;
+            send_native(&mut h.sse, json!({
+                "id": "e1_start", "type": "session.text.started",
+                "data": { "sessionID": "session", "assistantMessageID": "m2", "ordinal": 0 }
             })).await;
             send_native(&mut h.sse, json!({
                 "id": "e2", "type": "session.text.delta",
@@ -289,7 +325,7 @@ fn background_sync_delivers_live_deltas_immediately_without_loss_or_duplication(
             let stale_page = r#"{"status":"window","latest":true,"older":null,"newer":null,"messages":[{"id":"u1","type":"user","text":"hi"},{"id":"m1","type":"assistant","time":{"created":1},"content":[{"type":"text","text":"B"}]}]}"#;
             answer_window_and_status(&h.listener, &mut win1, stale_page, r#"{"id":"session","time":{}}"#).await;
             let page1 = loop {
-                match next_content_event(&h.snapshots).await {
+                match next_content_event_serving(&h.listener, &h.snapshots).await {
                     (g, Event::ReaderSync { page, .. }) if g == generation => break page,
                     _ => {}
                 }
@@ -335,7 +371,7 @@ fn background_sync_delivers_live_deltas_immediately_without_loss_or_duplication(
             let ahead_page = r#"{"status":"window","latest":true,"older":null,"newer":null,"messages":[{"id":"u1","type":"user","text":"hi"},{"id":"m1","type":"assistant","time":{"created":1},"content":[{"type":"text","text":"Base"}]},{"id":"m2","type":"assistant","time":{"created":2},"content":[{"type":"text","text":"Hello! world plus"}]}]}"#;
             answer_window_and_status(&h.listener, &mut win2, ahead_page, r#"{"id":"session","time":{"busy":2}}"#).await;
             let page2 = loop {
-                match next_content_event(&h.snapshots).await {
+                match next_content_event_serving(&h.listener, &h.snapshots).await {
                     (g, Event::ReaderSync { page, .. }) if g == generation => break page,
                     _ => {}
                 }
@@ -383,7 +419,7 @@ fn background_sync_preserves_text_ended_received_during_http_read() {
             }).await.expect("text.ended must deliver before HTTP sync responds");
             answer_window_and_status(&h.listener, &mut win, initial, r#"{"id":"session","time":{"busy":1}}"#).await;
             let page = loop {
-                match next_content_event(&h.snapshots).await {
+                match next_content_event_serving(&h.listener, &h.snapshots).await {
                     (g, Event::ReaderSync { page, .. }) if g == generation => break page,
                     _ => {}
                 }
@@ -406,8 +442,8 @@ fn background_sync_preserves_tool_end_received_during_http_read() {
             let (mut h, generation) = Harness::start(initial, r#"{"id":"session","time":{"busy":1}}"#).await;
             let (mut win1, _, _) = h.trigger_background_sync().await;
             send_native(&mut h.sse, json!({
-                "id": "e_tool", "type": "session.tool.success",
-                "data": { "sessionID": "session", "assistantMessageID": "a1", "id": "call_1", "name": "bash", "output": "done" }
+                "id": "e_tool", "type": "session.tool.success", "created": 2,
+                "data": { "sessionID": "session", "assistantMessageID": "a1", "id": "call_1", "name": "bash", "content": [{ "type": "text", "text": "done" }] }
             })).await;
             tokio::time::timeout(Duration::from_millis(600), async {
                 loop {
@@ -420,7 +456,7 @@ fn background_sync_preserves_tool_end_received_during_http_read() {
             }).await.expect("tool.success must deliver before HTTP sync responds");
             answer_window_and_status(&h.listener, &mut win1, initial, r#"{"id":"session","time":{"busy":1}}"#).await;
             let page1 = loop {
-                match next_content_event(&h.snapshots).await {
+                match next_content_event_serving(&h.listener, &h.snapshots).await {
                     (g, Event::ReaderSync { page, .. }) if g == generation => break page,
                     _ => {}
                 }
@@ -430,11 +466,11 @@ fn background_sync_preserves_tool_end_received_during_http_read() {
                 Part::Tool(t) if t.id == "call_1" && t.status == "completed" && t.output == "done"
             ));
             // Follow-up settlement read settles owed_tools cleanly.
-            let settled = r#"{"status":"window","latest":true,"older":null,"newer":null,"messages":[{"id":"u1","type":"user","text":"hi"},{"id":"a1","type":"assistant","time":{"created":1,"completed":2},"content":[{"type":"tool","id":"call_1","name":"bash","state":{"status":"completed","output":"done"}}]}]}"#;
+            let settled = r#"{"status":"window","latest":true,"older":null,"newer":null,"messages":[{"id":"u1","type":"user","text":"hi"},{"id":"a1","type":"assistant","time":{"created":1,"completed":2},"content":[{"type":"tool","id":"call_1","name":"bash","state":{"status":"completed","content":[{"type":"text","text":"done"}]}}]}]}"#;
             let (mut win2, _, _) = accept_window_request(&h.listener).await;
             answer_window_and_status(&h.listener, &mut win2, settled, r#"{"id":"session","time":{"busy":1,"idle":2}}"#).await;
             let page2 = loop {
-                match next_content_event(&h.snapshots).await {
+                match next_content_event_serving(&h.listener, &h.snapshots).await {
                     (g, Event::ReaderSync { page, .. }) if g == generation => break page,
                     _ => {}
                 }
@@ -456,15 +492,19 @@ fn background_sync_retries_transient_error_and_parks_on_persistent_failure() {
             let (mut retry_sock, _, _) = accept_window_request(&h.listener).await;
             answer_window_and_status(&h.listener, &mut retry_sock, initial, r#"{"id":"session","time":{}}"#).await;
             loop {
-                match next_content_event(&h.snapshots).await {
+                match next_content_event_serving(&h.listener, &h.snapshots).await {
                     (g, Event::ReaderSync { .. }) if g == generation => break,
                     _ => {}
                 }
             }
             let (mut bad_sock, _, _) = h.trigger_background_sync().await;
-            write_json(&mut bad_sock, r#"{"status":"bogus"}"#).await;
+            write_json(
+                &mut bad_sock,
+                r#"{"status":"window","latest":true,"older":null,"newer":null,"messages":"bogus"}"#,
+            )
+            .await;
             loop {
-                match next_content_event(&h.snapshots).await {
+                match next_content_event_serving(&h.listener, &h.snapshots).await {
                     (g, Event::Failed(false)) if g == generation => break,
                     _ => {}
                 }
@@ -497,7 +537,7 @@ fn background_sync_cancels_on_disconnect_and_resyncs_on_reconnect() {
             let refreshed = r#"{"status":"window","latest":true,"older":null,"newer":null,"messages":[{"id":"u1","type":"user","text":"hi"},{"id":"u2","type":"user","text":"after"}]}"#;
             answer_window_and_status(&h.listener, &mut resync, refreshed, r#"{"id":"session","time":{}}"#).await;
             let page = loop {
-                match next_content_event(&h.snapshots).await {
+                match next_content_event_serving(&h.listener, &h.snapshots).await {
                     (g, Event::ReaderSync { page, .. }) if g == generation => break page,
                     _ => {}
                 }
@@ -522,7 +562,7 @@ fn background_sync_cancels_on_conversation_switch() {
             assert!(body.contains("\"latest\""), "got {body}");
             answer_window_and_status(&h.listener, &mut next_win, initial, r#"{"id":"session","time":{}}"#).await;
             loop {
-                let (g, ev) = next_content_event(&h.snapshots).await;
+                let (g, ev) = next_content_event_serving(&h.listener, &h.snapshots).await;
                 assert_ne!(g, gen1, "stale gen1 event must not publish after switch");
                 if g == gen2 && matches!(ev, Event::ReaderSync { .. }) {
                     break;
@@ -546,7 +586,7 @@ fn background_sync_cancels_on_jump_to_latest() {
             assert!(body.contains("\"latest\""), "got {body}");
             answer_window_and_status(&h.listener, &mut jump_win, initial, r#"{"id":"session","time":{}}"#).await;
             loop {
-                match next_content_event(&h.snapshots).await {
+                match next_content_event_serving(&h.listener, &h.snapshots).await {
                     (g, Event::ReaderNavigation { preview: false, .. }) if g == gen2 => break,
                     _ => {}
                 }
@@ -558,7 +598,7 @@ fn background_sync_cancels_on_jump_to_latest() {
             assert!(body2.contains("\"latest\""), "got {body2}");
             answer_window_and_status(&h.listener, &mut latest_win, initial, r#"{"id":"session","time":{}}"#).await;
             loop {
-                if matches!(next_content_event(&h.snapshots).await, (g, Event::ReaderSync { .. }) if g == gen2) {
+                if matches!(next_content_event_serving(&h.listener, &h.snapshots).await, (g, Event::ReaderSync { .. }) if g == gen2) {
                     break;
                 }
             }

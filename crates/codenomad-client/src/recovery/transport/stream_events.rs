@@ -98,9 +98,9 @@ impl TransportLoop<'_> {
                     self.reader.settlement_reads = 0;
                 }
                 self.reader.busy = true;
+                self.reader.observed_activity_version =
+                    self.reader.observed_activity_version.max(v);
                 if self.reading.is_some() {
-                    self.reader.observed_activity_version =
-                        self.reader.observed_activity_version.max(v);
                     publish(
                         &self.out,
                         &self.wake,
@@ -426,9 +426,9 @@ impl TransportLoop<'_> {
                 if !self.reader.inbox.is_empty() || self.reader.has_inbox_flight() {
                     self.reader.schedule_inbox_sync(Duration::from_millis(100));
                 }
+                self.reader.observed_activity_version =
+                    self.reader.observed_activity_version.max(v);
                 if self.reading.is_some() {
-                    self.reader.observed_activity_version =
-                        self.reader.observed_activity_version.max(v);
                     publish(
                         &self.out,
                         &self.wake,

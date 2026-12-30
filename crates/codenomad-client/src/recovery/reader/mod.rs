@@ -406,6 +406,7 @@ impl Reader {
 
     pub(super) fn clear_window(&mut self) {
         self.invalidate_sync_flight();
+        self.caught_up = None;
         self.historical = false;
         self.anchored = None;
         self.first = None;
@@ -424,6 +425,7 @@ impl Reader {
 
     pub(super) fn clear_window_on_revert(&mut self) {
         self.invalidate_sync_flight();
+        self.caught_up = None;
         self.historical = false;
         if self.anchored != Some(demand::Target::Oldest) {
             self.anchored = None;

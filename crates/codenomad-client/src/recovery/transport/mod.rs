@@ -168,6 +168,7 @@ impl<'a> TransportLoop<'a> {
                 }
             }
             Some(Input::Command(Command::Close)) => {
+                self.reader.invalidate_sync_flight();
                 self.pending_commands.close();
                 if !self.shell_check_running && !self.pending_shells.is_empty() {
                     self.shell_check_running = true;
@@ -340,6 +341,7 @@ impl<'a> TransportLoop<'a> {
                 }
             }
             Some(Input::AuthenticationRequired(e)) if e == self.epoch => {
+                self.reader.invalidate_sync_flight();
                 finish_authentication_required(
                     &self.pending_commands,
                     &self.rx,
