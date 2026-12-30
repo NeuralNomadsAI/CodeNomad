@@ -162,8 +162,12 @@ pub(crate) fn error_notice(s: &State) -> Option<El> {
         "composer-voice-error-dismiss",
         t("toolCall.question.actions.dismiss"),
         screen::action_tx(&s.input_scope, move |s, tx| {
-            if s.composer.voice.clear_error_for(&occ) && !s.shell.touch() {
-                tx.focus("composer", tx.focus_visible());
+            if s.composer.voice.clear_error_for(&occ) {
+                if s.shell.touch() {
+                    rune_theme_codenomad::layout::clear_focus(tx);
+                } else {
+                    tx.focus("composer", tx.focus_visible());
+                }
             }
         }),
     ))

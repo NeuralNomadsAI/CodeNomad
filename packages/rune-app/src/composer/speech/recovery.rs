@@ -82,6 +82,9 @@ pub(crate) fn insert_recovered_transcript_for(
         s.composer.voice.recovered = Some(saved);
         return;
     }
+    if s.shell.touch() {
+        rune_theme_codenomad::layout::clear_focus(tx);
+    }
     tx.instant();
 }
 
@@ -100,7 +103,9 @@ pub(crate) fn discard_recovered_transcript_for(
         return;
     }
     if s.composer.voice.recovered.take().is_some() {
-        if !s.shell.touch() && !s.composer_editing_locked() {
+        if s.shell.touch() {
+            rune_theme_codenomad::layout::clear_focus(tx);
+        } else if !s.composer_editing_locked() {
             tx.focus("composer", false);
         }
         tx.instant();
