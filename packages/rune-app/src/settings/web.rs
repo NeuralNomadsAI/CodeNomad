@@ -75,6 +75,8 @@ pub(super) struct Panel {
     shortcut_filter: rune::TextEdit,
     #[cfg(target_arch = "wasm32")]
     notification_permission: Rc<Cell<PermissionRequest>>,
+    #[cfg(mobile)]
+    notification_permission: notification_settings::NativePermission,
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -125,6 +127,20 @@ impl Panel {
 
     pub fn shown(&self) -> bool {
         self.shown
+    }
+
+    #[cfg(mobile)]
+    pub(super) fn sync_mobile_notification_permission(&mut self, available: bool) {
+        self.notification_permission.sync_available(available);
+    }
+
+    #[cfg(mobile)]
+    pub(super) fn invalidate_mobile_notification_permission(&mut self) {
+        self.notification_permission.invalidate();
+    }
+
+    pub(super) fn push_handles_direct(&self) -> bool {
+        self.push.handles_direct()
     }
 
     #[cfg(any(target_arch = "wasm32", test))]

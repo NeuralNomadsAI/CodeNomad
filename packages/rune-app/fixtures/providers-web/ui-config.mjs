@@ -16,7 +16,7 @@ const EXPANSION_TOOLS = [
 ]
 
 const NOTIFICATION_CATEGORIES = [
-  'needsInput','sessionDone','updates','files','projects','sessions','opencode','copy','settings',
+  'needsInput','sessionDone','directMessages','updates','files','projects','sessions','opencode','copy','settings',
 ]
 
 function buildUiConfigPayload(ctx) {
@@ -80,12 +80,12 @@ export async function handleUiConfigRoute(req, res, ctx, json, readJson) {
     }
     if (patch.settings.notificationRouting) {
       if (!ctx.notificationRouting) {
-        const sysCats = new Set(['needsInput','sessionDone','updates'])
+        const sysCats = new Set(['needsInput','sessionDone','directMessages','updates'])
         const histCats = new Set(['updates','files','projects','opencode'])
         ctx.notificationRouting = Object.fromEntries(
           NOTIFICATION_CATEGORIES.map((cat) => [
             cat,
-            {screen:cat!=='needsInput'&&cat!=='sessionDone',history:histCats.has(cat),system:sysCats.has(cat)},
+            {screen:cat!=='needsInput'&&cat!=='sessionDone'&&cat!=='directMessages',history:histCats.has(cat),system:sysCats.has(cat)},
           ]),
         )
       }

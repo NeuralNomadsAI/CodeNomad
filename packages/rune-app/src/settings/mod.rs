@@ -106,7 +106,8 @@ pub(crate) use connection::{
 #[cfg(all(test, not(any(target_arch = "wasm32", mobile))))]
 use connection::{provider_changed, provider_stopped};
 pub(crate) use delivery::{
-    ConfirmedRoute, Delivery, NotificationTarget, notification_route, system_notification,
+    ConfirmedRoute, Delivery, NotificationTarget, direct_notification_route, notification_route,
+    system_notification,
 };
 #[cfg(test)]
 pub(crate) use delivery::{
@@ -195,6 +196,23 @@ pub(crate) fn invalidate_direct_thread(
         .shared
         .borrow_mut()
         .invalidate_direct_thread(source, thread_id);
+}
+
+/// The person may be back from the system's permission dialog or settings.
+#[cfg(mobile)]
+pub(crate) fn invalidate_mobile_notification_permission(s: &mut State) {
+    s.settings.web.invalidate_mobile_notification_permission();
+}
+
+/// Web Push already alerts this browser about Direct messages.
+pub(crate) fn web_push_handles_direct(s: &State) -> bool {
+    #[cfg(any(target_arch = "wasm32", mobile, test))]
+    return s.settings.web.push_handles_direct();
+    #[cfg(not(any(target_arch = "wasm32", mobile, test)))]
+    {
+        let _ = s;
+        false
+    }
 }
 
 #[cfg(any(target_arch = "wasm32", mobile, test))]

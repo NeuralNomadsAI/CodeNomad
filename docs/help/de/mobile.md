@@ -32,7 +32,7 @@ Um sich stattdessen über Ihr eigenes Netzwerk zu verbinden, verwenden Sie [dire
 
 Um den Browser wie eine App zu nutzen, öffnen Sie CodeNomad über HTTPS und fügen Sie es zum Home-Bildschirm hinzu. In Safari verwenden Sie **Teilen → Zu Home-Bildschirm hinzufügen**. Fragt die Verknüpfung nach einer Kopplung, koppeln Sie von dort aus.
 
-So erhalten Sie auch [Meldungen auf dem Smartphone](settings.md#notifications): von der installierten Web-App oder einem kompatiblen Browser, über HTTPS, auf einem gekoppelten Gerät. Die Meldungen zeigen nie den Text von Nachrichten. Die Android-App hat sie nicht.
+So erhalten Sie auch [Meldungen auf dem Smartphone](settings.md#notifications): von der installierten Web-App oder einem kompatiblen Browser, über HTTPS, auf einem gekoppelten Gerät. Die Meldungen zeigen nie den Text von Nachrichten. Die Android- und die iOS-App melden sich nur, solange sie verbunden sind.
 
 ### Sicherer Kontext und Zertifikate {#secure-context}
 

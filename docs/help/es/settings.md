@@ -107,14 +107,14 @@ En **Notificaciones**, elige para cada tipo de evento dónde aparece: **En panta
 
 | De forma predeterminada | Aparece |
 | --- | --- |
-| **Una sesión espera tu respuesta**, **Una sesión ha terminado** | Sistema |
+| **Una sesión espera tu respuesta**, **Una sesión ha terminado**, **Mensajes directos** | Sistema |
 | **Actualizaciones** | En pantalla, Historial y Sistema |
 | **Git y archivos**, **Proyectos y pestañas**, **Mensajes de OpenCode y de los plugins** | En pantalla e Historial |
 | Los demás | En pantalla |
 
 - Los dos primeros eventos se refieren a las conversaciones principales, no a los subagentes. No se anuncia una conversación que detienes tú.
 - Las notificaciones del sistema necesitan tu permiso; **Solicitar permiso** lo pide de nuevo. Aparecen cuando CodeNomad no tiene el foco, o siempre con **Notificar cuando la app tenga el foco**.
-- La aplicación de Android no tiene notificaciones del sistema.
+- Las aplicaciones de Android e iOS muestran notificaciones del sistema mientras están conectadas; al tocar un aviso de un mensaje directo se abre ese hilo en su servidor. Con la aplicación suspendida, solo llegan las [**Notificaciones push**](#notification-details) de un navegador o de la aplicación web de la pantalla de inicio.
 
 ### Avisos en el teléfono e icono de la aplicación {#notification-details}
 

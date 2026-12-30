@@ -107,14 +107,14 @@ Wählen Sie unter **Benachrichtigungen** für jede Art von Ereignis, wo es ersch
 
 | Standardmäßig | Erscheint |
 | --- | --- |
-| **Eine Sitzung wartet auf Ihre Antwort**, **Eine Sitzung ist beendet** | System |
+| **Eine Sitzung wartet auf Ihre Antwort**, **Eine Sitzung ist beendet**, **Direktnachrichten** | System |
 | **Updates** | Auf dem Bildschirm, im Verlauf und als Systemmeldung |
 | **Git und Dateien**, **Projekte und Tabs**, **Meldungen von OpenCode und Plugins** | Auf dem Bildschirm und im Verlauf |
 | Die anderen | Auf dem Bildschirm |
 
 - Die ersten beiden Ereignisse betreffen Hauptunterhaltungen, nicht Unteragenten. Eine Unterhaltung, die Sie selbst stoppen, wird nicht gemeldet.
 - Systembenachrichtigungen brauchen Ihre Erlaubnis; **Berechtigung anfordern** fragt erneut. Sie erscheinen, wenn CodeNomad nicht im Fokus ist, oder immer mit **Benachrichtigen, wenn die App im Fokus ist**.
-- Die Android-App hat keine Systembenachrichtigungen.
+- Die Android- und die iOS-App zeigen Systembenachrichtigungen, solange sie verbunden sind; ein Tippen auf eine Direkt-Meldung öffnet ihren Thread auf dessen Server. Bei ruhender App kommen nur die [**Push-Benachrichtigungen**](#notification-details) im Browser oder in der Web-App auf dem Home-Bildschirm an.
 
 ### Smartphone-Meldungen und App-Symbol {#notification-details}
 

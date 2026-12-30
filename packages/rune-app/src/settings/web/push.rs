@@ -109,6 +109,14 @@ impl WebPushState {
         self.action_rx = Some((self.generation, rx));
     }
 
+    /// The server pushes Direct alerts to this browser.
+    pub(super) fn handles_direct(&self) -> bool {
+        (cfg!(not(target_arch = "wasm32")) || self.browser_subscribed)
+            && self.status.as_ref().is_some_and(|status| {
+                status.enabled && status.subscribed && status.preferences.direct_messages
+            })
+    }
+
     pub(super) fn mark_dirty(&mut self) {
         if self.bound.is_some() {
             self.dirty = true;
@@ -220,7 +228,8 @@ impl WebPushState {
             changed = true;
         }
 
-        if active
+        // The first status is read unseen: in-app Direct alerts must not double pushed ones.
+        if (active || self.status.is_none())
             && auth_ready
             && self.dirty
             && !self.busy

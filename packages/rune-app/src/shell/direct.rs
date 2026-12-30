@@ -1,4 +1,7 @@
 //! Direct channel ("Fil direct") state, SSE/HTTP synchronization, and actions.
+mod alerts;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod alerts_tests;
 pub(crate) mod call;
 #[cfg(test)]
 mod call_tests;
@@ -157,6 +160,7 @@ pub(crate) struct Host {
     pub(super) pending_retry_client_id: HashMap<String, PendingDraftRetry>,
     pub(super) pending_choice_client_id: HashMap<(String, String, String), String>,
     pub(super) read_in_flight: Option<InFlightRead>,
+    pub(super) alerts: alerts::Alerts,
     pub(super) pending_push_route: Option<String>,
     pub(super) push_route_in_flight:
         Option<(u64, Receiver<Result<Option<PushRouteTarget>, push::Error>>)>,
@@ -211,6 +215,7 @@ impl Default for Host {
             pending_retry_client_id: HashMap::new(),
             pending_choice_client_id: HashMap::new(),
             read_in_flight: None,
+            alerts: Default::default(),
             pending_push_route: None,
             push_route_in_flight: None,
             push_conversation: None,

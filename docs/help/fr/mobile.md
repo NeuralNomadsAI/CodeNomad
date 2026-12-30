@@ -32,7 +32,7 @@ Pour passer plutôt par votre propre réseau, utilisez l’[HTTPS direct](remote
 
 Pour utiliser un navigateur comme une application, ouvrez CodeNomad en HTTPS et ajoutez-le à l’écran d’accueil. Dans Safari, utilisez **Partager → Sur l’écran d’accueil**. Si le raccourci demande un appairage, appairez depuis celui-ci.
 
-C’est aussi ainsi que vous recevez les [alertes sur le téléphone](settings.md#notifications) : depuis l’application web installée ou un navigateur compatible, en HTTPS, sur un appareil appairé. Les alertes n’affichent jamais le texte des messages. L’application Android n’en a pas.
+C’est aussi ainsi que vous recevez les [alertes sur le téléphone](settings.md#notifications) : depuis l’application web installée ou un navigateur compatible, en HTTPS, sur un appareil appairé. Les alertes n’affichent jamais le texte des messages. Les applications Android et iOS ne préviennent que tant qu'elles sont connectées.
 
 ### Contexte sécurisé et certificats {#secure-context}
 

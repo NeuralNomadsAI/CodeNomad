@@ -28,11 +28,7 @@ pub(crate) mod keyboard;
 pub(crate) mod launch;
 pub(crate) mod notification_badge;
 pub(crate) mod notification_permission;
-#[cfg(any(
-    target_os = "macos",
-    all(unix, not(target_os = "macos"), not(mobile)),
-    test
-))]
+#[cfg(any(unix, test))]
 pub(crate) mod notifications_desktop;
 pub(crate) mod opening;
 #[cfg(not(any(target_arch = "wasm32", mobile)))]

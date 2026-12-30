@@ -32,7 +32,7 @@ Para conectarte por tu propia red, usa el [HTTPS directo](remote-control.md#dire
 
 Para usar un navegador como una aplicación, abre CodeNomad por HTTPS y añádelo a la pantalla de inicio. En Safari, usa **Compartir → Añadir a pantalla de inicio**. Si el acceso directo pide emparejar, hazlo desde él.
 
-Así es también como se reciben los [avisos en el teléfono](settings.md#notifications): desde la aplicación web instalada o un navegador compatible, por HTTPS, en un dispositivo emparejado. Los avisos nunca muestran el texto de los mensajes. La aplicación de Android no los tiene.
+Así es también como se reciben los [avisos en el teléfono](settings.md#notifications): desde la aplicación web instalada o un navegador compatible, por HTTPS, en un dispositivo emparejado. Los avisos nunca muestran el texto de los mensajes. Las aplicaciones de Android e iOS solo avisan mientras están conectadas.
 
 ### Contexto seguro y certificados {#secure-context}
 

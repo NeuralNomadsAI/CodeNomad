@@ -32,7 +32,7 @@ To connect over your own network instead, use [direct HTTPS](remote-control.md#d
 
 To use a browser like an app, open CodeNomad over HTTPS and add it to the home screen. In Safari, use **Share → Add to Home Screen**. If the shortcut asks you to pair, pair from there.
 
-This is also how you get [phone alerts](settings.md#notifications): from the installed web app or a compatible browser, over HTTPS, on a paired device. The alerts never show message text. The Android app does not have them.
+This is also how you get [phone alerts](settings.md#notifications): from the installed web app or a compatible browser, over HTTPS, on a paired device. The alerts never show message text. The Android and iOS apps notify you only while connected.
 
 ### Secure context and certificates {#secure-context}
 

@@ -178,6 +178,29 @@ answers that read once it has taken the message from its queue. Without the
 project or the bytes, the card keeps the file row; opening the thread again
 retries. Encoded images are bounded to 48 MiB, other threads' first to go.
 
+## System alerts
+
+[`shell/direct/alerts.rs`](../packages/rune-app/src/shell/direct/alerts.rs)
+posts a system alert for a new unread agent message, under this device's
+**Direct messages** notification route (System by default), and removes it once
+the thread is read, answered or gone. The alert names the thread and never
+carries the message text. The first whole list read from a server is its
+baseline: nothing in it alerts.
+
+- **Source.** Alerts come from the app's own connection, without a relay, so
+  Android and iOS post them only while connected. A suspended device gets Web
+  Push alone, and a browser with a Direct push subscription posts no second
+  alert.
+- **One per thread.** On macOS, Android and iOS the identifier comes from the
+  server and the thread: a later alert replaces the earlier one, also after a
+  restart, and an unread one outlives the app. Only the running app's own alerts
+  are removed: an earlier run's stays until tapped or cleared.
+- **Tap.** `DirectTap` names the thread and its server (server ID, URL, saved
+  profile). The thread opens on that server only: the app waits up to 30 seconds
+  for the connection and its server identity, switches to the home or saved
+  server if needed, and drops a tap for a forgotten server. Navigating elsewhere
+  once the app has settled gives the tap up.
+
 ## Answering a native question
 
 OpenCode's question tool creates a native Form and waits for its answer.

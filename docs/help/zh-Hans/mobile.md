@@ -32,7 +32,7 @@
 
 要像应用一样使用浏览器，请通过 HTTPS 打开 CodeNomad 并将它添加到主屏幕。在 Safari 中使用 **共享 → 添加到主屏幕**。如果快捷方式要求配对，请从那里配对。
 
-这也是获得[手机提醒](settings.md#notifications)的方式：来自已安装的 Web 应用或兼容浏览器、通过 HTTPS、在已配对设备上。提醒从不显示消息文本。Android 应用没有此类提醒。
+这也是获得[手机提醒](settings.md#notifications)的方式：来自已安装的 Web 应用或兼容浏览器、通过 HTTPS、在已配对设备上。提醒从不显示消息文本。Android 和 iOS 应用仅在保持连接时发出通知。
 
 ### 安全上下文与证书 {#secure-context}
 
