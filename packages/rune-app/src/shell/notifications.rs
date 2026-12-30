@@ -18,11 +18,14 @@ mod in_app;
 mod messages;
 #[cfg(not(target_arch = "wasm32"))]
 pub(in crate::shell::notifications) use crate::launcher::desktop_updates::DesktopNotice;
+#[cfg(test)]
+pub(crate) use in_app::layers as app_layers;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 pub(crate) use in_app::test_update_bubbles;
 pub(crate) use in_app::{
-    direct_entry as direct_history_entry, entry as history_entry, layers as app_layers,
-    local_civil, measure as measure_notices, open_history, sync_touch, tick as poll_app_notices,
+    direct_entry as direct_history_entry, entry as history_entry,
+    history_layer as app_history_layer, local_civil, measure as measure_notices, open_history,
+    sync_touch, tick as poll_app_notices, toast_layer as app_toast_layer,
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub(in crate::shell::notifications) use messages::desktop_notice;

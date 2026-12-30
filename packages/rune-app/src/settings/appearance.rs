@@ -7,6 +7,15 @@ use crate::{State, strings};
 use rune::{Cx, El};
 
 pub(crate) fn render(s: &State, cx: &mut Cx<State>, view: impl FnOnce(&mut Cx<State>) -> El) -> El {
+    render_with_toasts(s, cx, view, |_, _| {})
+}
+
+pub(crate) fn render_with_toasts(
+    s: &State,
+    cx: &mut Cx<State>,
+    view: impl FnOnce(&mut Cx<State>) -> El,
+    toasts: impl FnOnce(&State, &mut Vec<El>),
+) -> El {
     #[cfg(any(target_arch = "wasm32", mobile))]
     s.settings.web.commit_palette(
         &s.settings.shared,
@@ -34,33 +43,44 @@ pub(crate) fn render(s: &State, cx: &mut Cx<State>, view: impl FnOnce(&mut Cx<St
         let body = view(cx);
         #[cfg(target_arch = "wasm32")]
         {
+            let mut top = Vec::new();
+            if !web::pairing_required(s) {
+                toasts(s, &mut top);
+            }
             // Opening or closing a modal or soft keyboard must keep the shell at the same Rune path.
-            rune_theme_codenomad::layout::web_root(
-                body,
-                web::view(s, &prefs, more, cx),
-                cx.keyboard_inset(),
+            rune_theme_codenomad::layout::with_overlays(
+                rune_theme_codenomad::layout::web_root(
+                    body,
+                    web::view(s, &prefs, more, cx),
+                    cx.keyboard_inset(),
+                ),
+                top,
             )
         }
         #[cfg(mobile)]
         {
             // Android draws the window under its system bars and keyboard: keep the shell, the
-            // in-app Settings overlay, and native sign-in recovery above it clear of them while
-            // keeping the shell at one Rune path.
+            // in-app Settings overlay, native sign-in recovery, and toasts above it clear of them
+            // while keeping the shell at one Rune path.
             let root =
                 rune_theme_codenomad::layout::web_root(body, web::view(s, &prefs, more, cx), 0.0);
-            let auth = s.direct_authentication.dialog(s).into_iter().collect();
+            let mut overlays: Vec<_> = s.direct_authentication.dialog(s).into_iter().collect();
+            toasts(s, &mut overlays);
             let mut menu = Vec::new();
             s.shell.popup_fallback(s, cx, &mut menu);
             rune_theme_codenomad::layout::with_overlays(
                 rune_theme_codenomad::layout::safe_area(
                     cx,
-                    rune_theme_codenomad::layout::with_overlays(root, auth),
+                    rune_theme_codenomad::layout::with_overlays(root, overlays),
                 ),
                 menu,
             )
         }
         #[cfg(not(any(target_arch = "wasm32", mobile)))]
-        body
+        {
+            let _ = toasts;
+            body
+        }
     })
 }
 
