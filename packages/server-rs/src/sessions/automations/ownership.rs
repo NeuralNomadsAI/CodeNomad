@@ -56,10 +56,14 @@ pub(super) struct OwnedSession {
 }
 
 /// Whether an automation of this conversation may be managed from here. One created before the conversation moved
-/// still runs in its former folder: that folder only has to be one this server may use.
+/// still runs in its former folder, which only has to be one this server may open.
 pub(super) async fn reachable(app: &App, owned: &OwnedSession, dir: &str, deadline: Instant) -> bool {
-    same_directory(dir, &owned.directory)
-        || fs_util::paths::admits_scoped_for(&app.scope, &owned.workspace.path, dir)
+    if same_directory(dir, &owned.directory) {
+        return true;
+    }
+    let (scope, former) = (app.scope.clone(), dir.to_owned());
+    let openable = tokio::task::spawn_blocking(move || fs_util::paths::resolve_workspace_dir(&scope, former).is_some());
+    matches!(timeout_at(deadline, openable).await, Ok(Ok(true)))
         || timeout_at(deadline, owned_location(app, &owned.workspace, dir)).await.unwrap_or(false)
 }
 
