@@ -52,7 +52,7 @@ pub(super) enum JobWork {
         app_generation: u64,
     },
     Deliver {
-        workspace: crate::Workspace,
+        workspace: Arc<crate::Workspace>,
         event: Arc<Value>,
         raw_event: Option<Arc<str>>,
         endpoint: Arc<crate::opencode::Endpoint>,
@@ -92,6 +92,7 @@ pub(super) struct Lanes {
     jobs: AtomicUsize,
     bytes: AtomicUsize,
     deliver_lanes: AtomicUsize,
+    workspaces_cache: Lock<Arc<[Arc<crate::Workspace>]>>,
     pub(super) failed: CancellationToken,
     pub(super) receipts: Arc<crate::sessions::receipts::Recovery>,
 }
@@ -218,6 +219,23 @@ impl Lanes {
         queues.insert(key.clone(), VecDeque::from([job]));
         tokio::spawn(self.clone().drain(app.clone(), routes.clone(), key));
         true
+    }
+
+    /// Returns a shared `Arc` snapshot of the open workspaces, reusing the previous snapshot
+    /// without allocating whenever the workspace list is unchanged. Leaf lock only.
+    pub(super) fn snapshot_workspaces(&self, current: &[crate::Workspace]) -> Arc<[Arc<crate::Workspace>]> {
+        let mut cache = self.workspaces_cache.lock().unwrap();
+        if cache.len() == current.len() && cache.iter().zip(current).all(|(cached, live)| cached.as_ref() == live) {
+            return Arc::clone(&cache);
+        }
+        let next: Arc<[Arc<crate::Workspace>]> = current.iter().cloned().map(Arc::new).collect();
+        *cache = Arc::clone(&next);
+        next
+    }
+
+    /// Releases any cached workspace snapshot when a workspace closes while the stream is idle.
+    pub(super) fn clear_workspaces_cache(&self) {
+        *self.workspaces_cache.lock().unwrap() = Arc::default();
     }
 
     /// If a `deliver:{workspace_id}:{lane_key}` queue is already draining (for example after
