@@ -28,10 +28,10 @@ can release its own busy state even when it has lost permission to edit.
 | [Composer: insert dictated text](DESKTOP_SPEECH_DICTATION.md#where-a-late-dictation-result-goes) | [Switch away and back](../packages/rune-app/src/chat/cross_lot_f01_tests/composer_switch.rs) or [edit in place](../packages/rune-app/src/composer/gesture_tests.rs). Keep the newer draft and attachment when the transcript arrives. |
 | [Navigation: center a search hit](SESSION_HISTORY_UI.md#a-search-result-moves-after-a-filter-change) | Cancel after a filter change, then repeat with a manual scroll. The [reading position](../packages/rune-app/src/chat/reading/passage_tests.rs) belongs to the last gesture. |
 | [Files and Git: offer a linked branch](PANEL_EXTENSIONS.md#opening-a-work-item-in-a-worktree) | Recreate one of [two branches at the same commit](../packages/server-rs/src/git/p95_tests/commit_and_amend.rs). Only the surviving link remains valid. |
-| [History search: publish a ranked page](SESSION_HISTORY_QUERIES.md#workspace-search-publication-and-continuations) | Move a session while ranking. Recheck placement before publishing. A continuation must advance or require a restart. |
+| [History search: publish a ranked page](SESSION_HISTORY_RANKED_SEARCH.md#workspace-search-publication-and-continuations) | Move a session while ranking. Recheck placement before publishing. A continuation must advance or require a restart. |
 
-For a connection change, distinguish [the tab displaying an attachment](RUNE_MODULES.md#when-attachment-names-appear-before-their-thumbnails)
-from [the connection granting access](RUNE_MODULES.md#which-tabs-lose-access-when-a-connection-expires).
+For a connection change, distinguish [the tab displaying an attachment](RUNE_MODULES_TRANSCRIPT.md#when-attachment-names-appear-before-their-thumbnails)
+from [the connection granting access](RUNE_MODULES_TRANSCRIPT.md#which-tabs-lose-access-when-a-connection-expires).
 The [two-server fixture](../packages/rune-app/src/chat/media/binding_tests/connections.rs)
 expires one connection while the other tab is active.
 

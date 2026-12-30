@@ -4,7 +4,7 @@ Part of [DESKTOP_SPEECH.md](DESKTOP_SPEECH.md).
 
 ## Live voice conversation
 
-`packages/server-rs/src/speech/live/contract.rs` defines the wire contract. The user selects Classic (shown as **Dictation and playback**), Gemini Live or OpenAI Realtime. The two realtime engines use the dedicated [voice upgrade](REMOTE_ACCESS_ADMISSION.md#live-voice-upgrades); the target backend supplies their provider configuration, keys and tool declarations (`packages/server-rs/src/speech/config.rs`, `packages/server-rs/src/speech/live/`).
+`packages/server-rs/src/speech/live/contract.rs` defines the wire contract. The user selects Classic (shown as **Dictation and playback**), Gemini Live or OpenAI Realtime. The two realtime engines use the dedicated [voice upgrade](REMOTE_ACCESS_HTTPS_AND_LOCAL.md#live-voice-upgrades); the target backend supplies their provider configuration, keys and tool declarations (`packages/server-rs/src/speech/config.rs`, `packages/server-rs/src/speech/live/`).
 
 - The gateway fixes the upstream WebSocket destination per provider (`packages/server-rs/src/speech/live/protocol.rs`). It sends the Gemini key as `x-goog-api-key` to `generativelanguage.googleapis.com` and the OpenAI key as `Authorization: Bearer …` to `wss://api.openai.com/v1/realtime`.
 - The gateway translates event envelopes while leaving PCM samples unchanged: [Gemini Live](https://ai.google.dev/api/live) (`BidiGenerateContent`) uses 16 kHz PCM input and 24 kHz PCM output; [OpenAI Realtime](https://developers.openai.com/api/docs/guides/realtime-conversations/) (`/v1/realtime`) uses 24 kHz in both directions.

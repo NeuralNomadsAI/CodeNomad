@@ -110,7 +110,7 @@ title. The server supports preview and history reads for technical carrier
 sessions (`packages/server-rs/src/sessions/pruning.rs`).
 
 Confirmed prunes trigger native history reads; see
-[batch cleanup semantics](SESSION_HISTORY_QUERIES.md#cleanup-semantics).
+[batch cleanup semantics](SESSION_HISTORY_RANKED_SEARCH.md#cleanup-semantics).
 `rpc.codenomad.session-pruning.pruned` contains the session ID, one cleaned
 message ID and its content revision. Rune invalidates affected history displays and fences
 stale window completions (`packages/rune-app/src/chat/message_actions.rs`,
