@@ -55,6 +55,14 @@ pub(super) struct OwnedSession {
     pub(super) directory: String,
 }
 
+/// Whether an automation of this conversation may be managed from here. One created before the conversation moved
+/// still runs in its former folder: that folder only has to be one this server may use.
+pub(super) async fn reachable(app: &App, owned: &OwnedSession, dir: &str, deadline: Instant) -> bool {
+    same_directory(dir, &owned.directory)
+        || fs_util::paths::admits_scoped_for(&app.scope, &owned.workspace.path, dir)
+        || timeout_at(deadline, owned_location(app, &owned.workspace, dir)).await.unwrap_or(false)
+}
+
 pub(super) enum ResolveOutcome {
     Ok(OwnedSession),
     NotFound,

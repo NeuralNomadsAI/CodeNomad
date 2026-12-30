@@ -1,6 +1,6 @@
 //! Mutation routes for session-scoped automations (pause, resume, run, delete, delete done).
 
-use std::{collections::HashMap, time::Duration};
+use std::time::Duration;
 
 use axum::{
     Extension, Json,
@@ -9,13 +9,13 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use serde_json::{Value, json};
-use tokio::time::{Instant, timeout_at};
+use tokio::time::Instant;
 
 use crate::{Shared, auth::Principal};
 
 use super::{
     ownership::{
-        OwnedSession, ResolveOutcome, RevalidateOutcome, is_current, owned_location, resolve_owned_session,
+        OwnedSession, ResolveOutcome, RevalidateOutcome, is_current, reachable, resolve_owned_session,
         revalidate_owned_session, same_directory,
     },
     projection::{Projected, project_automation, valid_automation_id, valid_session_id},
@@ -121,9 +121,10 @@ pub(super) async fn admit(
                 .into_response(),
         ));
     };
-    let dir_owned = same_directory(&current.directory, &owned.directory)
-        || timeout_at(deadline, owned_location(app, &owned.workspace, &current.directory)).await.unwrap_or(false);
-    if current.session_id.as_deref() != Some(session_id) || current.project_id != owned.project_id || !dir_owned {
+    if current.session_id.as_deref() != Some(session_id)
+        || current.project_id != owned.project_id
+        || !reachable(app, &owned, &current.directory, deadline).await
+    {
         return Err(no_store(
             (Status::FORBIDDEN, Json(json!({ "status": "error", "error": "Automation does not belong to session" })))
                 .into_response(),
@@ -323,7 +324,6 @@ pub(crate) async fn delete_done(
     };
 
     let mut targets: Vec<(String, String)> = Vec::new();
-    let mut owned_dirs: HashMap<String, bool> = HashMap::new();
     for raw in rows {
         let Some(projected) = project_automation(raw) else {
             continue;
@@ -334,18 +334,9 @@ pub(crate) async fn delete_done(
         if projected.session_id.as_deref() != Some(session_id.as_str()) || projected.project_id != owned.project_id {
             continue;
         }
-        let allowed = if same_directory(&projected.directory, &owned.directory) {
-            true
-        } else if let Some(&cached) = owned_dirs.get(&projected.directory) {
-            cached
-        } else {
-            let ok = timeout_at(deadline, owned_location(&app, &owned.workspace, &projected.directory))
-                .await
-                .unwrap_or(false);
-            owned_dirs.insert(projected.directory.clone(), ok);
-            ok
-        };
-        if allowed && let Some(id) = projected.automation["id"].as_str() {
+        if reachable(&app, &owned, &projected.directory, deadline).await
+            && let Some(id) = projected.automation["id"].as_str()
+        {
             targets.push((id.to_owned(), projected.directory));
         }
     }
