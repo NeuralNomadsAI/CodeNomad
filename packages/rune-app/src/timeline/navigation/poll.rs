@@ -48,6 +48,7 @@ pub(in crate::timeline) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     }
     let bounds = s.tool_diff_preferences.history_bounds.get();
     let now = tx.clock();
+    let follow_bottom = super::super::view::following_bottom(s);
     let t = owner(s);
     let active_scroll = transcript_moved
         && matches!(
@@ -70,7 +71,11 @@ pub(in crate::timeline) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         false
     } else {
         t.jump.reading_line_due = None;
-        let next = t.reading_line.first(bounds);
+        let next = if follow_bottom {
+            t.reading_line.last(bounds)
+        } else {
+            t.reading_line.first(bounds)
+        };
         if next != t.jump.requested_active || t.jump.active_version != Some(t.version) {
             t.jump.requested_active = next;
             t.jump.active_version = Some(t.version);

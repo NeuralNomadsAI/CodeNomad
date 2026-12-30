@@ -411,7 +411,9 @@ visible fixed-height bands of 64 markers through `crates/rune-theme-codenomad/sr
 previews and transcript measurements leave its extent unchanged.
 
 A click holds the active marker until a transcript gesture. Otherwise the
-reading line selects from drawn blocks. Manual rail browsing suspends
+reading line selects the last drawn block above the composer while at the live
+bottom of the conversation, and the first drawn block near the top when
+scrolled earlier or detached. Manual rail browsing suspends
 automatic reveals until a transcript gesture. A conversation narrower than
 420 layout units hides the rail. The saved timeline preference governs
 visibility on wider conversations; the optional scroll corner

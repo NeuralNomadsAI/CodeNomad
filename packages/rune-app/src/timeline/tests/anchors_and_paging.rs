@@ -570,6 +570,62 @@ fn reading_line_tracks_the_first_displayed_block_below_its_cutoff() {
 }
 
 #[test]
+fn reading_line_tracks_the_last_displayed_block_only_at_live_bottom() {
+    let mut s = crate::init();
+    s.messages = (0..35)
+        .map(|i| user(&format!("before-{i}")))
+        .chain(std::iter::once(assistant("tail")))
+        .collect();
+    owner(&mut s).width = 800.0;
+    owner(&mut s).changed = true;
+    let mut rt = Runtime::new(s, view, (800.0, 600.0), Env::new(false, 1.0));
+    rt.frame(0.016);
+    rt.update(|s, tx| {
+        poll(s, tx);
+        tx.scroll_to_bottom_instant("history");
+    });
+    for _ in 0..8 {
+        rt.frame(0.016);
+    }
+    rt.update(|s, tx| {
+        navigation::poll(s, tx);
+    });
+    assert_eq!(
+        rt.state.transcript_display.timeline.jump.active.as_deref(),
+        Some("tail:Assistant:1:false")
+    );
+
+    rt.update(|_, tx| {
+        tx.scroll_key_to("before-5", 0.0);
+    });
+    for _ in 0..8 {
+        rt.frame(0.016);
+    }
+    rt.update(|s, tx| {
+        navigation::poll(s, tx);
+    });
+    assert_eq!(
+        rt.state.transcript_display.timeline.jump.active.as_deref(),
+        Some("before-5:User:0:false")
+    );
+
+    rt.update(|s, tx| {
+        s.history_detached = true;
+        tx.scroll_to_bottom_instant("history");
+    });
+    for _ in 0..8 {
+        rt.frame(0.016);
+    }
+    rt.update(|s, tx| {
+        navigation::poll(s, tx);
+    });
+    assert_ne!(
+        rt.state.transcript_display.timeline.jump.active.as_deref(),
+        Some("tail:Assistant:1:false")
+    );
+}
+
+#[test]
 fn a_collapsed_tool_group_is_the_local_destination_for_its_second_marker() {
     let mut s = crate::init();
     crate::settings::fixture_transcript(&mut s, json!({"toolGroupVisibility":"collapsed"}));

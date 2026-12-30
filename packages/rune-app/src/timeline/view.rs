@@ -205,6 +205,15 @@ fn scroll_edge_flags(pos: timeline::ScrollPosition) -> (bool, bool, bool) {
     )
 }
 
+pub(super) fn following_bottom(s: &State) -> bool {
+    if s.history_detached {
+        return false;
+    }
+    let (measured, _, not_at_bottom) =
+        scroll_edge_flags(s.transcript_display.timeline.scroll.get().viewport);
+    measured && !not_at_bottom
+}
+
 pub(crate) fn scroll_button_visibility(s: &State) -> (bool, bool) {
     let has_items = !s.messages.is_empty();
     let (measured, not_at_top, not_at_bottom) = if s.transcript_display.timeline.scroll_edges.0 {
