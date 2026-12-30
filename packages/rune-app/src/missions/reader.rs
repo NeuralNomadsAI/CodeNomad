@@ -6,12 +6,14 @@ mod overview_view;
 mod playbook_view;
 mod reports;
 mod sections;
+mod task_meta;
 mod task_view;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod tests_regressions;
 pub(super) mod view;
+pub(super) mod workflow;
 
 use self::body_cache::{BodyCache, Version};
 pub(super) use self::body_cache::{BodyKey, BodyStatus, BodyView};
@@ -22,7 +24,9 @@ use codenomad_client::{
     Receiver, Wake,
     backend::Backend,
     bounded,
-    missions::{ContentSelector, PlaybookDetails, Report, TaskMode, Template},
+    missions::{
+        AssignmentState, ContentSelector, PlaybookDetails, Report, Summary, TaskMode, Template,
+    },
 };
 use std::collections::{HashMap, HashSet};
 
@@ -65,9 +69,36 @@ pub(crate) struct Reader {
     coordinator_goal: coordinator_goal::CoordinatorGoal,
     /// The overview shows the node view; kept while reading other targets.
     graph: bool,
+    pub(super) workflow: workflow::WorkflowState,
 }
 
 impl Reader {
+    pub(crate) fn workflow_graph_mut(
+        &mut self,
+    ) -> &mut rune_theme_codenomad::missions::workflow::WorkflowGraphState {
+        self.workflow.graph_mut()
+    }
+
+    pub(super) fn poll_workflow(
+        &mut self,
+        backend: &Backend,
+        project_id: Option<&str>,
+        summaries: &[Summary],
+        reads: &Reads,
+        wake: &Wake,
+    ) -> bool {
+        if !self.is_graph_open() {
+            return false;
+        }
+        let had_selection = self.workflow.selection.is_some();
+        let changed = self
+            .workflow
+            .poll_sub_missions(backend, project_id, summaries, reads, wake);
+        if had_selection && self.workflow.selection.is_none() {
+            self.clear_disclosures();
+        }
+        changed
+    }
     pub(crate) fn is_open(&self) -> bool {
         self.target.is_some()
     }
@@ -81,6 +112,9 @@ impl Reader {
 
     pub(super) fn show_graph(&mut self, graph: bool) {
         self.graph = graph;
+        if !graph {
+            self.workflow.cancel_flights();
+        }
     }
 
     pub(super) fn is_graph_open(&self) -> bool {
@@ -157,6 +191,7 @@ impl Reader {
             self.cache.cancel_all_flights();
             self.pages.clear();
             self.disclosures.clear();
+            self.workflow.reset_for_mission();
             self.target = Some(next);
         }
     }
@@ -171,6 +206,7 @@ impl Reader {
         if self.target.as_ref() != Some(&next) {
             self.navigation_epoch = self.navigation_epoch.wrapping_add(1);
             self.cache.cancel_all_flights();
+            self.workflow.cancel_flights();
             self.pages.clear();
             self.disclosures.clear();
             self.target = Some(next);
@@ -200,6 +236,7 @@ impl Reader {
             self.navigation_epoch = self.navigation_epoch.wrapping_add(1);
         }
         self.cache.cancel_all_flights();
+        self.workflow.reset_for_mission();
         self.playbook_flight = None;
         self.target = None;
         self.pages.clear();
@@ -212,6 +249,7 @@ impl Reader {
     pub(crate) fn suspend(&mut self) {
         self.playbook_flight = None;
         self.cache.cancel_all_flights();
+        self.workflow.cancel_flights();
         self.coordinator_goal.suspend();
     }
 
@@ -277,6 +315,11 @@ impl Reader {
         if !self.disclosures.remove(id) {
             self.disclosures.insert(id.to_owned());
         }
+    }
+
+    pub(super) fn clear_disclosures(&mut self) {
+        self.disclosures.clear();
+        self.pages.clear();
     }
 
     pub(super) fn retry(&mut self, key: &BodyKey) {
@@ -369,10 +412,32 @@ impl Reader {
             return changed;
         };
         let demands = self.collect_demands(&target, project_id, snapshot);
-        changed |= self
-            .cache
-            .drive(backend, snapshot.header.root.revision, demands, reads, wake);
+        let revision = self.active_revision(&target, snapshot);
+        changed |= self.cache.drive(backend, revision, demands, reads, wake);
         changed
+    }
+
+    fn active_revision(&self, target: &ReaderTarget, snapshot: &Snapshot) -> u64 {
+        if let ReaderTarget::Overview { mission_id } = target
+            && self.graph
+            && let Some(
+                workflow::WorkflowSelection::Task {
+                    mission_id: target_mid,
+                    ..
+                }
+                | workflow::WorkflowSelection::SubMission {
+                    mission_id: target_mid,
+                    ..
+                },
+            ) = &self.workflow.selection
+            && target_mid != mission_id
+        {
+            return self
+                .workflow
+                .sub_snapshot(target_mid)
+                .map_or(snapshot.header.root.revision, |s| s.header.root.revision);
+        }
+        snapshot.header.root.revision
     }
 
     fn collect_demands(
@@ -385,81 +450,156 @@ impl Reader {
             return Vec::new();
         };
         let mut wanted = Vec::new();
+        let mut scoped_wanted = Vec::new();
         match target {
-            ReaderTarget::Overview { .. } if self.graph => {}
+            ReaderTarget::Overview { .. } if self.graph => match &self.workflow.selection {
+                Some(workflow::WorkflowSelection::Root) => {
+                    collect_overview_demands(snapshot, &mut wanted);
+                }
+                Some(workflow::WorkflowSelection::Task {
+                    mission_id: target_mid,
+                    task_key,
+                }) => {
+                    let target_snap = if target_mid == mission_id {
+                        Some(snapshot)
+                    } else {
+                        self.workflow.sub_snapshot(target_mid)
+                    };
+                    if let Some(target_snap) = target_snap
+                        && let Some(task) = target_snap.tasks.find_by_key(task_key)
+                    {
+                        self.collect_task_demands(
+                            target_snap.header.root.project_id(),
+                            target_mid,
+                            target_snap,
+                            task,
+                            &mut scoped_wanted,
+                        );
+                    }
+                }
+                Some(workflow::WorkflowSelection::SubMission {
+                    mission_id: target_mid,
+                    step_key,
+                    ..
+                }) => {
+                    let target_snap = if target_mid == mission_id {
+                        Some(snapshot)
+                    } else {
+                        self.workflow.sub_snapshot(target_mid)
+                    };
+                    if let Some(target_snap) = target_snap
+                        && let Some(task) = target_snap.tasks.find_by_key(step_key)
+                    {
+                        self.collect_task_demands(
+                            target_snap.header.root.project_id(),
+                            target_mid,
+                            target_snap,
+                            task,
+                            &mut scoped_wanted,
+                        );
+                    }
+                }
+                Some(workflow::WorkflowSelection::Loop { .. }) | None => {}
+            },
             ReaderTarget::Overview { .. } => {
-                let root = &snapshot.header.root;
-                if root.body("summary").is_none_or(|b| b.characters == 0) {
-                    let (recorded, blockers) = overview_progress(snapshot);
-                    for (_, report) in recorded.into_iter().chain(blockers) {
-                        wanted.extend(result_demand(report, "summary"));
-                    }
-                }
-                for field in ["summary", "objective", "notes"] {
-                    if let Some(body) = root.body(field) {
-                        let version = Version {
-                            at: root.updated_at,
-                            results: 0,
-                            characters: body.characters,
-                        };
-                        wanted.push((ContentSelector::mission(field), version));
-                    }
-                }
+                collect_overview_demands(snapshot, &mut wanted);
             }
             ReaderTarget::Task {
                 task_id, task_key, ..
             } => {
                 if let Some(task) = snapshot.tasks.find_by_id_or_key(task_id, task_key) {
-                    let step = |field: &str, characters: u64| {
-                        let version = Version {
-                            at: task.updated_at(),
-                            results: task.report_count,
-                            characters,
-                        };
-                        (ContentSelector::task(task.key.clone(), field), version)
-                    };
-                    if self.is_disclosure_open("task-brief")
-                        && let Some(body) = task.body("brief")
-                    {
-                        wanted.push(step("brief", body.characters));
-                    }
-                    if let Some(report) = current_task_report(task) {
-                        for field in ["summary", "evidence", "next"] {
-                            wanted.extend(result_demand(report, field));
-                        }
-                        if self.is_disclosure_open("task-technical")
-                            || self.is_disclosure_open("report-artifact")
-                            || task.role() == "comparator"
-                        {
-                            wanted.extend(result_demand(report, "artifact"));
-                        }
-                    }
-                    if self.is_disclosure_open("task-all-history") {
-                        // No step announces the history's length.
-                        wanted.push(step("reports", 0));
-                    }
-                    for report in task_history_reports(snapshot, task) {
-                        if !self.is_disclosure_open(&format!("history-report-{}", report.id)) {
-                            continue;
-                        }
-                        for field in ["summary", "evidence", "next"] {
-                            wanted.extend(result_demand(report, field));
-                        }
-                        if self.is_disclosure_open(&format!("report-artifact-{}", report.id)) {
-                            wanted.extend(result_demand(report, "artifact"));
-                        }
-                    }
+                    self.collect_task_demands(
+                        project_id,
+                        mission_id,
+                        snapshot,
+                        task,
+                        &mut scoped_wanted,
+                    );
                 }
             }
             ReaderTarget::Playbook { .. } => {}
         }
-        wanted
-            .into_iter()
-            .map(|(selector, version)| {
-                let key = (project_id.to_owned(), mission_id.to_owned(), selector);
-                (key, version)
-            })
-            .collect()
+        scoped_wanted.extend(wanted.into_iter().map(|(selector, version)| {
+            let key = (project_id.to_owned(), mission_id.to_owned(), selector);
+            (key, version)
+        }));
+        scoped_wanted
+    }
+
+    fn collect_task_demands(
+        &self,
+        project_id: &str,
+        mission_id: &str,
+        snapshot: &Snapshot,
+        task: &codenomad_client::missions::Task,
+        out: &mut Vec<(BodyKey, Version)>,
+    ) {
+        let mut push = |selector: ContentSelector, version: Version| {
+            let key = (project_id.to_owned(), mission_id.to_owned(), selector);
+            out.push((key, version));
+        };
+        let step = |field: &str, characters: u64| {
+            let version = Version {
+                at: task.updated_at(),
+                results: task.report_count,
+                characters,
+            };
+            (ContentSelector::task(task.key.clone(), field), version)
+        };
+        if self.is_disclosure_open("task-brief")
+            && let Some(body) = task.body("brief")
+        {
+            let (sel, ver) = step("brief", body.characters);
+            push(sel, ver);
+        }
+        if !task.is_sub_mission()
+            && self.is_disclosure_open("task-assignment")
+            && task.assignment_state() != Some(AssignmentState::Unrecorded)
+            && let Some(body) = task.body("assignment").filter(|b| b.characters > 0)
+        {
+            let (sel, ver) = step("assignment", body.characters);
+            push(sel, ver);
+        }
+        if let Some(report) = current_task_report(task) {
+            for field in ["summary", "evidence", "next"] {
+                if let Some((sel, ver)) = result_demand(report, field) {
+                    push(sel, ver);
+                }
+            }
+            if (self.is_disclosure_open("task-technical")
+                || self.is_disclosure_open("report-artifact")
+                || task.role() == "comparator")
+                && let Some((sel, ver)) = result_demand(report, "artifact")
+            {
+                push(sel, ver);
+            }
+        }
+        if self.is_disclosure_open("task-all-history") {
+            let (sel, ver) = step("reports", 0);
+            push(sel, ver);
+        }
+        for report in task_history_reports(snapshot, task) {
+            if !self.is_disclosure_open(&format!("history-report-{}", report.id)) {
+                continue;
+            }
+            for field in ["summary", "evidence", "next"] {
+                if let Some((sel, ver)) = result_demand(report, field) {
+                    push(sel, ver);
+                }
+            }
+            for field in ["brief", "assignment"] {
+                if self.is_disclosure_open(&format!("history-{}-{field}", report.id))
+                    && let Some((sel, ver)) = result_demand(report, field)
+                {
+                    push(sel, ver);
+                }
+            }
+            if self.is_disclosure_open(&format!("report-artifact-{}", report.id))
+                && let Some((sel, ver)) = result_demand(report, "artifact")
+            {
+                push(sel, ver);
+            }
+        }
     }
     pub(super) fn on_goal_changed(
         &mut self,
@@ -468,6 +608,26 @@ impl Reader {
         snapshot: &codenomad_client::session_goal::Snapshot,
     ) {
         self.coordinator_goal.changed(workspace, session, snapshot);
+    }
+}
+
+fn collect_overview_demands(snapshot: &Snapshot, wanted: &mut Vec<(ContentSelector, Version)>) {
+    let root = &snapshot.header.root;
+    if root.body("summary").is_none_or(|b| b.characters == 0) {
+        let (recorded, blockers) = overview_progress(snapshot);
+        for (_, report) in recorded.into_iter().chain(blockers) {
+            wanted.extend(result_demand(report, "summary"));
+        }
+    }
+    for field in ["summary", "objective", "notes"] {
+        if let Some(body) = root.body(field) {
+            let version = Version {
+                at: root.updated_at,
+                results: 0,
+                characters: body.characters,
+            };
+            wanted.push((ContentSelector::mission(field), version));
+        }
     }
 }
 

@@ -25,7 +25,7 @@ CodeNomad bir oluşturmayı doğrulayamazsa yeniden denemeden önce **Durumu den
 Liste en yeni Görevleri önce gösterir; birini bulmak için **Görevleri filtrele** alanını kullanın. İşlerini görmek için bir Göreve tıklayın. Görev seçiliyken:
 
 - **Özet**, neyin başarıldığını, engelleri ve koordinatörün son raporunu gösterir.
-- Özetin üstündeki **Düğüm görünümü**, işleri bir grafik olarak çizer; her biri bağlı olduğu işlerin altındadır. Okumak için bir işe tıklayın.
+- Özetin üstündeki **Düğüm görünümü**, görevi, işleri, döngüleri ve alt görevleri kaydırılıp yakınlaştırılabilen bir grafikte gösterir (sürükleme, Shift+sürükle ile **Alan yakınlaştır**, **Grafiği sığdır**). Çok turlu döngüler **Daraltılmış** ve **Genişletilmiş** arasında geçer; alt görevler yerinde genişletilir veya gezinme yoluyla açılır. Bir düğüme tıklamak yan veya alt inceleyicide durum, karar, profil ve tam atama iletisini açar; Enter veya çift tıklama işin tam sayfasını açar.
 - **Konuşmayı aç** koordinatörü gösterir. Oradan ona yazabilirsiniz.
 - Bir iş için **Görevin konuşmasını aç** seçeneğini seçin.
 

@@ -338,7 +338,7 @@ pub(crate) fn chat_view(s: &State, cx: &mut Cx<State>) -> El {
             .children(chat::reading::jump_commit_probe(s))
             .children(controls)
             .children(restore)
-            .child(s.shell.reader(s, layout, compact_preview, || {
+            .child(s.shell.reader(s, cx, layout, compact_preview, || {
                 let empty = session_is_empty(s);
                 let touch = cx.touch_controls();
                 let history = super::tools::duration::observe_clip(

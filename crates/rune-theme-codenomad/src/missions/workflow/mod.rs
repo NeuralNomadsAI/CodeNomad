@@ -10,7 +10,8 @@ mod labels;
 mod tests;
 
 pub use chrome::{
-    WorkflowBreadcrumb, WorkflowCameraLabels, workflow_camera_bar, workflow_header, workflow_shell,
+    WorkflowBreadcrumb, WorkflowCameraLabels, workflow_camera_bar, workflow_drawer,
+    workflow_header, workflow_loop_switch, workflow_shell,
 };
 pub use labels::WorkflowGraphLabels;
 
@@ -170,6 +171,13 @@ pub struct WorkflowNode {
     pub title: String,
     pub help: Option<String>,
     pub kind: WorkflowNodeKind,
+}
+
+impl WorkflowNode {
+    /// Node dimensions in world units.
+    pub const fn dims(&self) -> [f32; 2] {
+        self.size
+    }
 }
 
 /// Visual kind and data payload of a workflow node card.

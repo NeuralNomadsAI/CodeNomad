@@ -1,32 +1,29 @@
-//! Node view of a Mission: every loaded task is one node, every dependency one curve. It shows
-//! what agents recorded and changes nothing.
+//! Interactive `NodeGraph` view of a Mission with loop grouping, sub-Missions, camera bar, and
+//! responsive `SplitPane` inspector drawer.
 use super::{
-    super::{
-        detail::Snapshot,
-        directory::Panel,
-        graph::{classify_row_state, is_retired, state_label, state_tone},
-        task_rows::title,
-    },
-    ReaderTarget, current_task_report,
+    super::{detail::Snapshot, directory::Panel, task_rows::OpenTask},
+    ReaderTarget,
     view::Scoped,
+    workflow::{
+        WorkflowViewMode,
+        drawer::render_drawer,
+        labels::{build_breadcrumbs, workflow_camera_labels, workflow_graph_labels},
+    },
 };
-use crate::strings::{locale, role_label, t};
-use codenomad_client::missions::Task;
+use crate::strings::{locale, t};
 use rune::{El, col};
 use rune_theme_codenomad::{
-    catalogue, feedback,
-    missions::{self as mtheme, ActionTone, NodePlace},
+    feedback,
+    layout::Layout,
+    missions::{
+        self as mtheme, ActionTone,
+        workflow::{
+            WORKFLOW_METRICS, WorkflowCanvas, WorkflowGraphState, workflow_camera_bar,
+            workflow_header, workflow_loop_switch, workflow_shell,
+        },
+    },
 };
-use std::{
-    collections::{HashMap, HashSet, VecDeque},
-    rc::Rc,
-};
-
-const PER_ROW: usize = 4;
-
-fn node_key(task_id: &str) -> String {
-    format!("mission-node-{task_id}")
-}
+use std::rc::Rc;
 
 /// The Summary / Node view choice, or on a task page a compact way back to the nodes.
 pub(super) fn mode_switch<S: 'static>(
@@ -44,26 +41,16 @@ pub(super) fn mode_switch<S: 'static>(
             move |s: &mut S, index, tx| {
                 if let Some(panel) = owner.get(s) {
                     panel.reader.show_graph(index == 1);
+                    if index == 1 {
+                        panel.sync_workflow_now();
+                    }
                     panel.wake();
                     tx.instant();
                 }
             },
         )),
-        ReaderTarget::Task {
-            mission_id,
-            task_id,
-            ..
-        } => {
+        ReaderTarget::Task { mission_id, .. } => {
             let mission_id = mission_id.clone();
-            let has_card = panel.detail.snapshot.as_ref().is_some_and(|snapshot| {
-                let mut tasks = snapshot.tasks.iter();
-                tasks.any(|task| task.id == *task_id)
-            });
-            let node = if has_card {
-                node_key(task_id)
-            } else {
-                "mission-reader-mode-1".to_owned()
-            };
             Some(
                 mtheme::toolbar_icon_button(
                     &mtheme::WORKFLOW,
@@ -76,9 +63,8 @@ pub(super) fn mode_switch<S: 'static>(
                         if let Some(panel) = owner.get(s) {
                             panel.reader.show_graph(true);
                             panel.select_mission(&mission_id);
+                            panel.sync_workflow_now();
                             panel.wake();
-                            tx.scroll_into_view(node.clone());
-                            tx.focus_when_shown(node.clone(), tx.focus_visible());
                             tx.instant();
                         }
                     },
@@ -90,241 +76,263 @@ pub(super) fn mode_switch<S: 'static>(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn graph_body<S: 'static>(
     panel: &Panel,
     snapshot: &Snapshot,
     mission_id: &str,
+    graph_lens: impl for<'a> Fn(&'a mut S, &Rc<()>) -> &'a mut WorkflowGraphState + 'static,
+    viewport: [f32; 2],
+    open_conversation: Option<OpenTask<S>>,
     scoped: &Scoped<S>,
 ) -> El {
-    let tasks = snapshot.tasks.shown();
-    if tasks.is_empty() && panel.detail.failed && !panel.detail.busy() {
+    if snapshot.tasks.shown().is_empty() && panel.detail.failed && !panel.detail.busy() {
         return rune::el();
     }
-    if tasks.is_empty() {
+    if snapshot.tasks.shown().is_empty() {
         let note = feedback::status_note(t("missionsPanel.nodeView.empty"));
         return mtheme::reader_column(col().child(note));
     }
-    let Arranged {
-        places,
-        links,
-        extent,
-    } = arrange(tasks);
-    let names: HashMap<&str, &str> = tasks
-        .iter()
-        .map(|task| (task.key.as_str(), title(task)))
-        .collect();
-    let questions = panel.questions().by_task;
-    let nodes = tasks
-        .iter()
-        .zip(places)
-        .map(|(task, place)| {
-            let state = classify_row_state(task, questions.contains_key(&task.id));
-            let meta = state.meta();
-            let retired = is_retired(task);
-            let state_text = state_label(task, state);
-            let kind = if task.is_sub_mission() {
-                t("missions.node.subMission").into()
-            } else {
-                role_label(task.role())
-            };
-            let detail = if kind.is_empty() {
-                state_text.into_owned()
-            } else {
-                format!("{state_text} · {kind}")
-            };
-            let mut description = detail.clone();
-            if !task.blocked_by.is_empty() {
-                let needs: Vec<&str> = task
-                    .blocked_by
-                    .iter()
-                    .map(|key| names.get(key.as_str()).copied().unwrap_or(key))
-                    .collect();
-                let needs = catalogue::format(
-                    locale(),
-                    "missions.control.task.blockedBy",
-                    &[("tasks", &needs.join(", "))],
-                );
-                description = format!("{description} · {needs}");
+
+    let breadcrumbs = build_breadcrumbs(&panel.summaries, snapshot);
+    let plan_note = snapshot
+        .header
+        .root
+        .plan_note()
+        .map(|n| n.reason.as_str())
+        .filter(|s| !s.trim().is_empty());
+
+    let mode_owner = scoped.clone();
+    let loop_switch = workflow_loop_switch(
+        t("missions.workflow.loops.label"),
+        [
+            t("missions.workflow.loops.collapsed"),
+            t("missions.workflow.loops.expanded"),
+        ],
+        usize::from(panel.reader.workflow.mode == WorkflowViewMode::Expanded),
+        locale(),
+        move |s: &mut S, index, tx| {
+            if let Some(p) = mode_owner.get(s) {
+                p.reader.workflow.set_mode(if index == 1 {
+                    WorkflowViewMode::Expanded
+                } else {
+                    WorkflowViewMode::Collapsed
+                });
+                p.sync_workflow_now();
+                p.wake();
+                tx.instant();
             }
-            let name = title(task);
-            let help = match current_task_report(task).and_then(|report| report.excerpt()) {
-                Some(excerpt) if !excerpt.is_empty() => format!("{name}\n\n{excerpt}"),
-                _ => name.to_owned(),
-            };
-            let owner = scoped.clone();
-            let (mission, id, key) = (mission_id.to_owned(), task.id.clone(), task.key.clone());
-            let node = mtheme::task_node(
-                node_key(&task.id),
-                meta.glyph,
-                state_tone(task, state),
-                retired,
-                name,
-                &detail,
-                &description,
-                &help,
-                move |s: &mut S, tx| {
-                    if let Some(panel) = owner.get(s) {
-                        panel.select_task(&mission, &id, &key);
-                        panel.wake();
-                        tx.focus("mission-reader-close", tx.focus_visible());
-                        tx.instant();
-                    }
-                },
-            );
-            (place, node)
+        },
+    );
+
+    let zoom_out_owner = scoped.clone();
+    let zoom_in_owner = scoped.clone();
+    let fit_owner = scoped.clone();
+    let box_owner = scoped.clone();
+    let camera_bar = workflow_camera_bar(
+        &workflow_camera_labels(),
+        panel.reader.workflow.graph.zoom_percent(),
+        panel.reader.workflow.graph.box_zoom_mode(),
+        move |s: &mut S, tx| {
+            if let Some(p) = zoom_out_owner.get(s) {
+                p.reader.workflow.graph_mut().zoom_out(tx);
+                p.wake();
+            }
+        },
+        move |s: &mut S, tx| {
+            if let Some(p) = zoom_in_owner.get(s) {
+                p.reader.workflow.graph_mut().zoom_in(tx);
+                p.wake();
+            }
+        },
+        move |s: &mut S, tx| {
+            if let Some(p) = fit_owner.get(s) {
+                p.reader.workflow.pending_fit = false;
+                p.reader.workflow.graph_mut().fit_graph(tx);
+                p.wake();
+            }
+        },
+        move |s: &mut S, tx| {
+            if let Some(p) = box_owner.get(s) {
+                p.reader.workflow.graph_mut().toggle_box_zoom_mode();
+                p.wake();
+                tx.instant();
+            }
+        },
+    );
+
+    let crumb_owner = scoped.clone();
+    let header = workflow_header(
+        &breadcrumbs,
+        plan_note,
+        [loop_switch],
+        [camera_bar],
+        move |s: &mut S, id, tx| {
+            if let Some(p) = crumb_owner.get(s) {
+                p.select_mission(&id);
+                p.reader.show_graph(true);
+                p.sync_workflow_now();
+                p.wake();
+                tx.instant();
+            }
+        },
+    );
+
+    let drawer = render_drawer(
+        panel,
+        snapshot,
+        mission_id,
+        open_conversation.as_ref(),
+        scoped,
+    );
+    let canvas_viewport = WORKFLOW_METRICS.canvas_viewport(
+        viewport,
+        drawer.is_some(),
+        panel.reader.workflow.split_ratio,
+    );
+    let lens_scope = panel.scope.clone();
+    let select_owner = scoped.clone();
+    let activate_owner = scoped.clone();
+    let step_owner = scoped.clone();
+    let expand_owner = scoped.clone();
+    let collapse_owner = scoped.clone();
+    let open_owner = scoped.clone();
+    let canvas = WorkflowCanvas::new(move |s: &mut S| graph_lens(s, &lens_scope))
+        .key("mission-workflow-graph")
+        .label(t("missionsPanel.tasks"))
+        .labels(workflow_graph_labels())
+        .on_node_select(move |s: &mut S, node_id, tx| {
+            if let Some(p) = select_owner.get(s)
+                && let Some(snap) = p.detail.snapshot.take()
+            {
+                let changed = p.reader.workflow.select_node_id(node_id, &snap);
+                p.detail.snapshot = Some(snap);
+                if changed {
+                    p.reader.clear_disclosures();
+                }
+                p.sync_workflow_now();
+                p.wake();
+                tx.instant();
+            }
         })
-        .collect();
-    mtheme::node_view(
-        t("missionsPanel.tasks"),
-        nodes,
-        &links,
-        extent,
-        catalogue::direction(locale()) == "rtl",
+        .on_node_activate(move |s: &mut S, node_id, tx| {
+            if let Some(p) = activate_owner.get(s)
+                && let Some(snap) = p.detail.snapshot.as_ref()
+            {
+                let (mid, rest) = p.reader.workflow.resolve_scope(&node_id, snap);
+                if let Some(key) = rest.strip_prefix("step:")
+                    && let Some(target_snap) = if mid == snap.header.root.id {
+                        Some(snap)
+                    } else {
+                        p.reader.workflow.sub_snapshot(mid)
+                    }
+                    && let Some(task) = target_snap.tasks.find_by_key(key)
+                {
+                    if let Some(child_id) = task.child_mission_id().map(str::to_owned) {
+                        p.select_mission(&child_id);
+                        p.reader.show_graph(true);
+                        p.sync_workflow_now();
+                    } else {
+                        let is_sub = mid != snap.header.root.id;
+                        let (mid, tid, tkey) = (mid.to_owned(), task.id.clone(), task.key.clone());
+                        if is_sub {
+                            p.select_mission(&mid);
+                        }
+                        p.select_task(&mid, &tid, &tkey);
+                        tx.focus("mission-reader-close", tx.focus_visible());
+                    }
+                    p.wake();
+                    tx.instant();
+                }
+            }
+        })
+        .on_step_activate(move |s: &mut S, step_id, tx| {
+            if let Some(p) = step_owner.get(s)
+                && let Some(snap) = p.detail.snapshot.take()
+            {
+                let changed = p.reader.workflow.activate_step_id(&step_id, &snap);
+                p.detail.snapshot = Some(snap);
+                if changed {
+                    p.reader.clear_disclosures();
+                }
+                p.sync_workflow_now();
+                p.wake();
+                tx.instant();
+            }
+        })
+        .on_sub_mission_expand(move |s: &mut S, node_id, tx| {
+            if let Some(p) = expand_owner.get(s)
+                && let Some(snap) = p.detail.snapshot.take()
+            {
+                p.reader.workflow.expand_sub_mission(&node_id, &snap);
+                p.detail.snapshot = Some(snap);
+                p.sync_workflow_now();
+                p.wake();
+                tx.instant();
+            }
+        })
+        .on_sub_mission_collapse(move |s: &mut S, node_id, tx| {
+            if let Some(p) = collapse_owner.get(s)
+                && let Some(snap) = p.detail.snapshot.take()
+            {
+                let closed = p.reader.workflow.collapse_sub_mission(&node_id, &snap);
+                p.detail.snapshot = Some(snap);
+                if closed {
+                    p.reader.clear_disclosures();
+                }
+                p.sync_workflow_now();
+                p.wake();
+                tx.instant();
+            }
+        })
+        .on_sub_mission_open(move |s: &mut S, node_id, tx| {
+            if let Some(p) = open_owner.get(s) {
+                let child = p
+                    .detail
+                    .snapshot
+                    .as_ref()
+                    .and_then(|snap| p.reader.workflow.child_mission_for_node(&node_id, snap));
+                if let Some(child_id) = child {
+                    p.select_mission(&child_id);
+                    p.reader.show_graph(true);
+                    p.sync_workflow_now();
+                    p.wake();
+                    tx.instant();
+                }
+            }
+        })
+        .build(
+            &panel.reader.workflow.graph,
+            &panel.reader.workflow.cached_scene,
+            canvas_viewport,
+        );
+
+    let split_owner = scoped.clone();
+    let fit_layout_owner = scoped.clone();
+    let shell = workflow_shell(
+        canvas,
+        drawer,
+        viewport,
+        panel.reader.workflow.split_ratio,
+        t("missions.workflow.split.divider"),
+        move |s: &mut S, ratio, tx| {
+            if let Some(p) = split_owner.get(s) {
+                p.reader.workflow.set_split_ratio(ratio);
+                p.wake();
+                tx.instant();
+            }
+        },
     )
-}
-
-struct Arranged {
-    places: Vec<NodePlace>,
-    links: Vec<(usize, usize)>,
-    /// Columns and rows used.
-    extent: [usize; 2],
-}
-
-/// Puts each task below everything it depends on, at most [`PER_ROW`] per row, and tasks without
-/// any link last. Dependencies on tasks that are not loaded are left out.
-fn arrange(tasks: &[Rc<Task>]) -> Arranged {
-    let count = tasks.len();
-    let index: HashMap<&str, usize> = tasks
-        .iter()
-        .enumerate()
-        .map(|(i, task)| (task.key.as_str(), i))
-        .collect();
-    let mut links = Vec::new();
-    let mut before = vec![Vec::new(); count];
-    let mut after = vec![Vec::new(); count];
-    for (to, task) in tasks.iter().enumerate() {
-        let mut seen = HashSet::from([to]);
-        for from in task
-            .blocked_by
-            .iter()
-            .filter_map(|key| index.get(key.as_str()).copied())
+    .on_layout_tx(move |s: &mut S, [_, _, w, h], tx| {
+        if w > 0.0
+            && h > 0.0
+            && let Some(p) = fit_layout_owner.get(s)
+            && p.reader.workflow.pending_fit
         {
-            if seen.insert(from) {
-                links.push((from, to));
-                before[to].push(from);
-                after[from].push(to);
-            }
+            p.reader.workflow.pending_fit = false;
+            p.reader.workflow.graph_mut().fit_graph(tx);
         }
-    }
+    });
 
-    // A cycle never reaches the queue: its tasks keep the depth known so far.
-    let mut depth = vec![0; count];
-    let mut waiting: Vec<usize> = before.iter().map(Vec::len).collect();
-    let mut ready: VecDeque<usize> = (0..count).filter(|&i| waiting[i] == 0).collect();
-    while let Some(from) = ready.pop_front() {
-        for &to in &after[from] {
-            depth[to] = depth[to].max(depth[from] + 1);
-            waiting[to] -= 1;
-            if waiting[to] == 0 {
-                ready.push_back(to);
-            }
-        }
-    }
-    let unlinked = depth.iter().max().map_or(0, |deepest| deepest + 1);
-    let mut layers = vec![Vec::new(); unlinked + 1];
-    for i in 0..count {
-        let alone = before[i].is_empty() && after[i].is_empty();
-        layers[if alone { unlinked } else { depth[i] }].push(i);
-    }
-
-    let columns = layers
-        .iter()
-        .map(|layer| layer.len().min(PER_ROW))
-        .max()
-        .unwrap_or(0);
-    let mut places = vec![[0.0, 0.0]; count];
-    let mut row = 0;
-    for mut layer in layers {
-        // Under the average of its dependencies, a node keeps its curves short.
-        layer.sort_by_cached_key(|&i| {
-            let sum: f32 = before[i].iter().map(|&from| places[from][0]).sum();
-            (sum / before[i].len().max(1) as f32 * 1000.0) as i64
-        });
-        for line in layer.chunks(PER_ROW) {
-            let start = (columns - line.len()) as f32 / 2.0;
-            for (column, &i) in line.iter().enumerate() {
-                places[i] = [start + column as f32, row as f32];
-            }
-            row += 1;
-        }
-    }
-    Arranged {
-        places,
-        links,
-        extent: [columns, row],
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-
-    fn tasks(plan: &[(&str, &[&str])]) -> Vec<Rc<Task>> {
-        plan.iter()
-            .enumerate()
-            .map(|(order, (key, needs))| {
-                Rc::new(
-                    serde_json::from_value(json!({
-                        "id": key, "key": key, "title": key, "role": "specialist",
-                        "status": "ready", "blockedBy": needs, "order": order,
-                        "createdAt": 1, "updatedAt": 1, "dependents": 0,
-                        "reportCount": 0, "outstandingExecution": false,
-                    }))
-                    .unwrap(),
-                )
-            })
-            .collect()
-    }
-
-    #[test]
-    fn a_task_sits_below_all_it_depends_on_and_unlinked_tasks_come_last() {
-        let plan = tasks(&[
-            ("alone", &[]),
-            ("review", &["fix", "find"]),
-            ("find", &[]),
-            ("fix", &["find", "find", "not-loaded"]),
-        ]);
-        let graph = arrange(&plan);
-        let rows: Vec<f32> = graph.places.iter().map(|place| place[1]).collect();
-        assert_eq!(rows, [3.0, 2.0, 0.0, 1.0]);
-        assert_eq!(graph.links, [(3, 1), (2, 1), (2, 3)]);
-        assert_eq!(graph.extent, [1, 4]);
-    }
-
-    #[test]
-    fn wide_plans_wrap_and_no_two_tasks_share_a_place() {
-        let keys: Vec<String> = (0..11).map(|i| format!("t{i}")).collect();
-        let plan: Vec<(&str, &[&str])> = keys.iter().map(|key| (key.as_str(), &[][..])).collect();
-        let graph = arrange(&tasks(&plan));
-        assert_eq!(graph.extent, [PER_ROW, 3]);
-        let taken: HashSet<_> = graph
-            .places
-            .iter()
-            .map(|[column, row]| (column.to_bits(), row.to_bits()))
-            .collect();
-        assert_eq!(taken.len(), 11);
-    }
-
-    #[test]
-    fn a_cycle_or_a_self_dependency_still_shows_every_task() {
-        let graph = arrange(&tasks(&[
-            ("a", &["b"]),
-            ("b", &["a"]),
-            ("c", &["c"]),
-            ("d", &["a"]),
-        ]));
-        assert_eq!(graph.places.len(), 4);
-        assert_eq!(graph.links, [(1, 0), (0, 1), (0, 3)]);
-    }
+    col().full_width().remaining().child(header).child(shell)
 }

@@ -268,7 +268,9 @@ pub(super) fn render_card<S: 'static>(
                     .min_w(0.0)
                     .center_y()
                     .gap(t.space(Space::Xs).px());
-                if let Some(expand_cb) = actions.on_sub_mission_expand.clone() {
+                if let Some(expand_cb) = actions.on_sub_mission_expand.clone()
+                    && !expand_label.is_empty()
+                {
                     let id = node.id.clone();
                     footer = footer.child(
                         Button::secondary(expand_label)
