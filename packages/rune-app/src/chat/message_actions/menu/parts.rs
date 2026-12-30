@@ -25,6 +25,7 @@ pub(in crate::chat) struct PartActions<'a> {
     key: &'a str,
     overflow: bool,
     touch_only: bool,
+    busy: Option<&'static str>,
     single_copy: Option<El>,
     buttons: Vec<El>,
     items: Vec<Rc<Item<State>>>,
@@ -36,6 +37,7 @@ impl<'a> PartActions<'a> {
             key,
             overflow: tools::reveal_header_actions_global(s, touch),
             touch_only: touch || touch_actions(s),
+            busy: None,
             single_copy: None,
             buttons: Vec::new(),
             items: Vec::new(),
@@ -159,6 +161,9 @@ impl<'a> PartActions<'a> {
         } else {
             key.clone()
         };
+        if deleting {
+            self.busy = Some("messagePart.actions.deleting");
+        }
         let label = t(if deleting {
             "messagePart.actions.deleting"
         } else {
@@ -188,7 +193,7 @@ impl<'a> PartActions<'a> {
         }
         let target = Target::Part(self.key.to_owned());
         let menu = menu_model(s, target.clone(), self.items);
-        let (trigger, surface) = parts(s, (menu, None));
+        let (trigger, surface) = parts(s, (menu, self.busy), self.touch_only);
         let Some(surface) = surface else {
             return vec![trigger];
         };

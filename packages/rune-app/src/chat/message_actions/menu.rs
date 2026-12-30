@@ -463,10 +463,14 @@ fn menu_model(s: &State, target: Target, items: Vec<Rc<Item<State>>>) -> Rc<Menu
     Rc::new(menu)
 }
 
-fn parts(s: &State, (menu, busy): (Rc<Menu<State>>, Option<&str>)) -> (El, Option<El>) {
+fn parts(
+    s: &State,
+    (menu, busy): (Rc<Menu<State>>, Option<&str>),
+    touch: bool,
+) -> (El, Option<El>) {
     let trigger = match busy {
         Some(running) => transcript::busy_menu_trigger(&menu.label, t(running)),
-        None if touch_actions(s) => MenuTrigger::toolbar(&menu.label, true),
+        None if touch => MenuTrigger::toolbar(&menu.label, true),
         None => MenuTrigger::compact(&menu.label),
     };
     action_menu::view(
@@ -505,7 +509,7 @@ pub(in crate::chat) fn queued_actions(s: &State, item: &QueuedPrompt) -> Vec<El>
     let entries = queued_entries(s, item);
     if queue_is_narrow(s) || queued_actions_open(s, &item.id) {
         if let Some(menu) = controls(s, Target::Queued(item.id.clone()), entries) {
-            return vec![parts(s, menu).0];
+            return vec![parts(s, menu, touch_actions(s)).0];
         }
         return Vec::new();
     }
@@ -544,7 +548,7 @@ pub(in crate::chat) fn actions_with_id(s: &State, message: &Message, scope_id: &
             },
             entries_with_id(s, message, scope_id),
         ) {
-            return vec![parts(s, menu).0];
+            return vec![parts(s, menu, touch_actions(s)).0];
         }
         return entries_with_id(s, message, scope_id)
             .into_iter()
@@ -565,7 +569,7 @@ pub(in crate::chat) fn overlays(s: &State, layers: &mut Vec<El>) {
     if let Some(target) = &owner.open_menu
         && let Some(entries) = open_entries(s, target)
         && let Some(menu) = controls(s, target.clone(), entries)
-        && let Some(popup) = parts(s, menu).1
+        && let Some(popup) = parts(s, menu, touch_actions(s)).1
     {
         layers.push(popup);
     }
