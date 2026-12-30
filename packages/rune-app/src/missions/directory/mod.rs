@@ -520,9 +520,9 @@ impl Panel {
 
     pub(super) fn shown_rows(&self) -> impl Iterator<Item = &Summary> {
         let filter = self.filter.text.trim().to_lowercase();
-        self.summaries
-            .iter()
-            .filter(move |row| filter.is_empty() || title(row).to_lowercase().contains(&filter))
+        self.summaries.iter().filter(move |row| {
+            filter.is_empty() || codenomad_client::contains_lowercased(title(row), &filter)
+        })
     }
 
     pub(super) fn visible_mission_tree(&self) -> Vec<VisibleMissionRow<'_>> {

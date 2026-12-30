@@ -607,8 +607,8 @@ fn matching(items: &[Item], text: &str, out: &mut Vec<Item>) {
         items
             .iter()
             .filter(|item| {
-                item.label().to_lowercase().contains(&query)
-                    || item.description().to_lowercase().contains(&query)
+                codenomad_client::contains_lowercased(item.label(), &query)
+                    || codenomad_client::contains_lowercased(item.description(), &query)
             })
             .cloned(),
     );

@@ -160,14 +160,22 @@ fn exact_literal_match(path: &str, raw_query: &str) -> bool {
     if query.is_empty() {
         return false;
     }
-    let query_lower = query.to_lowercase();
     let basename = path.rsplit('/').next().unwrap_or(path);
-    path.to_lowercase() == query_lower || basename.to_lowercase() == query_lower
+    codenomad_client::eq_lowercase(path, query) || codenomad_client::eq_lowercase(basename, query)
 }
 
 fn substring_match(path: &str, raw_query: &str) -> bool {
     let query = normalized_query(raw_query);
-    !query.is_empty() && path.to_lowercase().contains(&query.to_lowercase())
+    if query.is_empty() {
+        return false;
+    }
+    if path.is_ascii() && query.is_ascii() {
+        path.as_bytes()
+            .windows(query.len())
+            .any(|w| w.eq_ignore_ascii_case(query.as_bytes()))
+    } else {
+        path.to_lowercase().contains(&query.to_lowercase())
+    }
 }
 
 #[cfg(test)]

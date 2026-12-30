@@ -315,7 +315,7 @@ fn collect_filter_candidates(
         // OpenCode's title search does not fold accents: its silence says nothing about a title
         // that folding changes.
         let listed = !local_id_only || exempt_untitled || folded != display.to_lowercase();
-        (listed && folded.contains(filter)) || id.to_lowercase().contains(filter)
+        (listed && folded.contains(filter)) || codenomad_client::contains_lowercased(&id, filter)
     };
     if archive_ok
         && worktree_ok

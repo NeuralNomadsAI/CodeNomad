@@ -191,9 +191,9 @@ fn filtered_agents(s: &State, agent: &crate::agent::Ui, query: &str) -> Vec<Sele
     }
     all.into_iter()
         .filter(|item| {
-            item.id.to_lowercase().contains(&q)
-                || item.name.to_lowercase().contains(&q)
-                || item.description.to_lowercase().contains(&q)
+            codenomad_client::contains_lowercased(&item.id, &q)
+                || codenomad_client::contains_lowercased(&item.name, &q)
+                || codenomad_client::contains_lowercased(&item.description, &q)
         })
         .collect()
 }

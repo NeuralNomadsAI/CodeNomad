@@ -137,7 +137,7 @@ impl AgentChoices<'_> {
         if let FieldChoice::Value(saved) = self.current
             && self.catalog_loaded
             && !self.agents.iter().any(|a| &a.id == saved)
-            && (q.is_empty() || saved.to_lowercase().contains(&q))
+            && (q.is_empty() || codenomad_client::contains_lowercased(saved, &q))
         {
             out.push(AgentOption {
                 row_key: format!("agent-unavailable-{saved}"),
@@ -152,9 +152,9 @@ impl AgentChoices<'_> {
         for agent in self.agents {
             let name = agent_display_name(agent);
             if !q.is_empty()
-                && !agent.id.to_lowercase().contains(&q)
-                && !name.to_lowercase().contains(&q)
-                && !agent.description.to_lowercase().contains(&q)
+                && !codenomad_client::contains_lowercased(&agent.id, &q)
+                && !codenomad_client::contains_lowercased(&name, &q)
+                && !codenomad_client::contains_lowercased(&agent.description, &q)
             {
                 continue;
             }

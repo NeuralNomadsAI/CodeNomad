@@ -110,6 +110,25 @@ pub fn eq_lowercase(a: &str, b: &str) -> bool {
     }
 }
 
+/// Returns whether `haystack.to_lowercase().contains(needle_lower)`,
+/// without heap allocation when both inputs are ASCII.
+pub fn contains_lowercased(haystack: &str, needle_lower: &str) -> bool {
+    if needle_lower.is_empty() {
+        return true;
+    }
+    if haystack.is_ascii() && needle_lower.is_ascii() {
+        let needle = needle_lower.as_bytes();
+        haystack.as_bytes().windows(needle.len()).any(|window| {
+            window
+                .iter()
+                .zip(needle)
+                .all(|(&h, &n)| h.to_ascii_lowercase() == n)
+        })
+    } else {
+        haystack.to_lowercase().contains(needle_lower)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Message {
     pub id: String,
@@ -206,7 +225,7 @@ mod utf16_tests {
 
 #[cfg(test)]
 mod case_tests {
-    use super::{cmp_lowercase, eq_lowercase};
+    use super::{cmp_lowercase, contains_lowercased, eq_lowercase};
 
     #[test]
     fn matches_std_to_lowercase_order_and_equality() {
@@ -219,6 +238,8 @@ mod case_tests {
             "ab",
             "a_b",
             "A-B",
+            "k",
+            "\u{212a}",
             "Éclair",
             "éclair",
             "ΟΔΥΣΣΕΥΣ",
@@ -238,6 +259,11 @@ mod case_tests {
                     eq_lowercase(a, b),
                     a.to_lowercase() == b.to_lowercase(),
                     "eq a={a:?} b={b:?}"
+                );
+                assert_eq!(
+                    contains_lowercased(a, b),
+                    a.to_lowercase().contains(b),
+                    "contains a={a:?} b={b:?}"
                 );
             }
         }
