@@ -282,6 +282,17 @@ pub(crate) async fn capture_directory_with_refresh(
     Err(super::linked::native_error())
 }
 
+async fn has_warm_git_root(app: &App, workspace: &Workspace) -> bool {
+    if !super::exact_root_cache::has_override_env()
+        && let Some(super::inventory::HttpSnapshot::Git(cat)) = super::inventory::warm_http_snapshot(app, workspace)
+    {
+        let opened = workspace.path.clone();
+        super::inventory::inventory_read(move || cat.root_live_for(&opened)).await.unwrap_or(false)
+    } else {
+        false
+    }
+}
+
 async fn capture_directory_in(
     app: &App,
     workspace: &Workspace,
@@ -297,18 +308,8 @@ async fn capture_directory_in(
     if physical == workspace.path {
         return Ok(Some(DirectoryProof { external, ..DirectoryProof::root_direct() }));
     }
-    if !external {
-        let warm_git_root = if !super::exact_root_cache::has_override_env()
-            && let Some(super::inventory::HttpSnapshot::Git(cat)) = super::inventory::warm_http_snapshot(app, workspace)
-        {
-            let opened = workspace.path.clone();
-            super::inventory::inventory_read(move || cat.root_live_for(&opened)).await.unwrap_or(false)
-        } else {
-            false
-        };
-        if !warm_git_root && super::root_only(workspace).await? == Some(true) {
-            return Ok(Some(DirectoryProof { external, ..DirectoryProof::root_direct() }));
-        }
+    if !external && !has_warm_git_root(app, workspace).await && super::root_only(workspace).await? == Some(true) {
+        return Ok(Some(DirectoryProof { external, ..DirectoryProof::root_direct() }));
     }
     if external && !shares_common_directory(&workspace.path, physical).await.map_err(|_| native_error())? {
         return Ok(None);
@@ -497,7 +498,9 @@ impl HistoryInventory {
         workspace: &Workspace,
         endpoint: &std::sync::Arc<crate::opencode_wire::Endpoint>,
     ) -> Option<Self> {
-        if let Some(allow_subfolders) = crate::diagnostics::suppress(super::root_only(workspace)).await.ok()? {
+        if !has_warm_git_root(app, workspace).await
+            && let Some(allow_subfolders) = crate::diagnostics::suppress(super::root_only(workspace)).await.ok()?
+        {
             return Some(Self { catalogue: None, allow_subfolders });
         }
         Some(Self {

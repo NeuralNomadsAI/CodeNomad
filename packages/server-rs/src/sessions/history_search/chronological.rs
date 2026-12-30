@@ -96,7 +96,7 @@ pub(super) async fn query(scope: &Scope<'_>, mut input: Value, token: Option<&st
     let location = if source.is_some() {
         None
     } else {
-        match scope.verify_native_location(directory).await {
+        match scope.verify_native_location(&owned).await {
             Ok(location) => location,
             Err(Some(err)) => return Err(err),
             Err(None) => return Ok(blocked()),

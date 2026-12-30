@@ -713,8 +713,13 @@ pub(super) fn read(
 
     let mut gathered = Gathered::default();
     let from = continued.as_ref().map_or(through, |held| held.before);
-    let before = gathered.scan(&range, &mut reader, &mut ownership, from, started)?;
-    let has_older = older_remains(&range, &reader, &mut ownership, before, started)?;
+    let (before, has_older) = if scope.has_messages(conn, cancelled)? {
+        let before = gathered.scan(&range, &mut reader, &mut ownership, from, started)?;
+        let has_older = older_remains(&range, &reader, &mut ownership, before, started)?;
+        (before, has_older)
+    } else {
+        (0, false)
+    };
 
     // Ownership reads are not counted against the judge's time.
     let validating = Instant::now();
@@ -771,3 +776,6 @@ fn page(
         "caps": caps, "exclusions": excluded, "hits": hits, "sessions": listed,
         "examinedBefore": examined, "cursor": cursor})
 }
+
+#[cfg(test)]
+mod tests;
