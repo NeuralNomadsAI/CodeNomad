@@ -381,6 +381,7 @@ impl Policy {
                 "PhysicalKey",
                 "PhysicalKeyCode",
                 "Shortcut",
+                "keyboard_layout_generation",
                 "Mods",
                 "TouchPhase",
                 "edit",
