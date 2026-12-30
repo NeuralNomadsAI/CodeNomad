@@ -116,9 +116,6 @@ impl<'de> Visitor<'de> for InlinePartKindVisitor {
             _ => InlinePartKind::Other,
         })
     }
-    fn visit_string<E>(self, v: String) -> Result<Self::Value, E> {
-        self.visit_str(&v)
-    }
     ignore_non_string_variants!(InlinePartKind::Other);
 }
 
