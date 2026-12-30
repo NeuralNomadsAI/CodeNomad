@@ -347,7 +347,7 @@ fn missions_take_turns_in_one_conversation() {
         session: Some("ses_1".into()),
         ..Default::default()
     };
-    let mut launch = |store: &mut Store, at: i64| {
+    let launch = |store: &mut Store, at: i64| {
         let mission = store.create(&new, at).unwrap().id;
         let pass = store
             .open_pass(&mission, &manual(), at)

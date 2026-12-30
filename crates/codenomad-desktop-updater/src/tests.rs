@@ -754,10 +754,6 @@ fn relaunch_env_propagates_to_macos_open_args_windows_command_and_rejects_bad_ke
         ),
         (OsString::from("CODENOMAD_PROFILE"), OsString::from("work")),
     ];
-    let remove = vec![
-        OsString::from("RUNE_RESTORE_PROFILE"),
-        OsString::from("RUNE_AUTOMATION_PROFILE"),
-    ];
 
     let open_args =
         super::stage::build_macos_open_args(Path::new("/Applications/CodeNomad.app"), &env);
@@ -775,6 +771,10 @@ fn relaunch_env_propagates_to_macos_open_args_windows_command_and_rejects_bad_ke
 
     #[cfg(target_os = "windows")]
     {
+        let remove = vec![
+            OsString::from("RUNE_RESTORE_PROFILE"),
+            OsString::from("RUNE_AUTOMATION_PROFILE"),
+        ];
         let cmd = super::stage::build_windows_installer_command(
             Path::new(r"C:\Temp\stage\setup.exe"),
             Path::new(r"C:\Temp\stage"),
