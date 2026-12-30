@@ -30,7 +30,9 @@ pub use merge::{merge_page, merge_page_if_needed, merge_page_needed};
 pub use reasoning::{Reasoning, ReasoningEvent, apply_window as apply_reasoning};
 use size::resident_json;
 pub use size::{attachment_bytes, bytes};
-pub(crate) use size::{json_bytes, media_bytes, part_bytes, reasoning_bytes, tool_text_bytes};
+pub(crate) use size::{json_bytes, part_bytes, reasoning_bytes};
+#[cfg(test)]
+pub(crate) use size::{media_bytes, tool_text_bytes};
 pub use subagent::SubagentReport;
 pub(crate) use subagent::decode as decode_subagent_report;
 #[cfg(all(test, not(target_arch = "wasm32")))]
