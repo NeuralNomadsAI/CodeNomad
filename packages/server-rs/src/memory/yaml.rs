@@ -23,23 +23,60 @@ fn from16(v: &[u16]) -> String {
 
 /// Core-schema tags that would resolve a plain scalar to a non-string.
 pub fn resolves_non_string(s: &str) -> bool {
-    use std::sync::LazyLock;
-    static TAGS: LazyLock<Vec<regex::Regex>> = LazyLock::new(|| {
-        [
-            r"^(?:~|[Nn]ull|NULL)?$",
-            r"^(?:[Tt]rue|TRUE|[Ff]alse|FALSE)$",
-            r"^0o[0-7]+$",
-            r"^[-+]?[0-9]+$",
-            r"^0x[0-9a-fA-F]+$",
-            r"^(?:[-+]?\.(?:inf|Inf|INF)|\.nan|\.NaN|\.NAN)$",
-            r"^[-+]?(?:\.[0-9]+|[0-9]+(?:\.[0-9]*)?)[eE][-+]?[0-9]+$",
-            r"^[-+]?(?:\.[0-9]+|[0-9]+\.[0-9]*)$",
-        ]
-        .iter()
-        .map(|p| regex::Regex::new(p).unwrap())
-        .collect()
-    });
-    TAGS.iter().any(|t| t.is_match(s))
+    if matches!(
+        s,
+        "" | "~"
+            | "null"
+            | "Null"
+            | "NULL"
+            | "true"
+            | "True"
+            | "TRUE"
+            | "false"
+            | "False"
+            | "FALSE"
+            | ".nan"
+            | ".NaN"
+            | ".NAN"
+    ) {
+        return true;
+    }
+    let b = s.as_bytes();
+    if !matches!(b[0], b'0'..=b'9' | b'+' | b'-' | b'.') {
+        return false;
+    }
+    if let Some(oct) = s.strip_prefix("0o") {
+        return !oct.is_empty() && oct.bytes().all(|c| (b'0'..=b'7').contains(&c));
+    }
+    if let Some(hex) = s.strip_prefix("0x") {
+        return !hex.is_empty() && hex.bytes().all(|c| c.is_ascii_hexdigit());
+    }
+    let body = s.strip_prefix(['+', '-']).unwrap_or(s);
+    if matches!(body, ".inf" | ".Inf" | ".INF") {
+        return true;
+    }
+    let (mantissa, exp) = match body.find(['e', 'E']) {
+        Some(at) => (&body[..at], Some(&body[at + 1..])),
+        None => (body, None),
+    };
+    let valid_mantissa = match mantissa.split_once('.') {
+        None => !mantissa.is_empty() && mantissa.bytes().all(|c| c.is_ascii_digit()),
+        Some((int_part, frac_part)) => {
+            int_part.bytes().all(|c| c.is_ascii_digit())
+                && frac_part.bytes().all(|c| c.is_ascii_digit())
+                && (!int_part.is_empty() || !frac_part.is_empty())
+        }
+    };
+    if !valid_mantissa {
+        return false;
+    }
+    match exp {
+        None => true,
+        Some(e) => {
+            let digits = e.strip_prefix(['+', '-']).unwrap_or(e);
+            !digits.is_empty() && digits.bytes().all(|c| c.is_ascii_digit())
+        }
+    }
 }
 
 /// `foldFlowLines(text, indent, mode, { indentAtStart, lineWidth: 80, minContentWidth: 20 })`.
@@ -184,7 +221,15 @@ fn double_quoted(value: &str, indent_at_start: usize) -> Vec<u16> {
 }
 
 fn single_quoted(value: &str, indent_at_start: usize) -> Vec<u16> {
-    let quoted = format!("'{}'", value.replace('\'', "''"));
+    let mut quoted = String::with_capacity(value.len() + 2);
+    quoted.push('\'');
+    for (i, part) in value.split('\'').enumerate() {
+        if i > 0 {
+            quoted.push_str("''");
+        }
+        quoted.push_str(part);
+    }
+    quoted.push('\'');
     fold(&utf16(&quoted), "  ", false, indent_at_start)
 }
 
@@ -193,27 +238,67 @@ fn quoted_string(value: &str, indent_at_start: usize) -> Vec<u16> {
     if double && !single { single_quoted(value, indent_at_start) } else { double_quoted(value, indent_at_start) }
 }
 
-/// `stringifyString` for a single-line value of a root mapping pair.
-fn scalar(value: &str, indent_at_start: usize) -> Vec<u16> {
-    use std::sync::LazyLock;
-    static FORCE_DOUBLE: LazyLock<regex::Regex> =
-        LazyLock::new(|| regex::Regex::new(r"[\x00-\x08\x0b-\x1f\x7f-\x{9f}]").unwrap());
-    static NOT_PLAIN: LazyLock<regex::Regex> = LazyLock::new(|| {
-        regex::Regex::new(r#"^[\n\t ,\[\]{}#&*!|>'"%@`]|^[?-]$|^[?-][ \t]|[\n:][ \t]|[ \t]\n|[\n\t ]#|[\n\t :]$"#)
-            .unwrap()
-    });
-    if FORCE_DOUBLE.is_match(value) {
-        return double_quoted(value, indent_at_start);
+fn force_double(value: &str) -> bool {
+    if value.is_ascii() {
+        value.bytes().any(|b| matches!(b, 0x00..=0x08 | 0x0b..=0x1f | 0x7f))
+    } else {
+        value.chars().any(|c| matches!(c, '\x00'..='\x08' | '\x0b'..='\x1f' | '\x7f'..='\u{9f}'))
     }
-    if NOT_PLAIN.is_match(value) || resolves_non_string(value) {
-        return quoted_string(value, indent_at_start);
-    }
-    fold(&utf16(value), "  ", false, indent_at_start)
 }
 
-/// `stringify(header)` with zod's output key order.
-pub fn encode_header(e: &Entry) -> String {
-    let mut out = String::new();
+fn not_plain(value: &str) -> bool {
+    let b = value.as_bytes();
+    let Some(&first) = b.first() else { return false };
+    if matches!(
+        first,
+        b'\n'
+            | b'\t'
+            | b' '
+            | b','
+            | b'['
+            | b']'
+            | b'{'
+            | b'}'
+            | b'#'
+            | b'&'
+            | b'*'
+            | b'!'
+            | b'|'
+            | b'>'
+            | b'\''
+            | b'"'
+            | b'%'
+            | b'@'
+            | b'`'
+    ) {
+        return true;
+    }
+    if matches!(first, b'?' | b'-') && (b.len() == 1 || matches!(b[1], b' ' | b'\t')) {
+        return true;
+    }
+    if matches!(b[b.len() - 1], b'\n' | b'\t' | b' ' | b':') {
+        return true;
+    }
+    b.windows(2)
+        .any(|w| matches!(w, [b'\n' | b':', b' ' | b'\t'] | [b' ' | b'\t', b'\n'] | [b'\n' | b'\t' | b' ', b'#']))
+}
+
+/// `stringifyString` for a single-line value of a root mapping pair.
+fn scalar_str<'a>(value: &'a str, indent_at_start: usize) -> std::borrow::Cow<'a, str> {
+    if force_double(value) {
+        return std::borrow::Cow::Owned(from16(&double_quoted(value, indent_at_start)));
+    }
+    if not_plain(value) || resolves_non_string(value) {
+        return std::borrow::Cow::Owned(from16(&quoted_string(value, indent_at_start)));
+    }
+    let utf16_len = if value.is_ascii() { value.len() } else { value.encode_utf16().count() };
+    if utf16_len <= 1 + LINE_WIDTH - 2 {
+        return std::borrow::Cow::Borrowed(value);
+    }
+    std::borrow::Cow::Owned(from16(&fold(&utf16(value), "  ", false, indent_at_start)))
+}
+
+fn write_header(out: &mut String, e: &Entry) {
     for (key, value) in [
         ("title", &e.title),
         ("type", &e.kind),
@@ -224,13 +309,21 @@ pub fn encode_header(e: &Entry) -> String {
     ] {
         out.push_str(key);
         out.push(':');
-        let rendered = from16(&scalar(value, key.len() + 2));
+        let rendered = scalar_str(value, key.len() + 2);
         if !rendered.is_empty() && !rendered.starts_with('\n') {
             out.push(' ');
         }
         out.push_str(&rendered);
         out.push('\n');
     }
+}
+
+/// `stringify(header)` with zod's output key order.
+pub fn encode_header(e: &Entry) -> String {
+    let mut out = String::with_capacity(
+        e.title.len() + e.kind.len() + e.id.len() + e.created_at.len() + e.updated_at.len() + e.session_id.len() + 64,
+    );
+    write_header(&mut out, e);
     out
 }
 
@@ -241,13 +334,10 @@ fn malformed() -> MemoryError {
 /// One logical value: the first line's text after `key:` plus its continuation lines.
 fn decode_value(first: &str, rest: &[&str]) -> Result<String> {
     let first = first.trim_start_matches([' ', '\t']);
-    let mut lines: Vec<&str> = vec![first];
-    lines.extend(rest.iter().map(|l| l.trim_start_matches([' ', '\t'])));
-    let joined_head = first.chars().next();
-    match joined_head {
-        Some('"') => double_value(&lines),
-        Some('\'') => single_value(&lines),
-        _ => plain_value(&lines),
+    match first.chars().next() {
+        Some('"') => double_value(first, rest),
+        Some('\'') => single_value(first, rest),
+        _ => plain_value(first, rest),
     }
 }
 
@@ -256,50 +346,89 @@ fn trailing_ok(tail: &str) -> bool {
     t.is_empty() || (tail.starts_with([' ', '\t']) && t.trim_start_matches([' ', '\t']).starts_with('#'))
 }
 
-fn plain_value(lines: &[&str]) -> Result<String> {
-    let mut parts: Vec<String> = Vec::new();
-    for (index, raw) in lines.iter().enumerate() {
-        // ` #` starts a comment; it ends the scalar and no continuation may follow.
-        let mut text = raw.to_string();
-        let mut commented = false;
-        if let Some(pos) = find_comment(&text) {
-            text.truncate(pos);
-            commented = true;
-        }
-        let text = text.trim_end_matches([' ', '\t']).to_owned();
-        if index == 0 && text.is_empty() && !commented && lines.len() == 1 {
+fn plain_line(raw: &str, index: usize, total: usize) -> Result<(&str, bool)> {
+    // ` #` starts a comment; it ends the scalar and no continuation may follow.
+    let mut text = raw;
+    let mut commented = false;
+    if let Some(pos) = find_comment(text) {
+        text = &text[..pos];
+        commented = true;
+    }
+    let text = text.trim_end_matches([' ', '\t']);
+    if index == 0 && text.is_empty() && !commented && total == 1 {
+        return Err(malformed());
+    }
+    let first = text.chars().next();
+    if index == 0 && first.is_some_and(|c| ",[]{}#&*!|>'\"%@`".contains(c)) {
+        return Err(malformed());
+    }
+    if (index == 0 && (text == "-" || text == "?" || text.starts_with("- ") || text.starts_with("? ")))
+        || (text.contains(": ") || text.ends_with(':') || text.contains(":\t"))
+        || index > 0 && text.starts_with('#')
+    {
+        return Err(malformed());
+    }
+    if commented && index + 1 < total {
+        return Err(malformed());
+    }
+    if text.is_empty() && index > 0 {
+        return Err(malformed());
+    }
+    Ok((text, commented))
+}
+
+fn plain_value(first: &str, rest: &[&str]) -> Result<String> {
+    let total = 1 + rest.len();
+    if rest.is_empty() {
+        let (text, _) = plain_line(first, 0, total)?;
+        if text.is_empty() || resolves_non_string(text) {
             return Err(malformed());
         }
-        let first = text.chars().next();
-        if index == 0 && first.is_some_and(|c| ",[]{}#&*!|>'\"%@`".contains(c)) {
-            return Err(malformed());
-        }
-        if (index == 0 && (text == "-" || text == "?" || text.starts_with("- ") || text.starts_with("? ")))
-            || (text.contains(": ") || text.ends_with(':') || text.contains(":\t"))
-            || index > 0 && text.starts_with('#')
-        {
-            return Err(malformed());
-        }
+        return Ok(text.to_owned());
+    }
+    let mut out = String::new();
+    for (index, raw) in std::iter::once(first).chain(rest.iter().map(|l| l.trim_start_matches([' ', '\t']))).enumerate()
+    {
+        let (text, _) = plain_line(raw, index, total)?;
         if !text.is_empty() {
-            parts.push(text);
-        } else if index > 0 {
-            return Err(malformed());
-        }
-        if commented && index + 1 < lines.len() {
-            return Err(malformed());
+            if !out.is_empty() {
+                out.push(' ');
+            }
+            out.push_str(text);
         }
     }
-    let value = parts.join(" ");
-    if value.is_empty() || resolves_non_string(&value) { Err(malformed()) } else { Ok(value) }
+    if out.is_empty() || resolves_non_string(&out) { Err(malformed()) } else { Ok(out) }
 }
 
 fn find_comment(text: &str) -> Option<usize> {
     let bytes = text.as_bytes();
-    (1..bytes.len()).find(|&i| bytes[i] == b'#' && matches!(bytes[i - 1], b' ' | b'\t'))
+    let mut from = 1;
+    while from < bytes.len() {
+        let pos = from + memchr::memchr(b'#', &bytes[from..])?;
+        if matches!(bytes[pos - 1], b' ' | b'\t') {
+            return Some(pos);
+        }
+        from = pos + 1;
+    }
+    None
 }
 
-fn single_value(lines: &[&str]) -> Result<String> {
-    let joined = lines.join("\n");
+fn join_lines<'a>(first: &'a str, rest: &[&str]) -> std::borrow::Cow<'a, str> {
+    if rest.is_empty() {
+        return std::borrow::Cow::Borrowed(first);
+    }
+    let trimmed_len: usize = rest.iter().map(|l| l.trim_start_matches([' ', '\t']).len() + 1).sum();
+    let mut joined = String::with_capacity(first.len() + trimmed_len);
+    joined.push_str(first);
+    for line in rest {
+        joined.push('\n');
+        joined.push_str(line.trim_start_matches([' ', '\t']));
+    }
+    std::borrow::Cow::Owned(joined)
+}
+
+fn single_value(first: &str, rest: &[&str]) -> Result<String> {
+    let joined = join_lines(first, rest);
     let body = &joined[1..];
     let mut out = String::new();
     let mut chars = body.char_indices().peekable();
@@ -327,8 +456,8 @@ fn single_value(lines: &[&str]) -> Result<String> {
     Ok(out)
 }
 
-fn double_value(lines: &[&str]) -> Result<String> {
-    let joined = lines.join("\n");
+fn double_value(first: &str, rest: &[&str]) -> Result<String> {
+    let joined = join_lines(first, rest);
     let body: Vec<char> = joined[1..].chars().collect();
     let mut out = String::new();
     let mut i = 0;
@@ -405,7 +534,7 @@ pub fn decode_header(text: &str) -> Result<Vec<(String, String)>> {
     if lines.iter().any(|l| l.contains('\r')) {
         return Err(malformed());
     }
-    let mut pairs: Vec<(String, String)> = Vec::new();
+    let mut pairs: Vec<(String, String)> = Vec::with_capacity(6);
     let mut index = 0;
     while index < lines.len() {
         let line = lines[index];
@@ -469,20 +598,30 @@ pub fn decode_entry(file: &str) -> Result<Entry> {
         search = found + 1;
     };
     let pairs = decode_header(header)?;
-    let mut keys: Vec<&str> = pairs.iter().map(|(k, _)| k.as_str()).collect();
-    keys.sort_unstable();
-    if keys != ["createdAt", "id", "sessionId", "title", "type", "updatedAt"] {
-        return Err(invalid());
+    let (mut id, mut title, mut kind, mut created_at, mut updated_at, mut session_id) =
+        (None, None, None, None, None, None);
+    for (key, value) in pairs {
+        let slot = match key.as_str() {
+            "id" => &mut id,
+            "title" => &mut title,
+            "type" => &mut kind,
+            "createdAt" => &mut created_at,
+            "updatedAt" => &mut updated_at,
+            "sessionId" => &mut session_id,
+            _ => return Err(invalid()),
+        };
+        if slot.replace(value).is_some() {
+            return Err(invalid());
+        }
     }
-    let get = |k: &str| pairs.iter().find(|(key, _)| key == k).map(|(_, v)| v.clone()).unwrap_or_default();
     let entry = Entry {
-        id: get("id"),
-        title: get("title"),
-        kind: get("type"),
+        id: id.ok_or_else(invalid)?,
+        title: title.ok_or_else(invalid)?,
+        kind: kind.ok_or_else(invalid)?,
         text: body.to_owned(),
-        created_at: get("createdAt"),
-        updated_at: get("updatedAt"),
-        session_id: get("sessionId"),
+        created_at: created_at.ok_or_else(invalid)?,
+        updated_at: updated_at.ok_or_else(invalid)?,
+        session_id: session_id.ok_or_else(invalid)?,
     };
     super::model::validate(&entry, Code::Malformed).map_err(|_| invalid())?;
     Ok(entry)
@@ -491,5 +630,19 @@ pub fn decode_entry(file: &str) -> Result<Entry> {
 /// `encodeMemoryEntry`.
 pub fn encode_entry(e: &Entry) -> Result<String> {
     super::model::validate(e, Code::Invalid)?;
-    Ok(format!("---\n{}---\n{}", encode_header(e), e.text))
+    let mut out = String::with_capacity(
+        e.title.len()
+            + e.kind.len()
+            + e.id.len()
+            + e.created_at.len()
+            + e.updated_at.len()
+            + e.session_id.len()
+            + e.text.len()
+            + 72,
+    );
+    out.push_str("---\n");
+    write_header(&mut out, e);
+    out.push_str("---\n");
+    out.push_str(&e.text);
+    Ok(out)
 }
