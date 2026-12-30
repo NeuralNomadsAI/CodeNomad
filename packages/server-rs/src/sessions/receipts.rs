@@ -11,7 +11,6 @@ use axum::{
     response::{IntoResponse, Response},
 };
 pub(crate) use recovery::Recovery;
-use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::{
     Value, json,
@@ -22,7 +21,6 @@ use std::{
     fs,
     io::{self, Read},
     path::{Path as FsPath, PathBuf},
-    sync::LazyLock,
 };
 
 use crate::{
@@ -107,12 +105,39 @@ async fn scope(app: &App, endpoint: &Endpoint, budget: &ProofReadBudget) -> Resu
 fn dir(app: &App, scope: &str, session: &str) -> PathBuf {
     app.data.join("permission-receipts").join(scope).join(hash(session))
 }
-static RECORD_FILE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[a-f0-9]{64}\.json$").unwrap());
+fn is_record_file(name: &str) -> bool {
+    name.strip_suffix(".json")
+        .is_some_and(|stem| stem.len() == 64 && stem.bytes().all(|b| matches!(b, b'a'..=b'f' | b'0'..=b'9')))
+}
+fn utf16_len(s: &str) -> usize {
+    if s.is_ascii() { s.len() } else { s.encode_utf16().count() }
+}
 fn id(value: &Value) -> Option<&str> {
-    value.as_str().filter(|v| !v.is_empty() && v.encode_utf16().count() <= 512)
+    value.as_str().filter(|v| !v.is_empty() && utf16_len(v) <= 512)
 }
 fn text(value: &Value) -> Option<String> {
-    value.as_str().map(|v| String::from_utf16_lossy(&v.encode_utf16().take(4096).collect::<Vec<_>>()))
+    let v = value.as_str()?;
+    if v.len() <= 4096 {
+        return Some(v.to_owned());
+    }
+    if v.is_ascii() {
+        return Some(v[..4096].to_owned());
+    }
+    let mut units = 0;
+    for (idx, ch) in v.char_indices() {
+        let next = units + ch.len_utf16();
+        if next > 4096 {
+            let mut out = String::with_capacity(idx + '\u{FFFD}'.len_utf8());
+            out.push_str(&v[..idx]);
+            out.push('\u{FFFD}');
+            return Some(out);
+        }
+        if next == 4096 {
+            return Some(v[..idx + ch.len_utf8()].to_owned());
+        }
+        units = next;
+    }
+    Some(v.to_owned())
 }
 fn snapshot(value: &Value) -> Option<Snapshot> {
     let source = &value["source"];
@@ -137,10 +162,8 @@ fn read(file: &FsPath) -> Result<Option<Record>, Error> {
     const MAX: u64 = 4 << 20;
     match fs::File::open(file) {
         Ok(file) => {
-            if !file.metadata().is_ok_and(|m| m.is_file() && m.len() <= MAX) {
-                return Err(failed());
-            }
-            let mut bytes = Vec::new();
+            let meta = file.metadata().ok().filter(|m| m.is_file() && m.len() <= MAX).ok_or_else(failed)?;
+            let mut bytes = Vec::with_capacity(meta.len() as usize);
             file.take(MAX + 1).read_to_end(&mut bytes).map_err(|_| failed())?;
             if bytes.len() as u64 > MAX {
                 return Err(failed());
@@ -537,7 +560,7 @@ fn scan_receipts_page(
         Ok(read) => read
             .filter_map(Result::ok)
             .filter_map(|e| e.file_name().into_string().ok())
-            .filter(|n| RECORD_FILE.is_match(n) && cursor.is_none_or(|c| n.as_str() > c))
+            .filter(|n| is_record_file(n) && cursor.is_none_or(|c| n.as_str() > c))
             .collect::<Vec<_>>(),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Vec::new(),
         Err(_) => return Err(failed()),
@@ -545,10 +568,13 @@ fn scan_receipts_page(
     names.sort_unstable();
     // The client admits 6 MiB including the envelope and optional 69-byte filename.
     let mut remaining = (6 << 20) - 128;
-    let mut receipts = Vec::new();
+    let mut receipts = Vec::with_capacity(limit.min(names.len()));
     let mut scanned = 0;
+    let mut path = folder.to_path_buf();
     for name in &names {
-        let record = read(&folder.join(name)).map_err(|_| failed())?;
+        path.push(name);
+        let record = read(&path).map_err(|_| failed())?;
+        path.pop();
         if let Some(receipt) = record.and_then(|record| record.receipt) {
             if receipt.request.session_id != session {
                 return Err(failed());
@@ -583,11 +609,11 @@ pub async fn list(
     let invalid = || reply(Status::BAD_REQUEST, json!({"error":"Invalid permission receipt query"}));
     let Ok(Query(input)) = input else { return invalid() };
     if !session.starts_with("ses")
-        || session.encode_utf16().count() > 512
-        || input.message_id.as_ref().is_some_and(|x| x.is_empty() || x.encode_utf16().count() > 512)
+        || utf16_len(&session) > 512
+        || input.message_id.as_ref().is_some_and(|x| x.is_empty() || utf16_len(x) > 512)
         || input.unanchored.as_deref().is_some_and(|x| x != "true")
         || input.message_id.is_some() == input.unanchored.is_some()
-        || input.cursor.as_ref().is_some_and(|x| !RECORD_FILE.is_match(x))
+        || input.cursor.as_ref().is_some_and(|x| !is_record_file(x))
         || input.limit.is_some_and(|x| !(1..=100).contains(&x))
     {
         return invalid();
