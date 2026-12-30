@@ -18,7 +18,7 @@ use sha2::{Digest, Sha256};
 
 use super::{
     Failure, INVALID, LIMIT, Manifest, UNAVAILABLE, ZIP_LIMIT,
-    scripts::{MANIFEST, MODULE, MODULES, Record, valid_files, valid_manifest},
+    scripts::{MANIFEST, MODULES, Record, is_module_name, valid_files, valid_manifest},
 };
 
 pub(super) use discovery::{discover_integration_panels, follow_integration_panels};
@@ -44,7 +44,7 @@ pub(super) fn parse_panel_bundle(value: &Value) -> Result<(Record, String), Fail
     let mut files = BTreeMap::new();
     let mut total = 0usize;
     for (name, content) in files_obj {
-        if !MODULE.is_match(name) {
+        if !is_module_name(name) {
             return Err(INVALID);
         }
         let text = content.as_str().ok_or(INVALID)?;

@@ -11,7 +11,6 @@ use axum::{
     http::StatusCode as Status,
     response::Response,
 };
-use regex::Regex;
 use serde::Deserialize;
 use serde_json::json;
 
@@ -28,7 +27,12 @@ use crate::{Shared, auth::Principal};
 pub(super) const CATALOG: &str = "https://raw.githubusercontent.com/NeuralNomadsAI/CodeNomad-Panels/main/catalog.json";
 pub(super) const RELEASES: &str = "https://github.com/NeuralNomadsAI/CodeNomad-Panels/releases/download";
 
-static RELEASE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$").unwrap());
+fn valid_release_part(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    (1..=100).contains(&bytes.len())
+        && bytes[0].is_ascii_alphanumeric()
+        && bytes[1..].iter().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+}
 static FETCH: LazyLock<reqwest::Client> = LazyLock::new(|| {
     reqwest::Client::builder()
         .timeout(Duration::from_secs(15))
@@ -103,8 +107,8 @@ async fn listing(source: &CatalogueSource) -> Result<Vec<Entry>, Failure> {
         .filter(|entry| {
             valid_manifest(&entry.manifest)
                 && digest(&entry.digest)
-                && RELEASE.is_match(&entry.release.tag)
-                && RELEASE.is_match(&entry.release.asset)
+                && valid_release_part(&entry.release.tag)
+                && valid_release_part(&entry.release.asset)
         })
         .take(64)
         .collect())
@@ -197,4 +201,21 @@ pub(super) async fn catalog_install(
         }
         .await,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::valid_release_part;
+
+    #[test]
+    fn release_part_matches_length_and_character_boundaries() {
+        let max_len = "a".repeat(100);
+        let over_len = "a".repeat(101);
+        for valid in ["1", "v1.2.3-rc_1", max_len.as_str()] {
+            assert!(valid_release_part(valid), "{valid:?} should match");
+        }
+        for invalid in ["", ".tag", "-tag", "_tag", over_len.as_str(), "v1.2\n", "a/b"] {
+            assert!(!valid_release_part(invalid), "{invalid:?} should not match");
+        }
+    }
 }
