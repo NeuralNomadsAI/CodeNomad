@@ -7,6 +7,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64};
 
 /// Advance `inbox` ingress, `upstream` disconnect state, and `history_revision` synchronously on
 /// frame arrival before any routing queue or side send.
+#[cfg(all(test, not(target_arch = "wasm32")))]
 #[allow(clippy::too_many_arguments)]
 pub(in crate::stream) fn note_inbox_frame(
     workspace: &str,
@@ -19,6 +20,35 @@ pub(in crate::stream) fn note_inbox_frame(
     fence_watch: Option<&FenceWatch>,
     data: &str,
 ) -> u64 {
+    note_inbox_frame_routed(
+        workspace,
+        session,
+        session_directory,
+        inbox,
+        history_revision,
+        upstream,
+        disconnect_mark,
+        fence_watch,
+        None,
+        data,
+    )
+}
+
+/// Same as `note_inbox_frame`, reusing an already-parsed `InstanceEventRoute` to skip
+/// substring scans and JSON parsing for irrelevant routed events.
+#[allow(clippy::too_many_arguments)]
+pub(in crate::stream) fn note_inbox_frame_routed(
+    workspace: &str,
+    session: &str,
+    session_directory: Option<&str>,
+    inbox: &InboxWire,
+    history_revision: Option<&AtomicU64>,
+    upstream: Option<&AtomicBool>,
+    disconnect_mark: Option<&AtomicU64>,
+    fence_watch: Option<&FenceWatch>,
+    route: Option<&super::super::hub::InstanceEventRoute<'_>>,
+    data: &str,
+) -> u64 {
     if data.len() > FRAME_LIMIT {
         if let Some(rev) = history_revision {
             rev.fetch_add(1, SeqCst);
@@ -28,7 +58,20 @@ pub(in crate::stream) fn note_inbox_frame(
         }
         return inbox.record_ingress();
     }
-    if data.is_empty()
+    if let Some(route) = route {
+        if route.workspace.as_deref() != Some(workspace) {
+            return 0;
+        }
+        let relevant = route.native_kind.as_deref().is_some_and(|kind| {
+            kind == "server.connected"
+                || kind == "session.moved"
+                || kind.starts_with("session.inbox.")
+                || is_history_mutation(kind)
+        });
+        if !relevant {
+            return 0;
+        }
+    } else if data.is_empty()
         || !(data.contains("session.inbox.")
             || data.contains("instance.eventStatus")
             || data.contains("server.connected")

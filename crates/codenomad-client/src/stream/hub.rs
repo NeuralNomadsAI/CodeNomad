@@ -5,8 +5,9 @@ mod revisions;
 mod shared;
 mod subscriber;
 
+pub(super) use classify::InstanceEventRoute;
 #[cfg(all(test, not(target_arch = "wasm32")))]
-use classify::{FrameClass, classify_frame};
+use classify::{FrameClass, classify_frame, classify_frame_routed, route_instance_event};
 use revisions::LocationRevisions;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 use revisions::MAX_TRACKED_LOCATIONS;
