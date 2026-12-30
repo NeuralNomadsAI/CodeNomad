@@ -22,7 +22,7 @@ use std::path::{Path, PathBuf};
 
 pub(in crate::worktrees) enum FsGitCheck {
     /// Both opened workspace and target belong to the same clean Git repository.
-    SameRepo { root_tree: Tree, target_tree: Tree, same_checkout: bool, projected: PathBuf },
+    SameRepo { root_tree: Box<Tree>, target_tree: Box<Tree>, same_checkout: bool, projected: PathBuf },
     /// Opened workspace is cleanly non-Git (canonical, no markers, no Git env overrides).
     CleanNonGit,
     /// Opened workspace is Git; external target is cleanly in another repository or non-Git.
@@ -73,7 +73,12 @@ fn build_same_repo(
     }) else {
         return FsGitCheck::Indeterminate;
     };
-    FsGitCheck::SameRepo { root_tree, target_tree, same_checkout, projected }
+    FsGitCheck::SameRepo {
+        root_tree: Box::new(root_tree),
+        target_tree: Box::new(target_tree),
+        same_checkout,
+        projected,
+    }
 }
 
 /// Pure filesystem classification of `(opened, path, anchor)` with zero Git subprocesses.
@@ -151,7 +156,7 @@ pub(in crate::worktrees) async fn resolve_read_placement(app: &App, w: &Workspac
             .await
             .unwrap_or(None);
             if let Some(tree) = hit {
-                return FastPlacement::Owned(VerifiedPlacement::with_tree(tree));
+                return FastPlacement::Owned(VerifiedPlacement::with_tree(Box::new(tree)));
             }
         }
         LastKnownLookup::None => {}

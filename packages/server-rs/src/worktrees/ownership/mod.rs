@@ -41,8 +41,8 @@ pub struct Owned {
 
 #[derive(Clone)]
 pub(crate) struct DirectoryProof {
-    tree: Option<super::inventory::Tree>,
-    source: Option<super::inventory::Tree>,
+    tree: Option<Box<super::inventory::Tree>>,
+    source: Option<Box<super::inventory::Tree>>,
     root: Option<(PathBuf, String)>,
     external: bool,
     media: bool,
@@ -91,8 +91,8 @@ impl DirectoryProof {
     }
 
     pub(super) fn from_media_trees(
-        tree: super::inventory::Tree,
-        source: Option<super::inventory::Tree>,
+        tree: Box<super::inventory::Tree>,
+        source: Option<Box<super::inventory::Tree>>,
         external: bool,
     ) -> Self {
         Self { tree: Some(tree), source, root: None, external, media: true, authority: None }
@@ -236,8 +236,8 @@ pub(super) fn registered_proof(
         .iter()
         .filter(|tree| tree.contains_receipt_location(path))
         .max_by_key(|tree| tree.path.as_os_str().len())?;
-    let source = (tree.registered() != root.registered()).then(|| root.clone());
-    Some(DirectoryProof { tree: Some(tree.clone()), source, external, ..DirectoryProof::root_direct() })
+    let source = (tree.registered() != root.registered()).then(|| Box::new(root.clone()));
+    Some(DirectoryProof { tree: Some(Box::new(tree.clone())), source, external, ..DirectoryProof::root_direct() })
 }
 
 pub(crate) fn existing_directory(path: &Path) -> Option<&Path> {
@@ -363,9 +363,9 @@ fn catalogue_proof(
         ProofMode::Media => catalogue.deepest_containing(path, true, |tree| tree.contains_media(path)),
         ProofMode::History => catalogue.deepest_containing(path, true, |tree| tree.contains_history(path)),
     }?;
-    let source = (external || tree.registered() != root.registered()).then(|| root.clone());
+    let source = (external || tree.registered() != root.registered()).then(|| Box::new(root.clone()));
     Some(DirectoryProof {
-        tree: Some(tree.clone()),
+        tree: Some(Box::new(tree.clone())),
         source,
         external,
         media: matches!(mode, ProofMode::Media),

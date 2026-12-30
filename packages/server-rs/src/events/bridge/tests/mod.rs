@@ -118,6 +118,56 @@ fn located_events_feed_the_session_location_cache_until_a_move() {
 }
 
 #[test]
+fn repeated_located_events_reuse_cached_directory_arc() {
+    let routes = Routes::default();
+    let gen0 = routes.reset_locations();
+    let at = |dir: &str| json!({"location":{"directory":dir}});
+    let CachedLocation::Directory(a1) =
+        routes.location(gen0, "session.text.delta", Some("ses_reuse"), &at("/repo/a")).unwrap()
+    else {
+        panic!("expected directory for /repo/a");
+    };
+    let CachedLocation::Directory(a2) =
+        routes.location(gen0, "session.text.delta", Some("ses_reuse"), &at("/repo/a")).unwrap()
+    else {
+        panic!("expected directory for /repo/a");
+    };
+    assert!(Arc::ptr_eq(&a1, &a2), "repeated located event on same directory must reuse Arc<str>");
+
+    let CachedLocation::Directory(b1) =
+        routes.location(gen0, "session.text.delta", Some("ses_reuse"), &at("/repo/b")).unwrap()
+    else {
+        panic!("expected directory for /repo/b");
+    };
+    assert!(!Arc::ptr_eq(&a2, &b1));
+    assert_eq!(&*b1, "/repo/b");
+    let CachedLocation::Directory(b2) =
+        routes.location(gen0, "session.text.delta", Some("ses_reuse"), &at("/repo/b")).unwrap()
+    else {
+        panic!("expected directory for /repo/b");
+    };
+    assert!(Arc::ptr_eq(&b1, &b2));
+
+    let CachedLocation::Directory(moved) =
+        routes.location(gen0, "session.moved", Some("ses_reuse"), &at("/repo/b")).unwrap()
+    else {
+        panic!("expected directory on session.moved");
+    };
+    assert_eq!(&*moved, "/repo/b");
+    assert_eq!(routes.location(gen0, "session.usage.updated", Some("ses_reuse"), &json!({})), None);
+
+    let CachedLocation::Directory(rebuilt) =
+        routes.location(gen0, "session.text.delta", Some("ses_reuse"), &at("/repo/b")).unwrap()
+    else {
+        panic!("expected directory after recreate");
+    };
+    assert_eq!(&*rebuilt, "/repo/b");
+    routes.locations.lock().unwrap().1.sessions.get_mut("ses_reuse").unwrap().0 =
+        Instant::now() - Duration::from_millis(1);
+    assert_eq!(routes.location(gen0, "session.usage.updated", Some("ses_reuse"), &json!({})), None);
+}
+
+#[test]
 fn pty_shell_and_form_locationless_events_cache_and_fallback_to_info_cwd() {
     let routes = Routes::default();
     let gen0 = routes.reset_locations();

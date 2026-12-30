@@ -319,24 +319,28 @@ impl Routes {
         event: &Value,
     ) -> Option<CachedLocation> {
         let data = &event["data"];
-        let located = if event["location"].get("workspaceID").is_some() {
-            Some(CachedLocation::ForeignWorkspace)
-        } else {
-            event["location"]["directory"]
-                .as_str()
-                .filter(|s| !s.is_empty())
-                .map(|dir| CachedLocation::Directory(Arc::from(dir)))
+        let foreign_located = event["location"].get("workspaceID").is_some();
+        let located_dir =
+            (!foreign_located).then(|| event["location"]["directory"].as_str().filter(|s| !s.is_empty())).flatten();
+        let make_located = || {
+            if foreign_located {
+                Some(CachedLocation::ForeignWorkspace)
+            } else {
+                located_dir.map(|dir| CachedLocation::Directory(Arc::from(dir)))
+            }
         };
         let pty = pty_id(kind, data);
         let shell = shell_id(kind, data);
         let form = form_id(kind, data);
         if session.is_none() && pty.is_none() && shell.is_none() && form.is_none() {
-            return located;
+            return make_located();
         }
         let terminal_session_change = matches!(kind, "session.moved" | "session.deleted");
         let mut guard = self.locations.lock().unwrap();
         if guard.0 != generation {
-            return located.or_else(|| pty_info_location(kind, data)).or_else(|| shell_info_location(kind, data));
+            return make_located()
+                .or_else(|| pty_info_location(kind, data))
+                .or_else(|| shell_info_location(kind, data));
         }
         let caches = &mut guard.1;
         let now = Instant::now();
@@ -357,6 +361,19 @@ impl Routes {
                 caches.form.remove(&fid);
             }
         }
+        let located = if foreign_located {
+            Some(CachedLocation::ForeignWorkspace)
+        } else if let Some(dir) = located_dir {
+            let reused = session.and_then(|sid| match caches.sessions.get(sid) {
+                Some((_, CachedLocation::Directory(existing))) if existing.as_ref() == dir => {
+                    Some(CachedLocation::Directory(Arc::clone(existing)))
+                }
+                _ => None,
+            });
+            Some(reused.unwrap_or_else(|| CachedLocation::Directory(Arc::from(dir))))
+        } else {
+            None
+        };
         let mut from_session_cache = false;
         let resolved = located
             .or_else(|| pty.and_then(|id| caches.pty.get(id)))
@@ -444,7 +461,11 @@ impl Routes {
     }
 
     fn cache(cache: &mut HashMap<String, (Instant, CachedLocation)>, session: &str, loc: CachedLocation, now: Instant) {
-        if cache.len() >= SESSION_RECIPIENT_LIMIT && !cache.contains_key(session) {
+        if let Some(entry) = cache.get_mut(session) {
+            *entry = (now + LOCATION_TTL, loc);
+            return;
+        }
+        if cache.len() >= SESSION_RECIPIENT_LIMIT {
             cache.retain(|_, (until, _)| *until > now);
             if cache.len() >= SESSION_RECIPIENT_LIMIT {
                 return;
