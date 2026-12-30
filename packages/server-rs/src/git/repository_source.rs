@@ -252,7 +252,8 @@ fn reads_the_forge_identity_without_transport_credentials() {
         ("http://forge.example:8080/team/Repo.GIT", "forge.example:8080", "team/Repo"),
         ("git@gitlab.com:group/Repo", "gitlab.com", "group/Repo"),
         ("git@a-b.example.com:org/repo", "a-b.example.com", "org/repo"),
-        ("host:a@b:org/repo", "b", "org/repo"),
+        ("host:a@forge.example:org/repo", "forge.example", "org/repo"),
+        ("git@host:org/repo\n", "host", "org/repo"),
     ] {
         assert_eq!(parse(input), Some((host.into(), path.into())));
     }
@@ -265,8 +266,15 @@ fn reads_the_forge_identity_without_transport_credentials() {
         "git@-bad.example:org/repo",
         "git@bad-.example:org/repo",
         "git@bad..example:org/repo",
-        "git@host:org/repo\n",
+        "host:a@b:org/repo",
+        "git@host:org/re\npo",
     ] {
         assert!(parse(invalid).is_none(), "{invalid}");
     }
+    assert_eq!(parse_scp("host:a@b:org/repo"), Some(("b", "org/repo")));
+    assert_eq!(parse_scp("host:a@:org/repo"), Some(("host", "a@:org/repo")));
+    assert_eq!(parse_scp("git@a@b:org/repo"), Some(("a@b", "org/repo")));
+    assert_eq!(parse_scp("@host:org/repo"), Some(("@host", "org/repo")));
+    assert!(parse_scp("a/b@host:org/repo").is_none());
+    assert!(parse_scp("git@host:org/repo\n").is_none());
 }
