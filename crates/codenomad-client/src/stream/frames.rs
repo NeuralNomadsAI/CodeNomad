@@ -7,63 +7,128 @@ pub(super) enum Parsed {
     Skipped,
 }
 
+const MAX_LINE_BYTES: usize = FRAME_LIMIT + b"data: \r".len();
+const LINE_RETAIN_CAP: usize = 64 * 1024;
+
 #[derive(Default)]
 pub(super) struct Parser {
     line: Vec<u8>,
     data: String,
     kind: String,
+    has_data: bool,
     skipping: bool,
     nonempty: bool,
 }
 impl Parser {
-    pub(super) fn byte(&mut self, byte: u8) -> Result<Option<Parsed>> {
-        if self.skipping {
-            if byte == b'\n' {
-                if !std::mem::take(&mut self.nonempty) {
-                    self.skipping = false;
-                    return Ok(Some(Parsed::Skipped));
+    pub(super) fn push_chunk(
+        &mut self,
+        mut chunk: &[u8],
+        mut on_frame: impl FnMut(Parsed),
+    ) -> Result<()> {
+        while !chunk.is_empty() {
+            if self.skipping {
+                if let Some(nl) = chunk.iter().position(|&b| b == b'\n') {
+                    let has_non_cr = chunk[..nl].iter().any(|&b| b != b'\r');
+                    let line_nonempty = std::mem::take(&mut self.nonempty) || has_non_cr;
+                    chunk = &chunk[nl + 1..];
+                    if !line_nonempty {
+                        self.skipping = false;
+                        on_frame(Parsed::Skipped);
+                    }
+                } else {
+                    if !self.nonempty && chunk.iter().any(|&b| b != b'\r') {
+                        self.nonempty = true;
+                    }
+                    break;
                 }
-            } else if byte != b'\r' {
-                self.nonempty = true;
+                continue;
             }
-            return Ok(None);
-        }
-        if byte != b'\n' {
-            if self.line.len() >= FRAME_LIMIT + b"data: \r".len() {
-                *self = Self {
-                    skipping: true,
-                    nonempty: true,
-                    ..Self::default()
+            if let Some(nl) = chunk.iter().position(|&b| b == b'\n') {
+                let segment = &chunk[..nl];
+                chunk = &chunk[nl + 1..];
+                if self.line.len().saturating_add(segment.len()) > MAX_LINE_BYTES {
+                    *self = Self {
+                        skipping: true,
+                        nonempty: false,
+                        ..Self::default()
+                    };
+                    continue;
+                }
+                let frame = if self.line.is_empty() {
+                    self.finish_line(segment)?
+                } else {
+                    let mut line = std::mem::take(&mut self.line);
+                    line.extend_from_slice(segment);
+                    let res = self.finish_line(&line);
+                    if res.is_ok() && !self.skipping {
+                        line.clear();
+                        if line.capacity() > LINE_RETAIN_CAP {
+                            line.shrink_to(LINE_RETAIN_CAP);
+                        }
+                        self.line = line;
+                    }
+                    res?
                 };
+                if let Some(frame) = frame {
+                    on_frame(frame);
+                }
             } else {
-                self.line.push(byte);
+                if self.line.len().saturating_add(chunk.len()) > MAX_LINE_BYTES {
+                    *self = Self {
+                        skipping: true,
+                        nonempty: true,
+                        ..Self::default()
+                    };
+                } else {
+                    self.line.extend_from_slice(chunk);
+                }
+                break;
             }
-            return Ok(None);
         }
-        let bytes = std::mem::take(&mut self.line);
-        let line = std::str::from_utf8(&bytes)?.trim_end_matches('\r');
+        Ok(())
+    }
+
+    fn finish_line(&mut self, bytes: &[u8]) -> Result<Option<Parsed>> {
+        let line = std::str::from_utf8(bytes)?.trim_end_matches('\r');
         if line.is_empty() {
-            self.data.pop();
+            self.has_data = false;
             return Ok(Some(Parsed::Data(
                 std::mem::take(&mut self.kind),
                 std::mem::take(&mut self.data),
             )));
         }
         if let Some(kind) = line.strip_prefix("event:") {
-            self.kind = kind.trim().into();
+            self.kind.clear();
+            self.kind.push_str(kind.trim());
         } else if let Some(data) = line.strip_prefix("data:") {
             let data = data.strip_prefix(' ').unwrap_or(data);
-            if self.data.len() + data.len() > FRAME_LIMIT {
+            if self
+                .data
+                .len()
+                .saturating_add(usize::from(self.has_data))
+                .saturating_add(data.len())
+                > FRAME_LIMIT
+            {
                 *self = Self {
                     skipping: true,
                     ..Self::default()
                 };
                 return Ok(None);
             }
+            if self.has_data {
+                self.data.push('\n');
+            }
             self.data.push_str(data);
-            self.data.push('\n');
+            self.has_data = true;
         }
         Ok(None)
+    }
+
+    #[cfg(test)]
+    pub(super) fn byte(&mut self, byte: u8) -> Result<Option<Parsed>> {
+        let mut parsed = None;
+        self.push_chunk(std::slice::from_ref(&byte), |frame| parsed = Some(frame))?;
+        Ok(parsed)
     }
 }
 
@@ -113,6 +178,118 @@ mod tests {
         }
         assert_eq!(parser.byte(b'\n').unwrap(), None);
         assert_eq!(parser.byte(b'\n').unwrap(), Some(Parsed::Skipped));
+    }
+
+    #[test]
+    fn chunk_parsing_matches_byte_parsing_across_split_boundaries_and_limits() {
+        let input = concat!(
+            ": keepalive\r\n",
+            "event: first\r\n",
+            "event: codenomad.client.ping\r\n",
+            "data: été 🦀\r\n",
+            "data: next\r\n",
+            "\r\n",
+            "data:\r\n",
+            "data: next\n",
+            "\n",
+            "data:\n",
+            "\n",
+            "data: ok\r\n\r\n",
+        );
+        let mut ref_parser = Parser::default();
+        let expected: Vec<_> = input
+            .bytes()
+            .filter_map(|b| ref_parser.byte(b).unwrap())
+            .collect();
+        for size in [1, 2, 3, 5, 7, 13, 64, input.len()] {
+            let mut parser = Parser::default();
+            let mut got = Vec::new();
+            for chunk in input.as_bytes().chunks(size) {
+                parser.push_chunk(chunk, |frame| got.push(frame)).unwrap();
+            }
+            assert_eq!(got, expected, "mismatch for chunk size {size}");
+        }
+
+        // Exact MAX_LINE_BYTES line is accepted; MAX_LINE_BYTES + 1 drains through \r\r\n.
+        let mut exact = Parser::default();
+        let mut exact_line = Vec::with_capacity(MAX_LINE_BYTES + 2);
+        exact_line.extend_from_slice(b"data: ");
+        exact_line.resize(6 + FRAME_LIMIT, b'a');
+        exact_line.extend_from_slice(b"\r\n\n");
+        let mut exact_frames = Vec::new();
+        exact
+            .push_chunk(&exact_line, |frame| exact_frames.push(frame))
+            .unwrap();
+        assert_eq!(exact_frames.len(), 1);
+        match &exact_frames[0] {
+            Parsed::Data(kind, data) => {
+                assert!(kind.is_empty());
+                assert_eq!(data.len(), FRAME_LIMIT);
+            }
+            Parsed::Skipped => panic!("exact MAX_LINE_BYTES line must not be skipped"),
+        }
+
+        let mut over = Parser::default();
+        let mut over_wire = Vec::with_capacity(MAX_LINE_BYTES + 32);
+        over_wire.extend_from_slice(b"data: ");
+        over_wire.resize(MAX_LINE_BYTES + 1, b'b');
+        over_wire.extend_from_slice(b"\n\r\r\ndata: ok\n\n");
+        let mut over_frames = Vec::new();
+        for chunk in over_wire.chunks(4096) {
+            over.push_chunk(chunk, |frame| over_frames.push(frame))
+                .unwrap();
+        }
+        assert_eq!(
+            over_frames,
+            [Parsed::Skipped, Parsed::Data(String::new(), "ok".into())]
+        );
+
+        // Exact FRAME_LIMIT data followed by an empty `data:` line overflows via the joining '\n'.
+        let mut join_over = Parser::default();
+        let mut join_wire = Vec::with_capacity(FRAME_LIMIT + 32);
+        join_wire.extend_from_slice(b"data: ");
+        join_wire.resize(6 + FRAME_LIMIT, b'c');
+        join_wire.extend_from_slice(b"\ndata:\n\n");
+        let mut join_frames = Vec::new();
+        join_over
+            .push_chunk(&join_wire, |frame| join_frames.push(frame))
+            .unwrap();
+        assert_eq!(join_frames, [Parsed::Skipped]);
+
+        // Invalid UTF-8 mid-chunk emits prior valid frame, returns Err, and stops before the next.
+        let mut bad_utf8 = Parser::default();
+        let mut bad_frames = Vec::new();
+        let err = bad_utf8.push_chunk(b"data: before\n\ndata: \xff\n\ndata: after\n\n", |frame| {
+            bad_frames.push(frame);
+        });
+        assert!(err.is_err());
+        assert_eq!(bad_frames, [Parsed::Data(String::new(), "before".into())]);
+
+        // Split lines reuse capacity; oversized split lines shrink back to <= LINE_RETAIN_CAP.
+        let mut reuse = Parser::default();
+        let mut reuse_frames = Vec::new();
+        reuse
+            .push_chunk(b"data: he", |frame| reuse_frames.push(frame))
+            .unwrap();
+        reuse
+            .push_chunk(b"llo\n\n", |frame| reuse_frames.push(frame))
+            .unwrap();
+        let ptr = reuse.line.as_ptr();
+        let cap = reuse.line.capacity();
+        assert!(cap >= 11);
+        reuse
+            .push_chunk(b"data: wo", |frame| reuse_frames.push(frame))
+            .unwrap();
+        assert_eq!(reuse.line.as_ptr(), ptr);
+        assert_eq!(reuse.line.capacity(), cap);
+        let mut huge = Vec::with_capacity(6 + LINE_RETAIN_CAP + 1024);
+        huge.extend_from_slice(b"data: ");
+        huge.resize(6 + LINE_RETAIN_CAP + 1024, b'z');
+        reuse.push_chunk(&huge, |_| {}).unwrap();
+        assert!(reuse.line.capacity() > LINE_RETAIN_CAP);
+        reuse.push_chunk(b"\n\n", |_| {}).unwrap();
+        assert!(reuse.line.is_empty());
+        assert!(reuse.line.capacity() <= LINE_RETAIN_CAP);
     }
 
     #[cfg(not(target_arch = "wasm32"))]
