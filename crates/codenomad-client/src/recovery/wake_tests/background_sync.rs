@@ -323,7 +323,7 @@ fn background_sync_delivers_live_deltas_immediately_without_loss_or_duplication(
                 }
             }
             let stale_page = r#"{"status":"window","latest":true,"older":null,"newer":null,"messages":[{"id":"u1","type":"user","text":"hi"},{"id":"m1","type":"assistant","time":{"created":1},"content":[{"type":"text","text":"B"}]}]}"#;
-            answer_window_and_status(&h.listener, &mut win1, stale_page, r#"{"id":"session","time":{}}"#).await;
+            answer_window_and_status(&h.listener, &mut win1, stale_page, r#"{"id":"session","time":{"busy":1,"idle":2}}"#).await;
             let page1 = loop {
                 match next_content_event_serving(&h.listener, &h.snapshots).await {
                     (g, Event::ReaderSync { page, .. }) if g == generation => break page,
@@ -751,6 +751,215 @@ fn background_sync_cancels_on_concurrent_prompt_without_clearing_busy() {
                 }
             };
             assert_eq!(page.rows.len(), 2);
+            h.finish().await;
+        })
+        .await
+        .unwrap();
+    });
+}
+
+#[test]
+fn oldest_page_on_single_page_reschedules_cancelled_sync_with_owed_text() {
+    run(async {
+        tokio::time::timeout(Duration::from_secs(10), async {
+            let initial = r#"{"status":"window","latest":true,"older":null,"newer":null,"messages":[{"id":"u1","type":"user","text":"hi"},{"id":"m1","type":"assistant","time":{"created":1},"content":[{"type":"text","text":"Base"}]}]}"#;
+            let (mut h, generation) =
+                Harness::start(initial, r#"{"id":"session","time":{"busy":1,"idle":2}}"#).await;
+            send_native(
+                &mut h.sse,
+                json!({
+                    "id": "e_gap_oldest",
+                    "type": "session.text.delta",
+                    "data": { "sessionID": "session", "assistantMessageID": "m1", "ordinal": 1, "delta": "missing" }
+                }),
+            )
+            .await;
+            let (mut held, _, _) = tokio::time::timeout(
+                Duration::from_secs(2),
+                accept_window_request(&h.listener),
+            )
+            .await
+            .expect("owed text delta must start a background sync");
+            let (_cancel_tx, cancel_rx) = bounded(1);
+            h.commands
+                .send(Command::Page(
+                    crate::transport::HistoryEdge::Oldest,
+                    cancel_rx,
+                ))
+                .await
+                .unwrap();
+            assert_socket_aborted(
+                &mut held,
+                "Oldest page must cancel the in-flight background sync",
+            )
+            .await;
+            let (mut oldest_sock, _, oldest_body) = accept_window_request(&h.listener).await;
+            assert!(oldest_body.contains("\"oldest\""), "got {oldest_body}");
+            write_json(&mut oldest_sock, initial).await;
+            loop {
+                match next_content_event_serving(&h.listener, &h.snapshots).await {
+                    (g, Event::PageOffered { admit, .. }) if g == generation => {
+                        assert!(admit.accept(), "Oldest page offer must be accepted");
+                        break;
+                    }
+                    _ => {}
+                }
+            }
+            let (mut retry_sock, _, _) = tokio::time::timeout(
+                Duration::from_secs(2),
+                accept_window_request(&h.listener),
+            )
+            .await
+            .expect("cancelled sync must be rescheduled after single-page Oldest load");
+            let repaired = r#"{"status":"window","latest":true,"older":null,"newer":null,"messages":[{"id":"u1","type":"user","text":"hi"},{"id":"m1","type":"assistant","time":{"created":1,"completed":2},"content":[{"type":"text","text":"Base"},{"type":"text","text":"RepairedOldest"}]}]}"#;
+            answer_window_and_status(
+                &h.listener,
+                &mut retry_sock,
+                repaired,
+                r#"{"id":"session","time":{"busy":1,"idle":2}}"#,
+            )
+            .await;
+            let page = loop {
+                match next_content_event_serving(&h.listener, &h.snapshots).await {
+                    (g, Event::ReaderSync { page, .. }) if g == generation => break page,
+                    _ => {}
+                }
+            };
+            assert!(
+                page.rows[1].body.contains("RepairedOldest"),
+                "expected repaired text, got {}",
+                page.rows[1].body
+            );
+            h.finish().await;
+        })
+        .await
+        .unwrap();
+    });
+}
+
+#[test]
+fn empty_before_page_reschedules_cancelled_streaming_sync_with_owed_text() {
+    run(async {
+        tokio::time::timeout(Duration::from_secs(10), async {
+            let initial = r#"{"status":"window","latest":true,"older":{"kind":"before","messageID":"u1"},"newer":null,"messages":[{"id":"u1","type":"user","text":"hi"},{"id":"m1","type":"assistant","time":{"created":1},"content":[{"type":"text","text":"Base"}]}]}"#;
+            let (mut h, generation) =
+                Harness::start(initial, r#"{"id":"session","time":{"busy":1,"idle":2}}"#).await;
+            let (mut win1, _, _) = h.trigger_background_sync().await;
+            send_native(
+                &mut h.sse,
+                json!({
+                    "id": "e_live_1",
+                    "type": "session.text.delta",
+                    "data": { "sessionID": "session", "assistantMessageID": "m1", "ordinal": 0, "delta": " live" }
+                }),
+            )
+            .await;
+            loop {
+                if matches!(
+                    next_content_event_serving(&h.listener, &h.snapshots).await,
+                    (g, Event::Text(ref id, TextEvent::Delta { ref text, .. }))
+                        if g == generation && id == "m1" && text == " live"
+                ) {
+                    break;
+                }
+            }
+            answer_window_and_status(
+                &h.listener,
+                &mut win1,
+                initial,
+                r#"{"id":"session","time":{"busy":1}}"#,
+            )
+            .await;
+            loop {
+                if matches!(
+                    next_content_event_serving(&h.listener, &h.snapshots).await,
+                    (g, Event::ReaderSync { .. }) if g == generation
+                ) {
+                    break;
+                }
+            }
+            // Queue owed text repair while streaming_reconcile is true, then a FIFO live delta.
+            send_native(
+                &mut h.sse,
+                json!({
+                    "id": "e_gap_before",
+                    "type": "session.text.delta",
+                    "data": { "sessionID": "session", "assistantMessageID": "m1", "ordinal": 1, "delta": "missing" }
+                }),
+            )
+            .await;
+            send_native(
+                &mut h.sse,
+                json!({
+                    "id": "e_marker_before",
+                    "type": "session.text.delta",
+                    "data": { "sessionID": "session", "assistantMessageID": "m1", "ordinal": 0, "delta": "!" }
+                }),
+            )
+            .await;
+            loop {
+                if matches!(
+                    next_content_event_serving(&h.listener, &h.snapshots).await,
+                    (g, Event::Text(ref id, TextEvent::Delta { ref text, .. }))
+                        if g == generation && id == "m1" && text == "!"
+                ) {
+                    break;
+                }
+            }
+            let (mut win2, _, _) = tokio::time::timeout(
+                Duration::from_secs(3),
+                accept_window_request(&h.listener),
+            )
+            .await
+            .expect("streaming reconcile with owed text must start a background sync");
+            h.commands.send(Command::Older).await.unwrap();
+            assert_socket_aborted(
+                &mut win2,
+                "Before page must cancel the in-flight streaming reconcile",
+            )
+            .await;
+            let (mut before_sock, _, before_body) = accept_window_request(&h.listener).await;
+            assert!(before_body.contains("\"before\""), "got {before_body}");
+            write_json(
+                &mut before_sock,
+                r#"{"status":"window","latest":false,"older":null,"newer":null,"messages":[]}"#,
+            )
+            .await;
+            loop {
+                match next_content_event_serving(&h.listener, &h.snapshots).await {
+                    (g, Event::Older(older_page)) if g == generation => {
+                        assert!(older_page.rows.is_empty());
+                        assert!(older_page.older.is_none());
+                        break;
+                    }
+                    _ => {}
+                }
+            }
+            let (mut retry_sock, _, _) = tokio::time::timeout(
+                Duration::from_secs(3),
+                accept_window_request(&h.listener),
+            )
+            .await
+            .expect("cancelled streaming reconcile must be rescheduled after empty Before page");
+            let repaired = r#"{"status":"window","latest":true,"older":null,"newer":null,"messages":[{"id":"u1","type":"user","text":"hi"},{"id":"m1","type":"assistant","time":{"created":1,"completed":2},"content":[{"type":"text","text":"Base"},{"type":"text","text":"RepairedBefore"}]}]}"#;
+            answer_window_and_status(
+                &h.listener,
+                &mut retry_sock,
+                repaired,
+                r#"{"id":"session","time":{"busy":1,"idle":2}}"#,
+            )
+            .await;
+            let page = loop {
+                match next_content_event_serving(&h.listener, &h.snapshots).await {
+                    (g, Event::ReaderSync { page, .. }) if g == generation => break page,
+                    _ => {}
+                }
+            };
+            assert!(
+                page.rows[1].body.contains("RepairedBefore"),
+                "expected repaired text, got {}",
+                page.rows[1].body
+            );
             h.finish().await;
         })
         .await
