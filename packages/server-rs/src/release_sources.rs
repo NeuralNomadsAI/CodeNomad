@@ -49,7 +49,6 @@ impl ProbeDeadline {
 pub(crate) struct AtomEntry {
     pub(crate) tag: String,
     pub(crate) updated: Option<String>,
-    pub(crate) content: Option<String>,
 }
 
 pub(crate) struct FreeSources {
@@ -172,11 +171,7 @@ pub(crate) fn parse_atom(bytes: &[u8]) -> Option<Vec<AtomEntry>> {
         rest = &rest[block_end + "</entry>".len()..];
         // Entries without a usable tag link are skipped.
         let Some(tag) = link_tag(block) else { continue };
-        entries.push(AtomEntry {
-            tag,
-            updated: element_text(block, "updated"),
-            content: element_text(block, "content"),
-        });
+        entries.push(AtomEntry { tag, updated: element_text(block, "updated") });
     }
     entries.sort_by(|a, b| {
         let ts = |e: &AtomEntry| e.updated.as_deref().and_then(|raw| raw.trim().parse::<jiff::Timestamp>().ok());

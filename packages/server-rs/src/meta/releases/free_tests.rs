@@ -290,12 +290,11 @@ const ATOM_LOST_INSTALLED: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 </feed>"#;
 
 #[test]
-fn parse_atom_extracts_entries_newest_first_with_unescaped_content() {
+fn parse_atom_extracts_entries_newest_first() {
     let entries = parse_atom(ATOM.as_bytes()).expect("feed bytes parse");
     assert_eq!(entries.len(), 2);
     assert_eq!(entries[0].tag, "v1.3.0-dev-20261217-aaaaaaaa");
     assert_eq!(entries[0].updated.as_deref(), Some("2026-12-17T09:00:00Z"));
-    assert_eq!(entries[0].content.as_deref(), Some("<p>Fixes</p>"));
     assert_eq!(entries[1].tag, "v1.2.9");
     assert_eq!(parse_atom(b"not-a-feed"), None);
     assert_eq!(parse_atom(br#"<feed xmlns="http://www.w3.org/2005/Atom"></feed>"#), Some(vec![]));
@@ -326,13 +325,12 @@ fn parse_atom_tolerates_attributes_and_whitespace_in_entry_openings() {
     assert_eq!(entries.len(), 2);
     assert_eq!(entries[0].tag, "v1.3.0-dev-20261217-aaaaaaaa");
     assert_eq!(entries[0].updated.as_deref(), Some("2026-12-17T09:00:00Z"));
-    assert_eq!(entries[0].content.as_deref(), Some("<p>Fixes</p>"));
     assert_eq!(entries[1].tag, "v1.2.9");
     assert_eq!(entries[1].updated.as_deref(), Some("2026-12-10T09:00:00Z"));
 }
 
 #[tokio::test]
-async fn atom_free_path_preview_offer_with_notes_and_zero_api_requests() {
+async fn atom_free_path_preview_offer_without_notes_and_zero_api_requests() {
     let routes = Router::new()
         .route("/NeuralNomadsAI/CodeNomad/releases.atom", get(|| async { ATOM }))
         .route(
@@ -361,7 +359,7 @@ async fn atom_free_path_preview_offer_with_notes_and_zero_api_requests() {
     assert_eq!(offer["version"], "1.3.0-dev-20261217-aaaaaaaa");
     assert_eq!(offer["channel"], "preview"); // tag shape: not alpha, prerelease suffix
     assert_eq!(offer["publishedAt"], "2026-12-17T09:00:00Z");
-    assert_eq!(offer["notes"], "<p>Fixes</p>");
+    assert!(offer.get("notes").is_none());
     assert_eq!(offer["url"], "https://github.com/NeuralNomadsAI/CodeNomad/releases/tag/v1.3.0-dev-20261217-aaaaaaaa");
     assert_eq!(offer["rune"], true);
     assert_eq!(offers.stable.as_ref().map(|(v, _)| v.as_str()), Some("1.3.0"));

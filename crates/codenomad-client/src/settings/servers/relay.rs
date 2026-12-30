@@ -64,7 +64,7 @@ pub async fn admit_profile(
         return Err(RemoteAdmissionError::Unreachable);
     }
     let proof = valid_relay_proof(response.headers()).ok_or(RemoteAdmissionError::Refused)?;
-    let meta = crate::backend::read_json_limited(response, 65536)
+    let meta = crate::backend::read_json(response)
         .await
         .map_err(|_| RemoteAdmissionError::Refused)?;
     let server_id = meta["serverId"]

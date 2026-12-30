@@ -16,6 +16,8 @@ pub(crate) const LOCK_FILE: &str = "server.lock";
 const STOP_FILE: &str = "stop-request";
 const MAX_RUNTIME_BYTES: u64 = 8 * 1024;
 const MAX_HTTP_RESPONSE_BYTES: usize = 16 * 1024;
+/// Servers up to 2.1.2 put the release notes of the offered update in `/api/meta`.
+const MAX_META_RESPONSE_BYTES: usize = 2 * 1024 * 1024;
 const HTTP_TIMEOUT: Duration = Duration::from_secs(2);
 const EXPECTED_SERVER_HEADER: &str = "X-CodeNomad-Expected-Server-Id";
 
@@ -242,7 +244,7 @@ pub(crate) fn probe_meta_server_id(port: u16, cookie_pair: &str) -> Option<Optio
          Cookie: {cookie_pair}\r\n\
          Connection: close\r\n\r\n"
     );
-    let response = loopback_http_exchange_capped(port, req.as_bytes(), 64 * 1024)?;
+    let response = loopback_http_exchange_capped(port, req.as_bytes(), MAX_META_RESPONSE_BYTES)?;
     if !http_status_ok(&response) {
         return None;
     }
@@ -658,6 +660,31 @@ mod tests {
             Some(Some("srv-99".to_owned()))
         );
         assert_eq!(probe_meta_server_id(port, "codenomad_session=bad"), None);
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn probe_meta_server_id_accepts_long_release_notes() {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut buf = [0u8; 1024];
+            let _ = stream.read(&mut buf).unwrap();
+            let body = serde_json::json!({
+                "serverId": "srv-notes",
+                "update": { "notes": "n".repeat(512 * 1024) }
+            })
+            .to_string();
+            let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n", body.len());
+            stream.write_all(head.as_bytes()).unwrap();
+            stream.write_all(body.as_bytes()).unwrap();
+        });
+
+        assert_eq!(
+            probe_meta_server_id(port, "codenomad_session=tok"),
+            Some(Some("srv-notes".to_owned()))
+        );
         server.join().unwrap();
     }
 

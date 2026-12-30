@@ -189,9 +189,7 @@ fn build_offer(release: &Value, repo: &str, newest: &str, newest_tag: &str) -> V
     if let Some(date) = release.get("published_at").filter(|v| !v.is_null()).or_else(|| release.get("created_at")) {
         offer["publishedAt"] = date.clone();
     }
-    if let Some(notes) = release.get("body") {
-        offer["notes"] = notes.clone();
-    }
+    // The release notes stay out: every client reads the offer in `/api/meta`, with a size limit.
     offer
 }
 
@@ -335,7 +333,6 @@ pub(super) async fn walk_atom_entries(
             "draft": false,
             "prerelease": !is_rune_stable_tag(&entry.tag),
             "published_at": entry.updated,
-            "body": entry.content,
             "assets": assets.iter().map(|name| json!({ "name": name })).collect::<Vec<_>>(),
         }));
         if assets.as_slice() == ["latest-rune.json"] {
