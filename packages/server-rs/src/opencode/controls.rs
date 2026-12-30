@@ -12,7 +12,7 @@ use serde::{
     Deserialize, Deserializer, Serialize,
     de::{DeserializeOwned, IgnoredAny, MapAccess, Visitor, value::MapAccessDeserializer},
 };
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json, value::RawValue};
 use std::{
     fmt,
     io::{self, BufReader, Read},
@@ -38,6 +38,7 @@ mod review_tests;
 
 pub(crate) use review::ReviewCheck;
 use review::{NonNullIgnoredSeed, PendingReviewMetadata, project_permission_source, verify_pending_review};
+use review_projection::MAX_REVIEW_FIELD_BYTES;
 pub(crate) use review_projection::{REVIEW_V2_HEADER, is_valid_review_proof_v2};
 
 #[derive(Deserialize)]
@@ -261,6 +262,8 @@ struct PatchSummary {
     automation: bool,
     #[serde(skip_serializing)]
     unattended: bool,
+    #[serde(skip_serializing)]
+    input: Option<Box<RawValue>>,
     #[serde(rename = "codenomadPatchDeferred")]
     deferred: bool,
     #[serde(rename = "codenomadReviewDeferred", skip_serializing_if = "is_false")]
@@ -284,6 +287,7 @@ impl<'de> Deserialize<'de> for PatchSummary {
                         "diff" | "files" => out.has_patch |= map.next_value_seed(NonNullIgnoredSeed)?,
                         "automation" => out.automation |= map.next_value_seed(NonNullIgnoredSeed)?,
                         "unattended" => out.unattended |= map.next_value_seed(NonNullIgnoredSeed)?,
+                        "input" => out.input = Some(map.next_value()?),
                         _ => {
                             map.next_value::<IgnoredAny>()?;
                         }
@@ -294,6 +298,36 @@ impl<'de> Deserialize<'de> for PatchSummary {
         }
         d.deserialize_map(PatchSummaryVisitor)
     }
+}
+
+/// Adds to the message what an agent sends when it acts on OpenCode itself. The arguments of other tools stay out.
+fn show_opencode_request(row: &mut PermissionSummary) {
+    let Some(input) = row.metadata.as_mut().and_then(|metadata| metadata.input.take()) else { return };
+    let message = row.message.as_str().unwrap_or_default();
+    if !row.action.as_str().is_some_and(|action| action == "opencode_api" || action.starts_with("opencode_session_"))
+        || message.len() > MAX_REVIEW_FIELD_BYTES
+    {
+        return;
+    }
+    let Ok(fields) = serde_json::from_str::<Map<String, Value>>(input.get()) else { return };
+    let shown = |value: &Value| row.resources.as_array().is_some_and(|resources| resources.contains(value));
+    let mut text = message.to_owned();
+    for (key, value) in fields.iter().filter(|(_, value)| !shown(value)) {
+        if !text.is_empty() {
+            text.push('\n');
+        }
+        text.push_str(key);
+        text.push_str(": ");
+        match value {
+            Value::String(value) => text.push_str(value),
+            value => text.push_str(&value.to_string()),
+        }
+    }
+    if text.len() > MAX_REVIEW_FIELD_BYTES {
+        text.truncate(text.floor_char_boundary(MAX_REVIEW_FIELD_BYTES - '…'.len_utf8()));
+        text.push('…');
+    }
+    row.message = text.into();
 }
 
 pub(crate) async fn summarize_pending_permissions(response: reqwest::Response, session: &str) -> Result<Value, Error> {
@@ -311,6 +345,7 @@ pub(crate) async fn summarize_pending_permissions(response: reqwest::Response, s
         if row.session != session {
             return Err(upstream_error());
         }
+        show_opencode_request(&mut row);
         let is_artifact = row.action.as_str() == Some("artifact_publish");
         let has_automation = row.metadata.as_ref().is_some_and(|m| m.automation || m.unattended);
         if let Some(metadata) = &mut row.metadata {
@@ -532,4 +567,25 @@ fn permission_summary_preserves_save_when_present_and_omits_when_absent() {
     .unwrap();
     let encoded = serde_json::to_value(&without_save).unwrap();
     assert!(encoded.get("save").is_none());
+}
+
+#[test]
+fn a_request_to_act_on_opencode_shows_what_is_sent_and_other_tools_stay_private() {
+    let shown = |action: &str, message: &str, input: Value| {
+        let mut row: PermissionSummary = serde_json::from_value(json!({
+            "id": "p", "sessionID": "s", "action": action, "message": message,
+            "resources": ["ses_other"], "metadata": {"input": input}
+        }))
+        .unwrap();
+        show_opencode_request(&mut row);
+        let row = serde_json::to_value(&row).unwrap();
+        assert!(row["metadata"].get("input").is_none());
+        row["message"].as_str().unwrap().to_owned()
+    };
+    let prompt = json!({"sessionID": "ses_other", "text": "Stop\nnow"});
+    assert_eq!(shown("opencode_session_prompt", "", prompt.clone()), "text: Stop\nnow");
+    assert_eq!(shown("opencode_api", "Note", json!({"method": "POST"})), "Note\nmethod: POST");
+    assert_eq!(shown("docs_search", "Note", prompt), "Note");
+    let long = shown("opencode_session_prompt", "", json!({"text": "é".repeat(MAX_REVIEW_FIELD_BYTES)}));
+    assert!(long.len() <= MAX_REVIEW_FIELD_BYTES && long.ends_with('…'));
 }
