@@ -191,7 +191,8 @@ pub(crate) fn replace_or_start(
             if !condemned && !matches!(renew_session(data_dir).0, ManagedRenewal::Transient) {
                 break;
             }
-            if Instant::now() >= deadline {
+            // The check took seconds: another window may have started a healthy server meanwhile.
+            if Instant::now() >= deadline && present() {
                 if condemned {
                     return Err(io::Error::new(
                         io::ErrorKind::TimedOut,

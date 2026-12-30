@@ -24,7 +24,8 @@ async fn restart(backend: &Backend) -> Result<(), ErrorText> {
             _ => FAILED,
         })?;
     let mut lost = false;
-    for _ in 0..60 {
+    let since = codenomad_client::runtime::Instant::now();
+    while since.elapsed() < std::time::Duration::from_secs(120) {
         platform::sleep(std::time::Duration::from_secs(2)).await;
         match metadata(backend).await {
             // A server that reports no `startId` is new once its address went silent.
