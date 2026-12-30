@@ -2,8 +2,8 @@
 use axum::http::{Method, StatusCode as Status};
 use codenomad_missions::{
     Edit, Execution, Mission, NewMission, Owed, PauseReason, ProfileChoices, Profiles, Rule, StepEdit, Store, Trigger,
-    check, choices_from_partial_json, continue_text, document, listed, merge_partial_profiles, resolve_profiles,
-    session_id, validate_choices,
+    check, choices_from_partial_json, continue_text, document, known_playbook, listed, merge_partial_profiles,
+    resolve_profiles, session_id, validate_choices,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -388,7 +388,12 @@ impl Request<'_> {
                 Ok((current, choices, dedicated))
             })
             .await?;
-        let playbook = input.template.clone().unwrap_or_else(|| current.playbook.clone());
+        let legacy_fallback = input.template.is_none() && !known_playbook(&current.playbook);
+        let playbook = match &input.template {
+            Some(template) => template.clone(),
+            None if legacy_fallback => "custom".to_owned(),
+            None => current.playbook.clone(),
+        };
         let had_profile_choices = input.profile_choices.is_some();
         let (next_profiles, next_choices, profiles_touched) = match (input.profile_choices, input.profiles) {
             (Some(choices), _) => {
@@ -418,7 +423,7 @@ impl Request<'_> {
                 let parsed = parse::<Profiles>(raw)?;
                 if input.preserve_unchanged_profiles
                     && input.expected_coordinator.is_none()
-                    && playbook == current.playbook
+                    && (playbook == current.playbook || legacy_fallback)
                     && parsed == current.profiles
                 {
                     (None, None, false)
@@ -428,7 +433,9 @@ impl Request<'_> {
             }
             (None, None) => (None, None, false),
         };
-        check(&playbook, next_profiles.as_ref().unwrap_or(&current.profiles)).map_err(refused)?;
+        if input.template.is_some() || profiles_touched {
+            check(&playbook, next_profiles.as_ref().unwrap_or(&current.profiles)).map_err(refused)?;
+        }
         let live = if profiles_touched
             && dedicated
             && let Some(session) = current.session.as_deref()
@@ -476,7 +483,7 @@ impl Request<'_> {
                 title: input.title,
                 objective: input.objective,
                 notes: input.notes,
-                playbook: input.template,
+                playbook: input.template.or_else(|| (profiles_touched && legacy_fallback).then(|| "custom".to_owned())),
                 profiles: next_profiles,
                 profile_choices: next_choices,
                 sync_coordinator,

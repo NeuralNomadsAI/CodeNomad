@@ -25,7 +25,7 @@ pub use model::{
     Trigger, Turn,
 };
 pub use old::Old;
-pub use playbook::{check, instructions, playbooks};
+pub use playbook::{check, instructions, known_playbook, playbooks};
 pub use store::{Error, Look, Removed, Result, Scheduled, Store, TickOutcome};
 pub use turn::{Ending, Move, Observed, Stop, continue_text, next_move, session_id};
 

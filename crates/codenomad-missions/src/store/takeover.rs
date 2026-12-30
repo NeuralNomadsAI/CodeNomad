@@ -25,6 +25,7 @@ struct Document {
     objective: String,
     #[serde(default)]
     notes: String,
+    #[serde(default)]
     template: String,
     status: Status,
     #[serde(default)]
@@ -302,12 +303,23 @@ fn save(db: &Connection, doc: &Document, known: &HashMap<&str, &Document>, now: 
             .get(id)
             .is_some_and(|parent| parent.project == doc.project)
     });
+    let (playbook, profiles) = if crate::playbook::known_playbook(&doc.template) {
+        (doc.template.as_str(), doc.profiles.clone())
+    } else {
+        let mut profiles = doc.profiles.clone();
+        if let Some(allowed) = crate::playbook::role_ids("custom") {
+            profiles
+                .roles
+                .retain(|role, _| allowed.contains(&role.as_str()));
+        }
+        ("custom", profiles)
+    };
     db.execute(
         "INSERT INTO mission (id, project, parent, title, objective, notes, playbook, profiles, directory, session, status, plan, revision, created, updated)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
         params![
-            doc.id, doc.project, parent, doc.title, doc.objective, doc.notes, doc.template,
-            serde_json::to_string(&doc.profiles)?, doc.project_canonical, doc.session, tag(&doc.status)?,
+            doc.id, doc.project, parent, doc.title, doc.objective, doc.notes, playbook,
+            serde_json::to_string(&profiles)?, doc.project_canonical, doc.session, tag(&doc.status)?,
             doc.nodes.len() as i64, doc.revision, doc.created_at, doc.updated_at
         ],
     )?;
