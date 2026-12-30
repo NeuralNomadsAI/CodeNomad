@@ -476,14 +476,6 @@ async fn legacy_unknown_or_empty_playbook_allows_rename_and_calendar_edit_while_
         )
         .unwrap()
         .id;
-    let session = {
-        let mut store = env.record.lock().unwrap();
-        let pass = store.open_pass(&legacy_id, &manual(), 12).unwrap().unwrap().id;
-        let session = session_id(&pass);
-        store.give_session(&pass, &session).unwrap();
-        session
-    };
-    env.fake.sessions.lock().unwrap().insert(session.clone(), json!({ "id": session, "agent": "coord" }));
 
     let choices_legacy_id = env
         .record
@@ -534,7 +526,19 @@ async fn legacy_unknown_or_empty_playbook_allows_rename_and_calendar_edit_while_
     )
     .await
     .unwrap();
-    assert_eq!(env.record.lock().unwrap().mission(&legacy_id).unwrap().playbook, "removed_playbook");
+    let suspended = env.record.lock().unwrap().mission(&legacy_id).unwrap();
+    assert_eq!(suspended.playbook, "removed_playbook");
+    assert_eq!(suspended.status, MissionStatus::Paused);
+
+    let session = {
+        let mut store = env.record.lock().unwrap();
+        let pass = store.open_pass(&legacy_id, &manual(), 12).unwrap().unwrap().id;
+        let session = session_id(&pass);
+        store.give_session(&pass, &session).unwrap();
+        session
+    };
+    assert_eq!(env.record.lock().unwrap().mission(&legacy_id).unwrap().status, MissionStatus::Running);
+    env.fake.sessions.lock().unwrap().insert(session.clone(), json!({ "id": session, "agent": "coord" }));
 
     let unchanged_profiles = serde_json::to_value(&legacy_profiles).unwrap();
     env.rpc(
