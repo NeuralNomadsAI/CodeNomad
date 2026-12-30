@@ -32,7 +32,7 @@ pub(super) struct CustomEntry {
 }
 
 pub(super) fn exceeds_custom_input_budget(text: &str) -> bool {
-    text.len() > 80_000 || text.encode_utf16().count() > 20_000
+    !codenomad_client::within_utf16_units(text, 20_000)
 }
 
 pub(super) fn parse_custom_entries(text: &str) -> Vec<CustomEntry> {

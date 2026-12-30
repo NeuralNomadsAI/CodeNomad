@@ -83,7 +83,7 @@ pub type Wake = std::sync::Arc<dyn Fn() + Send + Sync>;
 
 /// Returns whether `text` fits within `max` UTF-16 code units without scanning
 /// short strings (`len <= max`) or obvious overflows (`len > 3 * max`).
-pub(crate) fn within_utf16_units(text: &str, max: usize) -> bool {
+pub fn within_utf16_units(text: &str, max: usize) -> bool {
     text.len() <= max
         || (text.len() <= max.saturating_mul(3) && text.encode_utf16().nth(max).is_none())
 }

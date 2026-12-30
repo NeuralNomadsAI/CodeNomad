@@ -10,13 +10,7 @@ pub(super) fn units(s: &str) -> usize {
 }
 
 pub(in crate::chat) fn exceeds_units(s: &str, limit: usize) -> bool {
-    if s.len() <= limit {
-        return false;
-    }
-    if s.len() > limit.saturating_mul(3) || s.is_ascii() {
-        return true;
-    }
-    s.encode_utf16().nth(limit).is_some()
+    !codenomad_client::within_utf16_units(s, limit)
 }
 
 fn line_cut_floor(budget: usize) -> usize {

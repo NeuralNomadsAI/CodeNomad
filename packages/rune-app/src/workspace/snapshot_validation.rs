@@ -9,7 +9,7 @@ fn valid_project_name(name: &str) -> bool {
     !name.is_empty()
         && name == name.trim()
         && !name.chars().any(char::is_control)
-        && name.encode_utf16().nth(MAX_PROJECT_NAME).is_none()
+        && codenomad_client::within_utf16_units(name, MAX_PROJECT_NAME)
 }
 
 pub(super) fn normalize_project_name(raw: &str) -> Option<String> {
