@@ -155,6 +155,18 @@ fn listening_mode_and_error_body_parsing_reject_malformed_payloads() {
         parse_error_message(Some("text/plain"), "Plain server error"),
         Some("Plain server error".into())
     );
+    assert_eq!(
+        parse_error_message(
+            Some("Application/Problem+JSON; charset=utf-8"),
+            r#"{"message":"Policy active"}"#
+        ),
+        Some("Policy active".into())
+    );
+    assert_eq!(
+        parse_error_message(Some("TEXT/PLAIN; charset=utf-8"), "Plain server error"),
+        Some("Plain server error".into())
+    );
+    assert_eq!(parse_error_message(Some("+js"), "Plain server error"), None);
 }
 
 #[cfg(not(target_arch = "wasm32"))]
