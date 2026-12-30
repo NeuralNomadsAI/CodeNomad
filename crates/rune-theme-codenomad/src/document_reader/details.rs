@@ -248,27 +248,25 @@ fn inline_code_ranges(body: &str) -> Vec<std::ops::Range<usize>> {
 }
 
 fn normalize_literal_closers(source: &str) -> Cow<'_, str> {
-    if !source
-        .as_bytes()
-        .windows(b"</details".len())
-        .any(|tag| tag.eq_ignore_ascii_case(b"</details"))
-    {
+    if find_ascii_ignore_case(source, b"</details").is_none() {
         return Cow::Borrowed(source);
     }
     let mut result = String::new();
     let mut from = 0;
     for range in inline_code_ranges(source) {
         let literal = &source[range.clone()];
-        if !literal.contains('\n')
-            || !literal
-                .as_bytes()
-                .windows(b"</details".len())
-                .any(|tag| tag.eq_ignore_ascii_case(b"</details"))
-        {
+        if !literal.contains('\n') || find_ascii_ignore_case(literal, b"</details").is_none() {
             continue;
         }
         result.push_str(&source[from..range.start]);
-        result.push_str(&literal.replace("\r\n", " ").replace('\n', " "));
+        for part in literal.split_inclusive('\n') {
+            if let Some(body) = part.strip_suffix('\n') {
+                result.push_str(body.strip_suffix('\r').unwrap_or(body));
+                result.push(' ');
+            } else {
+                result.push_str(part);
+            }
+        }
         from = range.end;
     }
     if from == 0 {

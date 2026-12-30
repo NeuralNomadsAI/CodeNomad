@@ -59,9 +59,17 @@ fn hex_val(b: u8) -> Option<u8> {
     }
 }
 
+fn slash_normalized(s: &str) -> Cow<'_, str> {
+    if s.contains('\\') {
+        Cow::Owned(s.replace('\\', "/"))
+    } else {
+        Cow::Borrowed(s)
+    }
+}
+
 fn literal_path(href: &str) -> String {
-    let normalized = href.replace('\\', "/");
-    let mut s = normalized.as_str();
+    let normalized = slash_normalized(href);
+    let mut s = normalized.as_ref();
     while let Some(rest) = s.strip_prefix("./") {
         s = rest;
     }
@@ -71,6 +79,9 @@ fn literal_path(href: &str) -> String {
             break;
         }
         s = &s[..s.len() - 1];
+    }
+    if s.len() == normalized.len() {
+        return normalized.into_owned();
     }
     s.to_owned()
 }
@@ -84,12 +95,16 @@ fn project_link_path_bare(href: &str) -> Option<String> {
     if without_fragment.is_empty() || has_uri_scheme(without_fragment) {
         return None;
     }
-    let raw = without_fragment.replace('\\', "/");
+    let raw = slash_normalized(without_fragment);
     if raw.starts_with("//") || raw.chars().any(char::is_control) {
         return None;
     }
     let decoded = decode_percent_strict(&raw);
-    let path = decoded.replace('\\', "/");
+    let path = if decoded.contains('\\') {
+        Cow::Owned(decoded.replace('\\', "/"))
+    } else {
+        decoded
+    };
     if path.starts_with("//") || path.chars().any(char::is_control) || has_uri_scheme(&path) {
         return None;
     }
@@ -99,7 +114,7 @@ fn project_link_path_bare(href: &str) -> Option<String> {
     {
         return Some(".".into());
     }
-    let mut cleaned = path.as_str();
+    let mut cleaned = path.as_ref();
     while let Some(rest) = cleaned.strip_prefix("./") {
         cleaned = rest;
     }
@@ -110,7 +125,13 @@ fn project_link_path_bare(href: &str) -> Option<String> {
         }
         cleaned = &cleaned[..cleaned.len() - 1];
     }
-    (!cleaned.is_empty()).then(|| cleaned.to_owned())
+    if cleaned.is_empty() {
+        return None;
+    }
+    if cleaned.len() == path.len() {
+        return Some(path.into_owned());
+    }
+    Some(cleaned.to_owned())
 }
 
 fn gated_base(base: &str) -> bool {
