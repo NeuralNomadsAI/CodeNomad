@@ -522,6 +522,7 @@ pub(crate) fn open_thinking_selector(s: &mut State, tx: &mut Tx) {
         let initial = super::view::active_variant_index(agent, &variants);
         if let Some(agent) = s.agent.as_mut() {
             agent.close_picker();
+            agent.ensure_models_catalog();
         }
         s.composer.agent_picker = None;
         s.composer.thinking_picker = Some(initial);
