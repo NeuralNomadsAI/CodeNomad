@@ -22,6 +22,20 @@ struct Details {
     children: Vec<Details>,
 }
 
+fn find_ascii_ignore_case(haystack: &str, needle: &[u8]) -> Option<usize> {
+    haystack
+        .as_bytes()
+        .windows(needle.len())
+        .position(|w| w.eq_ignore_ascii_case(needle))
+}
+
+fn rfind_ascii_ignore_case(haystack: &str, needle: &[u8]) -> Option<usize> {
+    haystack
+        .as_bytes()
+        .windows(needle.len())
+        .rposition(|w| w.eq_ignore_ascii_case(needle))
+}
+
 fn tag(source: &str, name: &str) -> Option<(usize, bool)> {
     let tail = source.get(name.len()..)?;
     if !source[..name.len()].eq_ignore_ascii_case(name)
@@ -61,7 +75,7 @@ fn summary(source: &str) -> (String, usize) {
         return (String::new(), 0);
     };
     let rest = &source[start + tag_len..];
-    let Some(close) = rest.to_ascii_lowercase().find("</summary>") else {
+    let Some(close) = find_ascii_ignore_case(rest, b"</summary>") else {
         return (String::new(), 0);
     };
     let title: String = Parser::new(&rest[..close])
@@ -78,11 +92,7 @@ fn summary(source: &str) -> (String, usize) {
 }
 
 fn parse(source: &str) -> Vec<Details> {
-    if !source
-        .as_bytes()
-        .windows(8)
-        .any(|s| s.eq_ignore_ascii_case(b"<details"))
-    {
+    if find_ascii_ignore_case(source, b"<details").is_none() {
         return Vec::new();
     }
     let mut stack: Vec<Details> = Vec::new();
@@ -154,7 +164,7 @@ fn parse(source: &str) -> Vec<Details> {
                 children: Vec::new(),
             };
             if let Some(tail) = trimmed.get(item.body - start..)
-                && let Some(i) = tail.to_ascii_lowercase().rfind("</details")
+                && let Some(i) = rfind_ascii_ignore_case(tail, b"</details")
                 && let Some((end, _)) = tag(&tail[i..], "</details")
                 && tail[i + end..].trim().is_empty()
                 && closing_is_html(&tail[..i + end], i)
@@ -202,7 +212,7 @@ fn closing_tag(line: &str, rest: &str, offset: usize) -> Option<(usize, usize)> 
     if let Some((len, _)) = tag(rest, "</details") {
         return Some((offset, offset + len));
     }
-    let index = line.to_ascii_lowercase().rfind("</details")?;
+    let index = rfind_ascii_ignore_case(line, b"</details")?;
     let (len, _) = tag(&line[index..], "</details")?;
     let end = index + len;
     line[end..]
@@ -659,5 +669,23 @@ mod tests {
         assert!(Parser::new_ext(&section, Options::ENABLE_TABLES).any(|event| matches!(
             event, Event::Start(Tag::Link { dest_url, .. }) if dest_url.as_ref() == "https://example.test/guide"
         )));
+    }
+
+    #[test]
+    fn mixed_case_utf8_disclosures_preserve_slice_boundaries() {
+        let single = "<DeTaIlS><SuMmArY>Résumé €</SuMmArY> 🚀 </DeTaIlS>";
+        let items = parse(single);
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].title, "Résumé €");
+        assert_eq!(&single[items[0].body..items[0].close], " 🚀 ");
+
+        let multi = "<DeTaIlS>\n<SuMmArY>Titre €</SuMmArY>\npréfixe € </DeTaIlS>\n";
+        let items = parse(multi);
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].title, "Titre €");
+        assert_eq!(&multi[items[0].body..items[0].close], "\npréfixe € ");
+
+        assert_eq!(find_ascii_ignore_case("é", b"</summary>"), None);
+        assert_eq!(rfind_ascii_ignore_case("€", b"</details"), None);
     }
 }

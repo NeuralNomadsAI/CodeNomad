@@ -16,11 +16,11 @@ pub use wheel::RailWheelOverride;
 
 /// Match the tool glyph shown in Message content.
 pub fn tool_icon(tool_name: Option<&str>) -> &'static Icon {
-    let normalized = tool_name
-        .map(str::trim)
-        .unwrap_or_default()
-        .to_ascii_lowercase();
-    let canonical = normalized.strip_prefix("opencode_").unwrap_or(&normalized);
+    let trimmed = tool_name.map(str::trim).unwrap_or_default();
+    let canonical = match trimmed.as_bytes().get(..9) {
+        Some(prefix) if prefix.eq_ignore_ascii_case(b"opencode_") => &trimmed[9..],
+        _ => trimmed,
+    };
     crate::settings::icons::content_icon(canonical)
 }
 
@@ -715,5 +715,33 @@ mod tests {
             settle(&mut rt);
             assert_eq!(rt.state.activated, key);
         }
+    }
+
+    #[test]
+    fn tool_icon_folds_ascii_case_and_strips_prefix() {
+        assert!(std::ptr::eq(
+            tool_icon(None),
+            &crate::settings::icons::LAYOUT_GRID
+        ));
+        assert!(std::ptr::eq(
+            tool_icon(Some("  OpenCode_Apply_Patch  ")),
+            &crate::settings::icons::LINK_2
+        ));
+        assert!(std::ptr::eq(
+            tool_icon(Some("DIAGNOSTICS")),
+            &crate::settings::icons::STETHOSCOPE
+        ));
+        assert!(std::ptr::eq(
+            tool_icon(Some("opencode")),
+            &crate::settings::icons::LAYOUT_GRID
+        ));
+        assert!(std::ptr::eq(
+            tool_icon(Some("opencode_é")),
+            &crate::settings::icons::LAYOUT_GRID
+        ));
+        assert!(std::ptr::eq(
+            tool_icon(Some("opencode_0123456789ab")),
+            &crate::settings::icons::LAYOUT_GRID
+        ));
     }
 }
