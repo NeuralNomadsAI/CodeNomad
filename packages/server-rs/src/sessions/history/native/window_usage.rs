@@ -241,13 +241,16 @@ impl PriorUsage<'_> {
             }
             scanned += 1;
             let seq: i64 = row.get(0).map_err(|_| ReadError::Fallback("window_usage_col"))?;
-            let kind: String = row.get(1).map_err(|_| ReadError::Fallback("window_usage_col"))?;
+            let kind = match row.get_ref(1).map_err(|_| ReadError::Fallback("window_usage_col"))? {
+                ValueRef::Text(b) => std::str::from_utf8(b).map_err(|_| ReadError::Fallback("window_usage_col"))?,
+                _ => return Err(ReadError::Fallback("window_usage_col")),
+            };
             if let Some((id, at)) = join
                 && seq == at
             {
                 gap = Some(covered(id, &totals));
             }
-            if starts_turn(&kind) {
+            if starts_turn(kind) {
                 break;
             }
             if kind == "assistant" {
@@ -297,9 +300,15 @@ impl PriorUsage<'_> {
     fn turn_continues(&self, after: Option<i64>, seq: i64) -> Result<bool, ReadError> {
         let sql =
             format!("SELECT type FROM session_message WHERE {} {GAP} ORDER BY seq DESC LIMIT 1", self.where_clause);
-        match self.conn.query_row(&sql, rusqlite::params_from_iter(self.params(after, seq)), |r| r.get::<_, String>(0))
-        {
-            Ok(kind) => Ok(!starts_turn(&kind)),
+        match self.conn.query_row(&sql, rusqlite::params_from_iter(self.params(after, seq)), |r| {
+            match r.get_ref(0)? {
+                ValueRef::Text(b) => std::str::from_utf8(b).map(|kind| !starts_turn(kind)).map_err(|e| {
+                    rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e))
+                }),
+                other => Err(rusqlite::Error::InvalidColumnType(0, "type".into(), other.data_type())),
+            }
+        }) {
+            Ok(continues) => Ok(continues),
             Err(rusqlite::Error::QueryReturnedNoRows) => Ok(false),
             Err(_) => Err(self.error("window_usage_older")),
         }
