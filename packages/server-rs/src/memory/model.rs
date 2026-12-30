@@ -4,7 +4,6 @@
 use crate::shared::js_space;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use std::sync::LazyLock;
 
 pub const GLOBAL_LIMIT: usize = 60;
 pub const PROJECT_LIMIT: usize = 200;
@@ -112,14 +111,18 @@ fn control(value: &str) -> bool {
 pub fn points(value: &str) -> usize {
     if value.is_ascii() { value.len() } else { value.chars().count() }
 }
-pub fn valid_id(value: &str) -> bool {
+pub fn valid_id_shape(value: &str) -> bool {
     let bytes = value.as_bytes();
-    if bytes.is_empty() || bytes.len() > 128 || !bytes[0].is_ascii_alphanumeric() {
+    !bytes.is_empty()
+        && bytes.len() <= 128
+        && bytes[0].is_ascii_alphanumeric()
+        && bytes[1..].iter().all(|b| b.is_ascii_alphanumeric() || *b == b'_' || *b == b'-')
+}
+pub fn valid_id(value: &str) -> bool {
+    if !valid_id_shape(value) {
         return false;
     }
-    if !bytes[1..].iter().all(|b| b.is_ascii_alphanumeric() || *b == b'_' || *b == b'-') {
-        return false;
-    }
+    let bytes = value.as_bytes();
     match bytes.len() {
         3 => !matches!(
             [bytes[0].to_ascii_lowercase(), bytes[1].to_ascii_lowercase(), bytes[2].to_ascii_lowercase()],
@@ -134,13 +137,52 @@ pub fn valid_id(value: &str) -> bool {
 }
 /// zod 4 `z.string().datetime({ offset: true })`.
 pub fn valid_datetime(value: &str) -> bool {
-    static DATE: LazyLock<regex::Regex> = LazyLock::new(|| {
-        let date = r"(?:(?:[0-9][0-9][2468][048]|[0-9][0-9][13579][26]|[0-9][0-9]0[48]|[02468][048]00|[13579][26]00)-02-29|[0-9]{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12][0-9]|3[01])|(?:0[469]|11)-(?:0[1-9]|[12][0-9]|30)|(?:02)-(?:0[1-9]|1[0-9]|2[0-8])))";
-        let time =
-            r"(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](?:\.[0-9]+)?(?:Z|([+-](?:[01][0-9]|2[0-3]):[0-5][0-9]))";
-        regex::Regex::new(&format!("^{date}T(?:{time})$")).unwrap()
-    });
-    DATE.is_match(value)
+    let b = value.as_bytes();
+    if b.len() < 20 || b[4] != b'-' || b[7] != b'-' || b[10] != b'T' || b[13] != b':' || b[16] != b':' {
+        return false;
+    }
+    let digit = |x: u8| x.checked_sub(b'0').filter(|&d| d < 10).map(u16::from);
+    let num2 = |i: usize| Some(digit(b[i])? * 10 + digit(b[i + 1])?);
+    let (Some(y_hi), Some(y_lo), Some(month), Some(day), Some(hour), Some(min), Some(sec)) =
+        (num2(0), num2(2), num2(5), num2(8), num2(11), num2(14), num2(17))
+    else {
+        return false;
+    };
+    let year = y_hi * 100 + y_lo;
+    let leap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0;
+    let max_day = match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 => {
+            if leap {
+                29
+            } else {
+                28
+            }
+        }
+        _ => return false,
+    };
+    if !(1..=max_day).contains(&day) || hour > 23 || min > 59 || sec > 59 {
+        return false;
+    }
+    let mut rest = &b[19..];
+    if rest.first() == Some(&b'.') {
+        let frac = rest[1..].iter().take_while(|c| c.is_ascii_digit()).count();
+        if frac == 0 {
+            return false;
+        }
+        rest = &rest[1 + frac..];
+    }
+    match rest {
+        [b'Z'] => true,
+        [b'+' | b'-', h0, h1, b':', m0, m1] => {
+            let (Some(h0), Some(h1), Some(m0), Some(m1)) = (digit(*h0), digit(*h1), digit(*m0), digit(*m1)) else {
+                return false;
+            };
+            h0 * 10 + h1 <= 23 && m0 * 10 + m1 <= 59
+        }
+        _ => false,
+    }
 }
 fn valid_title(value: &str) -> bool {
     points(value) <= TITLE_LIMIT && value.chars().any(|c| !js_space(c)) && !control(value)
