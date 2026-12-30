@@ -32,7 +32,7 @@ Pour passer plutôt par votre propre réseau, utilisez l’[HTTPS direct](remote
 
 Pour utiliser un navigateur comme une application, ouvrez CodeNomad en HTTPS et ajoutez-le à l’écran d’accueil. Dans Safari, utilisez **Partager → Sur l’écran d’accueil**. Si le raccourci demande un appairage, appairez depuis celui-ci.
 
-C’est aussi ainsi que vous recevez les [alertes sur le téléphone](settings.md#notifications) : depuis l’application web installée ou un navigateur compatible, en HTTPS, sur un appareil appairé. Les alertes n’affichent jamais le texte des messages. L’application Android n’en a pas.
+C’est aussi ainsi que vous recevez les [alertes sur le téléphone](settings.md#notifications) : depuis l’application web installée ou un navigateur compatible, en HTTPS, sur un appareil appairé. Les alertes n’affichent jamais le texte des messages. Les applications Android et iOS ne préviennent que tant qu'elles sont connectées.
 
 ### Contexte sécurisé et certificats {#secure-context}
 
@@ -53,7 +53,7 @@ Un navigateur a besoin d’un HTTPS de confiance, correspondant au nom ou à l�
 | Dictée | Fournisseur ou **Système** | Fournisseur | Fournisseur ou **Système**, en HTTPS |
 | Notifications | Dans l’application seulement | Dans l’application | Alertes sur le téléphone possibles |
 
-- Rien ne fonctionne hors ligne : gardez l’ordinateur [éveillé](settings.md#keep-computer-awake) et CodeNomad en marche. Vous pouvez fermer sa fenêtre. [Quitter complètement](desktop.md#windows-tabs) coupe l’accès.
+- Rien ne fonctionne hors ligne : gardez l’ordinateur [éveillé](settings.md#keep-computer-awake) et CodeNomad en marche. Vous pouvez fermer sa fenêtre. [Arrêter le serveur](desktop.md#windows-tabs) coupe l’accès.
 - Les fichiers que vous joignez viennent du téléphone. Les fichiers du projet sont lus sur l’ordinateur.
 - Si **Restaurer l’état précédent** est activé, recharger le même onglet du navigateur rétablit vos projets, vos brouillons et vos positions de lecture. Un nouvel onglet commence vide.
 - Après une perte de connexion, vérifiez si une action a eu lieu avant de la refaire.

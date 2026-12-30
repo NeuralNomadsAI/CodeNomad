@@ -60,7 +60,7 @@ Dans une application CodeNomad, ouvrez le formulaire de connexion du serveur et 
 
 - Le Contrôle à distance reste activé, et redémarre avec CodeNomad, jusqu’à ce que vous choisissiez **Arrêter le contrôle à distance**.
 - Fermer un navigateur distant ne change rien. Fermer la fenêtre de bureau conserve l’accès.
-- [Quitter complètement](desktop.md#windows-tabs) ou arrêter le serveur le met hors ligne jusqu’au prochain lancement.
+- [Arrêter le serveur](desktop.md#windows-tabs) le met hors ligne jusqu’au prochain lancement.
 - Pour le faire fonctionner sans l’application de bureau, utilisez un [serveur autonome](server.md).
 
 ## Ce qui est disponible à distance {#remote-surface}
@@ -73,7 +73,7 @@ Un appareil appairé a les mêmes droits que l’application sur votre ordinateu
 | [Aperçus web](browser-sidecars.md#session-browser) | Tant que **Aperçus web** est activé |
 | [Voix en direct](voice.md#conversation) | Oui |
 | [Serveurs enregistrés](remote-access.md#saved-servers) | Oui, quand l’hôte l’autorise |
-| **Redémarrer le serveur** et **Arrêter le serveur** dans **Paramètres → Info** | Oui. Ils déconnectent tous les appareils. Après un arrêt, relancez CodeNomad sur son ordinateur. |
+| **Redémarrer le serveur** et **Arrêter le serveur** dans **Paramètres → Info → Dépannage** | Oui. Ils déconnectent tous les appareils. Après un arrêt, relancez CodeNomad sur son ordinateur. |
 | Pages des [SideCars](browser-sidecars.md#register-sidecar) | Pas par le Contrôle à distance. Un navigateur appairé en HTTPS direct le peut, avec **Ouvrir les SideCars en HTTPS**. |
 | Contrôle à distance, liens d’appairage, révocation d’appareils, changement de mot de passe | Oui. Arrêter le Contrôle à distance par son propre tunnel, ou révoquer cet appareil, met fin à son accès. |
 
@@ -104,7 +104,7 @@ Le Contrôle à distance utilise [OpenTunnel](https://github.com/anomalyco/opent
 
 ## Règle imposée par l’administrateur {#administrator-policy}
 
-Pour interdire le Contrôle à distance sur un ordinateur, définissez `CODENOMAD_REMOTE_CONTROL=disabled` pour toute la machine, puis [quittez complètement](desktop.md#windows-tabs) et redémarrez. Cela bloque aussi l’appairage et les appareils appairés en HTTPS direct. Les Paramètres affichent **Désactivé par l’administrateur**, et vous pouvez toujours révoquer des appareils.
+Pour interdire le Contrôle à distance sur un ordinateur, définissez `CODENOMAD_REMOTE_CONTROL=disabled` pour toute la machine, puis redémarrez CodeNomad (sur ordinateur, choisissez **Paramètres → Info → Dépannage → Arrêter le serveur**, quittez, puis rouvrez). Cela bloque aussi l’appairage et les appareils appairés en HTTPS direct. Les Paramètres affichent **Désactivé par l’administrateur**, et vous pouvez toujours révoquer des appareils.
 
 Une valeur absente ou vide ne fait rien. Toute autre valeur que `disabled` (la casse et les espaces autour sont ignorés) empêche le serveur de démarrer.
 

@@ -380,6 +380,86 @@ pub(crate) fn strict_discover_common_directory(dir: &Path) -> Result<Option<Path
     strict_discover_checkout(dir).map(|found| found.map(|layout| layout.common))
 }
 
+const MAX_LINKED_WORKTREES: usize = 512;
+
+/// Returns normalized (and canonicalized when live) checkout roots registered under `common`,
+/// including the main checkout when `common` is `<main>/.git` and unpruned deleted worktrees.
+/// Live paths are included only when they still resolve back to `common`.
+pub(crate) fn linked_worktree_roots(common: &Path) -> Vec<PathBuf> {
+    use std::io::ErrorKind;
+
+    let Ok(checked_common) = crate::bench::checked_fixture_path(common) else {
+        return Vec::new();
+    };
+    let Ok(common_real) = crate::fs_util::paths::canonicalize(checked_common.as_ref()) else {
+        return Vec::new();
+    };
+    let mut roots = Vec::new();
+    if common_real.file_name().is_some_and(|n| n.to_string_lossy().eq_ignore_ascii_case(".git"))
+        && let Some(main_root) = common_real.parent()
+        && strict_discover_common_directory(main_root).ok().flatten().as_deref() == Some(common_real.as_path())
+    {
+        roots.push(main_root.to_path_buf());
+    }
+    let Ok(entries) = std::fs::read_dir(common_real.join("worktrees")) else {
+        return roots;
+    };
+    for entry in entries.take(MAX_LINKED_WORKTREES).flatten() {
+        let admin = entry.path();
+        let Ok(admin_meta) = std::fs::symlink_metadata(&admin) else {
+            continue;
+        };
+        if !admin_meta.file_type().is_dir() {
+            continue;
+        }
+        let gitdir_file = admin.join("gitdir");
+        let Ok(gitdir_meta) = std::fs::symlink_metadata(&gitdir_file) else {
+            continue;
+        };
+        if !gitdir_meta.file_type().is_file() {
+            continue;
+        }
+        let Ok(text) = read_small_text(&gitdir_file) else {
+            continue;
+        };
+        let target = strip_eol(&text).trim();
+        let Some(git_file) = crate::worktrees::inventory::layout::resolve_git_pointer(&admin, target) else {
+            continue;
+        };
+        if !git_file.file_name().is_some_and(|n| n.to_string_lossy().eq_ignore_ascii_case(".git")) {
+            continue;
+        }
+        let Some(wt_root) = git_file.parent() else {
+            continue;
+        };
+        let wt_norm = PathBuf::from(crate::fs_util::node_path::Style::host().normalize(&wt_root.to_string_lossy()));
+        let wt_text = wt_norm.to_string_lossy();
+        if reject_network_path_against(Some(&common_real), &wt_text, &wt_norm).is_err() {
+            continue;
+        }
+        let Ok(checked_wt) = crate::bench::checked_fixture_path(&wt_norm) else {
+            continue;
+        };
+        match std::fs::symlink_metadata(checked_wt.as_ref()) {
+            Ok(_) => {
+                if strict_discover_common_directory(checked_wt.as_ref()).ok().flatten().as_deref()
+                    == Some(common_real.as_path())
+                {
+                    if let Ok(real) = crate::fs_util::paths::canonicalize(checked_wt.as_ref())
+                        && real != wt_norm
+                    {
+                        roots.push(real);
+                    }
+                    roots.push(wt_norm);
+                }
+            }
+            Err(err) if err.kind() == ErrorKind::NotFound => roots.push(wt_norm),
+            Err(_) => {}
+        }
+    }
+    roots
+}
+
 pub(super) async fn strict_checkout(dir: &Path) -> Result<Option<StrictCheckout>, ()> {
     let dir = dir.to_path_buf();
     tokio::task::spawn_blocking(move || strict_discover_checkout(&dir)).await.map_err(|_| ())?

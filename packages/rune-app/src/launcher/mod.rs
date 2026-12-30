@@ -276,7 +276,7 @@ pub struct Launcher {
     failed_detached_workspaces: HashSet<String>,
     pub(crate) rebind_after_send: Option<String>,
     pub(crate) moved_session: Option<String>,
-    pub(crate) move_destination: Option<String>,
+    pub(crate) move_destination: Option<codenomad_client::stream::SessionActivityHint>,
     pub(crate) adopt_recovered_for: Option<(String, Option<u64>)>,
     resume_after_job: bool,
     /// Folders a restarted server dropped, by workspace ID: true until opened again.
@@ -581,7 +581,7 @@ impl Launcher {
     pub fn new(wake: rune::Waker) -> Self {
         let has_explicit_backend = crate::platform::setting("RUNE_BACKEND").is_some();
         let boot = if !has_explicit_backend {
-            crate::platform::start_local(wake.clone())
+            crate::platform::start_local(wake.clone(), false)
         } else {
             None
         };

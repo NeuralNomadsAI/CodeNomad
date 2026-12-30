@@ -230,8 +230,9 @@ export async function verifyAndMeasureScene({
         'The main checkout must page automatically',
       )
     }
-    if (values['history-search'] && (name === 'desktop' || name === 'phone')) {
+    if (values['history-search']) {
       await historySearch(page, messages, touch, {
+        phone: name === 'phone',
         attestedPatch: (pathname, body) => attestedPatch(pathname, body, context),
         holdNextAnchor() {
           const held = {release: Promise.withResolvers()}

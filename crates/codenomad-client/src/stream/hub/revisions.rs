@@ -84,6 +84,24 @@ impl Hub {
             .and_then(|(_, boundary)| boundary.clone())
     }
 
+    pub(super) fn note_undo_event_routed(
+        &self,
+        data: &str,
+        route: Option<&InstanceEventRoute<'_>>,
+    ) {
+        if let Some(route) = route
+            && !matches!(
+                route.native_kind.as_deref(),
+                Some(
+                    "session.revert.staged" | "session.revert.cleared" | "session.revert.committed"
+                )
+            )
+        {
+            return;
+        }
+        self.note_undo_event(data);
+    }
+
     pub(super) fn note_undo_event(&self, data: &str) {
         if !data.contains("session.revert.") {
             return;

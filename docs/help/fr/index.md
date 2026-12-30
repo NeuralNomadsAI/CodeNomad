@@ -48,7 +48,7 @@ Cherchez dans tout ce qui a été dit dans une conversation ou dans le projet en
 
 - **Un onglet** : ses conversations continuent. Rouvrez le dossier pour les retrouver.
 - **La fenêtre** : les conversations, les Missions et les téléphones connectés continuent.
-- **Tout** : choisissez **Fichier → Quitter complètement** pour arrêter aussi le serveur CodeNomad. Les Missions et l’accès depuis le téléphone attendent alors le prochain lancement. OpenCode, lui, continue de tourner.
+- **Tout** : choisissez **Paramètres → Info → Dépannage → Arrêter le serveur** pour arrêter aussi le serveur CodeNomad, puis quittez. Les Missions et l’accès depuis le téléphone attendent alors le prochain lancement. OpenCode, lui, continue de tourner.
 
 ## Choisir où l’utiliser {#choose-your-client}
 

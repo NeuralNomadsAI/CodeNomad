@@ -199,8 +199,17 @@ pub(super) fn browse_card(s: &State, l: &launcher::Launcher, props: BrowseCard<'
         } else {
             props.switch_blocked || l.project.is_some()
         };
+        let (caller, other_phones) = match props.phones.split_first() {
+            Some((first, rest))
+                if first.id == "mobile" && launcher::device_tabs::caller_first(l) =>
+            {
+                (Some(first), rest)
+            }
+            _ => (None, props.phones),
+        };
         let mut body = col()
             .full_width()
+            .children(caller.map(|device| device_row(&props, l, device)))
             .child(theme::source_row(
                 "browse",
                 local_icon,
@@ -226,8 +235,7 @@ pub(super) fn browse_card(s: &State, l: &launcher::Launcher, props: BrowseCard<'
                 }),
             ))
             .children(
-                props
-                    .phones
+                other_phones
                     .iter()
                     .map(|device| device_row(&props, l, device)),
             );

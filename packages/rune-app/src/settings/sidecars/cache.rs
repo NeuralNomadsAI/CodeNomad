@@ -102,7 +102,7 @@ impl SharedSideCars {
             self.items.push(sidecar);
         }
         self.items
-            .sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+            .sort_by(|a, b| codenomad_client::cmp_lowercase(&a.name, &b.name));
     }
 
     pub(crate) fn remove(&mut self, id: &str) {

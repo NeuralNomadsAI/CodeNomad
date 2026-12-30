@@ -468,7 +468,7 @@ fn solid_hash_value(value: &Value) -> Option<u32> {
 }
 
 fn valid_mission_id(id: &str) -> bool {
-    !id.is_empty() && id.encode_utf16().count() <= MAX_MISSION_ID_UNITS
+    !id.is_empty() && codenomad_client::within_utf16_units(id, MAX_MISSION_ID_UNITS)
 }
 
 fn timestamp(value: &Value) -> Option<u64> {

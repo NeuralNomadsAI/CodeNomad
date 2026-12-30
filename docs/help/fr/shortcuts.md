@@ -76,6 +76,6 @@ Dans un onglet de navigateur, le navigateur garde certaines touches pour lui, co
 
 ## Dispositions de clavier et saisie {#layouts-ime}
 
-Les raccourcis avec chiffres et crochets suivent la position de la touche : ils fonctionnent donc sur les claviers AZERTY et QWERTZ. Les applications Windows et macOS, Chrome et Edge affichent le caractère de chaque touche, comme `Ctrl+&` pour le premier onglet sur un AZERTY français. Ailleurs, vous voyez le caractère américain.
+Les raccourcis avec chiffres et crochets suivent la position de la touche : ils fonctionnent donc sur les claviers AZERTY et QWERTZ. Les applications Windows, macOS et Linux, Chrome et Edge affichent le caractère de chaque touche, comme `Ctrl+&` pour le premier onglet sur un AZERTY français. Ailleurs, vous voyez le caractère américain.
 
 Quand le focus est sur la conversation ou sur rien, ce que vous tapez va dans le champ de message. Pendant que vous composez des caractères avec une méthode de saisie, les touches tapent du texte.

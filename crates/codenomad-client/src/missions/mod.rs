@@ -11,6 +11,7 @@ mod model;
 mod one_time;
 mod playbooks;
 mod recovery;
+mod step_edit;
 mod summaries;
 pub use activity::{ActorState, MissionQuestion, RequestIdentity};
 pub use calendars::{
@@ -26,8 +27,8 @@ pub use content::{
     READER_PAGE_SIZE, content_digest, markdown_page, page_count, utf16_len,
 };
 pub use detail::{
-    EditConfiguration, Header, MapHeader, MissionMap, Report, ReportOutcome, Task, TaskMark,
-    TaskStatus,
+    AssignmentState, AttemptState, EditConfiguration, Header, MapHeader, MissionMap, PlanNote,
+    Report, ReportOutcome, Task, TaskMark, TaskStatus,
 };
 pub use directory::{DirectoryChanged, Held, ServerOutdated, is_auth_expired, never_sent};
 pub use launch::{
@@ -52,3 +53,4 @@ pub use playbooks::{
     CoordinatorPrompts, PlaybookDetails, PlaybookEntry, PlaybookPrompts, PlaybookRole, RolePrompts,
 };
 pub use recovery::RecoveryOutcome;
+pub use step_edit::{UpdateStepOutcome, UpdateStepRequest};

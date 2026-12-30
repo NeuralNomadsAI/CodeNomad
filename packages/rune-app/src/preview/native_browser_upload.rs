@@ -20,7 +20,7 @@ fn windows_filename(name: &str) -> bool {
         .strip_prefix("COM")
         .or_else(|| stem.strip_prefix("LPT"));
     !name.is_empty()
-        && name.encode_utf16().count() <= 255
+        && codenomad_client::within_utf16_units(name, 255)
         && !name.ends_with(['.', ' '])
         && !name
             .chars()

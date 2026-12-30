@@ -407,3 +407,69 @@ async fn transition_from_multi_to_single_workspace_preserves_strict_fifo_behind_
     http.abort();
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn snapshot_workspaces_reuses_arc_until_inventory_changes() {
+    let test_workspace = |path: &str| crate::Workspace {
+        id: Uuid::new_v4(),
+        request_id: None,
+        path: std::path::PathBuf::from(path),
+        name: None,
+        status: "ready",
+        proxy_path: "/ws".into(),
+        binary_id: std::path::PathBuf::from("opencode"),
+        binary_label: "opencode".into(),
+        created_at: "2026-12-30T01:00:00Z".into(),
+        updated_at: "2026-12-30T01:00:00Z".into(),
+        location: json!({ "directory": path }),
+        temporary: None,
+    };
+
+    let lanes = Lanes::default();
+    let e1 = lanes.snapshot_workspaces(&[]);
+    let e2 = lanes.snapshot_workspaces(&[]);
+    assert!(e1.is_empty());
+    assert!(Arc::ptr_eq(&e1, &e2));
+
+    let mut ws_a = test_workspace("C:/proj/a");
+    let ws_b = test_workspace("C:/proj/b");
+    let s1 = lanes.snapshot_workspaces(std::slice::from_ref(&ws_a));
+    let s2 = lanes.snapshot_workspaces(std::slice::from_ref(&ws_a));
+    assert!(Arc::ptr_eq(&s1, &s2));
+    assert!(Arc::ptr_eq(&s1[0], &s2[0]));
+
+    // Constant-length (1 -> 1) in-place mutation must invalidate via PartialEq.
+    ws_a.updated_at = "2026-12-30T01:20:00Z".into();
+    let s3 = lanes.snapshot_workspaces(std::slice::from_ref(&ws_a));
+    assert!(!Arc::ptr_eq(&s2, &s3));
+    assert_eq!(s3[0].updated_at, "2026-12-30T01:20:00Z");
+
+    // Growth (1 -> 2) and steady-state reuse.
+    let both = [ws_a.clone(), ws_b.clone()];
+    let s4 = lanes.snapshot_workspaces(&both);
+    let s5 = lanes.snapshot_workspaces(&both);
+    assert!(!Arc::ptr_eq(&s3, &s4));
+    assert_eq!(s4.len(), 2);
+    assert!(Arc::ptr_eq(&s4, &s5));
+
+    // Constant-length (2 -> 2) reordering must also refresh the snapshot.
+    let reordered = [ws_b, ws_a.clone()];
+    let s6 = lanes.snapshot_workspaces(&reordered);
+    assert!(!Arc::ptr_eq(&s5, &s6));
+    assert_eq!(s6[0].id, reordered[0].id);
+    assert_eq!(s6[1].id, reordered[1].id);
+
+    // Explicit clear drops cached workspaces immediately even while the stream is idle.
+    let (w0, w1) = (Arc::downgrade(&s6[0]), Arc::downgrade(&s6[1]));
+    drop((s1, s2, s3, s4, s5, s6));
+    lanes.clear_workspaces_cache();
+    assert!(w0.upgrade().is_none() && w1.upgrade().is_none(), "clear must release cached workspaces immediately");
+
+    // Empty inventory update also drops any previously cached workspace.
+    let s7 = lanes.snapshot_workspaces(std::slice::from_ref(&ws_a));
+    let weak_a = Arc::downgrade(&s7[0]);
+    drop(s7);
+    let cleared = lanes.snapshot_workspaces(&[]);
+    assert!(cleared.is_empty());
+    assert!(weak_a.upgrade().is_none(), "closed workspace must not remain retained in cache");
+}

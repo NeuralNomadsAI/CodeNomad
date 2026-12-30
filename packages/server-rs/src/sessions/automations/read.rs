@@ -1,6 +1,6 @@
 //! Read route for listing session-scoped automations.
 
-use std::{collections::HashMap, time::Duration};
+use std::time::Duration;
 
 use axum::{
     Extension, Json,
@@ -9,15 +9,12 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use serde_json::json;
-use tokio::time::{Instant, timeout_at};
+use tokio::time::Instant;
 
 use crate::{Shared, auth::Principal, error};
 
 use super::{
-    ownership::{
-        ResolveOutcome, RevalidateOutcome, owned_location, resolve_owned_session, revalidate_owned_session,
-        same_directory,
-    },
+    ownership::{ResolveOutcome, RevalidateOutcome, reachable, resolve_owned_session, revalidate_owned_session},
     projection::{project_automation, valid_session_id},
     upstream::{automation_request, no_store},
 };
@@ -72,7 +69,6 @@ pub(crate) async fn list(
     };
 
     let mut automations = Vec::new();
-    let mut owned_dirs: HashMap<String, bool> = HashMap::new();
     for raw in rows {
         let Some(projected) = project_automation(raw) else {
             continue;
@@ -83,18 +79,7 @@ pub(crate) async fn list(
         if projected.project_id != owned.project_id {
             continue;
         }
-        let allowed = if same_directory(&projected.directory, &owned.directory) {
-            true
-        } else if let Some(&cached) = owned_dirs.get(&projected.directory) {
-            cached
-        } else {
-            let ok = timeout_at(deadline, owned_location(&app, &owned.workspace, &projected.directory))
-                .await
-                .unwrap_or(false);
-            owned_dirs.insert(projected.directory.clone(), ok);
-            ok
-        };
-        if allowed {
+        if reachable(&app, &owned, &projected.directory, deadline).await {
             automations.push(projected.automation);
         }
     }

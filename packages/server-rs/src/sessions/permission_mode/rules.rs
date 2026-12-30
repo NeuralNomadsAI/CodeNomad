@@ -14,6 +14,10 @@ impl Rule {
         Self { action: action.into(), resource: "*".into(), effect: Effect::Allow }
     }
 
+    pub(super) fn is_allow(&self, action: &str) -> bool {
+        self.effect == Effect::Allow && self.action == action && self.resource == "*"
+    }
+
     pub(super) fn deny(&self) -> bool {
         self.effect == Effect::Deny
     }
@@ -28,11 +32,29 @@ enum Effect {
 }
 
 pub(super) fn parse(value: &Value) -> Result<Vec<Rule>, ()> {
-    if value.is_null() { Ok(vec![]) } else { serde_json::from_value(value.clone()).map_err(|_| ()) }
+    if value.is_null() { Ok(vec![]) } else { Vec::<Rule>::deserialize(value).map_err(|_| ()) }
 }
 
 pub(super) fn start() -> Vec<Rule> {
     ["edit", "shell"].map(|action| Rule { action: action.into(), resource: "*".into(), effect: Effect::Ask }).into()
+}
+
+fn is_start_pair(window: &[Rule]) -> bool {
+    matches!(
+        window,
+        [
+            Rule { action: a0, resource: r0, effect: Effect::Ask },
+            Rule { action: a1, resource: r1, effect: Effect::Ask },
+        ] if a0 == "edit" && r0 == "*" && a1 == "shell" && r1 == "*"
+    )
+}
+
+pub(super) fn starts_with_default(rules: &[Rule]) -> bool {
+    rules.get(..2).is_some_and(is_start_pair)
+}
+
+pub(super) fn contains_default(rules: &[Rule]) -> bool {
+    rules.windows(2).any(is_start_pair)
 }
 
 pub(super) fn config(entries: &Value) -> Result<Vec<Rule>, ()> {
@@ -49,25 +71,52 @@ pub(super) fn config(entries: &Value) -> Result<Vec<Rule>, ()> {
     Ok(block)
 }
 
-pub(super) fn project(block: &mut Vec<Rule>, rules: &[Rule], ignore_case: bool, from_config: bool) -> Result<(), ()> {
-    for rule in rules {
-        let action_pattern = rule.action.replace('\\', "/");
-        let action_pattern = if ignore_case { action_pattern.to_ascii_lowercase() } else { action_pattern };
-        let (pattern, suffix) =
-            action_pattern.strip_suffix(" *").map_or((action_pattern.as_str(), ""), |p| (p, "(?: .*)?"));
-        let mut re = String::from(r"(?s)\A");
-        for c in pattern.chars() {
-            match c {
-                '*' => re.push_str(".*"),
-                '?' => re.push('.'),
-                _ => re.push_str(&regex::escape(&c.to_string())),
+fn matches_char(pc: char, tc: char, ignore_case: bool) -> bool {
+    let pc = if pc == '\\' { '/' } else { pc };
+    if ignore_case { pc.to_ascii_lowercase() == tc } else { pc == tc }
+}
+
+fn wildcard_match(pattern: &str, text: &str, ignore_case: bool) -> bool {
+    let mut p = pattern.chars();
+    let mut t = text.chars();
+    let mut star: Option<(std::str::Chars<'_>, std::str::Chars<'_>)> = None;
+    loop {
+        match (p.clone().next(), t.clone().next()) {
+            (Some('*'), _) => {
+                p.next();
+                star = Some((p.clone(), t.clone()));
+            }
+            (Some('?'), Some(_)) => {
+                p.next();
+                t.next();
+            }
+            (Some(pc), Some(tc)) if matches_char(pc, tc, ignore_case) => {
+                p.next();
+                t.next();
+            }
+            (None, None) => return true,
+            _ => {
+                let Some((sp, mut st)) = star.clone() else {
+                    return false;
+                };
+                if st.next().is_none() {
+                    return false;
+                }
+                p = sp;
+                t = st.clone();
+                star = Some((p.clone(), st));
             }
         }
-        re.push_str(suffix);
-        re.push_str(r"\z");
-        let matcher = regex::Regex::new(&re).map_err(|_| ())?;
+    }
+}
+
+pub(super) fn project(block: &mut Vec<Rule>, rules: &[Rule], ignore_case: bool, from_config: bool) -> Result<(), ()> {
+    for rule in rules {
+        // `"edit"` and `"shell"` contain no spaces, so an optional trailing `(?: .*)?`
+        // from a `" *"` suffix can only match empty.
+        let pattern = rule.action.strip_suffix(" *").unwrap_or(&rule.action);
         for action in ["edit", "shell"] {
-            if !matcher.is_match(action) {
+            if !wildcard_match(pattern, action, ignore_case) {
                 continue;
             }
             // Only the native config loader expands these resources.
@@ -153,5 +202,68 @@ mod tests {
         assert!(block.is_empty());
         project(&mut block, &upper, true, true).unwrap();
         assert_eq!(block[0].action, "edit");
+    }
+
+    #[test]
+    fn wildcard_matcher_and_default_helpers_preserve_parity() {
+        let matches = |raw: &str, text: &str, ignore_case: bool| {
+            let pattern = raw.strip_suffix(" *").unwrap_or(raw);
+            wildcard_match(pattern, text, ignore_case)
+        };
+        for pattern in ["*", "**", "edit *", "sh*l", "e*i*t", "edit*"] {
+            let target = if pattern.starts_with("sh") { "shell" } else { "edit" };
+            assert!(matches(pattern, target, false), "expected {pattern} to match {target}");
+        }
+        for (pattern, target, ignore_case, expected) in [
+            ("* *", "edit", false, true),
+            (" *", "edit", false, false),
+            ("edit * *", "edit", false, false),
+            ("SH*L", "shell", false, false),
+            ("SH*L", "shell", true, true),
+            ("e*i*x", "edit", false, false),
+            ("edit?", "edit", false, false),
+            ("e.it", "edit", false, false),
+            ("[shell]", "shell", false, false),
+            ("^edit$", "edit", false, false),
+            ("ed(i)t", "edit", false, false),
+            ("e\\dit", "edit", false, false),
+            ("e\\dit", "e/dit", false, true),
+            ("edit\\ *", "edit", false, false),
+            ("edit\\ *", "edit/", false, true),
+            ("", "edit", false, false),
+            ("", "", false, true),
+        ] {
+            assert_eq!(matches(pattern, target, ignore_case), expected, "{pattern:?} vs {target:?} ({ignore_case})");
+        }
+
+        let base = start();
+        assert!(starts_with_default(&base));
+        assert!(contains_default(&base));
+        assert!(!starts_with_default(&[]));
+        assert!(!contains_default(&[]));
+
+        let mut prefixed = vec![Rule::allow("read")];
+        prefixed.extend(base.clone());
+        assert!(!starts_with_default(&prefixed));
+        assert!(contains_default(&prefixed));
+
+        let mut reversed = base.clone();
+        reversed.reverse();
+        assert!(!starts_with_default(&reversed));
+        assert!(!contains_default(&reversed));
+
+        let mut denied = base;
+        denied[0].effect = Effect::Deny;
+        assert!(!starts_with_default(&denied));
+        assert!(!contains_default(&denied));
+
+        assert!(Rule::allow("x").is_allow("x"));
+        assert!(!Rule::allow("x").is_allow("y"));
+        assert!(!Rule { action: "x".into(), resource: "sub".into(), effect: Effect::Allow }.is_allow("x"));
+        assert!(!Rule { action: "x".into(), resource: "*".into(), effect: Effect::Ask }.is_allow("x"));
+        assert!(!Rule { action: "x".into(), resource: "*".into(), effect: Effect::Deny }.is_allow("x"));
+
+        assert!(parse(&Value::Null).unwrap().is_empty());
+        assert!(parse(&json!([{"action":"edit","resource":"*","effect":"ask","extra":true}])).is_err());
     }
 }

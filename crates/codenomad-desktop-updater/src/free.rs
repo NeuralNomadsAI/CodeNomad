@@ -16,7 +16,8 @@ use super::{
         finish_discovery,
     },
     manifest::{
-        ReleaseCandidate, android_apk_names, ios_ipa_name, is_alpha_label, validate_update_url,
+        ReleaseCandidate, android_apk_names, ios_ipa_name, is_alpha_label, is_valid_utc_timestamp,
+        preview_commit_time, validate_update_url,
     },
 };
 
@@ -98,6 +99,7 @@ pub(crate) async fn discover(
                 api_base,
                 owner,
                 repo,
+                current_version,
                 current_semver,
                 allow_loopback_http,
                 filter,
@@ -133,6 +135,7 @@ async fn discover_stable(
     api_base: &Url,
     owner: &str,
     repo: &str,
+    current_version: &str,
     current_semver: &Version,
     allow_loopback_http: bool,
     filter: ReleaseAssetFilter,
@@ -179,8 +182,18 @@ async fn discover_stable(
             &[owner, repo, "releases", "download", &tag, filename],
         )
     };
-    if !probe(download(RUNE_MANIFEST_FILENAME), free_client).await {
+    let (present, last_modified) =
+        probe_last_modified(download(RUNE_MANIFEST_FILENAME), free_client).await;
+    if !present {
         return FreeDiscovery::Miss;
+    }
+    if let Some(built_at) = preview_commit_time(current_version) {
+        let Some(modified_at) = last_modified else {
+            return FreeDiscovery::Miss;
+        };
+        if modified_at < built_at {
+            return FreeDiscovery::UpToDate;
+        }
     }
     match filter {
         ReleaseAssetFilter::Any => {}
@@ -463,21 +476,64 @@ fn free_url(base: &Url, segments: &[&str]) -> Option<Url> {
     Some(url)
 }
 
+/// Converts an IMF-fixdate HTTP header (`Sat, 26 Dec 2026 14:00:53 GMT`) to
+/// `YYYY-MM-DDTHH:MM:SSZ`.
+fn http_date_to_utc(raw: &str) -> Option<String> {
+    const MONTHS: [&str; 12] = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ];
+    let mut parts = raw.trim().split_ascii_whitespace();
+    parts.next()?.strip_suffix(',')?;
+    let day = parts.next()?;
+    let month_name = parts.next()?;
+    let month = MONTHS.iter().position(|m| *m == month_name)? + 1;
+    let year = parts.next()?;
+    let time = parts.next()?;
+    if parts.next()? != "GMT" || parts.next().is_some() {
+        return None;
+    }
+    let stamp = format!("{year}-{month:02}-{day}T{time}Z");
+    is_valid_utc_timestamp(&stamp).then_some(stamp)
+}
+
+/// GETs a probe URL, returning `(is_2xx, parsed Last-Modified)` while dropping the body unread.
+async fn probe_last_modified(url: Option<Url>, client: &reqwest::Client) -> (bool, Option<String>) {
+    let Some(url) = url else {
+        return (false, None);
+    };
+    let Ok(response) = client.get(url).send().await else {
+        return (false, None);
+    };
+    if !response.status().is_success() {
+        return (false, None);
+    }
+    let modified = response
+        .headers()
+        .get(reqwest::header::LAST_MODIFIED)
+        .and_then(|value| value.to_str().ok())
+        .and_then(http_date_to_utc);
+    (true, modified)
+}
+
 /// GETs a probe URL and reports 2xx; transport failures and other statuses are misses and
 /// the body is dropped unread (status-only probes are bounded by the client budgets).
 async fn probe(url: Option<Url>, client: &reqwest::Client) -> bool {
-    let Some(url) = url else {
-        return false;
-    };
-    match client.get(url).send().await {
-        Ok(response) => response.status().is_success(),
-        Err(_) => false,
-    }
+    probe_last_modified(url, client).await.0
 }
 
 #[cfg(test)]
 mod tests {
-    use super::validate_latest_target;
+    use super::{http_date_to_utc, validate_latest_target};
+
+    #[test]
+    fn http_date_to_utc_parses_imf_fixdate_only() {
+        assert_eq!(
+            http_date_to_utc("Sat, 26 Dec 2026 14:00:53 GMT").as_deref(),
+            Some("2026-12-26T14:00:53Z")
+        );
+        assert_eq!(http_date_to_utc("Sat, 26 Dec 2026 14:00:53 PST"), None);
+        assert_eq!(http_date_to_utc("not-a-date"), None);
+    }
 
     fn latest_target(url: &str) -> Option<String> {
         let origin = url::Url::parse("https://github.com").expect("static origin");

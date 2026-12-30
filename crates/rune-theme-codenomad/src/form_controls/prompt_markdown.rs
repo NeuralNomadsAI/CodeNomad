@@ -197,8 +197,7 @@ fn admit_fence_info(info: &str) -> bool {
     if trimmed.len() > 24 {
         return false;
     }
-    let lower = trimmed.to_ascii_lowercase();
-    if matches!(lower.as_str(), "c#" | "f#") {
+    if trimmed.eq_ignore_ascii_case("c#") || trimmed.eq_ignore_ascii_case("f#") {
         return true;
     }
     if !trimmed.as_bytes()[0].is_ascii_alphabetic()
@@ -208,10 +207,9 @@ fn admit_fence_info(info: &str) -> bool {
     {
         return false;
     }
-    !matches!(
-        lower.as_str(),
-        "mermaid" | "math" | "latex" | "tex" | "diff" | "patch"
-    )
+    !["mermaid", "math", "latex", "tex", "diff", "patch"]
+        .iter()
+        .any(|blocked| trimmed.eq_ignore_ascii_case(blocked))
 }
 
 #[cfg(test)]

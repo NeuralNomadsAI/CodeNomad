@@ -293,6 +293,9 @@ pub(in crate::launcher) fn retire_session(s: &mut State, id: &str, recover_draft
         l.bump_sessions_revision();
         l.error = recover_draft.then_some("rune.open_error");
         l.moved_session = (!recover_draft).then(|| id.to_owned());
+        if recover_draft {
+            l.move_destination = None;
+        }
     }
 }
 

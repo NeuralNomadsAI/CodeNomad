@@ -1,11 +1,13 @@
 //! Single-line UTF-8 literal matching and bounded excerpt slicing for workspace content search.
-use memchr::{memchr2, memmem};
+use memchr::{memchr, memchr2, memmem};
 use serde::Serialize;
 use std::ops::Range;
 
 pub(super) const MAX_EXCERPT_BYTES: usize = 400;
 pub(super) const MAX_SUBMATCHES_PER_LINE: usize = 32;
 const EXCERPT_LEAD_BYTES: usize = 120;
+const MAX_ANCHOR_MISSES: usize = 32;
+const MAX_FILE_ANCHOR_MISSES: usize = 64;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub(super) struct Submatch {
@@ -34,6 +36,10 @@ impl<'a> LineIter<'a> {
         let text = text.strip_prefix('\u{FEFF}').unwrap_or(text);
         Self { bytes: text.as_bytes(), text, pos: 0 }
     }
+
+    pub(super) fn text(&self) -> &'a str {
+        self.text
+    }
 }
 
 impl<'a> Iterator for LineIter<'a> {
@@ -60,6 +66,50 @@ impl<'a> Iterator for LineIter<'a> {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct AsciiAnchor {
+    idx: usize,
+    lo: u8,
+    hi: u8,
+}
+
+fn pick_ascii_anchor(needle: &[u8]) -> usize {
+    let mut best_idx = 0;
+    let mut best_score = u8::MAX;
+    for (idx, &b) in needle.iter().enumerate() {
+        let lower = b.to_ascii_lowercase();
+        let score = if !lower.is_ascii_alphabetic() && lower != b' ' {
+            0
+        } else if matches!(lower, b'e' | b't' | b'a' | b'o' | b'i' | b'n' | b's' | b'r' | b' ') {
+            2
+        } else {
+            1
+        };
+        if score < best_score {
+            best_score = score;
+            best_idx = idx;
+            if score == 0 {
+                break;
+            }
+        }
+    }
+    best_idx
+}
+
+impl AsciiAnchor {
+    fn new(needle: &[u8]) -> Self {
+        let idx = pick_ascii_anchor(needle);
+        let lo = needle[idx].to_ascii_lowercase();
+        let hi = lo.to_ascii_uppercase();
+        Self { idx, lo, hi }
+    }
+
+    #[inline]
+    fn find_byte(self, slice: &[u8]) -> Option<usize> {
+        if self.lo == self.hi { memchr(self.lo, slice) } else { memchr2(self.lo, self.hi, slice) }
+    }
+}
+
 #[derive(Default)]
 pub(super) struct ScanScratch {
     ascii: Vec<u8>,
@@ -70,7 +120,7 @@ pub(super) struct ScanScratch {
 
 pub(super) enum Matcher {
     Exact(memmem::Finder<'static>),
-    IgnoreCase { finder: memmem::Finder<'static>, query_ascii: bool },
+    IgnoreCase { finder: memmem::Finder<'static>, ascii: Option<AsciiAnchor> },
 }
 
 impl Matcher {
@@ -81,21 +131,66 @@ impl Matcher {
             // Fold each char consistently with the per-char Unicode scan path below so
             // context-sensitive lowercasing (e.g. final Greek sigma) never mismatches.
             let folded: String = query.chars().flat_map(char::to_lowercase).collect();
-            Self::IgnoreCase {
-                finder: memmem::Finder::new(folded.as_bytes()).into_owned(),
-                query_ascii: query.is_ascii(),
-            }
+            let ascii = (query.is_ascii() && !folded.is_empty()).then(|| AsciiAnchor::new(folded.as_bytes()));
+            Self::IgnoreCase { finder: memmem::Finder::new(folded.as_bytes()).into_owned(), ascii }
         }
     }
 
+    pub(super) fn may_match_text(&self, text: &str, text_ascii: bool) -> bool {
+        match self {
+            Self::Exact(finder) => !finder.needle().is_empty() && finder.find(text.as_bytes()).is_some(),
+            Self::IgnoreCase { finder, ascii: Some(anchor) } if text_ascii => {
+                let bytes = text.as_bytes();
+                let needle = finder.needle();
+                let n = needle.len();
+                if n == 0 || n > bytes.len() {
+                    return false;
+                }
+                let tail = n - 1 - anchor.idx;
+                let mut pos = 0;
+                let mut misses = 0;
+                while pos + n <= bytes.len() {
+                    let search = &bytes[pos + anchor.idx..bytes.len() - tail];
+                    let Some(rel) = anchor.find_byte(search) else {
+                        return false;
+                    };
+                    let start = pos + rel;
+                    if bytes[start..start + n].eq_ignore_ascii_case(needle) {
+                        return true;
+                    }
+                    misses += 1;
+                    if misses >= MAX_FILE_ANCHOR_MISSES {
+                        return true;
+                    }
+                    pos = start + 1;
+                }
+                false
+            }
+            Self::IgnoreCase { .. } => true,
+        }
+    }
+
+    #[cfg(test)]
     pub(super) fn match_line(&self, line: &str, scratch: &mut ScanScratch) -> Option<(String, Vec<Submatch>)> {
+        self.match_line_ascii(line, line.is_ascii(), scratch)
+    }
+
+    pub(super) fn match_line_ascii(
+        &self,
+        line: &str,
+        line_ascii: bool,
+        scratch: &mut ScanScratch,
+    ) -> Option<(String, Vec<Submatch>)> {
         scratch.ranges.clear();
         match self {
             Self::Exact(finder) => {
                 let bytes = line.as_bytes();
                 let needle_len = finder.needle().len();
                 let mut pos = 0;
-                while pos < bytes.len() && scratch.ranges.len() < MAX_SUBMATCHES_PER_LINE {
+                while needle_len > 0
+                    && pos + needle_len <= bytes.len()
+                    && scratch.ranges.len() < MAX_SUBMATCHES_PER_LINE
+                {
                     let Some(rel) = finder.find(&bytes[pos..]) else { break };
                     let start = pos + rel;
                     let end = start + needle_len;
@@ -103,17 +198,43 @@ impl Matcher {
                     pos = end;
                 }
             }
-            Self::IgnoreCase { finder, query_ascii } if *query_ascii && line.is_ascii() => {
-                scratch.ascii.clear();
-                scratch.ascii.extend(line.bytes().map(|b| b.to_ascii_lowercase()));
-                let needle_len = finder.needle().len();
+            Self::IgnoreCase { finder, ascii: Some(anchor) } if line_ascii => {
+                let bytes = line.as_bytes();
+                let needle = finder.needle();
+                let n = needle.len();
+                let tail = n - 1 - anchor.idx;
                 let mut pos = 0;
-                while pos < scratch.ascii.len() && scratch.ranges.len() < MAX_SUBMATCHES_PER_LINE {
-                    let Some(rel) = finder.find(&scratch.ascii[pos..]) else { break };
+                let mut misses = 0;
+                let mut fell_back = false;
+                while pos + n <= bytes.len() && scratch.ranges.len() < MAX_SUBMATCHES_PER_LINE {
+                    let search = &bytes[pos + anchor.idx..bytes.len() - tail];
+                    let Some(rel) = anchor.find_byte(search) else { break };
                     let start = pos + rel;
-                    let end = start + needle_len;
-                    scratch.ranges.push(start..end);
-                    pos = end;
+                    if bytes[start..start + n].eq_ignore_ascii_case(needle) {
+                        let end = start + n;
+                        scratch.ranges.push(start..end);
+                        pos = end;
+                    } else {
+                        misses += 1;
+                        pos = start + 1;
+                        if misses >= MAX_ANCHOR_MISSES {
+                            fell_back = true;
+                            break;
+                        }
+                    }
+                }
+                if fell_back && scratch.ranges.len() < MAX_SUBMATCHES_PER_LINE {
+                    let base = pos;
+                    scratch.ascii.clear();
+                    scratch.ascii.extend(bytes[base..].iter().map(u8::to_ascii_lowercase));
+                    let mut sub_pos = 0;
+                    while sub_pos + n <= scratch.ascii.len() && scratch.ranges.len() < MAX_SUBMATCHES_PER_LINE {
+                        let Some(rel) = finder.find(&scratch.ascii[sub_pos..]) else { break };
+                        let start = base + sub_pos + rel;
+                        let end = start + n;
+                        scratch.ranges.push(start..end);
+                        sub_pos += rel + n;
+                    }
                 }
             }
             Self::IgnoreCase { finder, .. } => {

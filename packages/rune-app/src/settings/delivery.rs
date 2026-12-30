@@ -85,6 +85,22 @@ pub(crate) fn notification_route(
     {
         return ConfirmedRoute::Unavailable;
     }
+    confirmed_route(&prefs, category)
+}
+
+/// Direct alerts follow this device's routing, also while a saved server is shown.
+pub(crate) fn direct_notification_route(s: &State) -> ConfirmedRoute {
+    let prefs = s.settings.shared.borrow();
+    if !prefs.can_retry() {
+        return ConfirmedRoute::Unavailable;
+    }
+    confirmed_route(&prefs, notification_routing::Category::DirectMessages)
+}
+
+fn confirmed_route(
+    prefs: &super::Preferences,
+    category: notification_routing::Category,
+) -> ConfirmedRoute {
     if prefs.notification_config_refreshing() {
         return ConfirmedRoute::Refreshing;
     }

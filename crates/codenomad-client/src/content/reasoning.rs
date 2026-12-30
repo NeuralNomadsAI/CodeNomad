@@ -148,14 +148,14 @@ fn apply_inner(
             if part.bounded {
                 return TextFit::Drop;
             }
-            let delta_units = text.encode_utf16().count();
+            let delta_units = utf16_units(text);
             if part.retained_units == part.units {
                 let cut = text
                     .floor_char_boundary(text.len().min(budget.saturating_sub(part.text.len())));
                 part.retained_units += if cut == text.len() {
                     delta_units
                 } else {
-                    text[..cut].encode_utf16().count()
+                    utf16_units(&text[..cut])
                 };
                 part.text.push_str(&text[..cut]);
             }
@@ -165,11 +165,11 @@ fn apply_inner(
             let cut = text.floor_char_boundary(text.len().min(budget));
             part.text.clear();
             part.text.push_str(&text[..cut]);
-            let total_units = text.encode_utf16().count();
+            let total_units = utf16_units(text);
             part.retained_units = if cut == text.len() {
                 total_units
             } else {
-                part.text.encode_utf16().count()
+                utf16_units(&part.text)
             };
             part.units = total_units;
             part.completed = Some(*at);
@@ -181,10 +181,19 @@ fn apply_inner(
     TextFit::Applied
 }
 
+fn utf16_units(text: &str) -> usize {
+    if text.is_ascii() {
+        text.len()
+    } else {
+        text.encode_utf16().count()
+    }
+}
+
 pub(super) fn decode(part: &Value, ordinal: usize, index: usize, row_completed: bool) -> Reasoning {
     let created = part["time"]["created"].as_u64();
     let completed = part["time"]["completed"].as_u64();
     let text = part["text"].as_str().unwrap_or_default();
+    let units = utf16_units(text);
     let run_ordinal = part
         .get("reasoningRunOrdinal")
         .and_then(Value::as_u64)
@@ -194,8 +203,8 @@ pub(super) fn decode(part: &Value, ordinal: usize, index: usize, row_completed: 
         run_ordinal,
         ordinal,
         text: text.into(),
-        units: text.encode_utf16().count(),
-        retained_units: text.encode_utf16().count(),
+        units,
+        retained_units: units,
         provenance: if row_completed || completed.is_some() {
             TextProvenance::Closed
         } else if text.is_empty() {
@@ -307,4 +316,61 @@ fn live_reasoning_grows_past_256_kib_and_counts_unretained_units() {
     }
     assert!(matches!(&row.parts[..], [Part::Reasoning(part)]
         if part.text.len() == 320 * 1024 && part.units == 320 * 1024 + 3));
+}
+
+#[cfg(test)]
+#[test]
+fn utf16_units_fast_path_matches_ascii_bmp_and_surrogate_pairs() {
+    use serde_json::json;
+    assert_eq!(utf16_units("hello"), 5);
+    assert_eq!(utf16_units("été"), 3);
+    assert_eq!(utf16_units("a🦀é"), 4);
+
+    for (text, expected) in [("hello", 5), ("été", 3), ("a🦀é", 4)] {
+        let part = decode(&json!({"text": text}), 0, 0, false);
+        assert_eq!(part.units, expected);
+        assert_eq!(part.retained_units, expected);
+    }
+
+    let mut row = crate::history::decode_message(&json!({"id":"step","type":"assistant"})).unwrap();
+    assert_eq!(
+        apply(&mut row, &ReasoningEvent::Start { ordinal: 0, at: 1 }, 5),
+        TextFit::Applied
+    );
+    assert_eq!(
+        apply(
+            &mut row,
+            &ReasoningEvent::Delta {
+                ordinal: 0,
+                text: "a🦀é".into()
+            },
+            5
+        ),
+        TextFit::Applied
+    );
+    assert!(matches!(
+        &row.parts[..],
+        [Part::Reasoning(part)]
+            if part.text == "a🦀" && part.retained_units == 3 && part.units == 4
+    ));
+    assert_eq!(
+        apply(
+            &mut row,
+            &ReasoningEvent::End {
+                ordinal: 0,
+                at: 2,
+                text: "a🦀é".into()
+            },
+            5
+        ),
+        TextFit::Applied
+    );
+    assert!(matches!(
+        &row.parts[..],
+        [Part::Reasoning(part)]
+            if part.text == "a🦀"
+                && part.retained_units == 3
+                && part.units == 4
+                && part.provenance == TextProvenance::Closed
+    ));
 }

@@ -18,7 +18,7 @@ When you choose a server under **Browse**, you see its folders, not those of you
 
 ### Find a conversation after a move {#moved-conversation}
 
-If an agent moves the conversation to another project, choose **Open conversation** to continue in that project's tab. If you see **Browse for a folder**, open the destination folder and select the conversation. Your unsent draft stays in the original tab.
+If an agent moves the conversation to an open project or one of its worktrees, choose **Open conversation** to continue in that project's tab. If you see **Browse for a folder**, open the destination folder itself and select the conversation. Your unsent draft and attachments stay in the original tab.
 
 ### Clone a repository {#clone-repository}
 

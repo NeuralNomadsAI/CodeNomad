@@ -48,7 +48,7 @@ Durchsuchen Sie alles, was in einer Unterhaltung oder im ganzen Projekt gesagt w
 
 - **Ein Tab**: Seine Unterhaltungen laufen weiter. Öffnen Sie den Ordner erneut, um sie wiederzufinden.
 - **Das Fenster**: Unterhaltungen, Missionen und verbundene Smartphones laufen weiter.
-- **Alles**: Wählen Sie **Datei → Vollständig beenden**, um auch den CodeNomad-Server zu stoppen. Missionen und der Zugriff vom Smartphone warten dann bis zum nächsten Start. OpenCode selbst läuft weiter.
+- **Alles**: Wählen Sie **Einstellungen → Info → Fehlerbehebung → Server stoppen**, um auch den CodeNomad-Server zu stoppen, und beenden Sie dann CodeNomad. Missionen und der Zugriff vom Smartphone warten dann bis zum nächsten Start. OpenCode selbst läuft weiter.
 
 ## Wo Sie CodeNomad nutzen {#choose-your-client}
 

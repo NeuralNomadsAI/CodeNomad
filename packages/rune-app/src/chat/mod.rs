@@ -59,9 +59,7 @@ pub(in crate::chat) fn mission_has_reader(s: &crate::State) -> bool {
 }
 
 pub(in crate::chat) fn right_panel_is_status(s: &crate::State) -> bool {
-    s.workspace
-        .as_ref()
-        .is_none_or(|ui| ui.right_panel_is_status())
+    s.workspace_hooks.right_panel_is_status(s)
 }
 
 pub(in crate::chat) fn open_session_tab_target(

@@ -25,7 +25,7 @@ Si CodeNomad ne peut pas confirmer une création, choisissez **Vérifier l’ét
 La liste montre les Missions les plus récentes d’abord ; utilisez **Filtrer les missions** pour en trouver une. Cliquez sur une Mission pour voir ses tâches. Une fois sélectionnée :
 
 - **Résumé** montre ce qui a été accompli, les obstacles et le rapport final du coordinateur.
-- **Vue nodale**, en haut du résumé, dessine les tâches en graphe, chacune sous celles dont elle dépend. Cliquez sur une tâche pour la lire.
+- **Vue nodale**, en haut du résumé, affiche la Mission, les tâches, les boucles et les sous-Missions dans un graphe zoomable et déplaçable (glisser, **Zoom par zone** avec Maj+glisser, **Recadrer**). Les boucles à plusieurs tours passent de **Repliée** à **Dépliée** ; les sous-Missions se déplient sur place ou s’ouvrent avec fil d’Ariane. Cliquez sur un nœud pour lire état, verdict, profil et message d’assignation exact dans le tiroir latéral ou inférieur ; Entrée ou double-clic ouvre la page complète de la tâche.
 - **Ouvrir la conversation** montre le coordinateur. Vous pouvez lui écrire à cet endroit.
 - Pour une tâche, choisissez **Ouvrir la conversation de la tâche**.
 

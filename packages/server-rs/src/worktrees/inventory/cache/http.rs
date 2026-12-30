@@ -313,6 +313,14 @@ pub(crate) async fn http_read(app: &App, w: &Workspace, mode: ReadMode) -> Resul
     http_read_pinned(app, w, mode, None, None).await
 }
 
+impl HttpSnapshot {
+    /// The caller handles all misses, including a missing root, with one validated read.
+    pub(in crate::worktrees) async fn registration_probe(app: &App, w: &Workspace) -> Option<Self> {
+        let read = http_read_core(app, w, ReadMode::Registered, None, None, RESTART_LIMIT);
+        crate::diagnostics::suppress(Box::pin(read)).await.ok().map(|hit| hit.snapshot)
+    }
+}
+
 pub(crate) async fn http_read_with_local(
     app: &App,
     w: &Workspace,

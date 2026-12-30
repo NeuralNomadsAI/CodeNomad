@@ -291,3 +291,257 @@ fn the_missions_of_the_plugin_are_taken_over() {
     store.take_over(&[once], &live, 100).unwrap();
     assert_eq!(read(&store, "msn_daily")["schedules"][0]["enabled"], false);
 }
+
+#[test]
+fn takeover_normalizes_missing_or_unknown_template_and_allows_legacy_child_edits() {
+    let removed = doc(
+        "msn_removed",
+        "idle",
+        json!({
+            "template": "removed_playbook",
+            "profiles": {
+                "coordinator": { "agent": "coord" },
+                "roles": {
+                    "specialist": { "agent": "spec" },
+                    "removed_role": { "agent": "old" }
+                }
+            }
+        }),
+    );
+    let mut missing = doc("msn_missing", "idle", json!({}));
+    missing.as_object_mut().unwrap().remove("template");
+    let null_template = doc("msn_null", "idle", json!({ "template": null }));
+    let empty = doc(
+        "msn_empty",
+        "idle",
+        json!({
+            "template": "",
+            "profiles": {
+                "coordinator": { "agent": "coord" },
+                "roles": {
+                    "specialist": { "agent": "spec" },
+                    "removed_role": { "agent": "old" }
+                }
+            }
+        }),
+    );
+
+    let mut store = Store::in_memory().unwrap();
+    store
+        .take_over(
+            &[removed, missing, null_template, empty],
+            &Default::default(),
+            100,
+        )
+        .unwrap();
+
+    let kept = store.mission("msn_removed").unwrap();
+    assert_eq!(kept.playbook, "removed_playbook");
+    assert_eq!(kept.profiles.coordinator.agent.as_deref(), Some("coord"));
+    assert_eq!(
+        kept.profiles
+            .roles
+            .get("specialist")
+            .and_then(|e| e.agent.as_deref()),
+        Some("spec")
+    );
+    assert_eq!(
+        kept.profiles
+            .roles
+            .get("removed_role")
+            .and_then(|e| e.agent.as_deref()),
+        Some("old")
+    );
+    let guide = instructions(&kept);
+    assert!(guide.contains("Session Mesh"), "{guide}");
+    assert!(guide.contains("specialist"), "{guide}");
+    let task = Step {
+        key: "k".into(),
+        title: "Work".into(),
+        blocked_by: vec![],
+        stage: None,
+        round: 1,
+        kind: StepKind::Task {
+            role: "removed_role".into(),
+            brief: "Do it".into(),
+        },
+    };
+    let prompt = crate::playbook::assignment(&kept, &task).unwrap();
+    assert!(prompt.contains("Session Mesh"), "{prompt}");
+    assert!(prompt.contains("as removed_role"), "{prompt}");
+    assert!(prompt.contains("Stay within scope."), "{prompt}");
+    assert_eq!(
+        role_execution(&kept, "removed_role").agent.as_deref(),
+        Some("old")
+    );
+
+    assert_eq!(store.mission("msn_missing").unwrap().playbook, "custom");
+    assert_eq!(store.mission("msn_null").unwrap().playbook, "custom");
+    let normalized_empty = store.mission("msn_empty").unwrap();
+    assert_eq!(normalized_empty.playbook, "custom");
+    assert_eq!(
+        normalized_empty.profiles.coordinator.agent.as_deref(),
+        Some("coord")
+    );
+    assert_eq!(
+        normalized_empty
+            .profiles
+            .roles
+            .get("specialist")
+            .and_then(|e| e.agent.as_deref()),
+        Some("spec")
+    );
+    assert!(!normalized_empty.profiles.roles.contains_key("removed_role"));
+
+    let parent = store
+        .create(
+            &NewMission {
+                title: "Parent".into(),
+                playbook: "custom".into(),
+                ..Default::default()
+            },
+            10,
+        )
+        .unwrap();
+    let child = store
+        .create(
+            &NewMission {
+                parent: Some(parent.id.clone()),
+                title: "Child".into(),
+                playbook: "removed_playbook".into(),
+                profiles: Profiles {
+                    coordinator: Execution {
+                        agent: Some("coord".into()),
+                        ..Default::default()
+                    },
+                    roles: [(
+                        "removed_role".into(),
+                        Execution {
+                            agent: Some("old".into()),
+                            ..Default::default()
+                        },
+                    )]
+                    .into(),
+                },
+                ..Default::default()
+            },
+            11,
+        )
+        .unwrap();
+    let step = Step {
+        key: child.id.clone(),
+        title: "Child renamed".into(),
+        blocked_by: vec![],
+        stage: None,
+        round: 1,
+        kind: StepKind::Mission {
+            id: child.id.clone(),
+        },
+    };
+    let defaults = ProfileDefaults::default();
+
+    store
+        .change_parts_with_defaults(
+            &parent.id,
+            vec![(
+                step.clone(),
+                Some(Edit {
+                    title: Some("Child renamed".into()),
+                    objective: Some("Updated objective".into()),
+                    ..Default::default()
+                }),
+                None,
+            )],
+            &[],
+            None,
+            &defaults,
+            12,
+        )
+        .unwrap();
+    let renamed = store.mission(&child.id).unwrap();
+    assert_eq!(renamed.playbook, "removed_playbook");
+    assert_eq!(renamed.title, "Child renamed");
+    assert_eq!(renamed.objective, "Updated objective");
+    assert_eq!(
+        renamed
+            .profiles
+            .roles
+            .get("removed_role")
+            .and_then(|e| e.agent.as_deref()),
+        Some("old")
+    );
+
+    store
+        .change_parts_with_defaults(
+            &parent.id,
+            vec![(
+                step.clone(),
+                Some(Edit::default()),
+                Some(json!({ "coordinator": { "agent": "build" } })),
+            )],
+            &[],
+            None,
+            &defaults,
+            13,
+        )
+        .unwrap();
+    let coord_updated = store.mission(&child.id).unwrap();
+    assert_eq!(coord_updated.playbook, "removed_playbook");
+    assert_eq!(
+        coord_updated.profiles.coordinator.agent.as_deref(),
+        Some("build")
+    );
+    assert_eq!(
+        coord_updated
+            .profiles
+            .roles
+            .get("removed_role")
+            .and_then(|e| e.agent.as_deref()),
+        Some("old")
+    );
+
+    store
+        .change_parts_with_defaults(
+            &parent.id,
+            vec![(
+                step.clone(),
+                Some(Edit::default()),
+                Some(json!({ "roles": { "specialist": { "agent": "spec" } } })),
+            )],
+            &[],
+            None,
+            &defaults,
+            14,
+        )
+        .unwrap();
+    let normalized = store.mission(&child.id).unwrap();
+    assert_eq!(normalized.playbook, "custom");
+    assert_eq!(
+        normalized
+            .profiles
+            .roles
+            .get("specialist")
+            .and_then(|e| e.agent.as_deref()),
+        Some("spec")
+    );
+    assert!(!normalized.profiles.roles.contains_key("removed_role"));
+
+    let err = store
+        .change_parts_with_defaults(
+            &parent.id,
+            vec![(
+                step,
+                Some(Edit {
+                    playbook: Some("nonexistent".into()),
+                    ..Default::default()
+                }),
+                None,
+            )],
+            &[],
+            None,
+            &defaults,
+            15,
+        )
+        .unwrap_err();
+    assert!(matches!(err, Error::Invalid(_)), "{err:?}");
+}

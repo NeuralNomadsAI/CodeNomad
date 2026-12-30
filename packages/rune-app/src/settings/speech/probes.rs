@@ -117,7 +117,7 @@ impl Speech {
 
     pub(in crate::settings) fn toggle_test_playback(
         &mut self,
-        prefs: &Preferences,
+        prefs: Option<&Preferences>,
         device: &Preferences,
     ) {
         use codenomad_client::settings::speech::{SpeechPlaybackSupport, speech_playback_support};
@@ -126,38 +126,40 @@ impl Speech {
             self.stop_test_playback();
             return;
         }
-        let Some(backend) = prefs.backend.clone() else {
-            return;
-        };
         let Some(wake) = self.wake.clone() else {
             return;
         };
         if !platform::speech::playback_available() {
             return;
         }
-        self.stop_test_input();
-        self.test_playback_error = None;
-        let saved = normalize_speech_settings(device.saved(Owner::Server));
-        let mode = if self.loaded_capabilities().is_some_and(|caps| {
-            speech_playback_support(saved.playback_mode, saved.tts_format, caps)
-                == SpeechPlaybackSupport::Available
-        }) {
-            saved.playback_mode
-        } else {
-            SpeechPlaybackMode::Buffered
-        };
         let sample_text = crate::strings::t("settings.speech.testPlayback.sample").to_owned();
         let (cancel, replies) = if self.reads_with_system() {
+            self.stop_test_input();
+            self.test_playback_error = None;
             let language = Some(crate::strings::locale());
             platform::speech::playback::synthesize_device(sample_text, language, wake)
         } else {
+            let Some(backend) = prefs.and_then(|prefs| prefs.backend.clone()) else {
+                return;
+            };
+            self.stop_test_input();
+            self.test_playback_error = None;
+            let saved = normalize_speech_settings(device.saved(Owner::Server));
+            let mode = if self.loaded_capabilities().is_some_and(|caps| {
+                speech_playback_support(saved.playback_mode, saved.tts_format, caps)
+                    == SpeechPlaybackSupport::Available
+            }) {
+                saved.playback_mode
+            } else {
+                SpeechPlaybackMode::Buffered
+            };
             let format = saved.tts_format;
             platform::speech::playback::synthesize(backend, sample_text, format, mode, wake)
         };
         self.test_playback = TestPlaybackPhase::Generating { cancel, replies };
     }
 
-    pub(super) fn poll_tests(&mut self, prefs: &Preferences, wake: &Waker) -> bool {
+    pub(super) fn poll_tests(&mut self, prefs: Option<&Preferences>, wake: &Waker) -> bool {
         let mut changed = false;
 
         let mut finish_recording = None;
@@ -192,7 +194,7 @@ impl Speech {
             changed = true;
         } else if let Some(result) = finish_recording {
             self.test_input = TestInputPhase::Idle;
-            match (result, prefs.backend.clone()) {
+            match (result, prefs.and_then(|prefs| prefs.backend.clone())) {
                 (Ok(audio), Some(backend)) => {
                     let (cancel, cancelled) = bounded(1);
                     let (tx, rx) = bounded(1);

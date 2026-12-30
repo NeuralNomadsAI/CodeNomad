@@ -27,69 +27,73 @@ pub(super) fn string_field_semantics(
     format: Option<&str>,
     placeholder: Option<&str>,
 ) -> StringFieldSemantics {
-    let normalized_format = format.map(|f| f.trim().to_ascii_lowercase());
-    match normalized_format.as_deref() {
-        Some("uri" | "url") => {
+    if let Some(fmt) = format.map(str::trim) {
+        if fmt.eq_ignore_ascii_case("uri") || fmt.eq_ignore_ascii_case("url") {
             return StringFieldSemantics {
                 input_mode: rune::InputMode::Url,
                 autofill: rune::Autofill::Off,
                 secure: false,
             };
         }
-        Some("email") => {
+        if fmt.eq_ignore_ascii_case("email") {
             return StringFieldSemantics {
                 input_mode: rune::InputMode::Email,
                 autofill: rune::Autofill::Email,
                 secure: false,
             };
         }
-        Some("tel") => {
+        if fmt.eq_ignore_ascii_case("tel") {
             return StringFieldSemantics {
                 input_mode: rune::InputMode::Tel,
                 autofill: rune::Autofill::Off,
                 secure: false,
             };
         }
-        Some("search") => {
+        if fmt.eq_ignore_ascii_case("search") {
             return StringFieldSemantics {
                 input_mode: rune::InputMode::Search,
                 autofill: rune::Autofill::Off,
                 secure: false,
             };
         }
-        Some("password" | "secret") => {
+        if fmt.eq_ignore_ascii_case("password") || fmt.eq_ignore_ascii_case("secret") {
             return StringFieldSemantics {
                 input_mode: rune::InputMode::Text,
                 autofill: rune::Autofill::Off,
                 secure: true,
             };
         }
-        _ => {}
     }
 
     let placeholder_is_url = placeholder.is_some_and(|hint| {
-        let lower = hint.trim().to_ascii_lowercase();
-        lower.starts_with("http://") || lower.starts_with("https://")
+        let bytes = hint.trim().as_bytes();
+        (bytes.len() >= 7 && bytes[..7].eq_ignore_ascii_case(b"http://"))
+            || (bytes.len() >= 8 && bytes[..8].eq_ignore_ascii_case(b"https://"))
     });
-    let key_lower = key.trim().to_ascii_lowercase();
-    let key_is_url = matches!(
-        key_lower.as_str(),
-        "url"
-            | "uri"
-            | "baseurl"
-            | "base_url"
-            | "base-url"
-            | "endpoint"
-            | "endpointurl"
-            | "endpoint_url"
-            | "endpoint-url"
-            | "apiurl"
-            | "api_url"
-            | "api-url"
-    ) || key_lower.ends_with("_url")
-        || key_lower.ends_with("-url")
-        || key_lower.ends_with("_uri")
-        || key_lower.ends_with("-uri");
+    let key = key.trim();
+    let key_is_url = [
+        "url",
+        "uri",
+        "baseurl",
+        "base_url",
+        "base-url",
+        "endpoint",
+        "endpointurl",
+        "endpoint_url",
+        "endpoint-url",
+        "apiurl",
+        "api_url",
+        "api-url",
+    ]
+    .iter()
+    .any(|name| key.eq_ignore_ascii_case(name))
+        || (key.len() >= 4 && {
+            let tail = &key.as_bytes()[key.len() - 4..];
+            tail.eq_ignore_ascii_case(b"_url")
+                || tail.eq_ignore_ascii_case(b"-url")
+                || tail.eq_ignore_ascii_case(b"_uri")
+                || tail.eq_ignore_ascii_case(b"-uri")
+        });
 
     StringFieldSemantics {
         input_mode: if placeholder_is_url || key_is_url {

@@ -2,12 +2,16 @@
 //! `opencode/plugin-source-document.ts`): parses `plugins`, appends rules/sources preserving
 //! comments/BOM/EOL/indentation, and deletes targeted entries with deep-equality verification.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+};
 
 use serde_json::Value;
 
 use crate::subagent_depth::{
     document::{DocError, Document, R},
+    fs,
     jsonc::{self, Edit, Formatting, J, Kind, NodeType, Scanner, Seg, Text, edit, slice, utf16},
 };
 
@@ -444,6 +448,34 @@ pub(super) fn replace_plugin_control_rules(
         "Unable to update OpenCode plugins without changing other settings",
     )?;
     Ok(finish(doc, updated, &options.eol))
+}
+
+/// Removes exact string entries matching `expected` from `plugins` in an existing OpenCode config file.
+/// Returns `Ok(true)` when the file was updated, `Ok(false)` when absent or unchanged.
+pub(crate) fn remove_exact_rules(path: &Path, expected: &[&str]) -> R<bool> {
+    if expected.is_empty() {
+        return Ok(false);
+    }
+    let requested = path.to_string_lossy();
+    if !fs::inspect(&requested)?.1 {
+        return Ok(false);
+    }
+    let doc = fs::load(&requested)?;
+    if !doc.exists {
+        return Ok(false);
+    }
+    let plugins = document_plugins(&doc)?;
+    let remove_indexes: Vec<usize> = plugins
+        .iter()
+        .enumerate()
+        .filter_map(|(i, entry)| entry.as_str().is_some_and(|rule| expected.contains(&rule)).then_some(i))
+        .collect();
+    if remove_indexes.is_empty() {
+        return Ok(false);
+    }
+    let updated = replace_plugin_control_rules(&doc, &remove_indexes, expected, None)?;
+    fs::replace(&doc, &updated)?;
+    Ok(true)
 }
 
 /// Port of `removePluginSourceEntry` (`plugin-source-document.ts:114-137`).

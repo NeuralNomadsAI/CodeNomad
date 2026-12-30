@@ -1,6 +1,7 @@
+#[cfg(windows)]
+use super::git_discovery::parse_ceiling_directories;
 use super::git_discovery::{
-    parse_ceiling_directories, read_common_directory, shares_common_directory, shares_common_directory_strict,
-    strict_common_directory,
+    read_common_directory, shares_common_directory, shares_common_directory_strict, strict_common_directory,
 };
 use super::*;
 

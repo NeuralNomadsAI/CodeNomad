@@ -72,7 +72,7 @@ impl InitialWindow {
     }
 }
 
-pub(super) enum PageFailure {
+pub(in crate::recovery) enum PageFailure {
     AuthenticationExpired,
     StreamClosed,
     Read(history::Error),

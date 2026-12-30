@@ -69,7 +69,7 @@ async fn codex_selected(
 }
 
 pub(super) async fn read(state: &State, scope: &Owned<'_>, requested: &str) -> Option<(Quota, u64)> {
-    let mut recognized = matches!(requested.to_ascii_lowercase().as_str(), "openai" | "codex" | "chatgpt");
+    let mut recognized = ["openai", "codex", "chatgpt"].iter().any(|name| requested.eq_ignore_ascii_case(name));
     let slot = hash(&json!([
         scope.endpoint.url.as_str(),
         scope.endpoint.pid,

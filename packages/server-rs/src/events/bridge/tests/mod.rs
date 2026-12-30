@@ -16,11 +16,14 @@ use uuid::Uuid;
 use super::{
     IntegrationRelay,
     delivery::is_global,
-    integration_event_for_relay, normalize_raw_json,
+    integration_event_for_relay,
+    lanes::ROUTING_BYTES,
+    normalize_raw_json,
     routes::{
         CachedLocation, ENTITY_LOCATION_LIMIT, EntityLocations, Held, LOCATION_TTL, Routes, SESSION_RECIPIENT_LIMIT,
         lane,
     },
+    value_bytes,
 };
 use crate::{App, Shared};
 
@@ -112,6 +115,56 @@ fn located_events_feed_the_session_location_cache_until_a_move() {
         None,
         "stale subscription worker cannot repopulate locations after reconnect"
     );
+}
+
+#[test]
+fn repeated_located_events_reuse_cached_directory_arc() {
+    let routes = Routes::default();
+    let gen0 = routes.reset_locations();
+    let at = |dir: &str| json!({"location":{"directory":dir}});
+    let CachedLocation::Directory(a1) =
+        routes.location(gen0, "session.text.delta", Some("ses_reuse"), &at("/repo/a")).unwrap()
+    else {
+        panic!("expected directory for /repo/a");
+    };
+    let CachedLocation::Directory(a2) =
+        routes.location(gen0, "session.text.delta", Some("ses_reuse"), &at("/repo/a")).unwrap()
+    else {
+        panic!("expected directory for /repo/a");
+    };
+    assert!(Arc::ptr_eq(&a1, &a2), "repeated located event on same directory must reuse Arc<str>");
+
+    let CachedLocation::Directory(b1) =
+        routes.location(gen0, "session.text.delta", Some("ses_reuse"), &at("/repo/b")).unwrap()
+    else {
+        panic!("expected directory for /repo/b");
+    };
+    assert!(!Arc::ptr_eq(&a2, &b1));
+    assert_eq!(&*b1, "/repo/b");
+    let CachedLocation::Directory(b2) =
+        routes.location(gen0, "session.text.delta", Some("ses_reuse"), &at("/repo/b")).unwrap()
+    else {
+        panic!("expected directory for /repo/b");
+    };
+    assert!(Arc::ptr_eq(&b1, &b2));
+
+    let CachedLocation::Directory(moved) =
+        routes.location(gen0, "session.moved", Some("ses_reuse"), &at("/repo/b")).unwrap()
+    else {
+        panic!("expected directory on session.moved");
+    };
+    assert_eq!(&*moved, "/repo/b");
+    assert_eq!(routes.location(gen0, "session.usage.updated", Some("ses_reuse"), &json!({})), None);
+
+    let CachedLocation::Directory(rebuilt) =
+        routes.location(gen0, "session.text.delta", Some("ses_reuse"), &at("/repo/b")).unwrap()
+    else {
+        panic!("expected directory after recreate");
+    };
+    assert_eq!(&*rebuilt, "/repo/b");
+    routes.locations.lock().unwrap().1.sessions.get_mut("ses_reuse").unwrap().0 =
+        Instant::now() - Duration::from_millis(1);
+    assert_eq!(routes.location(gen0, "session.usage.updated", Some("ses_reuse"), &json!({})), None);
 }
 
 #[test]
@@ -281,10 +334,20 @@ fn integration_event_filter_sanitizes_rpc_and_preserves_integration_updated() {
         }))
     );
 
+    let max_app = json!({
+        "type": "rpc.neuralnomads.a2345678901234567890123456789012.status_changed",
+        "location": {"directory": "/repo"},
+        "data": {}
+    });
+    assert_eq!(integration_event_for_relay(max_app.clone()), IntegrationRelay::Relay(max_app));
+
     for dropped in [
         json!({"type": "rpc.neuralnomads.my-app.other_event", "location": {"directory": "/repo"}, "data": {}}),
         json!({"type": "rpc.neuralnomads.BadApp.status_changed", "location": {"directory": "/repo"}, "data": {}}),
         json!({"type": "rpc.neuralnomads.9app.status_changed", "location": {"directory": "/repo"}, "data": {}}),
+        json!({"type": "rpc.neuralnomads..status_changed", "location": {"directory": "/repo"}, "data": {}}),
+        json!({"type": "rpc.neuralnomads.a23456789012345678901234567890123.status_changed", "location": {"directory": "/repo"}, "data": {}}),
+        json!({"type": "rpc.neuralnomads.my-app.status_changed\n", "location": {"directory": "/repo"}, "data": {}}),
         json!({"type": "rpc.neuralnomads.my-app.status_changed", "data": {}}),
         json!({"type": "rpc.neuralnomads.my-app.status_changed", "location": null, "data": {}}),
     ] {
@@ -318,6 +381,58 @@ fn normalize_raw_json_keeps_single_line_wire_and_compacts_multiline() {
     );
     assert_eq!(normalize_raw_json(Some(format!(" {raw} ")), &event), event.to_string());
     assert_eq!(normalize_raw_json(None, &event), event.to_string());
+}
+
+#[test]
+fn value_bytes_counts_shallow_deep_and_oversized_values() {
+    let entry_overhead = std::mem::size_of::<Value>() + 64;
+    let shallow = json!({ "a": ["hello", 1, true, null] });
+    let Value::Object(ref shallow_map) = shallow else { unreachable!() };
+    let (sk, sv) = shallow_map.iter().next().unwrap();
+    let Value::Array(ref arr) = *sv else { unreachable!() };
+    let Value::String(ref hello_str) = arr[0] else { unreachable!() };
+    let expected_shallow = std::mem::size_of::<Value>()
+        + entry_overhead
+        + sk.capacity()
+        + arr.capacity() * std::mem::size_of::<Value>()
+        + hello_str.capacity();
+    assert_eq!(value_bytes(&shallow), expected_shallow);
+
+    // 80 alternating levels cross the depth=32 spill boundary twice without overflowing the stack.
+    let mut deep = Value::String("leaf".to_owned());
+    for i in 0..80 {
+        deep = if i % 2 == 0 {
+            Value::Array(vec![deep])
+        } else {
+            let mut map = serde_json::Map::new();
+            map.insert("k".to_owned(), deep);
+            Value::Object(map)
+        };
+    }
+    let mut expected_deep = std::mem::size_of::<Value>();
+    let mut cursor = &deep;
+    loop {
+        match cursor {
+            Value::String(s) => {
+                expected_deep += s.capacity();
+                break;
+            }
+            Value::Array(items) => {
+                expected_deep += items.capacity() * std::mem::size_of::<Value>();
+                cursor = &items[0];
+            }
+            Value::Object(map) => {
+                let (k, v) = map.iter().next().unwrap();
+                expected_deep += entry_overhead + k.capacity();
+                cursor = v;
+            }
+            _ => unreachable!(),
+        }
+    }
+    assert_eq!(value_bytes(&deep), expected_deep);
+
+    let huge = json!({ "payload": "x".repeat(ROUTING_BYTES + 1) });
+    assert!(value_bytes(&huge) > ROUTING_BYTES);
 }
 
 pub(super) fn drain_hub(app: &App, sub: &crate::events::hub::Sub) -> Vec<Value> {

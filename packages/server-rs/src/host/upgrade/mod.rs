@@ -48,11 +48,15 @@ pub enum Feed {
 
 impl Feed {
     pub fn parse(raw: &str) -> Option<Self> {
-        match raw.trim().to_ascii_lowercase().as_str() {
-            "stable" => Some(Self::Stable),
-            "preview" => Some(Self::Preview),
-            "alpha" => Some(Self::Alpha),
-            _ => None,
+        let trimmed = raw.trim();
+        if trimmed.eq_ignore_ascii_case("stable") {
+            Some(Self::Stable)
+        } else if trimmed.eq_ignore_ascii_case("preview") {
+            Some(Self::Preview)
+        } else if trimmed.eq_ignore_ascii_case("alpha") {
+            Some(Self::Alpha)
+        } else {
+            None
         }
     }
 
@@ -75,9 +79,14 @@ impl Feed {
         }
         if is_alpha_label(current_version) {
             Self::Alpha
+        } else if current_version
+            .as_bytes()
+            .windows(5)
+            .any(|w| w.eq_ignore_ascii_case(b"-dev-") || w.eq_ignore_ascii_case(b"-dev."))
+        {
+            Self::Preview
         } else {
-            let lower = current_version.to_ascii_lowercase();
-            if lower.contains("-dev-") || lower.contains("-dev.") { Self::Preview } else { Self::Stable }
+            Self::Stable
         }
     }
 }
@@ -419,7 +428,8 @@ async fn run(ctx: &Context) -> Result<Outcome, String> {
     }
     artifact_sig.verify_bytes(&pubkey, &archive_bytes, &entry.version)?;
 
-    let is_zip = entry.url.path().to_ascii_lowercase().ends_with(".zip");
+    let path = entry.url.path().as_bytes();
+    let is_zip = path.len() >= 4 && path[path.len() - 4..].eq_ignore_ascii_case(b".zip");
     let exe = ctx.exe_path.clone();
     tokio::task::spawn_blocking(move || install_staged(&exe, &archive_bytes, is_zip))
         .await

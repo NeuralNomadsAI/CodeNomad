@@ -374,7 +374,7 @@ pub(super) async fn remote_metadata(
     let response = upstream_request(client, &dest.origin, credential, cookie, Method::GET, "/api/meta", None).await?;
     match response.status() {
         Status::OK => {
-            let body = crate::opencode::read_json(response, 64 * 1024).await.map_err(|_| ssh::Error::Identity)?;
+            let body = crate::opencode::read_json(response, 2 * 1024 * 1024).await.map_err(|_| ssh::Error::Identity)?;
             settle_reused_connection().await;
             Ok(body)
         }

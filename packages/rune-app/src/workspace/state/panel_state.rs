@@ -28,10 +28,6 @@ impl Ui {
         self.file_wrap = Some(wrap);
         self.changed();
     }
-
-    pub(crate) fn right_panel_is_status(&self) -> bool {
-        view_state(self).is_some_and(|view| view.right_panel == RightPanelTab::Status)
-    }
 }
 
 #[cfg(all(any(test, feature = "test-support"), not(target_arch = "wasm32")))]
@@ -84,28 +80,28 @@ pub fn set_files_tab(s: &mut State, files: bool) {
     );
 }
 
+pub(crate) fn saved_right_panel_tab(s: &State) -> Option<RightPanelTab> {
+    let ui = s.workspace.as_ref()?;
+    let saved = view_state(ui)?.right_panel?;
+    (saved != RightPanelTab::Missions || mission_supported(s)).then_some(saved)
+}
+
 pub(crate) fn right_panel_tab(s: &State) -> RightPanelTab {
-    let Some(ui) = s.workspace.as_ref() else {
+    if s.workspace.is_none() {
         // Without a workspace tab manager (shell gallery / direct-chat fixtures),
         // tab switches cannot persist and no workspace Git/Files owner is mounted.
         return RightPanelTab::Status;
-    };
-    let saved = view_state(ui)
-        .map(|view| view.right_panel)
-        .unwrap_or_default();
-    if saved == RightPanelTab::Missions && !mission_supported(s) {
-        RightPanelTab::Files
-    } else {
-        saved
     }
+    let saved = saved_right_panel_tab(s);
+    crate::workspace::hooks::resolve_right_panel_tab(s, saved, mission_supported(s))
 }
 
 pub(crate) fn set_right_panel_tab(s: &mut State, tab: RightPanelTab) {
     let Some(ui) = &mut s.workspace else { return };
     if let Tab::Workspace(saved) = &mut ui.entries[ui.active].saved
-        && saved.view.right_panel != tab
+        && saved.view.right_panel != Some(tab)
     {
-        saved.view.right_panel = tab;
+        saved.view.right_panel = Some(tab);
         if tab == RightPanelTab::Files {
             saved.view.files_mode.get_or_insert("workspace");
         }

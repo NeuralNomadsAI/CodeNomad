@@ -167,6 +167,8 @@ export async function connectAndCheckMobile({
     assert.equal(await row('Another session').count(), 0)
     const searchEditor = await openSessionSearch(page, sessions, messages, tap)
     await searchEditor.fill('Another session')
+    // The main continuation already uses one of the browser's two read slots.
+    gates.inventory.resolve()
     await row('Another session').waitFor()
     assert(routes.some(entry => entry.query.includes('search=Another+session')), 'Use the native search before loading the next ordinary page')
     await press(messages['sessionList.filter.ariaLabel'])

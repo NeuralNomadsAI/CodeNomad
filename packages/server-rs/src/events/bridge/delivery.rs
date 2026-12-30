@@ -294,7 +294,7 @@ pub(super) async fn route_with_raw(
         if !stream_live_in_store(store.status, store.generation, app, &endpoint, app_generation) {
             return;
         }
-        store.workspaces.clone()
+        lanes.snapshot_workspaces(&store.workspaces)
     };
     if workspaces.is_empty() {
         return;
@@ -303,13 +303,13 @@ pub(super) async fn route_with_raw(
     // `tokio::spawn`, queue lock, and timeout registration per event) unless a prior `deliver:`
     // queue for this workspace and lane is still draining from a multi-workspace fan-out.
     if workspaces.len() == 1 {
-        let workspace = workspaces.into_iter().next().unwrap();
+        let workspace = Arc::clone(&workspaces[0]);
         let workspace_id = workspace.id;
         match lanes.enqueue_deliver_if_active(workspace_id, &lane_key, || Job {
             received_at: received.0,
             lease: Arc::clone(&lease),
             work: JobWork::Deliver {
-                workspace: workspace.clone(),
+                workspace: Arc::clone(&workspace),
                 event: Arc::clone(&event),
                 raw_event: raw_event.clone(),
                 endpoint: Arc::clone(&endpoint),
@@ -351,14 +351,13 @@ pub(super) async fn route_with_raw(
     // `instance-events.ts:288-311`) so a slow ownership check on one workspace never stalls
     // subsequent deltas for another, and foreign-workspace refusals stay strictly FIFO-ordered
     // behind earlier local events of the lane.
-    let resolved_directory: Option<Arc<std::path::Path>> = if !foreign_workspace && let Some(dir) = directory.as_deref()
-    {
+    let resolved_directory: Option<Arc<std::path::Path>> = if !foreign_workspace && let Some(dir) = directory.as_ref() {
         let scope = app.scope.clone();
         let anchor = workspaces
             .iter()
-            .find(|w| crate::fs_util::paths::same_unc_share(&w.path, std::path::Path::new(dir)))
+            .find(|w| crate::fs_util::paths::same_unc_share(&w.path, std::path::Path::new(&**dir)))
             .map(|w| w.path.clone());
-        let owned = dir.to_owned();
+        let owned = Arc::clone(dir);
         tokio::task::spawn_blocking(move || {
             crate::worktrees::ownership::resolve_media_path_checked(&scope, anchor.as_deref(), &owned)
         })
@@ -370,7 +369,7 @@ pub(super) async fn route_with_raw(
     } else {
         None
     };
-    for workspace in workspaces {
+    for workspace in workspaces.iter().cloned() {
         let deliver_key = format!("deliver:{}:{lane_key}", workspace.id);
         let deliver_job = Job {
             received_at: received.0,
@@ -388,7 +387,7 @@ pub(super) async fn route_with_raw(
                 app_generation,
             },
         };
-        if !lanes.enqueue_job(app, routes, deliver_key, deliver_job) {
+        if !lanes.enqueue_deliver_job(app, routes, &deliver_key, deliver_job) {
             lanes.failed.cancel();
             return;
         }
@@ -412,7 +411,7 @@ pub(super) async fn deliver(
     deliver_with_resolved(
         app,
         routes,
-        workspace,
+        Arc::new(workspace),
         event,
         None,
         endpoint,
@@ -430,7 +429,7 @@ pub(super) async fn deliver(
 pub(super) async fn deliver_with_resolved(
     app: &Shared,
     routes: &Arc<Routes>,
-    workspace: crate::Workspace,
+    workspace: Arc<crate::Workspace>,
     event: Arc<Value>,
     raw_event: Option<Arc<str>>,
     endpoint: Arc<crate::opencode::Endpoint>,
@@ -615,7 +614,7 @@ pub(super) async fn deliver_with_resolved(
             app,
             &endpoint,
             &event,
-            std::slice::from_ref(&workspace),
+            std::slice::from_ref(workspace.as_ref()),
             directory.as_deref(),
         )
         .await

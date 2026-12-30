@@ -10,6 +10,9 @@ mod old;
 mod open;
 #[cfg(test)]
 mod profile_tests;
+mod project_scope;
+#[cfg(test)]
+mod project_scope_tests;
 pub(super) mod rpc;
 mod stop;
 mod switch;

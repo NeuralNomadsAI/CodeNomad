@@ -177,3 +177,33 @@ fn audit_prefs_sidecar_network_redirect_keeps_destination() {
 fn audit_prefs_sidecar_same_origin_network_redirect_stays_proxied() {
     assert_eq!(network_redirect("//127.0.0.1:3000/login"), "/sidecars/docs/login");
 }
+
+#[test]
+fn sidecar_upgrade_id_csp_and_uri_helpers_preserve_parity() {
+    for (path, expected) in [
+        ("/sidecars/app", Some("app")),
+        ("/sidecars/app/", Some("app")),
+        ("/sidecars/app/ws/1", Some("app")),
+        ("/sidecars/", None),
+        ("/sidecars//ws", None),
+        ("/sidecars", None),
+        ("/other/app", None),
+        ("/sidecars/app/a\nb", None),
+    ] {
+        assert_eq!(upgrade_id(path), expected, "{path:?}");
+    }
+    assert_eq!(
+        strip_frame_ancestors(b"default-src 'self', img-src data:; script-src 'self'"),
+        Some(HeaderValue::from_static("default-src 'self', img-src data:; script-src 'self'"))
+    );
+    assert_eq!(strip_frame_ancestors(b"a, , b"), Some(HeaderValue::from_static("a, b")));
+    assert_eq!(strip_frame_ancestors(b"FRAME-ANCESTORS 'none'"), None);
+    assert!(matches!(decode_uri("/api/v1"), Some(Cow::Borrowed("/api/v1"))));
+
+    let mut source = HeaderMap::new();
+    source.append(header::CONNECTION, "Keep-Alive, X-Custom-Hop".parse().unwrap());
+    source.append("x-custom-hop", "1".parse().unwrap());
+    let target = Url::parse("http://127.0.0.1:3000/x").unwrap();
+    assert!(!request_headers(&source, &target, "codenomad_session", false).contains_key("x-custom-hop"));
+    assert!(request_headers(&source, &target, "codenomad_session", true).contains_key("x-custom-hop"));
+}

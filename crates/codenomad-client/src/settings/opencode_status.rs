@@ -19,7 +19,7 @@ pub fn parse_legacy_replacement(value: &Value) -> Option<LegacyReplacement> {
         .as_str()
         .filter(|path| {
             !path.is_empty()
-                && path.encode_utf16().count() <= 4096
+                && crate::within_utf16_units(path, 4096)
                 && !path.contains(char::is_control)
         })?
         .to_owned();

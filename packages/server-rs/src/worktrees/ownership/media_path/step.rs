@@ -27,16 +27,6 @@ fn path_starts_with_scope(scope: &Path, candidate: &Path) -> bool {
     scope.components().all(|s| parts.next().is_some_and(|c| component_eq(s, c)))
 }
 
-#[cfg(windows)]
-fn is_windows_device_name(name: &str) -> bool {
-    let stem = name.split('.').next().unwrap_or_default().trim_end_matches(' ').to_ascii_uppercase();
-    let numbered = |prefix: &str| {
-        stem.strip_prefix(prefix)
-            .is_some_and(|n| matches!(n, "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"))
-    };
-    matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$") || numbered("COM") || numbered("LPT")
-}
-
 fn is_symlink_or_reparse(meta: &std::fs::Metadata) -> bool {
     if meta.file_type().is_symlink() {
         return true;
@@ -265,7 +255,7 @@ fn step_normal_segment(
     seg: &OsStr,
 ) -> Result<Option<()>, ()> {
     #[cfg(windows)]
-    if is_windows_device_name(&seg.to_string_lossy()) {
+    if paths::is_windows_device(&seg.to_string_lossy()) {
         return Ok(None);
     }
     state.cur.push(seg);

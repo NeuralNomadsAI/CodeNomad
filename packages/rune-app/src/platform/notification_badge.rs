@@ -7,7 +7,7 @@ impl Count {
         std::mem::replace(self, next) != next
     }
 
-    #[cfg(any(target_arch = "wasm32", test))]
+    #[cfg(any(target_arch = "wasm32", target_os = "ios", test))]
     pub(crate) fn get(self) -> u32 {
         self.0
     }

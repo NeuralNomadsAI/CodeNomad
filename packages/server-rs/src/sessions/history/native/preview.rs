@@ -7,7 +7,6 @@ use super::{
 };
 use rusqlite::{Connection, Row, Statement, types::ValueRef};
 use serde::Serialize;
-use std::collections::HashSet;
 
 const MAX_PREVIEW_IDS: usize = 12;
 
@@ -78,10 +77,9 @@ fn message_sql(where_clause: &str, split: bool) -> String {
 
 /// The requested IDs without repeats, at most `MAX_PREVIEW_IDS`.
 fn unique_ids(ids: &[String]) -> Vec<&str> {
-    let mut seen = HashSet::with_capacity(MAX_PREVIEW_IDS);
     let mut unique = Vec::with_capacity(MAX_PREVIEW_IDS);
     for id in ids {
-        if seen.insert(id.as_str()) {
+        if !unique.contains(&id.as_str()) {
             unique.push(id.as_str());
             if unique.len() >= MAX_PREVIEW_IDS {
                 break;
@@ -93,7 +91,10 @@ fn unique_ids(ids: &[String]) -> Vec<&str> {
 
 /// Whether a message row has split parts, and its stored data.
 fn stored_message<'r>(row: &'r Row<'_>, split: bool) -> Supported<(bool, &'r str)> {
-    let kind: String = row.get(0).map_err(|_| ReadError::Fallback("preview_msg_col"))?;
+    let kind = match row.get_ref(0).map_err(|_| ReadError::Fallback("preview_msg_col"))? {
+        ValueRef::Text(b) => std::str::from_utf8(b).map_err(|_| ReadError::Fallback("preview_msg_col"))?,
+        _ => return Err(ReadError::Fallback("preview_msg_col")),
+    };
     let bytes: Option<i64> = row.get(1).map_err(|_| ReadError::Fallback("preview_msg_col"))?;
     if bytes.is_none() {
         return Ok(None);
@@ -152,8 +153,12 @@ fn split_part(
     session_id: &str,
     cancelled: &dyn Fn() -> bool,
 ) -> Supported<PartPreview> {
-    let Ok(p_sid) = row.get::<_, String>(0) else {
-        return Ok(None);
+    let p_sid = match row.get_ref(0) {
+        Ok(ValueRef::Text(b)) => match std::str::from_utf8(b) {
+            Ok(s) => s,
+            Err(_) => return Ok(None),
+        },
+        _ => return Ok(None),
     };
     if p_sid != session_id {
         return Ok(None);
@@ -162,14 +167,16 @@ fn split_part(
         Ok(ValueRef::Integer(o)) if (0..=MAX_SAFE_INTEGER).contains(&o) => {}
         _ => return Ok(None),
     }
-    let Ok(p_type) = row.get::<_, String>(2) else {
-        return Ok(None);
+    let p_type = match row.get_ref(2) {
+        Ok(ValueRef::Text(b)) => match std::str::from_utf8(b) {
+            Ok(s) => s,
+            Err(_) => return Ok(None),
+        },
+        _ => return Ok(None),
     };
-    let p_call_id: Option<String> = match row.get_ref(3) {
+    let p_call_id: Option<&str> = match row.get_ref(3) {
         Ok(ValueRef::Null) => None,
-        Ok(ValueRef::Text(b)) => {
-            Some(std::str::from_utf8(b).map_err(|_| ReadError::Fallback("preview_utf8"))?.to_owned())
-        }
+        Ok(ValueRef::Text(b)) => Some(std::str::from_utf8(b).map_err(|_| ReadError::Fallback("preview_utf8"))?),
         _ => return Ok(None),
     };
     let p_raw = match row.get_ref(4) {
@@ -181,11 +188,11 @@ fn split_part(
         Ok(None) => return Ok(None),
         Err(()) => return unreadable(conn, p_raw, "preview_part_json_parse", cancelled),
     };
-    if part.part_type.as_deref() != Some(p_type.as_str()) {
+    if part.part_type.as_deref() != Some(p_type) {
         return Ok(None);
     }
     if p_type == "tool" {
-        if part.part_id.as_deref().is_none() || p_call_id.as_deref() != part.part_id.as_deref() {
+        if part.part_id.as_deref().is_none() || p_call_id != part.part_id.as_deref() {
             return Ok(None);
         }
     } else if p_call_id.is_some() {

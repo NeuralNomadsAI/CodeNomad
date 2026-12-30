@@ -94,10 +94,11 @@ impl Panel {
 }
 
 fn is_live(task: &Task) -> bool {
-    !matches!(
-        task.status,
-        TaskStatus::Completed | TaskStatus::Failed | TaskStatus::Withdrawn
-    )
+    !task.retired()
+        && !matches!(
+            task.status,
+            TaskStatus::Completed | TaskStatus::Failed | TaskStatus::Withdrawn
+        )
 }
 
 #[cfg(test)]

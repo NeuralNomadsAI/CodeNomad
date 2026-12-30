@@ -489,6 +489,7 @@ impl Owner {
     }
     pub(crate) fn on_tab_stash(&mut self) {
         self.shell_mode = false;
+        self.agents_refresh.on_tab_stash();
         self.agent_picker = None;
         self.agent_search = TextEdit::new("");
         self.thinking_picker = None;

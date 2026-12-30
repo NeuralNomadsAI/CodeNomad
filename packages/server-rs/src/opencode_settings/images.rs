@@ -21,7 +21,7 @@ use super::{
 use crate::{
     Shared, Workspace,
     auth::Principal,
-    opencode::Endpoint,
+    opencode::{Endpoint, admission},
     subagent_depth::{
         Fail, Target,
         document::{self as doc, Document},
@@ -191,8 +191,12 @@ fn document_entries(entries: &[Value]) -> impl Iterator<Item = &Value> {
 fn media_layer<'a>(
     entries: &'a [Value],
     mut targets: impl Iterator<Item = &'a Target>,
+    per_key: bool,
 ) -> (Option<&'a Value>, Option<&'a Target>) {
-    let winner = document_entries(entries).find(|entry| entry["info"].get("experimental").is_some());
+    let winner = document_entries(entries).find(|entry| {
+        let Some(exp) = entry["info"].get("experimental") else { return false };
+        !per_key || exp.get("media_blob").is_some()
+    });
     let project = winner
         .and_then(rules::path_of)
         .and_then(|path| targets.find(|t| t.project && rules::same_layer(path, &t.path)));
@@ -295,10 +299,11 @@ pub(super) async fn read(
         Value::Null
     };
 
+    let per_key = admission::per_key_experimental_flags(&ctx.endpoint.version);
     let media_storage = if ctx.capability.media_storage
         && let Some((global_target, global_doc)) = global
     {
-        let (winner, project) = media_layer(&ctx.entries, ctx.documents.iter().map(|(t, _)| t));
+        let (winner, project) = media_layer(&ctx.entries, ctx.documents.iter().map(|(t, _)| t), per_key);
         let overridden = if project.is_some() { None } else { override_of(winner, &global_target.path) };
         let global_enabled = doc::read(global_doc, &MEDIA_STORAGE_KEYS).map_err(raw)? == Some(J::Bool(true));
         let effective_enabled = winner.and_then(|entry| entry.get("info")?.get("experimental")?.get("media_blob"))
@@ -341,8 +346,9 @@ pub(super) async fn read(
     Ok(out)
 }
 
-fn edit_project_storage(document: &Document, requested: &str, value: J) -> Result<jsonc::Text, Fail> {
-    if document.requested != requested || doc::read(document, &["experimental"]).map_err(mapped)?.is_none() {
+fn edit_project_storage(document: &Document, requested: &str, value: J, per_key: bool) -> Result<jsonc::Text, Fail> {
+    let guard: &[&str] = if per_key { &MEDIA_STORAGE_KEYS } else { &["experimental"] };
+    if document.requested != requested || doc::read(document, guard).map_err(mapped)?.is_none() {
         return Err(CONFIG_CHANGED);
     }
     doc::edit_setting(document, &MEDIA_STORAGE_KEYS, Some(value)).map_err(mapped)
@@ -356,6 +362,7 @@ async fn update(
     principal: Option<CancellationToken>,
 ) -> Result<(), Fail> {
     let ctx = context(app, workspace_id, directory, None, principal.as_ref()).await?;
+    let per_key = admission::per_key_experimental_flags(&ctx.endpoint.version);
     let is_generation = matches!(change, Change::Generation(_));
     let supported = if is_generation { ctx.capability.generation } else { ctx.capability.media_storage };
     if !supported {
@@ -373,7 +380,7 @@ async fn update(
     let project_requested = if is_generation {
         None
     } else {
-        media_layer(&ctx.entries, ctx.documents.iter().map(|(t, _)| t)).1.map(|t| t.io.clone())
+        media_layer(&ctx.entries, ctx.documents.iter().map(|(t, _)| t), per_key).1.map(|t| t.io.clone())
     };
     let expected_project = project_requested.clone();
     edit_config_document(
@@ -392,22 +399,25 @@ async fn update(
                 return Err(fail(Status::CONFLICT, "Saving would hide inherited experimental OpenCode settings"));
             }
             if !is_generation {
-                let (_, project) = media_layer(&current.entries, current.targets.iter());
+                let (_, project) = media_layer(&current.entries, current.targets.iter(), per_key);
                 if project.map(|t| &t.io) != expected_project.as_ref() {
                     return Err(CONFIG_CHANGED);
                 }
                 if let Some(path) = expected_project {
                     // Preflight both edits before publishing Global; Project gets its own fresh read and lock below.
                     let project = fs::load(&path).map_err(mapped)?;
-                    let updated = edit_project_storage(&project, &path, value.clone())?;
+                    let updated = edit_project_storage(&project, &path, value.clone(), per_key)?;
                     fs::prepare(&project, &updated).map_err(mapped)?;
                 } else if let Some(target) = current.targets.iter().find(|t| t.project) {
-                    // Both native reads can lag a new Project block that masks Global storage.
+                    // Both native reads can lag a new Project setting that overrides Global storage.
+                    let guard: &[&str] = if per_key { &MEDIA_STORAGE_KEYS } else { &["experimental"] };
                     let project = fs::load(&target.io).map_err(mapped)?;
-                    if doc::read(&project, &["experimental"]).map_err(mapped)?.is_some()
+                    if doc::read(&project, guard).map_err(mapped)?.is_some()
                         && !document_entries(&current.entries).any(|entry| {
                             rules::path_of(entry).is_some_and(|path| rules::same_layer(path, &target.path))
-                                && entry["info"].get("experimental").is_some()
+                                && entry["info"]
+                                    .get("experimental")
+                                    .is_some_and(|exp| !per_key || exp.get("media_blob").is_some())
                         })
                     {
                         return Err(CONFIG_CHANGED);
@@ -431,10 +441,10 @@ async fn update(
         Some(ctx.endpoint.clone()),
         principal.clone(),
         move |document, current| {
-            if media_layer(&current.entries, current.targets.iter()).1.is_none() {
+            if media_layer(&current.entries, current.targets.iter(), per_key).1.is_none() {
                 return Err(CONFIG_CHANGED);
             }
-            edit_project_storage(document, &project_requested, J::Bool(media_storage))
+            edit_project_storage(document, &project_requested, J::Bool(media_storage), per_key)
         },
     )
     .await?;

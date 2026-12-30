@@ -81,7 +81,7 @@ fn read_message(
     };
     let mut hit = None;
     if !query.is_empty() {
-        texts(&stored, &items, technical, &mut |source| match literal_excerpt(&source.text, query) {
+        texts(&stored, &items, technical, &mut |source| match literal_excerpt(source.text, query) {
             Some(excerpt) => {
                 hit = Some((source.index, source.kind, excerpt));
                 false
@@ -158,13 +158,20 @@ pub(super) fn read(
         if cancelled() {
             return Err(ReadError::Cancelled);
         }
-        let column = |at: usize| row.get::<_, String>(at).map_err(|_| ReadError::Fallback("search_column"));
-        let session = column(2)?;
+        let col_str = |at: usize| match row.get_ref(at).map_err(|_| ReadError::Fallback("search_column"))? {
+            ValueRef::Text(bytes) => std::str::from_utf8(bytes).map_err(|_| ReadError::Fallback("search_column")),
+            _ => Err(ReadError::Fallback("search_column")),
+        };
+        let session = col_str(2)?;
         let at = match owners.iter().position(|owner| owner.session == session) {
             Some(at) => at,
             None if owners.len() == OWNERS => break,
             None => {
-                owners.push(Owner { session: session.clone(), directory: column(4)?, ..Owner::default() });
+                owners.push(Owner {
+                    session: session.to_owned(),
+                    directory: col_str(4)?.to_owned(),
+                    ..Owner::default()
+                });
                 owners.len() - 1
             }
         };
@@ -172,12 +179,12 @@ pub(super) fn read(
         scanned += 1;
         let owner = &mut owners[at];
         owner.scanned += 1;
-        let (id, kind) = (column(1)?, column(3)?);
+        let (id, kind) = (col_str(1)?, col_str(3)?);
         let message = match row.get_ref(5).map_err(|_| ReadError::Fallback("search_column"))? {
             ValueRef::Null => None,
             ValueRef::Text(data) => {
                 let data = std::str::from_utf8(data).map_err(|_| ReadError::Fallback("search_utf8"))?;
-                read_message(conn, parts.as_mut(), &session, &kind, &id, data, &words, technical, cancelled)?
+                read_message(conn, parts.as_mut(), session, kind, id, data, &words, technical, cancelled)?
             }
             _ => return Err(ReadError::Fallback("search_column")),
         };

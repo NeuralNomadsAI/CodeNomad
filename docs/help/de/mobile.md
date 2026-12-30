@@ -32,7 +32,7 @@ Um sich stattdessen über Ihr eigenes Netzwerk zu verbinden, verwenden Sie [dire
 
 Um den Browser wie eine App zu nutzen, öffnen Sie CodeNomad über HTTPS und fügen Sie es zum Home-Bildschirm hinzu. In Safari verwenden Sie **Teilen → Zu Home-Bildschirm hinzufügen**. Fragt die Verknüpfung nach einer Kopplung, koppeln Sie von dort aus.
 
-So erhalten Sie auch [Meldungen auf dem Smartphone](settings.md#notifications): von der installierten Web-App oder einem kompatiblen Browser, über HTTPS, auf einem gekoppelten Gerät. Die Meldungen zeigen nie den Text von Nachrichten. Die Android-App hat sie nicht.
+So erhalten Sie auch [Meldungen auf dem Smartphone](settings.md#notifications): von der installierten Web-App oder einem kompatiblen Browser, über HTTPS, auf einem gekoppelten Gerät. Die Meldungen zeigen nie den Text von Nachrichten. Die Android- und die iOS-App melden sich nur, solange sie verbunden sind.
 
 ### Sicherer Kontext und Zertifikate {#secure-context}
 
@@ -53,7 +53,7 @@ Für das Mikrofon und andere Funktionen braucht ein Browser vertrauenswürdiges 
 | Diktat | Anbieter oder **System** | Anbieter | Anbieter oder **System**, über HTTPS |
 | Benachrichtigungen | Nur in der App | In der App | Meldungen auf dem Smartphone möglich |
 
-- Offline funktioniert nichts: Halten Sie den Computer [wach](settings.md#keep-computer-awake) und CodeNomad am Laufen. Sie können sein Fenster schließen. [Vollständiges Beenden](desktop.md#windows-tabs) kappt den Zugriff.
+- Offline funktioniert nichts: Halten Sie den Computer [wach](settings.md#keep-computer-awake) und CodeNomad am Laufen. Sie können sein Fenster schließen. [Das Stoppen des Servers](desktop.md#windows-tabs) kappt den Zugriff.
 - Angehängte Dateien kommen vom Smartphone. Projektdateien werden auf dem Computer gelesen.
 - Ist **Vorherigen Zustand wiederherstellen** aktiviert, lädt derselbe Browser-Tab beim Neuladen Ihre Projekte, Entwürfe und Lesepositionen. Ein neuer Tab beginnt leer.
 - Prüfen Sie nach einem Verbindungsabbruch, ob eine Aktion ausgeführt wurde, bevor Sie sie wiederholen.

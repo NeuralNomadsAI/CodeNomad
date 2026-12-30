@@ -4,6 +4,7 @@ use serde_json::{Value, json};
 pub(crate) enum Category {
     NeedsInput,
     SessionDone,
+    DirectMessages,
     Updates,
     Files,
     Projects,
@@ -14,9 +15,10 @@ pub(crate) enum Category {
 }
 
 impl Category {
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::NeedsInput,
         Self::SessionDone,
+        Self::DirectMessages,
         Self::Updates,
         Self::Files,
         Self::Projects,
@@ -30,6 +32,7 @@ impl Category {
         match self {
             Self::NeedsInput => "needsInput",
             Self::SessionDone => "sessionDone",
+            Self::DirectMessages => "directMessages",
             Self::Updates => "updates",
             Self::Files => "files",
             Self::Projects => "projects",
@@ -85,7 +88,7 @@ pub(crate) fn route(config: Option<&Value>, category: Category) -> Option<Route>
         .unwrap_or(&Value::Null);
     let mut system = matches!(
         category,
-        Category::NeedsInput | Category::SessionDone | Category::Updates
+        Category::NeedsInput | Category::SessionDone | Category::DirectMessages | Category::Updates
     );
     if routing.is_none() {
         system &= settings["osNotificationsEnabled"] != false
@@ -98,7 +101,7 @@ pub(crate) fn route(config: Option<&Value>, category: Category) -> Option<Route>
     Some(Route {
         screen: saved["screen"].as_bool().unwrap_or(!matches!(
             category,
-            Category::NeedsInput | Category::SessionDone
+            Category::NeedsInput | Category::SessionDone | Category::DirectMessages
         )),
         history: saved["history"].as_bool().unwrap_or(matches!(
             category,
@@ -143,6 +146,7 @@ fn defaults_and_legacy_flags_follow_the_solid_table() {
         [
             [false, false, true],
             [false, false, true],
+            [false, false, true],
             [true, true, true],
             [true, true, false],
             [true, true, false],
@@ -155,6 +159,7 @@ fn defaults_and_legacy_flags_follow_the_solid_table() {
     let legacy = json!({"settings":{"notifyOnIdle":false,"osNotificationsEnabled":false}});
     let seeded = seed(&legacy);
     assert_eq!(seeded["sessionDone"]["system"], false);
+    assert_eq!(seeded["directMessages"]["system"], false);
     assert_eq!(seeded["updates"]["system"], false);
     let saved = json!({"settings":{"notifyOnIdle":false,"notificationRouting":{"sessionDone":{"system":null}}}});
     assert!(route(Some(&saved), Category::SessionDone).unwrap().system);

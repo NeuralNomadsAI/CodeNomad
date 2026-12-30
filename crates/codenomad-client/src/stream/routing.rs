@@ -212,7 +212,7 @@ pub(super) async fn dispatch_marked(
         out.send(Input::Workspace(epoch, event)).await?;
         return Ok(());
     }
-    sessions::relay(b, epoch, out, state, &value, mark).await
+    sessions::relay(b, epoch, out, state, value, mark).await
 }
 
 fn workspace_event(b: &Backend, value: &Value) -> Option<WorkspaceEvent> {

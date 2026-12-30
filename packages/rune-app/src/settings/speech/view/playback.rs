@@ -23,11 +23,12 @@ impl Speech {
     }
 
     /// Why the chosen voice cannot read. Mode and format show their own.
-    fn playback_problem(&self, prefs: &Preferences) -> Option<&'static str> {
+    fn playback_problem(&self, prefs: Option<&Preferences>) -> Option<&'static str> {
         if self.reads_with_system() {
             return (!platform::speech::system_voice::available())
                 .then_some("settings.voice.unavailable");
         }
+        let prefs = prefs?;
         // The page's retry row covers a server that cannot be read.
         if self.cap_failed() || prefs.speech_server_failed() {
             return None;
@@ -46,17 +47,19 @@ impl Speech {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn view_playback_card<S: 'static>(
         &self,
-        shared: &Rc<RefCell<Preferences>>,
+        shared: Option<&Rc<RefCell<Preferences>>>,
         device: &Rc<RefCell<Preferences>>,
-        prefs: &Preferences,
+        prefs: Option<&Preferences>,
         active: bool,
-        add: El,
+        add: Option<El>,
         layers: &mut Vec<El>,
         access: fn(&mut S) -> &mut Self,
     ) -> El {
-        let saving = prefs.speech.saving();
-        let ready = active && prefs.speech_server_ready();
-        let caps = self.loaded_capabilities();
+        let saving = prefs.is_some_and(|p| p.speech.saving());
+        let server_ready = active && prefs.is_some_and(|p| p.speech_server_ready());
+        let caps = prefs.and_then(|_| self.loaded_capabilities());
+        let server_unavailable =
+            prefs.is_none() || self.cap_failed() || prefs.is_some_and(|p| p.speech_server_failed());
 
         let chosen = caps.and_then(|caps| caps.tts_provider.clone());
         let system_label = t("settings.speech.device.system");
@@ -66,23 +69,30 @@ impl Speech {
             provider_choices(caps, SoundProvider::reads_aloud, picked, &[system_label])
         });
         choices.retain(|choice| !self.reads_with_system() || !choice.2);
-        // The device's voices are asked once the server has answered (`poll_capabilities`).
+        // The device's voices are asked before rendering (`poll_capabilities` or `DeviceSpeech::refresh`).
         let system = self.reads_with_system()
-            || caps.is_some() && platform::speech::system_voice::available();
+            || (caps.is_some() || self.device.loaded)
+                && platform::speech::system_voice::available();
         if system {
             choices.push((SYSTEM.to_owned(), system_label.to_owned(), false));
         }
         let labels: Vec<&str> = choices.iter().map(|choice| choice.1.as_str()).collect();
-        let flags: Vec<bool> = choices.iter().map(|choice| choice.2).collect();
+        let flags: Vec<bool> = choices
+            .iter()
+            .map(|choice| choice.2 || (!server_ready && choice.0 != SYSTEM))
+            .collect();
         let shown = if self.reads_with_system() {
             SYSTEM
         } else {
             chosen.as_deref().unwrap_or_default()
         };
         let current = choices.iter().position(|choice| choice.0 == shown);
-        let disabled = !ready || choices.is_empty();
+        let disabled = !active
+            || saving
+            || choices.is_empty()
+            || (!server_ready && !(server_unavailable && system));
         let open = self.open_picker == Some(Picker::PlaybackProvider) && !disabled;
-        let owner = shared.clone();
+        let owner = shared.cloned();
         let options = choices.clone();
         let provider_picker = chrome::build_stacked_picker(
             chrome::wide_picker(
@@ -110,7 +120,7 @@ impl Speech {
                     platform::speech::system_voice::choose(true);
                 } else if chosen.as_ref() == Some(id) {
                     platform::speech::system_voice::choose(false);
-                } else {
+                } else if let Some(owner) = &owner {
                     let patch = json!({"speech": {"ttsProvider": id}});
                     let started = sp.save(&mut owner.borrow_mut(), Card::Playback, patch);
                     sp.device_follows_save = started.then_some(Card::Playback);
@@ -139,7 +149,7 @@ impl Speech {
             TestPlaybackPhase::Idle => (
                 t("settings.speech.testPlayback.action"),
                 "volume",
-                !can_test || !ready,
+                !active || !can_test || (!self.reads_with_system() && !server_ready),
                 false,
             ),
             TestPlaybackPhase::Generating { .. } => (
@@ -152,11 +162,11 @@ impl Speech {
                 (t("settings.speech.testPlayback.stop"), "stop", false, false)
             }
         };
-        let (test_shared, test_device) = (shared.clone(), device.clone());
+        let (test_shared, test_device) = (shared.cloned(), device.clone());
         let test =
             chrome::tool_icon_button(test_icon, test_label, test_disabled, move |s: &mut S, _| {
-                let prefs = test_shared.borrow();
-                access(s).toggle_test_playback(&prefs, &test_device.borrow());
+                let prefs = test_shared.as_ref().map(|owner| owner.borrow());
+                access(s).toggle_test_playback(prefs.as_deref(), &test_device.borrow());
             })
             .busy(test_busy)
             .key("speech-test-playback");
@@ -164,23 +174,23 @@ impl Speech {
         let mut notes = Vec::new();
         notes.extend(self.playback_problem(prefs).map(|key| inline_error(t(key))));
         notes.extend(self.test_playback_error.map(|key| inline_error(t(key))));
-        if self.save_failed(prefs, Card::Playback) {
+        if prefs.is_some_and(|p| self.save_failed(p, Card::Playback)) {
             notes.push(inline_error(t("settings.speech.save.error")));
         }
         let provider_row = chrome::aligned_picker_row(
             t("settings.voice.playback.title"),
             provider_picker,
-            [add, test],
+            [add, Some(test)].into_iter().flatten(),
         );
         let mut rows = vec![chrome::row_with_notes(provider_row, notes)];
-        if named {
-            let save_shared = shared.clone();
+        if named && let (Some(save_shared), Some(prefs)) = (shared, prefs) {
+            let save_shared = save_shared.clone();
             let voice = voice_field(
                 &self.voice,
                 "speech-tts-voice",
                 "speech-save",
                 t("settings.voice.conversation.voice"),
-                !ready,
+                !server_ready,
                 saving,
                 move |s: &mut S| &mut access(s).voice.edit,
                 move |s: &mut S| {
@@ -196,7 +206,7 @@ impl Speech {
             rows.push(chrome::row_with_notes(voice, failed));
         }
         // The device's voices take neither.
-        if !self.reads_with_system() {
+        if !self.reads_with_system() && shared.is_some() {
             let own = device.borrow();
             rows.extend(self.playback_option_rows(device, &own, active, layers, access));
         }

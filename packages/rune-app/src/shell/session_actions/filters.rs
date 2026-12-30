@@ -145,11 +145,7 @@ pub(crate) fn compare_locale(s: &State, a: &str, b: &str) -> std::cmp::Ordering 
         .get_or_init(|| crate::platform::collation::Collation::try_default().ok())
         .as_ref()
         .and_then(|collation| collation.compare(a, b).ok())
-        .unwrap_or_else(|| {
-            a.to_lowercase()
-                .cmp(&b.to_lowercase())
-                .then_with(|| a.cmp(b))
-        })
+        .unwrap_or_else(|| codenomad_client::cmp_lowercase(a, b).then_with(|| a.cmp(b)))
 }
 
 pub(crate) fn is_selected(s: &State, session_id: &str) -> bool {

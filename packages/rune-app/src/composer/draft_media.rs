@@ -264,14 +264,6 @@ impl DraftMedia {
     }
 }
 
-fn same_name(a: &str, b: &str) -> bool {
-    if a.is_ascii() && b.is_ascii() {
-        a.eq_ignore_ascii_case(b)
-    } else {
-        a.to_lowercase() == b.to_lowercase()
-    }
-}
-
 pub(in crate::composer) fn fingerprint(attachments: &[Attachment]) -> (usize, u64) {
     let mut count = 0usize;
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
@@ -304,12 +296,12 @@ pub(in crate::composer) fn collect(attachments: &[Attachment]) -> Vec<DraftMedia
         let has_duplicate_name = attachments
             .iter()
             .filter_map(as_media)
-            .filter(|(other, ..)| same_name(other, name))
-            .count()
-            > 1;
+            .filter(|(other, ..)| codenomad_client::eq_lowercase(other, name))
+            .nth(1)
+            .is_some();
         let ordinal = if has_duplicate_name {
             out.iter()
-                .filter(|prev| same_name(&prev.name, name))
+                .filter(|prev| codenomad_client::eq_lowercase(&prev.name, name))
                 .count()
                 + 1
         } else {

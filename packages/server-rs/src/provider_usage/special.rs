@@ -1,5 +1,5 @@
 //! Cursor and cookie-authenticated dashboard reads, and OpenCode Console/Go quota.
-use std::time::Duration;
+use std::{sync::LazyLock, time::Duration};
 
 use serde_json::{Value, json};
 
@@ -134,14 +134,18 @@ async fn ollama(http: &Http) -> Quota {
     }
     let html = String::from_utf8_lossy(&response.bytes);
     let mut w = Fields::new();
-    for (name, pattern) in
-        [("session", r"(?i)Session\s+usage[^0-9]*([0-9.]+)%"), ("weekly", r"(?i)Weekly\s+usage[^0-9]*([0-9.]+)%")]
-    {
-        if let Some(c) = regex::Regex::new(pattern).unwrap().captures(&html) {
+    static SESSION: LazyLock<regex::Regex> =
+        LazyLock::new(|| regex::Regex::new(r"(?i)Session\s+usage[^0-9]*([0-9.]+)%").unwrap());
+    static WEEKLY: LazyLock<regex::Regex> =
+        LazyLock::new(|| regex::Regex::new(r"(?i)Weekly\s+usage[^0-9]*([0-9.]+)%").unwrap());
+    static PREMIUM: LazyLock<regex::Regex> =
+        LazyLock::new(|| regex::Regex::new(r"(?i)Premium[^0-9]*([0-9]+)\s*/\s*([0-9]+)").unwrap());
+    for (name, re) in [("session", &*SESSION), ("weekly", &*WEEKLY)] {
+        if let Some(c) = re.captures(&html) {
             w.insert(name.into(), window(c[1].parse().ok(), None, None, None));
         }
     }
-    if let Some(c) = regex::Regex::new(r"(?i)Premium[^0-9]*([0-9]+)\s*/\s*([0-9]+)").unwrap().captures(&html) {
+    if let Some(c) = PREMIUM.captures(&html) {
         let used = c[1].parse::<f64>().map_err(|_| INVALID)?;
         let total = c[2].parse::<f64>().map_err(|_| INVALID)?;
         w.insert(
@@ -151,9 +155,21 @@ async fn ollama(http: &Http) -> Quota {
     }
     if w.is_empty() { Err(INVALID) } else { Ok(w.into()) }
 }
+fn is_decimal_number(s: &str) -> bool {
+    let s = s.strip_prefix('-').unwrap_or(s);
+    match s.split_once('.') {
+        Some((int, frac)) => {
+            !int.is_empty()
+                && !frac.is_empty()
+                && int.bytes().all(|b| b.is_ascii_digit())
+                && frac.bytes().all(|b| b.is_ascii_digit())
+        }
+        None => !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()),
+    }
+}
 fn amount(v: &Value) -> Option<f64> {
     if let Some(s) = v.as_str()
-        && !regex::Regex::new(r"^-?[0-9]+(?:\.[0-9]+)?$").unwrap().is_match(s)
+        && !is_decimal_number(s)
     {
         return None;
     }
@@ -277,16 +293,23 @@ async fn go(ctx: &Context, auth: &Value, http: &Http) -> Quota {
         let html = ["&quot;", "&#34;", "\\u0022", "\\\""]
             .iter()
             .fold(String::from_utf8_lossy(&r.bytes).into_owned(), |s, p| s.replace(p, "\""));
-        for (name, field) in [("5h", "rollingUsage"), ("weekly", "weeklyUsage"), ("monthly", "monthlyUsage")] {
-            let pattern = format!(r#"(?s)["']?{field}["']?\s*:\s*(?:\$R\[\d+\]\s*=\s*)?\{{([^{{}}]*)\}}"#);
-            let re = regex::Regex::new(&pattern).unwrap();
+        static ROLLING: LazyLock<regex::Regex> = LazyLock::new(|| {
+            regex::Regex::new(r#"(?s)["']?rollingUsage["']?\s*:\s*(?:\$R\[\d+\]\s*=\s*)?\{([^{}]*)\}"#).unwrap()
+        });
+        static WEEKLY: LazyLock<regex::Regex> = LazyLock::new(|| {
+            regex::Regex::new(r#"(?s)["']?weeklyUsage["']?\s*:\s*(?:\$R\[\d+\]\s*=\s*)?\{([^{}]*)\}"#).unwrap()
+        });
+        static MONTHLY: LazyLock<regex::Regex> = LazyLock::new(|| {
+            regex::Regex::new(r#"(?s)["']?monthlyUsage["']?\s*:\s*(?:\$R\[\d+\]\s*=\s*)?\{([^{}]*)\}"#).unwrap()
+        });
+        static USAGE_PERCENT: LazyLock<regex::Regex> =
+            LazyLock::new(|| regex::Regex::new(r#"["']?usagePercent["']?\s*:\s*["']?(-?\d+(?:\.\d+)?)"#).unwrap());
+        static RESET_IN_SEC: LazyLock<regex::Regex> =
+            LazyLock::new(|| regex::Regex::new(r#"["']?resetInSec["']?\s*:\s*["']?(-?\d+(?:\.\d+)?)"#).unwrap());
+        let val = |re: &regex::Regex, body: &str| re.captures(body)?[1].parse::<f64>().ok();
+        for (name, re) in [("5h", &*ROLLING), ("weekly", &*WEEKLY), ("monthly", &*MONTHLY)] {
             let Some(c) = re.captures(&html) else { continue };
-            let val = |k| {
-                regex::Regex::new(&format!(r#"["']?{k}["']?\s*:\s*["']?(-?\d+(?:\.\d+)?)"#)).ok()?.captures(&c[1])?[1]
-                    .parse::<f64>()
-                    .ok()
-            };
-            if let Some((used, reset)) = val("usagePercent").zip(val("resetInSec")) {
+            if let Some((used, reset)) = val(&USAGE_PERCENT, &c[1]).zip(val(&RESET_IN_SEC, &c[1])) {
                 w.insert(name.into(), window(Some(used), None, Some(now_ms() as f64 + reset.max(0.0) * 1000.0), None));
             }
         }
@@ -415,7 +438,9 @@ fn counts(v: &Value) -> Result<[u64; 7], Failed> {
     Ok(values)
 }
 fn model_text(v: &Value) -> Result<&str, Failed> {
-    v.as_str().filter(|s| text(v).is_some() && s.encode_utf16().count() <= 256).ok_or(INVALID)
+    v.as_str()
+        .filter(|s| !crate::shared::js_trim(s).is_empty() && (s.len() <= 256 || s.encode_utf16().count() <= 256))
+        .ok_or(INVALID)
 }
 fn free_result(configured: bool, err: Option<&str>, requests: Option<u64>, balance: Option<Value>) -> Quota {
     let mut usage = Usage::default();
@@ -442,9 +467,15 @@ pub fn free_unavailable() -> Quota {
 pub fn free_model(provider: &str, model: Option<&str>) -> bool {
     provider.eq_ignore_ascii_case("opencode")
         && model.is_some_and(|model| {
-            let m = crate::shared::js_trim(model).to_ascii_lowercase();
-            m == "big-pickle" || m.ends_with("-free")
+            let m = crate::shared::js_trim(model);
+            m.eq_ignore_ascii_case("big-pickle")
+                || m.as_bytes().last_chunk::<5>().is_some_and(|tail| tail.eq_ignore_ascii_case(b"-free"))
         })
+}
+fn valid_console_org(s: &str) -> bool {
+    s.strip_prefix("org_")
+        .or_else(|| s.strip_prefix("wrk_"))
+        .is_some_and(|rest| !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_alphanumeric()))
 }
 pub async fn console(auth: &Value, http: &Http, free: bool) -> Quota {
     let e = &auth["opencode"];
@@ -455,10 +486,7 @@ pub async fn console(auth: &Value, http: &Http, free: bool) -> Quota {
             return Err(missing);
         }
         if e["type"] == "oauth" {
-            let org = e["orgId"]
-                .as_str()
-                .filter(|s| regex::Regex::new(r"^(org|wrk)_[A-Za-z0-9]+$").unwrap().is_match(s))
-                .ok_or_else(|| invalid.clone())?;
+            let org = e["orgId"].as_str().filter(|s| valid_console_org(s)).ok_or_else(|| invalid.clone())?;
             if e["server"] != CONSOLE || e["expires"].as_f64().is_none_or(|expires| expires <= now_ms() as f64) {
                 return Err(invalid);
             }
@@ -577,5 +605,53 @@ pub async fn console(auth: &Value, http: &Http, free: bool) -> Quota {
             };
             if free { free_result(true, Some(code), None, None) } else { Err(reason(code)) }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn decimal_number_and_amount_match_expected_bounds() {
+        for valid in ["0", "42", "-7", "0.5", "-12.34", "00.00"] {
+            assert!(is_decimal_number(valid), "expected valid: {valid}");
+        }
+        for invalid in ["", "-", "+1", ".5", "5.", "1.2.3", "1e5", " 1", "1 ", "1\n", "a"] {
+            assert!(!is_decimal_number(invalid), "expected invalid: {invalid}");
+        }
+        assert_eq!(amount(&json!("12.5")), Some(12.5));
+        assert_eq!(amount(&json!("-0")), Some(-0.0));
+        assert_eq!(amount(&json!("9007199254740991")), Some(9_007_199_254_740_991.0));
+        assert_eq!(amount(&json!("9007199254740992")), None);
+        assert_eq!(amount(&json!(12.5)), Some(12.5));
+        assert_eq!(amount(&json!(9_007_199_254_740_992_u64)), None);
+        assert_eq!(amount(&json!("1e5")), None);
+        assert_eq!(amount(&json!("12\n")), None);
+    }
+
+    #[test]
+    fn console_org_free_model_and_model_text_preserve_contracts() {
+        for valid in ["org_Ab12", "wrk_9"] {
+            assert!(valid_console_org(valid), "expected valid org: {valid}");
+        }
+        for invalid in ["org_", "wrk_", "ORG_abc", "org_a-b", "org_a\n", "org_é", "other_1"] {
+            assert!(!valid_console_org(invalid), "expected invalid org: {invalid}");
+        }
+        assert!(free_model("opencode", Some("big-pickle")));
+        assert!(free_model("OPENCODE", Some("  BIG-PICKLE ")));
+        assert!(free_model("opencode", Some("deepseek-v4.1-flash-FREE")));
+        assert!(free_model("opencode", Some("-free")));
+        assert!(free_model("opencode", Some("café-FREE")));
+        assert!(!free_model("opencode", Some("free")));
+        assert!(!free_model("other", Some("big-pickle")));
+        assert!(!free_model("opencode", None));
+
+        assert_eq!(model_text(&json!("gpt-5")).unwrap(), "gpt-5");
+        assert!(model_text(&json!("   ")).is_err());
+        assert_eq!(model_text(&json!("é".repeat(200))).unwrap().len(), 400);
+        assert!(model_text(&json!("😀".repeat(128))).is_ok());
+        assert!(model_text(&json!("a".repeat(257))).is_err());
+        assert!(model_text(&json!("😀".repeat(129))).is_err());
     }
 }

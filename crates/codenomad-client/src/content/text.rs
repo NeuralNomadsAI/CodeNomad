@@ -75,14 +75,28 @@ pub enum TextFit {
 }
 
 pub fn text_body(parts: &[Part]) -> String {
-    parts
-        .iter()
-        .filter_map(|p| match p {
-            Part::Text(t) => Some(t.text.as_str()),
-            _ => None,
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
+    let (mut len, mut count) = (0usize, 0usize);
+    for part in parts {
+        if let Part::Text(t) = part {
+            len = len.saturating_add(t.text.len());
+            count += 1;
+        }
+    }
+    if count == 0 {
+        return String::new();
+    }
+    let mut out = String::with_capacity(len.saturating_add(count - 1));
+    let mut first = true;
+    for part in parts {
+        if let Part::Text(t) = part {
+            if !first {
+                out.push('\n');
+            }
+            out.push_str(&t.text);
+            first = false;
+        }
+    }
+    out
 }
 
 pub(super) fn mark_missing_start(parts: &mut [Part]) {

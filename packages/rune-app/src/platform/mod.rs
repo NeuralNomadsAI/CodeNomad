@@ -28,11 +28,7 @@ pub(crate) mod keyboard;
 pub(crate) mod launch;
 pub(crate) mod notification_badge;
 pub(crate) mod notification_permission;
-#[cfg(any(
-    target_os = "macos",
-    all(unix, not(target_os = "macos"), not(mobile)),
-    test
-))]
+#[cfg(any(unix, test))]
 pub(crate) mod notifications_desktop;
 pub(crate) mod opening;
 #[cfg(not(any(target_arch = "wasm32", mobile)))]
@@ -138,20 +134,26 @@ fn is_127_ipv4(host: &str) -> bool {
 #[cfg(any(target_arch = "wasm32", test))]
 fn is_loopback_hostname(hostname: &str) -> bool {
     // Brackets of IPv6 literals and the DNS root dot (`localhost.`) carry no meaning here.
-    let lower = hostname.to_ascii_lowercase();
-    let host = lower.strip_prefix('[').unwrap_or(&lower);
+    let host = hostname.strip_prefix('[').unwrap_or(hostname);
     let host = host.strip_suffix(']').unwrap_or(host);
     let host = host.strip_suffix('.').unwrap_or(host);
-    if host == "localhost" || host.ends_with(".localhost") || host == "::1" || is_127_ipv4(host) {
+    if host.eq_ignore_ascii_case("localhost")
+        || (host.len() >= 10
+            && host.as_bytes()[host.len() - 10..].eq_ignore_ascii_case(b".localhost"))
+        || host == "::1"
+        || is_127_ipv4(host)
+    {
         return true;
     }
-    if let Some(mapped) = host.strip_prefix("::ffff:") {
+    if host.len() >= 7 && host.as_bytes()[..7].eq_ignore_ascii_case(b"::ffff:") {
+        let mapped = &host[7..];
         if is_127_ipv4(mapped) {
             return true;
         }
         // URL parsing serializes an IPv4-mapped loopback as ::ffff:7fxx:xxxx.
-        if let Some(rest) = mapped.strip_prefix("7f")
-            && let Some((hi, lo)) = rest.split_once(':')
+        if mapped.len() >= 2
+            && mapped.as_bytes()[..2].eq_ignore_ascii_case(b"7f")
+            && let Some((hi, lo)) = mapped[2..].split_once(':')
             && hi.len() == 2
             && hi.bytes().all(|b| b.is_ascii_hexdigit())
             && (1..=4).contains(&lo.len())
@@ -249,10 +251,6 @@ pub fn finish() {
         boot::finish();
     }
 }
-#[cfg(not(any(target_arch = "wasm32", mobile)))]
-pub(crate) fn request_daemon_shutdown_on_exit(session_cookie: Option<String>) {
-    boot::request_daemon_shutdown_on_exit(session_cookie);
-}
 pub fn release_records_on_exit(
     records: Vec<(crate::backend::Backend, String)>,
     openings: opening::Openings,
@@ -279,15 +277,16 @@ pub fn release_records_on_exit(
 }
 pub fn start_local(
     wake: rune::Waker,
+    retry: bool,
 ) -> Option<codenomad_client::Receiver<crate::history::Result<(crate::backend::Backend, LocalHost)>>>
 {
     #[cfg(not(target_arch = "wasm32"))]
     {
-        boot::start(wake)
+        boot::start(wake, retry)
     }
     #[cfg(target_arch = "wasm32")]
     {
-        let _ = wake;
+        let _ = (wake, retry);
         None
     }
 }

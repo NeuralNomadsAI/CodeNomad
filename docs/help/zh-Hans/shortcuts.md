@@ -76,6 +76,6 @@
 
 ## 键盘布局与文本输入 {#layouts-ime}
 
-数字和方括号快捷键按按键位置识别，因此在 AZERTY 和 QWERTZ 键盘上同样有效。Windows 和 macOS 应用、Chrome 和 Edge 会显示每个按键上的字符，例如法语 AZERTY 上第一个标签页为 `Ctrl+&`。其他环境显示美式键盘的字符。
+数字和方括号快捷键按按键位置识别，因此在 AZERTY 和 QWERTZ 键盘上同样有效。Windows、macOS 和 Linux 应用、Chrome 和 Edge 会显示每个按键上的字符，例如法语 AZERTY 上第一个标签页为 `Ctrl+&`。其他环境显示美式键盘的字符。
 
 当焦点在对话上或没有任何焦点时，输入的内容进入消息框。用输入法组字时，按键只输入文字。

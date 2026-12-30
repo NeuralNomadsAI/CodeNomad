@@ -75,7 +75,7 @@ pub(crate) struct MissContext {
 
 pub(crate) enum Lookup {
     Hit(Vec<String>),
-    Miss(Option<MissContext>),
+    Miss(Option<Box<MissContext>>),
 }
 
 static FILTER_CACHE: LazyLock<Mutex<VecDeque<(PathBuf, CachedFilters)>>> =
@@ -131,7 +131,7 @@ pub(crate) fn lookup_or_prepare(dir: &Path) -> Lookup {
     } else {
         None
     };
-    Lookup::Miss(Some(MissContext {
+    Lookup::Miss(Some(Box::new(MissContext {
         canonical,
         repo_root,
         env,
@@ -139,7 +139,7 @@ pub(crate) fn lookup_or_prepare(dir: &Path) -> Lookup {
         admin,
         base_paths: base_paths.unwrap_or_default(),
         pre_stamps,
-    }))
+    })))
 }
 
 fn record_filter_key(key: &str, out: &mut BTreeSet<String>) {
@@ -240,7 +240,7 @@ fn evict_cache_key(canonical: &Path) {
     }
 }
 
-fn finish_config_read(listing: &str, miss: Option<MissContext>) -> Result<Vec<String>, Error> {
+fn finish_config_read(listing: &str, miss: Option<Box<MissContext>>) -> Result<Vec<String>, Error> {
     let mut watched_paths: BTreeSet<PathBuf> =
         miss.as_ref().map(|m| m.base_paths.iter().cloned().collect()).unwrap_or_default();
     let mut names = BTreeSet::new();
@@ -254,6 +254,7 @@ fn finish_config_read(listing: &str, miss: Option<MissContext>) -> Result<Vec<St
     let flags = build_filter_flags(names);
 
     if let Some(miss) = miss {
+        let miss = *miss;
         let all_paths: Vec<PathBuf> = watched_paths.into_iter().collect();
         if watch_ok
             && let Some(pre) = miss.pre_stamps

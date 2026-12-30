@@ -311,18 +311,67 @@ pub(super) fn authorized_tab<'a>(
 /// The connection of the open project on `host` that serves `directory`: its folder or one of
 /// its worktrees.
 pub(crate) fn directory_backend(s: &State, host: &Backend, directory: &str) -> Option<Backend> {
-    let ui = s.workspace.as_ref()?;
-    let directory = exact_key(directory)?;
-    (0..ui.entries.len()).find_map(|index| {
-        let tab = authorized_tab(ui, index, s)?;
-        (same_host_binding(tab.backend, host)
-            && tab.dir_is_served(&directory)
-            && !tab.dir_in_nested_tab(&directory))
-        .then(|| Backend {
-            workspace: tab.project.id.clone(),
-            ..tab.backend.clone()
-        })
+    let dir = exact_key(directory)?;
+    s.workspace.as_ref()?.matching_backend(s, host, |tab| {
+        tab.dir_is_served(&dir) && !tab.dir_in_nested_tab(&dir)
     })
+}
+
+impl Ui {
+    pub(crate) fn moved_session_backend(
+        &self,
+        s: &State,
+        host: &Backend,
+        session: &str,
+        destination: Option<&str>,
+    ) -> Option<Backend> {
+        let source = self.entries.get(self.active)?.project_root()?;
+        let directory = destination.and_then(exact_key);
+        self.matching_backend(s, host, |tab| {
+            if let Some(dir) = &directory {
+                if tab.dir_in_nested_tab(dir) {
+                    return false;
+                }
+                // A parent folder can contain a separate repository.
+                if tab.project_root.as_ref() == Some(dir)
+                    || tab
+                        .owned_directories
+                        .is_some_and(|owned| owned.contains(dir))
+                {
+                    return true;
+                }
+            }
+            // A second tab on the original project may still list the departed conversation.
+            !same_folder(source, &tab.project.path)
+                && (tab.active_session_id == Some(session)
+                    || tab.entry.listed_sessions.contains(session)
+                    || tab
+                        .sessions
+                        .iter()
+                        .chain(tab.linked_rows)
+                        .any(|row| row.id == session))
+                && destination.is_none_or(|dir| {
+                    tab.backend
+                        .cached_session_directory(tab.project, session)
+                        .is_some_and(|path| same_folder(&path, dir))
+                })
+        })
+    }
+
+    fn matching_backend(
+        &self,
+        s: &State,
+        host: &Backend,
+        matches: impl Fn(&AuthorizedTab<'_>) -> bool,
+    ) -> Option<Backend> {
+        (0..self.entries.len()).find_map(|index| {
+            let tab = authorized_tab(self, index, s)?;
+            (same_host_binding(tab.backend, host) && matches(&tab)).then(|| Backend {
+                workspace: tab.project.id.clone(),
+                ..tab.backend.clone()
+            })
+        })
+    }
 }
 
 impl AuthorizedTab<'_> {

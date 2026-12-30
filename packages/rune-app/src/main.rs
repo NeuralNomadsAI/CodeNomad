@@ -90,6 +90,8 @@ struct State {
     web_composer_input_epoch: u64,
     rejected_edit: Box<TextEdit>,
     rejected_zoom: Option<Box<StageZoom>>,
+    rejected_workflow_graph:
+        Option<Box<rune_theme_codenomad::missions::workflow::WorkflowGraphState>>,
     workspace: Option<workspace::Ui>,
     workspace_hooks: &'static workspace::ShellHooks,
     #[cfg(not(target_arch = "wasm32"))]
@@ -296,6 +298,7 @@ fn init() -> State {
         web_composer_input_epoch: 0,
         rejected_edit: Box::new(TextEdit::new("")),
         rejected_zoom: None,
+        rejected_workflow_graph: None,
         workspace: None,
         workspace_hooks: shell::workspace_hooks(),
         #[cfg(not(target_arch = "wasm32"))]
@@ -462,6 +465,7 @@ fn poll_window(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     } else {
         chat::events::poll_chat_for_window(s, 64, defer_reader_sync, tx.clock())
     };
+    s.transcript_display.receipts.release_pending(tx);
     let chat = chat_poll.changed;
     if chat
         && (loading_or_provisional

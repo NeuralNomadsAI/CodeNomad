@@ -223,16 +223,17 @@ pub(super) fn read_headers_chunk(
             Ok(None) => return HeaderRead::Ok,
             Err(_) => return if cancelled() { HeaderRead::Cancelled } else { HeaderRead::Error("headers_step") },
         };
-        let (Ok(id), Ok(kind), Ok(seq), Ok(tu_ref), Ok(bytes_opt)) = (
-            row.get::<_, String>(0),
-            row.get::<_, String>(1),
-            row.get::<_, i64>(2),
-            row.get_ref(3),
-            row.get::<_, Option<i64>>(4),
-        ) else {
+        let text_col = |idx: usize| match row.get_ref(idx).ok()? {
+            ValueRef::Text(bytes) => std::str::from_utf8(bytes).ok(),
+            _ => None,
+        };
+        let (Some(id), Some(kind), Ok(seq), Ok(tu_ref), Ok(bytes_opt)) =
+            (text_col(0), text_col(1), row.get::<_, i64>(2), row.get_ref(3), row.get::<_, Option<i64>>(4))
+        else {
             return HeaderRead::Error("headers_column");
         };
-        if !(1..=256).contains(&id.encode_utf16().count()) {
+        let id_u16 = if id.is_ascii() { id.len() } else { id.encode_utf16().count() };
+        if !(1..=256).contains(&id_u16) {
             return HeaderRead::Error("headers_id_bounds");
         }
         if !(0..=MAX_SAFE_INTEGER).contains(&seq) {
@@ -252,8 +253,7 @@ pub(super) fn read_headers_chunk(
                 if raw_bytes == b"!" {
                     return HeaderRead::BlockedUnsupported;
                 }
-                let Ok((extra_bytes, merged_updated)) = serde_json::from_slice::<(i64, serde_json::Value)>(raw_bytes)
-                else {
+                let Ok((extra_bytes, merged_updated)) = serde_json::from_slice::<(i64, SplitUpdated)>(raw_bytes) else {
                     return HeaderRead::Error("headers_split_json");
                 };
                 row_bytes = match row_bytes.checked_add(extra_bytes) {
@@ -261,20 +261,15 @@ pub(super) fn read_headers_chunk(
                     None => return HeaderRead::BlockedUnsupported,
                 };
                 time_updated = match merged_updated {
-                    serde_json::Value::Null => SqlScalar::Null,
-                    serde_json::Value::Number(n) => match n.as_i64() {
-                        Some(i) => SqlScalar::Int(i),
-                        None => return HeaderRead::Error("non_integer_time_updated"),
-                    },
-                    serde_json::Value::String(s) => SqlScalar::Text(s),
-                    _ => return HeaderRead::Error("non_integer_time_updated"),
+                    SplitUpdated::Valid(scalar) => scalar,
+                    SplitUpdated::Invalid => return HeaderRead::Error("non_integer_time_updated"),
                 };
             }
         }
-        let Some(kind) = message_type(&kind) else {
+        let Some(kind) = message_type(kind) else {
             return HeaderRead::Error("unknown_message_type");
         };
-        out.push(HeaderRow { id: id.into_boxed_str(), kind, seq, time_updated, bytes: row_bytes });
+        out.push(HeaderRow { id: Box::from(id), kind, seq, time_updated, bytes: row_bytes });
     }
 }
 
@@ -297,4 +292,83 @@ pub(super) fn checkpoint_digest(
         out.push(HEX[(b & 0xf) as usize] as char);
     }
     Ok(out)
+}
+
+enum SplitUpdated {
+    Valid(SqlScalar),
+    Invalid,
+}
+
+impl<'de> serde::Deserialize<'de> for SplitUpdated {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct V;
+        impl<'de> serde::de::Visitor<'de> for V {
+            type Value = SplitUpdated;
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("split time_updated value")
+            }
+            fn visit_unit<E>(self) -> Result<Self::Value, E> {
+                Ok(SplitUpdated::Valid(SqlScalar::Null))
+            }
+            fn visit_none<E>(self) -> Result<Self::Value, E> {
+                Ok(SplitUpdated::Valid(SqlScalar::Null))
+            }
+            fn visit_bool<E>(self, _: bool) -> Result<Self::Value, E> {
+                Ok(SplitUpdated::Invalid)
+            }
+            fn visit_i64<E>(self, v: i64) -> Result<Self::Value, E> {
+                Ok(SplitUpdated::Valid(SqlScalar::Int(v)))
+            }
+            fn visit_u64<E>(self, v: u64) -> Result<Self::Value, E> {
+                Ok(i64::try_from(v).map_or(SplitUpdated::Invalid, |i| SplitUpdated::Valid(SqlScalar::Int(i))))
+            }
+            fn visit_f64<E>(self, _: f64) -> Result<Self::Value, E> {
+                Ok(SplitUpdated::Invalid)
+            }
+            fn visit_str<E>(self, v: &str) -> Result<Self::Value, E> {
+                Ok(SplitUpdated::Valid(SqlScalar::Text(v.to_owned())))
+            }
+            fn visit_string<E>(self, v: String) -> Result<Self::Value, E> {
+                Ok(SplitUpdated::Valid(SqlScalar::Text(v)))
+            }
+            fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                while seq.next_element::<serde::de::IgnoredAny>()?.is_some() {}
+                Ok(SplitUpdated::Invalid)
+            }
+            fn visit_map<A: serde::de::MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                while map.next_entry::<serde::de::IgnoredAny, serde::de::IgnoredAny>()?.is_some() {}
+                Ok(SplitUpdated::Invalid)
+            }
+        }
+        deserializer.deserialize_any(V)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{SplitUpdated, SqlScalar};
+
+    fn decode(raw: &[u8]) -> Result<(i64, SplitUpdated), serde_json::Error> {
+        serde_json::from_slice(raw)
+    }
+
+    #[test]
+    fn split_updated_matches_scalar_rules_without_dom() {
+        assert!(matches!(decode(br#"[1,null]"#), Ok((1, SplitUpdated::Valid(SqlScalar::Null)))));
+        assert!(matches!(decode(br#"[2,-5]"#), Ok((2, SplitUpdated::Valid(SqlScalar::Int(-5))))));
+        assert!(matches!(decode(br#"[3,123]"#), Ok((3, SplitUpdated::Valid(SqlScalar::Int(123))))));
+        assert!(matches!(
+            decode(format!("[4,{}]", i64::MAX).as_bytes()),
+            Ok((4, SplitUpdated::Valid(SqlScalar::Int(i64::MAX))))
+        ));
+        assert!(matches!(decode(format!("[5,{}]", i64::MAX as u64 + 1).as_bytes()), Ok((5, SplitUpdated::Invalid))));
+        assert!(matches!(decode(br#"[6,1.0]"#), Ok((6, SplitUpdated::Invalid))));
+        assert!(matches!(decode(br#"[7,1.5]"#), Ok((7, SplitUpdated::Invalid))));
+        assert!(matches!(decode(br#"[8,"str"]"#), Ok((8, SplitUpdated::Valid(SqlScalar::Text(ref s)))) if s == "str"));
+        assert!(matches!(decode(br#"[9,true]"#), Ok((9, SplitUpdated::Invalid))));
+        assert!(matches!(decode(br#"[10,[1]]"#), Ok((10, SplitUpdated::Invalid))));
+        assert!(matches!(decode(br#"[11,{"a":1}]"#), Ok((11, SplitUpdated::Invalid))));
+        assert!(decode(br#"[12"#).is_err());
+        assert!(decode(br#"[12]"#).is_err());
+    }
 }

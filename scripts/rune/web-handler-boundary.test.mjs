@@ -8,7 +8,7 @@ import {GITHUB_STARS_URL,bundleAssetPaths,githubStarsResponse,workspacePolicy,fu
 import {gitImageReadAllowed} from './web-git-images.mjs'
 
 const origin='http://127.0.0.1:12345',project='D:/private/projects/synthetic'
-async function handler(file,assets,{connected=true,nextPage,missions=false,admitted=true,historySearch=false}={}){
+async function handler(file,assets,{connected=true,nextPage,inventory,missions=false,admitted=true,historySearch=false}={}){
   const text=await readFile(new URL(file,import.meta.url),'utf8'),ast=ts.createSourceFile(file,text,ts.ScriptTarget.Latest,true,ts.ScriptKind.JS),callbacks=[]
   const visit=node=>{if(ts.isCallExpression(node)&&ts.isPropertyAccessExpression(node.expression)&&node.expression.name.text==='route'&&node.arguments[0]?.text==='**/*')callbacks.push(node.arguments[1]);ts.forEachChild(node,visit)};visit(ast)
   assert.equal(callbacks.length,1);assert(ts.isArrowFunction(callbacks[0]))
@@ -20,7 +20,7 @@ async function handler(file,assets,{connected=true,nextPage,missions=false,admit
   const scope={assert,GITHUB_STARS_URL,githubStarsResponse,url:new URL(origin),values:{connected,project,mobile:!!nextPage},policy,assets,routes:[],errors:[],
     proof:{refused:[]},inflightRoutes:new Set(),isShutdownError:()=>false,failRoute:error=>{throw error},
     forbiddenRequests:[],fulfillWorkspaceCreation,record:{requests:[],forbidden:[],errors:[]},stamp:()=>1,forbidRelease:false,
-    missions:null,holdOlder:null,holdAnchor:null,holdPreview:null,outlineGate:null,metaGate:null,holdRecall:false,nextPage,path,linkedReads:[],failLinkedPage:false}
+    missions:null,holdOlder:null,holdAnchor:null,holdPreview:null,outlineGate:null,metaGate:null,holdRecall:false,nextPage,inventory,path,linkedReads:[],failLinkedPage:false}
   const callback=new Function(...Object.keys(scope),`return (${callbacks[0].getText(ast)})`)(...Object.values(scope))
   return async(method,pathname,{cookie='private=fixture',body,base=origin,raw=JSON.stringify(body),type='application/json'}={})=>{
     let disposition
@@ -184,19 +184,22 @@ for(const file of ['web-smoke.mjs','web-restore.mjs'])test(`${file}: real route 
     assert.equal(await offline('GET','/boot.js'),'continued')
   }
 })
-test('mobile search can reach an off-page session while only its main continuation is held',async()=>{
-  const nextPage=Promise.withResolvers()
-  const route=await handler('web-smoke.mjs',new Set(),{nextPage})
+test('mobile search reaches an off-page session before the main continuation and background inventory',async()=>{
+  const nextPage=Promise.withResolvers(),inventory=Promise.withResolvers()
+  const route=await handler('web-smoke.mjs',new Set(),{nextPage,inventory})
   const sessions='/workspaces/one/instance/api/session?'
-  let delivered=false
-  const pending=route('GET',sessions+'cursor=main').then(result=>{delivered=true;return result})
+  const projectWide=sessions+'project=fixture_project'
+  const delivered=[]
+  const pending=[sessions+'cursor=main',projectWide].map(url=>route('GET',url).then(result=>delivered.push(result)))
   try{
     const linked=path.join(path.dirname(project),'linked')
     assert.equal(await route('GET',sessions+new URLSearchParams({cursor:'next',directory:linked})),'continued')
     assert.equal(await route('GET',sessions+new URLSearchParams({search:'Another session',directory:project})),'continued')
-    assert.equal(delivered,false)
-  }finally{nextPage.resolve()}
-  assert.equal(await pending,'continued')
+    assert.equal(await route('GET',projectWide+'&search=Another+session'),'continued')
+    assert.deepEqual(delivered,[])
+  }finally{nextPage.resolve();inventory.resolve()}
+  await Promise.all(pending)
+  assert.deepEqual(delivered,['continued','continued'])
 })
 test('static authority comes from exact safe paths in the owned bundle manifest',async()=>{
   const target=fileURLToPath(new URL('../../target/',import.meta.url));await mkdir(target,{recursive:true})

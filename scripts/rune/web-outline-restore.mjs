@@ -6,7 +6,7 @@ const OUTLINES='codenomad.rune.alpha.outlines.v1'
 const STATE='codenomad.rune.alpha.client-state.v1'
 const outlineRequest=request=>request.method()==='POST'&&request.url().endsWith('/session-history/outline')
 
-export async function outlineRestore({page,m,boot,draft,holdNext}){
+export async function outlineRestore({page,m,boot,draft,holdNext,changeOutline}){
   const rail=page.getByRole('navigation',{name:m['messageTimeline.ariaLabel']})
   const tool=rail.getByRole('button',{name:'read',exact:true})
   const deltaMarker=rail.getByRole('button',{name:'outline-delta',exact:true})
@@ -74,11 +74,13 @@ export async function outlineRestore({page,m,boot,draft,holdNext}){
     before=await passage.boundingBox()
     assert(before&&before.height>0&&before.y>=0)
     assert.equal(await deltaMarker.count(),0)
+    await changeOutline()
   }finally{resume.resolve()}
   const result=await refreshed
   assert.deepEqual(result.request().postDataJSON().known,offered.known)
   const delta=await result.json()
   assert.equal(delta.checkpoints[0].changed,false)
+  assert(delta.entries.some(row=>row.toolName==='outline-delta'))
   assert(delta.entries.every(row=>row.seq>delta.checkpoints[0].through))
   await deltaMarker.waitFor()
   await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))))

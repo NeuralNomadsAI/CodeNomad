@@ -366,13 +366,14 @@ pub(super) fn apply_hints_for_source(
         && !source_auth_blocked
         && !moved_sessions.is_empty()
         && let Some(l) = s.screen.launcher_mut()
-        && let Some(id) = header_session.as_ref().or(l.moved_session.as_ref())
-        && let Some(hint) = hints
-            .iter()
-            .rev()
-            .find(|h| &h.session == id && matches!(h.kind, SessionActivityKind::Moved))
     {
-        l.move_destination.clone_from(&hint.directory);
+        for hint in &hints {
+            if matches!(hint.kind, SessionActivityKind::Moved)
+                && header_session.as_ref().or(l.moved_session.as_ref()) == Some(&hint.session)
+            {
+                l.note_move(hint);
+            }
+        }
     }
     for (index, entry) in ui.entries.iter_mut().enumerate() {
         let matches_source = source

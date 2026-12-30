@@ -210,7 +210,9 @@ impl PageOp {
                 Ok(())
             }
             Self::Evaluate { script, handle, .. } => {
-                if script.encode_utf16().count() > MAX_SCRIPT_UNITS
+                if script.len() > MAX_SCRIPT_UNITS
+                    && (script.len() > MAX_SCRIPT_UNITS.saturating_mul(3)
+                        || script.encode_utf16().nth(MAX_SCRIPT_UNITS).is_some())
                     || handle
                         .as_deref()
                         .is_some_and(|handle| !valid_handle(handle))

@@ -134,6 +134,8 @@ pub fn document(
     }
     let mut meta = json!({
         "apiContract": API_CONTRACT, "capabilities": capabilities,
+        // New at each start: how a client tells a restarted server from the one still stopping.
+        "startId": Uuid::new_v4(),
         "localUrl": format!("http://127.0.0.1:{port}"), "localPort": port, "host": "127.0.0.1",
         "listeningMode": "local", "hostLabel": "127.0.0.1", "eventsUrl": "/api/events", "workspaceRoot": root,
         "addresses": [], "localRequest": true, "sidecarsAllowed": true,

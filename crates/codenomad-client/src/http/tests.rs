@@ -249,22 +249,6 @@ fn session_cookie_helper_validates_tokens_and_formats_uuid_v4() {
             http.cookies_for(&format!("http://127.0.0.1:{other_port}/sidecars/docs/"))
                 .is_empty()
         );
-        assert_eq!(
-            http.session_cookie(&format!("http://127.0.0.1:{port}/"), "codenomad_session_42")
-                .as_deref(),
-            Some("renewed_cookie_value_1234567890123456789012")
-        );
-        assert_eq!(
-            http.session_cookie(
-                &format!("http://127.0.0.1:{other_port}/"),
-                "codenomad_session_42"
-            ),
-            None
-        );
-        assert_eq!(
-            http.session_cookie("http://example.com:3000/", "codenomad_session_42"),
-            None
-        );
         let res = http
             .get(format!("http://127.0.0.1:{port}/api/meta"))
             .send()

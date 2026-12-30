@@ -133,6 +133,7 @@ pub(super) async fn update(
             input.insert(key.into(), v.clone());
         }
     }
+    super::mark_legacy_profiles(obj, &mut input);
     let mut snapshot = None;
     if let Some(launch) = obj.get("launch") {
         if launch.is_null() {

@@ -51,7 +51,7 @@ chmod +x CodeNomad-linux-x64-<version>.AppImage
 
 在 Windows 上安装 Git，请使用 [Git for Windows](https://gitforwindows.org/)，并允许从命令行和其他软件中使用。仅安装在 WSL 内的副本不算。在 macOS 和 Linux 上，按照 [Git 的说明](https://git-scm.com/downloads)操作。
 
-安装 Git 或更改 `PATH` 后，选择 **文件 → 完全退出**，然后重新打开 CodeNomad。仅关闭窗口是不够的。
+在 Windows 上，安装 Git 或更改 `PATH` 后，选择 **设置 → 信息 → 故障排查 → 重启服务器**。在 macOS 和 Linux 上，装在 `PATH` 已有文件夹中的 Git 无需重启；更改 `PATH` 后，在同一处选择 **停止服务器**，注销电脑并重新登录，然后打开 CodeNomad。
 
 如需自行编译 CodeNomad，请参阅[从源码构建](support.md#build-from-source)。
 

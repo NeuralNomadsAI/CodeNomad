@@ -159,7 +159,15 @@ async fn show(rt: &mut rune::Runtime<Harness>, option: &str, level: usize, binar
     click(rt, "opencode-server-trigger");
     click(rt, option);
     let expected = Some((Some(level), Some(binary.to_owned())));
-    pump_until(rt, |h, _| !h.status.is_local() && shown(h) == expected).await;
+    // The executable field also waits for the separately loaded saved list.
+    pump_until(rt, |h, _| {
+        let editable = h
+            .status
+            .owner(&h.shared)
+            .is_some_and(|owner| owner.borrow().opencode_binary_available());
+        !h.status.is_local() && editable && shown(h) == expected
+    })
+    .await;
     assert!(rt.find(&format!("opencode-binary-item-{binary}")).is_some());
 }
 

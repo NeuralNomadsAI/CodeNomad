@@ -155,5 +155,7 @@ pub fn run(
         // A cached page stays live. Save the last scroll without closing the workspace.
         .on_quit(on_page_hide)
     };
+    #[cfg(mobile)]
+    crate::platform::notifications_desktop::prepare_mobile();
     app.run();
 }

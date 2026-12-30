@@ -22,8 +22,7 @@ use std::{
 #[cfg(not(mobile))]
 struct DetachedDaemonHandle {
     data_dir: PathBuf,
-    cookie_pair: Option<String>,
-    identity: Option<crate::platform::automation::HostIdentity>,
+    identity: crate::platform::automation::HostIdentity,
 }
 
 #[cfg(not(mobile))]
@@ -33,23 +32,12 @@ fn detached_daemon_slot() -> &'static Mutex<Option<DetachedDaemonHandle>> {
 }
 
 #[cfg(not(mobile))]
-static SHUTDOWN_DAEMON_ON_EXIT: AtomicBool = AtomicBool::new(false);
-
-#[cfg(not(mobile))]
-static SHUTDOWN_OVERRIDE_COOKIE: OnceLock<Mutex<Option<String>>> = OnceLock::new();
-
-#[cfg(not(mobile))]
 pub(super) fn record_detached_daemon(
     data_dir: PathBuf,
-    cookie_pair: Option<String>,
-    identity: Option<crate::platform::automation::HostIdentity>,
+    identity: crate::platform::automation::HostIdentity,
 ) {
     if let Ok(mut slot) = detached_daemon_slot().lock() {
-        *slot = Some(DetachedDaemonHandle {
-            data_dir,
-            cookie_pair,
-            identity,
-        });
+        *slot = Some(DetachedDaemonHandle { data_dir, identity });
     }
 }
 
@@ -60,30 +48,13 @@ fn update_detached_session(
     cookie_name: &str,
     session_id: &str,
 ) {
-    let cookie_pair = format!("{cookie_name}={session_id}");
-    let identity = detached_daemon_slot().lock().ok().and_then(|mut slot| {
-        let handle = slot.as_mut()?;
-        if handle.data_dir != data_dir {
-            return None;
-        }
-        handle.cookie_pair = Some(cookie_pair);
-        handle.identity.clone()
+    let identity = detached_daemon_slot().lock().ok().and_then(|slot| {
+        let handle = slot.as_ref()?;
+        (handle.data_dir == data_dir).then(|| handle.identity.clone())
     });
     if let Some(identity) = identity {
         crate::platform::automation::http_channel::attach(url, cookie_name, session_id, identity);
     }
-}
-
-#[cfg(not(mobile))]
-pub(super) fn request_daemon_shutdown_on_exit(session_cookie: Option<String>) {
-    if let Some(cookie) = session_cookie.filter(|c| !c.is_empty())
-        && let Ok(mut slot) = SHUTDOWN_OVERRIDE_COOKIE
-            .get_or_init(|| Mutex::new(None))
-            .lock()
-    {
-        *slot = Some(cookie);
-    }
-    SHUTDOWN_DAEMON_ON_EXIT.store(true, Ordering::Release);
 }
 
 /// Renewals with the local server under way, each with its window's stop flag.
@@ -94,9 +65,8 @@ fn renewals() -> &'static Mutex<Vec<(Arc<AtomicBool>, JoinHandle<()>)>> {
 }
 
 /// Run before this window gives up its place among the open ones: nothing more is started, and a
-/// server it is starting gets to publish itself, so that Quit Completely, here or in another
-/// window, finds it, or is ended (`detached::rejoin`). Bounded under the 15 s a quitting window
-/// waits for the others.
+/// server it is starting gets to publish itself, so that the next launch finds it, or is ended
+/// (`detached::rejoin`). Bounded under the 15 s a quitting window waits for the others.
 #[cfg(not(mobile))]
 pub(super) fn settle_server_starts() {
     let Ok(pending) = renewals().lock().map(|mut list| std::mem::take(&mut *list)) else {
@@ -148,26 +118,6 @@ pub(super) fn record_close_reason(detail: &str) {
 pub fn finish() {
     let pending = std::mem::take(&mut *workers().lock().unwrap());
     pending.finish();
-    #[cfg(not(mobile))]
-    if SHUTDOWN_DAEMON_ON_EXIT.swap(false, Ordering::AcqRel) {
-        let override_cookie = SHUTDOWN_OVERRIDE_COOKIE
-            .get_or_init(|| Mutex::new(None))
-            .lock()
-            .ok()
-            .and_then(|mut slot| slot.take());
-        let handle = detached_daemon_slot()
-            .lock()
-            .ok()
-            .and_then(|mut slot| slot.take());
-        if let Some(handle) = handle {
-            let cookie = override_cookie.or(handle.cookie_pair);
-            let _ = crate::host::runtime::request_graceful_shutdown_with_cookie(
-                &handle.data_dir,
-                cookie.as_deref(),
-                Duration::from_secs(5),
-            );
-        }
-    }
 }
 
 /// What the local server's watch and renewal leave for the window.

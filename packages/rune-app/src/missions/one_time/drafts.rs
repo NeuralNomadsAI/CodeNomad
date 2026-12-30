@@ -444,7 +444,9 @@ impl CreateDraft {
 
     fn validated_objective(&self) -> Result<String, &'static str> {
         let objective = self.objective.text.trim();
-        if objective.is_empty() || objective.encode_utf16().count() > MISSION_OBJECTIVE_MAX {
+        if objective.is_empty()
+            || !codenomad_client::within_utf16_units(objective, MISSION_OBJECTIVE_MAX)
+        {
             return Err("missions.create.objectivePlaceholder");
         }
         Ok(objective.to_owned())

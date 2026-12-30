@@ -27,13 +27,14 @@ const webMoreActions=process.argv.includes('--web-mobile-more-actions')
 const webAndroid=process.argv.includes('--web-android'),webMobile=webAndroid||webMoreActions||process.argv.includes('--web-mobile')
 const webMobileDrawers=process.argv.includes('--web-mobile-drawers')
 const webKeyboard=process.argv.includes('--web-keyboard-viewport')
+const webOutline=process.argv.includes('--web-outline-restore')
 const webSubsessions=process.argv.includes('--web-subsessions')
 const mobileSessionSearch=process.argv.includes('--mobile-session-search')
 const historyReturnOnly=process.argv.includes('--history-return-only')
 assert(!mobileSessionSearch||webMobile&&!webAndroid,'Session search isolation requires the Chromium mobile smoke')
 assert(!historyReturnOnly || webMobile&&!webAndroid)
 assert(!webMoreActions||!webAndroid&&!historyReturnOnly&&!process.argv.includes('--web-mobile'))
-if(needsOwnedWindowsWorker(process.argv)||((webMobile||webKeyboard||webMobileDrawers||webSubsessions)&&!process.argv.includes('--owned-mobile-worker'))){
+if(needsOwnedWindowsWorker(process.argv)||((webMobile||webKeyboard||webOutline||webMobileDrawers||webSubsessions)&&!process.argv.includes('--owned-mobile-worker'))){
   const worker=spawnFixtureChild(process.execPath,[...process.execArgv,...process.argv.slice(1),'--owned-mobile-worker'],{windowsHide:true,stdio:'inherit'})
   const closed=new Promise(resolve=>worker.once('close',resolve))
   const stop=()=>void stopFixtureChild(worker,closed).catch(error=>console.error(error.message))
@@ -52,7 +53,6 @@ const sameOriginPairing=process.argv.includes('--same-origin-pairing')
 const webTouchHistory=process.argv.includes('--web-touch-history')
 const webTimeline=process.argv.includes('--web-timeline')||webTouchHistory
 const webSearch=process.argv.includes('--web-history-search')
-const webOutline=process.argv.includes('--web-outline-restore')
 assert(!sameOriginPairing || webMobile&&!webAndroid,'Same-origin control is only for the Chromium mobile smoke')
 const webFileWrap=process.argv.includes('--web-file-wrap')
 const webPending=process.argv.includes('--web-pending-open'),webRestore=process.argv.includes('--web-restore')||webPending||webFileWrap||webMobileDrawers||webOutline||webKeyboard,web=process.argv.includes('--web')||webRestore||webMobile||webMissions||webGitImages||webSubsessions||webTimeline||webSearch,root=path.resolve(import.meta.dirname,'../../..')
@@ -214,18 +214,28 @@ function clientOutput(chunk) {
     visibleProof.push(ack);gate.resolve()
   }
 }
-function add(id,title,directory=project) {
+function add(id,title,directory=project,count=0) {
   const row={id,title,projectID:linked||gitPanel?'fixture_project':'global',location:{directory},permissions:[{action:'*',resource:'*',effect:'deny'}],time:{created:1,busy:0,idle:1}}
   if(compare)Object.assign(row,{tokens:fixtureTokens,cost:0,agent:'build',model:{id:'fixture',providerID:'fixture'}})
   records.set(id,row)
-  stores.set(id,new FixtureStore(0,compare?{agent:row.agent,model:row.model}:undefined))
+  stores.set(id,new FixtureStore(count,compare?{agent:row.agent,model:row.model}:undefined))
   return row
 }
-add('ses_existing','Existing history')
+// Insert a full ranked window before the current conversations. The history reader scans SQLite row IDs.
+if(webSearch){
+  const earlier=add('ses_linked','Earlier conversation',linked,16_384)
+  stores.get(earlier.id).rows[0].content[0].text='Existing older result'
+}
+const existing=add('ses_existing','Existing history')
+if(webSearch)existing.time.updated=Date.now()
 if(webKeyboard)for(let i=0;i<36;i++)stores.get('ses_existing').append('assistant',`Keyboard passage ${i} — enough prose to wrap across narrow portrait viewports.`)
 add('ses_another','Another session',webSearch?linked:gitPanel&&!placeWorktree?review:project)
 if(webKeyboard)for(let i=0;i<36;i++)stores.get('ses_another').append('assistant',`Question passage ${i} — enough prose to wrap across narrow portrait viewports.`)
-seedHistory({stores,webTimeline:webTimeline||webOutline,webMobile,webAndroid,webSearch})
+const outlineStep=seedHistory({stores,webTimeline,webTouchHistory,webOutline,webMobile,webAndroid,webSearch})
+function changeOutline(){
+  outlineStep.content.push({type:'tool',id:'delta',name:'outline-delta',state:{status:'completed',input:{},content:[]}})
+  database.sync(records.get('ses_existing'),stores.get('ses_existing').rows)
+}
 if(gitPanel)for(let i=0;i<50;i++)stores.get('ses_another').append('assistant',`Reading position ${i}\n\nA second paragraph in the fixture.`)
 if(placeWorktree){
   add('ses_child','Child session').parentID='ses_existing'
@@ -283,6 +293,11 @@ let keyboardPermissionSettled=false,keyboardFormSettled=false
 if(withTools)stores.get('ses_existing').rows[1].content.push({type:'tool',id:'historical-read',name:'read',state:{status:'completed',input:{file:'synthetic.rs'},content:[{type:'text',text:'fn historical() {}'}]}})
 const control=controls?controlsFixture({records,stores,streams,project,stats}):null
 const backendPassword=randomUUID(),nativePassword=randomUUID()
+function syncHistory(){
+  for(const [id,record] of records)database.sync(record,stores.get(id).rows)
+}
+// The search archive is immutable. Write it before the first request.
+if(webSearch)syncHistory()
 const upstream=fixtureEndpoint(async(req,res)=>{
   try {
     const url=new URL(req.url,'http://127.0.0.1');requests.push(`${req.method} ${url.pathname}`)
@@ -290,7 +305,7 @@ const upstream=fixtureEndpoint(async(req,res)=>{
     assert.equal(req.headers.authorization,`Basic ${Buffer.from(`opencode:${nativePassword}`).toString('base64')}`)
     let raw='';for await(const chunk of req){raw+=chunk;assert(raw.length<262144)}
     const json=data=>{res.setHeader('content-type','application/json');res.end(JSON.stringify(data))}
-    for(const [id,record] of records)database.sync(record,stores.get(id).rows)
+    if(!webSearch)syncHistory()
     if(url.pathname==='/api/experimental/space/write')return json(database.write(raw))
     if(url.pathname==='/api/config')return json([{type:'directory',path:project}])
     if(web){
@@ -346,14 +361,12 @@ const upstream=fixtureEndpoint(async(req,res)=>{
         return json({directory,project:{id:'fixture_project',canonical:project,directory}})
       }
       const directory=url.searchParams.get('location[directory]')??project
-      return json(gitCount||linked||webSearch||webGitImages?{directory,project:{id:'fixture_project',canonical:project,directory}}:
+      return json(gitCount||linked||webGitImages?{directory,project:{id:'fixture_project',canonical:project,directory}}:
         compare?{directory:project,project:{id:'global',canonical:project,directory:project}}:{data:{directory:project}})
     }
     if(linked&&url.pathname==='/api/worktree')return json([{directory:project},{directory:linked}])
     if(webGitImages&&url.pathname==='/api/worktree')return json([{directory:project}])
     if((linked||webGitImages)&&url.pathname==='/api/worktree/refresh'){res.writeHead(204);res.end();return}
-    if(webSearch&&url.pathname==='/api/worktree')return json([{directory:project}])
-    if(webSearch&&url.pathname==='/api/worktree/refresh')return json({})
     if(gitPanel&&url.pathname==='/api/worktree'&&req.method==='DELETE'){
       const body=JSON.parse(raw);assert.deepEqual(body,{projectID:'fixture_project',directory:review,force:false})
       // Hold physical removal (and its inventory announcement) until Rune acknowledges the move.
@@ -382,12 +395,15 @@ const upstream=fixtureEndpoint(async(req,res)=>{
       const cursor=url.searchParams.get('cursor')
       const parentID=url.searchParams.get('parentID')
       const childrenOnly=!cursor&&parentID&&parentID!=='null'
-      if(gitPanel&&url.searchParams.get('project')==='fixture_project'){
+      const projectId=url.searchParams.get('project')
+      const search=url.searchParams.get('search')?.toLowerCase()
+      const matches=row=>(!projectId||row.projectID===projectId)&&(!search||row.title.toLowerCase().includes(search))
+      if((gitPanel||linked)&&projectId==='fixture_project'){
         assert.equal(url.searchParams.get('directory'),null)
         const order=url.searchParams.get('order')
         if(order==='asc')assert.equal(url.searchParams.get('limit'),'100')
         else assert.equal(order,'desc')
-        if(!childrenOnly)return json({data:[...records.values()],cursor:{}})
+        if(!childrenOnly)return json({data:[...records.values()].filter(matches),cursor:{}})
       }
       if(childrenOnly){
         return json({data:[...records.values()].filter(row=>row.parentID===parentID),cursor:{}})
@@ -396,12 +412,11 @@ const upstream=fixtureEndpoint(async(req,res)=>{
       const directory=decodedCursor?decodedCursor.directory:url.searchParams.get('directory')
       assert(directory===project||linked&&directory===linked||gitPanel&&directory===review,'An ordinary page uses its own checkout')
       const rootsOnly=decodedCursor?Boolean(decodedCursor.rootsOnly):parentID==='null'
-      let rows=[...records.values()].filter(row=>row.location.directory===directory&&(!rootsOnly||!row.parentID))
+      let rows=[...records.values()].filter(row=>row.location.directory===directory&&(!rootsOnly||!row.parentID)&&matches(row))
       let next
       if(!cursor){
         assert.equal(url.searchParams.get('limit'),'200')
-        const search=url.searchParams.get('search')
-        if((webMobile||webMobileDrawers)&&search!==null)return json({data:rows.filter(row=>row.title.toLowerCase().includes(search.toLowerCase())),cursor:{}})
+        if((webMobile||webMobileDrawers)&&search!==undefined)return json({data:rows,cursor:{}})
         if(rows.length>1)next=Buffer.from(JSON.stringify({directory,rootsOnly,anchor:{id:rows[0].id,time:1,direction:'next'}})).toString('base64url')
         rows=rows.slice(0,1)
       }else rows=rows.slice(1)
@@ -584,7 +599,7 @@ try{
   if(web){
     await signIn(origin)
     await launchWeb({root,profile,project,browserOutput,ui,manifest,solid,env:clientEnv,origin,serverPid,runLog:host.stdout(),http,mobile,restart:restartWeb,
-      webMobile,webAndroid,webMoreActions,historyReturnOnly,menuLive:()=>mobile.menuLive(records.get('ses_existing')),mobileSessionSearch,webMissions,webGitImages,webSubsessions,subsessionsCommand,sameOriginPairing,webPending,webFileWrap,webMobileDrawers,webKeyboard,resetKeyboard:()=>{keyboardPermissionSettled=false;keyboardFormSettled=false},webRestore,webTimeline,webTouchHistory,webSearch,webOutline},webState)
+      webMobile,webAndroid,webMoreActions,historyReturnOnly,menuLive:()=>mobile.menuLive(records.get('ses_existing')),mobileSessionSearch,webMissions,webGitImages,webSubsessions,subsessionsCommand,sameOriginPairing,webPending,webFileWrap,webMobileDrawers,webKeyboard,resetKeyboard:()=>{keyboardPermissionSettled=false;keyboardFormSettled=false},webRestore,webTimeline,webTouchHistory,webSearch,webOutline,changeOutline},webState)
     client=webState.client
   }else if(pendingOpen){
     await pendingOpenFixture({origin,serverPid,backendPassword,profile,project,env,clientBinary});result=0

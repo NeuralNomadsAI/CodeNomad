@@ -27,18 +27,24 @@ pub fn entry_icon(name: &str, expanded: Option<bool>) -> &'static Icon {
             &icons::FOLDER
         };
     }
-    let extension = name
-        .rsplit_once('.')
-        .map(|(_, ext)| ext.to_ascii_lowercase());
-    match extension.as_deref() {
-        Some("png" | "jpg" | "jpeg" | "gif" | "webp" | "svg" | "ico" | "bmp" | "avif") => {
+    let Some((_, ext)) = name.rsplit_once('.') else {
+        return &icons::FILE;
+    };
+    let bytes = ext.as_bytes();
+    if bytes.len() > 4 {
+        return &icons::FILE;
+    }
+    let mut buf = [0u8; 4];
+    for (dst, &src) in buf.iter_mut().zip(bytes) {
+        *dst = src.to_ascii_lowercase();
+    }
+    match &buf[..bytes.len()] {
+        b"png" | b"jpg" | b"jpeg" | b"gif" | b"webp" | b"svg" | b"ico" | b"bmp" | b"avif" => {
             &icons::IMAGE
         }
-        Some("md" | "mdx" | "txt" | "rst") => &icons::FILE_TEXT,
-        Some(
-            "ts" | "tsx" | "js" | "jsx" | "json" | "yaml" | "yml" | "css" | "html" | "py" | "rs"
-            | "sh",
-        ) => &icons::FILE_CODE,
+        b"md" | b"mdx" | b"txt" | b"rst" => &icons::FILE_TEXT,
+        b"ts" | b"tsx" | b"js" | b"jsx" | b"json" | b"yaml" | b"yml" | b"css" | b"html" | b"py"
+        | b"rs" | b"sh" => &icons::FILE_CODE,
         _ => &icons::FILE,
     }
 }

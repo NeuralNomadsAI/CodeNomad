@@ -67,8 +67,10 @@ pub fn routes() -> Router<Shared> {
 /// Strict native JSON response Content-Type check (`application/json` or `application/*+json`).
 pub(crate) fn is_json_content_type(headers: &HeaderMap) -> bool {
     headers.get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).is_some_and(|ct| {
-        let essence = ct.split(';').next().unwrap_or("").trim().to_ascii_lowercase();
-        essence == "application/json" || (essence.starts_with("application/") && essence.ends_with("+json"))
+        let essence = ct.split(';').next().unwrap_or("").trim();
+        essence.eq_ignore_ascii_case("application/json")
+            || (essence.as_bytes().get(..12).is_some_and(|p| p.eq_ignore_ascii_case(b"application/"))
+                && essence.as_bytes()[essence.len() - 5..].eq_ignore_ascii_case(b"+json"))
     })
 }
 
@@ -214,8 +216,8 @@ async fn read_post_json(headers: &HeaderMap, body: Body, invalid: fn() -> Respon
             return Err(Box::new(invalid()));
         }
         Some(kind) => {
-            let essence = kind.to_str().unwrap_or("").split(';').next().unwrap_or("").trim().to_ascii_lowercase();
-            if !matches!(essence.as_str(), "application/json" | "text/plain") {
+            let essence = kind.to_str().unwrap_or("").split(';').next().unwrap_or("").trim();
+            if !essence.eq_ignore_ascii_case("application/json") && !essence.eq_ignore_ascii_case("text/plain") {
                 return Err(media_error());
             }
         }

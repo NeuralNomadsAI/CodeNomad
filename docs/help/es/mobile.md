@@ -32,7 +32,7 @@ Para conectarte por tu propia red, usa el [HTTPS directo](remote-control.md#dire
 
 Para usar un navegador como una aplicación, abre CodeNomad por HTTPS y añádelo a la pantalla de inicio. En Safari, usa **Compartir → Añadir a pantalla de inicio**. Si el acceso directo pide emparejar, hazlo desde él.
 
-Así es también como se reciben los [avisos en el teléfono](settings.md#notifications): desde la aplicación web instalada o un navegador compatible, por HTTPS, en un dispositivo emparejado. Los avisos nunca muestran el texto de los mensajes. La aplicación de Android no los tiene.
+Así es también como se reciben los [avisos en el teléfono](settings.md#notifications): desde la aplicación web instalada o un navegador compatible, por HTTPS, en un dispositivo emparejado. Los avisos nunca muestran el texto de los mensajes. Las aplicaciones de Android e iOS solo avisan mientras están conectadas.
 
 ### Contexto seguro y certificados {#secure-context}
 
@@ -53,7 +53,7 @@ Un navegador necesita HTTPS de confianza, que coincida con el nombre o la direcc
 | Dictado | Proveedor o **Sistema** | Proveedor | Proveedor o **Sistema**, por HTTPS |
 | Notificaciones | Solo en la aplicación | En la aplicación | Avisos en el teléfono posibles |
 
-- Nada funciona sin conexión: mantén el equipo [activo](settings.md#keep-computer-awake) y CodeNomad en ejecución. Puedes cerrar su ventana. [Salir por completo](desktop.md#windows-tabs) corta el acceso.
+- Nada funciona sin conexión: mantén el equipo [activo](settings.md#keep-computer-awake) y CodeNomad en ejecución. Puedes cerrar su ventana. [Detener el servidor](desktop.md#windows-tabs) corta el acceso.
 - Los archivos que adjuntas salen del teléfono. Los archivos del proyecto se leen en el equipo.
 - Con **Restaurar el estado anterior** activado, al recargar la misma pestaña del navegador recuperas tus proyectos, borradores y posiciones de lectura. Una pestaña nueva empieza vacía.
 - Si se pierde la conexión, comprueba si una acción se realizó antes de repetirla.

@@ -276,6 +276,11 @@ fn forbidden(name: &str) -> bool {
             "self_center_clamped",
             "focus_reveal",
             "inline_code_box",
+            "text_stroke_range",
+            "text_stroke_ranges",
+            "text_shadow_range",
+            "text_shadow_ranges",
+            "wrap_trailing_spaces",
         ]
         .contains(&name)
 }
@@ -359,6 +364,7 @@ impl Policy {
                 "KeyEvent",
                 "Ime",
                 "WheelEvent",
+                "WheelForward",
                 "KeyPlatform",
                 "Keybind",
                 "Chord",
@@ -375,6 +381,7 @@ impl Policy {
                 "PhysicalKey",
                 "PhysicalKeyCode",
                 "Shortcut",
+                "keyboard_layout_generation",
                 "Mods",
                 "TouchPhase",
                 "edit",

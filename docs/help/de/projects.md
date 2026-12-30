@@ -18,7 +18,7 @@ Wenn Sie unter **Durchsuchen** einen Server wählen, sehen Sie dessen Ordner, ni
 
 ### Eine verschobene Unterhaltung finden {#moved-conversation}
 
-Wenn ein Agent die Unterhaltung in ein anderes Projekt verschiebt, wählen Sie **Unterhaltung öffnen**, um sie im Tab dieses Projekts fortzusetzen. Sehen Sie stattdessen **Ordner auswählen**, öffnen Sie den Zielordner und wählen Sie die Unterhaltung aus. Ihr Entwurf bleibt im ursprünglichen Tab.
+Wenn ein Agent die Unterhaltung in ein geöffnetes Projekt oder einen seiner Worktrees verschiebt, wählen Sie **Unterhaltung öffnen**, um sie im Tab dieses Projekts fortzusetzen. Sehen Sie **Ordner auswählen**, öffnen Sie den Zielordner selbst und wählen Sie die Unterhaltung aus. Ihr Entwurf und seine Anhänge bleiben im ursprünglichen Tab.
 
 ### Ein Repository klonen {#clone-repository}
 

@@ -5,9 +5,34 @@ use super::{
 use crate::{backend::Backend, platform};
 use codenomad_client::{
     TryRecvError, bounded,
-    settings::remote::{self, DirectSetting},
+    settings::{
+        remote::{self, DirectSetting},
+        server_admin,
+    },
 };
 use rune::{TextEdit, Waker};
+
+/// Restarts the server and waits for the new one: the old one answers until its work is done.
+async fn restart(backend: &Backend) -> Result<(), ErrorText> {
+    const FAILED: ErrorText = ErrorText::Key("settings.info.actions.failed");
+    let before = server_admin::restart_with_start_id(backend, true)
+        .await
+        .map_err(|error| match error {
+            server_admin::Error::Server(message) => ErrorText::Raw(message),
+            _ => FAILED,
+        })?;
+    server_admin::wait_for_restart(backend, &before)
+        .await
+        .map(|_| ())
+        .map_err(|lost| {
+            // Silent for good is also what a new HTTPS port does to a client of the old one.
+            if lost {
+                ErrorText::Key("remoteBrowse.unreachable")
+            } else {
+                FAILED
+            }
+        })
+}
 
 impl DirectAccess {
     pub fn refresh(&mut self, prefs: &Preferences, backend: &Backend, wake: &Waker) {
@@ -357,6 +382,16 @@ impl DirectAccess {
                 Err(TryRecvError::Empty) => {}
             }
         }
+        if let Some(flight) = &self.restart_flight
+            && let result @ (Ok(_) | Err(TryRecvError::Closed)) = flight.try_recv()
+        {
+            self.restart_flight = None;
+            self.mode_error = result
+                .unwrap_or(Err(ErrorText::Key("settings.info.actions.failed")))
+                .err();
+            self.pending_refresh = true;
+            changed = true;
+        }
         if self.pending_refresh
             && self.meta_flight.is_none()
             && !self.mutating(prefs)
@@ -409,6 +444,22 @@ impl DirectAccess {
                 Err(remote::Error::Transport)
             };
             drop(lock_tx);
+            let _ = out.send(result).await;
+            wake();
+        });
+    }
+
+    /// Applies the saved mode and port. Settles once the new server answers.
+    pub(super) fn start_restart(&mut self, prefs: &Preferences, backend: &Backend, wake: &Waker) {
+        if self.mutating(prefs) || !self.form_matches_backend(prefs, backend) {
+            return;
+        }
+        self.mode_error = None;
+        let (out, input) = bounded(1);
+        self.restart_flight = Some(input);
+        let (backend, wake) = (backend.clone(), wake.clone());
+        platform::spawn(async move {
+            let result = restart(&backend).await;
             let _ = out.send(result).await;
             wake();
         });

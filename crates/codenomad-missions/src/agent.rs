@@ -1,10 +1,5 @@
 //! What a coordinator can do to the Mission its conversation drives, and the tools that describe it.
-use crate::{
-    choices::{ProfileDefaults, role_execution},
-    model::*,
-    playbook::{assignment, ids},
-    store::*,
-};
+use crate::{choices::ProfileDefaults, model::*, playbook::ids, store::*};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
@@ -22,6 +17,8 @@ pub enum Action {
         set: Vec<StepChange>,
         #[serde(default)]
         retire: Vec<String>,
+        #[serde(default)]
+        reason: Option<String>,
     },
     Start {
         step: String,
@@ -156,7 +153,11 @@ pub fn act_with_defaults(
         ));
     }
     match action {
-        Action::Read { step: None } => view(store, &mission.id, &pass),
+        Action::Read { step: None } => {
+            let body = view(store, &mission.id, &pass)?;
+            store.clear_step_edits(&mission.id)?;
+            Ok(body)
+        }
         Action::Read { step: Some(step) } => {
             let attempts = store.attempts(&pass.id)?;
             let attempts: Vec<_> = attempts
@@ -166,7 +167,11 @@ pub fn act_with_defaults(
                 .collect();
             Ok(json!({ "step": step, "attempts": attempts }))
         }
-        Action::Plan { set, retire } => {
+        Action::Plan {
+            set,
+            retire,
+            reason,
+        } => {
             let mut keys = HashSet::new();
             if let Some(twice) = set.iter().find(|change| !keys.insert(&change.key)) {
                 return Err(Error::Conflict(format!("Step {} is set twice", twice.key)));
@@ -179,7 +184,14 @@ pub fn act_with_defaults(
                     change.apply(current)
                 })
                 .collect::<Result<Vec<_>>>()?;
-            store.change_parts_with_defaults(&mission.id, set, &retire, defaults, now)?;
+            store.change_parts_with_defaults(
+                &mission.id,
+                set,
+                &retire,
+                reason.as_deref(),
+                defaults,
+                now,
+            )?;
             view(store, &mission.id, &pass)
         }
         Action::Start {
@@ -229,14 +241,35 @@ pub fn act_with_defaults(
             };
             let mut answer = told(&attempt);
             answer["already_started"] = json!(running.is_some());
-            answer["assignment"] = json!(assignment(&mission, planned));
-            if let StepKind::Task { role, .. } = &planned.kind {
-                let exec = match store.attempt_profile(attempt.id)? {
-                    Some(exec) => exec,
-                    None => role_execution(&mission, role),
-                };
-                if !exec.is_empty() {
-                    answer["profile"] = json!(exec);
+            match &planned.kind {
+                StepKind::Task { .. } => {
+                    match store.attempt_assignment(attempt.id)? {
+                        Some(frozen) => {
+                            answer["assignment"] = json!(frozen);
+                            answer["assignment_state"] = json!(if attempt.session.is_some() {
+                                "delivered"
+                            } else {
+                                "prepared"
+                            });
+                        }
+                        None => {
+                            answer["assignment_state"] = json!("unrecorded");
+                        }
+                    }
+                    match store.attempt_profile(attempt.id)? {
+                        Some(exec) => {
+                            answer["profile_frozen"] = json!(true);
+                            if !exec.is_empty() {
+                                answer["profile"] = json!(exec);
+                            }
+                        }
+                        None => {
+                            answer["profile_frozen"] = json!(false);
+                        }
+                    }
+                }
+                StepKind::Mission { .. } => {
+                    answer["assignment"] = Value::Null;
                 }
             }
             Ok(answer)
@@ -418,7 +451,8 @@ pub fn tools() -> Value {
                     "stage": text("Loop stage name"),
                     "round": { "type": "integer", "minimum": 1, "description": "Loop round (>=1)" }
                 } } },
-                "retire": list("Step keys to drop")
+                "retire": list("Step keys to drop"),
+                "reason": text("Short reason for this plan change")
             } }
         },
         {

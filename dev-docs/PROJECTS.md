@@ -58,7 +58,7 @@ the conversation family.
    is already on `wt-new` or `ses-1` moved to a third checkout, it skips the mutation.
    Otherwise it sends one `POST .../sessions/ses-1/worktree` via
    [`place_session`](../crates/codenomad-client/src/git/worktrees.rs); see
-   [moving a split family](WORKTREE_SESSION_PLACEMENT.md#moving-a-split-family-across-worktrees)
+   [moving a split family](WORKTREE_FAMILY_TRANSACTIONS.md#moving-a-split-family-across-worktrees)
    for server checks and rollback.
 2. **Classify the reply.** `place_session` validates `worktreeSlug`,
    `rootSessionId` and `sessionIds`. A valid 2xx reply or a 4xx
@@ -75,7 +75,7 @@ the conversation family.
    family's actual placement and [releases the hold](../packages/rune-app/src/launcher/reply.rs)
    even if the conversation stayed in its original checkout. Never automatically
    replay `POST .../worktree`. If another window receives
-   `session.moved`, follow [rebinding](SESSION_RECOVERY.md#rebinding-after-a-worktree-move)
+   `session.moved`, follow [rebinding](SESSION_LIFECYCLE_RECOVERY.md#rebinding-after-a-worktree-move)
    separately from this request's outcome.
 
 See tests for
@@ -152,7 +152,7 @@ lists the host's own projects.
    requests a new workspace, lists its sessions and returns `Restored::Empty`.
    Selecting a conversation is a separate step. The [server](../packages/server-rs/src/workspaces.rs)
    assigns a new ID. In the [duplicate-tab test](../packages/rune-app/src/launcher/disconnected.rs),
-   closing `ws-dup-b` leaves `ws-dup-a` active. Check [draft ownership](SESSION_RECOVERY.md#closing-and-reopening-a-project-tab)
+   closing `ws-dup-b` leaves `ws-dup-a` active. Check [draft ownership](SESSION_DRAFTS_RECOVERY.md#closing-and-reopening-a-project-tab)
    before using close and reopen as a recovery step. If the active tab is
    occupied, [`prepare_open`](../packages/rune-app/src/workspace/state/lifecycle.rs)
    needs room for another tab.
@@ -231,7 +231,7 @@ Paired Android and iOS clients (native, browser or PWA) publish open folder
 and SideCar references there. Each pairing keeps up to 32 nonempty browser
 pages. A displaced page republishes when capacity returns. Browser cleanup
 uses Web Locks scoped to a storage partition. Selecting a phone cancels a pending folder
-open while retaining the connection to the phone's host. Browse lists each host's paired devices under that host: the primary computer's paired devices follow it, and a connected saved server lists its own paired devices under its row while limiting reopening to that server. Recent tabs shows only folders and SideCars.
+open while retaining the connection to the phone's host. On a paired client, Browse lists the device in use first (selected by default even when empty), followed by the paired computer and its other paired devices. Elsewhere, Browse lists each host's paired devices under that host: the primary computer's paired devices follow it, and a connected saved server lists its own paired devices under its row while limiting reopening to that server. Recent tabs shows only folders and SideCars.
 A reference records the saved profile and server identity for reopening.
 Restoring a tab preserves recency order.
 
@@ -290,7 +290,7 @@ recent project folder. A typed destination is passed to the backend (`packages/r
   (`packages/rune-app/src/platform/storage/mod.rs`,
   `packages/rune-app/src/platform/storage/web.rs`).
 - Drafts and attachments stay occurrence-scoped and can be reclaimed after
-  reopening under the [draft recovery rules](SESSION_RECOVERY.md#draft-recovery).
+  reopening under the [draft recovery rules](SESSION_DRAFTS_RECOVERY.md#draft-recovery).
   Local preview state follows its owned session; live preview resources and
   remote state retain their originating tab/backend scope.
 - Missing Git allows directory-only conversations. Authority stays with the
@@ -312,14 +312,14 @@ captures live state and stops if `busy` or `close_blocked` applies.
    `untouched`. For an untouched tab,
    [`request_close`](../packages/rune-app/src/shell/temporary/actions.rs)
    sets the tab aside and sends `POST /api/workspaces/{id}/discard` with
-   `onlyIfEmpty: true`. The [server](architecture.md#discarding-a-temporary-project)
+   `onlyIfEmpty: true`. The [server](ARCHITECTURE_BOUNDARIES.md#discarding-a-temporary-project)
    independently checks for conversations and directory entries before
    removing an empty folder through the registry root handle.
 2. **Which action did the user choose?** The short draft opens the
    [close dialog](../packages/rune-app/src/shell/temporary/dialog.rs).
    **Cancel** starts focused. Escape cancels, as does Enter unless **Keep**
    or **Discard** has focus. **Discard** sends `/discard` with
-   `onlyIfEmpty: false`. Follow [tab recovery](SESSION_RECOVERY.md#when-a-temporary-project-closes)
+   `onlyIfEmpty: false`. Follow [tab recovery](SESSION_DRAFTS_RECOVERY.md#when-a-temporary-project-closes)
    if the reply fails or arrives after `workspace.stopped`.
 3. **Why did Keep leave the tab open?** The dialog sends
    `POST /api/workspaces/{id}/keep` while the tab stays live. Try attaching

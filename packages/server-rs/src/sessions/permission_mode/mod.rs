@@ -87,7 +87,33 @@ fn key(session: &Value) -> Result<String, Error> {
     let id = session["id"].as_str().filter(|id| opencode::valid_id(id)).ok_or_else(unavailable)?;
     let created =
         session["time"]["created"].as_u64().filter(|v| *v <= 9_007_199_254_740_991).ok_or_else(unavailable)?;
-    Ok(format!("{:x}", Sha256::digest(json!([host(), id, created]).to_string().as_bytes())))
+    let mut hasher = Sha256::new();
+    hasher.update(b"[\"");
+    hasher.update(host().as_bytes());
+    hasher.update(b"\",\"");
+    hasher.update(id.as_bytes());
+    hasher.update(b"\",");
+    let mut num = [0u8; 20];
+    let mut pos = num.len();
+    let mut n = created;
+    loop {
+        pos -= 1;
+        num[pos] = b'0' + (n % 10) as u8;
+        n /= 10;
+        if n == 0 {
+            break;
+        }
+    }
+    hasher.update(&num[pos..]);
+    hasher.update(b"]");
+    let digest = hasher.finalize();
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut out = String::with_capacity(64);
+    for b in digest {
+        out.push(HEX[(b >> 4) as usize] as char);
+        out.push(HEX[(b & 0x0f) as usize] as char);
+    }
+    Ok(out)
 }
 
 fn saved(settings: &Settings, key: &str) -> Result<Option<Value>, Error> {
@@ -178,7 +204,7 @@ pub(crate) async fn confirm_root(
     let key = key(&session)?;
     let block = rules::parse(block).map_err(|_| unavailable())?;
     let native = rules::parse(&session["permissions"]).map_err(|_| unavailable())?;
-    if !block.starts_with(&rules::start())
+    if !rules::starts_with_default(&block)
         || rules::positions(&native, &block).count() != 1
         || !recovering && native != block
     {
@@ -208,7 +234,7 @@ impl Blocks {
                 return Ok(None);
             }
             let block = rules::parse(value).map_err(|_| unavailable())?;
-            if !block.starts_with(&rules::start()) {
+            if !rules::starts_with_default(&block) {
                 return Err(unavailable());
             }
             Ok(Some(block))
@@ -231,7 +257,7 @@ impl Blocks {
 }
 
 fn maybe_supervised(rules: &[Rule]) -> bool {
-    rules::positions(rules, &rules::start()).next().is_some()
+    rules::contains_default(rules)
 }
 
 /// Returns `true` when `session["permissions"]` may require a pre-send supervised refresh
@@ -511,6 +537,14 @@ mod tests {
         let settings = Settings::new(location);
         let row = json!({"id":"ses_example","time":{"created":1720000000000u64},"location":{"directory":"/example"}});
         let key = key(&row).unwrap();
+        assert_eq!(
+            key,
+            format!("{:x}", Sha256::digest(json!([host(), "ses_example", 1720000000000u64]).to_string().as_bytes()))
+        );
+        assert_eq!(
+            super::key(&json!({"id":"ses_zero","time":{"created":0u64}})).unwrap(),
+            format!("{:x}", Sha256::digest(json!([host(), "ses_zero", 0u64]).to_string().as_bytes()))
+        );
         if cfg!(windows) {
             assert_eq!(key, "33b142eb4201b28712a3fe69aa7b911bbb8f3893f4abe8e5cbf3ad8491cebeaa");
         }

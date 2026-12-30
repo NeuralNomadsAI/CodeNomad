@@ -24,9 +24,10 @@ fn first_route_write_preserves_legacy_defaults_and_later_writes_touch_only_their
         let first = poll_next_request(&mut prefs, &listener).await;
         let mut saved = first.body.clone();
         let first_table = &saved["settings"]["notificationRouting"];
-        assert_eq!(first_table.as_object().unwrap().len(), 9);
+        assert_eq!(first_table.as_object().unwrap().len(), 10);
         assert_eq!(first_table["needsInput"]["screen"], true);
         assert_eq!(first_table["sessionDone"]["system"], false);
+        assert_eq!(first_table["directMessages"]["system"], false);
         assert_eq!(first_table["updates"]["system"], false);
         prefs.set_notification_route(Category::Copy, Destination::History, true);
         prefs.set_notifications_focused(true);

@@ -32,7 +32,7 @@ Bunun yerine kendi ağınızdan bağlanmak için [doğrudan HTTPS](remote-contro
 
 Tarayıcıyı uygulama gibi kullanmak için CodeNomad'ı HTTPS üzerinden açın ve ana ekrana ekleyin. Safari'de **Paylaş → Ana Ekrana Ekle** yolunu kullanın. Kısayol eşleştirme isterse oradan eşleştirin.
 
-[Telefon uyarıları](settings.md#notifications) da böyle alınır: eşleştirilmiş bir cihazda, HTTPS üzerinden, kurulu web uygulamasından veya uyumlu bir tarayıcıdan. Uyarılar mesaj metnini asla göstermez. Android uygulamasında bu uyarılar yoktur.
+[Telefon uyarıları](settings.md#notifications) da böyle alınır: eşleştirilmiş bir cihazda, HTTPS üzerinden, kurulu web uygulamasından veya uyumlu bir tarayıcıdan. Uyarılar mesaj metnini asla göstermez. Android ve iOS uygulamaları yalnızca bağlıyken bildirir.
 
 ### Güvenli bağlam ve sertifikalar {#secure-context}
 
@@ -53,7 +53,7 @@ Mikrofon ve diğer özellikler için tarayıcının, tam ad veya IP adresiyle e�
 | Dikte | Sağlayıcı veya **Sistem** | Sağlayıcı | Sağlayıcı veya **Sistem**, HTTPS üzerinden |
 | Bildirimler | Yalnızca uygulama içinde | Uygulama içinde | Telefon uyarıları mümkün |
 
-- Çevrimdışı hiçbir şey çalışmaz: bilgisayarı [uyanık](settings.md#keep-computer-awake), CodeNomad'ı çalışır tutun. Penceresini kapatabilirsiniz. [Tamamen çıkmak](desktop.md#windows-tabs) erişimi keser.
+- Çevrimdışı hiçbir şey çalışmaz: bilgisayarı [uyanık](settings.md#keep-computer-awake), CodeNomad'ı çalışır tutun. Penceresini kapatabilirsiniz. [Sunucuyu durdurmak](desktop.md#windows-tabs) erişimi keser.
 - Eklediğiniz dosyalar telefondan gelir. Proje dosyaları bilgisayardan okunur.
 - **Önceki durumu geri yükle** açıkken aynı tarayıcı sekmesini yenilediğinizde projeleriniz, taslaklarınız ve konuşmalarda kaldığınız yerler geri gelir. Yeni sekme boş başlar.
 - Bağlantı koptuktan sonra bir işlemi yinelemeden önce gerçekleşip gerçekleşmediğini kontrol edin.

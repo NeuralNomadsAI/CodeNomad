@@ -204,7 +204,7 @@ pub struct Inventory {
     pub early_cancellations: EarlyCancellations,
 }
 
-#[derive(Serialize, Clone)]
+#[derive(Serialize, Clone, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Workspace {
     pub id: Uuid,

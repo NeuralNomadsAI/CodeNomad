@@ -158,7 +158,7 @@ pub(super) fn build_assistant_entry(
     mode: LayoutMode,
     parts: &[RawPart],
     kinds_buf: &mut String,
-    tool_names_by_idx: &mut Vec<(usize, Option<String>)>,
+    tool_names_by_idx: &mut Vec<(usize, usize)>,
 ) -> OutlineEntry {
     kinds_buf.clear();
     tool_names_by_idx.clear();
@@ -168,7 +168,7 @@ pub(super) fn build_assistant_entry(
     let mut text = 0usize;
     let mut first_name: Option<&str> = None;
 
-    for part in parts {
+    for (part_idx, part) in parts.iter().enumerate() {
         match part {
             RawPart::Tool { name } => {
                 let idx = kinds_buf.len();
@@ -180,7 +180,7 @@ pub(super) fn build_assistant_entry(
                     first_name = Some(n);
                 }
                 if mode == LayoutMode::Tools {
-                    tool_names_by_idx.push((idx, name.clone()));
+                    tool_names_by_idx.push((idx, part_idx));
                 }
             }
             RawPart::Reasoning { non_blank } => {
@@ -205,7 +205,10 @@ pub(super) fn build_assistant_entry(
         display_layout(
             kinds_buf,
             Some(|idx: usize| {
-                slice.binary_search_by_key(&idx, |&(i, _)| i).ok().and_then(|pos| slice[pos].1.as_deref())
+                slice.binary_search_by_key(&idx, |&(i, _)| i).ok().and_then(|pos| match &parts[slice[pos].1] {
+                    RawPart::Tool { name } => name.as_deref(),
+                    _ => None,
+                })
             }),
         )
     } else {

@@ -39,14 +39,18 @@ free sources first; `github.rs` and `manifest.rs` own the API page scans that
 every free-path miss falls back to. Stable follows the `releases/latest`
 redirect on `https://github.com` and offers the target tag only when it names
 a stable release strictly newer than the installed version and a status-only
-probe of `latest-rune.json` answers; a redirect tag proven not newer (equal
-to or older than the installed version) is a decided no-offer with zero API
-requests, not a fallback. The happy path spends zero
-`api.github.com` requests and the offer omits `publishedAt` and notes.
+probe of `latest-rune.json` answers; when the installed version carries a
+`-dev-YYYYMMDD-HHMMSS` commit time, it checks the probe's `Last-Modified`
+header (no extra request), refuses the tag if earlier than the commit time, and
+falls back to the API if the header is missing or unparseable. A redirect tag
+proven not newer (equal to or older than the installed version, or predating
+the installed preview) is a decided no-offer with zero API requests, not a
+fallback. The happy path spends zero `api.github.com` requests and the offer
+omits `publishedAt` and notes.
 Preview and Alpha sort `releases.atom` entries newest-first by `<updated>`
 publication timestamp (missing or unparseable timestamps last) before walking
 with status-only asset probes, taking publication timestamps from the entries
-when present (the server monitor also takes release notes from them). On Android, free-path
+when present. On Android, free-path
 eligibility probes the exact expected APK asset names and
 `latest-rune.json.sig`; an incomplete probe set is a miss (the atom walk
 skips such entries and keeps scanning), so the `run_check` APK cross-check
@@ -61,7 +65,9 @@ request, independent of the API clients' timeouts. Every free-path miss (404,
 invalid redirect target, transport error, parse failure, incomplete Android or
 iOS probe set) silently falls back to the existing API page scans: Stable ranks
 eligible published, non-prerelease releases with a Rune manifest by SemVer
-and requires a version strictly greater than the installed version. Preview
+and requires a version strictly greater than the installed version, and a
+publication timestamp at or after the commit time in any installed
+`-dev-YYYYMMDD-HHMMSS` version (missing timestamps refuse the offer). Preview
 excludes alpha-tagged releases; Alpha includes them. Both rank eligible
 releases by publication time. On desktop they stop at the first eligible
 page; Stable, Android, and iOS compare candidates across pages. All scans are
@@ -72,8 +78,9 @@ version by exact tag. That release can omit the manifest, but a missing or
 invalid publication timestamp yields `InvalidManifest`. The candidate must
 have been published later than the installed release. If no installed release
 is found, the candidate must be strictly newer by SemVer, and must not predate
-the commit time in the installed `-dev-` version: a preview moved back to draft
-is not listed, and SemVer alone would offer the older stable release.
+(or lack a valid timestamp against) the commit time in the installed `-dev-`
+version: a preview moved back to draft is not listed, and SemVer alone would
+offer the older stable release on any feed.
 The backend advertises the feed in
 `/api/meta` from `packages/server-rs/src/meta.rs` and `packages/server-rs/src/meta/releases.rs`.
 Its monitor tries the same free sources first, and its API retries are

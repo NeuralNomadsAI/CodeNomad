@@ -111,7 +111,7 @@ pub(super) fn count_untracked_file(base: &Path, rel: &str, max_bytes: usize) -> 
         let chunk = &buf[..n];
         if total < BINARY_SNIFF_BYTES {
             let sniff_end = n.min(BINARY_SNIFF_BYTES - total);
-            if chunk[..sniff_end].contains(&0) {
+            if memchr::memchr(0, &chunk[..sniff_end]).is_some() {
                 return Some((0, 0, true));
             }
         }
@@ -119,7 +119,7 @@ pub(super) fn count_untracked_file(base: &Path, rel: &str, max_bytes: usize) -> 
         if total > max_bytes {
             return None;
         }
-        newlines += chunk.iter().filter(|&&b| b == b'\n').count() as u64;
+        newlines += memchr::memchr_iter(b'\n', chunk).count() as u64;
         last_byte = chunk[n - 1];
     }
     if total == 0 {

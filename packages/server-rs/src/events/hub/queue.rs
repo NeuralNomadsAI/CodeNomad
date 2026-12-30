@@ -28,7 +28,7 @@ pub(super) struct Queue {
     pub(super) bytes: usize,
     /// Absolute index of `items[0]`; `tails` holds absolute indices.
     pub(super) base: u64,
-    pub(super) tails: HashMap<String, u64>,
+    pub(super) tails: HashMap<Arc<str>, u64>,
     pub(super) owed: HashSet<String>,
     pub(super) closing: bool,
 }
@@ -43,7 +43,13 @@ impl Queue {
     pub(super) fn push(&mut self, item: Item, retained: &AtomicUsize) {
         let at = self.base + self.items.len() as u64;
         match &item.frame.scope {
-            Some(scope) => _ = self.tails.insert(scope.clone(), at),
+            Some(scope) => {
+                if let Some(slot) = self.tails.get_mut(scope) {
+                    *slot = at;
+                } else {
+                    self.tails.insert(Arc::clone(scope), at);
+                }
+            }
             None => self.tails.clear(),
         }
         self.bytes += item.bytes;

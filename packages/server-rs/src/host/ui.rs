@@ -241,10 +241,16 @@ pub async fn serve(source: &Source, req: Request) -> Response {
 pub(crate) fn is_html_path(path: &str) -> bool {
     let mut path = path.trim_end_matches(['/', '.', ' ']);
     while let Some((stem, extension)) = path.rsplit_once('.') {
-        match extension.to_ascii_lowercase().as_str() {
-            "html" | "htm" => return true,
-            "br" | "gz" | "deflate" => path = stem,
-            _ => break,
+        if extension.eq_ignore_ascii_case("html") || extension.eq_ignore_ascii_case("htm") {
+            return true;
+        }
+        if extension.eq_ignore_ascii_case("br")
+            || extension.eq_ignore_ascii_case("gz")
+            || extension.eq_ignore_ascii_case("deflate")
+        {
+            path = stem;
+        } else {
+            break;
         }
     }
     false

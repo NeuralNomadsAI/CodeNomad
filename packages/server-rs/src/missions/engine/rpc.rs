@@ -1,19 +1,23 @@
 //! Answers the application for the Missions of this server: the methods and shapes behind every route and view.
 use axum::http::{Method, StatusCode as Status};
 use codenomad_missions::{
-    Edit, Execution, Mission, NewMission, Owed, PauseReason, ProfileChoices, Profiles, Rule, Store, Trigger, check,
-    choices_from_partial_json, continue_text, document, listed, merge_partial_profiles, resolve_profiles, session_id,
+    Edit, Execution, Mission, NewMission, Owed, PauseReason, ProfileChoices, Profiles, Rule, StepEdit, Store, Trigger,
+    check, check_execution, choices_from_partial_json, continue_text, document, known_playbook, listed,
+    merge_partial_coordinator, merge_partial_profiles, partial_touches_roles, resolve_profiles, session_id,
     validate_choices,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use std::sync::Arc;
+
 use super::{
     Record, changes, guide, now, observe,
+    project_scope::{ProjectScope, filter_owned_missions, owns_mission},
     stop::{interrupt, send},
     sync_profile, with,
 };
-use crate::{App, Error, error, git::signals, host::log_file, missions::v3_rpc::OpenedWorkspace, worktrees::fence};
+use crate::{App, Error, error, git::signals, host::log_file, missions::v3_rpc::OpenedWorkspace};
 
 const TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 const PAGE: usize = 50;
@@ -55,8 +59,19 @@ struct Update {
     expected_resolved_coordinator: Option<Execution>,
     #[serde(default)]
     partial_profiles: bool,
+    #[serde(default)]
+    preserve_unchanged_profiles: bool,
     schedules: Option<Vec<Rule>>,
     schedule_enabled: Option<bool>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct UpdateStep {
+    step_key: String,
+    title: Option<String>,
+    brief: Option<String>,
+    role: Option<String>,
 }
 
 pub(in crate::missions) async fn call(
@@ -85,31 +100,32 @@ struct Request<'a> {
 
 impl Request<'_> {
     async fn answer(&self, method: &str, input: Value) -> Reply {
+        let scope = self.prepare_scope().await?;
         match method {
-            "inventory" => self.inventory(&input).await,
+            "inventory" => self.inventory(&input, &scope).await,
             "summaries" => {
-                let mut missions = self.all(listed).await?;
+                let mut missions = self.all(listed, &scope).await?;
                 // The newest first.
                 missions.reverse();
                 Ok(json!({ "missions": missions }))
             }
             "list" => {
-                let documents = self.all(document).await?;
+                let documents = self.all(document, &scope).await?;
                 let missions: Vec<_> = documents
                     .iter()
                     .map(|mission| json!({ "mission": mission, "rollup": rollup(&mission["id"], &documents) }))
                     .collect();
                 Ok(json!({ "missions": missions }))
             }
-            "create" => self.create(parse(input)?).await,
+            "create" => self.create(parse(input)?, &scope).await,
             _ => {
                 let id = input["missionID"].as_str().unwrap_or_default().to_owned();
                 // Refuses a Mission of another project before anything else.
-                let mission = self.owned(&id).await?;
+                let mission = self.owned(&id, &scope).await?;
                 match method {
                     "document" => self.told(mission).await,
                     "get" => {
-                        let documents = self.all(document).await?;
+                        let documents = self.all(document, &scope).await?;
                         let tree = tree(&mission.id, &documents);
                         Ok(json!({
                             "mission": self.read(mission.id.clone()).await?,
@@ -120,8 +136,9 @@ impl Request<'_> {
                     "update" => {
                         // Absent keeps the parent, null leaves it.
                         let parent = input.get("parentID").map(|parent| parent.as_str().map(str::to_owned));
-                        self.update(id, parent, parse(input)?).await
+                        self.update(id, parent, parse(input)?, &scope).await
                     }
+                    "update_step" => self.update_step(id, parse(input)?).await,
                     "delete" => {
                         self.delete(mission, input["deleteManagedSessions"] == true || input["deleteSessions"] == true)
                             .await
@@ -139,6 +156,36 @@ impl Request<'_> {
         }
     }
 
+    async fn prepare_scope(&self) -> Result<Arc<ProjectScope>, Error> {
+        let project = self.opened.project.clone();
+        let (same_dirs, other_dirs) = self.with(move |store| store.root_directories(&project)).await?;
+        let (canonical, dir) = (self.opened.canonical.clone(), self.opened.dir.clone());
+        let (scope, needs_reattach) = tokio::task::spawn_blocking(move || {
+            let mut scope = ProjectScope::from_opened(&canonical, &dir);
+            scope.precheck(&same_dirs);
+            scope.precheck(&other_dirs);
+            let needs_reattach = other_dirs.iter().any(|dir| scope.owns_prechecked(dir));
+            (Arc::new(scope), needs_reattach)
+        })
+        .await
+        .map_err(|_| error(Status::INTERNAL_SERVER_ERROR, "Failed to inspect project directory"))?;
+        if needs_reattach {
+            let (project, check) = (self.opened.project.clone(), Arc::clone(&scope));
+            let moved =
+                self.with(move |store| store.reattach_project(&project, |dir| check.owns_prechecked(dir))).await?;
+            if moved > 0 {
+                log_file::info(
+                    "missions",
+                    &format!(
+                        "Reattached {moved} Mission(s) to project {} for {}",
+                        self.opened.project, self.opened.canonical
+                    ),
+                );
+            }
+        }
+        Ok(scope)
+    }
+
     async fn with<T: Send + 'static>(
         &self,
         work: impl FnOnce(&mut Store) -> codenomad_missions::Result<T> + Send + 'static,
@@ -146,11 +193,11 @@ impl Request<'_> {
         with(self.record, work).await.map_err(refused)
     }
 
-    async fn owned(&self, id: &str) -> Result<Mission, Error> {
-        let (id, ours) = (id.to_owned(), ours(self.opened));
+    async fn owned(&self, id: &str, scope: &Arc<ProjectScope>) -> Result<Mission, Error> {
+        let (id, project, scope) = (id.to_owned(), self.opened.project.clone(), Arc::clone(scope));
         self.with(move |store| {
             let mission = store.mission(&id)?;
-            if !ours(&mission.project, &mission.directory) {
+            if mission.project != project || !owns_mission(store, &scope, &mission)? {
                 return Err(codenomad_missions::Error::NotFound(format!("Mission {id}")));
             }
             Ok(mission)
@@ -167,13 +214,13 @@ impl Request<'_> {
     async fn all(
         &self,
         read: fn(&Store, &Mission, &str) -> codenomad_missions::Result<Value>,
+        scope: &Arc<ProjectScope>,
     ) -> Result<Vec<Value>, Error> {
-        let (project, canonical, ours) =
-            (self.opened.project.clone(), self.opened.canonical.clone(), ours(self.opened));
+        let (project, canonical, scope) =
+            (self.opened.project.clone(), self.opened.canonical.clone(), Arc::clone(scope));
         self.with(move |store| {
-            let missions = store.missions(&project)?;
-            let missions = missions.iter().filter(|mission| ours(&mission.project, &mission.directory));
-            missions.map(|mission| read(store, mission, &canonical)).collect()
+            let missions = filter_owned_missions(store, &scope, store.missions(&project)?)?;
+            missions.iter().map(|mission| read(store, mission, &canonical)).collect()
         })
         .await
     }
@@ -206,18 +253,17 @@ impl Request<'_> {
         crate::opencode::session_record_with_timeout_at(self.app, &self.opened.endpoint, session, TIMEOUT).await
     }
 
-    async fn inventory(&self, input: &Value) -> Reply {
+    async fn inventory(&self, input: &Value, scope: &Arc<ProjectScope>) -> Reply {
         use codenomad_missions::Status::{Completed, Failed, Stopped};
         let calendars = input["view"] == "calendars";
         let wanted = input["missionID"].as_str().map(str::to_owned);
         let offset = input["offset"].as_u64().unwrap_or(0) as usize;
-        let (project, canonical, ours) =
-            (self.opened.project.clone(), self.opened.canonical.clone(), ours(self.opened));
+        let (project, canonical, scope) =
+            (self.opened.project.clone(), self.opened.canonical.clone(), Arc::clone(scope));
         self.with(move |store| {
-            let mut missions = store.missions(&project)?;
+            let mut missions = filter_owned_missions(store, &scope, store.missions(&project)?)?;
             missions.retain(|mission| {
-                ours(&mission.project, &mission.directory)
-                    && wanted.as_ref().is_none_or(|id| mission.id == *id)
+                wanted.as_ref().is_none_or(|id| mission.id == *id)
                     && !(calendars && matches!(mission.status, Completed | Failed | Stopped))
             });
             if calendars {
@@ -244,7 +290,7 @@ impl Request<'_> {
         .await
     }
 
-    async fn create(&self, input: Create) -> Reply {
+    async fn create(&self, input: Create, scope: &Arc<ProjectScope>) -> Reply {
         let playbook = input.template.unwrap_or_else(|| "custom".to_owned());
         let defaults = sync_profile::read_defaults(self.app);
         let (profiles, profile_choices) = match input.profile_choices {
@@ -270,8 +316,12 @@ impl Request<'_> {
         if let Some(session) = &input.session {
             let (_, _, record) =
                 crate::direct::delivery::verify_owned_session_at(self.app, &self.opened.endpoint, session).await?;
-            let text = |value: &Value| value.as_str().unwrap_or_default().to_owned();
-            if !ours(self.opened)(&text(&record["projectID"]), &text(&record["location"]["directory"])) {
+            let session_dir = record["location"]["directory"].as_str().unwrap_or_default().to_owned();
+            let check_scope = Arc::clone(scope);
+            let allowed = tokio::task::spawn_blocking(move || check_scope.owns_directory(&session_dir))
+                .await
+                .map_err(|_| error(Status::INTERNAL_SERVER_ERROR, "Failed to inspect conversation directory"))?;
+            if !allowed {
                 return Err(error(Status::BAD_REQUEST, "This conversation belongs to another project"));
             }
             // A subagent could not delegate its steps.
@@ -294,8 +344,17 @@ impl Request<'_> {
         };
         let scheduled = new.calendar.iter().any(|rule| rule.enabled);
         let start = input.start.unwrap_or(!scheduled);
+        let scope = Arc::clone(scope);
         let id = self
             .with(move |store| {
+                if let Some(parent_id) = new.parent.as_deref() {
+                    let parent = store.mission(parent_id)?;
+                    if parent.project != new.project || !owns_mission(store, &scope, &parent)? {
+                        return Err(codenomad_missions::Error::Conflict(
+                            "A sub-Mission belongs to the project of its parent".into(),
+                        ));
+                    }
+                }
                 let mission = store.create(&new, now())?;
                 if start {
                     let parent =
@@ -312,7 +371,13 @@ impl Request<'_> {
         self.read(id).await
     }
 
-    async fn update(&self, id: String, parent: Option<Option<String>>, input: Update) -> Reply {
+    async fn update(
+        &self,
+        id: String,
+        parent: Option<Option<String>>,
+        input: Update,
+        scope: &Arc<ProjectScope>,
+    ) -> Reply {
         check_conditions(input.schedules.as_deref().unwrap_or_default())?;
         let seen = self.seen;
         let changed = id.clone();
@@ -324,36 +389,63 @@ impl Request<'_> {
                 Ok((current, choices, dedicated))
             })
             .await?;
-        let playbook = input.template.clone().unwrap_or_else(|| current.playbook.clone());
-        let had_profile_choices = input.profile_choices.is_some();
-        let (next_profiles, next_choices, profiles_touched) = match (input.profile_choices, input.profiles) {
-            (Some(choices), _) => {
-                validate_choices(&playbook, &choices).map_err(refused)?;
-                let defaults = sync_profile::read_defaults(self.app);
-                let resolved = resolve_profiles(&playbook, &defaults, &choices);
-                if let Some(expected) = &input.expected_resolved_coordinator
-                    && *expected != resolved.coordinator
-                {
-                    return Err((
-                        Status::CONFLICT,
-                        axum::Json(json!({
-                            "error": "Mission defaults changed since the form opened",
-                            "code": "profiles-stale",
-                        })),
-                    ));
-                }
-                (Some(resolved), Some(Some(choices)), true)
-            }
-            (None, Some(raw)) if input.partial_profiles => {
-                let (merged, merged_choices) =
-                    merge_partial_profiles(&playbook, &current.profiles, &raw, current_choices.as_ref())
-                        .map_err(refused)?;
-                (Some(merged), merged_choices.map(Some), true)
-            }
-            (None, Some(raw)) => (Some(parse::<Profiles>(raw)?), Some(None), true),
-            (None, None) => (None, None, false),
+        let unknown = input.template.is_none() && !known_playbook(&current.playbook);
+        let named_unknown = unknown && !current.playbook.trim().is_empty();
+        let playbook = match &input.template {
+            Some(template) => template.clone(),
+            None if unknown => "custom".to_owned(),
+            None => current.playbook.clone(),
         };
-        check(&playbook, next_profiles.as_ref().unwrap_or(&current.profiles)).map_err(refused)?;
+        let had_profile_choices = input.profile_choices.is_some();
+        let (next_profiles, next_choices, profiles_touched, keep_unknown) =
+            match (input.profile_choices, input.profiles) {
+                (Some(choices), _) => {
+                    validate_choices(&playbook, &choices).map_err(refused)?;
+                    let defaults = sync_profile::read_defaults(self.app);
+                    let resolved = resolve_profiles(&playbook, &defaults, &choices);
+                    if let Some(expected) = &input.expected_resolved_coordinator
+                        && *expected != resolved.coordinator
+                    {
+                        return Err((
+                            Status::CONFLICT,
+                            axum::Json(json!({
+                                "error": "Mission defaults changed since the form opened",
+                                "code": "profiles-stale",
+                            })),
+                        ));
+                    }
+                    (Some(resolved), Some(Some(choices)), true, false)
+                }
+                (None, Some(raw)) if input.partial_profiles => {
+                    let keep = named_unknown && !partial_touches_roles(&raw);
+                    let (merged, merged_choices) = if keep {
+                        merge_partial_coordinator(&current.profiles, &raw, current_choices.as_ref())
+                    } else {
+                        merge_partial_profiles(&playbook, &current.profiles, &raw, current_choices.as_ref())
+                    }
+                    .map_err(refused)?;
+                    (Some(merged), merged_choices.map(Some), true, keep)
+                }
+                (None, Some(raw)) => {
+                    let parsed = parse::<Profiles>(raw)?;
+                    if input.preserve_unchanged_profiles
+                        && input.expected_coordinator.is_none()
+                        && (playbook == current.playbook || unknown)
+                        && parsed == current.profiles
+                    {
+                        (None, None, false, false)
+                    } else {
+                        let keep = named_unknown && parsed.roles == current.profiles.roles;
+                        (Some(parsed), Some(None), true, keep)
+                    }
+                }
+                (None, None) => (None, None, false, false),
+            };
+        if input.template.is_some() || profiles_touched {
+            let target = next_profiles.as_ref().unwrap_or(&current.profiles);
+            if keep_unknown { check_execution(&target.coordinator) } else { check(&playbook, target) }
+                .map_err(refused)?;
+        }
         let live = if profiles_touched
             && dedicated
             && let Some(session) = current.session.as_deref()
@@ -387,13 +479,23 @@ impl Request<'_> {
                 None => Some(false),
             }
         };
-        let changed = id.clone();
+        let (changed, project, scope) = (id.clone(), self.opened.project.clone(), Arc::clone(scope));
         self.with(move |store| {
+            if let Some(Some(parent_id)) = &parent {
+                let target = store.mission(parent_id)?;
+                if target.project != project || !owns_mission(store, &scope, &target)? {
+                    return Err(codenomad_missions::Error::Conflict(
+                        "A sub-Mission belongs to the project of its parent".into(),
+                    ));
+                }
+            }
             let edit = Edit {
                 title: input.title,
                 objective: input.objective,
                 notes: input.notes,
-                playbook: input.template,
+                playbook: input
+                    .template
+                    .or_else(|| (profiles_touched && unknown && !keep_unknown).then(|| "custom".to_owned())),
                 profiles: next_profiles,
                 profile_choices: next_choices,
                 sync_coordinator,
@@ -404,6 +506,24 @@ impl Request<'_> {
             store.edit(&changed, seen, &edit, now())
         })
         .await?;
+        self.read(id).await
+    }
+
+    async fn update_step(&self, id: String, input: UpdateStep) -> Reply {
+        let seen = self.seen;
+        let changed = id.clone();
+        let edit = StepEdit { title: input.title, brief: input.brief, role: input.role };
+        with(self.record, move |store| store.edit_step(&changed, seen, &input.step_key, &edit, now())).await.map_err(
+            |err| match err {
+                codenomad_missions::Error::NotFound(message) => {
+                    (Status::NOT_FOUND, axum::Json(json!({ "error": message, "code": "step-not-found" })))
+                }
+                codenomad_missions::Error::Conflict(message) => {
+                    (Status::CONFLICT, axum::Json(json!({ "error": message, "code": "step-not-editable" })))
+                }
+                other => refused(other),
+            },
+        )?;
         self.read(id).await
     }
 
@@ -580,16 +700,6 @@ impl Request<'_> {
     }
 }
 
-/// Whether what belongs to this project ID and is in this folder belongs to the open project. OpenCode up to 2.4 gave
-/// every folder without a Git commit the ID `global`.
-fn ours(opened: &OpenedWorkspace) -> impl Fn(&str, &str) -> bool + Send + use<> {
-    let (project, canonical) = (opened.project.clone(), fence::normalize(&opened.canonical));
-    move |id, directory| match id {
-        "global" => fence::contains(&canonical, &fence::normalize(directory)),
-        _ => id == project,
-    }
-}
-
 fn parse<T: serde::de::DeserializeOwned>(input: Value) -> Result<T, Error> {
     serde_json::from_value(input).map_err(|err| error(Status::BAD_REQUEST, &err.to_string()))
 }
@@ -634,7 +744,7 @@ fn rollup(root: &Value, documents: &[Value]) -> Value {
     let tasks: Vec<&Value> = tree
         .iter()
         .flat_map(|mission| mission["nodes"].as_array().into_iter().flatten())
-        .filter(|node| node["kind"] == "task")
+        .filter(|node| node["kind"] == "task" && node["retired"] != true)
         .collect();
     let steps = |status: &str| tasks.iter().filter(|node| node["status"] == status).count();
     let scheduled = tree
@@ -662,9 +772,10 @@ fn rollup(root: &Value, documents: &[Value]) -> Value {
 /// What a page of the inventory shows: no body of a step, no report.
 fn row(mut mission: Value) -> Value {
     let nodes = mission["nodes"].as_array().map(Vec::as_slice).unwrap_or_default();
+    let active: Vec<&Value> = nodes.iter().filter(|node| node["retired"] != true).collect();
     let sessions: std::collections::HashSet<&str> =
-        nodes.iter().chain([&mission]).filter_map(|actor| actor["sessionID"].as_str()).collect();
-    let (tasks, actors) = (nodes.len(), sessions.len());
+        active.iter().copied().chain([&mission]).filter_map(|actor| actor["sessionID"].as_str()).collect();
+    let (tasks, actors) = (active.len(), sessions.len());
     let scheduled = mission["schedules"].as_array().is_some_and(|schedules| !schedules.is_empty());
     if let Some(fields) = mission.as_object_mut() {
         for field in ["nodes", "reports", "autonomy"] {

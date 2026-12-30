@@ -22,18 +22,57 @@ fn env_key(name: &str) -> Option<String> {
     Some(format!("{first}{}", chars.as_str().replace('_', "-")))
 }
 
+fn expand_with(value: &str, mut lookup: impl FnMut(&str) -> Option<String>) -> String {
+    if !value.contains("${") {
+        return value.to_owned();
+    }
+    let bytes = value.as_bytes();
+    let mut out = String::with_capacity(value.len());
+    let mut copy_from = 0;
+    let mut from = 0;
+    while let Some(rel) = value[from..].find("${") {
+        let dollar = from + rel;
+        let name_start = dollar + 2;
+        let Some(end_rel) = value[name_start..].find(['$', '{', '}']) else {
+            break;
+        };
+        let name_end = name_start + end_rel;
+        if end_rel == 0 || bytes[name_end] != b'}' {
+            from = name_end;
+            continue;
+        }
+        let mut slash_start = dollar;
+        while slash_start > copy_from && bytes[slash_start - 1] == b'\\' {
+            slash_start -= 1;
+        }
+        let escapes = dollar - slash_start;
+        out.push_str(&value[copy_from..slash_start]);
+        let name = &value[name_start..name_end];
+        if escapes % 2 == 1 {
+            for _ in 0..escapes - 1 {
+                out.push('\\');
+            }
+            out.push_str("${");
+            out.push_str(name);
+            out.push('}');
+        } else {
+            for _ in 0..escapes {
+                out.push('\\');
+            }
+            if let Some(resolved) = lookup(name) {
+                out.push_str(&resolved);
+            }
+        }
+        copy_from = name_end + 1;
+        from = copy_from;
+    }
+    out.push_str(&value[copy_from..]);
+    out
+}
+
 /// `${NAME}` expands from the environment; `\${` stays literal (npm's `envReplace`).
 fn expand(value: &str) -> String {
-    static VAR: std::sync::LazyLock<regex::Regex> =
-        std::sync::LazyLock::new(|| regex::Regex::new(r"(\\*)\$\{([^${}]+)\}").unwrap());
-    VAR.replace_all(value, |c: &regex::Captures| {
-        let escapes = c[1].len();
-        if escapes % 2 == 1 {
-            return format!("{}${{{}}}", "\\".repeat(escapes - 1), &c[2]);
-        }
-        format!("{}{}", "\\".repeat(escapes), env::var(&c[2]).unwrap_or_default())
-    })
-    .into_owned()
+    expand_with(value, |name| env::var(name).ok())
 }
 
 /// The `ini` decoding npm uses: `key = value` lines, `;`/`#` comments, quoted values, sections ignored.
@@ -260,5 +299,19 @@ mod tests {
         assert_eq!(env_key("npm_config_é_foo").as_deref(), Some("é-foo"));
         assert_eq!(env_key("NPM_CONFIG_🔥_BAR_BAZ").as_deref(), Some("🔥-bar-baz"));
         assert_eq!(expand(r"a\${HOME}b"), "a${HOME}b");
+        let lookup = |name: &str| match name {
+            "A" => Some("one".to_owned()),
+            "B" => Some("two".to_owned()),
+            _ => None,
+        };
+        assert_eq!(expand_with("plain", lookup), "plain");
+        assert_eq!(expand_with("${A}-${B}-${MISSING}", lookup), "one-two-");
+        assert_eq!(expand_with(r"\\${A}", lookup), r"\\one");
+        assert_eq!(expand_with(r"\\\${A}", lookup), r"\\${A}");
+        assert_eq!(expand_with("${}", lookup), "${}");
+        assert_eq!(expand_with("${A${B}}", lookup), "${Atwo}");
+        assert_eq!(expand_with(r"${A\${B}}", lookup), "${A${B}}");
+        assert_eq!(expand_with("${A", lookup), "${A");
+        assert_eq!(expand_with(r"${A}\\${B}", lookup), r"one\\two");
     }
 }

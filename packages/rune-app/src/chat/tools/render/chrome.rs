@@ -148,10 +148,9 @@ pub(super) fn build_header(s: &State, spec: HeaderSpec<'_>) -> El {
     let backgroundable = !nested
         && !user_shell
         && tool.status == "running"
-        && matches!(
-            tool.name.to_ascii_lowercase().as_str(),
-            "bash" | "shell" | "task" | "subagent"
-        );
+        && ["bash", "shell", "task", "subagent"]
+            .iter()
+            .any(|name| tool.name.eq_ignore_ascii_case(name));
     if backgroundable {
         header_actions.background(s);
     }

@@ -183,13 +183,12 @@ pub fn decode(v: &Value) -> Result<Vec<Part>> {
             let error = state["error"]["message"].as_str().unwrap_or_default();
             let (input_nodes, input_text) = resident_json(&state["input"]);
             let (metadata_nodes, metadata_text) = resident_json(&state["metadata"]);
-            let output_bytes = metadata_text
-                + error.len()
-                + text_parts
-                    .clone()
-                    .map(|text| text.len() + 1)
-                    .sum::<usize>()
-                    .saturating_sub(1);
+            let output_text_bytes = text_parts
+                .clone()
+                .map(|text| text.len() + 1)
+                .sum::<usize>()
+                .saturating_sub(1);
+            let output_bytes = metadata_text + error.len() + output_text_bytes;
             let bytes = id.len()
                 + name.len()
                 + status.len()
@@ -206,6 +205,13 @@ pub fn decode(v: &Value) -> Result<Vec<Part>> {
                 .get("toolOrdinal")
                 .and_then(Value::as_u64)
                 .and_then(|n| usize::try_from(n).ok());
+            let mut output = String::with_capacity(output_text_bytes);
+            for (idx, text) in text_parts.enumerate() {
+                if idx > 0 {
+                    output.push('\n');
+                }
+                output.push_str(text);
+            }
             result.push(Part::Tool(Arc::new(Tool {
                 part_index: Some(native_index),
                 tool_ordinal,
@@ -214,7 +220,7 @@ pub fn decode(v: &Value) -> Result<Vec<Part>> {
                 status: status.into(),
                 input: state["input"].clone(),
                 metadata: state["metadata"].clone(),
-                output: text_parts.collect::<Vec<_>>().join("\n"),
+                output,
                 error: error.into(),
                 pictures: media::tool_pictures(
                     state,

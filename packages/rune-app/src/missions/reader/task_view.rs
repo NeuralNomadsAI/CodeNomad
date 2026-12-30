@@ -6,6 +6,7 @@ use super::{
     overview_view::{reader_task_link, task_display_name, task_status_label_key},
     sections::{body_status_note, json_list_section, local_section, remote_section},
     task_history_reports,
+    task_meta::{render_assignment_disclosure, render_attempt_facts},
     view::Scoped,
 };
 use crate::strings::{locale, role_label, t};
@@ -19,9 +20,9 @@ use rune_theme_codenomad::{
     layout::{self, Layout},
     missions as mtheme,
 };
-use std::collections::HashSet;
+use std::{borrow::Cow, collections::HashSet};
 
-fn disclosure_trigger<S: 'static>(
+pub(super) fn disclosure_trigger<S: 'static>(
     disc_id: &str,
     label: &str,
     open: bool,
@@ -61,6 +62,9 @@ pub(super) fn task_body<S: 'static>(
         profiles.as_ref(),
         scoped,
     );
+    if let Some(facts) = render_attempt_facts(task, current) {
+        body = body.child(facts);
+    }
     body = render_task_dependencies(body, snapshot, mission_id, task, scoped);
     body = render_task_history(
         body,
@@ -73,6 +77,11 @@ pub(super) fn task_body<S: 'static>(
         profiles.as_ref(),
         scoped,
     );
+    if let Some(assignment) =
+        render_assignment_disclosure(panel, project_id, mission_id, task, scoped)
+    {
+        body = body.child(assignment);
+    }
     body = render_task_brief(body, panel, project_id, mission_id, task, scoped);
     render_task_technical_details(body, panel, project_id, mission_id, task, current, scoped)
 }
@@ -104,10 +113,22 @@ fn render_task_outcome<S: 'static>(
             "report-artifact",
         )
     } else if task.status == TaskStatus::Completed {
-        body.child(mtheme::reader_status_line(t("missionsPanel.task.done")))
+        let base = t("missionsPanel.task.done");
+        let label = if task.retired() {
+            Cow::Owned(format!("{base} · {}", t("missionsPanel.task.retired")))
+        } else {
+            Cow::Borrowed(base)
+        };
+        body.child(mtheme::reader_status_line(&label))
     } else {
         if matches!(task.status, TaskStatus::Blocked | TaskStatus::NeedsInput) {
-            body = body.child(mtheme::reader_status_line(t(task_status_label_key(task))));
+            let base = t(task_status_label_key(task));
+            let label = if task.retired() {
+                Cow::Owned(format!("{base} · {}", t("missionsPanel.task.retired")))
+            } else {
+                Cow::Borrowed(base)
+            };
+            body = body.child(mtheme::reader_status_line(&label));
         }
         body.child(mtheme::reader_status_line(t(
             "missions.progress.noTaskResult",
@@ -123,18 +144,20 @@ fn render_task_dependencies<S: 'static>(
     scoped: &Scoped<S>,
 ) -> El {
     // 2. Dependencies (`blockedBy`, `unblocks`, omitted dependents — `mission-task-reader.tsx:81-87`).
-    let unblocks: Vec<&Task> = if task.status == TaskStatus::Completed {
-        Vec::new()
-    } else {
-        snapshot
-            .tasks
-            .iter()
-            .filter(|other| {
-                other.blocked_by.iter().any(|k| k == &task.key)
-                    && other.status != TaskStatus::Withdrawn
-            })
-            .collect()
-    };
+    let unblocks: Vec<&Task> =
+        if task.retired() || matches!(task.status, TaskStatus::Completed | TaskStatus::Withdrawn) {
+            Vec::new()
+        } else {
+            snapshot
+                .tasks
+                .iter()
+                .filter(|other| {
+                    other.blocked_by.iter().any(|k| k == &task.key)
+                        && !other.retired()
+                        && other.status != TaskStatus::Withdrawn
+                })
+                .collect()
+        };
     if task.blocked_by.is_empty() && unblocks.is_empty() {
         return body;
     }
@@ -361,14 +384,26 @@ fn render_task_technical_details<S: 'static>(
     }
 
     let role = role_label(task.role());
-    let status_text = t(task_status_label_key(task));
+    let base_status = t(task_status_label_key(task));
+    let status_text = if task.retired() && task.status != TaskStatus::Withdrawn {
+        Cow::Owned(format!(
+            "{base_status} · {}",
+            t("missionsPanel.task.retired")
+        ))
+    } else {
+        Cow::Borrowed(base_status)
+    };
     tech_block = tech_block
         .child(mtheme::reader_section_heading(t(
             "missions.control.task.details",
         )))
-        .child(mtheme::reader_technical_meta(&task.key, &role, status_text));
+        .child(mtheme::reader_technical_meta(
+            &task.key,
+            &role,
+            &status_text,
+        ));
 
-    if task.status == TaskStatus::Withdrawn && task.outstanding_execution() {
+    if (task.retired() || task.status == TaskStatus::Withdrawn) && task.outstanding_execution() {
         tech_block = tech_block.child(
             text(t("missions.control.task.retiredRunning"))
                 .role("status")
@@ -590,6 +625,34 @@ fn render_report<S: 'static>(
             mission_id,
             ContentSelector::report(report.id.clone(), "evidence"),
         ));
+    }
+    if show_raw_artifact {
+        for (field, label_key) in [
+            ("brief", "missions.control.brief"),
+            ("assignment", "missions.playbook.assignment"),
+        ] {
+            if report.body(field).is_some_and(|b| b.characters > 0) {
+                let disc_id = format!("{prefix}-{field}");
+                let open = panel.reader.is_disclosure_open(&disc_id);
+                let mut block = col()
+                    .full_width()
+                    .separate(Space::Xs)
+                    .child(disclosure_trigger(&disc_id, t(label_key), open, scoped));
+                if open {
+                    block = block.child(remote_section(
+                        panel,
+                        scoped,
+                        &disc_id,
+                        label_key,
+                        project_id,
+                        mission_id,
+                        ContentSelector::report(report.id.clone(), field),
+                        false,
+                    ));
+                }
+                body = body.child(block);
+            }
+        }
     }
     if report.body("artifact").is_some_and(|b| b.characters > 0) {
         let selector = ContentSelector::report(report.id.clone(), "artifact");

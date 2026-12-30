@@ -154,6 +154,7 @@ pub fn toast_region<S: 'static>(
         .build()
         .w(viewport.min(320.0))
         .raise()
+        .modal_exempt(true)
 }
 
 #[cfg(test)]
@@ -481,5 +482,101 @@ mod tests {
         rt.key_up(escape);
         rt.frame(1.0 / 60.0);
         assert!(!rt.state.older_open);
+    }
+
+    #[test]
+    fn toast_region_close_button_is_clickable_above_modal() {
+        struct App {
+            modal_open: bool,
+            toast_open: bool,
+            underlying_clicks: usize,
+        }
+
+        fn view(s: &App, _: &mut Cx<App>) -> El {
+            let mut overlays = Vec::new();
+            if s.modal_open {
+                let underlying = layout::button_tx("Underlying", false, |s: &mut App, tx| {
+                    s.underlying_clicks += 1;
+                    tx.instant();
+                })
+                .key("underlying-modal-button")
+                .full_width()
+                .full_height();
+                overlays.push(
+                    col()
+                        .key("test-modal")
+                        .absolute(0.0, 0.0)
+                        .full_width()
+                        .full_height()
+                        .child(underlying)
+                        .modal(true, |s: &mut App| {
+                            s.modal_open = false;
+                        })
+                        .modal_click_outside(false),
+                );
+            }
+            if s.toast_open {
+                let toolbar = layout::action_row().child(
+                    layout::button_tx("Close", false, |s: &mut App, tx| {
+                        s.toast_open = false;
+                        tx.instant();
+                    })
+                    .key("notification-dismiss-1"),
+                );
+                let card = toast(
+                    ToastCard {
+                        key: "notification-1".into(),
+                        variant: Variant::Info,
+                        title: "Update",
+                        body: "opencode 2.7.0",
+                        toolbar,
+                        bubble_height: Some(480.0),
+                        skip_tab: false,
+                    },
+                    |s: &mut App, tx| {
+                        s.toast_open = false;
+                        tx.instant();
+                    },
+                );
+                overlays.push(toast_region(
+                    "notification-bubbles",
+                    "Notifications",
+                    [card],
+                    640.0,
+                    |_: &mut App, _, _| {},
+                    |_: &mut App, _, _| {},
+                ));
+            }
+            layout::with_overlays(col().w_full().h_full(), overlays)
+        }
+
+        let mut rt = Runtime::new(
+            App {
+                modal_open: true,
+                toast_open: true,
+                underlying_clicks: 0,
+            },
+            view,
+            (640.0, 480.0),
+            Env::new(true, 1.0),
+        );
+        rt.frame(0.0);
+        rt.frame(1.0 / 60.0);
+
+        let rect = rt
+            .elements()
+            .into_iter()
+            .find(|el| el.key.as_deref() == Some("notification-dismiss-1"))
+            .expect("toast close button")
+            .rect;
+        let (x, y) = (rect[0] + rect[2] * 0.5, rect[1] + rect[3] * 0.5);
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(1.0 / 60.0);
+        rt.frame(1.0 / 60.0);
+
+        assert!(!rt.state.toast_open);
+        assert!(rt.state.modal_open);
+        assert_eq!(rt.state.underlying_clicks, 0);
     }
 }

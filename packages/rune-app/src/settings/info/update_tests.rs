@@ -152,8 +152,7 @@ fn explicitly_unknown_feed_is_not_treated_as_the_default_feed() {
     let (cancel, _cancelled) = bounded(1);
     let (out, reply) = bounded(1);
     info.flight = Some((cancel, reply));
-    out.try_send(Some(json!({"updateFeed": "nightly"})))
-        .unwrap();
+    out.try_send(Ok(json!({"updateFeed": "nightly"}))).unwrap();
     let wake: Waker = Arc::new(|| {});
     assert!(info.poll(&prefs, &wake));
     assert!(!info.poll_desktop_updater(&wake, Some(|_| panic!("unknown feed")), None));
@@ -226,7 +225,8 @@ fn failed_feed_confirmation_does_not_restore_the_previous_feeds_offer() {
         let (cancel, _cancelled) = bounded(1);
         let (out, reply) = bounded(1);
         info.flight = Some((cancel, reply));
-        out.try_send(meta).unwrap();
+        out.try_send(meta.ok_or("settings.info.connectivity.loadFailed"))
+            .unwrap();
         assert!(info.poll(&prefs, &wake));
         assert_eq!(info.failed, failed);
         assert_eq!(info.feed_unconfirmed, !confirmed);
@@ -251,7 +251,8 @@ fn failed_metadata_refresh_does_not_recheck_the_cached_feed() {
     info.flight = Some((cancel, reply));
     let wake: Waker = Arc::new(|| {});
     assert!(!info.poll_desktop_updater(&wake, Some(|_| panic!("metadata read is pending")), None));
-    out.try_send(None).unwrap();
+    out.try_send(Err("settings.info.connectivity.loadFailed"))
+        .unwrap();
     assert!(info.poll(&prefs, &wake));
     assert!(!info.poll_desktop_updater(&wake, Some(|_| panic!("metadata read failed")), None));
     assert_eq!(release(&info).0, Some(t("releases.desktop.current")));

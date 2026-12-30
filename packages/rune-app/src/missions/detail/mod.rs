@@ -153,6 +153,10 @@ impl Snapshot {
         });
         list
     }
+
+    pub fn actors(&self) -> &HashSet<String> {
+        &self.actors
+    }
 }
 
 impl Detail {

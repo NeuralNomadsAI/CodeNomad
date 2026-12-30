@@ -3,7 +3,7 @@ use super::{Error, Result, json, live_attempts, set_plan};
 use crate::agent::latest;
 use crate::model::{AttemptState, Pass, Step, StepKind};
 use rusqlite::{Connection, OptionalExtension, params};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 pub(super) fn read_plan(db: &Connection, mission: &str, revision: i64) -> Result<Vec<Step>> {
     let mut statement = db.prepare(
@@ -15,6 +15,77 @@ pub(super) fn read_plan(db: &Connection, mission: &str, revision: i64) -> Result
     )?;
     let steps = statement.query_map(params![mission, revision], |r| json(r, 0))?;
     Ok(steps.collect::<rusqlite::Result<_>>()?)
+}
+
+pub(super) fn read_plan_ordered(
+    db: &Connection,
+    mission: &str,
+    revision: i64,
+) -> Result<Vec<(i64, i64, Step)>> {
+    let mut statement = db.prepare(
+        "SELECT added, plan, spec FROM (
+           SELECT plan, spec, min(plan) OVER (PARTITION BY key) AS added,
+             row_number() OVER (PARTITION BY key ORDER BY plan DESC) AS age
+           FROM step WHERE mission = ?1 AND plan <= ?2
+         ) WHERE age = 1 AND spec IS NOT NULL ORDER BY added",
+    )?;
+    let rows = statement.query_map(params![mission, revision], |r| {
+        Ok((r.get(0)?, r.get(1)?, json(r, 2)?))
+    })?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+pub(super) fn read_retired_steps(
+    db: &Connection,
+    mission: &str,
+    keys: &HashSet<&str>,
+    revision: i64,
+) -> Result<Vec<(i64, i64, Step)>> {
+    if keys.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut statement = db.prepare(
+        "SELECT key, added, plan, spec FROM (
+           SELECT key, plan, spec, min(plan) OVER (PARTITION BY key) AS added,
+             row_number() OVER (PARTITION BY key ORDER BY plan DESC) AS age
+           FROM step WHERE mission = ?1 AND plan <= ?2 AND spec IS NOT NULL
+         ) WHERE age = 1 ORDER BY added",
+    )?;
+    let rows = statement.query_map(params![mission, revision], |r| {
+        Ok((
+            r.get::<_, String>(0)?,
+            r.get::<_, i64>(1)?,
+            r.get::<_, i64>(2)?,
+            r.get::<_, String>(3)?,
+        ))
+    })?;
+    let mut out = Vec::new();
+    for row in rows {
+        let (key, added, plan, spec) = row?;
+        if keys.contains(key.as_str()) {
+            let step: Step = serde_json::from_str(&spec)?;
+            out.push((added, plan, step));
+        }
+    }
+    Ok(out)
+}
+
+pub(super) fn read_step_versions(
+    db: &Connection,
+    mission: &str,
+) -> Result<HashMap<String, Vec<(i64, Step)>>> {
+    let mut statement = db.prepare(
+        "SELECT key, plan, spec FROM step WHERE mission = ?1 AND spec IS NOT NULL ORDER BY key, plan",
+    )?;
+    let rows = statement.query_map([mission], |r| {
+        Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, json(r, 2)?))
+    })?;
+    let mut out: HashMap<String, Vec<(i64, Step)>> = HashMap::new();
+    for row in rows {
+        let (key, plan, step) = row?;
+        out.entry(key).or_default().push((plan, step));
+    }
+    Ok(out)
 }
 
 /// Saves one version of a step. No spec retires it.
@@ -135,4 +206,27 @@ pub(super) fn clear_finished(db: &Connection, mission: &str, last: &Pass, now: i
         revise(db, mission, &step.key, spec, plan, now)?;
     }
     set_plan(db, mission, plan, now)
+}
+
+impl super::Store {
+    pub(crate) fn plan_ordered(
+        &self,
+        mission: &str,
+        revision: i64,
+    ) -> Result<Vec<(i64, i64, Step)>> {
+        read_plan_ordered(&self.db, mission, revision)
+    }
+
+    pub(crate) fn retired_steps(
+        &self,
+        mission: &str,
+        keys: &HashSet<&str>,
+        revision: i64,
+    ) -> Result<Vec<(i64, i64, Step)>> {
+        read_retired_steps(&self.db, mission, keys, revision)
+    }
+
+    pub(crate) fn step_versions(&self, mission: &str) -> Result<HashMap<String, Vec<(i64, Step)>>> {
+        read_step_versions(&self.db, mission)
+    }
 }

@@ -44,6 +44,8 @@ pub(in crate::workspace::state) fn stash(s: &mut State) {
             entry.creation_uncertain_linked = l.creation_uncertain_linked.take();
             entry.rebind_after_send = l.rebind_after_send.take();
             l.adopt_recovered_for = None;
+            l.moved_session = None;
+            l.move_destination = None;
             entry.next = l.next.take();
             entry.linked = std::mem::take(&mut l.linked);
             if had_rows {

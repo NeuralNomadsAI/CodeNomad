@@ -9,6 +9,45 @@ use std::{
 };
 
 #[test]
+fn a_place_inside_a_decision_stays_in_the_reply_before_placement() {
+    use super::reading_position::{choose, open};
+    use crate::chat::reading::Bookmark;
+
+    crate::platform::block_on(async {
+        let gates = Gates::default();
+        let (backend, _server, _frames) = ux_fixture(gates.clone()).await;
+        backend.attest_server().await.unwrap();
+        let mut rt = open(&backend, None);
+        let start = Instant::now();
+        choose(&mut rt, start, "ses-warm").await;
+        // The saved place includes a list of decisions absent from the cached reply.
+        let place = Bookmark::Message {
+            id: "warm-09".into(),
+            offset: -1700.0,
+        };
+        rt.state
+            .reader
+            .as_mut()
+            .unwrap()
+            .anchor_in_place(place.clone());
+        choose(&mut rt, start, "ses-a").await;
+
+        let (_release, gate) = bounded(1);
+        *gates.placement.lock().unwrap() = Some(gate);
+        rt.update(|s, tx| super::super::choose(s, "ses-warm".into(), tx));
+        let (warm, _) = super::super::pending_warm_preview(&rt.state).unwrap();
+        assert_eq!(warm.bookmark, place);
+        rt.frame(1.0 / 60.0);
+        let top = rt.presented("history").unwrap().0[1];
+        let [_, y, _, h] = rt.presented("warm-09").expect("reply missing").0;
+        assert!(
+            y <= top && y + h > top,
+            "left the saved reply: {y} + {h} vs {top}"
+        );
+    });
+}
+
+#[test]
 fn warm_session_switch_paints_frame_zero_synchronously_preserves_scroll_and_reconciles_silently() {
     crate::platform::block_on(async {
         let gates = Gates::default();

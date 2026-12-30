@@ -212,75 +212,72 @@ pub(super) fn select_side(
 
 /// `cost` is what a row takes from `USER_WINDOW_INPUT`.
 pub(super) fn trim_reference_budget(
-    rows: Vec<SelectedRow>,
+    mut rows: Vec<SelectedRow>,
     target: &NavigationTarget,
     sequence: Option<i64>,
     cost: &dyn Fn(&SelectedRow) -> i64,
 ) -> Result<Vec<SelectedRow>, &'static str> {
     let mut budget = USER_WINDOW_INPUT;
-    let mut take = |iter: &mut dyn Iterator<Item = &SelectedRow>| -> Vec<SelectedRow> {
-        let mut kept = Vec::new();
+    let mut take = |iter: &mut dyn Iterator<Item = &SelectedRow>| -> usize {
+        let mut count = 0;
         for row in iter {
             let bytes = cost(row);
             if bytes > budget {
                 break;
             }
             budget -= bytes;
-            kept.push(row.clone());
+            count += 1;
         }
-        kept
+        count
     };
     let cut = sequence.and_then(|seq| rows.iter().position(|r| r.seq == seq));
-    let kept = match target {
-        NavigationTarget::Latest => {
-            let mut v = take(&mut rows.iter().rev());
-            v.reverse();
-            v
-        }
-        NavigationTarget::Oldest => take(&mut rows.iter()),
+    let (lo, hi) = match target {
+        NavigationTarget::Latest => (rows.len() - take(&mut rows.iter().rev()), rows.len()),
+        NavigationTarget::Oldest => (0, take(&mut rows.iter())),
         NavigationTarget::Before { .. } => {
             let Some(cut) = cut else { return Err("conflict") };
             let anchor = take(&mut std::iter::once(&rows[cut]));
-            if anchor.is_empty() {
+            if anchor == 0 {
                 return Err("unsupported_storage");
             }
-            let mut earlier = take(&mut rows[..cut].iter().rev());
-            if cut > 0 && earlier.is_empty() {
+            let earlier = take(&mut rows[..cut].iter().rev());
+            if cut > 0 && earlier == 0 {
                 return Err("unsupported_storage");
             }
-            earlier.reverse();
             let later = take(&mut rows[cut + 1..].iter());
-            [earlier, anchor, later].concat()
+            (cut - earlier, cut + 1 + later)
         }
         NavigationTarget::After { .. } => {
             let Some(cut) = cut else { return Err("conflict") };
             let anchor = take(&mut std::iter::once(&rows[cut]));
-            if anchor.is_empty() {
+            if anchor == 0 {
                 return Err("unsupported_storage");
             }
             let later = take(&mut rows[cut + 1..].iter());
-            if cut + 1 < rows.len() && later.is_empty() {
+            if cut + 1 < rows.len() && later == 0 {
                 return Err("unsupported_storage");
             }
-            let mut earlier = take(&mut rows[..cut].iter().rev());
-            earlier.reverse();
-            [earlier, anchor, later].concat()
+            let earlier = take(&mut rows[..cut].iter().rev());
+            (cut - earlier, cut + 1 + later)
         }
         NavigationTarget::Around { .. } => {
             let Some(cut) = cut else { return Err("conflict") };
             let later = take(&mut rows[cut..].iter());
-            if later.is_empty() {
+            if later == 0 {
                 return Err("unsupported_storage");
             }
-            let mut earlier = take(&mut rows[..cut].iter().rev());
-            earlier.reverse();
-            [earlier, later].concat()
+            let earlier = take(&mut rows[..cut].iter().rev());
+            (cut - earlier, cut + later)
         }
     };
-    if kept.is_empty() && !rows.is_empty() {
+    if lo == hi && !rows.is_empty() {
         return Err("unsupported_storage");
     }
-    Ok(kept)
+    rows.truncate(hi);
+    if lo > 0 {
+        rows.drain(..lo);
+    }
+    Ok(rows)
 }
 
 pub(super) fn sqlite_json_valid(conn: &Connection, raw: &str) -> Result<bool, rusqlite::Error> {
@@ -326,8 +323,12 @@ pub(super) fn each_part(
         if count > MAX_PARTS || message_kind != "assistant" {
             return Err(ReconstructOutcome::Conflict);
         }
-        let Ok(p_sid) = pr.get::<_, String>(0) else {
-            return Err(ReconstructOutcome::Conflict);
+        let p_sid = match pr.get_ref(0) {
+            Ok(ValueRef::Text(b)) => match std::str::from_utf8(b) {
+                Ok(s) => s,
+                Err(_) => return Err(ReconstructOutcome::Conflict),
+            },
+            _ => return Err(ReconstructOutcome::Conflict),
         };
         if p_sid != session_id {
             return Err(ReconstructOutcome::Conflict);
@@ -336,13 +337,17 @@ pub(super) fn each_part(
             Ok(ValueRef::Integer(ord)) if (0..=MAX_SAFE_INTEGER).contains(&ord) => {}
             _ => return Err(ReconstructOutcome::Conflict),
         }
-        let Ok(p_type) = pr.get::<_, String>(2) else {
-            return Err(ReconstructOutcome::Conflict);
+        let p_type = match pr.get_ref(2) {
+            Ok(ValueRef::Text(b)) => match std::str::from_utf8(b) {
+                Ok(s) => s,
+                Err(_) => return Err(ReconstructOutcome::Conflict),
+            },
+            _ => return Err(ReconstructOutcome::Conflict),
         };
-        let p_call_id = match pr.get_ref(3) {
+        let p_call_id: Option<&str> = match pr.get_ref(3) {
             Ok(ValueRef::Null) => None,
             Ok(ValueRef::Text(b)) => {
-                Some(std::str::from_utf8(b).map_err(|_| ReconstructOutcome::Fallback("window_part_utf8"))?.to_owned())
+                Some(std::str::from_utf8(b).map_err(|_| ReconstructOutcome::Fallback("window_part_utf8"))?)
             }
             _ => return Err(ReconstructOutcome::Conflict),
         };
@@ -352,7 +357,7 @@ pub(super) fn each_part(
             }
             _ => return Err(ReconstructOutcome::Conflict),
         };
-        visit(&p_type, p_call_id.as_deref(), p_raw)?;
+        visit(p_type, p_call_id, p_raw)?;
     }
     Ok(())
 }
@@ -494,4 +499,90 @@ pub(super) fn reconstruct_row_json(
     split_parts.append(tail);
     *tail = split_parts;
     ReconstructOutcome::Ok { value: env_val, dom_used: dom_budget.saturating_sub(remaining) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{NavigationTarget, SelectedRow, USER_WINDOW_INPUT, trim_reference_budget};
+
+    fn row(seq: i64, bytes: i64) -> SelectedRow {
+        SelectedRow { id: format!("m{seq}"), kind: "user".into(), seq, bytes }
+    }
+
+    fn seqs(rows: Result<Vec<SelectedRow>, &'static str>) -> Result<Vec<i64>, &'static str> {
+        rows.map(|items| items.into_iter().map(|r| r.seq).collect())
+    }
+
+    #[test]
+    fn trim_reference_budget_keeps_priority_order_and_errors_in_place() {
+        let half = 30 * 1024 * 1024;
+        let cost = |r: &SelectedRow| r.bytes;
+        let trio = || vec![row(1, half), row(2, half), row(3, half)];
+        let msg = || String::from("m2");
+
+        assert_eq!(seqs(trim_reference_budget(vec![], &NavigationTarget::Latest, None, &cost)), Ok(vec![]));
+        assert_eq!(seqs(trim_reference_budget(vec![], &NavigationTarget::Oldest, None, &cost)), Ok(vec![]));
+        assert_eq!(seqs(trim_reference_budget(trio(), &NavigationTarget::Latest, None, &cost)), Ok(vec![2, 3]));
+        assert_eq!(seqs(trim_reference_budget(trio(), &NavigationTarget::Oldest, None, &cost)), Ok(vec![1, 2]));
+        assert_eq!(
+            seqs(trim_reference_budget(trio(), &NavigationTarget::Before { message_id: msg() }, Some(2), &cost)),
+            Ok(vec![1, 2])
+        );
+        assert_eq!(
+            seqs(trim_reference_budget(trio(), &NavigationTarget::After { message_id: msg() }, Some(2), &cost)),
+            Ok(vec![2, 3])
+        );
+        assert_eq!(
+            seqs(trim_reference_budget(trio(), &NavigationTarget::Around { message_id: msg() }, Some(2), &cost)),
+            Ok(vec![2, 3])
+        );
+        assert_eq!(
+            seqs(trim_reference_budget(trio(), &NavigationTarget::Before { message_id: msg() }, Some(99), &cost)),
+            Err("conflict")
+        );
+        assert_eq!(
+            seqs(trim_reference_budget(trio(), &NavigationTarget::After { message_id: msg() }, Some(99), &cost)),
+            Err("conflict")
+        );
+        assert_eq!(
+            seqs(trim_reference_budget(trio(), &NavigationTarget::Around { message_id: msg() }, Some(99), &cost)),
+            Err("conflict")
+        );
+        let too_big = USER_WINDOW_INPUT + 1;
+        assert_eq!(
+            seqs(trim_reference_budget(vec![row(1, too_big)], &NavigationTarget::Latest, None, &cost)),
+            Err("unsupported_storage")
+        );
+        assert_eq!(
+            seqs(trim_reference_budget(vec![row(1, too_big)], &NavigationTarget::Oldest, None, &cost)),
+            Err("unsupported_storage")
+        );
+        assert_eq!(
+            seqs(trim_reference_budget(
+                vec![row(1, USER_WINDOW_INPUT), row(2, 1)],
+                &NavigationTarget::Before { message_id: msg() },
+                Some(2),
+                &cost
+            )),
+            Err("unsupported_storage")
+        );
+        assert_eq!(
+            seqs(trim_reference_budget(
+                vec![row(2, 1), row(3, USER_WINDOW_INPUT)],
+                &NavigationTarget::After { message_id: msg() },
+                Some(2),
+                &cost
+            )),
+            Err("unsupported_storage")
+        );
+        assert_eq!(
+            seqs(trim_reference_budget(
+                vec![row(2, too_big)],
+                &NavigationTarget::Around { message_id: msg() },
+                Some(2),
+                &cost
+            )),
+            Err("unsupported_storage")
+        );
+    }
 }

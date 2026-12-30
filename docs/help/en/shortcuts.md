@@ -76,6 +76,6 @@ In a browser tab, the browser keeps some keys for itself, such as `Mod+N`, `Mod+
 
 ## Keyboard layouts and text entry {#layouts-ime}
 
-Number and bracket shortcuts follow the position of the key, so they work on AZERTY and QWERTZ keyboards. The Windows and macOS apps, Chrome and Edge show the character on each key, such as `Ctrl+&` for the first tab on French AZERTY. Elsewhere, you see the US character.
+Number and bracket shortcuts follow the position of the key, so they work on AZERTY and QWERTZ keyboards. The Windows, macOS, and Linux apps, Chrome and Edge show the character on each key, such as `Ctrl+&` for the first tab on French AZERTY. Elsewhere, you see the US character.
 
 With the conversation or nothing focused, typing goes to the message field. While you compose characters with an input method, keys type text.

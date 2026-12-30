@@ -201,7 +201,7 @@ function fixturePlacement(body,project){
     instruction=instruction.slice(0,-suffix.length)
   }
   return createHash('sha256').update(instruction).digest('hex')===
-    '3679cb3cdbc5aedc4aa45a1c28114558ba60e224cd48ccc58283e50b23a9fc9c'
+    'b441a6f64153fb73eba80b2cd05578bf08c20356d2524e1d87cdaf47bd0dd2f1'
 }
 
 export function workspacePolicy({origin,project,assets=new Set(),androidPrompt,menuPrompt,missions=false,mobilePreferences=false,pushStatus=false,browseFolder=mobilePreferences,typedFolder=false,markerFilters=false,keyboardActions=false,subsessions=false,allowOwned,smoke=false,historySearch=false}){
@@ -324,7 +324,9 @@ export function workspacePolicy({origin,project,assets=new Set(),androidPrompt,m
       if(keyboardActions&&scoped&&workspaces.size===1&&workspaces.has(scoped[1])&&method==='DELETE'&&scoped[2]==='session/ses_another/form/form-keyboard')
         return true
       if(scoped&&workspaces.has(scoped[1])&&method==='GET'){
-        // The forms refresh falls back to the workspace root when the previous worktree inventory disappears.
+        if(smoke&&(mobilePreferences||historySearch)&&scoped[2]==='location')
+          return query.size===1&&query.get('location[directory]')===project
+        // The forms refresh falls back to the workspace root when restart or revocation interrupts the inventory.
         if(smoke&&mobilePreferences&&this.restarting.has(scoped[1])&&scoped[2]==='form')
           return !query.size&&body==null
         if(missions&&/^session\/(active|ses_actor\/(permission|form))$/.test(scoped[2])&&query.size===0)return true

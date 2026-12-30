@@ -35,9 +35,11 @@ pub(super) fn inline_runtime(size: (f32, f32)) -> Runtime<State> {
             crate::settings::appearance::render_with(cx, &prefs, more, include_preview, |cx| {
                 let body = layout::action_row().child(entry(s, cx.touch_controls(), false));
                 #[cfg(not(target_arch = "wasm32"))]
-                let overlays: Vec<_> = crate::chat::authentication::dialog(s).into_iter().collect();
+                let mut overlays: Vec<_> =
+                    crate::chat::authentication::dialog(s).into_iter().collect();
                 #[cfg(target_arch = "wasm32")]
-                let overlays = Vec::new();
+                let mut overlays = Vec::new();
+                crate::shell::notifications::app_toast_layer(s, &mut overlays);
                 layout::safe_area(
                     cx,
                     layout::with_overlays(

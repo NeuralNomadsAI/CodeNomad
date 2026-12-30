@@ -121,7 +121,7 @@ fn is_valid_rule(rule: &Value) -> bool {
     if !obj.get("key").and_then(Value::as_str).is_some_and(|key| {
         let lower = key.to_lowercase();
         !key.is_empty()
-            && key.encode_utf16().count() <= 40
+            && codenomad_client::within_utf16_units(key, 40)
             && !key.chars().any(char::is_control)
             && !matches!(
                 lower.as_str(),

@@ -1,7 +1,10 @@
 use super::cache::{Entry, intersects};
 use super::parse::is_hunk;
 use super::preferences::Preferences;
-use crate::chat::{actions::Display, document::TOOL_LIMIT};
+use crate::chat::{
+    actions::Display,
+    document::{TOOL_LIMIT, exceeds_units},
+};
 use crate::{
     State,
     content::Tool,
@@ -28,7 +31,7 @@ pub(in crate::chat) fn candidate(tool: &Tool, patch: &str) -> bool {
 }
 
 pub(in crate::chat) fn structured_candidate(patch: &str) -> bool {
-    patch.encode_utf16().nth(TOOL_LIMIT).is_none() && patch.lines().any(is_hunk)
+    !exceeds_units(patch, TOOL_LIMIT) && patch.lines().any(is_hunk)
 }
 
 pub(in crate::chat) fn body(

@@ -21,6 +21,7 @@ use sha2::{Digest, Sha256};
 use std::{
     cmp::Ordering,
     collections::{HashMap, HashSet},
+    sync::LazyLock,
     time::{Duration, Instant},
 };
 
@@ -148,11 +149,11 @@ impl Reader<'_> {
         texts(&stored, &items, self.technical, &mut |source| {
             total += source.text.len();
             // The SQL projection reads a lone surrogate as three replacement characters.
-            if projected && stored.altered(&source.text) {
+            if projected && stored.altered(source.text) {
                 swelled += 6 * source.text.matches('\u{fffd}').count();
             }
             if total <= PREFILTER_BYTES {
-                present |= self.terms.mask(&source.text);
+                present |= self.terms.mask(source.text);
             }
             total <= PREFILTER_BYTES
         })?;
@@ -181,7 +182,7 @@ impl Reader<'_> {
         let mut best: Option<Best> = None;
         let (mut matched, mut phrase) = (0, false);
         texts(&stored, &items, self.technical, &mut |source| {
-            let Some(found) = self.terms.judge(&source.text, weights) else { return true };
+            let Some(found) = self.terms.judge(source.text, weights) else { return true };
             let prose = source.kind == "text";
             let prose_held = best.as_ref().is_some_and(|best| best.prose);
             if prose_held && !prose {
@@ -197,7 +198,7 @@ impl Reader<'_> {
                 .as_ref()
                 .is_none_or(|held| found.rarity > held.rarity || (found.rarity == held.rarity && own > held.score))
             {
-                let excerpt = ranked_excerpt(&source.text, found.at);
+                let excerpt = ranked_excerpt(source.text, found.at);
                 best = Some(Best {
                     prose,
                     rarity: found.rarity,
@@ -231,8 +232,17 @@ fn day(date: &str) -> Result<i64, ReadError> {
         .ok_or(ReadError::Fallback("search_date"))
 }
 
-fn text(row: &Row<'_>, at: usize) -> Result<String, ReadError> {
-    row.get(at).map_err(|_| ReadError::Fallback("search_column"))
+fn text<'r>(row: &'r Row<'_>, at: usize) -> Result<&'r str, ReadError> {
+    match row.get_ref(at).map_err(|_| ReadError::Fallback("search_column"))? {
+        ValueRef::Text(bytes) => std::str::from_utf8(bytes).map_err(|_| ReadError::Fallback("search_column")),
+        _ => Err(ReadError::Fallback("search_column")),
+    }
+}
+
+fn collator() -> Result<&'static CollatorBorrowed<'static>, ReadError> {
+    static COLLATOR: LazyLock<Option<CollatorBorrowed<'static>>> =
+        LazyLock::new(|| Collator::try_new(Default::default(), Default::default()).ok());
+    COLLATOR.as_ref().ok_or(ReadError::Fallback("search_collator"))
 }
 
 fn integer(row: &Row<'_>, at: usize) -> Result<i64, ReadError> {
@@ -329,14 +339,19 @@ impl Range {
         params_from_iter(bound)
     }
 
+    fn below_stmt<'c>(conn: &'c Connection, cancelled: &dyn Fn() -> bool) -> Result<Statement<'c>, ReadError> {
+        conn.prepare("SELECT coalesce(max(rowid),0) FROM session_message WHERE rowid <= ?")
+            .map_err(|_| failed(cancelled, "search_previous"))
+    }
+
     /// The row ID bounds of the chunk at or below `before`; `None` when no row is left. Seeking
     /// the predecessor skips deletion holes.
-    fn below(conn: &Connection, before: i64, cancelled: &dyn Fn() -> bool) -> Result<Option<(i64, i64)>, ReadError> {
-        let top: i64 = conn
-            .query_row("SELECT coalesce(max(rowid),0) FROM session_message WHERE rowid <= ?", [before], |row| {
-                row.get(0)
-            })
-            .map_err(|_| failed(cancelled, "search_previous"))?;
+    fn below(
+        stmt: &mut Statement<'_>,
+        before: i64,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<Option<(i64, i64)>, ReadError> {
+        let top: i64 = stmt.query_row([before], |row| row.get(0)).map_err(|_| failed(cancelled, "search_previous"))?;
         Ok((top != 0).then(|| ((top - CHUNK).max(0), top)))
     }
 }
@@ -375,7 +390,7 @@ struct Gathered {
 
 impl Gathered {
     /// The session of a chunk row, `None` past the session limit.
-    fn session(&mut self, row: &Row<'_>, id: &str, directory: String) -> Result<Option<usize>, ReadError> {
+    fn session(&mut self, row: &Row<'_>, id: &str, directory: &str) -> Result<Option<usize>, ReadError> {
         if let Some(at) = self.by_id.get(id) {
             return Ok(Some(*at));
         }
@@ -384,18 +399,27 @@ impl Gathered {
         }
         let title = match row.get_ref(5).map_err(|_| ReadError::Fallback("search_column"))? {
             ValueRef::Null => String::new(),
-            _ => slice_utf16(&text(row, 5)?, 0, 4096),
+            ValueRef::Text(bytes) => {
+                slice_utf16(std::str::from_utf8(bytes).map_err(|_| ReadError::Fallback("search_column"))?, 0, 4096)
+            }
+            _ => return Err(ReadError::Fallback("search_column")),
         };
         let at = self.sessions.len();
         self.by_id.insert(id.to_owned(), at);
-        self.sessions.push(Session { id: id.to_owned(), directory, title, owned: true, ..Session::default() });
+        self.sessions.push(Session {
+            id: id.to_owned(),
+            directory: directory.to_owned(),
+            title,
+            owned: true,
+            ..Session::default()
+        });
         Ok(Some(at))
     }
 
     /// Counts one chunk row; false when the session or directory limit refuses it.
     fn add(&mut self, row: &Row<'_>, reader: &mut Reader<'_>, ownership: &mut Ownership) -> Result<bool, ReadError> {
         let directory = text(row, 4)?;
-        let verdict = ownership.of(&directory, false)?;
+        let verdict = ownership.of(directory, false)?;
         if verdict == Verdict::Limit {
             self.caps.add("session_limit");
             return Ok(false);
@@ -405,14 +429,14 @@ impl Gathered {
             return Ok(true);
         }
         let (position, id, session) = (integer(row, 0)?, text(row, 1)?, text(row, 2)?);
-        let Some(at) = self.session(row, &session, directory)? else {
+        let Some(at) = self.session(row, session, directory)? else {
             self.caps.add("session_limit");
             return Ok(false);
         };
         self.scanned += 1;
         self.sessions[at].scanned += 1;
         let mask = match data(row, 8)? {
-            Some(data) => reader.mask(&session, &text(row, 6)?, &id, data, integer(row, 7)?)?,
+            Some(data) => reader.mask(session, text(row, 6)?, id, data, integer(row, 7)?)?,
             None => Mask::Unsupported,
         };
         // The outer `None`: not a candidate; the inner one: unknown text.
@@ -430,7 +454,14 @@ impl Gathered {
         if let Some(mask) = found {
             self.sessions[at].candidates += 1;
             let created = integer(row, 3)?;
-            self.candidates.push(Candidate { position, message: id, session: at, created, mask, score: 0.0 });
+            self.candidates.push(Candidate {
+                position,
+                message: id.to_owned(),
+                session: at,
+                created,
+                mask,
+                score: 0.0,
+            });
         }
         Ok(true)
     }
@@ -461,6 +492,7 @@ impl Gathered {
             range.bytes, range.data
         );
         let mut chunk = conn.prepare(&range.chunk(&columns)).map_err(|_| failed(cancelled, "search_prepare"))?;
+        let mut below = Range::below_stmt(conn, cancelled)?;
         while before > 0 {
             if cancelled() {
                 return Err(ReadError::Cancelled);
@@ -469,7 +501,7 @@ impl Gathered {
                 self.caps.add("scan_time");
                 break;
             }
-            let Some((low, top)) = Range::below(conn, before, cancelled)? else { break };
+            let Some((low, top)) = Range::below(&mut below, before, cancelled)? else { break };
             let mut rows = chunk
                 .query(range.bound([Sql::from(low), Sql::from(top)]))
                 .map_err(|_| failed(cancelled, "search_query"))?;
@@ -559,7 +591,7 @@ impl Gathered {
             }
             let role = text(row, 0)?;
             let best = match data(row, 3)? {
-                Some(data) => reader.judge(&session.id, &role, &candidate.message, data, weights)?,
+                Some(data) => reader.judge(&session.id, role, &candidate.message, data, weights)?,
                 None => Err(()),
             };
             match best {
@@ -570,7 +602,7 @@ impl Gathered {
                         created: integer(row, 1)?,
                         unknown: candidate.mask.is_none(),
                         message: candidate.message,
-                        role,
+                        role: role.to_owned(),
                         best,
                     });
                 }
@@ -583,10 +615,9 @@ impl Gathered {
 
     /// The best hit of each owned session comes before any session's second one.
     fn hits(&self, mut judged: Vec<Judged>, limit: usize) -> Result<Vec<Value>, ReadError> {
-        let collator = Collator::try_new(Default::default(), Default::default())
-            .map_err(|_| ReadError::Fallback("search_collator"))?;
+        let collator = collator()?;
         judged.retain(|entry| self.sessions[entry.session].owned);
-        judged.sort_by(|a, b| compare(&collator, a, b));
+        judged.sort_by(|a, b| compare(collator, a, b));
         let mut seen = HashSet::new();
         let (first, rest): (Vec<_>, Vec<_>) = judged.into_iter().partition(|entry| seen.insert(entry.session));
         Ok(first
@@ -612,6 +643,7 @@ fn older_remains(
 ) -> Result<bool, ReadError> {
     let (conn, cancelled) = (reader.conn, reader.cancelled);
     let mut older = conn.prepare(&range.chunk("s.directory")).map_err(|_| failed(cancelled, "search_prepare"))?;
+    let mut below = Range::below_stmt(conn, cancelled)?;
     while peek > 0 {
         if cancelled() {
             return Err(ReadError::Cancelled);
@@ -620,7 +652,7 @@ fn older_remains(
         if started.elapsed() >= SCAN_TIME {
             return Ok(true);
         }
-        let Some((low, top)) = Range::below(conn, peek, cancelled)? else { break };
+        let Some((low, top)) = Range::below(&mut below, peek, cancelled)? else { break };
         let mut rows = older
             .query(range.bound([Sql::from(low), Sql::from(top)]))
             .map_err(|_| failed(cancelled, "search_query"))?;
@@ -628,7 +660,7 @@ fn older_remains(
             if cancelled() {
                 return Err(ReadError::Cancelled);
             }
-            if matches!(ownership.of(&text(row, 0)?, false)?, Verdict::Owned | Verdict::Limit) {
+            if matches!(ownership.of(text(row, 0)?, false)?, Verdict::Owned | Verdict::Limit) {
                 return Ok(true);
             }
         }
@@ -656,6 +688,18 @@ pub(super) fn read(
     request: &Request,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<Value, ReadError> {
+    let built = Terms::new(&request.query, request.technical);
+    read_with_terms(conn, split, scope, request, &built, cancelled)
+}
+
+pub(super) fn read_with_terms(
+    conn: &Connection,
+    split: bool,
+    scope: &Scope,
+    request: &Request,
+    built_terms: &Option<Option<Terms>>,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<Value, ReadError> {
     let started = Instant::now();
     let binding = cursor::digest(&json!([
         scope.directory,
@@ -668,7 +712,7 @@ pub(super) fn read(
     ]));
     let continued = continuation(&binding, request.token.as_deref())?;
     let examined = continued.as_ref().map_or(0, |held| held.examined);
-    let Some(terms) = Terms::new(&request.query, request.technical).ok_or(ReadError::Fallback("search_terms"))? else {
+    let Some(terms) = built_terms.as_ref().ok_or(ReadError::Fallback("search_terms"))?.as_ref() else {
         return Ok(page(&[], &[], &[], Vec::new(), examined, None));
     };
     let mut ownership = Ownership::new(&scope.directory)?;
@@ -677,12 +721,17 @@ pub(super) fn read(
         return Ok(json!({"status": "restart_required"}));
     };
     let mut reader =
-        Reader { conn, parts: parts_statement(conn, split)?, terms: &terms, technical: request.technical, cancelled };
+        Reader { conn, parts: parts_statement(conn, split)?, terms, technical: request.technical, cancelled };
 
     let mut gathered = Gathered::default();
     let from = continued.as_ref().map_or(through, |held| held.before);
-    let before = gathered.scan(&range, &mut reader, &mut ownership, from, started)?;
-    let has_older = older_remains(&range, &reader, &mut ownership, before, started)?;
+    let (before, has_older) = if scope.has_messages(conn, cancelled)? {
+        let before = gathered.scan(&range, &mut reader, &mut ownership, from, started)?;
+        let has_older = older_remains(&range, &reader, &mut ownership, before, started)?;
+        (before, has_older)
+    } else {
+        (0, false)
+    };
 
     // Ownership reads are not counted against the judge's time.
     let validating = Instant::now();
@@ -739,3 +788,6 @@ fn page(
         "caps": caps, "exclusions": excluded, "hits": hits, "sessions": listed,
         "examinedBefore": examined, "cursor": cursor})
 }
+
+#[cfg(test)]
+mod tests;

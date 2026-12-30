@@ -9,6 +9,13 @@ pub(crate) enum Bookmark {
 }
 
 impl Bookmark {
+    pub(crate) fn depth(&self) -> Option<(&str, f32)> {
+        match self {
+            Self::Message { id, offset } if *offset < 0.0 => Some((id, -offset)),
+            _ => None,
+        }
+    }
+
     /// The same place on screen: a view within a pixel of it has not moved.
     pub(crate) fn near(&self, other: &Self) -> bool {
         match (self, other) {
