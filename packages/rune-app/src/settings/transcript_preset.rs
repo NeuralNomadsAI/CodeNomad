@@ -457,9 +457,9 @@ pub(crate) fn timeline_mask(filters: &Value) -> u32 {
     if !filters.is_object() {
         return TIMELINE_ALL_VISIBLE_MASK;
     }
-    timeline_keys().enumerate().fold(0u32, |mask, (idx, key)| {
+    timeline_keys().fold(0u32, |mask, key| {
         if timeline_visible_in(filters, key) {
-            mask | (1 << idx)
+            mask | timeline_key_bit(key)
         } else {
             mask
         }

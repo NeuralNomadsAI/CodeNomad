@@ -40,11 +40,11 @@ impl Rail {
 }
 
 pub(crate) fn sync_rail_filters(s: &mut State, tx: &mut rune::Tx) -> bool {
+    let mask = crate::settings::timeline_mask(s);
+    let changed = owner(s).sync_rail(mask);
     if !demanded(s) {
         return false;
     }
-    let mask = crate::settings::timeline_mask(s);
-    let changed = owner(s).sync_rail(mask);
     if changed {
         tx.wake_after(std::time::Duration::ZERO);
         (s.wake)();
@@ -465,6 +465,7 @@ mod tests {
                         req.body,
                         json!({ "settings": { "timelineVisibility": { "thinking": false } } })
                     );
+                    while wake_rx.try_recv().is_ok() {}
                     req.reply(
                         200,
                         json!({
@@ -502,6 +503,69 @@ mod tests {
         assert_eq!(rt.state.revision, rev_before);
         assert_eq!(rt.state.transcript_display.timeline.rail_len(), 1);
         assert!(settled_wake);
+    }
+
+    #[test]
+    fn sync_rail_filters_updates_hidden_rail_without_waking() {
+        use rune::{Cx, El, Env, Runtime};
+        use std::sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        };
+
+        fn view(_: &State, _: &mut Cx<State>) -> El {
+            rune::el()
+        }
+
+        let mut s = crate::init();
+        let woke = Arc::new(AtomicBool::new(false));
+        let woke_flag = woke.clone();
+        s.wake = Arc::new(move || woke_flag.store(true, Ordering::SeqCst));
+        s.phase = crate::Phase::Ready;
+        crate::settings::fixture_transcript(
+            &mut s,
+            json!({
+                "showMessageTimeline": false,
+                "showThinkingBlocks": true,
+                "timelineVisibility": { "thinking": true }
+            }),
+        );
+        let t = owner(&mut s);
+        t.width = 800.0;
+        t.markers = vec![
+            marker("u1", MarkerKind::User, 0, None, false),
+            marker("a1", MarkerKind::Reasoning, 0, None, false),
+        ];
+        t.version = 1;
+        t.sync_rail(TIMELINE_ALL_VISIBLE_MASK);
+        assert_eq!(t.rail_len(), 2);
+
+        let mut rt = Runtime::new(s, view, (800.0, 600.0), Env::new(false, 1.0));
+        rt.update(|s, tx| {
+            assert!(!demanded(s));
+            crate::settings::fixture_transcript(
+                s,
+                json!({
+                    "showMessageTimeline": false,
+                    "showThinkingBlocks": true,
+                    "timelineVisibility": { "thinking": false }
+                }),
+            );
+            assert!(!sync_rail_filters(s, tx));
+        });
+        assert_eq!(rt.state.transcript_display.timeline.rail_len(), 1);
+        assert!(!woke.load(Ordering::SeqCst));
+
+        crate::settings::fixture_transcript(
+            &mut rt.state,
+            json!({
+                "showMessageTimeline": true,
+                "showThinkingBlocks": true,
+                "timelineVisibility": { "thinking": false }
+            }),
+        );
+        assert!(demanded(&rt.state));
+        assert_eq!(rt.state.transcript_display.timeline.rail_len(), 1);
     }
 
     #[test]

@@ -27,7 +27,7 @@ La **Chronologie des messages** montre la conversation entière. Survolez un rep
 - Les messages utilisateur, les réponses de l’assistant, la compaction et les demandes en attente restent toujours sur la chronologie.
 - Un groupe d’outils replié a un seul repère si au moins un de ses outils est activé dans la chronologie.
 - Les préréglages nommés activent tous les repères ; en modifier un passe à **Personnalisé**, qui enregistre et restaure vos choix de chronologie.
-- Quand le repère du bloc courant est filtré, le surbrillage se reporte sur un repère visible du même message, ou sur le repère visible précédent.
+- Quand le repère du bloc courant est filtré, la mise en surbrillance se reporte sur un repère visible du même message, ou sur le repère visible précédent.
 - La chronologie est masquée quand la conversation est trop étroite.
 - Pour mettre les flèches sous la chronologie, utilisez **Placer les flèches premier/dernier message sous la chronologie** dans **Paramètres → Général**.
 

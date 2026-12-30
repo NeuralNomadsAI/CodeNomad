@@ -625,8 +625,8 @@ fn post_preset_timeline_edit_confirmed_on_read_is_replayed_after_preset_retry() 
         })
         .await;
 
-        // 2. Post-preset Choice::Timeline fails (503), then fallback Read confirms read=false
-        //    while Choice::TranscriptPreset remains failed.
+        // 2. Post-preset Choice::Timeline fails (503) and stays failed after fallback Read
+        //    while Choice::TranscriptPreset also remains failed.
         prefs.set_timeline_visibility_batch([("read", false)]);
         let failed_timeline = poll_next_request(&mut prefs, &listener).await;
         assert_eq!(
@@ -640,18 +640,18 @@ fn post_preset_timeline_edit_confirmed_on_read_is_replayed_after_preset_retry() 
             "GET /api/storage/config/ui?authoritative=1 HTTP/1.1"
         );
         timeline_readback
-            .reply(
-                200,
-                json!({"settings":{"locale":"en","timelineVisibility":{"read":false}}}),
-            )
+            .reply(200, json!({"settings":{"locale":"en"}}))
             .await;
         wait_until(|| {
             prefs.poll();
-            !prefs.timeline_visible("read", false) && prefs.transcript_error().is_some()
+            !prefs.config.refreshing()
+                && prefs.timeline_visible("read", false)
+                && prefs.transcript_error().is_some()
         })
         .await;
 
-        // 3. Retrying the failed preset replays Choice::Timeline("read")=false from post_preset_rows.
+        // 3. Retry Read confirms Choice::Timeline("read")=false via Operation::Read while
+        //    Choice::TranscriptPreset remains failed; retrying the preset must replay it.
         prefs.retry_transcript();
         let retry_get = poll_next_request(&mut prefs, &listener).await;
         assert_eq!(
