@@ -139,8 +139,21 @@ impl Panel {
         self.notification_permission.invalidate();
     }
 
-    pub(super) fn push_handles_direct(&self) -> bool {
-        self.push.handles_direct()
+    pub(super) fn push_direct_status(&self, backend: &crate::backend::Backend) -> Option<bool> {
+        self.push.direct_push_status(backend)
+    }
+
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    pub(super) fn set_push_direct_probe_for_test(
+        &mut self,
+        bound: Option<crate::backend::Backend>,
+        status: Option<codenomad_client::push::PushStatus>,
+        browser_subscribed: bool,
+        dirty: bool,
+        error: Option<&'static str>,
+    ) {
+        self.push
+            .set_test_direct_probe(bound, status, browser_subscribed, dirty, error);
     }
 
     #[cfg(any(target_arch = "wasm32", test))]

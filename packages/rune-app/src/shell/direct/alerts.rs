@@ -64,8 +64,12 @@ enum Step {
     Gone,
 }
 
-fn trim(url: &str) -> &str {
-    url.trim_end_matches('/')
+fn normalize_url(raw: &str) -> String {
+    let trimmed = raw.trim();
+    match url::Url::parse(trimmed) {
+        Ok(parsed) => parsed.as_str().trim_end_matches('/').to_owned(),
+        Err(_) => trimmed.trim_end_matches('/').to_owned(),
+    }
 }
 
 fn server_of(s: &State, backend: &Backend) -> Server {
@@ -80,7 +84,7 @@ fn server_of(s: &State, backend: &Backend) -> Server {
         .and_then(|l| l.saved_server.as_ref());
     Server {
         id: backend.client.server_identity().map(str::to_owned),
-        url: trim(saved.map_or(&backend.base, |saved| &saved.profile.base_url)).to_owned(),
+        url: normalize_url(saved.map_or(&backend.base, |saved| &saved.profile.base_url)),
         profile: saved.map(|saved| saved.profile.id.clone()),
     }
 }
@@ -145,13 +149,13 @@ pub(super) fn reconcile(s: &mut State) {
         .unwrap_or_default();
     let locale = settings::app_locale(s);
     s.shell.direct.alerts.pending_reconcile =
-        strings::with_locale(locale, || alerts.update(s, &server, &key));
+        strings::with_locale(locale, || alerts.update(s, &bound, &server, &key));
     s.shell.direct.alerts.servers.insert(key, alerts);
 }
 
 impl ServerAlerts {
     /// Returns whether a message still waits for the settings.
-    fn update(&mut self, s: &mut State, server: &Server, key: &str) -> bool {
+    fn update(&mut self, s: &mut State, bound: &Backend, server: &Server, key: &str) -> bool {
         let direct = &s.shell.direct;
         let listed = direct.alerts.listed == Some(direct.generation);
         if !self.seeded {
@@ -171,7 +175,7 @@ impl ServerAlerts {
                 s.notifications.main_window_focused()
             };
         let route = settings::direct_notification_route(s);
-        let pushed = settings::web_push_handles_direct(s);
+        let pushed = settings::web_push_direct_status(s, bound);
         let mut pending = false;
         for thread in &direct.threads {
             let last = thread.last_message.as_ref();
@@ -200,8 +204,16 @@ impl ServerAlerts {
                 }
                 ConfirmedRoute::Unavailable => continue,
             };
+            if !route.system || focused && !allow_focused {
+                self.seen.insert(thread.id.clone(), message.id.clone());
+                continue;
+            }
+            let Some(pushed) = pushed else {
+                pending = true;
+                continue;
+            };
             self.seen.insert(thread.id.clone(), message.id.clone());
-            if !route.system || focused && !allow_focused || pushed {
+            if pushed {
                 continue;
             }
             let tap = DirectTap {
@@ -294,7 +306,7 @@ fn step(s: &mut State, route: &PendingRoute, current: Option<&Backend>, tx: &mut
     let here = server_of(s, backend);
     let reached = match (&tap.server_id, &tap.server_url) {
         (Some(id), _) => here.id.as_ref() == Some(id),
-        (None, Some(url)) => trim(url) == here.url,
+        (None, Some(url)) => normalize_url(url) == here.url,
         (None, None) => true,
     };
     if reached {
@@ -320,8 +332,11 @@ fn step(s: &mut State, route: &PendingRoute, current: Option<&Backend>, tx: &mut
             Some(id) => saved_server::host_server_id(l) == Some(id.as_str()),
             None => {
                 tap.is_home
-                    || saved_server::host(l)
-                        .is_some_and(|host| tap.server_url.as_deref() == Some(trim(&host.base)))
+                    || saved_server::host(l).is_some_and(|host| {
+                        tap.server_url
+                            .as_deref()
+                            .is_some_and(|url| normalize_url(url) == normalize_url(&host.base))
+                    })
             }
         };
     if home {
@@ -341,9 +356,10 @@ fn step(s: &mut State, route: &PendingRoute, current: Option<&Backend>, tx: &mut
         .iter()
         .position(|p| tap.profile_id.as_ref() == Some(&p.id))
         .or_else(|| {
+            let target = tap.server_url.as_deref().map(normalize_url)?;
             profiles
                 .iter()
-                .position(|p| tap.server_url.as_deref() == Some(trim(&p.base_url)))
+                .position(|p| normalize_url(&p.base_url) == target)
         });
     let Some(profile) = found.map(|index| profiles.swap_remove(index)) else {
         // A forgotten server, once the saved ones are known.

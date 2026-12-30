@@ -12,6 +12,7 @@ use crate::{
 };
 use codenomad_client::{
     direct::{DirectThreadSummary, MessageKind, Sender},
+    push::{PushPreferences, PushStatus},
     settings::servers::RemoteServerProfile,
 };
 use rune::Tx;
@@ -246,4 +247,95 @@ fn a_tap_for_the_home_server_leaves_the_saved_one() {
     assert!(!s.shell.direct.opened);
     assert!(follow_taps(&mut s, Some(&home.backend)));
     assert!(opened(&s));
+}
+
+#[test]
+fn a_message_waits_for_initial_web_push_status_before_alerting() {
+    let backend = local();
+    let mut s = state_for(backend.clone());
+    listed(&mut s, vec![thread("dth_a", 0, "m1")]);
+    settings::set_web_push_direct_probe_for_test(
+        &mut s,
+        Some(backend.clone()),
+        None,
+        false,
+        true,
+        None,
+    );
+    listed(&mut s, vec![thread("dth_a", 1, "m2")]);
+    reconcile(&mut s);
+    assert_eq!(alerts(&s), 0);
+    assert!(s.shell.direct.alerts.pending_reconcile);
+
+    let subscribed = PushStatus {
+        enabled: true,
+        vapid_public_key: "BTest".into(),
+        subscribed: true,
+        preferences: PushPreferences::default(),
+    };
+    settings::set_web_push_direct_probe_for_test(
+        &mut s,
+        Some(backend.clone()),
+        Some(subscribed),
+        true,
+        false,
+        None,
+    );
+    follow(&mut s, false);
+    assert_eq!(alerts(&s), 0);
+    assert!(!s.shell.direct.alerts.pending_reconcile);
+
+    settings::set_web_push_direct_probe_for_test(
+        &mut s,
+        Some(backend.clone()),
+        None,
+        false,
+        true,
+        None,
+    );
+    listed(&mut s, vec![thread("dth_a", 2, "m3")]);
+    assert_eq!(alerts(&s), 0);
+    assert!(s.shell.direct.alerts.pending_reconcile);
+
+    settings::set_web_push_direct_probe_for_test(
+        &mut s,
+        Some(backend),
+        None,
+        false,
+        false,
+        Some("settings.notifications.push.error"),
+    );
+    follow(&mut s, false);
+    assert_eq!(alerts(&s), 1);
+    assert!(!s.shell.direct.alerts.pending_reconcile);
+}
+
+#[test]
+fn an_unattested_tap_matches_urls_ignoring_case_and_default_port() {
+    let studio = Backend::unauthenticated("https://studio.test").unwrap();
+    let mut s = state_for(studio.clone());
+    s.workspace = None;
+    s.notifications.tap_direct(DirectTap {
+        thread_id: "dth_a".into(),
+        server_id: None,
+        server_url: Some("HTTPS://Studio.Test:443/".into()),
+        profile_id: None,
+        is_home: true,
+    });
+    assert!(follow_taps(&mut s, Some(&studio)));
+    assert!(opened(&s));
+
+    let home = Http::attested("home", &[]);
+    let mut s = two_servers(&home);
+    s.notifications.tap_direct(DirectTap {
+        thread_id: "dth_a".into(),
+        server_id: None,
+        server_url: Some("HTTPS://Studio.Test:443/".into()),
+        profile_id: None,
+        is_home: false,
+    });
+    assert!(follow_taps(&mut s, Some(&home.backend)));
+    let l = s.screen.launcher().unwrap();
+    assert_eq!(l.saved_server.as_ref().unwrap().profile.id, "studio");
+    assert!(s.shell.direct.alerts.pending_route.is_some());
 }

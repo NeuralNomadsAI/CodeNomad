@@ -109,12 +109,51 @@ impl WebPushState {
         self.action_rx = Some((self.generation, rx));
     }
 
-    /// The server pushes Direct alerts to this browser.
-    pub(super) fn handles_direct(&self) -> bool {
-        (cfg!(not(target_arch = "wasm32")) || self.browser_subscribed)
-            && self.status.as_ref().is_some_and(|status| {
-                status.enabled && status.subscribed && status.preferences.direct_messages
-            })
+    /// Whether the server already pushes Direct alerts to this browser.
+    /// Returns `None` while the browser's initial Web Push status is still loading.
+    pub(super) fn direct_push_status(&self, backend: &Backend) -> Option<bool> {
+        if self.capability() != Some(PushCapability::Supported) {
+            return Some(false);
+        }
+        if self
+            .bound
+            .as_ref()
+            .is_none_or(|bound| !bound.client.same_connection(&backend.client))
+        {
+            return None;
+        }
+        if let Some(status) = self.status.as_ref() {
+            return Some(
+                self.browser_subscribed
+                    && status.enabled
+                    && status.subscribed
+                    && status.preferences.direct_messages,
+            );
+        }
+        if self.error.is_some() {
+            return Some(false);
+        }
+        if self.status_rx.is_some() || self.action_rx.is_some() || self.dirty {
+            return None;
+        }
+        Some(false)
+    }
+
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    pub(super) fn set_test_direct_probe(
+        &mut self,
+        bound: Option<Backend>,
+        status: Option<PushStatus>,
+        browser_subscribed: bool,
+        dirty: bool,
+        error: Option<&'static str>,
+    ) {
+        self.test_capability = Some(PushCapability::Supported);
+        self.bound = bound;
+        self.status = status;
+        self.browser_subscribed = browser_subscribed;
+        self.dirty = dirty;
+        self.error = error;
     }
 
     pub(super) fn mark_dirty(&mut self) {

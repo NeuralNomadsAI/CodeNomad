@@ -204,15 +204,39 @@ pub(crate) fn invalidate_mobile_notification_permission(s: &mut State) {
     s.settings.web.invalidate_mobile_notification_permission();
 }
 
-/// Web Push already alerts this browser about Direct messages.
-pub(crate) fn web_push_handles_direct(s: &State) -> bool {
+/// Whether Web Push already alerts this browser about Direct messages.
+/// Returns `None` while the browser's initial Web Push status is still loading.
+pub(crate) fn web_push_direct_status(s: &State, backend: &crate::backend::Backend) -> Option<bool> {
     #[cfg(any(target_arch = "wasm32", mobile, test))]
-    return s.settings.web.push_handles_direct();
+    {
+        if s.screen
+            .launcher()
+            .and_then(|l| l.host())
+            .is_some_and(|host| !host.client.same_connection(&backend.client))
+        {
+            return Some(false);
+        }
+        s.settings.web.push_direct_status(backend)
+    }
     #[cfg(not(any(target_arch = "wasm32", mobile, test)))]
     {
-        let _ = s;
-        false
+        let _ = (s, backend);
+        Some(false)
     }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub(crate) fn set_web_push_direct_probe_for_test(
+    s: &mut State,
+    bound: Option<crate::backend::Backend>,
+    status: Option<codenomad_client::push::PushStatus>,
+    browser_subscribed: bool,
+    dirty: bool,
+    error: Option<&'static str>,
+) {
+    s.settings
+        .web
+        .set_push_direct_probe_for_test(bound, status, browser_subscribed, dirty, error);
 }
 
 #[cfg(any(target_arch = "wasm32", mobile, test))]
