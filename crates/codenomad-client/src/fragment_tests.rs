@@ -732,3 +732,63 @@ fn merge_page_with_empty_live_still_validates_page_invariants() {
     content::merge_page(&[], &mut valid_page).unwrap();
     assert_eq!(valid_page[0].body, "ok");
 }
+
+#[test]
+fn lazy_merge_probe_text_body_and_tool_output_match_empty_parts() {
+    let incomplete = |id: &str| -> history::Row {
+        let mut msg = row(json!([{"type": "text", "text": "x"}]));
+        msg.id = id.into();
+        msg.completed = false;
+        msg.into()
+    };
+    let live = vec![incomplete("target")];
+    let page = vec![
+        incomplete("m0"),
+        incomplete("m1"),
+        incomplete("m2"),
+        incomplete("m3"),
+        incomplete("m4"),
+        incomplete("target"),
+    ];
+    assert!(content::merge_page_needed(&live, &page));
+    assert!(!content::merge_page_needed(&live, &page[..5]));
+
+    let text_part = |t: &str| {
+        content::Part::Text(content::Text::new(
+            None,
+            t.into(),
+            content::TextProvenance::Closed,
+        ))
+    };
+    assert_eq!(content::text_body(&[]), "");
+    assert_eq!(content::text_body(&[text_part("")]), "");
+    assert_eq!(
+        content::text_body(&[text_part("a"), text_part(""), text_part("b")]),
+        "a\n\nb"
+    );
+
+    let parts = content::decode(&json!({
+        "type": "assistant",
+        "id": "m_tool",
+        "content": [{
+            "type": "tool",
+            "id": "call_1",
+            "name": "bash",
+            "state": {
+                "status": "completed",
+                "content": [
+                    {"type": "text", "text": "first"},
+                    {"type": "other", "text": "ignored"},
+                    {"type": "text", "text": ""},
+                    {"type": "text", "text": "last"}
+                ]
+            }
+        }]
+    }))
+    .unwrap();
+    let [content::Part::Tool(tool)] = parts.as_slice() else {
+        panic!("expected tool")
+    };
+    assert_eq!(tool.output, "first\n\nlast");
+    assert_eq!(content::tool_text_bytes(&parts), "first\n\nlast".len());
+}

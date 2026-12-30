@@ -8,16 +8,31 @@ pub fn merge_page_needed(live: &[crate::history::Row], page: &[crate::history::R
     if live.is_empty() || page.is_empty() {
         return false;
     }
-    let live_ids: std::collections::HashSet<&str> = live.iter().map(|r| r.id.as_str()).collect();
-    page.iter().any(|row| {
-        row.role == "assistant"
-            && live_ids.contains(row.id.as_str())
-            && (!row.completed
-                || row
+    let mut live_ids: Option<std::collections::HashSet<&str>> = None;
+    let mut probes = 0usize;
+    for row in page {
+        if row.role != "assistant"
+            || (row.completed
+                && !row
                     .parts
                     .iter()
                     .any(|p| matches!(p, Part::Tool(t) if t.is_active())))
-    })
+        {
+            continue;
+        }
+        if probes < 4 {
+            probes += 1;
+            if live.iter().rev().any(|r| r.id == row.id) {
+                return true;
+            }
+        } else {
+            let ids = live_ids.get_or_insert_with(|| live.iter().map(|r| r.id.as_str()).collect());
+            if ids.contains(row.id.as_str()) {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 /// Reconciles `rows` against `live` only when an overlapping active assistant row exists,
@@ -167,25 +182,39 @@ pub fn merge_page(live: &[crate::history::Row], page: &mut [crate::history::Row]
     crate::history::check(page)
 }
 
-fn part_keys(parts: &[Part]) -> Vec<String> {
+#[derive(Clone, PartialEq, Eq)]
+enum PartKey {
+    Text(usize),
+    Tool(String),
+    Reasoning(usize),
+    SubagentReport(String),
+    System,
+    Shell,
+    Skill(String),
+    File(String),
+    PriorUsage,
+    TooLarge,
+}
+
+fn part_keys(parts: &[Part]) -> Vec<PartKey> {
     let mut ordinal = 0;
     parts
         .iter()
         .map(|p| match p {
             Part::Text(_) => {
-                let key = format!("text:{ordinal}");
+                let key = PartKey::Text(ordinal);
                 ordinal += 1;
                 key
             }
-            Part::Tool(t) => format!("tool:{}", t.id),
-            Part::Reasoning(part) => format!("reasoning:{}", part.ordinal),
-            Part::SubagentReport(report) => format!("report:{}", report.child),
-            Part::System(_) => "system".into(),
-            Part::Shell(_) => "shell".into(),
-            Part::Skill(s) => format!("skill:{}", s.id),
-            Part::File(f) => format!("file:{}", f.id),
-            Part::PriorUsage(_) => "prior_usage".into(),
-            Part::TooLarge => "too_large".into(),
+            Part::Tool(t) => PartKey::Tool(t.id.clone()),
+            Part::Reasoning(part) => PartKey::Reasoning(part.ordinal),
+            Part::SubagentReport(report) => PartKey::SubagentReport(report.child.clone()),
+            Part::System(_) => PartKey::System,
+            Part::Shell(_) => PartKey::Shell,
+            Part::Skill(s) => PartKey::Skill(s.id.clone()),
+            Part::File(f) => PartKey::File(f.id.clone()),
+            Part::PriorUsage(_) => PartKey::PriorUsage,
+            Part::TooLarge => PartKey::TooLarge,
         })
         .collect()
 }
