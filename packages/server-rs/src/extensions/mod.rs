@@ -28,23 +28,52 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
-use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sha2::{Digest, Sha256};
-use std::{
-    io::{Cursor, Read},
-    sync::LazyLock,
-};
+use std::io::{Cursor, Read};
 
 const ZIP_LIMIT: usize = 2 * 1024 * 1024;
 const STORE_LIMIT: usize = 16 * 1024 * 1024;
 const STORE_LOCK: &str = "panel-extensions.lock";
 const REQUEST_LIMIT: usize = ZIP_LIMIT.div_ceil(3) * 4 + 4096;
-static ID: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[a-z][a-z0-9-]{1,39}\.[a-z][a-z0-9-]{1,39}$").unwrap());
-static VERSION: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^[0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,5}(?:-[a-zA-Z0-9.-]{1,40})?$").unwrap());
-static PATH: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/?$").unwrap());
+
+fn valid_id_segment(segment: &str) -> bool {
+    let bytes = segment.as_bytes();
+    (2..=40).contains(&bytes.len())
+        && bytes[0].is_ascii_lowercase()
+        && bytes[1..].iter().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'-')
+}
+
+fn valid_id(value: &str) -> bool {
+    value.split_once('.').is_some_and(|(left, right)| valid_id_segment(left) && valid_id_segment(right))
+}
+
+fn valid_version(value: &str) -> bool {
+    let (core, pre) = match value.split_once('-') {
+        Some((core, pre)) => (core, Some(pre)),
+        None => (value, None),
+    };
+    let is_part = |part: &str| (1..=5).contains(&part.len()) && part.bytes().all(|b| b.is_ascii_digit());
+    let mut parts = core.split('.');
+    let valid_core = matches!(
+        (parts.next(), parts.next(), parts.next(), parts.next()),
+        (Some(major), Some(minor), Some(patch), None) if is_part(major) && is_part(minor) && is_part(patch)
+    );
+    valid_core
+        && pre.is_none_or(|p| {
+            (1..=40).contains(&p.len()) && p.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-'))
+        })
+}
+
+fn valid_repo_path(path: &str) -> bool {
+    let Some(rest) = path.strip_prefix('/') else { return false };
+    let rest = rest.strip_suffix('/').unwrap_or(rest);
+    let is_part = |part: &str| {
+        !part.is_empty() && part.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-'))
+    };
+    rest.split_once('/').is_some_and(|(owner, repo)| is_part(owner) && is_part(repo))
+}
 
 #[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -93,9 +122,9 @@ fn valid_manifest(m: &Manifest) -> bool {
 }
 /// A manifest's identity and metadata, whatever its API and permissions.
 fn valid_fields(m: &Manifest) -> bool {
-    let sized = |s: &str, n| !s.is_empty() && s.encode_utf16().count() <= n;
-    ID.is_match(&m.id)
-        && VERSION.is_match(&m.version)
+    let sized = |s: &str, n| !s.is_empty() && (s.len() <= n || s.encode_utf16().count() <= n);
+    valid_id(&m.id)
+        && valid_version(&m.version)
         && sized(&m.name, 80)
         && sized(&m.author, 120)
         && sized(&m.license, 80)
@@ -107,7 +136,7 @@ fn valid_fields(m: &Manifest) -> bool {
                 && url.password().is_none()
                 && url.query().is_none()
                 && url.fragment().is_none()
-                && PATH.is_match(url.path())
+                && valid_repo_path(url.path())
         })
 }
 fn archive(value: String) -> Result<Record, Failure> {
@@ -363,7 +392,7 @@ pub async fn change(
     }
     response(
         async {
-            if !ID.is_match(&id) || req.uri().query().is_some() {
+            if !valid_id(&id) || req.uri().query().is_some() {
                 return Err(INVALID);
             }
             let (selected, enabled) = if req.method() == Method::PATCH {
@@ -410,7 +439,7 @@ pub async fn panel(
 ) -> Response {
     response((|| {
         let Query(p) = query.map_err(|_| INVALID)?;
-        if !ID.is_match(&id)
+        if !valid_id(&id)
             || !digest(&p.digest)
             || p.instance_id.is_empty()
             || p.instance_id.encode_utf16().count() > 256
@@ -637,5 +666,33 @@ mod tests {
 
         task.abort();
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn manifest_id_version_and_repo_path_match_reference_boundaries() {
+        let s40 = "a".repeat(40);
+        let s41 = "a".repeat(41);
+        let id_max = format!("{s40}.{s40}");
+        let id_over = format!("{s41}.cd");
+        for valid in ["ab.cd", "a1-b.c2-d", id_max.as_str()] {
+            assert!(valid_id(valid), "id {valid:?} should match");
+        }
+        for invalid in ["", "a.bb", "aa.b", "a.b.c", "aa.bb.cc", "Ab.cd", "1a.cd", id_over.as_str(), "ab.cd\n"] {
+            assert!(!valid_id(invalid), "id {invalid:?} should not match");
+        }
+        let ver_max = format!("1.2.3-{s40}");
+        let ver_over = format!("1.2.3-{s41}");
+        for valid in ["1.2.3", "12345.0.99999", "1.2.3-a", "1.2.3--", "1.2.3--a", ver_max.as_str()] {
+            assert!(valid_version(valid), "version {valid:?} should match");
+        }
+        for invalid in ["", "1.2", "1.2.3.4", "123456.1.1", "1.2.3-", ver_over.as_str(), "1.2.3-a_b", "1.2.3\n"] {
+            assert!(!valid_version(invalid), "version {invalid:?} should not match");
+        }
+        for valid in ["/a/b", "/a/b/", "/org_1/repo.2-3"] {
+            assert!(valid_repo_path(valid), "path {valid:?} should match");
+        }
+        for invalid in ["", "a/b", "/a", "/a/", "/a/b//", "/a/b/c", "/a/b\n", "//b"] {
+            assert!(!valid_repo_path(invalid), "path {invalid:?} should not match");
+        }
     }
 }
