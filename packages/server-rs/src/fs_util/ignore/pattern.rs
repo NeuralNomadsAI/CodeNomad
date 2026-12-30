@@ -15,6 +15,7 @@ struct RuleMeta {
 struct CompiledBucket {
     set: RegexSet,
     meta: Vec<RuleMeta>,
+    max_order: u32,
 }
 
 impl CompiledBucket {
@@ -25,8 +26,9 @@ impl CompiledBucket {
             .size_limit(REGEX_SET_SIZE_LIMIT)
             .dfa_size_limit(REGEX_SET_SIZE_LIMIT)
             .build()?;
-        let meta = patterns.iter().map(|(_, m)| *m).collect();
-        Ok(Self { set, meta })
+        let meta: Vec<RuleMeta> = patterns.iter().map(|(_, m)| *m).collect();
+        let max_order = meta.iter().map(|m| m.order).max().unwrap_or(0);
+        Ok(Self { set, meta, max_order })
     }
 
     fn shrink_prefix(patterns: &[(String, RuleMeta)]) -> Option<Self> {
@@ -77,6 +79,9 @@ impl CompiledBucket {
     }
 
     fn best_match(&self, target: &str, is_dir: bool) -> Option<&RuleMeta> {
+        if !self.set.is_match(target) {
+            return None;
+        }
         let mut best: Option<&RuleMeta> = None;
         for idx in self.set.matches(target).iter() {
             let meta = &self.meta[idx];
@@ -121,10 +126,15 @@ impl RuleSet {
     }
 
     pub(super) fn check(&self, rel: &str, is_dir: bool) -> Decision {
-        let anchored = self.anchored.as_ref().and_then(|b| b.best_match(rel, is_dir));
         let basename = self.basename.as_ref().and_then(|b| {
             let name = rel.rsplit('/').next().unwrap_or(rel);
             b.best_match(name, is_dir)
+        });
+        let anchored = self.anchored.as_ref().and_then(|a| {
+            if basename.is_some_and(|b| b.order >= a.max_order) {
+                return None;
+            }
+            a.best_match(rel, is_dir)
         });
         let winner = match (anchored, basename) {
             (Some(a), Some(b)) => Some(if a.order > b.order { a } else { b }),

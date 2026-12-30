@@ -81,10 +81,36 @@ enum LayerScope {
     Inside(String),
 }
 
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct DirIgnoreHints {
+    pub(crate) has_git: bool,
+    pub(crate) has_gitignore: bool,
+    pub(crate) has_dot_ignore: bool,
+}
+
+impl DirIgnoreHints {
+    const ALL: Self = Self { has_git: true, has_gitignore: true, has_dot_ignore: true };
+
+    pub(crate) fn observe(&mut self, name: &str) {
+        if !name.starts_with('.') {
+            return;
+        }
+        if name.eq_ignore_ascii_case(".git") {
+            self.has_git = true;
+        } else if name.eq_ignore_ascii_case(".gitignore") {
+            self.has_gitignore = true;
+        } else if name.eq_ignore_ascii_case(".ignore") {
+            self.has_dot_ignore = true;
+        }
+    }
+}
+
 pub(crate) struct IgnoreLayer {
     scope: LayerScope,
     gitignore: Option<Arc<RuleSet>>,
     dot_ignore: Option<Arc<RuleSet>>,
+    has_gitignore: bool,
+    has_dot_ignore: bool,
     parent: Option<Rc<IgnoreLayer>>,
 }
 
@@ -95,6 +121,17 @@ pub(crate) enum DirectoryMatcher {
 }
 
 impl IgnoreLayer {
+    fn push(
+        parent: Option<Rc<Self>>,
+        scope: LayerScope,
+        gitignore: Option<Arc<RuleSet>>,
+        dot_ignore: Option<Arc<RuleSet>>,
+    ) -> Rc<Self> {
+        let has_gitignore = gitignore.is_some() || parent.as_ref().is_some_and(|p| p.has_gitignore);
+        let has_dot_ignore = dot_ignore.is_some() || parent.as_ref().is_some_and(|p| p.has_dot_ignore);
+        Rc::new(Self { scope, gitignore, dot_ignore, has_gitignore, has_dot_ignore, parent })
+    }
+
     /// Loads repository-level exclusions (`.git/info/exclude`) and ancestor ignore files above
     /// `root` up to the enclosing Git repository root, if any.
     pub(crate) fn for_ancestors(root: &Path, respect_gitignore: bool, respect_dot_ignore: bool) -> Option<Rc<Self>> {
@@ -117,7 +154,7 @@ impl IgnoreLayer {
                 } else {
                     return None;
                 };
-                layer = Some(Rc::new(Self { scope, gitignore: Some(exclude_rules), dot_ignore: None, parent: layer }));
+                layer = Some(Self::push(layer, scope, Some(exclude_rules), None));
             }
         }
 
@@ -141,8 +178,7 @@ impl IgnoreLayer {
             let gitignore = respect_gitignore.then(|| load_rules(&ancestor.join(".gitignore"))).flatten();
             let dot_ignore = respect_dot_ignore.then(|| load_rules(&ancestor.join(".ignore"))).flatten();
             if gitignore.is_some() || dot_ignore.is_some() {
-                layer =
-                    Some(Rc::new(Self { scope: LayerScope::Ancestor(prefix), gitignore, dot_ignore, parent: layer }));
+                layer = Some(Self::push(layer, LayerScope::Ancestor(prefix), gitignore, dot_ignore));
             }
         }
         layer
@@ -151,41 +187,59 @@ impl IgnoreLayer {
     /// Extends `parent` with any `.gitignore` / `.ignore` (and nested real `.git/info/exclude`)
     /// present in `absolute_dir`, anchored at `relative_dir` (`""` for workspace root).
     pub(crate) fn enter_dir(
-        mut parent: Option<Rc<Self>>,
+        parent: Option<Rc<Self>>,
         relative_dir: &str,
         absolute_dir: &Path,
         respect_gitignore: bool,
         respect_dot_ignore: bool,
     ) -> Option<Rc<Self>> {
-        if !respect_gitignore && !respect_dot_ignore {
+        Self::enter_dir_hints(
+            parent,
+            relative_dir,
+            absolute_dir,
+            respect_gitignore,
+            respect_dot_ignore,
+            DirIgnoreHints::ALL,
+        )
+    }
+
+    /// Same as `enter_dir`, skipping filesystem probes for entries already ruled out by `read_dir`.
+    pub(crate) fn enter_dir_hints(
+        mut parent: Option<Rc<Self>>,
+        relative_dir: &str,
+        absolute_dir: &Path,
+        respect_gitignore: bool,
+        respect_dot_ignore: bool,
+        hints: DirIgnoreHints,
+    ) -> Option<Rc<Self>> {
+        let check_gitignore = respect_gitignore && hints.has_gitignore;
+        let check_dot_ignore = respect_dot_ignore && hints.has_dot_ignore;
+        let check_nested_git = respect_gitignore && !relative_dir.is_empty() && hints.has_git;
+        if !check_gitignore && !check_dot_ignore && !check_nested_git {
             return parent;
         }
-        if respect_gitignore
-            && !relative_dir.is_empty()
-            && let Some(nested_git_dir) = resolve_nested_git_dir(absolute_dir)
-        {
+        if check_nested_git && let Some(nested_git_dir) = resolve_nested_git_dir(absolute_dir) {
             let info_dir = nested_git_dir.join("info");
             if !path_has_unsafe_link(&info_dir, 0)
                 && let Some(exclude_rules) = load_rules(&info_dir.join("exclude"))
             {
-                parent = Some(Rc::new(Self {
-                    scope: LayerScope::Inside(relative_dir.to_owned()),
-                    gitignore: Some(exclude_rules),
-                    dot_ignore: None,
-                    parent,
-                }));
+                parent =
+                    Some(Self::push(parent, LayerScope::Inside(relative_dir.to_owned()), Some(exclude_rules), None));
             }
         }
-        let gitignore = respect_gitignore.then(|| load_rules(&absolute_dir.join(".gitignore"))).flatten();
-        let dot_ignore = respect_dot_ignore.then(|| load_rules(&absolute_dir.join(".ignore"))).flatten();
+        let gitignore = check_gitignore.then(|| load_rules(&absolute_dir.join(".gitignore"))).flatten();
+        let dot_ignore = check_dot_ignore.then(|| load_rules(&absolute_dir.join(".ignore"))).flatten();
         if gitignore.is_none() && dot_ignore.is_none() {
             return parent;
         }
-        Some(Rc::new(Self { scope: LayerScope::Inside(relative_dir.to_owned()), gitignore, dot_ignore, parent }))
+        Some(Self::push(parent, LayerScope::Inside(relative_dir.to_owned()), gitignore, dot_ignore))
     }
 
     fn check_kind(mut layer: Option<&Rc<Self>>, rel_from_root: &str, is_dir: bool, dot_ignore: bool) -> Decision {
         while let Some(node) = layer {
+            if (dot_ignore && !node.has_dot_ignore) || (!dot_ignore && !node.has_gitignore) {
+                break;
+            }
             let rules = if dot_ignore { node.dot_ignore.as_ref() } else { node.gitignore.as_ref() };
             if let Some(rules) = rules {
                 let rel: Option<Cow<'_, str>> = match &node.scope {
@@ -211,11 +265,17 @@ impl IgnoreLayer {
     /// root) take precedence over all `.gitignore` / `.git/info/exclude` layers so ancestor
     /// `.ignore` negations and exclusions override nested `.gitignore` rules.
     pub(crate) fn check(layer: Option<&Rc<Self>>, rel_from_root: &str, is_dir: bool) -> Decision {
-        let dot = Self::check_kind(layer, rel_from_root, is_dir, true);
-        if dot != Decision::None {
-            return dot;
+        let Some(top) = layer else { return Decision::None };
+        if top.has_dot_ignore {
+            let dot = Self::check_kind(layer, rel_from_root, is_dir, true);
+            if dot != Decision::None {
+                return dot;
+            }
         }
-        Self::check_kind(layer, rel_from_root, is_dir, false)
+        if top.has_gitignore {
+            return Self::check_kind(layer, rel_from_root, is_dir, false);
+        }
+        Decision::None
     }
 
     /// Builds a matcher for a single directory listing at `key` (`"."` or `"a/b"`) under `root`.

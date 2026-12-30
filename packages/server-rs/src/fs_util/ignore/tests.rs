@@ -112,3 +112,95 @@ fn rejects_unc_and_device_gitdir_pointers_while_allowing_verbatim_local_disks() 
     assert!(is_safe_git_pointer(r"\\?\D:\CodeNomad\.git", Path::new(r"\\?\D:\CodeNomad\.git")));
     assert!(is_safe_git_pointer("../.git/worktrees/wt1", Path::new("/repo/.git/worktrees/wt1")));
 }
+
+#[test]
+fn rule_set_order_precedence_between_basename_and_anchored_buckets() {
+    let later_basename = RuleSet::parse("/src/keep.log\n!keep.log\n").unwrap();
+    assert_eq!(later_basename.check("src/keep.log", false), Decision::Unignored);
+
+    let later_anchored = RuleSet::parse("*.log\n!/src/keep.log\n").unwrap();
+    assert_eq!(later_anchored.check("src/keep.log", false), Decision::Unignored);
+    assert_eq!(later_anchored.check("src/drop.log", false), Decision::Ignored);
+
+    let dir_only_basename = RuleSet::parse("/src/name\n!name/\n").unwrap();
+    assert_eq!(dir_only_basename.check("src/name", false), Decision::Ignored);
+    assert_eq!(dir_only_basename.check("src/name", true), Decision::Unignored);
+}
+
+#[test]
+fn enter_dir_hints_matches_enter_dir_and_skips_absent_files() {
+    let mut hints = DirIgnoreHints::default();
+    hints.observe("main.rs");
+    assert!(!hints.has_git && !hints.has_gitignore && !hints.has_dot_ignore);
+    hints.observe(".GiT");
+    hints.observe(".GitIgnore");
+    hints.observe(".IGNORE");
+    assert!(hints.has_git && hints.has_gitignore && hints.has_dot_ignore);
+
+    let dir = crate::shared::test_dir("ignore-hints");
+    let plain = dir.join("plain");
+    let nested = dir.join("nested");
+    let child = nested.join("child");
+    fs::create_dir_all(&plain).unwrap();
+    fs::create_dir_all(nested.join(".git").join("info")).unwrap();
+    fs::create_dir_all(&child).unwrap();
+    fs::write(nested.join(".git").join("info").join("exclude"), "excl.txt\n").unwrap();
+    fs::write(nested.join(".gitignore"), "*.log\n").unwrap();
+    fs::write(nested.join(".ignore"), "!keep.log\n").unwrap();
+
+    let base = IgnoreLayer::enter_dir(None, "", &nested, true, true).unwrap();
+    assert!(base.has_gitignore && base.has_dot_ignore);
+    let skipped =
+        IgnoreLayer::enter_dir_hints(Some(base.clone()), "plain", &plain, true, true, DirIgnoreHints::default())
+            .unwrap();
+    assert!(Rc::ptr_eq(&base, &skipped));
+
+    let all_hints = DirIgnoreHints { has_git: true, has_gitignore: true, has_dot_ignore: true };
+    let via_hints = IgnoreLayer::enter_dir_hints(None, "nested", &nested, true, true, all_hints).unwrap();
+    let via_full = IgnoreLayer::enter_dir(None, "nested", &nested, true, true).unwrap();
+    for (rel, is_dir) in
+        [("nested/excl.txt", false), ("nested/a.log", false), ("nested/keep.log", false), ("nested/ok.rs", false)]
+    {
+        assert_eq!(IgnoreLayer::check(Some(&via_hints), rel, is_dir), IgnoreLayer::check(Some(&via_full), rel, is_dir));
+    }
+
+    let gitignore_only = IgnoreLayer::enter_dir_hints(
+        None,
+        "nested",
+        &nested,
+        true,
+        false,
+        DirIgnoreHints { has_git: true, has_gitignore: true, has_dot_ignore: false },
+    )
+    .unwrap();
+    assert!(gitignore_only.has_gitignore && !gitignore_only.has_dot_ignore);
+    let inherited = IgnoreLayer::enter_dir_hints(
+        Some(gitignore_only),
+        "nested/child",
+        &child,
+        true,
+        true,
+        DirIgnoreHints::default(),
+    )
+    .unwrap();
+    assert!(inherited.has_gitignore && !inherited.has_dot_ignore);
+    assert_eq!(IgnoreLayer::check(Some(&inherited), "nested/child/a.log", false), Decision::Ignored);
+    assert_eq!(IgnoreLayer::check(Some(&inherited), "nested/child/ok.rs", false), Decision::None);
+
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[cfg(windows)]
+#[test]
+fn check_component_windows_device_stems_parity() {
+    for reserved in ["con", "ConOut$", "Com1", "lpt¹", "COM³", "nul.txt"] {
+        assert!(crate::fs_util::check_component(reserved).is_err(), "expected reserved rejection for {reserved}");
+    }
+    for stem in ["con", "ConOut$", "Com1", "lpt¹", "COM³", "nul"] {
+        assert!(crate::fs_util::is_windows_device_stem(stem), "expected device stem for {stem}");
+    }
+    for ok in ["éé", "éa", "co", "com0", "com10", "con1", "main.rs"] {
+        assert!(!crate::fs_util::is_windows_device_stem(ok), "expected non-device stem for {ok}");
+        assert!(crate::fs_util::check_component(ok).is_ok(), "expected valid component for {ok}");
+    }
+}
