@@ -392,7 +392,7 @@ mod tests {
         let workspace = temp("many");
         std::fs::create_dir(workspace.join("a")).unwrap();
         std::fs::create_dir(workspace.join("b")).unwrap();
-        let names = read_names(&workspace).unwrap();
+        let (names, _) = read_names(&workspace).unwrap();
         let (target_dir, filler_dir) = (workspace.join(&names[0].0), workspace.join(&names[1].0));
         for index in 0..8_001 {
             std::fs::write(filler_dir.join(format!("filler-{index}.txt")), "").unwrap();

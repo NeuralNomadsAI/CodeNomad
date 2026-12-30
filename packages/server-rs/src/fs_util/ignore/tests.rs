@@ -174,16 +174,19 @@ fn enter_dir_hints_matches_enter_dir_and_skips_absent_files() {
     )
     .unwrap();
     assert!(gitignore_only.has_gitignore && !gitignore_only.has_dot_ignore);
+    fs::write(child.join(".ignore"), "child-only.tmp\n").unwrap();
     let inherited = IgnoreLayer::enter_dir_hints(
-        Some(gitignore_only),
+        Some(gitignore_only.clone()),
         "nested/child",
         &child,
         true,
         true,
-        DirIgnoreHints::default(),
+        DirIgnoreHints { has_git: false, has_gitignore: false, has_dot_ignore: true },
     )
     .unwrap();
-    assert!(inherited.has_gitignore && !inherited.has_dot_ignore);
+    assert!(!Rc::ptr_eq(&gitignore_only, &inherited));
+    assert!(inherited.has_gitignore && inherited.has_dot_ignore);
+    assert_eq!(IgnoreLayer::check(Some(&inherited), "nested/child/child-only.tmp", false), Decision::Ignored);
     assert_eq!(IgnoreLayer::check(Some(&inherited), "nested/child/a.log", false), Decision::Ignored);
     assert_eq!(IgnoreLayer::check(Some(&inherited), "nested/child/ok.rs", false), Decision::None);
 
