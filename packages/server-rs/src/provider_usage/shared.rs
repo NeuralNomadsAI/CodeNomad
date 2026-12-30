@@ -1,5 +1,5 @@
 //! Credential lookups, public window shapes and bounded outbound transport.
-use std::{sync::LazyLock, time::Duration};
+use std::{io, time::Duration};
 
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use reqwest::{Client, Method, Url, header::HeaderMap, redirect::Policy};
@@ -45,7 +45,26 @@ pub const WEEK: f64 = 7.0 * DAY;
 pub const FIVE_HOURS: f64 = 5.0 * HOUR;
 
 pub fn hash(value: &Value) -> String {
-    format!("{:x}", Sha256::digest(value.to_string()))
+    struct ShaWriter(Sha256);
+    impl io::Write for ShaWriter {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            self.0.update(buf);
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut writer = ShaWriter(Sha256::new());
+    let _ = serde_json::to_writer(&mut writer, value);
+    let digest = writer.0.finalize();
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut out = String::with_capacity(64);
+    for b in digest {
+        out.push(HEX[(b >> 4) as usize] as char);
+        out.push(HEX[(b & 0x0f) as usize] as char);
+    }
+    out
 }
 pub fn text(s: &Value) -> Option<&str> {
     s.as_str().map(js_trim).filter(|s| !s.is_empty())
@@ -187,11 +206,18 @@ pub fn stale(entry: &Value, token: &str) -> bool {
 
 /// `parseQuotaBaseURL` checks the raw authority before URL normalization can discard a port.
 pub fn base_url(raw: &str) -> Option<Url> {
-    static FORM: LazyLock<regex::Regex> =
-        LazyLock::new(|| regex::Regex::new(r"(?i)^https://([a-z0-9.-]+)(/[^?#]*)?$").unwrap());
-    if raw.len() > 2048
-        || raw.chars().any(|c| crate::shared::js_space(c) || c.is_ascii_control() || c == '\\')
-        || !FORM.is_match(raw)
+    if raw.len() > 2048 || raw.chars().any(|c| crate::shared::js_space(c) || c.is_ascii_control() || c == '\\') {
+        return None;
+    }
+    let rest = if raw.as_bytes().get(..8).is_some_and(|prefix| prefix.eq_ignore_ascii_case(b"https://")) {
+        &raw[8..]
+    } else {
+        return None;
+    };
+    let (authority, path) = rest.split_once('/').map_or((rest, ""), |(authority, path)| (authority, path));
+    if authority.is_empty()
+        || !authority.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-'))
+        || path.bytes().any(|b| matches!(b, b'?' | b'#'))
     {
         return None;
     }
@@ -322,7 +348,14 @@ mod tests {
     use super::*;
     #[test]
     fn bounded_credential_destination_and_decimal_rounding() {
-        assert!(base_url("https://some.example.test/api/v1").is_some());
+        for safe_url in [
+            "https://some.example.test/api/v1",
+            "HTTPS://Some.Example.Test",
+            "https://some.example.test",
+            "https://some.example.test/caf%C3%A9",
+        ] {
+            assert!(base_url(safe_url).is_some(), "expected ok for {safe_url}");
+        }
         for unsafe_url in [
             "http://some.example.test",
             "https://some.example.test:443",
@@ -330,10 +363,23 @@ mod tests {
             "https://127.1",
             "https://a.localhost",
             "https://some.example.test/?query",
+            "https://some.example.test?q=1",
+            "https://some.example.test#frag",
+            "https://some.example.test/a#b",
+            "https:///path",
             "https://some.example.test\\path",
         ] {
-            assert!(base_url(unsafe_url).is_none());
+            assert!(base_url(unsafe_url).is_none(), "expected none for {unsafe_url}");
         }
         assert_eq!([fixed(-0.125, 2), fixed(3.005, 2), fixed(1234.5 * 0.05, 2)], ["-0.13", "3.00", "61.73"]);
+    }
+
+    #[test]
+    fn hash_matches_compact_json_sha256() {
+        let value = json!({
+            "b": [1, 2.5, true, null, "café \"quote\"\n\\slash"],
+            "a": {"nested": "value"},
+        });
+        assert_eq!(hash(&value), format!("{:x}", Sha256::digest(value.to_string())));
     }
 }
