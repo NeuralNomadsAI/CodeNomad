@@ -58,6 +58,7 @@ fn demand_honors_effective_status_fallback_and_hides_customized_section() {
 
     platform::block_on(async {
         let _reset = ResetCustomize;
+        right_panel_customize::reset();
         let http = Http::new().await;
         let mut backend = http.backend.clone();
         backend.session = "ses_child".into();
@@ -79,6 +80,14 @@ fn demand_honors_effective_status_fallback_and_hides_customized_section() {
         });
         s.show_chat();
         s.workspace = Some(crate::workspace::Ui::new());
+        crate::workspace::opened(
+            &mut s,
+            &crate::catalog::Project {
+                id: backend.workspace.clone(),
+                path: "/repo".into(),
+                temporary: false,
+            },
+        );
         let mut rt = Runtime::new(s, |_, _| rune::el(), (400.0, 300.0), Env::new(false, 1.0));
         rt.frame(0.0);
         rt.update(|s, tx| {

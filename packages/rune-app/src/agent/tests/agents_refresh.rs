@@ -126,6 +126,9 @@ fn a_burst_of_provider_updates_refreshes_models_once_and_restores_thinking_varia
     ui.fixture_ready();
     ui.catalog_directory = Some("/repo".into());
     ui.models_directory = Some("/repo".into());
+    ui.agents_directory = Some("/repo".into());
+    ui.agents = vec![agent("build")];
+    ui.current_agent = Some("build".into());
     let base = model("ollama", "qwen4-35b-opencode:latest", None);
     ui.models = vec![base.clone()];
     ui.current = Some(serde_json::json!({
