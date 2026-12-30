@@ -67,7 +67,7 @@ impl<'a> Iterator for LineIter<'a> {
 }
 
 #[derive(Clone, Copy)]
-struct AsciiAnchor {
+pub(super) struct AsciiAnchor {
     idx: usize,
     lo: u8,
     hi: u8,

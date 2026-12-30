@@ -350,12 +350,13 @@ fn matcher_prefilter_anchor_fallback_and_unicode_parity() {
     // Exceed both line-level (> 32) and file-level (> 64) anchor false positives before matching.
     let needle = Matcher::new("needle", false);
     let false_hits = "needlx ".repeat(40);
-    let long_line = format!("{false_hits}NEEDLE mid nEeDlE");
+    let long_line = format!("needle {false_hits}NEEDLE mid nEeDlE");
     assert!(needle.may_match_text(&"needlx ".repeat(70), true));
     let (excerpt, subs) = needle.match_line_ascii(&long_line, true, &mut scratch).unwrap();
-    assert_eq!(subs.len(), 2);
-    assert_eq!(&excerpt[subs[0].start..subs[0].end], "NEEDLE");
-    assert_eq!(&excerpt[subs[1].start..subs[1].end], "nEeDlE");
+    assert_eq!(subs.len(), 3);
+    assert_eq!(&excerpt[subs[0].start..subs[0].end], "needle");
+    assert_eq!(&excerpt[subs[1].start..subs[1].end], "NEEDLE");
+    assert_eq!(&excerpt[subs[2].start..subs[2].end], "nEeDlE");
 
     // Non-ASCII text keeps conservative prefilter so Kelvin sign folds to 'k'.
     let k_matcher = Matcher::new("k", false);
@@ -381,17 +382,21 @@ fn scanner_respects_ignore_hints_and_exact_response_byte_budget() {
     let root = top.join("project");
     std::fs::create_dir_all(root.join(".git")).unwrap();
     std::fs::create_dir_all(root.join("plain")).unwrap();
+    std::fs::create_dir_all(root.join("sub").join(".git").join("info")).unwrap();
     std::fs::write(root.join(".gitignore"), "drop.txt\n").unwrap();
     std::fs::write(root.join(".ignore"), "!drop.txt\nignoreme.txt\n").unwrap();
     std::fs::write(root.join("drop.txt"), "needle one\n").unwrap();
     std::fs::write(root.join("ignoreme.txt"), "needle ignored\n").unwrap();
     std::fs::write(root.join("plain").join("keep.txt"), "needle two\n").unwrap();
+    std::fs::write(root.join("sub").join(".git").join("info").join("exclude"), "nested-excluded.txt\n").unwrap();
+    std::fs::write(root.join("sub").join("nested-excluded.txt"), "needle hidden\n").unwrap();
+    std::fs::write(root.join("sub").join("shown.txt"), "needle three\n").unwrap();
 
     let cancel = AtomicBool::new(false);
     let full = search_root(&root, "needle", false, 10, true, &cancel, Limits::DEFAULT);
     assert!(!full.truncated);
     let paths: Vec<&str> = full.items.iter().map(|i| i.path.as_str()).collect();
-    assert_eq!(paths, vec!["drop.txt", "plain/keep.txt"]);
+    assert_eq!(paths, vec!["drop.txt", "plain/keep.txt", "sub/shown.txt"]);
 
     // Exact serialized budget (32-byte envelope + first item + 1 separator byte) keeps 1 item and truncates at item 2,
     // while 1 byte less truncates before item 1.
