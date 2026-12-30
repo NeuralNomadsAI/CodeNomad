@@ -458,13 +458,15 @@ fn retired_completed_row_is_marked_retired_without_unseen_dot_and_preserves_miss
     ]);
     assert_eq!(retired_rail.omitted_counts(0), (0, 0));
 
-    let retired_dep: Task = serde_json::from_value(json!({
-        "id": "old", "key": "old", "title": "Old", "role": "specialist",
-        "status": "completed", "retired": true, "blockedBy": ["a"], "order": 1,
-        "createdAt": 1, "updatedAt": 11, "dependents": 0,
-        "reportCount": 0, "outstandingExecution": false
-    }))
-    .unwrap();
+    let retired_dep = || -> Task {
+        serde_json::from_value(json!({
+            "id": "old", "key": "old", "title": "Old", "role": "specialist",
+            "status": "completed", "retired": true, "blockedBy": ["a"], "order": 1,
+            "createdAt": 1, "updatedAt": 11, "dependents": 0,
+            "reportCount": 0, "outstandingExecution": false
+        }))
+        .unwrap()
+    };
     let active_dep: Task = serde_json::from_value(json!({
         "id": "active", "key": "active", "title": "Active", "role": "specialist",
         "status": "completed", "retired": false, "blockedBy": [], "order": 2,
@@ -474,7 +476,7 @@ fn retired_completed_row_is_marked_retired_without_unseen_dot_and_preserves_miss
     .unwrap();
     let only_retired = rail_for(vec![
         plain_task("a", "a", "A", "completed", &[], 0, 1),
-        retired_dep.clone(),
+        retired_dep(),
     ]);
     assert_eq!(only_retired.omitted_counts(0), (0, 1));
 
@@ -487,7 +489,7 @@ fn retired_completed_row_is_marked_retired_without_unseen_dot_and_preserves_miss
     seen.seed(10.0);
     let mut rt = Runtime::new(
         Harness {
-            rows: Rc::new(TaskRows::new(vec![retired_dep, active_dep])),
+            rows: Rc::new(TaskRows::new(vec![retired_dep(), active_dep])),
             seen,
             selected: None,
         },
