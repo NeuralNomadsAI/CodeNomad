@@ -8,12 +8,15 @@ use codenomad_missions::{
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use std::sync::Arc;
+
 use super::{
     Record, changes, guide, now, observe,
+    project_scope::{ProjectScope, filter_owned_missions, owns_mission},
     stop::{interrupt, send},
     sync_profile, with,
 };
-use crate::{App, Error, error, git::signals, host::log_file, missions::v3_rpc::OpenedWorkspace, worktrees::fence};
+use crate::{App, Error, error, git::signals, host::log_file, missions::v3_rpc::OpenedWorkspace};
 
 const TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 const PAGE: usize = 50;
@@ -96,31 +99,32 @@ struct Request<'a> {
 
 impl Request<'_> {
     async fn answer(&self, method: &str, input: Value) -> Reply {
+        let scope = self.prepare_scope().await?;
         match method {
-            "inventory" => self.inventory(&input).await,
+            "inventory" => self.inventory(&input, &scope).await,
             "summaries" => {
-                let mut missions = self.all(listed).await?;
+                let mut missions = self.all(listed, &scope).await?;
                 // The newest first.
                 missions.reverse();
                 Ok(json!({ "missions": missions }))
             }
             "list" => {
-                let documents = self.all(document).await?;
+                let documents = self.all(document, &scope).await?;
                 let missions: Vec<_> = documents
                     .iter()
                     .map(|mission| json!({ "mission": mission, "rollup": rollup(&mission["id"], &documents) }))
                     .collect();
                 Ok(json!({ "missions": missions }))
             }
-            "create" => self.create(parse(input)?).await,
+            "create" => self.create(parse(input)?, &scope).await,
             _ => {
                 let id = input["missionID"].as_str().unwrap_or_default().to_owned();
                 // Refuses a Mission of another project before anything else.
-                let mission = self.owned(&id).await?;
+                let mission = self.owned(&id, &scope).await?;
                 match method {
                     "document" => self.told(mission).await,
                     "get" => {
-                        let documents = self.all(document).await?;
+                        let documents = self.all(document, &scope).await?;
                         let tree = tree(&mission.id, &documents);
                         Ok(json!({
                             "mission": self.read(mission.id.clone()).await?,
@@ -131,7 +135,7 @@ impl Request<'_> {
                     "update" => {
                         // Absent keeps the parent, null leaves it.
                         let parent = input.get("parentID").map(|parent| parent.as_str().map(str::to_owned));
-                        self.update(id, parent, parse(input)?).await
+                        self.update(id, parent, parse(input)?, &scope).await
                     }
                     "update_step" => self.update_step(id, parse(input)?).await,
                     "delete" => {
@@ -151,6 +155,36 @@ impl Request<'_> {
         }
     }
 
+    async fn prepare_scope(&self) -> Result<Arc<ProjectScope>, Error> {
+        let project = self.opened.project.clone();
+        let (same_dirs, other_dirs) = self.with(move |store| store.root_directories(&project)).await?;
+        let (canonical, dir) = (self.opened.canonical.clone(), self.opened.dir.clone());
+        let (scope, needs_reattach) = tokio::task::spawn_blocking(move || {
+            let mut scope = ProjectScope::from_opened(&canonical, &dir);
+            scope.precheck(&same_dirs);
+            scope.precheck(&other_dirs);
+            let needs_reattach = other_dirs.iter().any(|dir| scope.owns_prechecked(dir));
+            (Arc::new(scope), needs_reattach)
+        })
+        .await
+        .map_err(|_| error(Status::INTERNAL_SERVER_ERROR, "Failed to inspect project directory"))?;
+        if needs_reattach {
+            let (project, check) = (self.opened.project.clone(), Arc::clone(&scope));
+            let moved =
+                self.with(move |store| store.reattach_project(&project, |dir| check.owns_prechecked(dir))).await?;
+            if moved > 0 {
+                log_file::info(
+                    "missions",
+                    &format!(
+                        "Reattached {moved} Mission(s) to project {} for {}",
+                        self.opened.project, self.opened.canonical
+                    ),
+                );
+            }
+        }
+        Ok(scope)
+    }
+
     async fn with<T: Send + 'static>(
         &self,
         work: impl FnOnce(&mut Store) -> codenomad_missions::Result<T> + Send + 'static,
@@ -158,11 +192,11 @@ impl Request<'_> {
         with(self.record, work).await.map_err(refused)
     }
 
-    async fn owned(&self, id: &str) -> Result<Mission, Error> {
-        let (id, ours) = (id.to_owned(), ours(self.opened));
+    async fn owned(&self, id: &str, scope: &Arc<ProjectScope>) -> Result<Mission, Error> {
+        let (id, project, scope) = (id.to_owned(), self.opened.project.clone(), Arc::clone(scope));
         self.with(move |store| {
             let mission = store.mission(&id)?;
-            if !ours(&mission.project, &mission.directory) {
+            if mission.project != project || !owns_mission(store, &scope, &mission)? {
                 return Err(codenomad_missions::Error::NotFound(format!("Mission {id}")));
             }
             Ok(mission)
@@ -179,13 +213,13 @@ impl Request<'_> {
     async fn all(
         &self,
         read: fn(&Store, &Mission, &str) -> codenomad_missions::Result<Value>,
+        scope: &Arc<ProjectScope>,
     ) -> Result<Vec<Value>, Error> {
-        let (project, canonical, ours) =
-            (self.opened.project.clone(), self.opened.canonical.clone(), ours(self.opened));
+        let (project, canonical, scope) =
+            (self.opened.project.clone(), self.opened.canonical.clone(), Arc::clone(scope));
         self.with(move |store| {
-            let missions = store.missions(&project)?;
-            let missions = missions.iter().filter(|mission| ours(&mission.project, &mission.directory));
-            missions.map(|mission| read(store, mission, &canonical)).collect()
+            let missions = filter_owned_missions(store, &scope, store.missions(&project)?)?;
+            missions.iter().map(|mission| read(store, mission, &canonical)).collect()
         })
         .await
     }
@@ -218,18 +252,17 @@ impl Request<'_> {
         crate::opencode::session_record_with_timeout_at(self.app, &self.opened.endpoint, session, TIMEOUT).await
     }
 
-    async fn inventory(&self, input: &Value) -> Reply {
+    async fn inventory(&self, input: &Value, scope: &Arc<ProjectScope>) -> Reply {
         use codenomad_missions::Status::{Completed, Failed, Stopped};
         let calendars = input["view"] == "calendars";
         let wanted = input["missionID"].as_str().map(str::to_owned);
         let offset = input["offset"].as_u64().unwrap_or(0) as usize;
-        let (project, canonical, ours) =
-            (self.opened.project.clone(), self.opened.canonical.clone(), ours(self.opened));
+        let (project, canonical, scope) =
+            (self.opened.project.clone(), self.opened.canonical.clone(), Arc::clone(scope));
         self.with(move |store| {
-            let mut missions = store.missions(&project)?;
+            let mut missions = filter_owned_missions(store, &scope, store.missions(&project)?)?;
             missions.retain(|mission| {
-                ours(&mission.project, &mission.directory)
-                    && wanted.as_ref().is_none_or(|id| mission.id == *id)
+                wanted.as_ref().is_none_or(|id| mission.id == *id)
                     && !(calendars && matches!(mission.status, Completed | Failed | Stopped))
             });
             if calendars {
@@ -256,7 +289,7 @@ impl Request<'_> {
         .await
     }
 
-    async fn create(&self, input: Create) -> Reply {
+    async fn create(&self, input: Create, scope: &Arc<ProjectScope>) -> Reply {
         let playbook = input.template.unwrap_or_else(|| "custom".to_owned());
         let defaults = sync_profile::read_defaults(self.app);
         let (profiles, profile_choices) = match input.profile_choices {
@@ -282,8 +315,12 @@ impl Request<'_> {
         if let Some(session) = &input.session {
             let (_, _, record) =
                 crate::direct::delivery::verify_owned_session_at(self.app, &self.opened.endpoint, session).await?;
-            let text = |value: &Value| value.as_str().unwrap_or_default().to_owned();
-            if !ours(self.opened)(&text(&record["projectID"]), &text(&record["location"]["directory"])) {
+            let session_dir = record["location"]["directory"].as_str().unwrap_or_default().to_owned();
+            let check_scope = Arc::clone(scope);
+            let allowed = tokio::task::spawn_blocking(move || check_scope.owns_directory(&session_dir))
+                .await
+                .map_err(|_| error(Status::INTERNAL_SERVER_ERROR, "Failed to inspect conversation directory"))?;
+            if !allowed {
                 return Err(error(Status::BAD_REQUEST, "This conversation belongs to another project"));
             }
             // A subagent could not delegate its steps.
@@ -306,8 +343,17 @@ impl Request<'_> {
         };
         let scheduled = new.calendar.iter().any(|rule| rule.enabled);
         let start = input.start.unwrap_or(!scheduled);
+        let scope = Arc::clone(scope);
         let id = self
             .with(move |store| {
+                if let Some(parent_id) = new.parent.as_deref() {
+                    let parent = store.mission(parent_id)?;
+                    if parent.project != new.project || !owns_mission(store, &scope, &parent)? {
+                        return Err(codenomad_missions::Error::Conflict(
+                            "A sub-Mission belongs to the project of its parent".into(),
+                        ));
+                    }
+                }
                 let mission = store.create(&new, now())?;
                 if start {
                     let parent =
@@ -324,7 +370,13 @@ impl Request<'_> {
         self.read(id).await
     }
 
-    async fn update(&self, id: String, parent: Option<Option<String>>, input: Update) -> Reply {
+    async fn update(
+        &self,
+        id: String,
+        parent: Option<Option<String>>,
+        input: Update,
+        scope: &Arc<ProjectScope>,
+    ) -> Reply {
         check_conditions(input.schedules.as_deref().unwrap_or_default())?;
         let seen = self.seen;
         let changed = id.clone();
@@ -410,8 +462,16 @@ impl Request<'_> {
                 None => Some(false),
             }
         };
-        let changed = id.clone();
+        let (changed, project, scope) = (id.clone(), self.opened.project.clone(), Arc::clone(scope));
         self.with(move |store| {
+            if let Some(Some(parent_id)) = &parent {
+                let target = store.mission(parent_id)?;
+                if target.project != project || !owns_mission(store, &scope, &target)? {
+                    return Err(codenomad_missions::Error::Conflict(
+                        "A sub-Mission belongs to the project of its parent".into(),
+                    ));
+                }
+            }
             let edit = Edit {
                 title: input.title,
                 objective: input.objective,
@@ -618,16 +678,6 @@ impl Request<'_> {
             let _ = send(self.app, endpoint, Method::DELETE, &guide::path(session)).await;
         }
         Ok(json!({ "affectedIDs": removed.iter().map(|gone| &gone.mission.id).collect::<Vec<_>>() }))
-    }
-}
-
-/// Whether what belongs to this project ID and is in this folder belongs to the open project. OpenCode up to 2.4 gave
-/// every folder without a Git commit the ID `global`.
-fn ours(opened: &OpenedWorkspace) -> impl Fn(&str, &str) -> bool + Send + use<> {
-    let (project, canonical) = (opened.project.clone(), fence::normalize(&opened.canonical));
-    move |id, directory| match id {
-        "global" => fence::contains(&canonical, &fence::normalize(directory)),
-        _ => id == project,
     }
 }
 

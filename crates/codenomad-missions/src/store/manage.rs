@@ -37,6 +37,97 @@ pub struct Removed {
 }
 
 impl Store {
+    /// Distinct root directories currently stored in `mission`, split into `(same_project, other_projects)`.
+    pub fn root_directories(&self, project: &str) -> Result<(Vec<String>, Vec<String>)> {
+        if project.is_empty() {
+            return Ok((Vec::new(), Vec::new()));
+        }
+        let mut statement = self.db.prepare(
+            "WITH RECURSIVE tree(id, root_dir) AS (
+               SELECT id, directory FROM mission WHERE parent IS NULL
+               UNION
+               SELECT m.id, tree.root_dir FROM mission m JOIN tree ON m.parent = tree.id
+             )
+             SELECT DISTINCT m.project = ?1, coalesce(tree.root_dir, m.directory)
+               FROM mission m
+               LEFT JOIN tree ON tree.id = m.id",
+        )?;
+        let rows = statement.query_map([project], |r| {
+            Ok((r.get::<_, i64>(0)? != 0, r.get::<_, String>(1)?))
+        })?;
+        let (mut same, mut other) = (Vec::new(), Vec::new());
+        for row in rows {
+            let (is_same, dir) = row?;
+            if is_same {
+                same.push(dir);
+            } else {
+                other.push(dir);
+            }
+        }
+        Ok((same, other))
+    }
+
+    /// Reattaches Missions whose root directory belongs to the open project to `project` in one transaction,
+    /// leaving `revision` and `updated` unchanged so open forms and running passes are undisturbed.
+    pub fn reattach_project(
+        &mut self,
+        project: &str,
+        mut belongs: impl FnMut(&str) -> bool,
+    ) -> Result<usize> {
+        if project.is_empty() {
+            return Ok(0);
+        }
+        let has_other: i64 = self.db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM mission WHERE project != ?1)",
+            [project],
+            |r| r.get(0),
+        )?;
+        if has_other == 0 {
+            return Ok(0);
+        }
+        let tx = self.write()?;
+        let candidates = {
+            let mut statement = tx.prepare(
+                "WITH RECURSIVE tree(id, root_dir) AS (
+                   SELECT id, directory FROM mission WHERE parent IS NULL
+                   UNION
+                   SELECT m.id, tree.root_dir FROM mission m JOIN tree ON m.parent = tree.id
+                 )
+                 SELECT m.id, coalesce(tree.root_dir, m.directory)
+                   FROM mission m
+                   LEFT JOIN tree ON tree.id = m.id
+                  WHERE m.project != ?1",
+            )?;
+            let rows = statement.query_map([project], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+            })?;
+            rows.collect::<rusqlite::Result<Vec<_>>>()?
+        };
+        let mut decisions: HashMap<String, bool> = HashMap::new();
+        let mut matched = Vec::new();
+        for (id, root_dir) in candidates {
+            let ok = *decisions
+                .entry(root_dir.clone())
+                .or_insert_with(|| belongs(&root_dir));
+            if ok {
+                matched.push(id);
+            }
+        }
+        if matched.is_empty() {
+            return Ok(0);
+        }
+        let mut updated = 0;
+        {
+            let mut statement =
+                tx.prepare("UPDATE mission SET project = ?2 WHERE id = ?1 AND project != ?2")?;
+            for id in &matched {
+                updated += statement.execute(params![id, project])?;
+            }
+        }
+        tx.commit()?;
+        Ok(updated)
+    }
+
     /// The Missions of a project, oldest first.
     pub fn missions(&self, project: &str) -> Result<Vec<Mission>> {
         let mut statement = self
@@ -78,7 +169,7 @@ impl Store {
         Ok(self.db.query_row(
             "WITH RECURSIVE up(id, parent) AS (
                SELECT id, parent FROM mission WHERE id = ?1
-               UNION ALL SELECT mission.id, mission.parent FROM mission JOIN up ON mission.id = up.parent)
+               UNION SELECT mission.id, mission.parent FROM mission JOIN up ON mission.id = up.parent)
              SELECT id FROM up WHERE parent IS NULL",
             [mission],
             |r| r.get(0),
