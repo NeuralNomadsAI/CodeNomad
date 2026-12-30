@@ -18,6 +18,7 @@ mod style;
 #[cfg(test)]
 mod tests;
 
+pub use normalize::escape_inline;
 pub(crate) use normalize::{file_markdown, literal_breaks};
 use normalize::{literal_breaks_with_images, push_escaped_image_fallback, push_escaped_markdown};
 pub use panes::{

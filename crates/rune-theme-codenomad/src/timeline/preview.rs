@@ -28,12 +28,56 @@ thread_local! {
     static EXCERPT_BUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
+#[derive(Clone, Copy)]
+pub struct Header<'a> {
+    pub icon: &'static rune::Icon,
+    pub title: &'a str,
+    pub detail: Option<&'a str>,
+    pub chip: Option<&'a str>,
+}
+
+fn header_row(header: Header<'_>, dark: bool) -> El {
+    let t = tokens(dark);
+    let mut row = rune::row()
+        .w_full()
+        .items_center()
+        .gap(t.space(Space::Xs).px())
+        .child(
+            rune::icon(header.icon, t.metric("timelineGlyph", "width").px())
+                .color(t.color("text-muted"))
+                .a11y_hidden(),
+        )
+        .child(crate::transcript::part_header_text(
+            header.title,
+            header.detail,
+        ));
+    if let Some(chip) = header.chip.map(str::trim).filter(|c| !c.is_empty()) {
+        row = row.child(crate::tool_card::task_meta_chip(chip));
+    }
+    row
+}
+
 pub fn marker_hover(button: El) -> El {
     button.hover_delays(OPEN_DELAY, Duration::ZERO)
 }
 
-pub fn description(text: &str) -> String {
-    prepared_excerpt(text).1
+pub fn description(header: Option<Header<'_>>, text: &str) -> String {
+    let mut parts = Vec::new();
+    if let Some(h) = header {
+        for piece in [Some(h.title), h.detail, h.chip].into_iter().flatten() {
+            let trimmed = piece.trim();
+            if !trimmed.is_empty() {
+                parts.push(trimmed.to_owned());
+            }
+        }
+    }
+    if !text.trim().is_empty() {
+        let body = prepared_excerpt(text).1;
+        if !body.is_empty() {
+            parts.push(body);
+        }
+    }
+    parts.join(" ")
 }
 
 fn prepared_excerpt(text: &str) -> (String, String) {
@@ -62,6 +106,7 @@ fn rendered_words(source: &str) -> String {
 
 pub fn surface(
     marker: &str,
+    header: Option<Header<'_>>,
     text: &str,
     accent: ProseAccent,
     [width, height]: [f32; 2],
@@ -74,34 +119,42 @@ pub fn surface(
     }
     let dark = layout::dark();
     let t = tokens(dark);
+    let has_body = !text.trim().is_empty();
     // Rune caps names inferred from descendants; use the full bounded rendered text.
-    let (source, label) = prepared_excerpt(text);
+    let label = description(header, text);
     let text_w = (w - 2.0 * t.space(Space::Md).px()).max(0.0);
-    let stamp = (source.as_str(), accent, text_w.to_bits());
-    let content = markdown::hold_frame(CONTENT_KEY.into(), stamp, || {
-        markdown::with_prose_accent(accent, || markdown::preview_prose(&source, text_w))
-    })
-    .key(CONTENT_KEY);
+    let content = has_body.then(|| {
+        let (source, _) = prepared_excerpt(text);
+        let stamp = (source.as_str(), accent, text_w.to_bits());
+        markdown::hold_frame(CONTENT_KEY.into(), stamp, || {
+            markdown::with_prose_accent(accent, || markdown::preview_prose(&source, text_w))
+        })
+        .key(CONTENT_KEY)
+    });
+    let mut body = rune::col()
+        .key(KEY)
+        .role("tooltip")
+        .label(label)
+        .w(w)
+        .max_h(h)
+        .min_h(0.0)
+        .scroll(ScrollSpec {
+            stick_bottom: false,
+        })
+        .on_scroll_offset(on_scroll)
+        .pad(Space::Md);
+    if let Some(h) = header {
+        body = body.gap(t.space(Space::Sm).px()).child(header_row(h, dark));
+        if let Some(content) = content {
+            body = body
+                .child(crate::primitives::horizontal_divider())
+                .child(content);
+        }
+    } else if let Some(content) = content {
+        body = body.child(content);
+    }
     // Width and maximum height follow timeline-preview.css.
-    let surface = overlay_chrome(
-        rune::col()
-            .key(KEY)
-            .role("tooltip")
-            .label(label)
-            .w(w)
-            .max_h(h)
-            .min_h(0.0)
-            .scroll(ScrollSpec {
-                stick_bottom: false,
-            })
-            .on_scroll_offset(on_scroll)
-            .pad(Space::Md)
-            .child(content)
-            .hover_scrollbar(),
-        dark,
-        PopoverBorder::Subtle,
-        false,
-    );
+    let surface = overlay_chrome(body.hover_scrollbar(), dark, PopoverBorder::Subtle, false);
     Some(anchor_surface(
         surface,
         marker,
@@ -128,7 +181,7 @@ mod tests {
 
         let second = prepared_excerpt("**Bold** line\nnext");
         assert_eq!(second, first);
-        assert_eq!(description("**Bold** line\nnext"), first.1);
+        assert_eq!(description(None, "**Bold** line\nnext"), first.1);
         assert_eq!(EXCERPT_BUILDS.with(std::cell::Cell::get), before + 1);
 
         let updated = prepared_excerpt("# Heading");
@@ -159,6 +212,7 @@ mod tests {
                         .child(rune::el().key("anchor").w(20.0).h(20.0))
                         .children(surface(
                             "anchor",
+                            None,
                             doc,
                             ProseAccent::User,
                             [800.0, 600.0],
@@ -193,5 +247,74 @@ mod tests {
                 .any(|el| el.path.contains(KEY) && el.role == "figure"),
             "timeline preview must not mount rendered Mermaid diagrams"
         );
+    }
+
+    #[test]
+    fn surface_renders_header_card_preserving_markdown_punctuation() {
+        let escaped_file = markdown::escape_inline("pkg/__init__.py", 4096);
+        let cases = [
+            (
+                true,
+                Header {
+                    icon: super::super::tool_icon(Some("glob")),
+                    title: "glob",
+                    detail: Some("**/*.rs"),
+                    chip: None,
+                },
+                "src/main.rs".to_owned(),
+                "**/*.rs",
+            ),
+            (
+                false,
+                Header {
+                    icon: super::super::tool_icon(Some("apply_patch")),
+                    title: "apply_patch",
+                    detail: Some("pkg/__init__.py"),
+                    chip: None,
+                },
+                format!("- {escaped_file}\n\n```diff\n@@ -1 +1 @@\n+x\n```"),
+                "apply_patch",
+            ),
+        ];
+        for (dark, header, body, expected) in cases {
+            let mut rt = rune::Runtime::new(
+                (dark, header, body),
+                |(dark, header, body), cx| {
+                    layout::render_with_dark(cx, *dark, |_| {
+                        rune::col()
+                            .w(800.0)
+                            .h(600.0)
+                            .child(rune::el().key("anchor").w(20.0).h(20.0))
+                            .children(surface(
+                                "anchor",
+                                Some(*header),
+                                body,
+                                ProseAccent::Assistant,
+                                [800.0, 600.0],
+                                |_| {},
+                            ))
+                    })
+                },
+                (800.0, 600.0),
+                rune::Env::new(true, 1.0),
+            );
+            rt.frame(0.02);
+            let elements = rt.elements();
+            assert!(
+                elements.iter().any(|el| el.path.contains(KEY)
+                    && el.text.as_deref().is_some_and(|t| t.contains(expected))),
+                "expected header to preserve {expected:?}"
+            );
+            if !dark {
+                assert!(
+                    elements.iter().any(|el| el.path.contains(KEY)
+                        && el
+                            .text
+                            .as_deref()
+                            .is_some_and(|t| t.contains("pkg/__init__.py"))),
+                    "expected escaped path to keep underscores"
+                );
+            }
+        }
     }
 }

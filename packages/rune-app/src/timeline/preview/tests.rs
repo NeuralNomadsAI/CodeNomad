@@ -250,15 +250,19 @@ fn subagent_preview_pairs_resident_background_reports() {
 
     let mut first_marker = marker(0, MarkerKind::Tool);
     first_marker.tool = Some("task".into());
-    let first = preview_text(&s, &first_marker).unwrap();
-    assert!(first.contains("Other prompt") && first.contains("Other output"));
+    let first = preview_content(&s, &first_marker).unwrap();
+    assert!(first.body.contains("Other prompt") && first.body.contains("Other output"));
 
     let mut second_marker = marker(0, MarkerKind::Tool);
     second_marker.ordinal = 1;
     second_marker.tool = Some("opencode_task".into());
-    let pending = preview_text(&s, &second_marker).unwrap();
-    assert!(pending.contains("explore") && pending.contains("Inspect files"));
-    assert!(!pending.contains("Launch acknowledgement") && !pending.contains("private-model"));
+    let pending = preview_content(&s, &second_marker).unwrap();
+    let pending_desc =
+        rune_theme_codenomad::timeline::preview::description(pending.header(), &pending.body);
+    assert!(pending_desc.contains("explore") && pending_desc.contains("Inspect files"));
+    assert!(
+        !pending_desc.contains("Launch acknowledgement") && !pending_desc.contains("private-model")
+    );
 
     s.messages.push(
         crate::history::decode_message(&json!({
@@ -268,8 +272,8 @@ fn subagent_preview_pairs_resident_background_reports() {
         .unwrap()
         .into(),
     );
-    let resolved = preview_text(&s, &second_marker).unwrap();
-    assert!(resolved.contains("Found files") && !resolved.contains("Other"));
+    let resolved = preview_content(&s, &second_marker).unwrap();
+    assert!(resolved.body.contains("Found files") && !resolved.body.contains("Other"));
 
     // Two opencode_task launches sharing one child keep separate report boundaries.
     let mut s = crate::init();
@@ -306,30 +310,82 @@ fn subagent_preview_pairs_resident_background_reports() {
     let mut second_launch = marker(0, MarkerKind::Tool);
     second_launch.ordinal = 1;
     second_launch.tool = Some("opencode_task".into());
-    let p1 = preview_text(&s, &first_launch).unwrap();
-    let p2 = preview_text(&s, &second_launch).unwrap();
-    assert!(p1.contains("First report") && !p1.contains("Second report"));
-    assert!(p2.contains("Second report") && !p2.contains("First report"));
+    let p1 = preview_content(&s, &first_launch).unwrap();
+    let p2 = preview_content(&s, &second_launch).unwrap();
+    assert!(p1.body.contains("First report") && !p1.body.contains("Second report"));
+    assert!(p2.body.contains("Second report") && !p2.body.contains("First report"));
 }
 
 #[test]
 fn long_subagent_prompt_leaves_room_for_output() {
-    let text = format::format_subagent(Some("explore"), &"🚀".repeat(4096), "Result");
+    let text = format::format_subagent_body(&"🚀".repeat(4096), "Result");
     assert!(text.contains('🚀') && text.ends_with("Result"));
     assert!(format::utf16_len(&text) <= format::MAX_UNITS);
+    assert_eq!(format::safe_fence("🚀", "diff", 13), "");
+}
 
-    let clean_sub = format::format_subagent(Some("exp\n*lore* `tag`"), "Prompt", "");
-    assert!(
-        clean_sub
-            .lines()
-            .next()
-            .unwrap()
-            .ends_with(" · exp lore tag")
-    );
-    let clean_tool = format::format_tool("read", Some("my_file.rs\n`inject` *bad*"), "ok", None);
+#[test]
+fn tool_headers_and_paths_preserve_markdown_punctuation() {
+    use rune_theme_codenomad::{markdown, timeline::preview as theme};
+    use serde_json::json;
+
+    let mut s = crate::init();
+    let long_diff = format!("@@ -1 +1 @@\n{}", "+line\n".repeat(900));
+    let row = crate::history::decode_message(&json!({
+        "id":"message-0","type":"assistant","content":[
+            {"type":"tool","id":"t0","name":"glob","state":{"status":"completed",
+                "input":{"pattern":"**/*.rs"},"content":[{"type":"text","text":"src/main.rs"}]}},
+            {"type":"tool","id":"t1","name":"grep","state":{"status":"completed",
+                "input":{"pattern":"foo.*bar"},"content":[{"type":"text","text":"match"}]}},
+            {"type":"tool","id":"t2","name":"bash","state":{"status":"completed",
+                "input":{"description":"ls *.log"},"content":[{"type":"text","text":"out"}]}},
+            {"type":"tool","id":"t3","name":"apply_patch","state":{"status":"completed",
+                "metadata":{"files":[
+                    {"filePath":"pkg/__init__.py","diff":long_diff},
+                    {"filePath":"src/a*b.rs","diff":""}
+                ]}}},
+            {"type":"tool","id":"t4","name":"mcp_my_server_tool","state":{"status":"completed",
+                "content":[{"type":"text","text":"ok"}]}},
+            {"type":"tool","id":"t5","name":"task","state":{"status":"completed",
+                "input":{"agent":"explore_v2\n*tag*","prompt":"Scan"}}}
+        ]
+    }))
+    .unwrap();
+    s.messages = vec![row.into()];
+
+    for (ord, expected) in [
+        (0, "glob **/*.rs src/main.rs"),
+        (1, "grep foo.*bar match"),
+        (2, "bash ls *.log out"),
+        (4, "mcp_my_server_tool ok"),
+    ] {
+        let mut m = marker(0, MarkerKind::Tool);
+        m.ordinal = ord;
+        let content = preview_content(&s, &m).unwrap();
+        assert_eq!(
+            theme::description(content.header(), &content.body),
+            expected
+        );
+    }
+
+    let mut patch_marker = marker(0, MarkerKind::Tool);
+    patch_marker.ordinal = 3;
+    let patch = preview_content(&s, &patch_marker).unwrap();
+    let patch_desc = theme::description(patch.header(), &patch.body);
+    assert!(patch_desc.contains("apply_patch"));
+    assert!(patch_desc.contains("pkg/__init__.py"));
+    assert!(patch_desc.contains("src/a*b.rs"));
+    let patch_plain = markdown::plain_text(&patch.body, false);
+    assert!(patch_plain.contains("pkg/__init__.py") && patch_plain.contains("src/a*b.rs"));
+    assert!(format::utf16_len(&patch.body) <= format::MAX_UNITS);
+    assert!(patch.body.ends_with("\n```"));
+
+    let mut sub_marker = marker(0, MarkerKind::Tool);
+    sub_marker.ordinal = 5;
+    let sub = preview_content(&s, &sub_marker).unwrap();
     assert_eq!(
-        clean_tool.lines().next().unwrap(),
-        "**read** · my_file.rs inject bad"
+        sub.header.as_ref().and_then(|h| h.chip.as_deref()),
+        Some("explore_v2 *tag*")
     );
 }
 
@@ -347,9 +403,15 @@ fn tool_markers_select_only_the_requested_call_and_fall_back_to_cached_tools() {
     s.messages = vec![row.into()];
     let mut selected = marker(0, MarkerKind::Tool);
     selected.ordinal = 1;
-    let resident = preview_text(&s, &selected).unwrap();
-    assert!(resident.contains("grep") && resident.contains("needle") && resident.contains("match"));
-    assert!(!resident.contains("read"));
+    let resident = preview_content(&s, &selected).unwrap();
+    let resident_desc =
+        rune_theme_codenomad::timeline::preview::description(resident.header(), &resident.body);
+    assert!(
+        resident_desc.contains("grep")
+            && resident_desc.contains("needle")
+            && resident_desc.contains("match")
+    );
+    assert!(!resident_desc.contains("read"));
 
     s.messages.clear();
     let scope = s.rail_excerpts.scope();
@@ -364,7 +426,9 @@ fn tool_markers_select_only_the_requested_call_and_fall_back_to_cached_tools() {
         }),
         0.0,
     );
-    assert_eq!(preview_text(&s, &selected).as_deref(), Some("**legacy**"));
+    let cached = preview_content(&s, &selected).unwrap();
+    assert!(cached.header.is_none());
+    assert_eq!(cached.body.as_ref(), "**legacy**");
 }
 
 #[test]
@@ -384,8 +448,8 @@ fn assistant_preview_selects_requested_text_run_and_caps_at_4096() {
     let mut target = marker(0, MarkerKind::Assistant);
     target.ordinal = 1;
     assert_eq!(
-        preview_text(&s, &target).as_deref(),
-        Some("Second\n\nThird")
+        preview_content(&s, &target).unwrap().body.as_ref(),
+        "Second\n\nThird"
     );
 
     s.messages = vec![
@@ -396,7 +460,7 @@ fn assistant_preview_selects_requested_text_run_and_caps_at_4096() {
         .into(),
     ];
     let user = marker(0, MarkerKind::User);
-    assert_eq!(preview_text(&s, &user).unwrap().len(), 4096);
+    assert_eq!(preview_content(&s, &user).unwrap().body.len(), 4096);
 
     s.messages.clear();
     let scope = s.rail_excerpts.scope();
@@ -411,5 +475,8 @@ fn assistant_preview_selects_requested_text_run_and_caps_at_4096() {
         }),
         0.0,
     );
-    assert_eq!(preview_text(&s, &target).as_deref(), Some("Cached excerpt"));
+    assert_eq!(
+        preview_content(&s, &target).unwrap().body.as_ref(),
+        "Cached excerpt"
+    );
 }

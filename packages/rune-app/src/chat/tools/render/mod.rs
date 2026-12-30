@@ -48,8 +48,10 @@ impl Display {
                 .or_else(|| shell::failure_notice(sh))
                 .unwrap_or_default();
             return Some(ToolPreview::Tool {
+                icon_name: "shell".into(),
                 name: "shell".into(),
                 detail,
+                files: Vec::new(),
                 body,
                 fenced_lang: None,
             });
@@ -77,6 +79,7 @@ impl Display {
         let is_apply_patch = super::apply_patch::handles(call)
             || canon.eq_ignore_ascii_case("apply_patch")
             || (canon.eq_ignore_ascii_case("patch") && super::apply_patch::files(call).len() > 1);
+        let mut patch_files = Vec::new();
         let (body, fenced_lang) = if call.status == "error" && !call.error.trim().is_empty() {
             (
                 document::prefix_only(&call.error, PREVIEW_UNITS).to_owned(),
@@ -93,16 +96,11 @@ impl Display {
             (document::prefix_only(out, PREVIEW_UNITS).to_owned(), lang)
         } else if is_apply_patch {
             let files = super::apply_patch::files(call);
-            let mut summary = String::new();
             let mut snippet = None;
             for file in files.iter().take(8) {
-                let path = string(file, &["file", "relativePath", "filePath", "path"]);
-                if !path.trim().is_empty() {
-                    if !summary.is_empty() {
-                        summary.push('\n');
-                    }
-                    summary.push_str("- ");
-                    summary.push_str(path.trim());
+                let path = string(file, &["file", "relativePath", "filePath", "path"]).trim();
+                if !path.is_empty() {
+                    patch_files.push(path.to_owned());
                 }
                 if snippet.is_none() {
                     let diff = super::apply_patch::patch(file);
@@ -112,28 +110,12 @@ impl Display {
                 }
             }
             if let Some(diff) = snippet {
-                let body = if !summary.is_empty() {
-                    let remain = PREVIEW_UNITS.saturating_sub(summary.encode_utf16().count() + 2);
-                    let fenced = crate::timeline::format_preview_diff(diff, remain);
-                    if fenced.is_empty() {
-                        summary
-                    } else {
-                        format!("{summary}\n\n{fenced}")
-                    }
-                } else {
-                    return Some(ToolPreview::Tool {
-                        name,
-                        detail,
-                        body: document::prefix_only(diff, PREVIEW_UNITS).to_owned(),
-                        fenced_lang: Some("diff"),
-                    });
-                };
-                (body, None)
-            } else if !summary.is_empty() {
                 (
-                    document::prefix_only(&summary, PREVIEW_UNITS).to_owned(),
-                    None,
+                    document::prefix_only(diff, PREVIEW_UNITS).to_owned(),
+                    Some("diff"),
                 )
+            } else if !patch_files.is_empty() {
+                (String::new(), None)
             } else {
                 (
                     document::prefix_only(&call.output, PREVIEW_UNITS).to_owned(),
@@ -163,8 +145,10 @@ impl Display {
             (String::new(), None)
         };
         Some(ToolPreview::Tool {
+            icon_name: call.name.clone(),
             name,
             detail,
+            files: patch_files,
             body,
             fenced_lang,
         })

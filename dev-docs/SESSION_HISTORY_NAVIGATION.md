@@ -266,7 +266,7 @@ that direction cannot fit with the anchor, the read returns
 ## Validation
 
 The server's `sessions/history/native/` tests cover windows, outlines,
-previews (legacy and per-item) and media visibility under undo. Rune's
+previews and media visibility under undo. Rune's
 `packages/rune-app/src/timeline/tests/` exercises rail landing, viewport
 reflow, paging and wheel/touch handoff.
 

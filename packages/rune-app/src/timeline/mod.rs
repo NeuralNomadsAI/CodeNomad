@@ -26,7 +26,6 @@ pub(crate) use navigation::{
     restore_search,
 };
 pub(crate) use poll::poll;
-pub(crate) use preview::format_diff as format_preview_diff;
 pub(crate) use preview::{ExcerptCache, window_layout as preview_window_layout};
 pub(crate) use preview::{dismiss as dismiss_preview, overlay as preview_overlay};
 pub(in crate::timeline) use projection::reproject;
@@ -60,8 +59,10 @@ pub(crate) enum ToolPreview {
         output: String,
     },
     Tool {
+        icon_name: String,
         name: String,
         detail: Option<String>,
+        files: Vec<String>,
         body: String,
         fenced_lang: Option<&'static str>,
     },

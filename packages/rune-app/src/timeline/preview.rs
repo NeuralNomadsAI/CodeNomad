@@ -11,11 +11,7 @@ use rune_theme_codenomad::timeline::preview as theme;
 use std::collections::{HashMap, VecDeque};
 
 mod format;
-use format::preview_text;
-
-pub(crate) fn format_diff(body: &str, max_units: usize) -> String {
-    format::safe_fence(body, "diff", max_units)
-}
+use format::preview_content;
 
 const FRESH_FOR: f64 = 30.0;
 const DELAY: f64 = 0.08;
@@ -228,14 +224,14 @@ pub(super) fn marker(s: &State, index: usize, button: El) -> El {
     let id = timeline.markers[index].id.clone();
     let scope = s.input_scope.clone();
     let button = if timeline.previews.target.as_ref() == Some(&id)
-        && let Some(text) = preview_text(s, &timeline.markers[index])
+        && let Some(content) = preview_content(s, &timeline.markers[index])
     {
         let button = button.described_by(theme::KEY);
         if timeline.jump.active.as_deref() == Some(id.as_str()) {
             button.description(format!(
                 "{}. {}",
                 crate::strings::t("messageTimeline.current"),
-                theme::description(&text),
+                theme::description(content.header(), &content.body),
             ))
         } else {
             button
@@ -491,7 +487,7 @@ pub(super) fn covers_point(s: &State, x: f32, y: f32) -> bool {
     let Some(marker) = t.markers[visible].iter().find(|m| m.id == id) else {
         return false;
     };
-    if preview_text(s, marker).is_none() {
+    if preview_content(s, marker).is_none() {
         return false;
     }
     let [rx, ry, rw, rh] = t.previews.bounds.0.get();
@@ -507,7 +503,7 @@ pub(crate) fn overlay(s: &State) -> Option<El> {
     let visible =
         rune_theme_codenomad::timeline::visible_markers(t.scroll.get().at, t.markers.len());
     let marker = t.markers[visible].iter().find(|m| m.id == id)?;
-    let text = preview_text(s, marker)?;
+    let content = preview_content(s, marker)?;
     let accent = if marker.kind == MarkerKind::User {
         rune_theme_codenomad::markdown::ProseAccent::User
     } else {
@@ -519,7 +515,8 @@ pub(crate) fn overlay(s: &State) -> Option<El> {
     Some(
         rune_theme_codenomad::timeline::preview::surface(
             &id,
-            &text,
+            content.header(),
+            &content.body,
             accent,
             s.window_size,
             move |at| {

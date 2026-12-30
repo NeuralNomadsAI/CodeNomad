@@ -288,7 +288,7 @@ impl super::actions::Display {
         continued: bool,
         limit: usize,
     ) -> Option<String> {
-        let mut iter = blocks(row, steps, true).into_iter();
+        let mut iter = blocks(row, steps, false).into_iter();
         let block = iter.find(|b| {
             b.marker.kind == kind && b.marker.ordinal == ordinal && b.marker.continued == continued
         })?;

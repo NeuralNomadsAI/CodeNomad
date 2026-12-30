@@ -1,9 +1,42 @@
 //! Bounded formatting for resident and cached timeline hover previews.
 use super::{Marker, MarkerKind};
 use crate::{State, strings::t, timeline::ToolPreview, transcript_state::Display};
+use rune_theme_codenomad::{
+    markdown,
+    timeline::{self, preview as theme},
+};
 use std::borrow::Cow;
 
 pub(super) const MAX_UNITS: usize = 4096;
+
+pub(super) struct OwnedHeader {
+    pub(super) icon: &'static rune::Icon,
+    pub(super) title: String,
+    pub(super) detail: Option<String>,
+    pub(super) chip: Option<String>,
+}
+
+impl OwnedHeader {
+    pub(super) fn as_ref(&self) -> theme::Header<'_> {
+        theme::Header {
+            icon: self.icon,
+            title: &self.title,
+            detail: self.detail.as_deref(),
+            chip: self.chip.as_deref(),
+        }
+    }
+}
+
+pub(super) struct PreviewContent<'a> {
+    pub(super) header: Option<OwnedHeader>,
+    pub(super) body: Cow<'a, str>,
+}
+
+impl PreviewContent<'_> {
+    pub(super) fn header(&self) -> Option<theme::Header<'_>> {
+        self.header.as_ref().map(OwnedHeader::as_ref)
+    }
+}
 
 pub(super) fn utf16_len(text: &str) -> usize {
     if text.is_ascii() {
@@ -48,44 +81,35 @@ pub(super) fn safe_fence(body: &str, lang: &str, max_units: usize) -> String {
         return bounded.to_owned();
     }
     let inner = Display::preview_prefix(bounded, max_units.saturating_sub(overhead));
+    if inner.is_empty() {
+        return String::new();
+    }
     format!("{opening}{inner}{closing}")
 }
 
-fn sanitize_tool_name(name: &str) -> String {
-    name.chars()
-        .filter(|c| !matches!(c, '\\' | '*' | '`' | '_'))
-        .collect()
-}
-
-fn sanitize_inline(text: &str) -> String {
+/// Collapses control and whitespace characters to single spaces without stripping punctuation.
+fn single_line(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
-    let mut space = false;
+    let mut pending_space = false;
     for ch in text.chars() {
         if ch.is_control() || ch.is_whitespace() {
             if !out.is_empty() {
-                space = true;
+                pending_space = true;
             }
             continue;
         }
-        if matches!(ch, '*' | '`') {
-            continue;
-        }
-        if space {
+        if pending_space {
             out.push(' ');
-            space = false;
+            pending_space = false;
         }
         out.push(ch);
     }
     out
 }
 
-pub(super) fn format_subagent(agent: Option<&str>, prompt: &str, output: &str) -> String {
-    let mut text = format!("**{}**", t("interruption.subagent"));
-    if let Some(agent) = agent.map(sanitize_inline).filter(|a| !a.is_empty()) {
-        text.push_str(" · ");
-        text.push_str(&agent);
-    }
-    let mut remaining = MAX_UNITS.saturating_sub(utf16_len(&text));
+pub(super) fn format_subagent_body(prompt: &str, output: &str) -> String {
+    let mut text = String::new();
+    let mut remaining = MAX_UNITS;
     for (key, value, reserve) in [
         (
             "toolCall.task.sections.prompt",
@@ -94,7 +118,8 @@ pub(super) fn format_subagent(agent: Option<&str>, prompt: &str, output: &str) -
         ),
         ("toolCall.task.sections.output", output, false),
     ] {
-        let heading = format!("\n\n**{}**\n\n", t(key));
+        let sep = if text.is_empty() { "" } else { "\n\n" };
+        let heading = format!("{sep}**{}**\n\n", t(key));
         let heading_units = utf16_len(&heading);
         let budget = if reserve { remaining / 2 } else { remaining };
         let value = Display::preview_prefix(value, budget.saturating_sub(heading_units)).trim();
@@ -107,26 +132,29 @@ pub(super) fn format_subagent(agent: Option<&str>, prompt: &str, output: &str) -
     text
 }
 
-pub(super) fn format_tool(
-    name: &str,
-    detail: Option<&str>,
-    body: &str,
-    fenced_lang: Option<&str>,
-) -> String {
-    let clean = sanitize_tool_name(name.trim());
-    let mut text = if clean.is_empty() {
-        String::new()
-    } else {
-        format!("**{clean}**")
-    };
-    if let Some(detail) = detail.map(sanitize_inline).filter(|d| !d.is_empty()) {
-        let sep = if text.is_empty() { "" } else { " · " };
-        let remain = MAX_UNITS.saturating_sub(utf16_len(&text).saturating_add(utf16_len(sep)));
-        let shown = Display::preview_prefix(&detail, remain).trim();
-        if !shown.is_empty() {
-            text.push_str(sep);
-            text.push_str(shown);
+pub(super) fn format_tool_body(files: &[String], body: &str, fenced_lang: Option<&str>) -> String {
+    let mut text = String::new();
+    for path in files {
+        let trimmed = path.trim();
+        if trimmed.is_empty() {
+            continue;
         }
+        let sep = if text.is_empty() { "" } else { "\n" };
+        let remain = MAX_UNITS.saturating_sub(
+            utf16_len(&text)
+                .saturating_add(utf16_len(sep))
+                .saturating_add(2),
+        );
+        if remain == 0 {
+            break;
+        }
+        let escaped = markdown::escape_inline(trimmed, remain);
+        if escaped.is_empty() {
+            break;
+        }
+        text.push_str(sep);
+        text.push_str("- ");
+        text.push_str(&escaped);
     }
     let body = body.trim_end();
     if !body.trim().is_empty() {
@@ -146,28 +174,50 @@ pub(super) fn format_tool(
     text
 }
 
-pub(super) fn preview_text<'a>(s: &'a State, marker: &Marker) -> Option<Cow<'a, str>> {
+pub(super) fn preview_content<'a>(s: &'a State, marker: &Marker) -> Option<PreviewContent<'a>> {
     if marker.kind == MarkerKind::Reasoning {
         return None;
     }
     if let Some(row) = s.messages.iter().find(|row| row.id == marker.message) {
         return match marker.kind {
             MarkerKind::Tool => {
-                Display::resident_tool_preview(s, row, marker.ordinal).and_then(|item| {
-                    let text = match item {
-                        ToolPreview::Subagent {
-                            agent,
-                            prompt,
-                            output,
-                        } => format_subagent(agent.as_deref(), &prompt, &output),
-                        ToolPreview::Tool {
-                            name,
-                            detail,
-                            body,
-                            fenced_lang,
-                        } => format_tool(&name, detail.as_deref(), &body, fenced_lang),
-                    };
-                    (!text.trim().is_empty()).then_some(Cow::Owned(text))
+                Display::resident_tool_preview(s, row, marker.ordinal).map(|item| match item {
+                    ToolPreview::Subagent {
+                        agent,
+                        prompt,
+                        output,
+                    } => {
+                        let chip = agent.map(|a| single_line(&a)).filter(|a| !a.is_empty());
+                        PreviewContent {
+                            header: Some(OwnedHeader {
+                                icon: &timeline::icons::BOT,
+                                title: t("interruption.subagent").into(),
+                                detail: None,
+                                chip,
+                            }),
+                            body: Cow::Owned(format_subagent_body(&prompt, &output)),
+                        }
+                    }
+                    ToolPreview::Tool {
+                        icon_name,
+                        name,
+                        detail,
+                        files,
+                        body,
+                        fenced_lang,
+                    } => {
+                        let title = single_line(&name);
+                        let detail = detail.map(|d| single_line(&d)).filter(|d| !d.is_empty());
+                        PreviewContent {
+                            header: Some(OwnedHeader {
+                                icon: timeline::tool_icon(Some(&icon_name)),
+                                title,
+                                detail,
+                                chip: None,
+                            }),
+                            body: Cow::Owned(format_tool_body(&files, &body, fenced_lang)),
+                        }
+                    }
                 })
             }
             kind => Display::preview_text_run(
@@ -178,7 +228,10 @@ pub(super) fn preview_text<'a>(s: &'a State, marker: &Marker) -> Option<Cow<'a, 
                 marker.continued,
                 MAX_UNITS,
             )
-            .map(Cow::Owned),
+            .map(|text| PreviewContent {
+                header: None,
+                body: Cow::Owned(text),
+            }),
         };
     }
     let t = &s.transcript_display.timeline;
@@ -199,5 +252,8 @@ pub(super) fn preview_text<'a>(s: &'a State, marker: &Marker) -> Option<Cow<'a, 
         MarkerKind::Reasoning => return None,
         _ => excerpt_prefix(&entry.text),
     };
-    (!text.is_empty()).then_some(Cow::Borrowed(text))
+    (!text.is_empty()).then_some(PreviewContent {
+        header: None,
+        body: Cow::Borrowed(text),
+    })
 }
