@@ -92,21 +92,21 @@ pub(crate) use state::{
     recover_missing_session_draft, remove_cleaned_session, remove_closed_recent, rename_folder,
     rename_tab, renew_connection, restore_files_mode, restore_mission_reader_focus,
     restore_stashed, resume, resume_restored_draft_checks, resume_saved_server, retry,
-    retry_stale_mission_follow, right_panel_tab, saved_right_panel_tab, schedule_blank_cleanup,
-    schedule_catalogue, schedule_catalogue_refresh, select, select_index, select_relative,
-    server_browse_slot, session_badge_state, session_children_ids, session_cleanup_protected,
-    session_live_ids, session_pending_input_ids, session_status_version, set_detached_online,
-    set_right_panel_tab, settle_unconfirmed_pending, stash_for_discard,
-    stashed_has_in_memory_state, status, stop_unlisted_detached, sync_no_session_draft, tab_folder,
-    tab_is_temporary_workspace, tab_rename_seed, tab_strip_projection, take_background_attention,
-    temporary_recent_folder, temporary_tab_info, unbind_pictures_for_connection, unselect_missing,
-    unselect_session, viewed_session, visit_loaded_session_targets, workspace_notification_for,
+    retry_stale_mission_follow, saved_right_panel_tab, schedule_blank_cleanup, schedule_catalogue,
+    schedule_catalogue_refresh, select, select_index, select_relative, server_browse_slot,
+    session_badge_state, session_children_ids, session_cleanup_protected, session_live_ids,
+    session_pending_input_ids, session_status_version, set_detached_online, set_right_panel_tab,
+    settle_unconfirmed_pending, stash_for_discard, stashed_has_in_memory_state, status,
+    stop_unlisted_detached, sync_no_session_draft, tab_folder, tab_is_temporary_workspace,
+    tab_rename_seed, tab_strip_projection, take_background_attention, temporary_recent_folder,
+    temporary_tab_info, unbind_pictures_for_connection, unselect_missing, unselect_session,
+    viewed_session, visit_loaded_session_targets, workspace_notification_for,
     workspace_recent_folders,
 };
 #[cfg(test)]
 pub(crate) use state::{
     MAX_WINDOW_DEVICE_FILES, conversation_stream_clients, files_tab, has_unconfirmed,
-    open_tab_for_workspace, workspace_notification,
+    open_tab_for_workspace, right_panel_tab, workspace_notification,
 };
 #[cfg(test)]
 pub(crate) use state::{fixture_confirm_session_absent, fixture_session_marker};
