@@ -148,11 +148,11 @@ impl Reader<'_> {
         texts(&stored, &items, self.technical, &mut |source| {
             total += source.text.len();
             // The SQL projection reads a lone surrogate as three replacement characters.
-            if projected && stored.altered(&source.text) {
+            if projected && stored.altered(source.text) {
                 swelled += 6 * source.text.matches('\u{fffd}').count();
             }
             if total <= PREFILTER_BYTES {
-                present |= self.terms.mask(&source.text);
+                present |= self.terms.mask(source.text);
             }
             total <= PREFILTER_BYTES
         })?;
@@ -181,7 +181,7 @@ impl Reader<'_> {
         let mut best: Option<Best> = None;
         let (mut matched, mut phrase) = (0, false);
         texts(&stored, &items, self.technical, &mut |source| {
-            let Some(found) = self.terms.judge(&source.text, weights) else { return true };
+            let Some(found) = self.terms.judge(source.text, weights) else { return true };
             let prose = source.kind == "text";
             let prose_held = best.as_ref().is_some_and(|best| best.prose);
             if prose_held && !prose {
@@ -197,7 +197,7 @@ impl Reader<'_> {
                 .as_ref()
                 .is_none_or(|held| found.rarity > held.rarity || (found.rarity == held.rarity && own > held.score))
             {
-                let excerpt = ranked_excerpt(&source.text, found.at);
+                let excerpt = ranked_excerpt(source.text, found.at);
                 best = Some(Best {
                     prose,
                     rarity: found.rarity,
