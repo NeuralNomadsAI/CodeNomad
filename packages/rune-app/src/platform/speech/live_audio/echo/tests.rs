@@ -302,7 +302,7 @@ fn headset_user_short_word_and_paused_assistant_are_heard_at_1_6s() {
         let from = step * output as usize / 10;
         let mut chunk = spoken[from..from + output as usize / 10].to_vec();
         if (3..9).contains(&step) {
-            chunk.fill(0);
+            chunk = vec![0; chunk.len()];
         }
         echo.play(&bytes(&chunk), t0 + STEP * step as u32);
         let start_s = step * input as usize / 10;
