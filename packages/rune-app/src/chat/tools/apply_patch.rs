@@ -156,6 +156,14 @@ fn patch_path_key(path: &str, directory: Option<&str>) -> String {
 }
 
 fn strip_prefix_case_insensitive<'a>(text: &'a str, prefix: &str) -> Option<&'a str> {
+    if prefix.is_ascii()
+        && let Some(head) = text.as_bytes().get(..prefix.len())
+        && head.is_ascii()
+    {
+        return head
+            .eq_ignore_ascii_case(prefix.as_bytes())
+            .then(|| &text[prefix.len()..]);
+    }
     let mut chars = text.char_indices();
     for expected in prefix.chars() {
         let (_, actual) = chars.next()?;

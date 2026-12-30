@@ -311,11 +311,17 @@ fn collect_filter_candidates(
             trimmed
         };
         let exempt_untitled = trimmed.is_empty() && title_pass_only_complete;
-        let folded = fold(display);
-        // OpenCode's title search does not fold accents: its silence says nothing about a title
-        // that folding changes.
-        let listed = !local_id_only || exempt_untitled || folded != display.to_lowercase();
-        (listed && folded.contains(filter)) || codenomad_client::contains_lowercased(&id, filter)
+        let title_matches = if display.is_ascii() {
+            (!local_id_only || exempt_untitled)
+                && codenomad_client::contains_lowercased(display, filter)
+        } else {
+            let folded = fold(display);
+            // OpenCode's title search does not fold accents: its silence says nothing about a title
+            // that folding changes.
+            let listed = !local_id_only || exempt_untitled || folded != display.to_lowercase();
+            listed && folded.contains(filter)
+        };
+        title_matches || codenomad_client::contains_lowercased(&id, filter)
     };
     if archive_ok
         && worktree_ok
