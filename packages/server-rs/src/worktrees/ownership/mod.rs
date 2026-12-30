@@ -147,17 +147,18 @@ impl DirectoryProof {
             .is_none_or(|source| source.contains_live(&source.path) && no_nested_git(&source.path, source.registered()))
             && match &self.tree {
                 Some(tree) => {
+                    let verified_source = self.source.as_deref();
                     // A checkout of another repository nested inside the opened folder (`!external`)
                     // is intentionally owned under the root's identity per TS `manager.test.ts:225`.
                     // `no_nested_git` applies to external targets and history provenance.
                     (if receipt {
-                        tree.contains_receipt_location(physical)
+                        tree.contains_receipt_location_with_source(physical, verified_source)
                     } else if self.media {
-                        tree.contains_media(physical)
+                        tree.contains_media_with_source(physical, verified_source)
                     } else if history_root.is_some() {
-                        tree.contains_history(physical)
+                        tree.contains_history_with_source(physical, verified_source)
                     } else {
-                        tree.contains_live(physical)
+                        tree.contains_live_with_source(physical, verified_source)
                     }) && (!(self.external || history_root.is_some()) || no_nested_git(physical, tree.target_root()))
                 }
                 None => {

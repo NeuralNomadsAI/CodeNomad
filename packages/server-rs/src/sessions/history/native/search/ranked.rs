@@ -688,6 +688,18 @@ pub(super) fn read(
     request: &Request,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<Value, ReadError> {
+    let built = Terms::new(&request.query, request.technical);
+    read_with_terms(conn, split, scope, request, &built, cancelled)
+}
+
+pub(super) fn read_with_terms(
+    conn: &Connection,
+    split: bool,
+    scope: &Scope,
+    request: &Request,
+    built_terms: &Option<Option<Terms>>,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<Value, ReadError> {
     let started = Instant::now();
     let binding = cursor::digest(&json!([
         scope.directory,
@@ -700,7 +712,7 @@ pub(super) fn read(
     ]));
     let continued = continuation(&binding, request.token.as_deref())?;
     let examined = continued.as_ref().map_or(0, |held| held.examined);
-    let Some(terms) = Terms::new(&request.query, request.technical).ok_or(ReadError::Fallback("search_terms"))? else {
+    let Some(terms) = built_terms.as_ref().ok_or(ReadError::Fallback("search_terms"))?.as_ref() else {
         return Ok(page(&[], &[], &[], Vec::new(), examined, None));
     };
     let mut ownership = Ownership::new(&scope.directory)?;

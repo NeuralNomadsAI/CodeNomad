@@ -76,6 +76,60 @@ fn parts_statement(conn: &Connection, split: bool) -> Result<Option<Statement<'_
     conn.prepare(&parts_sql()).map(Some).map_err(|_| ReadError::Fallback("search_parts_prepare"))
 }
 
+pub(crate) struct RankedTarget {
+    pub(crate) directory: String,
+    pub(crate) project: String,
+    pub(crate) token: Option<String>,
+}
+
+/// Answers a ranked search across multiple verified locations in one SQLite snapshot with shared terms.
+/// Stops after the first non-`ranked` result (such as `restart_required`).
+pub(crate) async fn answer_ranked_batch(
+    app: &crate::App,
+    endpoint: &Arc<crate::opencode::Endpoint>,
+    input: &Value,
+    targets: Vec<RankedTarget>,
+    deadline: Instant,
+) -> Option<Vec<Value>> {
+    if targets.is_empty() {
+        return Some(Vec::new());
+    }
+    let database = super::proven(app, endpoint, "rankedSearch", deadline).await?;
+    let text = |key: &str| input[key].as_str().map(str::to_owned);
+    let query = text("query")?;
+    let technical = input["includeTechnical"].as_bool()?;
+    let since = text("since");
+    let until = text("until");
+    let limit = usize::try_from(input["limit"].as_u64()?).ok()?;
+    let result = super::read_proven(app, endpoint, database, "rankedSearch", move |conn, split, cancelled| {
+        let built_terms = ranking::Terms::new(&query, technical);
+        let mut outputs = Vec::with_capacity(targets.len());
+        for target in targets {
+            let scope = Scope { directory: target.directory, project: target.project, session: None };
+            let request = ranked::Request {
+                query: query.clone(),
+                technical,
+                since: since.clone(),
+                until: until.clone(),
+                limit,
+                token: target.token,
+            };
+            let output = ranked::read_with_terms(conn, split, &scope, &request, &built_terms, cancelled)?;
+            let stop = output["status"] != "ranked";
+            outputs.push(output);
+            if stop {
+                break;
+            }
+        }
+        Ok(Value::Array(outputs))
+    })
+    .await?;
+    match result {
+        Value::Array(items) => Some(items),
+        _ => None,
+    }
+}
+
 /// Answers `method` for the location `directory`, once this daemon's database is proven.
 /// `project` is only awaited then.
 #[allow(clippy::too_many_arguments)]

@@ -1,5 +1,6 @@
 use super::*;
 use crate::shared::panic_guard::Lock;
+use futures_util::stream::{self, StreamExt};
 use std::sync::Weak;
 
 const MAX_LOCATIONS: usize = 32;
@@ -102,7 +103,6 @@ pub(super) async fn run(scope: &Scope<'_>, mut input: Value, token: Option<&str>
     if selected_fences.len() < selected.len() || selected_fences.iter().any(|f| !f.load(Relaxed)) || !scope.current() {
         return Ok(blocked());
     }
-    let mut fences = Vec::with_capacity(selected.len());
     let mut exclusions = Vec::new();
     let mut pages = Vec::new();
     let mut sessions = Vec::new();
@@ -110,34 +110,119 @@ pub(super) async fn run(scope: &Scope<'_>, mut input: Value, token: Option<&str>
     let mut seen = HashSet::new();
     let mut initial_contrib_fences: std::collections::HashMap<String, Vec<Arc<AtomicBool>>> =
         std::collections::HashMap::new();
-    for (index, directory) in selected.iter().enumerate() {
+    enum Prepared {
+        Ready { index: usize, owned: Owned, request: Value, project: String },
+        Denied(Error),
+        Blocked,
+    }
+    async fn prepare_location(
+        scope: &Scope<'_>,
+        input: &Value,
+        selected_fences: &[Arc<AtomicBool>],
+        index: usize,
+        directory: &str,
+        page_token: Option<String>,
+    ) -> Prepared {
         let mut request = input.clone();
-        if token.is_some() {
-            let Some(page) = prior.pages.iter().find(|page| page.index == index) else { continue };
-            request["cursor"] = json!(page.page);
+        if let Some(page) = page_token {
+            request["cursor"] = json!(page);
         }
         if selected_fences.iter().any(|f| !f.load(Relaxed)) {
-            return Ok(blocked());
+            return Prepared::Blocked;
         }
         let owned = scope.own(directory).await;
         if !scope.current() {
-            return Ok(blocked());
+            return Prepared::Blocked;
         }
-        let owned = owned.ok_or_else(location_denied)?;
+        let Some(owned) = owned else { return Prepared::Denied(location_denied()) };
         let location = match scope.verify_native_location(&owned).await {
             Ok(location) => location,
-            Err(Some(err)) => return Err(err),
-            Err(None) => return Ok(blocked()),
+            Err(Some(err)) => return Prepared::Denied(err),
+            Err(None) => return Prepared::Blocked,
         };
-        let Some(output) = scope.call(&owned, "historyRanked", &request, None, &selected_fences, location).await else {
+        let Some(project) = scope.project(&owned.directory, None, location).await else {
+            return Prepared::Blocked;
+        };
+        Prepared::Ready { index, owned, request, project }
+    }
+    let active: Vec<(usize, &str, Option<String>)> = selected
+        .iter()
+        .enumerate()
+        .filter_map(|(index, directory)| {
+            if token.is_some() {
+                let page = prior.pages.iter().find(|page| page.index == index)?;
+                Some((index, directory.as_str(), Some(page.page.clone())))
+            } else {
+                Some((index, directory.as_str(), None))
+            }
+        })
+        .collect();
+    let prepare_futs: Vec<_> = active
+        .into_iter()
+        .map(|(index, directory, page_token)| {
+            prepare_location(scope, &input, &selected_fences, index, directory, page_token)
+        })
+        .collect();
+    let prepared: Vec<Prepared> = stream::iter(prepare_futs).buffered(8).collect().await;
+    let mut ready = Vec::with_capacity(prepared.len());
+    let mut trailing_failure: Option<Result<Response, Error>> = None;
+    for item in prepared {
+        match item {
+            Prepared::Ready { index, owned, request, project } => {
+                ready.push((index, owned, request, project));
+            }
+            Prepared::Denied(err) => {
+                trailing_failure = Some(Err(err));
+                break;
+            }
+            Prepared::Blocked => {
+                trailing_failure = Some(Ok(blocked()));
+                break;
+            }
+        }
+    }
+    let outputs = if ready.is_empty() {
+        Vec::new()
+    } else {
+        let targets = ready
+            .iter()
+            .map(|(_, owned, request, project)| history::RankedTarget {
+                directory: owned.directory.clone(),
+                project: project.clone(),
+                token: request["cursor"].as_str().map(str::to_owned),
+            })
+            .collect();
+        let Some(outputs) =
+            history::native_ranked_batch(scope.app, &scope.endpoint, &input, targets, scope.deadline).await
+        else {
             return Ok(blocked());
         };
-        fences.push(owned);
+        outputs
+    };
+    if selected_fences.iter().any(|f| !f.load(Relaxed)) || !scope.current() {
+        return Ok(blocked());
+    }
+    async fn check_owned(scope: &Scope<'_>, owned: &Owned, output: &Value) -> bool {
+        if output["status"] == "ranked" { scope.owned_current(owned).await } else { true }
+    }
+    let owned_futs: Vec<_> =
+        ready.iter().zip(outputs.iter()).map(|((_, owned, _, _), output)| check_owned(scope, owned, output)).collect();
+    let still_owned: Vec<bool> = stream::iter(owned_futs).buffered(8).collect().await;
+    if selected_fences.iter().any(|f| !f.load(Relaxed)) || !scope.current() {
+        return Ok(blocked());
+    }
+    for (((index, _, _, _), output), is_owned) in ready.into_iter().zip(outputs).zip(still_owned) {
+        if !contracts::valid(contracts::get("ranked", true), &output) {
+            return Ok(blocked());
+        }
         if output["status"] != "ranked" {
             if selected_fences.iter().any(|f| !f.load(Relaxed)) || !scope.owned_current(&root).await {
                 return Ok(blocked());
             }
             return Ok(Json(output).into_response());
+        }
+        if !is_owned {
+            return Ok(blocked());
         }
         let owners = list(&output["sessions"]);
         let found = list(&output["hits"]);
@@ -178,6 +263,9 @@ pub(super) async fn run(scope: &Scope<'_>, mut input: Value, token: Option<&str>
         }
         capped |= output["capped"] == true;
     }
+    if let Some(failure) = trailing_failure {
+        return failure;
+    }
     // Match TS `session-history-ranked.ts:127-139`: revalidate only surviving approved
     // contributors (`final_fences`) plus their initial deletion fence flags so a contributor
     // dropped by `worktree.updated` adds `foreign_directory` instead of blocking the page while
@@ -189,7 +277,7 @@ pub(super) async fn run(scope: &Scope<'_>, mut input: Value, token: Option<&str>
         .filter_map(|sid| initial_contrib_fences.get(*sid))
         .flat_map(|flags| flags.iter().cloned())
         .collect();
-    fences = final_fences;
+    let fences = final_fences;
     if approved.len() != sessions.len() {
         add_exclusion(&mut exclusions, "foreign_directory");
     }
