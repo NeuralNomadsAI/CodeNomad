@@ -55,23 +55,24 @@ fn parse_port(authority: &str) -> &str {
 }
 
 fn parse_scp(trimmed: &str) -> Option<(&str, &str)> {
-    let is_sep = |c: char| c == '/' || crate::shared::js_space(c);
-    let is_eol = |c: char| matches!(c, '\n' | '\r' | '\u{2028}' | '\u{2029}');
-    let match_tail = |rest: &str| {
+    fn is_sep(c: char) -> bool {
+        c == '/' || crate::shared::js_space(c)
+    }
+    fn match_tail(rest: &str) -> Option<(&str, &str)> {
         let (host, path) = rest.split_once(':')?;
         if host.is_empty()
             || host.chars().any(is_sep)
             || path.is_empty()
             || path.starts_with('/')
-            || path.chars().any(is_eol)
+            || path.chars().any(|c| matches!(c, '\n' | '\r' | '\u{2028}' | '\u{2029}'))
         {
             return None;
         }
         Some((host, path))
-    };
+    }
     if let Some((user, rest)) = trimmed.split_once('@')
         && !user.is_empty()
-        && !user.chars().any(|c| c == '/' || crate::shared::js_space(c))
+        && !user.chars().any(is_sep)
         && let Some(matched) = match_tail(rest)
     {
         return Some(matched);
