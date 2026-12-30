@@ -1,8 +1,8 @@
 //! Streaming message-envelope and split-part deserializers that skip large tool payloads in
 //! place via `IgnoredAny` while preserving full RFC 8259 JSON validation.
 use super::parse_fields::{
-    BoundedToolNameSeed, ExactStrMatchSeed, IsZeroOrNullSeed, TextNonBlankSeed, TimeFieldSeed, drain_seq,
-    ignore_non_map_variants,
+    BoundedToolNameSeed, ExactStrMatchSeed, IsZeroOrNullSeed, TextNonBlankSeed, TimeFieldSeed, drain_map, drain_seq,
+    ignore_non_map_variants, ignore_non_string_variants,
 };
 use serde::de::{self, DeserializeSeed, IgnoredAny, MapAccess, SeqAccess, Visitor};
 use std::fmt;

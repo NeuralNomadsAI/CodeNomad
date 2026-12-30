@@ -16,8 +16,9 @@ pub(super) fn bounded_tool_name(value: Option<&str>) -> String {
     let Some(s) = value else {
         return String::new();
     };
-    if s.is_ascii() {
-        return s[..s.len().min(256)].to_owned();
+    let n = s.len().min(256);
+    if s.as_bytes()[..n].is_ascii() {
+        return s[..n].to_owned();
     }
     let mut utf16_units = 0usize;
     let mut end_byte = 0usize;
@@ -108,11 +109,15 @@ impl<'de> DeserializeSeed<'de> for TextNonBlankSeed {
     }
 }
 fn is_non_blank(v: &str) -> bool {
-    if v.is_ascii() {
-        v.bytes().any(|b| !matches!(b, b'\t'..=b'\r' | b' '))
-    } else {
-        v.chars().any(|c| !is_outline_space(c))
+    for (i, &b) in v.as_bytes().iter().enumerate() {
+        if b >= 0x80 {
+            return v[i..].chars().any(|c| !is_outline_space(c));
+        }
+        if !matches!(b, b'\t'..=b'\r' | b' ') {
+            return true;
+        }
     }
+    false
 }
 
 struct TextNonBlankVisitor;
@@ -333,6 +338,8 @@ mod tests {
         assert_eq!(bounded_tool_name(Some(&fits_emoji)), format!("{}😀", "a".repeat(254)));
         let splits_emoji = format!("{}😀", "a".repeat(255));
         assert_eq!(bounded_tool_name(Some(&splits_emoji)), "a".repeat(255));
+        let ascii_then_emoji = format!("{}😀", "a".repeat(256));
+        assert_eq!(bounded_tool_name(Some(&ascii_then_emoji)), exact);
     }
 
     #[test]
@@ -345,5 +352,8 @@ mod tests {
         assert!(!is_non_blank("\u{0085}"));
         assert!(!is_non_blank("\u{00a0}"));
         assert!(is_non_blank("\u{feff}"));
+        assert!(!is_non_blank(" \t\u{00a0}\u{0085}"));
+        assert!(is_non_blank(" \t\u{00a0}a"));
+        assert!(is_non_blank(" \t\u{feff}"));
     }
 }
