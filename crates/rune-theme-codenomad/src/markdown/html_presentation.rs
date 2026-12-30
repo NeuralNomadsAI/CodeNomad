@@ -144,6 +144,14 @@ fn decode_entities(text: &str) -> Cow<'_, str> {
         })
 }
 
+fn replace_newlines(text: &str) -> Cow<'_, str> {
+    if text.contains(['\r', '\n']) {
+        Cow::Owned(text.replace(['\r', '\n'], " "))
+    } else {
+        Cow::Borrowed(text)
+    }
+}
+
 #[derive(Clone, Copy)]
 enum InlineKind {
     Code,
@@ -191,7 +199,7 @@ fn inline(
     loop {
         let tail = &text[*at..];
         let next = tail.find('<')?;
-        inline_literal(&mut out, &tail[..next].replace(['\n', '\r'], " "));
+        inline_literal(&mut out, &replace_newlines(&tail[..next]));
         *at += next;
         let child = token(&text[*at..])?;
         if child.close {
@@ -202,20 +210,19 @@ fn inline(
             }
             return Some(match kind {
                 InlineKind::Code if !nested => {
-                    let raw = text[start..end].replace(['\r', '\n'], " ");
-                    let code = code_span(&decode_entities(&raw).replace(['\r', '\n'], " "));
-                    if table {
+                    let raw = replace_newlines(&text[start..end]);
+                    let decoded = decode_entities(&raw);
+                    let code = code_span(&replace_newlines(&decoded));
+                    if table && code.contains('|') {
                         code.replace('|', "\\|")
                     } else {
                         code
                     }
                 }
                 InlineKind::Sub | InlineKind::Sup if !nested => {
-                    let raw = text[start..end].replace(['\r', '\n'], " ");
-                    script(
-                        &decode_entities(&raw).replace(['\r', '\n'], " "),
-                        matches!(kind, InlineKind::Sup),
-                    )
+                    let raw = replace_newlines(&text[start..end]);
+                    let decoded = decode_entities(&raw);
+                    script(&replace_newlines(&decoded), matches!(kind, InlineKind::Sup))
                 }
                 InlineKind::Code | InlineKind::Sub | InlineKind::Sup => out,
                 InlineKind::Wrap(marker) => {
@@ -322,7 +329,7 @@ fn cell_contents(text: &str, at: &mut usize, name: &str) -> Option<String> {
     loop {
         let tail = &text[*at..];
         let next = tail.find('<')?;
-        inline_literal(&mut out, &tail[..next].replace(['\n', '\r'], " "));
+        inline_literal(&mut out, &replace_newlines(&tail[..next]));
         *at += next;
         let child = token(&text[*at..])?;
         if child.close {
