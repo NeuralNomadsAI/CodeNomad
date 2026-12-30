@@ -26,7 +26,7 @@ struct Document {
     #[serde(default)]
     notes: String,
     #[serde(default)]
-    template: String,
+    template: Option<String>,
     status: Status,
     #[serde(default)]
     profiles: Profiles,
@@ -303,16 +303,22 @@ fn save(db: &Connection, doc: &Document, known: &HashMap<&str, &Document>, now: 
             .get(id)
             .is_some_and(|parent| parent.project == doc.project)
     });
-    let (playbook, profiles) = if crate::playbook::known_playbook(&doc.template) {
-        (doc.template.as_str(), doc.profiles.clone())
-    } else {
-        let mut profiles = doc.profiles.clone();
-        if let Some(allowed) = crate::playbook::role_ids("custom") {
-            profiles
-                .roles
-                .retain(|role, _| allowed.contains(&role.as_str()));
+    let (playbook, profiles) = match doc
+        .template
+        .as_deref()
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+    {
+        Some(template) => (template, doc.profiles.clone()),
+        None => {
+            let mut profiles = doc.profiles.clone();
+            if let Some(allowed) = crate::playbook::role_ids("custom") {
+                profiles
+                    .roles
+                    .retain(|role, _| allowed.contains(&role.as_str()));
+            }
+            ("custom", profiles)
         }
-        ("custom", profiles)
     };
     db.execute(
         "INSERT INTO mission (id, project, parent, title, objective, notes, playbook, profiles, directory, session, status, plan, revision, created, updated)

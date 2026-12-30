@@ -258,20 +258,32 @@ pub(crate) fn has_role(id: &str, role: &str) -> bool {
     playbook(id).roles.iter().any(|known| known.id == role)
 }
 
+/// Refuses an execution profile with a blank or overlong agent, model, or variant identifier.
+pub fn check_execution(execution: &Execution) -> Result<()> {
+    let valid = |id: &str| !id.trim().is_empty() && id.chars().count() <= 240;
+    let model_ids = execution
+        .model
+        .iter()
+        .flat_map(|m| [Some(&m.provider), Some(&m.id), m.variant.as_ref()]);
+    if !execution
+        .agent
+        .iter()
+        .chain(model_ids.flatten())
+        .all(|id| valid(id))
+    {
+        return Err(Error::Invalid("Invalid agent or model".into()));
+    }
+    Ok(())
+}
+
 /// Refuses a playbook that does not exist, and profiles that do not fit it.
 pub fn check(id: &str, profiles: &Profiles) -> Result<()> {
     let refuse = |why: String| Err(Error::Invalid(why));
     let Some(playbook) = SOURCE.playbooks.iter().find(|playbook| playbook.id == id) else {
         return refuse(format!("Playbook {id} does not exist"));
     };
-    let valid = |id: &str| !id.trim().is_empty() && id.chars().count() <= 240;
-    for Execution { agent, model } in profiles.roles.values().chain([&profiles.coordinator]) {
-        let model_ids = model
-            .iter()
-            .flat_map(|m| [Some(&m.provider), Some(&m.id), m.variant.as_ref()]);
-        if !agent.iter().chain(model_ids.flatten()).all(|id| valid(id)) {
-            return refuse("Invalid agent or model".into());
-        }
+    for execution in profiles.roles.values().chain([&profiles.coordinator]) {
+        check_execution(execution)?;
     }
     for role in profiles.roles.keys() {
         if !playbook.roles.iter().any(|known| known.id == *role) {

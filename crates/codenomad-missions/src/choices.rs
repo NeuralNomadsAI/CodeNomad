@@ -563,6 +563,46 @@ fn apply_execution_patch(
     Ok(())
 }
 
+/// Whether a partial `profiles` JSON patch touches any role entry (or carries a non-object `roles` field to reject).
+pub fn partial_touches_roles(raw_patch: &Value) -> bool {
+    match raw_patch.get("roles") {
+        None | Some(Value::Null) => false,
+        Some(Value::Object(map)) => !map.is_empty(),
+        Some(_) => true,
+    }
+}
+
+/// Applies a coordinator-only partial `profiles` patch without changing or pruning stored role overrides.
+pub fn merge_partial_coordinator(
+    current: &Profiles,
+    raw_patch: &Value,
+    current_choices: Option<&ProfileChoices>,
+) -> Result<(Profiles, Option<ProfileChoices>)> {
+    let map = raw_patch
+        .as_object()
+        .ok_or_else(|| Error::Invalid("Profiles must be an object".into()))?;
+    if map.keys().any(|k| k != "coordinator" && k != "roles") {
+        return Err(Error::Invalid("Unknown field in profiles".into()));
+    }
+    if partial_touches_roles(raw_patch) {
+        return Err(Error::Invalid(
+            "Role updates require a known playbook".into(),
+        ));
+    }
+    let mut next = current.clone();
+    let mut next_choices = current_choices.cloned();
+    if let Some(coordinator) = map.get("coordinator")
+        && !coordinator.is_null()
+    {
+        apply_execution_patch(
+            &mut next.coordinator,
+            next_choices.as_mut().map(|c| &mut c.coordinator),
+            coordinator,
+        )?;
+    }
+    Ok((next, next_choices))
+}
+
 /// Merges only the roles and fields present in `raw_patch`, preserving omitted fields and dropping roles not in `playbook`.
 pub fn merge_partial_profiles(
     playbook: &str,
