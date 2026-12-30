@@ -127,10 +127,11 @@ pub fn group_header_with_actions<S: 'static>(
             .font(duration_font())
             .color(t.color("text-muted"))
     });
-    let mut chevron = crate::disclosure::transcript_chevron(expanded);
-    if disabled {
-        chevron = chevron.opacity(t.metric("actionMenuDisabled", "opacity").px());
-    }
+    let chevron = if disabled {
+        rune::el().size(12.0, 12.0).a11y_hidden()
+    } else {
+        crate::disclosure::transcript_chevron(expanded)
+    };
     crate::disclosure::DisclosureHeader::new(expanded)
         .key(toggle_key)
         .disabled(disabled)

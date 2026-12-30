@@ -111,11 +111,11 @@ pub(super) fn build_header(s: &State, spec: HeaderSpec<'_>) -> El {
         "toolCall.status.pending" => transcript::ToolStatus::Pending,
         _ => transcript::ToolStatus::Unknown,
     };
-    let (status_icon, status_label) = transcript::tool_status_parts(status_kind, t(status));
+    let status_badge = transcript::tool_status(status_kind, t(status));
     let status_el = if probe {
-        status_label
+        status_badge
     } else {
-        duration::view(s, key, timing, status_label, tool_card::timed_status)
+        duration::view(s, key, timing, status_badge, tool_card::timed_status)
     };
     let mut header_actions = message_actions::PartActions::new(s, key, touch);
     if is_task
@@ -151,8 +151,17 @@ pub(super) fn build_header(s: &State, spec: HeaderSpec<'_>) -> El {
         && ["bash", "shell", "task", "subagent"]
             .iter()
             .any(|name| tool.name.eq_ignore_ascii_case(name));
+    let mut pinned_actions = Vec::new();
     if backgroundable {
-        header_actions.background(s);
+        pinned_actions.push(
+            transcript::background_button(
+                t("promptInput.background.title"),
+                screen::action(&s.input_scope, |s| {
+                    children::Children::background_session(s);
+                }),
+            )
+            .key(format!("background-{key}")),
+        );
     }
     if has_output
         || report_truncated
@@ -238,8 +247,8 @@ pub(super) fn build_header(s: &State, spec: HeaderSpec<'_>) -> El {
         tool_type,
         tool_detail,
         expanded,
-        status_icon,
         status_el,
+        pinned_actions,
         header_actions.finish(s),
         reveal_actions,
         reveal_header_actions_global(s, touch),

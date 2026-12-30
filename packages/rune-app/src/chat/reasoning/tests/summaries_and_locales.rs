@@ -89,6 +89,11 @@ fn standalone_and_title_only_reasoning_cards_match_solid_summary_rules() {
     assert!(rt.find("toggle-reasoning-single:0").is_some());
     assert!(rt.find("toggle-card-reasoning-single:0").is_none());
     assert!(tree.contains("Title only") && tree.contains("2s"));
+    let single_toggle = rt
+        .elements()
+        .into_iter()
+        .find(|el| el.key.as_deref() == Some("toggle-reasoning-single:0"))
+        .unwrap();
     let only_toggle = rt
         .elements()
         .into_iter()
@@ -97,11 +102,28 @@ fn standalone_and_title_only_reasoning_cards_match_solid_summary_rules() {
     assert!(!only_toggle.focusable);
     assert_eq!(only_toggle.expanded, Some(false));
     let [x, y, w, h] = only_toggle.rect;
-    assert!(rt.elements().iter().any(|el| {
+    assert!(!rt.elements().iter().any(|el| {
         el.key.as_deref() == Some("disclosure-chevron")
             && (x..x + w).contains(&el.rect[0])
             && (y..y + h).contains(&el.rect[1])
     }));
+    let [sx, sy, sw, sh] = single_toggle.rect;
+    let label_x = |rect: [f32; 4]| {
+        rt.elements()
+            .into_iter()
+            .filter(|el| {
+                el.text.as_deref() == Some("Thinking")
+                    && (rect[0]..rect[0] + rect[2]).contains(&el.rect[0])
+                    && (rect[1]..rect[1] + rect[3]).contains(&el.rect[1])
+            })
+            .map(|el| el.rect[0])
+            .next()
+            .unwrap()
+    };
+    assert!(
+        (label_x([x, y, w, h]) - label_x([sx, sy, sw, sh])).abs() < 0.5,
+        "title-only Thinking row must align with expandable Thinking row via spacer"
+    );
     assert!(tree.contains("\"disabled\""));
 }
 

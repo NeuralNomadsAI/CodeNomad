@@ -12,10 +12,6 @@ Reading history and cleaning up need CodeNomad to run on the same system as Open
 
 Turn on **Include tools and thinking** to search them too. A result in another conversation opens a preview: choose **Open in session** to go there.
 
-Select a thinking row to expand it. A dimmed arrow means there are no details to show. Grouped rows show the total duration and end with the step count.
-
-On a touchscreen, tap **⋯** at the end of a row for actions. The tool’s status icon, status text and duration stay visible. Tap the rest of the header to expand or collapse it. On a wide desktop, hover over a tool row or focus it with the keyboard to see actions in place of the status text and duration.
-
 ### Details and limits {#search-details}
 
 - **Entire session** finds the exact phrase, newest first. **Next results** shows older ones.

@@ -12,10 +12,6 @@ Geçmişi okumak ve temizlik yapmak için CodeNomad'ın OpenCode ile aynı siste
 
 Araçlarda ve düşüncelerde de aramak için **Araçları ve düşünceleri dahil et** seçeneğini açın. Başka bir konuşmadaki sonuç bir önizleme açar: oraya gitmek için **Oturumda aç** seçeneğini seçin.
 
-Düşünme satırını genişletmek için seçin. Soluk ok, gösterilecek ayrıntı olmadığını belirtir. Gruplanmış satırlarda toplam süre, satırın sonunda ise adım sayısı görünür.
-
-Dokunmatik ekranda eylemleri görmek için satırın sonundaki **⋯** simgesine dokunun. Aracın durum simgesi, durum metni ve süresi görünür kalır. Satırı genişletmek veya daraltmak için başlığın başka bir yerine dokunun. Geniş masaüstü pencerelerinde işaretçiyi satırın üzerine getirdiğinizde veya klavyeyle satıra odaklandığınızda durum metni ve süre yerine eylemler görünür.
-
 ### Ayrıntılar ve sınırlar {#search-details}
 
 - **Tüm oturum** tam ifadeyi, en yeniden başlayarak bulur. **Sonraki sonuçlar** daha eskileri gösterir.

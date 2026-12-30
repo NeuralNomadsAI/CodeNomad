@@ -2,49 +2,147 @@ use super::*;
 use rune::{Env, Runtime};
 
 #[test]
-fn tool_actions_share_the_caption_area_without_moving_the_status_icon() {
+fn tool_actions_replace_full_status_slot_without_overlap_across_locales() {
+    for locale in ["en", "ja"] {
+        let mut rt = Runtime::new(
+            0usize,
+            move |_, _| {
+                crate::catalogue::with_locale(locale, || {
+                    col()
+                        .w_full()
+                        .children((0..=4).map(|count| {
+                            let status = transcript::tool_status(
+                                transcript::ToolStatus::Completed,
+                                "Completed",
+                            )
+                            .key(format!("status-{count}"));
+                            let actions = (0..count)
+                                .map(|i| {
+                                    transcript::copy_action("Copy", |s: &mut usize, _| *s += 1)
+                                        .key(format!("copy-{count}-{i}"))
+                                })
+                                .collect();
+                            tool_header(
+                                format!("toggle-{count}"),
+                                format!("actions-{count}"),
+                                "read",
+                                Some("a long file name that must yield space to the status"),
+                                false,
+                                timed_status(status, (count > 0).then(|| "12s".into())),
+                                Vec::new(),
+                                actions,
+                                count > 0,
+                                false,
+                                |_: &mut usize| panic!("action toggled the row"),
+                            )
+                        }))
+                        .child(tool_header(
+                            "toggle-run".into(),
+                            "actions-run".into(),
+                            "bash",
+                            Some("cargo test --workspace"),
+                            false,
+                            timed_status(
+                                transcript::tool_status(transcript::ToolStatus::Running, "Running")
+                                    .key("status-run"),
+                                Some("19s".into()),
+                            ),
+                            vec![
+                                transcript::background_button("Background", |_: &mut usize| {})
+                                    .key("pinned-bg"),
+                            ],
+                            (0..3)
+                                .map(|i| {
+                                    transcript::copy_action("Copy", |s: &mut usize, _| *s += 1)
+                                        .key(format!("copy-run-{i}"))
+                                })
+                                .collect(),
+                            true,
+                            false,
+                            |_: &mut usize| panic!("action toggled the row"),
+                        ))
+                })
+            },
+            (480.0, 260.0),
+            Env::new(false, 1.0),
+        );
+        rt.frame(0.0);
+        let rect_of = |key: &str| {
+            rt.elements()
+                .into_iter()
+                .find(|el| el.key.as_deref() == Some(key))
+                .unwrap_or_else(|| panic!("{locale}: missing {key}"))
+                .rect
+        };
+        let x0 = rect_of("status-0")[0];
+        for count in 1..=3 {
+            let xi = rect_of(&format!("status-{count}"))[0];
+            assert!(
+                (xi - x0).abs() < 0.5,
+                "{locale}: status-{count} x={xi} drifted from status-0 x={x0}"
+            );
+        }
+        let toggle4 = rect_of("toggle-4");
+        let copy4_0 = rect_of("copy-4-0");
+        assert!(
+            copy4_0[0] >= toggle4[0] + toggle4[2] - 0.5,
+            "{locale}: copy-4-0 {copy4_0:?} overlaps toggle-4 {toggle4:?}"
+        );
+        let copy_run_2 = rect_of("copy-run-2");
+        let pinned_bg = rect_of("pinned-bg");
+        assert!(
+            copy_run_2[0] + copy_run_2[2] <= pinned_bg[0] + 0.5,
+            "{locale}: copy-run-2 {copy_run_2:?} overlaps pinned-bg {pinned_bg:?}"
+        );
+        let (button_x, y) = rt.find("copy-3-2").unwrap();
+        rt.pointer_down(button_x, y);
+        rt.pointer_up(button_x, y);
+        rt.frame(0.02);
+        assert_eq!(rt.state, 1, "{locale}: action click failed");
+    }
+}
+
+#[test]
+fn persistent_actions_sizes_status_naturally_without_desktop_slot_width() {
     let mut rt = Runtime::new(
         0usize,
         |_, _| {
-            col().w_full().children((0..=3).map(|count| {
-                let (icon, label) =
-                    transcript::tool_status_parts(transcript::ToolStatus::Completed, "Completed");
-                let actions = (0..count)
-                    .map(|i| {
-                        transcript::copy_action("Copy", |s: &mut usize, _| *s += 1)
-                            .key(format!("copy-{count}-{i}"))
-                    })
-                    .collect();
-                tool_header(
-                    format!("toggle-{count}"),
-                    format!("actions-{count}"),
-                    "read",
-                    Some("a long file name that must yield space to the status"),
-                    false,
-                    icon.key(format!("status-{count}")),
-                    timed_status(label, (count > 0).then(|| "12s".into())),
-                    actions,
-                    count > 0,
-                    false,
-                    |_: &mut usize| panic!("action toggled the row"),
+            crate::catalogue::with_locale("en", || {
+                let status = timed_status(
+                    transcript::tool_status(transcript::ToolStatus::Completed, "Completed"),
+                    Some("2s".into()),
                 )
-            }))
+                .key("narrow-status");
+                tool_header(
+                    "toggle-narrow".into(),
+                    "actions-narrow".into(),
+                    "read",
+                    Some("src/demo.rs"),
+                    false,
+                    status,
+                    Vec::new(),
+                    vec![transcript::copy_action("Copy", |_: &mut usize, _| {}).key("copy-narrow")],
+                    true,
+                    true,
+                    |_: &mut usize| {},
+                )
+            })
         },
-        (400.0, 200.0),
+        (390.0, 120.0),
         Env::new(false, 1.0),
     );
     rt.frame(0.0);
-    let x = rt.find("status-0").unwrap().0;
-    for count in 1..=3 {
-        assert_eq!(rt.find(&format!("status-{count}")).unwrap().0, x);
-    }
-    let (button_x, y) = rt.find("copy-3-2").unwrap();
-    assert_eq!(button_x, rt.find("copy-1-0").unwrap().0);
-    assert!(rt.find("copy-3-0").unwrap().0 > x);
-    rt.pointer_down(button_x, y);
-    rt.pointer_up(button_x, y);
-    rt.frame(0.02);
-    assert_eq!(rt.state, 1);
+    let narrow_w = rt
+        .elements()
+        .into_iter()
+        .find(|el| el.key.as_deref() == Some("narrow-status"))
+        .unwrap()
+        .rect[2];
+    let desktop_w = crate::catalogue::with_locale("en", transcript::tool_status_width);
+    assert!(
+        narrow_w < desktop_w,
+        "narrow status width {narrow_w} should be smaller than desktop slot {desktop_w}"
+    );
 }
 
 #[test]

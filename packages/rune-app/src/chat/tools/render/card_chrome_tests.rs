@@ -3,6 +3,52 @@ use rune::{Env, Runtime};
 use serde_json::json;
 
 #[test]
+fn running_tool_keeps_background_action_pinned_until_completion() {
+    let row = |status: &str| {
+        crate::history::decode_message(&json!({
+            "id":"step","type":"assistant","content":[{
+                "type":"tool","id":"cmd","name":"bash","state":{
+                    "status":status,"input":{"command":"job"}
+                }
+            }]
+        }))
+        .unwrap()
+    };
+    for (width, height, touch) in [(960.0, 720.0, false), (390.0, 844.0, true)] {
+        let mut s = init();
+        s.phase = Phase::Ready;
+        s.messages.push(row("running").into());
+        Display::set_expanded(&mut s, "tool-step:3:cmd", false);
+        let mut rt = Runtime::new(
+            s,
+            |s, cx| with_locale("en", || crate::view(s, cx)),
+            (width, height),
+            Env::new(false, 1.0),
+        );
+        rt.set_touch_controls(touch);
+        rt.poll = Some(crate::poll);
+        for _ in 0..12 {
+            rt.frame(0.02);
+        }
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|el| el.key.as_deref() == Some("background-tool-step:3:cmd")
+                    && el.visible[2] > 0.0),
+            "background button must stay visible at rest while running ({width}x{height})"
+        );
+        rt.update(|s, _| s.messages[0] = row("completed").into());
+        for _ in 0..12 {
+            rt.frame(0.02);
+        }
+        assert!(
+            rt.find("background-tool-step:3:cmd").is_none(),
+            "background button must disappear once completed ({width}x{height})"
+        );
+    }
+}
+
+#[test]
 fn touch_menu_keeps_tool_status_and_time_visible_until_arguments_are_requested() {
     use rune::TouchPhase;
 

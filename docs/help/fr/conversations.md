@@ -155,6 +155,8 @@ Choisissez **Importer une conversation…** dans la palette de commandes, puis l
 
 Les réponses affichent du texte mis en forme, du code, des diffs, des images et des formules. La réflexion et les outils indiquent leur durée. Pour voir plus ou moins de détails, utilisez **Contenu des messages** : il masque, il ne supprime jamais. Son préréglage **Tout** ajoute les tokens et le coût de chaque réponse.
 
+Sélectionnez une ligne de réflexion ou d’outil pour la déplier ; les réflexions groupées affichent la durée totale et le nombre d’étapes. Sur ordinateur, survoler ou donner le focus à une ligne d’outil remplace son statut et sa durée par ses boutons d’action (un outil en cours garde son action de mise en arrière-plan visible). Sur écran tactile ou étroit, appuyez sur **⋯** en fin de ligne pour accéder aux actions tout en gardant le statut et la durée visibles.
+
 ### Diagrammes {#mermaid}
 
 Les agents peuvent dessiner des diagrammes avec Mermaid. Choisissez **Afficher la source** pour lire le texte d’un diagramme. Le dessin se fait sur votre appareil. Les très grands diagrammes, et les types architecture, kanban et packet, montrent seulement leur source.

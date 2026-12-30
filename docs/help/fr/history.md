@@ -12,10 +12,6 @@ Pour lire l’historique et nettoyer, CodeNomad doit tourner sur le même systè
 
 Activez **Inclure les outils et réflexions** pour les chercher aussi. Un résultat d’une autre conversation ouvre un aperçu : choisissez **Ouvrir dans la session** pour y aller.
 
-Sélectionnez une ligne de réflexion pour la déplier. Une flèche estompée indique qu’il n’y a aucun détail à afficher. Les lignes groupées affichent la durée totale et, à la fin, le nombre d’étapes.
-
-Sur écran tactile, touchez **⋯** en fin de ligne pour afficher les actions. L’icône, le texte d’état et la durée de l’outil restent visibles. Touchez le reste de l’en-tête pour le déplier ou le replier. Sur un grand écran de bureau, survolez la ligne ou placez-y le focus au clavier pour afficher les actions à la place du texte d’état et de la durée.
-
 ### Détails et limites {#search-details}
 
 - **Session entière** trouve la phrase exacte, la plus récente d’abord. **Résultats suivants** montre les plus anciennes.

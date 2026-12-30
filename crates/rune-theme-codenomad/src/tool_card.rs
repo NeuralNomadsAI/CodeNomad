@@ -54,15 +54,18 @@ fn tool_lines(lines: usize) -> f32 {
     lines as f32 * 1.4 * tokens(dark()).number("font-size-xs").px()
 }
 
-pub fn timed_status(label: El, duration: Option<String>) -> El {
-    transcript::duration_row(
-        label.grow(1.0).shrink().min_w(0.0).truncate(),
-        duration,
-        Space::Xs,
-    )
+pub fn timed_status(status: El, duration: Option<String>) -> El {
+    transcript::duration_row(status.grow(1.0).shrink().min_w(0.0), duration, Space::Xs)
 }
 
-/// The status icon stays in the trigger. Desktop actions cover only the caption and timer.
+/// Tool call header: chevron, tool name/detail, right-side status/duration, optional pinned
+/// running actions (e.g. background), and row actions.
+///
+/// On wide desktop (`!persistent_actions`), status sits in a fixed-width right slot so rows
+/// align at rest; hovering or focusing swaps the entire status block (icon, label, timer) for
+/// the right-aligned action buttons inside that same slot, never overlapping the title or any
+/// pinned running action. On narrow/touch/floating layouts (`persistent_actions`), status sizes
+/// naturally inside the toggle trigger beside pinned actions and the persistent overflow menu.
 #[allow(clippy::too_many_arguments)]
 pub fn tool_header<S: 'static>(
     toggle_key: String,
@@ -70,48 +73,71 @@ pub fn tool_header<S: 'static>(
     tool_type: &str,
     detail: Option<&str>,
     expanded: bool,
-    status_icon: El,
     status: El,
+    pinned_actions: Vec<El>,
     actions: Vec<El>,
     reveal_actions: bool,
     persistent_actions: bool,
     press: impl Fn(&mut S) + 'static,
 ) -> El {
     let t = tokens(dark());
-    let has_actions = !actions.is_empty();
-    let overlay = has_actions && !persistent_actions;
-    let caption = {
-        let caption = row()
-            .w(transcript::tool_caption_width())
-            .items_center()
-            .child(status.grow(1.0).shrink().min_w(0.0));
-        if overlay {
-            caption
-                .motion(rune::Spring::NONE)
-                .group_opacity(if reveal_actions { 0.0 } else { 1.0 }, 0.0)
-        } else {
-            caption
-        }
-    };
-    crate::disclosure::DisclosureHeader::new(expanded)
+    let action_gap = t.space(Space::Xxs).px();
+    let header = crate::disclosure::DisclosureHeader::new(expanded)
         .key(toggle_key)
         .min_h(HEADER_BAR_MIN_HEIGHT)
         .py(t.space(Space::Xs).px())
         .hover(crate::disclosure::HoverFill::None)
         .chevron(crate::disclosure::transcript_chevron(expanded))
         .child(transcript::part_header_text(tool_type, detail))
-        .child(status_icon)
-        .child(caption)
         .row_pr(t.space(Space::Md).px())
         .row_hover(crate::disclosure::HoverFill::Overlay)
-        .overlay_actions(overlay)
-        .hover_actions_keyed(
-            actions_key,
-            actions,
-            t.space(Space::Xxs).px(),
-            reveal_actions,
-        )
-        .on_toggle(press)
+        .instant_hover(true)
+        .on_toggle(press);
+
+    if persistent_actions {
+        return header
+            .pr(t.space(Space::Sm).px())
+            .child(status)
+            .trailing(pinned_actions)
+            .hover_actions_keyed(actions_key, actions, action_gap, true)
+            .build();
+    }
+
+    let has_actions = !actions.is_empty();
+    let actions_width = if has_actions {
+        let btn_w = t.length(crate::Length::IconButton).px();
+        actions.len() as f32 * btn_w + actions.len().saturating_sub(1) as f32 * action_gap
+    } else {
+        0.0
+    };
+    let slot_width = transcript::tool_status_width().max(actions_width);
+    let mut status_layer = row()
+        .w_full()
+        .items_center()
+        .child(status.grow(1.0).shrink().min_w(0.0));
+    if has_actions {
+        status_layer = status_layer
+            .motion(rune::Spring::NONE)
+            .group_opacity(if reveal_actions { 0.0 } else { 1.0 }, 0.0);
+    }
+    let mut slot = row()
+        .w(slot_width)
+        .min_h(HEADER_BAR_MIN_HEIGHT)
+        .items_center()
+        .child(status_layer);
+    if has_actions {
+        let actions_layer = row()
+            .key(actions_key)
+            .items_center()
+            .gap(action_gap)
+            .pin(None, Some(0.0), Some(0.0), Some(0.0))
+            .motion(rune::Spring::NONE)
+            .group_opacity(if reveal_actions { 1.0 } else { 0.0 }, 1.0)
+            .children(actions);
+        slot = slot.child(actions_layer);
+    }
+    header
+        .trailing(std::iter::once(slot).chain(pinned_actions))
         .build()
 }
 
