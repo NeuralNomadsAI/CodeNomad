@@ -183,7 +183,8 @@ retries. Encoded images are bounded to 48 MiB, other threads' first to go.
 [`shell/direct/alerts.rs`](../packages/rune-app/src/shell/direct/alerts.rs)
 posts a system alert for a new unread agent message, under this device's
 **Direct messages** notification route (System by default), and removes it once
-the thread is read, answered or gone. The alert names the thread and never
+the thread is read, answered or gone, except on Linux, where the
+desktop decides how long it stays. The alert names the thread and never
 carries the message text. The first whole list read from a server is its
 baseline: nothing in it alerts.
 
