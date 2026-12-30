@@ -83,14 +83,34 @@ pub fn routes() -> Router<Shared> {
     Router::new().route("/api/config-files", get(list)).route("/api/config-files/{id}/content", get(read).put(save))
 }
 
+fn file_exists(directory: &HostPath, file: &File) -> bool {
+    absolute(directory, file)
+        .and_then(|target| resolved(&target))
+        .ok()
+        .and_then(|target| open_current(&target, false).ok())
+        .is_some()
+}
+
 async fn list(State(app): State<Shared>) -> Result<Json<Value>, Error> {
     let (directory, _) = config_directory(&app).await?;
-    Ok(Json(json!(
-        FILES
-            .iter()
-            .map(|f| json!({"id": f.id, "label": f.label, "path": directory.join(f.name), "language": f.language}))
-            .collect::<Vec<_>>()
-    )))
+    tokio::task::spawn_blocking(move || {
+        Ok(Json(json!(
+            FILES
+                .iter()
+                .map(|f| {
+                    json!({
+                        "id": f.id,
+                        "label": f.label,
+                        "path": directory.join(f.name),
+                        "language": f.language,
+                        "exists": file_exists(&directory, f),
+                    })
+                })
+                .collect::<Vec<_>>()
+        )))
+    })
+    .await
+    .map_err(|_| error(Status::INTERNAL_SERVER_ERROR, "Unable to list OpenCode configuration"))?
 }
 
 async fn read(State(app): State<Shared>, Path(id): Path<String>) -> Result<Json<Value>, Error> {

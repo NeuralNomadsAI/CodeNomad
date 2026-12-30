@@ -219,6 +219,33 @@ impl Preferences {
         self.state.stage_last_clone_parent(folder_path.to_owned());
     }
 
+    pub(in crate::settings) fn last_config_file_id(&self) -> Option<String> {
+        self.state
+            .requested_last_config_file_id()
+            .filter(|id| !id.trim().is_empty())
+            .or_else(|| {
+                self.saved(Owner::State)?
+                    .get("lastConfigFileId")?
+                    .as_str()
+                    .filter(|id| !id.trim().is_empty())
+            })
+            .map(str::to_owned)
+    }
+
+    pub(in crate::settings) fn set_last_config_file_id(&mut self, id: &str) {
+        if id.trim().is_empty() || self.authentication_required {
+            return;
+        }
+        if self.last_config_file_id().as_deref() == Some(id) {
+            return;
+        }
+        self.state.stage_last_config_file_id(id.to_owned());
+        self.revision += 1;
+        for wake in [&self.main_wake, &self.window_wake].into_iter().flatten() {
+            wake();
+        }
+    }
+
     pub(in crate::settings) fn model_favorites(&self) -> Vec<(String, String)> {
         self.state.model_list(Choice::ModelFavorites)
     }

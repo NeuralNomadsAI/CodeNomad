@@ -33,6 +33,9 @@ impl Editor {
                     self.original = Some(draft);
                     self.version = version;
                     self.exists = true;
+                    if let Some(file) = self.active.and_then(|i| self.files.as_mut()?.get_mut(i)) {
+                        file.exists = Some(true);
+                    }
                     self.notice = None;
                     self.saved_notice = true;
                     changed = true;
@@ -149,7 +152,7 @@ impl Editor {
                         } else {
                             match result {
                                 Read::List(Some(files)) => {
-                                    self.goal = (!files.is_empty()).then_some(0);
+                                    self.goal = self.default_index(&files, prefs);
                                     self.files = Some(files);
                                 }
                                 Read::List(None) => {
@@ -169,13 +172,13 @@ impl Editor {
                                     }
                                     self.active = Some(index);
                                     self.resolved_path = content.path.clone();
-                                    if let Some(path) = content.path
-                                        && let Some(file) = self
-                                            .files
-                                            .as_mut()
-                                            .and_then(|files| files.get_mut(index))
+                                    if let Some(file) =
+                                        self.files.as_mut().and_then(|files| files.get_mut(index))
                                     {
-                                        file.path = path;
+                                        file.exists = Some(content.exists);
+                                        if let Some(path) = content.path {
+                                            file.path = path;
+                                        }
                                     }
                                     self.exists = content.exists;
                                     self.crlf = content.contents.contains("\r\n")
@@ -267,12 +270,17 @@ impl Editor {
             if self.files.is_none() {
                 self.start_read(prefs, backend, stamp, wake, ReadKind::List);
                 changed = true;
-            } else if let Some(index) = self.goal.or_else(|| self.active.is_none().then_some(0))
-                && let Some(id) = self
-                    .files
-                    .as_ref()
-                    .and_then(|files| files.get(index))
-                    .map(|file| file.id.clone())
+            } else if let Some(index) = self.goal.or_else(|| {
+                self.active.is_none().then(|| {
+                    self.files
+                        .as_deref()
+                        .and_then(|files| self.default_index(files, prefs))
+                })?
+            }) && let Some(id) = self
+                .files
+                .as_ref()
+                .and_then(|files| files.get(index))
+                .map(|file| file.id.clone())
             {
                 self.goal = Some(index);
                 self.start_read(prefs, backend, stamp, wake, ReadKind::Content(index, id));
