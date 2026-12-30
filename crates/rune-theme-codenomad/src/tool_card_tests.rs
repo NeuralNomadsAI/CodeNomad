@@ -223,8 +223,28 @@ fn tool_actions_replace_full_status_slot_without_overlap_across_locales() {
             .unwrap_or_else(|| panic!("{locale}: missing toggle-1 a11y node"));
         let name = toggle1_a11y["name"].as_str().unwrap_or("");
         assert!(
-            name.contains("Completed") && name.contains("12s"),
-            "{locale}: toggle-1 accessible name {name:?} missing status or duration"
+            name.contains("12s"),
+            "{locale}: toggle-1 accessible name {name:?} missing duration"
+        );
+        let status1_a11y =
+            crate::test_ui::find_node(toggle1_a11y, "status-1").unwrap_or_else(|| {
+                panic!("{locale}: status-1 missing inside toggle-1 a11y subtree: {toggle1_a11y}")
+            });
+        assert_eq!(status1_a11y["role"], "status");
+        assert!(
+            status1_a11y.to_string().contains("Completed"),
+            "{locale}: status-1 inside toggle-1 missing status label: {status1_a11y}"
+        );
+        let mirror: Vec<serde_json::Value> = serde_json::from_str(&rt.a11y_json()).unwrap();
+        assert!(
+            mirror.iter().any(|e| {
+                e["k"] == "button"
+                    && e["t"]
+                        .as_str()
+                        .is_some_and(|t| t.contains("Completed") && t.contains("12s"))
+            }),
+            "{locale}: web a11y mirror missing button with status and duration: {}",
+            rt.a11y_json()
         );
 
         let (s0x, s0y) = rt.find("status-0").unwrap();
