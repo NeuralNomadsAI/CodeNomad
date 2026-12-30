@@ -99,6 +99,23 @@ pub(super) fn place(rt: &Runtime<State>) -> (String, f32) {
     }
 }
 
+/// What the last frame painted, for a failure only seen on a loaded CI machine.
+pub(super) fn painted(rt: &Runtime<State>) -> String {
+    let rows: Vec<_> = rt
+        .state
+        .messages
+        .iter()
+        .filter_map(|row| Some((row.id.as_str(), rt.presented(&row.id)?.0)))
+        .collect();
+    let reading = rt.state.transcript_display.reading();
+    format!(
+        "history {:?}, scroll {:?}, settling {}, rows {rows:?}",
+        rt.presented("history").map(|shown| shown.0),
+        reading.scroll_snapshot(),
+        reading.restore_settling(),
+    )
+}
+
 pub(super) fn assert_same_place(rt: &Runtime<State>, saved: &(String, f32)) {
     let now = place(rt);
     assert_eq!(
@@ -537,19 +554,30 @@ fn a_place_read_again_comes_back_to_the_pixel() {
             run(&mut rt, start, 1200, 0.0).await;
             let left = place(&rt);
             assert!(left.1 < 0.0, "inside a row: {left:?}");
+            let was = painted(&rt);
 
             choose(&mut rt, start, "ses-a").await;
             rt.state.session_snapshots.drop_rows("owned", session, None);
             let disk = rt.state.session_snapshots.encode_disk_bytes_for_test();
             choose(&mut rt, start, session).await;
-            assert_eq!(place(&rt), left, "in the same visit");
+            assert_eq!(
+                place(&rt),
+                left,
+                "in the same visit: {was}, then {}",
+                painted(&rt)
+            );
             drop(rt);
 
             let mut rt = open(&backend, Some(&disk));
             let start = Instant::now();
             choose(&mut rt, start, "ses-a").await;
             choose(&mut rt, start, session).await;
-            assert_eq!(place(&rt), left, "after a restart");
+            assert_eq!(
+                place(&rt),
+                left,
+                "after a restart: {was}, then {}",
+                painted(&rt)
+            );
         });
     }
 }

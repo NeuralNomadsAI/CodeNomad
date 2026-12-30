@@ -197,7 +197,13 @@ fn a_restore_reply_before_the_file_still_opens_at_the_saved_message() {
         reading_position::open_result(&mut visit, Instant::now(), &backend).await;
         let left = reading_position::place(&visit);
         let top = visit.presented("history").unwrap().0[1];
-        let before = visit.presented(&left.0).unwrap().0[1] - top;
+        let row = visit.presented(&left.0).unwrap_or_else(|| {
+            panic!(
+                "{left:?} is not shown: {}",
+                reading_position::painted(&visit)
+            )
+        });
+        let before = row.0[1] - top;
         assert!((before - left.1).abs() < 1.0, "{before} vs {left:?}");
         let bytes = visit.state.session_snapshots.encode_disk_bytes_for_test();
         drop(visit);
