@@ -8,7 +8,7 @@ use codenomad_client::missions::Task;
 use rune::{Env, Runtime, ScrollSpec, col};
 use rune_theme_codenomad::{
     catalogue,
-    layout::Layout,
+    layout::{self, Layout},
     missions::{FIRST_LANE, LANE_MARGIN, LANE_STEP, MISSION_GRAPH_WIDTH, RailVertical},
 };
 use serde_json::json;
@@ -432,4 +432,113 @@ fn task_rows_ui_mounts_rail_selects_rows_and_virtualizes_large_plans() {
         vrt.find("mission-task-vt-69").is_none(),
         "tail row stays virtualized offscreen"
     );
+}
+
+#[test]
+fn retired_completed_row_is_marked_retired_without_unseen_dot_and_preserves_missing_active_dependents()
+ {
+    use super::task_rows::TaskMarks;
+    use crate::test_ui::find_node;
+
+    let retired_rail = rail_for(vec![
+        plain_task("a", "a", "A", "completed", &[], 0, 1),
+        build_task(TaskSpec {
+            id: "old",
+            key: "old",
+            title: "Old",
+            role: "specialist",
+            status: "completed",
+            blocked_by: &["a"],
+            order: 1,
+            dependents: 0,
+            report_count: 0,
+            actor_session_id: None,
+            report_session_id: None,
+        }),
+    ]);
+    assert_eq!(retired_rail.omitted_counts(0), (0, 0));
+
+    let retired_dep: Task = serde_json::from_value(json!({
+        "id": "old", "key": "old", "title": "Old", "role": "specialist",
+        "status": "completed", "retired": true, "blockedBy": ["a"], "order": 1,
+        "createdAt": 1, "updatedAt": 11, "dependents": 0,
+        "reportCount": 0, "outstandingExecution": false
+    }))
+    .unwrap();
+    let active_dep: Task = serde_json::from_value(json!({
+        "id": "active", "key": "active", "title": "Active", "role": "specialist",
+        "status": "completed", "retired": false, "blockedBy": [], "order": 2,
+        "createdAt": 1, "updatedAt": 11, "dependents": 0,
+        "reportCount": 0, "outstandingExecution": false
+    }))
+    .unwrap();
+    let only_retired = rail_for(vec![
+        plain_task("a", "a", "A", "completed", &[], 0, 1),
+        retired_dep.clone(),
+    ]);
+    assert_eq!(only_retired.omitted_counts(0), (0, 1));
+
+    struct Harness {
+        rows: Rc<TaskRows>,
+        seen: super::TaskSeen,
+        selected: Option<String>,
+    }
+    let mut seen = super::TaskSeen::default();
+    seen.seed(10.0);
+    let mut rt = Runtime::new(
+        Harness {
+            rows: Rc::new(TaskRows::new(vec![retired_dep, active_dep])),
+            seen,
+            selected: None,
+        },
+        |state, cx| {
+            layout::render(cx, |_| {
+                with_locale("en", || {
+                    state.rows.view_tasks(
+                        None,
+                        Some(Rc::new(|h: &mut Harness, id, _, _| {
+                            h.selected = Some(id);
+                        })),
+                        Some(TaskMarks {
+                            mission: "mission".into(),
+                            seen: state.seen.clone(),
+                            acknowledge: Rc::new(|_, _, _, _| {}),
+                        }),
+                        Rc::default(),
+                    )
+                })
+            })
+        },
+        (360.0, 240.0),
+        Env::new(false, 1.0),
+    );
+    rt.frame(0.0);
+    assert!(rt.find("mission-task-seen-old").is_none());
+    assert!(rt.find("mission-task-seen-active").is_some());
+
+    let tree = rt.accessibility_json();
+    let old_desc = find_node(&tree, "mission-task-select-old")
+        .expect("retired row")
+        .get("description")
+        .and_then(|v| v.as_str())
+        .unwrap_or_default();
+    assert!(
+        old_desc.contains("Done") && old_desc.contains("Retired"),
+        "old_desc={old_desc}"
+    );
+    let active_desc = find_node(&tree, "mission-task-select-active")
+        .expect("active row")
+        .get("description")
+        .and_then(|v| v.as_str())
+        .unwrap_or_default();
+    assert!(
+        active_desc.contains("Done") && !active_desc.contains("Retired"),
+        "active_desc={active_desc}"
+    );
+
+    let (x, y) = rt.find("mission-task-select-old").unwrap();
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(0.0);
+    assert_eq!(rt.state.selected.as_deref(), Some("old"));
 }

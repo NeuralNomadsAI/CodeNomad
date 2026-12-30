@@ -10,6 +10,7 @@ use rune_theme_codenomad::{
     },
 };
 use std::{
+    borrow::Cow,
     collections::{HashMap, HashSet},
     rc::Rc,
 };
@@ -93,7 +94,7 @@ impl GraphNodeState {
 /// an open question (`asked`) takes precedence over the declared task status. Shared by task
 /// rows, the graph and the Mission Reader header.
 pub(super) fn classify_row_state(task: &Task, asked: bool) -> GraphNodeState {
-    if asked {
+    if asked && !task.retired() {
         return GraphNodeState::Input;
     }
     match task.status {
@@ -104,6 +105,27 @@ pub(super) fn classify_row_state(task: &Task, asked: bool) -> GraphNodeState {
         TaskStatus::Blocked => GraphNodeState::Waiting,
         TaskStatus::Dispatching => GraphNodeState::Assigned,
         TaskStatus::Ready => GraphNodeState::Ready,
+    }
+}
+
+pub(super) fn is_retired(task: &Task) -> bool {
+    task.retired() || task.status == TaskStatus::Withdrawn
+}
+
+pub(super) fn state_tone(task: &Task, state: GraphNodeState) -> StatusTone {
+    if is_retired(task) {
+        StatusTone::Idle
+    } else {
+        state.meta().mark_tone
+    }
+}
+
+pub(super) fn state_label(task: &Task, state: GraphNodeState) -> Cow<'static, str> {
+    let base = state.meta().label;
+    if task.retired() && state != GraphNodeState::Retired {
+        Cow::Owned(format!("{base} · {}", t("missionsPanel.task.retired")))
+    } else {
+        Cow::Borrowed(base)
     }
 }
 
@@ -192,7 +214,11 @@ pub(super) fn build_rail_layout(rows: &[Rc<Task>], keys: &HashMap<String, usize>
 
     let mut omitted = Vec::with_capacity(n);
     for i in 0..n {
-        let shown_dependents = out_deps[i].len() + usize::from(self_loop[i]);
+        let shown_dependents = out_deps[i]
+            .iter()
+            .filter(|&&to| !rows[to].retired())
+            .count()
+            + usize::from(self_loop[i] && !rows[i].retired());
         let missing_dependents = (rows[i].dependents() as usize).saturating_sub(shown_dependents);
         omitted.push((omitted_deps[i], missing_dependents));
     }

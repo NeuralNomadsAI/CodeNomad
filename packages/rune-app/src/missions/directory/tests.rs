@@ -512,3 +512,65 @@ fn opening_reads_six_mission_rows_once_despite_unrelated_workspace_activity() {
         server.abort();
     });
 }
+
+#[test]
+fn retired_completed_steps_never_raise_unseen_activity_or_marks() {
+    let header = json!({"root": {
+        "id": "m", "projectID": "project", "projectCanonical": "/fixture",
+        "excerpt": "Fixture", "template": "custom", "status": "completed",
+        "coordinatorSessionId": "ses_fixture", "revision": 1
+    }});
+    let retired_task = json!({
+        "id": "old", "key": "old", "title": "Initial check", "role": "specialist",
+        "status": "completed", "retired": true, "blockedBy": [], "order": 0,
+        "updatedAt": 20, "dependents": 0, "reportCount": 0,
+        "outstandingExecution": false, "actorSessionId": "ses_old"
+    });
+    let active_task = json!({
+        "id": "now", "key": "now", "title": "Final check", "role": "specialist",
+        "status": "completed", "retired": false, "blockedBy": [], "order": 1,
+        "updatedAt": 21, "dependents": 0, "reportCount": 0,
+        "outstandingExecution": false
+    });
+    let map = MissionMap {
+        header: serde_json::from_value(header.clone()).unwrap(),
+        tasks: vec![
+            serde_json::from_value(retired_task.clone()).unwrap(),
+            serde_json::from_value(active_task.clone()).unwrap(),
+        ],
+        reports: vec![],
+        through: 21.0,
+    };
+    let map_marks = child_activity::Marks::from_map(&map);
+    assert_eq!(map_marks.tasks.len(), 1);
+    assert_eq!(map_marks.tasks[0].id, "now");
+
+    let combined_snap = snapshot(
+        header.clone(),
+        vec![retired_task.clone(), active_task.clone()],
+        vec![],
+    );
+    let detail_marks = child_activity::Marks::from_detail(&combined_snap, 21.0);
+    assert_eq!(detail_marks.tasks.len(), 1);
+    assert_eq!(detail_marks.tasks[0].id, "now");
+
+    let mut state = panel();
+    let row = Summary {
+        revision: 1,
+        status: Status::Completed,
+        updated_at: 21.0,
+        ..summary("m", "Mission")
+    };
+    state.summaries = vec![row.clone()];
+    state.selected = Some("m".into());
+    state.task_seen.seed(10.0);
+    state.detail.snapshot = Some(snapshot(header.clone(), vec![retired_task], vec![]));
+    assert_eq!(state.child_activity(&row), None);
+    assert_eq!(state.unseen_children_through(&row), None);
+    state.acknowledge_task("m", "old", "old");
+    assert!(!state.task_seen.seen("m", "old", 20.0));
+
+    state.detail.snapshot = Some(snapshot(header, vec![active_task], vec![]));
+    assert_eq!(state.child_activity(&row), Some(SessionBadgeKind::Idle));
+    assert_eq!(state.unseen_children_through(&row), Some(21));
+}
