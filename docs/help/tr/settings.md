@@ -82,7 +82,7 @@ Bellek, ajanların yararlı bilgileri ve tercihleri bir konuşmadan diğerine ta
 
 Yan panelleri başlığın köşelerindeki **Sol panel** ve **Sağ panel** ile gösterip gizleyin, boyutlandırmak için panelin iç kenarını sürükleyin. Dar bir pencerede panel konuşmanın üzerinde açılır.
 
-**Sağ paneli özelleştir**, sekmeleri ve **Durum** bölümlerini seçer. Sıralamak için sekmeleri sürükleyin (dokunmatik ekranda hepsi sığmıyorsa önce sekmeyi basılı tutun), bir bölümü tutamacından sürükleyip taşıyın ve yerleşik düzeni geri yüklemek için **Sıfırla** seçeneğini kullanın.
+**Sağ paneli özelleştir**, sekmeleri ve **Durum** bölümlerini seçer. Sıralamak için sekmeleri sürükleyin (dokunmatik ekranda hepsi sığmıyorsa önce sekmeyi basılı tutun), bir bölümü tutamacından sürükleyip taşıyın ve yerleşik düzeni geri yüklemek için **Sıfırla** seçeneğini kullanın. Yeni proje sekmeleri ilk görünür sekmede açılır (varsayılan olarak **Durum**).
 
 - Bir bölümü gizlemek hizmetini kapatmaz veya izinlerini geri almaz.
 - **Görevler** onay kutusu [Görevleri de kapatır](missions.md#activation); bir uzantının onay kutusu ise [kodunu tüm projelerde çalıştırır](extensions.md#activate-scope).

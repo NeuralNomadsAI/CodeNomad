@@ -74,6 +74,7 @@ static HOOKS: ShellHooks = ShellHooks {
     launcher_replaces_project: super::launcher_replaces_project,
     right_panel_visible: super::right_panel_visible,
     right_panel_shown_tab: super::right_panel_shown_tab,
+    resolve_right_panel_tab: super::right_panel_resolve_tab,
     panel_reads_deferred: super::panel_reads_deferred,
     abort_blank_cleanup_for_session: super::blank_cleanup::abort_for_session,
     abort_blank_cleanup_for_project: super::blank_cleanup::abort_for_project,

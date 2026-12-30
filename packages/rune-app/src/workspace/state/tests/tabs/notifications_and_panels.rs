@@ -206,7 +206,8 @@ fn right_panel_selection_is_specific_to_each_project_occurrence() {
 }
 
 #[test]
-fn opened_project_defaults_to_files_and_unsupported_missions_falls_back_to_files() {
+fn opened_project_defaults_to_first_visible_tab_and_unsupported_missions_falls_back() {
+    crate::shell::right_panel_customize::reset();
     let mut s = init();
     crate::gallery::shell::fixture(&mut s);
     let project = s.screen.launcher().unwrap().project.clone().unwrap();
@@ -215,8 +216,8 @@ fn opened_project_defaults_to_files_and_unsupported_missions_falls_back_to_files
     s.workspace = Some(ui);
     opened(&mut s, &project);
 
-    assert_eq!(right_panel_tab(&s), crate::workspace::RightPanelTab::Files);
-    assert!(files_tab(&s));
+    assert_eq!(right_panel_tab(&s), crate::workspace::RightPanelTab::Status);
+    assert!(!files_tab(&s));
     let saved = s.workspace.as_ref().unwrap().snapshot();
     assert!(matches!(
         &saved.tabs[0],
@@ -225,11 +226,34 @@ fn opened_project_defaults_to_files_and_unsupported_missions_falls_back_to_files
 
     set_right_panel_tab(&mut s, crate::workspace::RightPanelTab::Missions);
     assert!(!mission_supported(&s));
-    assert_eq!(right_panel_tab(&s), crate::workspace::RightPanelTab::Files);
-
-    set_right_panel_tab(&mut s, crate::workspace::RightPanelTab::Status);
     assert_eq!(right_panel_tab(&s), crate::workspace::RightPanelTab::Status);
-    assert!(!files_tab(&s));
+
+    crate::shell::right_panel_customize::reset();
+    crate::shell::right_panel_customize::set_for_test(
+        crate::shell::right_panel_customize::RightPanelCustomization::parse(
+            r#"{"tabOrder":["files","status"]}"#,
+        ),
+    );
+    let mut fresh = init();
+    crate::gallery::shell::fixture(&mut fresh);
+    let project = fresh.screen.launcher().unwrap().project.clone().unwrap();
+    let mut ui = Ui::new();
+    ui.ready = true;
+    fresh.workspace = Some(ui);
+    opened(&mut fresh, &project);
+    assert_eq!(
+        right_panel_tab(&fresh),
+        crate::workspace::RightPanelTab::Files
+    );
+    assert!(files_tab(&fresh));
+
+    set_right_panel_tab(&mut fresh, crate::workspace::RightPanelTab::Status);
+    assert_eq!(
+        right_panel_tab(&fresh),
+        crate::workspace::RightPanelTab::Status
+    );
+    assert!(!files_tab(&fresh));
+    crate::shell::right_panel_customize::reset();
 }
 
 #[test]

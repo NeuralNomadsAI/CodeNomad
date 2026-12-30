@@ -127,6 +127,7 @@ pub(crate) fn handle_unauthorized(s: &mut State, backend: &crate::backend::Backe
 
 pub(crate) use panels::{Panels, toggle as toggle_panel};
 pub(crate) use right_panel::effective_active_tab as right_panel_shown_tab;
+pub(crate) use right_panel::resolve_active_tab as right_panel_resolve_tab;
 
 pub(crate) fn host_supports_remote_control(s: &State) -> bool {
     let backend = s
@@ -343,9 +344,10 @@ impl Panels {
 }
 
 pub fn sync(s: &mut State) {
+    right_panel::sync_default_script(s);
     let git_panel_mounted = right_panel_visible(s)
         && !crate::preview::is_active_sidecar(s)
-        && s.panel_scripts.active.is_none()
+        && !s.panel_scripts.covers_status()
         && right_panel::effective_active_tab(s) == workspace::RightPanelTab::Files;
     crate::git::show(s, git_panel_mounted);
 }

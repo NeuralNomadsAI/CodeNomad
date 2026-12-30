@@ -68,7 +68,14 @@ pub(in crate::workspace::state) fn poll_missions(
     let mut task_seen_changes = Vec::new();
     let current_source = (mounted
         && matches!(&current.saved, Tab::Workspace(saved)
-        if saved.view.right_panel == RightPanelTab::Missions))
+        if crate::workspace::hooks::resolve_right_panel_tab(
+            s,
+            saved.view.right_panel,
+            current
+                .missions
+                .as_ref()
+                .is_some_and(missions::Panel::supported),
+        ) == RightPanelTab::Missions))
     .then(|| {
         current
             .missions
@@ -157,7 +164,12 @@ pub(in crate::workspace::state) fn poll_missions(
                 panel.suspend();
                 continue;
             }
-            let visible = mounted && saved.view.right_panel == RightPanelTab::Missions;
+            let visible = mounted
+                && crate::workspace::hooks::resolve_right_panel_tab(
+                    s,
+                    saved.view.right_panel,
+                    panel.supported(),
+                ) == RightPanelTab::Missions;
             if visible || panel.has_reader() {
                 use codenomad_client::missions::ActorState;
                 let mut session_states: std::collections::HashMap<_, _> = entry
@@ -228,8 +240,14 @@ pub(in crate::workspace::state) fn poll_missions(
                 tx.focus("mission-reader-close", tx.focus_visible());
             }
             if !reader_auth_expired {
-                panel.show(panel.supported() && visible);
-                if panel.supported() && visible {
+                let shown = mounted
+                    && crate::workspace::hooks::resolve_right_panel_tab(
+                        s,
+                        saved.view.right_panel,
+                        panel.supported(),
+                    ) == RightPanelTab::Missions;
+                panel.show(panel.supported() && shown);
+                if panel.supported() && shown {
                     panel.settle_controls(&entry.key, &mut ui.mission_lifecycle, &finished);
                 }
             }
