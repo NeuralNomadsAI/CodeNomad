@@ -177,6 +177,7 @@ fn panel_visibility_returns_only_with_its_own_project_tab() {
 
 #[test]
 fn right_panel_selection_is_specific_to_each_project_occurrence() {
+    crate::shell::right_panel_customize::reset();
     let mut s = init();
     let mut ui = Ui::new();
     ui.ready = true;
@@ -188,13 +189,13 @@ fn right_panel_selection_is_specific_to_each_project_occurrence() {
     s.workspace = Some(ui);
     let mut rt = runtime(s);
     rt.update(|s, tx| {
-        assert!(files_tab(s));
-        set_files_tab(s, false);
         assert!(!files_tab(s));
+        set_files_tab(s, true);
+        assert!(files_tab(s));
         select(s, "tab-1", tx);
-        assert!(files_tab(s));
-        select(s, "tab-0", tx);
         assert!(!files_tab(s));
+        select(s, "tab-0", tx);
+        assert!(files_tab(s));
         let saved = s.workspace.as_ref().unwrap().snapshot();
         assert!(
             matches!(&saved.tabs[0], Tab::Workspace(w) if w.view.files_mode == Some("workspace"))
