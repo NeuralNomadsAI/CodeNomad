@@ -14,6 +14,7 @@ mod reader;
 mod rows;
 #[cfg(test)]
 mod tests;
+pub mod workflow;
 
 pub use crate::file_row_actions::icons::TRASH;
 pub use crate::icons::PLUS;
@@ -38,8 +39,9 @@ pub use graph::{
 };
 pub use icons::{
     ALERT_TRIANGLE, ARROW_DOWN, ARROW_UP, ARROW_UP_RIGHT, BOOK_OPEN, CHECK, CHECK_CIRCLE, CIRCLE,
-    CIRCLE_DOT, CIRCLE_SLASH, CLOCK, COMPASS, FILE_TEXT, FLAG, HOURGLASS, LINK_2, LOCK,
-    MESSAGE_CIRCLE_QUESTION, PAUSE, PAUSE_CIRCLE, PLAY, REPEAT, SQUARE, WORKFLOW, X_CIRCLE, X_MARK,
+    CIRCLE_DOT, CIRCLE_SLASH, CLOCK, COMPASS, FILE_TEXT, FLAG, HOURGLASS, LINK_2, LOCK, MAXIMIZE_2,
+    MESSAGE_CIRCLE_QUESTION, MINUS, PAUSE, PAUSE_CIRCLE, PLAY, REPEAT, SCAN, SQUARE, WORKFLOW,
+    X_CIRCLE, X_MARK,
 };
 pub use node_view::{NodePlace, node_view, reader_mode_switch, task_node};
 pub use panel::{
