@@ -365,5 +365,9 @@ mod tests {
         assert_eq!(replace(r"\"), None);
         assert_eq!(replace(r"\ud80"), None);
         assert_eq!(replace("été\\ud800fin").as_deref(), Some("été<d800>fin"));
+        assert_eq!(replace(r"\udc00").as_deref(), Some("<dc00>"));
+        assert_eq!(replace(r"\ud83d\uDE00"), None);
+        assert_eq!(replace(r"\ud7ff"), None);
+        assert_eq!(replace("\\é\\ud800").as_deref(), Some("\\é<d800>"));
     }
 }

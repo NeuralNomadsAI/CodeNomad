@@ -722,5 +722,10 @@ mod tests {
         ] {
             assert_eq!(json_str_byte_len(text).unwrap(), serde_json::to_string(text).unwrap().len(), "{text:?}");
         }
+        for byte in 0u8..=0x7f {
+            let text = [byte];
+            let s = std::str::from_utf8(&text).unwrap();
+            assert_eq!(json_str_byte_len(s).unwrap(), serde_json::to_string(s).unwrap().len(), "byte={byte:#04x}");
+        }
     }
 }
