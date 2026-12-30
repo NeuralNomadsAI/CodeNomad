@@ -420,6 +420,14 @@ fn app(root: &Path, directory: &Path, native: Native) -> Shared {
 
 impl Fixture {
     /// One tick of an engine that has its tools in place.
+    async fn api(&self) -> (reqwest::Client, String) {
+        let window = self.app.inner.lock().unwrap().workspaces[0].id;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}/api/workspaces/{window}/missions", listener.local_addr().unwrap());
+        let routes = crate::missions::routes().with_state(self.app.clone());
+        tokio::spawn(async move { axum::serve(listener, routes).await.unwrap() });
+        (reqwest::Client::builder().no_proxy().build().unwrap(), base)
+    }
     async fn tick(&mut self) {
         let directory = self.fake.directory.to_str().unwrap().to_owned();
         self.engine.links.keep(&self.app, &[&directory].into(), &self.engine.principal.0);
@@ -810,12 +818,12 @@ async fn a_conversation_at_work_brings_the_tools_to_its_directory() {
 #[tokio::test]
 async fn the_application_creates_controls_and_deletes_a_mission_of_the_server() {
     let mut f = fixture("missions-engine-application").await;
-    let window = f.app.inner.lock().unwrap().workspaces[0].id;
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let base = format!("http://{}/api/workspaces/{window}/missions", listener.local_addr().unwrap());
-    let routes = crate::missions::routes().with_state(f.app.clone());
-    tokio::spawn(async move { axum::serve(listener, routes).await.unwrap() });
-    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    f.engine.store.lock().unwrap().remove(&f.mission, 9).unwrap();
+    let other_dir = f.fake.directory.with_file_name("other-project");
+    std::fs::create_dir_all(&other_dir).unwrap();
+    let new = NewMission { project: "prj".into(), directory: other_dir.to_str().unwrap().into(), ..Default::default() };
+    let other = f.engine.store.lock().unwrap().create(&new, 1).unwrap().id;
+    let (client, base) = f.api().await;
     let http = async |method: Method, path: String, body: Value| {
         let reply = client.request(method, format!("{base}{path}")).json(&body).send().await.unwrap();
         (reply.status(), reply.json::<Value>().await.unwrap())
@@ -830,10 +838,10 @@ async fn the_application_creates_controls_and_deletes_a_mission_of_the_server() 
     let (_, again) = http(Method::POST, String::new(), body).await;
     assert_eq!(again["missionID"], id);
 
-    // The Mission of the fixture is another project's: it is not shown, and cannot be read.
+    // A Mission of another directory sharing the same project ID is not shown, and cannot be read.
     let (_, list) = http(Method::GET, "/v3".into(), json!({})).await;
     assert_eq!(list["missions"].as_array().unwrap().len(), 1);
-    assert_eq!(http(Method::GET, format!("/v3/{}", f.mission), json!({})).await.0, Status::NOT_FOUND);
+    assert_eq!(http(Method::GET, format!("/v3/{other}"), json!({})).await.0, Status::NOT_FOUND);
 
     // The lists show the newest first, and the calendars only the Missions that have one.
     let planned = http(Method::POST, String::new(), json!({ "objective": "O" })).await.1["missionID"].clone();
@@ -867,7 +875,6 @@ async fn the_application_creates_controls_and_deletes_a_mission_of_the_server() 
         "{stopped}"
     );
 
-    f.engine.store.lock().unwrap().remove(&f.mission, 9).unwrap();
     f.stop("", "");
     f.tick().await;
     assert_eq!((f.fake.created.lock().unwrap()[0]["id"].as_str(), f.sends()), (Some(session.as_str()), 1));
@@ -926,12 +933,7 @@ async fn the_application_creates_controls_and_deletes_a_mission_of_the_server() 
 async fn a_missed_interrupt_on_pause_or_stop_completes_after_restart() {
     let mut f = fixture("missions-engine-durable-halt").await;
     f.engine.store.lock().unwrap().remove(&f.mission, 9).unwrap();
-    let window = f.app.inner.lock().unwrap().workspaces[0].id;
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let base = format!("http://{}/api/workspaces/{window}/missions", listener.local_addr().unwrap());
-    let routes = crate::missions::routes().with_state(f.app.clone());
-    tokio::spawn(async move { axum::serve(listener, routes).await.unwrap() });
-    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    let (client, base) = f.api().await;
     let http = async |method: Method, path: String, body: Value| {
         let reply = client.request(method, format!("{base}{path}")).json(&body).send().await.unwrap();
         (reply.status(), reply.json::<Value>().await.unwrap())
