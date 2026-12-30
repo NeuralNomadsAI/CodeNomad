@@ -114,27 +114,28 @@ fn ascii_trim(value: &str) -> &str {
 
 /// Parses an explicit `CODENOMAD_PROFILE` value; `"default"` and `"stable"` map to `"stable"`.
 pub fn parse_profile_name(raw: &str) -> Result<String, &'static str> {
-    let lower = ascii_trim(raw).to_ascii_lowercase();
-    let valid = !lower.is_empty()
-        && lower.len() <= MAX_PROFILE_NAME
-        && lower.starts_with(|c: char| c.is_ascii_alphanumeric())
-        && lower
+    let trimmed = ascii_trim(raw);
+    let valid = !trimmed.is_empty()
+        && trimmed.len() <= MAX_PROFILE_NAME
+        && trimmed.starts_with(|c: char| c.is_ascii_alphanumeric())
+        && trimmed
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'));
     if !valid {
         return Err("Invalid CODENOMAD_PROFILE value");
     }
-    Ok(if lower == DEFAULT_PROFILE_NAME {
+    Ok(if trimmed.eq_ignore_ascii_case(DEFAULT_PROFILE_NAME) {
         DEFAULT_PROFILE_KEY.to_owned()
     } else {
-        lower
+        trimmed.to_ascii_lowercase()
     })
 }
 
 /// Legacy `CODENOMAD_UPDATE_CHANNEL` normalization matching Tauri `data_profile::legacy_channel_key`.
 pub fn legacy_channel_key(value: &str) -> String {
     let mut normalized = String::new();
-    for ch in value.trim().to_ascii_lowercase().chars() {
+    for ch in value.trim().chars() {
+        let ch = ch.to_ascii_lowercase();
         if ch.is_ascii_alphanumeric() || matches!(ch, '.' | '_' | '-') {
             normalized.push(ch);
         } else if !normalized.ends_with('-') {

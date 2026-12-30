@@ -88,6 +88,28 @@ pub fn within_utf16_units(text: &str, max: usize) -> bool {
         || (text.len() <= max.saturating_mul(3) && text.encode_utf16().nth(max).is_none())
 }
 
+/// Case-insensitive ordering matching `a.to_lowercase().cmp(&b.to_lowercase())`,
+/// without heap allocation when both inputs are ASCII.
+pub fn cmp_lowercase(a: &str, b: &str) -> std::cmp::Ordering {
+    if a.is_ascii() && b.is_ascii() {
+        a.bytes()
+            .map(|byte| byte.to_ascii_lowercase())
+            .cmp(b.bytes().map(|byte| byte.to_ascii_lowercase()))
+    } else {
+        a.to_lowercase().cmp(&b.to_lowercase())
+    }
+}
+
+/// Case-insensitive equality matching `a.to_lowercase() == b.to_lowercase()`,
+/// without heap allocation when both inputs are ASCII.
+pub fn eq_lowercase(a: &str, b: &str) -> bool {
+    if a.is_ascii() && b.is_ascii() {
+        a.eq_ignore_ascii_case(b)
+    } else {
+        a.to_lowercase() == b.to_lowercase()
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Message {
     pub id: String,
@@ -176,6 +198,46 @@ mod utf16_tests {
                     within_utf16_units(sample, max),
                     expected_units <= max,
                     "sample={sample:?} max={max} units={expected_units}"
+                );
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod case_tests {
+    use super::{cmp_lowercase, eq_lowercase};
+
+    #[test]
+    fn matches_std_to_lowercase_order_and_equality() {
+        let samples = [
+            "",
+            "abc",
+            "ABC",
+            "AbC",
+            "abd",
+            "ab",
+            "a_b",
+            "A-B",
+            "Éclair",
+            "éclair",
+            "ΟΔΥΣΣΕΥΣ",
+            "οδυσσευς",
+            "İ",
+            "i\u{307}",
+            "ß",
+        ];
+        for &a in &samples {
+            for &b in &samples {
+                assert_eq!(
+                    cmp_lowercase(a, b),
+                    a.to_lowercase().cmp(&b.to_lowercase()),
+                    "cmp a={a:?} b={b:?}"
+                );
+                assert_eq!(
+                    eq_lowercase(a, b),
+                    a.to_lowercase() == b.to_lowercase(),
+                    "eq a={a:?} b={b:?}"
                 );
             }
         }
