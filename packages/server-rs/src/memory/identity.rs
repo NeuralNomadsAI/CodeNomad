@@ -6,63 +6,111 @@
 use super::model::{Code, Result, fail};
 use crate::shared::js_trim;
 use sha2::{Digest, Sha256};
-use std::{path::Path, sync::LazyLock, time::Duration};
+use std::{borrow::Cow, path::Path, time::Duration};
 
 fn identity(source: &str, value: &str) -> String {
-    Sha256::digest(format!("{source}:{value}").as_bytes()).iter().map(|b| format!("{b:02x}")).collect()
+    let mut hasher = Sha256::new();
+    hasher.update(source.as_bytes());
+    hasher.update(b":");
+    hasher.update(value.as_bytes());
+    format!("{:x}", hasher.finalize())
+}
+
+fn encode_component_into(out: &mut String, value: &str) {
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
+    for b in value.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'!' | b'~' | b'*' | b'\'' | b'(' | b')') {
+            out.push(b as char);
+        } else {
+            out.push('%');
+            out.push(HEX[(b >> 4) as usize] as char);
+            out.push(HEX[(b & 0xf) as usize] as char);
+        }
+    }
 }
 
 /// JS `encodeURIComponent`.
 pub(crate) fn encode_component(value: &str) -> String {
-    let mut out = String::new();
-    for b in value.bytes() {
-        if b.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&b) {
-            out.push(b as char);
-        } else {
-            out.push_str(&format!("%{b:02X}"));
-        }
-    }
+    let mut out = String::with_capacity(value.len());
+    encode_component_into(&mut out, value);
     out
+}
+
+fn has_scheme(s: &str) -> bool {
+    s.split_once("://").is_some_and(|(scheme, _)| {
+        scheme.eq_ignore_ascii_case("http")
+            || scheme.eq_ignore_ascii_case("https")
+            || scheme.eq_ignore_ascii_case("ssh")
+            || scheme.eq_ignore_ascii_case("git")
+    })
+}
+
+fn parse_port(authority: &str) -> &str {
+    let Some((_, p)) = authority.rsplit_once(':') else { return "" };
+    if p.is_empty() || !p.bytes().all(|b| b.is_ascii_digit()) {
+        return "";
+    }
+    let stripped = p.trim_start_matches('0');
+    if stripped.is_empty() { "0" } else { stripped }
+}
+
+fn parse_scp(trimmed: &str) -> Option<(&str, &str)> {
+    let is_sep = |c: char| c == ':' || c == '/' || crate::shared::js_space(c);
+    let is_eol = |c: char| matches!(c, '\n' | '\r' | '\u{2028}' | '\u{2029}');
+    let match_tail = |rest: &str| {
+        let (host, path) = rest.split_once(':')?;
+        if host.is_empty()
+            || host.chars().any(is_sep)
+            || path.is_empty()
+            || path.starts_with('/')
+            || path.chars().any(is_eol)
+        {
+            return None;
+        }
+        Some((host, path))
+    };
+    if let Some((user, rest)) = trimmed.split_once('@')
+        && !user.is_empty()
+        && !user.chars().any(|c| c == '/' || crate::shared::js_space(c))
+        && let Some(matched) = match_tail(rest)
+    {
+        return Some(matched);
+    }
+    match_tail(trimmed)
+}
+
+fn valid_hostname(host: &str) -> bool {
+    let alnum = |c: u8| c.is_ascii_lowercase() || c.is_ascii_digit();
+    !host.is_empty()
+        && host.split('.').all(|label| {
+            let b = label.as_bytes();
+            !b.is_empty() && alnum(b[0]) && alnum(b[b.len() - 1]) && b.iter().all(|&c| alnum(c) || c == b'-')
+        })
 }
 
 /// `parseRepositoryRemoteUrl(url)` → `host/path`.
 pub fn normalize_remote(url: &str) -> Option<String> {
-    static SCHEME: LazyLock<regex::Regex> = LazyLock::new(|| regex::Regex::new(r"(?i)^(?:https?|ssh|git)://").unwrap());
-    static SCP: LazyLock<regex::Regex> = LazyLock::new(|| {
-        let s = r"\t\n\x0B\x0C\r \x{a0}\x{1680}\x{2000}-\x{200a}\x{2028}\x{2029}\x{202f}\x{205f}\x{3000}\x{feff}";
-        regex::Regex::new(&format!(
-            r"^(?:[^@/{s}]+@)?([^:/{s}]+):([^/\n\r\x{{2028}}\x{{2029}}][^\n\r\x{{2028}}\x{{2029}}]*)$"
-        ))
-        .unwrap()
-    });
-    static HOST: LazyLock<regex::Regex> = LazyLock::new(|| {
-        regex::Regex::new(r"^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*$").unwrap()
-    });
-    static PORT: LazyLock<regex::Regex> = LazyLock::new(|| regex::Regex::new(r":([0-9]+)$").unwrap());
     let trimmed = js_trim(url);
-    let (host, port, raw) = if SCHEME.is_match(trimmed) {
+    let (host, port, raw): (String, &str, Cow<'_, str>) = if has_scheme(trimmed) {
         let parsed = reqwest::Url::parse(trimmed).ok()?;
         let host = parsed.host_str()?.to_lowercase();
         // `URL.port` drops default ports; identity keeps the written authority.
         let authority = trimmed.split('/').nth(2).unwrap_or_default();
         let authority = authority.rsplit('@').next().unwrap_or_default();
-        let explicit = PORT.captures(authority).map(|c| c[1].to_owned());
-        let port =
-            explicit.map(|p| p.trim_start_matches('0').to_owned()).map(|p| if p.is_empty() { "0".into() } else { p });
-        (host, port.unwrap_or_default(), parsed.path().to_owned())
-    } else if let Some(c) = SCP.captures(trimmed) {
-        let host = c[1].to_owned();
+        let port = parse_port(authority);
+        (host, port, Cow::Owned(parsed.path().to_owned()))
+    } else if let Some((host, path)) = parse_scp(trimmed) {
         if host.len() == 1 && host.as_bytes()[0].is_ascii_alphabetic() {
             return None;
         }
-        (host.to_lowercase(), String::new(), c[2].to_owned())
+        (host.to_lowercase(), "", Cow::Borrowed(path))
     } else {
         return None;
     };
     let bracket = host.strip_prefix('[').and_then(|h| h.strip_suffix(']'));
     let valid_host = match bracket {
         Some(inner) => inner.parse::<std::net::Ipv6Addr>().is_ok(),
-        None => HOST.is_match(&host),
+        None => valid_hostname(&host),
     };
     if host.is_empty()
         || !valid_host
@@ -71,27 +119,48 @@ pub fn normalize_remote(url: &str) -> Option<String> {
     {
         return None;
     }
-    let mut segments: Vec<String> =
-        raw.trim_matches('/').split('/').map(crate::shared::decode_component).collect::<Option<_>>()?;
-    let last = segments.last_mut()?;
-    if last.len() >= 4 && last.is_char_boundary(last.len() - 4) && last[last.len() - 4..].eq_ignore_ascii_case(".git") {
-        last.truncate(last.len() - 4);
+    let mut out = String::with_capacity(host.len() + port.len() + raw.len() + 2);
+    out.push_str(&host);
+    if !port.is_empty() {
+        out.push(':');
+        out.push_str(port);
     }
-    if segments.iter().any(|s| {
-        s.is_empty()
-            || s.bytes().all(|b| b == b'.')
-            || s.chars().any(|c| (c as u32) <= 0x1f || c as u32 == 0x7f || c == '/' || c == '\\')
-    }) {
-        return None;
+    let mut parts = raw.trim_matches('/').split('/').peekable();
+    let mut has_segment = false;
+    while let Some(part) = parts.next() {
+        let mut decoded = crate::shared::decode_component(part)?;
+        if parts.peek().is_none()
+            && decoded.len() >= 4
+            && decoded.is_char_boundary(decoded.len() - 4)
+            && decoded[decoded.len() - 4..].eq_ignore_ascii_case(".git")
+        {
+            decoded.truncate(decoded.len() - 4);
+        }
+        if decoded.is_empty()
+            || decoded.bytes().all(|b| b == b'.')
+            || decoded.bytes().any(|b| b <= 0x1f || b == 0x7f || b == b'/' || b == b'\\')
+        {
+            return None;
+        }
+        out.push('/');
+        encode_component_into(&mut out, &decoded);
+        has_segment = true;
     }
-    let path = segments.iter().map(|s| encode_component(s)).collect::<Vec<_>>().join("/");
-    Some(if port.is_empty() { format!("{host}/{path}") } else { format!("{host}:{port}/{path}") })
+    has_segment.then_some(out)
 }
 
 enum GitRead {
     Ok(String),
     NotRepository,
     Failed,
+}
+
+fn is_not_repo(stderr: &str) -> bool {
+    stderr.split('\n').any(|line| {
+        line.strip_prefix("fatal: not a git repository (or any ").is_some_and(|rest| {
+            rest.starts_with("of the parent directories") || rest.starts_with("parent up to mount point")
+        })
+    })
 }
 
 async fn git(directory: &Path, args: &[&str]) -> Result<GitRead> {
@@ -101,19 +170,13 @@ async fn git(directory: &Path, args: &[&str]) -> Result<GitRead> {
     cmd.arg("-C").arg(directory.as_ref()).args(args);
     super::git::clean(&mut cmd);
     cmd.env("LC_ALL", "C").env("LANGUAGE", "C");
-    static NOT_REPO: LazyLock<regex::Regex> = LazyLock::new(|| {
-        regex::Regex::new(
-            r"(?m)^fatal: not a git repository \(or any (?:of the parent directories|parent up to mount point)",
-        )
-        .unwrap()
-    });
     match super::git::execute(cmd, Duration::from_secs(10)).await {
         // `runWorktreeGit` drops one trailing line break.
         Ok(v) => {
             Ok(GitRead::Ok(v.strip_suffix('\n').map(|s| s.strip_suffix('\r').unwrap_or(s)).unwrap_or(&v).to_owned()))
         }
         Err(super::git::GitError::Missing) => Err(fail(Code::GitUnavailable, "Memory project Git is unavailable")),
-        Err(super::git::GitError::Exit(128, stderr)) if NOT_REPO.is_match(&stderr) => Ok(GitRead::NotRepository),
+        Err(super::git::GitError::Exit(128, stderr)) if is_not_repo(&stderr) => Ok(GitRead::NotRepository),
         Err(_) => Ok(GitRead::Failed),
     }
 }
@@ -126,7 +189,7 @@ fn local(value: &Path, anchor: Option<&Path>) -> Result<String> {
         return Err(fail(Code::Unreadable, "Invalid memory repository path"));
     }
     let text = resolved.to_string_lossy().into_owned();
-    if !resolved.is_absolute() || text.chars().any(|c| (c as u32) <= 0x1f || c as u32 == 0x7f) {
+    if !resolved.is_absolute() || text.bytes().any(|b| b <= 0x1f || b == 0x7f) {
         return Err(fail(Code::Unreadable, "Invalid memory project path"));
     }
     Ok(identity("local", &if cfg!(windows) { text.to_lowercase() } else { text }))
@@ -134,9 +197,7 @@ fn local(value: &Path, anchor: Option<&Path>) -> Result<String> {
 
 /// `resolveMemoryProjectIdentity({ directory })` → the namespace hash.
 pub async fn resolve(directory: &str) -> Result<String> {
-    if directory.is_empty()
-        || directory.chars().any(|c| (c as u32) <= 0x1f || c as u32 == 0x7f)
-        || !Path::new(directory).is_absolute()
+    if directory.is_empty() || directory.bytes().any(|b| b <= 0x1f || b == 0x7f) || !Path::new(directory).is_absolute()
     {
         return Err(fail(Code::Invalid, "Invalid memory project directory"));
     }
@@ -148,7 +209,7 @@ pub async fn resolve(directory: &str) -> Result<String> {
         GitRead::Failed => return Err(unreadable()),
     };
     if !Path::new(&common).is_absolute()
-        || common.chars().any(|c| (c as u32) <= 0x1f || c as u32 == 0x7f)
+        || common.bytes().any(|b| b <= 0x1f || b == 0x7f)
         || !crate::fs_util::paths::admits_for(Path::new(""), dir, &common)
     {
         return Err(fail(Code::Unreadable, "Invalid memory repository path"));
@@ -170,4 +231,51 @@ pub async fn resolve(directory: &str) -> Result<String> {
     let base = common.rsplit(['/', '\\']).find(|s| !s.is_empty()).unwrap_or_default();
     let root = if base == ".git" { common_path.parent().unwrap_or(common_path) } else { common_path };
     local(root, Some(dir))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn identity_and_encode_component_match_reference() {
+        let expected = format!("{:x}", Sha256::digest(b"remote:github.com/o/r"));
+        assert_eq!(identity("remote", "github.com/o/r"), expected);
+        assert_eq!(encode_component("AZaz09-_.!~*'()"), "AZaz09-_.!~*'()");
+        assert_eq!(encode_component("a b/é\0\x1f\x7f"), "a%20b%2F%C3%A9%00%1F%7F");
+    }
+
+    #[test]
+    fn normalize_remote_handles_schemes_ports_scp_and_hostnames() {
+        assert_eq!(normalize_remote("HTTPS://GitHub.com/Owner/Repo.git").as_deref(), Some("github.com/Owner/Repo"));
+        assert_eq!(normalize_remote("HtTp://host/a").as_deref(), Some("host/a"));
+        assert_eq!(normalize_remote("SSH://git@host:0022/a/b.git").as_deref(), Some("host:22/a/b"));
+        assert_eq!(normalize_remote("GIT://host:0000/a").as_deref(), Some("host:0/a"));
+        assert_eq!(normalize_remote("http://[::1]:8080/a").as_deref(), Some("[::1]:8080/a"));
+        assert_eq!(normalize_remote("http://[::1]/a").as_deref(), Some("[::1]/a"));
+        assert_eq!(normalize_remote("https://host:999999/a"), None);
+        assert_eq!(normalize_remote("ftp://host/a"), None);
+
+        assert_eq!(normalize_remote("user:pass@host:a/b").as_deref(), Some("host/a/b"));
+        assert_eq!(normalize_remote("host:Owner/Repo@v2").as_deref(), Some("host/Owner/Repo%40v2"));
+        assert_eq!(normalize_remote("host:a@b").as_deref(), Some("host/a%40b"));
+        assert_eq!(normalize_remote("host:a@b:c").as_deref(), Some("b/c"));
+        assert_eq!(normalize_remote("C:\\repo"), None);
+        assert_eq!(normalize_remote("host:/abs"), None);
+        assert_eq!(normalize_remote("host:a\nb"), None);
+        assert_eq!(normalize_remote("https://a/b").as_deref(), Some("a/b"));
+        assert_eq!(normalize_remote("a:b"), None);
+
+        for bad in ["https://-a/x", "https://a-/x", "https://a..b/x", "https://a_b/x", "https://host/"] {
+            assert_eq!(normalize_remote(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn is_not_repo_matches_multiline_git_messages_only() {
+        assert!(is_not_repo("hint: ignore\nfatal: not a git repository (or any of the parent directories): .git\n"));
+        assert!(is_not_repo("fatal: not a git repository (or any parent up to mount point /mnt)"));
+        assert!(!is_not_repo("warning: fatal: not a git repository (or any of the parent directories)"));
+        assert!(!is_not_repo("fatal: permission denied"));
+    }
 }
