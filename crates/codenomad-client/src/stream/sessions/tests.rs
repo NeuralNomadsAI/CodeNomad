@@ -22,7 +22,7 @@ fn instance_storage_updates_leave_the_window_valid_but_native_hints_do_not() {
                 1,
                 &out,
                 &state,
-                &json!({
+                json!({
                     "type":"instance.dataChanged", "instanceId":"project",
                     "data":{"messageHistory":["attempt"],"agentModelSelections":{}}
                 }),
@@ -38,7 +38,7 @@ fn instance_storage_updates_leave_the_window_valid_but_native_hints_do_not() {
                 1,
                 &out,
                 &state,
-                &json!({
+                json!({
                     "type":"instance.event", "instanceId":"project",
                     "event":{"type":"session.synthetic","data":{"sessionID":"session"}}
                 }),
@@ -72,7 +72,7 @@ fn instance_storage_updates_leave_the_window_valid_but_native_hints_do_not() {
                     1,
                     &out,
                     &state,
-                    &json!({"type": "instance.event", "instanceId": "project", "event": event}),
+                    json!({"type": "instance.event", "instanceId": "project", "event": event.clone()}),
                     0,
                 )
                 .await
@@ -118,7 +118,7 @@ fn session_deleted_closes_placement_before_waiting_on_a_full_relay_channel() {
             let relay_task = tokio::spawn({
                 let out = out.clone();
                 let state = state.clone();
-                async move { relay(&backend, 1, &out, &state, &payload, 0).await }
+                async move { relay(&backend, 1, &out, &state, payload, 0).await }
             });
             // Even while relay awaits space in the full inbox for StatsChanged, placement is closed.
             tokio::time::timeout(std::time::Duration::from_secs(1), async {
@@ -169,7 +169,7 @@ fn revert_staged_and_cleared_bump_history_revision_while_normal_deltas_do_not() 
                 1,
                 &out,
                 &state,
-                &json!({
+                json!({
                     "type": "instance.event",
                     "instanceId": "project",
                     "event": {"type": "message.part.updated", "data": {"sessionID": "session"}}
@@ -215,7 +215,7 @@ fn revert_staged_and_cleared_bump_history_revision_while_normal_deltas_do_not() 
                     "{kind} must invalidate history_revision synchronously on wire ingress"
                 );
                 let before = state.history_revision.load(SeqCst);
-                relay(&backend, 1, &out, &state, &frame, 0).await.unwrap();
+                relay(&backend, 1, &out, &state, frame, 0).await.unwrap();
                 assert!(
                     !state.history_current(before),
                     "{kind} must invalidate history_revision"
@@ -277,7 +277,7 @@ fn revert_staged_and_cleared_bump_history_revision_while_normal_deltas_do_not() 
                 1,
                 &out,
                 &state,
-                &connected_frame,
+                connected_frame.clone(),
                 earlier_connected_mark,
             )
             .await
@@ -312,7 +312,7 @@ fn revert_staged_and_cleared_bump_history_revision_while_normal_deltas_do_not() 
                 1,
                 &out,
                 &state,
-                &connected_frame,
+                connected_frame,
                 later_connected_mark,
             )
             .await
@@ -343,12 +343,12 @@ fn only_a_reconnection_waits_for_the_hello_before_reading() {
             let hello = json!({"type":"instance.event","instanceId":"project",
                 "event":{"type":"server.connected","data":{}}});
             // A subscriber's first status may be replayed, with no hello behind it.
-            relay(&backend, 1, &out, &state, &status("connected"), 0)
+            relay(&backend, 1, &out, &state, status("connected"), 0)
                 .await
                 .unwrap();
             assert!(state.hello_by().is_none());
             for next in ["error", "connecting", "connected"] {
-                relay(&backend, 1, &out, &state, &status(next), 0)
+                relay(&backend, 1, &out, &state, status(next), 0)
                     .await
                     .unwrap();
             }
@@ -356,7 +356,7 @@ fn only_a_reconnection_waits_for_the_hello_before_reading() {
             // With a full queue, look each time the relay waits for room: the wait must be over
             // while the hello, sent last, is not yet there to be read.
             while out.try_send(Input::Native(1, 0, 0, json!({}))).is_ok() {}
-            let mut sending = std::pin::pin!(relay(&backend, 1, &out, &state, &hello, 0));
+            let mut sending = std::pin::pin!(relay(&backend, 1, &out, &state, hello, 0));
             let mut over_before_the_hello = false;
             while futures_lite::future::poll_once(sending.as_mut())
                 .await
@@ -366,5 +366,84 @@ fn only_a_reconnection_waits_for_the_hello_before_reading() {
                 inbox.try_recv().unwrap();
             }
             assert!(over_before_the_hello);
+        });
+}
+
+#[test]
+fn relay_moves_native_event_without_cloning_payload_buffers() {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(async {
+            let mut backend = Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
+            backend.workspace = "project".into();
+            backend.session = "session".into();
+            let (out, inbox) = crate::bounded(8);
+            let state = State::default();
+
+            for (label, frame, field) in [
+                (
+                    "family_other_session",
+                    json!({
+                        "type": "instance.event",
+                        "instanceId": "project",
+                        "event": {
+                            "type": "session.usage.updated",
+                            "data": {"sessionID": "child_1", "marker": "s1-usage-payload"}
+                        }
+                    }),
+                    "marker",
+                ),
+                (
+                    "synthetic",
+                    json!({
+                        "type": "instance.event",
+                        "instanceId": "project",
+                        "event": {
+                            "type": "session.synthetic",
+                            "data": {"sessionID": "session", "text": "s2-synthetic-payload"}
+                        }
+                    }),
+                    "text",
+                ),
+                (
+                    "active_session",
+                    json!({
+                        "type": "instance.event",
+                        "instanceId": "project",
+                        "event": {
+                            "type": "session.text.delta",
+                            "data": {"sessionID": "session", "delta": "s3-delta-payload"}
+                        }
+                    }),
+                    "delta",
+                ),
+                (
+                    "foreign_attention",
+                    json!({
+                        "type": "instance.event",
+                        "instanceId": "project",
+                        "event": {
+                            "type": "permission.asked",
+                            "data": {"sessionID": "child_1", "marker": "s4-permission-payload"}
+                        }
+                    }),
+                    "marker",
+                ),
+            ] {
+                let expected_ptr = frame["event"]["data"][field].as_str().unwrap().as_ptr();
+                relay(&backend, 1, &out, &state, frame, 0).await.unwrap();
+                let mut saw_native = None;
+                while let Ok(item) = inbox.try_recv() {
+                    if let Input::Native(1, _, _, native) = item {
+                        saw_native = Some(native);
+                    }
+                }
+                let native =
+                    saw_native.unwrap_or_else(|| panic!("expected Input::Native for {label}"));
+                let actual_ptr = native["data"][field].as_str().unwrap().as_ptr();
+                assert_eq!(actual_ptr, expected_ptr, "event payload cloned for {label}");
+            }
         });
 }
