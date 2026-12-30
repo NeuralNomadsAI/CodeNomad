@@ -15,9 +15,14 @@ use std::{
 };
 
 #[cfg(windows)]
+fn utf16_len(s: &str) -> usize {
+    if s.is_ascii() { s.len() } else { s.encode_utf16().count() }
+}
+
+#[cfg(windows)]
 fn valid_unc_segment(seg: &str, allow_spaces: bool) -> bool {
     !seg.is_empty()
-        && seg.encode_utf16().count() <= 255
+        && utf16_len(seg) <= 255
         && seg != "."
         && seg != ".."
         && !seg.starts_with(' ')
@@ -27,16 +32,16 @@ fn valid_unc_segment(seg: &str, allow_spaces: bool) -> bool {
                 || matches!(b, b'<' | b'>' | b':' | b'"' | b'/' | b'\\' | b'|' | b'?' | b'*')
                 || (!allow_spaces && b.is_ascii_whitespace())
         })
-        && !device(seg)
+        && !is_windows_device(seg)
 }
 
 #[cfg(windows)]
 fn safe_normal_component(seg: &str) -> bool {
     !seg.is_empty()
-        && seg.encode_utf16().count() <= 255
+        && utf16_len(seg) <= 255
         && !seg.ends_with(['.', ' '])
         && !seg.bytes().any(|b| b < 0x20 || matches!(b, b'<' | b'>' | b':' | b'"' | b'/' | b'\\' | b'|' | b'?' | b'*'))
-        && !device(seg)
+        && !is_windows_device(seg)
 }
 
 /// Simplifies a Windows verbatim path (`\\?\C:\…` via `dunce`, and safe `\\?\UNC\server\share\…`
@@ -90,7 +95,7 @@ pub fn simplify(path: &Path) -> Cow<'_, Path> {
         if !has_tail {
             out.push('\\');
         }
-        if out.encode_utf16().count() >= 260 {
+        if utf16_len(&out) >= 260 {
             return Cow::Borrowed(simplified);
         }
         Cow::Owned(PathBuf::from(out))
@@ -105,7 +110,14 @@ pub fn normalize_git_output(text: &str) -> Cow<'_, str> {
     if let Some(rest) = text.strip_prefix("//")
         && !rest.starts_with('/')
     {
-        let candidate = format!("\\\\{}", rest.replace('/', "\\"));
+        let mut candidate = String::with_capacity(2 + rest.len());
+        candidate.push_str("\\\\");
+        for (i, part) in rest.split('/').enumerate() {
+            if i > 0 {
+                candidate.push('\\');
+            }
+            candidate.push_str(part);
+        }
         if unc_share_absolute(&candidate) {
             return Cow::Owned(candidate);
         }
@@ -159,7 +171,7 @@ pub fn unc_share_absolute(text: &str) -> bool {
         }
         Path::new(text).components().skip(1).all(|c| match c {
             Component::ParentDir => false,
-            Component::Normal(name) => !device(&name.to_string_lossy()),
+            Component::Normal(name) => !is_windows_device(&name.to_string_lossy()),
             _ => true,
         })
     }
@@ -182,8 +194,7 @@ pub fn same_unc_share(a: &Path, b: &Path) -> bool {
         };
         match (pa.kind(), pb.kind()) {
             (Prefix::UNC(sa, sha), Prefix::UNC(sb, shb)) => {
-                sa.to_string_lossy().to_lowercase() == sb.to_string_lossy().to_lowercase()
-                    && sha.to_string_lossy().to_lowercase() == shb.to_string_lossy().to_lowercase()
+                same_os_ignore_case(sa, sb) && same_os_ignore_case(sha, shb)
             }
             _ => false,
         }
@@ -213,7 +224,7 @@ pub fn local_absolute(text: &str) -> bool {
     Path::new(text).components().all(|c| match c {
         Component::ParentDir => false,
         #[cfg(windows)]
-        Component::Normal(name) => !device(&name.to_string_lossy()),
+        Component::Normal(name) => !is_windows_device(&name.to_string_lossy()),
         _ => true,
     })
 }
@@ -226,7 +237,7 @@ pub fn workspace_absolute(text: &str) -> bool {
 
 /// `CON`, `NUL`, `COM1`… open a device whatever their directory or extension.
 #[cfg(windows)]
-fn device(name: &str) -> bool {
+pub(crate) fn is_windows_device(name: &str) -> bool {
     let stem = name.split('.').next().unwrap_or_default().trim_end_matches(' ');
     if !(3..=7).contains(&stem.len()) {
         return false;
@@ -248,6 +259,20 @@ fn device(name: &str) -> bool {
     false
 }
 
+#[cfg(windows)]
+fn same_os_ignore_case(x: &std::ffi::OsStr, y: &std::ffi::OsStr) -> bool {
+    if x == y {
+        return true;
+    }
+    if let (Some(xs), Some(ys)) = (x.to_str(), y.to_str())
+        && xs.is_ascii()
+        && ys.is_ascii()
+    {
+        return xs.eq_ignore_ascii_case(ys);
+    }
+    x.to_string_lossy().to_lowercase() == y.to_string_lossy().to_lowercase()
+}
+
 pub(crate) fn same_component(a: Component<'_>, b: Component<'_>) -> bool {
     same(a, b)
 }
@@ -259,24 +284,12 @@ fn same(a: Component, b: Component) -> bool {
             return true;
         }
         use std::path::Prefix;
-        let same_os = |x: &std::ffi::OsStr, y: &std::ffi::OsStr| {
-            if x == y {
-                return true;
-            }
-            if let (Some(xs), Some(ys)) = (x.to_str(), y.to_str())
-                && xs.is_ascii()
-                && ys.is_ascii()
-            {
-                return xs.eq_ignore_ascii_case(ys);
-            }
-            x.to_string_lossy().to_lowercase() == y.to_string_lossy().to_lowercase()
-        };
         if let (Component::Prefix(pa), Component::Prefix(pb)) = (a, b)
             && let (Prefix::UNC(sa, sha), Prefix::UNC(sb, shb)) = (pa.kind(), pb.kind())
         {
-            return same_os(sa, sb) && same_os(sha, shb);
+            return same_os_ignore_case(sa, sb) && same_os_ignore_case(sha, shb);
         }
-        same_os(a.as_os_str(), b.as_os_str())
+        same_os_ignore_case(a.as_os_str(), b.as_os_str())
     }
     #[cfg(not(windows))]
     {
@@ -673,5 +686,22 @@ mod tests {
         assert_eq!(normalize_git_output("//Truenas02/2026/project").as_ref(), r"\\Truenas02\2026\project");
         assert_eq!(normalize_git_output("C:/Work/repo").as_ref(), "C:/Work/repo");
         assert_eq!(normalize_git_output("//host").as_ref(), "//host");
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn windows_device_and_unc_case_helpers_match_contract() {
+        for dev in [
+            "CON", "con", "CON.txt", "CON .txt", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$", "COM1", "com9", "COM¹",
+            "COM²", "COM³", "LPT1", "lpt9", "LPT¹", "LPT²", "LPT³",
+        ] {
+            assert!(is_windows_device(dev), "expected device: {dev}");
+        }
+        for ok in ["COM0", "COM10", "LPT0", "CON1", "file.txt", ""] {
+            assert!(!is_windows_device(ok), "expected non-device: {ok}");
+        }
+        assert!(same_unc_share(Path::new(r"\\Server\Share\a"), Path::new(r"\\server\SHARE\b")));
+        assert!(same_unc_share(Path::new(r"\\Serveur-Été\Partage"), Path::new(r"\\serveur-été\partage")));
+        assert!(!same_unc_share(Path::new(r"\\Server\Share\a"), Path::new(r"\\Server\Other\a")));
     }
 }

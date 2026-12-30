@@ -34,7 +34,8 @@ pub fn read_bounded(file: &Path, default: Value, max: usize) -> Result<Value, Er
     use std::io::Read;
     match fs::File::open(file) {
         Ok(file) => {
-            let mut bytes = Vec::new();
+            let cap = file.metadata().ok().map_or(0, |m| (m.len().min(max as u64) as usize).saturating_add(1));
+            let mut bytes = Vec::with_capacity(cap);
             file.take((max + 1) as u64).read_to_end(&mut bytes).map_err(|_| failed())?;
             if bytes.len() > max { Err(failed()) } else { serde_json::from_slice(&bytes).map_err(|_| failed()) }
         }
@@ -46,9 +47,12 @@ pub fn read_bounded(file: &Path, default: Value, max: usize) -> Result<Value, Er
 pub fn write(file: &Path, data: &Value) -> Result<(), Error> {
     use std::io::Write;
     let temp = file.with_extension(format!("{}.tmp", Uuid::new_v4()));
-    let result = (|| {
+    let result = (|| -> io::Result<()> {
         let mut handle = fs::OpenOptions::new().create_new(true).write(true).open(&temp)?;
-        handle.write_all(data.to_string().as_bytes())?;
+        let mut writer = io::BufWriter::new(&mut handle);
+        serde_json::to_writer(&mut writer, data)?;
+        writer.flush()?;
+        drop(writer);
         handle.sync_all()?;
         drop(handle);
         fs::rename(&temp, file)
@@ -74,15 +78,18 @@ struct Instance {
 
 /// `InstanceStore.sanitizeId` loses case, separators and non-ASCII characters.
 fn legacy_name(key: &str) -> String {
-    let mut name = String::new();
+    let mut name = String::with_capacity(key.len());
     for c in key.chars() {
-        let c = if c.is_ascii_alphanumeric() || matches!(c, '.' | '-') { c } else { '_' };
-        if !(c == '_' && name.ends_with('_')) {
-            name.push(c);
+        let c = if c.is_ascii_alphanumeric() || matches!(c, '.' | '-') { c.to_ascii_lowercase() } else { '_' };
+        if c == '_' && (name.is_empty() || name.ends_with('_')) {
+            continue;
         }
+        name.push(c);
     }
-    let name = name.strip_prefix('_').unwrap_or(&name);
-    name.strip_suffix('_').unwrap_or(name).to_lowercase()
+    if name.ends_with('_') {
+        name.pop();
+    }
+    name
 }
 
 /// A lossy filename cannot tell which project wrote it. Retain the earliest
@@ -678,5 +685,20 @@ mod tests {
         assert_eq!(legacy_name(r"C:\Users\Ana\Mon Projet"), "c_users_ana_mon_projet");
         assert_eq!(legacy_name("/home/ana/étude__x/"), "home_ana_tude_x");
         assert_eq!(legacy_name("a.b-c"), "a.b-c");
+        assert_eq!(legacy_name("___"), "");
+        assert_eq!(legacy_name("___A__B___"), "a_b");
+        assert_eq!(legacy_name("Café/Project"), "caf_project");
+    }
+
+    #[test]
+    fn write_and_read_bounded_round_trip_and_enforce_limit() {
+        let dir = crate::shared::test_dir("storage-roundtrip");
+        let file = dir.join("doc.json");
+        assert_eq!(read_bounded(&file, json!({"missing": true}), 128).unwrap(), json!({"missing": true}));
+        let payload = json!({"k": "value", "n": 42});
+        write(&file, &payload).unwrap();
+        assert_eq!(read_bounded(&file, json!(null), 128).unwrap(), payload);
+        assert!(read_bounded(&file, json!(null), 8).is_err());
+        let _ = fs::remove_dir_all(&dir);
     }
 }
