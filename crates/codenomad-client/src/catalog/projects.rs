@@ -207,7 +207,7 @@ impl Backend {
 
 fn claim(request_id: &str) -> Result<&str> {
     let request_id = request_id.trim();
-    if request_id.is_empty() || request_id.encode_utf16().count() > 128 {
+    if request_id.is_empty() || !crate::within_utf16_units(request_id, 128) {
         return Err("invalid workspace creation request".into());
     }
     Ok(request_id)

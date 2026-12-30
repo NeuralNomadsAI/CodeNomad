@@ -16,7 +16,8 @@ pub(super) fn decode(
             let data = &event["data"];
             let mission = data["missionID"].as_str()?;
             let revision = data["revision"].as_u64()?;
-            if mission.is_empty() || mission.encode_utf16().count() > 100 || revision >= 1 << 53 {
+            if mission.is_empty() || !crate::within_utf16_units(mission, 100) || revision >= 1 << 53
+            {
                 return None;
             }
             Some(WorkspaceEvent::MissionChanged {

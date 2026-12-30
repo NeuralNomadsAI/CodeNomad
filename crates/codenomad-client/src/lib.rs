@@ -81,6 +81,13 @@ pub use async_channel::{Receiver, Sender, TryRecvError, bounded};
 /// Notify an owner's event loop after publishing data, without depending on its UI framework.
 pub type Wake = std::sync::Arc<dyn Fn() + Send + Sync>;
 
+/// Returns whether `text` fits within `max` UTF-16 code units without scanning
+/// short strings (`len <= max`) or obvious overflows (`len > 3 * max`).
+pub(crate) fn within_utf16_units(text: &str, max: usize) -> bool {
+    text.len() <= max
+        || (text.len() <= max.saturating_mul(3) && text.encode_utf16().nth(max).is_none())
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Message {
     pub id: String,
@@ -115,3 +122,62 @@ mod streaming_perf_tests;
 mod transport_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod workspaces_clone_tests;
+
+#[cfg(test)]
+mod utf16_tests {
+    use super::within_utf16_units;
+
+    #[test]
+    fn within_utf16_units_matches_full_count_across_utf8_widths() {
+        assert!(within_utf16_units("", 0));
+        for sample in ["a", "é", "€", "😀"] {
+            assert!(!within_utf16_units(sample, 0));
+        }
+
+        assert!(within_utf16_units("abc", 4));
+        assert!(within_utf16_units("abcd", 4));
+        assert!(!within_utf16_units("abcde", 4));
+
+        let two_byte_fit = "é".repeat(4);
+        let two_byte_over = "é".repeat(5);
+        assert!(within_utf16_units(&two_byte_fit, 4));
+        assert!(!within_utf16_units(&two_byte_over, 4));
+
+        let three_byte_fit = "€".repeat(4);
+        let three_byte_over = "€".repeat(5);
+        assert_eq!(three_byte_fit.len(), 12);
+        assert!(within_utf16_units(&three_byte_fit, 4));
+        assert!(!within_utf16_units(&three_byte_over, 4));
+
+        assert!(within_utf16_units("😀😀", 4));
+        assert!(!within_utf16_units("😀😀a", 4));
+        assert_eq!("😀😀😀".len(), 12);
+        assert!(!within_utf16_units("😀😀😀", 4));
+
+        assert!(within_utf16_units("hello", usize::MAX));
+
+        for sample in [
+            "",
+            "a",
+            "é",
+            "€",
+            "😀",
+            "aé€😀",
+            "hello world",
+            "éééééé",
+            "€€€€€€",
+            "😀😀😀😀",
+            "a😀€é😀b€",
+            "0123456789abcdef",
+        ] {
+            let expected_units = sample.encode_utf16().count();
+            for max in 0..=12 {
+                assert_eq!(
+                    within_utf16_units(sample, max),
+                    expected_units <= max,
+                    "sample={sample:?} max={max} units={expected_units}"
+                );
+            }
+        }
+    }
+}
