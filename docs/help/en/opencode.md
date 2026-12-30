@@ -68,7 +68,7 @@ Removing a variable gives back the computer's own value. Running processes keep 
 
 ## Edit native configuration files {#configuration-files}
 
-1. Open **Settings → Config Files** and pick a **File**: the global `opencode.json` or `opencode.jsonc`.
+1. Open **Settings → Config Files** and pick a **File**: the global `opencode.json` or `opencode.jsonc`. By default, CodeNomad selects the existing file (`opencode.jsonc` if both exist or neither exists yet) and remembers the last file you chose.
 2. Check the path shown, edit, then choose **Save**.
 
 Keep a copy before large changes. A syntax error is shown with its line but does not block saving, and changes made elsewhere are not merged. If a save reports a conflict or a partial write, your draft stays: copy your edits before you choose **Reload**, which rereads the file without reloading OpenCode.

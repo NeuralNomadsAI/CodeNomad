@@ -68,7 +68,7 @@ Das Entfernen einer Variable stellt den eigenen Wert des Computers wieder her. L
 
 ## Native Konfigurationsdateien bearbeiten {#configuration-files}
 
-1. Öffnen Sie **Einstellungen → Konfigurationsdateien** und wählen Sie eine **Datei**: die globale `opencode.json` oder `opencode.jsonc`.
+1. Öffnen Sie **Einstellungen → Konfigurationsdateien** und wählen Sie eine **Datei**: die globale `opencode.json` oder `opencode.jsonc`. Standardmäßig wählt CodeNomad die vorhandene Datei (`opencode.jsonc`, wenn beide oder noch keine vorhanden sind) und merkt sich die zuletzt gewählte Datei.
 2. Prüfen Sie den angezeigten Pfad, bearbeiten Sie die Datei und wählen Sie **Speichern**.
 
 Legen Sie vor größeren Änderungen eine Kopie an. Ein Syntaxfehler wird mit seiner Zeile angezeigt, verhindert das Speichern aber nicht, und anderswo vorgenommene Änderungen werden nicht zusammengeführt. Meldet ein Speichern einen Konflikt oder ein unvollständiges Schreiben, bleibt Ihr Entwurf erhalten: Kopieren Sie Ihre Änderungen, bevor Sie **Neu laden** wählen; das liest die Datei neu ein, ohne OpenCode neu zu laden.

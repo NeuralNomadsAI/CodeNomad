@@ -12,6 +12,8 @@ pub struct File {
     pub label: String,
     pub path: String,
     pub language: String,
+    #[serde(default)]
+    pub exists: Option<bool>,
 }
 
 #[derive(Deserialize, Debug, PartialEq, Eq)]

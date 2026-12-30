@@ -7,6 +7,8 @@ use std::sync::{
     atomic::{AtomicU64, Ordering},
 };
 
+#[cfg(test)]
+mod default_selection_tests;
 mod io;
 mod poll;
 mod server_target;
@@ -198,6 +200,36 @@ impl Editor {
         }
     }
 
+    pub(super) fn choose_with_prefs(&mut self, index: usize, prefs: &mut Preferences) {
+        if self.busy() || self.read.is_some() {
+            return;
+        }
+        if self.dirty() {
+            self.confirm = Some(index);
+        } else {
+            self.remember_selection(index, prefs);
+            self.reload(index);
+        }
+    }
+
+    pub(super) fn remember_selection(&self, index: usize, prefs: &mut Preferences) {
+        if self.server.is_local()
+            && self.active != Some(index)
+            && let Some(file) = self.files.as_ref().and_then(|files| files.get(index))
+        {
+            prefs.set_last_config_file_id(&file.id);
+        }
+    }
+
+    pub(super) fn default_index(&self, files: &[api::File], prefs: &Preferences) -> Option<usize> {
+        let remembered = self
+            .server
+            .is_local()
+            .then(|| prefs.last_config_file_id())
+            .flatten();
+        default_file_index(files, remembered.as_deref())
+    }
+
     fn reload(&mut self, index: usize) {
         self.notice = None;
         self.saved_notice = false;
@@ -228,5 +260,31 @@ impl Editor {
         self.saved_notice = false;
         self.conflict = true;
         self.notice = Some("filesPanel.draftConflict");
+    }
+}
+
+fn default_file_index(files: &[api::File], remembered: Option<&str>) -> Option<usize> {
+    if files.is_empty() {
+        return None;
+    }
+    let any_exists = files.iter().any(|f| f.exists == Some(true));
+    if let Some(id) = remembered
+        && let Some(index) = files.iter().position(|f| f.id == id)
+        && (files[index].exists != Some(false) || !any_exists)
+    {
+        return Some(index);
+    }
+    if any_exists {
+        files
+            .iter()
+            .rposition(|f| f.exists == Some(true) && f.language == "jsonc")
+            .or_else(|| files.iter().position(|f| f.exists == Some(true)))
+    } else if files.iter().any(|f| f.exists.is_some()) {
+        files
+            .iter()
+            .rposition(|f| f.language == "jsonc")
+            .or(Some(0))
+    } else {
+        Some(0)
     }
 }

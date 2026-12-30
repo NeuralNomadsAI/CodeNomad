@@ -176,6 +176,10 @@ impl Document {
         self.stage_value(Choice::LastCloneParent, ChoiceValue::OwnedText(path));
     }
 
+    pub(in crate::settings::preferences) fn stage_last_config_file_id(&mut self, id: String) {
+        self.stage_value(Choice::LastConfigFileId, ChoiceValue::OwnedText(id));
+    }
+
     pub(in crate::settings::preferences) fn stage_optional_text(
         &mut self,
         choice: Choice,
@@ -228,24 +232,31 @@ impl Document {
         None
     }
 
-    pub(in crate::settings::preferences) fn requested_last_clone_parent(&self) -> Option<&str> {
-        if !self.choice_failed(Choice::LastCloneParent)
-            && let Some(ChoiceValue::OwnedText(path)) =
-                self.write.requested.get(&Choice::LastCloneParent)
+    fn requested_owned_text(&self, choice: Choice) -> Option<&str> {
+        if !self.choice_failed(choice)
+            && let Some(ChoiceValue::OwnedText(text)) = self.write.requested.get(&choice)
         {
-            return Some(path.as_str());
+            return Some(text.as_str());
         }
         for flight in [self.flight.as_ref(), self.barrier.as_ref()]
             .into_iter()
             .flatten()
         {
             if let Operation::Write(sent) = &flight.operation
-                && let Some(ChoiceValue::OwnedText(path)) = sent.get(&Choice::LastCloneParent)
+                && let Some(ChoiceValue::OwnedText(text)) = sent.get(&choice)
             {
-                return Some(path.as_str());
+                return Some(text.as_str());
             }
         }
         None
+    }
+
+    pub(in crate::settings::preferences) fn requested_last_clone_parent(&self) -> Option<&str> {
+        self.requested_owned_text(Choice::LastCloneParent)
+    }
+
+    pub(in crate::settings::preferences) fn requested_last_config_file_id(&self) -> Option<&str> {
+        self.requested_owned_text(Choice::LastConfigFileId)
     }
 
     pub(in crate::settings::preferences) fn requested_model_favorites_only(&self) -> Option<bool> {
