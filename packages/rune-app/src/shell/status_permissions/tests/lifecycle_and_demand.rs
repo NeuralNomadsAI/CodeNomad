@@ -78,6 +78,8 @@ fn demand_honors_effective_status_fallback_and_hides_customized_section() {
         s.wake = Arc::new(move || {
             let _ = wake.try_send(());
         });
+        // Without a launcher `opened` does nothing and the tab cannot remember Files.
+        s.screen = crate::screen::Screen::Launcher(Box::new(crate::launcher::Launcher::fixture()));
         s.show_chat();
         s.workspace = Some(crate::workspace::Ui::new());
         crate::workspace::opened(
