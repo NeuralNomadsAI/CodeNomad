@@ -4,7 +4,7 @@ use super::{
     super::{
         detail::Snapshot,
         directory::Panel,
-        graph::{GraphNodeState, classify_row_state},
+        graph::{classify_row_state, is_retired, state_label, state_tone},
         task_rows::title,
     },
     ReaderTarget, current_task_report,
@@ -120,15 +120,17 @@ pub(super) fn graph_body<S: 'static>(
         .map(|(task, place)| {
             let state = classify_row_state(task, questions.contains_key(&task.id));
             let meta = state.meta();
+            let retired = is_retired(task);
+            let state_text = state_label(task, state);
             let kind = if task.is_sub_mission() {
                 t("missions.node.subMission").into()
             } else {
                 role_label(task.role())
             };
             let detail = if kind.is_empty() {
-                meta.label.to_owned()
+                state_text.into_owned()
             } else {
-                format!("{} · {kind}", meta.label)
+                format!("{state_text} · {kind}")
             };
             let mut description = detail.clone();
             if !task.blocked_by.is_empty() {
@@ -154,8 +156,8 @@ pub(super) fn graph_body<S: 'static>(
             let node = mtheme::task_node(
                 node_key(&task.id),
                 meta.glyph,
-                meta.mark_tone,
-                state == GraphNodeState::Retired,
+                state_tone(task, state),
+                retired,
                 name,
                 &detail,
                 &description,

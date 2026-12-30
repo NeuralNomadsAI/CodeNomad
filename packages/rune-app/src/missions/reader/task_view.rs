@@ -19,7 +19,7 @@ use rune_theme_codenomad::{
     layout::{self, Layout},
     missions as mtheme,
 };
-use std::collections::HashSet;
+use std::{borrow::Cow, collections::HashSet};
 
 fn disclosure_trigger<S: 'static>(
     disc_id: &str,
@@ -104,10 +104,22 @@ fn render_task_outcome<S: 'static>(
             "report-artifact",
         )
     } else if task.status == TaskStatus::Completed {
-        body.child(mtheme::reader_status_line(t("missionsPanel.task.done")))
+        let base = t("missionsPanel.task.done");
+        let label = if task.retired() {
+            Cow::Owned(format!("{base} · {}", t("missionsPanel.task.retired")))
+        } else {
+            Cow::Borrowed(base)
+        };
+        body.child(mtheme::reader_status_line(&label))
     } else {
         if matches!(task.status, TaskStatus::Blocked | TaskStatus::NeedsInput) {
-            body = body.child(mtheme::reader_status_line(t(task_status_label_key(task))));
+            let base = t(task_status_label_key(task));
+            let label = if task.retired() {
+                Cow::Owned(format!("{base} · {}", t("missionsPanel.task.retired")))
+            } else {
+                Cow::Borrowed(base)
+            };
+            body = body.child(mtheme::reader_status_line(&label));
         }
         body.child(mtheme::reader_status_line(t(
             "missions.progress.noTaskResult",
@@ -123,19 +135,20 @@ fn render_task_dependencies<S: 'static>(
     scoped: &Scoped<S>,
 ) -> El {
     // 2. Dependencies (`blockedBy`, `unblocks`, omitted dependents — `mission-task-reader.tsx:81-87`).
-    let unblocks: Vec<&Task> = if task.status == TaskStatus::Completed {
-        Vec::new()
-    } else {
-        snapshot
-            .tasks
-            .iter()
-            .filter(|other| {
-                other.blocked_by.iter().any(|k| k == &task.key)
-                    && !other.retired()
-                    && other.status != TaskStatus::Withdrawn
-            })
-            .collect()
-    };
+    let unblocks: Vec<&Task> =
+        if task.retired() || matches!(task.status, TaskStatus::Completed | TaskStatus::Withdrawn) {
+            Vec::new()
+        } else {
+            snapshot
+                .tasks
+                .iter()
+                .filter(|other| {
+                    other.blocked_by.iter().any(|k| k == &task.key)
+                        && !other.retired()
+                        && other.status != TaskStatus::Withdrawn
+                })
+                .collect()
+        };
     if task.blocked_by.is_empty() && unblocks.is_empty() {
         return body;
     }
@@ -362,14 +375,26 @@ fn render_task_technical_details<S: 'static>(
     }
 
     let role = role_label(task.role());
-    let status_text = t(task_status_label_key(task));
+    let base_status = t(task_status_label_key(task));
+    let status_text = if task.retired() && task.status != TaskStatus::Withdrawn {
+        Cow::Owned(format!(
+            "{base_status} · {}",
+            t("missionsPanel.task.retired")
+        ))
+    } else {
+        Cow::Borrowed(base_status)
+    };
     tech_block = tech_block
         .child(mtheme::reader_section_heading(t(
             "missions.control.task.details",
         )))
-        .child(mtheme::reader_technical_meta(&task.key, &role, status_text));
+        .child(mtheme::reader_technical_meta(
+            &task.key,
+            &role,
+            &status_text,
+        ));
 
-    if task.status == TaskStatus::Withdrawn && task.outstanding_execution() {
+    if (task.retired() || task.status == TaskStatus::Withdrawn) && task.outstanding_execution() {
         tech_block = tech_block.child(
             text(t("missions.control.task.retiredRunning"))
                 .role("status")

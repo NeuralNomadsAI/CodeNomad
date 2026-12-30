@@ -30,6 +30,7 @@ impl Marks {
         let mut tasks: Vec<TaskMark> = map
             .tasks
             .iter()
+            .filter(|task| !task.retired())
             .map(|task| mark(task, task.actor_session_id()))
             .collect();
         tasks.sort_by(|a, b| {
@@ -51,6 +52,7 @@ impl Marks {
             tasks: snap
                 .tasks
                 .iter()
+                .filter(|task| !task.retired())
                 .map(|task| mark(task, worker(task)))
                 .collect(),
         }
@@ -76,6 +78,7 @@ pub(super) struct TaskFact<'a> {
     pub id: &'a str,
     key: &'a str,
     pub status: TaskStatus,
+    pub retired: bool,
     pub updated_at: f64,
     actor: Option<&'a str>,
 }
@@ -86,6 +89,7 @@ impl<'a> From<&'a TaskMark> for TaskFact<'a> {
             id: &task.id,
             key: &task.key,
             status: task.status,
+            retired: false,
             updated_at: task.updated_at,
             actor: task.actor_session_id.as_deref(),
         }
@@ -98,6 +102,7 @@ impl<'a> From<&'a Task> for TaskFact<'a> {
             id: &task.id,
             key: &task.key,
             status: task.status,
+            retired: task.retired(),
             updated_at: task.updated_at() as f64,
             actor: worker(task),
         }
@@ -119,6 +124,9 @@ pub(super) fn activity<'a>(
     let mut covered = HashSet::new();
     let observed = |id| actors.and_then(|states| states.get(id)).copied();
     for task in tasks {
+        if task.retired {
+            continue;
+        }
         let actor = task
             .actor
             .filter(|id| *id != coordinator && *id != "global");

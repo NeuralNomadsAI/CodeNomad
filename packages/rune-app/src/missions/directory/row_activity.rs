@@ -414,7 +414,8 @@ impl Panel {
             );
         tasks
             .any(|task| {
-                task.status == TaskStatus::Completed
+                !task.retired
+                    && task.status == TaskStatus::Completed
                     && !self.task_seen.seen(&item.id, task.id, task.updated_at)
             })
             .then_some(

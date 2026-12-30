@@ -2,7 +2,7 @@ use super::{
     super::{
         detail::Snapshot,
         directory::{Panel, title},
-        graph::classify_row_state,
+        graph::{classify_row_state, state_label},
         task_rows::{OpenTask, task_conversation_with_actors},
         view::{mission_status_and_tone, template_label},
     },
@@ -276,12 +276,13 @@ fn header_meta(
                     task.title.clone()
                 };
                 let asked = panel.questions().by_task.contains_key(&task.id);
-                let meta = classify_row_state(task, asked).meta();
+                let state = classify_row_state(task, asked);
+                let status_text = state_label(task, state);
                 let role = role_label(task.role());
                 let info = if role.is_empty() {
-                    format!("{} · {}", task.key, meta.label)
+                    format!("{} · {status_text}", task.key)
                 } else {
-                    format!("{} · {role} · {}", task.key, meta.label)
+                    format!("{} · {role} · {status_text}", task.key)
                 };
                 // Matches Solid `MissionReader` — title only in header (no status pill,
                 // no `key · role` subtitle); metadata sits behind the body's `i` info icon.
