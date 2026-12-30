@@ -72,7 +72,7 @@ fn instance_storage_updates_leave_the_window_valid_but_native_hints_do_not() {
                     1,
                     &out,
                     &state,
-                    json!({"type": "instance.event", "instanceId": "project", "event": event.clone()}),
+                    json!({"type": "instance.event", "instanceId": "project", "event": event}),
                     0,
                 )
                 .await

@@ -50,7 +50,7 @@ pub(in crate::stream) async fn relay(
         // Bump history_revision before awaiting any channel send so boundary events fence concurrent offers immediately.
         state.bump_history_revision();
     }
-    if own && value["type"] == "instance.event" {
+    if is_instance_event {
         if native["type"] == "session.deleted" && native["data"]["sessionID"] == b.session {
             state.notify_session_deleted();
         }
@@ -93,7 +93,7 @@ pub(in crate::stream) async fn relay(
     }
     // A conversation move revokes its reader before any send and relays SessionMoved itself.
     if !moved_away
-        && let Some(event) = mission_events::decode(&b.workspace, b.session.is_empty(), value)
+        && let Some(event) = mission_events::decode(&b.workspace, b.session.is_empty(), &value)
     {
         out.send(Input::Workspace(epoch, event)).await?;
     }
@@ -104,7 +104,7 @@ pub(in crate::stream) async fn relay(
         let native = value["event"].take();
         return Ok(out.send(Input::Native(epoch, 0, 0, native)).await?);
     }
-    let catalogues = (own && value["type"] == "instance.event")
+    let catalogues = is_instance_event
         .then(|| match native["type"].as_str() {
             Some("command.updated") => Some(WorkspaceEvent::CommandsChanged),
             Some("agent.updated") => Some(WorkspaceEvent::AgentsChanged),
@@ -118,7 +118,7 @@ pub(in crate::stream) async fn relay(
     if let Some(event) = catalogues {
         out.send(Input::Workspace(epoch, event)).await?;
     }
-    if own && value["type"] == "instance.event" {
+    if is_instance_event {
         match native["type"].as_str() {
             Some(crate::session_goal::CHANGED_EVENT)
                 if b.client.supports(crate::session_goal::CAPABILITY) =>
@@ -228,8 +228,7 @@ pub(in crate::stream) async fn relay(
             _ => {}
         }
     }
-    if own
-        && value["type"] == "instance.event"
+    if is_instance_event
         && matches!(
             native["type"].as_str(),
             Some("vcs.branch.updated" | "worktree.updated")
@@ -242,7 +241,7 @@ pub(in crate::stream) async fn relay(
             },
         ))
         .await?;
-    } else if own && value["type"] == "instance.event" && native["type"] == "filesystem.changed" {
+    } else if is_instance_event && native["type"] == "filesystem.changed" {
         out.send(Input::Workspace(
             epoch,
             WorkspaceEvent::NativeFilesystemChanged {
