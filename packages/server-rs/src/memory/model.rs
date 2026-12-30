@@ -106,18 +106,31 @@ pub struct Entry {
 
 const KINDS: [&str; 3] = ["fact", "preference", "reference"];
 fn control(value: &str) -> bool {
-    value.chars().any(|c| (c as u32) <= 0x1f || c as u32 == 0x7f)
+    value.bytes().any(|b| b <= 0x1f || b == 0x7f)
 }
 /// zod 4 string lengths count Unicode code points.
 pub fn points(value: &str) -> usize {
-    value.chars().count()
+    if value.is_ascii() { value.len() } else { value.chars().count() }
 }
 pub fn valid_id(value: &str) -> bool {
-    static ID: LazyLock<regex::Regex> =
-        LazyLock::new(|| regex::Regex::new(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$").unwrap());
-    static DEVICE: LazyLock<regex::Regex> =
-        LazyLock::new(|| regex::Regex::new(r"(?i)^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])$").unwrap());
-    ID.is_match(value) && !DEVICE.is_match(value)
+    let bytes = value.as_bytes();
+    if bytes.is_empty() || bytes.len() > 128 || !bytes[0].is_ascii_alphanumeric() {
+        return false;
+    }
+    if !bytes[1..].iter().all(|b| b.is_ascii_alphanumeric() || *b == b'_' || *b == b'-') {
+        return false;
+    }
+    match bytes.len() {
+        3 => !matches!(
+            [bytes[0].to_ascii_lowercase(), bytes[1].to_ascii_lowercase(), bytes[2].to_ascii_lowercase()],
+            [b'c', b'o', b'n'] | [b'p', b'r', b'n'] | [b'a', b'u', b'x'] | [b'n', b'u', b'l']
+        ),
+        4 => {
+            let prefix = [bytes[0].to_ascii_lowercase(), bytes[1].to_ascii_lowercase(), bytes[2].to_ascii_lowercase()];
+            !(matches!(prefix, [b'c', b'o', b'm'] | [b'l', b'p', b't']) && (b'1'..=b'9').contains(&bytes[3]))
+        }
+        _ => true,
+    }
 }
 /// zod 4 `z.string().datetime({ offset: true })`.
 pub fn valid_datetime(value: &str) -> bool {
@@ -132,22 +145,25 @@ pub fn valid_datetime(value: &str) -> bool {
 fn valid_title(value: &str) -> bool {
     points(value) <= TITLE_LIMIT && value.chars().any(|c| !js_space(c)) && !control(value)
 }
-fn valid_content(c: &Content) -> bool {
-    valid_title(&c.title) && KINDS.contains(&c.kind.as_str()) && points(&c.text) <= TEXT_LIMIT
+fn valid_content(title: &str, kind: &str, text: &str) -> bool {
+    valid_title(title) && KINDS.contains(&kind) && points(text) <= TEXT_LIMIT
 }
 
 /// `validateMemoryContent`: a strict `{ title, type, text }` object.
 pub fn content(value: &Value) -> Result<Content> {
     let invalid = || fail(Code::Invalid, "Invalid memory content");
     let object = value.as_object().filter(|o| o.len() == 3).ok_or_else(invalid)?;
-    let field = |name: &str| object.get(name).and_then(Value::as_str).map(str::to_owned).ok_or_else(invalid);
-    let parsed = Content { title: field("title")?, kind: field("type")?, text: field("text")? };
-    if !valid_content(&parsed) { Err(invalid()) } else { Ok(parsed) }
+    let field = |name: &str| object.get(name).and_then(Value::as_str).ok_or_else(invalid);
+    let (title, kind, text) = (field("title")?, field("type")?, field("text")?);
+    if !valid_content(title, kind, text) {
+        return Err(invalid());
+    }
+    Ok(Content { title: title.to_owned(), kind: kind.to_owned(), text: text.to_owned() })
 }
 
 /// `validateMemoryEntry(value, code)`.
 pub fn validate(entry: &Entry, code: Code) -> Result<()> {
-    let ok = valid_content(&Content { title: entry.title.clone(), kind: entry.kind.clone(), text: entry.text.clone() })
+    let ok = valid_content(&entry.title, &entry.kind, &entry.text)
         && valid_id(&entry.id)
         && valid_datetime(&entry.created_at)
         && valid_datetime(&entry.updated_at)
@@ -158,8 +174,20 @@ pub fn validate(entry: &Entry, code: Code) -> Result<()> {
 
 /// `memoryRevision`: SHA-256 of the JSON array of every field.
 pub fn revision(e: &Entry) -> String {
-    let array = json!([e.id, e.title, e.kind, e.text, e.created_at, e.updated_at, e.session_id]);
-    format!("{:x}", Sha256::digest(js_json(&array).as_bytes()))
+    struct ShaWriter(Sha256);
+    impl std::io::Write for ShaWriter {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0.update(buf);
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut w = ShaWriter(Sha256::new());
+    serde_json::to_writer(&mut w, &[&e.id, &e.title, &e.kind, &e.text, &e.created_at, &e.updated_at, &e.session_id])
+        .expect("JSON array");
+    format!("{:x}", w.0.finalize())
 }
 
 /// `JSON.stringify` of strings: serde_json escapes the same set except that JS

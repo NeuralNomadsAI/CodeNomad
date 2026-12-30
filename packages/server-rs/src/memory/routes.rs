@@ -199,10 +199,10 @@ pub fn build(scopes: &service::Titles) -> String {
     let name = |s: Scope| {
         if s == Scope::Global { "global" } else { "project" }
     };
-    let mut sorted: Vec<(Scope, Vec<(String, String)>)> = Vec::new();
+    let mut sorted: Vec<(Scope, Vec<&(String, String)>)> = Vec::new();
     for scope in [Scope::Global, Scope::Project] {
         if let Some((_, list)) = scopes.iter().find(|(s, _)| *s == scope) {
-            let mut list = list.clone();
+            let mut list: Vec<&(String, String)> = list.iter().collect();
             list.sort_by(|a, b| super::rules::js_cmp(&a.0, &b.0).then_with(|| super::rules::js_cmp(&a.1, &b.1)));
             sorted.push((scope, list));
         }
@@ -223,12 +223,17 @@ pub fn build(scopes: &service::Titles) -> String {
     for index in 0..longest {
         for slot in 0..sorted.len() {
             let Some((title, kind)) = sorted[slot].1.get(index) else { continue };
-            let encoded = encode_text(&format!(
-                "{{\"title\":{},\"type\":{}}}",
-                model::js_json(&json!(title)),
-                model::js_json(&json!(kind))
-            ));
-            let add = encoded.encode_utf16().count() + usize::from(!selected[slot].1.is_empty());
+            let title_json = serde_json::to_string(title).expect("JSON string");
+            let kind_json = serde_json::to_string(kind).expect("JSON string");
+            let mut raw = String::with_capacity(18 + title_json.len() + kind_json.len());
+            raw.push_str("{\"title\":");
+            raw.push_str(&title_json);
+            raw.push_str(",\"type\":");
+            raw.push_str(&kind_json);
+            raw.push('}');
+            let encoded = encode_text(raw);
+            let utf16_len = if encoded.is_ascii() { encoded.len() } else { encoded.encode_utf16().count() };
+            let add = utf16_len + usize::from(!selected[slot].1.is_empty());
             let next_count = count + 1;
             if base_utf16 + rows_utf16 + add + decimal_digits(total - next_count) <= model::INSTRUCTIONS_LIMIT {
                 selected[slot].1.push(encoded);
@@ -258,17 +263,37 @@ pub fn build(scopes: &service::Titles) -> String {
         out.push(']');
     }
     out.push_str("},\"omittedTitles\":");
-    out.push_str(&(total - count).to_string());
+    use std::fmt::Write as _;
+    let _ = write!(out, "{}", total - count);
     out.push('}');
     out
 }
 /// The escaping of `encode` applied to already serialized JSON text.
-fn encode_text(json_text: &str) -> String {
-    let mut out = String::new();
+fn encode_text(json_text: String) -> String {
+    let needs_escape = |c: char| {
+        matches!(
+            c,
+            '<' | '>'
+                | '&'
+                | '\u{7f}'..='\u{9f}'
+                | '\u{200e}'..='\u{200f}'
+                | '\u{2028}'..='\u{202e}'
+                | '\u{2066}'..='\u{2069}'
+        )
+    };
+    let dirty = if json_text.is_ascii() {
+        json_text.bytes().any(|b| matches!(b, b'<' | b'>' | b'&' | 0x7f))
+    } else {
+        json_text.chars().any(needs_escape)
+    };
+    if !dirty {
+        return json_text;
+    }
+    use std::fmt::Write as _;
+    let mut out = String::with_capacity(json_text.len() + 8);
     for c in json_text.chars() {
-        if matches!(c, '<' | '>' | '&' | '\u{7f}'..='\u{9f}' | '\u{200e}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
-        {
-            out.push_str(&format!("\\u{:04x}", c as u32));
+        if needs_escape(c) {
+            let _ = write!(out, "\\u{:04x}", c as u32);
         } else {
             out.push(c);
         }

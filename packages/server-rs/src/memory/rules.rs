@@ -12,7 +12,7 @@ pub fn for_agent(entries: &[Entry]) -> Vec<Entry> {
 
 /// JS `<` on strings: UTF-16 code unit order.
 pub fn js_cmp(a: &str, b: &str) -> std::cmp::Ordering {
-    a.encode_utf16().cmp(b.encode_utf16())
+    if a.is_ascii() && b.is_ascii() { a.cmp(b) } else { a.encode_utf16().cmp(b.encode_utf16()) }
 }
 
 /// `duplicate`: exact normalized titles win, then the best Jaccard text match ≥ 0.75.

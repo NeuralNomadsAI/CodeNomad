@@ -374,12 +374,16 @@ pub fn suspicious(value: &str) -> bool {
     if ROLE.is_match(&role) {
         return true;
     }
-    let flat = collapse(&role, js_space);
+    let flat = if memchr::memchr(b'\n', role.as_bytes()).is_none() {
+        std::borrow::Cow::Borrowed(role.as_str())
+    } else {
+        std::borrow::Cow::Owned(collapse(&role, js_space))
+    };
     let matcher = &*INJECTION;
-    let matches = matcher.prefilter.matches(&flat);
-    if !matches.matched_any() {
+    if !matcher.prefilter.is_match(&flat) {
         return false;
     }
+    let matches = matcher.prefilter.matches(&flat);
     for index in matches.iter() {
         let hit = if index < matcher.fancy.len() {
             matcher.fancy[index].is_match(&flat).unwrap_or(true)
