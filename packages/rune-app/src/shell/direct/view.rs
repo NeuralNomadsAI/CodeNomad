@@ -328,24 +328,23 @@ fn matches_query(item: &codenomad_client::direct::DirectThreadSummary, raw: &str
     if trimmed.is_empty() {
         return true;
     }
-    let title = item.title.to_lowercase();
-    let label = item
-        .label
-        .as_deref()
-        .map(str::to_lowercase)
-        .unwrap_or_default();
-    let folder = directory_basename(&item.target.directory).to_lowercase();
-    let preview = item
-        .last_message
-        .as_ref()
-        .map(|m| m.readable_text().to_lowercase())
-        .unwrap_or_default();
+    let label = item.label.as_deref().unwrap_or_default();
+    let folder = directory_basename(&item.target.directory);
+    let mut preview: Option<String> = None;
     trimmed.split_whitespace().all(|term| {
         let needle = term.to_lowercase();
-        title.contains(&needle)
-            || label.contains(&needle)
-            || folder.contains(&needle)
-            || preview.contains(&needle)
+        codenomad_client::contains_lowercased(&item.title, &needle)
+            || codenomad_client::contains_lowercased(label, &needle)
+            || codenomad_client::contains_lowercased(folder, &needle)
+            || {
+                let text = preview.get_or_insert_with(|| {
+                    item.last_message
+                        .as_ref()
+                        .map(|m| m.readable_text())
+                        .unwrap_or_default()
+                });
+                codenomad_client::contains_lowercased(text, &needle)
+            }
     })
 }
 
