@@ -25,7 +25,7 @@ pub(super) fn frame(
     let body_key = format!("{key}-diagram-body");
     let diagram = if matches!(state, Fence::Incomplete) || source_only {
         None
-    } else if source.encode_utf16().take(50_001).count() > 50_000 {
+    } else if super::exceeds_units(source, 50_000) {
         Some(Err(document_reader::MermaidFallback::Failed))
     } else if let Fence::Streaming { line_ended } = state {
         Some(document_reader::streaming_mermaid(
