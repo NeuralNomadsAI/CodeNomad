@@ -45,9 +45,13 @@ impl Reader {
                 && opened
                 // Neighbor cursors describe the resident window; endpoints have no overlap to prove.
                 // While a reply is being written the window waits for its next sync, but stays valid.
-                && (disjoint || !self.dirty || self.streaming_reconcile || self.historical)
+                && (disjoint
+                    || (!self.dirty && !self.sync_flight.as_ref().is_some_and(|f| !f.was_streaming_reconcile))
+                    || self.streaming_reconcile
+                    || self.historical)
                 && wire.upstream.load(SeqCst)
         }) {
+            self.invalidate_sync_flight();
             let revision = wire.history_revision.load(SeqCst);
             let stamp = wire.version.load(SeqCst);
             let Some(page) = crate::timeline::until_cancelled(
@@ -211,6 +215,7 @@ impl Reader {
             .await;
             return Turn::Next;
         }
+        self.invalidate_sync_flight();
         match jump
             .offer(backend, &self.resident, wire, async |event| {
                 reader_event(reading, self.generation, out, wake, event).await

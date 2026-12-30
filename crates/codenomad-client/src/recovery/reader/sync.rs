@@ -3,26 +3,188 @@ use super::{
     Lane, Reader, Turn, dedup,
     events::reader_event,
     fence::{
-        self, Fence, InitialWindow, PageFailure, SyncAdmission, SyncAdmissionInput,
-        SyncReadErrorAction, read_fenced,
+        self, Fence, InitialWindow, PageFailure, PostReadOutcome, SyncAdmission,
+        SyncAdmissionInput, SyncReadErrorAction, read_fenced,
     },
     reconcile,
 };
 use crate::{
+    Sender,
     backend::{ColdPlacementChanged, HistoryFence, WindowFence, WindowMetadata},
     content, history,
     recovery::{authentication::expire_reading, demand},
-    runtime::Instant,
+    runtime::{self, Instant},
     transport::{Event, publish},
 };
 use std::{collections::HashSet, sync::atomic::Ordering::SeqCst, time::Duration};
 
+pub(super) struct SyncFlight {
+    pub(super) cancel: Sender<()>,
+    pub(super) was_streaming_reconcile: bool,
+    pub(super) appended_rows: Vec<String>,
+}
+
+pub(in crate::recovery) struct SyncReply {
+    pub(in crate::recovery) epoch: u64,
+    pub(in crate::recovery) generation: u64,
+    pub(in crate::recovery) seq: u64,
+    pub(in crate::recovery) stamp: u64,
+    pub(in crate::recovery) revision: u64,
+    pub(in crate::recovery) execution_revision: u64,
+    pub(in crate::recovery) result: Option<Result<history::Page, PageFailure>>,
+}
+
+struct SyncContext<'a> {
+    stamp: u64,
+    is_quiescent: bool,
+    reused: bool,
+    explicit_endpoint: bool,
+    initial_window: Option<&'a InitialWindow>,
+    navigation_fence: Option<HistoryFence>,
+    proof: Option<(HistoryFence, String)>,
+    execution_revision_matches: bool,
+    from_background: bool,
+    appended_rows: Vec<String>,
+    re_dirtied: bool,
+    re_quiet: Instant,
+}
+
 impl Reader {
+    fn can_sync_in_background(&self, connection_lost: bool) -> bool {
+        !self.initial
+            && !self.cold_start
+            && self.anchored.is_none()
+            && !self.historical
+            && self.initial_window.is_none()
+            && self.caught_up.is_some()
+            && !connection_lost
+    }
+
+    fn start_sync_flight(&mut self, lane: &Lane<'_>, epoch: u64, sync_tx: &Sender<SyncReply>) {
+        let Lane { backend, wire, .. } = *lane;
+        let stamp = wire.version.load(SeqCst);
+        let revision = wire.history_revision.load(SeqCst);
+        let execution_revision = wire.execution_revision.load(SeqCst);
+        let generation = self.generation;
+        let seq = self.sync_version;
+        let was_streaming_reconcile = std::mem::take(&mut self.streaming_reconcile);
+        self.dirty = false;
+        let first = self.first.clone();
+        let live_open_assistants: HashSet<String> = self
+            .resident
+            .iter()
+            .filter(|r| r.role == "assistant" && !r.completed)
+            .map(|r| r.id.clone())
+            .collect();
+        let (cancel, cancelled) = crate::bounded(1);
+        self.sync_flight = Some(SyncFlight {
+            cancel,
+            was_streaming_reconcile,
+            appended_rows: Vec::new(),
+        });
+        let backend = backend.clone();
+        let wire = wire.clone();
+        let sync_tx = sync_tx.clone();
+        runtime::spawn(async move {
+            if wire.is_placement_changed() || cancelled.is_closed() {
+                return;
+            }
+            let result = if wire.is_stream_closed() {
+                Some(Err(PageFailure::StreamClosed))
+            } else {
+                let read = async {
+                    let page = async {
+                        let mut page = backend.restore(first.as_deref()).await?;
+                        if !page.rows.iter().any(|row| {
+                            row.role == "assistant"
+                                && !row.completed
+                                && live_open_assistants.contains(&row.id)
+                        }) {
+                            backend.complete_open_reply(&mut page).await;
+                        }
+                        Ok(page)
+                    }
+                    .await;
+                    match page {
+                        Err(error)
+                            if crate::http::authentication_expired(&error)
+                                && matches!(backend.authentication_status().await, Ok(false)) =>
+                        {
+                            Err(PageFailure::AuthenticationExpired)
+                        }
+                        other => other.map_err(PageFailure::Read),
+                    }
+                };
+                let fence = Fence::History(revision);
+                let Some(raw) = futures_lite::future::race(
+                    async {
+                        let _ = cancelled.recv().await;
+                        None
+                    },
+                    futures_lite::future::race(
+                        async {
+                            wire.stream_closed().await;
+                            Some(Some(Err(PageFailure::StreamClosed)))
+                        },
+                        futures_lite::future::race(
+                            async {
+                                futures_lite::future::race(
+                                    wire.placement_changed(),
+                                    fence.invalidated(&wire),
+                                )
+                                .await;
+                                if wire.is_placement_changed() || wire.placement_closed() {
+                                    Some(None)
+                                } else if !wire.alive.load(SeqCst) {
+                                    Some(Some(Err(PageFailure::StreamClosed)))
+                                } else {
+                                    Some(None)
+                                }
+                            },
+                            async { Some(Some(read.await)) },
+                        ),
+                    ),
+                )
+                .await
+                else {
+                    return;
+                };
+                match fence::classify_fenced_result(
+                    wire.is_placement_changed(),
+                    false,
+                    wire.is_stream_closed(),
+                    matches!(raw, Some(Err(PageFailure::Read(_)))),
+                    wire.alive.load(SeqCst),
+                    fence.valid(&wire),
+                ) {
+                    PostReadOutcome::Invalidate => None,
+                    PostReadOutcome::StreamClosed => Some(Err(PageFailure::StreamClosed)),
+                    PostReadOutcome::Keep => raw,
+                }
+            };
+            if !cancelled.is_closed() {
+                let _ = sync_tx
+                    .send(SyncReply {
+                        epoch,
+                        generation,
+                        seq,
+                        stamp,
+                        revision,
+                        execution_revision,
+                        result,
+                    })
+                    .await;
+            }
+        });
+    }
+
     pub(in crate::recovery) async fn sync(
         &mut self,
         lane: &Lane<'_>,
+        epoch: u64,
         opened: bool,
         connection_lost: &mut bool,
+        sync_tx: &Sender<SyncReply>,
     ) -> history::Result<Turn> {
         let Lane {
             backend,
@@ -37,6 +199,10 @@ impl Reader {
             .is_some_and(|quiet| Instant::now() >= quiet)
             && rx.is_empty())
         {
+            return Ok(Turn::Process);
+        }
+        if self.can_sync_in_background(*connection_lost) {
+            self.start_sync_flight(lane, epoch, sync_tx);
             return Ok(Turn::Process);
         }
         let stamp = wire.version.load(SeqCst);
@@ -154,14 +320,15 @@ impl Reader {
                 } else {
                     cold_fence.as_ref().is_some_and(WindowFence::is_current)
                 };
+                let execution_revision_matches =
+                    wire.execution_revision.load(SeqCst) == execution_revision;
                 let admission = fence::decide_sync_admission(SyncAdmissionInput {
                     reused_or_cold_fence,
                     historical_target,
                     page_has_newer: page.newer.is_some(),
                     wire_history_current: wire.history_current(revision),
                     wire_valid_stamp: wire.valid(stamp),
-                    execution_revision_matches: wire.execution_revision.load(SeqCst)
-                        == execution_revision,
+                    execution_revision_matches,
                     window_fence_current,
                     cold_boundary_current: cold_boundary
                         .as_ref()
@@ -175,13 +342,20 @@ impl Reader {
                             connection_lost,
                             page,
                             errors,
-                            stamp,
-                            is_quiescent,
-                            reused,
-                            explicit_endpoint,
-                            initial_window.as_ref(),
-                            navigation_fence,
-                            proving.as_ref().and_then(|b| b.read_proof()),
+                            SyncContext {
+                                stamp,
+                                is_quiescent,
+                                reused,
+                                explicit_endpoint,
+                                initial_window: initial_window.as_ref(),
+                                navigation_fence,
+                                proof: proving.as_ref().and_then(|b| b.read_proof()),
+                                execution_revision_matches,
+                                from_background: false,
+                                appended_rows: Vec::new(),
+                                re_dirtied: false,
+                                re_quiet: self.quiet,
+                            },
                         )
                         .await
                     }
@@ -227,21 +401,124 @@ impl Reader {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
+    pub(in crate::recovery) async fn finish_sync_read(
+        &mut self,
+        lane: &Lane<'_>,
+        epoch: u64,
+        connection_lost: &mut bool,
+        reply: SyncReply,
+    ) -> history::Result<Turn> {
+        if reply.epoch != epoch
+            || reply.generation != self.generation
+            || reply.seq != self.sync_version
+        {
+            return Ok(Turn::Process);
+        }
+        let appended_rows = self
+            .sync_flight
+            .take()
+            .map(|flight| flight.appended_rows)
+            .unwrap_or_default();
+        let re_dirtied = self.dirty;
+        let re_quiet = self.quiet;
+        let Lane {
+            reading, wire, out, ..
+        } = *lane;
+        match reply.result {
+            None => {
+                self.dirty = true;
+                if !re_dirtied {
+                    self.quiet = Instant::now();
+                }
+                Ok(Turn::Next)
+            }
+            Some(Err(PageFailure::StreamClosed)) => {
+                self.dirty = true;
+                Ok(Turn::Next)
+            }
+            Some(Err(PageFailure::AuthenticationExpired)) => {
+                expire_reading(reading, wire, out).await;
+                Ok(Turn::AuthenticationExpired)
+            }
+            Some(Err(PageFailure::Read(error))) => {
+                self.handle_sync_read_error(lane, *connection_lost, error)
+                    .await
+            }
+            Some(Ok(page)) => {
+                let execution_revision_matches =
+                    wire.execution_revision.load(SeqCst) == reply.execution_revision;
+                let admission = fence::decide_sync_admission(SyncAdmissionInput {
+                    reused_or_cold_fence: false,
+                    historical_target: false,
+                    page_has_newer: page.newer.is_some(),
+                    wire_history_current: wire.history_current(reply.revision),
+                    wire_valid_stamp: wire.valid(reply.stamp),
+                    execution_revision_matches,
+                    window_fence_current: false,
+                    cold_boundary_current: true,
+                });
+                match admission {
+                    SyncAdmission::Quiescent | SyncAdmission::Streaming => {
+                        let is_quiescent = admission == SyncAdmission::Quiescent;
+                        self.apply_sync_page(
+                            lane,
+                            connection_lost,
+                            page,
+                            Default::default(),
+                            SyncContext {
+                                stamp: reply.stamp,
+                                is_quiescent,
+                                reused: false,
+                                explicit_endpoint: false,
+                                initial_window: None,
+                                navigation_fence: None,
+                                proof: None,
+                                execution_revision_matches,
+                                from_background: true,
+                                appended_rows,
+                                re_dirtied,
+                                re_quiet,
+                            },
+                        )
+                        .await
+                    }
+                    SyncAdmission::Defer => {
+                        let target = Instant::now() + Duration::from_millis(200);
+                        self.dirty = true;
+                        self.quiet = if re_dirtied {
+                            re_quiet.min(target)
+                        } else {
+                            target
+                        };
+                        Ok(Turn::Process)
+                    }
+                }
+            }
+        }
+    }
+
     async fn apply_sync_page(
         &mut self,
         lane: &Lane<'_>,
         connection_lost: &mut bool,
         mut page: history::Page,
         errors: WindowMetadata,
-        stamp: u64,
-        is_quiescent: bool,
-        reused: bool,
-        explicit_endpoint: bool,
-        initial_window: Option<&InitialWindow>,
-        navigation_fence: Option<HistoryFence>,
-        proof: Option<(HistoryFence, String)>,
+        ctx: SyncContext<'_>,
     ) -> history::Result<Turn> {
+        let SyncContext {
+            stamp,
+            is_quiescent,
+            reused,
+            explicit_endpoint,
+            initial_window,
+            navigation_fence,
+            proof,
+            execution_revision_matches,
+            from_background,
+            appended_rows,
+            re_dirtied,
+            re_quiet,
+        } = ctx;
         let Lane {
             backend,
             reading,
@@ -264,6 +541,7 @@ impl Reader {
             raw_known.contains(id.as_str()) && !dedup::tool_settled(&page.rows, id, call)
         });
         if self.execution_settlement > 0
+            && execution_revision_matches
             && !page.running
             && !(self.anchored.is_some() && page.newer.is_some())
         {
@@ -277,10 +555,15 @@ impl Reader {
             );
         }
         content::merge_page_if_needed(&self.resident, &mut page.rows);
+        dedup::preserve_live_appended_rows(&self.resident, &mut page, &appended_rows);
         dedup::reconcile_owed_synthetics(&self.resident, &mut page, &mut self.owed_synthetics);
         dedup::apply_frozen_tool_end_times(&mut page.rows, &self.frozen_tools);
         dedup::retain_unclosed_owed_text(&mut self.owed, &page.rows);
-        self.fence = stamp;
+        self.fence = if from_background {
+            self.fence.max(stamp).max(self.applied_version)
+        } else {
+            stamp
+        };
         *connection_lost = false;
         self.caught_up.get_or_insert(stamp);
         self.read_retries = 0;
@@ -299,18 +582,33 @@ impl Reader {
         self.clear_overlap();
         self.overlap_snapshot = overlap;
         if is_quiescent {
-            self.dirty = false;
+            self.dirty = from_background && re_dirtied;
+            if self.dirty {
+                self.quiet = re_quiet;
+            }
             self.streaming_reconcile = false;
         } else {
             let live_version = wire.version.load(SeqCst);
-            self.overlap_fence = (live_version > stamp).then_some(live_version);
-            self.streaming_reconcile = true;
+            self.overlap_fence = (live_version > self.fence).then_some(live_version);
+            let next_quiet = Instant::now() + Duration::from_millis(1500);
+            self.streaming_reconcile = !(from_background && re_dirtied);
             self.dirty = true;
-            self.quiet = Instant::now() + Duration::from_millis(1500);
+            self.quiet = if from_background && re_dirtied {
+                re_quiet.min(next_quiet)
+            } else {
+                next_quiet
+            };
         }
         if self.historical {
             self.owed_tools.retain(|(id, _), _| self.known.contains(id));
             self.owed_synthetics.clear();
+        } else if self.execution_settlement > 0 && !execution_revision_matches {
+            let target = Instant::now() + Duration::from_millis(100);
+            if !self.dirty || target < self.quiet {
+                self.quiet = target;
+            }
+            self.dirty = true;
+            self.streaming_reconcile = false;
         } else if let Some(delay) = reconcile::advance_settlement_retries(
             &mut self.execution_settlement,
             page.running,
@@ -337,7 +635,10 @@ impl Reader {
         if is_quiescent && self.busy && !page.running {
             self.last_repair_at = None;
         }
-        self.busy = page.running;
+        let stale_running = from_background && self.observed_activity_version > stamp;
+        if !stale_running {
+            self.busy = page.running;
+        }
         if is_quiescent {
             self.terminal = false;
         }
@@ -351,6 +652,7 @@ impl Reader {
                 .then(|| initial_window.map(|window| window.fence.clone()))
                 .flatten();
             if guard.is_none()
+                && !stale_running
                 && !publish(
                     out,
                     wake,
@@ -460,10 +762,12 @@ impl Reader {
         match action {
             SyncReadErrorAction::FallbackAroundToLatest => {
                 self.anchored = Some(demand::Target::Latest);
+                self.dirty = true;
                 self.quiet = Instant::now();
             }
             SyncReadErrorAction::RetryAfter(delay) => {
                 self.read_retries = self.read_retries.saturating_add(1);
+                self.dirty = true;
                 self.quiet = Instant::now() + delay;
             }
             SyncReadErrorAction::ParkAndFail => {

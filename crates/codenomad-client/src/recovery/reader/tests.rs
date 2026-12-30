@@ -300,10 +300,15 @@ fn repair_cooldown_settlement_backoff_and_inbox_decisions_are_pure() {
         stream_closed: false,
         placement_changed: false,
         historical: false,
+        has_flight: false,
     };
     assert!(can_start_sync(sync_ready));
     assert!(!can_start_sync(SyncScheduleInput {
         awaiting_anchor: true,
+        ..sync_ready
+    }));
+    assert!(!can_start_sync(SyncScheduleInput {
+        has_flight: true,
         ..sync_ready
     }));
     let inbox_ready = InboxScheduleInput {
@@ -752,7 +757,7 @@ fn select_input_bounds_rx_burst_to_eight_before_ready_inbox_reply() {
     use super::{
         super::{
             Input,
-            transport::{MAX_RX_BURST_BEFORE_INBOX, select_input},
+            transport::{MAX_RX_BURST_BEFORE_INBOX, Selected, select_input},
         },
         InboxReply,
     };
@@ -765,6 +770,7 @@ fn select_input_bounds_rx_burst_to_eight_before_ready_inbox_reply() {
     rt.block_on(async {
         let (rx_tx, rx) = bounded(32);
         let (inbox_tx, inbox_rx) = bounded(4);
+        let (_sync_tx, sync_rx) = bounded(4);
         for i in 0..16u64 {
             rx_tx.send(Input::Hint(1, i + 1, 0)).await.unwrap();
         }
@@ -783,12 +789,11 @@ fn select_input_bounds_rx_burst_to_eight_before_ready_inbox_reply() {
         let mut rx_burst = 0u8;
         let mut rx_before_inbox = 0u8;
         loop {
-            let (input, reply) =
-                select_input(&rx, &inbox_rx, &mut rx_burst, None, 0, true, None).await;
-            if reply.is_some() {
-                break;
+            match select_input(&rx, &inbox_rx, &sync_rx, &mut rx_burst, None, 0, true, None).await {
+                Selected::Inbox(_) => break,
+                Selected::Input(input) => assert!(input.is_some()),
+                Selected::Sync(_) => panic!("unexpected sync reply"),
             }
-            assert!(input.is_some());
             rx_before_inbox += 1;
             assert!(
                 rx_before_inbox <= MAX_RX_BURST_BEFORE_INBOX,

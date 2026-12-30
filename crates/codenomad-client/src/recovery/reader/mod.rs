@@ -12,6 +12,8 @@ mod tests;
 pub(super) use dedup::OverlapKind;
 use dedup::OverlapSnapshot;
 pub(crate) use dedup::Seen;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub(in crate::recovery) use dedup::preserve_live_appended_rows;
 pub(super) use dedup::{can_restart, same_synthetic_report};
 pub use events::ReadingLane;
 pub(super) use events::{reader_event, reader_event_deferred, reader_inbox_delta};
@@ -20,6 +22,8 @@ pub(super) use inbox::InboxReply;
 pub(super) use reconcile::EXECUTION_SETTLEMENT_ATTEMPTS;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 pub(super) use reconcile::{REPAIR_COOLDOWN, SETTLEMENT_BACKOFF_MS, settlement_delay};
+use sync::SyncFlight;
+pub(super) use sync::SyncReply;
 
 use super::{Input, demand};
 use crate::{
@@ -97,9 +101,33 @@ pub(super) struct Reader {
     pub(super) inbox_sync_epoch: u64,
     pub(super) inbox_quiet: Instant,
     inbox_flight: Option<(u64, u64, u64, Sender<()>)>,
+    pub(super) applied_version: u64,
+    pub(super) observed_activity_version: u64,
+    sync_version: u64,
+    sync_flight: Option<SyncFlight>,
 }
 
 impl Reader {
+    pub(in crate::recovery) fn has_sync_flight(&self) -> bool {
+        self.sync_flight.is_some()
+    }
+
+    pub(in crate::recovery) fn invalidate_sync_flight(&mut self) {
+        self.sync_version = self.sync_version.wrapping_add(1);
+        if let Some(flight) = self.sync_flight.take() {
+            flight.cancel.close();
+        }
+    }
+
+    pub(in crate::recovery) fn note_live_row_appended(&mut self, id: &str) {
+        if let Some(flight) = &mut self.sync_flight
+            && flight.appended_rows.len() < history::MAX_ROWS
+            && !flight.appended_rows.iter().any(|existing| existing == id)
+        {
+            flight.appended_rows.push(id.to_owned());
+        }
+    }
+
     pub(super) fn latest_snapshot_pending(&self) -> bool {
         self.anchored == Some(demand::Target::JumpLatest)
     }
@@ -149,6 +177,7 @@ impl Reader {
     }
 
     pub(super) fn request_latest_resync(&mut self) {
+        self.invalidate_sync_flight();
         if self.resident.len() > 1 {
             self.first = None;
         }
@@ -287,12 +316,17 @@ impl Reader {
             inbox_sync_epoch: 0,
             inbox_quiet: Instant::now(),
             inbox_flight: None,
+            applied_version: 0,
+            observed_activity_version: 0,
+            sync_version: 0,
+            sync_flight: None,
         }
     }
 
     /// Events may have been missed: unlike the reconcile of a reply being written, the read now
     /// owed does not wait for the stream to pause.
     pub(super) fn read_after(&mut self, delay: Duration) {
+        self.invalidate_sync_flight();
         self.caught_up = None;
         self.streaming_reconcile = false;
         self.dirty = true;
@@ -339,6 +373,7 @@ impl Reader {
                     self.execution_ended_at = None;
                 }
                 self.seen.clear();
+                self.applied_version = 0;
                 self.first = None;
                 self.older = None;
                 self.newer = None;
@@ -351,6 +386,7 @@ impl Reader {
                 self.quiet = Instant::now();
                 self.clear_overlap();
                 self.streaming_reconcile = false;
+                self.invalidate_sync_flight();
                 self.inbox.clear();
                 self.invalidate_inbox_flight();
                 self.inbox_published = false;
@@ -369,6 +405,7 @@ impl Reader {
     }
 
     pub(super) fn clear_window(&mut self) {
+        self.invalidate_sync_flight();
         self.historical = false;
         self.anchored = None;
         self.first = None;
@@ -386,6 +423,7 @@ impl Reader {
     }
 
     pub(super) fn clear_window_on_revert(&mut self) {
+        self.invalidate_sync_flight();
         self.historical = false;
         if self.anchored != Some(demand::Target::Oldest) {
             self.anchored = None;
@@ -423,6 +461,7 @@ impl Reader {
             placement_changed: wire.is_placement_changed(),
             // An older page shown before its read still has to be read.
             historical: self.historical && self.anchored.is_none(),
+            has_flight: self.sync_flight.is_some(),
         })
         .then(|| {
             wire.hello_by()
