@@ -83,7 +83,7 @@ pub(crate) use accessors::{
     remote_servers_snapshot, scroll_controls_in_timeline_corner, session_sort, set_session_sort,
     show_prompt_voice_input, show_provider_usage_credit_balance, show_timeline,
     speech_playback_mode, speech_tts_format, state_loaded, stop_confirming_mission_delete,
-    transcript_mode, transcript_visibility_mask, window_filter_header,
+    timeline_filters, transcript_mode, transcript_visibility_mask, window_filter_header,
 };
 #[cfg(test)]
 pub(crate) use accessors::{set_model_favorites_only, toggle_favorite_model};
@@ -163,7 +163,9 @@ pub(crate) use speech::{
     engine_change_epoch as voice_engine_change_epoch, has_local_live_voice_consent,
     read_local_conversation_engine, remember_local_live_voice_consent,
 };
-pub(crate) use transcript_preset::Row as TranscriptRow;
+pub(crate) use transcript_preset::{
+    Row as TranscriptRow, timeline_all_visible, timeline_visible_in,
+};
 #[cfg(all(test, not(any(target_arch = "wasm32", mobile))))]
 pub(crate) use view::automation_window_fixture;
 #[cfg(all(feature = "test-support", not(any(target_arch = "wasm32", mobile))))]

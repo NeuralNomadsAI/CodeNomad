@@ -1,7 +1,7 @@
 use super::{
     Choice, ChoiceValue, Choices, Document, Operation, is_transcript, merge_json, runtime,
 };
-use crate::settings::transcript_preset::{self, Row};
+use crate::settings::transcript_preset::Row;
 use serde_json::Value;
 
 impl Document {
@@ -111,58 +111,7 @@ impl Document {
         }
     }
 
-    pub(in crate::settings::preferences) fn pending_transcript_preset(
-        &self,
-        saved_base: &'static str,
-    ) -> Option<(&'static str, &'static str, Option<&'static str>)> {
-        let mut preset = None;
-        let mut base = saved_base;
-        let mut usage_exp = None;
-        let mut apply = |choices: &Choices| {
-            if let Some(value) = choices.get(&Choice::TranscriptPreset) {
-                let name = match value {
-                    ChoiceValue::Text(name) => *name,
-                    ChoiceValue::CustomPreset(_) => "custom",
-                    _ => return,
-                };
-                preset = Some(name);
-                base = name;
-                usage_exp = Some(transcript_preset::usage_default(name));
-            }
-            if choices
-                .keys()
-                .any(|choice| matches!(choice, Choice::TranscriptRow(_)))
-            {
-                preset = Some("custom");
-                if choices.keys().any(|choice| {
-                    matches!(
-                        choice,
-                        Choice::TranscriptRow(Row::Thinking | Row::ThinkingDefault | Row::Tool(_))
-                    )
-                }) {
-                    base = "custom";
-                }
-                if let Some(ChoiceValue::Text(mode)) = choices
-                    .get(&Choice::TranscriptRow(Row::UsageDefault))
-                    .or_else(|| choices.get(&Choice::TranscriptRow(Row::Usage)))
-                    && *mode != "hidden"
-                {
-                    usage_exp = Some(*mode);
-                }
-            }
-        };
-        for flight in [&self.barrier, &self.flight] {
-            if let Some(Operation::Write(sent)) = flight.as_ref().map(|f| &f.operation) {
-                apply(sent);
-            }
-        }
-        for batch in &self.write.transcript_queue {
-            apply(batch);
-        }
-        preset.map(|name| (name, base, usage_exp))
-    }
-
-    fn simulated_transcript_settings(&self) -> Option<Value> {
+    pub(in crate::settings::preferences) fn simulated_transcript_settings(&self) -> Option<Value> {
         let mut touched = false;
         let mut simulated = self
             .snapshot
@@ -188,6 +137,21 @@ impl Document {
                 let mut patch = serde_json::json!({});
                 for (r, mode) in row_edits {
                     r.put(&mut patch, &base, mode, false);
+                }
+                merge_json(&mut simulated, patch);
+            }
+            let timeline_edits: Vec<_> = choices
+                .iter()
+                .filter_map(|(choice, value)| match (choice, value) {
+                    (Choice::Timeline(key), ChoiceValue::Text(on)) => Some((*key, *on == "true")),
+                    _ => None,
+                })
+                .collect();
+            if !timeline_edits.is_empty() {
+                touched = true;
+                let mut patch = serde_json::json!({});
+                for (key, on) in timeline_edits {
+                    patch["timelineVisibility"][key] = serde_json::json!(on);
                 }
                 merge_json(&mut simulated, patch);
             }

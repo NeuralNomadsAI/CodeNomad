@@ -13,7 +13,7 @@ use crate::{
 use rune::{El, Icon, ScrollSpec, TextStyle, Tx, col, icon, row, text};
 use rune_kit::Placement;
 
-const POPOVER_WIDTH: f32 = 288.0;
+const POPOVER_WIDTH: f32 = 320.0;
 const MIN_POPOVER_WIDTH: f32 = 220.0;
 const ROW_BUTTON_SIZE: f32 = 24.0;
 const ROW_ICON_SIZE: f32 = 16.0;
@@ -26,8 +26,8 @@ const MIN_LIST_MAX_HEIGHT: f32 = 200.0;
 
 pub use crate::icons::LIST_FILTER;
 use crate::icons::{
-    BOOK_OPEN, BRAIN, CHECK_SQUARE, CODE, COINS, GLOBE, GRADUATION_CAP, HELP_CIRCLE, INFO, LAYERS,
-    LAYOUT_GRID, LOG_IN, PAPERCLIP, STETHOSCOPE, TERMINAL, X_MARK,
+    BOOK_OPEN, BRAIN, CHECK_SQUARE, CODE, COINS, GIT_COMMIT_VERTICAL, GLOBE, GRADUATION_CAP,
+    HELP_CIRCLE, INFO, LAYERS, LAYOUT_GRID, LOG_IN, PAPERCLIP, STETHOSCOPE, TERMINAL, X_MARK,
 };
 
 pub static EYE: Icon = Icon {
@@ -243,6 +243,7 @@ pub fn filter_row<S: 'static>(
     label: &str,
     visibility: (&str, bool, impl Fn(&mut S, &mut Tx) + 'static),
     expansion: (&str, bool, impl Fn(&mut S, &mut Tx) + 'static),
+    timeline: Option<El>,
     disabled: bool,
     disabled_tag: &str,
     is_last: bool,
@@ -276,6 +277,7 @@ pub fn filter_row<S: 'static>(
                 .color(t.color("text-secondary"))
                 .grow(1.0)
                 .shrink()
+                .min_w(0.0)
                 .truncate(),
         )
         .child(decorate(
@@ -306,13 +308,32 @@ pub fn filter_row<S: 'static>(
             )
             .key("expansion"),
             true,
-        ));
+        ))
+        .child(timeline.unwrap_or_else(|| rune::el().w(ROW_BUTTON_SIZE).a11y_hidden()));
     if is_last {
         line.min_h(33.0)
     } else {
         line.border_sides([0.0, 0.0, 1.0, 0.0], row_divider)
             .border_layout()
     }
+}
+
+pub fn timeline_toggle<S: 'static>(
+    label: &str,
+    on: bool,
+    disabled: bool,
+    disabled_tag: &str,
+    press: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
+    let dark = layout::dark();
+    let t = tokens(dark);
+    let mut button = IconButton::toggle(&GIT_COMMIT_VERTICAL, label, on)
+        .neutral_treatment()
+        .icon_size(t.length(Length::Icon).px().min(15.0));
+    if on {
+        button = button.fixed_ink(crate::kit(dark).c.icon_accent);
+    }
+    toggle_cell(button, disabled, disabled_tag, press).key("timeline-visibility")
 }
 
 fn toggle_cell<S: 'static>(

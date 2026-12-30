@@ -11,7 +11,7 @@ use codenomad_client::{
 use rune::Tx;
 
 fn rail_target(t: &Timeline, id: &str) -> Option<Marker> {
-    let id = t.folded_tools.get(id).map_or(id, String::as_str);
+    let id = t.folded_tools.get(id).map_or(id, |(head, _)| head.as_str());
     t.markers.iter().find(|m| m.id == id).cloned()
 }
 

@@ -526,15 +526,22 @@ pub(crate) fn wrap_session_with_rail(s: &State, cx: &rune::Cx<State>, session: E
             )
         });
     let rail_scope = s.input_scope.clone();
-    let rail_version = t.version ^ super::search::marker_version(s);
+    let rail_version = t.rail_version() ^ super::search::marker_version(s);
     let rail_col = (super::demanded(s) && (t.has_raw_markers || !t.markers.is_empty()))
         .then(|| {
             timeline::view(
                 t.width,
                 locale,
-                t.markers.len(),
+                t.rail_len(),
                 rail_version,
-                |s: &State, i| s.transcript_display.timeline.markers[i].id.as_str().into(),
+                |s: &State, i| {
+                    s.transcript_display
+                        .timeline
+                        .rail_marker(i)
+                        .id
+                        .as_str()
+                        .into()
+                },
                 move |s: &State, i| crate::strings::with_locale(locale, || glyph(s, i)),
                 move |s, id, tx| {
                     if s.current_scope(&rail_scope) {
@@ -588,7 +595,7 @@ fn retry_outline(s: &mut State, _: &mut rune::Tx) {
 fn glyph(s: &State, index: usize) -> timeline::Marker<'_> {
     use super::MarkerKind::*;
     let owner = &s.transcript_display.timeline;
-    let m = &owner.markers[index];
+    let m = owner.rail_marker(index);
     let (label, glyph, tone) = match m.kind {
         User => (
             "messageTimeline.tooltip.userFallback",
@@ -634,7 +641,7 @@ fn glyph(s: &State, index: usize) -> timeline::Marker<'_> {
         current: t("messageTimeline.current"),
         glyph,
         tone,
-        active: owner.jump.active.as_deref() == Some(m.id.as_str()),
+        active: owner.is_highlighted_rail(index),
         search: super::search::marker_match(s, m),
     }
 }

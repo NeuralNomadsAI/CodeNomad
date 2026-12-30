@@ -22,8 +22,12 @@ Aktivieren Sie **Werkzeuge und Denkblöcke einbeziehen**, um auch diese zu durch
 
 Die **Nachrichten-Zeitleiste** zeigt die gesamte Unterhaltung. Fahren Sie mit der Maus über eine Markierung, um einen Auszug zu sehen, und klicken Sie darauf, um dorthin zu springen. Die Pfeile führen zur ersten und zur neuesten Nachricht.
 
-- Werkzeugmarkierungen folgen **Nachrichteninhalt**: Ein ausgeblendetes Werkzeug hat keine, außer es wartet auf eine Berechtigung.
-- Eine eingeklappte Werkzeuggruppe hat eine einzige Markierung.
+- Werkzeugmarkierungen folgen **Nachrichteninhalt**: Ein ausgeblendetes Werkzeug hat keine, außer es wartet auf eine Eingabe.
+- Über das Zeitleisten-Symbol rechts in jeder Denk-, System- oder Werkzeugzeile in **Nachrichteninhalt** lassen sich die Markierungen ein- oder ausblenden. Ist die Zeile oder die Zeitleiste ausgeblendet, ist der Schalter deaktiviert und behält die Auswahl.
+- Benutzernachrichten, Assistentenantworten, Komprimierungen und wartende Anfragen bleiben immer auf der Zeitleiste.
+- Eine eingeklappte Werkzeuggruppe hat eine einzige Markierung, wenn mindestens ein Mitglied auf der Zeitleiste aktiv ist.
+- Benannte Voreinstellungen halten alle Zeitleistenmarkierungen aktiv; eine Änderung wechselt zu **Benutzerdefiniert**, das die Auswahl speichert und wiederherstellt.
+- Ist die Markierung des aktuellen Blocks ausgeblendet, hebt die Zeitleiste eine sichtbare Markierung derselben Nachricht oder die nächste vorherige hervor.
 - Ist die Unterhaltung zu schmal, wird die Zeitleiste ausgeblendet.
 - Um die Pfeile unter die Zeitleiste zu verschieben, verwenden Sie **Pfeile für erste/neueste Nachricht unter der Zeitleiste anzeigen** unter **Einstellungen → Allgemein**.
 

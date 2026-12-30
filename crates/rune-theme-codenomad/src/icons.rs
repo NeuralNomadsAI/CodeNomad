@@ -78,6 +78,12 @@ pub static FLAG: Icon = Icon {
     body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"/><line x1="4" x2="4" y1="22" y2="15"/></g>"#,
 };
 
+pub static GIT_COMMIT_VERTICAL: Icon = Icon {
+    name: "lucide-git-commit-vertical",
+    view: 24.0,
+    body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><line x1="12" x2="12" y1="3" y2="9"/><line x1="12" x2="12" y1="15" y2="21"/></g>"#,
+};
+
 pub static APP_WINDOW: Icon = Icon {
     name: "lucide-app-window",
     view: 24.0,
@@ -215,7 +221,7 @@ mod tests {
 
     #[test]
     fn shared_catalogue_icons_have_unique_names_and_valid_geometry() {
-        let all: [&Icon; 64] = [
+        let all: [&Icon; 65] = [
             &ARROW_LEFT,
             &BOOK_OPEN,
             &BOT,
@@ -240,6 +246,7 @@ mod tests {
             &FOLDER_OPEN,
             &GIT_BRANCH,
             &GIT_COMMIT_HORIZONTAL,
+            &GIT_COMMIT_VERTICAL,
             &APP_WINDOW,
             &SMARTPHONE,
             &GLOBE,
