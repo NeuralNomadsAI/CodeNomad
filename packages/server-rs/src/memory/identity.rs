@@ -55,7 +55,7 @@ fn parse_port(authority: &str) -> &str {
 }
 
 fn parse_scp(trimmed: &str) -> Option<(&str, &str)> {
-    let is_sep = |c: char| c == ':' || c == '/' || crate::shared::js_space(c);
+    let is_sep = |c: char| c == '/' || crate::shared::js_space(c);
     let is_eol = |c: char| matches!(c, '\n' | '\r' | '\u{2028}' | '\u{2029}');
     let match_tail = |rest: &str| {
         let (host, path) = rest.split_once(':')?;
@@ -126,7 +126,6 @@ pub fn normalize_remote(url: &str) -> Option<String> {
         out.push_str(port);
     }
     let mut parts = raw.trim_matches('/').split('/').peekable();
-    let mut has_segment = false;
     while let Some(part) = parts.next() {
         let mut decoded = crate::shared::decode_component(part)?;
         if parts.peek().is_none()
@@ -144,9 +143,8 @@ pub fn normalize_remote(url: &str) -> Option<String> {
         }
         out.push('/');
         encode_component_into(&mut out, &decoded);
-        has_segment = true;
     }
-    has_segment.then_some(out)
+    Some(out)
 }
 
 enum GitRead {
@@ -259,7 +257,9 @@ mod tests {
         assert_eq!(normalize_remote("user:pass@host:a/b").as_deref(), Some("host/a/b"));
         assert_eq!(normalize_remote("host:Owner/Repo@v2").as_deref(), Some("host/Owner/Repo%40v2"));
         assert_eq!(normalize_remote("host:a@b").as_deref(), Some("host/a%40b"));
-        assert_eq!(normalize_remote("host:a@b:c").as_deref(), Some("b/c"));
+        assert_eq!(parse_scp("host:a@b:c"), Some(("b", "c")));
+        assert_eq!(normalize_remote("host:a@b:c"), None);
+        assert_eq!(normalize_remote("host:a@bb:c").as_deref(), Some("bb/c"));
         assert_eq!(normalize_remote("C:\\repo"), None);
         assert_eq!(normalize_remote("host:/abs"), None);
         assert_eq!(normalize_remote("host:a\nb"), None);
