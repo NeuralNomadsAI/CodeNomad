@@ -681,3 +681,79 @@ fn select_input_bounds_rx_burst_to_eight_before_ready_sync_reply() {
         assert_eq!(rx_burst, 0);
     });
 }
+
+#[test]
+fn background_sync_cancels_on_concurrent_prompt_without_clearing_busy() {
+    run(async {
+        tokio::time::timeout(Duration::from_secs(10), async {
+            let initial = r#"{"status":"window","latest":true,"older":null,"newer":null,"messages":[{"id":"u1","type":"user","text":"hi"}]}"#;
+            let (mut h, generation) = Harness::start(initial, r#"{"id":"session","time":{}}"#).await;
+            while h.events.try_recv().is_ok() {}
+            let (mut held, _, _) = h.trigger_background_sync().await;
+            h.commands
+                .send(Command::Prompt(crate::prompt::Prompt {
+                    id: Some("msg_prompt_1".into()),
+                    text: "go".into(),
+                    ..Default::default()
+                }))
+                .await
+                .unwrap();
+            let (mut prompt_sock, req, _) = accept_non_inbox(&h.listener).await;
+            assert!(
+                req.starts_with("POST /workspaces/workspace/instance/api/session/session/prompt"),
+                "got {req}"
+            );
+            write_json(
+                &mut prompt_sock,
+                r#"{"id":"msg_prompt_1","sessionID":"session"}"#,
+            )
+            .await;
+            assert_socket_aborted(
+                &mut held,
+                "concurrent prompt must cancel in-flight background sync",
+            )
+            .await;
+            loop {
+                match h.events.recv().await.unwrap() {
+                    Event::PromptAcknowledged {
+                        attempted,
+                        outcome: crate::transport::PromptOutcome::Confirmed(id),
+                    } => {
+                        assert_eq!(attempted, "msg_prompt_1");
+                        assert_eq!(id, "msg_prompt_1");
+                        break;
+                    }
+                    Event::ObservedRunning { running: false, .. } => {
+                        panic!("pre-prompt background sync must not emit ObservedRunning(false)")
+                    }
+                    _ => {}
+                }
+            }
+            while let Ok((_, ev)) = h.snapshots.try_recv().map(|(g, _, e)| (g, e)) {
+                assert!(
+                    !matches!(ev, Event::ReaderSync { .. }),
+                    "pre-prompt background sync must not emit ReaderSync"
+                );
+            }
+            let (mut after_win, _, _) = accept_window_request(&h.listener).await;
+            let updated = r#"{"status":"window","latest":true,"older":null,"newer":null,"messages":[{"id":"u1","type":"user","text":"hi"},{"id":"msg_prompt_1","type":"user","text":"go"}]}"#;
+            answer_window_and_status(
+                &h.listener,
+                &mut after_win,
+                updated,
+                r#"{"id":"session","time":{"busy":2}}"#,
+            )
+            .await;
+            let page = loop {
+                match next_content_event_serving(&h.listener, &h.snapshots).await {
+                    (g, Event::ReaderSync { page, .. }) if g == generation => break page,
+                    _ => {}
+                }
+            };
+            assert_eq!(page.rows.len(), 2);
+            h.finish().await;
+        })
+        .await
+        .unwrap();
+    });
+}

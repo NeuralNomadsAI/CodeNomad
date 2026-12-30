@@ -556,6 +556,7 @@ impl Reader {
                 &mut self.frozen_tools,
             );
         }
+        let server_first = page.rows.first().map(|r| r.id.clone());
         content::merge_page_if_needed(&self.resident, &mut page.rows);
         dedup::preserve_live_appended_rows(&self.resident, &mut page, &appended_rows);
         dedup::reconcile_owed_synthetics(&self.resident, &mut page, &mut self.owed_synthetics);
@@ -574,7 +575,7 @@ impl Reader {
         self.cold_start = false;
         self.historical = self.anchored.is_some() && page.newer.is_some();
         self.anchored = None;
-        self.first = page.rows.first().map(|r| r.id.clone());
+        self.first = server_first;
         self.older = page.older.clone();
         self.newer = page.newer.clone();
         self.known = page.rows.iter().map(|r| r.id.clone()).collect();
