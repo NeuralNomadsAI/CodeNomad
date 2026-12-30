@@ -473,10 +473,10 @@ fn touch_voice_and_secondary_actions_keep_prompts_unfocused() {
     };
     use std::sync::Arc;
 
-    let (_guard, _) = live_audio::test_mock::install_mock();
     let _mic = capture::mock_capture(true, None);
-    let _playback = playback::mock_playback(true);
     let _route = mock_dictation_route(DictationRoute::Api);
+    let _playback = playback::mock_playback(true);
+    let (_guard, _) = live_audio::test_mock::install_mock();
     let mut rt = phone_runtime((390.0, 844.0));
     rt.set_touch_controls(true);
     let thread = make_thread(
