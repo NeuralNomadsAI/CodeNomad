@@ -283,9 +283,20 @@ fn task_words(spec: Spec, launch: &Launch) -> Vec<String> {
     words
 }
 
+fn is_valid_windows_sid(sid: &str) -> bool {
+    let Some(rest) = sid.strip_prefix("S-1-") else { return false };
+    let mut parts = 0usize;
+    for part in rest.split('-') {
+        if part.is_empty() || !part.bytes().all(|b| b.is_ascii_digit()) {
+            return false;
+        }
+        parts += 1;
+    }
+    parts >= 2
+}
+
 fn task_for(spec: Spec, sid: &str, launcher: &Path, home: &Path, launch: &Launch) -> Result<String, Failure> {
-    let sid_pattern = regex::Regex::new(r"^S-1-\d+(?:-\d+)+$").unwrap();
-    if !sid_pattern.is_match(sid) || !sid.is_ascii() {
+    if !is_valid_windows_sid(sid) {
         return Err(Failure::Failed);
     }
     let words = task_words(spec, launch);
@@ -357,7 +368,13 @@ fn task_is_user_scoped_and_does_not_interpret_the_command() {
         regex::Regex::new(r">\s+<").unwrap().replace_all(artifact.trim(), "><"),
         expected["windows"].as_str().unwrap()
     );
-    assert!(task_for(super::OPENCODE_SPEC, "not-a-sid", Path::new("x"), Path::new("y"), &launch,).is_err());
+    assert!(task_for(super::OPENCODE_SPEC, "S-1-5-18", Path::new("x"), Path::new("y"), &launch).is_ok());
+    for invalid_sid in ["not-a-sid", "S-1-5", "S-1-5-", "S-1--5", "S-1-5-21\n", "S-1-5-\u{0660}"] {
+        assert!(
+            task_for(super::OPENCODE_SPEC, invalid_sid, Path::new("x"), Path::new("y"), &launch).is_err(),
+            "{invalid_sid:?} should fail"
+        );
+    }
     let broken = Launch { command: "C:\\a\nb.exe".into(), args: Vec::new() };
     assert!(task_for(super::OPENCODE_SPEC, "S-1-5-21-1234", Path::new("x"), Path::new("y"), &broken).is_err());
     assert_eq!(literal("a'’b"), "'a''’’b'");
