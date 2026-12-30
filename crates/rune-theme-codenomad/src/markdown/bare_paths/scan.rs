@@ -161,12 +161,12 @@ fn url_span_len(s: &str, prev_byte: Option<u8>) -> Option<usize> {
         .take_while(|&&b| is_ascii_scheme_char(b))
         .count();
     let after_scheme = &s[scheme_len..];
+    let scheme = &s[..scheme_len];
     let is_scheme_url = after_scheme.starts_with("://")
         || (after_scheme.starts_with(':')
-            && matches!(
-                s[..scheme_len].to_ascii_lowercase().as_str(),
-                "mailto" | "javascript" | "data"
-            ));
+            && (scheme.eq_ignore_ascii_case("mailto")
+                || scheme.eq_ignore_ascii_case("javascript")
+                || scheme.eq_ignore_ascii_case("data")));
     if !is_scheme_url {
         return None;
     }
