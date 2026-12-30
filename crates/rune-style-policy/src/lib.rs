@@ -359,6 +359,7 @@ impl Policy {
                 "KeyEvent",
                 "Ime",
                 "WheelEvent",
+                "WheelForward",
                 "KeyPlatform",
                 "Keybind",
                 "Chord",
