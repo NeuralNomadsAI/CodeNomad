@@ -558,18 +558,8 @@ impl Chunk {
         }
         let header = self.first.then(|| {
             let toggle = summary.keys.clone();
-            let mut header_actions = Vec::new();
-            if summary.kind == Kind::Shell && summary.running_tools {
-                header_actions.push(
-                    transcript::background_button(
-                        t("promptInput.background.title"),
-                        screen::action(&s.input_scope, |s| {
-                            tools::children::Children::background_session(s);
-                        }),
-                    )
-                    .key(format!("background-{key}")),
-                );
-            }
+            let running_background = summary.kind == Kind::Shell && summary.running_tools;
+            let mut header_actions = message_actions::PartActions::new(s, key, touch);
             let mut group_deleting = false;
             if summary.count > 1
                 && summary.completed
@@ -579,29 +569,23 @@ impl Chunk {
             {
                 let members = summary.members.clone();
                 let delete_key = format!("delete-{key}");
-                let focus_key = delete_key.clone();
                 group_deleting = s.transcript_display.messages.pruning_group(&delete_key);
                 if message_actions::show_delete_parts(s) || group_deleting {
-                    header_actions.push(
-                        transcript::delete_button(
-                            t(if group_deleting {
-                                "messagePart.actions.deleting"
-                            } else {
-                                "messagePart.actions.delete"
-                            }),
-                            !message_actions::can_delete_parts(s),
-                            group_deleting,
-                            screen::action(&s.input_scope, move |s| {
-                                message_actions::delete_parts_with_focus(
-                                    s,
-                                    Some(focus_key.clone()),
-                                    members.clone(),
-                                );
-                            }),
-                        )
-                        .key(delete_key),
-                    );
+                    header_actions.delete(s, delete_key, group_deleting, members);
                 }
+            }
+            let mut actions = header_actions.finish(s);
+            if running_background {
+                actions.insert(
+                    0,
+                    transcript::background_button(
+                        t("promptInput.background.title"),
+                        screen::action(&s.input_scope, |s| {
+                            tools::children::Children::background_session(s);
+                        }),
+                    )
+                    .key(format!("background-{key}")),
+                );
             }
             let focused_header = s.transcript_display.focused_key().is_some_and(|focused| {
                 focused
@@ -616,8 +600,11 @@ impl Chunk {
                 &summary.label(),
                 None,
                 Vec::new(),
-                header_actions,
-                tools::reveal_header_actions_global(s, touch) || focused_header || group_deleting,
+                actions,
+                tools::reveal_header_actions_global(s, touch)
+                    || focused_header
+                    || group_deleting
+                    || running_background,
                 summary.running_tools,
                 expanded,
                 false,

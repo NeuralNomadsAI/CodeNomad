@@ -155,6 +155,8 @@ Elige **Importar una conversación…** en la paleta de comandos y después el a
 
 Las respuestas muestran texto con formato, código, diffs, imágenes y fórmulas matemáticas. El razonamiento y las herramientas muestran cuánto tardaron. Para ver más o menos detalle, usa **Contenido de los mensajes**: oculta, nunca borra. Su preajuste **Todo** añade los tokens y el coste de cada respuesta.
 
+Selecciona una fila de razonamiento o herramienta para desplegarla; las filas de razonamiento agrupadas muestran la duración total y el número de pasos. En escritorio, al pasar el cursor o enfocar una fila de herramienta, sus botones de acción sustituyen el estado y la duración (las herramientas en ejecución mantienen visible la acción de segundo plano). En pantallas táctiles, estrechas o cuando un panel flota, toca **⋯** al final de la fila para ver las acciones manteniendo visibles el estado y la duración.
+
 ### Diagramas {#mermaid}
 
 Los agentes pueden dibujar diagramas con Mermaid. Elige **Mostrar código fuente** para leer el texto de uno. Los diagramas se dibujan en tu dispositivo. Los muy grandes, y los de tipo arquitectura, kanban y paquetes, solo muestran su código fuente.

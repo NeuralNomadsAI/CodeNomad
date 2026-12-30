@@ -155,6 +155,8 @@ Choose **Import a conversation…** in the command palette, then the exported fi
 
 Replies show formatted text, code, diffs, images and mathematics. Reasoning and tools show how long they took. To see more or less detail, use **Message content**: it hides, it never deletes. Its **Everything** preset adds the tokens and cost of each reply.
 
+Select a thinking or tool row to expand it; grouped thinking rows show total duration and step count. On desktop, hovering or focusing a tool row replaces its status and duration with its action buttons (a running tool keeps its background action visible). On touchscreens, narrow screens, or when a panel floats, tap **⋯** at the end of the row for actions while keeping status and duration visible.
+
 ### Diagrams {#mermaid}
 
 Agents can draw diagrams with Mermaid. Choose **Show source** to read the text behind one. Diagrams are drawn on your device. Very large ones, and the architecture, kanban and packet types, show their source only.

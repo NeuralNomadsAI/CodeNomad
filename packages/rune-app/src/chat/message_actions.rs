@@ -29,7 +29,8 @@ use dispatch::start;
 pub(crate) use forks::Forks;
 pub(crate) use menu::error_overlay;
 pub(super) use menu::{
-    actions_with_id, overlays, queued_actions, queued_actions_open, resize_queue_focus, restore,
+    PartActions, actions_with_id, overlays, part_menu_open, queued_actions, queued_actions_open,
+    resize_queue_focus, restore, touch_actions,
 };
 pub(crate) use pruning::refresh_after_session_prune;
 pub(in crate::chat) use pruning::{

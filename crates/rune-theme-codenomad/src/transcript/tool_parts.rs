@@ -1,11 +1,10 @@
 use super::{
     icons::{CHECK, CHECK_CIRCLE, CIRCLE_ELLIPSIS, LOADER, MINUS_CIRCLE, PAUSE_CIRCLE, X_CIRCLE},
-    typography::{
-        HEADER_BAR_MIN_HEIGHT, header_title_font, header_type_font, reasoning_model_font,
-    },
+    typography::{duration_font, header_title_font},
 };
-use crate::{Space, TextRole, layout::dark, shell::icons as shell_icons, tokens};
-use rune::{El, TextStyle, col, icon, row, text};
+use crate::{Space, TextRole, catalogue, layout::dark, shell::icons as shell_icons, tokens};
+use rune::{El, Family, TextStyle, col, icon, row, text};
+use std::{cell::RefCell, collections::HashMap};
 
 const STATUS_ICON_SIZE: f32 = 12.0;
 const TODO_ICON_SIZE: f32 = 16.0;
@@ -31,20 +30,71 @@ pub enum TodoStatus {
 pub fn tool_status(status: ToolStatus, label: &str) -> El {
     let t = tokens(dark());
     let (glyph, color) = match status {
-        ToolStatus::Completed => (Some(&CHECK), t.color("status-success")),
-        ToolStatus::Running => (Some(&LOADER), t.color("status-warning")),
-        ToolStatus::Error => (Some(&X_CIRCLE), t.color("status-error")),
-        ToolStatus::Pending => (Some(&shell_icons::HOURGLASS), t.color("text-secondary")),
-        ToolStatus::Unknown => (None, t.color("text-secondary")),
+        ToolStatus::Completed => (&CHECK, t.color("status-success")),
+        ToolStatus::Running => (&LOADER, t.color("status-warning")),
+        ToolStatus::Error => (&X_CIRCLE, t.color("status-error")),
+        ToolStatus::Pending => (&shell_icons::HOURGLASS, t.color("text-secondary")),
+        ToolStatus::Unknown => (&CIRCLE_ELLIPSIS, t.color("text-secondary")),
     };
-    let mut style = t.text(TextRole::Small);
-    style.weight = t.number("font-weight-medium").px();
     row()
         .items_center()
         .gap(t.space(Space::Xs).px())
         .role("status")
-        .children(glyph.map(|g| icon(g, STATUS_ICON_SIZE).color(color).a11y_hidden()))
-        .child(text(label).font(style).color(color))
+        .child(icon(glyph, STATUS_ICON_SIZE).color(color).a11y_hidden())
+        .child(text(label).font(status_font()).color(color))
+}
+
+fn status_font() -> TextStyle {
+    let t = tokens(dark());
+    t.with_weight(t.text(TextRole::Small), "font-weight-medium")
+}
+
+/// Cached width reserving the status icon, widest translated status, and localized `999m 59s`.
+pub(crate) fn tool_status_width() -> f32 {
+    thread_local! {
+        static CACHE: RefCell<HashMap<(&'static str, u32, u32, Family, u32, u32, Family, u32), f32>> =
+            RefCell::new(HashMap::new());
+    }
+    let locale = catalogue::render_locale(|| "en");
+    let style = status_font();
+    let dur_style = duration_font();
+    let xs = tokens(dark()).space(Space::Xs).px();
+    let key = (
+        locale,
+        style.size.to_bits(),
+        style.weight.to_bits(),
+        style.family,
+        dur_style.size.to_bits(),
+        dur_style.weight.to_bits(),
+        dur_style.family,
+        xs.to_bits(),
+    );
+    CACHE.with(|cache| {
+        if let Some(&width) = cache.borrow().get(&key) {
+            return width;
+        }
+        let max_label = [
+            "toolCall.status.completed",
+            "toolCall.status.running",
+            "toolCall.status.error",
+            "toolCall.status.pending",
+            "toolCall.status.unknown",
+        ]
+        .into_iter()
+        .filter_map(|key| catalogue::message(locale, key))
+        .map(|value| rune::text::advance(value, style))
+        .fold(0.0, f32::max);
+        let unit = |key, count| {
+            let digits = crate::usage::numbers::plain(locale, count, 1);
+            catalogue::format(locale, key, &[("count", &digits)])
+        };
+        let minutes = unit("toolCall.duration.minutes", 999);
+        let seconds = unit("toolCall.duration.seconds", 59);
+        let timer = rune::text::advance(&format!("{minutes} {seconds}"), dur_style);
+        let width = STATUS_ICON_SIZE + xs + max_label.ceil() + xs + timer.ceil();
+        cache.borrow_mut().insert(key, width);
+        width
+    })
 }
 
 /// Borderless tool container with a single bordered `surface-code` inset body, matching Solid `.tool-call`.
@@ -96,56 +146,6 @@ pub fn tool_card_framed(header: El, body: Option<El>, diagnostics: Option<El>) -
         card
     };
     card.children(diagnostics)
-}
-
-/// Reasoning card header matching Solid `.message-reasoning-header`: chevron, muted type label,
-/// primary truncated title + duration + optional inline muted agent/model metadata, and borderless
-/// right-side actions (Copy / Delete) revealed on hover or keyboard focus on desktop.
-#[allow(clippy::too_many_arguments)]
-pub fn reasoning_header<S: 'static>(
-    toggle_key: String,
-    type_label: &str,
-    title_el: El,
-    agent_meta: Option<&str>,
-    actions: Vec<El>,
-    reveal_actions: bool,
-    expanded: bool,
-    disabled: bool,
-    press: impl Fn(&mut S) + 'static,
-) -> El {
-    let t = tokens(dark());
-    let type_el = (!type_label.is_empty()).then(|| {
-        text(type_label)
-            .font(header_type_font())
-            .color(t.color("message-part-header-type"))
-    });
-    let meta_el = agent_meta
-        .map(str::trim)
-        .filter(|m| !m.is_empty())
-        .map(|meta| {
-            text(meta)
-                .font(reasoning_model_font())
-                .color(t.color("text-muted"))
-                .truncate()
-                .shrink()
-                .min_w(0.0)
-        });
-    crate::disclosure::DisclosureHeader::new(expanded)
-        .key(toggle_key)
-        .disabled(disabled)
-        .min_h(HEADER_BAR_MIN_HEIGHT)
-        .py(t.space(Space::Xs).px())
-        .pr(t.space(Space::Sm).px())
-        .hover(crate::disclosure::HoverFill::None)
-        .maybe_chevron((!disabled).then(|| crate::disclosure::transcript_chevron(expanded)))
-        .maybe_child(type_el)
-        .child(title_el.shrink().min_w(0.0))
-        .maybe_child(meta_el)
-        .row_pr(t.space(Space::Md).px())
-        .row_hover(crate::disclosure::HoverFill::Overlay)
-        .hover_actions(actions, reveal_actions)
-        .on_toggle(press)
-        .build()
 }
 
 /// Borderless reasoning card matching Solid `.message-reasoning-card` with `.message-reasoning-body`
