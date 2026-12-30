@@ -385,7 +385,10 @@ fn decode_http_body(response: &str) -> Option<String> {
     let chunked = headers.lines().skip(1).any(|line| {
         line.split_once(':').is_some_and(|(name, value)| {
             name.trim().eq_ignore_ascii_case("transfer-encoding")
-                && value.to_ascii_lowercase().contains("chunked")
+                && value
+                    .as_bytes()
+                    .windows(7)
+                    .any(|w| w.eq_ignore_ascii_case(b"chunked"))
         })
     });
     if !chunked {

@@ -145,25 +145,35 @@ pub(crate) fn copy_fallback(window: &web_sys::Window, text: &str) -> bool {
 }
 
 pub fn windows_default_mode(path: &str) -> DefaultMode {
-    let extension = path
+    let Some((_, raw_ext)) = path
         .rsplit(['/', '\\'])
         .next()
         .unwrap_or_default()
         .rsplit_once('.')
         .filter(|(name, _)| !name.is_empty())
-        .map_or(String::new(), |(_, ext)| ext.to_ascii_lowercase());
-    match extension.as_str() {
-        "7z" | "avi" | "bmp" | "c" | "cc" | "cfg" | "conf" | "cpp" | "cs" | "css" | "csv"
-        | "dart" | "diff" | "docx" | "env" | "flac" | "fs" | "fsx" | "gif" | "go" | "gz" | "h"
-        | "hpp" | "htm" | "html" | "ini" | "java" | "jpeg" | "jpg" | "json" | "jsonc" | "jsx"
-        | "kt" | "kts" | "less" | "lock" | "log" | "lua" | "md" | "markdown" | "mkv" | "mov"
-        | "mp3" | "mp4" | "ogg" | "patch" | "pdf" | "png" | "pptx" | "r" | "rar" | "rmd" | "rs"
-        | "scss" | "sql" | "svg" | "svelte" | "swift" | "tar" | "toml" | "ts" | "tsx" | "txt"
-        | "vue" | "wav" | "webm" | "webp" | "xlsx" | "xml" | "yaml" | "yml" | "zip" => {
+    else {
+        return DefaultMode::Choose;
+    };
+    if raw_ext.len() > 8 {
+        return DefaultMode::Choose;
+    }
+    let mut buf = [0u8; 8];
+    for (dst, src) in buf.iter_mut().zip(raw_ext.bytes()) {
+        *dst = src.to_ascii_lowercase();
+    }
+    match &buf[..raw_ext.len()] {
+        b"7z" | b"avi" | b"bmp" | b"c" | b"cc" | b"cfg" | b"conf" | b"cpp" | b"cs" | b"css"
+        | b"csv" | b"dart" | b"diff" | b"docx" | b"env" | b"flac" | b"fs" | b"fsx" | b"gif"
+        | b"go" | b"gz" | b"h" | b"hpp" | b"htm" | b"html" | b"ini" | b"java" | b"jpeg"
+        | b"jpg" | b"json" | b"jsonc" | b"jsx" | b"kt" | b"kts" | b"less" | b"lock" | b"log"
+        | b"lua" | b"md" | b"markdown" | b"mkv" | b"mov" | b"mp3" | b"mp4" | b"ogg" | b"patch"
+        | b"pdf" | b"png" | b"pptx" | b"r" | b"rar" | b"rmd" | b"rs" | b"scss" | b"sql"
+        | b"svg" | b"svelte" | b"swift" | b"tar" | b"toml" | b"ts" | b"tsx" | b"txt" | b"vue"
+        | b"wav" | b"webm" | b"webp" | b"xlsx" | b"xml" | b"yaml" | b"yml" | b"zip" => {
             DefaultMode::Open
         }
-        "bat" | "cmd" | "js" | "jse" | "pl" | "ps1" | "psd1" | "psm1" | "py" | "pyw" | "rb"
-        | "reg" | "vbe" | "vbs" | "wsf" | "wsh" => DefaultMode::Edit,
+        b"bat" | b"cmd" | b"js" | b"jse" | b"pl" | b"ps1" | b"psd1" | b"psm1" | b"py" | b"pyw"
+        | b"rb" | b"reg" | b"vbe" | b"vbs" | b"wsf" | b"wsh" => DefaultMode::Edit,
         _ => DefaultMode::Choose,
     }
 }
