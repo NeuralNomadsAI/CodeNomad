@@ -128,14 +128,13 @@ pub(crate) fn decode_target(v: Value, target: &Value) -> Result<Page> {
     if v["status"] != "window" {
         return Err("history unavailable or anchor changed".into());
     }
-    let mut v = v;
     let native = v["messages"]
-        .as_array_mut()
+        .as_array()
         .filter(|rows| rows.len() <= 200)
         .ok_or("invalid history window")?;
     let mut window_bytes = 0;
     let mut seen_ids = HashSet::with_capacity(native.len());
-    for row in native.iter_mut() {
+    for row in native {
         let bytes = stored_size(row)?;
         window_bytes += bytes;
         if bytes > MESSAGE_BYTES || window_bytes > WINDOW_BYTES {
@@ -145,7 +144,7 @@ pub(crate) fn decode_target(v: Value, target: &Value) -> Result<Page> {
             .as_str()
             .filter(|id| valid_id(id))
             .ok_or("invalid message id")?;
-        if !seen_ids.insert(id.to_owned()) {
+        if !seen_ids.insert(id) {
             return Err("duplicate native row".into());
         }
     }
@@ -206,10 +205,7 @@ pub(crate) fn decode_tail_messages(mut v: Value, limit: usize) -> Result<(Vec<Ro
         .as_array_mut()
         .filter(|rows| rows.len() <= limit)
         .ok_or("invalid message tail")?;
-    let sizes = native
-        .iter_mut()
-        .map(stored_size)
-        .collect::<Result<Vec<_>>>()?;
+    let sizes = native.iter().map(stored_size).collect::<Result<Vec<_>>>()?;
     // An oversized message is left out alone: the others are shown.
     let mut fits = sizes.iter().map(|bytes| *bytes <= MESSAGE_BYTES);
     native.retain(|_| fits.next() == Some(true));
@@ -223,7 +219,7 @@ pub(crate) fn decode_tail_messages(mut v: Value, limit: usize) -> Result<(Vec<Ro
             .as_str()
             .filter(|id| valid_id(id))
             .ok_or("invalid message id")?;
-        if !seen_ids.insert(id.to_owned()) {
+        if !seen_ids.insert(id) {
             return Err("duplicate native row".into());
         }
     }
@@ -248,7 +244,30 @@ pub(crate) fn decode_tail_messages(mut v: Value, limit: usize) -> Result<(Vec<Ro
     Ok((rows, has_older))
 }
 
-fn stored_size(row: &mut Value) -> Result<usize> {
+struct StoredFields<'a>(&'a serde_json::Map<String, Value>);
+
+impl serde::Serialize for StoredFields<'_> {
+    fn serialize<S: serde::Serializer>(
+        &self,
+        serializer: S,
+    ) -> std::result::Result<S::Ok, S::Error> {
+        use serde::ser::SerializeMap;
+        let len = self
+            .0
+            .len()
+            .saturating_sub(usize::from(self.0.contains_key("id")))
+            .saturating_sub(usize::from(self.0.contains_key("type")));
+        let mut map = serializer.serialize_map(Some(len))?;
+        for (key, value) in self.0 {
+            if key != "id" && key != "type" {
+                map.serialize_entry(key, value)?;
+            }
+        }
+        map.end()
+    }
+}
+
+pub(super) fn stored_size(row: &Value) -> Result<usize> {
     struct Count(usize);
     impl std::io::Write for Count {
         fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
@@ -259,13 +278,9 @@ fn stored_size(row: &mut Value) -> Result<usize> {
             Ok(())
         }
     }
-    let fields = row.as_object_mut().ok_or("invalid native history row")?;
+    let fields = row.as_object().ok_or("invalid native history row")?;
     // Source counts the stored projection before adding the database row's identity.
-    let id = fields.remove("id");
-    let kind = fields.remove("type");
     let mut count = Count(0);
-    serde_json::to_writer(&mut count, fields)?;
-    fields.extend(id.map(|id| ("id".into(), id)));
-    fields.extend(kind.map(|kind| ("type".into(), kind)));
+    serde_json::to_writer(&mut count, &StoredFields(fields))?;
     Ok(count.0)
 }

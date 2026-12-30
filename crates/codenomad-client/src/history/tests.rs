@@ -164,3 +164,82 @@ fn shell_messages_decode_into_structured_shell_parts_and_preserve_hidden_rows() 
     assert!(!bounded.body.is_empty());
     assert!(row_resident_bytes(&bounded) <= 512);
 }
+
+#[test]
+fn stored_size_and_retained_bytes_match_without_mutating_rows() {
+    use serde_json::json;
+    for row in [
+        json!({
+            "id": "msg_1",
+            "type": "assistant",
+            "content": [{"type": "text", "id": "inner_id", "text": "hello"}],
+            "time": {"created": 1}
+        }),
+        json!({
+            "id": "msg_2",
+            "content": [{"type": "text", "text": "only id"}]
+        }),
+        json!({
+            "type": "user",
+            "text": "only type"
+        }),
+        json!({
+            "content": [{"type": "text", "text": "neither"}]
+        }),
+    ] {
+        let mut without_identity = row.clone();
+        let map = without_identity.as_object_mut().unwrap();
+        map.remove("id");
+        map.remove("type");
+        let expected = serde_json::to_vec(&without_identity).unwrap().len();
+        assert_eq!(super::decode::stored_size(&row).unwrap(), expected);
+        assert_eq!(row["content"], without_identity["content"]);
+    }
+    assert!(super::decode::stored_size(&json!(["not-an-object"])).is_err());
+
+    let page = super::decode(json!({
+        "status": "window",
+        "latest": true,
+        "messages": [
+            {
+                "id": "m_1",
+                "type": "assistant",
+                "time": {"created": 1, "completed": 2},
+                "content": [
+                    {"type": "reasoning", "text": "thinking"},
+                    {"type": "text", "text": "answer"},
+                    {
+                        "type": "tool",
+                        "id": "call_1",
+                        "name": "read",
+                        "state": {
+                            "status": "completed",
+                            "input": {"path": "a.rs"},
+                            "content": [{"type": "text", "text": "file body"}]
+                        }
+                    }
+                ]
+            },
+            {
+                "id": "m_2",
+                "type": "shell",
+                "command": "echo hi",
+                "status": "completed",
+                "output": {"output": "hi\n"}
+            }
+        ]
+    }))
+    .unwrap();
+    let expected_retained = page.rows.iter().fold(0usize, |total, row| {
+        total.saturating_add(
+            size_of::<crate::Message>()
+                + row.id.len()
+                + row.role.len()
+                + row.body.len()
+                + crate::content::bytes(&row.parts)
+                + crate::content::tool_text_bytes(&row.parts)
+                + crate::content::media_bytes(&row.parts),
+        )
+    });
+    assert_eq!(super::retained_bytes(&page.rows), expected_retained);
+}

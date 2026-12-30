@@ -46,14 +46,15 @@ pub struct Page {
 
 pub fn retained_bytes(rows: &[Row]) -> usize {
     rows.iter().fold(0usize, |total, row| {
+        let parts = crate::content::part_bytes(&row.parts);
         total.saturating_add(
             size_of::<Message>()
                 + row.id.len()
                 + row.role.len()
                 + row.body.len()
-                + crate::content::bytes(&row.parts)
-                + crate::content::tool_text_bytes(&row.parts)
-                + crate::content::media_bytes(&row.parts),
+                + parts.bytes
+                + parts.tool_text
+                + parts.media,
         )
     })
 }
