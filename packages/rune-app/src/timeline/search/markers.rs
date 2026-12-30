@@ -215,7 +215,9 @@ mod tests {
 
         s.transcript_display
             .timeline
-            .sync_rail(&serde_json::json!({ "read": false }));
+            .sync_rail(crate::settings::timeline_mask_of(
+                &serde_json::json!({ "read": false }),
+            ));
         assert_eq!(s.transcript_display.timeline.rail_len(), 1);
         assert_eq!(
             marker_match(&s, s.transcript_display.timeline.rail_marker(0)),
@@ -224,7 +226,9 @@ mod tests {
 
         s.transcript_display
             .timeline
-            .sync_rail(&serde_json::json!({ "read": true }));
+            .sync_rail(crate::settings::timeline_mask_of(
+                &serde_json::json!({ "read": true }),
+            ));
         assert_eq!(s.transcript_display.timeline.rail_len(), 2);
         assert_eq!(
             marker_match(&s, s.transcript_display.timeline.rail_marker(0)),

@@ -440,11 +440,42 @@ fn timeline_map(value: impl Fn(&'static str) -> bool) -> Value {
     )
 }
 
+pub(crate) const TIMELINE_ALL_VISIBLE_MASK: u32 = (1u32 << (2 + TOOLS.len())) - 1;
+
+fn timeline_key_bit(key: &str) -> u32 {
+    match key {
+        "thinking" => 1 << 0,
+        "system" => 1 << 1,
+        _ => TOOLS
+            .iter()
+            .position(|&id| id == key)
+            .map_or(0, |idx| 1 << (2 + idx)),
+    }
+}
+
+pub(crate) fn timeline_mask(filters: &Value) -> u32 {
+    if !filters.is_object() {
+        return TIMELINE_ALL_VISIBLE_MASK;
+    }
+    timeline_keys().enumerate().fold(0u32, |mask, (idx, key)| {
+        if timeline_visible_in(filters, key) {
+            mask | (1 << idx)
+        } else {
+            mask
+        }
+    })
+}
+
+pub(crate) fn timeline_mask_visible(mask: u32, key: &str) -> bool {
+    let bit = timeline_key_bit(key);
+    bit == 0 || (mask & bit) != 0
+}
+
 pub(crate) fn timeline_visible(settings: &Value, key: &str) -> bool {
     timeline_visible_in(&settings["timelineVisibility"], key)
 }
 
-pub(crate) fn timeline_visible_in(filters: &Value, key: &str) -> bool {
+fn timeline_visible_in(filters: &Value, key: &str) -> bool {
     filters[key].as_bool().unwrap_or(true)
 }
 
@@ -452,8 +483,9 @@ pub(crate) fn timeline_filters(settings: &Value) -> &Value {
     &settings["timelineVisibility"]
 }
 
+#[cfg(test)]
 pub(crate) fn timeline_all_visible(filters: &Value) -> bool {
-    timeline_keys().all(|key| timeline_visible_in(filters, key))
+    timeline_mask(filters) == TIMELINE_ALL_VISIBLE_MASK
 }
 
 pub(super) fn patch(preset: &str) -> Value {
@@ -536,7 +568,7 @@ pub(super) fn selected(settings: &Value) -> &'static str {
     let preset = saved_preset(settings);
     if preset != "custom"
         && matches_named_details(preset, |row| row.mode(settings), usage_expansion(settings))
-        && timeline_all_visible(&settings["timelineVisibility"])
+        && timeline_mask(&settings["timelineVisibility"]) == TIMELINE_ALL_VISIBLE_MASK
     {
         preset
     } else {

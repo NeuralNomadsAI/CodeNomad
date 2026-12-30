@@ -601,3 +601,92 @@ fn flush_after_disconnect_revalidates_or_fails_promptly_and_hidden_tab_disconnec
     platform::block_on(done3_rx.recv()).unwrap();
     assert_eq!(prefs3.transcript_mode(Row::Groups, false), "hidden");
 }
+
+#[test]
+fn post_preset_timeline_edit_confirmed_on_read_is_replayed_after_preset_retry() {
+    platform::block_on(async {
+        let (listener, mut prefs) = fixture().await;
+        // 1. Named preset PATCH fails (503) and stays failed after fallback Read.
+        prefs.set_transcript(None, "minimal");
+        prefs.poll();
+        let failed_preset = request(&listener).await;
+        failed_preset.reply(503, json!({})).await;
+        let preset_readback = request(&listener).await;
+        assert_eq!(
+            preset_readback.first,
+            "GET /api/storage/config/ui?authoritative=1 HTTP/1.1"
+        );
+        preset_readback
+            .reply(200, json!({"settings":{"locale":"en"}}))
+            .await;
+        wait_until(|| {
+            prefs.poll();
+            prefs.transcript_error().is_some()
+        })
+        .await;
+
+        // 2. Post-preset Choice::Timeline fails (503), then fallback Read confirms read=false
+        //    while Choice::TranscriptPreset remains failed.
+        prefs.set_timeline_visibility_batch([("read", false)]);
+        let failed_timeline = poll_next_request(&mut prefs, &listener).await;
+        assert_eq!(
+            failed_timeline.body,
+            json!({"settings":{"timelineVisibility":{"read":false}}})
+        );
+        failed_timeline.reply(503, json!({})).await;
+        let timeline_readback = request(&listener).await;
+        assert_eq!(
+            timeline_readback.first,
+            "GET /api/storage/config/ui?authoritative=1 HTTP/1.1"
+        );
+        timeline_readback
+            .reply(
+                200,
+                json!({"settings":{"locale":"en","timelineVisibility":{"read":false}}}),
+            )
+            .await;
+        wait_until(|| {
+            prefs.poll();
+            !prefs.timeline_visible("read", false) && prefs.transcript_error().is_some()
+        })
+        .await;
+
+        // 3. Retrying the failed preset replays Choice::Timeline("read")=false from post_preset_rows.
+        prefs.retry_transcript();
+        let retry_get = poll_next_request(&mut prefs, &listener).await;
+        assert_eq!(
+            retry_get.first,
+            "GET /api/storage/config/ui?authoritative=1 HTTP/1.1"
+        );
+        retry_get
+            .reply(
+                200,
+                json!({"settings":{"locale":"en","timelineVisibility":{"read":false}}}),
+            )
+            .await;
+        let retry_preset = poll_next_request(&mut prefs, &listener).await;
+        assert_eq!(
+            retry_preset.body["settings"]["toolCallExpansionDefaults"]["preset"],
+            "minimal"
+        );
+        let mut minimal = transcript_preset::patch("minimal");
+        minimal["locale"] = json!("en");
+        retry_preset
+            .reply(200, json!({"settings":minimal.clone()}))
+            .await;
+        let replayed_timeline = poll_next_request(&mut prefs, &listener).await;
+        assert_eq!(
+            replayed_timeline.body,
+            json!({"settings":{"timelineVisibility":{"read":false}}})
+        );
+        minimal["timelineVisibility"]["read"] = json!(false);
+        replayed_timeline
+            .reply(200, json!({"settings":minimal}))
+            .await;
+        wait_until(|| {
+            prefs.poll();
+            prefs.transcript_error().is_none() && !prefs.timeline_visible("read", false)
+        })
+        .await;
+    });
+}

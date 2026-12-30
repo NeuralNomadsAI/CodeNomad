@@ -106,9 +106,9 @@ pub(super) fn reproject(s: &mut State) -> bool {
                 t.folded = folded;
                 t.version = t.version.wrapping_add(1);
                 t.rail.reset_kept();
-                filters::reselect(s);
-                let filters = crate::settings::timeline_filters(s);
-                owner(s).sync_rail(&filters);
+                filters::reselect_active(t);
+                let mask = crate::settings::timeline_mask(s);
+                owner(s).sync_rail(mask);
                 changed = true;
             }
             changed
@@ -134,9 +134,9 @@ pub(super) fn reproject(s: &mut State) -> bool {
                 t.folded = folded;
                 t.version = t.version.wrapping_add(1);
                 t.rail.reset_kept();
-                filters::reselect(s);
-                let filters = crate::settings::timeline_filters(s);
-                owner(s).sync_rail(&filters);
+                filters::reselect_active(t);
+                let mask = crate::settings::timeline_mask(s);
+                owner(s).sync_rail(mask);
                 changed = true;
             }
             changed

@@ -30,6 +30,7 @@ pub(crate) use poll::poll;
 pub(crate) use preview::{ExcerptCache, window_layout as preview_window_layout};
 pub(crate) use preview::{dismiss as dismiss_preview, overlay as preview_overlay};
 pub(in crate::timeline) use projection::reproject;
+pub(crate) use rail::sync_rail_filters;
 pub(crate) use reading_line::watch as watch_block;
 pub(in crate::timeline) use reflow::apply_width;
 #[cfg(test)]

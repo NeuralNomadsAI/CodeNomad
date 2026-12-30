@@ -228,3 +228,78 @@ fn excerpt_limit_is_shared_by_tab_caches_but_not_between_windows() {
     assert!(s.rail_excerpts.get(Some(other), "message-0").is_some());
     assert!(crate::init().rail_excerpts.order.is_empty());
 }
+
+#[test]
+fn preview_marker_marks_fallback_highlighted_marker_as_current() {
+    let mut s = crate::init();
+    let scope = s.rail_excerpts.scope();
+    s.rail_excerpts.remember(
+        scope,
+        "m1".into(),
+        Some(Excerpt {
+            id: "m1".into(),
+            text: "Reply text".into(),
+            tools: String::new(),
+        }),
+        0.0,
+    );
+    let t = owner(&mut s);
+    t.markers = vec![
+        Marker {
+            id: "m1:Reasoning:0:false".into(),
+            message: "m1".into(),
+            kind: MarkerKind::Reasoning,
+            ordinal: 0,
+            continued: false,
+            omitted_before: false,
+            tool: None,
+            pending: false,
+        },
+        Marker {
+            id: "m1:Assistant:0:false".into(),
+            message: "m1".into(),
+            kind: MarkerKind::Assistant,
+            ordinal: 0,
+            continued: false,
+            omitted_before: false,
+            tool: None,
+            pending: false,
+        },
+    ];
+    t.version = 1;
+    t.sync_rail(crate::settings::timeline_mask_of(
+        &serde_json::json!({ "thinking": false }),
+    ));
+    t.jump.active = Some("m1:Reasoning:0:false".into());
+    t.sync_highlight();
+    t.previews.cache_scope = Some(scope);
+    t.previews.target = Some("m1:Assistant:0:false".into());
+
+    let mut rt = Runtime::new(
+        s,
+        |s, _| {
+            crate::strings::with_locale("en", || {
+                super::marker(
+                    s,
+                    0,
+                    rune_theme_codenomad::layout::button("Marker", false, |_: &mut State| {})
+                        .key("fallback-marker"),
+                )
+            })
+        },
+        (400.0, 200.0),
+        Env::new(false, 1.0),
+    );
+    rt.frame(0.02);
+    let tree = rt.accessibility_json();
+    let button = crate::test_ui::find_node(&tree, "fallback-marker").unwrap();
+    let current =
+        crate::strings::with_locale("en", || crate::strings::t("messageTimeline.current"));
+    assert!(
+        button["description"]
+            .as_str()
+            .is_some_and(|desc| desc.starts_with(&format!("{current}. "))),
+        "expected fallback marker to carry Current description, got {:?}",
+        button["description"]
+    );
+}

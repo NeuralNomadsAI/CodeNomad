@@ -68,8 +68,10 @@ impl Preferences {
         transcript_preset::timeline_visible(self.transcript_settings(), key)
     }
 
-    pub(in crate::settings) fn timeline_filters(&self) -> Value {
-        transcript_preset::timeline_filters(self.transcript_settings()).clone()
+    pub(in crate::settings) fn timeline_mask(&self) -> u32 {
+        transcript_preset::timeline_mask(transcript_preset::timeline_filters(
+            self.transcript_settings(),
+        ))
     }
 
     pub(in crate::settings) fn set_timeline_visibility_batch(

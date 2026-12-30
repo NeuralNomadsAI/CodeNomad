@@ -1,13 +1,15 @@
 //! Fixed-geometry projection of source timeline markers onto the visible rail.
-use super::{Marker, MarkerKind, Timeline};
-use crate::settings::{TranscriptRow, timeline_all_visible, timeline_visible_in};
+use super::{Marker, MarkerKind, Timeline, demanded, owner};
+use crate::{
+    State,
+    settings::{TIMELINE_ALL_VISIBLE_MASK, TranscriptRow, timeline_mask_visible},
+};
 use rune_theme_codenomad::timeline::{self, ScrollPosition};
-use serde_json::Value;
 use std::collections::HashSet;
 
 pub(super) struct Rail {
     source: u64,
-    settings: Value,
+    mask: u32,
     kept: Option<Vec<usize>>,
     revision: u64,
     highlighted_rail: Option<usize>,
@@ -18,7 +20,7 @@ impl Default for Rail {
     fn default() -> Self {
         Self {
             source: u64::MAX,
-            settings: Value::Null,
+            mask: TIMELINE_ALL_VISIBLE_MASK,
             kept: None,
             revision: 0,
             highlighted_rail: None,
@@ -35,6 +37,19 @@ impl Rail {
         self.highlight_for = None;
         self.revision = self.revision.wrapping_add(1);
     }
+}
+
+pub(crate) fn sync_rail_filters(s: &mut State, tx: &mut rune::Tx) -> bool {
+    if !demanded(s) {
+        return false;
+    }
+    let mask = crate::settings::timeline_mask(s);
+    let changed = owner(s).sync_rail(mask);
+    if changed {
+        tx.wake_after(std::time::Duration::ZERO);
+        (s.wake)();
+    }
+    changed
 }
 
 fn resolve_highlighted_rail(
@@ -66,17 +81,17 @@ fn resolve_highlighted_rail(
 }
 
 impl Timeline {
-    pub(super) fn sync_rail(&mut self, filters: &Value) -> bool {
-        if self.rail.source == self.version && self.rail.settings == *filters {
+    pub(super) fn sync_rail(&mut self, mask: u32) -> bool {
+        if self.rail.source == self.version && self.rail.mask == mask {
             return self.sync_highlight();
         }
-        let kept = if timeline_all_visible(filters) {
+        let kept = if mask == TIMELINE_ALL_VISIBLE_MASK {
             None
         } else {
             let visible_group_heads: HashSet<&str> = self
                 .folded_tools
                 .values()
-                .filter(|(_, tool_key)| timeline_visible_in(filters, tool_key))
+                .filter(|(_, tool_key)| timeline_mask_visible(mask, tool_key))
                 .map(|(head, _)| head.as_str())
                 .collect();
             Some(
@@ -89,20 +104,18 @@ impl Timeline {
                         MarkerKind::Tool => {
                             let key =
                                 TranscriptRow::tool_key(m.tool.as_deref().unwrap_or_default());
-                            timeline_visible_in(filters, key)
+                            timeline_mask_visible(mask, key)
                                 || visible_group_heads.contains(m.id.as_str())
                         }
-                        MarkerKind::Reasoning => timeline_visible_in(filters, "thinking"),
-                        MarkerKind::System => timeline_visible_in(filters, "system"),
+                        MarkerKind::Reasoning => timeline_mask_visible(mask, "thinking"),
+                        MarkerKind::System => timeline_mask_visible(mask, "system"),
                     })
                     .map(|(idx, _)| idx)
                     .collect(),
             )
         };
         self.rail.source = self.version;
-        if self.rail.settings != *filters {
-            self.rail.settings = filters.clone();
-        }
+        self.rail.mask = mask;
         let kept_changed = self.rail.kept != kept;
         if kept_changed {
             self.rail.kept = kept;
@@ -113,6 +126,16 @@ impl Timeline {
     }
 
     pub(super) fn sync_highlight(&mut self) -> bool {
+        let cache_hit = match (&self.jump.active, &self.rail.highlight_for) {
+            (None, None) => self.rail.highlighted_rail.is_none(),
+            (Some(active), Some((version, revision, id))) => {
+                *version == self.version && *revision == self.rail.revision && id == active
+            }
+            _ => false,
+        };
+        if cache_hit {
+            return false;
+        }
         let next = resolve_highlighted_rail(
             &self.markers,
             self.rail.kept.as_deref(),
@@ -194,6 +217,7 @@ impl Timeline {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::settings::timeline_mask_of;
     use serde_json::json;
 
     fn marker(
@@ -230,13 +254,13 @@ mod tests {
             version: 1,
             ..Default::default()
         };
-        let filters = json!({
+        let mask = timeline_mask_of(&json!({
             "thinking": false,
             "read": false,
             "bash": false,
             "system": false,
-        });
-        assert!(t.sync_rail(&filters));
+        }));
+        assert!(t.sync_rail(mask));
         let ids: Vec<&str> = t.rail_markers().map(|m| m.id.as_str()).collect();
         assert_eq!(
             ids,
@@ -248,7 +272,7 @@ mod tests {
             ]
         );
         assert!(t.has_rail());
-        assert!(!t.sync_rail(&filters));
+        assert!(!t.sync_rail(mask));
     }
 
     #[test]
@@ -260,11 +284,11 @@ mod tests {
             .insert("a1:Tool:1:false".into(), (head.id.clone(), "read"));
         t.version = 1;
 
-        assert!(t.sync_rail(&json!({ "bash": false, "read": true })));
+        assert!(t.sync_rail(timeline_mask_of(&json!({ "bash": false, "read": true }))));
         assert_eq!(t.rail_len(), 1);
         assert_eq!(t.rail_marker(0).id, head.id);
 
-        assert!(t.sync_rail(&json!({ "bash": false, "read": false })));
+        assert!(t.sync_rail(timeline_mask_of(&json!({ "bash": false, "read": false }))));
         assert!(!t.has_rail());
         assert_eq!(t.rail_len(), 0);
     }
@@ -282,7 +306,9 @@ mod tests {
             version: 1,
             ..Default::default()
         };
-        t.sync_rail(&json!({ "thinking": false, "read": false, "system": false }));
+        t.sync_rail(timeline_mask_of(
+            &json!({ "thinking": false, "read": false, "system": false }),
+        ));
 
         // Exact match on a visible marker.
         t.jump.active = Some("a1:Assistant:0:false".into());
@@ -312,7 +338,7 @@ mod tests {
         ];
         t.version = 2;
         t.rail.reset_kept();
-        t.sync_rail(&json!({ "system": false }));
+        t.sync_rail(timeline_mask_of(&json!({ "system": false })));
         t.jump.active = Some("s0:System:0:false".into());
         t.sync_highlight();
         assert_eq!(t.highlighted_rail_index(), None);
@@ -321,8 +347,206 @@ mod tests {
         t.markers = vec![marker("s0", MarkerKind::System, 0, None, false)];
         t.version = 3;
         t.rail.reset_kept();
-        t.sync_rail(&json!({ "system": false }));
+        t.sync_rail(timeline_mask_of(&json!({ "system": false })));
         assert!(!t.has_rail());
         assert_eq!(t.highlighted_rail_index(), None);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn poll_syncs_rail_and_wakes_on_timeline_visibility_only_change() {
+        use crate::files::test_http::{Http, wait};
+        use rune::{Cx, El, Env, Runtime};
+        use std::sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        };
+
+        fn view(s: &State, cx: &mut Cx<State>) -> El {
+            rune_theme_codenomad::layout::render(cx, |cx| crate::chat::view::chat_view(s, cx))
+        }
+
+        let http = Http::attested("srv", &["settings-atomic-patches"]);
+        let mut s = crate::init();
+        let woke = Arc::new(AtomicBool::new(false));
+        let woke_flag = woke.clone();
+        let (wake_tx, mut wake_rx) = tokio::sync::mpsc::unbounded_channel::<()>();
+        s.wake = Arc::new(move || {
+            woke_flag.store(true, Ordering::SeqCst);
+            let _ = wake_tx.send(());
+        });
+        s.phase = crate::Phase::Ready;
+        crate::settings::fixture_backend(&mut s, http.backend.clone());
+        crate::settings::fixture_transcript(
+            &mut s,
+            json!({
+                "showThinkingBlocks": true,
+                "timelineVisibility": { "thinking": true }
+            }),
+        );
+        let t = owner(&mut s);
+        t.width = 800.0;
+        t.outline = Some(Arc::new(super::super::Outline {
+            entries: vec![
+                serde_json::from_value(json!({
+                    "id": "m1", "seq": 1, "type": "assistant", "tools": 0, "reasoning": 1, "text": 1,
+                }))
+                .unwrap(),
+            ],
+            total: 1,
+            cacheable: true,
+            saved: None,
+        }));
+        t.changed = true;
+        t.index_changed = true;
+        let mut rt = Runtime::new(s, view, (800.0, 600.0), Env::new(false, 1.0));
+        rt.update(|s, tx| {
+            crate::poll(s, 0.02, tx);
+        });
+        assert_eq!(rt.state.transcript_display.timeline.rail_len(), 2);
+        let rev_before = rt.state.revision;
+
+        // Stage a timelineVisibility-only write and dispatch it; the committed snapshot is still true.
+        rt.update(|s, tx| {
+            crate::settings::fixture_set_timeline_visibility(s, "thinking", false);
+            crate::poll(s, 0.03, tx);
+        });
+        assert_eq!(rt.state.transcript_display.timeline.rail_len(), 2);
+
+        let settled = crate::platform::block_on(async {
+            let mut _events = Vec::new();
+            wait(async {
+                loop {
+                    let mut req = http.accept().await;
+                    if req.header.starts_with("GET /api/events?") {
+                        req.send_open(
+                            "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n",
+                            b"",
+                        )
+                        .await;
+                        _events.push(req);
+                        continue;
+                    }
+                    if req.header.starts_with("GET /api/meta") {
+                        req.reply(
+                            200,
+                            json!({
+                                "apiContract": 1,
+                                "serverId": "srv",
+                                "capabilities": ["settings-atomic-patches"]
+                            }),
+                        )
+                        .await;
+                        continue;
+                    }
+                    if req.header.starts_with("GET /api/storage/config/ui") {
+                        req.reply(
+                            200,
+                            json!({
+                                "settings": {
+                                    "showThinkingBlocks": true,
+                                    "timelineVisibility": { "thinking": true }
+                                }
+                            }),
+                        )
+                        .await;
+                        continue;
+                    }
+                    if req.header.starts_with("GET ") {
+                        req.reply(200, json!({})).await;
+                        continue;
+                    }
+                    assert!(
+                        req.header.starts_with("PATCH /api/storage/config/ui "),
+                        "unexpected request: {}",
+                        req.header
+                    );
+                    assert_eq!(
+                        req.body,
+                        json!({ "settings": { "timelineVisibility": { "thinking": false } } })
+                    );
+                    req.reply(
+                        200,
+                        json!({
+                            "settings": {
+                                "showThinkingBlocks": true,
+                                "timelineVisibility": { "thinking": false }
+                            }
+                        }),
+                    )
+                    .await;
+                    break;
+                }
+                let mut settled = None;
+                for step in 0..8 {
+                    wait(wake_rx.recv()).await.unwrap();
+                    woke.store(false, Ordering::SeqCst);
+                    let before = rt.state.transcript_display.timeline.rail_len();
+                    let mut changed = false;
+                    rt.update(|s, tx| {
+                        changed = crate::poll(s, 0.04 + step as f64 * 0.01, tx);
+                    });
+                    if rt.state.transcript_display.timeline.rail_len() == 1 {
+                        assert_eq!(before, 2);
+                        settled = Some((changed, woke.load(Ordering::SeqCst)));
+                        break;
+                    }
+                }
+                settled
+            })
+            .await
+        });
+
+        let (settled_poll, settled_wake) = settled.expect("rail did not sync after PATCH");
+        assert!(settled_poll);
+        assert_eq!(rt.state.revision, rev_before);
+        assert_eq!(rt.state.transcript_display.timeline.rail_len(), 1);
+        assert!(settled_wake);
+    }
+
+    #[test]
+    fn reveal_active_targets_fallback_rail_index_when_active_marker_is_filtered_out() {
+        use rune::{Cx, El, Env, Runtime};
+
+        fn view(_: &State, _: &mut Cx<State>) -> El {
+            rune::el()
+        }
+
+        let mut s = crate::init();
+        let mut markers = Vec::new();
+        for i in 0..17 {
+            markers.push(marker(&format!("u{i}"), MarkerKind::User, 0, None, false));
+        }
+        markers.push(marker("s17", MarkerKind::System, 0, None, false));
+        markers.push(marker("a18", MarkerKind::Assistant, 0, None, false));
+        markers.push(marker("s19", MarkerKind::System, 0, None, false));
+        let t = owner(&mut s);
+        t.markers = markers;
+        t.version = 1;
+        t.sync_rail(timeline_mask_of(&json!({ "system": false })));
+        t.jump.active = Some("s19:System:0:false".into());
+        t.sync_highlight();
+        assert_eq!(t.highlighted_rail_index(), Some(17));
+
+        let mut at = ScrollPosition::default();
+        at.viewport = [32.0, 40.0];
+        at.max = [0.0, 1000.0];
+        at.offset = [0.0, 0.0];
+        let mut scroll = t.scroll.get();
+        scroll.at = at;
+        t.scroll.set(scroll);
+
+        let expected = timeline::reveal_target(17, at).expect("fallback rail index off screen");
+        let source_target = timeline::reveal_target(19, at).expect("source index off screen");
+        assert_ne!(expected, source_target);
+
+        let mut rt = Runtime::new(s, view, (800.0, 600.0), Env::new(false, 1.0));
+        rt.update(|s, tx| {
+            assert!(super::super::navigation::reveal_active(s, tx, false));
+        });
+        assert_eq!(
+            rt.state.transcript_display.timeline.scroll.get().rail_glide,
+            Some(expected)
+        );
     }
 }
