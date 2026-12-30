@@ -55,6 +55,8 @@ Sie können zustimmen, sobald die Details geladen sind und Sie bei einem langen 
 
 Suchen Sie **Berechtigungsentscheidungen** neben der betreffenden Antwort oder **Berechtigungsentscheidungen der Sitzung** für die übrigen. Wählen Sie **Weitere Entscheidungen laden**, solange es angezeigt wird.
 
+Wenn Sie zu einer Unterhaltung zurückkehren, behält CodeNomad beim Laden der Entscheidungen Ihre Leseposition bei. Wenn Sie scrollen, bleibt die neue Position erhalten.
+
 Diese Einträge sind nur zum Lesen. Suche, Kopieren und Export lassen sie aus, und mit dem Löschen der Unterhaltung werden sie entfernt. Entscheidungen, die fielen, während CodeNomad nicht lief, können fehlen.
 
 ## Festlegen, wie oft gefragt wird {#conversation-mode}

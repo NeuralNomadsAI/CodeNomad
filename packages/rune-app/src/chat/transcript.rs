@@ -1,7 +1,7 @@
 #[cfg(test)]
 use super::tools;
 use super::{actions::Display, document, tool_groups::Groups};
-use crate::{State, content::Part, strings::locale};
+use crate::{State, content::Part, session_snapshot::Snapshot, strings::locale};
 use rune::{El, col};
 #[cfg(test)]
 use rune_theme_codenomad::layout::Layout;
@@ -252,14 +252,13 @@ pub fn rows(s: &State, touch: bool) -> El {
                     pictures.drawing(None);
                     #[cfg(test)]
                     note_test_row_build(nonempty);
-                    #[cfg(not(test))]
-                    let _ = nonempty;
-                    super::reading::row(s, s.messages[i].id.clone(), body)
+                    super::reading::row(s, s.messages[i].id.clone(), body, nonempty)
                 } else {
                     #[cfg(test)]
                     note_test_row_build(true);
                     let item = &s.transcript_display.queue.items()[queued_row(i)];
-                    super::reading::row(s, item.id.clone(), super::queue::message(s, item, touch))
+                    let body = super::queue::message(s, item, touch);
+                    super::reading::row(s, item.id.clone(), body, true)
                 }
             })
         },
@@ -273,16 +272,24 @@ pub fn rows(s: &State, touch: bool) -> El {
     ))
 }
 
-/// Renders a warm session snapshot synchronously on Frame 0 (while placement confirmation is in
-/// flight), sharing row keys (`"rows"`, message IDs), tool grouping, timestamps and agent headers
-/// with `rows()` so transitioning into `Screen::Chat` produces zero visual blink or reflow.
+/// While placement is pending the preview has no permission decisions. Keep the
+/// reading line in the same reply without starting any reads for it.
 pub fn rows_for_preview(
     s: &State,
-    preview_rows: &[crate::history::Row],
+    warm: &Snapshot,
     backend: &crate::backend::Backend,
     touch: bool,
 ) -> El {
     let locale = locale();
+    let preview_rows = &warm.messages;
+    let place = warm
+        .bookmark
+        .depth()
+        .map(|(id, depth)| (id, depth.to_bits()));
+    let reserved = |snap: &Snapshot, row: &crate::Message| {
+        let (id, depth) = snap.bookmark.depth()?;
+        (row.role == "assistant" && row.id == id).then_some(depth)
+    };
     let groups = Groups::project_preview(s, preview_rows);
     let estimated_height = estimate_row_height(s, preview_rows);
     let count = preview_rows.len();
@@ -310,22 +317,21 @@ pub fn rows_for_preview(
         },
         move |s: &State, i| {
             let mut memo = group_memo.borrow_mut();
-            crate::launcher::pending_warm_preview(s)
-                .and_then(|(snap, _)| snap.messages.get(i))
-                .and_then(|row| {
-                    row_estimates::empty_row_estimate(s, row, i, &groups_est, &mut memo)
-                })
+            let (snap, _) = crate::launcher::pending_warm_preview(s)?;
+            let row = snap.messages.get(i)?;
+            row_estimates::empty_row_estimate(s, row, i, &groups_est, &mut memo)
+                .or_else(|| reserved(snap, row).map(|depth| depth + 1.0))
         },
-        estimates_version,
+        (estimates_version, place),
         move |s: &State, i| {
             crate::strings::with_locale(locale, || {
                 let Some((snap, _)) = crate::launcher::pending_warm_preview(s) else {
                     return col();
                 };
-                if i >= snap.messages.len() {
+                let Some(row) = snap.messages.get(i) else {
                     return col();
-                }
-                let (body, _) = build_message_with_groups(
+                };
+                let (body, nonempty) = build_message_with_groups(
                     s,
                     &snap.messages,
                     i,
@@ -334,7 +340,11 @@ pub fn rows_for_preview(
                     touch,
                     true,
                 );
-                body
+                if nonempty && let Some(depth) = reserved(snap, row) {
+                    transcript::reserve_reading_depth(body, depth)
+                } else {
+                    body
+                }
             })
         },
     )
@@ -344,6 +354,7 @@ pub fn rows_for_preview(
         count,
         first_ptr,
         last_ptr,
+        place,
         touch,
         super::tools::reveal_header_actions_global(s, touch),
     ))

@@ -55,6 +55,8 @@ You can approve after the details load, and after reaching the last page of a lo
 
 Look for **Permission decisions** next to the reply concerned, or **Session permission decisions** for the others. Choose **Load more decisions** while it is shown.
 
+When you return to a conversation, CodeNomad keeps your place as decisions load. If you scroll, it keeps your new position.
+
 These records are only for reading. Search, copy and export leave them out, and deleting the conversation removes them. Decisions made while CodeNomad was not running may be missing.
 
 ## Decide how much to ask {#conversation-mode}

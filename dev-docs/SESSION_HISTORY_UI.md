@@ -40,6 +40,44 @@ After restart or a lost connection, reading an older page alone can leave
 just the position on disk. The [restart cases](../packages/rune-app/src/launcher/session_switch_ux_tests/saved_after_reconnect.rs)
 check that text removed elsewhere stays out of the next startup preview.
 Picture sizes at the bookmark reserve space before decoding.
+For a place inside a permission decision, [hold the placement read](../packages/rune-app/src/launcher/session_switch_ux_tests/warm_preview.rs) first.
+The [cached preview](../packages/rune-app/src/chat/transcript.rs) reserves the
+saved depth in the reply without reading decisions. Then hold the first page
+of decisions, as in the [receipt test](../packages/rune-app/src/chat/receipts/tests.rs).
+The [bound reply](../packages/rune-app/src/chat/reading/anchor.rs) must still
+reach the reading line or it can scroll out of view and cancel its own read.
+The [receipt reader](../packages/rune-app/src/chat/receipts.rs) gives that
+reply a slot even in a full cache. Scroll through 24 consecutive assistant
+messages: a row that left the screen can yield its slot while still mounted.
+Keep the reservation outside the reply
+while measuring its new height. If the list shrinks or disappears, the text
+below stays in view while the reader brings back the last remaining line.
+
+Scroll as the decisions arrive, then repeat one and two frames later.
+Measure the same visible message from its last drawn position before the
+gesture. Give an already queued wheel the frame in which the reserved
+reply becomes ready. `Tx::read_scroll_offset` can show a direct scroll before the
+viewport observer, or a wheel notch with a `target` still to reach.
+Check the target after dispatch: a notch lands directly with reduced motion.
+An instant scroll would stop that glide. If a timer lays out the reply
+before the wheel in the same frame, [shift both ends of the movement](../packages/rune-app/src/chat/reading/viewport.rs)
+by the newly visible height. Near the first message, subtract the distance
+Rune already clipped at the top from the destination shift. If the gesture
+arrives first, keep the text below the reserved reply in place as it grows.
+Split the same upward movement into several ticks, then try it over a
+short timeline that forwards the wheel. Both should travel as far as
+one tick of the same total length. Reverse direction at the top while
+the read is pending: the next message stays where the downward gesture
+left it when the decisions arrive.
+Then start one gesture a fraction of a point downward and turn it back up:
+the handler keeps the whole gesture while the read is pending.
+Compare nonzero `Tx::frame_id` values: the clock can advance between two polls
+in one frame. Use `wheel_event` to include the application's wheel handler.
+
+Open a file over the conversation and return, then repeat with another tab.
+Both hide the transcript. Keep completed decisions while their rows unmount
+and restart invalidated reads when the rows become visible.
+
 Native applications write the file once the view
 has been still for two seconds, at once when another conversation is opened or
 rows are dropped, and on closing (`packages/rune-app/src/chat/session_cache.rs`,

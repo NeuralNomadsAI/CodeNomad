@@ -21,7 +21,7 @@ pub use messages::{
 };
 pub use rows::{
     EMPTY_ROW_ESTIMATE_PX, RowEstimateMetrics, inline_actions_fit, message_rows_with_estimates,
-    quantize_row_estimate, queued_inline_actions_fit, row_estimate_metrics,
+    quantize_row_estimate, queued_inline_actions_fit, reserve_reading_depth, row_estimate_metrics,
 };
 pub use sections::{
     code_block_frame, diff_frame, group_header_with_actions, io_section_label, nested_tool_header,

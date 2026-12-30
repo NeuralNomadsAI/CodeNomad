@@ -175,12 +175,7 @@ pub(crate) fn pending_selection_view(s: &State, cx: &mut Cx<State>) -> El {
         if warm.messages.is_empty() && !warm.can_older {
             history.child(branded_empty_state(s, cx, false, "history"))
         } else {
-            history.child(transcript::rows_for_preview(
-                s,
-                &warm.messages,
-                candidate,
-                touch,
-            ))
+            history.child(transcript::rows_for_preview(s, warm, candidate, touch))
         }
     } else {
         history.child(history_loading())

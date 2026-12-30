@@ -339,10 +339,7 @@ fn rail_scroll(s: &State, el: El) -> El {
                         wheel_scroll.set(state);
                         let handled = super::handle_forwarded_history_wheel(s, &event, tx);
                         observe_history_wheel(s, &scope, &event, tx, !handled);
-                        if handled {
-                            return true;
-                        }
-                        tx.forward_wheel_to("history");
+                        return handled;
                     }
                     return false;
                 }
