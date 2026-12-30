@@ -1,5 +1,6 @@
 //! Session-owned controls. Session, permissions, forms, model catalogue and stop use separate HTTP lanes.
 mod actions;
+mod catalog;
 mod dock_keys;
 mod drafts;
 mod focus;
@@ -282,6 +283,8 @@ pub struct Ui {
     agents_eager_retry_at: Option<f64>,
     session_retry_attempts: u8,
     session_retry_at: Option<f64>,
+    catalog_retry_attempts: u8,
+    catalog_retry_at: Option<f64>,
     reconcile_retry_attempts: u8,
     reconcile_retry_at: Option<f64>,
     permissions_lane: Box<RequestLane>,
@@ -637,6 +640,8 @@ impl Ui {
             agents_eager_retry_at: None,
             session_retry_attempts: 0,
             session_retry_at: None,
+            catalog_retry_attempts: 0,
+            catalog_retry_at: None,
             reconcile_retry_attempts: 0,
             reconcile_retry_at: None,
             permissions_lane: Box::default(),

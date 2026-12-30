@@ -122,6 +122,7 @@ fn thinking_selector_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
                     s.composer.thinking_picker = Some(initial);
                     if let Some(agent) = s.agent.as_mut() {
                         agent.close_picker();
+                        agent.ensure_models_catalog();
                     }
                 }
                 return true;
@@ -345,6 +346,7 @@ pub(super) fn thinking_trigger(
                 let initial = active_variant_index(agent, &variants);
                 if let Some(agent) = s.agent.as_mut() {
                     agent.close_picker();
+                    agent.ensure_models_catalog();
                 }
                 s.composer.agent_picker = None;
                 s.composer.thinking_picker = Some(initial);

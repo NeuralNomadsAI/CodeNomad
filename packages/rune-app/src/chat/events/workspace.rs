@@ -18,6 +18,7 @@ pub(super) fn handle_workspace(
             s.composer.picker.mentions_changed(&s.reads, &s.wake);
         }
         WorkspaceEvent::AgentsChanged => s.composer.agents_refresh.changed(),
+        WorkspaceEvent::ProvidersChanged { .. } => s.composer.agents_refresh.models_changed(),
         WorkspaceEvent::PermissionModeChanged { root } => {
             s.status_permissions.invalidate(root.as_deref());
         }
@@ -43,6 +44,7 @@ pub(super) fn handle_workspace(
         WorkspaceEvent::ComposerCataloguesChanged => {
             s.composer.picker.commands_changed(&s.reads, &s.wake);
             s.composer.picker.mentions_changed(&s.reads, &s.wake);
+            s.composer.agents_refresh.models_changed();
         }
         WorkspaceEvent::SessionRequest { form, id } => {
             let local_attention = !has_workspace_attention;

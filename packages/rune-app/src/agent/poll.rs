@@ -276,6 +276,8 @@ impl Ui {
                         if let Some(models) = models {
                             self.models = models;
                             self.models_directory = Some(directory);
+                            self.catalog_retry_attempts = 0;
+                            self.catalog_retry_at = None;
                             if self.picker {
                                 self.request_providers();
                             }
