@@ -351,14 +351,13 @@ pub(super) async fn route_with_raw(
     // `instance-events.ts:288-311`) so a slow ownership check on one workspace never stalls
     // subsequent deltas for another, and foreign-workspace refusals stay strictly FIFO-ordered
     // behind earlier local events of the lane.
-    let resolved_directory: Option<Arc<std::path::Path>> = if !foreign_workspace && let Some(dir) = directory.as_deref()
-    {
+    let resolved_directory: Option<Arc<std::path::Path>> = if !foreign_workspace && let Some(dir) = directory.as_ref() {
         let scope = app.scope.clone();
         let anchor = workspaces
             .iter()
-            .find(|w| crate::fs_util::paths::same_unc_share(&w.path, std::path::Path::new(dir)))
+            .find(|w| crate::fs_util::paths::same_unc_share(&w.path, std::path::Path::new(&**dir)))
             .map(|w| w.path.clone());
-        let owned = dir.to_owned();
+        let owned = Arc::clone(dir);
         tokio::task::spawn_blocking(move || {
             crate::worktrees::ownership::resolve_media_path_checked(&scope, anchor.as_deref(), &owned)
         })
@@ -388,7 +387,7 @@ pub(super) async fn route_with_raw(
                 app_generation,
             },
         };
-        if !lanes.enqueue_job(app, routes, deliver_key, deliver_job) {
+        if !lanes.enqueue_deliver_job(app, routes, &deliver_key, deliver_job) {
             lanes.failed.cancel();
             return;
         }

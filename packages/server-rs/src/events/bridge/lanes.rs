@@ -66,6 +66,13 @@ pub(super) enum JobWork {
 }
 
 impl JobWork {
+    fn route_key(&self) -> Option<&str> {
+        match self {
+            Self::Route { lane_key, .. } => Some(lane_key.as_str()),
+            Self::Deliver { .. } => None,
+        }
+    }
+
     fn trace_label(&self) -> (&'static str, &str, bool) {
         let (stage, event) = match self {
             Self::Route { event, .. } => ("route", event),
@@ -88,7 +95,7 @@ pub(super) struct Job {
 /// One upstream connection's lanes; `failed` ends the connection.
 #[derive(Default)]
 pub(super) struct Lanes {
-    queues: Lock<HashMap<String, VecDeque<Job>>>,
+    queues: Lock<HashMap<Arc<str>, VecDeque<Job>>>,
     jobs: AtomicUsize,
     bytes: AtomicUsize,
     deliver_lanes: AtomicUsize,
@@ -163,7 +170,7 @@ impl Lanes {
             received_at: received.0,
             lease,
             work: JobWork::Route {
-                lane_key: key.clone(),
+                lane_key: key,
                 event: Arc::new(event),
                 raw_event,
                 endpoint,
@@ -172,10 +179,27 @@ impl Lanes {
                 app_generation,
             },
         };
-        self.enqueue_job(app, routes, key, job)
+        self.enqueue_with_key(app, routes, None, job)
     }
 
-    pub(super) fn enqueue_job(self: &Arc<Self>, app: &Shared, routes: &Arc<Routes>, key: String, job: Job) -> bool {
+    pub(super) fn enqueue_deliver_job(
+        self: &Arc<Self>,
+        app: &Shared,
+        routes: &Arc<Routes>,
+        key: &str,
+        job: Job,
+    ) -> bool {
+        self.enqueue_with_key(app, routes, Some(key), job)
+    }
+
+    fn enqueue_with_key(
+        self: &Arc<Self>,
+        app: &Shared,
+        routes: &Arc<Routes>,
+        explicit_key: Option<&str>,
+        job: Job,
+    ) -> bool {
+        let key = explicit_key.or_else(|| job.work.route_key()).unwrap_or_default();
         if self.jobs.fetch_add(1, Relaxed) >= ROUTING_JOBS {
             self.jobs.fetch_sub(1, Relaxed);
             if crate::bench::fixture_route_tracing() {
@@ -200,7 +224,7 @@ impl Lanes {
                     .sum::<usize>();
                 crate::bench::route_trace(format_args!(
                     "lane-failure job-limit lane={:?} event={:?} route_waiting={routes} delivery_waiting={} busy={:?}",
-                    trace_lane(&key),
+                    trace_lane(key),
                     job.work.trace_label(),
                     queues.values().map(VecDeque::len).sum::<usize>() - routes,
                     leaders
@@ -209,15 +233,16 @@ impl Lanes {
             return false;
         }
         let mut queues = self.queues.lock().unwrap();
-        if let Some(queue) = queues.get_mut(&key) {
+        if let Some(queue) = queues.get_mut(key) {
             queue.push_back(job);
             return true;
         }
         if matches!(job.work, JobWork::Deliver { .. }) {
             self.deliver_lanes.fetch_add(1, Release);
         }
-        queues.insert(key.clone(), VecDeque::from([job]));
-        tokio::spawn(self.clone().drain(app.clone(), routes.clone(), key));
+        let owned_key: Arc<str> = Arc::from(key);
+        queues.insert(Arc::clone(&owned_key), VecDeque::from([job]));
+        tokio::spawn(self.clone().drain(app.clone(), routes.clone(), owned_key));
         true
     }
 
@@ -254,7 +279,7 @@ impl Lanes {
         }
         let deliver_key = format!("deliver:{workspace_id}:{lane_key}");
         let mut queues = self.queues.lock().unwrap();
-        let Some(queue) = queues.get_mut(&deliver_key) else {
+        let Some(queue) = queues.get_mut(deliver_key.as_str()) else {
             return Ok(false);
         };
         if self.jobs.fetch_add(1, Relaxed) >= ROUTING_JOBS {
@@ -287,7 +312,7 @@ impl Lanes {
         completed
     }
 
-    async fn drain(self: Arc<Self>, app: Shared, routes: Arc<Routes>, key: String) {
+    async fn drain(self: Arc<Self>, app: Shared, routes: Arc<Routes>, key: Arc<str>) {
         loop {
             let job = {
                 let mut queues = self.queues.lock().unwrap();

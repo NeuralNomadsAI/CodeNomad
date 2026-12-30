@@ -334,10 +334,20 @@ fn integration_event_filter_sanitizes_rpc_and_preserves_integration_updated() {
         }))
     );
 
+    let max_app = json!({
+        "type": "rpc.neuralnomads.a2345678901234567890123456789012.status_changed",
+        "location": {"directory": "/repo"},
+        "data": {}
+    });
+    assert_eq!(integration_event_for_relay(max_app.clone()), IntegrationRelay::Relay(max_app));
+
     for dropped in [
         json!({"type": "rpc.neuralnomads.my-app.other_event", "location": {"directory": "/repo"}, "data": {}}),
         json!({"type": "rpc.neuralnomads.BadApp.status_changed", "location": {"directory": "/repo"}, "data": {}}),
         json!({"type": "rpc.neuralnomads.9app.status_changed", "location": {"directory": "/repo"}, "data": {}}),
+        json!({"type": "rpc.neuralnomads..status_changed", "location": {"directory": "/repo"}, "data": {}}),
+        json!({"type": "rpc.neuralnomads.a23456789012345678901234567890123.status_changed", "location": {"directory": "/repo"}, "data": {}}),
+        json!({"type": "rpc.neuralnomads.my-app.status_changed\n", "location": {"directory": "/repo"}, "data": {}}),
         json!({"type": "rpc.neuralnomads.my-app.status_changed", "data": {}}),
         json!({"type": "rpc.neuralnomads.my-app.status_changed", "location": null, "data": {}}),
     ] {

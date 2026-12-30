@@ -85,17 +85,19 @@ impl EntityLocations {
     }
 
     pub(super) fn insert(&mut self, id: &str, loc: CachedLocation) -> Option<String> {
-        let mut evicted = None;
-        if self.entries.contains_key(id) {
+        if let Some(entry) = self.entries.get_mut(id) {
+            *entry = loc;
             self.order.retain(|k| k != id);
-        } else {
-            while self.entries.len() >= ENTITY_LOCATION_LIMIT {
-                if let Some(oldest) = self.order.pop_front() {
-                    self.entries.remove(&oldest);
-                    evicted = Some(oldest);
-                } else {
-                    break;
-                }
+            self.order.push_back(id.to_owned());
+            return None;
+        }
+        let mut evicted = None;
+        while self.entries.len() >= ENTITY_LOCATION_LIMIT {
+            if let Some(oldest) = self.order.pop_front() {
+                self.entries.remove(&oldest);
+                evicted = Some(oldest);
+            } else {
+                break;
             }
         }
         self.order.push_back(id.to_owned());
@@ -419,7 +421,7 @@ impl Routes {
                         caches.form_sessions.remove(&evicted);
                     }
                     if let Some(sid) = session {
-                        caches.form_sessions.insert(id.to_owned(), sid.to_owned());
+                        remember_form_session(&mut caches.form_sessions, id, sid);
                     } else {
                         caches.form_sessions.remove(id);
                     }
@@ -452,7 +454,7 @@ impl Routes {
                     guard.1.form_sessions.remove(&evicted);
                 }
                 if let Some(sid) = session {
-                    guard.1.form_sessions.insert(form.to_owned(), sid.to_owned());
+                    remember_form_session(&mut guard.1.form_sessions, form, sid);
                 } else {
                     guard.1.form_sessions.remove(form);
                 }
@@ -475,6 +477,24 @@ impl Routes {
     }
 }
 
+fn remember_form_session(map: &mut HashMap<String, String>, form: &str, session: &str) {
+    if let Some(existing) = map.get_mut(form) {
+        if existing != session {
+            existing.clear();
+            existing.push_str(session);
+        }
+    } else {
+        map.insert(form.to_owned(), session.to_owned());
+    }
+}
+
+fn prefixed(prefix: &str, value: &str) -> String {
+    let mut out = String::with_capacity(prefix.len() + value.len());
+    out.push_str(prefix);
+    out.push_str(value);
+    out
+}
+
 pub(super) fn event_session_id<'a>(kind: &str, data: &'a Value) -> Option<&'a str> {
     data["sessionID"].as_str().or_else(|| match kind {
         "form.created" => data["form"]["sessionID"].as_str(),
@@ -488,10 +508,10 @@ pub(super) fn lane(event: &Value) -> String {
     let (kind, data) = (event["type"].as_str().unwrap_or_default(), &event["data"]);
     event_session_id(kind, data)
         .filter(|s| !s.is_empty() && *s != "global")
-        .map(|s| format!("session:{s}"))
-        .or_else(|| pty_id(kind, data).map(|id| format!("pty:{id}")))
-        .or_else(|| shell_id(kind, data).map(|id| format!("shell:{id}")))
-        .or_else(|| form_id(kind, data).map(|id| format!("form:{id}")))
+        .map(|s| prefixed("session:", s))
+        .or_else(|| pty_id(kind, data).map(|id| prefixed("pty:", id)))
+        .or_else(|| shell_id(kind, data).map(|id| prefixed("shell:", id)))
+        .or_else(|| form_id(kind, data).map(|id| prefixed("form:", id)))
         .unwrap_or_else(|| format!("location:{}\0{}", event["location"]["directory"], event["location"]["workspaceID"]))
 }
 
