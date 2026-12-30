@@ -140,7 +140,7 @@ pub fn carries_credentials(raw: &str) -> bool {
 
 fn valid_pairing_code(code: &str) -> bool {
     !code.is_empty()
-        && code.encode_utf16().count() <= MAX_CODE_UTF16_LEN
+        && crate::within_utf16_units(code, MAX_CODE_UTF16_LEN)
         && !code.contains('&')
         && !code.chars().any(|c| c.is_control() || c.is_whitespace())
 }
@@ -275,7 +275,7 @@ pub fn validate_device_name(raw: &str) -> Option<String> {
         return None;
     }
     let collapsed = trimmed.split_whitespace().collect::<Vec<_>>().join(" ");
-    if collapsed.is_empty() || collapsed.encode_utf16().count() > 80 {
+    if collapsed.is_empty() || !crate::within_utf16_units(&collapsed, 80) {
         return None;
     }
     Some(collapsed)

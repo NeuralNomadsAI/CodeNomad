@@ -144,9 +144,9 @@ impl LaunchCriterion {
             Self::Cron { expression, zone } => {
                 let expr = expression.trim();
                 if expr.is_empty()
-                    || expr.encode_utf16().count() > 512
+                    || !crate::within_utf16_units(expr, 512)
                     || zone.is_empty()
-                    || zone.encode_utf16().count() > 100
+                    || !crate::within_utf16_units(zone, 100)
                     || zone
                         .bytes()
                         .any(|b| b.is_ascii_control() || b.is_ascii_whitespace())
@@ -169,7 +169,7 @@ impl LaunchCriterion {
             }
             Self::BranchCommits { directory, git_ref } => {
                 if directory.is_empty()
-                    || directory.encode_utf16().count() > 4096
+                    || !crate::within_utf16_units(directory, 4096)
                     || directory.contains('\0')
                     || !branch_head_ref_valid(git_ref)
                 {
@@ -444,7 +444,7 @@ pub(super) fn native_document_id_valid(value: &str) -> bool {
 /// An IANA-style zone name as the cron criterion accepts it; the service checks membership.
 fn zone_valid(zone: &str) -> bool {
     !zone.is_empty()
-        && zone.encode_utf16().count() <= 100
+        && crate::within_utf16_units(zone, 100)
         && !zone
             .bytes()
             .any(|b| b.is_ascii_control() || b.is_ascii_whitespace())
@@ -480,7 +480,7 @@ pub fn local_date_time_valid(value: &str) -> bool {
 
 fn relative_path_valid(value: &str) -> bool {
     !value.is_empty()
-        && value.encode_utf16().count() <= 4096
+        && crate::within_utf16_units(value, 4096)
         && !value.contains('\\')
         && !value.contains(':')
         && !value.bytes().any(|b| b < 0x20 || b == 0x7f)
