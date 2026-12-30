@@ -57,12 +57,26 @@ pub(crate) fn view<S: 'static>(
     owner: PanelOwner<S>,
     on_close: impl Fn(&mut S, &mut Tx) + Clone + 'static,
 ) -> El {
-    view_with_open(panel, owner, None, on_close)
+    view_with_open(
+        panel,
+        owner,
+        move |s: &mut S, _| owner(s).expect("test panel").reader.workflow_graph_mut(),
+        [900.0, 600.0],
+        None,
+        on_close,
+    )
 }
 
 pub(crate) fn view_with_open<S: 'static>(
     panel: &Panel,
     owner: PanelOwner<S>,
+    graph_lens: impl for<'a> Fn(
+        &'a mut S,
+        &std::rc::Rc<()>,
+    )
+        -> &'a mut rune_theme_codenomad::missions::workflow::WorkflowGraphState
+    + 'static,
+    viewport: [f32; 2],
     open_conversation: Option<OpenTask<S>>,
     on_close: impl Fn(&mut S, &mut Tx) + Clone + 'static,
 ) -> El {
@@ -84,7 +98,7 @@ pub(crate) fn view_with_open<S: 'static>(
     {
         heading.clone_from(name);
     }
-    let header_action = match (target, snapshot, open_conversation) {
+    let header_action = match (target, snapshot, open_conversation.clone()) {
         (
             ReaderTarget::Task {
                 task_id, task_key, ..
@@ -147,7 +161,15 @@ pub(crate) fn view_with_open<S: 'static>(
             );
         }
         let mission = &snapshot.header.root.id;
-        return page.child(graph_body(panel, snapshot, mission, &scoped));
+        return page.child(graph_body(
+            panel,
+            snapshot,
+            mission,
+            graph_lens,
+            viewport,
+            open_conversation,
+            &scoped,
+        ));
     }
 
     let mut content = col().full_width().separate(Space::Lg);

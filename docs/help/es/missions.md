@@ -25,7 +25,7 @@ Si CodeNomad no puede confirmar una creación, elige **Comprobar estado** antes 
 La lista muestra primero las Misiones más recientes; usa **Filtrar misiones** para encontrar una. Haz clic en una Misión para ver sus tareas. Con ella seleccionada:
 
 - **Resumen** muestra lo conseguido, los obstáculos y el informe final del coordinador.
-- **Vista de nodos**, arriba del resumen, dibuja las tareas como un grafo, cada una debajo de aquellas de las que depende. Haz clic en una tarea para leerla.
+- **Vista de nodos**, arriba del resumen, muestra la Misión, las tareas, los bucles y las submisiones en un grafo desplazable y ampliable (arrastrar, **Zoom por área** con Mayús+arrastrar, **Ajustar grafo**). Los bucles de varias rondas alternan entre **Plegada** y **Desplegada**; las submisiones se expanden en el mismo grafo o se abren con ruta de navegación. Haz clic en un nodo para ver estado, veredicto, perfil e instrucción exacta en el panel lateral o inferior; Enter o doble clic abre la página completa de la tarea.
 - **Abrir conversación** muestra el coordinador. Ahí puedes escribirle.
 - En una tarea, elige **Abrir la conversación de la tarea**.
 

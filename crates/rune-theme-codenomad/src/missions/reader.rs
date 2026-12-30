@@ -2,6 +2,7 @@ use super::{ARROW_UP_RIGHT, META_ICON_SIZE, StatusTone, TOOLBAR_ICON_SIZE, statu
 use crate::{
     Space, TextRole, info_trigger,
     layout::{Layout, dark},
+    segmented::{SegmentedActivation, kit_fit},
     tokens,
 };
 use rune::{El, TextStyle, Tx, col, row, text};
@@ -198,4 +199,25 @@ pub fn reader_technical_meta(task_key: &str, role: &str, status: &str) -> El {
             .color(t.color("text-secondary"))
             .wrap_anywhere(),
     )
+}
+
+/// Pick between the written summary and the node view.
+pub fn reader_mode_switch<S: 'static>(
+    label: &str,
+    options: [&str; 2],
+    selected: usize,
+    locale: &str,
+    choose: impl Fn(&mut S, usize, &mut Tx) + 'static,
+) -> El {
+    kit_fit(
+        Some("mission-reader-mode"),
+        label,
+        &options,
+        Some(selected),
+        false,
+        SegmentedActivation::ExplicitCommit,
+        Some(locale),
+        choose,
+    )
+    .shrink()
 }

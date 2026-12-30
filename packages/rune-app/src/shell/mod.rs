@@ -248,6 +248,30 @@ fn file_reader(s: &State) -> El {
     )
 }
 
+fn mission_reader_viewport(s: &State, cx: &Cx<State>) -> [f32; 2] {
+    let valid = |size: [f32; 2]| {
+        size[0].is_finite() && size[0] > 0.0 && size[1].is_finite() && size[1] > 0.0
+    };
+    let raw = cx
+        .layout_size("mission-workflow-shell")
+        .filter(|&size| valid(size))
+        .or_else(|| cx.layout_size("mission-reader").filter(|&size| valid(size)))
+        .or_else(|| cx.layout_size("session-stack").filter(|&size| valid(size)))
+        .unwrap_or(s.window_size);
+    [
+        if raw[0].is_finite() {
+            raw[0].max(320.0)
+        } else {
+            320.0
+        },
+        if raw[1].is_finite() {
+            raw[1].max(240.0)
+        } else {
+            240.0
+        },
+    ]
+}
+
 fn body(
     s: &State,
     cx: &mut Cx<State>,
@@ -271,7 +295,9 @@ fn body(
             crate::git::reader(s, crate::workspace::draft_changed)
         }
         Screen::Launcher(_) if crate::files::has_preview(s) => file_reader(s),
-        Screen::Launcher(_) if workspace::mission_has_reader(s) => workspace::mission_reader(s),
+        Screen::Launcher(_) if workspace::mission_has_reader(s) => {
+            workspace::mission_reader(s, mission_reader_viewport(s, cx))
+        }
         Screen::Launcher(_) => crate::chat::view::no_session_view(s, cx),
         Screen::Chat { .. } => conversation(s, cx),
     };
@@ -321,6 +347,7 @@ impl Panels {
     pub(crate) fn reader(
         &self,
         s: &State,
+        cx: &Cx<State>,
         layout: rune_theme_codenomad::interruption::SessionLayout,
         compact_preview: bool,
         history: impl FnOnce() -> El,
@@ -336,7 +363,7 @@ impl Panels {
         } else if crate::files::has_preview(s) {
             file_reader(s)
         } else if workspace::mission_has_reader(s) {
-            workspace::mission_reader(s).remaining()
+            workspace::mission_reader(s, mission_reader_viewport(s, cx)).remaining()
         } else {
             history()
         }

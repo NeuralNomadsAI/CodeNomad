@@ -2,7 +2,10 @@
 //! `SplitPane` shell keeping scrollbars off the canvas and `.hover_scrollbar()` vertical on the
 //! inspector drawer only.
 use super::{
-    super::{ActionTone, CHEVRON_RIGHT, MAXIMIZE_2, MINUS, PLUS, SCAN, toolbar_icon_button},
+    super::{
+        ActionTone, CHEVRON_RIGHT, MAXIMIZE_2, MINUS, PLUS, SCAN, StatusTone, status_badge,
+        toolbar_icon_button,
+    },
     WORKFLOW_METRICS,
 };
 use crate::{
@@ -10,7 +13,9 @@ use crate::{
     kit::kit,
     layout::{Layout, dark},
     primitives::TxAction,
+    segmented::{SegmentedActivation, kit_fit},
     tokens,
+    window_control::{CloseKind, close_button},
 };
 use rune::{El, Tx, col, icon, row, text};
 use rune_kit::SplitPane;
@@ -284,4 +289,94 @@ pub fn workflow_shell<S: 'static>(
             })
             .build(&kit(is_dark)),
     )
+}
+
+/// Compact segmented switch toggling collapsed vs expanded loop rendering in the workflow header.
+pub fn workflow_loop_switch<S: 'static>(
+    label: &str,
+    options: [&str; 2],
+    selected: usize,
+    locale: &str,
+    choose: impl Fn(&mut S, usize, &mut Tx) + 'static,
+) -> El {
+    kit_fit(
+        Some("mission-workflow-loop-mode"),
+        label,
+        &options,
+        Some(selected),
+        false,
+        SegmentedActivation::ExplicitCommit,
+        Some(locale),
+        choose,
+    )
+    .shrink()
+}
+
+/// Compact inspector drawer header + padded vertical body for the workflow `SplitPane`.
+#[allow(clippy::too_many_arguments)]
+pub fn workflow_drawer<S: 'static>(
+    title: &str,
+    status: Option<(&str, StatusTone)>,
+    subtitle: Option<&str>,
+    actions: impl IntoIterator<Item = El>,
+    close_label: &str,
+    on_close: impl Fn(&mut S, &mut Tx) + 'static,
+    body: El,
+) -> El {
+    let t = tokens(dark());
+    let title_size = t.number("font-size-base").px();
+    let title_style = rune::TextStyle::new(title_size, t.number("font-weight-semibold").px())
+        .lh(title_size * t.number("line-height-tight").px());
+    let mut heading_row = row()
+        .full_width()
+        .min_w(0.0)
+        .flex_wrap()
+        .center_y()
+        .gap(t.space(Space::Xs).px())
+        .child(
+            text(title)
+                .font(title_style)
+                .color(t.color("text-primary"))
+                .role("heading")
+                .help(title)
+                .truncate()
+                .shrink()
+                .min_w(0.0),
+        );
+    if let Some((status_label, status_tone)) = status {
+        heading_row = heading_row.child(status_badge(status_label, status_tone).shrink());
+    }
+    let mut left = col()
+        .remaining()
+        .min_w(0.0)
+        .separate(Space::Xxs)
+        .child(heading_row);
+    if let Some(sub) = subtitle.filter(|s| !s.is_empty()) {
+        left = left.child(
+            text(sub)
+                .text_role(TextRole::Small)
+                .color(t.color("text-secondary"))
+                .help(sub)
+                .truncate(),
+        );
+    }
+    let header = row()
+        .full_width()
+        .min_w(0.0)
+        .center_y()
+        .px(t.space(Space::Sm).px())
+        .py(t.space(Space::Xs).px())
+        .gap(t.space(Space::Xs).px())
+        .border_sides([0.0, 0.0, 1.0, 0.0], t.color("border-base"))
+        .child(left)
+        .children(actions.into_iter().map(El::shrink))
+        .child(
+            close_button(CloseKind::Window, close_label, on_close)
+                .key("mission-workflow-drawer-close"),
+        );
+    col()
+        .full_width()
+        .min_w(0.0)
+        .child(header)
+        .child(body.full_width().min_w(0.0).pad(Space::Sm))
 }

@@ -6,6 +6,7 @@ use super::{
     overview_view::{reader_task_link, task_display_name, task_status_label_key},
     sections::{body_status_note, json_list_section, local_section, remote_section},
     task_history_reports,
+    task_meta::{render_assignment_disclosure, render_attempt_facts},
     view::Scoped,
 };
 use crate::strings::{locale, role_label, t};
@@ -21,7 +22,7 @@ use rune_theme_codenomad::{
 };
 use std::{borrow::Cow, collections::HashSet};
 
-fn disclosure_trigger<S: 'static>(
+pub(super) fn disclosure_trigger<S: 'static>(
     disc_id: &str,
     label: &str,
     open: bool,
@@ -61,6 +62,9 @@ pub(super) fn task_body<S: 'static>(
         profiles.as_ref(),
         scoped,
     );
+    if let Some(facts) = render_attempt_facts(task, current) {
+        body = body.child(facts);
+    }
     body = render_task_dependencies(body, snapshot, mission_id, task, scoped);
     body = render_task_history(
         body,
@@ -73,6 +77,11 @@ pub(super) fn task_body<S: 'static>(
         profiles.as_ref(),
         scoped,
     );
+    if let Some(assignment) =
+        render_assignment_disclosure(panel, project_id, mission_id, task, scoped)
+    {
+        body = body.child(assignment);
+    }
     body = render_task_brief(body, panel, project_id, mission_id, task, scoped);
     render_task_technical_details(body, panel, project_id, mission_id, task, current, scoped)
 }
@@ -616,6 +625,34 @@ fn render_report<S: 'static>(
             mission_id,
             ContentSelector::report(report.id.clone(), "evidence"),
         ));
+    }
+    if show_raw_artifact {
+        for (field, label_key) in [
+            ("brief", "missions.control.brief"),
+            ("assignment", "missions.playbook.assignment"),
+        ] {
+            if report.body(field).is_some_and(|b| b.characters > 0) {
+                let disc_id = format!("{prefix}-{field}");
+                let open = panel.reader.is_disclosure_open(&disc_id);
+                let mut block = col()
+                    .full_width()
+                    .separate(Space::Xs)
+                    .child(disclosure_trigger(&disc_id, t(label_key), open, scoped));
+                if open {
+                    block = block.child(remote_section(
+                        panel,
+                        scoped,
+                        &disc_id,
+                        label_key,
+                        project_id,
+                        mission_id,
+                        ContentSelector::report(report.id.clone(), field),
+                        false,
+                    ));
+                }
+                body = body.child(block);
+            }
+        }
     }
     if report.body("artifact").is_some_and(|b| b.characters > 0) {
         let selector = ContentSelector::report(report.id.clone(), "artifact");

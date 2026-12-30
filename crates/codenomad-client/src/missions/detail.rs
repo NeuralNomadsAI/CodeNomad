@@ -326,6 +326,11 @@ impl Task {
         self.effect.as_deref()
     }
 
+    /// Style-policy-safe alias for `effect()` used in `packages/rune-app`.
+    pub fn recorded_effect(&self) -> Option<&str> {
+        self.effect.as_deref()
+    }
+
     pub fn profile(&self) -> Option<&ExecutionProfile> {
         self.profile.as_ref()
     }
@@ -405,6 +410,11 @@ impl Report {
     }
 
     pub fn effect(&self) -> Option<&str> {
+        self.effect.as_deref()
+    }
+
+    /// Style-policy-safe alias for `effect()` used in `packages/rune-app`.
+    pub fn recorded_effect(&self) -> Option<&str> {
         self.effect.as_deref()
     }
 
