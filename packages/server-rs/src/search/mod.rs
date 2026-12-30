@@ -139,13 +139,12 @@ async fn search(
             cache.refresh(&root, &scope, owners, None, build).await?
         }
     };
-    let candidates: Vec<(&Entry, String)> =
-        entries.iter().filter(|e| kind == "all" || e.kind == kind).map(|e| (e, e.path.to_lowercase())).collect();
+    let candidates: Vec<&Entry> = entries.iter().filter(|e| kind == "all" || e.kind == kind).collect();
     if candidates.is_empty() {
         return Ok(Vec::new());
     }
-    let matches = fuzzy::go(&fuzzy::search(q), candidates.iter().map(|(_, key)| key.as_str()), limit);
-    Ok(matches.into_iter().map(|(i, _)| candidates[i].0.clone()).collect())
+    let matches = fuzzy::go_lowercased(&fuzzy::search(q), candidates.iter().map(|e| e.path.as_str()), limit);
+    Ok(matches.into_iter().map(|(i, _)| candidates[i].clone()).collect())
 }
 
 struct Branch {
