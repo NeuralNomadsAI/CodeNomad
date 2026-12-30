@@ -6,7 +6,6 @@ use crate::{backend::Backend, platform};
 use codenomad_client::{
     TryRecvError, bounded,
     settings::{
-        info::metadata,
         remote::{self, DirectSetting},
         server_admin,
     },
@@ -16,29 +15,23 @@ use rune::{TextEdit, Waker};
 /// Restarts the server and waits for the new one: the old one answers until its work is done.
 async fn restart(backend: &Backend) -> Result<(), ErrorText> {
     const FAILED: ErrorText = ErrorText::Key("settings.info.actions.failed");
-    let before = metadata(backend).await.map_err(|_| FAILED)?["startId"].clone();
-    server_admin::restart(backend)
+    let before = server_admin::restart_with_start_id(backend, true)
         .await
         .map_err(|error| match error {
             server_admin::Error::Server(message) => ErrorText::Raw(message),
             _ => FAILED,
         })?;
-    let mut lost = false;
-    let since = codenomad_client::runtime::Instant::now();
-    while since.elapsed() < std::time::Duration::from_secs(120) {
-        platform::sleep(std::time::Duration::from_secs(2)).await;
-        match metadata(backend).await {
-            // A server that reports no `startId` is new once its address went silent.
-            Ok(meta) if meta["startId"] != before || (lost && before.is_null()) => return Ok(()),
-            answer => lost = answer.is_err(),
-        }
-    }
-    // Silent for good is also what a new HTTPS port does to a client of the old one.
-    Err(if lost {
-        ErrorText::Key("remoteBrowse.unreachable")
-    } else {
-        FAILED
-    })
+    server_admin::wait_for_restart(backend, &before)
+        .await
+        .map(|_| ())
+        .map_err(|lost| {
+            // Silent for good is also what a new HTTPS port does to a client of the old one.
+            if lost {
+                ErrorText::Key("remoteBrowse.unreachable")
+            } else {
+                FAILED
+            }
+        })
 }
 
 impl DirectAccess {
