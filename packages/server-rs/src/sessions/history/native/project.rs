@@ -156,7 +156,7 @@ pub(super) fn read_outline_held(
     let mut combined_parts: Vec<RawPart> = Vec::with_capacity(32);
     let mut inline_parts: Vec<RawPart> = Vec::with_capacity(32);
     let mut kinds_buf = String::with_capacity(64);
-    let mut tool_names_by_idx: Vec<(usize, Option<String>)> = Vec::with_capacity(16);
+    let mut tool_names_by_idx: Vec<(usize, usize)> = Vec::with_capacity(16);
 
     'page: loop {
         if cancelled() {
@@ -298,7 +298,7 @@ fn oversized_entry(
     kind: String,
     mode: super::layout::LayoutMode,
     kinds_buf: &mut String,
-    tool_names_by_idx: &mut Vec<(usize, Option<String>)>,
+    tool_names_by_idx: &mut Vec<(usize, usize)>,
 ) -> RowProjection {
     let notice = [RawPart::Text { non_blank: true, ordinary: true }];
     RowProjection::Entry(build_assistant_entry(id, seq, kind, false, mode, &notice, kinds_buf, tool_names_by_idx))
@@ -314,7 +314,7 @@ fn project_row(
     combined_parts: &mut Vec<RawPart>,
     inline_parts: &mut Vec<RawPart>,
     kinds_buf: &mut String,
-    tool_names_by_idx: &mut Vec<(usize, Option<String>)>,
+    tool_names_by_idx: &mut Vec<(usize, usize)>,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<RowProjection, ReadError> {
     if !split {
