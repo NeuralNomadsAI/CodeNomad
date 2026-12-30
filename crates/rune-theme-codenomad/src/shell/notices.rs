@@ -543,8 +543,8 @@ mod tests {
                     "Notifications",
                     [card],
                     640.0,
-                    |_, _, _| {},
-                    |_, _, _| {},
+                    |_: &mut App, _, _| {},
+                    |_: &mut App, _, _| {},
                 ));
             }
             layout::with_overlays(col().w_full().h_full(), overlays)
