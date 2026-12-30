@@ -60,7 +60,7 @@ En una aplicación de CodeNomad, abre el formulario de conexión del servidor y 
 
 - El control remoto sigue activo, y vuelve a arrancar con CodeNomad, hasta que elijas **Detener control remoto**.
 - Cerrar un navegador remoto no cambia nada. Cerrar la ventana de escritorio mantiene el acceso.
-- [Salir por completo](desktop.md#windows-tabs) o detener el servidor deja el control remoto sin conexión hasta el próximo inicio.
+- [Detener el servidor](desktop.md#windows-tabs) deja el control remoto sin conexión hasta el próximo inicio.
 - Para usarlo sin la aplicación de escritorio, usa un [servidor independiente](server.md).
 
 ## Qué está disponible y qué no {#remote-surface}
@@ -73,7 +73,7 @@ Un dispositivo emparejado tiene los mismos derechos que la aplicación en tu equ
 | [Vistas previas web](browser-sidecars.md#session-browser) | Mientras **Vistas previas web** esté activado |
 | [Voz en vivo](voice.md#conversation) | Sí |
 | [Servidores guardados](remote-access.md#saved-servers) | Sí, cuando el anfitrión lo permite |
-| **Reiniciar servidor** y **Detener servidor** en **Configuración → Info** | Sí. Desconectan todos los dispositivos. Tras detenerlo, vuelve a iniciar CodeNomad en su equipo. |
+| **Reiniciar servidor** y **Detener servidor** en **Configuración → Info → Solución de problemas** | Sí. Desconectan todos los dispositivos. Tras detenerlo, vuelve a iniciar CodeNomad en su equipo. |
 | Páginas de [SideCar](browser-sidecars.md#register-sidecar) | No a través del control remoto. Un navegador emparejado por HTTPS directo sí puede, con **Abrir SideCars por HTTPS**. |
 | Control remoto, enlaces de emparejamiento, revocar dispositivos, cambiar la contraseña | Sí. Detener el control remoto a través de su propio túnel, o revocar este dispositivo, termina su acceso. |
 
@@ -104,7 +104,7 @@ El control remoto usa [OpenTunnel](https://github.com/anomalyco/opentunnel) con 
 
 ## Política de administrador {#administrator-policy}
 
-Para prohibir el control remoto en un equipo, define `CODENOMAD_REMOTE_CONTROL=disabled` para todo el equipo, [sal por completo](desktop.md#windows-tabs) y reinicia. Esto también bloquea el emparejamiento y los dispositivos emparejados por HTTPS directo. La configuración muestra **Desactivado por el administrador**, y aún puedes revocar dispositivos.
+Para prohibir el control remoto en un equipo, define `CODENOMAD_REMOTE_CONTROL=disabled` para todo el equipo, y reinicia CodeNomad (en el escritorio, elige **Configuración → Info → Solución de problemas → Detener servidor**, sal y vuelve a abrir). Esto también bloquea el emparejamiento y los dispositivos emparejados por HTTPS directo. La configuración muestra **Desactivado por el administrador**, y aún puedes revocar dispositivos.
 
 Un valor sin definir o vacío no hace nada. Cualquier valor distinto de `disabled` (no se distinguen mayúsculas ni espacios alrededor) impide que el servidor arranque.
 

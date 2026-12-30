@@ -57,7 +57,8 @@ For a different result, check the launch inputs in order:
    and no host override. `CODENOMAD_LOCKED_HOST` takes precedence over
    `--host` and `CLI_HOST`. An invalid saved port leaves the default at 9898.
    The server reads them only at startup, and closing the windows leaves it
-   running: apply a change with **File → Quit Completely**, then reopen.
+   running: **Restart server**, offered under the
+   changed setting, applies it.
 3. Explicit `--https-port` or `CLI_HTTPS_PORT` overrides the HTTPS preference.
    [Startup](../packages/server-rs/src/main.rs) binds a fixed nonzero HTTPS
    port first. Otherwise it binds HTTP first.

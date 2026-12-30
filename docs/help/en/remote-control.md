@@ -60,7 +60,7 @@ In a CodeNomad app, open the server's connection form and paste the link in **Ne
 
 - Remote Control stays on, and starts again with CodeNomad, until you choose **Stop Remote Control**.
 - Closing a remote browser changes nothing. Closing the desktop window keeps access.
-- [Quitting completely](desktop.md#windows-tabs) or stopping the server takes it offline until the next launch.
+- [Stopping the server](desktop.md#windows-tabs) takes it offline until the next launch.
 - To run it without the desktop app, use a [standalone server](server.md).
 
 ## Available and unavailable surfaces {#remote-surface}
@@ -73,7 +73,7 @@ A paired device has the same rights as the app on your computer: it can send pro
 | [Web previews](browser-sidecars.md#session-browser) | While **Web previews** is on |
 | [Live voice](voice.md#conversation) | Yes |
 | [Saved servers](remote-access.md#saved-servers) | Yes, when the host allows it |
-| **Restart server** and **Stop server** in **Settings → Info** | Yes. They disconnect every device. After a stop, start CodeNomad again on its computer. |
+| **Restart server** and **Stop server** in **Settings → Info → Troubleshooting** | Yes. They disconnect every device. After a stop, start CodeNomad again on its computer. |
 | [SideCar](browser-sidecars.md#register-sidecar) pages | Not through Remote Control. A browser paired over direct HTTPS can, with **Open SideCars over HTTPS**. |
 | Remote Control, pairing links, revoking devices, password change | Yes. Stopping Remote Control through its own tunnel, or revoking this device, ends its access. |
 
@@ -104,7 +104,7 @@ Remote Control uses [OpenTunnel](https://github.com/anomalyco/opentunnel) with a
 
 ## Administrator policy {#administrator-policy}
 
-To forbid Remote Control on a computer, set `CODENOMAD_REMOTE_CONTROL=disabled` for the whole machine, then [quit completely](desktop.md#windows-tabs) and restart. This also blocks pairing and paired devices over direct HTTPS. Settings shows **Disabled by administrator**, and you can still revoke devices.
+To forbid Remote Control on a computer, set `CODENOMAD_REMOTE_CONTROL=disabled` for the whole machine, then restart CodeNomad (on desktop, choose **Settings → Info → Troubleshooting → Stop server**, quit, then reopen). This also blocks pairing and paired devices over direct HTTPS. Settings shows **Disabled by administrator**, and you can still revoke devices.
 
 An unset or empty value does nothing. Any other value than `disabled` (case and surrounding spaces are ignored) stops the server from starting.
 

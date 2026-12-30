@@ -8,15 +8,15 @@ Doğrudan bağlanan cihaz HTTPS kullanır ve eşleştirilmiş olmalıdır. Sunuc
 
 1. CodeNomad'ı çalıştıran bilgisayarda **Ayarlar → Uzak Erişim** bölümünü açın ve **Doğrudan erişim (yerel ağ, gelişmiş)** kısmını genişletin.
 2. **Dinleme modu** altında **Diğer IP'lerden bağlantılara izin ver** seçeneğini açın ve **Onayla** seçeneğini seçin.
-3. **Dosya → Tamamen çık** seçeneğini seçin ve CodeNomad'ı yeniden açın.
+3. Hemen altındaki **Sunucuyu yeniden başlat** seçeneğini seçin.
 4. **Erişilebilir adresler** listesinden biriyle [cihazınızı eşleştirin](remote-control.md#direct-https).
 
 Eşleştirilmiş bir tarayıcı aynı HTTPS adresini açarak yeniden bağlanır. **QR göster** o adresi, eşleştirme kodu olmadan gösterir.
 
 ### Ayrıntılar ve sınırlar {#direct-access-details}
 
-- Durdurmak için anahtarı kapatın, tamamen çıkın ve yeniden açın: o zamana kadar sunucu dinlemeye devam eder. Ters proxy kullanıyorsanız yönlendirmesini de kaldırın.
-- HTTPS portunu değiştirmek için **Port** alanına girin (1024–65535, 9898 için boş bırakın), **Kaydet** seçeneğini seçin, tamamen çıkıp yeniden açın. Doğrudan HTTPS ile eşleştirilmiş cihazlar yeniden eşleştirilmelidir.
+- Durdurmak için anahtarı kapatın ve **Sunucuyu yeniden başlat** seçeneğini seçin: o zamana kadar sunucu dinlemeye devam eder. Ters proxy kullanıyorsanız yönlendirmesini de kaldırın.
+- HTTPS portunu değiştirmek için **Port** alanına girin (1024–65535, 9898 için boş bırakın), önce **Kaydet**, sonra **Sunucuyu yeniden başlat** seçeneğini seçin. Doğrudan HTTPS ile eşleştirilmiş cihazlar yeniden eşleştirilmelidir.
 - Port açılışta meşgulse CodeNomad boş bir port kullanır ve **Erişilebilir adresler** listesinde gösterir.
 - CodeNomad güvenlik duvarınızı, port yönlendirmeyi, DNS'i veya VPN'i ayarlamaz. Porta yalnızca istediğiniz cihazların ulaşmasına izin verin.
 
@@ -49,7 +49,7 @@ Portlar için [Adresler ve portlar](server.md#addresses) bölümüne bakın.
 
 ## Yönetici ilkesi {#administrator-policy}
 
-Dinleme adresini sabitlemek için tüm makinede `CODENOMAD_LOCKED_HOST` ayarlayın ve CodeNomad'ı yeniden başlatın (masaüstünde önce **Dosya → Tamamen çık**). Bu, `--host`, `CLI_HOST` ve **Diğer IP'lerden bağlantılara izin ver** ayarlarını geçersiz kılar. Bir intranet adresi veya yalnızca bu bilgisayara izin vermek için `127.0.0.1` kullanın.
+Dinleme adresini sabitlemek için tüm makinede `CODENOMAD_LOCKED_HOST` ayarlayın ve CodeNomad'ı yeniden başlatın (masaüstünde **Ayarlar → Bilgi → Sorun giderme → Sunucuyu durdur** seçeneğini seçin, çıkın, sonra yeniden açın). Bu, `--host`, `CLI_HOST` ve **Diğer IP'lerden bağlantılara izin ver** ayarlarını geçersiz kılar. Bir intranet adresi veya yalnızca bu bilgisayara izin vermek için `127.0.0.1` kullanın.
 
 Uzaktan Kontrol'ü ve eşleştirmeyi yasaklamak için [Uzaktan Kontrol ilkesi](remote-control.md#administrator-policy) bölümüne bakın.
 

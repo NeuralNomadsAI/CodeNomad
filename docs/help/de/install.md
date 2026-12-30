@@ -51,7 +51,7 @@ Lässt sich ein Ordner nicht öffnen, weil OpenCode zu alt ist, wählen Sie **Op
 
 Um Git unter Windows zu installieren, verwenden Sie [Git for Windows](https://gitforwindows.org/) und erlauben Sie, dass Git auch von der Befehlszeile und von anderer Software aus genutzt werden kann. Eine nur innerhalb von WSL installierte Kopie zählt nicht. Unter macOS und Linux folgen Sie der [Anleitung von Git](https://git-scm.com/downloads).
 
-Wählen Sie nach der Installation von Git oder nach einer Änderung von `PATH` **Datei → Vollständig beenden** und öffnen Sie CodeNomad erneut. Das Fenster zu schließen reicht nicht.
+Wählen Sie unter Windows nach der Installation von Git oder nach einer Änderung von `PATH` **Einstellungen → Info → Fehlerbehebung → Server neu starten**. Unter macOS und Linux braucht ein Git in einem Ordner, der bereits in `PATH` steht, keinen Neustart; nach einer Änderung von `PATH` wählen Sie dort **Server stoppen**, melden sich vom Computer ab, wieder an und öffnen CodeNomad.
 
 Um CodeNomad selbst zu kompilieren, siehe [Aus dem Quellcode bauen](support.md#build-from-source).
 

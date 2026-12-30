@@ -26,7 +26,7 @@ Windows'ta CodeNomad, WSL'de kurulu bir OpenCode'u çalıştıramaz: [CodeNomad'
 
 ## Git eksik {#git-and-workspaces}
 
-**Git, CodeNomad için kullanılamıyor.** Klasörlerinizin bulunduğu bilgisayara [Git'i kurun](install.md#requirements), sonra **Dosya → Tamamen çık** seçeneğini seçip CodeNomad'ı yeniden açın. Yalnızca WSL'de kurulu Git, Windows için sayılmaz.
+**Git, CodeNomad için kullanılamıyor.** Klasörlerinizin bulunduğu bilgisayara [Git'i kurun](install.md#requirements). Windows'ta ardından **Ayarlar → Bilgi → Sorun giderme → Sunucuyu yeniden başlat** seçeneğini seçin. Yalnızca WSL'de kurulu Git, Windows için sayılmaz.
 
 **Bu klasör bir Git deposu değil.** Worktree, değişiklik ve commit istiyorsanız [**Git'i başlat**](files.md#initialize-git) seçeneğini seçin. Konuşmalar onsuz çalışır.
 
@@ -37,7 +37,7 @@ Bir worktree açılamıyorsa klasörünü doğrudan açın. Bunu düzeltmek içi
 | Gördüğünüz | Yapmanız gereken |
 | --- | --- |
 | **Bağlantı başarısız · Adresi ve parolayı kontrol edin** | Sunucunun adresini, parolasını ve çalışıp çalışmadığını kontrol edin. |
-| **Bu bilgisayardaki sunucuya bağlanılamıyor · Dosya → Tamamen çık seçeneğini kullanın, sonra CodeNomad'ı yeniden açın** | Mesajda söyleneni yapın. Sonraki açılış bir dakikayı bulabilir. Mesaj yine görünürse bilgisayarı yeniden başlatın. |
+| **Bu bilgisayardaki sunucuya bağlanılamıyor** | **Yeniden dene** seçeneğini seçin. Sonraki açılış bir dakikayı bulabilir. Mesaj yine görünürse bilgisayarı yeniden başlatın. |
 | **CodeNomad’a yeniden giriş yapın** | Kullanıcı adını ve parolayı girin, sonra **Giriş yap**. Taslaklarınızı korumak için sayfayı açık bırakın. |
 | **Bu cihazı yeniden eşleştirin** | [Eşleştirme](#pairing) bölümüne bakın. |
 | **Örnek Bağlantısı Kesildi** | **Sekmeyi Kapat** seçeneğini seçin, sunucuyu kontrol edin, sonra klasörü yeniden açın. |

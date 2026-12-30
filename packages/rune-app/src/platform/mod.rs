@@ -251,10 +251,6 @@ pub fn finish() {
         boot::finish();
     }
 }
-#[cfg(not(any(target_arch = "wasm32", mobile)))]
-pub(crate) fn request_daemon_shutdown_on_exit(session_cookie: Option<String>) {
-    boot::request_daemon_shutdown_on_exit(session_cookie);
-}
 pub fn release_records_on_exit(
     records: Vec<(crate::backend::Backend, String)>,
     openings: opening::Openings,
@@ -281,15 +277,16 @@ pub fn release_records_on_exit(
 }
 pub fn start_local(
     wake: rune::Waker,
+    retry: bool,
 ) -> Option<codenomad_client::Receiver<crate::history::Result<(crate::backend::Backend, LocalHost)>>>
 {
     #[cfg(not(target_arch = "wasm32"))]
     {
-        boot::start(wake)
+        boot::start(wake, retry)
     }
     #[cfg(target_arch = "wasm32")]
     {
-        let _ = wake;
+        let _ = (wake, retry);
         None
     }
 }

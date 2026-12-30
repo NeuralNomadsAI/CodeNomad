@@ -53,7 +53,7 @@ Für das Mikrofon und andere Funktionen braucht ein Browser vertrauenswürdiges 
 | Diktat | Anbieter oder **System** | Anbieter | Anbieter oder **System**, über HTTPS |
 | Benachrichtigungen | Nur in der App | In der App | Meldungen auf dem Smartphone möglich |
 
-- Offline funktioniert nichts: Halten Sie den Computer [wach](settings.md#keep-computer-awake) und CodeNomad am Laufen. Sie können sein Fenster schließen. [Vollständiges Beenden](desktop.md#windows-tabs) kappt den Zugriff.
+- Offline funktioniert nichts: Halten Sie den Computer [wach](settings.md#keep-computer-awake) und CodeNomad am Laufen. Sie können sein Fenster schließen. [Das Stoppen des Servers](desktop.md#windows-tabs) kappt den Zugriff.
 - Angehängte Dateien kommen vom Smartphone. Projektdateien werden auf dem Computer gelesen.
 - Ist **Vorherigen Zustand wiederherstellen** aktiviert, lädt derselbe Browser-Tab beim Neuladen Ihre Projekte, Entwürfe und Lesepositionen. Ein neuer Tab beginnt leer.
 - Prüfen Sie nach einem Verbindungsabbruch, ob eine Aktion ausgeführt wurde, bevor Sie sie wiederholen.

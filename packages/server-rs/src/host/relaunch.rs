@@ -171,6 +171,14 @@ pub fn begin_startup(args: &[String]) -> StartupWait {
     let supervised = serve && env::var_os(SUPERVISED_LAUNCHER_ENV).as_deref() == Some(OsStr::new("1"));
     #[cfg(windows)]
     let wait_token = if serve { parse_wait_token(env::var_os(RELAUNCH_WAIT_PID_ENV).as_deref()) } else { None };
+    #[cfg(windows)]
+    if (supervised || wait_token.is_some())
+        && !crate::bench::isolated_opencode()
+        && let Some(path) = current_path()
+    {
+        // SAFETY: as for `remove_var` below, no other thread runs yet.
+        unsafe { env::set_var("PATH", path) };
+    }
     let _ = STARTUP.get_or_init(StartupSnapshot::capture);
     let _ = SUPERVISED_LAUNCHER.set(supervised);
     let internal_keys: Vec<OsString> = env::vars_os().map(|(k, _)| k).filter(|k| is_internal_relaunch_env(k)).collect();
@@ -183,6 +191,57 @@ pub fn begin_startup(args: &[String]) -> StartupWait {
         return wait_for_predecessor(pid, created, PREDECESSOR_WAIT_TIMEOUT);
     }
     StartupWait::None
+}
+
+/// The machine and user `PATH` as they are now, for a restarted server: it inherits the `PATH` of
+/// its first start, which lacks what was installed since.
+#[cfg(windows)]
+fn current_path() -> Option<OsString> {
+    use std::os::windows::ffi::OsStringExt;
+    use windows_sys::{
+        Win32::{
+            Foundation::ERROR_SUCCESS,
+            System::Registry::{HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RegGetValueW},
+        },
+        core::{PCWSTR, w},
+    };
+    fn read(root: HKEY, key: PCWSTR) -> OsString {
+        // The longest value an environment variable can have.
+        let mut data = vec![0u16; 32768];
+        let mut size = (data.len() * 2) as u32;
+        // SAFETY: both names are static UTF-16 literals and `size` is the writable byte count.
+        // `REG_EXPAND_SZ` values come back expanded.
+        let result = unsafe {
+            RegGetValueW(
+                root,
+                key,
+                w!("Path"),
+                RRF_RT_REG_SZ,
+                std::ptr::null_mut(),
+                data.as_mut_ptr().cast(),
+                &mut size,
+            )
+        };
+        let end = data.iter().position(|&unit| unit == 0).unwrap_or(0);
+        if result == ERROR_SUCCESS { OsString::from_wide(&data[..end]) } else { OsString::new() }
+    }
+    merged_path(&[
+        read(HKEY_LOCAL_MACHINE, w!(r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment")),
+        read(HKEY_CURRENT_USER, w!("Environment")),
+        env::var_os("PATH").unwrap_or_default(),
+    ])
+}
+
+/// Every folder of `paths` once, in order. None past what Windows accepts in a variable.
+#[cfg(windows)]
+fn merged_path(paths: &[OsString]) -> Option<OsString> {
+    use std::os::windows::ffi::OsStrExt;
+    let mut seen = std::collections::HashSet::new();
+    let folders = paths.iter().flat_map(|path| env::split_paths(path)).filter(|folder| {
+        let name = folder.to_string_lossy().trim_end_matches(['\\', '/']).to_lowercase();
+        !name.is_empty() && seen.insert(name)
+    });
+    env::join_paths(folders).ok().filter(|path| path.encode_wide().count() < 32_767)
 }
 
 pub(crate) fn startup_exe() -> Option<&'static Path> {
@@ -228,7 +287,8 @@ pub fn release_desktop_handles(
 
 /// Applies remembered HTTP and HTTPS ports from a previous run only when the newly resolved
 /// requested port matches the previous start's request, preserving fallback behavior whenever a
-/// port was ephemeral or already allowed fallback. Re-applies `yield_http_port` so a remembered
+/// port was ephemeral or already allowed fallback. An HTTPS port that was busy is taken again once
+/// free, which is what restarting after saving it is for. Re-applies `yield_http_port` so a remembered
 /// HTTP port cannot shadow a newly chosen HTTPS port. Returns true when a remembered HTTPS port
 /// was applied.
 pub fn apply_remembered_ports(http: &mut Bind, https: &mut Option<TlsSettings>, remembered: RememberedPorts) -> bool {
@@ -252,13 +312,17 @@ pub fn apply_remembered_ports(http: &mut Bind, https: &mut Option<TlsSettings>, 
             tls.bind.port = prev.bound;
             tls.bind.fallback = true;
             https_applied = true;
-        } else if tls.bind.fallback {
+        } else if tls.bind.fallback && (prev.bound == prev.requested || !free(&tls.bind)) {
             tls.bind.port = prev.bound;
             https_applied = true;
         }
     }
     super::listen_config::yield_http_port(http, https.as_ref());
     https_applied
+}
+
+fn free(bind: &Bind) -> bool {
+    std::net::TcpListener::bind((bind.ip, bind.port)).is_ok()
 }
 
 /// Whether a restart may be accepted now: its mode, plus an executable still on disk.

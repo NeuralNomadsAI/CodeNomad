@@ -32,6 +32,7 @@ pub(super) struct DirectAccess {
     meta_flight: Option<(u64, FlightStamp, Sender<()>, Receiver<MetaReply>)>,
     mode_flight: Option<(FlightStamp, Receiver<ModeReply>)>,
     password_flight: Option<(FlightStamp, Receiver<PasswordReply>)>,
+    restart_flight: Option<Receiver<Result<(), ErrorText>>>,
     #[cfg(any(mobile, test))]
     unconfirmed: bool,
     /// As in `Remote`: writes on servers this card has left.
@@ -152,6 +153,7 @@ impl DirectAccess {
     fn mutating(&self, prefs: &Preferences) -> bool {
         self.mode_flight.is_some()
             || self.password_flight.is_some()
+            || self.restart_flight.is_some()
             || prefs.direct_access_locked(self.owner.as_deref())
     }
 

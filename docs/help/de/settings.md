@@ -25,7 +25,7 @@ Die meisten Änderungen gelten sofort. Eigene Farben, Schriftarten, Sprachanbiet
 | **SideCars** | Eigene Webwerkzeuge, in einem Tab geöffnet | [SideCars](browser-sidecars.md#register-sidecar) |
 | **Konfigurationsdateien** | Die globalen Konfigurationsdateien von OpenCode | [Konfigurationsdateien](opencode.md#configuration-files) |
 | **Erweitert** | Seltener gebrauchte Schalter und Umgebungsvariablen | [Erweitert](#advanced) |
-| **Info** | Version, Updates, Diagnose und Unterstützung | [Updates](updates.md), [Fehler melden](support.md#report-a-bug) |
+| **Info** | Version, Updates, Diagnose, Neustart des Servers und Unterstützung | [Updates](updates.md), [Fehler melden](support.md#report-a-bug) |
 
 ### Details und Grenzen {#settings-scope}
 
@@ -47,7 +47,7 @@ Die Web-App folgt der Sprache des Browsers, bis Sie eine wählen. Hängen Sie `?
 
 **Allgemein → Computer wach halten, solange CodeNomad läuft** gibt es in der Desktop-App und ist standardmäßig aus.
 
-- Ein: Der Computer geht nicht in den Ruhezustand, solange sein CodeNomad-Server läuft, auch wenn alle Fenster geschlossen sind, bis Sie CodeNomad vollständig beenden.
+- Ein: Der Computer geht nicht in den Ruhezustand, solange sein CodeNomad-Server läuft, auch wenn alle Fenster geschlossen sind.
 - Aus: Er bleibt nur wach, während eine Unterhaltung, eine Mission oder eine Hintergrund-Shell arbeitet.
 
 Der Bildschirm kann trotzdem ausgehen.

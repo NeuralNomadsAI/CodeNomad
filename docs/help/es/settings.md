@@ -25,7 +25,7 @@ La mayoría de los cambios se aplican al momento. Los colores personalizados, la
 | **SideCars** | Tus propias herramientas web, abiertas en una pestaña | [SideCars](browser-sidecars.md#register-sidecar) |
 | **Archivos de configuración** | Archivos de configuración globales de OpenCode | [Archivos de configuración](opencode.md#configuration-files) |
 | **Avanzado** | Opciones menos habituales y variables de entorno | [Avanzado](#advanced) |
-| **Info** | Versión, actualizaciones, diagnósticos y soporte | [Actualizaciones](updates.md), [informar de un error](support.md#report-a-bug) |
+| **Info** | Versión, actualizaciones, diagnósticos, reinicio del servidor y soporte | [Actualizaciones](updates.md), [informar de un error](support.md#report-a-bug) |
 
 ### Detalles y límites {#settings-scope}
 
@@ -47,7 +47,7 @@ La aplicación web sigue el idioma del navegador hasta que elijas uno. Añadir `
 
 **General → Mantener el equipo activo mientras CodeNomad esté en ejecución** está en la aplicación de escritorio y desactivado de forma predeterminada.
 
-- Activado: el equipo no se suspende mientras su servidor CodeNomad está en marcha, incluso con todas las ventanas cerradas, hasta que salgas por completo.
+- Activado: el equipo no se suspende mientras su servidor CodeNomad está en marcha, incluso con todas las ventanas cerradas.
 - Desactivado: se mantiene activo solo mientras trabaja una conversación, una Misión o un shell en segundo plano.
 
 La pantalla puede apagarse igualmente.

@@ -25,7 +25,7 @@ La plupart des changements s’appliquent aussitôt. Les couleurs personnalisée
 | **SideCars** | Vos propres outils web, ouverts dans un onglet | [SideCars](browser-sidecars.md#register-sidecar) |
 | **Fichiers de configuration** | Les fichiers de configuration globaux d’OpenCode | [Fichiers de configuration](opencode.md#configuration-files) |
 | **Avancé** | Options moins courantes et variables d’environnement | [Avancé](#advanced) |
-| **Info** | Version, mises à jour, diagnostics et support | [Mises à jour](updates.md), [signaler un bug](support.md#report-a-bug) |
+| **Info** | Version, mises à jour, diagnostics, redémarrage du serveur et support | [Mises à jour](updates.md), [signaler un bug](support.md#report-a-bug) |
 
 ### Détails et limites {#settings-scope}
 
@@ -47,7 +47,7 @@ L’application web suit la langue du navigateur tant que vous n’en choisissez
 
 **Général → Garder l’ordinateur éveillé tant que CodeNomad tourne** existe dans l’application de bureau et est désactivé par défaut.
 
-- Activé : l’ordinateur ne se met pas en veille tant que son serveur CodeNomad tourne, même toutes fenêtres fermées, jusqu’à ce que vous quittiez complètement.
+- Activé : l’ordinateur ne se met pas en veille tant que son serveur CodeNomad tourne, même toutes fenêtres fermées.
 - Désactivé : il ne reste éveillé que pendant qu’une conversation, une Mission ou un shell en arrière-plan travaille.
 
 L’écran peut quand même s’éteindre.

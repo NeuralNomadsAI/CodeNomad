@@ -51,7 +51,7 @@ chmod +x CodeNomad-linux-x64-<version>.AppImage
 
 להתקנת Git ב־Windows, השתמשו ב־[Git for Windows](https://gitforwindows.org/) ואפשרו להשתמש בו משורת הפקודה ומתוכנות אחרות. עותק שמותקן רק בתוך WSL לא נחשב. ב־macOS וב־Linux, פעלו לפי [ההוראות של Git](https://git-scm.com/downloads).
 
-אחרי התקנת Git או שינוי `PATH`, בחרו **קובץ** ← **יציאה מלאה** ופתחו שוב את CodeNomad. סגירת החלון לא מספיקה.
+ב־Windows, אחרי התקנת Git או שינוי `PATH`, בחרו **הגדרות** ← **מידע** ← **פתרון בעיות** ← **הפעל שרת מחדש**. ב־macOS וב־Linux, ‏Git שהותקן בתיקייה שכבר נמצאת ב־`PATH` לא דורש הפעלה מחדש; אחרי שינוי `PATH`, בחרו שם **עצור שרת**, צאו מהחשבון במחשב, היכנסו שוב ופתחו את CodeNomad.
 
 כדי לקמפל את CodeNomad בעצמכם, ראו [בנייה מקוד מקור](support.md#build-from-source).
 

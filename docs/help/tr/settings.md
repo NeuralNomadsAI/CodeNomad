@@ -25,7 +25,7 @@ Değişikliklerin çoğu hemen uygulanır. Özel renkler, yazı tipleri, ses sa�
 | **SideCars** | Sekmede açılan kendi web araçlarınız | [SideCars](browser-sidecars.md#register-sidecar) |
 | **Yapılandırma Dosyaları** | OpenCode'un genel yapılandırma dosyaları | [Yapılandırma dosyaları](opencode.md#configuration-files) |
 | **Gelişmiş** | Daha az kullanılan seçenekler ve ortam değişkenleri | [Gelişmiş](#advanced) |
-| **Bilgi** | Sürüm, güncellemeler, tanılama ve destek | [Güncellemeler](updates.md), [hata bildirme](support.md#report-a-bug) |
+| **Bilgi** | Sürüm, güncellemeler, tanılama, sunucuyu yeniden başlatma ve destek | [Güncellemeler](updates.md), [hata bildirme](support.md#report-a-bug) |
 
 ### Ayrıntılar ve sınırlar {#settings-scope}
 
@@ -47,7 +47,7 @@ Web uygulaması, siz bir dil seçene kadar tarayıcının dilini izler. Adresine
 
 **Genel → CodeNomad çalışırken bilgisayarı uyanık tut** masaüstü uygulamasında bulunur ve varsayılan olarak kapalıdır.
 
-- Açık: tüm pencereler kapalı olsa bile, siz tamamen çıkana kadar CodeNomad sunucusu çalışırken bilgisayar uykuya geçmez.
+- Açık: tüm pencereler kapalı olsa bile, CodeNomad sunucusu çalışırken bilgisayar uykuya geçmez.
 - Kapalı: yalnızca bir konuşma, Görev veya arka plan kabuğu çalışırken uyanık kalır.
 
 Ekran yine de kapanabilir.

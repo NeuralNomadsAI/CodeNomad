@@ -60,7 +60,7 @@ CodeNomad uygulamasında sunucunun bağlantı formunu açın ve bağlantıyı **
 
 - Uzaktan Kontrol, siz **Uzaktan Kontrolü durdur** seçene kadar açık kalır ve CodeNomad ile yeniden başlar.
 - Uzak bir tarayıcıyı kapatmak hiçbir şeyi değiştirmez. Masaüstü penceresini kapatmak erişimi korur.
-- [Tamamen çıkmak](desktop.md#windows-tabs) veya sunucuyu durdurmak, bir sonraki açılışa kadar erişimi çevrimdışı bırakır.
+- [Sunucuyu durdurmak](desktop.md#windows-tabs) bir sonraki açılışa kadar erişimi çevrimdışı bırakır.
 - Masaüstü uygulaması olmadan çalıştırmak için [bağımsız sunucu](server.md) kullanın.
 
 ## Kullanılabilen ve kullanılamayan yüzeyler {#remote-surface}
@@ -73,7 +73,7 @@ Eşleştirilmiş bir cihaz, bilgisayarınızdaki uygulamayla aynı haklara sahip
 | [Web önizlemeleri](browser-sidecars.md#session-browser) | **Web önizlemeleri** açıkken |
 | [Canlı ses](voice.md#conversation) | Var |
 | [Kayıtlı sunucular](remote-access.md#saved-servers) | Ana bilgisayar izin verdiğinde var |
-| **Ayarlar → Bilgi** içinde **Sunucuyu yeniden başlat** ve **Sunucuyu durdur** | Var. Her cihazın bağlantısını keserler. Durdurduktan sonra CodeNomad'ı bilgisayarında yeniden başlatın. |
+| **Ayarlar → Bilgi → Sorun giderme** içinde **Sunucuyu yeniden başlat** ve **Sunucuyu durdur** | Var. Her cihazın bağlantısını keserler. Durdurduktan sonra CodeNomad'ı bilgisayarında yeniden başlatın. |
 | [SideCar](browser-sidecars.md#register-sidecar) sayfaları | Uzaktan Kontrol üzerinden yok. Doğrudan HTTPS ile eşleştirilmiş tarayıcı, **SideCars'ı HTTPS üzerinden aç** ile kullanabilir. |
 | Uzaktan Kontrol, eşleştirme bağlantıları, cihaz iptali, parola değiştirme | Var. Uzaktan Kontrol’ü kendi tüneli üzerinden durdurmak veya bu cihazı iptal etmek erişimini sonlandırır. |
 
@@ -104,7 +104,7 @@ Uzaktan Kontrol, rastgele bir adresle [OpenTunnel](https://github.com/anomalyco/
 
 ## Yönetici ilkesi {#administrator-policy}
 
-Bir bilgisayarda Uzaktan Kontrol'ü yasaklamak için tüm makinede `CODENOMAD_REMOTE_CONTROL=disabled` ayarlayın, sonra [tamamen çıkıp](desktop.md#windows-tabs) yeniden başlatın. Bu, eşleştirmeyi ve doğrudan HTTPS ile eşleştirilmiş cihazları da engeller. Ayarlar **Yönetici tarafından devre dışı** gösterir ve cihazları yine iptal edebilirsiniz.
+Bir bilgisayarda Uzaktan Kontrol'ü yasaklamak için tüm makinede `CODENOMAD_REMOTE_CONTROL=disabled` ayarlayın, sonra CodeNomad'ı yeniden başlatın (masaüstünde **Ayarlar → Bilgi → Sorun giderme → Sunucuyu durdur** seçeneğini seçin, çıkın, sonra yeniden açın). Bu, eşleştirmeyi ve doğrudan HTTPS ile eşleştirilmiş cihazları da engeller. Ayarlar **Yönetici tarafından devre dışı** gösterir ve cihazları yine iptal edebilirsiniz.
 
 Ayarlanmamış veya boş bir değerin etkisi yoktur. `disabled` dışındaki başka bir değer (büyük/küçük harf ve baştaki-sondaki boşluklar yok sayılır) sunucunun başlamasını engeller.
 

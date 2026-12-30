@@ -1,6 +1,6 @@
 //! Keeps a window attached to the local server. A thread watches `<data>/runtime.json` and
 //! `server.lock`; the window then attaches again by the launch path. A server is started only
-//! when one died and left its record: a deliberate stop (Quit Completely, an update, a signal)
+//! when one died and left its record: a deliberate stop (Stop server, an update, a signal)
 //! removes it.
 
 use std::{
@@ -194,7 +194,7 @@ mod tests {
         let now = Instant::now();
         let later = now + DEAD_SETTLE;
         assert!(!watch.changed("a", Some(("a", true)), now));
-        // Quit Completely, an update, a signal: the record is gone.
+        // Stop server, an update, a signal: the record is gone.
         assert!(!watch.changed("a", None, later));
         // Killed: reported once it has stayed so.
         assert!(!watch.changed("a", Some(("a", false)), now));

@@ -581,7 +581,7 @@ impl Launcher {
     pub fn new(wake: rune::Waker) -> Self {
         let has_explicit_backend = crate::platform::setting("RUNE_BACKEND").is_some();
         let boot = if !has_explicit_backend {
-            crate::platform::start_local(wake.clone())
+            crate::platform::start_local(wake.clone(), false)
         } else {
             None
         };

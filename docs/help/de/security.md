@@ -47,7 +47,7 @@ Prüfen Sie nach erneutem Anmelden, ob Ihre letzte Aktion ausgeführt wurde, bev
 Wenn Sie glauben, dass jemand eingedrungen ist:
 
 1. Trennen Sie den Netzwerkzugriff und legen Sie ein neues Passwort fest.
-2. Starten Sie CodeNomad neu (auf dem Desktop zuerst **Datei → Vollständig beenden**), um alle Browser abzumelden.
+2. Starten Sie den Server neu (auf dem Desktop **Einstellungen → Info → Fehlerbehebung → Server neu starten**), um alle Browser abzumelden.
 3. **Widerrufen** Sie unbekannte Geräte unter **Gekoppelte Geräte**.
 4. Entfernen Sie, was ein widerrufenes Gerät hinterlassen haben könnte: unbekannte Chats und Bots in [Ihren Chat-Apps](direct.md#chat-apps) und unbenutzte [Einladungen](remote-control.md#invite-someone). Wählen Sie **Fernsteuerung beenden**, wenn Sie auch den Tunnel schließen möchten.
 5. Prüfen Sie Ihre Dateien, Anbieterkonten und die Aktivität in OpenCode: Vor der Trennung gestartete Arbeit kann trotzdem gelaufen sein.

@@ -47,7 +47,7 @@ Después de iniciar sesión de nuevo, comprueba si tu última acción se realiz�
 Si crees que alguien ha entrado:
 
 1. Corta el acceso a la red y define una contraseña nueva.
-2. Reinicia CodeNomad (en el escritorio, antes **Archivo → Salir por completo**) para cerrar la sesión de todos los navegadores.
+2. Reinicia el servidor (en el escritorio, **Configuración → Info → Solución de problemas → Reiniciar servidor**) para cerrar la sesión de todos los navegadores.
 3. Usa **Revocar** con los dispositivos desconocidos en **Dispositivos emparejados**.
 4. Elimina lo que un dispositivo revocado haya podido dejar: chats y bots desconocidos en [tus aplicaciones de chat](direct.md#chat-apps), e [invitaciones](remote-control.md#invite-someone) sin usar. Elige **Detener control remoto** si quieres cerrar también el túnel.
 5. Revisa tus archivos, cuentas de proveedores y actividad de OpenCode: el trabajo empezado antes del corte puede haberse ejecutado igualmente.

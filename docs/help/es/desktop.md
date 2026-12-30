@@ -14,7 +14,7 @@ Cada ventana conserva sus propias pestañas y disposición. Las conversaciones s
 | --- | --- |
 | [Una pestaña de proyecto](projects.md#close-stop) | Sus conversaciones. Si otra ventana muestra la misma conexión del proyecto, su pestaña también se cierra. |
 | Una ventana, o **Salir de CodeNomad** | El servidor CodeNomad, con las conversaciones, las Misiones y los teléfonos conectados. |
-| **Archivo → Salir por completo** | Solo OpenCode. Las Misiones y el acceso desde el teléfono esperan hasta que abras CodeNomad de nuevo, o hasta tu próximo inicio de sesión con [**Iniciar al arrancar**](opencode.md#login-start) activado. |
+| **Configuración → Info → Solución de problemas → Detener servidor** | Solo OpenCode. Las Misiones y el acceso desde el teléfono esperan hasta que abras CodeNomad de nuevo, o hasta tu próximo inicio de sesión con [**Iniciar al arrancar**](opencode.md#login-start) activado. |
 
 Los agentes que tienen las herramientas de escritorio de CodeNomad pueden leer y usar sus ventanas, incluida **Configuración**.
 

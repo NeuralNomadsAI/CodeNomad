@@ -120,6 +120,48 @@ fn rejoin_starts_nothing_after_a_deliberate_stop() {
 }
 
 #[test]
+fn retry_never_joins_the_silent_server_it_asked_to_stop() {
+    use std::io::{Read, Write};
+
+    let dir = temp_dir("retry-silent");
+    let (listener, port) = loopback();
+    write_record(&dir, port, "start-silent");
+    let lock = hold_lock(&dir);
+    let stop = dir.join(runtime::STOP_FILE);
+    let asked = stop.clone();
+    // Silent until asked to stop, then it answers again.
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut stream = stream.unwrap();
+            if asked.exists() {
+                let _ = stream.read(&mut [0; 1024]);
+                let _ = stream.write_all(b"HTTP/1.1 200 OK\r\n\r\n{\"authenticated\":true}");
+            }
+        }
+    });
+    let record = dir.join(runtime::RUNTIME_FILE);
+    let begun = Instant::now();
+    let server = std::thread::spawn(move || {
+        while !stop.exists() {
+            std::thread::sleep(POLL_INTERVAL);
+        }
+        let silence = begun.elapsed();
+        std::thread::sleep(Duration::from_millis(500));
+        std::fs::remove_file(record).unwrap();
+        drop(lock);
+        silence
+    });
+    // Starting this one fails with NotFound: a new server was tried.
+    let config = config_for(dir.join("absent-server"), &dir);
+    let failure = replace_or_start(&config, &AtomicBool::new(false))
+        .map(|_| ())
+        .unwrap_err();
+    assert_eq!(failure.kind(), io::ErrorKind::NotFound);
+    assert!(server.join().unwrap() >= SILENCE);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn a_window_closing_during_the_attach_starts_nothing() {
     let dir = temp_dir("rejoin-closing");
     let (listener, port) = loopback();

@@ -8,15 +8,15 @@ Un dispositivo que se conecta directamente usa HTTPS y tiene que estar emparejad
 
 1. En el equipo que ejecuta CodeNomad, abre **Configuración → Acceso remoto** y despliega **Acceso directo (red local, avanzado)**.
 2. En **Modo de escucha**, activa **Permitir conexiones desde otras IP** y elige **Confirmar**.
-3. Elige **Archivo → Salir por completo** y vuelve a abrir CodeNomad.
+3. Elige **Reiniciar servidor** justo debajo.
 4. [Empareja tu dispositivo](remote-control.md#direct-https) con una de las **Direcciones accesibles**.
 
 Un navegador emparejado se reconecta abriendo la misma dirección HTTPS. **Mostrar QR** muestra esa dirección, sin código de emparejamiento.
 
 ### Detalles y límites {#direct-access-details}
 
-- Para parar, desactiva el interruptor, sal por completo y vuelve a abrir: hasta entonces el servidor sigue escuchando. Si usas un proxy inverso, quita también su ruta.
-- Para cambiar el puerto HTTPS, escríbelo en **Puerto** (de 1024 a 65535, vacío para 9898), elige **Guardar**, sal por completo y vuelve a abrir. Los dispositivos emparejados por HTTPS directo hay que emparejarlos de nuevo.
+- Para parar, desactiva el interruptor y elige **Reiniciar servidor**: hasta entonces el servidor sigue escuchando. Si usas un proxy inverso, quita también su ruta.
+- Para cambiar el puerto HTTPS, escríbelo en **Puerto** (de 1024 a 65535, vacío para 9898), elige **Guardar** y luego **Reiniciar servidor**. Los dispositivos emparejados por HTTPS directo hay que emparejarlos de nuevo.
 - Si el puerto está ocupado al arrancar, CodeNomad usa uno libre y lo muestra en **Direcciones accesibles**.
 - CodeNomad no configura tu cortafuegos, la redirección de puertos, el DNS ni la VPN. Permite que solo los dispositivos que quieras lleguen al puerto.
 
@@ -49,7 +49,7 @@ Para los puertos, consulta [Direcciones y puertos](server.md#addresses).
 
 ## Política de administrador {#administrator-policy}
 
-Para fijar la dirección de escucha, define `CODENOMAD_LOCKED_HOST` para todo el equipo y reinicia CodeNomad (en el escritorio, antes **Archivo → Salir por completo**). Prevalece sobre `--host`, `CLI_HOST` y **Permitir conexiones desde otras IP**. Usa una dirección de la intranet, o `127.0.0.1` para permitir solo este equipo.
+Para fijar la dirección de escucha, define `CODENOMAD_LOCKED_HOST` para todo el equipo y reinicia CodeNomad (en el escritorio, elige **Configuración → Info → Solución de problemas → Detener servidor**, sal y vuelve a abrir). Prevalece sobre `--host`, `CLI_HOST` y **Permitir conexiones desde otras IP**. Usa una dirección de la intranet, o `127.0.0.1` para permitir solo este equipo.
 
 Para prohibir el control remoto y el emparejamiento, consulta la [política del control remoto](remote-control.md#administrator-policy).
 

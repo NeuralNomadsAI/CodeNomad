@@ -51,7 +51,7 @@ OpenCode が古くてフォルダーが開けない場合は、**OpenCode 設定
 
 Windows に Git を入れるには、[Git for Windows](https://gitforwindows.org/) を使い、コマンドラインとほかのソフトウェアからの利用を許可してください。WSL の中だけに入っているものは対象になりません。macOS と Linux では [Git の手順](https://git-scm.com/downloads) に従ってください。
 
-Git をインストールしたり `PATH` を変えたりした後は、**ファイル → 完全に終了** を選んでから、CodeNomad を開き直してください。ウィンドウを閉じるだけでは反映されません。
+Windows では、Git をインストールしたり `PATH` を変えたりした後に、**設定 → 情報 → トラブルシューティング → サーバーを再起動** を選んでください。macOS と Linux では、すでに `PATH` にあるフォルダーに入れた Git は再起動なしで使えます。`PATH` を変えた後は、同じ場所で **サーバーを停止** を選び、コンピューターからサインアウトし、サインインし直して CodeNomad を開いてください。
 
 CodeNomad を自分でコンパイルする場合は、[ソースからビルドする](support.md#build-from-source) を参照してください。
 

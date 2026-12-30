@@ -20,6 +20,8 @@ const VERSION_UPGRADE_GRACE: Duration = Duration::from_secs(5);
 /// What a closing window gives a server it is starting again to publish, before ending it. With
 /// one attach already under way, this stays within what `settle_server_starts` allows.
 const CLOSING_GRACE: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 7 });
+/// How long a server that other windows may use stays silent before Retry stops it.
+const SILENCE: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 10 });
 
 pub(crate) struct DetachedHost {
     pub(crate) backend: Backend,
@@ -166,6 +168,47 @@ pub(crate) fn connect_or_start(
     attach_or_start(config, stopping, true)
 }
 
+/// Retry after a failed start. A server that holds the profile and stays silent for `SILENCE` is
+/// asked to stop, which it does by itself when hung. It is never attached to after that: the launch
+/// path runs once it is gone.
+pub(crate) fn replace_or_start(
+    config: &LaunchConfig,
+    stopping: &AtomicBool,
+) -> io::Result<DetachedHost> {
+    if let Some(data_dir) = config.config_file.parent()
+        && let Some(silent) = runtime::read_verified(data_dir)
+    {
+        let present = || {
+            runtime::is_server_lock_held(data_dir)
+                && runtime::read_verified(data_dir).is_some_and(|r| r.start_id == silent.start_id)
+        };
+        let mut deadline = Instant::now() + SILENCE;
+        let mut condemned = false;
+        while present() {
+            if stopping.load(Ordering::SeqCst) {
+                return Err(cancelled());
+            }
+            if !condemned && !matches!(renew_session(data_dir).0, ManagedRenewal::Transient) {
+                break;
+            }
+            // The check took seconds: another window may have started a healthy server meanwhile.
+            if Instant::now() >= deadline && present() {
+                if condemned {
+                    return Err(io::Error::new(
+                        io::ErrorKind::TimedOut,
+                        "Timed out waiting for the silent desktop server to stop",
+                    ));
+                }
+                condemned = true;
+                deadline = Instant::now() + config.startup_timeout;
+                let _ = runtime::request_graceful_shutdown(data_dir, Duration::ZERO);
+            }
+            std::thread::sleep(POLL_INTERVAL);
+        }
+    }
+    connect_or_start(config, stopping)
+}
+
 /// The launch path for a window that lost its server. It never stops a running server of another
 /// version (an open window joins it) and never starts one that no record shows to have died.
 pub(crate) fn rejoin(config: &LaunchConfig, stopping: &AtomicBool) -> io::Result<DetachedHost> {
@@ -217,8 +260,8 @@ fn attach_or_start(
                 reap_in_background(spawned);
                 return Err(cancelled());
             };
-            // A server this window starts again is waited for, so that Quit Completely finds it
-            // once published. One still unpublished after the grace would outlive the quit.
+            // A server this window starts again is waited for, so that the next launch finds
+            // it once published. One still unpublished after the grace would outlive the window.
             if matches!(child.try_wait(), Ok(None))
                 && runtime::read_verified(data_dir).is_none_or(|record| record.pid != child.id())
             {
@@ -233,7 +276,7 @@ fn attach_or_start(
         }
         if let Some(host) = try_attach_existing(data_dir, expected_version, false, &identity) {
             // Another window's server answered. Ours, still starting, would take the lock once
-            // that one stops, and serve after Quit Completely.
+            // that one stops, and serve after a deliberate stop.
             if let Some(child) = spawned.as_mut()
                 && runtime::read_verified(data_dir).is_some_and(|record| record.pid != child.id())
             {

@@ -53,7 +53,7 @@ Un navigateur a besoin d’un HTTPS de confiance, correspondant au nom ou à l�
 | Dictée | Fournisseur ou **Système** | Fournisseur | Fournisseur ou **Système**, en HTTPS |
 | Notifications | Dans l’application seulement | Dans l’application | Alertes sur le téléphone possibles |
 
-- Rien ne fonctionne hors ligne : gardez l’ordinateur [éveillé](settings.md#keep-computer-awake) et CodeNomad en marche. Vous pouvez fermer sa fenêtre. [Quitter complètement](desktop.md#windows-tabs) coupe l’accès.
+- Rien ne fonctionne hors ligne : gardez l’ordinateur [éveillé](settings.md#keep-computer-awake) et CodeNomad en marche. Vous pouvez fermer sa fenêtre. [Arrêter le serveur](desktop.md#windows-tabs) coupe l’accès.
 - Les fichiers que vous joignez viennent du téléphone. Les fichiers du projet sont lus sur l’ordinateur.
 - Si **Restaurer l’état précédent** est activé, recharger le même onglet du navigateur rétablit vos projets, vos brouillons et vos positions de lecture. Un nouvel onglet commence vide.
 - Après une perte de connexion, vérifiez si une action a eu lieu avant de la refaire.
