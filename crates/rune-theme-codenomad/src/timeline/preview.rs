@@ -61,7 +61,7 @@ pub fn marker_hover(button: El) -> El {
     button.hover_delays(OPEN_DELAY, Duration::ZERO)
 }
 
-pub fn description(header: Option<Header<'_>>, text: &str) -> String {
+fn format_description(header: Option<Header<'_>>, body_label: &str) -> String {
     let mut parts = Vec::new();
     if let Some(h) = header {
         for piece in [Some(h.title), h.detail, h.chip].into_iter().flatten() {
@@ -71,13 +71,19 @@ pub fn description(header: Option<Header<'_>>, text: &str) -> String {
             }
         }
     }
-    if !text.trim().is_empty() {
-        let body = prepared_excerpt(text).1;
-        if !body.is_empty() {
-            parts.push(body);
-        }
+    if !body_label.is_empty() {
+        parts.push(body_label.to_owned());
     }
     parts.join(" ")
+}
+
+pub fn description(header: Option<Header<'_>>, text: &str) -> String {
+    let body_label = if text.trim().is_empty() {
+        String::new()
+    } else {
+        prepared_excerpt(text).1
+    };
+    format_description(header, &body_label)
 }
 
 fn prepared_excerpt(text: &str) -> (String, String) {
@@ -119,12 +125,11 @@ pub fn surface(
     }
     let dark = layout::dark();
     let t = tokens(dark);
-    let has_body = !text.trim().is_empty();
+    let prepared = (!text.trim().is_empty()).then(|| prepared_excerpt(text));
     // Rune caps names inferred from descendants; use the full bounded rendered text.
-    let label = description(header, text);
+    let label = format_description(header, prepared.as_ref().map_or("", |(_, l)| l.as_str()));
     let text_w = (w - 2.0 * t.space(Space::Md).px()).max(0.0);
-    let content = has_body.then(|| {
-        let (source, _) = prepared_excerpt(text);
+    let content = prepared.map(|(source, _)| {
         let stamp = (source.as_str(), accent, text_w.to_bits());
         markdown::hold_frame(CONTENT_KEY.into(), stamp, || {
             markdown::with_prose_accent(accent, || markdown::preview_prose(&source, text_w))
@@ -307,7 +312,7 @@ mod tests {
             );
             if !dark {
                 assert!(
-                    elements.iter().any(|el| el.path.contains(KEY)
+                    elements.iter().any(|el| el.path.contains(CONTENT_KEY)
                         && el
                             .text
                             .as_deref()

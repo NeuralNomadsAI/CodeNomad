@@ -294,6 +294,7 @@ impl super::actions::Display {
         })?;
         let mut text = super::document::prefix_only(block.text, limit).to_owned();
         if kind == Assistant
+            && text.len() == block.text.len()
             && let Some(start) = block.part
         {
             let parts = row.display_parts();
@@ -313,6 +314,9 @@ impl super::actions::Display {
                     break;
                 }
                 let shown = super::document::prefix_only(&fragment.text, remaining - 2);
+                if shown.is_empty() {
+                    break;
+                }
                 text.push_str("\n\n");
                 text.push_str(shown);
                 remaining = remaining.saturating_sub(shown.encode_utf16().count() + 2);

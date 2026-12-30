@@ -462,6 +462,43 @@ fn assistant_preview_selects_requested_text_run_and_caps_at_4096() {
     let user = marker(0, MarkerKind::User);
     assert_eq!(preview_content(&s, &user).unwrap().body.len(), 4096);
 
+    // Truncating the first assistant fragment must stop before later fragments.
+    s.messages = vec![
+        crate::history::decode_message(&serde_json::json!({
+            "id":"message-0","type":"assistant","content":[
+                {"type":"text","text":format!("{}\n{}", "a".repeat(4000), "b".repeat(500))},
+                {"type":"text","text":"Conclusion"}
+            ]
+        }))
+        .unwrap()
+        .into(),
+    ];
+    let first_run = marker(0, MarkerKind::Assistant);
+    assert!(
+        !preview_content(&s, &first_run)
+            .unwrap()
+            .body
+            .contains("Conclusion")
+    );
+
+    // A surrogate pair that does not fit must not leave a trailing "\n\n".
+    s.messages = vec![
+        crate::history::decode_message(&serde_json::json!({
+            "id":"message-0","type":"assistant","content":[
+                {"type":"text","text":"a".repeat(4093)},
+                {"type":"text","text":"🚀"}
+            ]
+        }))
+        .unwrap()
+        .into(),
+    ];
+    assert!(
+        !preview_content(&s, &first_run)
+            .unwrap()
+            .body
+            .ends_with("\n\n")
+    );
+
     s.messages.clear();
     let scope = s.rail_excerpts.scope();
     owner(&mut s).previews.cache_scope = Some(scope);
