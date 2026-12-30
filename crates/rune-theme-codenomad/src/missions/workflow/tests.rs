@@ -13,7 +13,6 @@ fn sample_scene(expanded_sub: bool) -> WorkflowScene {
             size: [WORKFLOW_METRICS.root_width, WORKFLOW_METRICS.root_height],
             parent: None,
             title: "Ship nodal workflow".into(),
-            description: "Running".into(),
             help: Some("Root mission".into()),
             kind: WorkflowNodeKind::Root {
                 status_label: "Running".into(),
@@ -28,7 +27,6 @@ fn sample_scene(expanded_sub: bool) -> WorkflowScene {
             size: [WORKFLOW_METRICS.task_width, WORKFLOW_METRICS.task_height],
             parent: None,
             title: "Audit API".into(),
-            description: "Completed".into(),
             help: None,
             kind: WorkflowNodeKind::Task {
                 glyph: &CHECK_CIRCLE,
@@ -50,7 +48,6 @@ fn sample_scene(expanded_sub: bool) -> WorkflowScene {
             ],
             parent: None,
             title: "Fix and review".into(),
-            description: "2 rounds".into(),
             help: None,
             kind: WorkflowNodeKind::CollapsedLoop {
                 subtitle: "2 rounds".into(),
@@ -109,7 +106,6 @@ fn sample_scene(expanded_sub: bool) -> WorkflowScene {
             size: WORKFLOW_METRICS.group_min_size,
             parent: None,
             title: "Sub-mission".into(),
-            description: "Expanded".into(),
             help: None,
             kind: WorkflowNodeKind::SubMissionGroup {
                 glyph: &WORKFLOW,
@@ -125,7 +121,6 @@ fn sample_scene(expanded_sub: bool) -> WorkflowScene {
             size: [WORKFLOW_METRICS.task_width, WORKFLOW_METRICS.task_height],
             parent: Some("sub-1".into()),
             title: "Child step".into(),
-            description: "Ready".into(),
             help: None,
             kind: WorkflowNodeKind::Task {
                 glyph: &CHECK_CIRCLE,
@@ -156,7 +151,6 @@ fn sample_scene(expanded_sub: bool) -> WorkflowScene {
             ],
             parent: None,
             title: "Sub-mission".into(),
-            description: "Collapsed".into(),
             help: None,
             kind: WorkflowNodeKind::SubMissionCard {
                 glyph: &WORKFLOW,
@@ -173,6 +167,16 @@ fn sample_scene(expanded_sub: bool) -> WorkflowScene {
 
 fn find_key(rt: &mut Runtime<App>, key: &str) -> (f32, f32) {
     rt.find(key).unwrap_or_else(|| panic!("missing key: {key}"))
+}
+
+fn find_a11y<'a>(v: &'a rune::rune_json::Value, key: &str) -> Option<&'a rune::rune_json::Value> {
+    if v["key"] == key {
+        return Some(v);
+    }
+    v["children"]
+        .as_array()?
+        .iter()
+        .find_map(|c| find_a11y(c, key))
 }
 
 #[derive(Default)]
@@ -309,6 +313,15 @@ fn workflow_canvas_activates_nodes_loop_steps_and_sub_mission_actions() {
     rt.frame(0.0);
     assert_eq!(rt.state.collapsed, vec!["sub-1"]);
 
+    rt.update(|_, tx| tx.focus("workflow-loop-step-step-r1", true));
+    rt.frame(0.0);
+    rt.key(rune::KeyEvent {
+        key: rune::Key::Enter,
+        mods: rune::Mods::NONE,
+    });
+    rt.frame(0.0);
+    assert_eq!(rt.state.activated_steps, vec!["step-r1", "step-r1"]);
+
     let (tx_pos, ty_pos) = find_key(
         &mut rt,
         &workflow_node_key("mission-workflow-graph", "task-a"),
@@ -336,7 +349,7 @@ fn workflow_canvas_activates_nodes_loop_steps_and_sub_mission_actions() {
 }
 
 #[test]
-fn workflow_canvas_works_under_rtl_and_applies_localized_aria_labels() {
+fn readonly_loop_row_omits_button_role_and_empty_sub_mission_card_renders() {
     let mut app = App {
         scene: sample_scene(false),
         split_ratio: WORKFLOW_METRICS.default_split_ratio,
@@ -346,24 +359,148 @@ fn workflow_canvas_works_under_rtl_and_applies_localized_aria_labels() {
     let mut rt = Runtime::new(
         app,
         |s, _| {
-            let labels = WorkflowGraphLabels {
-                canvas: "תרשים זרימה".into(),
-                canvas_role: "גרף משימה".into(),
-                node_role: "שלב".into(),
-                group_role: "תת-משימה".into(),
-                edge_role: "תלות".into(),
-                selected: "נבחר".into(),
-                pan_hint: "גרור להזזה".into(),
-                box_zoom_hint: "Shift+גרירה לזום".into(),
-                wheel_pan_hint: "Ctrl+גלילה לזום".into(),
-                wheel_zoom_hint: "גלילה לזום".into(),
-                arrow_focus_hint: "חצים למעבר בין שלבים.".into(),
-                box_zoom_exited: "יציאה ממצב זום".into(),
-                interaction_cancelled: "בוטל".into(),
-                selection_cleared: "הבחירה נוקתה".into(),
-            };
+            WorkflowCanvas::new(|s: &mut App| &mut s.graph).build(
+                &s.graph,
+                &s.scene,
+                [960.0, 640.0],
+            )
+        },
+        (960.0, 640.0),
+        Env::new(true, 1.0),
+    );
+    rt.frame(0.0);
+    rt.update(|s, tx| s.graph.fit_graph(tx));
+    rt.frame(0.0);
+
+    let tree = rt.accessibility_json();
+    let row_node = find_a11y(&tree, "workflow-loop-step-step-r1");
+    assert!(
+        row_node.is_none_or(|v| v["role"] != "button"),
+        "read-only loop row must not advertise button role: {row_node:?}"
+    );
+    assert!(rt.find("workflow-sub-expand-sub-1").is_none());
+    assert!(rt.find("workflow-sub-open-sub-1").is_none());
+}
+
+#[test]
+fn sync_scene_preserves_multi_child_group_coordinates_across_resyncs() {
+    let scene = WorkflowScene {
+        nodes: vec![
+            WorkflowNode {
+                id: "grp".into(),
+                position: [40.0, 300.0],
+                size: WORKFLOW_METRICS.group_min_size,
+                parent: None,
+                title: "Multi-child group".into(),
+                help: None,
+                kind: WorkflowNodeKind::SubMissionGroup {
+                    glyph: &WORKFLOW,
+                    status_label: "Running".into(),
+                    status_tone: StatusTone::Running,
+                    collapse_label: "Collapse".into(),
+                    open_label: "Open".into(),
+                },
+            },
+            WorkflowNode {
+                id: "child-offset".into(),
+                position: [140.0, 44.0],
+                size: [WORKFLOW_METRICS.task_width, WORKFLOW_METRICS.task_height],
+                parent: Some("grp".into()),
+                title: "Offset top child".into(),
+                help: None,
+                kind: WorkflowNodeKind::Task {
+                    glyph: &CHECK_CIRCLE,
+                    status_label: "Ready".into(),
+                    status_tone: StatusTone::Prepared,
+                    verdict_label: None,
+                    verdict_tone: None,
+                    role_model: "specialist".into(),
+                    retired: false,
+                    changed_badge: None,
+                },
+            },
+            WorkflowNode {
+                id: "child-left".into(),
+                position: [20.0, 174.0],
+                size: [WORKFLOW_METRICS.task_width, WORKFLOW_METRICS.task_height],
+                parent: Some("grp".into()),
+                title: "Left lower child".into(),
+                help: None,
+                kind: WorkflowNodeKind::Task {
+                    glyph: &CHECK_CIRCLE,
+                    status_label: "Ready".into(),
+                    status_tone: StatusTone::Prepared,
+                    verdict_label: None,
+                    verdict_tone: None,
+                    role_model: "specialist".into(),
+                    retired: false,
+                    changed_badge: None,
+                },
+            },
+        ],
+        edges: Vec::new(),
+    };
+
+    let mut state = WorkflowGraphState::new();
+    state.sync_scene(&scene);
+    let grp_first = state.node_rect("grp").expect("grp rect");
+    let c1_first = state.node_rect("child-offset").expect("child-offset rect");
+    let c2_first = state.node_rect("child-left").expect("child-left rect");
+    assert_eq!(grp_first, [40.0, 300.0, 408.0, 276.0]);
+    assert_eq!(c1_first, [140.0, 44.0, 248.0, 82.0]);
+    assert_eq!(c2_first, [20.0, 174.0, 248.0, 82.0]);
+
+    state.sync_scene(&scene);
+    assert_eq!(state.node_rect("grp"), Some(grp_first));
+    assert_eq!(state.node_rect("child-offset"), Some(c1_first));
+    assert_eq!(state.node_rect("child-left"), Some(c2_first));
+}
+
+fn rtl_labels() -> WorkflowGraphLabels {
+    WorkflowGraphLabels {
+        canvas: "תרשים זרימה".into(),
+        canvas_role: "גרף משימה".into(),
+        nodes_count: "{count} שלבים".into(),
+        edges_count: "{count} תלויות".into(),
+        selected_count: "נבחרו {count} פריטים".into(),
+        node_role: "שלב".into(),
+        group_role: "תת-משימה".into(),
+        edge_role: "תלות".into(),
+        selected: "נבחר".into(),
+        pan_hint: "גרור להזזה".into(),
+        box_zoom_hint: "Shift+גרירה לזום".into(),
+        wheel_pan_hint: "Ctrl+גלילה לזום".into(),
+        wheel_zoom_hint: "גלילה לזום".into(),
+        arrow_focus_hint: "חצים למעבר בין שלבים.".into(),
+        box_zoom_exited: "יציאה ממצב זום".into(),
+        interaction_cancelled: "בוטל".into(),
+        selection_cleared: "הבחירה נוקתה".into(),
+    }
+}
+
+#[test]
+fn workflow_canvas_works_under_rtl_and_applies_localized_aria_labels() {
+    let mut app = App {
+        scene: sample_scene(false),
+        split_ratio: WORKFLOW_METRICS.default_split_ratio,
+        ..App::default()
+    };
+    app.graph.sync_scene(&app.scene);
+    let labels_fn = rtl_labels().into_labels_fn();
+    assert_eq!(
+        labels_fn(rune_kit::NodeGraphLabel::AnnounceSelectedCount { count: 4 }).as_deref(),
+        Some("נבחרו 4 פריטים")
+    );
+    assert_eq!(
+        labels_fn(rune_kit::NodeGraphLabel::EdgeLabelRole).as_deref(),
+        Some("תלות")
+    );
+
+    let mut rt = Runtime::new(
+        app,
+        |s, _| {
             WorkflowCanvas::new(|s: &mut App| &mut s.graph)
-                .labels(labels)
+                .labels(rtl_labels())
                 .on_node_select(|s: &mut App, id, _| s.selected_nodes.push(id))
                 .on_node_activate(|s: &mut App, id, _| s.activated_nodes.push(id))
                 .build(&s.graph, &s.scene, [900.0, 600.0])
@@ -378,6 +515,8 @@ fn workflow_canvas_works_under_rtl_and_applies_localized_aria_labels() {
 
     let json = rt.accessibility_json().to_string();
     assert!(json.contains("גרף משימה"), "{json}");
+    assert!(json.contains("4 שלבים"), "{json}");
+    assert!(json.contains("2 תלויות"), "{json}");
     assert!(json.contains("גרור להזזה"), "{json}");
     assert!(json.contains("חצים למעבר בין שלבים."), "{json}");
     assert!(!json.contains("Delete to remove"), "{json}");
@@ -409,10 +548,14 @@ fn workflow_shell_and_header_handle_wide_narrow_drawer_breadcrumbs_and_plan_note
     };
     let wide = WORKFLOW_METRICS.canvas_viewport([1100.0, 640.0], true, 0.62);
     let narrow = WORKFLOW_METRICS.canvas_viewport([420.0, 720.0], true, 0.62);
+    let tight = WORKFLOW_METRICS.canvas_viewport([800.0, 320.0], true, 0.62);
+    let tight_narrow = WORKFLOW_METRICS.canvas_viewport([420.0, 320.0], true, 0.62);
     assert!(WORKFLOW_METRICS.is_wide([1100.0, 640.0]));
     assert!(!WORKFLOW_METRICS.is_wide([420.0, 720.0]));
-    assert!(wide[0] < 1100.0 && wide[1] == 640.0);
-    assert!(narrow[0] == 420.0 && narrow[1] < 720.0);
+    assert!((wide[0] - 1099.0 * 0.62).abs() < 1e-3 && wide[1] == 640.0);
+    assert!(narrow[0] == 420.0 && (narrow[1] - 719.0 * 0.62).abs() < 1e-3);
+    assert_eq!(tight[1], 320.0);
+    assert!((tight_narrow[1] - 319.0 * 0.5).abs() < 1e-3);
 
     let mut rt = Runtime::new(
         app,
@@ -483,6 +626,25 @@ fn workflow_shell_and_header_handle_wide_narrow_drawer_breadcrumbs_and_plan_note
     assert!(rt.find("mission-workflow-plan-note").is_some());
     assert!(rt.find("inspector-body").is_some());
 
+    rt.update(|_, tx| tx.focus("workflow-crumb-root", true));
+    rt.frame(0.0);
+    rt.key(rune::KeyEvent {
+        key: rune::Key::Enter,
+        mods: rune::Mods::NONE,
+    });
+    rt.frame(0.0);
+    assert_eq!(rt.state.breadcrumbs_clicked, vec!["root", "root"]);
+
+    let before_ratio = rt.state.split_ratio;
+    rt.update(|_, tx| tx.focus("mission-workflow-split-handle", true));
+    rt.frame(0.0);
+    rt.key(rune::KeyEvent {
+        key: rune::Key::Left,
+        mods: rune::Mods::NONE,
+    });
+    rt.frame(0.0);
+    assert!(rt.state.split_ratio < before_ratio);
+
     let (zx, zy) = find_key(&mut rt, "workflow-box-zoom");
     rt.pointer_down(zx, zy);
     rt.pointer_up(zx, zy);
@@ -495,4 +657,57 @@ fn workflow_shell_and_header_handle_wide_narrow_drawer_breadcrumbs_and_plan_note
     rt.pointer_up(ix, iy);
     rt.frame(0.0);
     assert!(rt.state.graph.scale() > before_zoom);
+
+    let mut narrow_rt = Runtime::new(
+        App {
+            scene: sample_scene(false),
+            split_ratio: WORKFLOW_METRICS.default_split_ratio,
+            ..App::default()
+        },
+        |s, _| {
+            let vp = WORKFLOW_METRICS.canvas_viewport([420.0, 720.0], true, s.split_ratio);
+            let canvas =
+                WorkflowCanvas::new(|s: &mut App| &mut s.graph).build(&s.graph, &s.scene, vp);
+            workflow_shell(
+                canvas,
+                Some(rune::text("Narrow inspector").key("narrow-inspector")),
+                [420.0, 720.0],
+                s.split_ratio,
+                "Resize inspector",
+                |s: &mut App, ratio, _| s.split_ratio = ratio,
+            )
+        },
+        (420.0, 720.0),
+        Env::new(true, 1.0),
+    );
+    narrow_rt.frame(0.0);
+    assert!(narrow_rt.find("narrow-inspector").is_some());
+
+    let mut closed_rt = Runtime::new(
+        App {
+            scene: sample_scene(false),
+            split_ratio: WORKFLOW_METRICS.default_split_ratio,
+            ..App::default()
+        },
+        |s, _| {
+            let canvas = WorkflowCanvas::new(|s: &mut App| &mut s.graph).build(
+                &s.graph,
+                &s.scene,
+                [800.0, 600.0],
+            );
+            workflow_shell(
+                canvas,
+                None,
+                [800.0, 600.0],
+                s.split_ratio,
+                "Resize inspector",
+                |s: &mut App, ratio, _| s.split_ratio = ratio,
+            )
+        },
+        (800.0, 600.0),
+        Env::new(true, 1.0),
+    );
+    closed_rt.frame(0.0);
+    assert!(closed_rt.find("mission-workflow-shell").is_some());
+    assert!(closed_rt.find("mission-workflow-split-handle").is_none());
 }

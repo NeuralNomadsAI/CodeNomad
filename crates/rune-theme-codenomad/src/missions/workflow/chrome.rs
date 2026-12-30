@@ -54,6 +54,10 @@ pub fn workflow_header<S: 'static>(
 
     if breadcrumbs.len() > 1 {
         let on_breadcrumb = std::rc::Rc::new(on_breadcrumb);
+        let touch = crate::layout::touch_controls();
+        let crumb_px = if touch { t.space(Space::Xs).px() } else { 2.0 };
+        let crumb_py = if touch { t.space(Space::Xs).px() } else { 1.0 };
+        let crumb_min_h = if touch { 32.0 } else { 0.0 };
         let mut trail = row()
             .key("mission-workflow-breadcrumbs")
             .full_width()
@@ -65,6 +69,7 @@ pub fn workflow_header<S: 'static>(
                 trail = trail.child(
                     icon(&CHEVRON_RIGHT, 12.0)
                         .color(t.color("text-muted"))
+                        .mirror_in_rtl()
                         .a11y_hidden(),
                 );
             }
@@ -88,8 +93,13 @@ pub fn workflow_header<S: 'static>(
                         .key(format!("workflow-crumb-{}", crumb.id))
                         .role("button")
                         .label(&crumb.label)
-                        .px(2.0)
-                        .py(1.0)
+                        .focusable(true)
+                        .cursor(rune::Cursor::Pointer)
+                        .focus_ring(1.0, -1.0, t.color("focus-ring-color"))
+                        .px(crumb_px)
+                        .py(crumb_py)
+                        .min_h(crumb_min_h)
+                        .center_y()
                         .hover_fill(t.color("surface-inset"))
                         .radius(t.number("radius-sm").px())
                         .on_press(move |s: &mut S, tx: &mut Tx| press(s, tx))
@@ -216,14 +226,14 @@ pub fn workflow_shell<S: 'static>(
     divider_label: &str,
     on_split_change: impl Fn(&mut S, f32, &mut Tx) + 'static,
 ) -> El {
+    let shell = col()
+        .key("mission-workflow-shell")
+        .full_width()
+        .remaining()
+        .min_w(0.0)
+        .min_h(0.0);
     let Some(drawer_body) = drawer else {
-        return col()
-            .key("mission-workflow-shell")
-            .full_width()
-            .remaining()
-            .min_w(0.0)
-            .min_h(0.0)
-            .child(canvas);
+        return shell.child(canvas);
     };
     let is_dark = dark();
     let t = tokens(is_dark);
@@ -252,18 +262,26 @@ pub fn workflow_shell<S: 'static>(
             WORKFLOW_METRICS.drawer_min_height,
         )
     };
+    let split = if crate::layout::touch_controls() {
+        split.handle_hit_slop(12.0)
+    } else {
+        split
+    };
     let reset_change = std::rc::Rc::new(on_split_change);
     let drag_change = reset_change.clone();
-    split
-        .key("mission-workflow-split")
-        .handle_key("mission-workflow-split-handle")
-        .label(divider_label)
-        .divider_color(t.color("border-base"))
-        .hover_color(t.color("border-strong"))
-        .active_color(t.color("accent-primary"))
-        .on_change_tx(move |s: &mut S, ratio, tx| drag_change(s, ratio, tx))
-        .on_double_press_tx(move |s: &mut S, tx| {
-            reset_change(s, WORKFLOW_METRICS.default_split_ratio, tx);
-        })
-        .build(&kit(is_dark))
+    shell.child(
+        split
+            .key("mission-workflow-split")
+            .handle_key("mission-workflow-split-handle")
+            .tab_stop(true)
+            .label(divider_label)
+            .divider_color(t.color("border-base"))
+            .hover_color(t.color("border-strong"))
+            .active_color(t.color("accent-primary"))
+            .on_change_tx(move |s: &mut S, ratio, tx| drag_change(s, ratio, tx))
+            .on_double_press_tx(move |s: &mut S, tx| {
+                reset_change(s, WORKFLOW_METRICS.default_split_ratio, tx);
+            })
+            .build(&kit(is_dark)),
+    )
 }

@@ -10,6 +10,9 @@ use std::rc::Rc;
 pub struct WorkflowGraphLabels {
     pub canvas: String,
     pub canvas_role: String,
+    pub nodes_count: String,
+    pub edges_count: String,
+    pub selected_count: String,
     pub node_role: String,
     pub group_role: String,
     pub edge_role: String,
@@ -29,6 +32,9 @@ impl Default for WorkflowGraphLabels {
         Self {
             canvas: "Mission workflow".into(),
             canvas_role: "workflow graph".into(),
+            nodes_count: "{count} nodes".into(),
+            edges_count: "{count} edges".into(),
+            selected_count: "Selected {count} items".into(),
             node_role: "workflow node".into(),
             group_role: "sub-mission group".into(),
             edge_role: "dependency".into(),
@@ -45,6 +51,10 @@ impl Default for WorkflowGraphLabels {
     }
 }
 
+fn format_count(template: &str, count: usize) -> String {
+    template.replace("{count}", &count.to_string())
+}
+
 impl WorkflowGraphLabels {
     /// Converts these labels into a `rune_kit::NodeGraphLabelsFn` matching the read-only viewer
     /// (omitting port counts and editing/deletion hints).
@@ -59,6 +69,8 @@ impl WorkflowGraphLabels {
                 wheel_mode,
                 ..
             } => {
+                let nodes_text = format_count(&self.nodes_count, nodes);
+                let edges_text = format_count(&self.edges_count, edges);
                 let marquee_hint = match marquee_action {
                     MarqueeAction::Select => "",
                     MarqueeAction::Zoom => self.box_zoom_hint.as_str(),
@@ -69,12 +81,12 @@ impl WorkflowGraphLabels {
                 };
                 if marquee_hint.is_empty() {
                     Some(format!(
-                        "{nodes}, {edges}. {}, {wheel_hint}.",
+                        "{nodes_text}, {edges_text}. {}, {wheel_hint}.",
                         self.pan_hint
                     ))
                 } else {
                     Some(format!(
-                        "{nodes}, {edges}. {}, {marquee_hint}, {wheel_hint}.",
+                        "{nodes_text}, {edges_text}. {}, {marquee_hint}, {wheel_hint}.",
                         self.pan_hint
                     ))
                 }
@@ -100,7 +112,9 @@ impl WorkflowGraphLabels {
                 }
             }
             NodeGraphLabel::Edge { from, to } => Some(format!("{from} -> {to}")),
-            NodeGraphLabel::EdgeRole => Some(self.edge_role.clone()),
+            NodeGraphLabel::EdgeRole | NodeGraphLabel::EdgeLabelRole => {
+                Some(self.edge_role.clone())
+            }
             NodeGraphLabel::EdgeDescription { .. } => None,
             NodeGraphLabel::AnnounceNodeFocused { title } => Some(title.to_owned()),
             NodeGraphLabel::AnnounceBoxZoomExited => Some(self.box_zoom_exited.clone()),
@@ -108,6 +122,9 @@ impl WorkflowGraphLabels {
                 Some(self.interaction_cancelled.clone())
             }
             NodeGraphLabel::AnnounceSelectionCleared => Some(self.selection_cleared.clone()),
+            NodeGraphLabel::AnnounceSelectedCount { count } => {
+                Some(format_count(&self.selected_count, count))
+            }
             _ => None,
         })
     }

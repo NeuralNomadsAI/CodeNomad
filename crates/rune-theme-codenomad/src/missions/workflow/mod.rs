@@ -20,8 +20,9 @@ use cards::{CardActions, render_card};
 use rune::{El, Icon, Tx};
 use rune_kit::{
     ArrowKeys, EdgeMarkers, EdgeStroke, EdgeStyle, GraphEdge, GraphEdgeId, GraphNode, GraphNodeId,
-    GridStyle, GroupPadding, MarqueeAction, NodeGraph, NodeGraphChange, NodeGraphState,
-    PortEndpoint, PortSide, PortSpec, PortTone, look_from_kit, node_graph::WheelMode,
+    GridStyle, GroupLayout, GroupPadding, MarqueeAction, NodeGraph, NodeGraphChange,
+    NodeGraphState, PortEndpoint, PortSide, PortSpec, PortTone, look_from_kit,
+    node_graph::WheelMode,
 };
 use std::{
     collections::{HashMap, HashSet},
@@ -112,20 +113,41 @@ impl WorkflowMetrics {
 
     /// Computes the canvas viewport dimensions matching `workflow_shell`'s `SplitPane` clamping.
     pub fn canvas_viewport(&self, total: [f32; 2], drawer_open: bool, ratio: f32) -> [f32; 2] {
+        const DIVIDER_WIDTH: f32 = 1.0;
         let w = total[0].max(0.0);
         let h = total[1].max(0.0);
         if !drawer_open {
             return [w, h];
         }
-        let ratio = ratio.clamp(0.2, 0.85);
+        let clamp_first = |span: f32, min_first: f32, min_second: f32| {
+            let avail = (span - DIVIDER_WIDTH).max(0.0);
+            if avail <= 0.0 {
+                return 0.0;
+            }
+            let sum = min_first + min_second;
+            let clamped = if sum >= avail {
+                if sum > 0.0 {
+                    (min_first / sum).clamp(0.0, 1.0)
+                } else {
+                    0.5
+                }
+            } else {
+                let lo = (min_first / avail).clamp(0.0, 1.0);
+                let hi = (1.0 - min_second / avail).clamp(lo, 1.0);
+                ratio.clamp(0.2, 0.85).clamp(lo, hi)
+            };
+            avail * clamped
+        };
         if self.is_wide(total) {
-            let max_first = (w - self.drawer_min_width).max(self.canvas_min_width.min(w));
-            let first = (w * ratio).clamp(self.canvas_min_width.min(w), max_first);
-            [first, h]
+            [
+                clamp_first(w, self.canvas_min_width, self.drawer_min_width),
+                h,
+            ]
         } else {
-            let max_first = (h - self.drawer_min_height).max(self.canvas_min_height.min(h));
-            let first = (h * ratio).clamp(self.canvas_min_height.min(h), max_first);
-            [w, first]
+            [
+                w,
+                clamp_first(h, self.canvas_min_height, self.drawer_min_height),
+            ]
         }
     }
 }
@@ -146,7 +168,6 @@ pub struct WorkflowNode {
     pub size: [f32; 2],
     pub parent: Option<String>,
     pub title: String,
-    pub description: String,
     pub help: Option<String>,
     pub kind: WorkflowNodeKind,
 }
@@ -274,10 +295,23 @@ impl WorkflowGraphState {
             self.inner.remove_nodes(&stale_nodes);
         }
 
+        // Clear active group layouts before updating nodes so mid-sync add_node calls cannot
+        // trigger refit_groups_in_place against a partial child set and corrupt coordinates.
+        let existing_groups: Vec<GraphNodeId> = self
+            .inner
+            .nodes()
+            .iter()
+            .filter(|n| self.inner.is_group(&n.id))
+            .map(|n| n.id.clone())
+            .collect();
+        for gid in &existing_groups {
+            self.inner.set_group_layout(gid, None);
+        }
+
         let [top, right, bottom, left] = WORKFLOW_METRICS.group_padding;
         let padding = GroupPadding::new(top, right, bottom, left);
         let ordered = order_parents_first(&scene.nodes);
-        for spec in ordered {
+        for spec in &ordered {
             let id = GraphNodeId::new(spec.id.clone());
             let is_group = matches!(spec.kind, WorkflowNodeKind::SubMissionGroup { .. });
             let mut node = if is_group {
@@ -293,11 +327,16 @@ impl WorkflowGraphState {
             if let Some(parent) = &spec.parent {
                 node = node.parent(GraphNodeId::new(parent.clone()));
             }
-            if is_group {
-                self.inner.add_group_with_padding(node, padding);
-            } else {
-                self.inner.set_group_layout(&id, None);
-                self.inner.add_node(node);
+            self.inner.add_node(node);
+        }
+
+        // Register auto-sizing group layouts bottom-up once all nodes and children are present.
+        for spec in ordered.iter().rev() {
+            if matches!(spec.kind, WorkflowNodeKind::SubMissionGroup { .. }) {
+                self.inner.set_group_layout(
+                    &GraphNodeId::new(spec.id.clone()),
+                    Some(GroupLayout::new(padding, spec.size)),
+                );
             }
         }
 
@@ -338,7 +377,7 @@ impl WorkflowGraphState {
                 }
             }
         }
-        self.inner.refit_groups();
+        self.inner.sync_live_shapes();
     }
 
     pub fn scale(&self) -> f32 {
@@ -351,10 +390,12 @@ impl WorkflowGraphState {
 
     pub fn zoom_in(&mut self, tx: &mut Tx) {
         self.inner.camera_mut().zoom_by(ZOOM_STEP, tx);
+        self.inner.sync_live_shapes();
     }
 
     pub fn zoom_out(&mut self, tx: &mut Tx) {
         self.inner.camera_mut().zoom_by(1.0 / ZOOM_STEP, tx);
+        self.inner.sync_live_shapes();
     }
 
     pub fn fit_graph(&mut self, tx: &mut Tx) {
@@ -411,6 +452,17 @@ impl WorkflowGraphState {
     #[cfg(test)]
     pub(super) fn is_group(&self, id: &str) -> bool {
         self.inner.is_group(&GraphNodeId::new(id))
+    }
+
+    #[cfg(test)]
+    pub(super) fn node_rect(&self, id: &str) -> Option<[f32; 4]> {
+        let node = self.inner.node(&GraphNodeId::new(id))?;
+        Some([
+            node.position[0],
+            node.position[1],
+            node.size[0],
+            node.size[1],
+        ])
     }
 }
 
@@ -535,12 +587,7 @@ impl<S: 'static> WorkflowCanvas<S> {
         let t = tokens(is_dark);
         let k = kit(is_dark);
         let mut look = look_from_kit(&k);
-        look.pane_fill = t.color("surface-canvas");
         look.grid = t.color("border-muted").alpha(0.65);
-        look.edge = t.color("border-strong");
-        look.edge_hover = t.color("text-secondary");
-        look.edge_selected = t.color("accent-primary");
-        look.focus_ring = t.color("accent-primary");
 
         let by_id: Rc<HashMap<String, WorkflowNode>> = Rc::new(
             scene

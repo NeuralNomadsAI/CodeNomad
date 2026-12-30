@@ -246,34 +246,7 @@ pub(super) fn render_card<S: 'static>(
                         .min_w(0.0),
                 )
                 .child(status_badge(status_label, *status_tone).shrink());
-            let mut footer = row()
-                .full_width()
-                .min_w(0.0)
-                .center_y()
-                .gap(t.space(Space::Xs).px());
-            if let Some(expand_cb) = actions.on_sub_mission_expand.clone() {
-                let id = node.id.clone();
-                footer = footer.child(
-                    Button::secondary(expand_label)
-                        .key(format!("workflow-sub-expand-{}", node.id))
-                        .control_size(ControlSize::Small)
-                        .on_press_tx(move |s: &mut S, tx| expand_cb(s, id.clone(), tx))
-                        .build_for(is_dark)
-                        .shrink(),
-                );
-            }
-            if let Some(open_cb) = actions.on_sub_mission_open.clone() {
-                let id = node.id.clone();
-                footer = footer.child(
-                    Button::ghost(open_label)
-                        .key(format!("workflow-sub-open-{}", node.id))
-                        .control_size(ControlSize::Small)
-                        .on_press_tx(move |s: &mut S, tx| open_cb(s, id.clone(), tx))
-                        .build_for(is_dark)
-                        .shrink(),
-                );
-            }
-            col()
+            let mut card = col()
                 .size(size[0], size[1])
                 .px(t.space(Space::Sm).px())
                 .py(t.space(Space::Xs).px())
@@ -288,8 +261,38 @@ pub(super) fn render_card<S: 'static>(
                         .font(t.text_tight(TextRole::Caption))
                         .color(t.color("text-muted"))
                         .truncate(),
-                )
-                .child(footer)
+                );
+            if actions.on_sub_mission_expand.is_some() || actions.on_sub_mission_open.is_some() {
+                let mut footer = row()
+                    .full_width()
+                    .min_w(0.0)
+                    .center_y()
+                    .gap(t.space(Space::Xs).px());
+                if let Some(expand_cb) = actions.on_sub_mission_expand.clone() {
+                    let id = node.id.clone();
+                    footer = footer.child(
+                        Button::secondary(expand_label)
+                            .key(format!("workflow-sub-expand-{}", node.id))
+                            .control_size(ControlSize::Small)
+                            .on_press_tx(move |s: &mut S, tx| expand_cb(s, id.clone(), tx))
+                            .build_for(is_dark)
+                            .shrink(),
+                    );
+                }
+                if let Some(open_cb) = actions.on_sub_mission_open.clone() {
+                    let id = node.id.clone();
+                    footer = footer.child(
+                        Button::ghost(open_label)
+                            .key(format!("workflow-sub-open-{}", node.id))
+                            .control_size(ControlSize::Small)
+                            .on_press_tx(move |s: &mut S, tx| open_cb(s, id.clone(), tx))
+                            .build_for(is_dark)
+                            .shrink(),
+                    );
+                }
+                card = card.child(footer);
+            }
+            card
         }
         WorkflowNodeKind::SubMissionGroup {
             glyph,
@@ -338,7 +341,7 @@ pub(super) fn render_card<S: 'static>(
             }
             col()
                 .size(size[0], size[1])
-                .fill(t.color("surface-inset").alpha(0.55))
+                .fill(t.color("surface-secondary").alpha(0.5))
                 .border(border_width, border_color)
                 .border_layout()
                 .radius(t.number("radius-lg").px())
@@ -368,18 +371,8 @@ fn loop_row<S: 'static>(
     } else {
         text(&item.title)
     };
-    let mut a11y_label = format!(
-        "{} {} · {}",
-        item.round_label, item.title, item.status_label
-    );
-    if let Some(verdict) = item.verdict_label.as_deref().filter(|s| !s.is_empty()) {
-        a11y_label.push_str(" · ");
-        a11y_label.push_str(verdict);
-    }
     let mut line = row()
         .key(format!("workflow-loop-step-{}", item.step_id))
-        .role("button")
-        .label(a11y_label)
         .full_width()
         .h(WORKFLOW_METRICS.loop_row_height)
         .px(t.space(Space::Sm).px())
@@ -390,7 +383,6 @@ fn loop_row<S: 'static>(
         } else {
             "surface-secondary"
         }))
-        .hover_fill(t.color("surface-inset"))
         .child(
             text(&item.round_label)
                 .font(t.text_tight(TextRole::Caption))
@@ -412,10 +404,24 @@ fn loop_row<S: 'static>(
             .child(status_badge(verdict, item.verdict_tone.unwrap_or(item.status_tone)).shrink());
     }
     if let Some(cb) = on_step_activate {
+        let mut a11y_label = format!(
+            "{} {} · {}",
+            item.round_label, item.title, item.status_label
+        );
+        if let Some(verdict) = item.verdict_label.as_deref().filter(|s| !s.is_empty()) {
+            a11y_label.push_str(" · ");
+            a11y_label.push_str(verdict);
+        }
         let step_id = item.step_id.clone();
         let press: TxAction<S> = Rc::new(move |s, tx| cb(s, step_id.clone(), tx));
         let on_key = enter_or_space_action(press.clone());
         line = line
+            .role("button")
+            .label(a11y_label)
+            .focusable(true)
+            .cursor(rune::Cursor::Pointer)
+            .focus_ring(1.0, -1.0, t.color("focus-ring-color"))
+            .hover_fill(t.color("surface-inset"))
             .on_press(move |s: &mut S, tx: &mut Tx| press(s, tx))
             .on_key(on_key);
     }
