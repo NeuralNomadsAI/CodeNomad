@@ -407,3 +407,52 @@ async fn transition_from_multi_to_single_workspace_preserves_strict_fifo_behind_
     http.abort();
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn snapshot_workspaces_reuses_arc_until_inventory_changes() {
+    let test_workspace = |path: &str| crate::Workspace {
+        id: Uuid::new_v4(),
+        request_id: None,
+        path: std::path::PathBuf::from(path),
+        name: None,
+        status: "ready",
+        proxy_path: "/ws".into(),
+        binary_id: std::path::PathBuf::from("opencode"),
+        binary_label: "opencode".into(),
+        created_at: "2026-12-30T01:00:00Z".into(),
+        updated_at: "2026-12-30T01:00:00Z".into(),
+        location: json!({ "directory": path }),
+        temporary: None,
+    };
+
+    let lanes = Lanes::default();
+    let e1 = lanes.snapshot_workspaces(&[]);
+    let e2 = lanes.snapshot_workspaces(&[]);
+    assert!(e1.is_empty());
+    assert!(Arc::ptr_eq(&e1, &e2));
+
+    let mut ws_a = test_workspace("C:/proj/a");
+    let ws_b = test_workspace("C:/proj/b");
+    let s1 = lanes.snapshot_workspaces(std::slice::from_ref(&ws_a));
+    let s2 = lanes.snapshot_workspaces(std::slice::from_ref(&ws_a));
+    assert!(Arc::ptr_eq(&s1, &s2));
+    assert!(Arc::ptr_eq(&s1[0], &s2[0]));
+
+    let both = [ws_a.clone(), ws_b];
+    let s3 = lanes.snapshot_workspaces(&both);
+    let s4 = lanes.snapshot_workspaces(&both);
+    assert!(!Arc::ptr_eq(&s2, &s3));
+    assert_eq!(s3.len(), 2);
+    assert!(Arc::ptr_eq(&s3, &s4));
+
+    ws_a.updated_at = "2026-12-30T01:20:00Z".into();
+    let s5 = lanes.snapshot_workspaces(std::slice::from_ref(&ws_a));
+    assert!(!Arc::ptr_eq(&s4, &s5));
+    assert_eq!(s5[0].updated_at, "2026-12-30T01:20:00Z");
+
+    let weak = Arc::downgrade(&s5[0]);
+    drop((s1, s2, s3, s4, s5));
+    let cleared = lanes.snapshot_workspaces(&[]);
+    assert!(cleared.is_empty());
+    assert!(weak.upgrade().is_none(), "closed workspace must not remain retained in cache");
+}
