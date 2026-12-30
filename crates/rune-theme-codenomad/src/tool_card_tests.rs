@@ -171,6 +171,9 @@ fn tool_actions_replace_full_status_slot_without_overlap_across_locales() {
         let status_run = rect_of("status-run");
         let copy_run_0 = rect_of("copy-run-0");
         let pinned_bg = rect_of("pinned-bg");
+        let status_rest = rect_of("status-rest");
+        let status1 = rect_of("status-1");
+        let copy1_0 = rect_of("copy-1-0");
         if rtl {
             assert!(
                 copy3_0[0] + copy3_0[2] <= status3[0] + status3[2] + 0.5,
@@ -232,7 +235,6 @@ fn tool_actions_replace_full_status_slot_without_overlap_across_locales() {
             "{locale}: status-0 click should toggle"
         );
 
-        let status_rest = rect_of("status-rest");
         let rest_x = if rtl {
             inline_start(status_rest) - 4.0
         } else {
@@ -245,8 +247,6 @@ fn tool_actions_replace_full_status_slot_without_overlap_across_locales() {
             "{locale}: status-rest click should toggle"
         );
 
-        let status1 = rect_of("status-1");
-        let copy1_0 = rect_of("copy-1-0");
         let empty1_x = if rtl {
             inline_start(status1) - 4.0
         } else {
