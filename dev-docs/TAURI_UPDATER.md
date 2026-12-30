@@ -46,7 +46,7 @@ requests, not a fallback. The happy path spends zero
 Preview and Alpha sort `releases.atom` entries newest-first by `<updated>`
 publication timestamp (missing or unparseable timestamps last) before walking
 with status-only asset probes, taking publication timestamps from the entries
-when present (the server monitor also takes release notes from them). On Android, free-path
+when present. On Android, free-path
 eligibility probes the exact expected APK asset names and
 `latest-rune.json.sig`; an incomplete probe set is a miss (the atom walk
 skips such entries and keeps scanning), so the `run_check` APK cross-check

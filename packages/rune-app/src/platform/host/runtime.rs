@@ -16,8 +16,8 @@ pub(crate) const LOCK_FILE: &str = "server.lock";
 const STOP_FILE: &str = "stop-request";
 const MAX_RUNTIME_BYTES: u64 = 8 * 1024;
 const MAX_HTTP_RESPONSE_BYTES: usize = 16 * 1024;
-/// `/api/meta` carries the release notes of the offered update, up to hundreds of KiB as HTML.
-const MAX_META_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
+/// Servers up to 2.1.2 put the release notes of the offered update in `/api/meta`.
+const MAX_META_RESPONSE_BYTES: usize = 2 * 1024 * 1024;
 const HTTP_TIMEOUT: Duration = Duration::from_secs(2);
 const EXPECTED_SERVER_HEADER: &str = "X-CodeNomad-Expected-Server-Id";
 
