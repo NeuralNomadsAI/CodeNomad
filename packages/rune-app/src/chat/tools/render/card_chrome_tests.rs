@@ -3,6 +3,69 @@ use rune::{Env, Runtime};
 use serde_json::json;
 
 #[test]
+fn touch_menu_keeps_tool_status_and_time_visible_until_arguments_are_requested() {
+    use rune::TouchPhase;
+
+    for width in [390.0, 1024.0] {
+        let mut s = init();
+        s.phase = Phase::Ready;
+        let row = crate::history::decode_message(&json!({
+            "id":"step","type":"assistant","time":{"completed":13000},"content":[{
+                "type":"tool","id":"call","name":"read","time":{"ran":1000,"completed":13000},
+                "state":{"status":"completed","input":{"filePath":"src/demo.rs"},
+                    "content":[{"type":"text","text":"Output body"}]}
+            }]
+        }))
+        .unwrap();
+        s.messages.push(row.into());
+        Display::set_expanded(&mut s, "tool-step:4:call", false);
+        let mut rt = Runtime::new(
+            s,
+            |s, cx| with_locale("en", || crate::view(s, cx)),
+            (width, 844.0),
+            Env::new(false, 1.0),
+        );
+        rt.set_touch_controls(true);
+        rt.poll = Some(crate::poll);
+        let settle = |rt: &mut Runtime<crate::State>| {
+            for _ in 0..12 {
+                rt.frame(0.02);
+            }
+        };
+        let tap = |rt: &mut Runtime<crate::State>, key: &str, time| {
+            let (x, y) = rt
+                .find(key)
+                .unwrap_or_else(|| panic!("missing {key} at {width}"));
+            rt.touch(1, TouchPhase::Started, x, y, time);
+            rt.touch(1, TouchPhase::Ended, x, y, time + 0.02);
+            settle(rt);
+        };
+        settle(&mut rt);
+        let trigger = "part-actions-tool-step:4:call:trigger";
+        let arguments = "part-actions-tool-step:4:call:item:arguments";
+        assert!(rt.find("header-input-tool-step:4:call").is_none());
+        assert!(rt.find(arguments).is_none());
+        let before = rt.find(trigger).unwrap();
+        tap(&mut rt, trigger, 0.3);
+        assert_eq!(rt.find(trigger), Some(before));
+        assert!(rt.find("part-actions-tool-step:4:call:item:copy").is_some());
+        for text in ["Completed", "12s"] {
+            assert!(
+                rt.elements()
+                    .iter()
+                    .any(|el| el.text.as_deref() == Some(text)
+                        && el.visible[2] > 0.0
+                        && el.rect[0] + el.rect[2] <= before.0)
+            );
+        }
+        assert!(!rt.accessibility_json().to_string().contains("Output body"));
+        tap(&mut rt, arguments, 0.6);
+        assert!(rt.find(arguments).is_none());
+        assert!(rt.accessibility_json().to_string().contains("filePath"));
+    }
+}
+
+#[test]
 fn audit_chat_show_arguments_on_collapsed_plan_reveals_input() {
     let mut s = init();
     s.phase = Phase::Ready;

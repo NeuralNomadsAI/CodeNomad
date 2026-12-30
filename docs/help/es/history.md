@@ -14,7 +14,7 @@ Activa **Incluir herramientas y razonamiento** para buscar también en ellos. Un
 
 Selecciona una fila de razonamiento para desplegarla. Una flecha atenuada indica que no hay detalles que mostrar. Las filas agrupadas muestran la duración total y, al final, el número de pasos.
 
-Pasa el puntero sobre una fila de herramienta o enfócala con el teclado para ver las acciones en lugar del texto de estado y la duración. El icono de estado sigue visible. En pantallas táctiles, las acciones aparecen de inmediato.
+En una pantalla táctil, toca **⋯** al final de la fila para ver las acciones. El icono, el texto de estado y la duración de la herramienta siguen visibles. Toca el resto de la cabecera para desplegarla o plegarla. En una ventana de escritorio amplia, pasa el puntero sobre la fila o enfócala con el teclado para ver las acciones en lugar del texto de estado y la duración.
 
 ### Detalles y límites {#search-details}
 

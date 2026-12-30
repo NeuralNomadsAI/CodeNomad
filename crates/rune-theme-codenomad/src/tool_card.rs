@@ -80,7 +80,7 @@ pub fn tool_header<S: 'static>(
     let t = tokens(dark());
     let has_actions = !actions.is_empty();
     let overlay = has_actions && !persistent_actions;
-    let caption = (!has_actions || overlay).then(|| {
+    let caption = {
         let caption = row()
             .w(transcript::tool_caption_width())
             .items_center()
@@ -92,7 +92,7 @@ pub fn tool_header<S: 'static>(
         } else {
             caption
         }
-    });
+    };
     crate::disclosure::DisclosureHeader::new(expanded)
         .key(toggle_key)
         .min_h(HEADER_BAR_MIN_HEIGHT)
@@ -101,7 +101,7 @@ pub fn tool_header<S: 'static>(
         .chevron(crate::disclosure::transcript_chevron(expanded))
         .child(transcript::part_header_text(tool_type, detail))
         .child(status_icon)
-        .maybe_child(caption)
+        .child(caption)
         .row_pr(t.space(Space::Md).px())
         .row_hover(crate::disclosure::HoverFill::Overlay)
         .overlay_actions(overlay)

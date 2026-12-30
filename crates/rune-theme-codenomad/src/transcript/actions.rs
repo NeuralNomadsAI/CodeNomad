@@ -13,6 +13,16 @@ use crate::{
 use rune::{El, Icon, Tx, text};
 use std::rc::Rc;
 
+const PART_MENUS: rune::OverlayTarget = rune::OverlayTarget::new("transcript-part-menus");
+
+pub fn part_menu_host() -> El {
+    crate::shell::cover(rune::el().key("part-menu-host")).overlay_target(PART_MENUS)
+}
+
+pub fn part_menu(trigger: El, surface: El) -> El {
+    trigger.portal(PART_MENUS, surface)
+}
+
 fn bare_action_with_template<S: 'static>(
     glyph: &'static Icon,
     label: &str,

@@ -1,0 +1,182 @@
+use super::{Target, at, menu_model, parts};
+use crate::{
+    State,
+    chat::{message_actions, tools},
+    screen,
+    strings::t,
+};
+use rune::{El, Tx};
+use rune_theme_codenomad::{
+    action_menu::{self, Item},
+    icons, markdown, transcript,
+};
+use std::rc::Rc;
+
+pub(in crate::chat) fn touch_actions(s: &State) -> bool {
+    s.shell.touch() || cfg!(any(mobile, target_os = "ios"))
+}
+
+pub(in crate::chat) fn part_menu_open(s: &State, key: &str) -> bool {
+    matches!(&s.transcript_display.messages.open_menu, Some(Target::Part(id)) if id == key)
+}
+
+/// Build either inline controls or the menu from the same scoped callbacks.
+pub(in crate::chat) struct PartActions<'a> {
+    key: &'a str,
+    overflow: bool,
+    buttons: Vec<El>,
+    items: Vec<Rc<Item<State>>>,
+}
+
+impl<'a> PartActions<'a> {
+    pub(in crate::chat) fn new(s: &State, key: &'a str, touch: bool) -> Self {
+        Self {
+            key,
+            overflow: tools::reveal_header_actions_global(s, touch),
+            buttons: Vec::new(),
+            items: Vec::new(),
+        }
+    }
+
+    pub(in crate::chat) fn add<F: Fn(&mut State, &mut Tx) + 'static>(
+        &mut self,
+        id: &str,
+        label: &str,
+        disabled: bool,
+        press: F,
+        inline: impl FnOnce(&str, F) -> El,
+    ) {
+        if self.overflow {
+            self.item(id, label, disabled, press);
+        } else {
+            self.buttons.push(inline(label, press));
+        }
+    }
+
+    fn item(
+        &mut self,
+        id: &str,
+        label: &str,
+        disabled: bool,
+        press: impl Fn(&mut State, &mut Tx) + 'static,
+    ) {
+        let mut item = Item::new(id, label, press);
+        item.disabled = disabled;
+        let glyph = match id {
+            "copy" => &icons::COPY,
+            "background" => &icons::LAYERS,
+            "delete" => &icons::TRASH,
+            "goto" => &icons::EXTERNAL_LINK,
+            _ => &icons::LOG_IN,
+        };
+        item.icon = Some(Rc::new(move || action_menu::item_icon(glyph)));
+        self.items.push(Rc::new(item));
+    }
+
+    fn simple<F: Fn(&mut State) + 'static>(
+        &mut self,
+        id: &str,
+        label: &str,
+        disabled: bool,
+        press: F,
+        inline: impl FnOnce(&str, F) -> El,
+    ) {
+        if self.overflow {
+            self.item(id, label, disabled, move |s, _| press(s));
+        } else {
+            self.buttons.push(inline(label, press));
+        }
+    }
+
+    pub(in crate::chat) fn background(&mut self, s: &State) {
+        let key = self.key;
+        self.simple(
+            "background",
+            t("promptInput.background.title"),
+            false,
+            screen::action(&s.input_scope, |s| {
+                tools::children::Children::background_session(s)
+            }),
+            |label, press| {
+                transcript::background_button(label, press).key(format!("background-{key}"))
+            },
+        );
+    }
+
+    pub(in crate::chat) fn arguments(
+        &mut self,
+        key: String,
+        open: Option<bool>,
+        press: impl Fn(&mut State) + 'static,
+    ) {
+        let label = t(if open == Some(true) {
+            "toolCall.header.hideInputTitle"
+        } else {
+            "toolCall.header.showInputTitle"
+        });
+        self.simple("arguments", label, false, press, |label, press| {
+            transcript::arguments_button(label, open, press).key(key)
+        });
+    }
+
+    pub(in crate::chat) fn output(
+        &mut self,
+        key: String,
+        label: &str,
+        press: impl Fn(&mut State, &mut Tx) + 'static,
+    ) {
+        self.add("copy", label, false, press, |label, press| {
+            markdown::copy_button(label, press).key(key)
+        });
+    }
+
+    pub(in crate::chat) fn delete(
+        &mut self,
+        s: &State,
+        key: String,
+        deleting: bool,
+        targets: Vec<message_actions::PartTarget>,
+    ) {
+        let focus = if self.overflow {
+            format!("part-actions-{}:trigger", self.key)
+        } else {
+            key.clone()
+        };
+        let label = t(if deleting {
+            "messagePart.actions.deleting"
+        } else {
+            "messagePart.actions.delete"
+        });
+        let disabled = !message_actions::can_delete_parts(s);
+        let press = screen::action(&s.input_scope, move |s| {
+            message_actions::delete_parts_with_focus(s, Some(focus.clone()), targets.clone());
+        });
+        self.simple(
+            "delete",
+            label,
+            disabled || deleting,
+            press,
+            |label, press| transcript::delete_button(label, disabled, deleting, press).key(key),
+        );
+    }
+
+    pub(in crate::chat) fn finish(self, s: &State) -> Vec<El> {
+        if self.items.is_empty() {
+            return self.buttons;
+        }
+        let target = Target::Part(self.key.to_owned());
+        let menu = menu_model(s, target.clone(), self.items);
+        let (trigger, surface) = parts(s, (menu, None));
+        let Some(surface) = surface else {
+            return vec![trigger];
+        };
+        let trigger = trigger.on_unmount(screen::action_tx(&s.input_scope, move |s, tx| {
+            if s.transcript_display.messages.open_menu.as_ref() == Some(&target) {
+                action_menu::clear(s, at, &target.key(), tx);
+                s.transcript_display.messages.open_menu = None;
+                s.revision += 1;
+            }
+        }));
+        vec![transcript::part_menu(trigger, surface)]
+    }
+}

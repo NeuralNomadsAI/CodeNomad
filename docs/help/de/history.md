@@ -14,7 +14,7 @@ Aktivieren Sie **Werkzeuge und Denkblöcke einbeziehen**, um auch diese zu durch
 
 Wähle eine Zeile mit Gedanken aus, um sie aufzuklappen. Ein blasser Pfeil bedeutet, dass keine Details vorliegen. Gruppierte Zeilen zeigen die Gesamtdauer und am Ende die Anzahl der Schritte.
 
-Bewege den Mauszeiger über eine Werkzeugzeile oder fokussiere sie mit der Tastatur. Die Aktionen ersetzen Statustext und Dauer. Das Statussymbol bleibt sichtbar. Auf Touchscreens erscheinen die Aktionen sofort.
+Tippe auf dem Touchscreen auf **⋯** am Zeilenende, um die Aktionen zu öffnen. Statussymbol, Statustext und Dauer des Werkzeugs bleiben sichtbar. Tippe zum Auf- oder Zuklappen auf den Rest der Kopfzeile. Auf einem breiten Desktop ersetzen die Aktionen Statustext und Dauer, wenn du den Mauszeiger über die Zeile bewegst oder sie mit der Tastatur fokussierst.
 
 ### Details und Grenzen {#search-details}
 

@@ -18,6 +18,9 @@ use rune_theme_codenomad::{
 };
 use std::rc::Rc;
 
+mod parts;
+pub(in crate::chat) use parts::{PartActions, part_menu_open, touch_actions};
+
 fn at(s: &mut State) -> Option<&mut action_menu::State<State>> {
     Some(&mut s.transcript_display.messages.menu)
 }
@@ -76,6 +79,7 @@ enum ActionKind {
 pub(super) enum Target {
     Message { id: String, segment: String },
     Queued(String),
+    Part(String),
 }
 
 impl Target {
@@ -83,6 +87,7 @@ impl Target {
         match self {
             Self::Message { segment, .. } => format!("message-actions-{segment}"),
             Self::Queued(id) => format!("queued-actions-{id}"),
+            Self::Part(id) => format!("part-actions-{id}"),
         }
     }
 }
@@ -402,7 +407,8 @@ fn controls(
     actions: Vec<ActionEntry>,
 ) -> Option<(Rc<Menu<State>>, Option<&'static str>)> {
     if actions.is_empty()
-        || matches!(actions.as_slice(), [entry] if matches!(entry.kind, ActionKind::Copy))
+        || (!touch_actions(s)
+            && matches!(actions.as_slice(), [entry] if matches!(entry.kind, ActionKind::Copy)))
     {
         return None;
     }
@@ -425,6 +431,10 @@ fn controls(
             Rc::new(item)
         })
         .collect();
+    Some((menu_model(s, target, items), busy))
+}
+
+fn menu_model(s: &State, target: Target, items: Vec<Rc<Item<State>>>) -> Rc<Menu<State>> {
     let mut menu = Menu::new(&target.key(), t("messageItem.actions.more"), items);
     let scope = s.input_scope.clone();
     menu.on_open_change = Some(Rc::new(move |s, open, tx| {
@@ -443,12 +453,13 @@ fn controls(
             }
         }
     }));
-    Some((Rc::new(menu), busy))
+    Rc::new(menu)
 }
 
 fn parts(s: &State, (menu, busy): (Rc<Menu<State>>, Option<&str>)) -> (El, Option<El>) {
     let trigger = match busy {
         Some(running) => transcript::busy_menu_trigger(&menu.label, t(running)),
+        None if touch_actions(s) => MenuTrigger::toolbar(&menu.label, true),
         None => MenuTrigger::compact(&menu.label),
     };
     action_menu::view(
@@ -461,7 +472,8 @@ fn parts(s: &State, (menu, busy): (Rc<Menu<State>>, Option<&str>)) -> (El, Optio
 }
 
 fn is_narrow(s: &State) -> bool {
-    !transcript::inline_actions_fit(s.tool_diff_preferences.history_bounds.get()[2])
+    touch_actions(s)
+        || !transcript::inline_actions_fit(s.tool_diff_preferences.history_bounds.get()[2])
 }
 
 fn queue_is_narrow(s: &State) -> bool {
@@ -540,6 +552,9 @@ pub(in crate::chat) fn actions_with_id(s: &State, message: &Message, scope_id: &
 
 pub(in crate::chat) fn overlays(s: &State, layers: &mut Vec<El>) {
     let owner = &s.transcript_display.messages;
+    if matches!(owner.open_menu, Some(Target::Part(_))) {
+        layers.push(transcript::part_menu_host());
+    }
     if let Some(target) = &owner.open_menu
         && let Some(entries) = open_entries(s, target)
         && let Some(menu) = controls(s, target.clone(), entries)
@@ -647,6 +662,7 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         && match &target {
             Target::Message { id, .. } => !is_narrow(s) || lookup(s, id).is_none(),
             Target::Queued(id) => queue::pending_row(s, id).is_none(),
+            Target::Part(_) => false, // The trigger clears its portal on unmount.
         }
     {
         action_menu::clear(s, at, &target.key(), tx);

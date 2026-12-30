@@ -38,6 +38,22 @@ pub(super) fn copy(
     section: Section,
     ancestors: &[&str],
 ) -> El {
+    let (key, label, press) = copy_action(s, message, card_key, call, section, ancestors);
+    markdown::copy_button(label, press).key(key)
+}
+
+pub(super) fn copy_action(
+    s: &State,
+    message: &str,
+    card_key: &str,
+    call: &str,
+    section: Section,
+    ancestors: &[&str],
+) -> (
+    String,
+    &'static str,
+    impl Fn(&mut State, &mut rune::Tx) + 'static,
+) {
     let (message, call) = (message.to_owned(), call.to_owned());
     let ancestors_owned: Vec<String> = ancestors.iter().map(|&a| a.to_owned()).collect();
     let key = format!(
@@ -49,7 +65,8 @@ pub(super) fn copy(
         }
     );
     let copy_key = key.clone();
-    markdown::copy_button(
+    (
+        key,
         t(if matches!(section, Section::Input) {
             "toolCall.io.copyInputAriaLabel"
         } else {
@@ -201,7 +218,6 @@ pub(super) fn copy(
             }
         }),
     )
-    .key(key)
 }
 
 fn lookup<'a>(
