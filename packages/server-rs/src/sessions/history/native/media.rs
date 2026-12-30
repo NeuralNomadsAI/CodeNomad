@@ -98,6 +98,16 @@ pub(super) fn json_byte_len(value: &Value) -> Result<usize, &'static str> {
     Ok(counter.0)
 }
 
+/// Byte length of `text` encoded as a JSON string, without serializing plain text.
+pub(super) fn json_str_byte_len(text: &str) -> Result<usize, &'static str> {
+    if text.bytes().all(|b| b >= 0x20 && b != b'"' && b != b'\\') {
+        return Ok(text.len().saturating_add(2));
+    }
+    let mut counter = ByteCounter(0);
+    serde_json::to_writer(&mut counter, text).map_err(|_| "json_measure_error")?;
+    Ok(counter.0)
+}
+
 pub(super) fn is_hex64(s: &str) -> bool {
     s.len() == 64 && s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
@@ -689,4 +699,28 @@ fn reference_change(
         None => json_byte_len(&inline(object, None))? as i128,
     };
     Ok(replacement - original)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::json_str_byte_len;
+
+    #[test]
+    fn json_str_byte_len_matches_serde_json_to_string() {
+        for text in [
+            "",
+            "msg_abc123",
+            "été🦀",
+            "\"",
+            "\\",
+            "\n",
+            "\r\t",
+            "\u{0000}",
+            "\u{001f}",
+            "\u{007f}",
+            "\u{2028}\u{2029}",
+        ] {
+            assert_eq!(json_str_byte_len(text).unwrap(), serde_json::to_string(text).unwrap().len(), "{text:?}");
+        }
+    }
 }

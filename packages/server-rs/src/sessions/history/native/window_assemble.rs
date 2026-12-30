@@ -1,7 +1,7 @@
 //! Which selected rows a filtered window returns within its byte budget, and the usage added to
 //! them. Mirrors `navigation-store/filtered-window.ts`; rows are measured here and written after.
 use super::{
-    media::json_byte_len,
+    media::{json_byte_len, json_str_byte_len},
     project::ReadError,
     storage::MESSAGE_LIMIT,
     user_files::USER_FILES_REFERENCE,
@@ -83,7 +83,7 @@ impl Assembler<'_, '_, '_> {
     fn budget(&self) -> Result<usize, Stop> {
         let mut longest = 2;
         for row in self.rows {
-            longest = longest.max(serde_json::to_string(&row.id).map_err(|_| fallback("serialize_error"))?.len());
+            longest = longest.max(json_str_byte_len(&row.id).map_err(fallback)?);
         }
         let stub = "x".repeat(longest - 2);
         let older =
