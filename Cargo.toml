@@ -8,10 +8,10 @@ edition = "2024"
 license = "MIT"
 
 [workspace.dependencies]
-rune = { git = "https://github.com/anomalyco/rune", rev = "30b37e7fd39c003c5ee60ae46ae835366ab80976", default-features = false, features = ["embedded-fonts", "accessibility", "animated", "cpu-boot", "desktop-shell", "layer-effects", "macos-standard-menus", "partial-damage", "retained-paint", "text-edit", "virtual-list", "web-browser", "x11", "tooling", "svg", "avif"] }
-rune-kit = { git = "https://github.com/anomalyco/rune", rev = "30b37e7fd39c003c5ee60ae46ae835366ab80976", default-features = false, features = ["syntax", "markdown", "mermaid"] }
-rune-notify = { git = "https://github.com/anomalyco/rune", rev = "30b37e7fd39c003c5ee60ae46ae835366ab80976" }
-rune-media-av = { git = "https://github.com/anomalyco/rune", rev = "30b37e7fd39c003c5ee60ae46ae835366ab80976", default-features = false }
+rune = { git = "https://github.com/anomalyco/rune", rev = "0fd8df2c22868b647138cae634ff9f9911ac6344", default-features = false, features = ["embedded-fonts", "accessibility", "animated", "cpu-boot", "desktop-shell", "layer-effects", "macos-standard-menus", "partial-damage", "retained-paint", "text-edit", "virtual-list", "web-browser", "x11", "tooling", "svg", "avif"] }
+rune-kit = { git = "https://github.com/anomalyco/rune", rev = "0fd8df2c22868b647138cae634ff9f9911ac6344", default-features = false, features = ["syntax", "markdown", "mermaid"] }
+rune-notify = { git = "https://github.com/anomalyco/rune", rev = "0fd8df2c22868b647138cae634ff9f9911ac6344" }
+rune-media-av = { git = "https://github.com/anomalyco/rune", rev = "0fd8df2c22868b647138cae634ff9f9911ac6344", default-features = false }
 serde_json = "1"
 codenomad-client = { path = "crates/codenomad-client" }
 rune-theme-codenomad = { path = "crates/rune-theme-codenomad" }
