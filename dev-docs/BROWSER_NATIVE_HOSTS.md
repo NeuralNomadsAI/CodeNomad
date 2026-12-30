@@ -268,7 +268,7 @@ page's `tabID` from `tabs.list({})`. Which actions keep this form alive?
    into an independent child sharing the preview store without an opener link;
    `focus` (default `true`) controls activation and `focusedTabID` only. Proxied
    pages and a remote project's
-   [own addresses](BROWSER_PAGE_ENGINE.md#pages-loaded-by-another-computer) navigate the primary view in place. Use the returned
+   [own addresses](BROWSER_REMOTE_PREVIEW.md#pages-loaded-by-another-computer) navigate the primary view in place. Use the returned
    child `tabID` for `snapshot` or `navigate`, then the original `tabID`
    to check the form. Focus alone never selects a command target.
 4. **Detach, re-dock and close.**

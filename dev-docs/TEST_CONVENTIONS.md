@@ -64,7 +64,7 @@ and `placement.client`. Both `normal` and `busy` issue one native move.
 In `busy`, the [client](../packages/rune-app/tests/probes/git_panel.rs)
 must see a refusal, keep the original checkout available and choose the
 destination again. In `ambiguous`, the second move attempts a
-[rollback](WORKTREE_SESSION_PLACEMENT.md#moving-a-split-family-across-worktrees).
+[rollback](WORKTREE_FAMILY_TRANSACTIONS.md#moving-a-split-family-across-worktrees).
 `unconfirmed: true` describes the hold the probe exercised. It verifies
 that a fresh check lifts the hold before printing the proof. All three
 cases require the draft to survive and zero prompts.

@@ -30,7 +30,7 @@ start at the last result you can confirm.
 
 - [OpenCode compatibility](OPENCODE_COMPATIBILITY.md): qualification policy, consumed contracts and integration limits.
 - [Runtime setup and recovery](OPENCODE_RUNTIME_SETUP.md): admission, installation, [an update that appears to have failed](OPENCODE_SETUP_RECOVERY.md#the-opencode-update-button-appeared-but-the-version-stayed-the-same) and [Reload OpenCode configuration missing over HTTPS](OPENCODE_SETUP_RECOVERY.md#reload-opencode-configuration-is-missing).
-- [Worktree/session placement](WORKTREE_SESSION_PLACEMENT.md): follow the [composer selection](PROJECTS.md#moving-a-conversation-to-another-worktree), [family move and rollback](WORKTREE_SESSION_PLACEMENT.md#moving-a-split-family-across-worktrees) and [rebinding in another window](SESSION_LIFECYCLE_RECOVERY.md#rebinding-after-a-worktree-move).
+- [Worktree/session placement](WORKTREE_SESSION_PLACEMENT.md): follow the [composer selection](PROJECTS.md#moving-a-conversation-to-another-worktree), [family move and rollback](WORKTREE_FAMILY_TRANSACTIONS.md#moving-a-split-family-across-worktrees) and [rebinding in another window](SESSION_LIFECYCLE_RECOVERY.md#rebinding-after-a-worktree-move).
 - What changes on the next send? Follow [client instructions](PROMPT_DELIVERY.md#client-session-instructions-before-dispatch), [an environment override in two sessions](SESSION_ENVIRONMENT.md#two-conversations-after-a-settings-change) and [a memory saved in another conversation](AGENT_MEMORY.md#two-conversations-after-a-save).
 - [Session environment](SESSION_ENVIRONMENT.md): server-only execution-host snapshots, fresh profile reads at admission and fail-closed per-send synchronization.
 - [Agent picker](RUNE_MODULES_COMPOSER.md#why-can-a-root-session-still-offer-explore): check why a root session offers Explore and which agent was saved if the model change failed.
@@ -48,13 +48,13 @@ start at the last result you can confirm.
 ## History and pruning
 
 - Switching conversations: trace [the sidebar click](UI_SHELL.md#selecting-a-session-from-the-sidebar), then compare [a cached return](CACHE_REFRESH_CONVENTIONS.md#returning-to-a-visited-conversation) with [a cold load](SESSION_HISTORY_UI.md#cold-session-selection-and-fast-tail).
-- After Send: [the conversation jumps back to an old message on reconnect](SESSION_HISTORY_UI.md#where-does-the-reader-land-after-send).
+- After Send: [the conversation jumps back to an old message on reconnect](SESSION_HISTORY_SCROLL.md#where-does-the-reader-land-after-send).
 - [Message actions](RUNE_MODULES_TRANSCRIPT.md#choosing-a-message-action): follow a fork, undo, redo or removal of technical parts from a transcript row.
 - Streaming text: [first words disappear or repeat](STREAMING.md#reconstruct-the-overlap), or [a long reply appears in bursts](STREAMING.md#a-long-reply-appears-in-bursts).
 - Subagent results: trace [a live report into history](STREAMING.md#a-subagent-report-arrives-before-history) and [match it to a launch](RUNE_MODULES_TRANSCRIPT.md#matching-a-report-to-a-subagent-launch) when the same child runs twice.
 - [History queries](SESSION_HISTORY_QUERIES.md): bounded search, counts and cleanup queries.
 - [History navigation](SESSION_HISTORY_NAVIGATION.md): anchor windows and [a restored timeline that scans every message again](SESSION_HISTORY_UI.md#a-restored-timeline-scans-every-message-again).
-- Scrolling: [earlier messages are missing at the top](SESSION_HISTORY_UI.md#earlier-messages-are-missing-at-the-top) or [live text stalls after Latest](STREAMING.md#returning-to-latest-during-a-reply).
+- Scrolling: [earlier messages are missing at the top](SESSION_HISTORY_SCROLL.md#earlier-messages-are-missing-at-the-top) or [live text stalls after Latest](STREAMING.md#returning-to-latest-during-a-reply).
 - [Text display bounds](TEXT_DISPLAY_BOUNDS.md): rendering windows for long text and tool output.
 - Tool cards: [late card or command](STREAMING.md#the-tool-card-or-command-appears-late), [missing Shell output](TEXT_DISPLAY_BOUNDS.md#the-shell-card-shows-only-the-command) or [a timer that stops before the result arrives](STREAMING.md#the-tool-timer-stops-before-the-result-arrives). For a [command sent from the composer](PROMPT_DELIVERY.md#did-the-shell-command-run), trace the attempt ID.
 - [Pruning RPC](SESSION_PRUNING_RPC.md): narrow native integration and packaging.

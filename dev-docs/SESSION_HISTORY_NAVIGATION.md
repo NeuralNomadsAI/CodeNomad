@@ -8,7 +8,8 @@ Never expose generic RPC or SQL.
 
 | Guide | Contents |
 | --- | --- |
-| [SESSION_HISTORY_UI.md](SESSION_HISTORY_UI.md) | UI navigation, fast tail selection, transcript scroll ownership, markers, search jumps, and message forking |
+| [SESSION_HISTORY_UI.md](SESSION_HISTORY_UI.md) | UI navigation, fast tail selection, busy-session revert recovery, markers, search jumps, structural index restoration, and message forking |
+| [SESSION_HISTORY_SCROLL.md](SESSION_HISTORY_SCROLL.md) | Transcript scroll ownership and excerpt previews |
 
 ## Native history reads
 

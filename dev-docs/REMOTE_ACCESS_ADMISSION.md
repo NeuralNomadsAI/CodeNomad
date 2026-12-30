@@ -2,7 +2,7 @@
 
 | Sub-guide | Topics |
 |---|---|
-| [REMOTE_ACCESS_HTTPS_AND_LOCAL.md](REMOTE_ACCESS_HTTPS_AND_LOCAL.md) | Direct HTTPS devices and local HTTP source checks and password sessions |
+| [REMOTE_ACCESS_HTTPS_AND_LOCAL.md](REMOTE_ACCESS_HTTPS_AND_LOCAL.md) | Direct HTTPS devices, local HTTP source checks and password sessions, isolated remote preview capabilities, and live voice upgrades |
 
 CLI, admission, direct HTTPS and local HTTP session contracts extracted from [REMOTE_CONTROL.md](REMOTE_CONTROL.md).
 
