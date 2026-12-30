@@ -430,6 +430,10 @@ pub(super) async fn latest(
             free_walk.reduce_page(&list, repo, installed, feed);
             if let Some(offer) = free_stable_rune {
                 free_walk.stable_rune = offer;
+            } else if preview_commit_time(installed).is_some() {
+                // The feed cannot date a stable release: let `finish_offers` ask the API.
+                free_walk.stable = None;
+                free_walk.stable_rune = None;
             }
             if let Some(entry) = installed_entry {
                 let installed_at = entry

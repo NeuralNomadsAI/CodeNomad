@@ -602,11 +602,15 @@ async fn stable_free_gates_preview_by_last_modified() {
 
     // In `latest()` on preview/alpha, a missing Last-Modified leaves `walk.stable` empty so
     // `finish_offers` queries `/releases/latest` instead of hiding a newer stable for 15 minutes.
-    const PREVIEW_ONLY_ATOM: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+    const ATOM_WITH_STABLE: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 <feed xmlns="http://www.w3.org/2005/Atom">
  <entry>
   <updated>2026-12-30T12:00:00Z</updated>
   <link rel="alternate" href="https://github.com/NeuralNomadsAI/CodeNomad/releases/tag/v2.1.3-dev-20261230-120000-bbbbbbbb"/>
+ </entry>
+ <entry>
+  <updated>2026-12-26T14:01:25Z</updated>
+  <link rel="alternate" href="https://github.com/NeuralNomadsAI/CodeNomad/releases/tag/v2.1.2"/>
  </entry>
 </feed>"#;
     for (installed, expect_offer) in
@@ -614,7 +618,7 @@ async fn stable_free_gates_preview_by_last_modified() {
     {
         let latest_item = api_release.clone();
         let routes = Router::new()
-            .route("/NeuralNomadsAI/CodeNomad/releases.atom", get(|| async { PREVIEW_ONLY_ATOM }))
+            .route("/NeuralNomadsAI/CodeNomad/releases.atom", get(|| async { ATOM_WITH_STABLE }))
             .route(
                 "/NeuralNomadsAI/CodeNomad/releases/download/v2.1.3-dev-20261230-120000-bbbbbbbb/latest-rune.json",
                 get(|| async { Json(json!({})) }),
