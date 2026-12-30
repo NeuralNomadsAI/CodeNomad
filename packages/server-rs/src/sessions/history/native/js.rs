@@ -223,30 +223,31 @@ pub(super) fn unmask_lone_surrogates(written: String) -> String {
 }
 
 fn replace_lone_surrogates(raw: &str, replace: impl Fn(u16, &mut String)) -> Option<String> {
-    if !raw.contains("\\ud") && !raw.contains("\\uD") {
-        return None;
-    }
     let bytes = raw.as_bytes();
     let unit = |at: usize| {
         let hex = bytes.get(at..at + 6)?.strip_prefix(b"\\u")?;
         u16::from_str_radix(std::str::from_utf8(hex).ok()?, 16).ok()
     };
     let (mut out, mut copied, mut at) = (String::new(), 0, 0);
-    while at < bytes.len() {
-        if bytes[at] != b'\\' {
-            at += 1;
-            continue;
-        }
-        match unit(at) {
-            Some(0xd800..=0xdbff) if matches!(unit(at + 6), Some(0xdc00..=0xdfff)) => at += 12,
-            Some(surrogate @ 0xd800..=0xdfff) => {
-                out.push_str(&raw[copied..at]);
-                replace(surrogate, &mut out);
-                at += 6;
-                copied = at;
+    while let Some(rel) = memchr::memchr(b'\\', &bytes[at..]) {
+        let slash = at + rel;
+        if bytes.get(slash + 1) == Some(&b'u') && matches!(bytes.get(slash + 2), Some(b'd' | b'D')) {
+            match unit(slash) {
+                Some(0xd800..=0xdbff) if matches!(unit(slash + 6), Some(0xdc00..=0xdfff)) => {
+                    at = slash + 12;
+                    continue;
+                }
+                Some(surrogate @ 0xd800..=0xdfff) => {
+                    out.push_str(&raw[copied..slash]);
+                    replace(surrogate, &mut out);
+                    at = slash + 6;
+                    copied = at;
+                    continue;
+                }
+                _ => {}
             }
-            _ => at += 2,
         }
+        at = (slash + 2).min(bytes.len());
     }
     (copied > 0).then(|| {
         out.push_str(&raw[copied..]);
@@ -347,5 +348,26 @@ mod tests {
         let mut out = String::new();
         value.expect("valid JSON").stringify(&mut out);
         assert_eq!(out, r#"{"2":0,"10":1,"b":1e+21,"a":[1.5e-7,0.000001,123456789012345680000,-12.5]}"#);
+    }
+
+    #[test]
+    fn replace_lone_surrogates_handles_escapes_pairs_and_truncation() {
+        let replace = |raw: &str| replace_lone_surrogates(raw, |u, out| out.push_str(&format!("<{u:04x}>")));
+        assert_eq!(replace("plain ascii"), None);
+        assert_eq!(replace(r#"a\"b\nc\\d"#), None);
+        assert_eq!(replace(r"\\ud800"), None);
+        assert_eq!(replace(r"\\\ud800").as_deref(), Some(r"\\<d800>"));
+        assert_eq!(replace(r"\ud83d\ude00"), None);
+        assert_eq!(replace(r"\uD83D\uDE00"), None);
+        assert_eq!(replace(r"\ud83d\ud83d\ude00").as_deref(), Some(r"<d83d>\ud83d\ude00"));
+        assert_eq!(replace(r"\uD800").as_deref(), Some("<d800>"));
+        assert_eq!(replace(r"\ud\ud800").as_deref(), Some(r"\ud<d800>"));
+        assert_eq!(replace(r"\"), None);
+        assert_eq!(replace(r"\ud80"), None);
+        assert_eq!(replace("été\\ud800fin").as_deref(), Some("été<d800>fin"));
+        assert_eq!(replace(r"\udc00").as_deref(), Some("<dc00>"));
+        assert_eq!(replace(r"\ud83d\uDE00"), None);
+        assert_eq!(replace(r"\ud7ff"), None);
+        assert_eq!(replace("\\é\\ud800").as_deref(), Some("\\é<d800>"));
     }
 }
