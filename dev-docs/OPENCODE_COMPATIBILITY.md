@@ -24,7 +24,7 @@ on each connection and when they come back, the
 plugin entries an older CodeNomad generated under `plugins/`, and the record of
 that installation, in the folder OpenCode reports and, with OpenCode stopped, in
 the recorded and default folders. A file of the user stays
-(`packages/server-rs/src/older_install.rs`). The `missions` entry stays until the
+(`packages/server-rs/src/older_install.rs`). It also removes residual rules for retired CodeNomad plugin IDs (`codenomad`, `codenomad.automation`, `codenomad.memory`, and after the Missions move `codenomad.missions`) from `opencode.json` and `opencode.jsonc` in each folder once their entrypoints are absent. The `missions` entry stays until the
 [Missions move](MISSIONS_ENGINE.md) is done.
 
 The [native event-relay fixture](NATIVE_FIXTURES.md#opencode-runtime) checks per-recipient FIFO during a held worktree lookup and verifies that a separate native subscriber and daemon survive CodeNomad server shutdown.
