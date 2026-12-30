@@ -225,12 +225,24 @@ fn settlement_backoff_spans_several_seconds_and_settles_late_running_tool_and_sy
             wake: &wake,
         };
 
-        for expected_ms in [100u64, 200, 400, 800] {
-            let before = Instant::now();
+        let (sync_tx, sync_rx) = bounded(4);
+        let run_sync = async |reader: &mut Reader, connection_lost: &mut bool| {
             reader
-                .sync(&lane, true, &mut connection_lost)
+                .sync(&lane, 1, true, connection_lost, &sync_tx)
                 .await
                 .unwrap();
+            if reader.has_sync_flight() {
+                let reply = sync_rx.recv().await.unwrap();
+                reader
+                    .finish_sync_read(&lane, 1, connection_lost, reply)
+                    .await
+                    .unwrap();
+            }
+        };
+
+        for expected_ms in [100u64, 200, 400, 800] {
+            let before = Instant::now();
+            run_sync(&mut reader, &mut connection_lost).await;
             assert!(
                 reader.dirty,
                 "reader must remain dirty while unsettled at {expected_ms}ms step"
@@ -250,10 +262,7 @@ fn settlement_backoff_spans_several_seconds_and_settles_late_running_tool_and_sy
         }
 
         // Attempt 5 settles execution, tool, and synthetic cleanly.
-        reader
-            .sync(&lane, true, &mut connection_lost)
-            .await
-            .unwrap();
+        run_sync(&mut reader, &mut connection_lost).await;
         assert!(!reader.dirty);
         assert_eq!(reader.execution_settlement, 0);
         assert!(reader.owed_tools.is_empty());
@@ -266,10 +275,7 @@ fn settlement_backoff_spans_several_seconds_and_settles_late_running_tool_and_sy
         reader.execution_settlement = EXECUTION_SETTLEMENT_ATTEMPTS;
         reader.owed_tools.insert(("a1".into(), "call_1".into()), 0);
         reader.owed_synthetics.insert("msg_syn1".into(), (0, 0));
-        reader
-            .sync(&lane, true, &mut connection_lost)
-            .await
-            .unwrap();
+        run_sync(&mut reader, &mut connection_lost).await;
         assert!(!reader.dirty);
         assert_eq!(reader.execution_settlement, 0);
         assert!(reader.owed_tools.is_empty());

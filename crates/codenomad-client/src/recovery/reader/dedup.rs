@@ -444,3 +444,33 @@ impl OverlapSnapshot {
         Some(part.seen[known..].to_owned())
     }
 }
+
+/// Preserves tail rows appended live while a background sync was in flight if the fetched
+/// snapshot predates their persistence, keeping their relative resident order.
+pub(in crate::recovery) fn preserve_live_appended_rows(
+    resident: &[history::Row],
+    page: &mut history::Page,
+    appended_ids: &[String],
+) {
+    if appended_ids.is_empty() || page.newer.is_some() {
+        return;
+    }
+    for id in appended_ids {
+        if page.rows.iter().any(|row| row.id == *id) {
+            continue;
+        }
+        let Some(pos) = resident.iter().position(|row| row.id == *id) else {
+            continue;
+        };
+        let at = resident[pos + 1..]
+            .iter()
+            .find_map(|next| page.rows.iter().position(|row| row.id == next.id))
+            .unwrap_or(page.rows.len());
+        if page.rows.len() < history::MAX_ROWS {
+            page.rows.insert(at, resident[pos].clone());
+            if history::check(&page.rows).is_err() {
+                page.rows.remove(at);
+            }
+        }
+    }
+}

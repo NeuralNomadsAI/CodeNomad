@@ -1,5 +1,9 @@
 //! Input multiplexing and terminal settlement/rejection of in-flight commands and shells.
-use super::super::{Input, ReadingLane, reader::InboxReply, receipts};
+use super::super::{
+    Input, ReadingLane,
+    reader::{InboxReply, SyncReply},
+    receipts,
+};
 use super::wake::{inbox_delta, reject_attempt, reject_command};
 use crate::{
     Receiver, Sender,
@@ -195,50 +199,71 @@ pub(in super::super) async fn next_input(
 
 pub(in super::super) const MAX_RX_BURST_BEFORE_INBOX: u8 = 8;
 
+pub(in super::super) enum Selected {
+    Input(Option<Input>),
+    Inbox(InboxReply),
+    Sync(SyncReply),
+}
+
 pub(in super::super) async fn select_input(
     rx: &Receiver<Input>,
     inbox_rx: &Receiver<InboxReply>,
+    sync_rx: &Receiver<SyncReply>,
     rx_burst: &mut u8,
     reading: Option<&ReadingLane>,
     generation: u64,
     active_reader: bool,
     deadline: Option<Instant>,
-) -> (Option<Input>, Option<InboxReply>) {
-    if *rx_burst >= MAX_RX_BURST_BEFORE_INBOX
-        && let Ok(reply) = inbox_rx.try_recv()
-    {
-        *rx_burst = 0;
-        return (None, Some(reply));
+) -> Selected {
+    if *rx_burst >= MAX_RX_BURST_BEFORE_INBOX {
+        if let Ok(reply) = inbox_rx.try_recv() {
+            *rx_burst = 0;
+            return Selected::Inbox(reply);
+        }
+        if let Ok(reply) = sync_rx.try_recv() {
+            *rx_burst = 0;
+            return Selected::Sync(reply);
+        }
     }
     if let Ok(input) = rx.try_recv() {
-        if !inbox_rx.is_empty() {
+        if !inbox_rx.is_empty() || !sync_rx.is_empty() {
             *rx_burst = rx_burst.saturating_add(1);
         } else {
             *rx_burst = 0;
         }
-        return (Some(input), None);
+        return Selected::Input(Some(input));
     }
     if let Ok(reply) = inbox_rx.try_recv() {
         *rx_burst = 0;
-        return (None, Some(reply));
+        return Selected::Inbox(reply);
+    }
+    if let Ok(reply) = sync_rx.try_recv() {
+        *rx_burst = 0;
+        return Selected::Sync(reply);
     }
     *rx_burst = 0;
     let selected = futures_lite::future::or(
         async {
-            (
-                next_input(rx, reading, generation, active_reader, deadline).await,
-                None,
-            )
+            Selected::Input(next_input(rx, reading, generation, active_reader, deadline).await)
         },
-        async {
-            match inbox_rx.recv().await {
-                Ok(reply) => (None, Some(reply)),
-                Err(_) => std::future::pending().await,
-            }
-        },
+        futures_lite::future::or(
+            async {
+                match inbox_rx.recv().await {
+                    Ok(reply) => Selected::Inbox(reply),
+                    Err(_) => std::future::pending().await,
+                }
+            },
+            async {
+                match sync_rx.recv().await {
+                    Ok(reply) => Selected::Sync(reply),
+                    Err(_) => std::future::pending().await,
+                }
+            },
+        ),
     )
     .await;
-    if selected.0.is_some() && !inbox_rx.is_empty() {
+    if matches!(selected, Selected::Input(Some(_))) && (!inbox_rx.is_empty() || !sync_rx.is_empty())
+    {
         *rx_burst = 1;
     }
     selected

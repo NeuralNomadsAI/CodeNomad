@@ -127,6 +127,7 @@ pub(super) struct SyncScheduleInput {
     pub(super) stream_closed: bool,
     pub(super) placement_changed: bool,
     pub(super) historical: bool,
+    pub(super) has_flight: bool,
 }
 
 pub(super) fn can_start_sync(input: SyncScheduleInput) -> bool {
@@ -140,6 +141,7 @@ pub(super) fn can_start_sync(input: SyncScheduleInput) -> bool {
         && !input.stream_closed
         && !input.placement_changed
         && !input.historical
+        && !input.has_flight
 }
 
 #[derive(Clone, Copy)]
