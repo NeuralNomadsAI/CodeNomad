@@ -16,6 +16,9 @@ pub(super) fn bounded_tool_name(value: Option<&str>) -> String {
     let Some(s) = value else {
         return String::new();
     };
+    if s.is_ascii() {
+        return s[..s.len().min(256)].to_owned();
+    }
     let mut utf16_units = 0usize;
     let mut end_byte = 0usize;
     for (byte_idx, ch) in s.char_indices() {
@@ -104,6 +107,14 @@ impl<'de> DeserializeSeed<'de> for TextNonBlankSeed {
         deserializer.deserialize_any(TextNonBlankVisitor)
     }
 }
+fn is_non_blank(v: &str) -> bool {
+    if v.is_ascii() {
+        v.bytes().any(|b| !matches!(b, b'\t'..=b'\r' | b' '))
+    } else {
+        v.chars().any(|c| !is_outline_space(c))
+    }
+}
+
 struct TextNonBlankVisitor;
 impl<'de> Visitor<'de> for TextNonBlankVisitor {
     type Value = Option<bool>;
@@ -111,36 +122,32 @@ impl<'de> Visitor<'de> for TextNonBlankVisitor {
         f.write_str("any json value")
     }
     fn visit_str<E>(self, v: &str) -> Result<Self::Value, E> {
-        Ok(Some(v.chars().any(|c| !is_outline_space(c))))
+        Ok(Some(is_non_blank(v)))
     }
     fn visit_string<E>(self, v: String) -> Result<Self::Value, E> {
-        Ok(Some(v.chars().any(|c| !is_outline_space(c))))
+        Ok(Some(is_non_blank(&v)))
     }
     ignore_non_string_variants!(None);
 }
 
-pub(super) struct OptStringSeed {
-    pub(super) truncate_tool_name: bool,
-}
-impl<'de> DeserializeSeed<'de> for OptStringSeed {
+pub(super) struct BoundedToolNameSeed;
+impl<'de> DeserializeSeed<'de> for BoundedToolNameSeed {
     type Value = Option<String>;
     fn deserialize<D: de::Deserializer<'de>>(self, deserializer: D) -> Result<Self::Value, D::Error> {
-        deserializer.deserialize_any(OptStringVisitor { truncate_tool_name: self.truncate_tool_name })
+        deserializer.deserialize_any(BoundedToolNameVisitor)
     }
 }
-struct OptStringVisitor {
-    truncate_tool_name: bool,
-}
-impl<'de> Visitor<'de> for OptStringVisitor {
+struct BoundedToolNameVisitor;
+impl<'de> Visitor<'de> for BoundedToolNameVisitor {
     type Value = Option<String>;
     fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
         f.write_str("any json value")
     }
     fn visit_str<E>(self, v: &str) -> Result<Self::Value, E> {
-        Ok(Some(if self.truncate_tool_name { bounded_tool_name(Some(v)) } else { v.to_owned() }))
+        Ok(Some(bounded_tool_name(Some(v))))
     }
     fn visit_string<E>(self, v: String) -> Result<Self::Value, E> {
-        Ok(Some(if self.truncate_tool_name { bounded_tool_name(Some(&v)) } else { v }))
+        Ok(Some(bounded_tool_name(Some(&v))))
     }
     ignore_non_string_variants!(None);
 }
@@ -309,4 +316,34 @@ impl<'de> Visitor<'de> for TimeFieldVisitor {
         Ok(completed_non_null)
     }
     ignore_non_map_variants!(false);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{bounded_tool_name, is_non_blank, is_outline_space};
+
+    #[test]
+    fn bounded_tool_name_handles_ascii_and_utf16_boundary() {
+        assert_eq!(bounded_tool_name(None), "");
+        let exact = "a".repeat(256);
+        assert_eq!(bounded_tool_name(Some(&exact)), exact);
+        let long = "a".repeat(300);
+        assert_eq!(bounded_tool_name(Some(&long)), exact);
+        let fits_emoji = format!("{}😀x", "a".repeat(254));
+        assert_eq!(bounded_tool_name(Some(&fits_emoji)), format!("{}😀", "a".repeat(254)));
+        let splits_emoji = format!("{}😀", "a".repeat(255));
+        assert_eq!(bounded_tool_name(Some(&splits_emoji)), "a".repeat(255));
+    }
+
+    #[test]
+    fn is_non_blank_matches_outline_space_across_ascii_and_unicode() {
+        for byte in 0u8..=0x7f {
+            let buf = [byte];
+            let s = std::str::from_utf8(&buf).unwrap();
+            assert_eq!(is_non_blank(s), !is_outline_space(byte as char), "byte={byte:#04x}");
+        }
+        assert!(!is_non_blank("\u{0085}"));
+        assert!(!is_non_blank("\u{00a0}"));
+        assert!(is_non_blank("\u{feff}"));
+    }
 }
