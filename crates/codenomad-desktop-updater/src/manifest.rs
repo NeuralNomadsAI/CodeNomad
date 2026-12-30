@@ -264,7 +264,7 @@ pub(crate) fn latest_rune_release(
 }
 
 /// Commit time in a preview version (`X.Y.Z-dev-YYYYMMDD-HHMMSS-SHA8`), as a UTC timestamp.
-fn preview_commit_time(version: &str) -> Option<String> {
+pub(crate) fn preview_commit_time(version: &str) -> Option<String> {
     let mut parts = version.split_once("-dev-")?.1.split('-');
     let (day, time) = (parts.next()?, parts.next()?);
     if day.len() != 8 || time.len() != 6 {
@@ -310,9 +310,11 @@ pub fn select_release_candidate(
                 }),
             })
         }
-        // GitHub does not list a withdrawn preview: never offer what predates its commit.
-        (UpdateFeed::Preview | UpdateFeed::Alpha, None, Some(newest_at))
-            if preview_commit_time(current_version).is_some_and(|built| *newest_at < *built) =>
+        // Never offer a release that predates the installed preview's commit when no listed
+        // installed baseline applies, including on Stable.
+        (_, _, Some(newest_at))
+            if preview_commit_time(current_version)
+                .is_some_and(|built| newest_at < built.as_str()) =>
         {
             None
         }

@@ -550,6 +550,102 @@ async fn atom_window_missing_installed_tag_probes_by_tag_then_semver() {
 }
 
 #[tokio::test]
+async fn stable_free_gates_preview_by_last_modified() {
+    let client = Client::builder().no_proxy().build().unwrap();
+    let api_release = json!({
+        "tag_name": "v2.1.2",
+        "draft": false,
+        "prerelease": false,
+        "published_at": "2026-12-26T14:01:25Z",
+        "assets": [{"name": "latest-rune.json"}]
+    });
+    for (installed, last_modified, expect_offer, expect_api) in [
+        ("2.1.2-dev-20261230-114307-6c49e3dc", Some("Sat, 26 Dec 2026 14:00:53 GMT"), false, false),
+        ("2.1.2-dev-20261225-000000-6c49e3dc", Some("Sat, 26 Dec 2026 14:00:53 GMT"), true, false),
+        ("2.1.2-dev-20261225-000000-6c49e3dc", None, true, true),
+        ("2.1.2-dev-20261230-114307-6c49e3dc", None, false, true),
+    ] {
+        let latest_item = api_release.clone();
+        let page = json!([api_release.clone()]);
+        let routes = Router::new()
+            .route(
+                "/NeuralNomadsAI/CodeNomad/releases/latest",
+                get(|| async { redirect("/NeuralNomadsAI/CodeNomad/releases/tag/v2.1.2") }),
+            )
+            .route("/NeuralNomadsAI/CodeNomad/releases/tag/v2.1.2", get(|| async { "" }))
+            .route(
+                "/NeuralNomadsAI/CodeNomad/releases/download/v2.1.2/latest-rune.json",
+                get(move || async move {
+                    match last_modified {
+                        Some(lm) => (StatusCode::OK, [("last-modified", lm)], "{}").into_response(),
+                        None => (StatusCode::OK, "{}").into_response(),
+                    }
+                }),
+            )
+            .route(
+                "/repos/NeuralNomadsAI/CodeNomad/releases/latest",
+                get(move || async move { Json(latest_item.clone()) }),
+            )
+            .route("/repos/NeuralNomadsAI/CodeNomad/releases", get(move || async move { Json(page.clone()) }));
+        let (routes, hits) = counting(routes);
+        let (base, server) = serve(routes).await;
+        let (offer, _) = latest_stable_only(&client, base, "NeuralNomadsAI/CodeNomad", installed).await.unwrap();
+        server.abort();
+        assert_eq!(offer.is_some(), expect_offer, "{installed} / {last_modified:?}");
+        if let Some(offer) = offer
+            && !expect_api
+        {
+            assert!(offer.get("publishedAt").is_none());
+        }
+        assert_eq!(hits.load(Ordering::Relaxed) > 0, expect_api, "{installed} / {last_modified:?}");
+    }
+
+    // In `latest()` on preview/alpha, a missing Last-Modified leaves `walk.stable` empty so
+    // `finish_offers` queries `/releases/latest` instead of hiding a newer stable for 15 minutes.
+    const ATOM_WITH_STABLE: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+ <entry>
+  <updated>2026-12-30T12:00:00Z</updated>
+  <link rel="alternate" href="https://github.com/NeuralNomadsAI/CodeNomad/releases/tag/v2.1.3-dev-20261230-120000-bbbbbbbb"/>
+ </entry>
+ <entry>
+  <updated>2026-12-26T14:01:25Z</updated>
+  <link rel="alternate" href="https://github.com/NeuralNomadsAI/CodeNomad/releases/tag/v2.1.2"/>
+ </entry>
+</feed>"#;
+    for (installed, expect_offer) in
+        [("2.1.2-dev-20261225-000000-6c49e3dc", true), ("2.1.2-dev-20261230-114307-6c49e3dc", false)]
+    {
+        let latest_item = api_release.clone();
+        let routes = Router::new()
+            .route("/NeuralNomadsAI/CodeNomad/releases.atom", get(|| async { ATOM_WITH_STABLE }))
+            .route(
+                "/NeuralNomadsAI/CodeNomad/releases/download/v2.1.3-dev-20261230-120000-bbbbbbbb/latest-rune.json",
+                get(|| async { Json(json!({})) }),
+            )
+            .route(
+                "/NeuralNomadsAI/CodeNomad/releases/latest",
+                get(|| async { redirect("/NeuralNomadsAI/CodeNomad/releases/tag/v2.1.2") }),
+            )
+            .route("/NeuralNomadsAI/CodeNomad/releases/tag/v2.1.2", get(|| async { "" }))
+            .route(
+                "/NeuralNomadsAI/CodeNomad/releases/download/v2.1.2/latest-rune.json",
+                get(|| async { Json(json!({})) }),
+            )
+            .route(
+                "/repos/NeuralNomadsAI/CodeNomad/releases/latest",
+                get(move || async move { Json(latest_item.clone()) }),
+            );
+        let (routes, hits) = counting(routes);
+        let (base, server) = serve(routes).await;
+        let offers = latest(&client, base, "NeuralNomadsAI/CodeNomad", installed, "preview").await.unwrap();
+        server.abort();
+        assert_eq!(offers.stable_rune.is_some(), expect_offer, "latest() fallback for {installed}");
+        assert!(hits.load(Ordering::Relaxed) >= 1, "expected /releases/latest fallback for {installed}");
+    }
+}
+
+#[tokio::test]
 async fn withdrawn_preview_is_offered_only_a_later_stable() {
     let client = Client::builder().no_proxy().build().unwrap();
     for (published, offered) in [("2026-12-22T23:11:03Z", false), ("2026-12-24T10:00:00Z", true)] {

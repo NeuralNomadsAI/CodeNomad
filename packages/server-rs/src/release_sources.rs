@@ -124,14 +124,35 @@ impl FreeSources {
 
     /// Status-only GET {download}/{repo_path}/releases/download/{tag}/{asset} — true only on 2xx.
     pub(crate) async fn asset_exists(&self, repo_path: &str, tag: &str, asset: &str) -> bool {
-        let Some(url) = self.url(repo_path, &["releases", "download", tag, asset]) else { return false };
-        matches!(self.client.get(url).send().await, Ok(response) if response.status().is_success())
+        self.probe_asset(repo_path, tag, asset).await.is_some()
+    }
+
+    /// Status-only GET {download}/{repo_path}/releases/download/{tag}/{asset} — `None` unless 2xx,
+    /// otherwise `Some(parsed Last-Modified)`.
+    pub(crate) async fn probe_asset(&self, repo_path: &str, tag: &str, asset: &str) -> Option<Option<jiff::Timestamp>> {
+        let url = self.url(repo_path, &["releases", "download", tag, asset])?;
+        self.probe_url_last_modified(&url).await
     }
 
     /// Status-only GET of an externally built URL (e.g. a release asset URL the caller
     /// percent-encoded per segment) — 2xx = true; the body is dropped unread.
     pub(crate) async fn probe_url(&self, url: &Url) -> bool {
-        matches!(self.client.get(url.clone()).send().await, Ok(response) if response.status().is_success())
+        self.probe_url_last_modified(url).await.is_some()
+    }
+
+    /// Status-only GET of an externally built URL — `None` unless 2xx, otherwise
+    /// `Some(parsed Last-Modified)`.
+    pub(crate) async fn probe_url_last_modified(&self, url: &Url) -> Option<Option<jiff::Timestamp>> {
+        let response = self.client.get(url.clone()).send().await.ok()?;
+        if !response.status().is_success() {
+            return None;
+        }
+        let modified = response
+            .headers()
+            .get(reqwest::header::LAST_MODIFIED)
+            .and_then(|value| value.to_str().ok())
+            .and_then(|raw| jiff::fmt::rfc2822::DateTimeParser::new().parse_timestamp(raw.trim()).ok());
+        Some(modified)
     }
 
     /// Entries of GET {download}/{repo_path}/releases.atom — None on any transport, non-2xx,
