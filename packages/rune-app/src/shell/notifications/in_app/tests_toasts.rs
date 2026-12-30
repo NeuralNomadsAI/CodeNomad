@@ -446,3 +446,43 @@ fn late_hover_and_focus_callbacks_do_not_latch_when_history_open_or_empty() {
     rt.frame(remaining);
     assert!(rt.state.notifications.in_app.toasts.entries().is_empty());
 }
+
+#[test]
+fn toast_close_button_is_clickable_above_open_command_palette() {
+    let mut s = crate::init();
+    s.phase = crate::Phase::Ready;
+    crate::settings::notification_fixture(&s);
+    s.notifications.in_app.push(
+        "Update",
+        "opencode 2.7.0",
+        None,
+        &Route {
+            screen: true,
+            history: true,
+            system: false,
+        },
+        BubbleOptions::Default,
+    );
+    let mut rt = rune::Runtime::new(s, crate::view, (900.0, 650.0), rune::Env::new(false, 1.0));
+    rt.poll = Some(crate::poll);
+    rt.frame(0.0);
+    rt.update(|s, tx| crate::shell::command_palette::open(s, tx));
+    rt.frame(0.02);
+    rt.frame(0.02);
+    assert!(crate::shell::command_palette::is_open(&rt.state));
+
+    let rect = rt
+        .elements()
+        .into_iter()
+        .find(|el| el.key.as_deref() == Some("notification-dismiss-0"))
+        .expect("toast close button")
+        .rect;
+    let (x, y) = (rect[0] + rect[2] * 0.5, rect[1] + rect[3] * 0.5);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(0.02);
+    rt.frame(0.02);
+
+    assert!(rt.state.notifications.in_app.toasts.entries().is_empty());
+    assert!(crate::shell::command_palette::is_open(&rt.state));
+}
