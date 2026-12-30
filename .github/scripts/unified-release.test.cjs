@@ -34,7 +34,7 @@ function simulate(script, env = {}) {
       env: {
         PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, GH_TOKEN: "", GITHUB_REPOSITORY: "test/repo",
         GITHUB_RUN_ID: "123", GITHUB_RUN_NUMBER: "17", GITHUB_RUN_ATTEMPT: "2", GITHUB_EVENT_NAME: "workflow_dispatch",
-        SHA: "a".repeat(40), GITHUB_OUTPUT: "out", RELEASE_ID: "42", RUNNER_TEMP: ".", ...env,
+        SHA: "a".repeat(40), REQUESTED_SHA: "", GITHUB_OUTPUT: "out", RELEASE_ID: "42", RUNNER_TEMP: ".", ...env,
       },
       input: `set -euo pipefail
         export PATH="/usr/bin:$PATH" TMPDIR=.
@@ -272,6 +272,7 @@ function preview(env) {
         */commits/*) echo '{"commit":{"committer":{"date":"2026-02-01T10:00:00Z"}}}' ;;
         */contents/package.json*) echo '{"content":"eyJ2ZXJzaW9uIjoiMi4wLjAifQ=="}' ;;
         */releases/tags/*) echo "\${STATUS:-200}" ;;
+        */releases\\?per_page=100) jq -n --arg tag "$LAST_TAG" '[{draft:false,tag_name:"v2.0.0"},{draft:false,tag_name:$tag}]' ;;
         *) exit 1 ;;
       esac
     }
@@ -293,4 +294,16 @@ test("only a fresh manual run repeats a published preview; drafts remain resumab
   assert.equal(preview(scheduled), `run=false\n${expected}`)
   assert.equal(preview({ ...scheduled, STATUS: "404" }), `run=true\n${expected}`)
   assert.equal(preview({ GITHUB_RUN_ATTEMPT: "1" }), `run=true\n${expected}-000000017`)
+})
+
+test("a manual run publishes the chosen dev commit unless a newer preview is out", { skip }, () => {
+  const chosen = { GITHUB_RUN_ATTEMPT: "1", STATUS: "404", REQUESTED_SHA: "a".repeat(40) }
+  assert.equal(
+    preview({ ...chosen, LAST_TAG: "v2.0.0-dev-20260101-110000-cccccccc" }),
+    `run=true\ndev_sha=${"a".repeat(40)}\nversion_suffix=-dev-20260101-120000-aaaaaaaa`,
+  )
+  assert.throws(
+    () => preview({ ...chosen, LAST_TAG: "v2.0.0-dev-20260101-130000-cccccccc" }),
+    /older than the last published preview/,
+  )
 })
