@@ -348,7 +348,9 @@ fn view_state(value: Option<&Value>) -> Result<ViewState, Error> {
             fields(missions, &["selected"])?;
             match missions.get("selected") {
                 None => None,
-                Some(Value::String(id)) if !id.is_empty() && id.encode_utf16().count() <= 240 => {
+                Some(Value::String(id))
+                    if !id.is_empty() && codenomad_client::within_utf16_units(id, 240) =>
+                {
                     Some(id.clone())
                 }
                 Some(_) => return Err(Error::Malformed),

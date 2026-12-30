@@ -11,7 +11,8 @@ pub(crate) fn parse_chord(chord: &str) -> Result<KeyEvent, String> {
     } else {
         chord.split('+').map(str::trim).collect()
     };
-    if parts.iter().any(|part| part.is_empty()) || chord.encode_utf16().count() > 64 {
+    if parts.iter().any(|part| part.is_empty()) || !codenomad_client::within_utf16_units(chord, 64)
+    {
         return Err(format!("Unknown key {:?}", chord));
     }
     let (&main, modifiers) = parts

@@ -127,14 +127,14 @@ fn validate_budgeted_with_deferred_inner(
         return Err(ValidationError::Unsupported);
     }
     let text = d.edit.text.as_str();
-    if text.encode_utf16().count() > 20_000
-        || d.custom.text.encode_utf16().count() > 20_000
+    if !codenomad_client::within_utf16_units(text, 20_000)
+        || !codenomad_client::within_utf16_units(&d.custom.text, 20_000)
         || d.choice
             .as_deref()
-            .is_some_and(|c| c.encode_utf16().count() > 20_000)
+            .is_some_and(|c| !codenomad_client::within_utf16_units(c, 20_000))
         || d.hidden_value
             .as_deref()
-            .is_some_and(|h| h.encode_utf16().count() > 20_000)
+            .is_some_and(|h| !codenomad_client::within_utf16_units(h, 20_000))
     {
         return Err(ValidationError::TooLong { max: 20_000 });
     }
@@ -407,7 +407,7 @@ fn validate_budgeted_with_deferred_inner(
                 };
                 let mut hidden_items = Vec::new();
                 for item in raw_items {
-                    if item.encode_utf16().count() > 20_000 {
+                    if !codenomad_client::within_utf16_units(item, 20_000) {
                         return Err(ValidationError::TooLong { max: 20_000 });
                     }
                     if is_declared(item) || allow_custom {
@@ -465,7 +465,7 @@ fn validate_budgeted_with_deferred_inner(
                 if count == 0 {
                     return;
                 }
-                if !has_too_long && item.encode_utf16().count() > 20_000 {
+                if !has_too_long && !codenomad_client::within_utf16_units(item, 20_000) {
                     has_too_long = true;
                 }
                 let prev = total_count;
