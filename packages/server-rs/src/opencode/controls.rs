@@ -300,34 +300,47 @@ impl<'de> Deserialize<'de> for PatchSummary {
     }
 }
 
-/// Adds to the message what an agent sends when it acts on OpenCode itself. The arguments of other tools stay out.
-fn show_opencode_request(row: &mut PermissionSummary) {
-    let Some(input) = row.metadata.as_mut().and_then(|metadata| metadata.input.take()) else { return };
-    let message = row.message.as_str().unwrap_or_default();
-    if !row.action.as_str().is_some_and(|action| action == "opencode_api" || action.starts_with("opencode_session_"))
-        || message.len() > MAX_REVIEW_FIELD_BYTES
-    {
-        return;
+/// The message of a request to act on OpenCode itself, with what the agent sends. The longest value comes last, the
+/// only one a long request cuts. `None` for other tools: their arguments stay out.
+pub(crate) fn opencode_request_message(
+    action: &Value,
+    resources: &Value,
+    message: &Value,
+    input: &Map<String, Value>,
+) -> Option<Value> {
+    let action = action.as_str()?;
+    let message = message.as_str().unwrap_or_default();
+    if action != "opencode_api" && !action.starts_with("opencode_session_") || message.len() > MAX_REVIEW_FIELD_BYTES {
+        return None;
     }
-    let Ok(fields) = serde_json::from_str::<Map<String, Value>>(input.get()) else { return };
-    let shown = |value: &Value| row.resources.as_array().is_some_and(|resources| resources.contains(value));
-    let mut text = message.to_owned();
-    for (key, value) in fields.iter().filter(|(_, value)| !shown(value)) {
-        if !text.is_empty() {
-            text.push('\n');
-        }
-        text.push_str(key);
-        text.push_str(": ");
-        match value {
-            Value::String(value) => text.push_str(value),
-            value => text.push_str(&value.to_string()),
-        }
+    let shown = |value: &Value| resources.as_array().is_some_and(|resources| resources.contains(value));
+    let mut lines: Vec<String> = input
+        .iter()
+        .filter(|(_, value)| !shown(value))
+        .map(|(key, value)| match value {
+            Value::String(value) => format!("{key}: {value}"),
+            value => format!("{key}: {value}"),
+        })
+        .collect();
+    lines.sort_by_key(String::len);
+    if !message.is_empty() {
+        lines.insert(0, message.to_owned());
     }
+    let mut text = lines.join("\n");
     if text.len() > MAX_REVIEW_FIELD_BYTES {
         text.truncate(text.floor_char_boundary(MAX_REVIEW_FIELD_BYTES - '…'.len_utf8()));
         text.push('…');
     }
-    row.message = text.into();
+    Some(text.into())
+}
+
+fn show_opencode_request(row: &mut PermissionSummary) {
+    if let Some(input) = row.metadata.as_mut().and_then(|metadata| metadata.input.take())
+        && let Ok(input) = serde_json::from_str(input.get())
+        && let Some(message) = opencode_request_message(&row.action, &row.resources, &row.message, &input)
+    {
+        row.message = message;
+    }
 }
 
 pub(crate) async fn summarize_pending_permissions(response: reqwest::Response, session: &str) -> Result<Value, Error> {
@@ -586,6 +599,8 @@ fn a_request_to_act_on_opencode_shows_what_is_sent_and_other_tools_stay_private(
     assert_eq!(shown("opencode_session_prompt", "", prompt.clone()), "text: Stop\nnow");
     assert_eq!(shown("opencode_api", "Note", json!({"method": "POST"})), "Note\nmethod: POST");
     assert_eq!(shown("docs_search", "Note", prompt), "Note");
-    let long = shown("opencode_session_prompt", "", json!({"text": "é".repeat(MAX_REVIEW_FIELD_BYTES)}));
+    let long = json!({"prompt": "é".repeat(MAX_REVIEW_FIELD_BYTES), "title": "Review"});
+    let long = shown("opencode_session_create", "", long);
     assert!(long.len() <= MAX_REVIEW_FIELD_BYTES && long.ends_with('…'));
+    assert!(long.starts_with("title: Review\nprompt: é"));
 }

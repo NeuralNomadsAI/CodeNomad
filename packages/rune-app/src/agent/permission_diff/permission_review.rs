@@ -285,9 +285,9 @@ pub(in crate::agent) fn view(
     permission: &Permission,
     pane_max_h: f32,
 ) -> Option<El> {
-    let save = save_scope_card(&permission.save);
+    let save = save_scope_card(&permission.save).filter(|_| permission.can_save);
     let Some(detail) = permission.detail.as_ref() else {
-        return save.filter(|_| permission.can_save);
+        return save;
     };
     let mut section = col().full_width().separate(Space::Sm);
     if let Some(save) = save {
