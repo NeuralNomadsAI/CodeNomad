@@ -72,7 +72,11 @@ impl Ownership {
             return Ok(verdict);
         }
         let verdict = self.read(directory)?;
-        self.cache.insert(directory.to_owned(), verdict);
+        if let Some(slot) = self.cache.get_mut(directory) {
+            *slot = verdict;
+        } else {
+            self.cache.insert(directory.to_owned(), verdict);
+        }
         Ok(verdict)
     }
 
