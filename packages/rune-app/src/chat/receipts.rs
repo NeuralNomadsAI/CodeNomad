@@ -36,7 +36,8 @@ struct Entry {
     next: Option<String>,
     visible: Option<Weak<()>>,
     on_screen: bool,
-    holds_place: bool,
+    reserved: Option<f32>,
+    wheel_target: Option<f32>,
     suspended: bool,
     job: Option<Job>,
     dirty: bool,
@@ -126,12 +127,14 @@ impl Receipts {
         }
     }
 
-    pub(super) fn awaiting_first_page(&self, message: &str) -> bool {
-        self.backend.is_some()
-            && self
-                .entries
-                .get(&Some(message.into()))
-                .is_none_or(|entry| entry.dirty || entry.job.is_some())
+    pub(super) fn reserved_depth(&self, message: &str, depth: Option<f32>) -> Option<f32> {
+        self.backend.as_ref()?;
+        match self.entries.get(&Some(message.into())) {
+            Some(e) if !e.dirty && e.job.is_none() => None,
+            // Shrinking the reservation on each tick would undo the wheel's glide.
+            Some(e) if !e.dirty && e.wheel_target.is_some() => e.reserved,
+            _ => depth,
+        }
     }
 
     pub(super) fn lease(s: &State, message: &str) -> Rc<()> {
@@ -144,42 +147,56 @@ impl Receipts {
             .unwrap_or_default()
     }
 
-    fn active(s: &State) -> bool {
-        !s.screen.is_launcher()
-            && !crate::git::has_preview(s)
-            && !crate::files::has_preview(s)
-            && !crate::chat::mission_has_reader(s)
-            && matches!(s.phase, crate::Phase::Ready | crate::Phase::Streaming)
+    fn ready(s: &State) -> bool {
+        matches!(s.phase, crate::Phase::Ready | crate::Phase::Streaming)
+    }
+
+    // Keep the intended destination across ticks, including the part above
+    // the temporary top. A reversal starts at the edge the user reached.
+    pub(super) fn wheel(&mut self, offset: f32, dy: f32) -> bool {
+        let Some(entry) = self
+            .entries
+            .values_mut()
+            .find(|e| e.reserved.is_some() && e.on_screen && !e.dirty && e.job.is_some())
+        else {
+            return false;
+        };
+        if dy > 0.0 {
+            entry.wheel_target = Some(entry.wheel_target.unwrap_or(offset) - dy);
+        } else if let Some(target) = &mut entry.wheel_target {
+            *target = target.max(0.0) - dy;
+        }
+        // Even downward: the same gesture can still turn back up.
+        true
     }
 
     pub(super) fn demand(
         s: &mut State,
         message: &str,
         visible: bool,
-        holds_place: bool,
+        reserved: Option<f32>,
         lease: &Rc<()>,
     ) -> bool {
-        let active = Self::active(s);
+        let active = Self::ready(s) && crate::timeline::conversation_shown(s);
         let key = Some(message.to_owned());
         let receipts = &mut s.transcript_display.receipts;
         if let Some(entry) = receipts.entries.get_mut(&key) {
             entry.on_screen = visible;
-            entry.holds_place = holds_place;
             entry.visible = Some(Rc::downgrade(lease));
             entry.suspended &= !visible;
             if !visible {
                 entry.dirty |= entry.job.take().is_some();
             }
+            entry.reserved = reserved;
             active && receipts.backend.is_some() && visible && entry.dirty && entry.job.is_none()
         } else if visible && receipts.backend.is_some() {
             if receipts.entries.len() >= 24 {
-                // A reserved row needs its first reply to release the extra height.
+                // A row can stay mounted after scrolling off screen. Only a
+                // reserved reply needs a slot even when all rows are visible.
                 let victim = receipts
                     .entries
                     .iter()
-                    .filter(|(key, e)| {
-                        key.is_some() && (holds_place || !e.on_screen && e.suspended)
-                    })
+                    .filter(|(key, e)| key.is_some() && (!e.on_screen || reserved.is_some()))
                     .min_by_key(|(_, e)| (e.on_screen, e.has_banner(), e.job.is_some()))
                     .map(|(key, _)| key.clone());
                 let Some(victim) = victim else { return false };
@@ -188,7 +205,7 @@ impl Receipts {
             receipts.entries.entry(key).or_insert_with(|| Entry {
                 visible: Some(Rc::downgrade(lease)),
                 on_screen: true,
-                holds_place,
+                reserved,
                 dirty: true,
                 ..Entry::default()
             });
@@ -228,6 +245,7 @@ impl Receipts {
         };
         entry.dirty = false;
         entry.failed = false;
+        entry.wheel_target = None;
         entry.retry_more = more;
         let (cancel, cancelled) = bounded(1);
         let (out, result) = bounded(1);
@@ -261,13 +279,14 @@ impl Receipts {
     }
 
     pub(crate) fn poll(s: &mut State, visible: bool) -> bool {
-        let active = visible && Self::active(s);
+        let visible = visible && crate::timeline::conversation_shown(s);
+        let ready = Self::ready(s);
         let receipts = &mut s.transcript_display.receipts;
         if !visible {
             receipts.suspend();
             return false;
         }
-        if !active || receipts.backend.is_none() {
+        if !ready || receipts.backend.is_none() {
             for entry in receipts.entries.values_mut() {
                 entry.dirty |= entry.job.take().is_some();
             }
@@ -290,7 +309,7 @@ impl Receipts {
         let mut load = Vec::new();
         for (key, entry) in &mut receipts.entries {
             if let Some(id) = key
-                && entry.holds_place
+                && entry.reserved.is_some()
                 && !entry.dirty
                 && let Some(job) = &entry.job
             {
@@ -331,7 +350,10 @@ impl Receipts {
         }
         // A direct scroll can already have moved the viewport before its observer runs.
         tx.read_scroll_offset("history", move |s: &mut State, at, tx| {
-            if !s.current_scope(&scope) || !Self::active(s) {
+            if !s.current_scope(&scope)
+                || !Self::ready(s)
+                || !crate::timeline::conversation_shown(s)
+            {
                 tx.live_only();
                 return;
             }
@@ -343,19 +365,42 @@ impl Receipts {
             let receipts = &mut s.transcript_display.receipts;
             if let Some(entry) = receipts.entries.get_mut(&Some(id.clone()))
                 && entry.on_screen
-                && entry.holds_place
+                && entry.reserved.is_some()
                 && !entry.dirty
                 && entry.receive()
             {
-                entry.holds_place = false;
+                entry.reserved = None;
                 // A shortened reply can unmount before the final layout. Keep
                 // its answer until the newly visible row claims it.
                 entry.suspended = true;
                 entry.on_screen = false;
                 s.revision += 1;
-                s.transcript_display
-                    .reading_mut()
-                    .measure_reply(&id, s.revision, frame);
+                let below = entry.wheel_target.take().and_then(|target| {
+                    // Keep the text where the last gesture left it. Only a
+                    // viewport still at the top can use more upward travel.
+                    let reading = s.transcript_display.reading();
+                    let (_, offset, _) = reading.scroll_snapshot();
+                    let extra = if offset <= 0.5 {
+                        (-target).max(0.0)
+                    } else {
+                        0.0
+                    };
+                    let top = s.tool_diff_preferences.history_bounds.get()[1];
+                    let mut rows = s.messages.iter().skip_while(|m| m.id != id).skip(1);
+                    rows.find_map(|m| {
+                        reading
+                            .live_row_offset(&m.id, top)
+                            .map(|y| (m.id.clone(), y + extra))
+                    })
+                });
+                let reading = s.transcript_display.reading_mut();
+                if let Some((next, y)) = below {
+                    reading.advance_row_guard(s.revision);
+                    reading.note_programmatic_scroll();
+                    tx.scroll_key_to(next, y);
+                } else {
+                    reading.measure_reply(&id, s.revision, frame);
+                }
                 tx.instant();
             } else {
                 tx.live_only();

@@ -498,6 +498,10 @@ enum DecisionReturn {
 enum Wheel {
     Direct,
     Notch,
+    Up { notch: bool, reduced: bool },
+    UpPair,
+    UpAfter(f32),
+    DownFromTop,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -518,6 +522,31 @@ fn a_shorter_list_keeps_the_last_decision_in_view() {
 fn a_wheel_on_the_frame_that_loads_decisions_moves_the_visible_text_once() {
     check_decision_return(23, DecisionReturn::Same, Some((0, Wheel::Direct)));
     check_decision_return(37, DecisionReturn::Same, Some((0, Wheel::Notch)));
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn scrolling_up_can_reach_the_decisions_added_above_the_first_visible_text() {
+    for (notch, reduced) in [(false, false), (true, false), (true, true)] {
+        check_decision_return(
+            0,
+            DecisionReturn::Same,
+            Some((1, Wheel::Up { notch, reduced })),
+        );
+    }
+    check_decision_return(0, DecisionReturn::Same, Some((0, Wheel::UpPair)));
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn scrolling_up_counts_in_full_after_a_slight_downward_start() {
+    check_decision_return(0, DecisionReturn::Same, Some((0, Wheel::UpAfter(-0.4))));
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn scrolling_down_again_discards_the_distance_clipped_at_the_top() {
+    check_decision_return(0, DecisionReturn::Same, Some((0, Wheel::DownFromTop)));
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -547,6 +576,9 @@ fn check_decision_return(index: usize, case: DecisionReturn, wheel: Option<(usiz
         let (wake, notify) = test_http::wake_signal();
         s.wake = wake;
         let mut rt = Runtime::new(s, crate::view, (1100.0, 920.0), Env::new(false, 1.0));
+        if let Some((_, Wheel::Up { reduced, .. })) = wheel {
+            rt.set_system_reduced_motion(reduced);
+        }
         rt.poll = Some(crate::poll);
         rt.frame(0.0);
         rt.update(|_, tx| tx.scroll_key_to("reply", 0.0));
@@ -588,6 +620,20 @@ fn check_decision_return(index: usize, case: DecisionReturn, wheel: Option<(usiz
         if matches!(case, Empty) {
             page["receipts"] = json!([]);
         }
+        let (x, y) = (left + width * 0.5, top + height * 0.5);
+        let lead = match wheel {
+            Some((_, Wheel::DownFromTop)) => Some(500.0),
+            Some((_, Wheel::UpAfter(points))) => Some(points),
+            _ => None,
+        };
+        if let Some(points) = lead {
+            rt.wheel_event(rune::WheelEvent::new(0.0, points).at(x, y).precise(true));
+            for _ in 0..4 {
+                rt.frame(0.02);
+            }
+            let at_top = rt.state.transcript_display.reading().scroll_snapshot().1 < 0.5;
+            assert_eq!(at_top, points > 0.0);
+        }
         request.reply(200, page).await;
         test_http::settle_until(&notify, "decision response queued", || {
             rt.state.transcript_display.receipts.entries[&Some("reply".into())]
@@ -596,7 +642,6 @@ fn check_decision_return(index: usize, case: DecisionReturn, wheel: Option<(usiz
                 .is_some_and(|job| !job.result.is_empty())
         })
         .await;
-        let (x, y) = (left + width * 0.5, top + height * 0.5);
         let marker = format!("message-{:05}", index + 4);
         let position = |rt: &Runtime<State>| rt.presented(&marker).unwrap().0[1] - top;
         let mut before = None;
@@ -607,9 +652,29 @@ fn check_decision_return(index: usize, case: DecisionReturn, wheel: Option<(usiz
                 before = Some(position(&rt));
                 match kind {
                     Wheel::Direct => rt.wheel(x, y, -120.0),
+                    Wheel::DownFromTop => {
+                        rt.wheel_event(rune::WheelEvent::new(0.0, -64.0).at(x, y).precise(true))
+                    }
+                    Wheel::UpAfter(_) => {
+                        rt.wheel_event(rune::WheelEvent::new(0.0, 120.0).at(x, y).precise(true))
+                    }
+                    Wheel::UpPair => {
+                        for points in [116.0, 4.0] {
+                            rt.wheel_event(
+                                rune::WheelEvent::new(0.0, points).at(x, y).precise(true),
+                            );
+                            rt.frame(0.02);
+                        }
+                    }
                     Wheel::Notch => {
                         rt.wheel_event(rune::WheelEvent::new(0.0, -120.0).at(x, y).notch(true))
                     }
+                    Wheel::Up { notch, .. } => rt.wheel_event(
+                        rune::WheelEvent::new(0.0, 120.0)
+                            .at(x, y)
+                            .precise(!notch)
+                            .notch(notch),
+                    ),
                 }
             }
             rt.frame(0.02);
@@ -619,8 +684,13 @@ fn check_decision_return(index: usize, case: DecisionReturn, wheel: Option<(usiz
         assert!(!rt.state.transcript_display.reading().restore_settling());
         if let Some(before) = before {
             let after = position(&rt);
+            let delta = match wheel {
+                Some((_, Wheel::Up { .. } | Wheel::UpPair | Wheel::UpAfter(_))) => -120.0,
+                Some((_, Wheel::DownFromTop)) => 64.0,
+                _ => 120.0,
+            };
             assert!(
-                (before - after - 120.0).abs() < 2.0,
+                (before - after - delta).abs() < 2.0,
                 "{index} {case:?} {wheel:?}: {before} to {after}"
             );
         } else {
@@ -637,7 +707,7 @@ fn check_decision_return(index: usize, case: DecisionReturn, wheel: Option<(usiz
 }
 
 #[test]
-fn a_bookmarked_reply_gets_a_read_even_when_all_receipt_slots_are_visible() {
+fn a_bookmarked_reply_gets_a_slot_and_yields_it_after_scrolling_off_screen() {
     let (mut s, _lane) = scrollable_history();
     let mut backend = Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
     backend.session = "ses_fixture".into();
@@ -654,11 +724,19 @@ fn a_bookmarked_reply_gets_a_read_even_when_all_receipt_slots_are_visible() {
         );
     }
     let lease = Rc::new(());
-    assert!(Receipts::demand(&mut s, "reply", true, true, &lease));
+    assert!(Receipts::demand(&mut s, "reply", true, Some(36.0), &lease));
     let receipts = &mut s.transcript_display.receipts;
     assert!(receipts.entries.contains_key(&None));
     assert_eq!(receipts.entries.len(), 24);
-    assert!(receipts.awaiting_first_page("reply"));
+    assert_eq!(receipts.reserved_depth("reply", Some(36.0)), Some(36.0));
+
+    // The row is still mounted when the next assistant message comes into view.
+    Receipts::demand(&mut s, "reply", false, None, &lease);
+    let next = Rc::new(());
+    assert!(Receipts::demand(&mut s, "next", true, None, &next));
+    let receipts = &s.transcript_display.receipts;
+    assert!(receipts.entries.contains_key(&None));
+    assert!(!receipts.entries.contains_key(&Some("reply".into())));
 }
 
 #[test]

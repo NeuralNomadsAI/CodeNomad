@@ -576,8 +576,9 @@ pub(in crate::chat) fn row(s: &State, id: String, view: El, nonempty: bool) -> E
     let depth = reading
         .depth_in(&id)
         .filter(|_| nonempty && can_have_receipts);
-    let reserved = depth
-        .filter(|_| receipt.is_none() && s.transcript_display.receipts.awaiting_first_page(&id));
+    let reserved = (can_have_receipts && nonempty && receipt.is_none())
+        .then(|| s.transcript_display.receipts.reserved_depth(&id, depth))
+        .flatten();
     let measured = depth
         .filter(|_| {
             reserved.is_none() && reading.restore_settling() && reading.receipt_shift.is_some()
@@ -603,7 +604,7 @@ pub(in crate::chat) fn row(s: &State, id: String, view: El, nonempty: bool) -> E
                         && rect[3] > 0.0
                         && rect[1] < bounds[1] + bounds[3]
                         && rect[1] + rect[3] > bounds[1] + 0.5;
-                    let held = reserved.is_some_and(|depth| rect[3] <= depth + 1.5);
+                    let held = reserved.filter(|depth| rect[3] <= depth + 1.5);
                     if super::super::receipts::Receipts::demand(s, &id, visible, held, lease) {
                         tx.wake_after(std::time::Duration::ZERO);
                     }
