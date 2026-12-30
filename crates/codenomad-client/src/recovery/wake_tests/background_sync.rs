@@ -922,7 +922,7 @@ fn empty_before_page_reschedules_cancelled_streaming_sync_with_owed_text() {
             assert!(before_body.contains("\"before\""), "got {before_body}");
             write_json(
                 &mut before_sock,
-                r#"{"status":"window","latest":false,"older":null,"newer":null,"messages":[]}"#,
+                r#"{"status":"window","latest":true,"older":null,"newer":null,"messages":[]}"#,
             )
             .await;
             loop {
