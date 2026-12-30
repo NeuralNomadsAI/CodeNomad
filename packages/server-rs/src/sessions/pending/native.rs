@@ -13,7 +13,10 @@ use serde_json::{Value, json};
 use tokio::time::Instant;
 
 use super::Refusal;
-use crate::{App, opencode::Endpoint};
+use crate::{
+    App,
+    opencode::{Endpoint, controls::opencode_request_message},
+};
 
 /// One deadline for all the reads of an answer.
 const READ_TIMEOUT: Duration = Duration::from_secs(2);
@@ -59,6 +62,15 @@ async fn list(app: &App, endpoint: &Endpoint, path: &str, at: &str, deadline: In
     (answered && body["data"].is_array()).then(|| body["data"].take())
 }
 
+/// The same message as in the conversation's own list.
+fn show_opencode_request(row: &mut Value) {
+    if let Some(input) = row["metadata"]["input"].as_object()
+        && let Some(message) = opencode_request_message(&row["action"], &row["resources"], &row["message"], input)
+    {
+        row["message"] = message;
+    }
+}
+
 async fn location(
     app: &App,
     endpoint: &Endpoint,
@@ -70,9 +82,10 @@ async fn location(
         list(app, endpoint, "/api/form", &at, deadline),
         list(app, endpoint, "/api/permission/request", &at, deadline),
     );
-    let queues = forms
-        .zip(permissions)
-        .map(|(forms, permissions)| json!({"location": {"directory": at}, "forms": forms, "permissions": permissions}));
+    let queues = forms.zip(permissions).map(|(forms, mut permissions)| {
+        permissions.as_array_mut().into_iter().flatten().for_each(show_opencode_request);
+        json!({"location": {"directory": at}, "forms": forms, "permissions": permissions})
+    });
     (order, folder, queues)
 }
 
