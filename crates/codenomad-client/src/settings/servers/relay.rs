@@ -72,7 +72,7 @@ pub async fn admit_profile(
         .filter(|id| {
             meta["apiContract"].as_u64() == Some(1)
                 && !id.trim().is_empty()
-                && id.encode_utf16().count() <= 512
+                && crate::within_utf16_units(id, 512)
                 && !id.chars().any(char::is_control)
         })
         .map(str::to_owned)

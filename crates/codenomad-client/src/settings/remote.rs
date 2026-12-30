@@ -386,7 +386,7 @@ pub async fn devices(backend: &Backend) -> Result<Option<Vec<Device>>> {
         || devices.iter().any(|device| {
             !device_id(&device.id)
                 || device.name.trim().is_empty()
-                || device.name.encode_utf16().count() > 80
+                || !crate::within_utf16_units(&device.name, 80)
                 || device.name.chars().any(|c| c.is_ascii_control())
                 || device
                     .origin

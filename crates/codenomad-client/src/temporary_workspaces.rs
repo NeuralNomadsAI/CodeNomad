@@ -102,7 +102,7 @@ pub(crate) fn parse_folders(value: &Value) -> std::result::Result<Vec<String>, T
                 .as_str()
                 .filter(|path| {
                     crate::absolute_server_path(path)
-                        && path.encode_utf16().nth(MAX_PATH_UTF16).is_none()
+                        && crate::within_utf16_units(path, MAX_PATH_UTF16)
                 })
                 .ok_or_else(|| TemporaryError::Other("invalid temporary folder path".into()))?;
             Ok(path.to_owned())
@@ -138,7 +138,7 @@ async fn parse_error(response: reqwest::Response) -> TemporaryError {
             .map(str::trim)
             .filter(|msg| {
                 !msg.is_empty()
-                    && msg.encode_utf16().nth(512).is_none()
+                    && crate::within_utf16_units(msg, 512)
                     && !msg.chars().any(char::is_control)
             })
             .map(str::to_owned);
@@ -204,8 +204,7 @@ impl Backend {
         let path = data["path"]
             .as_str()
             .filter(|path| {
-                crate::absolute_server_path(path)
-                    && path.encode_utf16().nth(MAX_PATH_UTF16).is_none()
+                crate::absolute_server_path(path) && crate::within_utf16_units(path, MAX_PATH_UTF16)
             })
             .ok_or_else(|| TemporaryError::Other("invalid temporary folder path".into()))?;
         Ok(CreatedTemporaryFolder {
@@ -221,7 +220,7 @@ impl Backend {
         path: &str,
         request_id: Option<&str>,
     ) -> std::result::Result<(), TemporaryError> {
-        if !crate::absolute_server_path(path) || path.encode_utf16().nth(MAX_PATH_UTF16).is_some() {
+        if !crate::absolute_server_path(path) || !crate::within_utf16_units(path, MAX_PATH_UTF16) {
             return Err(TemporaryError::Other(
                 "invalid temporary folder path".into(),
             ));
@@ -232,7 +231,7 @@ impl Backend {
                 return Err(TemporaryError::Other("invalid requestId".into()));
             }
             let trimmed = raw.trim();
-            if trimmed.is_empty() || trimmed.encode_utf16().nth(128).is_some() {
+            if trimmed.is_empty() || !crate::within_utf16_units(trimmed, 128) {
                 return Err(TemporaryError::Other("invalid requestId".into()));
             }
             payload["requestId"] = Value::String(trimmed.to_owned());

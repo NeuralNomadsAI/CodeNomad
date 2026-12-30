@@ -99,7 +99,7 @@ impl Profiles {
 }
 
 fn execution_id(value: &str) -> bool {
-    !value.trim().is_empty() && value.encode_utf16().count() <= 240
+    !value.trim().is_empty() && crate::within_utf16_units(value, 240)
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]

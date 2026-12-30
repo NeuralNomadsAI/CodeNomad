@@ -78,7 +78,7 @@ impl Backend {
         request: &UpdateMissionRequest,
     ) -> Result<UpdateMissionOutcome> {
         request.validate()?;
-        if !panel_id(mission_id) || mission_id.encode_utf16().count() > 100 {
+        if !panel_id(mission_id) || !crate::within_utf16_units(mission_id, 100) {
             return Err("invalid Mission update target".into());
         }
         let url = workspace_missions_url(self, &[mission_id])?;
@@ -105,7 +105,7 @@ impl Backend {
         request: &DeleteMissionRequest,
     ) -> Result<DeleteMissionOutcome> {
         request.validate()?;
-        if !panel_id(mission_id) || mission_id.encode_utf16().count() > 100 {
+        if !panel_id(mission_id) || !crate::within_utf16_units(mission_id, 100) {
             return Err("invalid Mission delete target".into());
         }
         let url = workspace_missions_url(self, &[mission_id])?;

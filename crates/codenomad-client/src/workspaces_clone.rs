@@ -214,12 +214,7 @@ fn sanitize_error_message(raw: &str) -> Option<String> {
         return None;
     }
     let trimmed = raw.trim();
-    if trimmed.is_empty()
-        || trimmed
-            .encode_utf16()
-            .nth(MAX_ERROR_MESSAGE_UTF16)
-            .is_some()
-    {
+    if trimmed.is_empty() || !crate::within_utf16_units(trimmed, MAX_ERROR_MESSAGE_UTF16) {
         return None;
     }
     Some(trimmed.to_owned())
@@ -281,7 +276,7 @@ fn parse_cloned_workspace(
             !path.trim().is_empty()
                 && crate::absolute_server_path(path)
                 && !path.chars().any(char::is_control)
-                && path.encode_utf16().nth(MAX_PATH_UTF16).is_none()
+                && crate::within_utf16_units(path, MAX_PATH_UTF16)
         })
         .ok_or_else(|| CloneWorkspaceError::Other("invalid cloned workspace path".into()))?;
     Ok(ClonedWorkspace {

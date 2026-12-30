@@ -434,7 +434,7 @@ fn email(value: &Value) -> Option<String> {
         && !host.is_empty()
         && !suffix.is_empty()
         && !domain.contains('@')
-        && email.encode_utf16().take(255).count() <= 254
+        && crate::within_utf16_units(email, 254)
         && !email.chars().any(|c| c.is_control() || c.is_whitespace()))
     .then(|| email.to_owned())
 }

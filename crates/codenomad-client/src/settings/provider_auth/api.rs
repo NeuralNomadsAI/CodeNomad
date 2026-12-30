@@ -508,7 +508,7 @@ pub async fn activate_credential(
 pub fn credential_label(label: &str) -> Option<&str> {
     let trimmed = label.trim();
     (!trimmed.is_empty()
-        && trimmed.encode_utf16().take(MAX_LABEL + 1).count() <= MAX_LABEL
+        && crate::within_utf16_units(trimmed, MAX_LABEL)
         && !trimmed.contains(char::is_control))
     .then_some(trimmed)
 }

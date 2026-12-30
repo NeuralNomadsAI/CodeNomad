@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 pub(super) use crate::settings::speech::js_trim;
 
 pub fn valid_execution_id(value: &str) -> bool {
-    !js_trim(value).is_empty() && value.encode_utf16().count() <= 240
+    !js_trim(value).is_empty() && crate::within_utf16_units(value, 240)
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
