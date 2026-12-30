@@ -778,6 +778,7 @@ fn lazy_merge_probe_text_body_and_tool_output_match_empty_parts() {
                 "status": "completed",
                 "content": [
                     {"type": "text", "text": "first"},
+                    {"type": "other", "text": "ignored"},
                     {"type": "text", "text": ""},
                     {"type": "text", "text": "last"}
                 ]
@@ -789,5 +790,5 @@ fn lazy_merge_probe_text_body_and_tool_output_match_empty_parts() {
         panic!("expected tool")
     };
     assert_eq!(tool.output, "first\n\nlast");
-    assert_eq!(tool.output_bytes, "first\n\nlast".len());
+    assert_eq!(content::tool_text_bytes(&parts), "first\n\nlast".len());
 }

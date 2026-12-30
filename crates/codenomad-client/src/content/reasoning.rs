@@ -353,4 +353,24 @@ fn utf16_units_fast_path_matches_ascii_bmp_and_surrogate_pairs() {
         [Part::Reasoning(part)]
             if part.text == "a🦀" && part.retained_units == 3 && part.units == 4
     ));
+    assert_eq!(
+        apply(
+            &mut row,
+            &ReasoningEvent::End {
+                ordinal: 0,
+                at: 2,
+                text: "a🦀é".into()
+            },
+            5
+        ),
+        TextFit::Applied
+    );
+    assert!(matches!(
+        &row.parts[..],
+        [Part::Reasoning(part)]
+            if part.text == "a🦀"
+                && part.retained_units == 3
+                && part.units == 4
+                && part.provenance == TextProvenance::Closed
+    ));
 }
