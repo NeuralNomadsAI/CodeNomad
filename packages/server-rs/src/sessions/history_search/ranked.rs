@@ -124,7 +124,7 @@ pub(super) async fn run(scope: &Scope<'_>, mut input: Value, token: Option<&str>
             return Ok(blocked());
         }
         let owned = owned.ok_or_else(location_denied)?;
-        let location = match scope.verify_native_location(&owned.directory).await {
+        let location = match scope.verify_native_location(&owned).await {
             Ok(location) => location,
             Err(Some(err)) => return Err(err),
             Err(None) => return Ok(blocked()),

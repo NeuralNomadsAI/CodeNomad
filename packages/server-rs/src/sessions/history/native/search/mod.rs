@@ -13,7 +13,7 @@ use super::{
     storage::{BEFORE_SESSION_REVERT, storage_directory},
     window_rows::{bytes_expr, parts_sql},
 };
-use rusqlite::{Connection, Statement, types::Value as Sql};
+use rusqlite::{Connection, Statement, params_from_iter, types::Value as Sql};
 use serde_json::Value;
 use std::sync::Arc;
 use tokio::time::Instant;
@@ -27,24 +27,40 @@ struct Scope {
 }
 
 impl Scope {
-    /// Condition on `session_v2 s`, without the sessions' undone messages.
-    fn filter(&self) -> (String, Vec<Sql>) {
+    fn session_filter(&self) -> (String, Vec<Sql>) {
         let directory = storage_directory(&self.directory);
-        let (condition, params) = match &self.session {
+        match &self.session {
             Some(session) => (
-                "s.directory = ? AND s.workspace_id IS NULL AND s.id = ? AND s.project_id = ?",
+                "s.directory = ? AND s.workspace_id IS NULL AND s.id = ? AND s.project_id = ?".into(),
                 vec![directory.into(), session.clone().into(), self.project.clone().into()],
             ),
             None => {
                 let prefix = if directory.ends_with('/') { directory.clone() } else { format!("{directory}/") };
                 (
                     "(s.directory = ? OR substr(s.directory,1,length(?)) = ?) AND s.workspace_id IS NULL \
-                     AND s.project_id IN (?, 'global')",
+                     AND s.project_id IN (?, 'global')"
+                        .into(),
                     vec![directory.into(), prefix.clone().into(), prefix.into(), self.project.clone().into()],
                 )
             }
-        };
+        }
+    }
+
+    /// Condition on `session_v2 s`, without the sessions' undone messages.
+    fn filter(&self) -> (String, Vec<Sql>) {
+        let (condition, params) = self.session_filter();
         (format!("{condition}{BEFORE_SESSION_REVERT}"), params)
+    }
+
+    /// Whether any session in this scope owns at least one stored message.
+    pub(super) fn has_messages(&self, conn: &Connection, cancelled: &dyn Fn() -> bool) -> Result<bool, ReadError> {
+        let (condition, params) = self.session_filter();
+        let sql = format!(
+            "SELECT EXISTS(SELECT 1 FROM session_v2 s WHERE {condition} \
+             AND EXISTS(SELECT 1 FROM session_message m WHERE m.session_id = s.id))"
+        );
+        conn.query_row(&sql, params_from_iter(params), |row| Ok(row.get::<_, i64>(0)? != 0))
+            .map_err(|_| if cancelled() { ReadError::Cancelled } else { ReadError::Fallback("search_sessions") })
     }
 }
 

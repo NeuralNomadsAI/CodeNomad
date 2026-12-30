@@ -293,11 +293,9 @@ impl Scope<'_> {
     /// worktree target, resolve native `GET /api/location` and confirm it echoes the exact owned
     /// directory with no `workspaceID` before reading it.
     /// Returns the location it asked for, `None` for the root, which needs no check.
-    async fn verify_native_location(&self, directory: &str) -> Result<Option<Value>, Option<Error>> {
-        if self.workspace.location["directory"].as_str() == Some(directory) {
-            return Ok(None);
-        }
-        if crate::fs_util::paths::names_folder(&self.app.scope, &self.workspace.path, directory).await {
+    async fn verify_native_location(&self, owned: &Owned) -> Result<Option<Value>, Option<Error>> {
+        let directory = owned.directory.as_str();
+        if owned.path == self.workspace.path || self.workspace.location["directory"].as_str() == Some(directory) {
             return Ok(None);
         }
         let Some(loc) = self.location(directory).await else { return Err(None) };
@@ -318,11 +316,11 @@ impl Scope<'_> {
         if loc_dir != directory {
             return Err(Some(location_denied()));
         }
-        let rechecked = self.own(directory).await;
+        let still_owned = self.owned_current(owned).await;
         if !self.current() {
             return Err(None);
         }
-        if rechecked.is_none() {
+        if !still_owned {
             return Err(Some(location_denied()));
         }
         Ok(Some(loc))
