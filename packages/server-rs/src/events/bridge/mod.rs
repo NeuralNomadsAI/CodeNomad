@@ -281,6 +281,7 @@ async fn bridge_inner(app: Shared, shutdown: CancellationToken, routes: Arc<Rout
                         workspace_closed.set(app.workspace_closed.notified());
                         workspace_closed.as_mut().enable();
                         routes.prune_closed_workspaces(&app);
+                        lanes.clear_workspaces_cache();
                         continue;
                     }
                     _ = app.opened.notified(), if connected => {

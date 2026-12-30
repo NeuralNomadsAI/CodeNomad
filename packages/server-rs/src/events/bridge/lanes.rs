@@ -233,6 +233,11 @@ impl Lanes {
         next
     }
 
+    /// Releases any cached workspace snapshot when a workspace closes while the stream is idle.
+    pub(super) fn clear_workspaces_cache(&self) {
+        *self.workspaces_cache.lock().unwrap() = Arc::default();
+    }
+
     /// If a `deliver:{workspace_id}:{lane_key}` queue is already draining (for example after
     /// transitioning from multiple open workspaces down to one), appends `build_job()` to it
     /// so strict FIFO ordering behind earlier delivery jobs is preserved. Returns `Ok(true)`
