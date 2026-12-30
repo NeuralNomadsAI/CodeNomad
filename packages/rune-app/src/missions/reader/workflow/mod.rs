@@ -277,7 +277,6 @@ impl WorkflowState {
         };
         let mission_id = mid.to_owned();
         let task_key = task.key.clone();
-        self.graph.select_node(None);
         let next = if task.is_sub_mission() {
             Some(WorkflowSelection::SubMission {
                 mission_id,
@@ -290,6 +289,7 @@ impl WorkflowState {
                 task_key,
             })
         };
+        self.graph.select_node(None);
         let changed = self.selection != next;
         self.selection = next;
         self.synced_sig = None;
@@ -517,7 +517,7 @@ impl WorkflowState {
         }
     }
 
-    pub(super) fn sync_scene(
+    pub(in crate::missions) fn sync_scene(
         &mut self,
         snapshot: &Snapshot,
         summaries: &[Summary],

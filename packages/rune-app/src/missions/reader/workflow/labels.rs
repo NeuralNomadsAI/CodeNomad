@@ -9,7 +9,7 @@ use std::collections::HashSet;
 
 const MAX_BREADCRUMB_DEPTH: usize = 16;
 
-pub(super) fn workflow_graph_labels() -> WorkflowGraphLabels {
+pub(in crate::missions::reader) fn workflow_graph_labels() -> WorkflowGraphLabels {
     WorkflowGraphLabels {
         canvas: t("missions.workflow.graph.canvas").to_owned(),
         canvas_role: t("missions.workflow.graph.canvasRole").to_owned(),
@@ -31,7 +31,7 @@ pub(super) fn workflow_graph_labels() -> WorkflowGraphLabels {
     }
 }
 
-pub(super) fn workflow_camera_labels() -> WorkflowCameraLabels {
+pub(in crate::missions::reader) fn workflow_camera_labels() -> WorkflowCameraLabels {
     WorkflowCameraLabels {
         toolbar: t("missions.workflow.camera.toolbar").to_owned(),
         zoom_out: t("missions.workflow.camera.zoomOut").to_owned(),
@@ -55,7 +55,7 @@ fn mission_label(root: &codenomad_client::missions::Header, summaries: &[Summary
 }
 
 /// Builds `[root, ..., current]` breadcrumbs for nested sub-Missions (cycle-guarded).
-pub(super) fn build_breadcrumbs(
+pub(in crate::missions::reader) fn build_breadcrumbs(
     summaries: &[Summary],
     current: &Snapshot,
 ) -> Vec<WorkflowBreadcrumb> {

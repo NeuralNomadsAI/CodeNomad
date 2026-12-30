@@ -237,13 +237,23 @@ fn retired_completed_node_shows_retired_in_drawer_and_preserves_frozen_assignmen
             "drawer={drawer}"
         );
         press(&mut rt, "mission-reader-toggle-task-assignment");
-        wait(&wake_rx, || {
-            rt.update(|p, _| crate::strings::with_locale("en", || p.poll()));
-            rt.frame(0.0);
-            rt.accessibility_json()
-                .to_string()
-                .contains("Frozen prompt!")
-                .then_some(())
+        wait(async {
+            loop {
+                rt.update(|p, _| {
+                    crate::strings::with_locale("en", || {
+                        p.poll();
+                    });
+                });
+                rt.frame(0.0);
+                if rt
+                    .accessibility_json()
+                    .to_string()
+                    .contains("Frozen prompt!")
+                {
+                    break;
+                }
+                wake_rx.recv().await.unwrap();
+            }
         })
         .await;
 
@@ -252,7 +262,11 @@ fn retired_completed_node_shows_retired_in_drawer_and_preserves_frozen_assignmen
         press(&mut rt, "mission-reader-toggle-task-assignment");
         assert!(rt.state.reader.is_disclosure_open("task-assignment"));
         for _ in 0..4 {
-            rt.update(|p, _| crate::strings::with_locale("en", || p.poll()));
+            rt.update(|p, _| {
+                crate::strings::with_locale("en", || {
+                    p.poll();
+                });
+            });
             rt.frame(1.0 / 60.0);
         }
         assert_eq!(unrec_requests.load(Ordering::SeqCst), 0);
@@ -416,10 +430,19 @@ fn sub_mission_expands_inline_and_navigates_with_breadcrumbs() {
         rt.frame(0.0);
         press(&mut rt, "mission-reader-mode-1");
         press(&mut rt, "workflow-sub-expand-step:sub");
-        wait(&wake_rx, || {
-            rt.update(|p, _| crate::strings::with_locale("en", || p.poll()));
-            rt.frame(0.0);
-            rt.find(&node_key("sub:msn_child:step:inner")).map(|_| ())
+        wait(async {
+            loop {
+                rt.update(|p, _| {
+                    crate::strings::with_locale("en", || {
+                        p.poll();
+                    });
+                });
+                rt.frame(0.0);
+                if rt.find(&node_key("sub:msn_child:step:inner")).is_some() {
+                    break;
+                }
+                wake_rx.recv().await.unwrap();
+            }
         })
         .await;
 

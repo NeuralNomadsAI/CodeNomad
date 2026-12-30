@@ -26,7 +26,7 @@ use rune_theme_codenomad::{
     missions::{self as mtheme, workflow::workflow_drawer},
 };
 
-pub(super) fn render_drawer<S: 'static>(
+pub(in crate::missions::reader) fn render_drawer<S: 'static>(
     panel: &Panel,
     snapshot: &Snapshot,
     mission_id: &str,

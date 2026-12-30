@@ -88,7 +88,7 @@ pub(super) fn build_scene(
     let mut visited = HashSet::new();
     visited.insert(root.id.clone());
 
-    let LevelOutput(mut top_items, mut top_nodes, mut top_edges, top_entry_ids) = build_level(
+    let LevelOutput(mut top_items, top_nodes, mut top_edges, top_entry_ids) = build_level(
         snapshot,
         "",
         None,
