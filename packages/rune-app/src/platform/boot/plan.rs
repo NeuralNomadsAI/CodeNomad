@@ -65,10 +65,10 @@ fn autolaunch_disabled(no_autolaunch: Option<&str>, headless: bool, args: &[Stri
         return true;
     }
     if no_autolaunch.is_some_and(|raw| {
-        matches!(
-            raw.trim().to_ascii_lowercase().as_str(),
-            "1" | "true" | "yes"
-        )
+        let trimmed = raw.trim();
+        trimmed == "1"
+            || trimmed.eq_ignore_ascii_case("true")
+            || trimmed.eq_ignore_ascii_case("yes")
     }) {
         return true;
     }

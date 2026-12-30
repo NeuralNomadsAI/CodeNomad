@@ -415,7 +415,7 @@ pub fn field_unanswerable_budgeted(
                 let options = normalized_options(field);
                 let valid_count = options
                     .iter()
-                    .filter(|opt| codenomad_client::within_utf16_units(&opt.value, 20_000))
+                    .filter(|opt| codenomad_client::within_utf16_units(opt.value, 20_000))
                     .count() as u64;
                 if min_needed <= valid_count.min(max_allowed) {
                     return false;

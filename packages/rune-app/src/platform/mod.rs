@@ -134,20 +134,26 @@ fn is_127_ipv4(host: &str) -> bool {
 #[cfg(any(target_arch = "wasm32", test))]
 fn is_loopback_hostname(hostname: &str) -> bool {
     // Brackets of IPv6 literals and the DNS root dot (`localhost.`) carry no meaning here.
-    let lower = hostname.to_ascii_lowercase();
-    let host = lower.strip_prefix('[').unwrap_or(&lower);
+    let host = hostname.strip_prefix('[').unwrap_or(hostname);
     let host = host.strip_suffix(']').unwrap_or(host);
     let host = host.strip_suffix('.').unwrap_or(host);
-    if host == "localhost" || host.ends_with(".localhost") || host == "::1" || is_127_ipv4(host) {
+    if host.eq_ignore_ascii_case("localhost")
+        || (host.len() >= 10
+            && host.as_bytes()[host.len() - 10..].eq_ignore_ascii_case(b".localhost"))
+        || host == "::1"
+        || is_127_ipv4(host)
+    {
         return true;
     }
-    if let Some(mapped) = host.strip_prefix("::ffff:") {
+    if host.len() >= 7 && host.as_bytes()[..7].eq_ignore_ascii_case(b"::ffff:") {
+        let mapped = &host[7..];
         if is_127_ipv4(mapped) {
             return true;
         }
         // URL parsing serializes an IPv4-mapped loopback as ::ffff:7fxx:xxxx.
-        if let Some(rest) = mapped.strip_prefix("7f")
-            && let Some((hi, lo)) = rest.split_once(':')
+        if mapped.len() >= 2
+            && mapped.as_bytes()[..2].eq_ignore_ascii_case(b"7f")
+            && let Some((hi, lo)) = mapped[2..].split_once(':')
             && hi.len() == 2
             && hi.bytes().all(|b| b.is_ascii_hexdigit())
             && (1..=4).contains(&lo.len())
