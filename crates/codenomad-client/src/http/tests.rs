@@ -591,6 +591,30 @@ fn session_parent_index_tracks_reparent_rename_remove_and_filter_snapshot() {
 
 #[cfg(test)]
 #[test]
+fn record_session_meta_with_times_preserves_and_backfills_created() {
+    let http = Http::new().unwrap();
+    http.record_session_meta_with_times("ws", [("s1".to_owned(), "/repo".to_owned(), 200, 100)]);
+    // A later update without `created` keeps the recorded creation timestamp.
+    http.record_session_meta("ws", [("s1".to_owned(), "/repo".to_owned(), 300)]);
+    let (_, _, meta) = http.project_session_filter_snapshot("ws");
+    assert_eq!(
+        meta.get("s1").map(|m| (m.updated, m.created)),
+        Some((300, 100))
+    );
+
+    // An older page carrying `created` backfills a missing creation timestamp without lowering `updated`.
+    http.record_session_meta("ws", [("s2".to_owned(), "/repo".to_owned(), 400)]);
+    http.record_session_meta_with_times("ws", [("s2".to_owned(), "/old".to_owned(), 250, 120)]);
+    let (_, _, meta) = http.project_session_filter_snapshot("ws");
+    assert_eq!(
+        meta.get("s2")
+            .map(|m| (m.directory.as_str(), m.updated, m.created)),
+        Some(("/repo", 400, 120))
+    );
+}
+
+#[cfg(test)]
+#[test]
 fn replace_session_children_keeps_parent_of_in_sync() {
     let http = Http::new().unwrap();
     http.record_session_children(

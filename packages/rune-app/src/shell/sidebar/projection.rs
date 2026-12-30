@@ -1,3 +1,4 @@
+mod sort;
 mod worktree;
 
 use super::MAX_TREE_DEPTH;
@@ -45,15 +46,11 @@ fn fold(text: &str) -> String {
 struct SearchProjectionKey {
     filter: String,
     archive_filter: ArchiveFilter,
-    sort_by: SessionSort,
     include_main: bool,
     include_sub: bool,
     favorites_only: bool,
     raw_wt_filter: String,
-    worktree_options_hash: u64,
     remote_hash: u64,
-    meta_version: u64,
-    locale: &'static str,
 }
 
 #[derive(PartialEq, Eq)]
@@ -61,6 +58,10 @@ struct ProjectionKey {
     scope: Option<(String, String, u64)>,
     tab_key: Option<String>,
     show_search: bool,
+    sort_by: SessionSort,
+    worktree_options_hash: u64,
+    meta_version: u64,
+    locale: &'static str,
     selected_id: Option<String>,
     active_chat_id: Option<String>,
     sessions_revision: u64,
@@ -103,6 +104,9 @@ struct ProjectedNode {
     archived: bool,
     branch_live: bool,
     branch_needs_input: bool,
+    created: u64,
+    worktree_label: String,
+    index: usize,
     children: Vec<ProjectedNode>,
     descendants: Vec<(String, bool)>,
 }
@@ -124,19 +128,10 @@ fn node_is_live(live_ids: &HashSet<&str>, id: &str, selected_id: Option<&str>) -
     selected_id == Some(id) || live_ids.contains(id)
 }
 
-fn display_title<'a>(title: &'a str, untitled: &'a str) -> &'a str {
-    let trimmed = title.trim();
-    if trimmed.is_empty() {
-        untitled
-    } else {
-        trimmed
-    }
-}
-
 /// Single-pass bottom-up tree projection matching Solid `projectUnarchivedSessionThreads`:
 /// excludes archived root and child branches unless carrying the active session or live running
 /// work, propagates archived state from roots into descendants, ranks pending-request branches
-/// first and favorites within siblings at each depth while preserving expansion, and avoids
+/// first and favorites within siblings at each depth for `Activity` and `Created`, and avoids
 /// repeated mutex-locking subtree walks when many subsessions are unfolded.
 #[allow(clippy::too_many_arguments)]
 fn project_node(
@@ -145,11 +140,17 @@ fn project_node(
     pending_input_ids: &HashSet<&str>,
     archived_set: &HashSet<String>,
     children_map: &HashMap<String, Vec<ChildSession>>,
+    meta_map: &HashMap<String, SessionMeta>,
+    checkouts: Option<&Checkouts<'_>>,
+    sort_by: SessionSort,
+    untitled: &str,
     id: String,
     title: String,
     depth: usize,
     is_subsession: bool,
     inherited_archived: bool,
+    child_updated: u64,
+    index: usize,
     selected_id: Option<&str>,
     active_chat_id: Option<&str>,
     active_path: &mut HashSet<String>,
@@ -160,23 +161,34 @@ fn project_node(
     let archived = inherited_archived || archived_set.contains(&id);
     let mut branch_needs_input = node_needs_input(s, pending_input_ids, &id, active_chat_id);
     let mut branch_live = branch_needs_input || node_is_live(live_ids, &id, selected_id);
+    let meta = meta_map.get(&id);
+    let created = sort::effective_created(meta, child_updated);
+    let worktree_label = checkouts.map_or_else(String::new, |c| {
+        worktree_label_for_dir(c, meta.map_or("", |m| m.directory.as_str()))
+    });
     let mut children = Vec::new();
     let mut descendants = Vec::new();
     if depth < MAX_TREE_DEPTH
         && let Some(child_rows) = children_map.get(&id)
     {
-        for child in child_rows {
+        for (child_index, child) in child_rows.iter().enumerate() {
             if let Some(projected) = project_node(
                 s,
                 live_ids,
                 pending_input_ids,
                 archived_set,
                 children_map,
+                meta_map,
+                checkouts,
+                sort_by,
+                untitled,
                 child.id.clone(),
                 child.title.clone(),
                 depth + 1,
                 true,
                 archived,
+                child.updated,
+                child_index,
                 selected_id,
                 active_chat_id,
                 active_path,
@@ -191,12 +203,7 @@ fn project_node(
             }
         }
     }
-    children.sort_by_key(|child| {
-        (
-            !child.branch_needs_input,
-            !session_actions::is_favorite(s, &child.id),
-        )
-    });
+    sort::sort_projected_nodes(s, &mut children, sort_by, untitled);
     active_path.remove(&id);
     Some(ProjectedNode {
         id,
@@ -206,6 +213,9 @@ fn project_node(
         archived,
         branch_live,
         branch_needs_input,
+        created,
+        worktree_label,
+        index,
         children,
         descendants,
     })
@@ -258,6 +268,7 @@ struct FilterCandidate {
     is_subsession: bool,
     archived: bool,
     updated: u64,
+    created: u64,
     priority_rank: u8,
     index: usize,
 }
@@ -295,6 +306,7 @@ fn collect_filter_candidates(
     let meta = meta_map.get(&id);
     let directory = meta.map_or("", |m| m.directory.as_str());
     let updated = child_updated.max(meta.map_or(0, |m| m.updated));
+    let created = sort::effective_created(meta, child_updated);
     let archive_ok = archive_filter
         .constraint()
         .is_none_or(|want| want == archived);
@@ -346,6 +358,7 @@ fn collect_filter_candidates(
             is_subsession,
             archived,
             updated,
+            created,
             priority_rank,
             index,
         });
@@ -405,7 +418,8 @@ fn hash_remote_search(
 }
 
 pub(super) fn visible_rows(s: &State, l: &launcher::Launcher) -> (Rc<Vec<VisibleRow>>, usize) {
-    let worktree_options = if l.show_search {
+    let worktree_options = if l.show_search || session_actions::sort_by(s) == SessionSort::Worktree
+    {
         worktree_filter_options(s)
     } else {
         Vec::new()
@@ -443,12 +457,31 @@ pub(super) fn visible_rows_with_options(
     };
     let remote_complete = l.show_search && Search::exhaustive(s, l);
     let title_pass_only_complete = l.show_search && Search::title_pass_only_complete(s, l);
+    let sort_by = session_actions::sort_by(s);
     let key = ProjectionKey {
         scope: backend
             .zip(project)
             .map(|(b, p)| (b.base.clone(), p.id.clone(), l.connection_generation())),
         tab_key: s.workspace.as_ref().map(|ui| ui.active_key().to_owned()),
         show_search: l.show_search,
+        sort_by,
+        worktree_options_hash: if l.show_search || sort_by == SessionSort::Worktree {
+            hash_worktree_options(worktree_options)
+        } else {
+            0
+        },
+        meta_version: if l.show_search
+            || matches!(sort_by, SessionSort::Created | SessionSort::Worktree)
+        {
+            backend.map_or(0, |b| b.session_meta_version())
+        } else {
+            0
+        },
+        locale: if l.show_search || matches!(sort_by, SessionSort::Name | SessionSort::Worktree) {
+            locale()
+        } else {
+            ""
+        },
         selected_id: selected_id.map(str::to_owned),
         active_chat_id: active_chat_id.map(str::to_owned),
         sessions_revision: l.sessions_revision,
@@ -464,20 +497,16 @@ pub(super) fn visible_rows_with_options(
         search: l.show_search.then(|| SearchProjectionKey {
             filter: l.search.text.clone(),
             archive_filter: session_actions::archive_filter(s),
-            sort_by: session_actions::sort_by(s),
             include_main: session_actions::include_main_sessions(s),
             include_sub: session_actions::include_subsessions(s),
             favorites_only: session_actions::favorites_only(s),
             raw_wt_filter: session_actions::worktree_filter(s).to_owned(),
-            worktree_options_hash: hash_worktree_options(worktree_options),
             remote_hash: hash_remote_search(
                 remote_rows,
                 remote_complete,
                 title_pass_only_complete,
                 l,
             ),
-            meta_version: backend.map_or(0, |b| b.session_meta_version()),
-            locale: locale(),
         }),
     };
     if let Some(cached) = s.session_actions.projection_cache.borrow().as_ref()
@@ -490,6 +519,7 @@ pub(super) fn visible_rows_with_options(
         s,
         l,
         worktree_options,
+        sort_by,
         selected_id,
         active_chat_id,
         remote_rows,
@@ -510,6 +540,7 @@ fn compute_visible_rows(
     s: &State,
     l: &launcher::Launcher,
     worktree_options: &[WorktreeOption],
+    sort_by: SessionSort,
     selected_id: Option<&str>,
     active_chat_id: Option<&str>,
     remote_rows: Option<&[codenomad_client::catalog::Session]>,
@@ -519,6 +550,7 @@ fn compute_visible_rows(
     let backend = l.connection.as_ref();
     let project = l.project.as_ref();
     let catalogue = || l.sessions.iter().chain(&l.linked.rows);
+    let untitled = t("sessionList.session.untitled");
     if !l.show_search {
         let mut seen_roots = HashSet::new();
         let mut roots = Vec::new();
@@ -527,26 +559,42 @@ fn compute_visible_rows(
                 roots.push(row);
             }
         }
-        let (archived_set, children_map) = backend
-            .zip(project)
-            .map(|(backend, project)| backend.project_session_tree_snapshot(project))
-            .unwrap_or_default();
+        let (archived_set, children_map, meta_map) = if sort_by == SessionSort::Activity {
+            let (archived, children) = backend
+                .zip(project)
+                .map(|(backend, project)| backend.project_session_tree_snapshot(project))
+                .unwrap_or_default();
+            (archived, children, HashMap::new())
+        } else {
+            backend
+                .zip(project)
+                .map(|(backend, project)| backend.project_session_filter_snapshot(project))
+                .unwrap_or_default()
+        };
+        let checkouts = (sort_by == SessionSort::Worktree)
+            .then(|| build_checkouts(worktree_options, project.map(|p| p.path.as_str())));
         let live_ids = workspace::session_live_ids(s);
         let pending_input_ids = workspace::session_pending_input_ids(s);
         let mut active_path = HashSet::new();
         let mut projected_roots = Vec::with_capacity(roots.len());
-        for row in roots {
+        for (index, row) in roots.into_iter().enumerate() {
             if let Some(projected) = project_node(
                 s,
                 &live_ids,
                 &pending_input_ids,
                 &archived_set,
                 &children_map,
+                &meta_map,
+                checkouts.as_ref(),
+                sort_by,
+                untitled,
                 row.id.clone(),
                 row.title.clone(),
                 0,
                 false,
                 false,
+                0,
+                index,
                 selected_id,
                 active_chat_id,
                 &mut active_path,
@@ -555,12 +603,7 @@ fn compute_visible_rows(
                 projected_roots.push(projected);
             }
         }
-        projected_roots.sort_by_key(|node| {
-            (
-                !node.branch_needs_input,
-                !session_actions::is_favorite(s, &node.id),
-            )
-        });
+        sort::sort_projected_nodes(s, &mut projected_roots, sort_by, untitled);
         let mut emitted = HashSet::new();
         let mut rows = Vec::with_capacity(projected_roots.len());
         flatten_projected_siblings(s, projected_roots, &mut emitted, &mut rows);
@@ -569,7 +612,6 @@ fn compute_visible_rows(
 
     let filter = fold(l.search.text.trim());
     let searching = !filter.is_empty();
-    let untitled = t("sessionList.session.untitled");
     let raw_wt_filter = session_actions::worktree_filter(s);
     let active_worktree = (!raw_wt_filter.is_empty()).then(|| {
         worktree_options.iter().find(|opt| {
@@ -579,7 +621,6 @@ fn compute_visible_rows(
     });
     let active_worktree = active_worktree.flatten();
     let archive_filter = session_actions::archive_filter(s);
-    let sort_by = session_actions::sort_by(s);
     let include_main = session_actions::include_main_sessions(s);
     let include_sub = session_actions::include_subsessions(s);
     let favorites_only = session_actions::favorites_only(s);
@@ -633,41 +674,7 @@ fn compute_visible_rows(
     let mut emitted = HashSet::new();
     matches.retain(|candidate| emitted.insert(candidate.id.clone()));
 
-    match sort_by {
-        SessionSort::Activity => {
-            matches.sort_by(|a, b| {
-                if a.updated == 0 && b.updated == 0 {
-                    a.index.cmp(&b.index)
-                } else {
-                    b.updated.cmp(&a.updated).then_with(|| b.id.cmp(&a.id))
-                }
-            });
-            matches.sort_by(|a, b| b.priority_rank.cmp(&a.priority_rank));
-        }
-        SessionSort::Name => {
-            matches.sort_by(|a, b| {
-                session_actions::compare_locale(
-                    s,
-                    display_title(&a.title, untitled),
-                    display_title(&b.title, untitled),
-                )
-                .then_with(|| session_actions::compare_locale(s, &a.id, &b.id))
-            });
-        }
-        SessionSort::Worktree => {
-            matches.sort_by(|a, b| {
-                session_actions::compare_locale(s, &a.worktree_label, &b.worktree_label)
-                    .then_with(|| {
-                        session_actions::compare_locale(
-                            s,
-                            display_title(&a.title, untitled),
-                            display_title(&b.title, untitled),
-                        )
-                    })
-                    .then_with(|| session_actions::compare_locale(s, &a.id, &b.id))
-            });
-        }
-    }
+    sort::sort_filter_candidates(s, &mut matches, sort_by, untitled);
 
     let total_matches = matches.len();
     matches.retain(|c| {

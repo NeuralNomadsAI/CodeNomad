@@ -346,6 +346,7 @@ mod tests {
             directory: directory.into(),
             parent: parent.map(str::to_owned),
             updated,
+            created: updated,
             archived,
             interrupted_idle: None,
         }

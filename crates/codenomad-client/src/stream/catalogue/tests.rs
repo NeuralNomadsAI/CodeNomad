@@ -867,6 +867,7 @@ fn creation_and_rename_hints_respect_location_and_id_guards() {
                     parent_id: "ses_root".into(),
                     title: "Explore".into(),
                     updated: 100,
+                    created: 100,
                 },
                 Some("/repo".into()),
             ),
@@ -881,7 +882,8 @@ fn creation_and_rename_hints_respect_location_and_id_guards() {
                 "ses_mission".into(),
                 SessionActivityKind::RootCreated {
                     title: "Review".into(),
-                    updated: 101
+                    updated: 101,
+                    created: 101,
                 },
                 Some("/repo".into()),
             ),
@@ -890,7 +892,8 @@ fn creation_and_rename_hints_respect_location_and_id_guards() {
                 "ses_blank".into(),
                 SessionActivityKind::RootCreated {
                     title: String::new(),
-                    updated: 102
+                    updated: 102,
+                    created: 102,
                 },
                 Some("/repo".into()),
             ),

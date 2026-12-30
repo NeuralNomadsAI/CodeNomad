@@ -131,7 +131,7 @@ Un agente puede pasar parte de su trabajo a un subagente, que tiene su propia co
 
 Para quitar muchas insignias, arrastra sobre ellas con el ratón, o haz clic derecho en un chevrón y elige **Marcar como leído**.
 
-Puedes filtrar por worktree o por **Sesiones principales** y **Subsesiones**, y ordenar por **Actividad**, **Nombre** o **Worktree**. En los resultados de búsqueda, arrastra sobre las casillas para seleccionar varias conversaciones. **Atrás** y **Adelante** vuelven a las que has visitado.
+Puedes filtrar por worktree o por **Sesiones principales** y **Subsesiones**, y ordenar por **Actividad**, **Creación**, **Nombre** o **Worktree**. El orden elegido sigue activo al cerrar la barra de filtros. En los resultados de búsqueda, arrastra sobre las casillas para seleccionar varias conversaciones. **Atrás** y **Adelante** vuelven a las que has visitado.
 
 Las subsesiones se abren en la lista cuando empiezan a trabajar. Para mantenerlas cerradas, desactiva **Expandir subsesiones automáticamente** en **Configuración → General**.
 

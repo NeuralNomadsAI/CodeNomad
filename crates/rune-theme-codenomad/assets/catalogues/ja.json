@@ -2240,6 +2240,7 @@
   "sessionList.session.untitled": "無題",
   "sessionList.sort.activity": "アクティビティ",
   "sessionList.sort.ariaLabel": "セッションを並べ替え",
+  "sessionList.sort.created": "作成日時",
   "sessionList.sort.name": "名前",
   "sessionList.sort.worktree": "ワークツリー",
   "sessionList.status.archived": "アーカイブ済み",

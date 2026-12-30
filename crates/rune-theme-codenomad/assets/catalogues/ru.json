@@ -2240,6 +2240,7 @@
   "sessionList.session.untitled": "Без названия",
   "sessionList.sort.activity": "Активность",
   "sessionList.sort.ariaLabel": "Сортировать сессии",
+  "sessionList.sort.created": "Дата создания",
   "sessionList.sort.name": "Имя",
   "sessionList.sort.worktree": "Worktree",
   "sessionList.status.archived": "В архиве",

@@ -2240,6 +2240,7 @@
   "sessionList.session.untitled": "शीर्षक नभएको सत्र",
   "sessionList.sort.activity": "गतिविधि",
   "sessionList.sort.ariaLabel": "सत्रहरू क्रमबद्ध गर्नुहोस्",
+  "sessionList.sort.created": "सिर्जना",
   "sessionList.sort.name": "नाम",
   "sessionList.sort.worktree": "वर्कट्री",
   "sessionList.status.archived": "अभिलेखमा",

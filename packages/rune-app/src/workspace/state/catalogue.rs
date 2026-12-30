@@ -184,15 +184,19 @@ impl Refresh {
     ) {
         // A new conversation can be untitled until its first message.
         if active
-            && let SessionActivityKind::RootCreated { title, updated } = &hint.kind
+            && let SessionActivityKind::RootCreated {
+                title,
+                updated,
+                created,
+            } = &hint.kind
             && let Some(l) = s.screen.launcher_mut()
             && let Some(project) = l.project.as_ref().filter(|p| p.id == hint.workspace)
             && let Some(dir) = hint.directory.as_deref()
             && codenomad_client::same_server_path(&project.path, dir)
         {
-            source.client.record_session_meta(
+            source.client.record_session_meta_with_times(
                 &hint.workspace,
-                [(hint.session.clone(), dir.to_owned(), *updated)],
+                [(hint.session.clone(), dir.to_owned(), *updated, *created)],
             );
             l.listed_sessions.insert(hint.session.clone());
             l.insert_created(crate::catalog::Session {
@@ -559,6 +563,7 @@ mod tests {
             kind: super::SessionActivityKind::RootCreated {
                 title: String::new(),
                 updated: 1,
+                created: 1,
             },
         };
         refresh.created(&mut s, true, &source, &hint, 0.0);

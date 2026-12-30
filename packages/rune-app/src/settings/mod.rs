@@ -80,10 +80,10 @@ pub(crate) use accessors::{
     invalidate_project_visibility, invalidate_slack_status, invalidate_telegram_status,
     is_model_visible, keep_unseen_subagent_idle_status, match_shortcut, message_usage_visibility,
     mission_preferences_snapshot, multi_backend, queues_follow_ups, recent_models,
-    remote_servers_snapshot, scroll_controls_in_timeline_corner, show_prompt_voice_input,
-    show_provider_usage_credit_balance, show_timeline, speech_playback_mode, speech_tts_format,
-    state_loaded, stop_confirming_mission_delete, transcript_mode, transcript_visibility_mask,
-    window_filter_header,
+    remote_servers_snapshot, scroll_controls_in_timeline_corner, session_sort, set_session_sort,
+    show_prompt_voice_input, show_provider_usage_credit_balance, show_timeline,
+    speech_playback_mode, speech_tts_format, state_loaded, stop_confirming_mission_delete,
+    transcript_mode, transcript_visibility_mask, window_filter_header,
 };
 #[cfg(test)]
 pub(crate) use accessors::{set_model_favorites_only, toggle_favorite_model};

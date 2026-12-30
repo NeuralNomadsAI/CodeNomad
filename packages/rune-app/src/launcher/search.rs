@@ -596,6 +596,7 @@ fn confirmed_removal_revokes_a_reply_already_waiting_to_publish() {
             directory: "/project".into(),
             parent: None,
             updated: 1,
+            created: 1,
             archived: true,
             interrupted_idle: None,
         }],

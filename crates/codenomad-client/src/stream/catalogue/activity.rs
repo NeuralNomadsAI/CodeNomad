@@ -200,16 +200,23 @@ impl Signals {
                     .as_str()
                     .map(|s| s.chars().take(512).collect())
                     .unwrap_or_default();
+                let created = data["time"]["created"]
+                    .as_u64()
+                    .or_else(|| event["created"].as_u64())
+                    .unwrap_or(0);
                 let updated = data["time"]["updated"]
                     .as_u64()
-                    .or_else(|| data["time"]["created"].as_u64())
-                    .or_else(|| event["created"].as_u64())
+                    .or_else(|| (created > 0).then_some(created))
                     .unwrap_or(0);
                 // A fork names its source, but need not describe the copy.
                 let kind = if event["type"] == "session.forked" {
                     SessionActivityKind::Forked
                 } else if data["parentID"].is_null() {
-                    SessionActivityKind::RootCreated { title, updated }
+                    SessionActivityKind::RootCreated {
+                        title,
+                        updated,
+                        created,
+                    }
                 } else {
                     let Some(parent_id) = data["parentID"].as_str().filter(|id| {
                         valid_id(id) && !id.starts_with("ses_cn_schedule_") && *id != sid
@@ -220,6 +227,7 @@ impl Signals {
                         parent_id: parent_id.to_owned(),
                         title,
                         updated,
+                        created,
                     }
                 };
                 (Some(sid), kind)
