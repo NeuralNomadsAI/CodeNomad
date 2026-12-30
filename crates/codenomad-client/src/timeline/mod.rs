@@ -468,7 +468,7 @@ impl Entry {
             && self
                 .tool_name
                 .as_ref()
-                .is_none_or(|s| s.encode_utf16().count() <= 256)
+                .is_none_or(|s| s.len() <= 256 || s.encode_utf16().count() <= 256)
             && self.tool_names.as_deref().is_none_or(|names| {
                 self.kind == Kind::Assistant
                     && self.tools > 1
@@ -477,7 +477,9 @@ impl Entry {
                     })
                     && names.len() as u64 <= self.tools
                     && (self.omitted.is_some() || names.len() as u64 == self.tools)
-                    && names.iter().all(|name| name.encode_utf16().count() <= 256)
+                    && names
+                        .iter()
+                        .all(|name| name.len() <= 256 || name.encode_utf16().count() <= 256)
             })
     }
 }

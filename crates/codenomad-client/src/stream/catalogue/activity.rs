@@ -25,16 +25,20 @@ fn retry_is_quota(error: &Value, message: &str) -> bool {
         return false;
     }
     let quota = |text: &str| {
-        let lower = text.to_ascii_lowercase();
+        let haystack = text.as_bytes();
         [
-            "quota",
-            "usage limit",
-            "usage_limit",
-            "out of credits",
-            "credit balance",
+            &b"quota"[..],
+            b"usage limit",
+            b"usage_limit",
+            b"out of credits",
+            b"credit balance",
         ]
-        .iter()
-        .any(|word| lower.contains(word))
+        .into_iter()
+        .any(|needle| {
+            haystack
+                .windows(needle.len())
+                .any(|window| window.eq_ignore_ascii_case(needle))
+        })
     };
     quota(message)
         || error["response"]["body"]
@@ -50,6 +54,15 @@ fn recognizes_usage_limits_without_treating_every_throttle_as_quota() {
         &json!({"status":429,"response":{"body":"insufficient_quota"}}),
         "Too many requests"
     ));
+    assert!(retry_is_quota(
+        &json!({"status":429}),
+        "Usage Limit reached"
+    ));
+    assert!(retry_is_quota(
+        &json!({"status":429,"response":{"body":"CREDIT BALANCE exhausted"}}),
+        ""
+    ));
+    assert!(!retry_is_quota(&json!({"status":429}), "ok"));
     assert!(!retry_is_quota(
         &json!({"status":429}),
         "Rate limit reached"

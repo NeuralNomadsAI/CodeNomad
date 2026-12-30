@@ -7,21 +7,27 @@ use crate::{
 use reqwest::{StatusCode, Url, header};
 
 pub fn video_mime(path: &str) -> Option<&'static str> {
-    Some(
-        match path.rsplit_once('.')?.1.to_ascii_lowercase().as_str() {
-            "mp4" | "m4v" => "video/mp4",
-            "webm" => "video/webm",
-            "mov" => "video/quicktime",
-            "mpg" | "mpeg" => "video/mpeg",
-            "avi" => "video/x-msvideo",
-            "flv" => "video/x-flv",
-            "wmv" => "video/x-ms-wmv",
-            "3gp" | "3gpp" => "video/3gpp",
-            "ogv" => "video/ogg",
-            "mkv" => "video/x-matroska",
-            _ => return None,
-        },
-    )
+    let ext = path.rsplit_once('.')?.1.as_bytes();
+    if !(3..=4).contains(&ext.len()) {
+        return None;
+    }
+    let mut lower = [0u8; 4];
+    for (dst, &src) in lower.iter_mut().zip(ext) {
+        *dst = src.to_ascii_lowercase();
+    }
+    Some(match &lower[..ext.len()] {
+        b"mp4" | b"m4v" => "video/mp4",
+        b"webm" => "video/webm",
+        b"mov" => "video/quicktime",
+        b"mpg" | b"mpeg" => "video/mpeg",
+        b"avi" => "video/x-msvideo",
+        b"flv" => "video/x-flv",
+        b"wmv" => "video/x-ms-wmv",
+        b"3gp" | b"3gpp" => "video/3gpp",
+        b"ogv" => "video/ogg",
+        b"mkv" => "video/x-matroska",
+        _ => return None,
+    })
 }
 
 pub struct MediaFile {
@@ -170,4 +176,33 @@ async fn block(
         return Err(invalid.into());
     }
     Ok(Some((version, size, bytes)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::video_mime;
+
+    #[test]
+    fn video_mime_matches_known_extensions_without_allocating() {
+        for (path, mime) in [
+            ("clip.MP4", "video/mp4"),
+            ("clip.m4V", "video/mp4"),
+            ("clip.WeBm", "video/webm"),
+            ("clip.MOV", "video/quicktime"),
+            ("clip.Mpg", "video/mpeg"),
+            ("clip.MPEG", "video/mpeg"),
+            ("clip.aVi", "video/x-msvideo"),
+            ("clip.FlV", "video/x-flv"),
+            ("clip.WMV", "video/x-ms-wmv"),
+            ("clip.3GP", "video/3gpp"),
+            ("clip.3gPP", "video/3gpp"),
+            ("clip.oGv", "video/ogg"),
+            ("clip.mKv", "video/x-matroska"),
+        ] {
+            assert_eq!(video_mime(path), Some(mime), "{path}");
+        }
+        for unknown in ["noext", "a.mp", "a.mp44", "a.png", "a.ééé", "a."] {
+            assert_eq!(video_mime(unknown), None, "{unknown}");
+        }
+    }
 }
