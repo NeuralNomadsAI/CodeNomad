@@ -1,6 +1,6 @@
 //! Multi-backend settings predicates and server-profile TLS pin preservation checks.
 
-use std::{collections::HashMap, sync::LazyLock};
+use std::collections::HashMap;
 
 use reqwest::Url;
 use serde_json::Value;
@@ -8,9 +8,16 @@ use serde_json::Value;
 use super::Settings;
 
 pub(crate) fn normalize_origin(raw: &str) -> Option<Url> {
-    static ORIGIN: LazyLock<regex::Regex> =
-        LazyLock::new(|| regex::Regex::new(r"(?i)^https?://[^/?#\\\s]+/?$").unwrap());
-    if !ORIGIN.is_match(raw) || raw.contains('@') {
+    let rest = if raw.as_bytes().get(..7).is_some_and(|p| p.eq_ignore_ascii_case(b"http://")) {
+        &raw[7..]
+    } else if raw.as_bytes().get(..8).is_some_and(|p| p.eq_ignore_ascii_case(b"https://")) {
+        &raw[8..]
+    } else {
+        return None;
+    };
+    let authority = rest.strip_suffix('/').unwrap_or(rest);
+    if authority.is_empty() || authority.chars().any(|c| matches!(c, '/' | '?' | '#' | '\\' | '@') || c.is_whitespace())
+    {
         return None;
     }
     let u = Url::parse(raw).ok()?;
@@ -40,4 +47,40 @@ pub(crate) fn profile_pins_preserved(before: Option<&Value>, after: Option<&Valu
             row["tlsPin"].is_null()
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::normalize_origin;
+
+    #[test]
+    fn normalize_origin_matches_only_http_origins_without_credentials_or_wildcards() {
+        assert_eq!(
+            normalize_origin("https://example.com").map(|u| u.to_string()).as_deref(),
+            Some("https://example.com/")
+        );
+        assert_eq!(
+            normalize_origin("HTTPS://Example.COM:8443/").map(|u| u.to_string()).as_deref(),
+            Some("https://example.com:8443/")
+        );
+        assert_eq!(
+            normalize_origin("http://127.0.0.1:3000").map(|u| u.to_string()).as_deref(),
+            Some("http://127.0.0.1:3000/")
+        );
+        for invalid in [
+            "",
+            "ftp://example.com",
+            "https://",
+            "https:///",
+            "https://example.com//",
+            "https://example.com/path",
+            "https://example.com?q=1",
+            "https://example.com#h",
+            "https://u@example.com",
+            "https://example.com\n",
+            "https://*.example.com",
+        ] {
+            assert!(normalize_origin(invalid).is_none(), "{invalid:?} should be rejected");
+        }
+    }
 }
