@@ -12,6 +12,7 @@ use crate::{Error, Workspace, error};
 use axum::http::StatusCode as Status;
 use cap_std::{ambient_authority, fs::Dir};
 use std::{
+    borrow::Cow,
     io,
     path::{Path, PathBuf},
 };
@@ -81,8 +82,24 @@ pub(crate) fn slash_path(input: &str) -> String {
     if cfg!(windows) { input.replace('\\', "/") } else { input.to_owned() }
 }
 
+pub(crate) fn git_relative_cow(input: &str) -> Result<Cow<'_, str>, Error> {
+    if input.len() > 4096 || input.starts_with(std::path::is_separator) {
+        return Err(invalid());
+    }
+    let stripped = input.strip_prefix("./").unwrap_or(input);
+    let value = if cfg!(windows) && stripped.contains('\\') {
+        Cow::Owned(stripped.replace('\\', "/"))
+    } else {
+        Cow::Borrowed(stripped)
+    };
+    for name in value.split('/') {
+        check_component(name)?;
+    }
+    Ok(value)
+}
+
 pub(crate) fn git_relative(input: &str) -> Result<String, Error> {
-    relative(input, false)
+    git_relative_cow(input).map(Cow::into_owned)
 }
 
 pub fn relative(input: &str, root: bool) -> Result<String, Error> {

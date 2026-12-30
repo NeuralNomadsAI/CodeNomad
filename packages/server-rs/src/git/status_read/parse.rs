@@ -33,7 +33,7 @@ pub(super) struct PrefixText {
 
 pub(super) fn decode_nul_prefix(mut bytes: Vec<u8>, truncated: bool) -> Result<PrefixText, Error> {
     if truncated {
-        match bytes.iter().rposition(|&b| b == 0) {
+        match memchr::memrchr(0, &bytes) {
             Some(pos) => bytes.truncate(pos + 1),
             None => bytes.clear(),
         }
@@ -48,16 +48,17 @@ fn entry<'a>(
     max_entries: usize,
     truncated: &mut bool,
 ) -> Option<&'a mut Entry> {
-    let p = fs_util::git_relative(p).ok()?;
-    if map.contains_key(&p) {
-        return map.get_mut(&p);
+    let p = fs_util::git_relative_cow(p).ok()?;
+    if map.contains_key(p.as_ref()) {
+        return map.get_mut(p.as_ref());
     }
     if map.len() >= max_entries {
         *truncated = true;
         return None;
     }
-    map.insert(p.clone(), Entry { path: p.clone(), ..Default::default() });
-    map.get_mut(&p)
+    let key = p.into_owned();
+    let path = key.clone();
+    Some(map.entry(key).or_insert(Entry { path, ..Default::default() }))
 }
 
 pub fn changes(text: &str) -> impl Iterator<Item = (&str, &str, Option<&str>)> {
@@ -164,8 +165,8 @@ fn apply_raw_record(
 }
 
 fn apply_stat_record(map: &mut BTreeMap<String, Entry>, p: &str, old: Option<&str>, (a, d, _): Counts, staged: bool) {
-    if let Ok(path) = fs_util::git_relative(p)
-        && let Some(e) = map.get_mut(&path)
+    if let Ok(path) = fs_util::git_relative_cow(p)
+        && let Some(e) = map.get_mut(path.as_ref())
         && if staged { e.staged_status.is_some() } else { e.unstaged_status.is_some() }
     {
         if staged {
