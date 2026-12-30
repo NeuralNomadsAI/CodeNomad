@@ -21,7 +21,7 @@ pub(super) use prose_view::{
     bounded_prose_highlights_for, bounded_prose_matches_for, prose, prose_claimed,
     prose_pane_search, prose_search, skill_prose_matches,
 };
-pub(super) use slicing::exceeds_units;
+pub(super) use slicing::{exceeds_units, prefix_only};
 #[cfg(test)]
 use slicing::{prefix_measured, units};
 #[cfg(test)]

@@ -228,3 +228,188 @@ fn excerpt_limit_is_shared_by_tab_caches_but_not_between_windows() {
     assert!(s.rail_excerpts.get(Some(other), "message-0").is_some());
     assert!(crate::init().rail_excerpts.order.is_empty());
 }
+
+#[test]
+fn subagent_preview_pairs_resident_background_reports() {
+    use serde_json::json;
+
+    let mut s = crate::init();
+    let launch = crate::history::decode_message(&json!({
+        "id":"message-0","type":"assistant","time":{"created":10,"completed":10},
+        "content":[
+            {"type":"tool","id":"first","name":"task","state":{"status":"completed",
+                "input":{"prompt":"Other prompt"},"content":[{"type":"text","text":"Other output"}]}},
+            {"type":"tool","id":"second","name":"opencode_task","time":{"ran":10},
+                "state":{"status":"completed","input":{"agent":"explore","prompt":"Inspect files"},
+                    "metadata":{"sessionId":"child","status":"running","model":"private-model"},
+                    "content":[{"type":"text","text":"Launch acknowledgement"}]}}
+        ]
+    }))
+    .unwrap();
+    s.messages = vec![launch.into()];
+
+    let mut first_marker = marker(0, MarkerKind::Tool);
+    first_marker.tool = Some("task".into());
+    let first = preview_text(&s, &first_marker).unwrap();
+    assert!(first.contains("Other prompt") && first.contains("Other output"));
+
+    let mut second_marker = marker(0, MarkerKind::Tool);
+    second_marker.ordinal = 1;
+    second_marker.tool = Some("opencode_task".into());
+    let pending = preview_text(&s, &second_marker).unwrap();
+    assert!(pending.contains("explore") && pending.contains("Inspect files"));
+    assert!(!pending.contains("Launch acknowledgement") && !pending.contains("private-model"));
+
+    s.messages.push(
+        crate::history::decode_message(&json!({
+            "id":"report","type":"synthetic","time":{"created":20},
+            "text":"<subagent sessionID=\"child\" state=\"completed\">\nFound files\n</subagent>"
+        }))
+        .unwrap()
+        .into(),
+    );
+    let resolved = preview_text(&s, &second_marker).unwrap();
+    assert!(resolved.contains("Found files") && !resolved.contains("Other"));
+
+    // Two opencode_task launches sharing one child keep separate report boundaries.
+    let mut s = crate::init();
+    s.messages = vec![
+        crate::history::decode_message(&json!({
+            "id":"message-0","type":"assistant","time":{"created":10,"completed":30},
+            "content":[
+                {"type":"tool","id":"l1","name":"opencode_task","time":{"ran":10},
+                    "state":{"status":"completed","input":{"agent":"explore","prompt":"First pass"},
+                        "metadata":{"sessionId":"child","status":"running"}}},
+                {"type":"tool","id":"l2","name":"opencode_task","time":{"ran":30},
+                    "state":{"status":"completed","input":{"agent":"explore","prompt":"Second pass"},
+                        "metadata":{"sessionId":"child","status":"running"}}}
+            ]
+        }))
+        .unwrap()
+        .into(),
+        crate::history::decode_message(&json!({
+            "id":"r1","type":"synthetic","time":{"created":20},
+            "text":"<subagent sessionID=\"child\" state=\"completed\">\nFirst report\n</subagent>"
+        }))
+        .unwrap()
+        .into(),
+        crate::history::decode_message(&json!({
+            "id":"r2","type":"synthetic","time":{"created":40},
+            "text":"<subagent sessionID=\"child\" state=\"completed\">\nSecond report\n</subagent>"
+        }))
+        .unwrap()
+        .into(),
+    ];
+    let mut first_launch = marker(0, MarkerKind::Tool);
+    first_launch.ordinal = 0;
+    first_launch.tool = Some("opencode_task".into());
+    let mut second_launch = marker(0, MarkerKind::Tool);
+    second_launch.ordinal = 1;
+    second_launch.tool = Some("opencode_task".into());
+    let p1 = preview_text(&s, &first_launch).unwrap();
+    let p2 = preview_text(&s, &second_launch).unwrap();
+    assert!(p1.contains("First report") && !p1.contains("Second report"));
+    assert!(p2.contains("Second report") && !p2.contains("First report"));
+}
+
+#[test]
+fn long_subagent_prompt_leaves_room_for_output() {
+    let text = format::format_subagent(Some("explore"), &"🚀".repeat(4096), "Result");
+    assert!(text.contains('🚀') && text.ends_with("Result"));
+    assert!(format::utf16_len(&text) <= format::MAX_UNITS);
+
+    let clean_sub = format::format_subagent(Some("exp\n*lore* `tag`"), "Prompt", "");
+    assert!(
+        clean_sub
+            .lines()
+            .next()
+            .unwrap()
+            .ends_with(" · exp lore tag")
+    );
+    let clean_tool = format::format_tool("read", Some("my_file.rs\n`inject` *bad*"), "ok", None);
+    assert_eq!(
+        clean_tool.lines().next().unwrap(),
+        "**read** · my_file.rs inject bad"
+    );
+}
+
+#[test]
+fn tool_markers_select_only_the_requested_call_and_fall_back_to_cached_tools() {
+    let mut s = crate::init();
+    let row = crate::history::decode_message(&serde_json::json!({
+        "id":"message-0","type":"assistant","content":[
+            {"type":"tool","id":"first","name":"read","state":{"status":"completed"}},
+            {"type":"tool","id":"second","name":"grep","state":{"status":"completed",
+                "input":{"pattern":"needle"},"content":[{"type":"text","text":"match"}]}}
+        ]
+    }))
+    .unwrap();
+    s.messages = vec![row.into()];
+    let mut selected = marker(0, MarkerKind::Tool);
+    selected.ordinal = 1;
+    let resident = preview_text(&s, &selected).unwrap();
+    assert!(resident.contains("grep") && resident.contains("needle") && resident.contains("match"));
+    assert!(!resident.contains("read"));
+
+    s.messages.clear();
+    let scope = s.rail_excerpts.scope();
+    owner(&mut s).previews.cache_scope = Some(scope);
+    s.rail_excerpts.remember(
+        scope,
+        "message-0".into(),
+        Some(Excerpt {
+            id: "message-0".into(),
+            text: String::new(),
+            tools: "**legacy**".into(),
+        }),
+        0.0,
+    );
+    assert_eq!(preview_text(&s, &selected).as_deref(), Some("**legacy**"));
+}
+
+#[test]
+fn assistant_preview_selects_requested_text_run_and_caps_at_4096() {
+    let mut s = crate::init();
+    let row = crate::history::decode_message(&serde_json::json!({
+        "id":"message-0","type":"assistant","content":[
+            {"type":"text","text":"First"},
+            {"type":"tool","id":"t","name":"read","state":{"status":"completed"}},
+            {"type":"text","text":"Second"},
+            {"type":"reasoning","text":"   "},
+            {"type":"text","text":"Third"}
+        ]
+    }))
+    .unwrap();
+    s.messages = vec![row.into()];
+    let mut target = marker(0, MarkerKind::Assistant);
+    target.ordinal = 1;
+    assert_eq!(
+        preview_text(&s, &target).as_deref(),
+        Some("Second\n\nThird")
+    );
+
+    s.messages = vec![
+        crate::history::decode_message(&serde_json::json!({
+            "id":"message-0","type":"user","text":"x".repeat(55_000)
+        }))
+        .unwrap()
+        .into(),
+    ];
+    let user = marker(0, MarkerKind::User);
+    assert_eq!(preview_text(&s, &user).unwrap().len(), 4096);
+
+    s.messages.clear();
+    let scope = s.rail_excerpts.scope();
+    owner(&mut s).previews.cache_scope = Some(scope);
+    s.rail_excerpts.remember(
+        scope,
+        "message-0".into(),
+        Some(Excerpt {
+            id: "message-0".into(),
+            text: "Cached excerpt".into(),
+            tools: String::new(),
+        }),
+        0.0,
+    );
+    assert_eq!(preview_text(&s, &target).as_deref(), Some("Cached excerpt"));
+}

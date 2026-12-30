@@ -14,13 +14,16 @@ pub use rune::ScrollPos as ScrollPosition;
 pub use rune::{GesturePhase, ScrollSource, WheelEvent};
 pub use wheel::RailWheelOverride;
 
-/// Match the tool glyph shown in Message content.
+/// Subagents share the assistant glyph and keep the tool marker's tone.
 pub fn tool_icon(tool_name: Option<&str>) -> &'static Icon {
     let trimmed = tool_name.map(str::trim).unwrap_or_default();
     let canonical = match trimmed.as_bytes().get(..9) {
         Some(prefix) if prefix.eq_ignore_ascii_case(b"opencode_") => &trimmed[9..],
         _ => trimmed,
     };
+    if canonical.eq_ignore_ascii_case("task") || canonical.eq_ignore_ascii_case("subagent") {
+        return &icons::BOT;
+    }
     crate::settings::icons::content_icon(canonical)
 }
 
@@ -610,6 +613,13 @@ fn button(style: &MarkerStyle, marker: Marker<'_>) -> El {
 mod tests {
     use super::*;
     use std::cell::Cell;
+
+    #[test]
+    fn subagent_markers_use_the_assistant_glyph() {
+        for name in ["task", "subagent", "opencode_task", "SUBAGENT"] {
+            assert_eq!(tool_icon(Some(name)).name, icons::BOT.name);
+        }
+    }
 
     #[test]
     fn held_enter_starts_one_jump() {

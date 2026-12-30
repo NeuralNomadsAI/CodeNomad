@@ -1,6 +1,6 @@
 //! Hover/focus excerpts owned by the rail, never by the conversation reader.
 use super::{Marker, MarkerKind, owner};
-use crate::{State, content::Part, platform};
+use crate::{State, platform};
 use codenomad_client::{
     Receiver, Sender, bounded,
     history::Result,
@@ -8,15 +8,18 @@ use codenomad_client::{
 };
 use rune::{El, Tx};
 use rune_theme_codenomad::timeline::preview as theme;
-use std::{
-    borrow::Cow,
-    collections::{HashMap, VecDeque},
-};
+use std::collections::{HashMap, VecDeque};
+
+mod format;
+use format::preview_text;
+
+pub(crate) fn format_diff(body: &str, max_units: usize) -> String {
+    format::safe_fence(body, "diff", max_units)
+}
 
 const FRESH_FOR: f64 = 30.0;
 const DELAY: f64 = 0.08;
 const CLOSE_DELAY: f64 = 0.16;
-const MAX_UNITS: usize = 4096;
 
 struct PreviewBounds(rune_theme_codenomad::layout::DrawnRect);
 
@@ -448,19 +451,6 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     changed
 }
 
-fn excerpt_prefix(text: &str) -> &str {
-    let text = &text[..text.floor_char_boundary(text.len().min(MAX_UNITS * 4))];
-    let mut left = MAX_UNITS;
-    let end: usize = text
-        .chars()
-        .scan((), |_, ch| {
-            left = left.checked_sub(ch.len_utf16())?;
-            Some(ch.len_utf8())
-        })
-        .sum();
-    text[..end].trim()
-}
-
 pub(super) fn resident<'a>(
     s: &'a State,
     marker: &Marker,
@@ -476,42 +466,6 @@ pub(super) fn resident<'a>(
                 && block.marker.continued == marker.continued
         })?;
     Some((block, row))
-}
-
-fn preview_text<'a>(s: &'a State, marker: &Marker) -> Option<Cow<'a, str>> {
-    let t = &s.transcript_display.timeline;
-    let text: Cow<'a, str> = if let Some((block, row)) = resident(s, marker) {
-        match block.part.and_then(|index| row.parts.get(index)) {
-            Some(Part::Tool(call)) if !call.output.is_empty() => excerpt_prefix(&format!(
-                "{}\n\n{}",
-                excerpt_prefix(block.text),
-                excerpt_prefix(&call.output)
-            ))
-            .to_owned()
-            .into(),
-            _ => excerpt_prefix(block.text).into(),
-        }
-    } else {
-        let entry = s
-            .rail_excerpts
-            .get(t.previews.cache_scope, &marker.message)?
-            .0
-            .as_ref()?;
-        match marker.kind {
-            MarkerKind::Tool => {
-                let tools = excerpt_prefix(&entry.tools);
-                if tools.is_empty() && marker.tool.as_deref() == Some("shell") {
-                    excerpt_prefix(&entry.text)
-                } else {
-                    tools
-                }
-            }
-            MarkerKind::Reasoning => return None,
-            _ => excerpt_prefix(&entry.text),
-        }
-        .into()
-    };
-    (!text.is_empty()).then_some(text)
 }
 
 #[cfg(test)]

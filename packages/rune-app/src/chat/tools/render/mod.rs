@@ -4,8 +4,8 @@ mod output_section;
 
 pub(in crate::chat) use chrome::reveal_header_actions_global;
 
-use super::format::{header_parts, input_json, output};
-use super::{Tool, task, tool_key};
+use super::format::{header_parts, input_json, output, string};
+use super::{Display, Tool, edit, shell, task, tool_key};
 use crate::chat::{document, message_actions, search_hit, tool_diff, tool_patch};
 use crate::{
     State,
@@ -15,6 +15,161 @@ use crate::{
 use rune::El;
 use rune_theme_codenomad::{markdown, timeline::search::Query};
 use std::sync::Arc;
+
+impl Display {
+    pub(crate) fn resident_tool_preview(
+        s: &State,
+        row: &crate::Message,
+        ordinal: u64,
+    ) -> Option<crate::timeline::ToolPreview> {
+        use crate::content::Part;
+        use crate::timeline::ToolPreview;
+        const PREVIEW_UNITS: usize = 4096;
+
+        if row.role == "shell" && ordinal == 0 {
+            let found = row.parts.iter().find_map(|part| match part {
+                Part::Shell(sh) => Some(sh.as_ref()),
+                _ => None,
+            });
+            let fallback;
+            let sh = if let Some(sh) = found {
+                sh
+            } else {
+                fallback = shell::fallback_from_message(row)?;
+                &fallback
+            };
+            let detail = (!sh.command.trim().is_empty())
+                .then(|| sh.command.trim().chars().take(250).collect());
+            let body = sh
+                .output
+                .as_deref()
+                .filter(|out| !out.trim().is_empty())
+                .map(|out| document::prefix_only(out, PREVIEW_UNITS).to_owned())
+                .or_else(|| shell::failure_notice(sh))
+                .unwrap_or_default();
+            return Some(ToolPreview::Tool {
+                name: "shell".into(),
+                detail,
+                body,
+                fenced_lang: None,
+            });
+        }
+        let block = crate::chat::anchors::blocks(row, 0, true)
+            .into_iter()
+            .find(|b| b.marker.tool_name.is_some() && b.marker.ordinal == ordinal)?;
+        let Some(Part::Tool(call)) = row.parts.get(block.part?) else {
+            return None;
+        };
+        if task::is_subagent_name(&call.name) {
+            let (agent, prompt, out) = Display::subagent_preview(s, &row.id, call)?;
+            return Some(ToolPreview::Subagent {
+                agent,
+                prompt: document::prefix_only(prompt, PREVIEW_UNITS).to_owned(),
+                output: document::prefix_only(out, PREVIEW_UNITS).to_owned(),
+            });
+        }
+        let (name, detail) = body::title(call);
+        let trimmed = call.name.trim();
+        let canon = match trimmed.as_bytes().get(..9) {
+            Some(prefix) if prefix.eq_ignore_ascii_case(b"opencode_") => &trimmed[9..],
+            _ => trimmed,
+        };
+        let is_apply_patch = super::apply_patch::handles(call)
+            || canon.eq_ignore_ascii_case("apply_patch")
+            || (canon.eq_ignore_ascii_case("patch") && super::apply_patch::files(call).len() > 1);
+        let (body, fenced_lang) = if call.status == "error" && !call.error.trim().is_empty() {
+            (
+                document::prefix_only(&call.error, PREVIEW_UNITS).to_owned(),
+                None,
+            )
+        } else if (canon.eq_ignore_ascii_case("edit") || canon.eq_ignore_ascii_case("patch"))
+            && !is_apply_patch
+        {
+            let out = edit::output(call, "");
+            let lang = document::prefix_only(out, PREVIEW_UNITS)
+                .lines()
+                .any(tool_diff::is_hunk)
+                .then_some("diff");
+            (document::prefix_only(out, PREVIEW_UNITS).to_owned(), lang)
+        } else if is_apply_patch {
+            let files = super::apply_patch::files(call);
+            let mut summary = String::new();
+            let mut snippet = None;
+            for file in files.iter().take(8) {
+                let path = string(file, &["file", "relativePath", "filePath", "path"]);
+                if !path.trim().is_empty() {
+                    if !summary.is_empty() {
+                        summary.push('\n');
+                    }
+                    summary.push_str("- ");
+                    summary.push_str(path.trim());
+                }
+                if snippet.is_none() {
+                    let diff = super::apply_patch::patch(file);
+                    if !diff.trim().is_empty() {
+                        snippet = Some(diff);
+                    }
+                }
+            }
+            if let Some(diff) = snippet {
+                let body = if !summary.is_empty() {
+                    let remain = PREVIEW_UNITS.saturating_sub(summary.encode_utf16().count() + 2);
+                    let fenced = crate::timeline::format_preview_diff(diff, remain);
+                    if fenced.is_empty() {
+                        summary
+                    } else {
+                        format!("{summary}\n\n{fenced}")
+                    }
+                } else {
+                    return Some(ToolPreview::Tool {
+                        name,
+                        detail,
+                        body: document::prefix_only(diff, PREVIEW_UNITS).to_owned(),
+                        fenced_lang: Some("diff"),
+                    });
+                };
+                (body, None)
+            } else if !summary.is_empty() {
+                (
+                    document::prefix_only(&summary, PREVIEW_UNITS).to_owned(),
+                    None,
+                )
+            } else {
+                (
+                    document::prefix_only(&call.output, PREVIEW_UNITS).to_owned(),
+                    None,
+                )
+            }
+        } else if (canon.eq_ignore_ascii_case("bash") || canon.eq_ignore_ascii_case("shell"))
+            && !shell::native_output(call).trim().is_empty()
+        {
+            (
+                document::prefix_only(shell::native_output(call), PREVIEW_UNITS).to_owned(),
+                None,
+            )
+        } else if !call.output.trim().is_empty() {
+            (
+                document::prefix_only(&call.output, PREVIEW_UNITS).to_owned(),
+                None,
+            )
+        } else if canon.eq_ignore_ascii_case("execute")
+            && let Some(code) = call.input["code"].as_str().filter(|c| !c.trim().is_empty())
+        {
+            (
+                document::prefix_only(code, PREVIEW_UNITS).to_owned(),
+                Some("javascript"),
+            )
+        } else {
+            (String::new(), None)
+        };
+        Some(ToolPreview::Tool {
+            name,
+            detail,
+            body,
+            fenced_lang,
+        })
+    }
+}
 
 pub(in crate::chat) fn view(s: &State, message: &str, tool: &Arc<Tool>, touch: bool) -> El {
     let key = tool_key(message, &tool.id);

@@ -23,6 +23,7 @@ Activa **Incluir herramientas y razonamiento** para buscar también en ellos. Un
 La **Línea de tiempo de mensajes** muestra toda la conversación. Pasa el puntero por un marcador para ver un extracto y haz clic para ir allí. Las flechas van al primer y al último mensaje.
 
 - Los marcadores de herramientas siguen **Contenido de los mensajes**: una herramienta oculta no tiene marcador, salvo que esté esperando un permiso.
+- Los marcadores de subagentes usan un icono discreto de robot. Al pasar el cursor sobre un marcador de herramienta o subagente cargado se muestran los detalles y la salida disponible de esa llamada.
 - Un grupo de herramientas plegado tiene un solo marcador.
 - La línea de tiempo se oculta cuando la conversación es demasiado estrecha.
 - Para poner las flechas bajo la línea de tiempo, usa **Colocar las flechas de primer/último mensaje bajo la línea de tiempo** en **Configuración → General**.

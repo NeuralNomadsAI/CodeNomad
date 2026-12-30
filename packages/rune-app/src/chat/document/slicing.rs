@@ -30,7 +30,7 @@ pub(super) fn ascii_line_cut(s: &str, budget: usize) -> usize {
         .map_or(limit, |rel| min + rel + 1)
 }
 
-pub(super) fn prefix_only(source: &str, budget: usize) -> &str {
+pub(in crate::chat) fn prefix_only(source: &str, budget: usize) -> &str {
     if source.len() <= budget {
         return source;
     }

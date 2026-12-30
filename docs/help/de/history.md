@@ -23,6 +23,7 @@ Aktivieren Sie **Werkzeuge und Denkblöcke einbeziehen**, um auch diese zu durch
 Die **Nachrichten-Zeitleiste** zeigt die gesamte Unterhaltung. Fahren Sie mit der Maus über eine Markierung, um einen Auszug zu sehen, und klicken Sie darauf, um dorthin zu springen. Die Pfeile führen zur ersten und zur neuesten Nachricht.
 
 - Werkzeugmarkierungen folgen **Nachrichteninhalt**: Ein ausgeblendetes Werkzeug hat keine, außer es wartet auf eine Berechtigung.
+- Subagent-Markierungen nutzen ein dezentes Robotersymbol. Beim Überfahren einer geladenen Werkzeug- oder Subagent-Markierung erscheinen Details und verfügbare Ausgabe dieses Aufrufs.
 - Eine eingeklappte Werkzeuggruppe hat eine einzige Markierung.
 - Ist die Unterhaltung zu schmal, wird die Zeitleiste ausgeblendet.
 - Um die Pfeile unter die Zeitleiste zu verschieben, verwenden Sie **Pfeile für erste/neueste Nachricht unter der Zeitleiste anzeigen** unter **Einstellungen → Allgemein**.

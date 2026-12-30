@@ -26,6 +26,7 @@ pub(crate) use navigation::{
     restore_search,
 };
 pub(crate) use poll::poll;
+pub(crate) use preview::format_diff as format_preview_diff;
 pub(crate) use preview::{ExcerptCache, window_layout as preview_window_layout};
 pub(crate) use preview::{dismiss as dismiss_preview, overlay as preview_overlay};
 pub(in crate::timeline) use projection::reproject;
@@ -51,6 +52,20 @@ use std::{
     rc::Rc,
     sync::Arc,
 };
+
+pub(crate) enum ToolPreview {
+    Subagent {
+        agent: Option<String>,
+        prompt: String,
+        output: String,
+    },
+    Tool {
+        name: String,
+        detail: Option<String>,
+        body: String,
+        fenced_lang: Option<&'static str>,
+    },
+}
 
 pub(crate) struct Block<'a> {
     pub marker: timeline::Marker<'a>,

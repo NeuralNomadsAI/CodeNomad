@@ -264,6 +264,36 @@ fn hash_canonical_inline_user_file_matches_plugin_contract() {
     assert_eq!(check("AA\nAA", &mut decode_buf, &mut encode_buf), None);
 }
 
+#[test]
+fn media_visible_checks_undo_boundary_session_scope_and_large_rows() {
+    let conn = Connection::open_in_memory().unwrap();
+    conn.execute_batch(BASE_DDL).unwrap();
+    conn.execute("INSERT INTO session_v2 VALUES('s1','p1',NULL,'/repo','m_rev',10,20)", []).unwrap();
+    conn.execute("INSERT INTO session_v2 VALUES('s2','p1',NULL,'/repo',NULL,10,20)", []).unwrap();
+    conn.execute(
+        "INSERT INTO session_message VALUES('m_tool','s1','assistant',1,1,1,?)",
+        [json!({ "time": { "created": 1 }, "content": [{ "type": "tool", "id": "t", "name": "read", "state": { "status": "completed" } }] }).to_string()],
+    )
+    .unwrap();
+    let huge = "x".repeat(16 * 1024 * 1024 + 32);
+    conn.execute(
+        "INSERT INTO session_message VALUES('m_huge','s1','user',2,2,2,?)",
+        [format!(r#"{{"time":{{"created":2}},"text":"{huge}"}}"#)],
+    )
+    .unwrap();
+    conn.execute("INSERT INTO session_message VALUES('m_rev','s1','user',3,3,3,'{}')", []).unwrap();
+    conn.execute("INSERT INTO session_message VALUES('m_after','s1','user',4,4,4,'{}')", []).unwrap();
+    conn.execute("INSERT INTO session_message VALUES('m_other','s2','user',1,1,1,'{}')", []).unwrap();
+
+    assert_eq!(super::lookup::media_visible_in_tx(&conn, "s1", "m_rev", "m_tool", &|| false), Ok(true));
+    assert_eq!(super::lookup::media_visible_in_tx(&conn, "s1", "m_rev", "m_huge", &|| false), Ok(true));
+    assert_eq!(super::lookup::media_visible_in_tx(&conn, "s1", "m_rev", "m_rev", &|| false), Ok(false));
+    assert_eq!(super::lookup::media_visible_in_tx(&conn, "s1", "m_rev", "m_after", &|| false), Ok(false));
+    assert_eq!(super::lookup::media_visible_in_tx(&conn, "s1", "m_rev", "missing", &|| false), Ok(false));
+    assert_eq!(super::lookup::media_visible_in_tx(&conn, "s1", "m_rev", "m_other", &|| false), Ok(false));
+    assert_eq!(super::lookup::media_visible_in_tx(&conn, "s1", "missing_boundary", "m_after", &|| false), Ok(true));
+}
+
 /// A wrong answer here would refuse or serve a file without any sign of it.
 #[test]
 fn base64_lengths_are_the_decoder_s() {

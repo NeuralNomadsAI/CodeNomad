@@ -1,6 +1,6 @@
 //! Passive, bounded Markdown overlay, anchored outside the scrolling rail.
 use crate::{
-    Space, kit,
+    Space,
     layout::{self, Layout},
     markdown::{self, ProseAccent},
     shell::popover::{
@@ -9,7 +9,7 @@ use crate::{
     tokens,
 };
 use rune::{El, ScrollSpec};
-use rune_kit::{Markdown, MarkdownRenderers, MissingImage, Placement};
+use rune_kit::Placement;
 use std::{cell::RefCell, time::Duration};
 
 pub const KEY: &str = "timeline-peek";
@@ -24,8 +24,6 @@ struct CachedExcerpt {
 
 thread_local! {
     static LAST_EXCERPT: RefCell<Option<CachedExcerpt>> = const { RefCell::new(None) };
-    static PREVIEW_RENDERERS: MarkdownRenderers =
-        MarkdownRenderers::new().with_diagram(|_, _| None);
     #[cfg(test)]
     static EXCERPT_BUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
@@ -76,24 +74,14 @@ pub fn surface(
     }
     let dark = layout::dark();
     let t = tokens(dark);
-    let k = &*kit(dark);
     // Rune caps names inferred from descendants; use the full bounded rendered text.
     let (source, label) = prepared_excerpt(text);
     let text_w = (w - 2.0 * t.space(Space::Md).px()).max(0.0);
-    let style = (*markdown::with_prose_accent(accent, || markdown::prose_style(k, dark, false)))
-        .text_width(text_w);
-    let content = Markdown::new(source)
-        .key(CONTENT_KEY)
-        .style(style)
-        .scroll_wide(true)
-        .wrap_code(true)
-        .wrap_anywhere(true)
-        .renderers(PREVIEW_RENDERERS.with(Clone::clone))
-        .images(|_| None)
-        .missing_image(MissingImage::AltText)
-        .quote_frame(markdown::blockquote_frame(dark))
-        .tasks_read_only()
-        .build(k);
+    let stamp = (source.as_str(), accent, text_w.to_bits());
+    let content = markdown::hold_frame(CONTENT_KEY.into(), stamp, || {
+        markdown::with_prose_accent(accent, || markdown::preview_prose(&source, text_w))
+    })
+    .key(CONTENT_KEY);
     // Width and maximum height follow timeline-preview.css.
     let surface = overlay_chrome(
         rune::col()

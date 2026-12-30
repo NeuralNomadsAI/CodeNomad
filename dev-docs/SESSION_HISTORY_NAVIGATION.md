@@ -27,7 +27,7 @@ then `blocked: unavailable`, with a `cause` when the database can never be read
 from the `history.unreadable.*` catalogue strings.
 [Searches](SESSION_HISTORY_QUERIES.md#native-search), the `session-attachment`
 download, a panel's `images`, `imageRead` and `imageReference`, the media
-route's undo check (`outlinePreview`) and the lookup of the
+route's undo check (`media_visible`) and the lookup of the
 [Images conversation](SESSION_PRUNING_RPC.md#images-conversation) read the same
 database.
 - **Attachments** (`user_files.rs`) answer the download and its confirmation,
@@ -265,8 +265,8 @@ that direction cannot fit with the anchor, the read returns
 
 ## Validation
 
-The server's `sessions/history/native/` tests cover windows, outlines and
-previews. Rune's
+The server's `sessions/history/native/` tests cover windows, outlines,
+previews (legacy and per-item) and media visibility under undo. Rune's
 `packages/rune-app/src/timeline/tests/` exercises rail landing, viewport
 reflow, paging and wheel/touch handoff.
 

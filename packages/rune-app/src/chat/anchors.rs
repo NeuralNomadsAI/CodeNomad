@@ -276,6 +276,54 @@ pub(crate) fn steps(s: &State, id: &str) -> usize {
 }
 
 impl super::actions::Display {
+    pub(crate) fn preview_prefix(text: &str, units: usize) -> &str {
+        super::document::prefix_only(text, units)
+    }
+
+    pub(crate) fn preview_text_run(
+        row: &crate::Message,
+        steps: usize,
+        kind: codenomad_client::timeline::MarkerKind,
+        ordinal: u64,
+        continued: bool,
+        limit: usize,
+    ) -> Option<String> {
+        let mut iter = blocks(row, steps, true).into_iter();
+        let block = iter.find(|b| {
+            b.marker.kind == kind && b.marker.ordinal == ordinal && b.marker.continued == continued
+        })?;
+        let mut text = super::document::prefix_only(block.text, limit).to_owned();
+        if kind == Assistant
+            && let Some(start) = block.part
+        {
+            let parts = row.display_parts();
+            let mut remaining = limit.saturating_sub(text.encode_utf16().count());
+            let end = iter.next().and_then(|b| b.part).unwrap_or(parts.len());
+            for part in &parts[start + 1..end] {
+                let fragment = match part {
+                    Part::Text(fragment) => fragment,
+                    Part::Reasoning(reasoning) if !reasoning.visible() => continue,
+                    Part::PriorUsage(_) => continue,
+                    _ => break,
+                };
+                if fragment.text.trim().is_empty() {
+                    continue;
+                }
+                if remaining <= 2 {
+                    break;
+                }
+                let shown = super::document::prefix_only(&fragment.text, remaining - 2);
+                text.push_str("\n\n");
+                text.push_str(shown);
+                remaining = remaining.saturating_sub(shown.encode_utf16().count() + 2);
+                if shown.len() < fragment.text.len() {
+                    break;
+                }
+            }
+        }
+        (!text.trim().is_empty()).then_some(text)
+    }
+
     pub(crate) fn message_steps(&self, id: &str) -> usize {
         self.steps(&format!("parts-gap-{id}"))
     }

@@ -23,6 +23,7 @@ Turn on **Include tools and thinking** to search them too. A result in another c
 The **Message timeline** shows the whole conversation. Hover a marker for an excerpt and click it to go there. The arrows go to the first and latest message.
 
 - Tool markers follow **Message content**: a hidden tool has none, unless it waits for a permission.
+- Subagent markers use a muted robot icon. Hovering a loaded tool or subagent marker previews that call’s details and available output.
 - A collapsed group of tools has one marker.
 - The timeline is hidden when the conversation is too narrow.
 - To move the arrows under the timeline, use **Put the first/latest message arrows under the timeline** in **Settings → General**.
