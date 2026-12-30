@@ -66,7 +66,7 @@ pub fn search(text: &str) -> Search {
         for word in trimmed.split(js_space).filter(|w| !w.is_empty()) {
             if seen.insert(word) {
                 let part = lower_info(word, SEARCH_NAN);
-                spaces.push(Part { codes: part.codes, lower: word.to_lowercase().encode_utf16().collect() });
+                spaces.push(Part { codes: part.codes, lower: part.lower });
             }
         }
     }
@@ -80,53 +80,126 @@ pub fn search(text: &str) -> Search {
     }
 }
 
-pub struct Target {
+fn ascii_bitflags(bytes: &[u8]) -> u32 {
+    let mut bitflags = 0u32;
+    for &b in bytes {
+        let code = b.to_ascii_lowercase() as u32;
+        if code == 32 {
+            continue;
+        }
+        let bit = match code {
+            97..=122 => code - 97,
+            48..=57 => 26,
+            _ => 30,
+        };
+        bitflags |= 1 << bit;
+    }
+    bitflags
+}
+
+#[derive(Default)]
+struct Scratch {
     units: Vec<u16>,
     codes: Vec<u32>,
     lower: Vec<u16>,
-    bitflags: u32,
-    next: Option<Vec<usize>>,
+    next_ready: bool,
+    beginnings: Vec<usize>,
+    next: Vec<usize>,
+    simple: Vec<usize>,
+    strict: Vec<usize>,
 }
 
-/// `prepare`.
-pub fn target(text: &str) -> Target {
-    let info = lower_info(text, TARGET_NAN);
-    Target {
-        units: text.encode_utf16().collect(),
-        codes: info.codes,
-        lower: info.lower,
-        bitflags: info.bitflags,
-        next: None,
-    }
-}
-
-/// `prepareNextBeginningIndexes` on the original (not lowercased) units.
-fn next_beginnings(units: &[u16]) -> Vec<usize> {
-    let mut beginnings = Vec::new();
-    let (mut was_upper, mut was_alphanum) = (false, false);
-    for (i, &code) in units.iter().enumerate() {
-        let upper = (65..=90).contains(&code);
-        let alphanum = upper || (97..=122).contains(&code) || (48..=57).contains(&code);
-        if upper && !was_upper || !was_alphanum || !alphanum {
-            beginnings.push(i);
+impl Scratch {
+    fn prepare(&mut self, text: &str, lowercase_input: bool, required_bitflags: u32) -> bool {
+        if text.is_ascii() {
+            let bytes = text.as_bytes();
+            let bitflags = ascii_bitflags(bytes);
+            if required_bitflags & bitflags != required_bitflags {
+                return false;
+            }
+            self.units.clear();
+            self.lower.clear();
+            self.codes.clear();
+            self.units.reserve(bytes.len());
+            self.lower.reserve(bytes.len());
+            self.codes.reserve(bytes.len());
+            for &b in bytes {
+                let lc = b.to_ascii_lowercase();
+                self.units.push(if lowercase_input { lc as u16 } else { b as u16 });
+                self.lower.push(lc as u16);
+                self.codes.push(lc as u32);
+            }
+            self.next_ready = false;
+            return true;
         }
-        was_upper = upper;
-        was_alphanum = alphanum;
-    }
-    let len = units.len();
-    let mut next = Vec::with_capacity(len);
-    let mut last = beginnings.first().copied();
-    let mut last_i = 0;
-    for i in 0..len {
-        if last.is_some_and(|b| b > i) {
-            next.push(last.unwrap());
+        if lowercase_input {
+            let lowered = text.to_lowercase();
+            self.prepare_unicode(&lowered, required_bitflags)
         } else {
-            last_i += 1;
-            last = beginnings.get(last_i).copied();
-            next.push(last.unwrap_or(len));
+            self.prepare_unicode(text, required_bitflags)
         }
     }
-    next
+
+    fn prepare_unicode(&mut self, text: &str, required_bitflags: u32) -> bool {
+        self.units.clear();
+        self.units.extend(text.encode_utf16());
+        let length = self.units.len();
+        let lowered = text.to_lowercase();
+        self.lower.clear();
+        self.lower.extend(lowered.encode_utf16());
+        self.codes.clear();
+        self.codes.reserve(length);
+        let mut bitflags = 0u32;
+        for i in 0..length {
+            let code = self.lower.get(i).map_or(TARGET_NAN, |&c| c as u32);
+            self.codes.push(code);
+            if code == 32 {
+                continue;
+            }
+            let bit = match code {
+                97..=122 => code - 97,
+                48..=57 => 26,
+                0..=127 => 30,
+                _ => 31,
+            };
+            bitflags |= 1 << bit;
+        }
+        self.next_ready = false;
+        required_bitflags & bitflags == required_bitflags
+    }
+
+    /// `prepareNextBeginningIndexes` on the original (not lowercased) units.
+    fn ensure_next(&mut self) {
+        if self.next_ready {
+            return;
+        }
+        self.beginnings.clear();
+        let (mut was_upper, mut was_alphanum) = (false, false);
+        for (i, &code) in self.units.iter().enumerate() {
+            let upper = (65..=90).contains(&code);
+            let alphanum = upper || (97..=122).contains(&code) || (48..=57).contains(&code);
+            if upper && !was_upper || !was_alphanum || !alphanum {
+                self.beginnings.push(i);
+            }
+            was_upper = upper;
+            was_alphanum = alphanum;
+        }
+        let len = self.units.len();
+        self.next.clear();
+        self.next.reserve(len);
+        let mut last = self.beginnings.first().copied();
+        let mut last_i = 0;
+        for i in 0..len {
+            if last.is_some_and(|b| b > i) {
+                self.next.push(last.unwrap());
+            } else {
+                last_i += 1;
+                last = self.beginnings.get(last_i).copied();
+                self.next.push(last.unwrap_or(len));
+            }
+        }
+        self.next_ready = true;
+    }
 }
 
 fn index_of(haystack: &[u16], needle: &[u16], from: usize) -> Option<usize> {
@@ -137,17 +210,17 @@ fn index_of(haystack: &[u16], needle: &[u16], from: usize) -> Option<usize> {
 }
 
 /// `algorithm`: the score and first matched index, or `None` (NULL).
-fn algorithm(search: &Part, target: &mut Target) -> Option<(f64, usize)> {
-    let (sc, tc) = (&search.codes, &target.codes);
-    let (search_len, target_len) = (sc.len(), tc.len());
+fn algorithm(search: &Part, scratch: &mut Scratch) -> Option<(f64, usize)> {
+    let sc = &search.codes;
+    let (search_len, target_len) = (sc.len(), scratch.codes.len());
     if search_len == 0 || target_len == 0 {
         return None;
     }
-    let mut simple = Vec::with_capacity(search_len);
+    scratch.simple.clear();
     let (mut si, mut ti) = (0, 0);
     loop {
-        if sc[si] == tc[ti] {
-            simple.push(ti);
+        if sc[si] == scratch.codes[ti] {
+            scratch.simple.push(ti);
             si += 1;
             if si == search_len {
                 break;
@@ -158,8 +231,12 @@ fn algorithm(search: &Part, target: &mut Target) -> Option<(f64, usize)> {
             return None;
         }
     }
-    let next = target.next.get_or_insert_with(|| next_beginnings(&target.units));
-    let mut strict: Vec<usize> = Vec::with_capacity(search_len);
+    scratch.ensure_next();
+    let tc = &scratch.codes;
+    let next = &scratch.next;
+    let simple = &mut scratch.simple;
+    let strict = &mut scratch.strict;
+    strict.clear();
     let mut success_strict = false;
     let mut si = 0;
     let mut ti = if simple[0] == 0 { 0 } else { next[simple[0] - 1] };
@@ -190,7 +267,7 @@ fn algorithm(search: &Part, target: &mut Target) -> Option<(f64, usize)> {
             }
         }
     }
-    let substring = index_of(&target.lower, &search.lower, simple[0]);
+    let substring = index_of(&scratch.lower, &search.lower, simple[0]);
     if let Some(at) = substring {
         if !success_strict {
             for (i, m) in simple.iter_mut().enumerate() {
@@ -200,7 +277,7 @@ fn algorithm(search: &Part, target: &mut Target) -> Option<(f64, usize)> {
     }
     // `_nextBeginningIndexes[substringIndex-1]`: undefined at -1 and past the end.
     let substring_beginning = substring.is_some_and(|at| at > 0 && next.get(at - 1) == Some(&at));
-    let best = if success_strict { &strict } else { &simple };
+    let best: &[usize] = if success_strict { &*strict } else { &*simple };
     let mut score = 0f64;
     let mut groups = 0f64;
     for i in 1..search_len {
@@ -239,12 +316,12 @@ fn algorithm(search: &Part, target: &mut Target) -> Option<(f64, usize)> {
 }
 
 /// `algorithmSpaces`.
-fn algorithm_spaces(search: &Search, target: &mut Target) -> Option<f64> {
+fn algorithm_spaces(search: &Search, scratch: &mut Scratch) -> Option<f64> {
     let mut score = 0f64;
     let mut first_seen = 0usize;
     let mut any = false;
     for part in &search.spaces {
-        let (s, first) = algorithm(part, target)?;
+        let (s, first) = algorithm(part, scratch)?;
         any = true;
         score += s;
         if first < first_seen {
@@ -252,7 +329,7 @@ fn algorithm_spaces(search: &Search, target: &mut Target) -> Option<f64> {
         }
         first_seen = first;
     }
-    let whole = algorithm(&search.main, target);
+    let whole = algorithm(&search.main, scratch);
     if let Some((s, _)) = whole {
         if s > score {
             return Some(s);
@@ -262,11 +339,11 @@ fn algorithm_spaces(search: &Search, target: &mut Target) -> Option<f64> {
     if !any { None } else { Some(score) }
 }
 
-fn score(search: &Search, target: &mut Target) -> Option<f64> {
+fn score(search: &Search, scratch: &mut Scratch) -> Option<f64> {
     if search.contains_space {
-        algorithm_spaces(search, target)
+        algorithm_spaces(search, scratch)
     } else {
-        algorithm(&search.main, target).map(|(s, _)| s)
+        algorithm(&search.main, scratch).map(|(s, _)| s)
     }
 }
 
@@ -282,19 +359,7 @@ pub fn matches(search: &Search, text: &str) -> bool {
         return single(search, &text.to_lowercase()).is_some();
     }
     let bytes = text.as_bytes();
-    let mut bitflags = 0u32;
-    for &b in bytes {
-        let code = b.to_ascii_lowercase() as u32;
-        if code == 32 {
-            continue;
-        }
-        let bit = match code {
-            97..=122 => code - 97,
-            48..=57 => 26,
-            _ => 30,
-        };
-        bitflags |= 1 << bit;
-    }
+    let bitflags = ascii_bitflags(bytes);
     if search.bitflags & bitflags != search.bitflags {
         return false;
     }
@@ -331,8 +396,8 @@ pub fn single(search: &Search, text: &str) -> Option<f64> {
     if search.empty || text.is_empty() {
         return None;
     }
-    let mut target = target(text);
-    if search.bitflags & target.bitflags != search.bitflags { None } else { score(search, &mut target) }
+    let mut scratch = Scratch::default();
+    if !scratch.prepare(text, false, search.bitflags) { None } else { score(search, &mut scratch) }
 }
 
 /// The library's hacked FastPriorityQueue: a min-heap on score.
@@ -392,9 +457,12 @@ impl Queue {
     }
 }
 
-/// `fuzzysort.go(search, targets, {key, limit})`: (index, score) of the
-/// results in their final order. A `limit` of 0 means none, as `||` does.
-pub fn go<'a>(search: &Search, keys: impl IntoIterator<Item = &'a str>, limit: usize) -> Vec<(usize, f64)> {
+fn go_inner<'a>(
+    search: &Search,
+    keys: impl IntoIterator<Item = &'a str>,
+    limit: usize,
+    lowercase_input: bool,
+) -> Vec<(usize, f64)> {
     let mut keys = keys.into_iter();
     if search.farzher {
         // `[{…, obj: targets[0]}]`, whatever the targets.
@@ -405,15 +473,15 @@ pub fn go<'a>(search: &Search, keys: impl IntoIterator<Item = &'a str>, limit: u
     }
     let limit = if limit == 0 { usize::MAX } else { limit };
     let mut queue = Queue(Vec::new());
+    let mut scratch = Scratch::default();
     for (i, key) in keys.enumerate() {
         if key.is_empty() {
             continue;
         }
-        let mut target = target(key);
-        if search.bitflags & target.bitflags != search.bitflags {
+        if !scratch.prepare(key, lowercase_input, search.bitflags) {
             continue;
         }
-        let Some(s) = score(search, &mut target) else { continue };
+        let Some(s) = score(search, &mut scratch) else { continue };
         if queue.0.len() < limit {
             queue.add((s, i));
         } else if s > queue.0[0].0 {
@@ -426,6 +494,19 @@ pub fn go<'a>(search: &Search, keys: impl IntoIterator<Item = &'a str>, limit: u
         *slot = (i, s);
     }
     results
+}
+
+/// `fuzzysort.go(search, targets.map(s => s.toLowerCase()), {key, limit})` without allocating
+/// lowercased copies of every candidate path.
+pub fn go_lowercased<'a>(search: &Search, keys: impl IntoIterator<Item = &'a str>, limit: usize) -> Vec<(usize, f64)> {
+    go_inner(search, keys, limit, true)
+}
+
+/// `fuzzysort.go(search, targets, {key, limit})`: (index, score) of the
+/// results in their final order. A `limit` of 0 means none, as `||` does.
+#[cfg(test)]
+pub fn go<'a>(search: &Search, keys: impl IntoIterator<Item = &'a str>, limit: usize) -> Vec<(usize, f64)> {
+    go_inner(search, keys, limit, false)
 }
 
 #[cfg(test)]
@@ -464,8 +545,9 @@ mod tests {
             let targets: Vec<&str> =
                 case["targets"].as_array().unwrap().iter().map(|t| pool[t.as_u64().unwrap() as usize]).collect();
             let limit = case["limit"].as_u64().unwrap_or(0) as usize;
+            let prepared = search(query);
             let got: Vec<(usize, String)> =
-                go(&search(query), targets.iter().copied(), limit).into_iter().map(|(i, s)| (i, bits(s))).collect();
+                go(&prepared, targets.iter().copied(), limit).into_iter().map(|(i, s)| (i, bits(s))).collect();
             let expected: Vec<(usize, String)> = case["results"]
                 .as_array()
                 .unwrap()
@@ -473,6 +555,16 @@ mod tests {
                 .map(|r| (r[0].as_u64().unwrap() as usize, r[1].as_str().unwrap().to_owned()))
                 .collect();
             assert_eq!(got, expected, "go({query:?}, limit {limit})");
+            let lowered: Vec<String> = targets.iter().map(|t| t.to_lowercase()).collect();
+            let via_lower: Vec<(usize, String)> = go(&prepared, lowered.iter().map(String::as_str), limit)
+                .into_iter()
+                .map(|(i, s)| (i, bits(s)))
+                .collect();
+            let via_fast: Vec<(usize, String)> = go_lowercased(&prepared, targets.iter().copied(), limit)
+                .into_iter()
+                .map(|(i, s)| (i, bits(s)))
+                .collect();
+            assert_eq!(via_fast, via_lower, "go_lowercased({query:?}, limit {limit})");
             count += 1;
         }
         assert!(count >= 2000, "{count} parity cases");
@@ -509,6 +601,20 @@ mod tests {
                 single(&prepared, &target.to_lowercase()).is_some(),
                 "matches({query:?}, {target:?})"
             );
+        }
+    }
+
+    #[test]
+    fn go_lowercased_matches_go_on_mixed_ascii_spaces_and_unicode() {
+        let targets = ["", "Fuzzy Search", "Monitor.cpp", "src/Main.rs", "docs/Café.md", "ΟΣ", "empty/path"];
+        let lowered: Vec<String> = targets.iter().map(|t| t.to_lowercase()).collect();
+        for query in ["fs", "mr", "src main", "docs café", "ος", "", "farzher"] {
+            let prepared = search(query);
+            let via_lower: Vec<(usize, String)> =
+                go(&prepared, lowered.iter().map(String::as_str), 0).into_iter().map(|(i, s)| (i, bits(s))).collect();
+            let via_fast: Vec<(usize, String)> =
+                go_lowercased(&prepared, targets, 0).into_iter().map(|(i, s)| (i, bits(s))).collect();
+            assert_eq!(via_fast, via_lower, "go_lowercased({query:?})");
         }
     }
 }
