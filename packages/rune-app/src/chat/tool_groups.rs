@@ -9,7 +9,7 @@ use crate::{
     history::Row,
     screen,
     settings::{TranscriptRow, transcript_mode},
-    strings::locale,
+    strings::{locale, t},
 };
 use codenomad_client::search::Kind as SearchKind;
 use rune::El;
@@ -558,10 +558,8 @@ impl Chunk {
         }
         let header = self.first.then(|| {
             let toggle = summary.keys.clone();
+            let running_background = summary.kind == Kind::Shell && summary.running_tools;
             let mut header_actions = message_actions::PartActions::new(s, key, touch);
-            if summary.kind == Kind::Shell && summary.running_tools {
-                header_actions.background(s);
-            }
             let mut group_deleting = false;
             if summary.count > 1
                 && summary.completed
@@ -576,6 +574,19 @@ impl Chunk {
                     header_actions.delete(s, delete_key, group_deleting, members);
                 }
             }
+            let mut actions = header_actions.finish(s);
+            if running_background {
+                actions.insert(
+                    0,
+                    transcript::background_button(
+                        t("promptInput.background.title"),
+                        screen::action(&s.input_scope, |s| {
+                            tools::children::Children::background_session(s);
+                        }),
+                    )
+                    .key(format!("background-{key}")),
+                );
+            }
             let focused_header = s.transcript_display.focused_key().is_some_and(|focused| {
                 focused
                     .strip_prefix("toggle-")
@@ -589,8 +600,11 @@ impl Chunk {
                 &summary.label(),
                 None,
                 Vec::new(),
-                header_actions.finish(s),
-                tools::reveal_header_actions_global(s, touch) || focused_header || group_deleting,
+                actions,
+                tools::reveal_header_actions_global(s, touch)
+                    || focused_header
+                    || group_deleting
+                    || running_background,
                 summary.running_tools,
                 expanded,
                 false,

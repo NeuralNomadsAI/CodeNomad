@@ -3,6 +3,45 @@ use rune::{Env, Runtime};
 use serde_json::json;
 
 #[test]
+fn running_shell_group_keeps_background_action_visible_at_rest() {
+    for (width, height, touch) in [(960.0, 720.0, false), (390.0, 844.0, true)] {
+        let mut s = init();
+        s.phase = Phase::Ready;
+        crate::settings::fixture_transcript(&mut s, json!({"toolGroupVisibility": "collapsed"}));
+        let row = crate::history::decode_message(&json!({
+            "id":"step","type":"assistant","content":[
+                {"type":"tool","id":"c1","name":"bash","state":{"status":"running","input":{"command":"job 1"}}},
+                {"type":"tool","id":"c2","name":"bash","state":{"status":"running","input":{"command":"job 2"}}}
+            ]
+        }))
+        .unwrap();
+        s.messages.push(row.into());
+        let mut rt = Runtime::new(
+            s,
+            |s, cx| with_locale("en", || crate::view(s, cx)),
+            (width, height),
+            Env::new(false, 1.0),
+        );
+        rt.set_touch_controls(touch);
+        rt.poll = Some(crate::poll);
+        for _ in 0..12 {
+            rt.frame(0.02);
+        }
+        assert!(
+            rt.elements().iter().any(|el| el.key.as_deref()
+                == Some("background-group-tool-step:2:c1")
+                && el.visible[2] > 0.0),
+            "running shell group must keep background button visible at rest ({width}x{height})"
+        );
+        assert!(
+            rt.find("part-actions-group-tool-step:2:c1:trigger")
+                .is_none(),
+            "running shell group background button must not be buried in overflow menu ({width}x{height})"
+        );
+    }
+}
+
+#[test]
 fn running_tool_keeps_background_action_pinned_until_completion() {
     let row = |status: &str| {
         crate::history::decode_message(&json!({

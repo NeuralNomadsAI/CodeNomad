@@ -24,6 +24,8 @@ pub(in crate::chat) fn part_menu_open(s: &State, key: &str) -> bool {
 pub(in crate::chat) struct PartActions<'a> {
     key: &'a str,
     overflow: bool,
+    touch_only: bool,
+    single_copy: Option<El>,
     buttons: Vec<El>,
     items: Vec<Rc<Item<State>>>,
 }
@@ -33,6 +35,8 @@ impl<'a> PartActions<'a> {
         Self {
             key,
             overflow: tools::reveal_header_actions_global(s, touch),
+            touch_only: touch || touch_actions(s),
+            single_copy: None,
             buttons: Vec::new(),
             items: Vec::new(),
         }
@@ -64,7 +68,6 @@ impl<'a> PartActions<'a> {
         item.disabled = disabled;
         let glyph = match id {
             "copy" => &icons::COPY,
-            "background" => &icons::LAYERS,
             "delete" => &icons::TRASH,
             "goto" => &icons::EXTERNAL_LINK,
             _ => &icons::LOG_IN,
@@ -86,21 +89,6 @@ impl<'a> PartActions<'a> {
         } else {
             self.buttons.push(inline(label, press));
         }
-    }
-
-    pub(in crate::chat) fn background(&mut self, s: &State) {
-        let key = self.key;
-        self.simple(
-            "background",
-            t("promptInput.background.title"),
-            false,
-            screen::action(&s.input_scope, |s| {
-                tools::children::Children::background_session(s)
-            }),
-            |label, press| {
-                transcript::background_button(label, press).key(format!("background-{key}"))
-            },
-        );
     }
 
     pub(in crate::chat) fn arguments(
@@ -125,9 +113,38 @@ impl<'a> PartActions<'a> {
         label: &str,
         press: impl Fn(&mut State, &mut Tx) + 'static,
     ) {
-        self.add("copy", label, false, press, |label, press| {
-            markdown::copy_button(label, press).key(key)
-        });
+        let press = Rc::new(press);
+        if self.overflow {
+            if !self.touch_only && self.items.is_empty() {
+                let inline_press = Rc::clone(&press);
+                self.single_copy =
+                    Some(markdown::copy_button(label, move |s, tx| inline_press(s, tx)).key(key));
+            }
+            self.item("copy", label, false, move |s, tx| press(s, tx));
+        } else {
+            self.buttons
+                .push(markdown::copy_button(label, move |s, tx| press(s, tx)).key(key));
+        }
+    }
+
+    pub(in crate::chat) fn copy(
+        &mut self,
+        key: String,
+        label: &str,
+        press: impl Fn(&mut State, &mut Tx) + 'static,
+    ) {
+        let press = Rc::new(press);
+        if self.overflow {
+            if !self.touch_only && self.items.is_empty() {
+                let inline_press = Rc::clone(&press);
+                self.single_copy =
+                    Some(transcript::copy_action(label, move |s, tx| inline_press(s, tx)).key(key));
+            }
+            self.item("copy", label, false, move |s, tx| press(s, tx));
+        } else {
+            self.buttons
+                .push(transcript::copy_action(label, move |s, tx| press(s, tx)).key(key));
+        }
     }
 
     pub(in crate::chat) fn delete(
@@ -163,6 +180,11 @@ impl<'a> PartActions<'a> {
     pub(in crate::chat) fn finish(self, s: &State) -> Vec<El> {
         if self.items.is_empty() {
             return self.buttons;
+        }
+        if self.items.len() == 1
+            && let Some(btn) = self.single_copy
+        {
+            return vec![btn];
         }
         let target = Target::Part(self.key.to_owned());
         let menu = menu_model(s, target.clone(), self.items);

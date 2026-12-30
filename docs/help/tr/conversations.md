@@ -155,7 +155,7 @@ Komut paletinde **Konuşmayı içe aktar…** seçeneğini, ardından dışa akt
 
 Yanıtlar biçimlendirilmiş metin, kod, diff, görsel ve matematik gösterir. Akıl yürütme ve araçlar ne kadar sürdüklerini gösterir. Daha çok veya daha az ayrıntı görmek için **Mesaj içeriği** seçeneğini kullanın: gizler, asla silmez. **Her şey** hazır ayarı her yanıtın token sayısını ve maliyetini de ekler.
 
-Genişletmek için bir düşünce veya araç satırı seçin; gruplanmış düşünce satırları toplam süreyi ve adım sayısını gösterir. Masaüstünde bir araç satırının üzerine gelmek veya odaklanmak, durum ve süreyi işlem düğmeleriyle değiştirir (çalışan bir araç arka plan işlemini görünür tutar). Dokunmatik veya dar ekranlarda durum ve süreyi görünür tutarak işlemler için satır sonundaki **⋯** simgesine dokunun.
+Genişletmek için bir düşünce veya araç satırı seçin; gruplanmış düşünce satırları toplam süreyi ve adım sayısını gösterir. Masaüstünde bir araç satırının üzerine gelmek veya odaklanmak, durum ve süreyi işlem düğmeleriyle değiştirir (çalışan bir araç arka plan işlemini görünür tutar). Dokunmatik veya dar ekranlarda ya da bir panel yüzer durumdayken durum ve süreyi görünür tutarak işlemler için satır sonundaki **⋯** simgesine dokunun.
 
 ### Diyagramlar {#mermaid}
 

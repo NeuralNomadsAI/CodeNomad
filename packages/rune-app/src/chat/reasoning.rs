@@ -616,10 +616,9 @@ fn reasoning_card(
         if !part.text.trim().is_empty() {
             let owner = message.to_owned();
             let ordinal = part.ordinal;
-            card_actions.add(
-                "copy",
+            card_actions.copy(
+                format!("copy-{fragment}"),
                 t("messageBlock.reasoning.copyAriaLabel"),
-                false,
                 screen::action_tx(&s.input_scope, move |s, tx| {
                     s.transcript_display.children.cancel_copy();
                     if let Some(part) =
@@ -640,9 +639,6 @@ fn reasoning_card(
                         tx.copy(part.text.trim());
                     }
                 }),
-                |label, press| {
-                    transcript::copy_action(label, press).key(format!("copy-{fragment}"))
-                },
             );
         }
         if let Some(target) = delete_target

@@ -3,7 +3,7 @@ use rune::{Env, Runtime};
 
 #[test]
 fn tool_actions_replace_full_status_slot_without_overlap_across_locales() {
-    for locale in ["en", "ja"] {
+    for locale in ["en", "ja", "de"] {
         let mut rt = Runtime::new(
             0usize,
             move |_, _| {
@@ -88,11 +88,22 @@ fn tool_actions_replace_full_status_slot_without_overlap_across_locales() {
             copy4_0[0] >= toggle4[0] + toggle4[2] - 0.5,
             "{locale}: copy-4-0 {copy4_0:?} overlaps toggle-4 {toggle4:?}"
         );
-        let copy_run_2 = rect_of("copy-run-2");
+        let status_run = rect_of("status-run");
+        assert!(
+            (status_run[0] - x0).abs() < 0.5,
+            "{locale}: status-run x={} drifted from status-0 x={x0}",
+            status_run[0]
+        );
+        let toggle_run = rect_of("toggle-run");
+        let copy_run_0 = rect_of("copy-run-0");
         let pinned_bg = rect_of("pinned-bg");
         assert!(
-            copy_run_2[0] + copy_run_2[2] <= pinned_bg[0] + 0.5,
-            "{locale}: copy-run-2 {copy_run_2:?} overlaps pinned-bg {pinned_bg:?}"
+            pinned_bg[0] >= toggle_run[0] + toggle_run[2] - 0.5,
+            "{locale}: pinned-bg {pinned_bg:?} overlaps toggle-run {toggle_run:?}"
+        );
+        assert!(
+            pinned_bg[0] + pinned_bg[2] <= copy_run_0[0] + 0.5,
+            "{locale}: pinned-bg {pinned_bg:?} overlaps copy-run-0 {copy_run_0:?}"
         );
         let (button_x, y) = rt.find("copy-3-2").unwrap();
         rt.pointer_down(button_x, y);

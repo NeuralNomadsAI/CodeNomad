@@ -448,6 +448,13 @@ fn menu_model(s: &State, target: Target, items: Vec<Rc<Item<State>>>) -> Rc<Menu
                 {
                     tx.return_focus(inline_key, tx.focus_visible());
                 }
+                if open
+                    && let Some(prev) = s.transcript_display.messages.open_menu.as_ref()
+                    && prev != &target
+                {
+                    let prev_key = prev.key();
+                    action_menu::clear(s, at, &prev_key, tx);
+                }
                 s.transcript_display.messages.open_menu = next;
                 s.revision += 1;
             }

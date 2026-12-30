@@ -62,10 +62,11 @@ pub fn timed_status(status: El, duration: Option<String>) -> El {
 /// running actions (e.g. background), and row actions.
 ///
 /// On wide desktop (`!persistent_actions`), status sits in a fixed-width right slot so rows
-/// align at rest; hovering or focusing swaps the entire status block (icon, label, timer) for
-/// the right-aligned action buttons inside that same slot, never overlapping the title or any
-/// pinned running action. On narrow/touch/floating layouts (`persistent_actions`), status sizes
-/// naturally inside the toggle trigger beside pinned actions and the persistent overflow menu.
+/// align at rest (with any `pinned_actions` immediately to its left); hovering or focusing swaps
+/// the entire status block (icon, label, timer) for the right-aligned action buttons inside that
+/// same slot, never overlapping the title or any pinned running action. On narrow/touch/floating
+/// layouts (`persistent_actions`), status sizes naturally inside the toggle trigger beside pinned
+/// actions and the persistent overflow menu.
 #[allow(clippy::too_many_arguments)]
 pub fn tool_header<S: 'static>(
     toggle_key: String,
@@ -137,7 +138,7 @@ pub fn tool_header<S: 'static>(
         slot = slot.child(actions_layer);
     }
     header
-        .trailing(std::iter::once(slot).chain(pinned_actions))
+        .trailing(pinned_actions.into_iter().chain(std::iter::once(slot)))
         .build()
 }
 

@@ -3,7 +3,7 @@ use super::{
     typography::{duration_font, header_title_font},
 };
 use crate::{Space, TextRole, catalogue, layout::dark, shell::icons as shell_icons, tokens};
-use rune::{El, TextStyle, col, icon, row, text};
+use rune::{El, Family, TextStyle, col, icon, row, text};
 use std::{cell::RefCell, collections::HashMap};
 
 const STATUS_ICON_SIZE: f32 = 12.0;
@@ -52,7 +52,7 @@ fn status_font() -> TextStyle {
 /// Cached width reserving the status icon, widest translated status, and localized `999m 59s`.
 pub(crate) fn tool_status_width() -> f32 {
     thread_local! {
-        static CACHE: RefCell<HashMap<(&'static str, u32, u32, u32), f32>> =
+        static CACHE: RefCell<HashMap<(&'static str, u32, u32, Family, u32, u32, Family, u32), f32>> =
             RefCell::new(HashMap::new());
     }
     let locale = catalogue::render_locale(|| "en");
@@ -62,7 +62,11 @@ pub(crate) fn tool_status_width() -> f32 {
     let key = (
         locale,
         style.size.to_bits(),
+        style.weight.to_bits(),
+        style.family,
         dur_style.size.to_bits(),
+        dur_style.weight.to_bits(),
+        dur_style.family,
         xs.to_bits(),
     );
     CACHE.with(|cache| {
