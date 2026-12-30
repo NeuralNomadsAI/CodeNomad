@@ -19,7 +19,7 @@ use std::{cell::RefCell, rc::Rc};
 
 enum AdminFlight {
     Update(Receiver<server_admin::Result<UpdateReply>>),
-    Restart(Receiver<server_admin::Result<()>>),
+    Restart(Receiver<server_admin::Result<Value>>),
     Shutdown(Receiver<server_admin::Result<()>>),
 }
 
@@ -51,13 +51,14 @@ pub(super) struct ServerAdmin {
     pub(super) picker: RemotePicker,
     remote_owner: Option<String>,
     remote_meta: Option<Value>,
-    remote_meta_flight: Option<(Sender<()>, Receiver<Option<Value>>)>,
+    remote_meta_flight: Option<(Sender<()>, Receiver<Result<Value, &'static str>>)>,
     remote_meta_failed: bool,
     remote_meta_refresh: bool,
     local_meta_refresh: bool,
     restart_wait: Option<Receiver<()>>,
     pub(super) awaiting_restart: bool,
     pub(super) expected_version: Option<String>,
+    pub(super) restart_start_id: Option<Value>,
     admin_owner: Option<String>,
     update_check: Option<(UpdateTarget, UpdateCheck)>,
     flight: Option<AdminFlight>,
@@ -102,6 +103,7 @@ impl ServerAdmin {
         self.restart_wait = None;
         self.awaiting_restart = false;
         self.expected_version = None;
+        self.restart_start_id = None;
         self.stop_probe = false;
         self.local_meta_refresh = false;
         self.admin_owner = None;
@@ -111,12 +113,12 @@ impl ServerAdmin {
         self.confirm_stop = false;
     }
 
-    pub(super) fn metadata_finished(&mut self, success: bool) {
+    pub(super) fn metadata_finished(&mut self, error: Option<&'static str>) {
         if std::mem::take(&mut self.awaiting_restart) {
             self.expected_version = None;
-            self.notice = (!success)
-                .then(|| AdminNotice::Error(t("settings.info.connectivity.loadFailed").into()));
-        } else if success
+            self.restart_start_id = None;
+            self.notice = error.map(|key| AdminNotice::Error(t(key).into()));
+        } else if error.is_none()
             && std::mem::take(&mut self.stop_probe)
             && self.notice == Some(AdminNotice::Stopped)
         {
@@ -188,10 +190,10 @@ impl ServerAdmin {
                 && let result @ (Ok(_) | Err(TryRecvError::Closed)) = rx.try_recv()
             {
                 self.remote_meta_flight = None;
-                let value = result.ok().flatten();
-                self.remote_meta_failed = value.is_none();
-                self.metadata_finished(value.is_some());
-                if let Some(value) = value {
+                let outcome = result.unwrap_or(Err("settings.info.connectivity.loadFailed"));
+                self.remote_meta_failed = outcome.is_err();
+                self.metadata_finished(outcome.as_ref().err().copied());
+                if let Ok(value) = outcome {
                     self.remote_meta = Some(value);
                 }
                 changed = true;
@@ -205,6 +207,7 @@ impl ServerAdmin {
                     wake,
                     self.awaiting_restart,
                     self.expected_version.clone(),
+                    self.restart_start_id.clone(),
                 ));
                 changed = true;
             }
@@ -304,46 +307,52 @@ impl ServerAdmin {
                     }
                     Err(TryRecvError::Empty) => false,
                 },
-                AdminFlight::Restart(rx) | AdminFlight::Shutdown(rx) => match rx.try_recv() {
-                    Ok(res) => {
-                        match res {
-                            Ok(()) => {
-                                self.notice = Some(match flight {
-                                    AdminFlight::Shutdown(_) => AdminNotice::Stopped,
-                                    _ => AdminNotice::Restarting,
-                                });
-                                if !self.is_local() {
-                                    self.remote_meta = None;
-                                }
-                                // A stopped remote server offers Retry instead.
-                                if self.is_local() || self.notice == Some(AdminNotice::Restarting) {
-                                    self.schedule_post_restart_refresh(wake);
-                                }
-                            }
-                            Err(server_admin::Error::Server(msg)) => {
-                                self.notice = Some(AdminNotice::Error(msg));
-                            }
-                            Err(_) => {
-                                self.notice = Some(AdminNotice::Error(
-                                    t("settings.info.actions.failed").to_owned(),
-                                ));
-                            }
+                AdminFlight::Restart(_) | AdminFlight::Shutdown(_) => {
+                    let (stopping, recv) = match flight {
+                        AdminFlight::Restart(rx) => (false, rx.try_recv().map(|r| r.map(Some))),
+                        AdminFlight::Shutdown(rx) => {
+                            (true, rx.try_recv().map(|r| r.map(|()| None)))
                         }
-                        true
+                        AdminFlight::Update(_) => unreachable!(),
+                    };
+                    match recv {
+                        Ok(Ok(before)) => {
+                            if !stopping {
+                                self.restart_start_id = before.filter(|v| !v.is_null());
+                            }
+                            self.notice = Some(if stopping {
+                                AdminNotice::Stopped
+                            } else {
+                                AdminNotice::Restarting
+                            });
+                            if !self.is_local() {
+                                self.remote_meta = None;
+                            }
+                            // A stopped remote server offers Retry instead.
+                            if self.is_local() || !stopping {
+                                self.schedule_post_restart_refresh(wake);
+                            }
+                            true
+                        }
+                        Ok(Err(server_admin::Error::Server(msg))) => {
+                            self.notice = Some(AdminNotice::Error(msg));
+                            true
+                        }
+                        Ok(Err(_)) | Err(TryRecvError::Closed) => {
+                            self.notice = Some(AdminNotice::Error(
+                                t("settings.info.actions.failed").to_owned(),
+                            ));
+                            true
+                        }
+                        Err(TryRecvError::Empty) => false,
                     }
-                    Err(TryRecvError::Closed) => {
-                        self.notice = Some(AdminNotice::Error(
-                            t("settings.info.actions.failed").to_owned(),
-                        ));
-                        true
-                    }
-                    Err(TryRecvError::Empty) => false,
-                },
+                }
             };
             if done {
                 self.flight = None;
                 if self.restart_wait.is_none() {
                     self.expected_version = None;
+                    self.restart_start_id = None;
                 }
                 changed = true;
             }
@@ -410,6 +419,7 @@ impl ServerAdmin {
             .filter(|(checked, _)| *checked == target)
             .map(|(_, check)| check);
         self.expected_version = offer.as_ref().and_then(|check| check.next_version.clone());
+        self.restart_start_id = None;
         let (out, rx) = bounded(1);
         self.flight = Some(AdminFlight::Update(rx));
         self.notice_below = false;
@@ -430,10 +440,11 @@ impl ServerAdmin {
         }
         let (out, rx) = bounded(1);
         self.flight = Some(AdminFlight::Restart(rx));
+        self.restart_start_id = None;
         self.notice_below = true;
         self.notice = Some(AdminNotice::Restarting);
         platform::spawn(async move {
-            let res = server_admin::restart(&backend).await;
+            let res = server_admin::restart_with_start_id(&backend, false).await;
             if out.send(res).await.is_ok() {
                 wake();
             }
@@ -648,9 +659,11 @@ impl ServerAdmin {
                             .text_role(TextRole::Small)
                             .role("status")
                     } else {
-                        rune_theme_codenomad::feedback::inline_error(t(
-                            "settings.info.connectivity.loadFailed",
-                        ))
+                        let message = match &self.notice {
+                            Some(AdminNotice::Error(msg)) => msg.as_str(),
+                            _ => t("settings.info.connectivity.loadFailed"),
+                        };
+                        rune_theme_codenomad::feedback::inline_error(message)
                     })
                     .child(chrome::secondary_action(
                         t("sessionList.loadError.retry"),

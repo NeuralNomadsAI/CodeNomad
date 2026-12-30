@@ -5,6 +5,8 @@ use std::time::Duration;
 
 const MAX_BODY_BYTES: usize = 16 * 1024;
 pub const INSTALL_TIMEOUT: Duration = Duration::from_secs(180);
+const RESTART_TIMEOUT: Duration = Duration::from_secs(120);
+const RESTART_POLL: Duration = Duration::from_secs(2);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Error {
@@ -176,6 +178,56 @@ pub async fn restart(backend: &Backend) -> Result<()> {
     post(backend, "api/server/restart").await
 }
 
+/// Reads `meta["startId"]` before requesting a restart.
+/// When `require_meta` is false, a failed read still restarts with `Value::Null`.
+pub async fn restart_with_start_id(
+    backend: &Backend,
+    require_meta: bool,
+) -> Result<serde_json::Value> {
+    let before = match crate::settings::info::metadata(backend).await {
+        Ok(meta) => meta["startId"].clone(),
+        Err(_) if require_meta => return Err(Error::Transport),
+        Err(_) => serde_json::Value::Null,
+    };
+    restart(backend).await?;
+    Ok(before)
+}
+
+/// Whether `/api/meta` comes from a server started after `before`.
+/// A server that reports no `startId` is new once its address went silent.
+fn restart_confirmed(meta: &serde_json::Value, before: &serde_json::Value, lost: bool) -> bool {
+    meta["startId"] != *before || (lost && before.is_null())
+}
+
+/// Polls `/api/meta` until the restarted server answers.
+/// Returns `Err(true)` if the last poll failed, `Err(false)` if the old server kept answering.
+pub async fn wait_for_restart(
+    backend: &Backend,
+    before: &serde_json::Value,
+) -> std::result::Result<serde_json::Value, bool> {
+    wait_for_restart_with(backend, before, RESTART_POLL, RESTART_TIMEOUT).await
+}
+
+async fn wait_for_restart_with(
+    backend: &Backend,
+    before: &serde_json::Value,
+    interval: Duration,
+    timeout: Duration,
+) -> std::result::Result<serde_json::Value, bool> {
+    let mut lost = false;
+    let since = crate::runtime::Instant::now();
+    loop {
+        crate::runtime::sleep(interval).await;
+        match crate::settings::info::metadata(backend).await {
+            Ok(meta) if restart_confirmed(&meta, before, lost) => return Ok(meta),
+            answer => lost = answer.is_err(),
+        }
+        if since.elapsed() >= timeout {
+            return Err(lost);
+        }
+    }
+}
+
 /// The server replies before it stops.
 pub async fn shutdown(backend: &Backend) -> Result<()> {
     post(backend, "api/host/shutdown").await
@@ -272,5 +324,110 @@ mod tests {
         }))
         .unwrap();
         assert!(!remote_admin.can_manage_tunnel());
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn restart_wait_uses_fresh_start_id_and_reports_timeout_state() {
+        use std::sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        };
+        use tokio::{
+            io::{AsyncReadExt, AsyncWriteExt},
+            net::TcpListener,
+        };
+
+        assert!(!restart_confirmed(
+            &json!({}),
+            &serde_json::Value::Null,
+            false
+        ));
+        assert!(restart_confirmed(
+            &json!({}),
+            &serde_json::Value::Null,
+            true
+        ));
+
+        async fn spawn_meta(
+            bodies: &'static [&'static str],
+        ) -> (Backend, Arc<AtomicUsize>, tokio::task::JoinHandle<()>) {
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let addr = listener.local_addr().unwrap();
+            let hits = Arc::new(AtomicUsize::new(0));
+            let counter = hits.clone();
+            let server = tokio::spawn(async move {
+                loop {
+                    let Ok((mut socket, _)) = listener.accept().await else {
+                        break;
+                    };
+                    let idx = counter.fetch_add(1, Ordering::SeqCst);
+                    let body = bodies[idx.min(bodies.len() - 1)];
+                    let mut buf = [0u8; 1024];
+                    let _ = socket.read(&mut buf).await;
+                    // A dropped connection would be retried by the client.
+                    let status = if body.is_empty() { 503 } else { 200 };
+                    let resp = format!(
+                        "HTTP/1.1 {status} Test\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                    let _ = socket.write_all(resp.as_bytes()).await;
+                }
+            });
+            (
+                Backend::unauthenticated(&format!("http://{addr}/")).unwrap(),
+                hits,
+                server,
+            )
+        }
+
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        rt.block_on(async {
+            // Displayed meta may still hold s1 while the server is already on s2 at click time.
+            let (backend, hits, server) = spawn_meta(&[
+                r#"{"startId":"s2"}"#,
+                "{}",
+                r#"{"startId":"s2"}"#,
+                r#"{"startId":"s3"}"#,
+            ])
+            .await;
+            let before = restart_with_start_id(&backend, false).await.unwrap();
+            assert_eq!(before, json!("s2"));
+            let meta = wait_for_restart_with(
+                &backend,
+                &before,
+                Duration::from_millis(1),
+                Duration::from_secs(5),
+            )
+            .await
+            .unwrap();
+            server.abort();
+            assert_eq!(meta["startId"], "s3");
+            assert_eq!(hits.load(Ordering::SeqCst), 4);
+
+            let (backend, _, server) = spawn_meta(&["", "{}"]).await;
+            let before = restart_with_start_id(&backend, false).await.unwrap();
+            server.abort();
+            assert!(before.is_null());
+
+            let (backend, hits, server) = spawn_meta(&[r#"{"startId":"s1"}"#]).await;
+            let err = wait_for_restart_with(&backend, &json!("s1"), Duration::ZERO, Duration::ZERO)
+                .await
+                .unwrap_err();
+            server.abort();
+            assert!(!err);
+            assert_eq!(hits.load(Ordering::SeqCst), 1);
+
+            let (backend, hits, server) = spawn_meta(&[""]).await;
+            let err = wait_for_restart_with(&backend, &json!("s1"), Duration::ZERO, Duration::ZERO)
+                .await
+                .unwrap_err();
+            server.abort();
+            assert!(err);
+            assert_eq!(hits.load(Ordering::SeqCst), 1);
+        });
     }
 }
