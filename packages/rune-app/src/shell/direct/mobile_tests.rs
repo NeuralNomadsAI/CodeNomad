@@ -270,7 +270,32 @@ fn destination_and_file_safety_across_server_switches() {
     use std::sync::Arc;
 
     let srv_a = Http::attested("srv-a", &[]);
-    let srv_a_next = Http::attested("srv-a", &[]);
+    let srv_a_next = crate::platform::block_on(async {
+        let next = crate::backend::Backend::connect(&srv_a.backend.base, "")
+            .await
+            .unwrap();
+        let attest_handle = next.clone();
+        let attest = tokio::spawn(async move { attest_handle.attest_server().await.unwrap() });
+        srv_a
+            .accept()
+            .await
+            .reply(
+                200,
+                serde_json::json!({
+                    "apiContract": 1,
+                    "serverId": "srv-a",
+                    "capabilities": [],
+                }),
+            )
+            .await;
+        assert_eq!(
+            crate::files::test_http::wait(attest).await.unwrap(),
+            "srv-a"
+        );
+        next
+    });
+    assert!(!srv_a.backend.client.same_connection(&srv_a_next.client));
+    assert!(srv_a.backend.same_server(&srv_a_next));
     let srv_a_untrusted = Http::attested("srv-a", &[]);
     crate::platform::block_on(srv_a_untrusted.mismatch());
     let srv_b = Http::attested("srv-b", &[]);
@@ -292,7 +317,7 @@ fn destination_and_file_safety_across_server_switches() {
             l.connection = Some(srv_a.backend.clone());
         }
         s.shell.direct.bound = Some(srv_a.backend.clone());
-        s.shell.direct.apply_thread(thread);
+        s.shell.direct.apply_thread(thread.clone());
         open_inbox(s, tx);
         open_thread(s, "dth_a".into(), tx);
         s.shell
@@ -388,6 +413,7 @@ fn destination_and_file_safety_across_server_switches() {
         if let Some(l) = s.screen.launcher_mut() {
             l.connection = Some(srv_a.backend.clone());
         }
+        s.shell.direct.apply_thread(thread);
         s.shell.direct.view = View::Thread("dth_a".into());
         live_voice::connect_test_socket(
             s,
@@ -423,7 +449,7 @@ fn destination_and_file_safety_across_server_switches() {
 
         // Switch connection to a fresh verified handle for the same server identity.
         if let Some(l) = s.screen.launcher_mut() {
-            l.connection = Some(srv_a_next.backend.clone());
+            l.connection = Some(srv_a_next.clone());
         }
         poll(s, tx);
         assert_eq!(s.shell.direct.view, View::Thread("dth_a".into()));
@@ -432,7 +458,7 @@ fn destination_and_file_safety_across_server_switches() {
         assert!(s.shell.direct.unread.contains("dth_a"));
         assert_eq!(
             s.direct_call
-                .recall_memory(Owner::Direct, &srv_a_next.backend)
+                .recall_memory(Owner::Direct, &srv_a_next)
                 .as_deref(),
             Some("User: Check remote")
         );
@@ -442,11 +468,15 @@ fn destination_and_file_safety_across_server_switches() {
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn touch_voice_and_secondary_actions_keep_prompts_unfocused() {
-    use crate::platform::speech::{DictationRoute, live_audio, mock_dictation_route};
+    use crate::platform::speech::{
+        DictationRoute, capture, live_audio, mock_dictation_route, playback,
+    };
     use std::sync::Arc;
 
-    let (_guard, _) = live_audio::test_mock::install_mock();
+    let _mic = capture::mock_capture(true, None);
     let _route = mock_dictation_route(DictationRoute::Api);
+    let _playback = playback::mock_playback(true);
+    let (_guard, _) = live_audio::test_mock::install_mock();
     let mut rt = phone_runtime((390.0, 844.0));
     rt.set_touch_controls(true);
     let thread = make_thread(

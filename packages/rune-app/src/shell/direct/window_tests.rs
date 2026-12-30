@@ -261,7 +261,11 @@ fn desktop_window_drags_resizes_guards_scope_and_keeps_keyboard_and_a11y() {
     assert_role(&rt.accessibility_json(), theme::BACK_KEY, "button");
     assert_eq!(rt.presented_focus_key(), Some(theme::BACK_KEY));
     press_key(&mut rt, Key::Tab, false);
+    assert_eq!(rt.presented_focus_key(), Some(theme::OPEN_CONVERSATION_KEY));
+    press_key(&mut rt, Key::Tab, false);
     assert_eq!(rt.presented_focus_key(), Some(theme::CLOSE_KEY));
+    press_key(&mut rt, Key::Tab, true);
+    assert_eq!(rt.presented_focus_key(), Some(theme::OPEN_CONVERSATION_KEY));
     press_key(&mut rt, Key::Tab, true);
     assert_eq!(rt.presented_focus_key(), Some(theme::BACK_KEY));
 

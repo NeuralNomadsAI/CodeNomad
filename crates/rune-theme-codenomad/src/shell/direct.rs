@@ -304,6 +304,7 @@ pub fn panel<S: 'static>(
     chrome: PanelChrome<'_>,
     body_items: impl IntoIterator<Item = El>,
     viewport: (f32, f32),
+    touch: bool,
     rtl: bool,
     floating: &FloatingWindow,
     on_drag: impl Fn(&mut S, WindowDrag, &mut Tx) + 'static,
@@ -321,7 +322,7 @@ pub fn panel<S: 'static>(
     let icon_size = t.length(Length::Icon).px();
     let vw = if viewport.0 > 0.0 { viewport.0 } else { 1100.0 };
     let vh = if viewport.1 > 0.0 { viewport.1 } else { 800.0 };
-    let phone = is_phone_viewport(viewport, layout::touch_controls());
+    let phone = is_phone_viewport(viewport, touch || layout::touch_controls());
 
     let mut title_row = row().center_y().gap(sm).min_w(0.0).grow(1.0);
     if chrome.back_control.is_none() {

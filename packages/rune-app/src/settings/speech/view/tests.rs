@@ -192,6 +192,7 @@ fn voice_keeps_local_controls_when_selected_server_is_unavailable() {
         speech: Speech,
     }
     let _voice = platform::speech::system_voice::mock_system_voice(true);
+    let _playback = platform::speech::playback::mock_playback(true);
     let _dictation =
         platform::speech::mock_system_dictation(platform::speech::SystemDictation::Recognizer);
     let mut device = Preferences::default();

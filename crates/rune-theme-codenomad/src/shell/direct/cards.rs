@@ -224,7 +224,7 @@ pub fn message_card<S: 'static>(card: MessageCard<'_, S>) -> El {
         .full_width()
         .center_y()
         .gap(xs)
-        .wrap()
+        .flex_wrap()
         .child(author_icon);
     if let Some(kind) = card.kind_badge {
         meta = meta.child(Chip::new(kind).tone(ChipTone::AccentSoft).compact().build());
