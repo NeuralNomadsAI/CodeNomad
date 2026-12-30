@@ -124,22 +124,41 @@ impl Folding {
     }
 }
 
+enum Mode {
+    Indentation,
+    Headings,
+    Brackets { rust: bool },
+}
+
 /// One end (exclusive) per logical line. A zero means the line has no foldable body.
 fn regions(path: &str, text: &str) -> Vec<usize> {
-    let ext = super::extension(path);
+    let raw_ext = super::extension(path);
+    if raw_ext.len() > 8 {
+        return Vec::new();
+    }
+    let mut ext_buf = [0u8; 8];
+    for (dst, src) in ext_buf.iter_mut().zip(raw_ext.bytes()) {
+        *dst = src.to_ascii_lowercase();
+    }
+    let mode = match &ext_buf[..raw_ext.len()] {
+        b"py" | b"pyi" | b"yaml" | b"yml" => Mode::Indentation,
+        b"md" | b"markdown" | b"mdx" => Mode::Headings,
+        b"rs" => Mode::Brackets { rust: true },
+        b"js" | b"jsx" | b"mjs" | b"cjs" | b"ts" | b"tsx" | b"mts" | b"cts" | b"json"
+        | b"jsonc" | b"c" | b"cpp" | b"h" | b"hpp" | b"cs" | b"java" | b"go" | b"css" | b"scss" => {
+            Mode::Brackets { rust: false }
+        }
+        _ => return Vec::new(),
+    };
     let lines: Vec<_> = text.split('\n').take(MAX_LINES + 1).collect();
     if lines.len() > MAX_LINES {
         return Vec::new();
     }
     let mut ends = vec![0; lines.len()];
-    match ext.as_str() {
-        "py" | "pyi" | "yaml" | "yml" => indentation(&lines, &mut ends),
-        "md" | "markdown" | "mdx" => headings(&lines, &mut ends),
-        "rs" | "js" | "jsx" | "mjs" | "cjs" | "ts" | "tsx" | "mts" | "cts" | "json" | "jsonc"
-        | "c" | "cpp" | "h" | "hpp" | "cs" | "java" | "go" | "css" | "scss" => {
-            brackets(&lines, &mut ends, &ext);
-        }
-        _ => return Vec::new(),
+    match mode {
+        Mode::Indentation => indentation(&lines, &mut ends),
+        Mode::Headings => headings(&lines, &mut ends),
+        Mode::Brackets { rust } => brackets(&lines, &mut ends, rust),
     }
     ends
 }
@@ -238,12 +257,11 @@ fn headings(lines: &[&str], ends: &mut [usize]) {
     }
 }
 
-fn brackets(lines: &[&str], ends: &mut [usize], ext: &str) {
+fn brackets(lines: &[&str], ends: &mut [usize], rust: bool) {
     let mut stack = Vec::new();
     let (mut depth_overflow, mut comments) = (0usize, 0usize);
     let mut quote = None;
     let mut raw_hashes = None;
-    let rust = ext == "rs";
     for (line, text) in lines.iter().enumerate() {
         let bytes = text.as_bytes();
         let mut at = 0;
@@ -365,6 +383,14 @@ mod tests {
                 "# A\n```rust\n# wrong\n```\n## B\nbody\n# C\nlast",
                 vec![6, 0, 0, 0, 6, 0, 8, 0],
             ),
+            (
+                "A.RS",
+                "fn a<'a>() {\n  let x = r#\"{\"#;\n}\na",
+                vec![2, 0, 0, 0],
+            ),
+            ("A.MARKDOWN", "# A\nbody\n## B\nlast", vec![4, 0, 4, 0]),
+            ("a.txt", "a {\n  b\n}", vec![]),
+            ("a.verylongext", "a {\n  b\n}", vec![]),
         ] {
             assert_eq!(regions(path, text), expected, "{path}");
         }
