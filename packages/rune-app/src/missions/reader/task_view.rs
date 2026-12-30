@@ -131,6 +131,7 @@ fn render_task_dependencies<S: 'static>(
             .iter()
             .filter(|other| {
                 other.blocked_by.iter().any(|k| k == &task.key)
+                    && !other.retired()
                     && other.status != TaskStatus::Withdrawn
             })
             .collect()

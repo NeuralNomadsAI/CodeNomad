@@ -439,6 +439,9 @@ impl Request<'_> {
                 codenomad_missions::Error::NotFound(message) => {
                     (Status::NOT_FOUND, axum::Json(json!({ "error": message, "code": "step-not-found" })))
                 }
+                codenomad_missions::Error::Conflict(message) => {
+                    (Status::CONFLICT, axum::Json(json!({ "error": message, "code": "step-not-editable" })))
+                }
                 other => refused(other),
             },
         )?;
