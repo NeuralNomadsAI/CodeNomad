@@ -2240,6 +2240,7 @@
   "sessionList.session.untitled": "Başlıksız",
   "sessionList.sort.activity": "Etkinlik",
   "sessionList.sort.ariaLabel": "Oturumları sırala",
+  "sessionList.sort.created": "Oluşturulma",
   "sessionList.sort.name": "Ad",
   "sessionList.sort.worktree": "Worktree",
   "sessionList.status.archived": "Arşivlendi",

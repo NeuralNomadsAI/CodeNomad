@@ -35,6 +35,7 @@ pub(in crate::settings::preferences) enum Choice {
     ModelFavoritesOnly,
     ModelRecents,
     LastCloneParent,
+    SessionSort,
 }
 
 fn env_key_eq(a: &str, b: &str) -> bool {
@@ -198,6 +199,7 @@ impl Choice {
             Self::NewConversationPermissions => {
                 patch["settings"]["newConversationPermissions"] = json!(value)
             }
+            Self::SessionSort => patch["settings"]["sessionSort"] = json!(value),
             Self::TranscriptPreset => (),
             Self::TranscriptRow(row) => {
                 row.put(&mut patch["settings"], &snapshot["settings"], value, atomic)
@@ -365,6 +367,7 @@ impl Choice {
             Self::NewConversationPermissions => {
                 snapshot["settings"]["newConversationPermissions"] == value
             }
+            Self::SessionSort => snapshot["settings"]["sessionSort"] == value,
             Self::TranscriptPreset => transcript_preset::confirmed(
                 &transcript_preset::patch(value),
                 &snapshot["settings"],

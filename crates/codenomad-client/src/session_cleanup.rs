@@ -186,6 +186,7 @@ pub struct SessionParentInfo {
     pub parent_id: Option<String>,
     pub title: String,
     pub updated: u64,
+    pub created: u64,
     pub directory: String,
 }
 
@@ -261,14 +262,30 @@ impl Backend {
             .as_str()
             .map(|s| s.chars().take(512).collect())
             .unwrap_or_default();
+        let created = info["time"]["created"]
+            .as_u64()
+            .or_else(|| {
+                info["time"]["created"]
+                    .as_f64()
+                    .filter(|v| v.is_finite() && *v >= 0.0)
+                    .map(|v| v as u64)
+            })
+            .unwrap_or(0);
         let updated = info["time"]["updated"]
             .as_u64()
-            .or_else(|| info["time"]["created"].as_u64())
+            .or_else(|| {
+                info["time"]["updated"]
+                    .as_f64()
+                    .filter(|v| v.is_finite() && *v >= 0.0)
+                    .map(|v| v as u64)
+            })
+            .or_else(|| (created > 0).then_some(created))
             .unwrap_or(0);
         Ok(SessionParentInfo {
             parent_id,
             title,
             updated,
+            created,
             directory,
         })
     }

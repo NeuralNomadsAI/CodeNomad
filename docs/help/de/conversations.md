@@ -131,7 +131,7 @@ Ein Agent kann einen Teil seiner Arbeit an einen Unteragenten weitergeben, der u
 
 Um viele Markierungen zu entfernen, ziehen Sie mit der Maus darüber oder klicken Sie mit der rechten Maustaste auf einen Pfeil und wählen Sie **Als gelesen markieren**.
 
-Sie können nach Worktree oder nach **Hauptsitzungen** und **Untersitzungen** filtern und nach **Aktivität**, **Name** oder **Worktree** sortieren. In Suchergebnissen ziehen Sie über die Kontrollkästchen, um mehrere Unterhaltungen auszuwählen. **Zurück** und **Vorwärts** führen zu den besuchten.
+Sie können nach Worktree oder nach **Hauptsitzungen** und **Untersitzungen** filtern und nach **Aktivität**, **Erstellt**, **Name** oder **Worktree** sortieren. Die gewählte Sortierung bleibt auch nach dem Schließen der Filterleiste aktiv. In Suchergebnissen ziehen Sie über die Kontrollkästchen, um mehrere Unterhaltungen auszuwählen. **Zurück** und **Vorwärts** führen zu den besuchten.
 
 Untersitzungen werden in der Liste aufgeklappt, sobald sie zu arbeiten beginnen. Damit sie geschlossen bleiben, deaktivieren Sie **Untersitzungen automatisch aufklappen** unter **Einstellungen → Allgemein**.
 

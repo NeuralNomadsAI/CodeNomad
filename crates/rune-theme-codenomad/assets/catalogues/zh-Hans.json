@@ -2240,6 +2240,7 @@
   "sessionList.session.untitled": "未命名",
   "sessionList.sort.activity": "活动时间",
   "sessionList.sort.ariaLabel": "会话排序",
+  "sessionList.sort.created": "创建时间",
   "sessionList.sort.name": "名称",
   "sessionList.sort.worktree": "工作树",
   "sessionList.status.archived": "已归档",

@@ -498,6 +498,7 @@ fn server_search_keeps_literal_id_matches_and_excludes_wildcard_overmatches_from
         directory: "/mnt/d/repo/.wt/alpha".into(),
         parent: None,
         updated: 500,
+        created: 500,
         archived: false,
         interrupted_idle: None,
     };
@@ -532,6 +533,7 @@ fn completed_search_uses_the_server_title_instead_of_a_stale_local_title() {
         directory: "/mnt/d/repo/.wt/alpha".into(),
         parent: None,
         updated: 500,
+        created: 500,
         archived: false,
         interrupted_idle: None,
     };
@@ -557,6 +559,7 @@ fn filtering_without_text_includes_off_page_archived_subsessions() {
             directory: "/mnt/d/repo/.wt/alpha".into(),
             parent: Some("off-page-parent".into()),
             updated: 500,
+            created: 500,
             archived: true,
             interrupted_idle: None,
         }],
@@ -915,6 +918,7 @@ fn a_running_search_keeps_its_rows_until_complete_and_a_new_filter_restarts_it()
             directory: "D:/repo".into(),
             parent: None,
             updated: 1,
+            created: 1,
             archived: false,
             interrupted_idle: None,
         };

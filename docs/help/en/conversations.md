@@ -131,7 +131,7 @@ An agent can hand part of its work to a subagent, which gets its own conversatio
 
 To clear many badges, drag across them with the mouse, or right-click a chevron and choose **Mark as read**.
 
-You can filter by worktree or by **Main sessions** and **Subsessions**, and sort by **Activity**, **Name** or **Worktree**. In search results, drag across the checkboxes to select several conversations. **Back** and **Forward** return to those you visited.
+You can filter by worktree or by **Main sessions** and **Subsessions**, and sort by **Activity**, **Created**, **Name** or **Worktree**. The chosen sort stays active after you close the filter bar. In search results, drag across the checkboxes to select several conversations. **Back** and **Forward** return to those you visited.
 
 Subsessions open in the list when they start working. To keep them closed, turn off **Automatically expand subsessions** in **Settings → General**.
 

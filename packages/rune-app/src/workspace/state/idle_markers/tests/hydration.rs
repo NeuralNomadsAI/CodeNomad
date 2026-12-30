@@ -734,6 +734,7 @@ fn live_session_rows_follow_only_the_authenticated_matching_connection() {
             SessionActivityKind::RootCreated {
                 title: "Mission".into(),
                 updated: 99,
+                created: 99,
             },
         )
     };
@@ -754,6 +755,7 @@ fn live_session_rows_follow_only_the_authenticated_matching_connection() {
                 parent_id: "ses_root".into(),
                 title: "Explore".into(),
                 updated: 100,
+                created: 100,
             },
         ),
         mk_hint(
@@ -769,6 +771,7 @@ fn live_session_rows_follow_only_the_authenticated_matching_connection() {
                 parent_id: "ses_root".into(),
                 title: "Cross".into(),
                 updated: 200,
+                created: 200,
             },
         ),
     ]);
@@ -803,6 +806,7 @@ fn live_session_rows_follow_only_the_authenticated_matching_connection() {
                 parent_id: "ses_root".into(),
                 title: "Blocked".into(),
                 updated: 300,
+                created: 300,
             },
         ),
     ]);
@@ -821,6 +825,7 @@ fn live_session_rows_follow_only_the_authenticated_matching_connection() {
                 parent_id: "ses_root".into(),
                 title: "Stale".into(),
                 updated: 400,
+                created: 400,
             },
         ),
     ]);

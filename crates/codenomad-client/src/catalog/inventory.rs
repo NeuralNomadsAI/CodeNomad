@@ -8,6 +8,7 @@ pub struct Member {
     pub directory: String,
     pub parent: Option<String>,
     pub updated: u64,
+    pub created: u64,
     pub archived: bool,
     pub interrupted_idle: Option<u64>,
 }
@@ -151,6 +152,7 @@ pub(super) fn record_page_meta(
             member.session.id.clone(),
             member.directory.clone(),
             member.updated,
+            member.created,
         ))
     });
     client.record_session_meta_at(project_id, read, entries);
@@ -218,6 +220,7 @@ pub(super) fn decode_page(value: &Value) -> Result<InventoryPage> {
             return Err("oversized session title".into());
         }
         let updated = session_updated(row);
+        let created = session_created(row);
         let archived = row["time"].get("archived").is_some_and(|v| !v.is_null());
         let interrupted_idle = session_interrupted_idle(row);
         members.push(Member {
@@ -228,6 +231,7 @@ pub(super) fn decode_page(value: &Value) -> Result<InventoryPage> {
             parent,
             directory: directory.into(),
             updated,
+            created,
             archived,
             interrupted_idle,
         });
@@ -257,10 +261,14 @@ fn session_time_num(row: &Value, key: &str) -> Option<u64> {
 
 /// Sort on `time.updated` (matching Solid `session-tree.ts`), falling back to `time.created`
 /// only when `time.updated` is absent so `idle`/`busy` timestamps never perturb activity order.
-fn session_updated(row: &Value) -> u64 {
+pub(super) fn session_updated(row: &Value) -> u64 {
     session_time_num(row, "updated")
         .or_else(|| session_time_num(row, "created"))
         .unwrap_or(0)
+}
+
+pub(super) fn session_created(row: &Value) -> u64 {
+    session_time_num(row, "created").unwrap_or(0)
 }
 
 /// Parse native `outcome == "interrupted"` idle boundary, matching Solid
@@ -306,18 +314,29 @@ mod tests {
                     "parentID": "ses-a",
                     "location": { "directory": "/project" },
                     "time": { "created": 150, "archived": 500 }
+                },
+                {
+                    "id": "ses-c",
+                    "title": "C",
+                    "parentID": null,
+                    "location": { "directory": "/project" },
+                    "time": { "updated": 250 }
                 }
             ],
             "cursor": null
         });
         let page = decode_page(&payload).expect("valid inventory page");
-        assert_eq!(page.members.len(), 2);
+        assert_eq!(page.members.len(), 3);
         assert_eq!(page.members[0].updated, 200);
+        assert_eq!(page.members[0].created, 100);
         assert!(!page.members[0].archived);
         assert_eq!(page.members[0].interrupted_idle, None);
         assert_eq!(page.members[1].updated, 150);
+        assert_eq!(page.members[1].created, 150);
         assert!(page.members[1].archived);
         assert_eq!(page.members[1].interrupted_idle, None);
+        assert_eq!(page.members[2].updated, 250);
+        assert_eq!(page.members[2].created, 0);
     }
 
     #[test]

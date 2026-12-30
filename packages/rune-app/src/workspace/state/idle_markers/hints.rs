@@ -6,6 +6,7 @@ use super::{
 use crate::{Phase, backend::Backend, catalog::Project};
 use codenomad_client::{
     bounded,
+    http::ChildSession,
     stream::{SessionActivityHint, SessionActivityKind},
 };
 use std::collections::VecDeque;
@@ -139,15 +140,13 @@ pub(super) fn spawn_parent_lookup(
                         let directory =
                             (!info.directory.is_empty()).then(|| info.directory.clone());
                         let child = info.parent_id.as_ref().map(|parent_id| {
-                            (
-                                codenomad_client::http::ChildSession {
-                                    id: sid.clone(),
-                                    title: info.title,
-                                    parent_id: parent_id.clone(),
-                                    updated: info.updated,
-                                },
-                                info.directory,
-                            )
+                            let child = ChildSession {
+                                id: sid.clone(),
+                                title: info.title,
+                                parent_id: parent_id.clone(),
+                                updated: info.updated,
+                            };
+                            (child, info.directory, info.created)
                         });
                         ParentLookupReply {
                             outcome: ParentLookupOutcome::Resolved(info.parent_id),
@@ -487,22 +486,19 @@ pub(super) fn apply_hints_for_source(
                     parent_id,
                     title,
                     updated,
+                    created,
                 } => {
                     if let Some(conn) = catalogue_source {
-                        conn.client.record_session_children(
-                            &ws_id,
-                            [codenomad_client::http::ChildSession {
-                                id: hint.session.clone(),
-                                title: title.clone(),
-                                parent_id: parent_id.clone(),
-                                updated: *updated,
-                            }],
-                        );
+                        let child = ChildSession {
+                            id: hint.session.clone(),
+                            title: title.clone(),
+                            parent_id: parent_id.clone(),
+                            updated: *updated,
+                        };
+                        conn.client.record_session_children(&ws_id, [child]);
                         if let Some(dir) = &hint.directory {
-                            conn.client.record_session_meta(
-                                &ws_id,
-                                [(hint.session.clone(), dir.clone(), *updated)],
-                            );
+                            let entry = (hint.session.clone(), dir.clone(), *updated, *created);
+                            conn.client.record_session_meta_with_times(&ws_id, [entry]);
                         }
                         catalogue_changed = true;
                     }

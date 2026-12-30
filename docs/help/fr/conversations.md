@@ -131,7 +131,7 @@ Un agent peut confier une partie de son travail à un sous-agent, qui reçoit sa
 
 Pour effacer plusieurs badges, glissez dessus avec la souris, ou faites un clic droit sur un chevron et choisissez **Marquer comme lu**.
 
-Vous pouvez filtrer par worktree ou par **Sessions principales** et **Sous-sessions**, et trier par **Activité**, **Nom** ou **Worktree**. Dans les résultats de recherche, glissez sur les cases pour sélectionner plusieurs conversations. **Retour** et **Avancer** vous ramènent à celles que vous avez visitées.
+Vous pouvez filtrer par worktree ou par **Sessions principales** et **Sous-sessions**, et trier par **Activité**, **Création**, **Nom** ou **Worktree**. Le tri choisi reste actif une fois la barre de filtre fermée. Dans les résultats de recherche, glissez sur les cases pour sélectionner plusieurs conversations. **Retour** et **Avancer** vous ramènent à celles que vous avez visitées.
 
 Les sous-sessions s’affichent dans la liste quand elles se mettent au travail. Pour les garder repliées, désactivez **Déplier automatiquement les sous-sessions** dans **Paramètres → Général**.
 

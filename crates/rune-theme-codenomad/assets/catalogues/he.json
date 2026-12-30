@@ -2240,6 +2240,7 @@
   "sessionList.session.untitled": "ללא שם",
   "sessionList.sort.activity": "פעילות",
   "sessionList.sort.ariaLabel": "מיון סשנים",
+  "sessionList.sort.created": "יצירה",
   "sessionList.sort.name": "שם",
   "sessionList.sort.worktree": "Worktree",
   "sessionList.status.archived": "בארכיון",

@@ -184,6 +184,28 @@ impl Document {
         self.stage_value(choice, ChoiceValue::OptionalText(value));
     }
 
+    pub(in crate::settings::preferences) fn requested_text(
+        &self,
+        choice: Choice,
+    ) -> Option<&'static str> {
+        if !self.choice_failed(choice)
+            && let Some(ChoiceValue::Text(value)) = self.write.requested.get(&choice)
+        {
+            return Some(*value);
+        }
+        for flight in [self.flight.as_ref(), self.barrier.as_ref()]
+            .into_iter()
+            .flatten()
+        {
+            if let Operation::Write(sent) = &flight.operation
+                && let Some(ChoiceValue::Text(value)) = sent.get(&choice)
+            {
+                return Some(*value);
+            }
+        }
+        None
+    }
+
     pub(in crate::settings::preferences) fn requested_optional_text(
         &self,
         choice: Choice,

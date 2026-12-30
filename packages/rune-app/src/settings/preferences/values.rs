@@ -167,6 +167,31 @@ impl Preferences {
             .is_some_and(|data| data["settings"]["followUpBehavior"] == "queue")
     }
 
+    pub(in crate::settings) fn session_sort(&self) -> Option<&str> {
+        if let Some(pending) = self.config.requested_text(Choice::SessionSort) {
+            return Some(pending);
+        }
+        self.saved(Owner::Config)?
+            .get("settings")?
+            .get("sessionSort")?
+            .as_str()
+    }
+
+    pub(in crate::settings) fn set_session_sort(&mut self, sort: &'static str) {
+        if self.authentication_required {
+            return;
+        }
+        let current = self.session_sort().unwrap_or("activity");
+        if current == sort && self.config.requested_text(Choice::SessionSort).is_none() {
+            return;
+        }
+        self.config.stage(Choice::SessionSort, sort);
+        self.revision += 1;
+        for wake in [&self.main_wake, &self.window_wake].into_iter().flatten() {
+            wake();
+        }
+    }
+
     pub(in crate::settings) fn recent_folders(&self) -> Vec<(String, Option<u64>, Option<String>)> {
         crate::settings::decode_recent_folders(self.recent_folders_raw().unwrap_or_default())
     }

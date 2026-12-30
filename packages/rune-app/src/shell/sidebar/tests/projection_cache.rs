@@ -101,6 +101,7 @@ fn projection_cache_invalidates_on_search_and_filter_changes() {
                 directory: "/repo".into(),
                 parent: None,
                 updated: 300,
+                created: 300,
                 archived: false,
                 interrupted_idle: None,
             }],
@@ -694,4 +695,64 @@ fn title_search_ignores_latin_accents_only() {
         crate::launcher::search::receive_fixture_with_title_pass(&mut s, vec![], true);
         assert_eq!(ids(&s), ["ses_accent"]);
     });
+}
+
+#[test]
+fn projection_cache_invalidates_on_sort_and_created_meta_when_search_closed() {
+    let mut s = ready_project_state();
+    let project = s.screen.launcher().unwrap().project.clone().unwrap();
+    let backend = test_backend(&project.id, "ses_a");
+    backend.client.record_session_meta_with_times(
+        &project.id,
+        [
+            ("ses_a".to_owned(), "/repo".to_owned(), 200, 10),
+            ("ses_b".to_owned(), "/repo".to_owned(), 100, 20),
+        ],
+    );
+    {
+        let l = s.screen.launcher_mut().unwrap();
+        l.connection = Some(backend.clone());
+        l.show_search = false;
+        l.sessions = vec![
+            Session {
+                id: "ses_a".into(),
+                title: "Alpha".into(),
+            },
+            Session {
+                id: "ses_b".into(),
+                title: "Beta".into(),
+            },
+        ];
+    }
+    let rows = |s: &crate::State| visible_rows_with_options(s, s.screen.launcher().unwrap(), &[]);
+    let (activity, _) = rows(&s);
+    assert_eq!(
+        activity.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(),
+        ["ses_a", "ses_b"]
+    );
+    let (activity_hit, _) = rows(&s);
+    assert!(Rc::ptr_eq(&activity, &activity_hit));
+
+    let mut tx = Tx::default();
+    session_actions::set_sort_by(&mut s, SessionSort::Created, &mut tx);
+    let (created, _) = rows(&s);
+    assert!(!Rc::ptr_eq(&activity, &created));
+    assert_eq!(
+        created.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(),
+        ["ses_b", "ses_a"]
+    );
+
+    backend.client.record_session_meta_with_times(
+        &project.id,
+        [("ses_a".to_owned(), "/repo".to_owned(), 200, 30)],
+    );
+    let (updated_created, _) = rows(&s);
+    assert!(!Rc::ptr_eq(&created, &updated_created));
+    assert_eq!(
+        updated_created
+            .iter()
+            .map(|r| r.id.as_str())
+            .collect::<Vec<_>>(),
+        ["ses_a", "ses_b"]
+    );
 }

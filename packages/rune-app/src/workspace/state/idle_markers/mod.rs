@@ -121,7 +121,7 @@ enum ParentLookupOutcome {
 
 struct ParentLookupReply {
     outcome: ParentLookupOutcome,
-    child: Option<(codenomad_client::http::ChildSession, String)>,
+    child: Option<(codenomad_client::http::ChildSession, String, u64)>,
     directory: Option<String>,
 }
 

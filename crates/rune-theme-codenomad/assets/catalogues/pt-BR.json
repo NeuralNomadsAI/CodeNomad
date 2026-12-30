@@ -2240,6 +2240,7 @@
   "sessionList.session.untitled": "Sem título",
   "sessionList.sort.activity": "Atividade",
   "sessionList.sort.ariaLabel": "Ordenar sessões",
+  "sessionList.sort.created": "Criação",
   "sessionList.sort.name": "Nome",
   "sessionList.sort.worktree": "Worktree",
   "sessionList.status.archived": "Arquivada",

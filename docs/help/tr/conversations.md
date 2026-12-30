@@ -131,7 +131,7 @@ Ajan işinin bir kısmını alt ajana verebilir; alt ajan, ilk konuşmanın alt�
 
 Birçok rozeti temizlemek için fareyle üzerlerinden sürükleyin veya bir ok simgesine sağ tıklayıp **Okundu olarak işaretle** seçeneğini seçin.
 
-Worktree'ye göre veya **Ana oturumlar** ve **Alt oturumlar** ile filtreleyebilir; **Etkinlik**, **Ad** ya da **Worktree** ile sıralayabilirsiniz. Arama sonuçlarında birkaç konuşmayı seçmek için onay kutularının üzerinden sürükleyin. **Geri** ve **İleri**, ziyaret ettiklerinize döner.
+Worktree'ye göre veya **Ana oturumlar** ve **Alt oturumlar** ile filtreleyebilir; **Etkinlik**, **Oluşturulma**, **Ad** ya da **Worktree** ile sıralayabilirsiniz. Seçilen sıralama filtre çubuğu kapatıldıktan sonra da etkin kalır. Arama sonuçlarında birkaç konuşmayı seçmek için onay kutularının üzerinden sürükleyin. **Geri** ve **İleri**, ziyaret ettiklerinize döner.
 
 Alt oturumlar çalışmaya başladığında listede açılır. Kapalı kalmaları için **Ayarlar → Genel** bölümünde **Alt oturumları otomatik genişlet** seçeneğini kapatın.
 

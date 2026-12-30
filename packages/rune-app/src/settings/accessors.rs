@@ -338,6 +338,19 @@ pub(crate) fn queues_follow_ups(s: &State) -> bool {
     s.settings.shared.borrow().queues_follow_ups()
 }
 
+pub(crate) fn session_sort(s: &State) -> &'static str {
+    match s.settings.shared.borrow().session_sort() {
+        Some("created") => "created",
+        Some("name") => "name",
+        Some("worktree") => "worktree",
+        _ => "activity",
+    }
+}
+
+pub(crate) fn set_session_sort(s: &mut State, sort: &'static str) {
+    s.settings.shared.borrow_mut().set_session_sort(sort);
+}
+
 pub(crate) fn auto_expand_active_subsessions(s: &State) -> bool {
     s.settings
         .shared
