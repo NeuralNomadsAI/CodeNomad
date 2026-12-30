@@ -1,8 +1,8 @@
 use super::*;
 use rune::{Env, Runtime};
 
-#[derive(Default)]
 struct Counters {
+    locale: &'static str,
     toggles: usize,
     actions: usize,
     pinned: usize,
@@ -19,9 +19,15 @@ fn tool_actions_replace_full_status_slot_without_overlap_across_locales() {
     for locale in ["en", "ja", "de", "he"] {
         let rtl = locale == "he";
         let mut rt = Runtime::new(
-            Counters::default(),
-            move |_, _| {
-                crate::catalogue::with_locale(locale, || {
+            Counters {
+                locale,
+                toggles: 0,
+                actions: 0,
+                pinned: 0,
+            },
+            |s: &Counters, _| {
+                let rtl = s.locale == "he";
+                crate::catalogue::with_locale(s.locale, || {
                     col()
                         .w_full()
                         .dir(if rtl {
