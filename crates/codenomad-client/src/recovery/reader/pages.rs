@@ -173,6 +173,7 @@ impl Reader {
                         }
                         self.older = page.older.clone();
                         self.newer = page.newer.clone();
+                        self.restore_cancelled_sync_flight(cancelled_flight);
                         if cancel.is_none() {
                             reader_event(reading, self.generation, out, wake, Event::Older(page))
                                 .await;
@@ -283,6 +284,7 @@ impl Reader {
                 } else {
                     self.dirty = false;
                 }
+                self.restore_cancelled_sync_flight(cancelled_flight);
                 Turn::Next
             }
             crate::timeline::JumpOffer::Failed => {
