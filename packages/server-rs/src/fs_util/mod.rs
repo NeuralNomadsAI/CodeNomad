@@ -39,23 +39,38 @@ pub(crate) fn is_missing_or_not_dir(err: &io::Error) -> bool {
         || (cfg!(windows) && matches!(err.raw_os_error(), Some(2 | 3 | 267)))
 }
 
+#[cfg(windows)]
+pub(crate) fn is_windows_device_stem(stem: &str) -> bool {
+    let exact = stem.eq_ignore_ascii_case("CON")
+        || stem.eq_ignore_ascii_case("PRN")
+        || stem.eq_ignore_ascii_case("AUX")
+        || stem.eq_ignore_ascii_case("NUL")
+        || stem.eq_ignore_ascii_case("CONIN$")
+        || stem.eq_ignore_ascii_case("CONOUT$");
+    if exact {
+        return true;
+    }
+    stem.get(..3).is_some_and(|prefix| {
+        (prefix.eq_ignore_ascii_case("COM") || prefix.eq_ignore_ascii_case("LPT"))
+            && matches!(&stem[3..], "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³")
+    })
+}
+
 pub(crate) fn check_component(name: &str) -> Result<(), Error> {
-    let stem = name.split('.').next().unwrap_or_default().to_ascii_uppercase();
-    let port = stem.strip_prefix("COM").or_else(|| stem.strip_prefix("LPT"));
     if name.is_empty()
         || matches!(name, "." | "..")
         || name == ".git"
         // APFS and HFS+ are case-insensitive by default.
         || cfg!(target_os = "macos") && name.eq_ignore_ascii_case(".git")
         || name.contains('\0')
-        || cfg!(windows)
-            && (name.eq_ignore_ascii_case(".git")
-                || name.ends_with(['.', ' '])
-                || name.chars().any(|c| {
-                    c.is_control() || matches!(c, ':' | '*' | '?' | '<' | '>' | '|' | '"')
-                })
-                || ["CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"].contains(&stem.as_str())
-                || port.is_some_and(|p| ["1", "2", "3", "4", "5", "6", "7", "8", "9", "¹", "²", "³"].contains(&p)))
+    {
+        return Err(invalid());
+    }
+    #[cfg(windows)]
+    if name.eq_ignore_ascii_case(".git")
+        || name.ends_with(['.', ' '])
+        || name.chars().any(|c| c.is_control() || matches!(c, ':' | '*' | '?' | '<' | '>' | '|' | '"'))
+        || is_windows_device_stem(name.split('.').next().unwrap_or_default())
     {
         return Err(invalid());
     }

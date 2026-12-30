@@ -207,18 +207,23 @@ fn classify_entry(entry: &std::fs::DirEntry) -> DirEntryKind {
 }
 
 /// Directory entries in `readdir` order: libuv sorts them on Unix (`strcmp`).
-fn read_names(dir: &Path) -> Option<Vec<(std::ffi::OsString, DirEntryKind)>> {
+fn read_names(dir: &Path) -> Option<(Vec<(std::ffi::OsString, DirEntryKind)>, crate::fs_util::ignore::DirIgnoreHints)> {
     let mut names = Vec::new();
+    let mut hints = crate::fs_util::ignore::DirIgnoreHints::default();
     for entry in std::fs::read_dir(dir).ok()? {
         let entry = entry.ok()?;
-        names.push((entry.file_name(), classify_entry(&entry)));
+        let file_name = entry.file_name();
+        if let Some(name) = file_name.to_str() {
+            hints.observe(name);
+        }
+        names.push((file_name, classify_entry(&entry)));
     }
     #[cfg(unix)]
     {
         use std::os::unix::ffi::OsStrExt;
         names.sort_by(|a, b| a.0.as_bytes().cmp(b.0.as_bytes()));
     }
-    Some(names)
+    Some((names, hints))
 }
 
 /// `collectCandidates`: depth-first from the end of the queue, pre-filtered by `fuzzysort.single`.
@@ -228,6 +233,7 @@ fn collect(root: &Path, query: &str, filter: &str, respect_gitignore: bool, link
     let ancestor_layer = IgnoreLayer::for_ancestors(root, respect_gitignore, true);
     let mut queue = vec![(String::new(), None, true, ancestor_layer)];
     let mut entries = Vec::new();
+    let mut path_buf = String::new();
     while entries.len() < MAX_CANDIDATES {
         let Some((relative_dir, ancestors, linked, parent_layer)) = queue.pop() else { break };
         let Ok(absolute_dir) = crate::fs_util::paths::canonicalize(root.join(&relative_dir)) else { continue };
@@ -239,8 +245,15 @@ fn collect(root: &Path, query: &str, filter: &str, respect_gitignore: bool, link
             continue;
         }
         let branch = Rc::new(Branch { identity: real, parent: ancestors });
-        let layer = IgnoreLayer::enter_dir(parent_layer, &relative_dir, &absolute_dir, respect_gitignore, true);
-        let Some(names) = read_names(&absolute_dir) else { continue };
+        let Some((names, hints)) = read_names(&absolute_dir) else { continue };
+        let layer =
+            IgnoreLayer::enter_dir_hints(parent_layer, &relative_dir, &absolute_dir, respect_gitignore, true, hints);
+        path_buf.clear();
+        if !relative_dir.is_empty() {
+            path_buf.push_str(&relative_dir);
+            path_buf.push('/');
+        }
+        let prefix_len = path_buf.len();
         for (os_name, entry_kind) in names {
             // Node decodes an unpaired surrogate to U+FFFD and its `stat` then fails.
             let Some(name) = os_name.to_str() else { continue };
@@ -248,10 +261,12 @@ fn collect(root: &Path, query: &str, filter: &str, respect_gitignore: bool, link
                 continue;
             }
             // Only the separators we insert are structural; keep each directory entry verbatim.
-            let path = if relative_dir.is_empty() { name.to_owned() } else { format!("{relative_dir}/{name}") };
+            path_buf.truncate(prefix_len);
+            path_buf.push_str(name);
+            let path = path_buf.as_str();
             let mut dir_decision = None;
             if matches!(entry_kind, DirEntryKind::Dir(_)) {
-                let decision = IgnoreLayer::check(layer.as_ref(), &path, true);
+                let decision = IgnoreLayer::check(layer.as_ref(), path, true);
                 if decision == Decision::Ignored || (decision == Decision::None && is_default_ignored_dir(name)) {
                     continue;
                 }
@@ -271,19 +286,19 @@ fn collect(root: &Path, query: &str, filter: &str, respect_gitignore: bool, link
             if is_dir && is_vcs_dir(name) {
                 continue;
             }
-            let decision = dir_decision.unwrap_or_else(|| IgnoreLayer::check(layer.as_ref(), &path, is_dir));
+            let decision = dir_decision.unwrap_or_else(|| IgnoreLayer::check(layer.as_ref(), path, is_dir));
             if decision == Decision::Ignored {
                 continue;
             }
             let skip_default_dir = is_dir && decision == Decision::None && is_default_ignored_dir(name);
             if is_dir && !skip_default_dir {
-                queue.push((path.clone(), Some(branch.clone()), linked, layer.clone()));
+                queue.push((path.to_owned(), Some(branch.clone()), linked, layer.clone()));
             }
             let kind = if is_dir { "directory" } else { "file" };
             if !(filter == "all" || kind == filter) {
                 continue;
             }
-            if !fuzzy::matches(&prepared, &path) {
+            if !fuzzy::matches(&prepared, path) {
                 continue;
             }
             let meta = if linked && !is_dir {
@@ -301,8 +316,8 @@ fn collect(root: &Path, query: &str, filter: &str, respect_gitignore: bool, link
             let Some(meta) = meta else { continue };
             entries.push(Entry {
                 name: name.to_owned(),
-                absolute_path: resolve(root, &path),
-                path,
+                absolute_path: resolve(root, path),
+                path: path.to_owned(),
                 kind,
                 size: (!is_dir).then(|| meta.len()),
                 modified_at: iso(meta.modified().unwrap_or(UNIX_EPOCH)),
@@ -377,7 +392,7 @@ mod tests {
         let workspace = temp("many");
         std::fs::create_dir(workspace.join("a")).unwrap();
         std::fs::create_dir(workspace.join("b")).unwrap();
-        let names = read_names(&workspace).unwrap();
+        let (names, _) = read_names(&workspace).unwrap();
         let (target_dir, filler_dir) = (workspace.join(&names[0].0), workspace.join(&names[1].0));
         for index in 0..8_001 {
             std::fs::write(filler_dir.join(format!("filler-{index}.txt")), "").unwrap();
