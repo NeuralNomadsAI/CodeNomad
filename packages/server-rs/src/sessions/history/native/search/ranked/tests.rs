@@ -78,3 +78,55 @@ fn empty_location_skips_scan_while_keeping_horizon_and_date_checks() {
 
     let _ = std::fs::remove_dir_all(&base);
 }
+
+#[test]
+fn prebuilt_terms_match_single_read_and_keep_cursor_precedence() {
+    let base = crate::shared::test_dir("ranked-prebuilt-terms");
+    let (populated, empty) = (base.join("populated"), base.join("empty"));
+    std::fs::create_dir_all(&populated).unwrap();
+    std::fs::create_dir_all(&empty).unwrap();
+    let populated_dir = populated.to_string_lossy().into_owned();
+    let empty_dir = empty.to_string_lossy().into_owned();
+    let conn = Connection::open_in_memory().unwrap();
+    conn.execute_batch(SCHEMA).unwrap();
+    conn.execute(
+        "INSERT INTO session_v2 VALUES('ses_pop','prj_1',NULL,?,'Pop',NULL,100,200)",
+        [storage_directory(&populated_dir)],
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO session_message VALUES('m1','ses_pop','user',1,101,101,?)",
+        [json!({ "time": { "created": 101 }, "text": "needle here" }).to_string()],
+    )
+    .unwrap();
+
+    let pop_scope = Scope { directory: populated_dir, project: "prj_1".into(), session: None };
+    let empty_scope = Scope { directory: empty_dir, project: "prj_1".into(), session: None };
+
+    let needle_req = request(None, None);
+    let needle_terms = Terms::new(&needle_req.query, needle_req.technical);
+    assert_eq!(
+        read_with_terms(&conn, false, &pop_scope, &needle_req, &needle_terms, &|| false).unwrap(),
+        read(&conn, false, &pop_scope, &needle_req, &|| false).unwrap()
+    );
+    assert_eq!(
+        read_with_terms(&conn, false, &empty_scope, &needle_req, &needle_terms, &|| false).unwrap(),
+        read(&conn, false, &empty_scope, &needle_req, &|| false).unwrap()
+    );
+
+    let blank_req = Request { query: "!".into(), technical: false, since: None, until: None, limit: 10, token: None };
+    let blank_terms = Terms::new(&blank_req.query, blank_req.technical);
+    assert!(blank_terms.as_ref().unwrap().is_none());
+    assert_eq!(
+        read_with_terms(&conn, false, &pop_scope, &blank_req, &blank_terms, &|| false).unwrap(),
+        read(&conn, false, &pop_scope, &blank_req, &|| false).unwrap()
+    );
+
+    let bad_cursor_req = Request { token: Some("foreign-cursor".into()), ..blank_req };
+    assert!(matches!(
+        read_with_terms(&conn, false, &pop_scope, &bad_cursor_req, &blank_terms, &|| false),
+        Err(ReadError::Fallback("search_foreign_cursor"))
+    ));
+
+    let _ = std::fs::remove_dir_all(&base);
+}

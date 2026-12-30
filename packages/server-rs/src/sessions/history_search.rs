@@ -240,9 +240,30 @@ impl Scope<'_> {
                 return owned.current_local(self).await.then_some(owned);
             }
             let (inventory_rev, inventory) = self.inventory().await?;
+            if !self.current() {
+                return None;
+            }
+            if fences.iter().any(|f| !f.load(Relaxed)) {
+                if worktrees::inventory_revision(self.app) != inventory_rev {
+                    continue;
+                }
+                return None;
+            }
+            let app_scope = self.app.scope.clone();
             let ws_path = self.workspace.path.clone();
-            let path_for_prove = path.clone();
-            let proof = tokio::task::spawn_blocking(move || inventory.prove(&ws_path, &path_for_prove)).await.ok()?;
+            let dir_check = directory.to_owned();
+            let expected_path = path.clone();
+            let expected_anchor = anchor.clone();
+            let expected_id = identity.clone();
+            let proof = tokio::task::spawn_blocking(move || {
+                let local_ok = worktrees::ownership::resolve_media_path(&app_scope, Some(&ws_path), &dir_check)
+                    .is_some_and(|(p, a)| p == expected_path && a == expected_anchor)
+                    && crate::fs_util::directory_identity(&expected_anchor).ok().as_deref()
+                        == Some(expected_id.as_str());
+                local_ok.then(|| inventory.prove(&ws_path, &expected_path)).flatten()
+            })
+            .await
+            .ok()?;
             let Some(proof) = proof else {
                 if worktrees::inventory_revision(self.app) != inventory_rev {
                     continue;
@@ -250,7 +271,7 @@ impl Scope<'_> {
                 return None;
             };
             let owned = Owned { directory: directory.into(), path, anchor, identity, proof, fences, inventory_rev };
-            if !owned.current_local(self).await {
+            if owned.fences.iter().any(|f| !f.load(Relaxed)) || !self.current() {
                 if worktrees::inventory_revision(self.app) != inventory_rev {
                     continue;
                 }

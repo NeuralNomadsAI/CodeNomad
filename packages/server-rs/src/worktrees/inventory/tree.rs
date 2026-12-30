@@ -286,16 +286,29 @@ impl Tree {
         self.owns_path(dir)
     }
 
+    fn layout_live_with(&self, source: Option<&Tree>) -> bool {
+        if source.is_some_and(|s| self.layout.shares_common(&s.layout)) {
+            self.layout.live_with_verified_common()
+        } else {
+            self.layout.live()
+        }
+    }
+
     /// `dir` (physical, possibly not yet existing) lies in this live checkout's project folder.
     /// Only `subagent-depth` (`ownership`) admits such subfolders, as the reference does.
     pub fn contains_live(&self, dir: &Path) -> bool {
+        self.contains_live_with_source(dir, None)
+    }
+
+    pub(in crate::worktrees) fn contains_live_with_source(&self, dir: &Path, source: Option<&Tree>) -> bool {
         dir.starts_with(&self.path)
             && !self.nested_missing
             && self.projected_link.is_none()
             && self.identity.is_some()
-            && self.layout.live()
+            && self.layout_live_with(source)
             && self.link_live()
-            && crate::fs_util::directory_identity(&self.path).ok() == self.identity
+            && (self.identity_verified_by_root_layout()
+                || crate::fs_util::directory_identity(&self.path).ok() == self.identity)
     }
 
     /// History search provenance (`query`/`ranked`): admits a sibling worktree whose projected
@@ -303,15 +316,27 @@ impl Tree {
     /// yet under its verified checkout, while keeping `contains_live`/`owns_path`/`direct_folder`
     /// strict for Git staging and mutations.
     pub(in crate::worktrees) fn contains_history(&self, dir: &Path) -> bool {
-        self.contains_media(dir)
+        self.contains_history_with_source(dir, None)
+    }
+
+    pub(in crate::worktrees) fn contains_history_with_source(&self, dir: &Path, source: Option<&Tree>) -> bool {
+        self.contains_media_with_source(dir, source)
     }
 
     pub(in crate::worktrees) fn contains_media(&self, dir: &Path) -> bool {
+        self.contains_media_with_source(dir, None)
+    }
+
+    pub(in crate::worktrees) fn contains_media_with_source(&self, dir: &Path, source: Option<&Tree>) -> bool {
         if let Some(link) = &self.projected_link {
             let (link_path, target, target_layout, target_id) = link.as_ref();
             return dir.starts_with(target)
-                && self.layout.live()
-                && target_layout.live()
+                && self.layout_live_with(source)
+                && if target_layout.shares_common(&self.layout) {
+                    target_layout.live_with_verified_common()
+                } else {
+                    target_layout.live()
+                }
                 && crate::fs_util::paths::canonicalize(link_path).ok().as_ref() == Some(target)
                 && crate::fs_util::directory_identity(target).ok().as_deref() == Some(target_id.as_str());
         }
@@ -321,18 +346,27 @@ impl Tree {
         // projected `Projet` is absent while a distinct sibling `projet` exists.
         let within = dir.starts_with(&self.path) && (!project_missing || dir.starts_with(self.registered()));
         within
-            && self.layout.live()
+            && self.layout_live_with(source)
             && self.link_live()
             && if project_missing {
                 std::fs::symlink_metadata(&self.path).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
             } else {
-                self.identity.is_some() && crate::fs_util::directory_identity(&self.path).ok() == self.identity
+                self.identity_verified_by_root_layout()
+                    || (self.identity.is_some() && crate::fs_util::directory_identity(&self.path).ok() == self.identity)
             }
     }
 
     pub(in crate::worktrees) fn contains_receipt_location(&self, dir: &Path) -> bool {
+        self.contains_receipt_location_with_source(dir, None)
+    }
+
+    pub(in crate::worktrees) fn contains_receipt_location_with_source(
+        &self,
+        dir: &Path,
+        source: Option<&Tree>,
+    ) -> bool {
         crate::worktrees::ownership::within(&self.path, dir)
-            && self.layout.live()
+            && self.layout_live_with(source)
             && self.path.to_str().and_then(crate::worktrees::ownership::resolve_directory).as_deref()
                 == Some(&self.path)
             && crate::worktrees::ownership::existing_directory(&self.path).is_some()
