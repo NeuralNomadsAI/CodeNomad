@@ -557,7 +557,8 @@ fn reasoning_card(
             agent_meta,
             reveal_actions,
             super::tools::reveal_header_actions_global(s, touch),
-            message_actions::part_menu_open(s, fragment),
+            message_actions::part_menu_open(s, fragment)
+                .then(|| s.tool_diff_preferences.history_width().to_bits()),
         ),
     );
     let card = markdown::hold_frame(format!("memo-reasoning-{fragment}"), stamp, || {

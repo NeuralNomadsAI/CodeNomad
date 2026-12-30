@@ -1,15 +1,34 @@
 use super::*;
 use rune::{Env, Runtime};
 
+#[derive(Default)]
+struct Counters {
+    toggles: usize,
+    actions: usize,
+    pinned: usize,
+}
+
+fn click<S: 'static>(rt: &mut Runtime<S>, x: f32, y: f32) {
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(0.02);
+}
+
 #[test]
 fn tool_actions_replace_full_status_slot_without_overlap_across_locales() {
-    for locale in ["en", "ja", "de"] {
+    for locale in ["en", "ja", "de", "he"] {
+        let rtl = locale == "he";
         let mut rt = Runtime::new(
-            0usize,
+            Counters::default(),
             move |_, _| {
                 crate::catalogue::with_locale(locale, || {
                     col()
                         .w_full()
+                        .dir(if rtl {
+                            rune::Direction::Rtl
+                        } else {
+                            rune::Direction::Ltr
+                        })
                         .children((0..=4).map(|count| {
                             let status = transcript::tool_status(
                                 transcript::ToolStatus::Completed,
@@ -18,8 +37,10 @@ fn tool_actions_replace_full_status_slot_without_overlap_across_locales() {
                             .key(format!("status-{count}"));
                             let actions = (0..count)
                                 .map(|i| {
-                                    transcript::copy_action("Copy", |s: &mut usize, _| *s += 1)
-                                        .key(format!("copy-{count}-{i}"))
+                                    transcript::copy_action("Copy", |s: &mut Counters, _| {
+                                        s.actions += 1;
+                                    })
+                                    .key(format!("copy-{count}-{i}"))
                                 })
                                 .collect();
                             tool_header(
@@ -33,9 +54,34 @@ fn tool_actions_replace_full_status_slot_without_overlap_across_locales() {
                                 actions,
                                 count > 0,
                                 false,
-                                |_: &mut usize| panic!("action toggled the row"),
+                                |s: &mut Counters| s.toggles += 1,
                             )
                         }))
+                        .child(tool_header(
+                            "toggle-rest".into(),
+                            "actions-rest".into(),
+                            "read",
+                            Some("rest row with hidden action"),
+                            false,
+                            timed_status(
+                                transcript::tool_status(
+                                    transcript::ToolStatus::Completed,
+                                    "Completed",
+                                )
+                                .key("status-rest"),
+                                Some("12s".into()),
+                            ),
+                            Vec::new(),
+                            vec![
+                                transcript::copy_action("Copy", |s: &mut Counters, _| {
+                                    s.actions += 1;
+                                })
+                                .key("copy-rest-0"),
+                            ],
+                            false,
+                            false,
+                            |s: &mut Counters| s.toggles += 1,
+                        ))
                         .child(tool_header(
                             "toggle-run".into(),
                             "actions-run".into(),
@@ -48,22 +94,26 @@ fn tool_actions_replace_full_status_slot_without_overlap_across_locales() {
                                 Some("19s".into()),
                             ),
                             vec![
-                                transcript::background_button("Background", |_: &mut usize| {})
-                                    .key("pinned-bg"),
+                                transcript::background_button("Background", |s: &mut Counters| {
+                                    s.pinned += 1;
+                                })
+                                .key("pinned-bg"),
                             ],
                             (0..3)
                                 .map(|i| {
-                                    transcript::copy_action("Copy", |s: &mut usize, _| *s += 1)
-                                        .key(format!("copy-run-{i}"))
+                                    transcript::copy_action("Copy", |s: &mut Counters, _| {
+                                        s.actions += 1;
+                                    })
+                                    .key(format!("copy-run-{i}"))
                                 })
                                 .collect(),
                             true,
                             false,
-                            |_: &mut usize| panic!("action toggled the row"),
+                            |s: &mut Counters| s.toggles += 1,
                         ))
                 })
             },
-            (480.0, 260.0),
+            (480.0, 300.0),
             Env::new(false, 1.0),
         );
         rt.frame(0.0);
@@ -74,42 +124,154 @@ fn tool_actions_replace_full_status_slot_without_overlap_across_locales() {
                 .unwrap_or_else(|| panic!("{locale}: missing {key}"))
                 .rect
         };
-        let x0 = rect_of("status-0")[0];
-        for count in 1..=3 {
-            let xi = rect_of(&format!("status-{count}"))[0];
+        let inline_start = |r: [f32; 4]| if rtl { r[0] + r[2] } else { r[0] };
+        let inline_end = |r: [f32; 4]| if rtl { r[0] } else { r[0] + r[2] };
+
+        let status0 = rect_of("status-0");
+        let start0 = inline_start(status0);
+        for key in [
+            "status-1",
+            "status-2",
+            "status-3",
+            "status-rest",
+            "status-run",
+        ] {
+            let start = inline_start(rect_of(key));
             assert!(
-                (xi - x0).abs() < 0.5,
-                "{locale}: status-{count} x={xi} drifted from status-0 x={x0}"
+                (start - start0).abs() < 0.5,
+                "{locale}: {key} inline-start={start} drifted from status-0={start0}"
             );
         }
+
+        let toggle3 = rect_of("toggle-3");
+        let copy3_0 = rect_of("copy-3-0");
+        let copy3_2 = rect_of("copy-3-2");
+        let status3 = rect_of("status-3");
+        assert!(
+            (inline_end(copy3_2) - inline_end(toggle3)).abs() < 0.5,
+            "{locale}: copy-3-2 {copy3_2:?} not aligned to toggle-3 inline-end {toggle3:?}"
+        );
+
         let toggle4 = rect_of("toggle-4");
         let copy4_0 = rect_of("copy-4-0");
+        let copy4_3 = rect_of("copy-4-3");
+        let status4 = rect_of("status-4");
         assert!(
-            copy4_0[0] >= toggle4[0] + toggle4[2] - 0.5,
-            "{locale}: copy-4-0 {copy4_0:?} overlaps toggle-4 {toggle4:?}"
+            (inline_end(copy4_3) - inline_end(toggle4)).abs() < 0.5,
+            "{locale}: copy-4-3 {copy4_3:?} not aligned to toggle-4 inline-end {toggle4:?}"
         );
-        let status_run = rect_of("status-run");
-        assert!(
-            (status_run[0] - x0).abs() < 0.5,
-            "{locale}: status-run x={} drifted from status-0 x={x0}",
-            status_run[0]
-        );
+
         let toggle_run = rect_of("toggle-run");
+        let status_run = rect_of("status-run");
         let copy_run_0 = rect_of("copy-run-0");
         let pinned_bg = rect_of("pinned-bg");
+        if rtl {
+            assert!(
+                copy3_0[0] + copy3_0[2] <= status3[0] + status3[2] + 0.5,
+                "{locale}: copy-3-0 {copy3_0:?} spills past status-3 {status3:?}"
+            );
+            assert!(
+                copy4_0[0] + copy4_0[2] <= status4[0] + status4[2] + 0.5,
+                "{locale}: copy-4-0 {copy4_0:?} spills past status-4 {status4:?}"
+            );
+            assert!(
+                pinned_bg[0] + pinned_bg[2] <= toggle_run[0] + toggle_run[2] + 0.5,
+                "{locale}: pinned-bg {pinned_bg:?} escapes toggle-run {toggle_run:?}"
+            );
+            assert!(
+                pinned_bg[0] >= status_run[0] + status_run[2] - 0.5,
+                "{locale}: pinned-bg {pinned_bg:?} overlaps status-run {status_run:?}"
+            );
+            assert!(
+                pinned_bg[0] >= copy_run_0[0] + copy_run_0[2] - 0.5,
+                "{locale}: pinned-bg {pinned_bg:?} overlaps copy-run-0 {copy_run_0:?}"
+            );
+        } else {
+            assert!(
+                copy3_0[0] >= status3[0] - 0.5,
+                "{locale}: copy-3-0 {copy3_0:?} spills past status-3 {status3:?}"
+            );
+            assert!(
+                copy4_0[0] >= status4[0] - 0.5,
+                "{locale}: copy-4-0 {copy4_0:?} spills past status-4 {status4:?}"
+            );
+            assert!(
+                pinned_bg[0] >= toggle_run[0] - 0.5,
+                "{locale}: pinned-bg {pinned_bg:?} escapes toggle-run {toggle_run:?}"
+            );
+            assert!(
+                pinned_bg[0] + pinned_bg[2] <= status_run[0] + 0.5,
+                "{locale}: pinned-bg {pinned_bg:?} overlaps status-run {status_run:?}"
+            );
+            assert!(
+                pinned_bg[0] + pinned_bg[2] <= copy_run_0[0] + 0.5,
+                "{locale}: pinned-bg {pinned_bg:?} overlaps copy-run-0 {copy_run_0:?}"
+            );
+        }
+
+        let tree = rt.accessibility_json();
+        let toggle1_a11y = crate::test_ui::find_node(&tree, "toggle-1")
+            .unwrap_or_else(|| panic!("{locale}: missing toggle-1 a11y node"));
+        let name = toggle1_a11y["name"].as_str().unwrap_or("");
         assert!(
-            pinned_bg[0] >= toggle_run[0] + toggle_run[2] - 0.5,
-            "{locale}: pinned-bg {pinned_bg:?} overlaps toggle-run {toggle_run:?}"
+            name.contains("Completed") && name.contains("12s"),
+            "{locale}: toggle-1 accessible name {name:?} missing status or duration"
         );
+
+        let (s0x, s0y) = rt.find("status-0").unwrap();
+        click(&mut rt, s0x, s0y);
+        assert_eq!(
+            (rt.state.toggles, rt.state.actions, rt.state.pinned),
+            (1, 0, 0),
+            "{locale}: status-0 click should toggle"
+        );
+
+        let status_rest = rect_of("status-rest");
+        let rest_x = if rtl {
+            inline_start(status_rest) - 4.0
+        } else {
+            inline_start(status_rest) + 4.0
+        };
+        click(&mut rt, rest_x, status_rest[1] + status_rest[3] * 0.5);
+        assert_eq!(
+            (rt.state.toggles, rt.state.actions, rt.state.pinned),
+            (2, 0, 0),
+            "{locale}: status-rest click should toggle"
+        );
+
+        let status1 = rect_of("status-1");
+        let copy1_0 = rect_of("copy-1-0");
+        let empty1_x = if rtl {
+            inline_start(status1) - 4.0
+        } else {
+            inline_start(status1) + 4.0
+        };
         assert!(
-            pinned_bg[0] + pinned_bg[2] <= copy_run_0[0] + 0.5,
-            "{locale}: pinned-bg {pinned_bg:?} overlaps copy-run-0 {copy_run_0:?}"
+            empty1_x < copy1_0[0] || empty1_x > copy1_0[0] + copy1_0[2],
+            "{locale}: empty1_x={empty1_x} unexpectedly inside copy-1-0 {copy1_0:?}"
         );
-        let (button_x, y) = rt.find("copy-3-2").unwrap();
-        rt.pointer_down(button_x, y);
-        rt.pointer_up(button_x, y);
-        rt.frame(0.02);
-        assert_eq!(rt.state, 1, "{locale}: action click failed");
+        click(&mut rt, empty1_x, status1[1] + status1[3] * 0.5);
+        assert_eq!(
+            (rt.state.toggles, rt.state.actions, rt.state.pinned),
+            (3, 0, 0),
+            "{locale}: empty space in status-1 should toggle"
+        );
+
+        let (button_x, button_y) = rt.find("copy-3-2").unwrap();
+        click(&mut rt, button_x, button_y);
+        assert_eq!(
+            (rt.state.toggles, rt.state.actions, rt.state.pinned),
+            (3, 1, 0),
+            "{locale}: action click failed or toggled row"
+        );
+
+        let (bg_x, bg_y) = rt.find("pinned-bg").unwrap();
+        click(&mut rt, bg_x, bg_y);
+        assert_eq!(
+            (rt.state.toggles, rt.state.actions, rt.state.pinned),
+            (3, 1, 1),
+            "{locale}: pinned background click failed or toggled row"
+        );
     }
 }
 

@@ -11,9 +11,9 @@ mod tool_parts;
 mod typography;
 
 pub use actions::{
-    QueuedActionIcon, arguments_button, background_button, busy_menu_trigger, copy_action,
-    delete_button, diff_mode_button, error_dialog, fork_action, goto_session_button, part_menu,
-    part_menu_host, prune_action, revert_action, speak_action, wrap_button,
+    QueuedActionIcon, arguments_button, arguments_menu_icon, background_button, busy_menu_trigger,
+    copy_action, delete_button, diff_mode_button, error_dialog, fork_action, goto_session_button,
+    part_menu, part_menu_host, prune_action, revert_action, speak_action, wrap_button,
 };
 pub use messages::{
     assistant_content_card, message_block, message_card, message_header,

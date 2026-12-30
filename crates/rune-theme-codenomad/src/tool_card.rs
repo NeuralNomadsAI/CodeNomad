@@ -61,12 +61,16 @@ pub fn timed_status(status: El, duration: Option<String>) -> El {
 /// Tool call header: chevron, tool name/detail, right-side status/duration, optional pinned
 /// running actions (e.g. background), and row actions.
 ///
-/// On wide desktop (`!persistent_actions`), status sits in a fixed-width right slot so rows
-/// align at rest (with any `pinned_actions` immediately to its left); hovering or focusing swaps
-/// the entire status block (icon, label, timer) for the right-aligned action buttons inside that
-/// same slot, never overlapping the title or any pinned running action. On narrow/touch/floating
-/// layouts (`persistent_actions`), status sizes naturally inside the toggle trigger beside pinned
-/// actions and the persistent overflow menu.
+/// On wide desktop (`!persistent_actions`), status sits inside the disclosure trigger in a
+/// fixed-width inline-end slot so rows align at rest (keeping status/duration clickable and part
+/// of the toggle's accessible name, with a spacer reserving room for any `pinned_actions` on its
+/// inline-start side). Pinned and hover/focus actions render in a single out-of-flow sibling
+/// overlay pinned to all edges so RTL mirrors `.pr(row_pr)` and `.justify_end()` to the inline-end
+/// edge. Hovering or focusing swaps the entire status block (icon, label, timer) for the action
+/// buttons inside that same slot, never overlapping the title or any pinned running action. When
+/// `pinned_actions` is set without `actions`, an empty `slot_width` spacer keeps pinned actions
+/// clear of the status slot. On narrow/touch/floating layouts (`persistent_actions`), status sizes
+/// naturally inside the toggle trigger beside pinned actions and the persistent overflow menu.
 #[allow(clippy::too_many_arguments)]
 pub fn tool_header<S: 'static>(
     toggle_key: String,
@@ -82,6 +86,8 @@ pub fn tool_header<S: 'static>(
     press: impl Fn(&mut S) + 'static,
 ) -> El {
     let t = tokens(dark());
+    let row_pr = t.space(Space::Md).px();
+    let trigger_gap = t.space(Space::Xs).px();
     let action_gap = t.space(Space::Xxs).px();
     let header = crate::disclosure::DisclosureHeader::new(expanded)
         .key(toggle_key)
@@ -90,7 +96,7 @@ pub fn tool_header<S: 'static>(
         .hover(crate::disclosure::HoverFill::None)
         .chevron(crate::disclosure::transcript_chevron(expanded))
         .child(transcript::part_header_text(tool_type, detail))
-        .row_pr(t.space(Space::Md).px())
+        .row_pr(row_pr)
         .row_hover(crate::disclosure::HoverFill::Overlay)
         .instant_hover(true)
         .on_toggle(press);
@@ -104,41 +110,62 @@ pub fn tool_header<S: 'static>(
             .build();
     }
 
+    let has_pinned = !pinned_actions.is_empty();
     let has_actions = !actions.is_empty();
-    let actions_width = if has_actions {
-        let btn_w = t.length(crate::Length::IconButton).px();
-        actions.len() as f32 * btn_w + actions.len().saturating_sub(1) as f32 * action_gap
-    } else {
-        0.0
+    let btn_w = t.length(crate::Length::IconButton).px();
+    let buttons_width = |count: usize| -> f32 {
+        if count == 0 {
+            0.0
+        } else {
+            count as f32 * btn_w + count.saturating_sub(1) as f32 * action_gap
+        }
     };
+    let pinned_width = buttons_width(pinned_actions.len());
+    let actions_width = buttons_width(actions.len());
     let slot_width = transcript::tool_status_width().max(actions_width);
-    let mut status_layer = row()
-        .w_full()
+    let mut status_slot = row()
+        .w(slot_width)
         .items_center()
         .child(status.grow(1.0).shrink().min_w(0.0));
     if has_actions {
-        status_layer = status_layer
+        status_slot = status_slot
             .motion(rune::Spring::NONE)
             .group_opacity(if reveal_actions { 0.0 } else { 1.0 }, 0.0);
     }
-    let mut slot = row()
-        .w(slot_width)
-        .min_h(HEADER_BAR_MIN_HEIGHT)
-        .items_center()
-        .child(status_layer);
-    if has_actions {
-        let actions_layer = row()
-            .key(actions_key)
+    let overlay = (has_pinned || has_actions).then(|| {
+        let mut layer = row()
+            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+            .pr(row_pr)
             .items_center()
-            .gap(action_gap)
-            .pin(None, Some(0.0), Some(0.0), Some(0.0))
-            .motion(rune::Spring::NONE)
-            .group_opacity(if reveal_actions { 1.0 } else { 0.0 }, 1.0)
-            .children(actions);
-        slot = slot.child(actions_layer);
-    }
+            .justify_end()
+            .gap(trigger_gap);
+        if has_pinned {
+            layer = layer.child(
+                row()
+                    .items_center()
+                    .gap(action_gap)
+                    .children(pinned_actions),
+            );
+        }
+        let actions_slot = if has_actions {
+            row()
+                .key(actions_key)
+                .w(slot_width)
+                .items_center()
+                .justify_end()
+                .gap(action_gap)
+                .motion(rune::Spring::NONE)
+                .group_opacity(if reveal_actions { 1.0 } else { 0.0 }, 1.0)
+                .children(actions)
+        } else {
+            row().w(slot_width)
+        };
+        layer.child(actions_slot)
+    });
     header
-        .trailing(pinned_actions.into_iter().chain(std::iter::once(slot)))
+        .maybe_child(has_pinned.then(|| row().w(pinned_width)))
+        .child(status_slot)
+        .maybe_trailing(overlay)
         .build()
 }
 

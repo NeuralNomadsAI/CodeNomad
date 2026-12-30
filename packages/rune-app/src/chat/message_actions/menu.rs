@@ -469,7 +469,7 @@ fn parts(
     touch: bool,
 ) -> (El, Option<El>) {
     let trigger = match busy {
-        Some(running) => transcript::busy_menu_trigger(&menu.label, t(running)),
+        Some(running) => transcript::busy_menu_trigger(&menu.label, t(running), touch),
         None if touch => MenuTrigger::toolbar(&menu.label, true),
         None => MenuTrigger::compact(&menu.label),
     };

@@ -68,13 +68,13 @@ impl<'a> PartActions<'a> {
     ) {
         let mut item = Item::new(id, label, press);
         item.disabled = disabled;
-        let glyph = match id {
-            "copy" => &icons::COPY,
-            "delete" => &icons::TRASH,
-            "goto" => &icons::EXTERNAL_LINK,
-            _ => &icons::LOG_IN,
-        };
-        item.icon = Some(Rc::new(move || action_menu::item_icon(glyph)));
+        item.icon = Some(match id {
+            "copy" => Rc::new(|| action_menu::item_icon(&icons::COPY)),
+            "delete" => Rc::new(|| action_menu::item_icon(&icons::TRASH)),
+            "goto" => Rc::new(|| action_menu::item_icon(&icons::EXTERNAL_LINK)),
+            "arguments" => Rc::new(transcript::arguments_menu_icon),
+            _ => Rc::new(|| action_menu::item_icon(&icons::LOG_IN)),
+        });
         self.items.push(Rc::new(item));
     }
 
