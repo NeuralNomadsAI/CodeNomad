@@ -58,7 +58,7 @@ the conversation family.
    is already on `wt-new` or `ses-1` moved to a third checkout, it skips the mutation.
    Otherwise it sends one `POST .../sessions/ses-1/worktree` via
    [`place_session`](../crates/codenomad-client/src/git/worktrees.rs); see
-   [moving a split family](WORKTREE_SESSION_PLACEMENT.md#moving-a-split-family-across-worktrees)
+   [moving a split family](WORKTREE_FAMILY_TRANSACTIONS.md#moving-a-split-family-across-worktrees)
    for server checks and rollback.
 2. **Classify the reply.** `place_session` validates `worktreeSlug`,
    `rootSessionId` and `sessionIds`. A valid 2xx reply or a 4xx

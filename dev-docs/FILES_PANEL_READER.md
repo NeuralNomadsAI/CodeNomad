@@ -282,7 +282,7 @@ that path
   openings of the same folder still receive `workspace.filesChanged`.
   For a tab opened at `pkg`, [`emit_git_changed`](../packages/server-rs/src/worktrees/inventory/cache.rs)
   looks up the checkout in the latest cached [registration or discovery
-  result](WORKTREE_SESSION_PLACEMENT.md#why-does-a-checkout-lookup-wait-for-discovery).
+  result](WORKTREE_FAMILY_TRANSACTIONS.md#why-does-a-checkout-lookup-wait-for-discovery).
   It sends the tab's own directory once. The [Git panel](../packages/rune-app/src/git/refresh.rs)
   matches both workspace and directory. A [newer list](../packages/server-rs/src/worktrees/inventory/cache_tests/authority_and_registration.rs)
   that omits a linked checkout ends notifications for that projection.

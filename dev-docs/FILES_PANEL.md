@@ -4,7 +4,7 @@ The right panel has three modes: **Workspace** (the default lazy tree),
 **Changes** (staged and unstaged files), and **Commits** (paginated history and
 commit details). Browsing a checkout is independent of conversation placement.
 For a panel script that moves a conversation to an issue or pull request,
-follow [work item branch selection and approval](PANEL_EXTENSIONS.md#opening-a-work-item-in-a-worktree).
+follow [work item branch selection and approval](PANEL_EXTENSIONS_HOST.md#opening-a-work-item-in-a-worktree).
 Rune's `packages/rune-app/src/files/` and `packages/rune-app/src/git/` retain
 their display state with the occurrence. Switching modes leaves the central
 reader open. With startup restoration enabled, Rune saves the occurrence's
@@ -34,7 +34,7 @@ when the owner scope changes; a missing or removed checkout fails the
 current inventory check. To distinguish two equal folder names, inspect
 the selected directory and its files. If the picker opens quickly but
 listing files or reading Git status stalls, trace the
-[server's checkout lookup](WORKTREE_SESSION_PLACEMENT.md#why-does-a-checkout-lookup-wait-for-discovery).
+[server's checkout lookup](WORKTREE_FAMILY_TRANSACTIONS.md#why-does-a-checkout-lookup-wait-for-discovery).
 
 During a commit or **Replace**, opening the checkout picker keeps existing
 choices and defers its refresh until settlement; otherwise it refreshes while
