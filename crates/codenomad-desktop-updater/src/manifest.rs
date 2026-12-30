@@ -310,10 +310,11 @@ pub fn select_release_candidate(
                 }),
             })
         }
-        // Never offer a release that predates (or cannot be dated against) the installed preview's
-        // commit when no listed installed baseline applies, including on Stable.
-        _ if preview_commit_time(current_version)
-            .is_some_and(|built| newest.published().is_none_or(|at| at < built.as_str())) =>
+        // Never offer a release that predates the installed preview's commit when no listed
+        // installed baseline applies, including on Stable.
+        (_, _, Some(newest_at))
+            if preview_commit_time(current_version)
+                .is_some_and(|built| newest_at < built.as_str()) =>
         {
             None
         }

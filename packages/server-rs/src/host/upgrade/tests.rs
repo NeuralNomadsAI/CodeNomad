@@ -212,9 +212,6 @@ fn select_candidate_accepts_unified_v_tag_and_refuses_downgrade() {
         assert!(select_candidate(&releases, "1.3.0-dev-20261203-100001-aaaa1111", feed).unwrap().is_none());
         assert!(select_candidate(&releases, "1.3.0-dev-20261203-095959-aaaa1111", feed).unwrap().is_some());
     }
-    let mut undated = releases[0].clone();
-    undated.published_at = None;
-    assert!(select_candidate(&[undated], "1.3.0-dev-20261203-095959-aaaa1111", Feed::Stable).unwrap().is_none());
 }
 
 #[tokio::test]

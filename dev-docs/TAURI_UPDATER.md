@@ -40,14 +40,13 @@ every free-path miss falls back to. Stable follows the `releases/latest`
 redirect on `https://github.com` and offers the target tag only when it names
 a stable release strictly newer than the installed version and a status-only
 probe of `latest-rune.json` answers; when the installed version carries a
-`-dev-YYYYMMDD-HHMMSS` commit time, it reads that tag's `<updated>` timestamp
-from `releases.atom` (no extra request for other installs), refuses the tag if
-it predates the commit time, and falls back to the API if the feed entry or
-timestamp is missing. A redirect tag proven not newer (equal
-to or older than the installed version, or predating the installed preview) is a
-decided no-offer with zero API requests, not a fallback. The happy path spends
-zero `api.github.com` requests and the offer omits `publishedAt` and notes
-(except when a preview commit-time check read `<updated>`).
+`-dev-YYYYMMDD-HHMMSS` commit time, it checks the probe's `Last-Modified`
+header (no extra request), refuses the tag if earlier than the commit time, and
+falls back to the API if the header is missing or unparseable. A redirect tag
+proven not newer (equal to or older than the installed version, or predating
+the installed preview) is a decided no-offer with zero API requests, not a
+fallback. The happy path spends zero `api.github.com` requests and the offer
+omits `publishedAt` and notes.
 Preview and Alpha sort `releases.atom` entries newest-first by `<updated>`
 publication timestamp (missing or unparseable timestamps last) before walking
 with status-only asset probes, taking publication timestamps from the entries

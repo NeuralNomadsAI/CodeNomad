@@ -235,17 +235,6 @@ fn release_candidate_selection_separates_alpha_preview_and_stable() {
         assert!(!withdrawn("0.21.0-dev-20261120-000001-aaaaaaaa", feed));
         assert!(withdrawn("0.21.0-dev-20261119-235959-aaaaaaaa", feed));
     }
-    let mut undated = releases[2].clone();
-    undated.published_at = None;
-    assert!(
-        select_release_candidate(
-            &[undated],
-            None,
-            "0.21.0-dev-20261119-235959-aaaaaaaa",
-            UpdateFeed::Stable
-        )
-        .is_none()
-    );
 
     // A newer final release supersedes an older alpha on the alpha feed.
     let final_newer = vec![

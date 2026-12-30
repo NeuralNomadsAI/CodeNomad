@@ -120,6 +120,40 @@ async fn latest_stable_endpoint_release(
     get_optional(client, base, 2 << 20).await
 }
 
+/// Evaluates the free `releases/latest` stable tag against `installed`.
+/// Returns `Some(offer)` when decided (`Some(None)` = up to date), or `None` to fall back to
+/// the API (non-stable tag, missing manifest, or missing/unparseable `Last-Modified` on a
+/// preview install).
+async fn free_stable_rune_offer(
+    free: &free::FreeSources,
+    repo: &str,
+    tag: &str,
+    installed: &str,
+) -> Option<Option<Value>> {
+    if !is_rune_stable_tag(tag) {
+        return None;
+    }
+    let newest = version(tag);
+    let current = version(installed);
+    if current.is_empty() || newest == current || !compare_versions(newest, installed).is_gt() {
+        return Some(None);
+    }
+    let last_modified = free.probe_asset(repo, tag, "latest-rune.json").await?;
+    if let Some(built) = preview_commit_time(installed) {
+        let Some(modified) = last_modified else {
+            return None;
+        };
+        if modified < built {
+            return Some(None);
+        }
+    }
+    let release = json!({
+        "tag_name": tag, "draft": false, "prerelease": false,
+        "assets": [{"name": "latest-rune.json"}]
+    });
+    Some(Some(build_offer(&release, repo, newest, tag)))
+}
+
 pub(super) async fn latest_stable_only(
     client: &Client,
     base: Url,
@@ -131,24 +165,10 @@ pub(super) async fn latest_stable_only(
     if let Some(download) = free_download_base(&base)
         && let Ok(free) = free::FreeSources::new(download, "CodeNomad-CLI")
         && let Some(tag) = free.stable_redirect_tag(repo).await
-        && is_rune_stable_tag(&tag)
-        && free.asset_exists(repo, &tag, "latest-rune.json").await
+        && let Some(rune_offer) = free_stable_rune_offer(&free, repo, &tag, installed).await
     {
-        let mut release =
-            json!({"tag_name": tag, "draft": false, "prerelease": false, "assets": [{"name": "latest-rune.json"}]});
-        let dated = if preview_commit_time(installed).is_some() {
-            if let Some(updated) = free.stable_tag_updated(repo, &tag).await {
-                release["published_at"] = json!(updated);
-                true
-            } else {
-                false
-            }
-        } else {
-            true
-        };
-        if dated {
-            return Ok((stable_rune_offer(&release, repo, installed), stable_release(&release, repo)));
-        }
+        let release = json!({"tag_name": tag, "draft": false, "prerelease": false});
+        return Ok((rune_offer, stable_release(&release, repo)));
     }
     let mut stable = None;
     if let Ok(Some(release)) = latest_stable_endpoint_release(client, base.clone(), repo).await {
@@ -388,22 +408,17 @@ pub(super) async fn latest(
         let mut free_walk =
             Walk { primary: None, compatible: None, known: None, known_rune: None, stable: None, stable_rune: None };
         // Stable side outputs (§6) ride the Stage-1 free path instead of the feed walk.
-        if let Some(stable_tag) = free.stable_redirect_tag(repo).await
-            && is_rune_stable_tag(&stable_tag)
-            && free.asset_exists(repo, &stable_tag, "latest-rune.json").await
+        // Preserve a decided rejection so `reduce_page` cannot replace it from `releases.atom`.
+        let free_stable_rune = if let Some(stable_tag) = free.stable_redirect_tag(repo).await
+            && let Some(rune_offer) = free_stable_rune_offer(&free, repo, &stable_tag, installed).await
         {
-            let mut release = json!({
-                "tag_name": stable_tag, "draft": false, "prerelease": false,
-                "assets": [{"name": "latest-rune.json"}]
-            });
-            if preview_commit_time(installed).is_some()
-                && let Some(updated) = free::atom_tag_updated(&entries, &stable_tag)
-            {
-                release["published_at"] = json!(updated);
-            }
+            let release = json!({"tag_name": stable_tag, "draft": false, "prerelease": false});
             free_walk.stable = stable_release(&release, repo);
-            free_walk.stable_rune = stable_rune_offer(&release, repo, installed);
-        }
+            free_walk.stable_rune = rune_offer.clone();
+            Some(rune_offer)
+        } else {
+            None
+        };
         // Installed-tag baselines (§5) run after the reduction and override it: `known` is
         // the entry's parsed <updated> (None when unparseable, matching the reduction's
         // zero-stamp skip), and `known_rune` additionally requires the manifest probe,
@@ -413,6 +428,9 @@ pub(super) async fn latest(
         if matched {
             // The walked feed is the page list; the same reduction as the API loop applies.
             free_walk.reduce_page(&list, repo, installed, feed);
+            if let Some(offer) = free_stable_rune {
+                free_walk.stable_rune = offer;
+            }
             if let Some(entry) = installed_entry {
                 let installed_at = entry
                     .updated

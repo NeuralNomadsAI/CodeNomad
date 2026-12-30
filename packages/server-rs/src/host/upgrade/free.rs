@@ -76,24 +76,22 @@ pub(super) async fn discover(
     else {
         return Ok(FreeDiscovery::Miss);
     };
-    let Ok(manifest_url) = release_asset_url(origin.as_str(), owner, repo, &tag, MANIFEST_NAME) else {
-        return Ok(FreeDiscovery::Miss);
-    };
-    if !free.probe_url(&manifest_url).await {
-        return Ok(FreeDiscovery::Miss);
-    }
     let current =
         Version::parse(current_version).map_err(|_| format!("invalid installed version '{current_version}'"))?;
     if !candidate_version.cmp_precedence(&current).is_gt() {
         return Ok(FreeDiscovery::Decided(None));
     }
+    let Ok(manifest_url) = release_asset_url(origin.as_str(), owner, repo, &tag, MANIFEST_NAME) else {
+        return Ok(FreeDiscovery::Miss);
+    };
+    let Some(last_modified) = free.probe_url_last_modified(&manifest_url).await else {
+        return Ok(FreeDiscovery::Miss);
+    };
     if let Some(built_at) = preview_commit_time(current_version) {
-        let Some(published_at) =
-            free.stable_tag_updated(&repo_path, &tag).await.and_then(|raw| raw.parse::<jiff::Timestamp>().ok())
-        else {
+        let Some(modified_at) = last_modified else {
             return Ok(FreeDiscovery::Miss);
         };
-        if published_at < built_at {
+        if modified_at < built_at {
             return Ok(FreeDiscovery::Decided(None));
         }
     }
@@ -345,8 +343,8 @@ pub(super) fn select_candidate_with_installed<'a>(
             return if next_at > inst_at { Ok(Some(newest)) } else { Ok(None) };
         }
     }
-    if let Some(built_at) = preview_commit_time(current_version)
-        && newest.published_utc().is_none_or(|next_at| next_at < built_at)
+    if let (Some(built_at), Some(next_at)) = (preview_commit_time(current_version), newest.published_utc())
+        && next_at < built_at
     {
         return Ok(None);
     }
