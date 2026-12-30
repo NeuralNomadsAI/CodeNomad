@@ -330,7 +330,7 @@ fn matches_query(item: &codenomad_client::direct::DirectThreadSummary, raw: &str
     }
     let label = item.label.as_deref().unwrap_or_default();
     let folder = directory_basename(&item.target.directory);
-    let mut preview: Option<String> = None;
+    let mut preview: Option<std::borrow::Cow<'_, str>> = None;
     trimmed.split_whitespace().all(|term| {
         let needle = term.to_lowercase();
         codenomad_client::contains_lowercased(&item.title, &needle)
