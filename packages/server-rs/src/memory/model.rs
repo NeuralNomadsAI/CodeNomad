@@ -141,7 +141,7 @@ pub fn valid_datetime(value: &str) -> bool {
     if b.len() < 20 || b[4] != b'-' || b[7] != b'-' || b[10] != b'T' || b[13] != b':' || b[16] != b':' {
         return false;
     }
-    let digit = |x: u8| x.is_ascii_digit().then_some((x - b'0') as u16);
+    let digit = |x: u8| x.checked_sub(b'0').filter(|&d| d < 10).map(u16::from);
     let num2 = |i: usize| Some(digit(b[i])? * 10 + digit(b[i + 1])?);
     let (Some(y_hi), Some(y_lo), Some(month), Some(day), Some(hour), Some(min), Some(sec)) =
         (num2(0), num2(2), num2(5), num2(8), num2(11), num2(14), num2(17))

@@ -319,6 +319,7 @@ fn write_header(out: &mut String, e: &Entry) {
 }
 
 /// `stringify(header)` with zod's output key order.
+#[cfg(test)]
 pub fn encode_header(e: &Entry) -> String {
     let mut out = String::with_capacity(
         e.title.len() + e.kind.len() + e.id.len() + e.created_at.len() + e.updated_at.len() + e.session_id.len() + 64,
@@ -346,7 +347,7 @@ fn trailing_ok(tail: &str) -> bool {
     t.is_empty() || (tail.starts_with([' ', '\t']) && t.trim_start_matches([' ', '\t']).starts_with('#'))
 }
 
-fn plain_line(raw: &str, index: usize, total: usize) -> Result<(&str, bool)> {
+fn plain_line(raw: &str, index: usize, total: usize) -> Result<&str> {
     // ` #` starts a comment; it ends the scalar and no continuation may follow.
     let mut text = raw;
     let mut commented = false;
@@ -374,13 +375,13 @@ fn plain_line(raw: &str, index: usize, total: usize) -> Result<(&str, bool)> {
     if text.is_empty() && index > 0 {
         return Err(malformed());
     }
-    Ok((text, commented))
+    Ok(text)
 }
 
 fn plain_value(first: &str, rest: &[&str]) -> Result<String> {
     let total = 1 + rest.len();
     if rest.is_empty() {
-        let (text, _) = plain_line(first, 0, total)?;
+        let text = plain_line(first, 0, total)?;
         if text.is_empty() || resolves_non_string(text) {
             return Err(malformed());
         }
@@ -389,7 +390,7 @@ fn plain_value(first: &str, rest: &[&str]) -> Result<String> {
     let mut out = String::new();
     for (index, raw) in std::iter::once(first).chain(rest.iter().map(|l| l.trim_start_matches([' ', '\t']))).enumerate()
     {
-        let (text, _) = plain_line(raw, index, total)?;
+        let text = plain_line(raw, index, total)?;
         if !text.is_empty() {
             if !out.is_empty() {
                 out.push(' ');

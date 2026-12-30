@@ -495,6 +495,8 @@ fn valid_datetime_and_yaml_non_string_match_reference_contract() {
         "2025-01-01T00:00:00-00:60",
         "2025-01-01 00:00:00Z",
         "2025-01-01T00:00:00Z ",
+        "2025- 1-01T00:00:00Z",
+        "2025-01-01T00:00:00+ 0:00",
     ] {
         assert!(!model::valid_datetime(bad), "expected invalid datetime: {bad}");
     }
@@ -563,18 +565,27 @@ fn yaml_encode_decode_plain_and_quoted_fast_paths() {
         entry("plain-1", "Simple title", "Plain body"),
         {
             let mut e = entry("fold-1", "Folded session id", "Body");
-            e.session_id = "s".repeat(95);
+            e.session_id = format!("{} {}", "s".repeat(45), "t".repeat(45));
             e
         },
         entry("np-1", "key: value # comment", "Not plain body"),
         entry("np-2", "- leading dash", "Not plain dash"),
         entry("np-3", "trailing:", "Not plain colon"),
-        entry("sq-1", "Has \"double\" quotes only", "Single quoted body"),
+        entry("sq-1", "\"double\" quotes only", "Single quoted body"),
         entry("fd-1", "Title\u{0085}NEL", "Force double body"),
     ];
     for sample in &cases {
         let encoded = yaml::encode_entry(sample).unwrap();
         assert_eq!(encoded, format!("---\n{}---\n{}", yaml::encode_header(sample), sample.text));
+        if sample.id == "fold-1" {
+            assert!(encoded.contains("\n  "), "expected folded sessionId line: {encoded:?}");
+        }
+        if sample.id == "sq-1" {
+            assert!(
+                encoded.contains("\ntitle: '\"double\" quotes only'\n"),
+                "expected single-quoted title: {encoded:?}"
+            );
+        }
         assert_eq!(yaml::decode_entry(&encoded).unwrap(), *sample, "round-trip failed for {}", sample.id);
     }
 
