@@ -721,7 +721,7 @@ pub(super) fn read_with_terms(
         return Ok(json!({"status": "restart_required"}));
     };
     let mut reader =
-        Reader { conn, parts: parts_statement(conn, split)?, terms: &terms, technical: request.technical, cancelled };
+        Reader { conn, parts: parts_statement(conn, split)?, terms, technical: request.technical, cancelled };
 
     let mut gathered = Gathered::default();
     let from = continued.as_ref().map_or(through, |held| held.before);
