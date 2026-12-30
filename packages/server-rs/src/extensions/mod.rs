@@ -682,7 +682,7 @@ mod tests {
         }
         let ver_max = format!("1.2.3-{s40}");
         let ver_over = format!("1.2.3-{s41}");
-        for valid in ["1.2.3", "12345.0.99999", "1.2.3-a", "1.2.3--a", ver_max.as_str()] {
+        for valid in ["1.2.3", "12345.0.99999", "1.2.3-a", "1.2.3--", "1.2.3--a", ver_max.as_str()] {
             assert!(valid_version(valid), "version {valid:?} should match");
         }
         for invalid in ["", "1.2", "1.2.3.4", "123456.1.1", "1.2.3-", ver_over.as_str(), "1.2.3-a_b", "1.2.3\n"] {
