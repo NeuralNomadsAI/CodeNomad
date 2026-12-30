@@ -16,9 +16,9 @@ use serde_json::{Value, json};
 use tokio::time::Instant;
 
 use super::guards::{
-    ALLOWED, carrier_denied, changes_only_the_row, foreign, guarded, is_account_no_store_route,
+    carrier_denied, changes_only_the_row, foreign, guarded, is_account_no_store_route, is_allowed,
     is_background_shell_route, is_hop_by_hop_connection_token, is_instruction_entry, is_session_row,
-    is_workspace_location_mutation, parse_location_context, safe_route_with_segments, schedule_input,
+    is_workspace_location_mutation, parse_location_context, safe_route_with_segments, schedule_input, split_five,
     valid_mcp_route_segment, valid_segment,
 };
 use super::{active_sessions, shells};
@@ -115,11 +115,13 @@ pub(super) async fn parse_and_acquire(
         return Err(invalid_path());
     }
     if route.starts_with("/api/experimental/mcp/") {
-        let segs: Vec<&str> = route.trim_start_matches('/').split('/').collect();
-        let valid_mcp = if segs.len() == 5 && matches!(segs[4], "connect" | "disconnect") {
+        let trimmed = route.trim_start_matches('/');
+        let valid_mcp = if let Some(segs) = split_five(trimmed)
+            && matches!(segs[4], "connect" | "disconnect")
+        {
             valid_mcp_route_segment(segs[3])
         } else {
-            segs.iter().all(|seg| valid_segment(seg))
+            trimmed.split('/').all(valid_segment)
         };
         if !valid_mcp {
             return Err(invalid_path());
@@ -131,7 +133,7 @@ pub(super) async fn parse_and_acquire(
     let send_input = prompt || command || shell;
     let body_limit = if prompt { prompt::BODY_LIMIT } else { 1024 * 1024 };
     let control = controls::classify(&route, &head.method);
-    if !ALLOWED.iter().any(|(m, pat)| *m == head.method.as_str() && pat.is_match(&route)) {
+    if !is_allowed(head.method.as_str(), &route) {
         return Err(error(Status::FORBIDDEN, "OpenCode route is not available through a workspace"));
     }
     if control.is_none() && !guarded(&route, &head.method) {
