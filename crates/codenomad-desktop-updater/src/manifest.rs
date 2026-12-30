@@ -51,11 +51,15 @@ pub enum UpdateFeed {
 impl UpdateFeed {
     /// Parses a persisted feed string (`"stable"`, `"preview"`, or `"alpha"`).
     pub fn parse(raw: &str) -> Option<Self> {
-        match raw.trim().to_ascii_lowercase().as_str() {
-            "stable" => Some(Self::Stable),
-            "preview" => Some(Self::Preview),
-            "alpha" => Some(Self::Alpha),
-            _ => None,
+        let trimmed = raw.trim();
+        if trimmed.eq_ignore_ascii_case("stable") {
+            Some(Self::Stable)
+        } else if trimmed.eq_ignore_ascii_case("preview") {
+            Some(Self::Preview)
+        } else if trimmed.eq_ignore_ascii_case("alpha") {
+            Some(Self::Alpha)
+        } else {
+            None
         }
     }
 
@@ -77,8 +81,11 @@ impl UpdateFeed {
         if is_alpha_label(current_version) {
             return Self::Alpha;
         }
-        let lower = current_version.to_ascii_lowercase();
-        if lower.contains("-dev-") || lower.contains("-dev.") {
+        if current_version
+            .as_bytes()
+            .windows(5)
+            .any(|w| w.eq_ignore_ascii_case(b"-dev-") || w.eq_ignore_ascii_case(b"-dev."))
+        {
             Self::Preview
         } else {
             Self::Stable
