@@ -266,13 +266,20 @@ mod tests {
         assert_eq!(mission["plan"][1]["assignmentState"], "unrecorded");
         assert!(mission["plan"][1]["texts"].get("assignment").is_none());
         assert_eq!(mission["plan"][2]["assignmentState"], "upcoming");
-        assert_eq!(resolve_body(&doc, "task", "assignment", Some("c"), None), Some(("Live prompt".into(), false)));
+        assert_eq!(
+            resolve_body(&doc, "task", "assignment", Some(&task_key("a")), None),
+            Some(("Initial prompt".into(), false))
+        );
+        assert_eq!(
+            resolve_body(&doc, "task", "assignment", Some(&task_key("c")), None),
+            Some(("Live prompt".into(), false))
+        );
         assert_eq!(resolve_body(&doc, "report", "brief", None, Some("att_1")), Some(("Initial brief".into(), false)));
         assert_eq!(
             resolve_body(&doc, "report", "assignment", None, Some("att_1")),
             Some(("Initial prompt".into(), false))
         );
-        assert_eq!(resolve_body(&doc, "task", "assignment", Some("b"), None), None);
+        assert_eq!(resolve_body(&doc, "task", "assignment", Some(&task_key("b")), None), None);
         assert_eq!(resolve_body(&doc, "report", "assignment", None, Some("att_2")), None);
     }
 }
