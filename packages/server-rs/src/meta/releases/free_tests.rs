@@ -550,6 +550,53 @@ async fn atom_window_missing_installed_tag_probes_by_tag_then_semver() {
 }
 
 #[tokio::test]
+async fn stable_free_gates_preview_by_atom_timestamp() {
+    let client = Client::builder().no_proxy().build().unwrap();
+    let undated_page = json!([{
+        "tag_name": "v2.1.2",
+        "draft": false,
+        "prerelease": false,
+        "published_at": null,
+        "assets": [{"name": "latest-rune.json"}]
+    }]);
+    for (installed, updated, expect_offer, expect_api) in [
+        ("2.1.2-dev-20261230-114307-6c49e3dc", "2026-12-26T14:01:25Z", false, false),
+        ("2.1.2-dev-20261225-000000-6c49e3dc", "2026-12-26T14:01:25Z", true, false),
+        ("2.1.2-dev-20261225-000000-6c49e3dc", "not-a-timestamp", false, true),
+    ] {
+        let atom = format!(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?><feed xmlns=\"http://www.w3.org/2005/Atom\">\
+             <entry><updated>{updated}</updated>\
+             <link rel=\"alternate\" href=\"https://github.com/NeuralNomadsAI/CodeNomad/releases/tag/v2.1.2\"/></entry></feed>"
+        );
+        let page = undated_page.clone();
+        let latest_item = undated_page[0].clone();
+        let routes = Router::new()
+            .route(
+                "/NeuralNomadsAI/CodeNomad/releases/latest",
+                get(|| async { redirect("/NeuralNomadsAI/CodeNomad/releases/tag/v2.1.2") }),
+            )
+            .route("/NeuralNomadsAI/CodeNomad/releases/tag/v2.1.2", get(|| async { "" }))
+            .route(
+                "/NeuralNomadsAI/CodeNomad/releases/download/v2.1.2/latest-rune.json",
+                get(|| async { Json(json!({})) }),
+            )
+            .route("/NeuralNomadsAI/CodeNomad/releases.atom", get(move || async move { atom.clone() }))
+            .route(
+                "/repos/NeuralNomadsAI/CodeNomad/releases/latest",
+                get(move || async move { Json(latest_item.clone()) }),
+            )
+            .route("/repos/NeuralNomadsAI/CodeNomad/releases", get(move || async move { Json(page.clone()) }));
+        let (routes, hits) = counting(routes);
+        let (base, server) = serve(routes).await;
+        let (offer, _) = latest_stable_only(&client, base, "NeuralNomadsAI/CodeNomad", installed).await.unwrap();
+        server.abort();
+        assert_eq!(offer.is_some(), expect_offer, "{installed} / {updated}");
+        assert_eq!(hits.load(Ordering::Relaxed) > 0, expect_api, "{installed} / {updated}");
+    }
+}
+
+#[tokio::test]
 async fn withdrawn_preview_is_offered_only_a_later_stable() {
     let client = Client::builder().no_proxy().build().unwrap();
     for (published, offered) in [("2026-12-22T23:11:03Z", false), ("2026-12-24T10:00:00Z", true)] {

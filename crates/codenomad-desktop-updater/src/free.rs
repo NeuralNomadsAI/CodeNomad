@@ -10,13 +10,14 @@ use url::Url;
 
 use super::{
     GithubRelease, RUNE_MANIFEST_FILENAME, UpdateError, UpdateFeed,
-    free_atom::{atom_release, fetch_atom},
+    free_atom::{atom_release, fetch_atom, valid_updated},
     github::{
         DiscoveredRelease, ReleaseAssetFilter, discovered_release, fetch_installed_by_tag,
         finish_discovery,
     },
     manifest::{
-        ReleaseCandidate, android_apk_names, ios_ipa_name, is_alpha_label, validate_update_url,
+        ReleaseCandidate, android_apk_names, ios_ipa_name, is_alpha_label, preview_commit_time,
+        validate_update_url,
     },
 };
 
@@ -98,6 +99,7 @@ pub(crate) async fn discover(
                 api_base,
                 owner,
                 repo,
+                current_version,
                 current_semver,
                 allow_loopback_http,
                 filter,
@@ -133,6 +135,7 @@ async fn discover_stable(
     api_base: &Url,
     owner: &str,
     repo: &str,
+    current_version: &str,
     current_semver: &Version,
     allow_loopback_http: bool,
     filter: ReleaseAssetFilter,
@@ -171,6 +174,24 @@ async fn discover_stable(
     if !next_semver.cmp_precedence(current_semver).is_gt() {
         // Strictly-newer gate: the installed build is current, so no offer and no API walk.
         return FreeDiscovery::UpToDate;
+    }
+    if let Some(built_at) = preview_commit_time(current_version) {
+        let Some(atom_url) = free_url(free_origin, &[owner, repo, "releases.atom"]) else {
+            return FreeDiscovery::Miss;
+        };
+        let Some(entries) = fetch_atom(free_client, atom_url).await else {
+            return FreeDiscovery::Miss;
+        };
+        let Some(published_at) = entries
+            .iter()
+            .find(|entry| entry.tag == tag)
+            .and_then(valid_updated)
+        else {
+            return FreeDiscovery::Miss;
+        };
+        if published_at < built_at.as_str() {
+            return FreeDiscovery::UpToDate;
+        }
     }
 
     let download = |filename: &str| {

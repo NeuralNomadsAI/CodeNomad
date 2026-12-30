@@ -134,9 +134,21 @@ pub(super) async fn latest_stable_only(
         && is_rune_stable_tag(&tag)
         && free.asset_exists(repo, &tag, "latest-rune.json").await
     {
-        let release =
+        let mut release =
             json!({"tag_name": tag, "draft": false, "prerelease": false, "assets": [{"name": "latest-rune.json"}]});
-        return Ok((stable_rune_offer(&release, repo, installed), stable_release(&release, repo)));
+        let dated = if preview_commit_time(installed).is_some() {
+            if let Some(updated) = free.stable_tag_updated(repo, &tag).await {
+                release["published_at"] = json!(updated);
+                true
+            } else {
+                false
+            }
+        } else {
+            true
+        };
+        if dated {
+            return Ok((stable_rune_offer(&release, repo, installed), stable_release(&release, repo)));
+        }
     }
     let mut stable = None;
     if let Ok(Some(release)) = latest_stable_endpoint_release(client, base.clone(), repo).await {
@@ -206,6 +218,12 @@ fn stable_rune_offer(release: &Value, repo: &str, installed: &str) -> Option<Val
     let newest = version(newest_tag);
     if current.is_empty() || newest == current || !compare_versions(newest, installed).is_gt() {
         return None;
+    }
+    if let Some(built) = preview_commit_time(installed) {
+        let published = timestamp(release);
+        if published == 0 || published < built.as_millisecond() {
+            return None;
+        }
     }
     Some(build_offer(release, repo, newest, newest_tag))
 }
@@ -374,10 +392,15 @@ pub(super) async fn latest(
             && is_rune_stable_tag(&stable_tag)
             && free.asset_exists(repo, &stable_tag, "latest-rune.json").await
         {
-            let release = json!({
+            let mut release = json!({
                 "tag_name": stable_tag, "draft": false, "prerelease": false,
                 "assets": [{"name": "latest-rune.json"}]
             });
+            if preview_commit_time(installed).is_some()
+                && let Some(updated) = free::atom_tag_updated(&entries, &stable_tag)
+            {
+                release["published_at"] = json!(updated);
+            }
             free_walk.stable = stable_release(&release, repo);
             free_walk.stable_rune = stable_rune_offer(&release, repo, installed);
         }

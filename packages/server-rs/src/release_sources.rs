@@ -151,6 +151,22 @@ impl FreeSources {
         }
         parse_atom(&body)
     }
+
+    /// Valid `<updated>` timestamp of `tag` from `releases.atom`, or `None` on any miss.
+    pub(crate) async fn stable_tag_updated(&self, repo_path: &str, tag: &str) -> Option<String> {
+        let entries = self.atom_feed(repo_path).await?;
+        atom_tag_updated(&entries, tag).map(str::to_owned)
+    }
+}
+
+/// Valid `<updated>` timestamp of `tag` in parsed `releases.atom` entries.
+pub(crate) fn atom_tag_updated<'a>(entries: &'a [AtomEntry], tag: &str) -> Option<&'a str> {
+    entries
+        .iter()
+        .find(|entry| entry.tag == tag)
+        .and_then(|entry| entry.updated.as_deref())
+        .map(str::trim)
+        .filter(|raw| raw.parse::<jiff::Timestamp>().is_ok())
 }
 
 /// Hand-rolled, fail-closed parser: None when the bytes are not a feed; Some(entries)

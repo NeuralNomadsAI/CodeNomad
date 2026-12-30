@@ -226,6 +226,80 @@ fn stable_free_redirect_path_discovers_candidate_with_zero_api_requests() {
 }
 
 #[test]
+fn stable_free_redirect_gates_preview_by_atom_timestamp() {
+    run_async(async {
+        let base_routes = |updated: &str| {
+            BTreeMap::from([
+                (
+                    "/NeuralNomadsAI/CodeNomad/releases/latest".to_string(),
+                    FreeRoute::redirect("/NeuralNomadsAI/CodeNomad/releases/tag/v2.1.2"),
+                ),
+                (
+                    "/NeuralNomadsAI/CodeNomad/releases/tag/v2.1.2".to_string(),
+                    FreeRoute::ok(b""),
+                ),
+                (
+                    "/NeuralNomadsAI/CodeNomad/releases/download/v2.1.2/latest-rune.json"
+                        .to_string(),
+                    FreeRoute::ok(b"{}"),
+                ),
+                (
+                    "/NeuralNomadsAI/CodeNomad/releases.atom".to_string(),
+                    FreeRoute::ok(atom_feed(&[("v2.1.2", updated)])),
+                ),
+            ])
+        };
+
+        let (base, hits) = start_free_server(base_routes("2026-12-26T14:01:25Z")).await;
+        let older = github::fetch_release_candidate_with_policy(
+            &base,
+            "NeuralNomadsAI/CodeNomad",
+            "2.1.2-dev-20261230-114307-6c49e3dc",
+            UpdateFeed::Stable,
+            true,
+            github::ReleaseAssetFilter::Any,
+        )
+        .await
+        .expect("older stable check succeeds");
+        assert!(older.is_none());
+        let newer = github::fetch_release_candidate_with_policy(
+            &base,
+            "NeuralNomadsAI/CodeNomad",
+            "2.1.2-dev-20261225-000000-6c49e3dc",
+            UpdateFeed::Stable,
+            true,
+            github::ReleaseAssetFilter::Any,
+        )
+        .await
+        .expect("newer stable check succeeds")
+        .expect("newer stable offered");
+        assert_eq!(newer.candidate.version, "2.1.2");
+        assert_eq!(hits.load(Ordering::SeqCst), 0);
+
+        let mut undated_routes = base_routes("not-a-timestamp");
+        undated_routes.insert(
+            "/repos/NeuralNomadsAI/CodeNomad/releases?per_page=100&page=1".to_string(),
+            FreeRoute::ok(
+                br#"[{"tag_name":"v2.1.2","draft":false,"prerelease":false,"published_at":null,"assets":[{"name":"latest-rune.json"}]}]"#,
+            ),
+        );
+        let (base, hits) = start_free_server(undated_routes).await;
+        let undated = github::fetch_release_candidate_with_policy(
+            &base,
+            "NeuralNomadsAI/CodeNomad",
+            "2.1.2-dev-20261225-000000-6c49e3dc",
+            UpdateFeed::Stable,
+            true,
+            github::ReleaseAssetFilter::Any,
+        )
+        .await
+        .expect("undated stable check succeeds");
+        assert!(undated.is_none());
+        assert!(hits.load(Ordering::SeqCst) >= 1);
+    });
+}
+
+#[test]
 fn stable_free_redirect_to_unexpected_host_falls_back_to_api() {
     run_async(async {
         let routes = BTreeMap::from([

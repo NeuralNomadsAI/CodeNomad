@@ -38,6 +38,15 @@ pub(crate) async fn fetch_atom(client: &reqwest::Client, url: Url) -> Option<Vec
     parse_atom(&body)
 }
 
+/// Valid UTC `<updated>` timestamp for a parsed `releases.atom` entry.
+pub(crate) fn valid_updated(entry: &AtomEntry) -> Option<&str> {
+    entry
+        .updated
+        .as_deref()
+        .map(str::trim)
+        .filter(|v| is_valid_utc_timestamp(v))
+}
+
 /// Hand-rolled, fail-closed parser: None when the bytes are not a feed; Some(entries)
 /// (possibly empty) otherwise, ordered newest-first by valid UTC `<updated>` timestamp
 /// (GitHub's `releases.atom` is not guaranteed to be sorted by publication time), with
@@ -60,13 +69,6 @@ fn parse_atom(bytes: &[u8]) -> Option<Vec<AtomEntry>> {
             tag,
             updated: element_text(block, "updated"),
         });
-    }
-    fn valid_updated(entry: &AtomEntry) -> Option<&str> {
-        entry
-            .updated
-            .as_deref()
-            .map(str::trim)
-            .filter(|v| is_valid_utc_timestamp(v))
     }
     entries.sort_by(|a, b| valid_updated(b).cmp(&valid_updated(a)));
     Some(entries)
