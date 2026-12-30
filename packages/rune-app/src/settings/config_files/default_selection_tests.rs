@@ -83,7 +83,7 @@ fn editor_remembers_confirmed_home_selection_only() {
     prefs.fixture_state(serde_json::json!({}));
     let files = pair(Some(true), Some(true));
     let mut editor = Editor {
-        files: Some(files.clone()),
+        files: Some(pair(Some(true), Some(true))),
         active: Some(1),
         original: Some("{}\n".into()),
         draft: TextEdit::new("{}\n"),
@@ -123,7 +123,7 @@ fn editor_remembers_confirmed_home_selection_only() {
     );
 
     // Remote server selections ignore and never mutate the home server's remembered choice.
-    editor.files = Some(files.clone());
+    editor.files = Some(pair(Some(true), Some(true)));
     editor.active = Some(1);
     editor.draft = TextEdit::new("{}\n");
     assert!(editor.server.select(Target::Remote("srv-1".into())));
