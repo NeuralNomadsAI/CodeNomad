@@ -235,7 +235,7 @@ fn valid_integration_id(value: &str) -> bool {
 
 pub(crate) fn valid_server_name(name: &str) -> bool {
     !name.is_empty()
-        && name.encode_utf16().count() <= 256
+        && crate::within_utf16_units(name, 256)
         && !name.contains('\\')
         && !name.chars().any(char::is_control)
         && !name

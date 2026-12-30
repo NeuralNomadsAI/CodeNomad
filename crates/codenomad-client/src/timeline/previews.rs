@@ -49,9 +49,9 @@ impl Backend {
         if entries.len() > ids.len()
             || entries.iter().any(|entry| {
                 !expected.remove(entry.id.as_str())
-                    || [&entry.text, &entry.tools].iter().any(|text| {
-                        text.len() > MAX_UNITS && text.encode_utf16().count() > MAX_UNITS
-                    })
+                    || [&entry.text, &entry.tools]
+                        .iter()
+                        .any(|text| !crate::within_utf16_units(text, MAX_UNITS))
             })
         {
             return Err("invalid outline excerpts".into());
