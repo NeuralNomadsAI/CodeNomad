@@ -76,13 +76,70 @@ fn parts_statement(conn: &Connection, split: bool) -> Result<Option<Statement<'_
     conn.prepare(&parts_sql()).map(Some).map_err(|_| ReadError::Fallback("search_parts_prepare"))
 }
 
+const RANKED_BATCH_SLICE: std::time::Duration = std::time::Duration::from_millis(500);
+
 pub(crate) struct RankedTarget {
     pub(crate) directory: String,
     pub(crate) project: String,
     pub(crate) token: Option<String>,
 }
 
-/// Answers a ranked search across multiple verified locations in one SQLite snapshot with shared terms.
+struct RankedBatchParams {
+    query: String,
+    technical: bool,
+    since: Option<String>,
+    until: Option<String>,
+    limit: usize,
+}
+
+struct SliceOutcome {
+    outputs: Vec<Value>,
+    consumed: usize,
+    stopped: bool,
+}
+
+/// Runs ranked searches sequentially within one SQLite snapshot until all targets finish,
+/// a non-`ranked` status stops the request, cancellation fires, or `max_slice` elapses after
+/// completing at least one target.
+fn read_ranked_slice(
+    conn: &Connection,
+    split: bool,
+    params: &RankedBatchParams,
+    targets: &[RankedTarget],
+    built_terms: &Option<Option<ranking::Terms>>,
+    max_slice: std::time::Duration,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<SliceOutcome, ReadError> {
+    let slice_started = std::time::Instant::now();
+    let mut outputs = Vec::with_capacity(targets.len());
+    for (idx, target) in targets.iter().enumerate() {
+        if cancelled() {
+            return Err(ReadError::Cancelled);
+        }
+        if idx > 0 && slice_started.elapsed() >= max_slice {
+            return Ok(SliceOutcome { outputs, consumed: idx, stopped: false });
+        }
+        let scope = Scope { directory: target.directory.clone(), project: target.project.clone(), session: None };
+        let request = ranked::Request {
+            query: params.query.clone(),
+            technical: params.technical,
+            since: params.since.clone(),
+            until: params.until.clone(),
+            limit: params.limit,
+            token: target.token.clone(),
+        };
+        let output = ranked::read_with_terms(conn, split, &scope, &request, built_terms, cancelled)?;
+        let stop = output["status"] != "ranked";
+        outputs.push(output);
+        if stop {
+            return Ok(SliceOutcome { outputs, consumed: idx + 1, stopped: true });
+        }
+    }
+    Ok(SliceOutcome { outputs, consumed: targets.len(), stopped: true })
+}
+
+/// Answers a ranked search across multiple verified locations with shared compiled terms,
+/// yielding the shared reader slot between bounded slices (`RANKED_BATCH_SLICE`).
 /// Stops after the first non-`ranked` result (such as `restart_required`).
 pub(crate) async fn answer_ranked_batch(
     app: &crate::App,
@@ -94,40 +151,58 @@ pub(crate) async fn answer_ranked_batch(
     if targets.is_empty() {
         return Some(Vec::new());
     }
-    let database = super::proven(app, endpoint, "rankedSearch", deadline).await?;
     let text = |key: &str| input[key].as_str().map(str::to_owned);
-    let query = text("query")?;
-    let technical = input["includeTechnical"].as_bool()?;
-    let since = text("since");
-    let until = text("until");
-    let limit = usize::try_from(input["limit"].as_u64()?).ok()?;
-    let result = super::read_proven(app, endpoint, database, "rankedSearch", move |conn, split, cancelled| {
-        let built_terms = ranking::Terms::new(&query, technical);
-        let mut outputs = Vec::with_capacity(targets.len());
-        for target in targets {
-            let scope = Scope { directory: target.directory, project: target.project, session: None };
-            let request = ranked::Request {
-                query: query.clone(),
-                technical,
-                since: since.clone(),
-                until: until.clone(),
-                limit,
-                token: target.token,
-            };
-            let output = ranked::read_with_terms(conn, split, &scope, &request, &built_terms, cancelled)?;
-            let stop = output["status"] != "ranked";
-            outputs.push(output);
-            if stop {
-                break;
-            }
+    let params = Arc::new(RankedBatchParams {
+        query: text("query")?,
+        technical: input["includeTechnical"].as_bool()?,
+        since: text("since"),
+        until: text("until"),
+        limit: usize::try_from(input["limit"].as_u64()?).ok()?,
+    });
+    let targets = Arc::new(targets);
+    let mut first_db = Some(super::proven(app, endpoint, "rankedSearch", deadline).await?);
+    let built_terms = Arc::new(ranking::Terms::new(&params.query, params.technical));
+    let mut all_outputs = Vec::with_capacity(targets.len());
+    let mut offset = 0;
+    while offset < targets.len() {
+        if Instant::now() >= deadline {
+            return None;
         }
-        Ok(Value::Array(outputs))
-    })
-    .await?;
-    match result {
-        Value::Array(items) => Some(items),
-        _ => None,
+        let database = match first_db.take() {
+            Some(db) => db,
+            None => super::proven(app, endpoint, "rankedSearch", deadline).await?,
+        };
+        let params_ref = Arc::clone(&params);
+        let targets_ref = Arc::clone(&targets);
+        let terms_ref = Arc::clone(&built_terms);
+        let result = super::read_proven(app, endpoint, database, "rankedSearch", move |conn, split, cancelled| {
+            let slice = read_ranked_slice(
+                conn,
+                split,
+                &params_ref,
+                &targets_ref[offset..],
+                &terms_ref,
+                RANKED_BATCH_SLICE,
+                cancelled,
+            )?;
+            Ok(serde_json::json!({
+                "outputs": slice.outputs,
+                "consumed": slice.consumed,
+                "stopped": slice.stopped,
+            }))
+        })
+        .await?;
+        let Value::Object(mut map) = result else { return None };
+        let Some(Value::Array(mut items)) = map.remove("outputs") else { return None };
+        let consumed = map.get("consumed").and_then(Value::as_u64).and_then(|n| usize::try_from(n).ok())?;
+        let stopped = map.get("stopped").and_then(Value::as_bool)?;
+        all_outputs.append(&mut items);
+        offset += consumed;
+        if stopped || consumed == 0 {
+            break;
+        }
     }
+    Some(all_outputs)
 }
 
 /// Answers `method` for the location `directory`, once this daemon's database is proven.

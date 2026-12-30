@@ -110,40 +110,36 @@ pub(super) async fn run(scope: &Scope<'_>, mut input: Value, token: Option<&str>
     let mut seen = HashSet::new();
     let mut initial_contrib_fences: std::collections::HashMap<String, Vec<Arc<AtomicBool>>> =
         std::collections::HashMap::new();
-    enum Prepared {
-        Ready { index: usize, owned: Owned, request: Value, project: String },
-        Denied(Error),
-        Blocked,
+    struct ReadyLocation {
+        index: usize,
+        owned: Owned,
+        project: String,
+        token: Option<String>,
     }
     async fn prepare_location(
         scope: &Scope<'_>,
-        input: &Value,
         selected_fences: &[Arc<AtomicBool>],
         index: usize,
         directory: &str,
         page_token: Option<String>,
-    ) -> Prepared {
-        let mut request = input.clone();
-        if let Some(page) = page_token {
-            request["cursor"] = json!(page);
-        }
+    ) -> Prepared<ReadyLocation, Result<Response, Error>> {
         if selected_fences.iter().any(|f| !f.load(Relaxed)) {
-            return Prepared::Blocked;
+            return Prepared::Fail(Ok(blocked()));
         }
         let owned = scope.own(directory).await;
         if !scope.current() {
-            return Prepared::Blocked;
+            return Prepared::Fail(Ok(blocked()));
         }
-        let Some(owned) = owned else { return Prepared::Denied(location_denied()) };
+        let Some(owned) = owned else { return Prepared::Fail(Err(location_denied())) };
         let location = match scope.verify_native_location(&owned).await {
             Ok(location) => location,
-            Err(Some(err)) => return Prepared::Denied(err),
-            Err(None) => return Prepared::Blocked,
+            Err(Some(err)) => return Prepared::Fail(Err(err)),
+            Err(None) => return Prepared::Fail(Ok(blocked())),
         };
         let Some(project) = scope.project(&owned.directory, None, location).await else {
-            return Prepared::Blocked;
+            return Prepared::Fail(Ok(blocked()));
         };
-        Prepared::Ready { index, owned, request, project }
+        Prepared::Ready(ReadyLocation { index, owned, project, token: page_token })
     }
     let active: Vec<(usize, &str, Option<String>)> = selected
         .iter()
@@ -159,37 +155,19 @@ pub(super) async fn run(scope: &Scope<'_>, mut input: Value, token: Option<&str>
         .collect();
     let prepare_futs: Vec<_> = active
         .into_iter()
-        .map(|(index, directory, page_token)| {
-            prepare_location(scope, &input, &selected_fences, index, directory, page_token)
-        })
+        .map(|(index, directory, page_token)| prepare_location(scope, &selected_fences, index, directory, page_token))
         .collect();
-    let prepared: Vec<Prepared> = stream::iter(prepare_futs).buffered(8).collect().await;
-    let mut ready = Vec::with_capacity(prepared.len());
-    let mut trailing_failure: Option<Result<Response, Error>> = None;
-    for item in prepared {
-        match item {
-            Prepared::Ready { index, owned, request, project } => {
-                ready.push((index, owned, request, project));
-            }
-            Prepared::Denied(err) => {
-                trailing_failure = Some(Err(err));
-                break;
-            }
-            Prepared::Blocked => {
-                trailing_failure = Some(Ok(blocked()));
-                break;
-            }
-        }
-    }
+    let prepared = stream::iter(prepare_futs).buffered(8).collect().await;
+    let (ready, trailing_failure) = split_prepared(prepared);
     let outputs = if ready.is_empty() {
         Vec::new()
     } else {
         let targets = ready
             .iter()
-            .map(|(_, owned, request, project)| history::RankedTarget {
-                directory: owned.directory.clone(),
-                project: project.clone(),
-                token: request["cursor"].as_str().map(str::to_owned),
+            .map(|item| history::RankedTarget {
+                directory: item.owned.directory.clone(),
+                project: item.project.clone(),
+                token: item.token.clone(),
             })
             .collect();
         let Some(outputs) =
@@ -206,12 +184,13 @@ pub(super) async fn run(scope: &Scope<'_>, mut input: Value, token: Option<&str>
         if output["status"] == "ranked" { scope.owned_current(owned).await } else { true }
     }
     let owned_futs: Vec<_> =
-        ready.iter().zip(outputs.iter()).map(|((_, owned, _, _), output)| check_owned(scope, owned, output)).collect();
+        ready.iter().zip(outputs.iter()).map(|(item, output)| check_owned(scope, &item.owned, output)).collect();
     let still_owned: Vec<bool> = stream::iter(owned_futs).buffered(8).collect().await;
     if selected_fences.iter().any(|f| !f.load(Relaxed)) || !scope.current() {
         return Ok(blocked());
     }
-    for (((index, _, _, _), output), is_owned) in ready.into_iter().zip(outputs).zip(still_owned) {
+    for ((item, output), is_owned) in ready.into_iter().zip(outputs).zip(still_owned) {
+        let index = item.index;
         if !contracts::valid(contracts::get("ranked", true), &output) {
             return Ok(blocked());
         }
@@ -394,9 +373,46 @@ fn record_initial_contrib_fences(
     }
 }
 
+enum Prepared<T, F> {
+    Ready(T),
+    Fail(F),
+}
+
+fn split_prepared<T, F>(prepared: Vec<Prepared<T, F>>) -> (Vec<T>, Option<F>) {
+    let mut ready = Vec::with_capacity(prepared.len());
+    for item in prepared {
+        match item {
+            Prepared::Ready(value) => ready.push(value),
+            Prepared::Fail(failure) => return (ready, Some(failure)),
+        }
+    }
+    (ready, None)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn split_prepared_keeps_prior_ready_locations_before_first_failure() {
+        let (ready, failure) = split_prepared(vec![
+            Prepared::Ready(0),
+            Prepared::Ready(1),
+            Prepared::Fail("denied"),
+            Prepared::Ready(3),
+            Prepared::Fail("blocked"),
+        ]);
+        assert_eq!(ready, vec![0, 1]);
+        assert_eq!(failure, Some("denied"));
+
+        let (ready, failure) = split_prepared::<usize, &str>(vec![Prepared::Ready(0), Prepared::Ready(2)]);
+        assert_eq!(ready, vec![0, 2]);
+        assert_eq!(failure, None);
+
+        let (ready, failure) = split_prepared(vec![Prepared::Fail("first"), Prepared::Ready(1)]);
+        assert!(ready.is_empty());
+        assert_eq!(failure, Some("first"));
+    }
 
     #[test]
     fn initial_contrib_fences_scope_each_session_to_its_own_directory() {
