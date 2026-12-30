@@ -511,3 +511,157 @@ fn hub_location_state_reads_revision_and_health_atomically() {
     assert_eq!(rev3, 3);
     assert!(healthy3);
 }
+
+#[test]
+fn routed_instance_classification_matches_unrouted_across_unicode_and_control_events() {
+    let class_tag = |class: FrameClass| match class {
+        FrameClass::None => "none".to_owned(),
+        FrameClass::ReplayStatus { id, connected } => format!("replay:{id}:{connected}"),
+        FrameClass::ReplayStopped { id, error } => format!("replay-stop:{id}:{error}"),
+        FrameClass::WorkspaceStopped(id) => format!("ws-stop:{id}"),
+        FrameClass::WorkspaceLocationChanged(id) => format!("ws-loc:{id}"),
+        FrameClass::SessionMoved {
+            workspace,
+            session,
+            destination,
+            foreign_workspace,
+        } => format!("moved:{workspace}:{session}:{destination:?}:{foreign_workspace}"),
+        FrameClass::SessionDeleted { workspace, session } => {
+            format!("deleted:{workspace}:{session}")
+        }
+        FrameClass::HistoryChanged { workspace, session } => {
+            format!("history:{workspace}:{session}")
+        }
+    };
+
+    let hub = Hub::default();
+    let watch = crate::provider_usage::Watch::default();
+    let ingress = crate::provider_usage::Ingress::new(
+        watch.clone(),
+        Arc::new(|| {}),
+        "ws_a".into(),
+        "ses_a".into(),
+    );
+    let inbox = crate::inbox::InboxWire::default();
+    let sub = Subscriber::with_signals(
+        1,
+        None,
+        None,
+        SubscriberSignals {
+            conversation: Some(("ws_a".into(), "ses_a".into())),
+            inbox: Some(inbox),
+            ..SubscriberSignals::default()
+        },
+    );
+
+    // Streaming/tool payloads containing unicode escapes and decoy control strings must be
+    // ignored cleanly by every routed hook without touching undo, inbox, or quota state.
+    for decoy in [
+        r#"{"type":"instance.event","instanceId":"ws_a","event":{"type":"session.text.delta","data":{"sessionID":"ses_a","delta":"\u001b[31msession.revert.staged\u001b[0m"}}}"#,
+        r#"{"type":"instance.event","instanceId":"ws_a","event":{"type":"session.tool.completed","data":{"sessionID":"ses_a","text":"done \u2014 ok"}}}"#,
+    ] {
+        let route = route_instance_event("message", decoy);
+        assert!(route.is_some());
+        assert_eq!(
+            class_tag(classify_frame_routed("message", decoy, route.as_ref())),
+            "none"
+        );
+        hub.note_undo_event_routed(decoy, route.as_ref());
+        assert_eq!(hub.undo_boundary("ws_a", "ses_a"), None);
+        assert_eq!(
+            sub.note_inbox_frame_routed("message", decoy, route.as_ref()),
+            0
+        );
+        let routed_tuple = route.as_ref().map(|r| {
+            (
+                r.workspace.as_deref(),
+                r.native_kind.as_deref(),
+                r.session.as_deref(),
+            )
+        });
+        assert!(!ingress.frame_quiet_routed(decoy, routed_tuple));
+    }
+
+    // Strict parity between routed and unrouted classification across control events and oversized IDs.
+    let long_id = "x".repeat(257);
+    for frame in [
+        serde_json::json!({"type":"instance.event","instanceId":"ws_a","event":{"type":"worktree.updated","data":{}}}).to_string(),
+        serde_json::json!({"type":"instance.event","instanceId":"ws_a","event":{"type":"session.deleted","data":{"sessionID":"ses_a"}}}).to_string(),
+        serde_json::json!({"type":"instance.event","instanceId":"ws_a","event":{"type":"session.moved","data":{"sessionID":"ses_a","location":{"directory":"/repo/new"}}}}).to_string(),
+        serde_json::json!({"type":"instance.event","instanceId":"ws_a","event":{"type":"session.revert.staged","data":{"sessionID":"ses_a","revert":{"messageID":"msg_1"}}}}).to_string(),
+        serde_json::json!({"type":"instance.event","instanceId":"ws_a","event":{"type":"rpc.codenomad.session-pruning.pruned","data":{"sessionID":"ses_a"}}}).to_string(),
+        serde_json::json!({"type":"instance.event","instanceId":"ws_a","event":{"type":"session.inbox.delivered","data":{"sessionID":"ses_a"}}}).to_string(),
+        serde_json::json!({"type":"instance.event","instanceId":long_id,"event":{"type":"session.deleted","data":{"sessionID":"ses_a"}}}).to_string(),
+        serde_json::json!({"type":"instance.event","instanceId":"ws_a","event":{"type":"session.deleted","data":{"sessionID":long_id}}}).to_string(),
+    ] {
+        let route = route_instance_event("message", &frame);
+        assert_eq!(
+            class_tag(classify_frame_routed("message", &frame, route.as_ref())),
+            class_tag(classify_frame("message", &frame)),
+            "mismatch for {frame}"
+        );
+    }
+
+    // Routed inbox hook admits matching workspace events and rejects foreign workspace.
+    for (frame, expected_nonzero) in [
+        (
+            r#"{"type":"instance.event","instanceId":"ws_a","event":{"type":"server.connected","data":{}}}"#,
+            true,
+        ),
+        (
+            r#"{"type":"instance.event","instanceId":"ws_a","event":{"type":"session.inbox.delivered","data":{"sessionID":"ses_a"}}}"#,
+            true,
+        ),
+        (
+            r#"{"type":"instance.event","instanceId":"ws_b","event":{"type":"server.connected","data":{}}}"#,
+            false,
+        ),
+    ] {
+        let route = route_instance_event("message", frame);
+        let mark = sub.note_inbox_frame_routed("message", frame, route.as_ref());
+        assert_eq!(
+            mark > 0,
+            expected_nonzero,
+            "inbox hook mismatch for {frame}"
+        );
+    }
+
+    // Routed quota hook observes matching workspace/session updates and ignores foreign/delta frames.
+    assert!(watch.transport(true));
+    for (frame, expected) in [
+        (
+            r#"{"type":"instance.event","instanceId":"ws_a","event":{"type":"credential.updated","data":{}}}"#,
+            true,
+        ),
+        (
+            r#"{"type":"instance.event","instanceId":"ws_a","event":{"type":"session.model.selected","data":{"sessionID":"ses_a"}}}"#,
+            true,
+        ),
+        (
+            r#"{"type":"instance.event","instanceId":"ws_a","event":{"type":"session.model.selected","data":{"sessionID":"ses_other"}}}"#,
+            false,
+        ),
+        (
+            r#"{"type":"instance.event","instanceId":"ws_b","event":{"type":"credential.updated","data":{}}}"#,
+            false,
+        ),
+        (
+            r#"{"type":"instance.event","instanceId":"ws_a","event":{"type":"session.text.delta","data":{"sessionID":"ses_a","delta":"hi"}}}"#,
+            false,
+        ),
+    ] {
+        let route = route_instance_event("message", frame);
+        let routed_tuple = route.as_ref().map(|r| {
+            (
+                r.workspace.as_deref(),
+                r.native_kind.as_deref(),
+                r.session.as_deref(),
+            )
+        });
+        assert_eq!(
+            ingress.frame_quiet_routed(frame, routed_tuple),
+            expected,
+            "quota hook mismatch for {frame}"
+        );
+    }
+}

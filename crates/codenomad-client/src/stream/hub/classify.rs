@@ -1,9 +1,9 @@
 //! Frame routing and classification for the shared SSE hub.
 
-pub(super) struct InstanceEventRoute<'a> {
-    pub(super) workspace: Option<std::borrow::Cow<'a, str>>,
-    pub(super) native_kind: Option<std::borrow::Cow<'a, str>>,
-    pub(super) session: Option<std::borrow::Cow<'a, str>>,
+pub(in crate::stream) struct InstanceEventRoute<'a> {
+    pub(in crate::stream) workspace: Option<std::borrow::Cow<'a, str>>,
+    pub(in crate::stream) native_kind: Option<std::borrow::Cow<'a, str>>,
+    pub(in crate::stream) session: Option<std::borrow::Cow<'a, str>>,
     pub(super) is_streaming_delta: bool,
     pub(super) is_tool_delta: bool,
 }
@@ -106,6 +106,59 @@ pub(super) enum FrameClass {
         workspace: String,
         session: String,
     },
+}
+
+pub(super) fn classify_frame_routed(
+    kind: &str,
+    data: &str,
+    route: Option<&InstanceEventRoute<'_>>,
+) -> FrameClass {
+    let Some(route) = route else {
+        return classify_frame(kind, data);
+    };
+    let Some(native) = route.native_kind.as_deref() else {
+        return FrameClass::None;
+    };
+    if native == "session.moved" {
+        return classify_frame(kind, data);
+    }
+    let Some(workspace) = route
+        .workspace
+        .as_deref()
+        .filter(|id| crate::history::valid_id(id))
+    else {
+        return FrameClass::None;
+    };
+    if native == "worktree.updated" {
+        return FrameClass::WorkspaceLocationChanged(workspace.to_owned());
+    }
+    if native == "session.deleted" {
+        return match route
+            .session
+            .as_deref()
+            .filter(|id| crate::history::valid_id(id))
+        {
+            Some(session) => FrameClass::SessionDeleted {
+                workspace: workspace.to_owned(),
+                session: session.to_owned(),
+            },
+            None => FrameClass::None,
+        };
+    }
+    if super::super::sessions::is_history_mutation(native) {
+        return match route
+            .session
+            .as_deref()
+            .filter(|id| crate::history::valid_id(id))
+        {
+            Some(session) => FrameClass::HistoryChanged {
+                workspace: workspace.to_owned(),
+                session: session.to_owned(),
+            },
+            None => FrameClass::None,
+        };
+    }
+    FrameClass::None
 }
 
 pub(super) fn classify_frame(kind: &str, data: &str) -> FrameClass {

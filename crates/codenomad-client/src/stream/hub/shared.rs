@@ -2,7 +2,7 @@
 
 use super::{
     Hub,
-    classify::{FrameClass, classify_frame, route_instance_event},
+    classify::{FrameClass, classify_frame_routed, route_instance_event},
     subscriber::{Subscriber, SubscriberScope, TerminalScope},
 };
 use crate::{Receiver, Sender};
@@ -161,11 +161,7 @@ impl SharedStream {
     pub(in crate::stream) fn broadcast_frame(&self, hub: &Hub, kind: String, data: String) {
         let frame = Arc::new((kind, data));
         let route = route_instance_event(&frame.0, &frame.1);
-        let class = if route.as_ref().is_some_and(|route| route.is_streaming_delta) {
-            FrameClass::None
-        } else {
-            classify_frame(&frame.0, &frame.1)
-        };
+        let class = classify_frame_routed(&frame.0, &frame.1, route.as_ref());
         let notify_quota = frame.0.is_empty() || frame.0 == "message";
         let mut wakes = Vec::new();
         let mut callbacks = Vec::new();
@@ -176,7 +172,7 @@ impl SharedStream {
             }
             if notify_quota {
                 hub.note_window_change_routed(&frame.1, route.as_ref());
-                hub.note_undo_event(&frame.1);
+                hub.note_undo_event_routed(&frame.1, route.as_ref());
             }
             match &class {
                 FrameClass::ReplayStatus { id, connected } => {
@@ -260,7 +256,7 @@ impl SharedStream {
                 if session_deleted && let Some(hook) = sub.take_session_deleted_hook() {
                     callbacks.push(hook);
                 }
-                let mark = sub.note_inbox_frame(&frame.0, &frame.1);
+                let mark = sub.note_inbox_frame_routed(&frame.0, &frame.1, route.as_ref());
                 let kept = sub.try_push_frame(frame.clone(), terminal_scope_change, mark);
                 if !kept {
                     sub.signal_closed(&mut wakes, &mut callbacks);
@@ -269,7 +265,16 @@ impl SharedStream {
                 }
                 if notify_quota
                     && let Some(quota) = &sub.quota
-                    && quota.frame_quiet(&frame.1)
+                    && quota.frame_quiet_routed(
+                        &frame.1,
+                        route.as_ref().map(|r| {
+                            (
+                                r.workspace.as_deref(),
+                                r.native_kind.as_deref(),
+                                r.session.as_deref(),
+                            )
+                        }),
+                    )
                 {
                     wakes.push(quota.clone());
                 }
