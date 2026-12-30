@@ -310,15 +310,33 @@ fn takeover_normalizes_missing_or_unknown_template_and_allows_legacy_child_edits
     );
     let mut missing = doc("msn_missing", "idle", json!({}));
     missing.as_object_mut().unwrap().remove("template");
-    let empty = doc("msn_empty", "idle", json!({ "template": "" }));
+    let null_template = doc("msn_null", "idle", json!({ "template": null }));
+    let empty = doc(
+        "msn_empty",
+        "idle",
+        json!({
+            "template": "",
+            "profiles": {
+                "coordinator": { "agent": "coord" },
+                "roles": {
+                    "specialist": { "agent": "spec" },
+                    "removed_role": { "agent": "old" }
+                }
+            }
+        }),
+    );
 
     let mut store = Store::in_memory().unwrap();
     store
-        .take_over(&[removed, missing, empty], &Default::default(), 100)
+        .take_over(
+            &[removed, missing, null_template, empty],
+            &Default::default(),
+            100,
+        )
         .unwrap();
 
     let kept = store.mission("msn_removed").unwrap();
-    assert_eq!(kept.playbook, "custom");
+    assert_eq!(kept.playbook, "removed_playbook");
     assert_eq!(kept.profiles.coordinator.agent.as_deref(), Some("coord"));
     assert_eq!(
         kept.profiles
@@ -327,9 +345,53 @@ fn takeover_normalizes_missing_or_unknown_template_and_allows_legacy_child_edits
             .and_then(|e| e.agent.as_deref()),
         Some("spec")
     );
-    assert!(!kept.profiles.roles.contains_key("removed_role"));
+    assert_eq!(
+        kept.profiles
+            .roles
+            .get("removed_role")
+            .and_then(|e| e.agent.as_deref()),
+        Some("old")
+    );
+    let guide = instructions(&kept);
+    assert!(guide.contains("Session Mesh"), "{guide}");
+    assert!(guide.contains("specialist"), "{guide}");
+    let task = Step {
+        key: "k".into(),
+        title: "Work".into(),
+        blocked_by: vec![],
+        stage: None,
+        round: 1,
+        kind: StepKind::Task {
+            role: "removed_role".into(),
+            brief: "Do it".into(),
+        },
+    };
+    let prompt = crate::playbook::assignment(&kept, &task).unwrap();
+    assert!(prompt.contains("Session Mesh"), "{prompt}");
+    assert!(prompt.contains("as removed_role"), "{prompt}");
+    assert!(prompt.contains("Stay within scope."), "{prompt}");
+    assert_eq!(
+        role_execution(&kept, "removed_role").agent.as_deref(),
+        Some("old")
+    );
+
     assert_eq!(store.mission("msn_missing").unwrap().playbook, "custom");
-    assert_eq!(store.mission("msn_empty").unwrap().playbook, "custom");
+    assert_eq!(store.mission("msn_null").unwrap().playbook, "custom");
+    let normalized_empty = store.mission("msn_empty").unwrap();
+    assert_eq!(normalized_empty.playbook, "custom");
+    assert_eq!(
+        normalized_empty.profiles.coordinator.agent.as_deref(),
+        Some("coord")
+    );
+    assert_eq!(
+        normalized_empty
+            .profiles
+            .roles
+            .get("specialist")
+            .and_then(|e| e.agent.as_deref()),
+        Some("spec")
+    );
+    assert!(!normalized_empty.profiles.roles.contains_key("removed_role"));
 
     let parent = store
         .create(
@@ -400,6 +462,14 @@ fn takeover_normalizes_missing_or_unknown_template_and_allows_legacy_child_edits
     assert_eq!(renamed.playbook, "removed_playbook");
     assert_eq!(renamed.title, "Child renamed");
     assert_eq!(renamed.objective, "Updated objective");
+    assert_eq!(
+        renamed
+            .profiles
+            .roles
+            .get("removed_role")
+            .and_then(|e| e.agent.as_deref()),
+        Some("old")
+    );
 
     store
         .change_parts_with_defaults(
@@ -415,11 +485,44 @@ fn takeover_normalizes_missing_or_unknown_template_and_allows_legacy_child_edits
             13,
         )
         .unwrap();
+    let coord_updated = store.mission(&child.id).unwrap();
+    assert_eq!(coord_updated.playbook, "removed_playbook");
+    assert_eq!(
+        coord_updated.profiles.coordinator.agent.as_deref(),
+        Some("build")
+    );
+    assert_eq!(
+        coord_updated
+            .profiles
+            .roles
+            .get("removed_role")
+            .and_then(|e| e.agent.as_deref()),
+        Some("old")
+    );
+
+    store
+        .change_parts_with_defaults(
+            &parent.id,
+            vec![(
+                step.clone(),
+                Some(Edit::default()),
+                Some(json!({ "roles": { "specialist": { "agent": "spec" } } })),
+            )],
+            &[],
+            None,
+            &defaults,
+            14,
+        )
+        .unwrap();
     let normalized = store.mission(&child.id).unwrap();
     assert_eq!(normalized.playbook, "custom");
     assert_eq!(
-        normalized.profiles.coordinator.agent.as_deref(),
-        Some("build")
+        normalized
+            .profiles
+            .roles
+            .get("specialist")
+            .and_then(|e| e.agent.as_deref()),
+        Some("spec")
     );
     assert!(!normalized.profiles.roles.contains_key("removed_role"));
 
@@ -437,7 +540,7 @@ fn takeover_normalizes_missing_or_unknown_template_and_allows_legacy_child_edits
             &[],
             None,
             &defaults,
-            14,
+            15,
         )
         .unwrap_err();
     assert!(matches!(err, Error::Invalid(_)), "{err:?}");

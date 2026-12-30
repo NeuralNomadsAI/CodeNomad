@@ -2,8 +2,9 @@
 use axum::http::{Method, StatusCode as Status};
 use codenomad_missions::{
     Edit, Execution, Mission, NewMission, Owed, PauseReason, ProfileChoices, Profiles, Rule, StepEdit, Store, Trigger,
-    check, choices_from_partial_json, continue_text, document, known_playbook, listed, merge_partial_profiles,
-    resolve_profiles, session_id, validate_choices,
+    check, check_execution, choices_from_partial_json, continue_text, document, known_playbook, listed,
+    merge_partial_coordinator, merge_partial_profiles, partial_touches_roles, resolve_profiles, session_id,
+    validate_choices,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -388,53 +389,62 @@ impl Request<'_> {
                 Ok((current, choices, dedicated))
             })
             .await?;
-        let legacy_fallback = input.template.is_none() && !known_playbook(&current.playbook);
+        let unknown = input.template.is_none() && !known_playbook(&current.playbook);
+        let named_unknown = unknown && !current.playbook.trim().is_empty();
         let playbook = match &input.template {
             Some(template) => template.clone(),
-            None if legacy_fallback => "custom".to_owned(),
+            None if unknown => "custom".to_owned(),
             None => current.playbook.clone(),
         };
         let had_profile_choices = input.profile_choices.is_some();
-        let (next_profiles, next_choices, profiles_touched) = match (input.profile_choices, input.profiles) {
-            (Some(choices), _) => {
-                validate_choices(&playbook, &choices).map_err(refused)?;
-                let defaults = sync_profile::read_defaults(self.app);
-                let resolved = resolve_profiles(&playbook, &defaults, &choices);
-                if let Some(expected) = &input.expected_resolved_coordinator
-                    && *expected != resolved.coordinator
-                {
-                    return Err((
-                        Status::CONFLICT,
-                        axum::Json(json!({
-                            "error": "Mission defaults changed since the form opened",
-                            "code": "profiles-stale",
-                        })),
-                    ));
+        let (next_profiles, next_choices, profiles_touched, keep_unknown) =
+            match (input.profile_choices, input.profiles) {
+                (Some(choices), _) => {
+                    validate_choices(&playbook, &choices).map_err(refused)?;
+                    let defaults = sync_profile::read_defaults(self.app);
+                    let resolved = resolve_profiles(&playbook, &defaults, &choices);
+                    if let Some(expected) = &input.expected_resolved_coordinator
+                        && *expected != resolved.coordinator
+                    {
+                        return Err((
+                            Status::CONFLICT,
+                            axum::Json(json!({
+                                "error": "Mission defaults changed since the form opened",
+                                "code": "profiles-stale",
+                            })),
+                        ));
+                    }
+                    (Some(resolved), Some(Some(choices)), true, false)
                 }
-                (Some(resolved), Some(Some(choices)), true)
-            }
-            (None, Some(raw)) if input.partial_profiles => {
-                let (merged, merged_choices) =
-                    merge_partial_profiles(&playbook, &current.profiles, &raw, current_choices.as_ref())
-                        .map_err(refused)?;
-                (Some(merged), merged_choices.map(Some), true)
-            }
-            (None, Some(raw)) => {
-                let parsed = parse::<Profiles>(raw)?;
-                if input.preserve_unchanged_profiles
-                    && input.expected_coordinator.is_none()
-                    && (playbook == current.playbook || legacy_fallback)
-                    && parsed == current.profiles
-                {
-                    (None, None, false)
-                } else {
-                    (Some(parsed), Some(None), true)
+                (None, Some(raw)) if input.partial_profiles => {
+                    let keep = named_unknown && !partial_touches_roles(&raw);
+                    let (merged, merged_choices) = if keep {
+                        merge_partial_coordinator(&current.profiles, &raw, current_choices.as_ref())
+                    } else {
+                        merge_partial_profiles(&playbook, &current.profiles, &raw, current_choices.as_ref())
+                    }
+                    .map_err(refused)?;
+                    (Some(merged), merged_choices.map(Some), true, keep)
                 }
-            }
-            (None, None) => (None, None, false),
-        };
+                (None, Some(raw)) => {
+                    let parsed = parse::<Profiles>(raw)?;
+                    if input.preserve_unchanged_profiles
+                        && input.expected_coordinator.is_none()
+                        && (playbook == current.playbook || unknown)
+                        && parsed == current.profiles
+                    {
+                        (None, None, false, false)
+                    } else {
+                        let keep = named_unknown && parsed.roles == current.profiles.roles;
+                        (Some(parsed), Some(None), true, keep)
+                    }
+                }
+                (None, None) => (None, None, false, false),
+            };
         if input.template.is_some() || profiles_touched {
-            check(&playbook, next_profiles.as_ref().unwrap_or(&current.profiles)).map_err(refused)?;
+            let target = next_profiles.as_ref().unwrap_or(&current.profiles);
+            if keep_unknown { check_execution(&target.coordinator) } else { check(&playbook, target) }
+                .map_err(refused)?;
         }
         let live = if profiles_touched
             && dedicated
@@ -483,7 +493,9 @@ impl Request<'_> {
                 title: input.title,
                 objective: input.objective,
                 notes: input.notes,
-                playbook: input.template.or_else(|| (profiles_touched && legacy_fallback).then(|| "custom".to_owned())),
+                playbook: input
+                    .template
+                    .or_else(|| (profiles_touched && unknown && !keep_unknown).then(|| "custom".to_owned())),
                 profiles: next_profiles,
                 profile_choices: next_choices,
                 sync_coordinator,

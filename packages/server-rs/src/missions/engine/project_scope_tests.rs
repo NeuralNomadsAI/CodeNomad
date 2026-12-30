@@ -13,7 +13,7 @@ use axum::{
     routing::get,
 };
 use codenomad_missions::{
-    Execution, NewMission, Profiles, Rule, RuleKind, Status as MissionStatus, Store, Trigger, When,
+    Execution, NewMission, Profiles, Rule, RuleKind, Status as MissionStatus, Store, Trigger, When, session_id,
 };
 use serde_json::{Value, json};
 
@@ -476,6 +476,33 @@ async fn legacy_unknown_or_empty_playbook_allows_rename_and_calendar_edit_while_
         )
         .unwrap()
         .id;
+    let session = {
+        let mut store = env.record.lock().unwrap();
+        let pass = store.open_pass(&legacy_id, &manual(), 12).unwrap().unwrap().id;
+        let session = session_id(&pass);
+        store.give_session(&pass, &session).unwrap();
+        session
+    };
+    env.fake.sessions.lock().unwrap().insert(session.clone(), json!({ "id": session, "agent": "coord" }));
+
+    let choices_legacy_id = env
+        .record
+        .lock()
+        .unwrap()
+        .create(
+            &NewMission {
+                project: "shared_270".into(),
+                title: "Choices Legacy".into(),
+                objective: "Obj".into(),
+                playbook: "removed_playbook".into(),
+                profiles: legacy_profiles.clone(),
+                directory: clone_a.to_str().unwrap().to_owned(),
+                ..Default::default()
+            },
+            11,
+        )
+        .unwrap()
+        .id;
     let empty_id = env
         .record
         .lock()
@@ -522,22 +549,121 @@ async fn legacy_unknown_or_empty_playbook_allows_rename_and_calendar_edit_while_
     )
     .await
     .unwrap();
-    assert_eq!(env.record.lock().unwrap().mission(&legacy_id).unwrap().playbook, "removed_playbook");
+    let kept = env.record.lock().unwrap().mission(&legacy_id).unwrap();
+    assert_eq!(kept.playbook, "removed_playbook");
+    assert!(kept.profiles.roles.contains_key("removed_role"));
+
+    let (status, Json(body)) = env
+        .rpc(
+            &opened_a,
+            "update",
+            json!({
+                "missionID": legacy_id,
+                "profiles": unchanged_profiles,
+                "preserveUnchangedProfiles": true,
+                "expectedCoordinator": { "agent": "drifted" },
+            }),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!((status, body["code"].as_str()), (Status::CONFLICT, Some("session-selection-stale")), "{body}");
+
+    env.rpc(
+        &opened_a,
+        "update",
+        json!({
+            "missionID": legacy_id,
+            "profiles": unchanged_profiles,
+            "preserveUnchangedProfiles": true,
+            "expectedCoordinator": { "agent": "coord" },
+        }),
+    )
+    .await
+    .unwrap();
+    let kept = env.record.lock().unwrap().mission(&legacy_id).unwrap();
+    assert_eq!(kept.playbook, "removed_playbook");
+    assert!(kept.profiles.roles.contains_key("removed_role"));
+
+    let (status, Json(body)) = env
+        .rpc(
+            &opened_a,
+            "update",
+            json!({
+                "missionID": legacy_id,
+                "profiles": {
+                    "coordinator": { "agent": "plan" },
+                    "roles": { "removed_role": { "agent": "old" } },
+                },
+                "preserveUnchangedProfiles": true,
+                "expectedCoordinator": { "agent": "drifted" },
+            }),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!((status, body["code"].as_str()), (Status::CONFLICT, Some("session-selection-stale")), "{body}");
 
     let (status, Json(body)) =
         env.rpc(&opened_a, "update", json!({ "missionID": legacy_id, "parentID": other_clone_id })).await.unwrap_err();
     assert_eq!(status, Status::CONFLICT, "{body}");
     assert!(body["error"].as_str().unwrap_or_default().contains("parent"), "{body}");
 
-    for bad in ["nonexistent", ""] {
+    for bad in ["nonexistent", "", "removed_playbook"] {
         let (status, Json(body)) =
             env.rpc(&opened_a, "update", json!({ "missionID": legacy_id, "template": bad })).await.unwrap_err();
         assert_eq!(status, Status::BAD_REQUEST, "{bad}: {body}");
         assert!(body["error"].as_str().unwrap_or_default().contains("Playbook"), "{bad}: {body}");
     }
 
-    env.rpc(&opened_a, "update", json!({ "missionID": legacy_id, "profileChoices": {} })).await.unwrap();
-    assert_eq!(env.record.lock().unwrap().mission(&legacy_id).unwrap().playbook, "custom");
+    env.rpc(
+        &opened_a,
+        "update",
+        json!({
+            "missionID": legacy_id,
+            "profiles": { "coordinator": { "agent": "build" } },
+            "partialProfiles": true,
+        }),
+    )
+    .await
+    .unwrap();
+    let coord_updated = env.record.lock().unwrap().mission(&legacy_id).unwrap();
+    assert_eq!(coord_updated.playbook, "removed_playbook");
+    assert_eq!(coord_updated.profiles.coordinator.agent.as_deref(), Some("build"));
+    assert_eq!(coord_updated.profiles.roles.get("removed_role").and_then(|e| e.agent.as_deref()), Some("old"));
+
+    let (status, Json(body)) = env
+        .rpc(
+            &opened_a,
+            "update",
+            json!({
+                "missionID": legacy_id,
+                "profiles": { "roles": { "removed_role": { "agent": "x" } } },
+                "partialProfiles": true,
+            }),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(status, Status::BAD_REQUEST, "{body}");
+
+    env.rpc(
+        &opened_a,
+        "update",
+        json!({
+            "missionID": legacy_id,
+            "profiles": { "roles": { "specialist": { "agent": "spec" } } },
+            "partialProfiles": true,
+        }),
+    )
+    .await
+    .unwrap();
+    let migrated = env.record.lock().unwrap().mission(&legacy_id).unwrap();
+    assert_eq!(migrated.playbook, "custom");
+    assert_eq!(migrated.profiles.roles.get("specialist").and_then(|e| e.agent.as_deref()), Some("spec"));
+    assert!(!migrated.profiles.roles.contains_key("removed_role"));
+
+    env.rpc(&opened_a, "update", json!({ "missionID": choices_legacy_id, "profileChoices": {} })).await.unwrap();
+    let choices_migrated = env.record.lock().unwrap().mission(&choices_legacy_id).unwrap();
+    assert_eq!(choices_migrated.playbook, "custom");
+    assert!(!choices_migrated.profiles.roles.contains_key("removed_role"));
 
     env.rpc(&opened_a, "update", json!({ "missionID": empty_id, "title": "Empty renamed" })).await.unwrap();
     assert_eq!(env.record.lock().unwrap().mission(&empty_id).unwrap().playbook, "");

@@ -5,9 +5,12 @@ use super::{
     read_mission, read_pass, set_plan, set_status, tag,
 };
 use crate::agent::{latest, waiting};
-use crate::choices::{ProfileDefaults, merge_child_profiles, merge_partial_profiles};
+use crate::choices::{
+    ProfileDefaults, merge_child_profiles, merge_partial_coordinator, merge_partial_profiles,
+    partial_touches_roles,
+};
 use crate::model::*;
-use crate::playbook::check;
+use crate::playbook::{check, check_execution};
 use rusqlite::{Connection, params};
 use serde_json::Value;
 
@@ -244,21 +247,33 @@ pub(super) fn change(
     now: i64,
 ) -> Result<()> {
     let mission = read_mission(db, id)?;
-    let legacy_fallback =
-        edit.playbook.is_none() && !crate::playbook::known_playbook(&mission.playbook);
+    let unknown = edit.playbook.is_none() && !crate::playbook::known_playbook(&mission.playbook);
+    let named_unknown = unknown && !mission.playbook.trim().is_empty();
     let playbook = match edit.playbook.as_deref() {
         Some(playbook) => playbook,
-        None if legacy_fallback => "custom",
+        None if unknown => "custom",
         None => mission.playbook.as_str(),
     };
     let current_choices = profiles::read_choices(db, id)?;
-    let (merged_profiles, merged_choices) = match raw_profiles {
+    let (merged_profiles, merged_choices, keep_unknown) = match raw_profiles {
+        Some(raw) if named_unknown && !partial_touches_roles(raw) => {
+            let (profiles, choices) =
+                merge_partial_coordinator(&mission.profiles, raw, current_choices.as_ref())?;
+            (profiles, choices, true)
+        }
         Some(raw) => {
-            merge_partial_profiles(playbook, &mission.profiles, raw, current_choices.as_ref())?
+            let (profiles, choices) =
+                merge_partial_profiles(playbook, &mission.profiles, raw, current_choices.as_ref())?;
+            (profiles, choices, false)
         }
         None => {
+            let keep = named_unknown
+                && edit
+                    .profiles
+                    .as_ref()
+                    .is_some_and(|p| p.roles == mission.profiles.roles);
             let mut choices = current_choices;
-            if (edit.playbook.is_some() || (legacy_fallback && edit.profiles.is_some()))
+            if (edit.playbook.is_some() || (unknown && !keep && edit.profiles.is_some()))
                 && let Some(allowed) = crate::playbook::role_ids(playbook)
                 && let Some(saved) = choices.as_mut()
             {
@@ -271,18 +286,23 @@ pub(super) fn change(
                     .clone()
                     .unwrap_or_else(|| mission.profiles.clone()),
                 choices,
+                keep,
             )
         }
     };
     let profiles_touched = raw_profiles.is_some() || edit.profiles.is_some();
     if edit.playbook.is_some() || profiles_touched {
-        check(playbook, &merged_profiles)?;
+        if keep_unknown {
+            check_execution(&merged_profiles.coordinator)?;
+        } else {
+            check(playbook, &merged_profiles)?;
+        }
     }
     let next = Edit {
         playbook: edit
             .playbook
             .clone()
-            .or_else(|| (profiles_touched && legacy_fallback).then(|| "custom".into())),
+            .or_else(|| (profiles_touched && unknown && !keep_unknown).then(|| "custom".into())),
         profiles: Some(merged_profiles.clone()),
         ..edit.clone()
     };
