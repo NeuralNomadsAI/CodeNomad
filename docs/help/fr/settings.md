@@ -107,14 +107,14 @@ Dans **Notifications**, choisissez pour chaque type d’événement où il appar
 
 | Par défaut | Apparaît |
 | --- | --- |
-| **Une session attend votre réponse**, **Une session est terminée** | Système |
+| **Une session attend votre réponse**, **Une session est terminée**, **Messages Fil direct** | Système |
 | **Mises à jour** | À l’écran, Historique et Système |
 | **Git et fichiers**, **Projets et onglets**, **Messages d’OpenCode et des plugins** | À l’écran et Historique |
 | Les autres | À l’écran |
 
 - Les deux premiers événements concernent les conversations principales, pas les sous-agents. Une conversation que vous arrêtez vous-même n’est pas annoncée.
 - Les notifications système ont besoin de votre autorisation ; **Demander l’autorisation** la redemande. Elles apparaissent quand CodeNomad n’a pas le focus, ou toujours avec **Notifier lorsque l’application est au premier plan**.
-- L’application Android n’a pas de notifications système.
+- Les applications Android et iOS affichent des notifications système tant qu'elles sont connectées ; toucher une alerte du Fil direct ouvre ce fil sur son serveur. Quand l'application est suspendue, seules les [**Notifications push**](#notification-details) d'un navigateur ou de l'application web de l'écran d'accueil arrivent.
 
 ### Alertes sur le téléphone et icône de l’application {#notification-details}
 

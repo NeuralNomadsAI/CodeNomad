@@ -79,8 +79,18 @@ fn strip_null_entries_for_new_objects(base: Option<&Doc>, patch: &mut Doc) -> bo
     changed
 }
 
-const NOTIFICATION_CATEGORIES: [&str; 9] =
-    ["needsInput", "sessionDone", "updates", "files", "projects", "sessions", "opencode", "copy", "settings"];
+const NOTIFICATION_CATEGORIES: [&str; 10] = [
+    "needsInput",
+    "sessionDone",
+    "directMessages",
+    "updates",
+    "files",
+    "projects",
+    "sessions",
+    "opencode",
+    "copy",
+    "settings",
+];
 const NOTIFICATION_DESTINATIONS: [&str; 3] = ["screen", "history", "system"];
 
 fn seed_notification_routing(base: Option<&Doc>, patch_routing: &Doc) -> Doc {
@@ -93,9 +103,9 @@ fn seed_notification_routing(base: Option<&Doc>, patch_routing: &Doc) -> Doc {
             continue;
         }
         let mut row = patch_routing.get(category).and_then(Value::as_object).cloned().unwrap_or_default();
-        let screen = !matches!(category, "needsInput" | "sessionDone");
+        let screen = !matches!(category, "needsInput" | "sessionDone" | "directMessages");
         let history = matches!(category, "updates" | "files" | "projects" | "opencode");
-        let system = matches!(category, "needsInput" | "sessionDone" | "updates")
+        let system = matches!(category, "needsInput" | "sessionDone" | "directMessages" | "updates")
             && os_enabled
             && match category {
                 "needsInput" => notify_input,

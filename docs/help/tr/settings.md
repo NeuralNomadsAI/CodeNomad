@@ -107,14 +107,14 @@ Konuşmadaki **Mesaj içeriği**, [ne kadar ayrıntı göreceğinizi](history.md
 
 | Varsayılan olarak | Göründüğü yer |
 | --- | --- |
-| **Bir oturum yanıtınızı bekliyor**, **Bir oturum tamamlandı** | Sistem |
+| **Bir oturum yanıtınızı bekliyor**, **Bir oturum tamamlandı**, **Doğrudan mesajlar** | Sistem |
 | **Güncellemeler** | Ekranda, Geçmiş ve Sistem |
 | **Git ve dosyalar**, **Projeler ve sekmeler**, **OpenCode ve eklenti mesajları** | Ekranda ve Geçmiş |
 | Diğerleri | Ekranda |
 
 - İlk iki olay alt ajanları değil, ana konuşmaları ilgilendirir. Kendiniz durdurduğunuz bir konuşma bildirilmez.
 - Sistem bildirimleri izninizi gerektirir; **İzin iste** yeniden sorar. CodeNomad odakta değilken, **Uygulama odaktayken bildir** açıksa her zaman görünür.
-- Android uygulamasında sistem bildirimi yoktur.
+- Android ve iOS uygulamaları bağlıyken sistem bildirimi gösterir; bir doğrudan mesaj uyarısına dokunmak o konuyu kendi sunucusunda açar. Uygulama askıdayken yalnızca tarayıcıdaki veya ana ekrandaki web uygulamasındaki [**Anlık bildirimler**](#notification-details) ulaşır.
 
 ### Telefon uyarıları ve uygulama simgesi {#notification-details}
 

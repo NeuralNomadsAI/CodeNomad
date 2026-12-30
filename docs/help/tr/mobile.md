@@ -32,7 +32,7 @@ Bunun yerine kendi ağınızdan bağlanmak için [doğrudan HTTPS](remote-contro
 
 Tarayıcıyı uygulama gibi kullanmak için CodeNomad'ı HTTPS üzerinden açın ve ana ekrana ekleyin. Safari'de **Paylaş → Ana Ekrana Ekle** yolunu kullanın. Kısayol eşleştirme isterse oradan eşleştirin.
 
-[Telefon uyarıları](settings.md#notifications) da böyle alınır: eşleştirilmiş bir cihazda, HTTPS üzerinden, kurulu web uygulamasından veya uyumlu bir tarayıcıdan. Uyarılar mesaj metnini asla göstermez. Android uygulamasında bu uyarılar yoktur.
+[Telefon uyarıları](settings.md#notifications) da böyle alınır: eşleştirilmiş bir cihazda, HTTPS üzerinden, kurulu web uygulamasından veya uyumlu bir tarayıcıdan. Uyarılar mesaj metnini asla göstermez. Android ve iOS uygulamaları yalnızca bağlıyken bildirir.
 
 ### Güvenli bağlam ve sertifikalar {#secure-context}
 

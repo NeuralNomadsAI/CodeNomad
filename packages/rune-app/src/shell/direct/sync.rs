@@ -89,6 +89,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                 s.shell.direct.prune_to_live_threads();
                 s.shell.direct.list_loaded = true;
                 s.shell.direct.list_error = false;
+                s.shell.direct.alerts.listed = Some(generation);
                 changed = true;
             }
             Ok(Err(err)) if flight.generation == generation => {
@@ -363,6 +364,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     if push_ready {
         changed |= super::push_conversation::follow(s, tx);
     }
+    changed |= super::alerts::poll_taps(s, current.as_ref().filter(|_| push_ready), tx);
 
     // 6. Start coalesced list fetch when dirty and idle, routed through `platform::reads`.
     if s.shell.direct.list_dirty
@@ -510,6 +512,8 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
             wake();
         });
     }
+
+    super::alerts::follow(s, changed);
 
     if changed {
         tx.instant();

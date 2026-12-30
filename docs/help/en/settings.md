@@ -107,14 +107,14 @@ In **Notifications**, choose for each kind of event where it appears: **On scree
 
 | By default | Appears |
 | --- | --- |
-| **A session needs your answer**, **A session finished** | System |
+| **A session needs your answer**, **A session finished**, **Direct messages** | System |
 | **Updates** | On screen, History and System |
 | **Git and files**, **Projects and tabs**, **OpenCode and plugin messages** | On screen and History |
 | The others | On screen |
 
 - The first two events concern main conversations, not subagents. A conversation you stop yourself is not announced.
 - System notifications need your permission; **Request permission** asks again. They appear when CodeNomad is not focused, or always with **Notify when the app is focused**.
-- The Android app has no system notifications.
+- The Android and iOS apps show system notifications while connected; tapping a Direct alert opens that thread on its server. While the app is suspended, only [**Push notifications**](#notification-details) in a browser or home screen web app arrive.
 
 ### Phone alerts and app icon {#notification-details}
 

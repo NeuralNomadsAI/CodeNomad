@@ -296,6 +296,10 @@ pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
     #[cfg(any(target_arch = "wasm32", mobile))]
     let changed = {
         let paired = !web::pairing_required(s);
+        #[cfg(mobile)]
+        s.settings
+            .web
+            .sync_mobile_notification_permission(s.notifications.native.is_some());
         contrast_changed
             | s.settings.web.poll(&mut shared, &s.wake, paired)
             | (s.settings.web.shown() && preferences_changed)

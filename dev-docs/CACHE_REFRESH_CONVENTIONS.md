@@ -71,7 +71,7 @@ with the capabilities confirmed for that server:
   `GET /api/storage/config/ui?authoritative=1`. If that returns 503,
   Retry reads again before sending a patch. When the fresh document still
   lacks the table, [`build_patch`](../packages/rune-app/src/settings/preferences/document/runtime/dispatch.rs)
-  starts with [all nine rows](../packages/rune-app/src/settings/notification_routing.rs)
+  starts with [all ten rows](../packages/rune-app/src/settings/notification_routing.rs)
   and applies the edit. Once the table exists, later edits can send just
   the changed cells.
 

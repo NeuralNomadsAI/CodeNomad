@@ -110,7 +110,7 @@ impl ServerAddState {
     }
 }
 
-pub(super) fn secret_entry_allowed(l: &super::Launcher) -> bool {
+pub(crate) fn secret_entry_allowed(l: &super::Launcher) -> bool {
     super::saved_server::host_version_meta(l).is_some_and(super::VersionMeta::allows_secret_entry)
 }
 

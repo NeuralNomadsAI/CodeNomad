@@ -286,7 +286,7 @@ impl Panel {
             | opencode
             | missions
             | speech
-            | self.poll_notification_permission()
+            | self.poll_notification_permission(wake)
             | self.push.poll(
                 prefs,
                 wake,
@@ -311,7 +311,7 @@ impl Panel {
                 })
     }
 
-    fn poll_notification_permission(&self) -> bool {
+    fn poll_notification_permission(&mut self, _wake: &rune::Waker) -> bool {
         #[cfg(target_arch = "wasm32")]
         {
             let PermissionRequest::Finished(granted) = self.notification_permission.get() else {
@@ -324,7 +324,12 @@ impl Panel {
             });
             self.shown && self.section == Section::Notifications
         }
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(mobile)]
+        {
+            let visible = self.shown && self.section == Section::Notifications;
+            self.notification_permission.poll(visible, Some(_wake))
+        }
+        #[cfg(not(any(target_arch = "wasm32", mobile)))]
         false
     }
 

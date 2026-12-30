@@ -106,6 +106,10 @@ If the count stays at zero, check two things:
 For a missing or unexpected default, trace
 [the first route change](CACHE_REFRESH_CONVENTIONS.md#saving-the-first-notification-route).
 
+[Direct alerts](DIRECT_CHANNEL.md#system-alerts) wait for the same confirmed
+settings and are retried on a later poll. Their `directMessages` route is this
+device's, also while a saved server is shown.
+
 ## Why do two tabs produce one System notification?
 
 In the [two-window test](../packages/rune-app/src/shell/notifications/tests.rs),
