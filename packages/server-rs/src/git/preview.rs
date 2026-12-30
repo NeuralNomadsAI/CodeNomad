@@ -93,6 +93,10 @@ pub(super) async fn render_sides(
     .map_err(|_| bad("Selected path is unavailable"))
 }
 
+fn into_lossy_string(bytes: Vec<u8>) -> String {
+    String::from_utf8(bytes).unwrap_or_else(|err| String::from_utf8_lossy(err.as_bytes()).into_owned())
+}
+
 pub(super) fn sides(out: &mut Value, image: Option<&str>, before: Option<Side>, after: Option<Side>) {
     use base64::{Engine, engine::general_purpose::STANDARD};
     let special = before.iter().chain(&after).any(|s| s.special);
@@ -104,15 +108,17 @@ pub(super) fn sides(out: &mut Value, image: Option<&str>, before: Option<Side>, 
     }
     // Keep a link target or submodule revision visible opposite a binary file.
     let text = |side: Side| {
-        (!special || side.special || !side.bytes.contains(&0) && std::str::from_utf8(&side.bytes).is_ok())
-            .then_some(side.bytes)
+        (!special
+            || side.special
+            || memchr::memchr(0, &side.bytes).is_none() && std::str::from_utf8(&side.bytes).is_ok())
+        .then_some(side.bytes)
     };
     let before = before.and_then(text).unwrap_or_default();
     let after = after.and_then(text).unwrap_or_default();
-    if before.contains(&0) || after.contains(&0) {
+    if memchr::memchr(0, &before).is_some() || memchr::memchr(0, &after).is_some() {
         out["isBinary"] = json!(true);
     } else {
-        out["before"] = json!(String::from_utf8_lossy(&before));
-        out["after"] = json!(String::from_utf8_lossy(&after));
+        out["before"] = Value::String(into_lossy_string(before));
+        out["after"] = Value::String(into_lossy_string(after));
     }
 }
