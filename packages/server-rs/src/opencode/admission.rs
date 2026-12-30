@@ -70,14 +70,24 @@ fn parse_release_triplet(version: &str) -> Option<[f64; 3]> {
     Some([parse_part(major)?, parse_part(minor)?, parse_part(patch)?])
 }
 
-/// `isBelowOpenCodeMinimum`: historical V2 betas, or a plain release below the minimum; other labels pass.
-pub fn below_minimum(version: &str) -> bool {
+fn below_release(version: &str, floor: &str) -> bool {
     if let Some(beta) = version.strip_prefix("0.0.0-beta-") {
         return !beta.is_empty() && beta.bytes().all(|b| b.is_ascii_digit());
     }
     let Some(release) = parse_release_triplet(version) else { return false };
-    let Some(minimum) = parse_release_triplet(MINIMUM_VERSION) else { return false };
+    let Some(minimum) = parse_release_triplet(floor) else { return false };
     release < minimum
+}
+
+/// `isBelowOpenCodeMinimum`: historical V2 betas, or a plain release below the minimum; other labels pass.
+pub fn below_minimum(version: &str) -> bool {
+    below_release(version, MINIMUM_VERSION)
+}
+
+/// OpenCode 2.7.0 resolves `experimental.<flag>` per key (`FlagResolve.resolve`); plain releases
+/// below 2.7.0 resolve them from the highest-priority document with any `experimental` object.
+pub fn per_key_experimental_flags(version: &str) -> bool {
+    !below_release(version, "2.7.0")
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -185,6 +195,16 @@ mod tests {
             "999999999999999999999999999999.0.0",
         ] {
             assert!(!below_minimum(version), "expected admitted: {version}");
+        }
+    }
+
+    #[test]
+    fn per_key_experimental_flags_starts_at_opencode_2_7_0() {
+        for version in ["0.0.0-beta-12", "2.6.7", "2.6.8+b1"] {
+            assert!(!per_key_experimental_flags(version), "expected whole-block: {version}");
+        }
+        for version in ["2.7.0", "2.7.1", "2.8.0", "dev", ""] {
+            assert!(per_key_experimental_flags(version), "expected per-key: {version}");
         }
     }
 }
