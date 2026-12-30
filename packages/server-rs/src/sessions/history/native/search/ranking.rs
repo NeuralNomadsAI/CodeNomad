@@ -350,6 +350,7 @@ mod tests {
         assert_eq!(literal_excerpt("Hello World", "xyz"), None);
         assert_eq!(literal_excerpt("Hello", "").as_deref(), Some("Hello"));
         assert_eq!(literal_excerpt("Hello", "World"), None);
+        assert_eq!(literal_excerpt("Hello World", "World"), None);
         assert_eq!(literal_excerpt("αβς", &literal_query("Σ")).as_deref(), Some("αβς"));
         assert_eq!(literal_excerpt("ſimple", &literal_query("S")).as_deref(), Some("ſimple"));
         assert_eq!(literal_excerpt("İzmir", &literal_query("i")).as_deref(), Some("İzmir"));
@@ -365,6 +366,8 @@ mod tests {
         assert!(!plain.possible(br#"{"text":"\\u000a"}"#));
         assert!(plain.possible(br#"{"text":"\u00"}"#));
         assert!(!plain.possible(br#"{"text":"\"}"#));
+        assert!(plain.possible(b"\\u00"));
+        assert!(!plain.possible(b"\\"));
         let technical = Terms::new("hello", true).unwrap().unwrap();
         assert!(technical.possible(br#"{"text":"\u000a"}"#));
     }
