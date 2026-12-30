@@ -53,7 +53,7 @@ Un navegador necesita HTTPS de confianza, que coincida con el nombre o la direcc
 | Dictado | Proveedor o **Sistema** | Proveedor | Proveedor o **Sistema**, por HTTPS |
 | Notificaciones | Solo en la aplicación | En la aplicación | Avisos en el teléfono posibles |
 
-- Nada funciona sin conexión: mantén el equipo [activo](settings.md#keep-computer-awake) y CodeNomad en ejecución. Puedes cerrar su ventana. [Salir por completo](desktop.md#windows-tabs) corta el acceso.
+- Nada funciona sin conexión: mantén el equipo [activo](settings.md#keep-computer-awake) y CodeNomad en ejecución. Puedes cerrar su ventana. [Detener el servidor](desktop.md#windows-tabs) corta el acceso.
 - Los archivos que adjuntas salen del teléfono. Los archivos del proyecto se leen en el equipo.
 - Con **Restaurar el estado anterior** activado, al recargar la misma pestaña del navegador recuperas tus proyectos, borradores y posiciones de lectura. Una pestaña nueva empieza vacía.
 - Si se pierde la conexión, comprueba si una acción se realizó antes de repetirla.

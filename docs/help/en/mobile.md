@@ -53,7 +53,7 @@ A browser needs trusted HTTPS, matching the exact name or IP address, for the mi
 | Dictation | Provider or **System** | Provider | Provider or **System**, over HTTPS |
 | Notifications | In the app only | In the app | Phone alerts possible |
 
-- Nothing works offline: keep the computer [awake](settings.md#keep-computer-awake) and CodeNomad running. You can close its window. [Quitting completely](desktop.md#windows-tabs) cuts access.
+- Nothing works offline: keep the computer [awake](settings.md#keep-computer-awake) and CodeNomad running. You can close its window. [Stopping the server](desktop.md#windows-tabs) cuts access.
 - Files you attach come from the phone. Project files are read on the computer.
 - With **Restore previous state** on, reloading the same browser tab brings back your projects, drafts and reading positions. A new tab starts empty.
 - After a lost connection, check whether an action happened before you do it again.

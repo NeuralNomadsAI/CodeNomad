@@ -47,7 +47,7 @@ After signing in again, check whether your last action happened before you repea
 If you think someone got in:
 
 1. Cut network access and set a new password.
-2. Restart CodeNomad (on desktop, **File → Quit Completely** first) to sign every browser out.
+2. Restart the server (on desktop, **Settings → Info → Troubleshooting → Restart server**) to sign every browser out.
 3. **Revoke** unknown devices under **Paired devices**.
 4. Remove what a revoked device may have left behind: unknown chats and bots in [your chat apps](direct.md#chat-apps), and unused [invitations](remote-control.md#invite-someone). Choose **Stop Remote Control** if you want to close the tunnel too.
 5. Check your files, provider accounts and OpenCode activity: work started before the cut may still have run.

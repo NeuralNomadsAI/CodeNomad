@@ -43,8 +43,8 @@ OpenCode owns its service database and startup environment. When starting a miss
 
 On a normal local launch, the desktop attaches to a `codenomad-rs` server
 that outlives its windows, or starts it. Closing every window leaves the
-server, Remote Control and running work active; **File → Quit Completely**
-stops the server. OpenCode runs as a separate service and survives both.
+server, Remote Control and running work active; **Settings → Info →
+Troubleshooting → Stop server** stops the server. OpenCode runs as a separate service and survives both.
 
 1. [Application startup](../packages/rune-app/src/main.rs) resolves the
    [profile](DESKTOP_DATA_PROFILES.md) and checks the
@@ -63,9 +63,9 @@ stops the server. OpenCode runs as a separate service and survives both.
 4. The desktop exchanges the attach token for a session cookie, also when a
    password protects the server: only the OS account that owns `runtime.json`
    can read the token. If the server refuses it, the window attaches without a
-   session and asks for the password. Version changes, updates and **Quit
-   Completely** use the same token to stop the server through
-   `POST /api/host/shutdown`. Any signed-in client can call
+   session and asks for the password. Version changes, updates and
+   [Retry after a failed start](../packages/rune-app/src/platform/host/detached.rs)
+   use the same token to stop the server through `POST /api/host/shutdown`. Any signed-in client can call
    `POST /api/host/shutdown` or `POST /api/server/restart`, paired devices and
    servers included.
    A server that does not stop finds `<data>/stop-request`, naming its
@@ -89,19 +89,23 @@ draft. A background tab's folder opens again when the tab is shown.
 
 - A record whose lock is free for 1.5 s means the server died: the window starts
   one by the launch path, at most three times in two minutes, then shows Retry.
-- A removed record means a deliberate stop (Quit Completely, an update, a
+- A removed record means a deliberate stop (**Stop server**, an update, a
   signal): the window starts nothing and joins the next server that appears.
-  A closing window waits for a server it is starting to publish, so that Quit
-  Completely finds it, and ends one still unpublished after 7 s.
+  A closing window waits for a server it is starting to publish, so that the
+  next launch finds it, and ends one still unpublished after 7 s.
 - A running server of another version is joined. Only an application launch
   stops it.
 - A window on a remote server ignores all of this.
 
 The server reads its listening mode, HTTPS port, certificates and environment
 when it starts. Reopening a window does not apply a change to them; restarting
-the server or quitting completely and reopening does. After
+the server does, except for the environment: a restart keeps the one of the first
+start. On Windows it takes the current machine and user `PATH` first, then what
+the process had besides ([`relaunch.rs`](../packages/server-rs/src/host/relaunch.rs)).
+Any other variable needs the server stopped and the application reopened. After
 `POST /api/server/restart`, the
-[replacement server](SETTINGS_STATS_NOTIFICATIONS_UPDATES.md#did-the-server-restart) keeps the bound ports.
+[replacement server](SETTINGS_STATS_NOTIFICATIONS_UPDATES.md#did-the-server-restart) keeps the bound ports,
+except an HTTPS port that was busy and is now free.
 While `ui.settings.keepComputerAwake` is enabled or a session works, the desktop server
 [keeps the computer awake](../packages/server-rs/src/host/wake_lock.rs) (display
 sleep still permitted), even with no window open, observing config changes live

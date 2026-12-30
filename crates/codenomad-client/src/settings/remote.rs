@@ -183,6 +183,7 @@ pub struct DirectAccessMeta {
     /// The running Direct HTTPS port.
     pub https_port: Option<u16>,
     pub listening_locked: bool,
+    pub can_restart: bool,
     pub host: Option<String>,
     pub local_url: Option<String>,
     pub addresses: Vec<NetworkAddress>,
@@ -242,6 +243,9 @@ pub fn parse_direct_access_meta(value: &Value) -> DirectAccessMeta {
             .as_u64()
             .and_then(|p| u16::try_from(p).ok()),
         listening_locked,
+        can_restart: value["capabilities"]
+            .as_array()
+            .is_some_and(|caps| caps.iter().any(|name| name == "server-restart")),
         host,
         local_url,
         addresses,

@@ -14,7 +14,7 @@ Chaque fenêtre garde ses onglets et sa disposition. Les conversations sont part
 | --- | --- |
 | [Un onglet de projet](projects.md#close-stop) | Ses conversations. Si une autre fenêtre affiche la même connexion au projet, son onglet se ferme aussi. |
 | Une fenêtre, ou **Quitter CodeNomad** | Le serveur CodeNomad, avec les conversations, les Missions et les téléphones connectés. |
-| **Fichier → Quitter complètement** | OpenCode seulement. Les Missions et l’accès depuis le téléphone attendent que vous rouvriez CodeNomad, ou votre prochaine ouverture de session sur l’ordinateur si [**Lancer au démarrage**](opencode.md#login-start) est activé. |
+| **Paramètres → Info → Dépannage → Arrêter le serveur** | OpenCode seulement. Les Missions et l’accès depuis le téléphone attendent que vous rouvriez CodeNomad, ou votre prochaine ouverture de session sur l’ordinateur si [**Lancer au démarrage**](opencode.md#login-start) est activé. |
 
 Les agents qui disposent des outils de bureau de CodeNomad peuvent lire et utiliser ses fenêtres, **Paramètres** compris.
 

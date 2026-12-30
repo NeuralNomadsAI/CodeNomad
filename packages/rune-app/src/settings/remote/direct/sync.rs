@@ -5,7 +5,11 @@ use super::{
 use crate::{backend::Backend, platform};
 use codenomad_client::{
     TryRecvError, bounded,
-    settings::remote::{self, DirectSetting},
+    settings::{
+        info::metadata,
+        remote::{self, DirectSetting},
+        server_admin,
+    },
 };
 use rune::{TextEdit, Waker};
 
@@ -357,6 +361,18 @@ impl DirectAccess {
                 Err(TryRecvError::Empty) => {}
             }
         }
+        if let Some(flight) = &self.restart_flight
+            && let result @ (Ok(_) | Err(TryRecvError::Closed)) = flight.try_recv()
+        {
+            self.restart_flight = None;
+            self.mode_error = match result {
+                Ok(Ok(())) => None,
+                Ok(Err(server_admin::Error::Server(message))) => Some(ErrorText::Raw(message)),
+                _ => Some(ErrorText::Key("settings.info.actions.failed")),
+            };
+            self.pending_refresh = true;
+            changed = true;
+        }
         if self.pending_refresh
             && self.meta_flight.is_none()
             && !self.mutating(prefs)
@@ -409,6 +425,31 @@ impl DirectAccess {
                 Err(remote::Error::Transport)
             };
             drop(lock_tx);
+            let _ = out.send(result).await;
+            wake();
+        });
+    }
+
+    /// Applies the saved mode and port. Settles once the server answers again.
+    pub(super) fn start_restart(&mut self, prefs: &Preferences, backend: &Backend, wake: &Waker) {
+        if self.mutating(prefs) || !self.form_matches_backend(prefs, backend) {
+            return;
+        }
+        self.mode_error = None;
+        let (out, input) = bounded(1);
+        self.restart_flight = Some(input);
+        let (backend, wake) = (backend.clone(), wake.clone());
+        platform::spawn(async move {
+            let result = server_admin::restart(&backend).await;
+            if result.is_ok() {
+                for _ in 0..20 {
+                    // It still answers while it finishes its work.
+                    platform::sleep(std::time::Duration::from_secs(3)).await;
+                    if metadata(&backend).await.is_ok() {
+                        break;
+                    }
+                }
+            }
             let _ = out.send(result).await;
             wake();
         });

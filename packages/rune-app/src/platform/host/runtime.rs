@@ -301,24 +301,17 @@ pub(crate) fn exchange_attach_token(
 }
 
 /// Asks an autonomous desktop `codenomad-rs` daemon for `data_dir` to shut down cleanly via
-/// `POST /api/host/shutdown`, with `session_cookie` or else a session opened by its `attachToken`, and
-/// waits up to `grace` for exit.
-pub(crate) fn request_graceful_shutdown_with_cookie(
-    data_dir: &Path,
-    session_cookie: Option<&str>,
-    grace: Duration,
-) -> bool {
+/// `POST /api/host/shutdown` and waits up to `grace` for `runtime.json` removal and `server.lock`
+/// release. Returns `true` when no daemon remains active for `data_dir`.
+pub(crate) fn request_graceful_shutdown(data_dir: &Path, grace: Duration) -> bool {
     let Some(record) = read_verified(data_dir) else {
         return !is_server_lock_held(data_dir);
     };
     let expected_id = record.server_id.as_deref();
-    let sent = session_cookie
-        .filter(|c| !c.is_empty())
-        .is_some_and(|cookie| post_host_shutdown(record.port, cookie, expected_id))
-        || record
-            .attach_token
-            .as_deref()
-            .is_some_and(|token| shutdown_loopback_server(record.port, token, expected_id));
+    let sent = record
+        .attach_token
+        .as_deref()
+        .is_some_and(|token| shutdown_loopback_server(record.port, token, expected_id));
     let stopped = if sent {
         wait_for_daemon_exit(data_dir, grace)
     } else {
@@ -329,13 +322,6 @@ pub(crate) fn request_graceful_shutdown_with_cookie(
         let _ = fs::write(data_dir.join(STOP_FILE), &record.start_id);
     }
     stopped
-}
-
-/// Asks an autonomous desktop `codenomad-rs` daemon for `data_dir` to shut down cleanly via
-/// `POST /api/host/shutdown` and waits up to `grace` for `runtime.json` removal and `server.lock`
-/// release. Returns `true` when no daemon remains active for `data_dir`.
-pub(crate) fn request_graceful_shutdown(data_dir: &Path, grace: Duration) -> bool {
-    request_graceful_shutdown_with_cookie(data_dir, None, grace)
 }
 
 fn wait_for_daemon_exit(data_dir: &Path, grace: Duration) -> bool {

@@ -62,6 +62,9 @@ pub(super) struct ServerAdmin {
     update_check: Option<(UpdateTarget, UpdateCheck)>,
     flight: Option<AdminFlight>,
     notice: Option<AdminNotice>,
+    /// `notice` comes from Troubleshooting, which shows it even folded.
+    notice_below: bool,
+    troubleshooting_open: bool,
     confirm_stop: bool,
     /// The stopped server was asked again: its answer means it is back.
     stop_probe: bool,
@@ -69,6 +72,7 @@ pub(super) struct ServerAdmin {
 
 #[cfg(all(test, not(any(target_arch = "wasm32", mobile))))]
 mod tests;
+mod troubleshooting;
 
 impl ServerAdmin {
     pub(super) fn is_local(&self) -> bool {
@@ -384,6 +388,7 @@ impl ServerAdmin {
         let (out, rx) = bounded(1);
         self.update_check = None;
         self.flight = Some(AdminFlight::Update(rx));
+        self.notice_below = false;
         self.notice = Some(AdminNotice::Checking);
         platform::spawn(async move {
             let res = server_admin::check_update(&backend, target)
@@ -407,6 +412,7 @@ impl ServerAdmin {
         self.expected_version = offer.as_ref().and_then(|check| check.next_version.clone());
         let (out, rx) = bounded(1);
         self.flight = Some(AdminFlight::Update(rx));
+        self.notice_below = false;
         self.notice = Some(AdminNotice::Updating);
         platform::spawn(async move {
             let res = server_admin::apply_update(&backend, target, offer.as_ref())
@@ -424,6 +430,7 @@ impl ServerAdmin {
         }
         let (out, rx) = bounded(1);
         self.flight = Some(AdminFlight::Restart(rx));
+        self.notice_below = true;
         self.notice = Some(AdminNotice::Restarting);
         platform::spawn(async move {
             let res = server_admin::restart(&backend).await;
@@ -439,6 +446,7 @@ impl ServerAdmin {
         }
         let (out, rx) = bounded(1);
         self.flight = Some(AdminFlight::Shutdown(rx));
+        self.notice_below = true;
         self.notice = None;
         self.confirm_stop = false;
         platform::spawn(async move {
@@ -449,27 +457,63 @@ impl ServerAdmin {
         });
     }
 
-    pub(super) fn controls_card<S: 'static>(
-        &self,
-        meta: &Value,
-        shared: &Rc<RefCell<Preferences>>,
-        layers: &mut Vec<El>,
-        access: fn(&mut S) -> Option<&mut super::Info>,
-    ) -> Option<El> {
-        let update = self.update_target(meta);
-        let desktop = update == Some(UpdateTarget::Desktop);
-        let can_restart = capable(meta, "server-restart");
-        let can_stop = capable(meta, "server-shutdown");
-        if update.is_none() && !can_restart && !can_stop && self.is_local() {
-            return None;
-        }
-        let busy = self.flight.is_some()
+    fn busy(&self) -> bool {
+        self.flight.is_some()
             || self.restart_wait.is_some()
             || self.awaiting_restart
             || matches!(
                 self.notice,
                 Some(AdminNotice::Restarting | AdminNotice::Stopped)
-            );
+            )
+    }
+
+    fn notice_line(notice: &AdminNotice, desktop: bool) -> El {
+        match notice {
+            AdminNotice::Checking => text(t("releases.desktop.checking"))
+                .text_role(TextRole::Small)
+                .role("status"),
+            AdminNotice::Updating => text(t("releases.desktop.downloading"))
+                .text_role(TextRole::Small)
+                .role("status"),
+            AdminNotice::Restarting => text(t("settings.info.server.restarting"))
+                .text_role(TextRole::Small)
+                .role("status"),
+            AdminNotice::Stopped => text(t("loadingScreen.status.stopped"))
+                .text_role(TextRole::Small)
+                .role("status"),
+            AdminNotice::UpToDate => text(t("releases.desktop.current"))
+                .text_role(TextRole::Small)
+                .role("status"),
+            AdminNotice::Available { next } if desktop => {
+                text(t("releases.desktop.available").replace("{version}", next))
+                    .text_role(TextRole::Small)
+                    .wrap()
+                    .role("status")
+            }
+            AdminNotice::Available { next } => {
+                text(format!("{}: {next}", t("settings.info.updates.latest")))
+                    .text_role(TextRole::Small)
+                    .role("status")
+            }
+            AdminNotice::Unavailable => text(t("settings.info.server.updateUnavailable"))
+                .text_role(TextRole::Small)
+                .role("status"),
+            AdminNotice::Error(msg) => rune_theme_codenomad::feedback::inline_error(msg),
+        }
+    }
+
+    pub(super) fn controls_card<S: 'static>(
+        &self,
+        meta: &Value,
+        shared: &Rc<RefCell<Preferences>>,
+        access: fn(&mut S) -> Option<&mut super::Info>,
+    ) -> Option<El> {
+        let update = self.update_target(meta);
+        let desktop = update == Some(UpdateTarget::Desktop);
+        if update.is_none() && self.is_local() {
+            return None;
+        }
+        let busy = self.busy();
         let mut rows = col().full_width().separate(Space::Sm);
         if !self.is_local() {
             if let Some(version) = super::value_text(&meta["serverVersion"]) {
@@ -506,40 +550,8 @@ impl ServerAdmin {
                 false,
             ));
         }
-        if let Some(notice) = &self.notice {
-            let line = match notice {
-                AdminNotice::Checking => text(t("releases.desktop.checking"))
-                    .text_role(TextRole::Small)
-                    .role("status"),
-                AdminNotice::Updating => text(t("releases.desktop.downloading"))
-                    .text_role(TextRole::Small)
-                    .role("status"),
-                AdminNotice::Restarting => text(t("settings.info.server.restarting"))
-                    .text_role(TextRole::Small)
-                    .role("status"),
-                AdminNotice::Stopped => text(t("loadingScreen.status.stopped"))
-                    .text_role(TextRole::Small)
-                    .role("status"),
-                AdminNotice::UpToDate => text(t("releases.desktop.current"))
-                    .text_role(TextRole::Small)
-                    .role("status"),
-                AdminNotice::Available { next } if desktop => {
-                    text(t("releases.desktop.available").replace("{version}", next))
-                        .text_role(TextRole::Small)
-                        .wrap()
-                        .role("status")
-                }
-                AdminNotice::Available { next } => {
-                    text(format!("{}: {next}", t("settings.info.updates.latest")))
-                        .text_role(TextRole::Small)
-                        .role("status")
-                }
-                AdminNotice::Unavailable => text(t("settings.info.server.updateUnavailable"))
-                    .text_role(TextRole::Small)
-                    .role("status"),
-                AdminNotice::Error(msg) => rune_theme_codenomad::feedback::inline_error(msg),
-            };
-            rows = rows.child(line);
+        if let Some(notice) = self.notice.as_ref().filter(|_| !self.notice_below) {
+            rows = rows.child(Self::notice_line(notice, desktop));
         } else if update.is_none() && !self.is_local() {
             rows = rows.child(
                 text(t("settings.info.server.updateUnavailable"))
@@ -548,8 +560,8 @@ impl ServerAdmin {
             );
         }
 
-        let mut actions = layout::action_row();
         if let Some(target) = update {
+            let mut actions = layout::action_row();
             let update_shared = shared.clone();
             let owner = self.admin_owner.clone();
             let shown = self.update_check.clone();
@@ -597,58 +609,7 @@ impl ServerAdmin {
                 )
                 .key("info-server-update-check"),
             );
-        }
-        if can_restart {
-            let restart_shared = shared.clone();
-            actions = actions.child(
-                chrome::secondary_action(
-                    t("settings.info.server.restart"),
-                    busy,
-                    move |s: &mut S| {
-                        let Some(info) = access(s) else { return };
-                        let prefs = restart_shared.borrow();
-                        if let Some(backend) = info.server_admin.active_backend(&prefs).cloned()
-                            && let Some(wake) =
-                                prefs.window_wake.clone().or(prefs.main_wake.clone())
-                        {
-                            info.server_admin.start_restart(backend, wake);
-                        }
-                    },
-                )
-                .key("info-server-restart"),
-            );
-        }
-        if can_stop {
-            actions = actions.child(
-                layout::danger_button(t("settings.info.server.stop"), busy, move |s: &mut S| {
-                    if let Some(info) = access(s) {
-                        info.server_admin.confirm_stop = true;
-                    }
-                })
-                .key("info-server-stop"),
-            );
-        }
-        if update.is_some() || can_restart || can_stop {
             rows = rows.child(actions);
-        }
-        if can_stop && self.confirm_stop {
-            let stop_shared = shared.clone();
-            layers.push(layout::confirmation_danger(
-                t("settings.info.server.stop.confirm"),
-                t("alertDialog.actions.cancel"),
-                t("settings.info.server.stop"),
-                move |s: &mut S, accept, _| {
-                    let Some(info) = access(s) else { return };
-                    info.server_admin.confirm_stop = false;
-                    let prefs = stop_shared.borrow();
-                    if accept
-                        && let Some(backend) = info.server_admin.active_backend(&prefs).cloned()
-                        && let Some(wake) = prefs.window_wake.clone().or(prefs.main_wake.clone())
-                    {
-                        info.server_admin.start_shutdown(backend, wake);
-                    }
-                },
-            ));
         }
         Some(chrome::card(rows))
     }
@@ -665,9 +626,10 @@ impl ServerAdmin {
             return self.picker.status_card_view(prefs, edit);
         }
         if let Some(meta) = &self.remote_meta {
-            return self
-                .controls_card(meta, shared, layers, access)
-                .unwrap_or_else(rune::el);
+            return col()
+                .full_width()
+                .children(self.controls_card(meta, shared, access))
+                .children(self.troubleshooting_card(meta, shared, layers, access));
         }
         if matches!(self.notice, Some(AdminNotice::Restarting)) {
             return chrome::card(

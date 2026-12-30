@@ -34,7 +34,11 @@ pub(super) fn run_owner_loop<C>(
     }
 }
 
-pub fn start(wake: rune::Waker) -> Option<Receiver<Result<(Backend, LocalHost)>>> {
+/// `retry` follows a failed start: a server that still does not answer is stopped first.
+pub fn start(
+    wake: rune::Waker,
+    #[cfg_attr(mobile, allow(unused_variables))] retry: bool,
+) -> Option<Receiver<Result<(Backend, LocalHost)>>> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let plan = resolve_boot_plan(BootInputs {
         backend: super::super::setting("RUNE_BACKEND"),
@@ -58,22 +62,15 @@ pub fn start(wake: rune::Waker) -> Option<Receiver<Result<(Backend, LocalHost)>>
             if let BootPlan::Desktop { executable } = plan {
                 let config = crate::host::LaunchConfig::desktop(executable)?;
                 let state_directory = config.state_directory();
-                if let Some(data_dir) = config.config_file.parent() {
-                    super::record_detached_daemon(data_dir.to_path_buf(), None, None);
-                }
-                let detached = crate::host::detached::connect_or_start(&config, &stopping)?;
+                let detached = if retry {
+                    crate::host::detached::replace_or_start(&config, &stopping)?
+                } else {
+                    crate::host::detached::connect_or_start(&config, &stopping)?
+                };
                 if stopping.load(Ordering::SeqCst) {
                     return Ok(());
                 }
-                let cookie_pair = detached
-                    .session_id
-                    .as_deref()
-                    .map(|sid| format!("{}={sid}", detached.cookie_name));
-                super::record_detached_daemon(
-                    detached.data_dir.clone(),
-                    cookie_pair,
-                    Some(detached.identity.clone()),
-                );
+                super::record_detached_daemon(detached.data_dir.clone(), detached.identity.clone());
                 if let Some(session_id) = detached.session_id.as_deref() {
                     crate::platform::automation::http_channel::attach(
                         detached.url.clone(),

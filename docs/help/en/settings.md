@@ -25,7 +25,7 @@ Most changes apply at once. Custom colors, fonts, voice providers and **Config F
 | **SideCars** | Your own web tools, opened in a tab | [SideCars](browser-sidecars.md#register-sidecar) |
 | **Config Files** | OpenCode's global configuration files | [Config files](opencode.md#configuration-files) |
 | **Advanced** | Less common switches and environment variables | [Advanced](#advanced) |
-| **Info** | Version, updates, diagnostics and support | [Updates](updates.md), [report a bug](support.md#report-a-bug) |
+| **Info** | Version, updates, diagnostics, server restart and support | [Updates](updates.md), [report a bug](support.md#report-a-bug) |
 
 ### Details and limits {#settings-scope}
 
@@ -47,7 +47,7 @@ The web app follows the browser's language until you choose one. Adding `?locale
 
 **General → Keep the computer awake while CodeNomad is running** is in the desktop app and off by default.
 
-- On: the computer does not sleep while its CodeNomad server runs, even with every window closed, until you quit completely.
+- On: the computer does not sleep while its CodeNomad server runs, even with every window closed.
 - Off: it stays awake only while a conversation, Mission or background shell is working.
 
 The screen can still turn off.

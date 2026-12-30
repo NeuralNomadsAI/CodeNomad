@@ -60,7 +60,7 @@ Auf einem Server ohne Bildschirm führen Sie stattdessen `codenomad-rs pair` aus
 
 - Die Fernsteuerung bleibt aktiv und startet mit CodeNomad erneut, bis Sie **Fernsteuerung beenden** wählen.
 - Das Schließen eines entfernten Browsers ändert nichts. Das Schließen des Desktop-Fensters erhält den Zugriff.
-- [Vollständiges Beenden](desktop.md#windows-tabs) oder Stoppen des Servers nimmt sie bis zum nächsten Start offline.
+- [Das Stoppen des Servers](desktop.md#windows-tabs) nimmt sie bis zum nächsten Start offline.
 - Um sie ohne die Desktop-App zu betreiben, verwenden Sie einen [eigenständigen Server](server.md).
 
 ## Was verfügbar ist und was nicht {#remote-surface}
@@ -73,7 +73,7 @@ Ein gekoppeltes Gerät hat dieselben Rechte wie die App auf Ihrem Computer: Es k
 | [Webvorschauen](browser-sidecars.md#session-browser) | Solange **Web-Vorschauen** aktiviert ist |
 | [Live-Gespräche](voice.md#conversation) | Ja |
 | [Gespeicherte Server](remote-access.md#saved-servers) | Ja, wenn der Host es erlaubt |
-| **Server neu starten** und **Server stoppen** unter **Einstellungen → Info** | Ja. Alle Geräte werden getrennt. Nach einem Stopp starten Sie CodeNomad auf seinem Computer erneut. |
+| **Server neu starten** und **Server stoppen** unter **Einstellungen → Info → Fehlerbehebung** | Ja. Alle Geräte werden getrennt. Nach einem Stopp starten Sie CodeNomad auf seinem Computer erneut. |
 | Seiten eines [SideCar](browser-sidecars.md#register-sidecar) | Nicht über die Fernsteuerung. Ein über direktes HTTPS gekoppelter Browser kann sie mit **SideCars über HTTPS öffnen** nutzen. |
 | Fernsteuerung, Kopplungslinks, Geräte widerrufen, Passwort ändern | Ja. Wird die Fernsteuerung über ihren eigenen Tunnel beendet oder dieses Gerät widerrufen, endet sein Zugriff. |
 
@@ -104,7 +104,7 @@ Die Fernsteuerung verwendet [OpenTunnel](https://github.com/anomalyco/opentunnel
 
 ## Vorgabe des Administrators {#administrator-policy}
 
-Um die Fernsteuerung auf einem Computer zu verbieten, setzen Sie `CODENOMAD_REMOTE_CONTROL=disabled` für den ganzen Rechner, [beenden Sie CodeNomad dann vollständig](desktop.md#windows-tabs) und starten Sie neu. Das sperrt auch die Kopplung und über direktes HTTPS gekoppelte Geräte. Die Einstellungen zeigen **Vom Administrator deaktiviert**, und Geräte können Sie weiterhin widerrufen.
+Um die Fernsteuerung auf einem Computer zu verbieten, setzen Sie `CODENOMAD_REMOTE_CONTROL=disabled` für den ganzen Rechner, und starten Sie CodeNomad dann neu (auf dem Desktop **Einstellungen → Info → Fehlerbehebung → Server stoppen** wählen, beenden, dann erneut öffnen). Das sperrt auch die Kopplung und über direktes HTTPS gekoppelte Geräte. Die Einstellungen zeigen **Vom Administrator deaktiviert**, und Geräte können Sie weiterhin widerrufen.
 
 Ein nicht gesetzter oder leerer Wert bewirkt nichts. Jeder andere Wert als `disabled` (Groß-/Kleinschreibung und umgebende Leerzeichen werden ignoriert) verhindert den Start des Servers.
 

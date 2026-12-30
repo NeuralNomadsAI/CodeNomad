@@ -26,7 +26,7 @@ En Windows, CodeNomad no puede ejecutar un OpenCode instalado en WSL: [ejecuta C
 
 ## Falta Git {#git-and-workspaces}
 
-**Git no está disponible para CodeNomad.** [Instala Git](install.md#requirements) en el equipo que tiene tus carpetas, elige **Archivo → Salir por completo** y vuelve a abrir CodeNomad. En Windows, un Git instalado solo en WSL no cuenta.
+**Git no está disponible para CodeNomad.** [Instala Git](install.md#requirements) en el equipo que tiene tus carpetas. En Windows, elige después **Configuración → Info → Solución de problemas → Reiniciar servidor**. En Windows, un Git instalado solo en WSL no cuenta.
 
 **Esta carpeta no es un repositorio Git.** Elige [**Inicializar Git**](files.md#initialize-git) si quieres worktrees, cambios y commits. Las conversaciones funcionan sin él.
 
@@ -37,7 +37,7 @@ Si un worktree no se puede abrir, abre directamente su carpeta. No fuerces su el
 | Qué ves | Qué hacer |
 | --- | --- |
 | **Error de conexión · Revisa dirección y contraseña** | Comprueba la dirección y la contraseña del servidor, y que el servidor está en marcha. |
-| **No se puede conectar con el servidor de este equipo · Elige Archivo → Salir por completo y vuelve a abrir CodeNomad** | Haz lo que indica. El siguiente arranque puede tardar hasta un minuto. Si el mensaje vuelve, reinicia el equipo. |
+| **No se puede conectar con el servidor de este equipo** | Elige **Reintentar**. El siguiente arranque puede tardar hasta un minuto. Si el mensaje vuelve, reinicia el equipo. |
 | **Volver a iniciar sesión en CodeNomad** | Escribe el usuario y la contraseña y pulsa **Iniciar sesión**. Deja la página abierta para conservar tus borradores. |
 | **Vincular de nuevo este dispositivo** | Consulta [emparejamiento](#pairing). |
 | **Instancia desconectada** | Elige **Cerrar pestaña**, comprueba el servidor y vuelve a abrir la carpeta. |

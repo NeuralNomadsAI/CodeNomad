@@ -166,6 +166,21 @@ pub(crate) fn connect_or_start(
     attach_or_start(config, stopping, true)
 }
 
+/// Retry after a failed start. A server that holds the profile without answering is asked to stop,
+/// which it does by itself when hung; the launch path then starts another one.
+pub(crate) fn replace_or_start(
+    config: &LaunchConfig,
+    stopping: &AtomicBool,
+) -> io::Result<DetachedHost> {
+    if let Some(data_dir) = config.config_file.parent()
+        && runtime::is_server_lock_held(data_dir)
+        && matches!(renew_session(data_dir).0, ManagedRenewal::Transient)
+    {
+        let _ = runtime::request_graceful_shutdown(data_dir, VERSION_UPGRADE_GRACE);
+    }
+    connect_or_start(config, stopping)
+}
+
 /// The launch path for a window that lost its server. It never stops a running server of another
 /// version (an open window joins it) and never starts one that no record shows to have died.
 pub(crate) fn rejoin(config: &LaunchConfig, stopping: &AtomicBool) -> io::Result<DetachedHost> {
@@ -217,8 +232,8 @@ fn attach_or_start(
                 reap_in_background(spawned);
                 return Err(cancelled());
             };
-            // A server this window starts again is waited for, so that Quit Completely finds it
-            // once published. One still unpublished after the grace would outlive the quit.
+            // A server this window starts again is waited for, so that the next launch finds
+            // it once published. One still unpublished after the grace would outlive the window.
             if matches!(child.try_wait(), Ok(None))
                 && runtime::read_verified(data_dir).is_none_or(|record| record.pid != child.id())
             {
@@ -233,7 +248,7 @@ fn attach_or_start(
         }
         if let Some(host) = try_attach_existing(data_dir, expected_version, false, &identity) {
             // Another window's server answered. Ours, still starting, would take the lock once
-            // that one stops, and serve after Quit Completely.
+            // that one stops, and serve after a deliberate stop.
             if let Some(child) = spawned.as_mut()
                 && runtime::read_verified(data_dir).is_some_and(|record| record.pid != child.id())
             {

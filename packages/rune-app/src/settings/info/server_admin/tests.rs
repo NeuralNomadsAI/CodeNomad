@@ -121,3 +121,45 @@ fn a_paired_client_waits_for_new_metadata_before_checking_for_another_update() {
         assert!(admin.notice.is_none() && admin.flight.is_none());
     }
 }
+
+#[test]
+fn a_folded_troubleshooting_still_says_what_became_of_the_server() {
+    struct Harness {
+        info: super::super::Info,
+        prefs: Rc<RefCell<Preferences>>,
+    }
+    let (mut admin, prefs, _) = connected();
+    admin.notice = Some(AdminNotice::Stopped);
+    admin.notice_below = true;
+    let mut info = super::super::Info {
+        server_admin: admin,
+        ..Default::default()
+    };
+    let caps = ["server-restart", "server-shutdown"];
+    info.fixture_meta(
+        &prefs,
+        serde_json::json!({"localRequest":true, "capabilities":caps}),
+    );
+    let prefs = Rc::new(RefCell::new(prefs));
+    let mut rt = rune::Runtime::new(
+        Harness { info, prefs },
+        |s: &Harness, _| {
+            s.info.view(
+                &s.prefs,
+                &mut Vec::new(),
+                |s: &mut Harness| Some(&mut s.info),
+                None,
+            )
+        },
+        (1000.0, 2000.0),
+        rune::Env::new(false, 1.0),
+    );
+    rt.frame(0.0);
+    let tree = rt.accessibility_json().to_string();
+    assert!(tree.contains(t("loadingScreen.status.stopped")));
+    assert!(rt.find("info-server-restart").is_none() && rt.find("info-server-stop").is_none());
+
+    rt.update(|s, _| s.info.server_admin.troubleshooting_open = true);
+    rt.frame(0.1);
+    assert!(rt.find("info-server-restart").is_some() && rt.find("info-server-stop").is_some());
+}

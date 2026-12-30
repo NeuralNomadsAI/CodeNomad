@@ -25,7 +25,7 @@
 | **SideCars** | 在标签页中打开的自定义 Web 工具 | [SideCar](browser-sidecars.md#register-sidecar) |
 | **配置文件** | OpenCode 的全局配置文件 | [配置文件](opencode.md#configuration-files) |
 | **高级** | 较少用的开关和环境变量 | [高级](#advanced) |
-| **信息** | 版本、更新、诊断和支持 | [更新](updates.md)、[报告错误](support.md#report-a-bug) |
+| **信息** | 版本、更新、诊断、重启服务器和支持 | [更新](updates.md)、[报告错误](support.md#report-a-bug) |
 
 ### 细节与限制 {#settings-scope}
 
@@ -47,7 +47,7 @@
 
 **常规 → CodeNomad 运行时保持电脑唤醒** 位于桌面应用中，默认关闭。
 
-- 开启：只要其 CodeNomad 服务器在运行，电脑就不会睡眠，即使关闭所有窗口，直到你完全退出。
+- 开启：只要其 CodeNomad 服务器在运行，电脑就不会睡眠，即使关闭所有窗口。
 - 关闭：只有当对话、任务或后台 Shell 正在工作时才保持唤醒。
 
 屏幕仍可能关闭。
