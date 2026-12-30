@@ -279,9 +279,9 @@ impl Page {
                     || !valid_id(&h.message)
                     || session.is_some_and(|id| h.session != id)
                     || !hits.insert((&h.session, &h.message))
-                    || h.role.encode_utf16().count() > 32
+                    || h.role.len() > 32 && h.role.encode_utf16().count() > 32
                     || h.part > MAX_SAFE
-                    || h.excerpt.encode_utf16().count() > 320
+                    || h.excerpt.len() > 320 && h.excerpt.encode_utf16().count() > 320
             })
         {
             return Err("invalid history search page".into());
@@ -298,7 +298,9 @@ fn add(first: u64, second: u64) -> Result<u64> {
 }
 
 fn valid_cursor(cursor: Option<&str>, max: usize) -> bool {
-    cursor.is_none_or(|cursor| !cursor.is_empty() && cursor.encode_utf16().count() <= max)
+    cursor.is_none_or(|cursor| {
+        !cursor.is_empty() && (cursor.len() <= max || cursor.encode_utf16().count() <= max)
+    })
 }
 
 fn insert_cursor(body: &mut Value, cursor: Option<&str>) {
