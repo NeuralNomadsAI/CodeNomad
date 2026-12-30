@@ -12,8 +12,8 @@ pub(crate) enum OwnedProof {
     Linked {
         directory: String,
         root: std::path::PathBuf,
-        tree: linked::Tree,
-        root_tree: Option<linked::Tree>,
+        tree: Box<linked::Tree>,
+        root_tree: Option<Box<linked::Tree>>,
         stamp: u64,
         project: String,
         authority: ownership::DirectoryAuthority,
@@ -391,8 +391,8 @@ async fn owns_proof_in(
         |(tree, root_tree, stamp, project, authority)| OwnedProof::Linked {
             directory: directory.to_owned(),
             root: w.path.clone(),
-            tree,
-            root_tree,
+            tree: Box::new(tree),
+            root_tree: root_tree.map(Box::new),
             stamp,
             project,
             authority,
