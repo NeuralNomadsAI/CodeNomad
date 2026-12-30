@@ -68,7 +68,7 @@ pub(crate) fn resolve_scoped(href: &str, base: &str, scope: &str) -> Option<Stri
             if root == "/" {
                 a == b
             } else {
-                a.to_lowercase() == b.to_lowercase()
+                codenomad_client::eq_lowercase(a, b)
             }
         });
     inside.then(|| resolved[scope.len()..].join("/"))

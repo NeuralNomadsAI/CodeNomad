@@ -127,7 +127,6 @@ fn is_generic_reasoning_title(title: &str) -> bool {
     if trimmed.is_empty() {
         return true;
     }
-    let normalized = trimmed.to_lowercase();
     [
         t("messageBlock.reasoning.thinkingLabel"),
         t("messageBlock.reasoning.thoughtLabel"),
@@ -137,7 +136,7 @@ fn is_generic_reasoning_title(title: &str) -> bool {
         "Thoughts",
     ]
     .into_iter()
-    .any(|label| label.to_lowercase() == normalized)
+    .any(|label| codenomad_client::eq_lowercase(label, trimmed))
 }
 
 fn body_totals(part: &Reasoning, summary: &Summary<'_>) -> (usize, usize) {

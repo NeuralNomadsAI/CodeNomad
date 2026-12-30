@@ -44,9 +44,7 @@ fn start_load_with_snapshot(
 
 fn sort_folders(folders: &mut [Folder]) {
     folders.sort_by(|a, b| {
-        a.name
-            .to_lowercase()
-            .cmp(&b.name.to_lowercase())
+        codenomad_client::cmp_lowercase(&a.name, &b.name)
             .then_with(|| a.name.cmp(&b.name))
             .then_with(|| a.path.cmp(&b.path))
     });
