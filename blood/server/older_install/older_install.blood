@@ -30,16 +30,15 @@ pub fn recorded(record: str) -> Option<str> needs { std.sys.Fs } {
     } catch { _ => .None }
 }
 
+priv fn set_var(name: str) -> Option<str> needs { std.sys.Env } {
+    let .Some(value) = std.sys.Env.var(name) else { return .None }
+    if value.is_empty() { .None } else { .Some(value) }
+}
+
 /// OpenCode's own default.
 pub fn default_folder() -> str needs { std.sys.Env } {
-    let set = { (name: str) -> Option<str> =>
-        match std.sys.Env.var(name) {
-            .Some(value) => if value.is_empty() { .None } else { .Some(value) },
-            .None => .None,
-        }
-    }
-    if set("OPENCODE_CONFIG_DIR") is .Some(folder) { return folder }
-    let base = match set("XDG_CONFIG_HOME") {
+    if set_var("OPENCODE_CONFIG_DIR") is .Some(folder) { return folder }
+    let base = match set_var("XDG_CONFIG_HOME") {
         .Some(folder) => folder,
         .None => {
             let home = if std.os.target() is .Windows { "USERPROFILE" } else { "HOME" }
