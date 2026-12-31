@@ -301,6 +301,8 @@ pub(crate) struct SideCarPreview {
     /// A saved server's SideCar: shown as that server's preview content, without the application
     /// privileges a host SideCar has.
     pub(crate) remote: Option<RemoteContent>,
+    /// This app runs the server on this computer, so the SideCar's loopback port is reachable here.
+    pub(super) own_server: bool,
 }
 
 /// The content capability a saved server's SideCar is shown through.
@@ -321,24 +323,48 @@ impl SideCarPreview {
         backend.client.relayed() || backend.client.pinned_transport()
     }
 
-    pub(crate) fn new(sidecar: SideCar, backend: Backend) -> Self {
+    pub(crate) fn new(sidecar: SideCar, backend: Backend, own_server: bool) -> Self {
         let remote = Self::isolated(&backend).then(RemoteContent::default);
-        let current_url = if remote.is_some() {
-            String::new()
-        } else {
-            sidecar.shell_url(&backend.base)
-        };
-        Self {
+        let mut preview = Self {
             sidecar,
             backend,
             path_edit: TextEdit::new("/"),
-            history: BrowserHistory::new(current_url.clone()),
+            history: BrowserHistory::new(String::new()),
             pending_event: None,
-            current_url,
+            current_url: String::new(),
             native_can_back: false,
             native_can_forward: false,
             error: None,
             remote,
+            own_server,
+        };
+        if preview.remote.is_none() {
+            preview.current_url = format!("{}/", preview.base_url_prefix());
+            preview.history = BrowserHistory::new(preview.current_url.clone());
+        }
+        preview
+    }
+
+    /// Shown at the tool's own address, so files it loads from the root reach it. The server's own
+    /// port stays on the proxy, which refuses it; its HTTPS port speaks only TLS and its tunnel
+    /// port rejects a loopback `Host`. Port 80 does too: browsers drop it from the address, which
+    /// the view's origin lock compares as text.
+    pub(super) fn direct(&self) -> bool {
+        self.own_server
+            && self.remote.is_none()
+            && self.sidecar.prefix_mode == PrefixMode::Strip
+            && self.sidecar.insecure
+            && self.sidecar.port != 80
+            && url::Url::parse(&self.backend.base)
+                .is_ok_and(|base| base.port_or_known_default() != Some(self.sidecar.port))
+    }
+
+    /// The path the view stays under on its origin. Empty tells `ensure` the SideCar is direct.
+    pub(super) fn allowed_path(&self) -> String {
+        if self.direct() {
+            String::new()
+        } else {
+            self.sidecar.proxy_base_path()
         }
     }
 
@@ -380,16 +406,24 @@ impl SideCarPreview {
         }
     }
 
+    /// A direct view is locked to its port and has its own store: another endpoint needs a new view.
     pub(crate) fn platform_key(&self) -> String {
-        format!(
+        let mut key = format!(
             "{}::{}::{}",
             self.backend.base, self.backend.client_id, self.sidecar.id
-        )
+        );
+        if self.direct() {
+            key.push_str(&format!("::{}", self.sidecar.port));
+        }
+        key
     }
 
     pub(crate) fn base_url_prefix(&self) -> String {
         if let Some(remote) = &self.remote {
             return remote.base.clone().unwrap_or_default();
+        }
+        if self.direct() {
+            return self.sidecar.direct_url().trim_end_matches('/').to_owned();
         }
         format!(
             "{}{}",
@@ -398,7 +432,7 @@ impl SideCarPreview {
         )
     }
 
-    /// Normalize a user-entered SideCar relative path so it can never escape `/sidecars/<id>/`.
+    /// Normalize a user-entered SideCar relative path so it can never escape `base_url_prefix`.
     ///
     /// Backslashes are treated as `/`, `.` and `..` (including percent-encoded variants) are
     /// resolved segment-by-segment clamped at the SideCar root, and query/fragment are preserved.
@@ -457,7 +491,12 @@ impl SideCarPreview {
 
     pub(crate) fn display_path_from_url(&self, url: &str) -> String {
         let prefix = self.base_url_prefix();
-        let Some(tail) = url.strip_prefix(&prefix) else {
+        // Some tools redirect their direct address to `localhost`.
+        let alias = format!("http://localhost:{}", self.sidecar.port);
+        let tail = url
+            .strip_prefix(&prefix)
+            .or_else(|| url.strip_prefix(&alias).filter(|_| self.direct()));
+        let Some(tail) = tail else {
             return "/".to_owned();
         };
         if tail.is_empty() {

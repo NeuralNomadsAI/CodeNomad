@@ -64,7 +64,7 @@ Les autres appareils se connectent seulement en HTTPS. Ne contournez pas les ave
 
 CodeNomad n’est pas un bac à sable, ni un moyen de séparer plusieurs utilisateurs. `--workspace-root` et `--unrestricted-root` changent seulement les dossiers que vous pouvez ouvrir. Les agents, les commandes, les plugins et les outils MCP agissent avec les droits de l’utilisateur qui fait tourner le serveur, et avec leurs propres identifiants. Les réglages du serveur et le service OpenCode partagé touchent aussi vos autres projets. Pour une vraie isolation, utilisez des comptes système séparés, des conteneurs ou des machines virtuelles, et les [permissions](permissions.md).
 
-Une page de [SideCar](browser-sidecars.md) s’exécute comme une partie de CodeNomad et peut agir avec votre session connectée : n’ajoutez que des services auxquels vous faites autant confiance qu’à CodeNomad. **Ouvrir les SideCars en HTTPS** dans **Paramètres → SideCars** permet aussi aux navigateurs appairés de les utiliser.
+Une page de [SideCar](browser-sidecars.md) s’exécute comme une partie de CodeNomad et peut agir avec votre session connectée : n’ajoutez que des services auxquels vous faites autant confiance qu’à CodeNomad. **Ouvrir les SideCars en HTTPS** dans **Paramètres → SideCars** permet aussi aux navigateurs appairés de les utiliser. L’application de bureau ouvre certains outils de son propre ordinateur [sans cet accès](browser-sidecars.md#register-sidecar).
 
 Vérifiez les [extensions](extensions.md) avant de les installer.
 

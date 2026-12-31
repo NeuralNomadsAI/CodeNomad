@@ -64,7 +64,7 @@ Other devices connect over HTTPS only. Do not get around certificate warnings by
 
 CodeNomad is not a sandbox, and not a way to separate several users. `--workspace-root` and `--unrestricted-root` only change which folders you can open. Agents, commands, plugins and MCP tools act with the rights of the user running the server, and with their own credentials. Server settings and the shared OpenCode service also affect your other projects. For real isolation, use separate system accounts, containers or virtual machines, and [permissions](permissions.md).
 
-A [SideCar](browser-sidecars.md) page runs as part of CodeNomad and can act with your signed-in session: add only services you trust as much as CodeNomad. **Open SideCars over HTTPS** in **Settings → SideCars** also lets paired browsers use them.
+A [SideCar](browser-sidecars.md) page runs as part of CodeNomad and can act with your signed-in session: add only services you trust as much as CodeNomad. **Open SideCars over HTTPS** in **Settings → SideCars** also lets paired browsers use them. The desktop app opens some tools of its own computer [without that access](browser-sidecars.md#register-sidecar).
 
 Check [extensions](extensions.md) before you install them.
 

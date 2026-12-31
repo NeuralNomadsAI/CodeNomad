@@ -83,7 +83,7 @@ Un SideCar es una herramienta web que ejecutas tú, como un editor o un terminal
 3. Ajusta el **Protocolo**: **HTTPS** viene seleccionado, así que elige **HTTP** para una herramienta sencilla. Ajusta el **Modo de prefijo**.
 4. Elige **Añadir SideCar** y después **Abrir vista previa**. Más tarde, ábrelo desde el [lanzador de pestañas nuevas](projects.md#new-instance-launcher) o desde **Pestañas recientes**.
 
-Añade solo herramientas en cuyo código confíes. Un SideCar no está aislado: su página puede usar CodeNomad con tu acceso ya autenticado.
+Añade solo herramientas en cuyo código confíes. Un SideCar no está aislado: su página puede usar CodeNomad con tu acceso ya autenticado. En la aplicación de escritorio, una herramienta del mismo equipo con **HTTP** y **Quitar prefijo** se abre en su propia dirección, sin ese acceso.
 
 | Modo de prefijo | Lo que recibe la herramienta para `/sidecars/<id>/path` |
 | --- | --- |

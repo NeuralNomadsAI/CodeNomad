@@ -86,7 +86,7 @@ fn the_next_load_recovers_from_a_failure_the_view_reported() {
         updated_at: "t".into(),
     };
     let backend = Backend::unauthenticated("http://127.0.0.1:9898/").unwrap();
-    let mut sidecar = SideCarPreview::new(sidecar, backend);
+    let mut sidecar = SideCarPreview::new(sidecar, backend, false);
     sidecar.error = Some("failed".into());
     let mut s = test_state();
     s.preview.active_sidecar = Some(sidecar);

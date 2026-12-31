@@ -87,7 +87,7 @@ the page capture: type into the page, detach, dock, then open a menu over it.
   See [Preserving a live form across windows](#preserving-a-live-form-across-windows)
   for transfer, child-window and close semantics.
 - Typed/restored URLs accept credential-free HTTP(S); file and application schemes remain blocked (`policy.rs`).
-- `ViewKind::WebPreview` (`browser/shared-v1`) and `ViewKind::SideCar` (`sidecars/shared-v1`) use separate stores scoped to the `(profile, configIdentity)` pair on Windows/Linux and on macOS with WebKit's identified-store API (macOS 14+; `crates/codenomad-desktop-webview/src/storage.rs`). Without that API, previews use WebKit's default persistent store and SideCars use a nonpersistent store (`crates/codenomad-desktop-webview/src/apple_impl/support.rs`). iOS uses the same identified stores for one application profile (iOS 17+) and the same fallbacks.
+- `ViewKind::WebPreview` (`browser/shared-v1`) and `ViewKind::SideCar` (`sidecars/shared-v1`) use separate stores scoped to the `(profile, configIdentity)` pair on Windows/Linux and on macOS with WebKit's identified-store API (macOS 14+; `crates/codenomad-desktop-webview/src/storage.rs`). Without that API, previews use WebKit's default persistent store and SideCars use a nonpersistent store (`crates/codenomad-desktop-webview/src/apple_impl/support.rs`). A SideCar at its own address uses `sidecars/direct-v1` (`ResolvedStorage::direct_sidecar`): cookies ignore ports, and `sidecars/shared-v1` holds the session seeded for proxied SideCars. iOS uses the same identified stores for one application profile (iOS 17+) and the same fallbacks.
 - On iOS, `apple_impl/ios.rs` finds the window through `UIApplication` (Rune gives no window handle there) and adds the web view above Rune's view; `apple_impl/web_view.rs` declares `WKWebView`, which `objc2-web-kit` binds for macOS only. Swiping from an edge goes back or forward. An unrestricted page gets JavaScript dialogs; a restricted one has them cancelled and has no long-press menu. Seeded SideCar cookies are deleted on close. A content process ended by the system reloads its page; a view left without a page shows the preview's error, and the next link, address or Reload builds a new one (`close_failed_view` in `packages/rune-app/src/preview/host_common.rs`). The pinned-TLS bridge takes its loopback port back after a suspension (`crates/codenomad-client/src/previews/pinned.rs`), and `scripts/rune/bundle-ios.sh` excepts `127.0.0.1` from App Transport Security for the bridge (iOS 17+; iOS 16 allows cleartext to IP addresses by default).
 - Rune's Web preview (`packages/rune-app/src/preview/web.rs`, `web/bridge.rs`) accepts messages only from the active guest's window proxy, issued proxy path and expected origin (`null` on the application host or the exact `http://<capability>.preview.localhost:<port>` origin), restricting guest navigation with `frame-src`. Address and history retain logical site URLs.
 - Native WebViews read Comment mode selections with a fixed main-frame program in an isolated world (`packages/rune-app/src/preview/comment.rs`, `crates/codenomad-desktop-webview/src/lib.rs`). For WebAssembly previews the proxy injects the comment handler into the guest page (`packages/server-rs/src/previews/rewrite.rs`, `packages/server-rs/src/previews/runtime.html`); Rune checks the active guest's window, expected origin, issued proxy base and current document ID before accepting its messages (`packages/rune-app/src/preview/web/bridge.rs`). Confirmed comments enter the current conversation's draft.
@@ -298,6 +298,14 @@ closing the owning tab or detached window drops the child and its `tabID`: stale
 `tabID`s and targets fail in `Tab::run` and `route`
 ([`native_browser_bridge/mod.rs`](../packages/rune-app/src/preview/native_browser_bridge/mod.rs))
 without parent fallback, and `tabs.close` refuses the primary.
+
+`SideCarPreview::direct` ([`state.rs`](../packages/rune-app/src/preview/state.rs)) decides
+which SideCars the desktop view opens at `http://127.0.0.1:<port>/`: strip mode over HTTP, on
+the server this app started or rejoined (`Launcher::runs_server`). A loopback address alone may
+be a tunnel, so it stays on `/sidecars/<id>/`, as does CodeNomad's own port, which the proxy
+refuses. The direct view is locked to that port, under
+`127.0.0.1` or `localhost`, and gets no CodeNomad cookie. Editing the
+endpoint replaces the view.
 
 Desktop SideCars load allowed window URLs in place. On macOS and Linux,
 an unrestricted SideCar can request that navigation from script without

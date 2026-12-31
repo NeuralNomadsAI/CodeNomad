@@ -98,6 +98,18 @@ pub struct ResolvedStorage {
     pub data_store_identifier: [u8; 16],
 }
 
+impl ResolvedStorage {
+    /// The store of SideCars shown at their own address. Cookies ignore ports, so the store seeded
+    /// with CodeNomad's session for proxied SideCars would send it to them.
+    pub fn direct_sidecar(mut self) -> Self {
+        self.storage_directory.set_file_name("direct-v1");
+        self.data_store_identifier =
+            StorageIdentity::new(self.profile.as_str(), self.config_identity.as_str())
+                .identifier("sidecars/direct-v1");
+        self
+    }
+}
+
 fn hex_encode(bytes: &[u8]) -> String {
     const HEX: &[u8; 16] = b"0123456789abcdef";
     let mut out = String::with_capacity(bytes.len() * 2);
@@ -478,6 +490,13 @@ mod tests {
                 .storage_directory
                 .ends_with(Path::new("sidecars/shared-v1"))
         );
+        let direct = sidecar.clone().direct_sidecar();
+        assert!(
+            direct
+                .storage_directory
+                .ends_with(Path::new("sidecars/direct-v1"))
+        );
+        assert_ne!(direct.data_store_identifier, sidecar.data_store_identifier);
         assert!(
             preview
                 .storage_directory

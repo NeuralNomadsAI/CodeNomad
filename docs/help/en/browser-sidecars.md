@@ -83,7 +83,7 @@ A SideCar is a web tool you run yourself, such as an editor or a terminal, that 
 3. Set **Protocol**: **HTTPS** is selected, so choose **HTTP** for a plain tool. Set **Prefix mode**.
 4. Choose **Add SideCar**, then **Open preview**. Later, open it from the [new tab launcher](projects.md#new-instance-launcher) or **Recent tabs**.
 
-Only add tools whose code you trust. A SideCar is not sandboxed: its page can use CodeNomad with your signed-in access.
+Only add tools whose code you trust. A SideCar is not sandboxed: its page can use CodeNomad with your signed-in access. In the desktop app, a tool on the same computer with **HTTP** and **Strip prefix** opens at its own address, without that access.
 
 | Prefix mode | What the tool receives for `/sidecars/<id>/path` |
 | --- | --- |

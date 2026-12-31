@@ -64,7 +64,7 @@ Diğer cihazlar yalnızca HTTPS üzerinden bağlanır. Denetimleri kapatarak ser
 
 CodeNomad bir korumalı alan (sandbox) değildir ve birkaç kullanıcıyı birbirinden ayırmanın yolu da değildir. `--workspace-root` ve `--unrestricted-root` yalnızca hangi klasörleri açabileceğinizi değiştirir. Ajanlar, komutlar, eklentiler ve MCP araçları sunucuyu çalıştıran kullanıcının haklarıyla ve kendi kimlik bilgileriyle hareket eder. Sunucu ayarları ve ortak OpenCode hizmeti diğer projelerinizi de etkiler. Gerçek yalıtım için ayrı sistem hesapları, konteynerler veya sanal makineler ve [izinler](permissions.md) kullanın.
 
-Bir [SideCar](browser-sidecars.md) sayfası CodeNomad'ın parçası gibi çalışır ve sizin açık oturumunuzla işlem yapabilir: yalnızca CodeNomad kadar güvendiğiniz hizmetleri ekleyin. **Ayarlar → SideCars** içindeki **SideCars'ı HTTPS üzerinden aç** seçeneği, eşleştirilmiş tarayıcıların da bunları kullanmasına izin verir.
+Bir [SideCar](browser-sidecars.md) sayfası CodeNomad'ın parçası gibi çalışır ve sizin açık oturumunuzla işlem yapabilir: yalnızca CodeNomad kadar güvendiğiniz hizmetleri ekleyin. **Ayarlar → SideCars** içindeki **SideCars'ı HTTPS üzerinden aç** seçeneği, eşleştirilmiş tarayıcıların da bunları kullanmasına izin verir. Masaüstü uygulaması kendi bilgisayarındaki bazı araçları [bu erişim olmadan](browser-sidecars.md#register-sidecar) açar.
 
 [Uzantıları](extensions.md) kurmadan önce kontrol edin.
 

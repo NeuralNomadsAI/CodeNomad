@@ -299,6 +299,10 @@ mod embedded {
     }
 
     fn sidecar_cookie_seeds(backend: &Backend, url: &str) -> Vec<CookieSeed> {
+        // Cookies ignore ports: a tool at its own address must not get CodeNomad's session.
+        if !url.starts_with(&backend.base) {
+            return Vec::new();
+        }
         let cookies = backend.client.cookies_for(url);
         if cookies.is_empty() {
             return Vec::new();

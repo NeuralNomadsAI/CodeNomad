@@ -19,6 +19,15 @@ impl Launcher {
         }
     }
 
+    /// `backend` is the server this app started or rejoined on this computer. A loopback address
+    /// proves nothing: a tunnel gives one to a server elsewhere.
+    pub(crate) fn runs_server(&self, backend: &Backend) -> bool {
+        self.has_local_host()
+            && self
+                .host()
+                .is_some_and(|host| host.client.same_connection(&backend.client))
+    }
+
     /// Shows a saved server on another computer, keeping the current connection as home.
     #[cfg(all(test, not(target_arch = "wasm32")))]
     pub(in crate::launcher) fn show_fixture_remote(&mut self) {

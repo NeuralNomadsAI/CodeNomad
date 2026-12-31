@@ -83,7 +83,7 @@ Ein SideCar ist ein Webwerkzeug, das Sie selbst betreiben, etwa ein Editor oder 
 3. Legen Sie das **Protokoll** fest: **HTTPS** ist vorausgewählt, wählen Sie also für ein einfaches Werkzeug **HTTP**. Legen Sie den **Präfix-Modus** fest.
 4. Wählen Sie **SideCar hinzufügen** und dann **Vorschau öffnen**. Später öffnen Sie es über den [Starter für neue Tabs](projects.md#new-instance-launcher) oder **Zuletzt verwendete Tabs**.
 
-Fügen Sie nur Werkzeuge hinzu, deren Code Sie vertrauen. Ein SideCar läuft nicht in einer Sandbox: Seine Seite kann CodeNomad mit Ihrem angemeldeten Zugriff verwenden.
+Fügen Sie nur Werkzeuge hinzu, deren Code Sie vertrauen. Ein SideCar läuft nicht in einer Sandbox: Seine Seite kann CodeNomad mit Ihrem angemeldeten Zugriff verwenden. In der Desktop-App öffnet sich ein Werkzeug auf demselben Computer mit **HTTP** und **Präfix entfernen** unter seiner eigenen Adresse, ohne diesen Zugriff.
 
 | Präfix-Modus | Was das Werkzeug für `/sidecars/<id>/path` erhält |
 | --- | --- |

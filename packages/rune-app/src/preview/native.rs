@@ -372,6 +372,7 @@ impl PlatformHost {
             }
         };
         let storage = match storage_for_kind(key.0) {
+            Ok(storage) if matches!(sidecar_auth, Some((_, ""))) => storage.direct_sidecar(),
             Ok(storage) => storage,
             Err(err) => {
                 self.embedded

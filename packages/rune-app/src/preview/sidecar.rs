@@ -26,7 +26,8 @@ pub(crate) fn open_sidecar_with_backend(
     tx: &mut Tx,
 ) {
     s.close_timeline_search();
-    let preview = SideCarPreview::new(sidecar, backend);
+    let own_server = s.screen.launcher().is_some_and(|l| l.runs_server(&backend));
+    let preview = SideCarPreview::new(sidecar, backend, own_server);
     // Only the initial mount gets a layout report at unchanged dimensions.
     s.preview.viewport_bounds = None;
     show_sidecar(s, preview, tx);
@@ -73,7 +74,7 @@ fn replace_changed_endpoint(s: &mut State, saved: &SideCar) -> bool {
         && !same_sidecar_target(&active.sidecar, saved)
     {
         // Retire the old capability and any late creation before revalidating the new target.
-        let next = SideCarPreview::new(saved.clone(), active.backend.clone());
+        let next = SideCarPreview::new(saved.clone(), active.backend.clone(), active.own_server);
         install_sidecar(s, next);
         return true;
     }
@@ -138,7 +139,7 @@ pub(super) fn poll_remote_registration(s: &mut State, tx: &mut Tx) -> bool {
         return true;
     }
     let running = item.status.is_running();
-    let mut next = SideCarPreview::new(item, active.backend.clone());
+    let mut next = SideCarPreview::new(item, active.backend.clone(), active.own_server);
     if let Some(state) = &mut next.remote {
         state.registrations = std::mem::take(&mut remote.registrations);
         state.verified = true;
@@ -253,7 +254,14 @@ pub(crate) fn on_sidecar_updated(s: &mut State, owner: Option<&str>, updated: &S
                 replace_changed_endpoint(s, updated);
             }
         } else {
+            let base = active.base_url_prefix();
             active.sidecar = updated.clone();
+            // The proxy address follows an edit by itself; a direct one changes with it.
+            if active.base_url_prefix() != base {
+                let next =
+                    SideCarPreview::new(updated.clone(), active.backend.clone(), active.own_server);
+                install_sidecar(s, next);
+            }
         }
     }
 }

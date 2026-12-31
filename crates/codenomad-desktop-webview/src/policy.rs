@@ -79,7 +79,8 @@ pub fn is_private_preview_url(raw: &str) -> bool {
 }
 
 /// SideCar navigation guard: keeps top-level navigations locked to the owning server origin and
-/// exact `/sidecars/<id>` prefix boundary.
+/// exact `/sidecars/<id>` prefix boundary. An empty prefix allows the whole origin, `127.0.0.1`,
+/// also under the name `localhost`, where some tools redirect.
 pub fn sidecar_url_allowed(raw: &str, allowed_origin: &str, allowed_prefix: &str) -> bool {
     if raw == "about:blank" {
         return true;
@@ -87,7 +88,11 @@ pub fn sidecar_url_allowed(raw: &str, allowed_origin: &str, allowed_prefix: &str
     if !is_allowed_navigation_url(raw) {
         return false;
     }
-    if extract_origin(raw).as_deref() != Some(allowed_origin) {
+    let origin = extract_origin(raw).map(|origin| match origin.strip_prefix("http://localhost:") {
+        Some(port) if allowed_prefix.is_empty() => format!("http://127.0.0.1:{port}"),
+        _ => origin,
+    });
+    if origin.as_deref() != Some(allowed_origin) {
         return false;
     }
     let Some((_, rest)) = raw.trim().split_once("://") else {
@@ -310,6 +315,13 @@ mod tests {
             "http://127.0.0.1:9898",
             "/sidecars/docs"
         ));
+        // A SideCar at its own address has no prefix and stays on its port.
+        let direct = |url| sidecar_url_allowed(url, "http://127.0.0.1:4000", "");
+        assert!(direct("http://127.0.0.1:4000"));
+        assert!(direct("http://127.0.0.1:4000/assets/app.js?v=1"));
+        assert!(direct("http://localhost:4000/"));
+        assert!(!direct("http://127.0.0.1:9898/"));
+        assert!(!direct("http://localhost:9898/"));
         assert!(!sidecar_url_allowed(
             "http://evil.example/sidecars/docs/",
             "http://127.0.0.1:9898",

@@ -101,7 +101,7 @@ fn sidecar_preview_renders_locked_base_and_clamps_traversal_paths() {
         updated_at: "t".into(),
     };
     let backend = Backend::unauthenticated("http://127.0.0.1:9898/").unwrap();
-    let preview = SideCarPreview::new(sidecar, backend);
+    let preview = SideCarPreview::new(sidecar, backend, false);
     assert_eq!(preview.locked_base_label(), "Docs:4000/sidecars/docs");
     assert_eq!(
         preview.resolve_relative_path("guide/intro"),

@@ -204,6 +204,7 @@ pub(super) fn dir_in_use(dir: &Path) -> ProfileStatus {
         dir.join("local"),
         dir.join("browser/shared-v1"),
         dir.join("sidecars/shared-v1"),
+        dir.join("sidecars/direct-v1"),
         dir.to_path_buf(),
     ] {
         status = combine_status(

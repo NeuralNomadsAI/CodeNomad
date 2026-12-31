@@ -64,7 +64,7 @@ codenomad-rs serve --host 127.0.0.1 --https=false --http=true --generate-token
 
 CodeNomad はサンドボックスではなく、複数のユーザーを分ける仕組みでもありません。`--workspace-root` と `--unrestricted-root` は、開けるフォルダーを変えるだけです。エージェント、コマンド、プラグイン、MCP ツールは、サーバーを実行しているユーザーの権限と、そのユーザーの認証情報で動きます。サーバーの設定と共有の OpenCode サービスは、ほかのプロジェクトにも影響します。本当に分離するには、別のシステムアカウント、コンテナー、仮想マシン、[権限](permissions.md) を使ってください。
 
-[SideCar](browser-sidecars.md) のページは CodeNomad の一部として動作し、あなたのログインセッションを使って操作できます。CodeNomad と同じくらい信頼できるサービスだけを追加してください。**設定 → SideCar** の **HTTPS で SideCar を開く** は、ペアリングしたブラウザーにもそれらを使わせます。
+[SideCar](browser-sidecars.md) のページは CodeNomad の一部として動作し、あなたのログインセッションを使って操作できます。CodeNomad と同じくらい信頼できるサービスだけを追加してください。**設定 → SideCar** の **HTTPS で SideCar を開く** は、ペアリングしたブラウザーにもそれらを使わせます。デスクトップアプリは、自分のコンピューターの一部のツールを[この権限なしで](browser-sidecars.md#register-sidecar)開きます。
 
 [拡張機能](extensions.md) は、インストールする前に確認してください。
 

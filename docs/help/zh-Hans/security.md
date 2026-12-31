@@ -64,7 +64,7 @@ codenomad-rs serve --host 127.0.0.1 --https=false --http=true --generate-token
 
 CodeNomad 不是沙箱，也不是隔离多个用户的方式。`--workspace-root` 和 `--unrestricted-root` 只改变你能打开哪些文件夹。智能体、命令、插件和 MCP 工具以运行服务器的用户的权限和凭据行事。服务器设置和共享的 OpenCode 服务也会影响你的其他项目。要真正隔离，请使用单独的系统账户、容器或虚拟机，以及[权限](permissions.md)。
 
-[SideCar](browser-sidecars.md) 页面作为 CodeNomad 的一部分运行，可以用你已登录的会话行事：只添加你像信任 CodeNomad 一样信任的服务。**设置 → SideCars** 中的 **通过 HTTPS 打开 SideCars** 还让已配对浏览器可以使用它们。
+[SideCar](browser-sidecars.md) 页面作为 CodeNomad 的一部分运行，可以用你已登录的会话行事：只添加你像信任 CodeNomad 一样信任的服务。**设置 → SideCars** 中的 **通过 HTTPS 打开 SideCars** 还让已配对浏览器可以使用它们。桌面应用会以[没有这种权限](browser-sidecars.md#register-sidecar)的方式打开本机的部分工具。
 
 安装[扩展](extensions.md)之前请先检查。
 

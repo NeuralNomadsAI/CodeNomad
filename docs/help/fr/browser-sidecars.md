@@ -83,7 +83,7 @@ Un SideCar est un outil web que vous lancez vous-même, comme un éditeur ou un 
 3. Réglez **Protocole** : **HTTPS** est sélectionné, choisissez donc **HTTP** pour un outil simple. Réglez **Mode de préfixe**.
 4. Choisissez **Ajouter un SideCar**, puis **Ouvrir l’aperçu**. Par la suite, ouvrez-le depuis le [lanceur de nouvel onglet](projects.md#new-instance-launcher) ou les **Onglets récents**.
 
-N’ajoutez que des outils dont le code vous inspire confiance. Un SideCar n’est pas isolé : sa page peut utiliser CodeNomad avec votre accès connecté.
+N’ajoutez que des outils dont le code vous inspire confiance. Un SideCar n’est pas isolé : sa page peut utiliser CodeNomad avec votre accès connecté. Dans l’application de bureau, un outil du même ordinateur en **HTTP** avec **Retirer le préfixe** s’ouvre à sa propre adresse, sans cet accès.
 
 | Mode de préfixe | Ce que l’outil reçoit pour `/sidecars/<id>/path` |
 | --- | --- |

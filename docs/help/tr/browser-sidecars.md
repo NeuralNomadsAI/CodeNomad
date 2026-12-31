@@ -83,7 +83,7 @@ SideCar, sizin çalıştırdığınız ve CodeNomad'ın bir sekmede açtığı b
 3. **Protokol**'ü ayarlayın: **HTTPS** seçili gelir, sıradan bir araç için **HTTP** seçin. **Ön ek modu**'nu ayarlayın.
 4. **SideCar ekle**, sonra **Önizlemeyi aç** seçeneğini seçin. Daha sonra [yeni sekme başlatıcısından](projects.md#new-instance-launcher) veya **Son sekmeler** listesinden açın.
 
-Yalnızca koduna güvendiğiniz araçları ekleyin. SideCar korumalı alanda çalışmaz: sayfası, oturum açmış erişiminizle CodeNomad'ı kullanabilir.
+Yalnızca koduna güvendiğiniz araçları ekleyin. SideCar korumalı alanda çalışmaz: sayfası, oturum açmış erişiminizle CodeNomad'ı kullanabilir. Masaüstü uygulamasında, aynı bilgisayardaki **HTTP** ve **Ön eki çıkar** kullanan bir araç, bu erişim olmadan kendi adresinde açılır.
 
 | Ön ek modu | Aracın `/sidecars/<id>/path` için aldığı |
 | --- | --- |

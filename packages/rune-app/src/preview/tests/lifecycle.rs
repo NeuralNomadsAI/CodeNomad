@@ -200,7 +200,7 @@ fn docs() -> SideCar {
 fn sidecar_navigation(steps: &[(&str, bool, bool)]) -> Runtime<State> {
     let mut rt = runtime(test_state());
     let backend = Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
-    let sidecar = SideCarPreview::new(docs(), backend);
+    let sidecar = SideCarPreview::new(docs(), backend, false);
     let key = sidecar.platform_key();
     rt.state.preview.active_sidecar = Some(sidecar);
     rt.update(|s, tx| {
@@ -519,6 +519,132 @@ fn same_url_push_does_not_restore_the_discarded_page_on_reopen() {
 }
 
 #[test]
+fn only_a_plain_strip_sidecar_of_this_computers_server_is_direct() {
+    let local = Backend::unauthenticated("http://127.0.0.1:9898/").unwrap();
+    let pin = "ab".repeat(32).try_into().unwrap();
+    let pinned =
+        Backend::connect_with_pinned_device_cookie("https://127.0.0.1:9", "fixture", Some(&pin))
+            .unwrap();
+    let url = |sidecar, backend: &Backend, own| {
+        SideCarPreview::new(sidecar, backend.clone(), own).current_url
+    };
+    let proxy = "http://127.0.0.1:9898/sidecars/docs/";
+    assert_eq!(url(docs(), &local, true), "http://127.0.0.1:4000/");
+    assert_eq!(url(docs(), &local, false), proxy);
+    let https = SideCar {
+        insecure: false,
+        ..docs()
+    };
+    let preserve = SideCar {
+        prefix_mode: PrefixMode::Preserve,
+        ..docs()
+    };
+    // The proxy refuses CodeNomad's own port.
+    let own_port = SideCar {
+        port: 9898,
+        ..docs()
+    };
+    let default_port = SideCar { port: 80, ..docs() };
+    for sidecar in [https, preserve, own_port, default_port] {
+        assert_eq!(url(sidecar, &local, true), proxy);
+    }
+    assert_eq!(url(docs(), &pinned, true), "");
+
+    let sc = SideCarPreview::new(docs(), local, true);
+    let page = sc.resolve_relative_path("../a?b=1#c");
+    assert_eq!(page, "http://127.0.0.1:4000/a?b=1#c");
+    assert_eq!(sc.display_path_from_url(&page), "/a?b=1#c");
+    assert_eq!(
+        sc.display_path_from_url("http://localhost:4000/a?b"),
+        "/a?b"
+    );
+    assert_eq!(sc.display_path_from_url("http://127.0.0.1:40001/a"), "/");
+}
+
+#[test]
+fn a_direct_sidecar_needs_the_server_this_app_runs_and_follows_its_port() {
+    let backend = Backend::unauthenticated("http://127.0.0.1:9898/").unwrap();
+    let opened = |own: bool| {
+        let mut l = crate::launcher::Launcher::fixture();
+        if own {
+            l.set_fixture_host(platform::LocalHost::fixture(|| {
+                platform::ManagedRenewal::Denied
+            }));
+        }
+        l.connection = Some(backend.clone());
+        let mut s = test_state();
+        s.screen = crate::Screen::Chat {
+            launcher: Some(Box::new(l)),
+        };
+        let mut rt = runtime(s);
+        rt.update(|s, tx| assert!(open_sidecar(s, docs(), tx)));
+        rt
+    };
+    let shown = |rt: &Runtime<State>| {
+        let active = rt.state.preview.active_sidecar.as_ref().unwrap();
+        (active.current_url.clone(), active.platform_key())
+    };
+    // A loopback address without a server of our own may be a tunnel.
+    let proxied = shown(&opened(false)).0;
+    assert_eq!(proxied, "http://127.0.0.1:9898/sidecars/docs/");
+
+    let mut rt = opened(true);
+    let before = shown(&rt);
+    assert_eq!(before.0, "http://127.0.0.1:4000/");
+    let mut saved = docs();
+    saved.status = SideCarStatus::Stopped;
+    on_sidecar_updated(&mut rt.state, Some(&backend.client_id), &saved);
+    assert_eq!(shown(&rt), before);
+    saved.port = 4200;
+    on_sidecar_updated(&mut rt.state, Some(&backend.client_id), &saved);
+    let moved = shown(&rt);
+    assert_eq!(moved.0, "http://127.0.0.1:4200/");
+    assert_ne!(moved.1, before.1, "the old view is locked to the old port");
+    saved.prefix_mode = PrefixMode::Preserve;
+    on_sidecar_updated(&mut rt.state, Some(&backend.client_id), &saved);
+    assert_eq!(shown(&rt).0, proxied);
+}
+
+#[test]
+fn a_direct_sidecar_view_gets_no_codenomad_cookie() {
+    let backend = platform::block_on(async {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}/", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let _ = stream.read(&mut [0; 4096]).await.unwrap();
+            stream
+                .write_all(b"HTTP/1.1 200 OK\r\nSet-Cookie: codenomad_session=secret; Path=/\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                .await
+                .unwrap();
+        });
+        // The app's own server uses this jar, which ignores ports.
+        let backend = Backend::unauthenticated(&base).unwrap();
+        backend.client.get(&base).send().await.unwrap();
+        server.await.unwrap();
+        backend
+    });
+    let seeds = |own| {
+        let sc = SideCarPreview::new(docs(), backend.clone(), own);
+        let path = sc.allowed_path();
+        let config = super::super::host_common::create_config(
+            codenomad_desktop_webview::ParentWindow::Wayland,
+            ViewKind::SideCar,
+            Default::default(),
+            [0; 16],
+            &sc.current_url,
+            None,
+            false,
+            Some((&backend, &path)),
+        );
+        (config.initial_cookies.len(), config.allowed_path_prefix)
+    };
+    assert_eq!(seeds(false), (1, Some("/sidecars/docs".into())));
+    // Still locked to its own origin.
+    assert_eq!(seeds(true), (0, Some(String::new())));
+}
+
+#[test]
 fn pinned_direct_sidecar_retires_late_content_on_endpoint_change() {
     let pin = "ab".repeat(32).try_into().unwrap();
     let backend = Backend::connect_with_pinned_device_cookie(
@@ -528,7 +654,7 @@ fn pinned_direct_sidecar_retires_late_content_on_endpoint_change() {
     )
     .unwrap();
     let mut s = test_state();
-    let mut sc = SideCarPreview::new(docs(), backend.clone());
+    let mut sc = SideCarPreview::new(docs(), backend.clone(), false);
     sc.remote.as_mut().unwrap().verified = true;
     let (out, rx) = bounded(1);
     s.preview.sidecar_flight = Some((sc.platform_key(), backend.clone(), rx));
@@ -561,7 +687,7 @@ fn pinned_direct_sidecar_retires_late_content_on_endpoint_change() {
 fn saved_sidecar_endpoint_rejects_late_content_before_registration_reply() {
     let (backend, listener) = relay();
     let mut s = test_state();
-    let mut sc = SideCarPreview::new(docs(), backend.clone());
+    let mut sc = SideCarPreview::new(docs(), backend.clone(), false);
     sc.remote.as_mut().unwrap().verified = true;
     let (out, rx) = bounded(1);
     s.preview.sidecar_flight = Some((sc.platform_key(), backend.clone(), rx));
@@ -658,7 +784,7 @@ fn removed_remote_sidecar_closes_when_other_tab_finishes_opening() {
 fn refresh_retries_failed_remote_sidecar_creation() {
     let (backend, listener) = relay();
     let mut rt = runtime(test_state());
-    let sc = SideCarPreview::new(docs(), backend.clone());
+    let sc = SideCarPreview::new(docs(), backend.clone(), false);
     let (out, rx) = bounded(1);
     out.try_send(Err(PreviewError::RequestFailed(Some(503))))
         .unwrap();

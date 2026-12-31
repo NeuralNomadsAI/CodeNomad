@@ -72,7 +72,7 @@ pub(crate) fn sync(s: &mut State) {
                 PreviewKey::sidecar(sidecar.platform_key()),
                 sidecar.current_url.clone(),
                 remote,
-                (!remote).then(|| (sidecar.backend.clone(), sidecar.sidecar.proxy_base_path())),
+                (!remote).then(|| (sidecar.backend.clone(), sidecar.allowed_path())),
             )
         })
     } else if !s.launcher_replaces_project()

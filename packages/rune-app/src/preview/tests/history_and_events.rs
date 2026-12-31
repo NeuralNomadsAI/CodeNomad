@@ -189,7 +189,7 @@ fn direct_navigation_events_preserve_active_webview_and_proxy_loading() {
         updated_at: "t".into(),
     };
     let backend = Backend::unauthenticated("http://127.0.0.1:9898/").unwrap();
-    let sidecar_preview = SideCarPreview::new(sidecar, backend);
+    let sidecar_preview = SideCarPreview::new(sidecar, backend, false);
     let sidecar_key = sidecar_preview.platform_key();
     s.preview.active_sidecar = Some(sidecar_preview);
 

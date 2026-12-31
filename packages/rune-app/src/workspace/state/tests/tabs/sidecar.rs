@@ -69,6 +69,7 @@ fn opening_sidecar_replaces_blank_appends_over_workspace_and_never_bleeds_across
         s.preview.active_sidecar = Some(crate::preview::SideCarPreview::new(
             fixture_sidecar("docs", "Docs"),
             backend.clone(),
+            false,
         ));
         s.preview.viewport_bounds = Some([0.0, 40.0, 800.0, 600.0]);
         crate::preview::sync(s);
@@ -114,6 +115,7 @@ fn opening_sidecar_replaces_blank_appends_over_workspace_and_never_bleeds_across
         s.preview.active_sidecar = Some(crate::preview::SideCarPreview::new(
             fixture_sidecar("storybook", "Storybook"),
             backend.clone(),
+            false,
         ));
         crate::preview::close_active(s, tx);
     });
