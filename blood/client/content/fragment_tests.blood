@@ -1,0 +1,393 @@
+namespace cn.client.content
+
+priv fn row(parts: str) -> cn.client.Message { msg("{\"id\":\"assistant\",\"type\":\"assistant\",\"time\":{\"created\":1},\"content\":$parts}") }
+
+priv fn done(parts: str) -> cn.client.Message { msg("{\"id\":\"assistant\",\"type\":\"assistant\",\"time\":{\"created\":1,\"completed\":2},\"content\":$parts}") }
+
+priv fn prose(text: str) -> str { "[{\"type\":\"text\",\"text\":${quote(text)}}]" }
+
+priv const READ: str = r#"{"type":"tool","id":"read_one","name":"read","state":{"status":"completed","content":[{"type":"text","text":"passive result"}]}}"#
+
+priv fn started(n: u64) -> TextEvent { .Start { ordinal: .Some(n) } }
+priv fn delta(n: u64, text: str) -> TextEvent { .Delta { ordinal: .Some(n), text: text.clone() } }
+priv fn ended(n: u64, text: str) -> TextEvent { .End { ordinal: .Some(n), text: text.clone() } }
+
+priv fn fed(mut r: cn.client.Message, move event: TextEvent) -> TextFit {
+    let fit: Option<TextFit> = try apply_text(mut r, event)
+    fit ?? .Repair
+}
+
+priv fn text_at(r: cn.client.Message, i: u64, text: str, provenance: TextProvenance) -> bool {
+    i < r.parts.len() && r.parts[i] is .Text(t) && t.text == text && t.provenance == provenance
+}
+
+priv fn provenance_at(r: cn.client.Message, i: u64) -> Option<TextProvenance> {
+    if i < r.parts.len() && r.parts[i] is .Text(t) { return .Some(t.provenance) }
+    .None
+}
+
+priv fn only(r: cn.client.Message) -> Tool {
+    assert r.parts.len() == 1
+    if r.parts[0] is .Tool(t) { return t.clone() }
+    Tool { id: "", name: "", status: "" }
+}
+
+priv fn evented(mut r: cn.client.Message, kind: str, data: str) {
+    let rows: Vec<cn.client.Message> = [r.clone()]
+    let totals = cn.client.history.RowTotals.of_rows(rows)
+    let change = apply_tool_checked(mut rows, mut totals, 0, "session.tool.$kind", json(data), .Some(2))
+    assert change.fits
+    r = rows[0].clone()
+}
+
+priv fn input_delta(mut r: cn.client.Message, text: str) { evented(mut r, "input.delta", "{\"id\":\"t\",\"delta\":${quote(text)}}") }
+
+priv fn input_of(r: cn.client.Message) -> str {
+    let input = only(r).input.clone()
+    if input is .Str(text) { return text.clone() }
+    ""
+}
+
+priv fn item_text(v: std.json.Value, list: str, index: u64, key: str) -> str {
+    let .Some(.List { items }) = v.get_view(list) else { return "" }
+    if index >= items.len() { return "" }
+    let item: view std.json.Value = items[index]
+    (cn.client.str_at(item, key) ?? "").to_owned()
+}
+
+priv fn unchanged(a: cn.client.Message, b: cn.client.Message) -> bool {
+    if a.body != b.body || a.parts.len() != b.parts.len() { return false }
+    for i in 0..a.parts.len() {
+        if a.parts[i] is .Text(x) {
+            if !text_at(b, i, x.text, x.provenance) { return false }
+        }
+    }
+    true
+}
+
+test "text after a native tool streams into the parts and the body" {
+    let live = row("[{\"type\":\"text\",\"text\":\"Before\",\"native\":{}},$READ]")
+    assert fed(mut live, started(1)) == .Applied
+    for suffix in ["After ", "MKAA000008K"] { assert fed(mut live, delta(1, suffix)) == .Applied }
+    assert live.body == "Before\nAfter MKAA000008K"
+    assert live.parts.len() == 3 && live.parts[1] is .Tool(_)
+    let page = merged(live, row("[{\"type\":\"text\",\"text\":\"Before\",\"native\":{}},$READ,{\"type\":\"text\",\"text\":\"\"}]"))
+    assert page.body == "Before\nAfter MKAA000008K"
+    assert fed(mut page, delta(1, " continues")) == .Applied
+    assert page.body == "Before\nAfter MKAA000008K continues"
+}
+
+test "an open shorter page preserves the live fragment and its native neighbours" {
+    let live = row("[{\"type\":\"text\",\"text\":\"Before MKAA000008K\"},$READ,{\"type\":\"text\",\"text\":\"After\"}]")
+    let page = merged(live, row("[{\"type\":\"text\",\"text\":\"Before \"},$READ]"))
+    assert page.body == "Before MKAA000008K\nAfter"
+    assert page.parts.len() == 3 && page.parts[1] is .Tool(_) && page.parts[2] is .Text(t) && t.text == "After"
+    assert merged(row(prose("Old text")), row(prose("Authoritative replacement"))).body == "Authoritative replacement"
+}
+
+test "partial pages owe settlement and full text endings resolve duplicates" {
+    let live = row(prose("Prefix"))
+    assert provenance_at(live, 0) == .Some(.Partial)
+    assert fed(mut live, delta(0, " repeated")) == .Settlement
+    assert fed(mut live, delta(0, " new")) == .Applied
+    assert fed(mut live, ended(0, "Confirmed native text")) == .Applied
+    assert live.body == "Confirmed native text"
+    assert fed(mut live, delta(0, " replay")) == .Drop
+    assert live.body == "Confirmed native text"
+}
+
+test "ordinal gaps and redeliveries never edit another fragment" {
+    let live = row("[{\"type\":\"text\",\"text\":\"First\"},$READ,{\"type\":\"text\",\"text\":\"Second\"}]")
+    let initial = live.clone()
+    assert fed(mut live, delta(0, " late")) == .Drop
+    assert fed(mut live, started(1)) == .Drop
+    assert fed(mut live, delta(2, " missing start")) == .Repair
+    assert unchanged(live, initial)
+}
+
+test "committed page content can shorten or remove live text" {
+    let live = row("[{\"type\":\"text\",\"text\":\"Long live text\"},$READ,{\"type\":\"text\",\"text\":\"Other text\"}]")
+    let terminal = merged(live, done(prose("Final")))
+    assert terminal.body == "Final" && terminal.parts.len() == 1
+    assert provenance_at(terminal, 0) == .Some(.Closed)
+}
+
+test "native and state commit text while an unmarked nonempty page is partial" {
+    for marker in ["\"native\":{\"item\":\"committed\"}", "\"state\":{}"] {
+        assert provenance_at(row("[{\"type\":\"text\",\"text\":\"Committed\",$marker}]"), 0) == .Some(.Closed)
+    }
+    assert provenance_at(row(prose("Partial")), 0) == .Some(.Partial)
+    assert provenance_at(row(prose("")), 0) == .Some(.Live)
+}
+
+test "absent ordinals keep the latest fragment contract and bounds are atomic" {
+    let live = row("[]")
+    assert fed(mut live, .Start { ordinal: .None }) == .Applied
+    assert fed(mut live, .Delta { ordinal: .None, text: "first" }) == .Applied
+    assert fed(mut live, .End { ordinal: .None, text: "final" }) == .Applied
+    assert live.body == "final"
+    let prior = live.clone()
+    let refused: Option<TextFit> = try apply_text(mut live, started(18_446_744_073_709_551_615))
+    assert refused.is_none() && unchanged(live, prior)
+    assert fed(mut live, ended(0, "x".repeat(LIVE_TEXT_BUDGET + 1))) == .Settlement
+    assert live.body.len() == LIVE_TEXT_BUDGET
+    assert live.parts[0] is .Text(t) && t.provenance == .Partial && t.text.len() == LIVE_TEXT_BUDGET
+}
+
+test "a delta crossing the live budget is cut on a character and drops what follows" {
+    let live = row("[]")
+    assert fed(mut live, started(0)) == .Applied
+    // Two bytes are left: a four byte character cannot fit.
+    let prefix = "a".repeat(LIVE_TEXT_BUDGET - 2)
+    assert fed(mut live, delta(0, prefix)) == .Applied
+    assert fed(mut live, delta(0, "\u{1F980}!")) == .Settlement
+    assert live.body == prefix && text_at(live, 0, prefix, .Partial)
+    assert fed(mut live, delta(0, "!")) == .Drop
+    assert live.body == prefix && provenance_at(live, 0) == .Some(.Partial)
+    // A page carrying the same cut prefix keeps it bounded.
+    let again = merged(live, row(prose(prefix)))
+    assert fed(mut again, delta(0, "!")) == .Drop
+    assert again.body == prefix && provenance_at(again, 0) == .Some(.Partial)
+
+    let fit = row("[]")
+    assert fed(mut fit, started(0)) == .Applied
+    let head = "b".repeat(LIVE_TEXT_BUDGET - 3)
+    assert fed(mut fit, delta(0, head)) == .Applied
+    assert fed(mut fit, delta(0, "\u{e9}\u{1F980}tail")) == .Settlement
+    assert fit.body == "$head\u{e9}" && fit.body.len() == LIVE_TEXT_BUDGET - 1
+    assert provenance_at(fit, 0) == .Some(.Partial)
+    // The separator takes the last byte; later fragments are exhausted from the start.
+    assert fed(mut fit, started(1)) == .Applied
+    assert fit.body.len() == LIVE_TEXT_BUDGET
+    assert fed(mut fit, delta(1, "overflow")) == .Settlement
+    assert fed(mut fit, delta(1, "more")) == .Drop
+    assert fed(mut fit, started(2)) == .Settlement
+    assert fit.parts.len() == 3 && provenance_at(fit, 0) == .Some(.Partial)
+    assert text_at(fit, 1, "", .Partial) && text_at(fit, 2, "", .Partial)
+}
+
+test "an oversized live end is partial while history stays fail closed" {
+    let live = row("[]")
+    assert fed(mut live, started(0)) == .Applied
+    let oversized = "${"a".repeat(LIVE_TEXT_BUDGET - 1)}\u{1F980}tail"
+    assert fed(mut live, ended(0, oversized)) == .Settlement
+    assert live.body == "a".repeat(LIVE_TEXT_BUDGET - 1)
+    assert provenance_at(live, 0) == .Some(.Partial)
+    let settled = merged(live, done(prose(oversized)))
+    assert settled.body == oversized && provenance_at(settled, 0) == .Some(.Closed)
+    assert fed(mut settled, ended(0, oversized)) == .Applied
+    assert settled.body == oversized && provenance_at(settled, 0) == .Some(.Closed)
+    let shown = row(prose(oversized))
+    assert fed(mut shown, ended(0, "${oversized}more")) == .Settlement
+    assert shown.body == oversized && provenance_at(shown, 0) == .Some(.Partial)
+    let huge = "x".repeat(cn.client.history.MAX_BYTES + 1)
+    let decoded: Option<cn.client.Message> = try cn.client.history.decode_message(json("{\"id\":\"huge\",\"type\":\"assistant\",\"time\":{\"created\":1,\"completed\":2},\"content\":${prose(huge)}}"))
+    assert decoded.is_none()
+    let overflow = row("[]")
+    overflow.body = huge
+    let rows: Vec<cn.client.Message> = [overflow]
+    let checked: Option<()> = try cn.client.history.check(rows)
+    assert checked.is_none()
+}
+
+test "many deltas build one fragment and one pass counts every part kind" {
+    let single = row("[]")
+    assert fed(mut single, started(0)) == .Applied
+    let expected = ""
+    for i in 0..200u64 {
+        assert fed(mut single, delta(0, "chunk-$i ")) == .Applied
+        expected.push("chunk-$i ")
+    }
+    assert single.body == expected && single.parts.len() == 1 && text_at(single, 0, expected, .Live)
+
+    let mixed = done(r#"[{"type":"reasoning","text":"thinking deeply"},{"type":"text","text":"final answer"},{"type":"tool","id":"t1","name":"read","state":{"status":"completed","content":[{"type":"text","text":"tool out"}]}},{"type":"shell","id":"s1","command":"echo hi","output":"hi\n"},{"type":"subagent_report","child":"ses-1","state":"completed","body":"done"},{"type":"system","description":"sys note"},{"type":"skill","id":"sk1","skillID":"skill-a","name":"Skill A"},{"type":"file","id":"f1","mime":"text/plain","name":"a.txt"}]"#)
+    assert !mixed.parts.is_empty()
+    let all = part_bytes(mixed.parts)
+    assert all.bytes == bytes(mixed.parts) && all.reasoning == reasoning_bytes(mixed.parts)
+    assert all.attachment == attachment_bytes(mixed.parts) && all.media == media_bytes(mixed.parts)
+    assert all.tool_text == tool_text_bytes(mixed.parts)
+    let rows: Vec<cn.client.Message> = [mixed]
+    let checked: Option<()> = try cn.client.history.check(rows)
+    assert checked.is_some()
+}
+
+test "a content equal open page keeps text closed after its end" {
+    let live = row(prose("done"))
+    let stale = live.clone()
+    assert fed(mut live, ended(0, "done")) == .Applied
+    let kept = merged(live, move stale)
+    assert fed(mut kept, delta(0, " replay")) == .Drop
+    assert kept.body == "done"
+}
+
+test "a content equal open page keeps the reasoning end time" {
+    let first = row(r#"[{"type":"reasoning","text":"done","time":{"created":1}}]"#)
+    let stale = first.clone()
+    let live: Vec<cn.client.Message> = [first]
+    assert apply_reasoning(mut live, "assistant", .End { ordinal: 0, at: 2, text: "done" }) == .Applied
+    let kept = merged(live[0], move stale)
+    assert kept.parts[0] is .Reasoning(r) && r.completed == .Some(2) && r.provenance == .Closed
+}
+
+test "an unnumbered delta cannot change completed history" {
+    let settled = done(prose("done"))
+    assert fed(mut settled, .Delta { ordinal: .None, text: "!" }) == .Drop
+    assert settled.body == "done"
+}
+
+test "a streaming page without input keeps the live arguments" {
+    let live = row("[]")
+    evented(mut live, "input.started", r#"{"id":"t","name":"bash"}"#)
+    input_delta(mut live, "{\"command\":")
+    let page = merged(live, row(r#"[{"type":"tool","id":"t","name":"bash","state":{"status":"streaming"}}]"#))
+    input_delta(mut page, "\"fixture\"}")
+    assert input_of(page) == r#"{"command":"fixture"}"#
+}
+
+test "an equal pending input keeps the streaming deltas" {
+    let live = row("[]")
+    evented(mut live, "input.started", r#"{"id":"t","name":"read"}"#)
+    let prefix = r#"{"filePath":"#
+    input_delta(mut live, prefix)
+    assert input_of(live) == prefix
+    let page = merged(live, row("[{\"type\":\"tool\",\"id\":\"t\",\"name\":\"read\",\"state\":{\"status\":\"pending\",\"input\":${quote(prefix)}}}]"))
+    input_delta(mut page, "\"a.rs\"}")
+    assert input_of(page) == r#"{"filePath":"a.rs"}"#
+}
+
+test "a stale pending page cannot restart a settled tool" {
+    let pending = r#"[{"type":"tool","id":"read_one","name":"read","state":{"status":"pending"}}]"#
+    let kept = only(merged(row("[$READ]"), row(pending)))
+    assert kept.output == "passive result" && kept.status == "completed"
+}
+
+test "a child tool stays within its share after dropping its input" {
+    let cap: u64 = 16 * 1024
+    let message = row("[{\"type\":\"tool\",\"id\":\"t\",\"name\":\"execute\",\"state\":{\"status\":\"completed\",\"input\":{\"code\":\"${"x".repeat(cap)}\"},\"content\":[{\"type\":\"text\",\"text\":\"${"y".repeat(cap)}\"}]}}]")
+    let fitted = only(message).with_budget(cap)
+    assert fitted.id == "t" && fitted.retained_bytes() <= cap
+}
+
+test "tool input does not splice across a rejected delta" {
+    let live = row("[]")
+    evented(mut live, "input.started", r#"{"id":"t","name":"write"}"#)
+    let body = "x".repeat(256 * 1024)
+    for chunk in ["{\"content\":\"", body.clone(), "\"}"] { input_delta(mut live, chunk) }
+    let shown = input_of(live)
+    assert "{\"content\":\"$body\"}".starts_with(shown)
+}
+
+test "a trimmed execute diff never shows a previous edit with identical stats" {
+    let old = "@@ -1 +1 @@\n-old\n+first\n"
+    let calls = "{\"tool\":\"edit\",\"status\":\"completed\"},{\"tool\":\"edit\",\"status\":\"running\"}"
+    let file = "{\"file\":\"a.rs\",\"status\":\"modified\",\"additions\":1,\"deletions\":1,\"patch\":${quote(old)}}"
+    let live = row("[{\"type\":\"tool\",\"id\":\"t\",\"name\":\"execute\",\"state\":{\"status\":\"running\",\"input\":{\"code\":\"run()\"},\"metadata\":{\"toolCalls\":[$calls],\"files\":[$file]}}}]")
+    let stale = live.clone()
+    let new = "@@ -1 +1 @@\n-old\n+${"x".repeat(256 * 1024)}\n"
+    let after = calls.replace("running", "completed")
+    let next = file.replace(quote(old), quote(new))
+    evented(mut live, "progress", "{\"id\":\"t\",\"metadata\":{\"toolCalls\":[$after],\"files\":[$next]}}")
+    let shown = only(merged(live, move stale)).metadata.clone()
+    assert item_text(shown, "toolCalls", 1, "status") == "completed"
+    assert item_text(shown, "files", 0, "patch") != old
+}
+
+test "live tool images share one message budget" {
+    // A one pixel GIF with a 100 KiB comment, below the per event limit.
+    let gif: Vec<u8> = [71, 73, 70, 56, 57, 97, 1, 0, 1, 0, 128, 0, 0, 0, 0, 0, 255, 255, 255, 33, 254]
+    for _ in 0..400 {
+        gif.push(255)
+        for _ in 0..255 { gif.push(120) }
+    }
+    for b in [0u8, 44, 0, 0, 0, 0, 1, 0, 1, 0, 0, 2, 2, 68, 1, 0, 59] { gif.push(b) }
+    let uri = "data:image/gif;base64,${std.enc.base64_str(gif, .Standard)}"
+    let calls = std.text.join([("{\"type\":\"tool\",\"name\":\"read\",\"id\":\"$id\",\"time\":{\"ran\":1},\"state\":{\"status\":\"running\"}}").clone() for id in ["a", "b"]], ",")
+    let live = row("[$calls]")
+    for id in ["a", "b"] { evented(mut live, "success", "{\"id\":\"$id\",\"content\":[{\"type\":\"file\",\"mime\":\"image/gif\",\"uri\":\"$uri\"}]}") }
+    let retained: u64 = 0
+    for part in live.parts {
+        assert part is .Tool(t) && t.status == "completed"
+        if part is .Tool(t) {
+            for picture in t.pictures {
+                if picture.source is .Inline(data) { retained += data.len() }
+            }
+        }
+    }
+    assert retained >= 1 && retained <= 256 * 1024
+}
+
+test "a lost unnumbered start protects the previous text through its end" {
+    let reasoning = std.text.join([("{\"type\":\"reasoning\",\"text\":\"\"}").clone() for _ in 0..999], ",")
+    let rows: Vec<cn.client.Message> = [row("[$reasoning,{\"type\":\"text\",\"text\":\"before\"}]")]
+    let totals = cn.client.history.RowTotals.of_rows(rows)
+    let first: Option<TextChange> = try apply_text_checked(mut rows, mut totals, 0, .Start { ordinal: .None })
+    assert first is .Some(change) && change.fit == .Repair
+    let second: Option<TextChange> = try apply_text_checked(mut rows, mut totals, 0, .Delta { ordinal: .None, text: "new" })
+    assert second.is_some() && rows[0].body == "before"
+    let third: Option<TextChange> = try apply_text_checked(mut rows, mut totals, 0, .End { ordinal: .None, text: "new text" })
+    assert third.is_some() && rows[0].body == "before"
+}
+
+priv fn named(id: str, text: str, completed: bool) -> cn.client.Message {
+    let r = if completed { done(prose(text)) } else { row(prose(text)) }
+    r.id = id.clone()
+    r
+}
+
+priv fn asked() -> cn.client.Message { msg(r#"{"id":"m_user","type":"user","time":{"created":1},"text":"hello"}"#) }
+
+test "a page merge is needed only on overlap and preserves live rows without duplicates" {
+    let finished = named("m_done", "finished", true)
+    let only_done: Vec<cn.client.Message> = [finished.clone()]
+    let empty: Vec<cn.client.Message> = []
+    assert !merge_page_needed(empty, only_done)
+    let both: Vec<cn.client.Message> = [finished.clone(), asked()]
+    assert !merge_page_needed(both, both)
+    let other: Vec<cn.client.Message> = [named("m_other", "other", false)]
+    assert !merge_page_needed(other, only_done)
+    let live: Vec<cn.client.Message> = [finished.clone(), row(prose("live progress"))]
+    let page: Vec<cn.client.Message> = [asked(), row(prose("live ")), finished.clone()]
+    assert merge_page_needed(live, page)
+    let joined: Option<()> = try merge_page(live, mut page)
+    assert joined.is_some() && page.len() == 3
+    assert page[0].id == "m_user" && page[1].id == "assistant" && page[2].id == "m_done"
+    assert page[1].body == "live progress" && page[2].body == "finished"
+}
+
+test "a merge with no live rows still validates the page" {
+    let empty: Vec<cn.client.Message> = []
+    let twice: Vec<cn.client.Message> = [row(prose("hello")), row(prose("hello"))]
+    let doubled: Option<()> = try merge_page(empty, mut twice)
+    assert doubled.is_none()
+    let big = row("[]")
+    big.body = "x".repeat(cn.client.history.MAX_BYTES + 1)
+    let huge: Vec<cn.client.Message> = [big]
+    let refused: Option<()> = try merge_page(empty, mut huge)
+    assert refused.is_none()
+    let valid: Vec<cn.client.Message> = [row(prose("ok"))]
+    let joined: Option<()> = try merge_page(empty, mut valid)
+    assert joined.is_some() && valid[0].body == "ok"
+}
+
+test "the merge probe, the text body and tool output keep empty parts" {
+    let live: Vec<cn.client.Message> = [named("target", "x", false)]
+    let page: Vec<cn.client.Message> = [named("m0", "x", false), named("m1", "x", false), named("target", "x", false)]
+    assert merge_page_needed(live, page)
+    let others: Vec<cn.client.Message> = [named("m0", "x", false), named("m1", "x", false)]
+    assert !merge_page_needed(live, others)
+
+    let none: Vec<Part> = []
+    assert text_body(none) == ""
+    let blank: Vec<Part> = [.Text(Text.new(.None, "", .Closed))]
+    assert text_body(blank) == ""
+    let three: Vec<Part> = [.Text(Text.new(.None, "a", .Closed)), .Text(Text.new(.None, "", .Closed)), .Text(Text.new(.None, "b", .Closed))]
+    assert text_body(three) == "a\n\nb"
+
+    let decoded: Option<Vec<Part>> = try decode(json(r#"{"type":"assistant","id":"m_tool","content":[{"type":"tool","id":"call_1","name":"bash","state":{"status":"completed","content":[{"type":"text","text":"first"},{"type":"other","text":"ignored"},{"type":"text","text":""},{"type":"text","text":"last"}]}}]}"#))
+    let .Some(parts) = decoded else {
+        assert false
+        return
+    }
+    assert parts.len() == 1 && parts[0] is .Tool(t) && t.output == "first\n\nlast"
+    assert tool_text_bytes(parts) == "first\n\nlast".len()
+}

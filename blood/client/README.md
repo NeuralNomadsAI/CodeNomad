@@ -24,7 +24,9 @@ Calls block their task. Never call from the window's thread: `fork` a task and s
 
 ## Tests
 
-Provide the `http` package's stub under the real `Api`, then read what was sent; see `api_tests.blood`:
+For many calls on one route, `provide { cn.client.Api.Script([(status, body)]) }` answers in order and `ScriptLog.sent()` lists the requests (`api_script_tests.blood`).
+
+Otherwise provide the `http` package's stub under the real `Api`, then read what was sent; see `api_tests.blood`:
 
 ```blood
 let fake = http.ClientStubConfig.empty().with_route(http.StubRoute.text(.Get, .Exact("/api/meta"), 200, "{}"))

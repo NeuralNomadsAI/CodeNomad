@@ -4,7 +4,7 @@ namespace cn.client.content
 pub const FAMILY_LIMIT: u64 = 1024
 const FAMILY_CONCURRENCY: u64 = 8
 
-@derive(Eq, Show)
+@derive(Eq)
 pub struct FamilyMember {
     pub usage: Usage
     /// `(provider, model)`.
@@ -18,7 +18,7 @@ pub struct FamilySnapshot {
 }
 
 /// What a live event says of a family.
-@derive(Eq, Show)
+@derive(Eq)
 pub enum FamilyChange {
     Usage { id: str, usage: Usage },
     Membership { id: str, parent: Option<str> },
