@@ -1,0 +1,484 @@
+// Quota shapes, credential lookups and the bounded outbound transport every reader shares. Credentials only ever
+// travel in request headers and bodies: nothing here shows, logs or returns them.
+namespace cn.server.provider_usage
+
+pub const HOUR: f64 = 3600.0
+pub const DAY: f64 = 86400.0
+pub const WEEK: f64 = 604800.0
+pub const FIVE_HOURS: f64 = 18000.0
+/// Response caps of the strict (redirect-free) and the plain transport.
+pub const STRICT_BYTES: u64 = 65_536
+pub const PLAIN_BYTES: u64 = 8_388_608
+
+/// One scoped limit set, named by the model or family it applies to.
+pub struct Model {
+    pub id: str
+    pub windows: std.json.Value
+}
+
+/// A reading: public windows by key, per-model windows, extra public fields and when it was taken.
+pub struct Usage {
+    pub windows: std.json.Value
+    pub models: Vec<Model>
+    pub extra: std.json.Value
+    pub at: Option<u64> = .None
+}
+
+pub fn usage(move windows: std.json.Value) -> Usage {
+    Usage { windows: move windows, models: [], extra: cn.server.settings.obj() }
+}
+
+/// Why a reading failed, as much of it as may be shown.
+pub struct Failed {
+    pub configured: bool = true
+    pub status: Option<u64> = .None
+    pub reason: str = ""
+    pub code: str = ""
+    pub malformed: bool = false
+}
+
+pub fn failed() -> Failed { Failed {} }
+pub fn missing() -> Failed { Failed { configured: false } }
+pub fn invalid() -> Failed { Failed { malformed: true } }
+pub fn reason(text: str) -> Failed { Failed { reason: text.clone() } }
+
+/// The effective settings a reader consumes for one provider (`owned.rs` › `settings`).
+pub struct Context {
+    /// The provider's integration; empty when it has none.
+    pub integration: str = ""
+    pub base_url: Option<str> = .None
+    pub api_key: str = ""
+    /// `available`, `unavailable` or `unresolved`.
+    pub status: str = ""
+}
+
+pub struct Header {
+    pub name: str
+    pub value: str
+}
+
+pub fn header(name: str, value: str) -> Header { Header { name: name.clone(), value: value.clone() } }
+
+pub struct Request {
+    pub url: str
+    pub headers: Vec<Header>
+    /// `POST` with these bytes; a `GET` otherwise.
+    pub body: Option<Vec<u8>>
+    /// Redirect-free, against `STRICT_BYTES`; otherwise same-origin redirects, against `PLAIN_BYTES`.
+    pub strict: bool
+    /// The whole exchange's budget.
+    pub timeout_ms: u64
+}
+
+pub struct Response {
+    pub status: u64
+    /// The `retry-after` and `grpc-status` response headers, when text.
+    pub retry_after: str
+    pub grpc_status: Option<str>
+    /// A redirect the strict transport did not follow.
+    pub redirected: bool
+    pub body: Vec<u8>
+}
+
+/// What the wire answered.
+pub enum Wire {
+    Answer(Response)
+    /// The body went over its cap; the status, when one arrived.
+    Oversized { status: u64 }
+    /// No answer, or a body cut off; the status, or 0 without one.
+    Broken { status: u64 }
+}
+
+/// The outside world of the quota readers. The live layer sends HTTPS with user agent `node` and no proxy, adds
+/// `Accept: */*` when none is given, follows redirects only to the same origin (never when strict) and reads an
+/// error body for at most two seconds.
+pub service Net {
+    fn exchange(request: Request) -> Wire;
+    fn env(name: str) -> Option<str>;
+    fn now_ms() -> u64;
+}
+
+pub const TIMEOUT_MS: u64 = 15_000
+
+/// Only HTTPS, without user information, leaves this server.
+priv fn admitted(url: str) -> bool {
+    let parsed = try std.url.parse(url)
+    match parsed {
+        .Ok(found) => found.scheme == "https" && found.userinfo.is_empty(),
+        .Err(_) => false,
+    }
+}
+
+priv fn failed_status(status: u64, malformed: bool) -> Failed {
+    Failed { status: if status >= 400 { .Some(status) } else { .None }, malformed }
+}
+
+/// Sends one admitted request and bounds what comes back.
+pub fn send(request: Request) -> Response needs { Net } fails { Failed } {
+    if !admitted(request.url) { fail failed() }
+    let strict = request.strict
+    let cap = if strict { STRICT_BYTES } else { PLAIN_BYTES }
+    match move Net.exchange(request) {
+        .Answer(response) => {
+            if strict && response.redirected && response.status >= 300 && response.status < 400 { fail failed() }
+            if response.body.len() > cap { fail failed_status(response.status, true) }
+            response
+        },
+        .Oversized { status } => fail failed_status(status, true),
+        .Broken { status } => fail failed_status(status, false),
+    }
+}
+
+pub fn parsed(body: Vec<u8>) -> std.json.Value fails { Failed } {
+    try { std.json.Value.parse_bytes(body)? } catch { std.json.Bad { .. } => fail invalid() }
+}
+
+/// The JSON of a successful answer.
+pub fn checked(move response: Response) -> std.json.Value fails { Failed } {
+    if response.status < 200 || response.status >= 300 { fail Failed { status: .Some(response.status) } }
+    match move response {
+        Response { body, .. } => parsed(body)?,
+    }
+}
+
+pub fn request(url: str, move headers: Vec<Header>, strict: bool) -> Request {
+    Request { url: url.clone(), headers: move headers, body: .None, strict, timeout_ms: TIMEOUT_MS }
+}
+
+pub fn get(url: str, move headers: Vec<Header>, strict: bool) -> std.json.Value needs { Net } fails { Failed } {
+    checked(send(request(url, move headers, strict))?)?
+}
+
+pub fn post(url: str, move headers: Vec<Header>, body: str) -> std.json.Value needs { Net } fails { Failed } {
+    let wire = request(url, move headers, true)
+    wire.body = .Some(std.bytes.of_str(body))
+    checked(send(wire)?)?
+}
+
+/// A string member, trimmed, when not empty.
+pub fn text(v: std.json.Value) -> Option<str> {
+    let .Some(found) = v.as_str() else { return .None }
+    let trimmed = found.trim()
+    if trimmed.is_empty() { .None } else { .Some(move trimmed) }
+}
+
+pub fn member(v: std.json.Value, key: str) -> std.json.Value { cn.server.settings.at(v, key) }
+
+/// The member at a `.`-separated path, `null` when absent.
+pub fn path(v: std.json.Value, dotted: str) -> std.json.Value {
+    let found = v.clone()
+    for key in dotted.split(".") {
+        let owned: str = "$key"
+        let next = member(found, owned)
+        found = move next
+    }
+    found
+}
+
+/// A finite number, or text `Number()` reads as one.
+pub fn num(v: std.json.Value) -> Option<f64> {
+    if v.as_f64() is .Some(n) { return if std.f64.is_finite(n) { .Some(n) } else { .None } }
+    let .Some(found) = text(v) else { return .None }
+    number(found)
+}
+
+pub fn number(source: str) -> Option<f64> {
+    let t = source.trim()
+    if t.is_empty() { return .Some(0.0) }
+    if t.starts_with("0x") || t.starts_with("0X") || t.starts_with("0o") || t.starts_with("0O")
+        || t.starts_with("0b") || t.starts_with("0B")
+    {
+        let .Some(n) = cn.server.usage.integer(t, 0) else { return .None }
+        return .Some(n.to_f64())
+    }
+    let parsed = try std.num.parse_f64(t)
+    match parsed {
+        .Ok(n) => if std.f64.is_finite(n) { .Some(n) } else { .None },
+        .Err(_) => .None,
+    }
+}
+
+pub fn truthy(v: std.json.Value) -> bool {
+    match v {
+        .Null => false,
+        .Bool { value } => value,
+        .Number { .. } => v.as_f64() != .Some(0.0),
+        .Str { value } => !value.is_empty(),
+        _ => true,
+    }
+}
+
+pub fn items(v: std.json.Value) -> Vec<std.json.Value> { cn.server.settings.items_of(v) }
+
+pub fn jnum(n: f64) -> std.json.Value {
+    if std.f64.fract(n) == 0.0 && n >= -9.007e15 && n <= 9.007e15 {
+        std.json.Value.from_i64(n.to_i64())
+    } else {
+        std.json.Value.from_f64(n)
+    }
+}
+
+priv fn optional(n: Option<f64>) -> std.json.Value {
+    if n is .Some(v) { jnum(v) } else { .Null }
+}
+
+/// Seconds below 1e12, milliseconds above; else RFC 3339, RFC 2822 or a zone-less date and time read as UTC.
+pub fn timestamp(v: std.json.Value) -> Option<f64> {
+    if v.as_f64() is .Some(n) { return .Some(if n < 1.0e12 { n * 1000.0 } else { n }) }
+    let .Some(s) = text(v) else { return .None }
+    time_of(s)
+}
+
+priv fn rfc3339_ms(s: str) -> Option<f64> {
+    let parsed = try std.time.parse_rfc3339(s)
+    match parsed {
+        .Ok(t) => {
+            let ms = t.ns / 1_000_000
+            .Some(ms.to_f64())
+        },
+        .Err(_) => .None,
+    }
+}
+
+priv fn month_number(name: str) -> str {
+    match std.text.lower(name) {
+        "jan" => "01",
+        "feb" => "02",
+        "mar" => "03",
+        "apr" => "04",
+        "may" => "05",
+        "jun" => "06",
+        "jul" => "07",
+        "aug" => "08",
+        "sep" => "09",
+        "oct" => "10",
+        "nov" => "11",
+        "dec" => "12",
+        _ => "",
+    }
+}
+
+/// `Wed, 21 Oct 2015 07:28:00 GMT`, the weekday and seconds optional.
+priv fn rfc2822_ms(s: str) -> Option<f64> {
+    let words: Vec<str> = []
+    for word in s.split(" ") {
+        if !word.is_empty() && !word.ends_with(",") { words.push("$word") }
+    }
+    if words.len() != 5 { return .None }
+    let day = if words[0].len() == 1 { "0${words[0]}" } else { words[0].clone() }
+    let month = month_number(words[1])
+    if month.is_empty() { return .None }
+    let clock = if words[3].len() == 5 { "${words[3]}:00" } else { words[3].clone() }
+    let zone = words[4].clone()
+    let offset = if zone == "GMT" || zone == "UT" || zone == "UTC" {
+        "Z"
+    } else if zone.len() == 5 && (zone.starts_with("+") || zone.starts_with("-")) {
+        let hours: str = "${zone[0..3]}"
+        "$hours:${zone[3..5]}"
+    } else {
+        return .None
+    }
+    rfc3339_ms("${words[2]}-$month-${day}T$clock$offset")
+}
+
+pub fn time_of(s: str) -> Option<f64> {
+    if rfc3339_ms(s) is .Some(ms) { return .Some(ms) }
+    if rfc2822_ms(s) is .Some(ms) { return .Some(ms) }
+    if s.len() < 10 { return .None }
+    if s.len() == 10 { return rfc3339_ms("${s}T00:00:00Z") }
+    if s.byte(10) != 'T' { return .None }
+    rfc3339_ms("${s}Z")
+}
+
+/// A public window: percentages clamped, the label only when not empty.
+pub fn window(used: Option<f64>, seconds: Option<f64>, reset: Option<f64>, label: str = "") -> std.json.Value {
+    let out = cn.server.settings.obj()
+    let percent: Option<f64> = .None
+    let left: Option<f64> = .None
+    if used is .Some(n) {
+        let kept = if n < 0.0 { 0.0 } else if n > 100.0 { 100.0 } else { n }
+        percent = .Some(kept)
+        left = .Some(100.0 - kept)
+    }
+    cn.server.settings.put(mut out, "usedPercent", optional(percent))
+    cn.server.settings.put(mut out, "remainingPercent", optional(left))
+    cn.server.settings.put(mut out, "windowSeconds", optional(seconds))
+    cn.server.settings.put(mut out, "resetAt", optional(reset))
+    if !label.is_empty() { cn.server.settings.put(mut out, "valueLabel", cn.server.settings.jstr(label)) }
+    out
+}
+
+/// `Number.toFixed`: the nearest decimal of the binary value, exact ties away from zero.
+pub fn fixed(value: f64, digits: u32) -> str requires digits <= 3 {
+    // The significand times a scale of at most 1000 fits a u64; larger values carry no fraction anyway.
+    if !std.f64.is_finite(value) || value >= 1.0e15 || value <= -1.0e15 { return "$value" }
+    let scale: u64 = 1
+    for _ in 0..digits { scale *= 10 }
+    let n = if value < 0.0 { -value } else { value }
+    // Split the binary significand before scaling, to avoid rounding a decimal to a false tie.
+    let bits = std.f64.to_bits(n)
+    let exponent = ((bits >> 52) & 0x7ff).to_i64()
+    let fraction = bits & 0xf_ffff_ffff_ffff
+    let mantissa = if exponent == 0 { fraction } else { fraction | 0x10_0000_0000_0000 }
+    let shift = if exponent == 0 { -1074 } else { exponent - 1075 }
+    let product = mantissa * scale
+    let rounded: u64 = if shift >= 0 {
+        product << shift.to_u64()
+    } else if -shift >= 64 {
+        0
+    } else {
+        let by = (-shift).to_u64()
+        (product >> by) + ((product >> (by - 1)) & 1)
+    }
+    let sign = if value < 0.0 { "-" } else { "" }
+    if digits == 0 { return "$sign$rounded" }
+    let tail = "${rounded % scale}"
+    while tail.len() < digits.to_u64() { tail = "0$tail" }
+    "$sign${rounded / scale}.$tail"
+}
+
+/// Credit balances are plain numbers: users read them as credits, not as money.
+pub fn balance(n: f64) -> std.json.Value {
+    let shown = fixed(n, 2)
+    if shown.contains(".") {
+        let end = shown.len()
+        while end > 0 && shown.byte(end - 1) == '0' { end -= 1 }
+        if end > 0 && shown.byte(end - 1) == '.' { end -= 1 }
+        let kept: str = "${shown[0..end]}"
+        shown = move kept
+    }
+    if shown.is_empty() || shown == "-" || shown == "-0" { shown = "0" }
+    window(.None, .None, .None, shown)
+}
+
+/// A number as JavaScript prints it: no fraction on an integer.
+pub fn plain(n: f64) -> str {
+    if std.f64.fract(n) == 0.0 && n >= -9.007e15 && n <= 9.007e15 { "${n.to_i64()}" } else { "$n" }
+}
+
+pub fn label(seconds: Option<f64>) -> str {
+    let .Some(n) = seconds else { return "usage" }
+    if n == 0.0 { return "usage" }
+    if n == WEEK { return "weekly" }
+    if std.f64.fract(n / DAY) == 0.0 { return "${plain(n / DAY)}d" }
+    if std.f64.fract(n / HOUR) == 0.0 { return "${plain(n / HOUR)}h" }
+    "${plain(n)}s"
+}
+
+/// A trimmed environment value; absent or empty means not configured.
+pub fn var(name: str) -> str needs { Net } fails { Failed } {
+    let .Some(value) = Net.env(name) else { fail missing() }
+    let trimmed = value.trim()
+    if trimmed.is_empty() { fail missing() }
+    trimmed
+}
+
+/// The first of `aliases` holding an entry.
+pub fn first_auth(auth: std.json.Value, aliases: [str]) -> std.json.Value {
+    for alias in aliases {
+        let entry = member(auth, alias)
+        if entry.is_object() { return entry }
+    }
+    .Null
+}
+
+pub fn access(entry: std.json.Value) -> Option<str> {
+    if text(member(entry, "access")) is .Some(found) { return .Some(found) }
+    text(member(entry, "token"))
+}
+
+pub fn oauth(auth: std.json.Value, aliases: [str]) -> std.json.Value {
+    for alias in aliases {
+        let entry = member(auth, alias)
+        if cn.server.settings.text_of(entry, "type") == .Some("oauth") && access(entry).is_some() { return entry }
+    }
+    .Null
+}
+
+/// The first non-empty of `fields` among `aliases`.
+pub fn key(auth: std.json.Value, aliases: [str], fields: [str]) -> str fails { Failed } {
+    for alias in aliases {
+        let entry = member(auth, alias)
+        for field in fields {
+            if text(member(entry, field)) is .Some(found) { return found }
+        }
+    }
+    fail missing()
+}
+
+/// The claims of a JWT, `null` when it is not one.
+pub fn jwt(token: str) -> std.json.Value {
+    let parts = token.split(".")
+    if parts.len() < 2 { return .Null }
+    let encoded: str = "${parts[1]}"
+    let bytes = try std.enc.base64_decode_vec(std.bytes.of_str(encoded).view_of(), std.enc.Base64.UrlNoPad)
+    match bytes {
+        .Ok(found) => std.json.Value.parse_bytes(found) ?? .Null,
+        .Err(_) => .Null,
+    }
+}
+
+priv fn js_number(v: std.json.Value) -> Option<f64> {
+    match v {
+        .Null => .Some(0.0),
+        .Bool { value } => .Some(if value { 1.0 } else { 0.0 }),
+        .Str { value } => number(value),
+        _ => v.as_f64(),
+    }
+}
+
+/// The token is expired or expires within two minutes, by its entry or its own claims.
+pub fn stale(entry: std.json.Value, token: str) -> bool needs { Net } {
+    let deadline = Net.now_ms().to_f64() + 120_000.0
+    if cn.server.settings.field(entry, "expires") is .Some(at) {
+        if js_number(at) is .Some(n) && n <= deadline { return true }
+    }
+    if cn.server.settings.field(jwt(token), "exp") is .Some(exp) {
+        if js_number(exp) is .Some(n) && n * 1000.0 <= deadline { return true }
+    }
+    false
+}
+
+/// A quota base URL: a qualified HTTPS DNS name with an optional path. The raw authority is checked before URL
+/// normalization can discard a port.
+pub fn base_url(raw: str) -> Option<std.url.Url> {
+    if raw.len() > 2048 || raw.len() < 8 { return .None }
+    for c in raw.chars() {
+        let u: u32 = c
+        if u <= 32 || u == 127 || u == 92 || u == 0xa0 || u == 0x1680 || (u >= 0x2000 && u <= 0x200a) || u == 0x2028
+            || u == 0x2029 || u == 0x202f || u == 0x205f || u == 0x3000 || u == 0xfeff
+        {
+            return .None
+        }
+    }
+    let scheme: str = "${raw[0..raw.floor_char_boundary(8)]}"
+    if std.text.lower(scheme) != "https://" { return .None }
+    let end: u64 = 8
+    while end < raw.len() && raw.byte(end) != '/' {
+        let b = raw.byte(end)
+        let ok = (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '.' || b == '-'
+        if !ok { return .None }
+        end += 1
+    }
+    if end == 8 || raw.contains("?") || raw.contains("#") { return .None }
+    let parsed = try std.url.parse(raw)
+    let .Ok(url) = parsed else { return .None }
+    let host = url.host.clone()
+    if host.len() > 253 || !host.contains(".") || host.ends_with(".localhost") { return .None }
+    let numeric = true
+    for i in 0..host.len() {
+        let b = host.byte(i)
+        if !((b >= '0' && b <= '9') || b == '.') { numeric = false }
+    }
+    if numeric { return .None }
+    for part in host.split(".") {
+        if part.is_empty() || part.len() > 63 || part.starts_with("-") || part.ends_with("-") { return .None }
+    }
+    .Some(move url)
+}
+
+/// The digest a cache or credential identity is keyed by.
+pub fn hash(value: std.json.Value) -> str {
+    let encoded = value.encode()
+    std.enc.hex_32(std.crypto.sha256(std.bytes.of_str(encoded).view_of()))
+}

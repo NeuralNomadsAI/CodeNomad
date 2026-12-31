@@ -1,0 +1,45 @@
+namespace cn.server.provider_usage
+
+test "only qualified HTTPS names are quota destinations" {
+    for url in [
+        "https://some.example.test/api/v1", "HTTPS://Some.Example.Test", "https://some.example.test",
+        "https://some.example.test/caf%C3%A9",
+    ] {
+        assert base_url(url).is_some()
+    }
+    for url in [
+        "http://some.example.test", "https://some.example.test:443", "https://user@some.example.test",
+        "https://127.1", "https://a.localhost", "https://some.example.test/?query",
+        "https://some.example.test?q=1", "https://some.example.test#frag", "https://some.example.test/a#b",
+        "https:///path", "https://some.example.test\\path",
+    ] {
+        assert base_url(url).is_none()
+    }
+}
+
+test "numbers, balances and labels print as before" {
+    for row in [(-0.125f64, "-0.13"), (3.005, "3.00"), (1234.5 * 0.05, "61.73"), (0.0, "0.00"), (10.0, "10.00")] {
+        assert fixed(row.0, 2) == row.1
+    }
+    for row in [(55771.79f64, "55771.79"), (100.0, "100"), (12.5, "12.5"), (-0.001, "0"), (-12.5, "-12.5")] {
+        assert cn.server.settings.text_of(balance(row.0), "valueLabel") == .Some("${row.1}")
+    }
+    assert label(.Some(WEEK)) == "weekly"
+    assert label(.Some(3.0 * DAY)) == "3d"
+    assert label(.Some(FIVE_HOURS)) == "5h"
+    assert label(.Some(90.0)) == "90s"
+    assert label(.None) == "usage"
+    assert window(.Some(150.0), .None, .None).encode() == "{\"usedPercent\":100,\"remainingPercent\":0,\"windowSeconds\":null,\"resetAt\":null}"
+}
+
+test "timestamps come in seconds, milliseconds and the usual text forms" {
+    let second = 1_445_412_480_000.0
+    for text in [
+        "\"2015-10-21T07:28:00Z\"", "\"2015-10-21T09:28:00+02:00\"", "\"Wed, 21 Oct 2015 07:28:00 GMT\"",
+        "\"2015-10-21T07:28:00\"", "1445412480", "1445412480000",
+    ] {
+        assert timestamp(std.json.Value.parse(text)?) == .Some(second)
+    }
+    assert timestamp(std.json.Value.parse("\"2015-10-21\"")?) == .Some(1_445_385_600_000.0)
+    assert timestamp(std.json.Value.parse("\"not-a-timestamp\"")?) == .None
+}
