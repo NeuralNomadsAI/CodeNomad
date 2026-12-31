@@ -1,0 +1,26 @@
+namespace cn.client.prompt_recovery
+
+test "a lost prompt is found, running or missing only on exact answers" {
+    let api = "/workspaces/ws/instance/api/session"
+    let absent: fn(str) -> str = { session => "{\"_tag\":\"MessageNotFoundError\",\"sessionID\":\"$session\",\"messageID\":\"msg_1\"}" }
+    let fake = http.ClientStubConfig.empty()
+        .with_route(http.StubRoute.text(.Get, .Exact("$api/found/message/msg_1"), 200, r#"{"data":{"id":"msg_1","type":"user"}}"#))
+        .with_route(http.StubRoute.text(.Get, .Exact("$api/other/message/msg_1"), 200, r#"{"data":{"id":"msg_2","type":"user"}}"#))
+        .with_route(http.StubRoute.text(.Get, .Exact("$api/proxy/message/msg_1"), 404, "{}"))
+        .with_route(http.StubRoute.text(.Get, .Exact("$api/running/message/msg_1"), 404, absent("running")))
+        .with_route(http.StubRoute.text(.Get, .Exact("$api/running"), 200, r#"{"data":{"id":"running","location":{"directory":"/repo"},"time":{"busy":20,"idle":10}}}"#))
+        .with_route(http.StubRoute.text(.Get, .Exact("$api/idle/message/msg_1"), 404, absent("idle")))
+        .with_route(http.StubRoute.text(.Get, .Exact("$api/idle"), 200, r#"{"data":{"id":"idle","location":{"directory":"/repo"},"time":{"created":1}}}"#))
+        .with_route(http.StubRoute.text(.Get, .Exact("$api/moved/message/msg_1"), 404, absent("moved")))
+        .with_route(http.StubRoute.text(.Get, .Exact("$api/moved"), 200, r#"{"data":{"id":"moved","location":{"directory":"/elsewhere"},"time":{"created":1}}}"#))
+    provide { http.Client.Stub(move fake), std.sys.Clock.Fixed, std.sys.Random.Live, cn.client.Api.Live } {
+        let b = cn.client.Api.open("http://127.0.0.1:4000")?.in_workspace("ws")
+        for (session, expected) in [
+            ("found", DraftCheck.Found), ("other", .Failed), ("proxy", .Failed), ("running", .Running),
+            ("idle", .MissingWhileIdle), ("moved", .Failed), ("unreachable", .Failed),
+        ] {
+            assert check(b.in_session(session, .Some("/repo")), "msg_1") == expected
+        }
+        assert check(b.in_session("idle", .None), "../x") == .Failed
+    }
+}

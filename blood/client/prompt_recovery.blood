@@ -1,0 +1,52 @@
+/// Whether a prompt whose answer was lost reached the session.
+namespace cn.client.prompt_recovery
+
+const DEADLINE_MS: u64 = 15_000
+
+@derive(Copy, Eq, Show)
+pub enum DraftCheck { MissingWhileIdle, Running, Found, Failed }
+
+/// Only exact answers count: anything else is `Failed`, which settles nothing.
+pub fn check(b: cn.client.Backend, id: str) -> DraftCheck needs { cn.client.Api } {
+    if !cn.client.apis.valid_id(b.workspace) || !cn.client.apis.valid_id(b.session) || !cn.client.apis.valid_id(id) { return .Failed }
+    let found: Option<DraftCheck> = try lookup(b, id)
+    found ?? .Failed
+}
+
+priv fn lookup(b: cn.client.Backend, id: str) -> DraftCheck needs { cn.client.Api } fails { cn.client.Error } {
+    let session = b.instance("session/${b.session}")
+    // The exact route can return the original prompt's attachments inline.
+    let request = cn.client.get("$session/message/$id").timeout(DEADLINE_MS).max(2 * cn.client.prompt.MAX_BODY_BYTES)
+    let reply = cn.client.Api.send(b, request)?
+    if reply.status == 200 {
+        let body = reply.json()?
+        let row: view std.json.Value = if body.get_view("data") is .Some(data) { data } else { body }
+        return if cn.client.is_at(row, "type", "user") && cn.client.is_at(row, "id", id) { .Found } else { .Failed }
+    }
+    if reply.status != 404 { return .Failed }
+    let missing = reply.json()?
+    if !cn.client.is_at(missing, "_tag", "MessageNotFoundError") || !cn.client.is_at(missing, "sessionID", b.session)
+        || !cn.client.is_at(missing, "messageID", id) {
+        return .Failed
+    }
+    // Activity is read last, so that work started during the message lookup shows.
+    let request = cn.client.get(session).header("x-codenomad-session-placement", "1").timeout(DEADLINE_MS)
+    let answer = cn.client.ask_json(b, request)?
+    let record: view std.json.Value = if answer.get_view("data") is .Some(data) { data } else { answer }
+    activity(b, record)
+}
+
+priv fn activity(b: cn.client.Backend, session: std.json.Value) -> DraftCheck {
+    if !cn.client.is_at(session, "id", b.session) || cn.client.at(session, "location.workspaceID").is_some() { return .Failed }
+    if b.directory is .Some(directory) {
+        let current: str = cn.client.value.text(session, "location.directory")
+        if !cn.client.server_path.same(directory, current) { return .Failed }
+    }
+    let idle = cn.client.u64_at(session, "time.idle")
+    if idle.is_none() && cn.client.value.present(session, "time.idle") { return .Failed }
+    if cn.client.u64_at(session, "time.busy") is .Some(busy) {
+        return if idle is .Some(at) && at >= busy { .MissingWhileIdle } else { .Running }
+    }
+    let never_busy = !cn.client.value.present(session, "time.busy") && cn.client.u64_at(session, "time.created").is_some()
+    if never_busy { .MissingWhileIdle } else { .Failed }
+}

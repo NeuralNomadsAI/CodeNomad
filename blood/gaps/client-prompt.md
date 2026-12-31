@@ -1,2 +1,3 @@
 - A prompt upload has no progress-based stall limit: `http.ClientTimeout.headers_ms` covers the whole send, so it gets 330 s plus 1 s per 32 KB. Needs an idle timeout on the request body in `http`.
+- `prompt_recovery.check` does not hold the history placement fence, so a session moved and moved back during the check is not noticed: the history fence is not exposed to requests.
 - Prompt, command and Shell sends do not refuse a server whose identity changed before the POST: the attestation is not ported.
