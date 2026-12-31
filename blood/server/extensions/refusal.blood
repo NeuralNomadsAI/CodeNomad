@@ -70,6 +70,18 @@ priv fn trim_with(s: str, js: bool) -> str {
     if end == 0 { "" } else { s[start..end].clone() }
 }
 
+/// `str::trim_start`.
+pub fn trim_start_text(s: str) -> str {
+    let at: u64 = 0
+    while at < s.len() {
+        let c: u32 = std.text.decode_char(s, at).c
+        if !is_space(c, false) { break }
+        at += 1
+        while at < s.len() && !s.is_char_boundary(at) { at += 1 }
+    }
+    s[at..].clone()
+}
+
 /// `str::trim`: Unicode white space, not only ASCII.
 pub fn trim_text(s: str) -> str { trim_with(s, false) }
 

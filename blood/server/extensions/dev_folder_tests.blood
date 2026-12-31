@@ -1,0 +1,59 @@
+namespace cn.server.extensions
+
+priv fn dev_manifest(permissions: str) -> str {
+    "{\"id\":\"demo.devpanel\",\"name\":\"Dev Panel\",\"version\":\"0.1.0\",\"apiVersion\":1,\"author\":\"Dev\",\"license\":\"MIT\",\"repository\":\"https://github.com/example/dev-panel\",\"permissions\":$permissions}"
+}
+
+priv fn write_text(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.write(path, std.bytes.of_str(text))?
+}
+
+test "a developer folder is read inside the scope and hot-reloads until it asks for more" {
+    provide { std.sys.Host, cn.server.fs_util.Native } { dev_folder_round_trip()? }
+}
+
+fn dev_folder_round_trip() needs { std.sys.Env, std.sys.Fs, std.sys.Clock, cn.server.fs_util.Native }
+    fails { Refusal, std.sys.IoError } {
+    let dir = std.r#test.TempDir.new()?
+    defer std.r#test.TempDir.close_quiet(move dir)
+    let outside = std.r#test.TempDir.new()?
+    defer std.r#test.TempDir.close_quiet(move outside)
+    let root = cn.server.fs_util.canonicalize(dir.path().clone())?
+    let other = cn.server.fs_util.canonicalize(outside.path().clone())?
+    let panel = cn.server.fs_util.join(root, "panel")
+    let data = cn.server.fs_util.join(root, "data")
+    std.sys.Fs.make_dir_all(panel)?
+    std.sys.Fs.make_dir_all(data)?
+    for folder in [panel.clone(), other.clone()] {
+        write_text("$folder/manifest.json", dev_manifest(r#"["session.context"]"#))?
+        write_text("$folder/init.tsx", "module.exports = 1;")?
+    }
+    write_text("$panel/preview.json", "{}")?
+    write_text("$panel/README.md", "# Dev")?
+
+    let record = read_dev_folder(root, panel)?
+    assert record.manifest.id == "demo.devpanel" && record.files.len() == 1 && record.files.contains("init.tsx")
+    assert (try read_dev_folder(root, "$panel/")) is .Ok(_)
+    for bad in ["relative/path", "$panel/.", "$panel\\.", r"\\server\share\panel", r"\\.\pipe\panel", other.clone()] {
+        assert (try read_dev_folder(root, bad)) is .Err(.Invalid)
+    }
+
+    let first = install_dev(data, record.clone(), .Some(true))?
+    assert first.enabled && first.changed
+    let same = install_dev(data, read_dev_folder(root, panel)?, .None)?
+    assert same.enabled && !same.changed
+    write_text("$panel/init.tsx", "module.exports = 2;")?
+    let reloaded = install_dev(data, read_dev_folder(root, panel)?, .None)?
+    assert reloaded.enabled && reloaded.changed && reloaded.digest != first.digest
+    write_text("$panel/manifest.json", dev_manifest(r#"["session.context","panel.clipboard"]"#))?
+    let expanded = install_dev(data, read_dev_folder(root, panel)?, .None)?
+    assert !expanded.enabled && expanded.changed
+
+    // A linked module or folder is refused, never followed (links need a privilege some Windows accounts lack).
+    if (try std.sys.Fs.symlink("$other/init.tsx", "$panel/linked.js")) is .Ok(_) {
+        assert (try read_dev_folder(root, panel)) is .Err(.Invalid)
+        std.sys.Fs.remove("$panel/linked.js")?
+    }
+    write_text("$panel/big.js", "a".repeat(ZIP_LIMIT))?
+    assert (try read_dev_folder(root, panel)) is .Err(.Limit)
+}

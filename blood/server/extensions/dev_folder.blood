@@ -1,0 +1,190 @@
+/// `POST /api/panel-scripts/dev-folder`: an unpacked panel-script folder (`manifest.json`, root modules and, with
+/// `opencode.agents`, `opencode/` files), installed as a package. Links and junctions are refused, never followed.
+namespace cn.server.extensions
+
+const DEV_ENTRIES: u64 = 256
+
+/// The text of a regular file of at most `limit` bytes, not reached through a link.
+priv fn read_regular_text(path: str, limit: u64, not_text: Refusal) -> str needs { std.sys.Fs } fails { Refusal } {
+    let meta = std.sys.Fs.lstat(path) catch { _ => fail Refusal.Invalid }
+    if !(meta.kind is .File) { fail Refusal.Invalid }
+    if meta.len > limit { fail Refusal.Limit }
+    let fd: std.os.Fd = std.sys.Fs.open(path, .ReadNonBlockNoFollow) catch { _ => fail Refusal.Invalid }
+    defer std.sys.Fs.close_quiet(move fd)
+    // The bounded read checks the opened file's kind and size again.
+    let bytes = std.sys.Fs.read_regular_bounded_fd(fd, limit) catch { _ => fail Refusal.Invalid }
+    utf8_or(bytes.into_vec(), not_text)?
+}
+
+struct Collected {
+    files: Map<str, str>
+    total: u64
+    /// Directory entries still allowed.
+    budget: u64
+}
+
+priv fn Collected.entries(mut c: Collected, dir: str) -> Vec<std.sys.DirEntry> needs { std.sys.Fs } fails { Refusal } {
+    let entries = std.sys.Fs.list(dir) catch { _ => fail Refusal.Invalid }
+    if entries.len() > c.budget { fail Refusal.Limit }
+    c.budget -= entries.len()
+    entries
+}
+
+priv fn Collected.add(mut c: Collected, path: str, name: str) needs { std.sys.Fs } fails { Refusal } {
+    if c.files.len() >= MODULES { fail Refusal.Limit }
+    let text = read_regular_text(path, ZIP_LIMIT - c.total, .Invalid)?
+    c.total += text.len()
+    if c.total > ZIP_LIMIT { fail Refusal.Limit }
+    c.files.insert(name.clone(), move text)
+}
+
+priv fn kind_of(path: str) -> std.sys.FileKind needs { std.sys.Fs } fails { Refusal } {
+    let meta = std.sys.Fs.lstat(path) catch { _ => fail Refusal.Invalid }
+    if meta.kind is .Symlink { fail Refusal.Invalid }
+    meta.kind
+}
+
+priv fn Collected.opencode(mut c: Collected, dir: str) needs { std.sys.Fs } fails { Refusal } {
+    for entry in c.entries(dir)? {
+        let path = "$dir/${entry.name}"
+        let kind = kind_of(path)?
+        if kind is .File {
+            let name = "opencode/${entry.name}"
+            if is_opencode_file(name) { c.add(path, name)? }
+        } else if kind is .Dir && entry.name == "agents" {
+            for agent in c.entries(path)? {
+                let file = "$path/${agent.name}"
+                let name = "opencode/agents/${agent.name}"
+                if kind_of(file)? is .File && is_opencode_file(name) { c.add(file, name)? }
+            }
+        } else if kind is .Dir && entry.name == "skills" {
+            for skill in c.entries(path)? {
+                let folder = "$path/${skill.name}"
+                if !(kind_of(folder)? is .Dir) { continue }
+                let file = "$folder/SKILL.md"
+                match try std.sys.Fs.lstat(file) {
+                    .Ok(meta) => {
+                        if !(meta.kind is .File) { fail Refusal.Invalid }
+                        let name = "opencode/skills/${skill.name}/SKILL.md"
+                        if is_opencode_file(name) { c.add(file, name)? }
+                    }
+                    .Err(_) => {}
+                }
+            }
+        }
+    }
+}
+
+/// Trailing separators would make `lstat` follow a linked folder named `/path/to/link/`; a drive root keeps its own.
+priv fn without_trailing_separators(raw: str) -> str {
+    let end = raw.len()
+    let keep: u64 = if std.os.windows() { 3 } else { 1 }
+    while end > keep && cn.server.fs_util.is_sep(raw.byte(end - 1)) { end -= 1 }
+    raw[..end].clone()
+}
+
+priv fn has_dot_segment(path: str) -> bool {
+    let start: u64 = 0
+    for i in 0..path.len() + 1 {
+        if i == path.len() || path.byte(i) == '/' || path.byte(i) == '\\' {
+            let segment: view str = path[start..i]
+            if segment == "." || segment == ".." { return true }
+            start = i + 1
+        }
+    }
+    false
+}
+
+priv fn push_sized(mut out: std.bytes.Bytes, text: str) {
+    let n = text.len()
+    for i in 0..8 { out.push_byte(((n >> (i * 8)) & 0xff).to_u8()) }
+    out.push_str(text)
+}
+
+/// A folder's package digest: its manifest and files, each with its length.
+priv fn folder_digest(manifest: Manifest, files: Map<str, str>) -> str {
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
+    out.push_str("codenomad-panel-dev-folder-v1\0")
+    push_sized(mut out, std.json.encode(manifest))
+    for name in sorted_names(files) {
+        push_sized(mut out, name)
+        if files.get_view(name) is .Some(text) { push_sized(mut out, text.to_owned()) }
+    }
+    sha256_hex(out.view_of())
+}
+
+/// The package in the folder `raw`, which must be a local folder inside `scope` (empty: unrestricted).
+pub fn read_dev_folder(scope: str, raw: str) -> Script
+    needs { std.sys.Fs, cn.server.fs_util.Native } fails { Refusal } {
+    let path = without_trailing_separators(raw)
+    if !cn.server.fs_util.local_absolute(path) || has_dot_segment(path) || !cn.server.fs_util.under(scope, path) {
+        fail Refusal.Invalid
+    }
+    if !(kind_of(path)? is .Dir) { fail Refusal.Invalid }
+    let .Some(root) = cn.server.fs_util.canonical(scope, path) else { fail Refusal.Invalid }
+    if !cn.server.fs_util.under(scope, root) { fail Refusal.Invalid }
+    let manifest_text = read_regular_text("$root/manifest.json", MANIFEST_LIMIT, .Manifest)?
+    let manifest = Manifest.parse(manifest_text)?
+    if !valid_script_manifest(manifest) { fail Refusal.Manifest }
+    let found: Map<str, str> = Map.new()
+    let c = Collected { files: move found, total: manifest_text.len(), budget: DEV_ENTRIES }
+    let agents = manifest.holds(AGENTS)
+    for entry in c.entries(root)? {
+        let name = entry.name.clone()
+        if name == "manifest.json" || name == "preview.json" || name == "tsconfig.json" || name == "package.json"
+            || name == "package-lock.json" { continue }
+        let file = "$root/$name"
+        let meta = std.sys.Fs.lstat(file) catch { _ => fail Refusal.Invalid }
+        if is_module_name(name) {
+            if !(meta.kind is .File) { fail Refusal.Invalid }
+            c.add(file, name)?
+        } else if name == "opencode" && agents {
+            if !(meta.kind is .Dir) { fail Refusal.Invalid }
+            c.opencode(file)?
+        }
+    }
+    let Collected { files, .. } = move c
+    if !valid_files(manifest, files) { fail Refusal.Invalid }
+    let digest = folder_digest(manifest, files)
+    new_script(move manifest, move files, move digest)
+}
+
+pub struct DevInstall {
+    pub id: str
+    pub digest: str
+    pub enabled: bool
+    pub changed: bool
+}
+
+/// Stores a developer folder's package, hot-reloading in place. Without an explicit `requested` state it stays enabled
+/// only for the same publisher asking for no new permission.
+pub fn install_dev(data: str, move record: Script, requested: Option<bool>) -> DevInstall
+    needs { std.sys.Fs, std.sys.Clock } fails { Refusal } {
+    let lock = lock_file("$data/$SCRIPT_LOCK")?
+    defer std.sys.Fs.close_quiet(move lock)
+    let rows = read_scripts(data)?
+    let id = record.manifest.id.clone()
+    let digest = record.digest.clone()
+    let next = move record
+    if position(rows, id) is .Some(at) {
+        let same_publisher = rows[at].manifest.author == next.manifest.author
+            && rows[at].manifest.repository == next.manifest.repository
+        let new_permission = false
+        for p in next.manifest.permissions { new_permission = new_permission || !rows[at].manifest.holds(p) }
+        let enabled = requested ?? (rows[at].enabled && same_publisher && !new_permission)
+        if rows[at].digest == digest && rows[at].enabled == enabled {
+            return DevInstall { id, digest, enabled, changed: false }
+        }
+        next.enabled = enabled
+        next.preferences = rows[at].preferences.clone()
+        next.plugin_id = if same_publisher { rows[at].plugin_id.clone() } else { .None }
+        rows[at] = move next
+        persist(data, rows)?
+        return DevInstall { id, digest, enabled, changed: true }
+    }
+    let enabled = requested ?? false
+    next.enabled = enabled
+    rows.push(move next)
+    persist(data, rows)?
+    DevInstall { id, digest, enabled, changed: true }
+}

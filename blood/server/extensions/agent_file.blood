@@ -1,0 +1,125 @@
+/// An extension's agent or skill file as this server writes it for OpenCode: rebuilt from what the plugin reads in it
+/// (`extension-agents.ts`), so that a field the plugin refuses, permissions among them, never applies through a file.
+/// The comments of its header stay: they carry the licence notices, which go wherever a copy goes.
+namespace cn.server.extensions
+
+const FILE_HEADER: str = "# Written by CodeNomad from an extension."
+
+@derive(Eq, Show)
+pub enum FileKind { Agent { id: str }, Skill { id: str } }
+
+/// What a path under an OpenCode configuration folder names, of what an extension may write.
+pub fn file_kind(path: str) -> Option<FileKind> {
+    if agent_slug(path) is .Some(id) { return .Some(FileKind.Agent { id }) }
+    if skill_slug(path) is .Some(id) { return .Some(FileKind.Skill { id }) }
+    .None
+}
+
+/// `indent`, `key`, value of a header line `  key: value`.
+priv fn header_line(line: str) -> Option<(str, str, Option<str>)> {
+    let indent: u64 = 0
+    while indent < line.len() && line.byte(indent) == ' ' { indent += 1 }
+    let rest: str = line[indent..].clone()
+    let colon = rest.find(":") ?? return .None
+    if colon == 0 { return .None }
+    for i in 0..colon {
+        let b = rest.byte(i)
+        if !(std.text.is_ascii_alnum(b) || b == '_' || b == '/' || b == '-') { return .None }
+    }
+    let tail: str = rest[colon + 1..].clone()
+    let raw: Option<str> = .None
+    if !tail.is_empty() {
+        if !tail.starts_with(" ") || tail.len() == 1 || tail.contains("\n") { return .None }
+        raw = .Some(tail[1..].clone())
+    }
+    .Some((line[..indent].clone(), rest[..colon].clone(), move raw))
+}
+
+priv fn is_plain_scalar(raw: str) -> bool {
+    if raw.is_empty() || !std.text.is_ascii_alpha(raw.byte(0)) { return false }
+    if raw.len() == 1 { return true }
+    if !std.text.is_ascii_alnum(raw.byte(raw.len() - 1)) { return false }
+    for i in 1..raw.len() - 1 {
+        let b = raw.byte(i)
+        if !(std.text.is_ascii_alnum(b) || b == ' ' || b == '.' || b == '_' || b == '/' || b == '-') { return false }
+    }
+    true
+}
+
+/// Unquoted values are limited to words YAML always reads as the same text.
+priv fn scalar(raw: str) -> Option<str> {
+    if raw.starts_with("\"") {
+        return .Some(std.json.decode<str>(raw) catch { _ => return .None })
+    }
+    let keywords: [str; 9] = ["null", "true", "false", "yes", "no", "on", "off", "y", "n"]
+    if !is_plain_scalar(raw) || has(keywords, std.text.lower(raw)) { return .None }
+    .Some(raw.clone())
+}
+
+/// The content to write at `path`; `.None` for a file the plugin refuses too.
+pub fn canonical_file(path: str, source: str) -> Option<str> {
+    let kind = file_kind(path) ?? return .None
+    let text = source.replace("\r\n", "\n").replace("\r", "\n")
+    if !text.starts_with("---\n") { return .None }
+    let rest: str = text[4..].clone()
+    let close = rest.find("\n---\n") ?? return .None
+    let front: str = rest[..close].clone()
+    let data: Map<str, str> = Map.new()
+    let metadata: Map<str, str> = Map.new()
+    let header: str = "$FILE_HEADER\n"
+    let nested = false
+    let metadata_seen = false
+    for line in front.split("\n") {
+        let bare = trim_start_text(line)
+        if bare.starts_with("#") {
+            header.push(bare)
+            header.push("\n")
+            continue
+        }
+        if bare.is_empty() { continue }
+        let (indent, key, raw) = header_line(line) ?? return .None
+        if !indent.is_empty() {
+            let raw = raw ?? return .None
+            let value: str = if raw == "true" || raw == "false" { raw.clone() } else { scalar(raw) ?? return .None }
+            if indent != "  " || !nested || metadata.contains(key) { return .None }
+            metadata.insert(key.clone(), move value)
+            continue
+        }
+        if data.contains(key) || (key == "metadata" && metadata_seen) { return .None }
+        if raw is .None {
+            if key != "metadata" { return .None }
+            nested = true
+            metadata_seen = true
+            continue
+        }
+        let raw = raw ?? return .None
+        let allowed = match kind {
+            .Agent { .. } => key == "description" || key == "mode",
+            .Skill { .. } => key == "name" || key == "description",
+        }
+        if !allowed { return .None }
+        nested = false
+        data.insert(key.clone(), scalar(raw) ?? return .None)
+    }
+    let description = required(data, "description") ?? return .None
+    let body = trim_text(rest[close + 5..].clone())
+    match kind {
+        .Agent { .. } => {
+            let mode: str = match data.get_view("mode") { .Some(m) => m.to_owned(), .None => "primary" }
+            if mode != "primary" && mode != "subagent" && mode != "all" { return .None }
+            .Some("---\n${header}description: $description\nmode: $mode\n---\n$body\n")
+        }
+        .Skill { .. } => {
+            let name = required(data, "name") ?? return .None
+            let autoinvoke = match metadata.get_view("opencode/autoinvoke") { .Some(v) => v == "true", .None => false }
+            .Some("---\n${header}name: $name\ndescription: $description\nmetadata:\n  opencode/autoinvoke: $autoinvoke\n---\n$body\n")
+        }
+    }
+}
+
+/// A non-empty value, as a YAML double-quoted string.
+priv fn required(data: Map<str, str>, key: str) -> Option<str> {
+    let value = data.get_view(key) ?? return .None
+    if value.len() == 0 { return .None }
+    .Some(std.json.encode(value.to_owned()))
+}

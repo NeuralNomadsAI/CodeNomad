@@ -1,0 +1,413 @@
+/// The agents and skills of the enabled extensions, written as OpenCode's own files in the global configuration of the
+/// connected OpenCode. A ledger beside that configuration, shared by the CodeNomad servers using it, holds what each
+/// server wants and the fingerprints of what was written: a file with another content is the user's.
+///
+/// The host calls this on every change of the extension store or of the OpenCode connection, and again after 30 s while
+/// it fails.
+namespace cn.server.extensions
+
+const LEDGER: str = "extension-files.json"
+const LEDGER_LOCK: str = "extension-files.lock"
+/// Entries [[user_definitions]] reads at most: beyond, everything is taken to be the user's.
+const WALK: u64 = 10_000
+/// Anything larger is not a file this server wrote.
+const OURS_LIMIT: u64 = 4 * 1024 * 1024
+
+@derive(std.Json)
+struct Owner {
+    /// The server's extension store: what a restart or another version of the server has in common.
+    store: str
+    files: Map<str, str>
+}
+
+@derive(std.Json)
+struct Ledger {
+    /// Oldest change first: the last one wins a path that several provide.
+    owners: Vec<Owner> = []
+    /// The fingerprints of what may be on disk, by path.
+    written: Map<str, Vec<str>> = Map.new()
+}
+
+/// What [[reconcile_files]] failed on; nothing was changed or deleted on a guess.
+@derive(Show)
+pub struct FilesError { pub reason: str }
+
+@derive(Eq, Show)
+enum OnDisk {
+    Nothing
+    /// A content this server or another one wrote.
+    Ours { hash: str }
+    Theirs
+}
+
+/// The same path, however it is spelled: Windows case, separators and `\\?\`.
+priv fn same_path(a: str, b: str) -> bool {
+    let x = cn.server.fs_util.parts(cn.server.fs_util.simplify(a))
+    let y = cn.server.fs_util.parts(cn.server.fs_util.simplify(b))
+    let m = collapsed(x.names)
+    let n = collapsed(y.names)
+    if !cn.server.fs_util.same_name(x.prefix, y.prefix) || x.rooted != y.rooted || m.len() != n.len() { return false }
+    for i in 0..m.len() { if !cn.server.fs_util.same_name(m[i], n[i]) { return false } }
+    true
+}
+
+priv fn collapsed(names: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    for name in names {
+        if name == ".." && !out.is_empty() {
+            let _ = try out.pop()
+        } else if name != "." && !name.is_empty() {
+            out.push(name.clone())
+        }
+    }
+    out
+}
+
+priv fn looked(file: str, written: Option<Vec<str>>) -> OnDisk needs { std.sys.Fs } fails { std.sys.IoError } {
+    match try std.sys.Fs.lstat(file) {
+        .Err(e) => match e.kind {
+            .NotFound => OnDisk.Nothing,
+            // The user keeps a file where a folder would go.
+            .NotDir => OnDisk.Theirs,
+            _ => fail e,
+        },
+        .Ok(meta) => {
+            if !(meta.kind is .File) || meta.len > OURS_LIMIT { return OnDisk.Theirs }
+            let bytes = std.sys.Fs.read_regular_bounded(file, OURS_LIMIT)?
+            let text = std.text.from_utf8_slice(bytes.into_vec()) catch { _ => return OnDisk.Theirs }
+            // Line endings changed by git leave the file ours.
+            let hash = sha256_hex(std.bytes.of_str(text.replace("\r\n", "\n")))
+            let ours = match written { .Some(known) => has_text(known, hash), .None => false }
+            if ours { OnDisk.Ours { hash } } else { OnDisk.Theirs }
+        }
+    }
+}
+
+priv fn has_text(list: Vec<str>, wanted: str) -> bool {
+    for item in list { if item == wanted { return true } }
+    false
+}
+
+priv fn known_of(ledger: Ledger, path: str) -> Option<Vec<str>> {
+    match ledger.written.get_view(path) { .Some(known) => .Some(known.to_owned()), .None => .None }
+}
+
+priv fn same_files(a: Map<str, str>, b: Map<str, str>) -> bool {
+    if a.len() != b.len() { return false }
+    for path in a.keys_view() {
+        let x: str = match a.get_view(path) { .Some(t) => t.to_owned(), .None => return false }
+        let y: str = match b.get_view(path) { .Some(t) => t.to_owned(), .None => return false }
+        if x != y { return false }
+    }
+    true
+}
+
+priv fn parent_of(path: str) -> str {
+    match cn.server.fs_util.split_leaf(path) { .Some((parent, _)) => parent.clone(), .None => "" }
+}
+
+struct Change {
+    path: str
+    seen: OnDisk
+    content: Option<str>
+}
+
+priv fn save_ledger(file: str, ledger: Ledger) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.write_atomic(file, std.json.encode(ledger))?
+}
+
+/// Changes decided and recorded in the ledger, not yet made.
+struct Pending {
+    ledger: Ledger
+    changes: Vec<Change>
+    kept: Vec<str>
+}
+
+/// Brings the files under `config` to what the servers of the ledger in `data` want, `want` being this one's (the
+/// server with `store`), and returns the wanted paths left to the user. `users` names the paths the user defines
+/// elsewhere. Every file is replaced whole, after its fingerprint is recorded, and only if it is still as found.
+pub fn reconcile_files(config: str, data: str, store: str, want: Map<str, str>, users: (str) -> bool) -> Vec<str>
+    needs { std.sys.Fs } fails { FilesError } {
+    try {
+        std.sys.Fs.make_dir_all(data)?
+        let lock: std.os.Fd = std.sys.Fs.open("$data/$LEDGER_LOCK", .ReadWriteCreate)?
+        defer std.sys.Fs.close_quiet(move lock)
+        std.sys.Fs.lock(lock, .Exclusive)?
+        apply_files(config, data, plan_files(config, data, store, want, users)?)?
+    } catch {
+        std.sys.IoError { kind, path } => fail FilesError { reason: "$path: ${kind}" },
+        std.Malformed { .. } => fail FilesError { reason: "the ledger is unreadable" },
+    }
+}
+
+/// Decides the changes and records them. The caller holds the ledger lock.
+priv fn plan_files(config: str, data: str, store: str, want: Map<str, str>, users: (str) -> bool) -> Pending
+    needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let file = "$data/$LEDGER"
+    // An unreadable ledger stops everything.
+    let ledger: Ledger = match try std.sys.Fs.read(file) {
+        .Ok(bytes) => read_ledger(std.text.from_utf8_slice(bytes) catch { _ => fail std.Malformed { at: 0 } })?,
+        .Err(e) => if e.kind is .NotFound { Ledger {} } else { fail e },
+    }
+    // A server whose store is gone wants nothing any more.
+    let owners: Vec<Owner> = []
+    let previous: Option<Map<str, str>> = .None
+    let rank: u64 = 0
+    for owner in ledger.owners {
+        if same_path(owner.store, store) {
+            previous = .Some(owner.files.clone())
+            rank = owners.len()
+            owners.push(owner.clone())
+        } else if (try std.sys.Fs.exists(owner.store)) is .Ok(false) {
+            continue
+        } else {
+            owners.push(owner.clone())
+        }
+    }
+    // An unchanged wish keeps its rank: servers that differ do not rewrite each other's files at each start.
+    let unchanged = match previous { .Some(files) => !want.is_empty() && same_files(files, want), .None => want.is_empty() }
+    if !unchanged {
+        if previous is .Some(_) { let _ = try owners.remove(rank) }
+        if !want.is_empty() { owners.push(Owner { store: store.clone(), files: want.clone() }) }
+    }
+    ledger.owners = move owners
+    let wanted: Map<str, str> = Map.new()
+    let paths: Set<str> = Set.new()
+    let order: Vec<str> = []
+    for owner in ledger.owners {
+        for path in owner.files.keys_view() {
+            if owner.files.get_view(path) is .Some(content) { wanted.insert(path.clone(), content.to_owned()) }
+            if paths.insert(path.clone()) { order.push(path.clone()) }
+        }
+    }
+    for path in ledger.written.keys_view() { if paths.insert(path.clone()) { order.push(path.clone()) } }
+    order.sort()
+    let changes: Vec<Change> = []
+    let kept: Vec<str> = []
+    for path in order {
+        if file_kind(path) is .None { continue }
+        let found = looked("$config/$path", known_of(ledger, path))?
+        let content: Option<str> = match wanted.get_view(path) {
+            .Some(c) => if users(path) { .None } else { .Some(c.to_owned()) },
+            .None => .None,
+        }
+        match content {
+            .Some(content) => if !(found is .Theirs) {
+                let hash = sha256_hex(std.bytes.of_str(content))
+                let known: Vec<str> = [hash.clone()]
+                let current = match found { .Ours { hash } => hash.clone(), _ => "" }
+                if current != hash {
+                    if !current.is_empty() { known.push(move current) }
+                    changes.push(Change { path: path.clone(), seen: found.clone(), content: .Some(move content) })
+                }
+                ledger.written.insert(path.clone(), move known)
+                continue
+            },
+            .None => if found is .Ours { .. } {
+                changes.push(Change { path: path.clone(), seen: found.clone(), content: .None })
+                continue
+            }
+        }
+        let _ = ledger.written.remove(path)
+        if wanted.contains(path) { kept.push(path.clone()) }
+    }
+    // Before any file changes: after a crash, the old and the new content are both known as ours.
+    save_ledger(file, ledger)?
+    Pending { ledger, changes, kept }
+}
+
+priv fn apply_files(config: str, data: str, move pending: Pending) -> Vec<str>
+    needs { std.sys.Fs } fails { std.sys.IoError } {
+    let Pending { ledger, changes, kept } = move pending
+    for change in changes {
+        let target = "$config/${change.path}"
+        // The user changed it meanwhile.
+        if looked(target, known_of(ledger, change.path))? != change.seen { continue }
+        let folder = parent_of(target)
+        match change.content {
+            .Some(content) => {
+                std.sys.Fs.make_dir_all(folder)?
+                std.sys.Fs.write_atomic(target, content)?
+                ledger.written.insert(change.path.clone(), [sha256_hex(std.bytes.of_str(content))])
+            }
+            .None => {
+                std.sys.Fs.remove(target)?
+                if file_kind(change.path) is .Some(.Skill { .. }) {
+                    // Only if the user put nothing else in it.
+                    let _ = try std.sys.Fs.remove(folder)
+                }
+                let _ = ledger.written.remove(change.path)
+            }
+        }
+    }
+    save_ledger("$data/$LEDGER", ledger)?
+    kept
+}
+priv fn read_ledger(text: str) -> Ledger fails { std.Malformed } {
+    std.json.decode<Ledger>(text) catch { _ => fail std.Malformed { at: 0 } }
+}
+
+/// The agent or skill names the user defines where OpenCode would rank this server's file above theirs, found as
+/// OpenCode finds them. A project's definitions rank above the global folder by themselves.
+pub struct UserDefinitions {
+    agents: Set<str>
+    skills: Set<str>
+    documents: Vec<std.json.Value>
+    /// Too much to read: everything is the user's.
+    exhausted: bool
+}
+
+pub fn UserDefinitions.claims(u: UserDefinitions, path: str) -> bool {
+    if u.exhausted { return true }
+    match file_kind(path) {
+        .Some(.Agent { id }) => {
+            if u.agents.contains(id) { return true }
+            for document in u.documents {
+                if declares_agent(document, id) { return true }
+            }
+            false
+        }
+        .Some(.Skill { id }) => u.skills.contains(id),
+        .None => true,
+    }
+}
+
+priv fn declares_agent(document: std.json.Value, id: str) -> bool {
+    let info = document.get_view("info") ?? return false
+    let agents = info.get_view("agents") ?? return false
+    let agent = agents.get_view(id) ?? return false
+    for field in ["disabled", "system", "description", "mode"] {
+        if agent.get_view(field) is .Some(value) && !value.is_null() { return true }
+    }
+    false
+}
+
+/// A folder's files, by name.
+struct Folder { path: str, level: u64, files: Vec<str> }
+
+/// Each folder down to `depth`, links followed and dependency or hidden folders aside. A folder holding `SKILL.md` is
+/// not entered when `skills`.
+priv fn walk(root: str, depth: u64, skills: bool, mut left: u64, mut out: Vec<Folder>) -> bool
+    needs { std.sys.Fs, cn.server.fs_util.Native } {
+    let queue: Vec<(str, u64)> = [(root.clone(), 0)]
+    while !queue.is_empty() {
+        let .Ok((folder, level)) = try queue.pop() else { break }
+        let entries = match move try std.sys.Fs.list(folder) { .Ok(e) => e, .Err(_) => continue }
+        let files: Vec<str> = []
+        let folders: Vec<str> = []
+        for entry in entries {
+            if left == 0 { return false }
+            left -= 1
+            let name = entry.name.clone()
+            let meta = match try cn.server.fs_util.follow("$folder/$name") { .Ok(m) => m, .Err(_) => continue }
+            if meta.kind is .File {
+                files.push(move name)
+            } else if meta.kind is .Dir && !name.starts_with(".") && name != "node_modules" && name != "venv"
+                && name != "__pycache__" {
+                folders.push(move name)
+            }
+        }
+        let skill = skills && has_text(files, "SKILL.md")
+        out.push(Folder { path: folder.clone(), level, files: move files })
+        if !skill && level < depth {
+            for name in folders { queue.push(("$folder/$name", level + 1)) }
+        }
+    }
+    true
+}
+
+priv fn base_name(path: str) -> str {
+    match cn.server.fs_util.split_leaf(path) { .Some((_, leaf)) => leaf.clone(), .None => path.clone() }
+}
+
+/// The `name` of a markdown header, which OpenCode takes as the agent's id.
+priv fn header_name(file: str) -> Option<str> needs { std.sys.Fs } {
+    let bytes = match move try std.sys.Fs.read(file) { .Ok(b) => b, .Err(_) => return .None }
+    let text = std.text.from_utf8_slice(bytes) catch { _ => return .None }
+    let start: u64 = 0
+    while text[start..].starts_with("\u{feff}") { start += 3 }
+    if !text[start..].starts_with("---") { return .None }
+    let header: str = text[start + 3..].clone()
+    let end = header.find("\n---") ?? header.len()
+    let front: str = header[..end].clone()
+    for line in front.split("\n") {
+        if line.starts_with("name:") {
+            let value = trim_text(line[5..].clone())
+            let a: u64 = 0
+            let b = value.len()
+            while a < b && (value.byte(a) == '"' || value.byte(a) == '\'') { a += 1 }
+            while b > a && (value.byte(b - 1) == '"' || value.byte(b - 1) == '\'') { b -= 1 }
+            return .Some(value[a..b].clone())
+        }
+    }
+    .None
+}
+
+/// `config` is OpenCode's global folder, `documents` the global configuration entries it answers.
+pub fn user_definitions(config: str, home: str, move documents: Vec<std.json.Value>) -> UserDefinitions
+    needs { std.sys.Fs, cn.server.fs_util.Native } {
+    let agents: Set<str> = Set.new()
+    let skills: Set<str> = Set.new()
+    let left: u64 = WALK
+    let complete = true
+    // `{agent,agents}/**/*.md` and `{mode,modes}/*.md`: the header's name, else the path under the folder.
+    for (folder, depth) in [("agent", 6u64), ("agents", 6u64), ("mode", 0u64), ("modes", 0u64)] {
+        let found: Vec<Folder> = []
+        complete = walk("$config/$folder", depth, false, mut left, mut found) && complete
+        for dir in found {
+            for file in dir.files {
+                if !file.ends_with(".md") || file.len() <= 3 { continue }
+                let stem: str = file[..file.len() - 3].clone()
+                let named = header_name("${dir.path}/$file")
+                // Where this server writes: the fingerprint says whose that file is.
+                if folder != "agents" || dir.level > 0 {
+                    // A nested file is named after its path, which is never one of ours.
+                    if named is .Some(name) {
+                        let _ = agents.insert(name.clone())
+                    } else if dir.level == 0 {
+                        let _ = agents.insert(move stem)
+                    }
+                } else if named is .Some(name) && name != stem {
+                    let _ = agents.insert(name.clone())
+                }
+            }
+        }
+    }
+    let own = "$config/skills"
+    for base in ["$config/skill", own.clone(), "$home/.claude/skills", "$home/.agents/skills"] {
+        let found: Vec<Folder> = []
+        complete = walk(base, 6, true, mut left, mut found) && complete
+        for dir in found {
+            if has_text(dir.files, "SKILL.md") {
+                if !same_path(parent_of(dir.path), own) { let _ = skills.insert(base_name(dir.path)) }
+            } else if dir.level == 0 {
+                for file in dir.files {
+                    if file.ends_with(".md") { let _ = skills.insert(file[..file.len() - 3].clone()) }
+                }
+            }
+        }
+    }
+    UserDefinitions { agents, skills, documents, exhausted: !complete || left == 0 }
+}
+
+/// The wanted files as this server writes them: those the plugin would refuse are left out.
+pub fn canonical_files(files: Map<str, str>) -> Map<str, str> {
+    let out: Map<str, str> = Map.new()
+    for path in files.keys_view() {
+        if files.get_view(path) is .Some(source) && canonical_file(path, source.to_owned()) is .Some(text) {
+            out.insert(path.clone(), text.clone())
+        }
+    }
+    out
+}
+
+/// The global documents rank below the global folder: what they declare, a file there would override.
+pub fn global_documents(entries: [std.json.Value], config: str) -> Vec<std.json.Value> {
+    let out: Vec<std.json.Value> = []
+    for entry in entries {
+        if entry.get_view("path") is .Some(path) && path.as_str() is .Some(path) && same_path(parent_of(path), config) {
+            out.push(entry.clone())
+        }
+    }
+    out
+}
