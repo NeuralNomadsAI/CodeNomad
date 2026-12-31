@@ -1,0 +1,41 @@
+namespace cn.client.attachments
+
+priv fn session() -> cn.client.Backend needs { cn.client.Api } fails { cn.client.Error } {
+    cn.client.Api.open("http://127.0.0.1:4000")?.in_workspace("workspace").in_session("session", .None)
+}
+
+test "one attachment is read by its reference, within its bound" {
+    let binary = http.ClientHeaders.new()
+    binary.set("Content-Type", "application/octet-stream; charset=binary")?
+    let digest = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    let route = "/api/workspaces/workspace/session-attachment/session/user-file/"
+    let fake = http.ClientStubConfig.empty()
+        .with_route(http.StubRoute.ok(.Get, .Exact("${route}1/$digest"), 200, move binary, [1, 2, 3]))
+        .with_route(http.StubRoute.text(.Get, .Exact("${route}2/$digest"), 200, "<html>"))
+    provide { http.Client.Stub(move fake), std.sys.Clock.Fixed, std.sys.Random.Live, cn.client.Api.Live } {
+        let b = session()?
+        let reference = cn.client.content.Reference { message: "user-file", ordinal: 1, sha256: digest }
+        assert bytes(b, reference)? == [1, 2, 3]
+        assert http.ClientStubCtrl.requests()[0].max_response_bytes == MAX_ATTACHMENT_BYTES
+        reference.ordinal = 2
+        assert (try bytes(b, reference)) is .Err(_)
+        reference.sha256 = "../x"
+        assert (try bytes(b, reference)) is .Err(_) && http.ClientStubCtrl.requests().len() == 2
+    }
+}
+
+test "a sent message's pictures keep their place among its other files" {
+    let body = r#"{"data":{"id":"msg_1","type":"user","files":[
+        {"mime":"text/plain","name":"a.txt","source":{"type":"inline"},"data":"YQ=="},
+        {"mime":"image/png","name":"shot.png","source":{"type":"inline"},"data":"iVBORw0KGgo="}]}}"#
+    let fake = http.ClientStubConfig.empty()
+        .with_route(http.StubRoute.text(.Get, .Exact("/workspaces/workspace/instance/api/session/session/message/msg_1"), 200, body))
+        .with_route(http.StubRoute.text(.Get, .Exact("/workspaces/workspace/instance/api/session/session/message/msg_2"), 200, body))
+    provide { http.Client.Stub(move fake), std.sys.Clock.Fixed, std.sys.Random.Live, cn.client.Api.Live } {
+        let b = session()?
+        let got = pictures(b, "msg_1")?
+        assert got.len() == 2 && got[0].name == .Some("a.txt") && got[0].source is .Unavailable
+        assert got[1].source is .Inline(_)
+        assert (try pictures(b, "msg_2")) is .Err(_)
+    }
+}

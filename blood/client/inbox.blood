@@ -1,0 +1,164 @@
+/// The session's prompt queue (`session.inbox`): reading it, its events and changing it.
+namespace cn.client.inbox
+
+pub const MAX_ITEMS: u64 = 256
+/// A legal 20 MiB base64 attachment bundle plus its envelope.
+const MAX_INBOX_BYTES: u64 = 64 * 1024 * 1024
+/// Live enqueues can add up to `MAX_ITEMS` before the next read.
+const MAX_INLINE_TEXT_BYTES: u64 = MAX_INBOX_BYTES / MAX_ITEMS
+const DEADLINE_MS: u64 = 15_000
+
+pub struct QueuedPrompt {
+    pub id: str
+    pub delivery: cn.client.prompt.Delivery
+    pub text: str
+    pub parts: Vec<cn.client.content.Part>
+    pub created: Option<u64> = .None
+    /// Plain text only: it can go back into the composer whole.
+    pub editable: bool = false
+}
+
+pub fn QueuedPrompt.into_message(q: QueuedPrompt) -> cn.client.Message {
+    cn.client.Message {
+        id: q.id.clone(), role: "user", completed: true, body: q.text.clone(), usage: .None, parts: q.parts.clone(),
+    }
+}
+
+/// A live change applied to the rows already shown.
+pub enum Delta {
+    Upsert(QueuedPrompt),
+    Delivery { id: str, delivery: cn.client.prompt.Delivery },
+    Removed(str),
+}
+
+/// The server answered `501`: it has no queue actions.
+pub struct Unavailable {}
+
+priv fn delivery_of(v: std.json.Value) -> Option<cn.client.prompt.Delivery> {
+    cn.client.prompt.Delivery.parse((cn.client.str_at(v, "delivery") ?? "").to_owned())
+}
+
+priv fn empty_list(v: std.json.Value) -> bool { v.is_null() || (v.is_array() && v.len() == 0) }
+
+priv fn plain_text(payload: std.json.Value, shown: str) -> bool {
+    let .Object { keys, values } = payload else { return false }
+    let .Some(submitted) = cn.client.str_at(payload, "text") else { return false }
+    if submitted.trim().is_empty() || submitted != shown { return false }
+    for i in 0..keys.len() {
+        let value: view std.json.Value = values[i]
+        let ok = match keys[i] {
+            "text" => true,
+            "files" | "attachments" | "skills" | "agents" => empty_list(value),
+            "metadata" => value.is_null() || match value {
+                .Object { keys: names, values: rows } => {
+                    let same = true
+                    for j in 0..names.len() {
+                        if names[j] != "displayText" || rows[j].as_str_view() != .Some(submitted) { same = false }
+                    }
+                    same
+                }
+                _ => false,
+            },
+            "resume" => value.is_null() || value.as_bool() == .Some(false),
+            "delivery" => value.is_null(),
+            _ => false,
+        }
+        if !ok { return false }
+    }
+    true
+}
+
+/// `.None` for an entry that isn't a user prompt.
+priv fn user_item(id: str, item: std.json.Value, created: Option<u64>, text_limit: u64) -> Option<QueuedPrompt> fails { cn.client.Error } {
+    if !cn.client.is_at(item, "type", "user") { return .None }
+    let .Some(delivery) = delivery_of(item) else { fail cn.client.invalid("invalid inbox delivery") }
+    let .Some(payload) = item.get_view("payload") else { fail cn.client.invalid("invalid inbox payload") }
+    if !payload.is_object() { fail cn.client.invalid("invalid inbox payload") }
+    let parts = cn.client.content.decode_user_payload(id, payload)?
+    let shown: str = if cn.client.str_at(payload, "metadata.displayText") is .Some(t) && !t.is_empty() { t.to_owned() }
+        else if cn.client.str_at(payload, "text") is .Some(t) { t.to_owned() }
+        else if !parts.is_empty() { "" }
+        else { fail cn.client.invalid("invalid inbox prompt text") }
+    if shown.len() > text_limit { fail cn.client.invalid("inbox prompt text exceeds limit") }
+    let editable = shown.len() <= MAX_INLINE_TEXT_BYTES && parts.is_empty() && plain_text(payload, shown)
+    let at: Option<u64> = if created is .Some(ms) { .Some(ms) } else { cn.client.u64_at(item, "time.created") }
+    .Some(QueuedPrompt { id: id.clone(), delivery, text: shown, parts, created: at, editable })
+}
+
+pub fn decode_list(value: std.json.Value) -> Vec<QueuedPrompt> fails { cn.client.Error } {
+    let rows: view std.json.Value = if value.get_view("data") is .Some(data) { data } else { value }
+    let .List { items } = rows else { fail cn.client.invalid("invalid session inbox list") }
+    if items.len() > MAX_ITEMS { fail cn.client.invalid("invalid session inbox list") }
+    let seen: Set<str> = []
+    let out: Vec<QueuedPrompt> = []
+    let remaining = MAX_INBOX_BYTES
+    for i in 0..items.len() {
+        let id: str = (cn.client.str_at(items[i], "id") ?? "").to_owned()
+        if !cn.client.apis.valid_id(id) { fail cn.client.invalid("invalid inbox item id") }
+        if !seen.insert(id.clone()) { fail cn.client.invalid("duplicate inbox item id") }
+        let limit = std.num.min<u64>(remaining, cn.client.prompt.MAX_BODY_BYTES)
+        if user_item(id, items[i], .None, limit)? is .Some(item) {
+            remaining -= item.text.len()
+            out.push(item.clone())
+        }
+    }
+    out
+}
+
+/// The entry an inbox event names.
+pub fn event_id(native: std.json.Value) -> Option<str> {
+    for path in ["data.inboxID", "data.id", "data.item.id"] {
+        if cn.client.str_at(native, path) is .Some(id) {
+            let owned: str = id.to_owned()
+            return if cn.client.apis.valid_id(owned) { .Some(owned) } else { .None }
+        }
+    }
+    .None
+}
+
+pub fn enqueued(native: std.json.Value) -> Option<QueuedPrompt> {
+    let .Some(item) = cn.client.at(native, "data.item") else { return .None }
+    let id: str = (cn.client.str_at(native, "data.inboxID") ?? (cn.client.str_at(item, "id") ?? "")).to_owned()
+    if !cn.client.apis.valid_id(id) { return .None }
+    let decoded: Option<Option<QueuedPrompt>> = try user_item(id, item, cn.client.u64_at(native, "created"), MAX_INLINE_TEXT_BYTES)
+    decoded ?? .None
+}
+
+pub fn delivery_changed(native: std.json.Value) -> Option<(str, cn.client.prompt.Delivery)> {
+    let id: str = (cn.client.str_at(native, "data.inboxID") ?? "").to_owned()
+    let .Some(data) = native.get_view("data") else { return .None }
+    let .Some(delivery) = delivery_of(data) else { return .None }
+    if !cn.client.apis.valid_id(id) { return .None }
+    .Some((id, delivery))
+}
+
+priv fn route(b: cn.client.Backend) -> str fails { cn.client.Error } {
+    if !cn.client.apis.valid_id(b.workspace) || !cn.client.apis.valid_id(b.session) { fail cn.client.invalid("invalid session inbox scope") }
+    b.instance("session/${b.session}/inbox")
+}
+
+/// `.None` on a server without a queue.
+pub fn read(b: cn.client.Backend) -> Option<Vec<QueuedPrompt>> needs { cn.client.Api } fails { cn.client.Error } {
+    let reply = cn.client.Api.send(b, cn.client.get(route(b)?).timeout(DEADLINE_MS).max(MAX_INBOX_BYTES))?
+    if reply.status == 404 || reply.status == 501 { return .None }
+    .Some(decode_list(reply.ok()?.json()?)?)
+}
+
+priv fn change(b: cn.client.Backend, inbox_id: str, r: fn(str) -> cn.client.Request, body: Option<str>) needs { cn.client.Api } fails { Unavailable, cn.client.Error } {
+    if !cn.client.apis.valid_id(inbox_id) { fail cn.client.invalid("invalid inbox item id") }
+    let request = r("${route(b)?}/$inbox_id").timeout(DEADLINE_MS)
+    if body is .Some(text) { request = request.json(text) }
+    let reply = cn.client.Api.send(b, request)?
+    if reply.status == 501 { fail Unavailable {} }
+    let _ = reply.ok()?
+}
+
+pub fn set_delivery(b: cn.client.Backend, inbox_id: str, delivery: cn.client.prompt.Delivery) needs { cn.client.Api } fails { Unavailable, cn.client.Error } {
+    let body = std.json.object()
+    body.push("delivery", .Str(delivery.name()))
+    change(b, inbox_id, { url => cn.client.patch(url) }, .Some(body.finish().encode()))?
+}
+
+pub fn cancel(b: cn.client.Backend, inbox_id: str) needs { cn.client.Api } fails { Unavailable, cn.client.Error } {
+    change(b, inbox_id, { url => cn.client.delete(url) }, .None)?
+}

@@ -1,0 +1,87 @@
+namespace cn.client.inbox
+
+priv fn parsed(text: str) -> std.json.Value {
+    let value = try std.json.Value.parse(text)
+    assert value.is_ok()
+    value.ok() ?? .Null
+}
+
+priv fn refused(text: str) -> bool { (try decode_list(parsed(text))) is .Err(_) }
+
+test "the queue keeps user prompts in order and refuses what it cannot trust" {
+    let items = decode_list(parsed(r#"{"data":[
+        {"id":"q1","type":"user","delivery":"queue","time":{"created":10},"payload":{"text":"raw prompt",
+          "metadata":{"displayText":"Display prompt"},"skills":[{"id":"sk_1","name":"review"}],
+          "files":[{"name":"note.txt","mime":"text/plain","source":{"type":"uri","uri":"file:///tmp/note.txt"}}]}},
+        {"id":"syn1","type":"synthetic","delivery":"queue","payload":{"text":"ignored"}},
+        {"id":"q2","type":"user","delivery":"steer","payload":{"text":"steer me"}}]}"#))?
+    assert items.len() == 2 && items[0].id == "q1" && items[0].delivery == .Queue && items[0].text == "Display prompt"
+    assert items[0].parts.len() == 2 && items[0].created == .Some(10)
+    assert items[1].id == "q2" && items[1].delivery == .Steer && items[1].text == "steer me"
+    assert refused(r#"{"data":[{"id":"d","type":"user","delivery":"queue","payload":{"text":"a"}},
+        {"id":"d","type":"user","delivery":"steer","payload":{"text":"b"}}]}"#)
+    assert refused(r#"{"data":[{"id":"bad","type":"user","delivery":"urgent","payload":{"text":"a"}}]}"#)
+}
+
+test "only lossless plain text is editable, and attachments alone are a prompt" {
+    let items = decode_list(parsed(r#"{"data":[
+        {"id":"plain","type":"user","delivery":"queue","payload":{"text":"Plain follow-up","resume":false}},
+        {"id":"display","type":"user","delivery":"queue","payload":{"text":"expanded","metadata":{"displayText":"[Pasted #1]"}}},
+        {"id":"agent","type":"user","delivery":"queue","payload":{"text":"@coder check","agents":[{"name":"coder"}]}},
+        {"id":"attachment","type":"user","delivery":"steer","payload":{"files":[{"name":"a.txt","mime":"text/plain","source":{"type":"uri","uri":"file:///a.txt"}}]}},
+        {"id":"resume","type":"user","delivery":"queue","payload":{"text":"Resume turn","resume":true}},
+        {"id":"extra","type":"user","delivery":"queue","payload":{"text":"Extra","model":{"id":"m1"}}}]}"#))?
+    assert [q.editable for q in items] == [true, false, false, false, false, false]
+    assert items[3].text == "" && items[3].parts.len() == 1
+}
+
+test "an inbox event names its entry" {
+    let event = parsed(r#"{"created":5,"data":{"inboxID":"q1","delivery":"steer","item":{"type":"user","delivery":"queue","payload":{"text":"hi"}}}}"#)
+    let .Some(item) = enqueued(event) else { assert false; return }
+    assert item.id == "q1" && item.created == .Some(5)
+    assert delivery_changed(event) == .Some(("q1", .Steer)) && event_id(event) == .Some("q1")
+    assert event_id(parsed(r#"{"data":{"item":{"id":"../x"}}}"#)).is_none()
+}
+
+test "a queue that is absent, unavailable or redirected confirms nothing" {
+    let route = "/workspaces/ws/instance/api/session/ses/inbox"
+    let old = "/workspaces/ws/instance/api/session/old/inbox"
+    let moved = "/workspaces/ws/instance/api/session/moved/inbox"
+    let fake = http.ClientStubConfig.empty()
+        .with_route(http.StubRoute.text(.Get, .Exact(route.clone()), 200, r#"{"data":[{"id":"q1","type":"user","delivery":"queue","payload":{"text":"follow up"}}]}"#))
+        .with_route(http.StubRoute.text(.Patch, .Exact("$route/q1"), 200, "{\"ok\":true}"))
+        .with_route(http.StubRoute.text(.Delete, .Exact("$route/q1"), 204, ""))
+        .with_route(http.StubRoute.text(.Get, .Exact(old.clone()), 404, "{}"))
+        .with_route(http.StubRoute.text(.Patch, .Exact("$old/q1"), 501, "{}"))
+        .with_route(http.StubRoute.text(.Delete, .Exact("$old/q1"), 501, "{}"))
+        .with_route(http.StubRoute.text(.Patch, .Exact("$moved/q1"), 307, ""))
+        .with_route(http.StubRoute.text(.Delete, .Exact("$moved/q1"), 307, ""))
+    provide { http.Client.Stub(move fake), std.sys.Clock.Fixed, std.sys.Random.Live, cn.client.Api.Live } {
+        let b = cn.client.Api.open("http://127.0.0.1:4000")?.in_workspace("ws")
+        let live = b.in_session("ses", .None)
+        let .Some(listed) = read(live)? else { assert false; return }
+        assert listed.len() == 1 && listed[0].id == "q1"
+        set_delivery(live, "q1", .Steer)?
+        cancel(live, "q1")?
+        let sent = http.ClientStubCtrl.requests()
+        assert sent[1].method is .Patch && sent[1].body == .Json("{\"delivery\":\"steer\"}")
+        assert sent[2].method is .Delete
+
+        let gone = b.in_session("old", .None)
+        assert read(gone)?.is_none()
+        let queued: Option<()> = try set_delivery(gone, "q1", .Queue)
+        assert queued.is_none()
+        let unavailable = try {
+            cancel(gone, "q1")?
+            false
+        } catch {
+            Unavailable {} => true,
+            _ => false,
+        }
+        assert unavailable
+        let redirected = b.in_session("moved", .None)
+        let steered: Option<()> = try set_delivery(redirected, "q1", .Steer)
+        let cancelled: Option<()> = try cancel(redirected, "q1")
+        assert steered.is_none() && cancelled.is_none()
+    }
+}

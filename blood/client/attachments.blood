@@ -1,0 +1,44 @@
+/// The files of a sent user message: its pictures, and one attachment's bytes on demand.
+namespace cn.client.attachments
+
+pub const MAX_ATTACHMENT_BYTES: u64 = 8 * 1024 * 1024
+
+priv fn scoped(b: cn.client.Backend, message: str) -> bool {
+    cn.client.apis.valid_id(b.workspace) && cn.client.apis.valid_id(b.session) && cn.client.apis.valid_id(message)
+}
+
+/// The files of user message `message`, in order, with the pictures OpenCode stored for it, which
+/// may re-encode what was sent. Other files keep their place without a source. It fails while
+/// OpenCode still queues the message.
+pub fn pictures(b: cn.client.Backend, message: str) -> Vec<cn.client.content.Picture> needs { cn.client.Api } fails { cn.client.Error } {
+    if !scoped(b, message) { fail cn.client.invalid("invalid message identity") }
+    // The route returns the message's files inline.
+    let request = cn.client.get(b.instance("session/${b.session}/message/$message")).max(2 * cn.client.prompt.MAX_BODY_BYTES)
+    let body = cn.client.ask_json(b, request)?
+    let row: view std.json.Value = if body.get_view("data") is .Some(data) { data } else { body }
+    if !cn.client.is_at(row, "type", "user") || !cn.client.is_at(row, "id", message) { fail cn.client.invalid("unexpected message") }
+    let out: Vec<cn.client.content.Picture> = []
+    if row.get_view("files") is .Some(.List { items }) {
+        for i in 0..items.len() {
+            let file = cn.client.content.decode_user_file(message, i, items[i])?
+            out.push(cn.client.content.Picture {
+                name: file.name.clone(),
+                mime: file.mime.clone(),
+                source: if file.picture is .Some(source) { source.clone() } else { .Unavailable },
+            })
+        }
+    }
+    out
+}
+
+pub fn bytes(b: cn.client.Backend, reference: cn.client.content.Reference) -> Vec<u8> needs { cn.client.Api } fails { cn.client.Error } {
+    if !scoped(b, reference.message) || reference.ordinal >= cn.client.history.MESSAGE_BYTES
+        || !cn.client.content.is_digest(reference.sha256) {
+        fail cn.client.invalid("invalid attachment identity")
+    }
+    let route = b.api("session-attachment/${b.session}/${reference.message}/${reference.ordinal}/${reference.sha256}")
+    let reply = cn.client.ask(b, cn.client.get(route).max(MAX_ATTACHMENT_BYTES))?
+    let kind = reply.headers.get("content-type") ?? ""
+    if reply.status != 200 || kind.split(";")[0] != "application/octet-stream" { fail cn.client.invalid("unexpected attachment response") }
+    reply.body.clone()
+}
