@@ -1,0 +1,191 @@
+/// "Clean up conversation": trim what precedes the last compaction, then remove tools and reasoning.
+namespace cn.client.message_actions
+
+@derive(Copy, Eq)
+pub struct CleanupSelection {
+    pub reasoning: bool = true
+    pub tools: bool = true
+    pub older: bool = false
+}
+
+priv struct Trim { keep_id: str, count: u64, revision: str }
+
+/// What the dialog shows and what `apply_cleanup` then does.
+pub struct CleanupPlan {
+    priv scope: cn.client.Backend
+    /// `.None` when older messages can be trimmed first: only what stays is then scanned.
+    pub technical: Option<SessionPrunePlan>
+    priv older: Option<Trim>
+}
+
+pub enum CleanupFailure {
+    Blocked { reason: str }
+    Unavailable
+    Error { error: cn.client.Error }
+}
+
+pub struct CleanupOutcome {
+    pub trimmed: u64 = 0
+    pub trim_unconfirmed: bool = false
+    pub pruned: u64 = 0
+    pub failed: u64 = 0
+    pub skipped: u64 = 0
+    pub error: Option<CleanupFailure> = .None
+}
+
+pub fn CleanupPlan.older_count(p: CleanupPlan) -> u64 { if p.older is .Some(trim) { trim.count } else { 0 } }
+
+/// Whether `choice` has anything to do; a part not scanned yet may hold something.
+pub fn CleanupPlan.selected(p: CleanupPlan, choice: CleanupSelection) -> bool {
+    let tools = true
+    let reasoning = true
+    if p.technical is .Some(plan) {
+        tools = plan.tool_count > 0
+        reasoning = plan.reasoning_count > 0
+    }
+    (choice.older && p.older.is_some()) || (choice.tools && tools) || (choice.reasoning && reasoning)
+}
+
+/// The server's preview of the older messages, `.None` where it offers none.
+priv fn trim_preview(b: cn.client.Backend) -> Option<std.json.Value> needs { cn.client.Api } fails { PruneBlocked, PruneUnavailable, cn.client.Error } {
+    let body = cn.client.value.with(session_body(b), "scope", cn.client.value.string("older"))
+    let request = cn.client.post(b.api("session-pruning/preview")).json(body.encode())
+    let answer = cn.client.Api.send(b, request.timeout(COMPACT_DEADLINE_MS).max(RECORD_BYTES))?
+    if answer.status == 400 || answer.status == 404 { return .None }
+    let reply = prune_reply(move answer)?
+    refuse_blocked(reply)?
+    if !cn.client.is_at(reply, "status", "preview") || revision_of(reply).is_none() { fail cn.client.invalid("invalid cleanup preview") }
+    .Some(reply)
+}
+
+pub fn preview_cleanup(b: cn.client.Backend) -> CleanupPlan needs { cn.client.Api } fails { PruneBlocked, PruneUnavailable, cn.client.Error } {
+    need_scope(b)?
+    let preview: Option<std.json.Value> = .None
+    // A trim that cannot be previewed still leaves the technical parts to clean.
+    let held: Option<CleanupFailure> = .None
+    try {
+        preview = trim_preview(b)?
+    } catch {
+        PruneBlocked { reason } => {
+            if reason != "unsupported_storage" && reason != "unavailable" { fail PruneBlocked { reason } }
+            held = .Some(.Blocked(reason))
+        }
+        cn.client.Error.Timeout => held = .Some(.Error(.Timeout)),
+        e => fail e,
+    }
+    let older: Option<Trim> = .None
+    if preview is .Some(reply) {
+        let .Some(count) = cn.client.u64_at(reply, "count") else { fail cn.client.invalid("invalid cleanup count") }
+        if count > 0 {
+            let keep_id = cn.client.value.text(reply, "keepID")
+            if !cn.client.history.valid_id(keep_id) { fail cn.client.invalid("invalid cleanup boundary") }
+            let .Some(revision) = revision_of(reply) else { fail cn.client.invalid("invalid cleanup revision") }
+            older = .Some(Trim { keep_id, count, revision })
+        }
+    }
+    let technical: Option<SessionPrunePlan> = .None
+    if older.is_none() {
+        let plan = plan_session_prune(b)?
+        if plan.candidates.is_empty() {
+            match held {
+                .Some(.Blocked { reason }) => fail PruneBlocked { reason: reason.clone() },
+                .Some(.Error { error }) => fail error.clone(),
+                _ => {}
+            }
+        }
+        technical = .Some(plan)
+    }
+    CleanupPlan { scope: b.clone(), technical, older }
+}
+
+priv fn trim_older(b: cn.client.Backend, trim: Trim) -> str needs { cn.client.Api } fails { PruneBlocked, PruneUnavailable, cn.client.Error } {
+    let body = cn.client.value.with(session_body(b), "scope", cn.client.value.string("older"))
+    cn.client.value.set(mut body, "keepID", cn.client.value.string(trim.keep_id))
+    cn.client.value.set(mut body, "count", cn.client.value.number(trim.count))
+    cn.client.value.set(mut body, "revision", cn.client.value.string(trim.revision))
+    let request = cn.client.post(b.api("session-pruning/prune")).json(body.encode())
+    let reply = prune_reply(cn.client.Api.send(b, request.timeout(COMPACT_DEADLINE_MS).max(RECORD_BYTES))?)?
+    refuse_blocked(reply)?
+    if !cn.client.is_at(reply, "status", "pruned") || !cn.client.is_at(reply, "messageID", trim.keep_id)
+        || cn.client.u64_at(reply, "removedCount") != .Some(trim.count)
+    {
+        fail cn.client.invalid("invalid cleanup receipt")
+    }
+    let .Some(revision) = revision_of(reply) else { fail cn.client.invalid("invalid cleanup revision") }
+    revision
+}
+
+/// The trim, asked once more when its answer leaves it unknown: the server's worker can detach before
+/// it commits, and the same frozen request then recovers its receipt, never a new prefix.
+priv fn settled_trim(b: cn.client.Backend, trim: Trim, mut outcome: CleanupOutcome) -> str
+    needs { cn.client.Api } fails { PruneBlocked, PruneUnavailable, cn.client.Error } {
+    outcome.trim_unconfirmed = true
+    let first: Option<str> = .None
+    try {
+        first = .Some(trim_older(b, trim)?)
+    } catch {
+        PruneBlocked { reason } => if reason != "unavailable" {
+            outcome.trim_unconfirmed = false
+            fail PruneBlocked { reason }
+        },
+        PruneUnavailable { .. } => {
+            outcome.trim_unconfirmed = false
+            fail PruneUnavailable {}
+        }
+        e => if e.status() >= 400 && e.status() < 500 {
+            outcome.trim_unconfirmed = e.is_unauthorized()
+            fail e
+        },
+    }
+    let revision = if first is .Some(r) { r.clone() } else { trim_older(b, trim)? }
+    outcome.trimmed = trim.count
+    outcome.trim_unconfirmed = false
+    revision
+}
+
+priv fn run_cleanup(b: cn.client.Backend, plan: CleanupPlan, choice: CleanupSelection, mut outcome: CleanupOutcome)
+    needs { cn.client.Api } fails { PruneBlocked, PruneUnavailable, cn.client.Error } {
+    need_scope(b)?
+    let from = plan.scope.clone()
+    if from.conn != b.conn || from.directory != b.directory || from.workspace != b.workspace || from.session != b.session
+        || !plan.selected(choice)
+    {
+        fail PruneBlocked { reason: "conflict" }
+    }
+    let scanned_now = plan.technical.is_none()
+    let trim: Option<Trim> = .None
+    if plan.older is .Some(t) { trim = .Some(Trim { keep_id: t.keep_id.clone(), count: t.count, revision: t.revision.clone() }) }
+    let candidates: Vec<SessionPruneCandidate> = []
+    let skipped = 0u64
+    if scanned_now {
+        let .Some(older) = trim else { fail cn.client.invalid("missing cleanup plan") }
+        let expected = if choice.older { settled_trim(b, older, mut outcome)? } else { older.revision.clone() }
+        if !choice.tools && !choice.reasoning { return }
+        let found = plan_session_prune(b)?
+        let current = trim_preview(b)?
+        if !(current is .Some(v) && revision_of(v) == .Some(expected)) { fail PruneBlocked { reason: "conflict" } }
+        candidates = found.candidates.clone()
+        skipped = found.skipped
+    } else if plan.technical is .Some(found) {
+        candidates = found.candidates.clone()
+    }
+    let only: Option<str> = .None
+    if !choice.tools && !choice.reasoning { fail PruneBlocked { reason: "not_deletable" } }
+    if !choice.tools { only = .Some("reasoning") }
+    if !choice.reasoning { only = .Some("tool") }
+    candidates.retain { c => (choice.tools && c.tool_count != 0) || (choice.reasoning && c.reasoning_count != 0) }
+    // A scan made before the dialog already showed what it skipped.
+    if scanned_now { outcome.skipped = skipped }
+    execute_session_prune(b, candidates, only, mut outcome)?
+}
+
+/// Does what was chosen and says how far it got.
+pub fn apply_cleanup(b: cn.client.Backend, plan: CleanupPlan, choice: CleanupSelection) -> CleanupOutcome needs { cn.client.Api } {
+    let outcome = CleanupOutcome {}
+    run_cleanup(b, plan, choice, mut outcome) catch {
+        PruneBlocked { reason } => outcome.error = .Some(.Blocked(reason)),
+        PruneUnavailable { .. } => outcome.error = .Some(.Unavailable),
+        e => outcome.error = .Some(.Error(e.clone())),
+    }
+    outcome
+}

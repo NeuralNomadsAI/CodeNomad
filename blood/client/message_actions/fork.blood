@@ -1,0 +1,169 @@
+/// Forking a conversation after a message. OpenCode copies every message before it answers, so the
+/// fork has a long deadline, and a lost answer is settled by reading the conversations.
+namespace cn.client.message_actions
+
+/// For OpenCode to copy or delete a conversation, past the server's own bound.
+const WRITE_TIMEOUT_MS: u64 = 3_600_000
+/// Between two looks at the conversations once the answer to a fork is lost.
+const SETTLE_PAUSE_MS: i64 = 2_000
+/// Looks in a row that may tell nothing, the server or OpenCode gone, before the fork has failed.
+const SETTLE_BLIND: u64 = 30
+
+/// Forks after `message` and returns the new conversation.
+pub fn fork_after(b: cn.client.Backend, message: str) -> str needs { cn.client.Api, std.sys.Clock } fails { cn.client.Error } {
+    if !cn.client.history.valid_id(message) { fail cn.client.invalid("invalid message action target") }
+    let url = session_route(b)?
+    let found = ask_fork(b, .Some(message.clone()))
+    // The server's clock, which is OpenCode's: the copy is created after it.
+    let since: Option<u64> = .None
+    let successor: Option<Option<str>> = .None
+    if found is .Some(answer) {
+        since = cn.client.u64_at(answer, "time")
+        successor = following_message(answer)?
+    }
+    let next: Option<str> = .None
+    match successor {
+        .Some(known) => next = known.clone(),
+        .None => next = paged_following_message(b, message)?,
+    }
+    let kind = "through"
+    let boundary = message.clone()
+    let body = cn.client.value.object()
+    if next is .Some(id) {
+        kind = "before"
+        boundary = id.clone()
+        body = text_member("before", id)
+    }
+    let request = cn.client.post("$url/fork").json(body.encode()).timeout(WRITE_TIMEOUT_MS).max(RECORD_BYTES)
+    let reply: Option<std.json.Value> = .None
+    if (try cn.client.Api.send(b, request)) is .Ok(answer) {
+        if answer.status >= 400 && answer.status < 500 && answer.status != 408 {
+            fail cn.client.Error.Status { status: answer.status, body: std.text.from_utf8_lossy(answer.body) }
+        }
+        if answer.is_ok() && (try answer.json()) is .Ok(v) { reply = .Some(v.clone()) }
+    }
+    let receipt: std.json.Value = .Null
+    match reply {
+        .Some(v) => receipt = v.clone(),
+        .None => {
+            let .Some(after) = since else { fail cn.client.invalid("fork failed") }
+            return adopt_copy(b, kind, boundary, after)?
+        }
+    }
+    let id = cn.client.value.text(receipt, "data.id")
+    if id == b.session || !cn.client.history.valid_id(id) { fail cn.client.invalid("invalid fork receipt") }
+    if !cn.client.is_at(receipt, "data.fork.sessionID", b.session) { fail cn.client.invalid("unexpected fork receipt") }
+    if !cn.client.is_at(receipt, "data.fork.boundary.type", kind) || !cn.client.is_at(receipt, "data.fork.boundary.messageID", boundary) {
+        let _ = cn.client.ask(b, cn.client.delete(b.instance("session/$id")).timeout(WRITE_TIMEOUT_MS))?
+        fail cn.client.invalid("fork boundary changed")
+    }
+    id
+}
+
+/// `message` names what follows it; without it, whether this conversation is being copied. `.None`
+/// when the server cannot say.
+priv fn ask_fork(b: cn.client.Backend, message: Option<str>) -> Option<std.json.Value> needs { cn.client.Api } {
+    let body = session_body(b)
+    if message is .Some(id) { cn.client.value.set(mut body, "messageID", cn.client.value.string(id)) }
+    let request = cn.client.post(b.api("session-history/fork")).json(body.encode()).timeout(DEADLINE_MS).max(RECORD_BYTES)
+    if (try cn.client.ask_json(b, request)) is .Ok(v) { .Some(v.clone()) } else { .None }
+}
+
+/// The message the server read after the selected one, `.Some(.None)` when that one is the last,
+/// `.None` where the server cannot say.
+priv fn following_message(found: std.json.Value) -> Option<Option<str>> fails { cn.client.Error } {
+    match cn.client.str_at(found, "status") ?? "" {
+        "found" => {
+            if found.get_view("next") is .Some(next) && !next.is_null() {
+                let id = next.as_str() ?? ""
+                if !cn.client.history.valid_id(id) { fail cn.client.invalid("invalid fork message id") }
+                return .Some(.Some(id))
+            }
+            .Some(.None)
+        }
+        "missing" | "unfinished" => fail cn.client.invalid("fork selection no longer available"),
+        _ => .None,
+    }
+}
+
+/// `following_message` through OpenCode's message list, from the newest backwards.
+priv fn paged_following_message(b: cn.client.Backend, message: str) -> Option<str> needs { cn.client.Api, std.sys.Clock } fails { cn.client.Error } {
+    let url = session_route(b)?
+    let deadline = std.sys.Clock.now() + DEADLINE_MS * 1_000_000
+    let successor: Option<str> = .None
+    let cursor: Option<str> = .None
+    let seen = Set.new<str>()
+    loop {
+        let left = std.num.max<u64>(1, deadline.saturating_sub(std.sys.Clock.now()) / 1_000_000)
+        let request = cn.client.get("$url/message").query("limit", "200")
+        if cursor is .Some(at) { request = request.clone().query("cursor", at) } else { request = request.clone().query("order", "desc") }
+        let page = cn.client.ask_json(b, request.timeout(left).max(LIST_BYTES))?
+        let .Some(rows) = page.get_view("data") else { fail cn.client.invalid("invalid fork page") }
+        if !rows.is_array() || rows.len() > 200 { fail cn.client.invalid("invalid fork page") }
+        for i in 0..rows.len() {
+            let row = if rows.at_view(i) is .Some(item) { item.to_owned() } else { cn.client.value.object() }
+            let id = cn.client.value.text(row, "id")
+            if !cn.client.history.valid_id(id) { fail cn.client.invalid("invalid fork message id") }
+            if id == message {
+                if cn.client.is_at(row, "type", "assistant") && !cn.client.value.present(row, "time.completed") {
+                    fail cn.client.invalid("fork selection no longer available")
+                }
+                return successor
+            }
+            successor = .Some(id)
+        }
+        let next = cn.client.value.text(page, "cursor.next")
+        if next.is_empty() || next.len() > 4096 { fail cn.client.invalid("fork target not found") }
+        if seen.len() >= 64 || !seen.insert(next.clone()) || std.sys.Clock.now() >= deadline {
+            fail cn.client.invalid("fork page budget reached")
+        }
+        cursor = .Some(next)
+    }
+}
+
+/// A conversation created at `since` or later that copies this one up to this boundary, among the most
+/// recently updated.
+priv fn copy_since(b: cn.client.Backend, kind: str, boundary: str, since: u64) -> Option<str> needs { cn.client.Api } fails { cn.client.Error } {
+    let request = cn.client.get(b.instance("session")).query("limit", "200").query("order", "desc")
+    if b.directory is .Some(directory) { request = request.clone().query("directory", directory) }
+    let page = cn.client.ask_json(b, request.timeout(DEADLINE_MS).max(LIST_BYTES))?
+    let .Some(rows) = page.get_view("data") else { fail cn.client.invalid("invalid session list") }
+    if !rows.is_array() { fail cn.client.invalid("invalid session list") }
+    for i in 0..rows.len() {
+        let .Some(item) = rows.at_view(i) else { continue }
+        let row = item.to_owned()
+        let id = cn.client.value.text(row, "id")
+        if cn.client.history.valid_id(id) && cn.client.is_at(row, "fork.sessionID", b.session) && cn.client.is_at(row, "fork.boundary.type", kind)
+            && cn.client.is_at(row, "fork.boundary.messageID", boundary) && (cn.client.u64_at(row, "time.created") ?? 0) >= since
+        {
+            return .Some(id)
+        }
+    }
+    .None
+}
+
+/// The answer was lost, not necessarily the fork: a copy created since then is ours.
+priv fn adopt_copy(b: cn.client.Backend, kind: str, boundary: str, since: u64) -> str needs { cn.client.Api, std.sys.Clock } fails { cn.client.Error } {
+    let blind = 0u64
+    loop {
+        // Asked first: a copy made after this answer shows in the list read below.
+        let forking: Option<bool> = .None
+        if ask_fork(b, .None) is .Some(answer) { forking = cn.client.bool_at(answer, "forking") }
+        let read = false
+        if (try copy_since(b, kind, boundary, since)) is .Ok(copy) {
+            read = true
+            if copy is .Some(id) { return id.clone() }
+        }
+        match forking {
+            .Some(true) => blind = 0,
+            .Some(false) => {
+                if read { break }
+                blind += 1
+            }
+            .None => blind += 1,
+        }
+        if blind >= SETTLE_BLIND { break }
+        std.sys.Clock.sleep(std.time.millis(SETTLE_PAUSE_MS))
+    }
+    fail cn.client.invalid("fork failed")
+}

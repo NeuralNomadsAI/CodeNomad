@@ -1,0 +1,98 @@
+/// Reading a prompt back, staging and clearing an undo, and compaction.
+namespace cn.client.message_actions
+
+priv fn foreign(record: std.json.Value, session: str) -> bool {
+    record.get_view("sessionID").is_some() && !cn.client.is_at(record, "sessionID", session)
+}
+
+/// The text of exactly this prompt, unchanged when its digest is known.
+priv fn verified_user_text(wire: std.json.Value, session: str, message: str, expected: Option<str>) -> str fails { cn.client.Error } {
+    if foreign(wire, session) { fail cn.client.invalid("unexpected user message session") }
+    let row = if wire.get_view("data") is .Some(data) { data.to_owned() } else { wire.clone() }
+    if !cn.client.is_at(row, "id", message) || !cn.client.is_at(row, "type", "user") || foreign(row, session) {
+        fail cn.client.invalid("unexpected user message")
+    }
+    let .Some(found) = cn.client.str_at(row, "text") else { fail cn.client.invalid("missing user message text") }
+    let text = found.to_owned()
+    if expected is .Some(digest) && std.enc.hex_str(std.crypto.sha256(std.bytes.of_str(text))) != digest {
+        fail cn.client.invalid("user message changed")
+    }
+    text
+}
+
+/// A prompt's full text, read again when the row holds only part of it.
+pub fn user_message_text(b: cn.client.Backend, message: cn.client.Message, current: () -> bool) -> str needs { cn.client.Api } fails { cn.client.Error } {
+    if message.role != "user" || !cn.client.history.valid_id(message.id) { fail cn.client.invalid("invalid user message target") }
+    if !message.text_is_partial() { return message.body.clone() }
+    // A message too large to be sent comes with no digest to check against.
+    let expected = message.truncated_user_digest()
+    if !current() { fail cn.client.invalid("user message scope expired") }
+    // The exact route can include the original attachments inline.
+    let request = cn.client.get("${session_route(b)?}/message/${message.id}").timeout(DEADLINE_MS).max(2 * cn.client.prompt.MAX_BODY_BYTES)
+    let reply = cn.client.ask(b, request)?
+    if reply.status != 200 { fail cn.client.invalid("user message unavailable") }
+    let text = verified_user_text(reply.json()?, b.session, message.id, expected)?
+    if !current() { fail cn.client.invalid("user message scope expired") }
+    text
+}
+
+/// Where a staged undo cuts the conversation now.
+pub fn staged_revert(b: cn.client.Backend) -> Option<str> needs { cn.client.Api } fails { cn.client.Error } {
+    let reply = cn.client.ask_json(b, cn.client.get(session_route(b)?).timeout(DEADLINE_MS).max(RECORD_BYTES))?
+    let record = if reply.get_view("data") is .Some(data) { data.to_owned() } else { reply.clone() }
+    if !cn.client.is_at(record, "id", b.session) { fail cn.client.invalid("unexpected session in revert read") }
+    if !cn.client.value.present(record, "revert") { return .None }
+    let boundary = cn.client.value.text(record, "revert.messageID")
+    if !cn.client.history.valid_id(boundary) { fail cn.client.invalid("invalid revert boundary") }
+    .Some(boundary)
+}
+
+/// What is left of the deadline, while the conversation is still the one that asked.
+priv fn authorize(current: () -> bool, deadline: u64) -> u64 needs { std.sys.Clock } fails { cn.client.Error } {
+    if !current() { fail cn.client.invalid("message action scope expired") }
+    let left = deadline.saturating_sub(std.sys.Clock.now()) / 1_000_000
+    if left == 0 { fail cn.client.invalid("message revert timed out") }
+    left
+}
+
+priv fn stage(b: cn.client.Backend, url: str, message: str, timeout: u64) -> cn.client.Reply needs { cn.client.Api } fails { cn.client.Error } {
+    let request = cn.client.post(url).json(text_member("messageID", message).encode())
+    cn.client.Api.send(b, request.timeout(timeout).max(RECORD_BYTES))?
+}
+
+/// Stages an undo back to `message`; a running conversation is interrupted first. The caller tells the
+/// stream where the undo now is.
+pub fn stage_revert(b: cn.client.Backend, message: str, current: () -> bool) needs { cn.client.Api, std.sys.Clock } fails { cn.client.Error } {
+    if !cn.client.history.valid_id(message) { fail cn.client.invalid("invalid message action target") }
+    let session = session_route(b)?
+    let url = "$session/revert/stage"
+    let deadline = std.sys.Clock.now() + DEADLINE_MS * 1_000_000
+    // Checked before every dispatch; a receipt already in flight must settle.
+    let reply = stage(b, url, message, authorize(current, deadline)?)?
+    if reply.status == 409 {
+        let busy = false
+        if (try reply.json()) is .Ok(body) {
+            busy = cn.client.is_at(body, "_tag", "SessionBusyError") || cn.client.is_at(body, "error._tag", "SessionBusyError")
+        }
+        if !busy { let _ = (move reply).ok()? }
+        // Only then: interrupt, wait for the execution to clean up, retry once.
+        let interrupt = cn.client.post("$session/interrupt").json(r#"{"resume":false}"#)
+        let _ = cn.client.ask(b, interrupt.timeout(authorize(current, deadline)?))?
+        let wait = cn.client.post(b.instance("experimental/session/${b.session}/wait"))
+        let _ = cn.client.ask(b, wait.timeout(authorize(current, deadline)?))?
+        reply = stage(b, url, message, authorize(current, deadline)?)?
+    }
+    let record = (move reply).ok()?.json()?
+    if !cn.client.is_at(record, "data.messageID", message) { fail cn.client.invalid("unexpected staged revert receipt") }
+}
+
+/// The caller tells the stream that no undo is staged any more.
+pub fn clear_revert(b: cn.client.Backend) needs { cn.client.Api } fails { cn.client.Error } {
+    let reply = cn.client.ask(b, cn.client.delete("${session_route(b)?}/revert").timeout(DEADLINE_MS))?
+    if reply.status != 204 { fail cn.client.invalid("unexpected clear revert receipt") }
+}
+
+pub fn compact(b: cn.client.Backend) needs { cn.client.Api } fails { cn.client.Error } {
+    let request = cn.client.post("${session_route(b)?}/compact").json("{}")
+    let _ = cn.client.ask(b, request.timeout(COMPACT_DEADLINE_MS))?
+}

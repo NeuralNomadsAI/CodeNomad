@@ -1,0 +1,57 @@
+/// What a message's menu does: fork, undo, compact, and removing tools and reasoning from the stored
+/// conversation. A `current` closure answers whether the conversation the action started in is still
+/// the one bound.
+namespace cn.client.message_actions
+
+const DEADLINE_MS: u64 = 15_000
+const COMPACT_DEADLINE_MS: u64 = 60_000
+const RECORD_BYTES: u64 = 256 * 1024
+const LIST_BYTES: u64 = 24 * 1024 * 1024
+
+/// The server refused to change the history, for this reason.
+@derive(Eq, Show)
+pub struct PruneBlocked { pub reason: str }
+
+/// This server cannot prune conversations.
+@derive(Eq, Show)
+pub struct PruneUnavailable {}
+
+priv fn need_scope(b: cn.client.Backend) fails { cn.client.Error } {
+    if !cn.client.history.valid_id(b.workspace) || !cn.client.history.valid_id(b.session) {
+        fail cn.client.invalid("invalid session action scope")
+    }
+}
+
+/// OpenCode's route of the bound conversation.
+priv fn session_route(b: cn.client.Backend) -> str fails { cn.client.Error } {
+    need_scope(b)?
+    b.instance("session/${b.session}")
+}
+
+/// An answer of a pruning route: a server without it says 404.
+priv fn prune_reply(move reply: cn.client.Reply) -> std.json.Value fails { PruneUnavailable, cn.client.Error } {
+    if reply.status == 404 { fail PruneUnavailable {} }
+    (move reply).ok()?.json()?
+}
+
+priv fn revision_of(v: std.json.Value) -> Option<str> {
+    let .Some(found) = cn.client.str_at(v, "revision") else { return .None }
+    if found.len() != 64 { return .None }
+    let rev = found.to_owned()
+    for i in 0..rev.len() {
+        if !std.text.is_ascii_digit(rev.byte(i)) && (rev.byte(i) < 'a' || rev.byte(i) > 'f') { return .None }
+    }
+    .Some(rev)
+}
+
+priv fn refuse_blocked(reply: std.json.Value) fails { PruneBlocked } {
+    if cn.client.is_at(reply, "status", "blocked") {
+        fail PruneBlocked { reason: (cn.client.str_at(reply, "reason") ?? "unavailable").to_owned() }
+    }
+}
+
+priv fn text_member(key: str, value: str) -> std.json.Value {
+    cn.client.value.with(cn.client.value.object(), key, cn.client.value.string(value))
+}
+
+priv fn session_body(b: cn.client.Backend) -> std.json.Value { text_member("sessionID", b.session) }

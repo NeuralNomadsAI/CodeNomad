@@ -1,0 +1,226 @@
+/// Removing tools and reasoning from stored replies. A preview fixes the revision the server checks
+/// before it writes.
+namespace cn.client.message_actions
+
+const MAX_PARTS: u64 = 100_001
+
+pub struct PrunePreview {
+    /// The conversation it was made in.
+    priv scope: cn.client.Backend
+    priv message: str
+    priv revision: str
+    priv indexes: Vec<u64>
+    priv tools: u64
+}
+
+pub fn PrunePreview.message_id(p: PrunePreview) -> str { p.message.clone() }
+
+/// Tools and reasoning parts it removes.
+pub fn PrunePreview.counts(p: PrunePreview) -> (u64, u64) { (p.tools, p.indexes.len() - p.tools) }
+
+/// How a part shown on screen is found again in the stored message.
+pub enum PrunePartIdentity {
+    Tool { id: str }
+    Reasoning { text: str, truncated_units: Option<u64>, created: Option<u64>, completed: Option<u64> }
+}
+
+pub struct PrunePartTarget {
+    pub message_id: str
+    pub identity: PrunePartIdentity
+}
+
+priv fn PrunePartIdentity.kind(i: PrunePartIdentity) -> str { if i is .Tool { .. } { "tool" } else { "reasoning" } }
+
+priv fn matches_part(identity: PrunePartIdentity, part: std.json.Value) -> bool {
+    match identity {
+        .Tool { id } => cn.client.is_at(part, "type", "tool") && cn.client.is_at(part, "id", id),
+        .Reasoning { text, truncated_units, created, completed } => {
+            if !cn.client.is_at(part, "type", "reasoning") { return false }
+            let stored = cn.client.value.text(part, "text")
+            let same = if truncated_units is .Some(units) {
+                stored.starts_with(text) && cn.client.utf16_units(stored) == units
+            } else {
+                stored == text
+            }
+            same && cn.client.u64_at(part, "time.created") == created && cn.client.u64_at(part, "time.completed") == completed
+        }
+    }
+}
+
+priv fn technical(part: std.json.Value) -> Option<str> {
+    match cn.client.str_at(part, "type") ?? "" {
+        "tool" => .Some("tool"),
+        "reasoning" => .Some("reasoning"),
+        _ => .None,
+    }
+}
+
+priv struct Removable { revision: str, parts: Vec<(u64, str)> }
+
+/// What the server would remove from `message`, in stored order.
+priv fn removable(b: cn.client.Backend, message: str) -> Removable needs { cn.client.Api } fails { PruneUnavailable, cn.client.Error } {
+    let body = session_body(b)
+    cn.client.value.set(mut body, "messageID", cn.client.value.string(message))
+    let request = cn.client.post(b.api("session-pruning/preview")).json(body.encode())
+    let reply = prune_reply(cn.client.Api.send(b, request.timeout(DEADLINE_MS).max(LIST_BYTES))?)?
+    if !cn.client.is_at(reply, "status", "preview") || cn.client.bool_at(reply, "liveMutation") != .Some(true) {
+        fail cn.client.invalid("pruning unavailable")
+    }
+    let .Some(revision) = revision_of(reply) else { fail cn.client.invalid("invalid prune revision") }
+    let .Some(list) = reply.get_view("parts") else { fail cn.client.invalid("invalid prune parts") }
+    if !list.is_array() || list.len() == 0 || list.len() > MAX_PARTS { fail cn.client.invalid("invalid prune parts") }
+    let parts: Vec<(u64, str)> = []
+    let seen = Set.new<u64>()
+    for i in 0..list.len() {
+        let part = if list.at_view(i) is .Some(item) { item.to_owned() } else { cn.client.value.object() }
+        let .Some(index) = cn.client.u64_at(part, "index") else { fail cn.client.invalid("invalid prune index") }
+        if index >= MAX_PARTS { fail cn.client.invalid("invalid prune index") }
+        let .Some(kind) = technical(part) else { fail cn.client.invalid("invalid prune selection") }
+        if !seen.insert(index) { fail cn.client.invalid("invalid prune selection") }
+        parts.push((index, kind))
+    }
+    parts.sort_by { x, y => x.0.cmp(y.0) }
+    Removable { revision, parts }
+}
+
+pub fn preview_message_prune(b: cn.client.Backend, message: str) -> PrunePreview needs { cn.client.Api } fails { PruneUnavailable, cn.client.Error } {
+    need_scope(b)?
+    if !cn.client.history.valid_id(message) { fail cn.client.invalid("invalid message action target") }
+    let found = removable(b, message)?
+    let indexes: Vec<u64> = []
+    let tools = 0u64
+    for part in found.parts {
+        indexes.push(part.0)
+        if part.1 == "tool" { tools += 1 }
+    }
+    PrunePreview { scope: b.clone(), message: message.clone(), revision: found.revision.clone(), indexes, tools }
+}
+
+pub fn prune_message(b: cn.client.Backend, preview: PrunePreview) needs { cn.client.Api } fails { PruneUnavailable, cn.client.Error } {
+    need_scope(b)?
+    let from = preview.scope.clone()
+    if from.conn != b.conn || from.workspace != b.workspace || from.session != b.session || from.directory != b.directory {
+        fail cn.client.invalid("pruning preview belongs to another conversation")
+    }
+    let body = session_body(b)
+    cn.client.value.set(mut body, "messageID", cn.client.value.string(preview.message))
+    cn.client.value.set(mut body, "revision", cn.client.value.string(preview.revision))
+    let indexes: buf<std.json.Value> = std.buf.new<std.json.Value>()
+    for index in preview.indexes { indexes.push(cn.client.value.number(index)) }
+    cn.client.value.set(mut body, "indexes", .List { items: indexes })
+    let request = cn.client.post(b.api("session-pruning/prune")).json(body.encode())
+    let reply = prune_reply(cn.client.Api.send(b, request.timeout(DEADLINE_MS).max(RECORD_BYTES))?)?
+    if !cn.client.is_at(reply, "status", "pruned") || !cn.client.is_at(reply, "messageID", preview.message)
+        || cn.client.u64_at(reply, "removedCount") != .Some(preview.indexes.len()) || revision_of(reply).is_none()
+    {
+        fail cn.client.invalid("pruning not confirmed")
+    }
+}
+
+/// The parts of a completed reply as OpenCode holds them.
+priv fn stored_content(b: cn.client.Backend, message: str) -> Vec<std.json.Value> needs { cn.client.Api } fails { cn.client.Error } {
+    let request = cn.client.get("${session_route(b)?}/message/$message").timeout(DEADLINE_MS).max(LIST_BYTES)
+    let reply = cn.client.ask_json(b, request)?
+    let record = if reply.get_view("data") is .Some(data) { data.to_owned() } else { reply.clone() }
+    if !cn.client.is_at(record, "type", "assistant") || !cn.client.value.present(record, "time.completed") {
+        fail cn.client.invalid("pruning selection changed")
+    }
+    let .Some(list) = record.get_view("content") else { fail cn.client.invalid("invalid message content") }
+    if !list.is_array() || list.len() > MAX_PARTS { fail cn.client.invalid("invalid message content") }
+    let parts: Vec<std.json.Value> = []
+    for i in 0..list.len() {
+        if list.at_view(i) is .Some(item) { parts.push(item.to_owned()) }
+    }
+    parts
+}
+
+priv struct Wanted { message: str, identities: Vec<PrunePartIdentity> }
+
+priv fn same_identity(x: PrunePartIdentity, y: PrunePartIdentity) -> bool {
+    match x {
+        .Tool { id } => y is .Tool { .. } && x.kind() == y.kind() && identity_text(y) == id,
+        .Reasoning { text, truncated_units, created, completed } => {
+            if y is .Reasoning { text: t, truncated_units: u, created: c, completed: d } {
+                t == text && u == truncated_units && c == created && d == completed
+            } else {
+                false
+            }
+        }
+    }
+}
+
+priv fn identity_text(i: PrunePartIdentity) -> str {
+    match i {
+        .Tool { id } => id.clone(),
+        .Reasoning { text, .. } => text.clone(),
+    }
+}
+
+/// The targets by message, in the order first named, without repeats.
+priv fn group(targets: [PrunePartTarget]) -> Vec<Wanted> fails { cn.client.Error } {
+    if targets.len() == 0 { fail cn.client.invalid("invalid prune selection") }
+    let groups: Vec<Wanted> = []
+    for target in targets {
+        if !cn.client.history.valid_id(target.message_id) || (target.identity is .Tool { id } && id.is_empty()) {
+            fail cn.client.invalid("invalid message action target")
+        }
+        let at = groups.len()
+        for i in 0..groups.len() {
+            if groups[i].message == target.message_id {
+                at = i
+                break
+            }
+        }
+        if at == groups.len() { groups.push(Wanted { message: target.message_id.clone(), identities: [] }) }
+        if !groups[at].identities.view_of().any({ known => same_identity(known, target.identity) }) {
+            groups[at].identities.push(target.identity.clone())
+        }
+    }
+    groups
+}
+
+/// The one stored part each identity names; a missing or ambiguous one stops everything.
+priv fn locate(identities: [PrunePartIdentity], content: [std.json.Value]) -> Vec<(u64, str)> fails { cn.client.Error } {
+    let found: Vec<(u64, str)> = []
+    let used = Set.new<u64>()
+    for identity in identities {
+        let at: Option<u64> = .None
+        for i in 0..content.len() {
+            if !matches_part(identity, content[i]) { continue }
+            if at.is_some() { fail cn.client.invalid("pruning selection changed") }
+            at = .Some(i)
+        }
+        let .Some(index) = at else { fail cn.client.invalid("pruning selection changed") }
+        if !used.insert(index) { fail cn.client.invalid("pruning selection changed") }
+        found.push((index, identity.kind()))
+    }
+    found
+}
+
+/// Removes exactly the chosen parts, message by message.
+pub fn prune_selected_parts(b: cn.client.Backend, targets: [PrunePartTarget], current: () -> bool) needs { cn.client.Api } fails { PruneUnavailable, cn.client.Error } {
+    need_scope(b)?
+    for wanted in group(targets)? {
+        if !current() { fail cn.client.invalid("pruning cancelled") }
+        // The revision is taken before the message is read: a change in between fails the write.
+        let known = removable(b, wanted.message)?
+        if !current() { fail cn.client.invalid("pruning cancelled") }
+        let content = stored_content(b, wanted.message)?
+        let observed: Vec<(u64, str)> = []
+        for i in 0..content.len() {
+            if technical(content[i]) is .Some(kind) { observed.push((i, kind.clone())) }
+        }
+        if observed != known.parts { fail cn.client.invalid("pruning selection changed") }
+        let chosen = locate(wanted.identities, content)?
+        chosen.sort_by { x, y => x.0.cmp(y.0) }
+        let indexes: Vec<u64> = []
+        let tools = 0u64
+        for part in chosen {
+            indexes.push(part.0)
+            if part.1 == "tool" { tools += 1 }
+        }
+        if !current() { fail cn.client.invalid("pruning cancelled") }
+        let preview = PrunePreview { scope: b.clone(), message: wanted.message.clone(), revision: known.revision.clone(), indexes, tools }
+        prune_message(b, preview)?
+    }
+}

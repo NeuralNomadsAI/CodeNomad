@@ -1,0 +1,271 @@
+namespace cn.client.message_actions
+
+const QUERY: str = "POST api/workspaces/ws/session-history/query"
+const BATCH_CALL: str = "POST api/workspaces/ws/session-history/prune"
+const PREVIEW: str = "POST api/workspaces/ws/session-pruning/preview"
+const TRIM: str = "POST api/workspaces/ws/session-pruning/prune"
+const OLDER: str = r#"{"sessionID":"ses","scope":"older"}"#
+const SCAN: str = r#"{"sessionID":"ses","purpose":"prune","query":"","includeTechnical":true}"#
+
+priv fn rev(letter: str) -> str { std.text.join([letter.clone() for _ in 0..64], "") }
+
+priv fn row(id: str, tools: u64, reasoning: u64) -> str {
+    "{\"messageID\":\"$id\",\"revision\":\"${rev("a")}\",\"toolCount\":$tools,\"reasoningCount\":$reasoning}"
+}
+
+priv fn page(rows: str, skipped: u64) -> str { "{\"status\":\"page\",\"cursor\":null,\"skipped\":$skipped,\"candidates\":[$rows]}" }
+
+priv fn pruned(id: str) -> str { "{\"messageID\":\"$id\",\"result\":{\"status\":\"pruned\",\"messageID\":\"$id\"}}" }
+
+priv fn candidates(count: u64) -> Vec<SessionPruneCandidate> {
+    [SessionPruneCandidate { message_id: "m-$i", revision: rev("a"), tool_count: 1, reasoning_count: 1 } for i in 0..count]
+}
+
+priv fn results(from: u64, to: u64) -> str {
+    let rows: Vec<str> = []
+    for i in from..to { rows.push(pruned("m-$i")) }
+    "{\"results\":[${std.text.join(rows, ",")}]}"
+}
+
+test "a trim that cannot be previewed still leaves the technical parts, unless there are none" {
+    let steps: Vec<cn.client.scripted.Step> = [
+        cn.client.scripted.ok(PREVIEW, OLDER, r#"{"status":"blocked","reason":"unsupported_storage"}"#),
+        cn.client.scripted.ok(QUERY, SCAN, page(row("other", 1, 0), 1)),
+        cn.client.scripted.ok(PREVIEW, OLDER, r#"{"status":"blocked","reason":"unavailable"}"#),
+        cn.client.scripted.ok(QUERY, SCAN, page("", 0)),
+    ]
+    provide { cn.client.scripted.Script(move steps) } {
+        let b = cn.client.scripted.backend()
+        let plan = preview_cleanup(b)?
+        assert plan.older_count() == 0 && plan.selected(CleanupSelection {})
+        if plan.technical is .Some(found) { assert found.tool_count == 1 && found.skipped == 1 }
+        let reason = ""
+        try {
+            let _ = preview_cleanup(b)?
+        } catch {
+            PruneBlocked { reason: why } => reason = why.clone(),
+            e => fail e,
+        }
+        assert reason == "unavailable"
+    }
+}
+
+test "a detached trim recovers its receipt before a later planning error" {
+    let request = "{\"sessionID\":\"ses\",\"scope\":\"older\",\"keepID\":\"keep\",\"count\":42,\"revision\":\"${rev("a")}\"}"
+    let steps: Vec<cn.client.scripted.Step> = [
+        cn.client.scripted.ok(TRIM, request, r#"{"status":"blocked","reason":"unavailable"}"#),
+        cn.client.scripted.ok(TRIM, request, "{\"status\":\"pruned\",\"messageID\":\"keep\",\"removedCount\":42,\"revision\":\"${rev("b")}\"}"),
+        cn.client.scripted.ok(QUERY, SCAN, r#"{"status":"blocked","reason":"conflict"}"#),
+    ]
+    provide { cn.client.scripted.Script(move steps) } {
+        let b = cn.client.scripted.backend()
+        let plan = CleanupPlan { scope: b.clone(), technical: .None, older: .Some(Trim { keep_id: "keep", count: 42, revision: rev("a") }) }
+        let result = apply_cleanup(b, plan, CleanupSelection { older: true })
+        assert result.trimmed == 42 && !result.trim_unconfirmed
+        assert match result.error { .Some(.Blocked { reason }) => reason == "conflict", _ => false }
+    }
+}
+
+test "the trim is confirmed before the scan, and only the chosen kind is sent" {
+    let preview = "{\"status\":\"preview\",\"revision\":\"${rev("a")}\",\"keepID\":\"keep\",\"count\":42}"
+    let trim = "{\"sessionID\":\"ses\",\"scope\":\"older\",\"keepID\":\"keep\",\"count\":42,\"revision\":\"${rev("a")}\"}"
+    let receipt = "{\"status\":\"pruned\",\"messageID\":\"keep\",\"removedCount\":42,\"revision\":\"${rev("b")}\"}"
+    let after = "{\"status\":\"preview\",\"revision\":\"${rev("b")}\",\"keepID\":null,\"count\":0}"
+    let batch = "{\"sessionID\":\"ses\",\"candidates\":[${row("mixed", 2, 1)}],\"only\":\"reasoning\"}"
+    let steps: Vec<cn.client.scripted.Step> = [
+        cn.client.scripted.ok(PREVIEW, OLDER, preview),
+        cn.client.scripted.ok(TRIM, trim, receipt),
+        cn.client.scripted.ok(QUERY, SCAN, page("${row("mixed", 2, 1)},${row("tools", 1, 0)}", 1)),
+        cn.client.scripted.ok(PREVIEW, OLDER, after),
+        cn.client.scripted.ok(BATCH_CALL, batch, "{\"results\":[${pruned("mixed")}]}"),
+    ]
+    provide { cn.client.scripted.Script(move steps) } {
+        let b = cn.client.scripted.backend()
+        let plan = preview_cleanup(b)?
+        assert plan.older_count() == 42
+        let done = apply_cleanup(b, plan, CleanupSelection { older: true, tools: false })
+        assert done.error.is_none()
+        assert done.trimmed == 42 && done.pruned == 1 && done.failed == 0 && done.skipped == 1
+        assert cn.client.scripted.Seen.left() == 0
+    }
+}
+
+test "confirmed removals survive a later refused batch, and an older server gets small batches" {
+    let rows = std.text.join([row("m-$i", 1, 0) for i in 0..513], ",")
+    let steps: Vec<cn.client.scripted.Step> = [
+        cn.client.scripted.step(PREVIEW, 404, "null"),
+        cn.client.scripted.step(QUERY, 200, page(rows, 0)),
+        cn.client.scripted.step(BATCH_CALL, 200, results(0, 512)),
+        cn.client.scripted.step(BATCH_CALL, 401, "null"),
+        cn.client.scripted.step(BATCH_CALL, 413, "{}"),
+        cn.client.scripted.step(BATCH_CALL, 200, results(0, 16)),
+        cn.client.scripted.step(BATCH_CALL, 200, results(16, 25)),
+    ]
+    provide { cn.client.scripted.Script(move steps) } {
+        let b = cn.client.scripted.backend()
+        let plan = preview_cleanup(b)?
+        let done = apply_cleanup(b, plan, CleanupSelection { reasoning: false })
+        assert match done.error { .Some(.Error { error }) => error.is_unauthorized(), _ => false }
+        assert done.pruned == 512 && done.failed == 0
+        let outcome = CleanupOutcome {}
+        let few = candidates(25)
+        let both: Option<str> = .None
+        execute_session_prune(b, few, both, mut outcome)?
+        assert outcome.pruned == 25 && outcome.failed == 0
+        assert cn.client.scripted.Seen.left() == 0
+    }
+}
+
+test "the scan follows every page" {
+    let steps: Vec<cn.client.scripted.Step> = []
+    for i in 0..600 {
+        let next = if i < 599 { "\"cursor-$i\"" } else { "null" }
+        let reply = "{\"status\":\"page\",\"skipped\":1,\"cursor\":$next,\"candidates\":[${row("m-$i", 1, 1)}]}"
+        steps.push(cn.client.scripted.step(QUERY, 200, reply))
+    }
+    provide { cn.client.scripted.Script(move steps) } {
+        let plan = plan_session_prune(cn.client.scripted.backend())?
+        assert plan.candidates.view_of() == candidates(600).view_of()
+        assert plan.tool_count == 600 && plan.reasoning_count == 600 && plan.skipped == 600
+    }
+}
+
+priv fn refuses_text(wire: str) -> bool {
+    let digest = std.enc.hex_str(std.crypto.sha256(std.bytes.of_str("prefix:original")))
+    let value = std.json.Value.parse(wire) ?? .Null
+    (try verified_user_text(value, "s", "m", .Some(digest))) is .Err(_)
+}
+
+test "a prompt read back is this one, unchanged" {
+    let good = r#"{"id":"m","type":"user","sessionID":"s","text":"prefix:original"}"#
+    assert !refuses_text(good)
+    let bad = [
+        "null", r#"{"data":null}"#, r#"{"data":[]}"#, r#"{"data":1}"#,
+        r#"{"data":{"id":"other","type":"user","text":"prefix:original"}}"#,
+        r#"{"data":{"id":"m","type":"user","sessionID":"other","text":"prefix:original"}}"#,
+        r#"{"data":{"id":"m","type":"assistant","text":"prefix:original"}}"#,
+        r#"{"data":{"id":"m","type":"user","text":"prefix:"}}"#,
+        r#"{"data":{"id":"m","type":"user","text":"prefix:modified"}}"#,
+    ]
+    for wire in bad { assert refuses_text(wire) }
+}
+
+priv fn stored(id: str) -> str {
+    if id.starts_with("u") { return "{\"id\":\"$id\",\"type\":\"user\",\"text\":\"again\"}" }
+    "{\"id\":\"$id\",\"type\":\"assistant\",\"time\":{\"completed\":1},\"content\":[{\"type\":\"reasoning\",\"text\":\"thought\"},{\"type\":\"tool\",\"name\":\"read\",\"id\":\"$id\",\"state\":{\"status\":\"completed\"}}]}"
+}
+
+priv fn window(ids: [str], older: str) -> cn.client.scripted.Step {
+    let rows = std.text.join([stored(id) for id in ids], ",")
+    let before = if older.is_empty() { "null".clone() } else { "{\"kind\":\"before\",\"messageID\":\"$older\"}" }
+    cn.client.scripted.step("POST api/workspaces/ws/session-history/window", 200,
+        "{\"status\":\"window\",\"messages\":[$rows],\"older\":$before,\"newer\":null,\"latest\":true}")
+}
+
+priv fn cleans(mut steps: Vec<cn.client.scripted.Step>, id: str) {
+    let content = "workspaces/ws/instance/api/session/ses/message/$id"
+    steps.push(cn.client.scripted.step("GET $content", 200, "{\"data\":${stored(id)}}"))
+    let preview = "{\"status\":\"preview\",\"liveMutation\":true,\"revision\":\"${rev("a")}\",\"parts\":[{\"index\":0,\"type\":\"reasoning\"},{\"index\":1,\"type\":\"tool\"}]}"
+    steps.push(cn.client.scripted.ok(PREVIEW, "{\"sessionID\":\"ses\",\"messageID\":\"$id\"}", preview))
+}
+
+priv fn refused(b: cn.client.Backend) -> bool needs { cn.client.Api } fails { PruneUnavailable, cn.client.Error } {
+    let _ = preview_response_prune(b, "m100") { => true } catch {
+        cn.client.Error.Invalid { .. } => return true,
+        e => fail e,
+    }
+    false
+}
+
+test "cleaning a response never reaches past the cleaned reply" {
+    // Large rows around the reply: the page around it holds nothing older, the next brings `m101` back.
+    let first: Vec<cn.client.scripted.Step> = [window(["m100", "m101", "u102"], "m100")]
+    cleans(mut first, "m100")
+    first.push(window(["u99", "m100", "m101"], ""))
+    // `m101` is appended between the two reads.
+    let second: Vec<cn.client.scripted.Step> = [window(["m99", "m100"], "m99")]
+    cleans(mut second, "m100")
+    cleans(mut second, "m99")
+    second.push(window(["u97", "m98", "m99", "m100", "m101"], ""))
+    cleans(mut second, "m98")
+    // A page without the message it continues from is refused.
+    let third: Vec<cn.client.scripted.Step> = [window(["m99", "m100"], "m99")]
+    cleans(mut third, "m100")
+    cleans(mut third, "m99")
+    third.push(window(["u97", "m101"], ""))
+    let b = cn.client.scripted.backend()
+    provide { cn.client.scripted.Script(move first) } {
+        let found = preview_response_prune(b, "m100") { => true }?
+        assert found.len() == 1 && found[0].message_id() == "m100" && found[0].counts() == (1, 1)
+        assert cn.client.scripted.Seen.left() == 0
+    }
+    provide { cn.client.scripted.Script(move second) } {
+        let found = preview_response_prune(b, "m100") { => true }?
+        assert [p.message_id() for p in found] == ["m98", "m99", "m100"]
+        assert cn.client.scripted.Seen.left() == 0
+    }
+    provide { cn.client.scripted.Script(move third) } {
+        assert refused(b)?
+        assert cn.client.scripted.Seen.left() == 0
+    }
+}
+
+test "chosen parts are removed only when each is found once" {
+    let message = r#"{"data":{"type":"assistant","time":{"completed":1},"content":[{"type":"reasoning","text":"same"},{"type":"tool","id":"t1"},{"type":"reasoning","text":"same"}]}}"#
+    let preview = "{\"status\":\"preview\",\"liveMutation\":true,\"revision\":\"${rev("a")}\",\"parts\":[{\"index\":0,\"type\":\"reasoning\"},{\"index\":1,\"type\":\"tool\"},{\"index\":2,\"type\":\"reasoning\"}]}"
+    let read = "GET workspaces/ws/instance/api/session/ses/message/m"
+    let write = "{\"sessionID\":\"ses\",\"messageID\":\"m\",\"revision\":\"${rev("a")}\",\"indexes\":[1]}"
+    let steps: Vec<cn.client.scripted.Step> = [
+        cn.client.scripted.step(PREVIEW, 200, preview),
+        cn.client.scripted.step(read, 200, message),
+        cn.client.scripted.ok(TRIM, write, "{\"status\":\"pruned\",\"messageID\":\"m\",\"removedCount\":1,\"revision\":\"${rev("b")}\"}"),
+        cn.client.scripted.step(PREVIEW, 200, preview),
+        cn.client.scripted.step(read, 200, message),
+    ]
+    provide { cn.client.scripted.Script(move steps) } {
+        let b = cn.client.scripted.backend()
+        let tool: Vec<PrunePartTarget> = [PrunePartTarget { message_id: "m", identity: .Tool { id: "t1" } }]
+        prune_selected_parts(b, tool) { => true }?
+        let reasoning = PrunePartIdentity.Reasoning { text: "same", truncated_units: .None, created: .None, completed: .None }
+        let twice: Vec<PrunePartTarget> = [PrunePartTarget { message_id: "m", identity: reasoning }]
+        let stopped = false
+        prune_selected_parts(b, twice) { => true } catch {
+            cn.client.Error.Invalid { .. } => stopped = true,
+            e => fail e,
+        }
+        assert stopped
+        assert cn.client.scripted.Seen.left() == 0 && cn.client.scripted.Seen.calls().len() == 5
+    }
+}
+
+priv fn copied(id: str, kind: str, boundary: str) -> str {
+    "{\"id\":\"$id\",\"fork\":{\"sessionID\":\"ses\",\"boundary\":{\"type\":\"$kind\",\"messageID\":\"$boundary\"}},\"time\":{\"created\":9}}"
+}
+
+test "a fork is bound to its boundary, and a lost answer adopts the copy" {
+    let ask = "POST api/workspaces/ws/session-history/fork"
+    let found = r#"{"status":"found","next":"msg_2","time":5}"#
+    let fork = "POST workspaces/ws/instance/api/session/ses/fork"
+    let steps: Vec<cn.client.scripted.Step> = [
+        cn.client.scripted.step(ask, 200, found),
+        cn.client.scripted.ok(fork, r#"{"before":"msg_2"}"#, "{\"data\":${copied("ses_new", "before", "msg_2")}}"),
+        // Another boundary than asked: the copy is removed.
+        cn.client.scripted.step(ask, 200, found),
+        cn.client.scripted.step(fork, 200, "{\"data\":${copied("ses_odd", "before", "msg_9")}}"),
+        cn.client.scripted.step("DELETE workspaces/ws/instance/api/session/ses_odd", 204, ""),
+        // The answer is lost: still forking, then the copy shows.
+        cn.client.scripted.step(ask, 200, found),
+        cn.client.scripted.Step { call: fork, broken: .Some(.Timeout) },
+        cn.client.scripted.step(ask, 200, r#"{"forking":true}"#),
+        cn.client.scripted.step("GET workspaces/ws/instance/api/session?limit=200&order=desc", 200, r#"{"data":[]}"#),
+        cn.client.scripted.step(ask, 200, r#"{"forking":false}"#),
+        cn.client.scripted.step("GET workspaces/ws/instance/api/session?limit=200&order=desc", 200, "{\"data\":[${copied("ses_late", "before", "msg_2")}]}"),
+    ]
+    provide { cn.client.scripted.Script(move steps), std.sys.Clock.Fixed } {
+        let b = cn.client.scripted.backend()
+        assert fork_after(b, "msg_1")? == "ses_new"
+        assert (try fork_after(b, "msg_1")) is .Err(.Invalid { .. })
+        assert fork_after(b, "msg_1")? == "ses_late"
+        assert cn.client.scripted.Seen.left() == 0
+    }
+}

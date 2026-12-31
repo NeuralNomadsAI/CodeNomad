@@ -1,0 +1,120 @@
+/// Cleaning a whole response.
+namespace cn.client.message_actions
+
+/// Pages of history a response is followed back through.
+const PAGES: u64 = 64
+
+/// Keeps the parts from `from` on, once the preview names those of `content`, the message as stored.
+priv fn keep_from(preview: PrunePreview, content: [std.json.Value], from: u64) -> PrunePreview fails { cn.client.Error } {
+    let stored = 0u64
+    for part in content { if technical(part).is_some() { stored += 1 } }
+    let named = preview.indexes.view_of().all({ i => i < content.len() && technical(content[i]).is_some() })
+    if stored != preview.indexes.len() || !named { fail cn.client.invalid("pruning selection changed") }
+    let indexes: Vec<u64> = []
+    let tools = 0u64
+    for i in preview.indexes {
+        if i < from { continue }
+        indexes.push(i)
+        if cn.client.is_at(content[i], "type", "tool") { tools += 1 }
+    }
+    PrunePreview { scope: preview.scope.clone(), message: preview.message.clone(), revision: preview.revision.clone(), indexes, tools }
+}
+
+/// A window of the history as stored: whatever `Message content` hides, only system messages are
+/// left out. A filtered window trims itself to its byte budget where an unfiltered one is refused.
+priv fn stored_page(b: cn.client.Backend, target: std.json.Value) -> cn.client.history.Page needs { cn.client.Api } fails { cn.client.Error } {
+    let body = cn.client.value.with(session_body(b), "target", target.clone())
+    let request = cn.client.post(b.api("session-history/window"))
+        .header("x-codenomad-user-files", "reference-v1")
+        .header("x-codenomad-media", "deferred")
+        .header("x-codenomad-window-filter", "system=1")
+        .json(body.encode())
+    let reply = cn.client.ask_json(b, request.max(cn.client.history.WINDOW_BYTES))?
+    cn.client.history.decode_target(reply, target) catch {
+        cn.client.history.AnchorMissing { .. } => fail cn.client.invalid("history unavailable or anchor changed"),
+        cn.client.history.HistoryUnavailable { .. } => fail cn.client.invalid("history unavailable or anchor changed"),
+        cn.client.history.ResidentLimit { .. } => fail cn.client.invalid("resident history limit reached"),
+        cn.client.history.ReasoningLimit { .. } => fail cn.client.invalid("resident reasoning exceeds its bound"),
+        e => fail e,
+    }
+}
+
+/// The last part of an earlier reply that is visible text: the response ends there.
+priv fn last_text(content: [std.json.Value]) -> Option<u64> {
+    let n = content.len()
+    while n > 0 {
+        n -= 1
+        if cn.client.is_at(content[n], "type", "text") && !cn.client.value.text(content[n], "text").trim().is_empty() { return .Some(n) }
+    }
+    .None
+}
+
+/// What cleaning a response removes, oldest first: the tools and reasoning of the reply `message` and
+/// of the replies before it, back to the last text.
+///
+/// The replies come from the server's window, which also bounds large rows, so it only orders them:
+/// each one is read as stored.
+pub fn preview_response_prune(b: cn.client.Backend, message: str, current: () -> bool) -> Vec<PrunePreview> needs { cn.client.Api } fails { PruneUnavailable, cn.client.Error } {
+    need_scope(b)?
+    let anchor = message.clone()
+    let target = cn.client.value.with(text_member("kind", "around"), "messageID", cn.client.value.string(message))
+    let previews: Vec<PrunePreview> = []
+    let seen = Set.new<str>()
+    let pages = 0u64
+    let done = false
+    while !done {
+        if !current() { fail cn.client.invalid("pruning cancelled") }
+        let page = stored_page(b, target)?
+        // A page also holds rows after the one it continues from, outside the response.
+        let at: Option<u64> = .None
+        for i in 0..page.rows.len() {
+            if page.rows[i].id == anchor {
+                at = .Some(i)
+                break
+            }
+        }
+        let .Some(end) = at else { fail cn.client.invalid("pruning selection changed") }
+        let known = seen.len()
+        let n = end + 1
+        while n > 0 {
+            n -= 1
+            let id = page.rows[n].id.clone()
+            // A page repeats the row it continues from.
+            if !seen.insert(id.clone()) { continue }
+            let own = id == message
+            if !own && (page.rows[n].role != "assistant" || !page.rows[n].completed) {
+                done = true
+                break
+            }
+            if !current() { fail cn.client.invalid("pruning cancelled") }
+            let content = stored_content(b, id)?
+            // An earlier reply's last text ends the response: only what follows it goes.
+            let text = if own { Option<u64>.None } else { last_text(content) }
+            let from = if text is .Some(i) { i + 1 } else { 0 }
+            let removes = false
+            for i in from..content.len() { if technical(content[i]).is_some() { removes = true } }
+            if removes {
+                if !current() { fail cn.client.invalid("pruning cancelled") }
+                previews.push(keep_from(preview_message_prune(b, id)?, content, from)?)
+            }
+            if text.is_some() {
+                done = true
+                break
+            }
+        }
+        if done { break }
+        let older: std.json.Value = .Null
+        match page.older {
+            .Some(cursor) => older = cursor.clone(),
+            .None => break,
+        }
+        pages += 1
+        if seen.len() == known || pages == PAGES { fail cn.client.invalid("response too long to clean") }
+        let .Some(next) = cn.client.str_at(older, "messageID") else { fail cn.client.invalid("invalid history cursor") }
+        anchor = next.to_owned()
+        target = older
+    }
+    if previews.is_empty() { fail cn.client.invalid("pruning selection changed") }
+    previews.reverse()
+    previews
+}
