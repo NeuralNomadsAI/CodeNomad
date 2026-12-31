@@ -165,7 +165,7 @@ pub fn menu_lines<Msg: std.Storable>(mut v: ui.View<Msg>, t: Theme, items: [Menu
                     let pad = v.style(ui.Style { pad: ui.Insets.xy(SPACE_SM, SPACE_XS) })
                     v.col_ix(i, ui.Box { style: pad }) { mut v => label(mut v, "title", m.label, .Section, t.c.text_muted) }
                 }
-                .Action | .Danger => v.col_ix(i, ui.Box {}) { mut v => menu_item(mut v, t, "item", m, current == .Some(i), send(.Pick { at: i })) }
+                .Action | .Danger => v.row_ix(i, item_box(mut v, t, m, current == .Some(i))) { mut v => item_face(mut v, t, m, current == .Some(i), send(.Pick { at: i })) }
             }
         }
     }
@@ -173,25 +173,30 @@ pub fn menu_lines<Msg: std.Storable>(mut v: ui.View<Msg>, t: Theme, items: [Menu
 
 /// One line of a menu, alone: for a menu whose lines each have their own message. `lit` is where the keyboard is.
 pub fn menu_item<Msg>(mut v: ui.View<Msg>, t: Theme, key: str, m: MenuItem, lit: bool, move pick: Msg) {
-    let ink = if m.kind == .Danger { t.c.error } else { t.c.text_primary }
-    let rest = if lit { t.c.menu_item_hover } else if m.checked { t.c.menu_item_selected } else { ui.Color.clear() }
-    let st = v.style(ui.Style {
-        bg: .Some(rest)
+    v.row(key, item_box(mut v, t, m, lit)) { mut v => item_face(mut v, t, m, lit, move pick) }
+}
+
+priv fn item_box<Msg>(mut v: ui.View<Msg>, t: Theme, m: MenuItem, lit: bool) -> ui.Box {
+    let style = v.style(ui.Style {
+        bg: .Some(if lit { t.c.menu_item_hover } else if m.checked { t.c.menu_item_selected } else { ui.Color.clear() })
         hover_bg: if m.disabled { .None } else { .Some(t.c.menu_item_hover) }
         pad: ui.Insets.xy(SPACE_SM, SPACE_XS)
         opacity: if m.disabled { DISABLED_OPACITY } else { 1.0 }
     })
-    v.row(key, ui.Box { style: st, min_h: t.target(CONTROL_H), gap: SPACE_SM, align: .Center }) { mut v =>
-        pressable(mut v, m.label, ui.SELECTABLE | (if m.checked || lit { ui.SELECTED } else { 0 }) | (if m.disabled { ui.DISABLED } else { 0 }), move pick)
-        if m.icon is .Some(g) { icon(mut v, "icon", g, ICON, if m.kind == .Danger { ink } else { t.c.text_secondary }) }
-        v.col("text", ui.Box { w: .Fill }) { mut v =>
-            v.decorative()
-            label(mut v, "label", m.label, .Label, ink)
-            if !m.detail.is_empty() { label(mut v, "detail", m.detail, .Small, t.c.text_muted) }
-        }
-        if !m.shortcut.is_empty() { label(mut v, "shortcut", m.shortcut, .Small, t.c.text_muted) }
-        if m.checked { icon(mut v, "check", .Check, ICON, t.c.accent) }
+    ui.Box { style, min_h: t.target(CONTROL_H), gap: SPACE_SM, align: .Center }
+}
+
+priv fn item_face<Msg>(mut v: ui.View<Msg>, t: Theme, m: MenuItem, lit: bool, move pick: Msg) {
+    let ink = if m.kind == .Danger { t.c.error } else { t.c.text_primary }
+    pressable(mut v, m.label, ui.SELECTABLE | (if m.checked || lit { ui.SELECTED } else { 0 }) | (if m.disabled { ui.DISABLED } else { 0 }), move pick)
+    if m.icon is .Some(g) { icon(mut v, "icon", g, ICON, if m.kind == .Danger { ink } else { t.c.text_secondary }) }
+    v.col("text", ui.Box { w: .Fill }) { mut v =>
+        v.decorative()
+        label(mut v, "label", m.label, .Label, ink)
+        if !m.detail.is_empty() { label(mut v, "detail", m.detail, .Small, t.c.text_muted) }
     }
+    if !m.shortcut.is_empty() { label(mut v, "shortcut", m.shortcut, .Small, t.c.text_muted) }
+    if m.checked { icon(mut v, "check", .Check, ICON, t.c.accent) }
 }
 
 /// An open menu, or nothing. Draw it last in the window's root stack.
