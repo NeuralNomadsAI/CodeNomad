@@ -28,6 +28,8 @@ pub struct State {
     pub usage: cn.app.status.usage.State = cn.app.status.usage.State {}
     pub shells: cn.app.status.shells.State = cn.app.status.shells.State {}
     pub jobs: cn.app.status.jobs.State = cn.app.status.jobs.State {}
+    pub permissions: cn.app.status.permissions.State = cn.app.status.permissions.State {}
+    pub automations: cn.app.status.automations.State = cn.app.status.automations.State {}
 }
 
 pub enum Msg {
@@ -38,6 +40,8 @@ pub enum Msg {
     Usage { number: u64, msg: cn.app.status.usage.Msg }
     Shells { number: u64, msg: cn.app.status.shells.Msg }
     Jobs { number: u64, msg: cn.app.status.jobs.Msg }
+    Permissions { number: u64, msg: cn.app.status.permissions.Msg }
+    Automations { number: u64, msg: cn.app.status.automations.Msg }
 }
 
 pub enum Job {
@@ -47,6 +51,8 @@ pub enum Job {
     Usage { number: u64, job: cn.app.status.usage.Job }
     Shells { number: u64, job: cn.app.status.shells.Job }
     Jobs { number: u64, job: cn.app.status.jobs.Job }
+    Permissions { number: u64, job: cn.app.status.permissions.Job }
+    Automations { number: u64, job: cn.app.status.automations.Job }
 }
 
 /// Moves what a section asked for into the area's own list.
@@ -95,6 +101,22 @@ priv fn jobs(mut s: State, cx: cn.app.Cx, run: |mut cn.app.status.jobs.State, Ta
     forward(mut fx, move f, { move m => .Jobs { number, msg: m } }, { move j => .Jobs { number, job: j } })
 }
 
+priv fn permissions(mut s: State, cx: cn.app.Cx, run: |mut cn.app.status.permissions.State, Target, mut cn.app.Fx<cn.app.status.permissions.Msg, cn.app.status.permissions.Job>| -> (), mut fx: cn.app.Fx<Msg, Job>) {
+    let .Some(t) = s.target else { return }
+    let number = s.number
+    let f = cn.app.Fx.new<cn.app.status.permissions.Msg, cn.app.status.permissions.Job>()
+    run(mut s.permissions, t, mut f)
+    forward(mut fx, move f, { move m => .Permissions { number, msg: m } }, { move j => .Permissions { number, job: j } })
+}
+
+priv fn automations(mut s: State, cx: cn.app.Cx, run: |mut cn.app.status.automations.State, Target, mut cn.app.Fx<cn.app.status.automations.Msg, cn.app.status.automations.Job>| -> (), mut fx: cn.app.Fx<Msg, Job>) {
+    let .Some(t) = s.target else { return }
+    let number = s.number
+    let f = cn.app.Fx.new<cn.app.status.automations.Msg, cn.app.status.automations.Job>()
+    run(mut s.automations, t, mut f)
+    forward(mut fx, move f, { move m => .Automations { number, msg: m } }, { move j => .Automations { number, job: j } })
+}
+
 /// A section was shown, or what it holds may be old.
 priv fn shown(mut s: State, cx: cn.app.Cx, id: str, mut fx: cn.app.Fx<Msg, Job>) {
     match id {
@@ -102,6 +124,8 @@ priv fn shown(mut s: State, cx: cn.app.Cx, id: str, mut fx: cn.app.Fx<Msg, Job>)
         "provider-usage" => usage(mut s, cx, { mut x, t, mut f => cn.app.status.usage.refresh(mut x, cx, t, mut f) }, mut fx)
         "background-processes" => shells(mut s, cx, { mut x, t, mut f => cn.app.status.shells.refresh(mut x, cx, t, mut f) }, mut fx)
         "background-jobs" => jobs(mut s, cx, { mut x, t, mut f => cn.app.status.jobs.refresh(mut x, cx, t, mut f) }, mut fx)
+        "permissions" => permissions(mut s, cx, { mut x, t, mut f => cn.app.status.permissions.refresh(mut x, cx, t, mut f) }, mut fx)
+        "automations" => automations(mut s, cx, { mut x, t, mut f => cn.app.status.automations.refresh(mut x, cx, t, mut f) }, mut fx)
         _ => ()
     }
 }
@@ -121,6 +145,8 @@ priv fn retarget(mut s: State, p: cn.app.Project, mut fx: cn.app.Fx<Msg, Job>) {
     s.usage = cn.app.status.usage.State {}
     s.shells = cn.app.status.shells.State {}
     s.jobs = cn.app.status.jobs.State {}
+    s.permissions = cn.app.status.permissions.State {}
+    s.automations = cn.app.status.automations.State {}
     record(mut s, p, mut fx)
 }
 
@@ -142,9 +168,10 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
             if first {
                 // Goal and shells show themselves only when there is something: read them once.
                 shown(mut s, cx, "goal", mut fx)
+                shown(mut s, cx, "automations", mut fx)
                 shown(mut s, cx, "background-processes", mut fx)
                 shown(mut s, cx, "provider-usage", mut fx)
-                if s.open.contains("background-jobs") { shown(mut s, cx, "background-jobs", mut fx) }
+                for id in ["permissions", "background-jobs"] { if s.open.contains(id) { shown(mut s, cx, id.clone(), mut fx) } }
             }
         }
         .Goal { number, msg } => if number == s.number {
@@ -155,6 +182,12 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
         }
         .Shells { number, msg } => if number == s.number {
             shells(mut s, cx, { mut x, t, mut f => cn.app.status.shells.update(mut x, cx, t, msg.clone(), mut f) }, mut fx)
+        }
+        .Automations { number, msg } => if number == s.number {
+            automations(mut s, cx, { mut x, t, mut f => cn.app.status.automations.update(mut x, cx, t, msg.clone(), mut f) }, mut fx)
+        }
+        .Permissions { number, msg } => if number == s.number {
+            permissions(mut s, cx, { mut x, t, mut f => cn.app.status.permissions.update(mut x, cx, t, msg.clone(), mut f) }, mut fx)
         }
         .Jobs { number, msg } => if number == s.number {
             jobs(mut s, cx, { mut x, t, mut f => cn.app.status.jobs.update(mut x, cx, t, msg.clone(), mut f) }, mut fx)
@@ -174,6 +207,9 @@ priv fn native(mut s: State, cx: cn.app.Cx, p: cn.app.Project, topic: str, data:
     usage(mut s, cx, { mut x, t, mut f => cn.app.status.usage.native(mut x, cx, t, name, props, open, mut f) }, mut fx)
     let open = s.open.contains("background-processes")
     shells(mut s, cx, { mut x, t, mut f => cn.app.status.shells.native(mut x, cx, t, name, props, open, mut f) }, mut fx)
+    automations(mut s, cx, { mut x, t, mut f => cn.app.status.automations.native(mut x, cx, t, name, props, true, mut f) }, mut fx)
+    let open = s.open.contains("permissions")
+    permissions(mut s, cx, { mut x, t, mut f => cn.app.status.permissions.native(mut x, cx, t, name, props, open, mut f) }, mut fx)
     let open = s.open.contains("background-jobs")
     jobs(mut s, cx, { mut x, t, mut f => cn.app.status.jobs.native(mut x, cx, t, name, props, open, mut f) }, mut fx)
 }
@@ -190,6 +226,7 @@ pub fn event(mut s: State, cx: cn.app.Cx, p: cn.app.Project, e: cn.app.Event, mu
             } else {
                 record(mut s, p, mut fx)
                 shown(mut s, cx, "goal", mut fx)
+                shown(mut s, cx, "automations", mut fx)
                 for id in s.open.clone() { if id != "goal" { shown(mut s, cx, id, mut fx) } }
             }
         }
@@ -246,6 +283,11 @@ pub fn draw(s: State, cx: cn.app.Cx, p: cn.app.Project, mut v: ui.View<Msg>) {
                 v.scope("goal", { (move m: cn.app.status.goal.Msg) -> Msg => .Goal { number, msg: m } }) { mut v => cn.app.status.goal.draw(s.goal, cx, mut v) }
             }
         }
+        if cn.app.status.automations.visible(s.automations) {
+            section(s, cx, mut v, "automations", cx.theme.tr("instanceShell.automations.label"), cn.app.status.automations.summary(s.automations, cx)) { mut v =>
+                v.scope("automations", { (move m: cn.app.status.automations.Msg) -> Msg => .Automations { number, msg: m } }) { mut v => cn.app.status.automations.draw(s.automations, cx, mut v) }
+            }
+        }
         if s.totals is .Some(totals) {
             section(s, cx, mut v, "tokens", cx.theme.tr("instanceShell.rightPanel.sections.tokens"), .Some("${totals.input + totals.output}")) { mut v =>
                 totals_line(cx, mut v, "input", "contextUsage.tokens.input", "${totals.input}")
@@ -253,6 +295,9 @@ pub fn draw(s: State, cx: cn.app.Cx, p: cn.app.Project, mut v: ui.View<Msg>) {
                 totals_line(cx, mut v, "reasoning", "contextUsage.tokens.reasoning", "${totals.reasoning}")
                 totals_line(cx, mut v, "cached", "contextUsage.tokens.cacheRead", "${totals.cached}")
             }
+        }
+        section(s, cx, mut v, "permissions", cx.theme.tr("permissions.title"), cn.app.status.permissions.summary(s.permissions, cx)) { mut v =>
+            v.scope("permissions", { (move m: cn.app.status.permissions.Msg) -> Msg => .Permissions { number, msg: m } }) { mut v => cn.app.status.permissions.draw(s.permissions, cx, mut v) }
         }
         if cn.app.status.usage.visible(s.usage) {
             section(s, cx, mut v, "provider-usage", cx.theme.tr("providerUsage.title"), cn.app.status.usage.summary(s.usage, cx)) { mut v =>
@@ -277,6 +322,7 @@ pub fn popup(s: State, cx: cn.app.Cx, _p: cn.app.Project, name: str, mut v: ui.V
     match name {
         "cleanup" => v.scope("cleanup", { (move m: cn.app.status.cleanup.Msg) -> Msg => .Cleanup { msg: m } }) { mut v => cn.app.status.cleanup.popup(s.cleanup, cx, mut v) }
         "shells" => v.scope("shells", { (move m: cn.app.status.shells.Msg) -> Msg => .Shells { number, msg: m } }) { mut v => cn.app.status.shells.popup(s.shells, cx, mut v) }
+        "automations" => v.scope("automations", { (move m: cn.app.status.automations.Msg) -> Msg => .Automations { number, msg: m } }) { mut v => cn.app.status.automations.popup(s.automations, cx, mut v) }
         _ => ()
     }
 }
@@ -309,5 +355,7 @@ pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs {
         .Usage { number, job } => cn.app.status.usage.work(move job, b, { move m => tell(.Usage { number, msg: m }) })
         .Shells { number, job } => cn.app.status.shells.work(move job, b, { move m => tell(.Shells { number, msg: m }) })
         .Jobs { number, job } => cn.app.status.jobs.work(move job, b, { move m => tell(.Jobs { number, msg: m }) })
+        .Permissions { number, job } => cn.app.status.permissions.work(move job, b, { move m => tell(.Permissions { number, msg: m }) })
+        .Automations { number, job } => cn.app.status.automations.work(move job, b, { move m => tell(.Automations { number, msg: m }) })
     }
 }

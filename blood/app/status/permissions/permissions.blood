@@ -1,0 +1,269 @@
+/// Whether this conversation asks before acting, and the "allow always" rules the project saved.
+namespace cn.app.status.permissions
+
+const MAX_RULES: u64 = 2_000
+const RULES_BYTES: u64 = 2_097_152
+
+@derive(Copy, Eq, Show)
+pub enum Mode { Autonomous, Supervised }
+
+/// Why a change isn't confirmed.
+@derive(Copy, Eq, Show)
+pub enum Issue {
+    /// The server couldn't check that the conversation may be switched.
+    Unverified
+    /// The answer never came: the mode is read again before anything else is offered.
+    Unconfirmed
+}
+
+pub struct Rule { action: str, resource: str }
+
+pub struct State {
+    mode: Option<Mode> = .None
+    reading: bool = false
+    writing: bool = false
+    failed: bool = false
+    issue: Option<Issue> = .None
+    rules: Option<Vec<Rule>> = .None
+    rules_open: bool = false
+    rules_reading: bool = false
+    rules_error: str = ""
+}
+
+pub enum Msg {
+    Read
+    Mode { mode: Mode }
+    ModeFailed { unsupported: bool }
+    Change { mode: Mode }
+    Changed { mode: Option<Mode>, issue: Option<Issue> }
+    ToggleRules
+    ReadRules
+    Rules { rules: Vec<Rule> }
+    RulesFailed { key: str }
+}
+
+pub enum Job {
+    Read { session: str }
+    Change { session: str, mode: Mode }
+    Rules { directory: str }
+}
+
+pub fn visible(_s: State) -> bool { true }
+
+pub fn update(mut s: State, _cx: cn.app.Cx, t: cn.app.status.Target, move msg: Msg, mut fx: cn.app.Fx<Msg, Job>) {
+    match move msg {
+        .Read => read(mut s, t, mut fx)
+        .Mode { mode } => {
+            s.reading = false
+            s.failed = false
+            s.mode = .Some(mode)
+        }
+        .ModeFailed { unsupported } => {
+            s.reading = false
+            s.failed = !unsupported
+            s.mode = .None
+        }
+        .Change { mode } => {
+            // Only over a mode just confirmed, and one change at a time.
+            if s.reading || s.writing || s.failed || !(s.mode is .Some(now) && now != mode) { return }
+            s.writing = true
+            s.issue = .None
+            fx.run(.Change { session: t.session.clone(), mode })
+        }
+        .Changed { mode, issue } => {
+            s.writing = false
+            s.issue = issue
+            if mode is .Some(m) { s.mode = .Some(m) } else { read(mut s, t, mut fx) }
+        }
+        .ToggleRules => {
+            s.rules_open = !s.rules_open
+            if s.rules_open { rules(mut s, t, mut fx) }
+        }
+        .ReadRules => rules(mut s, t, mut fx)
+        .Rules { rules } => {
+            s.rules_reading = false
+            s.rules_error = ""
+            s.rules = .Some(rules)
+        }
+        .RulesFailed { key } => {
+            s.rules_reading = false
+            s.rules = .None
+            s.rules_error = key
+        }
+    }
+}
+
+priv fn read(mut s: State, t: cn.app.status.Target, mut fx: cn.app.Fx<Msg, Job>) {
+    if s.reading || s.writing || t.session.starts_with("ses_cn_schedule_") { return }
+    s.reading = true
+    fx.run(.Read { session: t.session.clone() })
+}
+
+priv fn rules(mut s: State, t: cn.app.status.Target, mut fx: cn.app.Fx<Msg, Job>) {
+    if s.rules_reading { return }
+    s.rules_reading = true
+    fx.run(.Rules { directory: t.directory.clone() })
+}
+
+pub fn refresh(mut s: State, _cx: cn.app.Cx, t: cn.app.status.Target, mut fx: cn.app.Fx<Msg, Job>) {
+    read(mut s, t, mut fx)
+    if s.rules_open { rules(mut s, t, mut fx) }
+}
+
+pub fn native(mut s: State, _cx: cn.app.Cx, t: cn.app.status.Target, name: str, _props: std.json.Value, shown: bool, mut fx: cn.app.Fx<Msg, Job>) {
+    // A switch anywhere in the family changes this conversation too.
+    if shown && (name == "session.permissions" || name == "permission.receiptsChanged") { refresh_after(mut s, t, mut fx) }
+}
+
+priv fn refresh_after(mut s: State, t: cn.app.status.Target, mut fx: cn.app.Fx<Msg, Job>) {
+    read(mut s, t, mut fx)
+    if s.rules_open { rules(mut s, t, mut fx) }
+}
+
+priv fn key(m: Mode) -> str { if m == .Autonomous { "permissions.mode.autonomous" } else { "permissions.mode.supervised" } }
+
+pub fn summary(s: State, cx: cn.app.Cx) -> Option<str> {
+    let .Some(m) = s.mode else { return .None }
+    .Some(cx.theme.tr(key(m)).to_owned())
+}
+
+pub fn draw(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
+    let muted = cn.app.status.muted(cx, mut v)
+    let label = cn.app.status.label(cx, mut v)
+    let bad = cn.app.status.warn(cx, mut v)
+    v.row("modes", ui.Box { gap: 4.0 }) { mut v =>
+        for mode in [Mode.Autonomous, Mode.Supervised] {
+            let on = s.mode == .Some(mode)
+            let name = if on { "● ${cx.theme.tr(key(mode))}" } else { cx.theme.tr(key(mode)).to_owned() }
+            cn.app.status.button(cx, mut v, key(mode), name, !on && s.mode is .Some(_) && !s.writing && !s.reading, .Change { mode })
+        }
+    }
+    if s.writing { v.text("applying", cx.theme.tr("permissions.applying"), muted) }
+    if s.failed {
+        v.text("unconfirmed", cx.theme.tr("permissions.unconfirmed"), bad)
+        cn.app.status.button(cx, mut v, "retry", cx.theme.tr("permissions.retry"), !s.reading, .Read)
+    }
+    if s.issue is .Some(issue) {
+        v.text_box("issue", cx.theme.tr(if issue == .Unverified { "permissions.blockUnverified" } else { "permissions.changeFailed" }), .Fill, .Hug, bad)
+    }
+    let mode_info = if s.mode == .Some(.Autonomous) { "permissions.info.autonomous" } else { "permissions.info.supervised" }
+    v.text_box("info", cx.theme.tr(mode_info), .Fill, .Hug, muted)
+    cn.app.status.button(cx, mut v, "saved", cx.theme.tr("permissions.saved.title"), true, .ToggleRules)
+    if !s.rules_open { return }
+    if !s.rules_error.is_empty() {
+        v.text_box("saved-error", cx.theme.tr(s.rules_error), .Fill, .Hug, bad)
+        cn.app.status.button(cx, mut v, "saved-retry", cx.theme.tr("permissions.saved.retry"), !s.rules_reading, .ReadRules)
+    }
+    let .Some(rules) = s.rules else {
+        if s.rules_reading { v.text("saved-loading", cx.theme.tr("permissions.saved.loading"), muted) }
+        return
+    }
+    if rules.is_empty() { v.text("saved-empty", cx.theme.tr("permissions.saved.empty"), muted) }
+    cn.app.status.button(cx, mut v, "reload", cx.theme.tr("permissions.saved.reload"), !s.rules_reading, .ReadRules)
+    for i in 0..std.num.min<u64>(rules.len(), 200) {
+        let r: view Rule = rules[i]
+        v.col_at("rule", i, ui.Box { pad: ui.Insets.xy(0.0, 2.0) }) { mut v =>
+            v.text("action", r.action, label)
+            v.text_box("resource", r.resource, .Fill, .Hug, muted)
+        }
+    }
+    if rules.len() > 200 { v.text("more", "+${rules.len() - 200}", muted) }
+}
+
+pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api } {
+    match move job {
+        .Read { session } => tell(try {
+            let r = cn.client.get(b.api("sessions/${cn.client.seg(session)}/permission-mode")).max(4_096)
+            let v = cn.client.ask_json(b, r)?
+            let .Some(mode) = mode_of(v) else { fail cn.client.invalid("invalid permission mode") }
+            .Mode { mode }
+        } catch { e => .ModeFailed { unsupported: cn.app.status.failure(e) == .Unsupported } })
+        .Change { session, mode } => {
+            let w = std.json.Writer.new()
+            w.begin_object()
+            w.field_str("mode", if mode == .Autonomous { "autonomous" } else { "supervised" })
+            w.end_object()
+            let r = cn.client.put(b.api("sessions/${cn.client.seg(session)}/permission-mode")).json(w.finish()).max(4_096)
+            tell(try {
+                let v = cn.client.ask_json(b, r)?
+                let confirmed = mode_of(v)
+                .Changed { mode: confirmed, issue: if confirmed is .None { .Some(.Unconfirmed) } else { .None } }
+            } catch { e => .Changed { mode: .None, issue: .Some(issue_of(e)) } })
+        }
+        .Rules { directory } => tell(try {
+            let r = cn.client.get(b.api("permission/saved")).query("directory", directory).max(RULES_BYTES).timeout(20_000)
+            .Rules { rules: parse_rules(cn.client.ask_json(b, r)?)? }
+        } catch { e => .RulesFailed { key: rules_problem(e) } })
+    }
+}
+
+priv fn mode_of(v: std.json.Value) -> Option<Mode> {
+    match cn.client.str_at(v, "mode") ?? "" {
+        "autonomous" => .Some(.Autonomous)
+        "supervised" => .Some(.Supervised)
+        _ => .None
+    }
+}
+
+priv fn issue_of(e: cn.client.Error) -> Issue {
+    if e is .Status { status, body } && status == 409 && body.contains("PERMISSION_BLOCK_UNVERIFIED") { .Unverified } else { .Unconfirmed }
+}
+
+priv fn rules_problem(e: cn.client.Error) -> str {
+    match e.status() {
+        401 => "permissions.saved.unauthorized"
+        403 => "permissions.saved.forbidden"
+        404 => if e.message() is .Some(m) && m == "Workspace not found" { "permissions.saved.workspaceUnavailable" } else { "permissions.saved.unavailable" }
+        405 | 501 => "permissions.saved.unavailable"
+        413 => "permissions.saved.tooLarge"
+        _ => if e is .TooLarge { .. } { "permissions.saved.tooLarge" } else { "permissions.saved.error" }
+    }
+}
+
+/// A row of another project, or one that says nothing, spoils the whole list.
+pub fn parse_rules(v: std.json.Value) -> Vec<Rule> fails { cn.client.Error } {
+    let project = cn.client.str_at(v, "projectId") ?? ""
+    let .Some(items) = v.get_view("items") else { fail cn.client.invalid("unexpected saved permissions") }
+    if project.is_empty() || !items.is_array() { fail cn.client.invalid("unexpected saved permissions") }
+    if items.len() > MAX_RULES { fail .TooLarge { max: MAX_RULES } }
+    let out: Vec<Rule> = []
+    for i in 0..items.len() {
+        let .Some(x) = items.at_view(i) else { continue }
+        let action = cn.client.str_at(x, "action") ?? ""
+        let resource = cn.client.str_at(x, "resource") ?? ""
+        let foreign = (cn.client.str_at(x, "projectId") ?? project) != project || (cn.client.str_at(x, "projectID") ?? project) != project
+        if action.is_empty() || action.len() > 512 || resource.is_empty() || resource.len() > 4_096 || foreign {
+            fail cn.client.invalid("unexpected saved permission")
+        }
+        out.push(Rule { action: action.to_owned(), resource: resource.to_owned() })
+    }
+    out
+}
+
+/// How many requests a message starts, for the test below.
+priv fn jobs_of(mut s: State, move m: Msg) -> u64 {
+    let t = cn.app.status.Target { session: "ses_1", directory: "/repo" }
+    let cx = cn.app.Cx { theme: cn.theme.Theme.built_in("", true, false, false, .En) }
+    let fx = cn.app.Fx.new<Msg, Job>()
+    update(mut s, cx, t, move m, mut fx)
+    fx.jobs.len()
+}
+test "a mode is changed only over a confirmed one, one change at a time" {
+    let s = State {}
+    assert jobs_of(mut s, .Change { mode: .Autonomous }) == 0
+    let _ = jobs_of(mut s, .Mode { mode: .Supervised })
+    assert jobs_of(mut s, .Change { mode: .Supervised }) == 0
+    assert jobs_of(mut s, .Change { mode: .Autonomous }) == 1
+    assert jobs_of(mut s, .Change { mode: .Autonomous }) == 0
+    // No confirmation: the mode is read again, and nothing is offered meanwhile.
+    assert jobs_of(mut s, .Changed { mode: .None, issue: .Some(.Unconfirmed) }) == 1
+    assert jobs_of(mut s, .Change { mode: .Autonomous }) == 0
+}
+
+test "a saved rule of another project spoils the list" {
+    let row = r#"{"projectId":"p","action":"bash","resource":"ls"}"#
+    let good = std.json.Value.parse("{\"projectId\":\"p\",\"items\":[$row]}")?
+    assert parse_rules(good)?.len() == 1
+    let bad = std.json.Value.parse("{\"projectId\":\"q\",\"items\":[$row]}")?
+    assert try { parse_rules(bad)? } is .Err(_)
+}

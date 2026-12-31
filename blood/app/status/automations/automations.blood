@@ -1,0 +1,407 @@
+/// The session's `/automation` entries: live ones first, finished ones folded; run, pause, edit, delete.
+namespace cn.app.status.automations
+
+/// While one runs, and otherwise while one waits for its next time.
+const RUNNING_MS: i64 = 2_000
+const WAITING_MS: i64 = 15_000
+
+/// What the popup is about.
+pub enum Asking {
+    Nothing
+    Detail { id: str }
+    Delete { id: str }
+    ClearDone
+    Edit { before: cn.client.automations.Automation, draft: cn.client.automations.Draft, saving: bool, error: str }
+}
+
+pub struct State {
+    items: Vec<cn.client.automations.Automation> = []
+    loaded: bool = false
+    unsupported: bool = false
+    failed: bool = false
+    reading: bool = false
+    stale: bool = false
+    timer: u64 = 0
+    can_run: bool = false
+    can_edit: bool = false
+    busy: Vec<str> = []
+    clearing: bool = false
+    error: str = ""
+    done_open: bool = false
+    asking: Asking = .Nothing
+}
+
+pub enum Msg {
+    Read
+    Tick { timer: u64 }
+    Listed { items: Vec<cn.client.automations.Automation>, can_run: bool, can_edit: bool }
+    ListFailed { unsupported: bool }
+    Act { id: str, action: cn.client.automations.Action }
+    Acted { id: str, ok: bool, message: str }
+    ToggleDone
+    Detail { id: str }
+    AskDelete { id: str }
+    AskClearDone
+    Confirm
+    Cleared { deleted: u64, failed: u64, ok: bool }
+    Edit { id: str }
+    Name { text: str }
+    Schedule { text: str }
+    Prompt { text: str }
+    Expires { text: str }
+    Save
+    Saved { id: str, changed: bool, ok: bool, message: str }
+    Close
+}
+
+pub enum Job {
+    Read { session: str }
+    Act { session: str, id: str, action: cn.client.automations.Action }
+    ClearDone { session: str, ids: Vec<str> }
+    Save { session: str, before: cn.client.automations.Automation, draft: cn.client.automations.Draft }
+}
+
+pub fn visible(s: State) -> bool { !s.unsupported && (s.failed || !s.items.is_empty()) }
+
+priv fn find(s: State, id: str) -> Option<u64> { s.items.find_index { a => a.id == id } }
+
+pub fn update(mut s: State, cx: cn.app.Cx, t: cn.app.status.Target, move msg: Msg, mut fx: cn.app.Fx<Msg, Job>) {
+    match move msg {
+        .Read => read(mut s, t, mut fx)
+        .Tick { timer } => if timer == s.timer { read(mut s, t, mut fx) }
+        .Listed { items, can_run, can_edit } => {
+            s.reading = false
+            s.loaded = true
+            s.failed = false
+            s.can_run = can_run
+            s.can_edit = can_edit
+            s.items = items
+            // A popup about an entry that is gone closes.
+            let gone = match s.asking {
+                .Detail { id } | .Delete { id } => find(s, id) is .None
+                _ => false
+            }
+            if gone { close(mut s, mut fx) }
+            if s.stale { read(mut s, t, mut fx) } else { schedule(mut s, mut fx) }
+        }
+        .ListFailed { unsupported } => {
+            s.reading = false
+            s.unsupported = unsupported
+            s.failed = !unsupported
+        }
+        .Act { id, action } => {
+            if s.busy.contains(id) || s.clearing || s.failed || find(s, id) is .None { return }
+            s.busy.push(id.clone())
+            s.error = ""
+            fx.run(.Act { session: t.session.clone(), id, action })
+        }
+        .Acted { id, ok, message } => {
+            s.busy.retain { x => x != id }
+            if !ok { s.error = said(cx, message) }
+            read(mut s, t, mut fx)
+        }
+        .ToggleDone => s.done_open = !s.done_open
+        .Detail { id } => open(mut s, .Detail { id }, mut fx)
+        .AskDelete { id } => open(mut s, .Delete { id }, mut fx)
+        .AskClearDone => open(mut s, .ClearDone, mut fx)
+        .Confirm => {
+            match s.asking {
+                .Delete { id } => {
+                    let id = id.clone()
+                    close(mut s, mut fx)
+                    update(mut s, cx, t, .Act { id, action: .Delete }, mut fx)
+                }
+                .ClearDone => {
+                    close(mut s, mut fx)
+                    let ids: Vec<str> = []
+                    for a in s.items { if a.status == .Done { ids.push(a.id.clone()) } }
+                    if ids.is_empty() || s.clearing || s.failed { return }
+                    s.clearing = true
+                    s.error = ""
+                    fx.run(.ClearDone { session: t.session.clone(), ids })
+                }
+                _ => ()
+            }
+        }
+        .Cleared { deleted: _, failed, ok } => {
+            s.clearing = false
+            if !ok || failed > 0 { s.error = cx.theme.tr("instanceShell.automations.error").to_owned() }
+            read(mut s, t, mut fx)
+        }
+        .Edit { id } => {
+            let .Some(i) = find(s, id) else { return }
+            let .Some(draft) = s.items[i].draft() else { return }
+            if !s.can_edit { return }
+            open(mut s, .Edit { before: s.items[i].clone(), draft, saving: false, error: "" }, mut fx)
+        }
+        .Name { text } => edit(mut s, { mut d => d.name = text.clone() })
+        .Schedule { text } => edit(mut s, { mut d => d.schedule = text.clone() })
+        .Prompt { text } => edit(mut s, { mut d => d.prompt = text.clone() })
+        .Expires { text } => edit(mut s, { mut d => d.expires = text.clone() })
+        .Save => {
+            let .Edit { before, draft, saving, error } = std.mem.replace(mut s.asking, .Nothing) else { return }
+            if !saving { fx.run(.Save { session: t.session.clone(), before: before.clone(), draft: draft.clone() }) }
+            s.asking = .Edit { before, draft, saving: true, error }
+        }
+        .Saved { id, changed, ok, message } => {
+            let .Edit { before, draft, saving, error } = std.mem.replace(mut s.asking, .Nothing) else { return }
+            if before.id != id {
+                s.asking = .Edit { before, draft, saving, error }
+                return
+            }
+            if ok && !changed {
+                fx.act(.ClosePopup)
+            } else {
+                // Nothing was written: the fields keep what was typed.
+                let why = if changed { cx.theme.tr("instanceShell.automations.edit.changed").to_owned() } else { said(cx, message) }
+                s.asking = .Edit { before, draft, saving: false, error: why }
+            }
+            read(mut s, t, mut fx)
+        }
+        .Close => close(mut s, mut fx)
+    }
+}
+
+priv fn said(cx: cn.app.Cx, message: str) -> str {
+    if message.is_empty() { cx.theme.tr("instanceShell.automations.error").to_owned() } else { message.clone() }
+}
+
+priv fn edit(mut s: State, change: |mut cn.client.automations.Draft| -> ()) {
+    let .Edit { before, draft, saving, error } = std.mem.replace(mut s.asking, .Nothing) else { return }
+    change(mut draft)
+    s.asking = .Edit { before, draft, saving, error }
+}
+
+priv fn open(mut s: State, move about: Asking, mut fx: cn.app.Fx<Msg, Job>) {
+    s.asking = about
+    fx.popup("automations", .Dialog)
+}
+
+priv fn close(mut s: State, mut fx: cn.app.Fx<Msg, Job>) {
+    s.asking = .Nothing
+    fx.act(.ClosePopup)
+}
+
+priv fn read(mut s: State, t: cn.app.status.Target, mut fx: cn.app.Fx<Msg, Job>) {
+    if s.reading {
+        s.stale = true
+        return
+    }
+    s.reading = true
+    s.stale = false
+    s.timer += 1
+    fx.run(.Read { session: t.session.clone() })
+}
+
+priv fn schedule(mut s: State, mut fx: cn.app.Fx<Msg, Job>) {
+    let running = s.items.any { a => a.running }
+    let waiting = s.items.any { a => a.status == .Active && a.next_due_at is .Some(_) }
+    if !running && !waiting { return }
+    s.timer += 1
+    fx.after(if running { RUNNING_MS } else { WAITING_MS }, .Tick { timer: s.timer })
+}
+
+pub fn refresh(mut s: State, _cx: cn.app.Cx, t: cn.app.status.Target, mut fx: cn.app.Fx<Msg, Job>) {
+    s.unsupported = false
+    read(mut s, t, mut fx)
+}
+
+pub fn native(mut s: State, _cx: cn.app.Cx, t: cn.app.status.Target, name: str, _props: std.json.Value, shown: bool, mut fx: cn.app.Fx<Msg, Job>) {
+    if shown && (name == "session.idle" || name == "shell.exited" || name.starts_with("rpc.opencode.automation.")) { read(mut s, t, mut fx) }
+}
+
+pub fn summary(s: State, cx: cn.app.Cx) -> Option<str> {
+    let parts: Vec<str> = []
+    let active = s.items.count { a => a.status == .Active }
+    let done = s.items.count { a => a.status == .Done }
+    if active > 0 { parts.push("$active ${cx.theme.tr("instanceShell.automations.status.active")}") }
+    if done > 0 { parts.push(cx.theme.fill("instanceShell.automations.doneToggle", [("count", "$done")])) }
+    if parts.is_empty() { .None } else { .Some(std.text.join(parts, " · ")) }
+}
+
+/// Live entries in their order, then finished ones: the positions of `items` to draw.
+pub fn ordered(items: Vec<cn.client.automations.Automation>) -> (Vec<str>, Vec<str>) {
+    let live: Vec<cn.client.automations.Automation> = []
+    let done: Vec<cn.client.automations.Automation> = []
+    for a in items { if a.status == .Done { done.push(a.clone()) } else { live.push(a.clone()) } }
+    cn.client.automations.sort_live(mut live)
+    cn.client.automations.sort_done(mut done)
+    ([a.id.clone() for a in live], [a.id.clone() for a in done])
+}
+
+priv fn row(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>, id: str) {
+    let .Some(i) = find(s, id) else { return }
+    let a: view cn.client.automations.Automation = s.items[i]
+    let muted = cn.app.status.muted(cx, mut v)
+    let label = cn.app.status.label(cx, mut v)
+    let idle = !s.busy.contains(a.id) && !s.clearing && !s.failed
+    v.col(a.id, ui.Box { gap: 2.0, pad: ui.Insets.xy(0.0, 4.0) }) { mut v =>
+        v.row("name", ui.Box { gap: 6.0 }) { mut v =>
+            v.on_click(.Detail { id: a.id.clone() })
+            v.describe_click_label(a.name)
+            v.text_box("text", cn.app.status.one_line(a.name, 160), .Fill, .Hug, label)
+            v.text("status", cx.theme.tr(a.status.label_key()), muted)
+        }
+        let line = "${a.trigger.summary()} · ${a.run_count}×"
+        if a.last_outcome is .Some(o) {
+            line.push(" · ")
+            line.push(cx.theme.tr(o.label_key()))
+        }
+        if a.next_due_at is .Some(due) && a.status == .Active {
+            line.push(" · ")
+            line.push(cn.app.status.when(due.to_i64()))
+        }
+        v.text_box("line", line, .Fill, .Hug, muted)
+        v.row("actions", ui.Box { gap: 4.0 }) { mut v =>
+            if a.status == .Active {
+                if s.can_run && !a.running && !(a.trigger is .Event { .. }) {
+                    cn.app.status.button(cx, mut v, "run", cx.theme.tr("instanceShell.automations.actions.runNow"), idle, .Act { id: a.id.clone(), action: .Run })
+                }
+                cn.app.status.button(cx, mut v, "pause", cx.theme.tr("instanceShell.automations.actions.pause"), idle, .Act { id: a.id.clone(), action: .Pause })
+            }
+            if a.status == .Paused {
+                cn.app.status.button(cx, mut v, "resume", cx.theme.tr("instanceShell.automations.actions.resume"), idle, .Act { id: a.id.clone(), action: .Resume })
+            }
+            if s.can_edit && a.draft() is .Some(_) {
+                cn.app.status.button(cx, mut v, "edit", cx.theme.tr("instanceShell.automations.actions.edit"), idle, .Edit { id: a.id.clone() })
+            }
+            cn.app.status.button(cx, mut v, "delete", cx.theme.tr("instanceShell.automations.actions.delete"), idle, .AskDelete { id: a.id.clone() })
+        }
+    }
+}
+
+pub fn draw(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
+    let bad = cn.app.status.warn(cx, mut v)
+    if s.failed {
+        v.text("failed", cx.theme.tr("integrations.line.failed"), bad)
+        cn.app.status.button(cx, mut v, "refresh", cx.theme.tr("instanceShell.rightPanel.actions.refresh"), !s.reading, .Read)
+    }
+    if !s.error.is_empty() { v.text_box("error", s.error, .Fill, .Hug, bad) }
+    let (live, done) = ordered(s.items)
+    for id in live { row(s, cx, mut v, id) }
+    if done.is_empty() { return }
+    v.row("done", ui.Box { gap: 6.0 }) { mut v =>
+        cn.app.status.button(cx, mut v, "toggle", cx.theme.fill("instanceShell.automations.doneToggle", [("count", "${done.len()}")]), true, .ToggleDone)
+        cn.app.status.button(cx, mut v, "clear", cx.theme.tr("instanceShell.automations.actions.clearDone"), !s.clearing && !s.failed, .AskClearDone)
+    }
+    if s.done_open { for id in done { row(s, cx, mut v, id) } }
+}
+
+priv fn field(cx: cn.app.Cx, mut v: ui.View<Msg>, key: str, name: str, value: str, send: |str| -> Msg) {
+    let muted = cn.app.status.muted(cx, mut v)
+    let st = v.style(ui.Style { bg: .Some(cx.theme.c.surface_field), color: .Some(cx.theme.c.text_primary), border_w: 1.0, border: .Some(cx.theme.c.border_base), radius: 4.0, pad: ui.Insets.xy(6.0, 0.0) })
+    let h: ui.Sizing = .Fixed(cx.theme.target(cn.theme.CONTROL_H))
+    v.col(key, ui.Box { gap: 2.0 }) { mut v =>
+        v.text("name", name, muted)
+        v.field("value", name, value, ui.FieldSpec { w: .Fill, h, style: st, font: .Some(cn.theme.font(.Label)) }) { move s => send(s) }
+    }
+}
+
+pub fn popup(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
+    let muted = cn.app.status.muted(cx, mut v)
+    let label = cn.app.status.label(cx, mut v)
+    let bad = cn.app.status.warn(cx, mut v)
+    v.col("dialog", ui.Box { w: .Fixed(std.num.min<f32>(460.0, v.width() - 64.0)), gap: 8.0, pad: ui.Insets.all(16.0) }) { mut v =>
+        match s.asking {
+            .Nothing => ()
+            .Delete { id } => {
+                let .Some(i) = find(s, id) else { return }
+                v.text("title", cx.theme.tr("instanceShell.automations.delete.title"), label)
+                v.text_box("message", cx.theme.fill("instanceShell.automations.delete.message", [("name", s.items[i].name.clone())]), .Fill, .Hug, muted)
+                confirm_row(cx, mut v, "instanceShell.automations.actions.delete")
+            }
+            .ClearDone => {
+                v.text("title", cx.theme.tr("instanceShell.automations.clearDone.title"), label)
+                let count = s.items.count { a => a.status == .Done }
+                v.text_box("message", cx.theme.fill("instanceShell.automations.clearDone.message", [("count", "$count")]), .Fill, .Hug, muted)
+                confirm_row(cx, mut v, "instanceShell.automations.clearDone.confirm")
+            }
+            .Detail { id } => {
+                let .Some(i) = find(s, id) else { return }
+                let a: view cn.client.automations.Automation = s.items[i]
+                v.text_box("name", a.name, .Fill, .Hug, label)
+                v.text_box("trigger", "${cx.theme.tr("instanceShell.automations.detail.trigger")}: ${a.trigger.summary()}", .Fill, .Hug, muted)
+                if a.expires_local is .Some(x) { v.text("expires", "${cx.theme.tr("instanceShell.automations.detail.expires")}: $x", muted) }
+                let what = match a.payload {
+                    .Prompt { prompt, .. } => prompt.clone()
+                    .Code { code } => code.clone()
+                    .Shell { command } => command.clone()
+                }
+                v.scroll("what", ui.Box { h: .Fixed(160.0) }) { mut v => v.text_box("text", what, .Fill, .Hug, label) }
+                if a.last_output is .Some(out) { v.text_box("output", cn.app.status.one_line(out, 240), .Fill, .Hug, muted) }
+                v.row("buttons", ui.Box { gap: 8.0, justify: .End }) { mut v =>
+                    cn.app.status.button(cx, mut v, "close", cx.theme.tr("toastHistory.close"), true, .Close)
+                }
+            }
+            .Edit { before, draft, saving, error } => {
+                v.text_box("title", cx.theme.tr("instanceShell.automations.actions.edit"), .Fill, .Hug, label)
+                field(cx, mut v, "name", cx.theme.tr("instanceShell.automations.edit.name"), draft.name) { x => .Name { text: x.clone() } }
+                let schedule = "instanceShell.automations.edit.${draft.kind.key()}"
+                field(cx, mut v, "schedule", cx.theme.tr(schedule), draft.schedule) { x => .Schedule { text: x.clone() } }
+                field(cx, mut v, "prompt", cx.theme.tr("instanceShell.automations.detail.action.prompt"), draft.prompt) { x => .Prompt { text: x.clone() } }
+                field(cx, mut v, "expires", cx.theme.tr("instanceShell.automations.detail.expires"), draft.expires) { x => .Expires { text: x.clone() } }
+                if !error.is_empty() { v.text_box("error", error, .Fill, .Hug, bad) }
+                v.row("buttons", ui.Box { gap: 8.0, justify: .End }) { mut v =>
+                    cn.app.status.button(cx, mut v, "cancel", cx.theme.tr("alertDialog.actions.cancel"), true, .Close)
+                    cn.app.status.button(cx, mut v, "save", cx.theme.tr("missions.control.save"), !saving, .Save)
+                }
+            }
+        }
+    }
+}
+
+priv fn confirm_row(cx: cn.app.Cx, mut v: ui.View<Msg>, confirm: str) {
+    v.row("buttons", ui.Box { gap: 8.0, justify: .End }) { mut v =>
+        cn.app.status.button(cx, mut v, "cancel", cx.theme.tr("alertDialog.actions.cancel"), true, .Close)
+        cn.app.status.button(cx, mut v, "confirm", cx.theme.tr(confirm), true, .Confirm)
+    }
+}
+
+pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api } {
+    match move job {
+        .Read { session } => tell(match cn.client.automations.list(b, b.workspace, session) {
+            .Rows { items, can_run_now, can_edit } => .Listed { items, can_run: can_run_now, can_edit }
+            .Unsupported => .ListFailed { unsupported: true }
+            .Unavailable => .ListFailed { unsupported: false }
+        })
+        .Act { session, id, action } => {
+            let (ok, message) = try {
+                let _ = cn.client.automations.mutate(b, b.workspace, session, id, action)?
+                (true, "")
+            } catch { e => (false, refusal(e)) }
+            tell(.Acted { id, ok, message })
+        }
+        .ClearDone { session, ids } => tell(try {
+            let c = cn.client.automations.delete_done(b, b.workspace, session, ids)?
+            .Cleared { deleted: c.deleted, failed: c.failed, ok: true }
+        } catch { _ => .Cleared { deleted: 0, failed: 0, ok: false } })
+        .Save { session, before, draft } => {
+            let id = before.id.clone()
+            tell(try {
+                let edited = cn.client.automations.edit(b, b.workspace, session, before, draft)?
+                .Saved { id: id.clone(), changed: edited is .Changed, ok: true, message: "" }
+            } catch { e => .Saved { id: id.clone(), changed: false, ok: false, message: refusal(e) } })
+        }
+    }
+}
+
+/// What OpenCode said when it refused; the server's own words aren't shown.
+priv fn refusal(e: cn.client.automations.Rejection) -> str { if e.upstream { e.message.clone() ?? "" } else { "" } }
+
+/// A row that doesn't parse is left out, which the order asserted below shows.
+priv fn add(mut into: Vec<cn.client.automations.Automation>, id: str, status: str, outcome: str, due: u64) {
+    let row = "{\"id\":\"$id\",\"name\":\"n\",\"status\":\"$status\",\"runCount\":0,\"createdAt\":1,\"updatedAt\":2,\"nextDueAt\":$due,\"lastOutcome\":\"$outcome\",\"trigger\":{\"type\":\"every\",\"every\":\"1h\"},\"action\":{\"type\":\"shell\",\"command\":\"ls\"}}"
+    let .Ok(value) = try std.json.Value.parse(row) else { return }
+    if cn.client.automations.parse(value) is .Some(a) { into.push(a) }
+}
+
+test "failed entries lead, paused ones trail and finished ones are apart" {
+    let items: Vec<cn.client.automations.Automation> = []
+    add(mut items, "aut_late", "active", "fired", 9)
+    add(mut items, "aut_done", "done", "fired", 1)
+    add(mut items, "aut_paused", "paused", "fired", 1)
+    add(mut items, "aut_soon", "active", "fired", 2)
+    add(mut items, "aut_bad", "active", "failed", 9)
+    let (live, done) = ordered(items)
+    assert std.text.join(live, " ") == "aut_bad aut_soon aut_late aut_paused" && std.text.join(done, " ") == "aut_done"
+}
