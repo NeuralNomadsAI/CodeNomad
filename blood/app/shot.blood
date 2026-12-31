@@ -17,6 +17,7 @@ pub fn main() -> u8 {
                 r.send(.ClosePopup { win: r.app.wins[0].id })
                 r.settings(s)
                 if s == .Chat { bridges(mut r) }
+                if s == .Info { info(mut r) }
             }
         }
         if section == "launcher" || section == "connect" || section == "folders" || section == "clone" { launcher(mut r, section) }
@@ -31,6 +32,13 @@ pub fn main() -> u8 {
             let _ = r.arrange(sh.host_text().handle)
         }
         if sh.screenshot(out) { 0 } else { 3 }
+    }
+}
+
+priv fn info(mut r: cn.app.testing.Rig) {
+    let meta = try std.json.Value.parse(r#"{"serverVersion":"2.4.0","ui":{"version":"2.4.0","source":"bundled"},"updateFeed":"stable","system":{"name":"Windows 11 Pro","platform":"win32","arch":"x64"},"host":"127.0.0.1","localUrl":"http://127.0.0.1:9898","workspaceRoot":"C:\\work","capabilities":["server-restart","server-shutdown"],"serverSelfUpdate":{"supported":true},"addresses":[{"ip":"127.0.0.1","family":"ipv4","scope":"loopback","remoteUrl":"https://127.0.0.1:9899"}]}"#)
+    if meta is .Ok(found) {
+        r.tell(0, .Settings { msg: .Page { msg: .Info { msg: .Read { meta: .Some(found.clone()), opencode: .None } } } })
     }
 }
 

@@ -1,0 +1,15 @@
+# Settings: providers, integrations, OpenCode, config files, missions, memory, stats, info
+
+## Pages not drawn yet
+
+- Providers (accounts, sign-in, models, web search, images), Integrations, OpenCode, Missions, Memory, Stats: not ported.
+  Providers model visibility is ported as logic only.
+- Config Files: state and calls are ported, nothing draws them. An area needs a multi-line input it can own:
+  `ui`'s editor wants a document mounted in a window, `cn.richtext.Input` wants fonts and `ui.WindowHost` in `update`.
+
+## Info
+
+- No way to open a link: "Report a problem", "Support" and "Download" copy it.
+- The bug link is built without reading the published issue form.
+- No diagnostics file download (no save dialog), no desktop self-update, no saved-server picker.
+- Runtime platform reads "desktop": the architecture is not asked of the machine.
