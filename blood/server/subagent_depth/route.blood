@@ -1,0 +1,530 @@
+/// `GET`/`PUT /api/workspaces/{id}/subagent-depth`: `server/routes/subagent-depth-settings.ts`,
+/// `opencode/subagent-depth-settings.ts` and the `plugin-controls.ts` document acquisition they use
+/// (owned Location, native `config.get`, Global/Project targets, strict layers, atomic replacement).
+namespace cn.server.subagent_depth
+
+const MIB: u64 = 1048576
+const MAX_DIRECTORY: u64 = 32768
+
+/// `PluginControlsError` (status, message) or any other error (generic 503).
+@derive(Eq, Show)
+pub enum Fail {
+    Status(u64, str)
+    Generic
+}
+
+pub fn refuse(status: u64, message: str) -> Fail { .Status(status, message.clone()) }
+
+/// `mapDocumentError`.
+pub fn mapped(e: cn.server.subagent_depth.document.DocError) -> Fail {
+    match e {
+        .Invalid(m) => refuse(422, m),
+        .Conflict(m) => refuse(409, m),
+        .Filesystem(m) => refuse(503, m),
+        .Plain => .Generic,
+    }
+}
+
+/// What the depth editor needs from the rest of the server.
+pub service Host {
+    fn ready(id: str) -> bool;
+    fn exists(id: str) -> bool;
+    /// The owned service directory for `directory`, subfolders included.
+    fn owned(id: str, directory: str) -> Option<str>;
+    /// The checkout of the active worktree owning `location`.
+    fn checkout(id: str, location: str) -> Option<str>;
+    /// The JSON of an authenticated `GET` of OpenCode answering 200 within `seconds` and `max` bytes.
+    /// Failures carry no detail: upstream errors can hold credential-bearing requests.
+    fn get(path: str, seconds: u64, max: u64) -> Option<std.json.Value>;
+}
+
+/// One configuration file the editor writes: `path` as OpenCode names it, `io` on this host.
+pub struct Target {
+    pub project: bool
+    pub path: str
+    pub io: str
+    pub exists: bool
+}
+
+pub struct Located {
+    pub location: str
+    pub entries: Vec<std.json.Value>
+    pub targets: Vec<Target>
+}
+
+priv fn copy(t: Target) -> Target { Target { project: t.project, path: t.path.clone(), io: t.io.clone(), exists: t.exists } }
+
+priv fn inspected(style: cn.server.subagent_depth.node_path.Style, root: str, names: [str])
+    -> (Vec<str>, Vec<cn.server.subagent_depth.fs.Inspected>) needs { std.sys.Fs, cn.server.fs_util.Native } fails { Fail } {
+    let io = cn.server.subagent_depth.node_path.Style.host()
+    let paths: Vec<str> = []
+    let found: Vec<cn.server.subagent_depth.fs.Inspected> = []
+    for name in names {
+        paths.push(style.join(root, name))
+        let one = try { cn.server.subagent_depth.fs.inspect(io.join(root, name))? } catch {
+            cn.server.subagent_depth.document.DocError.Invalid(m) => fail refuse(422, m),
+            cn.server.subagent_depth.document.DocError.Conflict(m) => fail refuse(409, m),
+            cn.server.subagent_depth.document.DocError.Filesystem(m) => fail refuse(503, m),
+            cn.server.subagent_depth.document.DocError.Plain => fail Fail.Generic,
+        }
+        found.push(move one)
+    }
+    (move paths, move found)
+}
+
+/// The last existing candidate from `from` on, else the last name at the last inspected destination.
+priv fn select(project: bool, paths: Vec<str>, found: Vec<cn.server.subagent_depth.fs.Inspected>, from: u64) -> Target {
+    let last = paths.len() - 1
+    let target = Target { project, path: paths[last].clone(), io: found[last].write.clone(), exists: false }
+    for i in from..paths.len() {
+        if found[i].exists { target = Target { project, path: paths[i].clone(), io: found[i].write.clone(), exists: true } }
+    }
+    target
+}
+
+/// The Global target, then the Project one when it is a distinct file inside the location.
+pub fn resolve_targets(style: cn.server.subagent_depth.node_path.Style, global: str, project: str,
+    entries: [std.json.Value], strict: bool) -> Vec<Target> needs { std.sys.Fs, cn.server.fs_util.Native } fails { Fail } {
+    // Native (non-WSL) services share the host path syntax.
+    let io = cn.server.subagent_depth.node_path.Style.host()
+    if !io.is_absolute(global) || !io.is_absolute(project) {
+        fail refuse(503, "OpenCode configuration paths could not be mapped to the execution host")
+    }
+    let names: [str; 4] = ["opencode.json", "opencode.jsonc", style.join(".opencode", "opencode.json"),
+        style.join(".opencode", "opencode.jsonc")]
+    let (global_paths, global_found) = inspected(style, global, names[..2])?
+    let (paths, found) = inspected(style, project, names)?
+    if strict && (global_found[0].exists && global_found[1].exists || found[0].exists && found[1].exists
+        || found[2].exists && found[3].exists) {
+        fail refuse(409, "OpenCode configuration changed: JSON and JSONC coexist in one layer")
+    }
+    let global_target = select(false, global_paths, global_found, 0)
+    let inherited_layer = false
+    for entry in entries {
+        if !cn.server.subagent_depth.rules.is_type(entry, "document") { continue }
+        let .Some(p) = cn.server.subagent_depth.rules.path_of(entry) else { continue }
+        if p.is_empty() { continue }
+        let dir = style.dirname(p)
+        let root = style.dirname(dir)
+        if style.basename(dir) == ".opencode" && !style.same(dir, global) && !style.same(root, project)
+            && style.contains(root, project) {
+            inherited_layer = true
+        }
+    }
+    let global_location = style.same(global, project)
+    // Then only the nested `.opencode` pair counts.
+    let narrow = inherited_layer || global_location
+    let project_target = select(true, paths, found, if narrow { 2 } else { 0 })
+    let out: Vec<Target> = []
+    let drop_project = global_location && !project_target.exists || io.same(global_target.io, project_target.io)
+        || narrow && !io.contains(project, project_target.io)
+    out.push(move global_target)
+    // Never expose two scopes backed by one file, nor a project write outside the location.
+    if !drop_project { out.push(move project_target) }
+    out
+}
+
+/// `PluginControls.readContext` (what the depth editor consumes) and `resolveTargets`.
+pub fn read_context(id: str, requested: str, strict: bool) -> Located
+    needs { Host, std.sys.Fs, cn.server.fs_util.Native } fails { Fail } {
+    let directory = cn.server.subagent_depth.jsonc.js_trim(requested)
+    if directory.is_empty() || directory.contains("\0") { fail refuse(422, "Invalid OpenCode location") }
+    let foreign = "Location is not owned by this workspace"
+    let .Some(location) = Host.owned(id, directory) else { fail refuse(403, foreign) }
+    if Host.owned(id, location).is_none() { fail refuse(403, foreign) }
+    let config = Host.get(scoped("/api/config", location), 12, 16 * MIB)
+    let plugin = Host.get(scoped("/api/plugin", location), 12, 16 * MIB)
+    let unreadable = "Unable to read OpenCode plugin configuration"
+    let .Some(list) = config else { fail refuse(503, unreadable) }
+    let .Some(plugins) = plugin else { fail refuse(503, unreadable) }
+    if !list.is_array() || !cn.server.settings.at(plugins, "data").is_array() { fail refuse(503, unreadable) }
+    let entries = cn.server.settings.items_of(list)
+    let style = cn.server.subagent_depth.node_path.Style.host()
+    let global: Option<str> = .None
+    for entry in entries {
+        if cn.server.subagent_depth.rules.is_type(entry, "directory") {
+            global = cn.server.subagent_depth.rules.path_of(entry)
+            break
+        }
+    }
+    let .Some(root) = global else { fail refuse(503, "OpenCode did not report its global configuration directory") }
+    if !style.valid_absolute(root) { fail refuse(503, "OpenCode did not report its global configuration directory") }
+    if !style.valid_absolute(location) { fail refuse(422, "OpenCode location directory is invalid") }
+    let targets = resolve_targets(style, root, location, entries, strict)?
+    Located { location: location.clone(), entries, targets }
+}
+
+priv fn scoped(path: str, location: str) -> str {
+    let out = path.clone()
+    out.push("?location%5Bdirectory%5D=")
+    std.url.encode_component(mut out, location)
+    out
+}
+
+priv struct Loaded {
+    target: Target
+    document: cn.server.subagent_depth.document.Document
+}
+
+priv struct Context {
+    located: Located
+    docs: Vec<Loaded>
+    capability: Option<Capability>
+    media: bool
+    rules: Option<Vec<std.json.Value>>
+}
+
+priv fn load_documents(targets: Vec<Target>) -> Vec<Loaded>
+    needs { std.sys.Fs, cn.server.fs_util.Native } fails { cn.server.subagent_depth.document.DocError } {
+    let out: Vec<Loaded> = []
+    for t in targets {
+        let document = cn.server.subagent_depth.fs.load(t.io)?
+        out.push(Loaded { target: copy(t), document })
+    }
+    out
+}
+
+priv fn find_scope(docs: Vec<Loaded>, project: bool) -> Option<u64> {
+    for i in 0..docs.len() {
+        if docs[i].target.project == project { return .Some(i) }
+    }
+    .None
+}
+
+pub struct Capability {
+    pub maximum: Option<f64>
+    pub default: Option<f64>
+}
+
+priv fn member(v: std.json.Value, path: [str]) -> std.json.Value {
+    let found = v.clone()
+    for key in path { found = cn.server.settings.at(found, key) }
+    found
+}
+
+priv fn experimental_schema(contract: std.json.Value) -> std.json.Value {
+    member(contract, ["components", "schemas", "Config.InfoEncoded", "properties", "experimental", "properties"])
+}
+
+priv fn non_negative(v: std.json.Value) -> Option<f64> {
+    let .Some(n) = cn.server.subagent_depth.rules.safe_integer(v) else { return .None }
+    if n >= 0.0 { .Some(n) } else { .None }
+}
+
+/// `subagentDepthCapability`: declared only for a usable integer.
+pub fn capability(contract: std.json.Value) -> Option<Capability> {
+    let v = member(experimental_schema(contract), ["subagent_depth"])
+    let minimum = cn.server.settings.at(v, "minimum")
+    if cn.server.settings.text_of(v, "type") != .Some("integer") || !minimum.is_number() || minimum.as_f64() != .Some(0.0) {
+        return .None
+    }
+    let maximum: Option<f64> = .None
+    if cn.server.settings.field(v, "maximum") is .Some(m) {
+        let .Some(n) = non_negative(m) else { return .None }
+        maximum = .Some(n)
+    }
+    let default: Option<f64> = .None
+    if cn.server.settings.field(v, "default") is .Some(d) {
+        let .Some(n) = non_negative(d) else { return .None }
+        if maximum is .Some(m) && n > m { return .None }
+        default = .Some(n)
+    }
+    .Some(Capability { maximum, default })
+}
+
+priv fn truthy(v: std.json.Value) -> bool {
+    match v {
+        .Null => false,
+        .Bool { value } => value,
+        .Number { .. } => v.as_f64() != .Some(0.0),
+        .Str { value } => !value.is_empty(),
+        _ => true,
+    }
+}
+
+priv fn general_rules(agents: Option<std.json.Value>) -> Option<Vec<std.json.Value>> {
+    let .Some(answer) = agents else { return .None }
+    let data = cn.server.settings.at(answer, "data")
+    for agent in cn.server.settings.items_of(data) {
+        if cn.server.settings.text_of(agent, "id") == .Some(cn.server.subagent_depth.rules.AGENT.clone()) {
+            let permissions = cn.server.settings.at(agent, "permissions")
+            if !permissions.is_array() { return .None }
+            return .Some(cn.server.settings.items_of(permissions))
+        }
+    }
+    .None
+}
+
+priv fn context(id: str, directory: str) -> Context needs { Host, std.sys.Fs, cn.server.fs_util.Native } fails { Fail } {
+    if !Host.ready(id) { fail refuse(503, "OpenCode is unavailable") }
+    // Document acquisition proves directory ownership before the schema request.
+    let located = read_context(id, directory, true)?
+    // The reference leaves a read-path document error unmapped.
+    let docs = try { load_documents(located.targets)? } catch {
+        cn.server.subagent_depth.document.DocError.Invalid(_) => fail Fail.Generic,
+        cn.server.subagent_depth.document.DocError.Conflict(_) => fail Fail.Generic,
+        cn.server.subagent_depth.document.DocError.Filesystem(_) => fail Fail.Generic,
+        cn.server.subagent_depth.document.DocError.Plain => fail Fail.Generic,
+    }
+    let contract = Host.get("/openapi.json", 5, 8 * MIB)
+    let agents = Host.get(scoped("/api/agent", located.location), 5, 16 * MIB)
+    let .Some(schema) = contract else { fail Fail.Generic }
+    let properties = experimental_schema(schema)
+    let media = properties.is_object() && truthy(cn.server.settings.at(properties, "media_blob"))
+    Context { capability: capability(schema), media, rules: general_rules(agents), located, docs }
+}
+
+/// `exposedMediaStorage`: the `media_blob` removing the project block would expose, when certain.
+priv fn exposed_media(c: Context, target: str) -> Option<bool> {
+    let .Some(i) = find_scope(c.docs, false) else { return .None }
+    let .Some(at) = cn.server.subagent_depth.rules.masked_by(c.located.entries, target) else { return .None }
+    let lower = c.located.entries[at].clone()
+    let below = cn.server.subagent_depth.rules.path_of(lower)
+    let global = if below is .Some(p) { cn.server.subagent_depth.rules.same_layer(p, c.docs[i].target.path) } else { false }
+    if !c.media || !c.docs[i].document.exists || !global { return .None }
+    let read = try cn.server.subagent_depth.document.read(c.docs[i].document, ["experimental"])
+    let .Ok(found) = move read else { return .None }
+    let .Some(fresh) = found else { return .None }
+    let .Some(native) = cn.server.settings.field(cn.server.settings.at(lower, "info"), "experimental") else { return .None }
+    if !cn.server.settings.same(fresh, native) { return .None }
+    .Some(cn.server.settings.at(native, "media_blob").as_bool() == .Some(true))
+}
+
+priv fn depth_value(v: Option<std.json.Value>) -> Option<f64> fails { Fail } {
+    let .Some(found) = v else { return .None }
+    let .Some(n) = non_negative(found) else { fail refuse(422, "Invalid native subagent depth") }
+    .Some(n)
+}
+
+priv fn number(n: Option<f64>) -> std.json.Value {
+    if n is .Some(value) { return std.json.Value.from_u64(value.to_u64()) }
+    .Null
+}
+
+priv fn unmapped<T>(move r: Result<T, cn.server.subagent_depth.document.DocError>) -> T fails { Fail } {
+    match move r {
+        .Ok(value) => value,
+        .Err(_) => fail Fail.Generic,
+    }
+}
+
+priv fn project_view(c: Context) -> std.json.Value fails { Fail } {
+    let .Some(i) = find_scope(c.docs, true) else { return .Null }
+    let document = c.docs[i].document.clone()
+    let path = c.docs[i].target.path.clone()
+    let depth = depth_value(unmapped(try cn.server.subagent_depth.document.read(document, ["experimental", "subagent_depth"]))?)?
+    let out = cn.server.settings.obj()
+    cn.server.settings.put(mut out, "path", cn.server.settings.jstr(path))
+    cn.server.settings.put(mut out, "depth", number(depth))
+    cn.server.settings.put(mut out, "expectation", cn.server.settings.jstr(cn.server.subagent_depth.document.expectation(document)))
+    if depth.is_some() && cn.server.subagent_depth.rules.nesting_rule_skipped(document) {
+        cn.server.settings.put(mut out, "nestingSkipped", cn.server.settings.jbool(true))
+    }
+    let empty = unmapped(try cn.server.subagent_depth.rules.without_redundant(document, exposed_media(c, path), .None))?
+    if empty.is_some() { cn.server.settings.put(mut out, "emptyExperimental", cn.server.settings.jbool(true)) }
+    out
+}
+
+/// The editor's view of the depth at `directory`.
+pub fn read(id: str, directory: str) -> std.json.Value needs { Host, std.sys.Fs, cn.server.fs_util.Native } fails { Fail } {
+    let c = context(id, directory)?
+    let experimental: Option<std.json.Value> = .None
+    let origin: std.json.Value = .Null
+    let i = c.located.entries.len()
+    while i > 0 {
+        i -= 1
+        if unmapped(try cn.server.subagent_depth.rules.experimental_of(c.located.entries[i]))? is .Some(block) {
+            experimental = .Some(block.clone())
+            origin = cn.server.settings.at(c.located.entries[i], "path")
+            break
+        }
+    }
+    let configured: Option<std.json.Value> = .None
+    if experimental is .Some(block) { configured = cn.server.settings.field(block, "subagent_depth") }
+    let effective: Option<f64> = .None
+    if configured.is_none() {
+        if c.capability is .Some(cap) { effective = cap.default }
+    } else {
+        effective = depth_value(configured)?
+    }
+    let ignore_case = std.os.windows()
+    let nesting: std.json.Value = .Null
+    if c.rules is .Some(rules) && cn.server.subagent_depth.rules.nesting_effect(rules, ignore_case) is .Some(effect) {
+        let shown = cn.server.settings.obj()
+        cn.server.settings.put(mut shown, "effect", cn.server.settings.jstr(effect))
+        if cn.server.subagent_depth.rules.tool_hidden(rules, ignore_case) {
+            cn.server.settings.put(mut shown, "hidden", cn.server.settings.jbool(true))
+        }
+        nesting = shown
+    }
+    let declared: std.json.Value = .Null
+    if c.capability is .Some(cap) {
+        let shown = cn.server.settings.json("{\"minimum\":0}")
+        if cap.maximum.is_some() { cn.server.settings.put(mut shown, "maximum", number(cap.maximum)) }
+        if cap.default.is_some() { cn.server.settings.put(mut shown, "default", number(cap.default)) }
+        declared = shown
+    }
+    let location = cn.server.settings.obj()
+    cn.server.settings.put(mut location, "directory", cn.server.settings.jstr(c.located.location))
+    let out = cn.server.settings.obj()
+    cn.server.settings.put(mut out, "location", move location)
+    cn.server.settings.put(mut out, "capability", move declared)
+    cn.server.settings.put(mut out, "effectiveDepth", number(effective))
+    cn.server.settings.put(mut out, "nesting", move nesting)
+    cn.server.settings.put(mut out, "origin", move origin)
+    cn.server.settings.put(mut out, "project", project_view(c)?)
+    out
+}
+
+/// The reference's project queue key.
+priv fn project_key(id: str, directory: str) -> str {
+    let d = cn.server.subagent_depth.jsonc.js_trim(directory)
+    let end = d.len()
+    while end > 0 && (d.byte(end - 1) == '/' || d.byte(end - 1) == '\\') { end -= 1 }
+    let out = id.clone()
+    out.push("\nproject\n")
+    out.push(std.text.lower(d[..end].clone()))
+    out
+}
+
+priv fn write_edit(mut c: Context, value: Option<f64>, expected: str)
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Random, cn.server.fs_util.Native } fails { Fail } {
+    let docs = try { load_documents(c.located.targets)? } catch {
+        cn.server.subagent_depth.document.DocError.Invalid(m) => fail refuse(422, m),
+        cn.server.subagent_depth.document.DocError.Conflict(m) => fail refuse(409, m),
+        cn.server.subagent_depth.document.DocError.Filesystem(m) => fail refuse(503, m),
+        cn.server.subagent_depth.document.DocError.Plain => fail Fail.Generic,
+    }
+    c.docs = docs
+    let .Some(i) = find_scope(c.docs, true) else { fail refuse(503, "OpenCode configuration scope is unavailable") }
+    let document = c.docs[i].document.clone()
+    let path = c.docs[i].target.path.clone()
+    let exposed = exposed_media(c, path)
+    if cn.server.subagent_depth.document.expectation(document) != expected {
+        fail refuse(409, "OpenCode configuration changed; refresh before saving")
+    }
+    try {
+        let text = edit_text(document, c.located.entries, path, c.located.location, value, exposed)?
+        cn.server.subagent_depth.fs.replace(document, text)?
+    } catch {
+        cn.server.subagent_depth.document.DocError.Invalid(m) => fail refuse(422, m),
+        cn.server.subagent_depth.document.DocError.Conflict(m) => fail refuse(409, m),
+        cn.server.subagent_depth.document.DocError.Filesystem(m) => fail refuse(503, m),
+        cn.server.subagent_depth.document.DocError.Plain => fail Fail.Generic,
+    }
+}
+
+/// `editConfigDocument`: the per-target queue, ownership and layers read again, then the
+/// worktree-deletion fence admits the write or refuses it at once.
+pub fn update(fence: std.sync.Shared<std.sync.Mutex<cn.server.worktrees.FenceState>>, id: str, directory: str,
+    value: Option<f64>, expected: str)
+    needs { Host, std.sys.Fs, std.sys.Clock, std.sys.Random, cn.server.fs_util.Native } fails { Fail } {
+    let c = context(id, directory)?
+    let .Some(cap) = c.capability else { fail refuse(503, "Native subagent depth editing is unavailable") }
+    if find_scope(c.docs, true).is_none() { fail refuse(503, "Native subagent depth editing is unavailable") }
+    if value is .Some(v) && cap.maximum is .Some(m) && v > m {
+        fail refuse(422, "Subagent depth is outside the native contract")
+    }
+    let key = project_key(id, directory)
+    while !std.sync.Shared.with_mutex(fence, { mut f => f.try_lock(key) }) { std.sys.Clock.sleep(std.time.millis(10)) }
+    defer std.sync.Shared.with_mutex(fence, { mut f => f.unlock(key) })
+    if !Host.exists(id) { fail refuse(404, "Workspace not found") }
+    c.located = read_context(id, directory, true)?
+    let .Some(checkout) = Host.checkout(id, c.located.location) else {
+        fail refuse(403, "Location is not owned by an active worktree")
+    }
+    let identity = cn.server.worktrees.worktree_identity(checkout)
+    let admission = std.sync.Shared.with_mutex(fence, { mut f => f.enter([identity.clone()]) })
+    let .Ok(entered) = move admission else { fail refuse(409, "Worktree deletion is in progress") }
+    defer std.sync.Shared.with_mutex(fence, { mut f => f.leave(move entered) })
+    write_edit(mut c, value, expected)?
+}
+
+// ---- the routes, for the HTTP layer ----
+
+priv fn error_answer(status: u64, message: str) -> cn.server.usage.Answer {
+    let body = cn.server.settings.obj()
+    cn.server.settings.put(mut body, "error", cn.server.settings.jstr(message))
+    cn.server.usage.Answer { status, body }
+}
+
+priv fn invalid_request() -> cn.server.usage.Answer { error_answer(400, "Invalid subagent depth request") }
+
+priv fn failure(e: Fail) -> cn.server.usage.Answer {
+    match e {
+        .Status(status, message) => error_answer(status, message),
+        .Generic => error_answer(503, "Native subagent depth is unavailable"),
+    }
+}
+
+/// zod `z.string().trim().min(1).max(32_768)`, in UTF-16 units.
+priv fn location_directory(v: str) -> Option<str> {
+    let d = cn.server.subagent_depth.jsonc.js_trim(v)
+    let units: u64 = 0
+    for c in d.chars() {
+        let u: u32 = c
+        units += if u < 0x10000 { 1 } else { 2 }
+    }
+    if units >= 1 && units <= MAX_DIRECTORY { .Some(d.clone()) } else { .None }
+}
+
+/// The strict `Location` query: exactly one `directory`.
+pub fn query_directory(raw: str) -> Option<str> {
+    let fields = cn.server.usage.fields(raw)
+    if fields.len() != 1 { return .None }
+    let .Some(values) = fields.get_cloned("directory") else { return .None }
+    if values.len() != 1 { return .None }
+    location_directory(values[0])
+}
+
+pub struct Mutation {
+    pub directory: str
+    pub depth: Option<f64>
+    pub expectation: str
+}
+
+/// The strict `Mutation` body.
+pub fn mutation(body: [u8]) -> Option<Mutation> {
+    let .Ok(v) = move try std.json.Value.parse_bytes(body) else { return .None }
+    if !v.is_object() || v.len() != 3 { return .None }
+    let location = cn.server.settings.at(v, "location")
+    if !location.is_object() || location.len() != 1 { return .None }
+    let .Some(named) = cn.server.settings.text_of(location, "directory") else { return .None }
+    let .Some(directory) = location_directory(named) else { return .None }
+    let .Some(raw) = cn.server.settings.field(v, "depth") else { return .None }
+    let depth: Option<f64> = .None
+    if !raw.is_null() {
+        let .Some(n) = non_negative(raw) else { return .None }
+        // `-0` is 0.
+        depth = .Some(n + 0.0)
+    }
+    let .Some(expectation) = cn.server.settings.text_of(v, "expectation") else { return .None }
+    if expectation.len() != 64 { return .None }
+    for i in 0..expectation.len() {
+        let b = expectation.byte(i)
+        if !(std.text.is_ascii_digit(b) || b >= 'a' && b <= 'f') { return .None }
+    }
+    .Some(Mutation { directory: directory.clone(), depth, expectation: expectation.clone() })
+}
+
+/// `GET`, with the raw query string.
+pub fn get(id: str, raw: str) -> cn.server.usage.Answer needs { Host, std.sys.Fs, cn.server.fs_util.Native } {
+    let .Some(directory) = query_directory(raw) else { return invalid_request() }
+    try { cn.server.usage.Answer { status: 200, body: read(id, directory)? } } catch {
+        Fail.Status(status, message) => error_answer(status, message),
+        Fail.Generic => failure(.Generic),
+    }
+}
+
+/// `PUT`, with a body the HTTP layer accepted as JSON.
+pub fn put(fence: std.sync.Shared<std.sync.Mutex<cn.server.worktrees.FenceState>>, id: str, body: [u8])
+    -> cn.server.usage.Answer needs { Host, std.sys.Fs, std.sys.Clock, std.sys.Random, cn.server.fs_util.Native } {
+    let .Some(m) = mutation(body) else { return invalid_request() }
+    try {
+        update(fence, id, m.directory, m.depth, m.expectation)?
+        cn.server.usage.Answer { status: 204, body: .Null }
+    } catch {
+        Fail.Status(status, message) => error_answer(status, message),
+        Fail.Generic => failure(.Generic),
+    }
+}

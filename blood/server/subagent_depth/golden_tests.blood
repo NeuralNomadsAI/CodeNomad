@@ -73,7 +73,7 @@ priv fn empty_outcome(d: cn.server.subagent_depth.document.Document, inherited: 
 
 priv fn items(v: std.json.Value) -> Vec<std.json.Value> { cn.server.settings.items_of(v) }
 
-priv fn member(v: std.json.Value, i: u64) -> std.json.Value {
+priv fn nth(v: std.json.Value, i: u64) -> std.json.Value {
     let all = items(v)
     if i < all.len() { all[i].clone() } else { .Null }
 }
@@ -94,7 +94,7 @@ test "edits equal the reference byte for byte" {
             let empty = at(case, "empty")
             for i in 0..3 {
                 let inherited: Option<bool> = if i == 0 { .None } else { .Some(i == 1) }
-                if !cn.server.settings.same(empty_outcome(d, inherited), member(empty, i)) { wrong.push("$name empty $i") }
+                if !cn.server.settings.same(empty_outcome(d, inherited), nth(empty, i)) { wrong.push("$name empty $i") }
             }
             for r in items(at(case, "results")) {
                 let entries = items(at(at(g, "entrySets"), str_of(r, "entries")))

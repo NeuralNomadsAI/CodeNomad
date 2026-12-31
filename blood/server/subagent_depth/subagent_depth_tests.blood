@@ -1,0 +1,386 @@
+/// The behaviours of the Rust suite, the routes driven through a fake server.
+namespace cn.server.subagent_depth
+
+const REPO: str = "/repo/opencode.jsonc"
+const SCHEMA: str = "{\"components\":{\"schemas\":{\"Config.InfoEncoded\":{\"properties\":{\"experimental\":{\"properties\":{\"subagent_depth\":{\"type\":\"integer\",\"minimum\":0},\"media_blob\":{\"type\":\"boolean\"}}}}}}}}"
+
+priv fn parsed(text: str) -> cn.server.subagent_depth.document.Document
+    fails { cn.server.subagent_depth.document.DocError } {
+    cn.server.subagent_depth.document.decode(REPO, REPO, true, 384, std.bytes.of_str(text).view_of())?
+}
+
+/// A Global document declaring `experimental`, below an empty Project one.
+priv fn layers(experimental: str) -> Vec<std.json.Value> {
+    cn.server.settings.items_of(cn.server.settings.json(
+        "[{\"type\":\"document\",\"path\":\"/global/opencode.jsonc\",\"info\":{\"experimental\":$experimental}},{\"type\":\"document\",\"path\":\"$REPO\",\"info\":{}}]"))
+}
+
+priv fn edited(d: cn.server.subagent_depth.document.Document, entries: [std.json.Value], value: Option<f64>,
+    exposed: Option<bool>) -> cn.server.subagent_depth.document.Document fails { cn.server.subagent_depth.document.DocError } {
+    let text = edit_text(d, entries, d.write, "/repo", value, exposed)?
+    cn.server.subagent_depth.document.with_text(d, text)
+}
+
+priv fn set(d: cn.server.subagent_depth.document.Document, key: str, on: bool) -> cn.server.subagent_depth.document.Document
+    fails { cn.server.subagent_depth.document.DocError } {
+    let text = cn.server.subagent_depth.document.edit_setting(
+        d, ["experimental", key.clone()], .Some(cn.server.settings.jbool(on)))?
+    cn.server.subagent_depth.document.with_text(d, text)
+}
+
+/// The `experimental` block as JSON, "" when the document has none.
+priv fn block(d: cn.server.subagent_depth.document.Document) -> str fails { cn.server.subagent_depth.document.DocError } {
+    if cn.server.subagent_depth.document.read(d, ["experimental"])? is .Some(v) {
+        return cn.server.subagent_depth.jsonc.stringify(v, "")
+    }
+    ""
+}
+
+priv fn setting(d: cn.server.subagent_depth.document.Document, key: str) -> str
+    fails { cn.server.subagent_depth.document.DocError } {
+    if cn.server.subagent_depth.document.read(d, ["experimental", key.clone()])? is .Some(v) {
+        return cn.server.subagent_depth.jsonc.stringify(v, "")
+    }
+    ""
+}
+
+test "a depth edit keeps inherited media storage, and Inherit restores the Global depth" {
+    provide { std.sys.Host, cn.server.fs_util.Native } {
+        let g = golden()
+        let path = str_of(g, "target")
+        let directory = str_of(g, "directory")
+        let d = document_of(at(nth(at(g, "cases"), 0), "document"), path)
+        let entries = items(at(at(g, "entrySets"), "globalDepth"))
+        let text = edit_text(d, entries, path, directory, .Some(3.0), .Some(true))?
+        assert setting(cn.server.subagent_depth.document.with_text(d, text), "media_blob")? == "true"
+
+        let automations = items(at(at(g, "entrySets"), "automations"))
+        let info = at(automations[0], "info")
+        let experimental = at(info, "experimental")
+        cn.server.settings.put(mut experimental, "subagent_depth", cn.server.settings.jint(5))
+        cn.server.settings.put(mut info, "experimental", move experimental)
+        cn.server.settings.put(mut automations[0], "info", move info)
+        let project_text = edit_text(d, automations, path, directory, .Some(3.0), .None)?
+        let project = cn.server.subagent_depth.document.with_text(d, project_text)
+        let reset = edit_text(project, automations, path, directory, .None, .None)?
+        // A block left by the editor would still mask the Global depth of 5.
+        assert block(cn.server.subagent_depth.document.with_text(project, reset))? == ""
+    }
+}
+
+test "Inherit drops the copies the editor made and keeps what the project wrote" {
+    let on = layers("{\"subagent_depth\":5,\"media_blob\":true}")
+    let copied = edited(parsed("{}")?, on, .Some(3.0), .Some(true))?
+    let explicit = edited(parsed("{\"experimental\":{\"media_blob\":true}}")?, on, .Some(3.0), .Some(true))?
+    assert setting(copied, "media_blob")? == "true"
+
+    let off = layers("{\"subagent_depth\":5,\"media_blob\":false}")
+    assert block(edited(explicit, off, .None, .Some(false))?)? == "{\"media_blob\":true}"
+    // Images writes the selected value to both Global and the deciding Project.
+    let mirrored = set(copied, "media_blob", false)?
+    assert block(edited(mirrored, off, .None, .Some(false))?)? == ""
+    assert block(edited(set(mirrored, "media_blob", true)?, off, .None, .Some(false))?)? == "{\"media_blob\":true}"
+    let sibling = set(copied, "image_generate", true)?
+    assert block(edited(sibling, off, .None, .Some(false))?)? == "{\"image_generate\":true}"
+    assert block(edited(copied, off, .None, .Some(false))?)? == ""
+
+    let automations = edited(parsed("{}")?, layers("{\"subagent_depth\":5,\"automations\":true}"), .Some(3.0), .None)?
+    assert setting(automations, "automations")? == "true"
+    let disabled = layers("{\"subagent_depth\":5,\"automations\":false}")
+    assert block(edited(automations, disabled, .None, .None)?)? == ""
+}
+
+test "a depth round trip leaves the project document as it was" {
+    let entries = layers("{\"subagent_depth\":5,\"automations\":true,\"media_blob\":true}")
+    for input in ["{}", "{\"experimental\":{\"automations\":true}}",
+        "{\"experimental\":{\"automations\":false,\"media_blob\":false}}", "{\"experimental\":{\"schedules\":false}}"] {
+        let d = parsed(input)?
+        let current = d.clone()
+        for depth in [3.0f64, 0.0f64] {
+            current = edited(current, entries, .Some(depth), .Some(true))?
+            if input == "{}" {
+                assert setting(current, "automations")? == "true"
+                assert setting(current, "media_blob")? == "true"
+            }
+        }
+        current = edited(current, entries, .None, .Some(true))?
+        let after = cn.server.subagent_depth.document.read(current, [])?
+        let before = cn.server.subagent_depth.document.read(d, [])?
+        assert cn.server.settings.same_opt(after, before)
+    }
+    let commented = parsed("{\"experimental\":{\"subagent_depth\":3,\n// Keep image storage enabled\n\"media_blob\":true}}")?
+    let reset = edit_text(commented, layers("{}")[1..], REPO, "/repo", .None, .None)?
+    assert reset.contains("Keep image storage enabled")
+}
+
+priv fn body(location: str, depth: str, expectation: str) -> Option<Mutation> {
+    mutation(std.bytes.of_str("{\"location\":$location,\"depth\":$depth,\"expectation\":\"$expectation\"}").view_of())
+}
+
+test "requests are validated like the reference's schemas" {
+    assert query_directory("directory=%20C%3A%5Cx%20") == .Some("C:\\x")
+    assert query_directory("directory=a+b") == .Some("a b")
+    for bad in ["", "directory=", "directory=%20", "directory=a&directory=b", "directory=a&x=1"] {
+        assert query_directory(bad).is_none()
+    }
+    assert query_directory("directory=${"a".repeat(32769)}").is_none()
+    let e = "a".repeat(64)
+    let d = "{\"directory\":\" d \"}"
+    for depth in ["3", "3.0", "null", "-0"] { assert body(d, depth, e).is_some() }
+    if body(d, "3", e) is .Some(m) {
+        assert m.directory == "d" && m.expectation == e
+        assert m.depth == .Some(3.0)
+    }
+    for bad in ["-1", "1.5", "9007199254740992", "\"3\""] { assert body(d, bad, e).is_none() }
+    assert body("{\"directory\":\"d\",\"workspaceID\":\"w\"}", "1", e).is_none()
+    assert body("{\"directory\":\"\"}", "1", e).is_none()
+    assert body(d, "1", "A".repeat(64)).is_none()
+    for bad in ["not json", "{\"location\":{\"directory\":\"d\"},\"expectation\":\"$e\"}",
+        "{\"location\":{\"directory\":\"d\"},\"depth\":1,\"expectation\":\"$e\",\"extra\":1}"] {
+        assert mutation(std.bytes.of_str(bad).view_of()).is_none()
+    }
+}
+
+priv fn declared(depth: str) -> str {
+    let schema = cn.server.settings.json(
+        "{\"components\":{\"schemas\":{\"Config.InfoEncoded\":{\"properties\":{\"experimental\":{\"properties\":{\"subagent_depth\":$depth}}}}}}}")
+    let .Some(found) = capability(schema) else { return "none" }
+    let out = ""
+    if found.maximum is .Some(m) { out.push("max ${m.to_u64()};") }
+    if found.default is .Some(d) { out.push("default ${d.to_u64()};") }
+    out
+}
+
+test "capability follows the OpenAPI contract" {
+    assert declared("{\"type\":\"integer\",\"minimum\":0,\"maximum\":9007199254740991}") == "max 9007199254740991;"
+    assert declared("{\"type\":\"integer\",\"minimum\":0,\"default\":2}") == "default 2;"
+    for bad in ["{\"type\":\"number\",\"minimum\":0}", "{\"type\":\"integer\",\"minimum\":1}",
+        "{\"type\":\"integer\",\"minimum\":0,\"maximum\":-1}",
+        "{\"type\":\"integer\",\"minimum\":0,\"maximum\":2,\"default\":3}",
+        "{\"type\":\"integer\",\"minimum\":0,\"maximum\":null}", "null"] {
+        assert declared(bad) == "none"
+    }
+}
+
+test "paths follow Node" {
+    let w: cn.server.subagent_depth.node_path.Style = .Win32
+    assert w.join("C:\\a\\", ".opencode\\opencode.json") == "C:\\a\\.opencode\\opencode.json"
+    assert w.dirname("C:\\a\\b") == "C:\\a"
+    assert w.dirname("C:\\a") == "C:\\"
+    assert w.basename("C:\\a\\.opencode\\") == ".opencode"
+    assert w.relative("C:\\A\\b", "c:\\a\\B\\c") == "c"
+    assert w.relative("C:\\a\\b", "C:\\a") == ".."
+    assert w.relative("C:\\a", "D:\\a") == "D:\\a"
+    assert w.contains("C:\\a", "C:\\a\\b") && !w.contains("C:\\a\\b", "C:\\a")
+    assert w.same("C:\\A\\", "c:\\a") && !w.valid_absolute("a\\b")
+    let p: cn.server.subagent_depth.node_path.Style = .Posix
+    assert p.join("/a/", ".opencode/opencode.json") == "/a/.opencode/opencode.json"
+    assert p.relative("/a/b", "/a/c") == "../c"
+    assert !p.same("/A", "/a")
+}
+
+// ---- the file system ----
+
+priv fn temp() -> std.r#test.TempDir needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
+    std.r#test.TempDir.with_prefix("cn-depth")?
+}
+
+priv fn join(a: str, b: str) -> str { cn.server.subagent_depth.node_path.Style.host().join(a, b) }
+
+priv fn why(r: Result<(), cn.server.subagent_depth.document.DocError>) -> str {
+    match r {
+        .Ok(_) => "",
+        .Err(.Conflict(m)) => m.clone(),
+        .Err(.Invalid(m)) => m.clone(),
+        .Err(.Filesystem(m)) => m.clone(),
+        .Err(.Plain) => "plain",
+    }
+}
+
+priv fn load_error(file: str) -> str needs { std.sys.Fs, cn.server.fs_util.Native } {
+    match try cn.server.subagent_depth.fs.load(file) {
+        .Ok(_) => "",
+        .Err(.Invalid(m)) => m.clone(),
+        .Err(_) => "other",
+    }
+}
+
+priv fn text_of_file(file: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let bytes = std.sys.Fs.read_regular_bounded(file, 8388608)?
+    std.text.from_utf8_lossy(bytes.view_of())
+}
+
+test "a replacement cannot publish a file too large to read back" {
+    provide { std.sys.Host, cn.server.fs_util.Native } {
+        let dir = temp()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let file = join(std.r#test.TempDir.path(dir), "opencode.jsonc")
+        let original = "{}\n// ${"x".repeat(4194304 - 10)}\n"
+        std.sys.write_text(file, original)?
+        let d = cn.server.subagent_depth.fs.load(file)?
+        let text = cn.server.subagent_depth.document.edit_setting(
+            d, ["experimental", "subagent_depth"], .Some(cn.server.settings.jint(3)))?
+        assert why(try cn.server.subagent_depth.fs.replace(d, text)) == "OpenCode configuration file is too large"
+        assert text_of_file(file)? == original
+    }
+}
+
+test "a host replacement is atomic and fenced" {
+    provide { std.sys.Host, cn.server.fs_util.Native } {
+        let temporary = temp()?
+        defer std.r#test.TempDir.close_quiet(move temporary)
+        let dir = cn.server.fs_util.canonicalize(std.r#test.TempDir.path(temporary))?
+        let nested = join(dir, ".opencode")
+        let file = join(nested, "opencode.jsonc")
+        let found = cn.server.subagent_depth.fs.inspect(file)?
+        assert found.write == file && !found.exists
+        let absent = cn.server.subagent_depth.fs.load(file)?
+        assert !absent.exists && absent.mode == 384 && absent.text == "{}\n"
+        let unconfirmed = cn.server.subagent_depth.fs.prepare(absent, "{\"only\":\"staged\"}\n")?
+        unconfirmed.release()
+        assert (try std.sys.Fs.lstat(file)).is_err()
+        cn.server.subagent_depth.fs.replace(absent, "{\n  \"a\": 1\n}\n")?
+        let present = cn.server.subagent_depth.fs.load(file)?
+        assert present.exists && present.text == "{\n  \"a\": 1\n}\n"
+
+        // A stale document (changed on disk after reading) is refused without writing.
+        let changed = "OpenCode configuration changed during the update"
+        let staged = cn.server.subagent_depth.fs.prepare(present, "{}\n")?
+        try { std.sys.write_text(file, "{ \"b\": 2 }\n")? } catch { std.sys.IoError { .. } => {} }
+        let published = why(try staged.publish())
+        staged.release()
+        assert published == changed
+        assert why(try cn.server.subagent_depth.fs.replace(present, "{}\n")) == changed
+        assert text_of_file(file)? == "{ \"b\": 2 }\n"
+
+        // A held lock is a conflict after the bounded wait; the source stays.
+        let fresh = cn.server.subagent_depth.fs.load(file)?
+        let lock = "$file.codenomad-plugin-controls.lock"
+        std.sys.Fs.create_dir(lock)?
+        assert why(try cn.server.subagent_depth.fs.replace(fresh, "{}\n"))
+            == "OpenCode configuration is being updated by another process"
+        std.sys.Fs.remove_tree(lock)?
+
+        // The byte order mark and the bytes survive; malformed and duplicate plugins are refused.
+        std.sys.write_text(file, "\u{feff}{ \"m\": 1 }")?
+        let marked = cn.server.subagent_depth.fs.load(file)?
+        assert marked.bom && marked.text == "{ \"m\": 1 }"
+        cn.server.subagent_depth.fs.replace(marked, cn.server.subagent_depth.document.full(marked))?
+        assert text_of_file(file)? == "\u{feff}{ \"m\": 1 }"
+        std.sys.write_text(file, "{ \"m\": ")?
+        assert load_error(file) == "OpenCode configuration is malformed"
+        std.sys.write_text(file, "{ \"plugins\": [], \"plugins\": [] }")?
+        assert load_error(file) == "OpenCode configuration has duplicate plugins keys"
+        assert std.sys.Fs.list(nested)?.len() == 1
+
+        // Both JSON and JSONC in one layer are refused in strict mode.
+        std.sys.write_text(join(dir, "opencode.json"), "{}")?
+        std.sys.write_text(join(dir, "opencode.jsonc"), "{}")?
+        let style = cn.server.subagent_depth.node_path.Style.host()
+        let entries = [cn.server.settings.json("{\"type\":\"directory\"}")]
+        let refused = match try resolve_targets(style, join(dir, "g"), dir, entries, true) {
+            .Ok(_) => Fail.Generic,
+            .Err(e) => e,
+        }
+        assert refused == refuse(409, "OpenCode configuration changed: JSON and JSONC coexist in one layer")
+        let targets = resolve_targets(style, join(dir, "g"), dir, entries, false)?
+        assert targets.len() == 2 && targets[1].io.ends_with("opencode.jsonc") && targets[1].exists
+    }
+}
+
+test "a global location exposes its nested .opencode file when present" {
+    provide { std.sys.Host, cn.server.fs_util.Native } {
+        let temporary = temp()?
+        defer std.r#test.TempDir.close_quiet(move temporary)
+        let dir = std.r#test.TempDir.path(temporary)
+        let style = cn.server.subagent_depth.node_path.Style.host()
+        std.sys.write_text(join(dir, "opencode.json"), "{}")?
+        let absent = resolve_targets(style, dir, dir, [], false)?
+        assert absent.len() == 1 && !absent[0].project
+        std.sys.Fs.make_dir_all(join(dir, ".opencode"))?
+        std.sys.write_text(join(join(dir, ".opencode"), "opencode.jsonc"), "{}")?
+        let present = resolve_targets(style, dir, dir, [], false)?
+        assert present.len() == 2 && !present[0].project && present[0].io.ends_with("opencode.json")
+        assert present[1].project && present[1].exists && present[1].io.ends_with("opencode.jsonc")
+    }
+}
+
+// ---- the routes ----
+
+priv struct World {
+    global: str = ""
+    project: str = ""
+    reads: u64 = 0
+}
+
+priv fn quoted(s: str) -> str { cn.server.settings.jstr(s).encode() }
+
+/// OpenCode over `global` and `project`: media storage is off at the first configuration read and
+/// on from the next, as the Global file on disk says.
+priv layer Fake(move cell: std.sync.Shared<std.sync.Mutex<World>>): Host needs { std.sys.Fs } {
+    fn ready(id: str) -> bool { id == "w" }
+    fn exists(id: str) -> bool { id == "w" }
+    fn owned(id: str, directory: str) -> Option<str> {
+        if std.sync.Shared.with_mutex(cell, { mut w => w.project == directory }) { .Some(directory.clone()) }
+        else { .None }
+    }
+    fn checkout(id: str, location: str) -> Option<str> { .Some(location.clone()) }
+    fn get(path: str, seconds: u64, max: u64) -> Option<std.json.Value> {
+        if path == "/openapi.json" { return .Some(cn.server.settings.json(SCHEMA)) }
+        if !path.starts_with("/api/config?") { return .Some(cn.server.settings.json("{\"data\":[]}")) }
+        let (global, project, reads) = std.sync.Shared.with_mutex(cell, { mut w =>
+            w.reads += 1
+            (w.global.clone(), w.project.clone(), w.reads)
+        })
+        let info = "{\"experimental\":{\"media_blob\":${reads > 1}}}"
+        let file = join(global, "opencode.jsonc")
+        try { std.sys.write_text(file, info)? } catch { std.sys.IoError { .. } => return .None }
+        .Some(cn.server.settings.json(
+            "[{\"type\":\"directory\",\"path\":${quoted(global)}},{\"type\":\"document\",\"path\":${quoted(file)},\"info\":$info},{\"type\":\"document\",\"path\":${quoted(join(project, "opencode.jsonc"))},\"info\":{}}]"))
+    }
+}
+
+priv fn said(answer: cn.server.usage.Answer) -> str { "${answer.status} ${answer.body.encode()}" }
+
+test "the routes save the depth with the media storage enabled between two reads" {
+    provide { std.sys.Host, cn.server.fs_util.Native } {
+        let temporary = temp()?
+        defer std.r#test.TempDir.close_quiet(move temporary)
+        let root = cn.server.fs_util.canonicalize(std.r#test.TempDir.path(temporary))?
+        let global = join(root, "global")
+        let project = join(root, "project")
+        std.sys.Fs.make_dir_all(global)?
+        std.sys.Fs.make_dir_all(project)?
+        let file = join(project, "opencode.jsonc")
+        std.sys.write_text(file, "{}")?
+        let expectation = cn.server.subagent_depth.document.expectation(cn.server.subagent_depth.fs.load(file)?)
+        let world = std.sync.Shared.new_mutex(World { global: global.clone(), project: project.clone() })
+        defer std.sync.Shared.release_mutex(move world)
+        let fence = std.sync.Shared.new_mutex(cn.server.worktrees.FenceState {})
+        defer std.sync.Shared.release_mutex(move fence)
+        let body = "{\"location\":{\"directory\":${quoted(project)}},\"depth\":3,\"expectation\":\"$expectation\"}"
+        provide { Fake(world.share()) } {
+            assert said(put(fence, "w", std.bytes.of_str(body).view_of())) == "204 null"
+            let saved = cn.server.subagent_depth.fs.load(file)?
+            assert setting(saved, "subagent_depth")? == "3" && setting(saved, "media_blob")? == "true"
+
+            // The same expectation is now stale.
+            assert said(put(fence, "w", std.bytes.of_str(body).view_of()))
+                == "409 {\"error\":\"OpenCode configuration changed; refresh before saving\"}"
+            let query = "directory="
+            std.url.encode_component(mut query, project)
+            let view = get("w", query)
+            assert view.status == 200
+            assert cn.server.settings.at(view.body, "effectiveDepth").encode() == "null"
+            assert cn.server.settings.at(cn.server.settings.at(view.body, "project"), "depth").encode() == "3"
+            assert said(get("w", "directory=%2Felsewhere")) == "403 {\"error\":\"Location is not owned by this workspace\"}"
+            assert said(get("other", query)) == "503 {\"error\":\"OpenCode is unavailable\"}"
+
+            let fresh = body.replace(expectation, cn.server.subagent_depth.document.expectation(saved))
+            let blocked = std.sync.Shared.with_mutex(fence, { mut f => f.block([project.clone()]) })
+            assert said(put(fence, "w", std.bytes.of_str(fresh).view_of()))
+                == "409 {\"error\":\"Worktree deletion is in progress\"}"
+            std.sync.Shared.with_mutex(fence, { mut f => f.unblock(move blocked) })
+        }
+    }
+}
