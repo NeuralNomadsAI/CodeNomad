@@ -25,6 +25,9 @@ pub struct Response {
     /// The absolute target of a redirect, else empty. After `get`, the URL that answered.
     pub url: str = "",
     pub last_modified: str = "",
+    /// GitHub's rate-limit hints: seconds to wait, or the epoch second of the reset.
+    pub retry_after: u64 = 0,
+    pub rate_reset: u64 = 0,
     pub body: Vec<u8> = [],
 }
 
@@ -110,14 +113,15 @@ priv fn push_segment(mut out: str, segment: str) {
     out.push(bytes.to_str() catch { std.Malformed { .. } => "" })
 }
 
-/// The system's `curl` (part of Windows 10, macOS and Linux distributions).
-pub layer Http.Curl: Http needs { std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Random } {
+/// The system's `curl` (part of Windows 10, macOS and Linux distributions). `program` is
+/// `curl_program()` and `scratch` a folder for response bodies, such as `temp_root()`.
+pub layer Http.Curl(move program: str, move scratch: str): Http needs { std.sys.Process, std.sys.Fs, std.sys.Random } {
     fn send(req: Request, wrote: |u64| -> bool) -> Response fails { Error, std.sys.IoError } {
-        curl_send(req, wrote)?
+        curl_send(program, scratch, req, wrote)?
     }
 }
 
-priv fn curl_program() -> str needs { std.sys.Env } {
+pub fn curl_program() -> str needs { std.sys.Env } {
     // Never a `curl.exe` found beside the program or on `PATH`.
     if std.os.target() is .Windows {
         let root = std.sys.Env.var("SystemRoot") ?? "C:/Windows"
@@ -127,12 +131,15 @@ priv fn curl_program() -> str needs { std.sys.Env } {
     }
 }
 
-priv fn curl_send(req: Request, wrote: |u64| -> bool) -> Response needs { std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Random } fails { Error, std.sys.IoError } {
+priv fn curl_send(program: str, scratch: str, req: Request, wrote: |u64| -> bool) -> Response needs { std.sys.Process, std.sys.Fs, std.sys.Random } fails { Error, std.sys.IoError } {
     let out = req.out.clone()
-    if out.is_empty() { out = scratch_path()? }
+    if out.is_empty() {
+        std.sys.Fs.make_dir_all(scratch)?
+        out = unique(scratch, "fetch", ".tmp")?
+    }
     defer if req.out.is_empty() { remove_quietly(out) }
     let scheme = if req.url.starts_with("http://") { "=http" } else { "=https" }
-    let cmd = std.sys.command(curl_program())
+    let cmd = std.sys.command(program.clone())
     for arg in ["-q", "-sS", "--globoff", "--proto", scheme, "--max-redirs", "0", "-D", "-", "-o"] { std.sys.arg(mut cmd, arg) }
     std.sys.arg(mut cmd, out)
     std.sys.arg(mut cmd, "-A")
@@ -195,12 +202,17 @@ priv fn curl_send(req: Request, wrote: |u64| -> bool) -> Response needs { std.sy
     }
     if response.status == 206 && req.probe { response.status = 200 }
     for line in lines {
-        if line.len() > 14 && std.text.eq_ignore_ascii_case(line[0..14], "last-modified:") {
-            response.last_modified = line[14..line.len()].trim().clone()
-        }
+        if header_value(line, "last-modified:") is .Some(value) { response.last_modified = value }
+        if header_value(line, "retry-after:") is .Some(value) { response.retry_after = std.num.parse_u64(value) ?? 0 }
+        if header_value(line, "x-ratelimit-reset:") is .Some(value) { response.rate_reset = std.num.parse_u64(value) ?? 0 }
     }
     if req.out.is_empty() && std.sys.Fs.exists(out)? { response.body = std.sys.Fs.read(out)? }
     response
+}
+
+priv fn header_value(line: str, name: str) -> Option<str> {
+    if line.len() <= name.len() || !std.text.eq_ignore_ascii_case(line[0..name.len()], name) { return .None }
+    .Some(line[name.len()..line.len()].trim().clone())
 }
 
 priv fn is_status(line: str) -> bool {

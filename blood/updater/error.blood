@@ -18,6 +18,7 @@ pub enum Error {
     HashMismatch { expected: str, actual: str },
     TooLarge { limit: u64 },
     Http { reason: str },
+    RateLimited { retry_after: u64, reset: u64 },
     InstallOption { reason: str },
 }
 
@@ -25,6 +26,7 @@ impl std.Show for Error {
     fn show(x: Error, mut s: str) {
         let text = match x {
             .InProgress => "An update operation is already running",
+            .RateLimited { .. } => "Update HTTP request failed: GitHub rate limit",
             .Unsupported { detail } => "Desktop auto-updater is unsupported on platform: $detail",
             .InvalidUrl { url, reason } => "Rejected update URL ($url): $reason",
             .InvalidVersion { version } => "Invalid SemVer version: $version",

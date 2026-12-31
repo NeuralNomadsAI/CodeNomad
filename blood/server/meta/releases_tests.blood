@@ -1,0 +1,87 @@
+namespace cn.server.meta
+
+const API: str = "http://127.0.0.1:1"
+const PAGE: str = "http://127.0.0.1:1/NeuralNomadsAI/CodeNomad"
+const REPOSITORY: str = "NeuralNomadsAI/CodeNomad"
+
+/// Answers the releases list; anything else is missing, or refused for the rate limit.
+layer Http.Listed(move list: str, limited: bool): cn.updater.Http {
+    fn send(req: cn.updater.Request, wrote: |u64| -> bool) -> cn.updater.Response fails { cn.updater.Error, std.sys.IoError } {
+        if !req.url.contains("/repos/") { return cn.updater.Response { status: 404 } }
+        if limited { return cn.updater.Response { status: 403, retry_after: 1200 } }
+        cn.updater.Response { status: 200, body: std.bytes.of_str(list) }
+    }
+}
+
+fn release(tag: str, prerelease: bool) -> str {
+    "{\"tag_name\":\"$tag\",\"draft\":false,\"prerelease\":$prerelease,\"published_at\":\"2026-12-01T00:00:00Z\",\"assets\":[{\"name\":\"latest-blood.json\"}]}"
+}
+
+/// What a check finds, as `offer|latest`, or the wait the refusal asks for.
+fn checked(move list: str, limited: bool, version: str) -> str needs { std.sys.Clock } {
+    provide { Http.Listed(move list, limited) } {
+        try {
+            let offers = check(API, REPOSITORY, version, "stable", true)?
+            "${offers.update}|${offers.latest}"
+        } catch {
+            cn.updater.Error.RateLimited { retry_after, .. } => "wait $retry_after",
+            _ => "failed",
+        }
+    }
+}
+
+test "a newer Blood release is offered, never as a Rust update" {
+    provide { std.sys.Host } {
+        let list = "[${release("blood-v1.3.0", false)}]"
+        assert checked(list.clone(), false, "1.2.0") == "{\"version\":\"1.3.0\",\"tag\":\"blood-v1.3.0\",\"url\":\"https://github.com/NeuralNomadsAI/CodeNomad/releases/tag/blood-v1.3.0\",\"channel\":\"stable\",\"blood\":true}|1.3.0"
+        assert checked(list.clone(), false, "1.3.0") == "|1.3.0"
+        assert checked("[]", false, "1.2.0") == "|"
+        assert checked(list, true, "1.2.0") == "wait 1200"
+    }
+}
+
+test "a rate limit is waited out, within bounds" {
+    for row in [(0u64, 0u64, 900u64), (60, 0, 900), (1200, 0, 1200), (100_000, 0, 3900), (0, 2000, 2000)] {
+        assert pause_secs(row.0, row.1, 0) == row.2
+    }
+}
+
+test "switching feeds drops the other feed's offer and keeps the support release" {
+    let releases = Releases.new()
+    let _ = releases.current("stable")
+    releases.publish(Offers { feed: "stable", update: "{}", latest: "1.0.0" })
+    assert releases.current("stable").update == "{}"
+    let switched = releases.current("preview")
+    assert switched.update.is_empty() && switched.latest == "1.0.0"
+    // A check begun on the old feed is dropped.
+    releases.publish(Offers { feed: "stable", update: "{}" })
+    assert releases.current("preview").update.is_empty()
+    releases.close()
+}
+
+test "the saved feed wins over the installed label" {
+    provide { std.sys.Host } {
+        let data = std.r#test.TempDir.new()?.keep()
+        assert saved_feed(data, "1.0.0-dev.2") == "preview"
+        std.sys.write_text(std.path.join(data, "config.yaml"), "server:\n  updateFeed: alpha\n")?
+        assert saved_feed(data, "1.0.0") == "alpha"
+        std.sys.write_text(std.path.join(data, "config.yaml"), "server:\n  updateFeed: nightly\n")?
+        assert saved_feed(data, "1.0.0") == "stable"
+        std.sys.Fs.remove_tree(data)?
+    }
+}
+
+test "meta carries the offer" {
+    provide { std.sys.Host } {
+        let data = std.r#test.TempDir.new()?.keep()
+        provide { cn.server.Machine } {
+            let app = cn.server.App.new(.{ data: data.clone() })
+            defer app.close()
+            app.releases.publish(Offers { feed: "stable", update: "{\"blood\":true}", latest: "1.3.0", latest_url: "https://x" })
+            let body = std.json.Value.parse(cn.server.call(app, "GET", "/api/meta", [], "").body)?
+            assert body.get_view("update").is_some() && body.get_view("runeUpdate").is_none()
+            assert body.get_view("bloodUpdate").is_some() && body.get_view("support").is_some()
+        }
+        std.sys.Fs.remove_tree(data)?
+    }
+}

@@ -18,6 +18,11 @@ pub struct Launch {
     pub root: str = ""
     pub hostname: str = ""
     pub start_id: str = ""
+    /// Where releases are looked up (empty: never), and what the lookup needs from the environment.
+    pub releases_api: str = ""
+    pub repository: str = ""
+    pub curl: str = ""
+    pub scratch: str = ""
 }
 
 /// A connection or listener to reach when a session ends or the server stops.

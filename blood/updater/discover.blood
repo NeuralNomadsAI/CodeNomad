@@ -260,6 +260,9 @@ priv fn api_json(s: Source, w: Walk, move url: str, limit: u64) -> Option<std.js
     let headers: Vec<str> = ["Accept: application/vnd.github+json".clone(), "X-GitHub-Api-Version: 2022-11-28".clone()].to_vec()
     let response = get(Request { url, headers, agent: w.agent.clone(), limit }, s.loopback) { _ => true }?
     if response.status == 404 { return .None }
+    if response.status == 403 || response.status == 429 {
+        fail Error.RateLimited { retry_after: response.retry_after, reset: response.rate_reset }
+    }
     if response.status < 200 || response.status > 299 { fail Error.Http { reason: "GitHub API request returned HTTP ${response.status}" } }
     if response.body.len() > limit { fail Error.TooLarge { limit } }
     let text = std.text.from_utf8_slice(response.body) catch { std.Malformed { .. } => fail invalid("GitHub API JSON parse error") }

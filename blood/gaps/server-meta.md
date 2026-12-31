@@ -1,0 +1,7 @@
+- `/api/meta` lacks `serverId`, `system.name`, `updateInProgress`, `serverSelfUpdate` and the remote-channel fields: their areas have not landed.
+- The release offer is `bloodUpdate`, so Rust clients never take it; no Blood client reads it yet. The counted update check is not sent.
+- Versions compare by SemVer, not by the locale collation of pre-release labels.
+- `older_install` is not called: it needs an `Older` layer (the running-server check from automation, exact rule removal from plugin controls) and the OpenCode folder from its area.
+- `diagnostics` is not called: `codenomad.inspect` is not ported. No panic hook: a trap ends the Blood server without one.
+- `release_sources` is `cn.updater` (free sources and API), not a server area.
+- Builds: no Windows setup and no Linux AppImage, so neither updates in place; the Windows executables carry no icon.

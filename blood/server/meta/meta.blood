@@ -9,8 +9,9 @@ pub fn route(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { cn.server
     true
 }
 
-fn document(app: cn.server.App, local: bool) -> str {
+fn document(app: cn.server.App, local: bool) -> str needs { std.sys.Fs } {
     let at = app.launch
+    let offers = app.releases.current(saved_feed(at.data, cn.server.VERSION))
     let w = std.json.Writer.new()
     w.object { mut w =>
         w.field_u64("apiContract", API_CONTRACT)
@@ -36,6 +37,17 @@ fn document(app: cn.server.App, local: bool) -> str {
             if !at.hostname.is_empty() { w.field_str("hostname", at.hostname) }
         }
         w.field_str("serverVersion", cn.server.VERSION)
+        w.field_str("updateFeed", offers.feed)
+        // `update` is the Rust clients' offer: on stable they expect it, empty.
+        if offers.feed == "stable" { w.field("update", std.json.Value.Null) }
+        if !offers.update.is_empty() { w.field("bloodUpdate", std.json.Value.parse(offers.update) ?? std.json.Value.Null) }
+        if !offers.latest.is_empty() {
+            w.field_object("support") { mut w =>
+                w.field_bool("supported", true)
+                w.field_str("latestServerVersion", offers.latest)
+                w.field_str("latestServerUrl", offers.latest_url)
+            }
+        }
     }
     w.finish()
 }

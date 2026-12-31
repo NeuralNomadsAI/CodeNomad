@@ -1,0 +1,141 @@
+/// The Blood release `/api/meta` offers, checked in the background for the saved feed. It goes under
+/// `bloodUpdate`: `update` and `runeUpdate` would offer it to clients of the Rust application.
+namespace cn.server.meta
+
+const CHECK_SECS: u64 = 900
+const MAX_WAIT_SECS: u64 = 3900
+const MAX_CONFIG_BYTES: u64 = 4_194_304
+
+pub struct Offers {
+    pub feed: str = "stable",
+    /// The offer as JSON, empty when this build is current.
+    pub update: str = "",
+    /// The newest stable release, empty while unknown.
+    pub latest: str = "",
+    pub latest_url: str = "",
+}
+
+pub struct Releases { offers: std.sync.Mutex<Offers> }
+
+pub fn Releases.new() -> Releases { Releases { offers: std.sync.Mutex.new(Offers {}) } }
+
+pub fn Releases.close(move r: Releases) {
+    let Releases { offers } = move r
+    let _ = offers.into_inner()
+}
+
+priv fn copy(o: Offers) -> Offers {
+    Offers { feed: o.feed.clone(), update: o.update.clone(), latest: o.latest.clone(), latest_url: o.latest_url.clone() }
+}
+
+/// The offers for `feed`; the previous feed's are dropped.
+pub fn Releases.current(r: Releases, feed: str) -> Offers {
+    r.offers.with({ mut o =>
+        if o.feed != feed {
+            o.feed = feed.clone()
+            o.update = ""
+        }
+        copy(o)
+    })
+}
+
+/// Keeps `checked` unless the feed changed while it ran.
+pub fn Releases.publish(r: Releases, checked: Offers) {
+    r.offers.with({ mut o =>
+        if o.feed == checked.feed {
+            o.update = checked.update.clone()
+            if !checked.latest.is_empty() {
+                o.latest = checked.latest.clone()
+                o.latest_url = checked.latest_url.clone()
+            }
+        }
+    })
+}
+
+/// The saved `server.updateFeed` of `config.yaml`, else what the installed version's label says.
+pub fn saved_feed(data: str, version: str) -> str needs { std.sys.Fs } {
+    let saved = try {
+        let path = std.path.join(data, "config.yaml")
+        if std.sys.Fs.lstat(path)?.len > MAX_CONFIG_BYTES { return label_feed(version) }
+        let document = cn.server.settings.parse_yaml(std.sys.Fs.read_text(path)?, false)?
+        let .Some(server) = document.get_view("server") else { return label_feed(version) }
+        let .Some(feed) = server.get_view("updateFeed") else { return label_feed(version) }
+        feed.as_str() ?? ""
+    } catch { _ => "" }
+    if saved == "stable" || saved == "preview" || saved == "alpha" { saved } else { label_feed(version) }
+}
+
+priv fn label_feed(version: str) -> str {
+    match cn.updater.Feed.resolve(.None, version) {
+        .Stable => "stable",
+        .Preview => "preview",
+        .Alpha => "alpha",
+    }
+}
+
+priv fn offer(found: cn.updater.Found) -> str {
+    let version = found.candidate.version
+    let channel = if cn.updater.is_alpha_label(found.candidate.tag) {
+        "alpha"
+    } else if version.contains("-") {
+        "preview"
+    } else {
+        "stable"
+    }
+    let w = std.json.Writer.new()
+    w.object { mut w =>
+        w.field_str("version", version)
+        w.field_str("tag", found.candidate.tag)
+        w.field_str("url", found.release_url)
+        w.field_str("channel", channel)
+        if found.candidate.dates is .Some(dates) { w.field_str("publishedAt", dates.candidate) }
+        w.field_bool("blood", true)
+    }
+    w.finish()
+}
+
+/// One check of `feed` for the build `version`.
+pub fn check(api: str, repository: str, version: str, feed: str, loopback: bool) -> Offers needs { cn.updater.Http, std.sys.Clock } fails { cn.updater.Error, std.sys.IoError } {
+    let checked = Offers { feed: feed.clone() }
+    let chosen = cn.updater.Feed.parse(feed) ?? cn.updater.Feed.Stable
+    let source = cn.updater.Source { current_version: version.clone(), feed: chosen, api: api.clone(), repository: repository.clone(), loopback }
+    if cn.updater.discover(source)? is .Some(found) { checked.update = offer(found) }
+    let any = cn.updater.Source { current_version: "0.0.0", feed: .Stable, api: api.clone(), repository: repository.clone(), loopback }
+    if cn.updater.discover(any)? is .Some(found) {
+        checked.latest = found.candidate.version.clone()
+        checked.latest_url = found.release_url.clone()
+    }
+    checked
+}
+
+/// The next pause: GitHub's rate limit reset, at most 65 minutes and never under the interval.
+pub fn pause_secs(retry_after: u64, reset: u64, now: u64) -> u64 {
+    let hint = if retry_after > 0 { retry_after } else if reset > now { reset - now } else { 0 }
+    if hint == 0 { return CHECK_SECS }
+    let wait = if hint > MAX_WAIT_SECS { MAX_WAIT_SECS } else { hint } + now % 60
+    if wait > CHECK_SECS { wait } else { CHECK_SECS }
+}
+
+/// The background task: a check at start, every quarter hour, and when the saved feed changes.
+pub fn watch(app: cn.server.App) needs { cn.server.Machine } {
+    let at = app.launch
+    if at.releases_api.is_empty() { return }
+    provide { cn.updater.Http.Curl(at.curl.clone(), at.scratch.clone()) } {
+        loop {
+            let feed = saved_feed(at.data, cn.server.VERSION)
+            let _ = app.releases.current(feed)
+            let pause = try {
+                app.releases.publish(check(at.releases_api, at.repository, cn.server.VERSION, feed, false)?)
+                CHECK_SECS
+            } catch {
+                cn.updater.Error.RateLimited { retry_after, reset } => pause_secs(retry_after, reset, (std.sys.Clock.wall().ns / 1_000_000_000).to_u64()),
+                _ => CHECK_SECS,
+            }
+            let waited = 0u64
+            while waited < pause && saved_feed(at.data, cn.server.VERSION) == feed {
+                if !app.pause(5_000_000_000) { return }
+                waited += 5
+            }
+        }
+    }
+}

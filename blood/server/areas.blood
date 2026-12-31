@@ -9,6 +9,7 @@ pub struct App {
     priv peers: std.sync.Mutex<Vec<Peer>>
     pub open: cn.server.workspaces.Open
     pub temporary: cn.server.temporary_workspaces.Temporary
+    pub releases: meta.Releases
 }
 
 pub fn App.new(launch: Launch) -> App {
@@ -19,6 +20,7 @@ pub fn App.new(launch: Launch) -> App {
         peers: std.sync.Mutex.new(Vec.new_linear<Peer>()),
         open: cn.server.workspaces.Open.new(),
         temporary: cn.server.temporary_workspaces.Temporary.new(launch.data, launch.root),
+        releases: meta.Releases.new(),
     }
 }
 
@@ -33,6 +35,9 @@ pub fn App.close(move app: App) {
     } = move app
     cn.server.workspaces.Open.close(move open)
     cn.server.temporary_workspaces.Temporary.close(move temporary)
+        releases,
+    } = move app
+    releases.close()
     stopping.close()
     previews.close()
     peers.into_inner().drain_with({ move p => drop_peer(move p) })
@@ -61,6 +66,7 @@ pub fn run(app: App, listener: std.os.Fd) needs { Machine } {
     scope {
         let tasks = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
         tasks.push_linear(fork { listen(app, listener) })
+        tasks.push_linear(fork { meta.watch(app) })
         for t in move tasks { t.join_ok() }
     }
 }

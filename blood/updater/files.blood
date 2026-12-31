@@ -12,12 +12,6 @@ pub fn unique(parent: str, prefix: str, suffix: str) -> str needs { std.sys.Rand
     std.path.join(parent, "$prefix-${std.enc.hex_str(bytes)}$suffix")
 }
 
-priv fn scratch_path() -> str needs { std.sys.Env, std.sys.Fs, std.sys.Random } fails { std.sys.IoError } {
-    let root = temp_root()
-    std.sys.Fs.make_dir_all(root)?
-    unique(root, "fetch", ".tmp")?
-}
-
 priv fn remove_quietly(path: str) needs { std.sys.Fs } {
     std.sys.Fs.remove(path) catch { std.sys.IoError { .. } => {} }
 }
