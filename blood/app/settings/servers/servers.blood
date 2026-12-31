@@ -1,0 +1,521 @@
+/// Settings  Servers: the saved CodeNomad servers.
+namespace cn.app.settings.servers
+
+pub struct Editor {
+    pub original: Option<Profile> = .None
+    pub name: str = ""
+    pub base_url: str = ""
+    pub ssh_host: str = ""
+    pub skip_tls: bool = false
+    /// A change of destination is saved on the second press.
+    pub confirm_change: bool = false
+    pub error: Option<str> = .None
+}
+
+pub struct State {
+    pub servers: Vec<Profile> = []
+    /// The stored list was read: nothing is written before.
+    pub loaded: bool = false
+    /// What the host lets this window do, from its `/api/meta`.
+    pub usable: bool = false
+    pub manageable: bool = false
+    /// Whether a pairing link may be typed here.
+    pub secrets: bool = false
+    pub ssh_aliases: Vec<str> = []
+    pub add_input: str = ""
+    pub add_error: Option<str> = .None
+    pub add_error_server: str = ""
+    /// The address whose certificate was not trusted: only it may be added without verification.
+    pub tls_failed_for: Option<str> = .None
+    pub add_skip_tls: bool = false
+    pub row_error: Option<str> = .None
+    pub busy: bool = false
+    pub editor: Option<Editor> = .None
+    pub confirm_remove: Option<str> = .None
+    /// Numbers reads, so that an older answer replaces nothing.
+    pub read: u64 = 0
+}
+
+/// How a save or removal ended.
+pub enum Done {
+    Saved { profiles: Vec<Profile>, editor: bool }
+    AddFailed { error: ServerError, tls_url: Option<str>, server: str }
+    EditFailed { error: ServerError }
+    Removed { profiles: Vec<Profile>, cleanup: Option<ServerError> }
+    RemoveFailed { error: ServerError }
+}
+
+pub enum Msg {
+    Refresh
+    Loaded { read: u64, profiles: Vec<Profile>, usable: bool, manageable: bool, secrets: bool }
+    ReadFailed { read: u64 }
+    Aliases { hosts: Vec<str> }
+    AddInput { text: str }
+    AddSkipTls
+    Add
+    AddSsh
+    Edit { id: str }
+    EditName { text: str }
+    EditUrl { text: str }
+    EditSsh { text: str }
+    EditSkipTls
+    Save
+    Cancel
+    Remove { id: str }
+    CancelRemove
+    ConfirmRemove
+    Done { done: Done }
+}
+
+pub enum Job {
+    Read { read: u64 }
+    Aliases
+    Add { base_url: str, entry: Option<str>, tls_pin: Option<str>, skip_tls: bool }
+    Save { original: Option<Profile>, draft: Profile, entry: Option<str>, change_target: bool, probe: bool }
+    Remove { profile: Profile }
+}
+
+priv fn refresh(mut s: State, mut fx: cn.app.Fx<Msg, Job>) {
+    s.read += 1
+    fx.run(.Read { read: s.read })
+}
+
+priv fn close_editor(mut s: State, mut fx: cn.app.Fx<Msg, Job>) {
+    if s.editor is .Some(_) {
+        s.editor = .None
+        fx.act(.ClosePopup)
+    }
+}
+
+priv fn open_editor(mut s: State, move editor: Editor, mut fx: cn.app.Fx<Msg, Job>) {
+    s.confirm_remove = .None
+    s.editor = .Some(editor)
+    fx.popup("server", .Dialog)
+    fx.run(.Aliases)
+}
+
+priv fn clear_add_error(mut s: State) {
+    s.add_error = .None
+    s.add_error_server = ""
+    s.tls_failed_for = .None
+    s.add_skip_tls = false
+}
+
+priv fn find(s: State, id: str) -> Option<Profile> {
+    for p in s.servers { if p.id == id { return .Some(p.duplicate()) } }
+    .None
+}
+
+priv fn copy_all(list: [Profile]) -> Vec<Profile> { [p.duplicate() for p in list] }
+
+/// The inline field: an address, or a pairing link.
+priv fn add(mut s: State, mut fx: cn.app.Fx<Msg, Job>) {
+    let value: str = s.add_input.trim()
+    if s.busy || value.is_empty() { return }
+    s.add_error = .None
+    s.add_error_server = ""
+    if carries_credentials(value) {
+        s.add_input = ""
+        s.add_error = .Some(ServerError.Credentials.key())
+        return
+    }
+    let link = classify_link(value)
+    if link is .None {
+        let e: ServerError = if looks_like_pairing_link(value) { .PairingLinkInvalid } else { .Invalid }
+        s.add_error = .Some(e.key())
+        return
+    }
+    let .Some(link) = move link else { return }
+    if link is .Pairing { .. } && !s.secrets {
+        s.add_input = ""
+        s.add_error = .Some(ServerError.SecretEntryForbidden.key())
+        return
+    }
+    if !s.loaded {
+        s.add_error = .Some(ServerError.Save.key())
+        return
+    }
+    s.busy = true
+    match move link {
+        .Address { base_url } => {
+            let skip_tls = s.tls_failed_for == .Some(base_url.clone()) && s.add_skip_tls
+            fx.run(.Add { base_url, entry: .None, tls_pin: .None, skip_tls })
+        }
+        .Pairing { base_url, entry, tls_pin } => {
+            s.add_input = ""
+            fx.run(.Add { base_url, entry: .Some(entry), tls_pin, skip_tls: false })
+        }
+    }
+}
+
+priv fn refuse(mut s: State, e: ServerError) {
+    if s.editor is .Some(_) {
+        let .Some(ed) = std.mem.replace(mut s.editor, .None) else { return }
+        ed.error = .Some(e.key())
+        s.editor = .Some(ed)
+    }
+}
+
+priv fn save(mut s: State, mut fx: cn.app.Fx<Msg, Job>) {
+    if s.busy { return }
+    let .Some(ed) = std.mem.replace(mut s.editor, .None) else { return }
+    let raw_url: str = ed.base_url.trim()
+    let ssh_text: str = ed.ssh_host.trim()
+    let link = classify_link(raw_url)
+    let error: Option<ServerError> = .None
+    if raw_url.is_empty() {
+        error = .Some(.Required)
+    } else if carries_credentials(raw_url) {
+        ed.base_url = ""
+        error = .Some(.Credentials)
+    } else if link is .None {
+        error = .Some(.Invalid)
+    } else if link is .Some(.Pairing { .. }) && !s.secrets {
+        ed.base_url = ""
+        error = .Some(.SecretEntryForbidden)
+    } else if !ssh_text.is_empty() && !valid_ssh_host(ssh_text) {
+        error = .Some(.Invalid)
+    } else if !s.loaded {
+        error = .Some(.Save)
+    }
+    if error.is_some() || link is .None {
+        ed.error = .Some((error ?? .Invalid).key())
+        s.editor = .Some(ed)
+        return
+    }
+    let .Some(link) = move link else { return }
+    let (base_url, entry): (str, Option<str>) = match move link {
+        .Address { base_url } => (base_url, .None)
+        .Pairing { base_url, entry, .. } => (base_url, .Some(entry))
+    }
+    let ssh: Option<str> = if ssh_text.is_empty() { .None } else { .Some(ssh_text) }
+    // The relay replaces the pin only when pairing on the same origin: another route to it keeps it.
+    let tls_pin: Option<str> = .None
+    if ed.original is .Some(o) && classify_link(o.base_url) is .Some(.Address { base_url: old }) && old == base_url {
+        tls_pin = o.tls_pin.clone()
+    }
+    let skip_tls = if entry is .Some(_) || tls_pin is .Some(_) { false } else { ed.skip_tls }
+    let name_text: str = ed.name.trim()
+    let name: str = if ed.original is .Some(o) && o.name.trim() == name_text {
+        o.name.clone()
+    } else if !name_text.is_empty() {
+        name_text
+    } else {
+        link_default_name(base_url)
+    }
+    let changed = false
+    if ed.original is .Some(o) {
+        changed = (o.base_url.trim() != raw_url && o.base_url != base_url) || o.skip_tls_verify != skip_tls || o.tls_pin != tls_pin || o.ssh != ssh
+    }
+    if changed && !ed.confirm_change {
+        ed.confirm_change = true
+        ed.error = .None
+        s.editor = .Some(ed)
+        return
+    }
+    let probe = entry is .None && ssh is .None && (ed.original is .None || changed)
+    if entry is .Some(_) { ed.base_url = "" }
+    ed.confirm_change = false
+    ed.error = .None
+    let original: Option<Profile> = if ed.original is .Some(o) { .Some(o.duplicate()) } else { .None }
+    let id: str = if original is .Some(o) { o.id.clone() } else { "" }
+    let draft = Profile { id, name, base_url, skip_tls_verify: skip_tls, tls_pin, ssh }
+    s.busy = true
+    s.editor = .Some(ed)
+    fx.run(.Save { original, draft, entry, change_target: changed, probe })
+}
+
+priv fn finish(mut s: State, move done: Done, mut fx: cn.app.Fx<Msg, Job>) {
+    s.busy = false
+    match move done {
+        .Saved { profiles, editor } => {
+            if editor {
+                close_editor(mut s, mut fx)
+            } else {
+                s.add_input = ""
+                clear_add_error(mut s)
+            }
+            s.row_error = .None
+            s.servers = profiles
+        }
+        .AddFailed { error, tls_url, server } => {
+            if error.uncertain() || error == .Conflict { refresh(mut s, mut fx) }
+            s.add_error = .Some(error.key())
+            s.add_error_server = server
+            if tls_url is .None { s.add_skip_tls = false }
+            s.tls_failed_for = tls_url
+        }
+        .EditFailed { error } => {
+            if error.uncertain() || error == .Conflict { refresh(mut s, mut fx) }
+            if s.editor is .Some(_) {
+                refuse(mut s, error)
+                let .Some(ed) = std.mem.replace(mut s.editor, .None) else { return }
+                ed.confirm_change = false
+                s.editor = .Some(ed)
+            } else {
+                s.row_error = .Some(error.key())
+            }
+        }
+        .Removed { profiles, cleanup } => {
+            s.confirm_remove = .None
+            s.row_error = .None
+            if cleanup is .Some(e) { s.row_error = .Some(e.key()) }
+            s.servers = profiles
+        }
+        .RemoveFailed { error } => {
+            s.confirm_remove = .None
+            if error.uncertain() || error == .Conflict { refresh(mut s, mut fx) }
+            s.row_error = .Some(error.key())
+        }
+    }
+}
+
+pub fn update(mut s: State, _cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg, Job>) {
+    match move msg {
+        .Refresh => refresh(mut s, mut fx)
+        .Loaded { read, profiles, usable, manageable, secrets } => if read == s.read {
+            s.servers = profiles
+            s.usable = usable
+            s.manageable = manageable
+            s.secrets = secrets
+            s.loaded = true
+        }
+        .ReadFailed { read } => if read == s.read { s.loaded = false }
+        .Aliases { hosts } => s.ssh_aliases = hosts
+        .AddInput { text } => {
+            s.add_input = text
+            clear_add_error(mut s)
+        }
+        .AddSkipTls => s.add_skip_tls = !s.add_skip_tls
+        .Add => add(mut s, mut fx)
+        .AddSsh => if !s.busy && s.loaded { open_editor(mut s, Editor {}, mut fx) }
+        .Edit { id } => if !s.busy && find(s, id) is .Some(p) {
+            let ssh_host: str = if p.ssh is .Some(h) { h.clone() } else { "" }
+            let name = p.name.clone()
+            let base_url = p.base_url.clone()
+            let skip_tls = p.skip_tls_verify
+            open_editor(mut s, Editor { original: .Some(p), name, base_url, ssh_host, skip_tls }, mut fx)
+        }
+        .EditName { text } => if s.editor is .Some(_) {
+            let .Some(ed) = std.mem.replace(mut s.editor, .None) else { return }
+            ed.name = text
+            s.editor = .Some(ed)
+        }
+        .EditUrl { text } => retarget(mut s, move text, false)
+        .EditSsh { text } => retarget(mut s, move text, true)
+        .EditSkipTls => if s.editor is .Some(_) {
+            let .Some(ed) = std.mem.replace(mut s.editor, .None) else { return }
+            ed.skip_tls = !ed.skip_tls
+            ed.confirm_change = false
+            ed.error = .None
+            s.editor = .Some(ed)
+        }
+        .Save => save(mut s, mut fx)
+        .Cancel => {
+            let .Some(ed) = std.mem.replace(mut s.editor, .None) else { return }
+            if ed.confirm_change {
+                ed.confirm_change = false
+                s.editor = .Some(ed)
+            } else {
+                fx.act(.ClosePopup)
+            }
+        }
+        .Remove { id } => if !s.busy { s.confirm_remove = .Some(id) }
+        .CancelRemove => s.confirm_remove = .None
+        .ConfirmRemove => if !s.busy && s.loaded && s.confirm_remove is .Some(id) && find(s, id) is .Some(profile) {
+            s.busy = true
+            s.row_error = .None
+            fx.run(.Remove { profile })
+        }
+        .Done { done } => finish(mut s, move done, mut fx)
+    }
+}
+
+/// A new address or SSH host is a new destination: what was agreed to no longer holds.
+priv fn retarget(mut s: State, move text: str, ssh: bool) {
+    let .Some(ed) = std.mem.replace(mut s.editor, .None) else { return }
+    if ssh { ed.ssh_host = text } else { ed.base_url = text }
+    ed.confirm_change = false
+    ed.error = .None
+    ed.skip_tls = false
+    s.editor = .Some(ed)
+}
+
+pub fn event(mut s: State, _cx: cn.app.Cx, e: cn.app.Event, mut fx: cn.app.Fx<Msg, Job>) {
+    match e {
+        .Online => refresh(mut s, mut fx)
+        .Server { topic, .. } => if topic == "storage.stateChanged" && !s.busy { refresh(mut s, mut fx) }
+        _ => ()
+    }
+}
+
+pub fn draw(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
+    if !s.usable { return }
+    let t: view cn.theme.Theme = cx.theme
+    let idle = s.loaded && !s.busy
+    cn.app.settings.remote.card(mut v, t, "servers") { mut v =>
+        cn.app.settings.remote.title(mut v, t, "title", t.tr("folderSelection.servers.title"))
+        if s.manageable {
+            v.row("add", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                v.col("input", ui.Box.fill()) { mut v =>
+                    cn.app.settings.remote.field(mut v, t, "address", t.tr("folderSelection.browseMenu.addField"), s.add_input, idle) { move text => Msg.AddInput { text } }
+                    v.on_key(.Enter, ui.Mods {}, Msg.Add)
+                }
+                cn.app.settings.remote.button(mut v, t, "submit", t.tr("folderSelection.browseMenu.add"), .Primary, idle && !s.add_input.trim().is_empty(), .Add)
+                cn.app.settings.remote.button(mut v, t, "ssh", t.tr("settings.servers.addSsh"), .Plain, idle, .AddSsh)
+            }
+            if s.add_error is .Some(key) {
+                let text = if s.add_error_server.is_empty() { t.tr(key).to_owned() } else { "${s.add_error_server} · ${t.tr(key)}" }
+                cn.app.settings.remote.problem(mut v, t, "add-error", text)
+            }
+            if s.tls_failed_for is .Some(_) {
+                cn.app.settings.remote.switch(mut v, t, "skip-tls", t.tr("folderSelection.browseMenu.skipTls"), s.add_skip_tls, idle, .AddSkipTls)
+            }
+        }
+        if s.row_error is .Some(key) { cn.app.settings.remote.problem(mut v, t, "row-error", t.tr(key)) }
+        if s.confirm_remove is .Some(id) && find(s, id) is .Some(p) {
+            v.col("confirm", ui.Box { gap: 8.0 }) { mut v =>
+                cn.app.settings.remote.line(mut v, t, "question", t.fill("folderSelection.remoteProject.removeConfirm", [("name", display_name(p, s.servers))]))
+                v.row("actions", ui.Box { gap: 8.0 }) { mut v =>
+                    cn.app.settings.remote.button(mut v, t, "no", t.tr("folderSelection.servers.dialog.cancel"), .Plain, !s.busy, .CancelRemove)
+                    cn.app.settings.remote.button(mut v, t, "yes", t.tr("folderSelection.servers.remove"), .Danger, idle, .ConfirmRemove)
+                }
+            }
+        }
+        if s.servers.is_empty() { cn.app.settings.remote.note(mut v, t, "empty", t.tr("folderSelection.servers.empty.title")) }
+        for p in s.servers {
+            v.row(p.id, ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                v.col("who", ui.Box.fill()) { mut v =>
+                    cn.app.settings.remote.line(mut v, t, "name", display_name(p, s.servers))
+                    cn.app.settings.remote.note(mut v, t, "url", p.base_url)
+                }
+                if s.manageable {
+                    cn.app.settings.remote.button(mut v, t, "edit", t.tr("folderSelection.remoteProject.edit"), .Plain, idle, .Edit { id: p.id.clone() })
+                    cn.app.settings.remote.button(mut v, t, "remove", t.tr("folderSelection.servers.remove"), .Danger, idle, .Remove { id: p.id.clone() })
+                }
+            }
+        }
+    }
+}
+
+pub fn popup(s: State, cx: cn.app.Cx, _name: str, mut v: ui.View<Msg>) {
+    let .Some(ed) = s.editor else { return }
+    let t: view cn.theme.Theme = cx.theme
+    let free = !s.busy
+    v.col("editor", ui.Box { w: .Fixed(420.0), gap: 8.0, pad: ui.Insets.all(16.0) }) { mut v =>
+        cn.app.settings.remote.title(mut v, t, "title", t.tr(if ed.original is .Some(_) { "folderSelection.remoteProject.edit" } else { "folderSelection.browseMenu.add" }))
+        cn.app.settings.remote.line(mut v, t, "url-label", t.tr("settings.servers.dialog.url"))
+        cn.app.settings.remote.field(mut v, t, "url", t.tr("folderSelection.servers.dialog.urlPlaceholder"), ed.base_url, free) { move text => Msg.EditUrl { text } }
+        cn.app.settings.remote.note(mut v, t, "url-hint", t.tr("folderSelection.servers.dialog.urlHint"))
+        cn.app.settings.remote.line(mut v, t, "name-label", t.tr("settings.servers.dialog.name"))
+        cn.app.settings.remote.field(mut v, t, "name", t.tr("folderSelection.servers.dialog.namePlaceholder"), ed.name, free) { move text => Msg.EditName { text } }
+        cn.app.settings.remote.line(mut v, t, "ssh-label", t.tr("folderSelection.servers.dialog.sshHost"))
+        cn.app.settings.remote.field(mut v, t, "ssh", t.tr("folderSelection.servers.dialog.sshHost"), ed.ssh_host, free) { move text => Msg.EditSsh { text } }
+        cn.app.settings.remote.note(mut v, t, "ssh-hint", t.tr("folderSelection.servers.dialog.sshHint"))
+        for i in 0..std.num.min<u64>(s.ssh_aliases.len(), 8) {
+            cn.app.settings.remote.button(mut v, t, s.ssh_aliases[i], s.ssh_aliases[i], .Plain, free, .EditSsh { text: s.ssh_aliases[i].clone() })
+        }
+        let pinned = if ed.original is .Some(o) { o.tls_pin.is_some() } else { false }
+        cn.app.settings.remote.switch(mut v, t, "skip-tls", t.tr("folderSelection.browseMenu.skipTls"), ed.skip_tls, free && !pinned, .EditSkipTls)
+        cn.app.settings.remote.note(mut v, t, "tls-hint", t.tr("settings.servers.dialog.skipTls"))
+        if ed.confirm_change { cn.app.settings.remote.problem(mut v, t, "confirm", t.tr("remoteRestore.confirmChange")) }
+        if ed.error is .Some(key) { cn.app.settings.remote.problem(mut v, t, "error", t.tr(key)) }
+        v.row("actions", ui.Box { gap: 8.0, justify: .End }) { mut v =>
+            cn.app.settings.remote.button(mut v, t, "cancel", t.tr("folderSelection.servers.dialog.cancel"), .Plain, free, .Cancel)
+            cn.app.settings.remote.button(mut v, t, "save", t.tr("folderSelection.servers.dialog.save"), .Primary, free, .Save)
+        }
+    }
+}
+
+pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api, std.sys.Clock, std.sys.Random } {
+    match move job {
+        .Read { read } => {
+            try {
+                let meta = cn.client.ask_json(b, cn.client.get("api/meta"))?
+                let local = cn.client.bool_at(meta, "localRequest") == .Some(true)
+                let usable = cn.client.bool_at(meta, "serversUsable") ?? local
+                let manageable = cn.client.bool_at(meta, "serversManageable") ?? local
+                let secrets = cn.client.bool_at(meta, "secretEntryAllowed") ?? local
+                let state = read_state(b)?
+                tell(.Loaded { read, profiles: parse_profiles(state), usable, manageable: usable && manageable, secrets: usable && secrets })
+            } catch { _ => tell(.ReadFailed { read }) }
+        }
+        .Aliases => tell(.Aliases { hosts: ssh_hosts(b) })
+        .Add { base_url, entry, tls_pin, skip_tls } => tell(.Done { done: run_add(b, move base_url, move entry, move tls_pin, skip_tls) })
+        .Save { original, draft, entry, change_target, probe } => tell(.Done { done: run_save(b, move original, move draft, move entry, change_target, probe) })
+        .Remove { profile } => tell(.Done { done: run_remove(b, profile) })
+    }
+}
+
+priv fn new_id() -> str needs { std.sys.Random } fails { ServerError } {
+    let hex = cn.client.random_hex(16) catch { _ => fail .Save }
+    "srv-$hex"
+}
+
+priv fn now_iso() -> str needs { std.sys.Clock } {
+    std.time.format_rfc3339(std.sys.Clock.wall())
+}
+
+priv fn run_add(b: cn.client.Backend, move base_url: str, move entry: Option<str>, move tls_pin: Option<str>, skip_tls: bool) -> Done needs { cn.client.Api, std.sys.Clock, std.sys.Random } {
+    let paired = entry is .Some(_)
+    let server = if paired { link_default_name(base_url) } else { "" }
+    let normalized = base_url.clone()
+    if !paired {
+        let probed = try probe(b, base_url, skip_tls, tls_pin)
+        match move probed {
+            .Ok(u) => normalized = u
+            .Err(e) => return .AddFailed { error: e, tls_url: if e == .TlsError { .Some(base_url.clone()) } else { .None }, server }
+        }
+    }
+    try {
+        let draft = Profile { id: new_id()?, name: link_default_name(base_url), base_url: normalized.clone(), skip_tls_verify: skip_tls, tls_pin }
+        let state = save_profile(b, .None, draft, entry, false)?
+        .Saved { profiles: parse_profiles(state), editor: false }
+    } catch {
+        e => .AddFailed { error: e, tls_url: .None, server: if paired { link_default_name(normalized) } else { "" } }
+    }
+}
+
+priv fn run_save(b: cn.client.Backend, move original: Option<Profile>, move draft: Profile, move entry: Option<str>, change_target: bool, with_probe: bool) -> Done needs { cn.client.Api, std.sys.Clock, std.sys.Random } {
+    try {
+        if with_probe { draft.base_url = probe(b, draft.base_url, draft.skip_tls_verify, draft.tls_pin)? }
+        if draft.id.is_empty() { draft.id = new_id()? }
+        let state = save_profile(b, move original, move draft, move entry, change_target)?
+        .Saved { profiles: parse_profiles(state), editor: true }
+    } catch { e => .EditFailed { error: e } }
+}
+
+/// Through the pairing exchange when there is a link, else as an edit of the stored list.
+priv fn save_profile(b: cn.client.Backend, move original: Option<Profile>, move draft: Profile, move entry: Option<str>, change_target: bool) -> std.json.Value needs { cn.client.Api, std.sys.Clock } fails { ServerError } {
+    if entry is .Some(link) {
+        save_paired(b, original, draft, link)?
+        return read_state(b)?
+    }
+    let now = now_iso()
+    mutate(b) { mut all =>
+        if original is .Some(o) {
+            let .Some(i) = all.find_index({ x => x.id == o.id }) else { return .Some(.Conflict) }
+            if (try apply_edit(mut all[i], o, draft, change_target)) is .Err(e) { return .Some(e) }
+            stamp(mut all[i], now)
+        } else {
+            let p = draft.duplicate()
+            stamp(mut p, now)
+            if (try append(mut all, move p)) is .Err(e) { return .Some(e) }
+        }
+        .None
+    }?
+}
+
+priv fn run_remove(b: cn.client.Backend, profile: Profile) -> Done needs { cn.client.Api } {
+    try {
+        let state = mutate(b) { mut all =>
+            if all.find_index({ x => x.id == profile.id }) is .Some(i) && !same_destination(all[i], profile) { return .Some(.Conflict) }
+            all.retain { x => x.id != profile.id }
+            .None
+        }?
+        // The list is saved first: credentials are only dropped for a profile that is gone.
+        let cleanup: Option<ServerError> = .None
+        try { forget(b, profile.id)? } catch { e => cleanup = .Some(e) }
+        .Removed { profiles: parse_profiles(state), cleanup }
+    } catch { e => .RemoveFailed { error: e } }
+}

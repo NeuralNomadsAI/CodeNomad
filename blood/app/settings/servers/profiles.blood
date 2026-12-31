@@ -1,0 +1,352 @@
+/// Saved CodeNomad server profiles (`remoteServers` of the state document) and the links that name them.
+namespace cn.app.settings.servers
+
+pub struct Profile {
+    pub id: str
+    pub name: str = ""
+    pub base_url: str
+    pub skip_tls_verify: bool = false
+    /// SHA-256 of the pinned leaf certificate, lowercase hex.
+    pub tls_pin: Option<str> = .None
+    pub ssh: Option<str> = .None
+    /// The stored object: its other members are written back.
+    pub raw: std.json.Value = .Null
+}
+
+/// Why saving or opening a server failed; `key` is what the page shows.
+@derive(Copy, Eq, Show)
+pub enum ServerError {
+    Required, Credentials, Invalid, SecretEntryForbidden, TlsError, PinMismatch, Auth, PairingExpired,
+    PairingLinkInvalid, PairingRateLimited, PairingUnavailable, PairingFull, InUse, Save, Conflict,
+    Unreachable, SshUnavailable, SshHostKey, SshAuth, Identity,
+}
+
+pub fn ServerError.key(e: ServerError) -> str {
+    match e {
+        .Required => "settings.servers.dialog.errorRequired"
+        .Credentials => "folderSelection.browseMenu.errorCredentials"
+        .Invalid => "folderSelection.browseMenu.errorInvalid"
+        .SecretEntryForbidden => "remoteBrowse.secretEntryForbidden"
+        .TlsError => "remoteBrowse.tlsError"
+        .PinMismatch => "remoteBrowse.tlsPinMismatch"
+        .Auth => "authRecovery.credentials"
+        .PairingExpired => "remoteBrowse.pairingExpired"
+        .PairingLinkInvalid => "remoteBrowse.pairingLinkInvalid"
+        .PairingRateLimited => "remoteBrowse.pairingRateLimited"
+        .PairingUnavailable => "remoteBrowse.pairingUnavailable"
+        .PairingFull => "remoteControl.approval.full"
+        .InUse => "remoteRestore.inUse"
+        .Save => "settings.preferenceSaveFailed"
+        .Conflict => "settings.servers.saveConflict"
+        .Unreachable => "remoteBrowse.unreachable"
+        .SshUnavailable => "rune.servers.sshUnavailable"
+        .SshHostKey => "rune.servers.sshHostKey"
+        .SshAuth => "rune.servers.sshAuth"
+        .Identity => "rune.servers.identityChanged"
+    }
+}
+
+/// The server's error code.
+pub fn ServerError.from_code(code: str) -> ServerError {
+    match code {
+        "save" => .Save
+        "secret_entry_forbidden" => .SecretEntryForbidden
+        "required" => .Required
+        "credentials" => .Credentials
+        "invalid" => .Invalid
+        "tls_error" => .TlsError
+        "tls_pin_mismatch" => .PinMismatch
+        "auth" | "needs_credentials" => .Auth
+        "pairing_expired" => .PairingExpired
+        "pairing_link_invalid" => .PairingLinkInvalid
+        "pairing_rate_limited" => .PairingRateLimited
+        "pairing_unavailable" => .PairingUnavailable
+        "approval_full" | "invitation_full" => .PairingFull
+        "in_use" => .InUse
+        "ssh_unavailable" => .SshUnavailable
+        "ssh_host_key" => .SshHostKey
+        "ssh_auth" => .SshAuth
+        "unknown_server" => .Identity
+        _ => .Unreachable
+    }
+}
+
+/// Whether a write that failed this way may have been applied.
+pub fn ServerError.uncertain(e: ServerError) -> bool { e == .Save || e == .Unreachable }
+
+pub fn is_pin(value: str) -> bool {
+    if value.len() != 64 { return false }
+    for i in 0..value.len() {
+        let c = value.byte(i)
+        if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) { return false }
+    }
+    true
+}
+
+/// A stored profile, or nothing when a member has another shape.
+priv fn parse_profile(v: std.json.Value) -> Option<Profile> {
+    if !v.is_object() { return .None }
+    let id = (cn.client.str_at(v, "id") ?? "").to_owned()
+    let base_url = (cn.client.str_at(v, "baseUrl") ?? "").to_owned()
+    if id.trim().is_empty() || base_url.trim().is_empty() { return .None }
+    let name = ""
+    if v.get_view("name") is .Some(x) { let .Some(s) = x.as_str() else { return .None }; name = s }
+    let skip_tls_verify = false
+    if v.get_view("skipTlsVerify") is .Some(x) { let .Some(b) = x.as_bool() else { return .None }; skip_tls_verify = b }
+    let tls_pin: Option<str> = .None
+    if v.get_view("tlsPin") is .Some(x) && !x.is_null() {
+        let .Some(pin) = x.as_str() else { return .None }
+        if !is_pin(pin) { return .None }
+        tls_pin = .Some(pin)
+    }
+    let ssh: Option<str> = .None
+    if v.get_view("ssh") is .Some(x) && !x.is_null() {
+        let .Some(host) = cn.client.str_at(x, "host") else { return .None }
+        ssh = .Some(host.to_owned())
+    }
+    .Some(Profile { id, name, base_url, skip_tls_verify, tls_pin, ssh, raw: v.clone() })
+}
+
+pub fn parse_profiles(state: std.json.Value) -> Vec<Profile> {
+    let out: Vec<Profile> = []
+    let .Some(list) = state.get_view("remoteServers") else { return out }
+    if !list.is_array() { return out }
+    for i in 0..list.len() {
+        if list.at_view(i) is .Some(item) && parse_profile(item) is .Some(p) { out.push(p) }
+    }
+    out
+}
+
+pub fn Profile.json(p: Profile) -> std.json.Value {
+    let out = if p.raw.is_object() { p.raw.clone() } else { cn.client.value.object() }
+    cn.client.value.set(mut out, "id", .Str(p.id.clone()))
+    if p.name.is_empty() {
+        let _ = cn.client.value.take(mut out, "name")
+    } else {
+        cn.client.value.set(mut out, "name", .Str(p.name.clone()))
+    }
+    cn.client.value.set(mut out, "baseUrl", .Str(p.base_url.clone()))
+    cn.client.value.set(mut out, "skipTlsVerify", .Bool(p.skip_tls_verify))
+    if p.tls_pin is .Some(pin) {
+        cn.client.value.set(mut out, "tlsPin", .Str(pin.clone()))
+    } else {
+        let _ = cn.client.value.take(mut out, "tlsPin")
+    }
+    if p.ssh is .Some(host) {
+        cn.client.value.set(mut out, "ssh", cn.client.value.with(cn.client.value.object(), "host", .Str(host.clone())))
+    } else {
+        let _ = cn.client.value.take(mut out, "ssh")
+    }
+    out
+}
+
+pub fn Profile.duplicate(p: Profile) -> Profile {
+    Profile { id: p.id.clone(), name: p.name.clone(), base_url: p.base_url.clone(), skip_tls_verify: p.skip_tls_verify, tls_pin: p.tls_pin.clone(), ssh: p.ssh.clone(), raw: p.raw.clone() }
+}
+
+/// Same identity and same way to reach it; the name may differ.
+pub fn same_destination(a: Profile, b: Profile) -> bool {
+    a.id == b.id && a.base_url == b.base_url && a.skip_tls_verify == b.skip_tls_verify && a.tls_pin == b.tls_pin && a.ssh == b.ssh
+}
+
+pub fn id_ok(id: str) -> bool {
+    if id.is_empty() || id.len() > 64 { return false }
+    for i in 0..id.len() {
+        let c = id.byte(i)
+        if !(std.text.is_ascii_alnum(c) || c == '-' || c == '_') { return false }
+    }
+    true
+}
+
+/// `scheme://user@host`: a secret typed where an address goes.
+pub fn carries_credentials(value: str) -> bool {
+    let text = value.trim()
+    let .Ok(at) = try text.find("://") else { return false }
+    if at == 0 || !std.text.is_ascii_alpha(text.byte(0)) { return false }
+    for i in 0..at {
+        let c = text.byte(i)
+        if !(std.text.is_ascii_alnum(c) || c == '+' || c == '-' || c == '.') { return false }
+    }
+    let rest: view str = text[at + 3..]
+    for i in 0..rest.len() {
+        match rest.byte(i) {
+            '/' | '?' | '#' => return false
+            '@' => return true
+            _ => ()
+        }
+    }
+    false
+}
+
+/// What the address field holds.
+pub enum Link {
+    Pairing { base_url: str, entry: str, tls_pin: Option<str> }
+    Address { base_url: str }
+}
+
+pub const PIN_SEPARATOR: str = "&tlsPin="
+
+/// The bare code and optional pin of a `/remote-pair` fragment. A malformed pin is no link at all.
+pub fn pairing_fragment(fragment: str) -> Option<(str, Option<str>)> {
+    let .Ok(at) = try fragment.find(PIN_SEPARATOR) else { return .Some((fragment.clone(), .None)) }
+    let code: str = fragment[0..at].clone()
+    let pin: str = fragment[at + PIN_SEPARATOR.len()..].clone()
+    if code.contains("&") || code.contains("=") || !is_pin(pin) { return .None }
+    .Some((code, .Some(pin)))
+}
+
+priv fn pairing_code_ok(code: str) -> bool {
+    if code.is_empty() || code.len() > 256 || code.contains("&") { return false }
+    for c in code.chars() {
+        let n: u32 = c
+        if n <= 32 || n == 127 { return false }
+    }
+    true
+}
+
+/// The `https://<origin>/remote-pair#<code>` form, with its optional pin.
+pub fn parse_pairing_link(raw: str) -> Option<(str, str, Option<str>)> {
+    let text = raw.trim()
+    if carries_credentials(text) { return .None }
+    let .Ok(u) = try std.url.parse(text) else { return .None }
+    if u.scheme != "https" || u.path != "/remote-pair" || u.host.is_empty() || !u.userinfo.is_empty() { return .None }
+    let .Ok(at) = try text.find("#") else { return .None }
+    let .Some((code, pin)) = pairing_fragment(text[at + 1..].trim()) else { return .None }
+    if !pairing_code_ok(code) { return .None }
+    .Some((u.origin(), code, pin))
+}
+
+/// Whether the text aims at a pairing page at all, valid or not.
+pub fn looks_like_pairing_link(raw: str) -> bool {
+    let .Ok(u) = try std.url.parse(raw.trim()) else { return false }
+    (u.scheme == "http" || u.scheme == "https") && u.path == "/remote-pair"
+}
+
+priv fn query_code(u: std.url.Url) -> Option<str> {
+    if u.fragment is .Some(f) && !f.is_empty() {
+        for pair in f.split("&") {
+            if pair.starts_with("code=") && pair.len() > 5 { return .Some(pair[5..].clone()) }
+        }
+        if !f.contains("=") && !f.contains("&") { return .Some(f.clone()) }
+    }
+    if u.query is .Some(q) {
+        let code = std.url.query_param(q, "code") ?? ""
+        if !code.is_empty() { return .Some(code) }
+    }
+    .None
+}
+
+pub fn classify_link(input: str) -> Option<Link> {
+    let text = input.trim()
+    if carries_credentials(text) { return .None }
+    let .Ok(u) = try std.url.parse(text) else { return .None }
+    if !(u.scheme == "http" || u.scheme == "https") || !u.userinfo.is_empty() || u.host.is_empty() { return .None }
+    let base_url = u.origin()
+    if u.path == "/remote-pair" && u.fragment is .Some(f) && f.contains(PIN_SEPARATOR) {
+        let .Some((_, code, pin)) = parse_pairing_link(text) else { return .None }
+        let .Some(p) = pin else { return .None }
+        return .Some(.Pairing { base_url: base_url.clone(), entry: "$base_url/remote-pair#$code$PIN_SEPARATOR$p", tls_pin: .Some(p.clone()) })
+    }
+    if u.path == "/remote-pair" && query_code(u) is .Some(code) {
+        return .Some(.Pairing { base_url: base_url.clone(), entry: "$base_url/remote-pair#$code", tls_pin: .None })
+    }
+    if u.fragment is .Some(_) || u.path == "/remote-pair" { return .None }
+    .Some(.Address { base_url })
+}
+
+/// The relay's destination grammar (`server-rs/src/previews/ssh.rs`): `[user@]host`, or `ssh://[user@]host[:port]`.
+pub fn valid_ssh_host(host: str) -> bool {
+    if host.len() > 255 { return false }
+    let uri = host.starts_with("ssh://")
+    let rest: str = if uri { host[6..].clone() } else { host.clone() }
+    if (try rest.find("@")) is .Ok(at) {
+        if !ssh_token(rest[0..at], "_.-+") { return false }
+        rest = rest[at + 1..].clone()
+    }
+    if uri && !rest.ends_with("]") && (try rest.rfind(":")) is .Ok(colon) {
+        let parsed: Option<u64> = try std.num.parse_u64(rest[colon + 1..])
+        let .Some(port) = parsed else { return false }
+        if port == 0 || port > 65535 { return false }
+        rest = rest[0..colon].clone()
+    }
+    if rest.starts_with("[") && rest.ends_with("]") { return is_ipv6(rest[1..rest.len() - 1]) }
+    ssh_token(rest, "_.-") || (!uri && is_ipv6(rest))
+}
+
+priv fn ssh_token(value: str, extra: str) -> bool {
+    if value.is_empty() || value.starts_with("-") { return false }
+    for i in 0..value.len() {
+        let c = value.byte(i)
+        if !std.text.is_ascii_alnum(c) && !extra.contains(value[i..i + 1]) { return false }
+    }
+    true
+}
+
+/// The URL parser accepts exactly the IPv6 literals.
+priv fn is_ipv6(value: str) -> bool {
+    value.contains(":") && !value.contains("]") && !value.contains("/") && (try std.url.parse("http://[$value]/")) is .Ok(_)
+}
+
+/// `host[:port]`, or the text itself.
+pub fn link_default_name(base_url: str) -> str {
+    let .Ok(u) = try std.url.parse(base_url) else { return base_url.clone() }
+    if u.host.is_empty() { return base_url.clone() }
+    if u.port is .Some(p) { "${u.host}:$p" } else { u.host.clone() }
+}
+
+priv fn hostname(base_url: str) -> str {
+    let .Ok(u) = try std.url.parse(base_url) else { return "" }
+    u.host.clone()
+}
+
+priv fn trimmed_slashes(s: str) -> str {
+    let out = s.clone()
+    while out.ends_with("/") { out = out[0..out.len() - 1].clone() }
+    out
+}
+
+/// A name that only repeats the address shows as the host, with its port when another server has the same one.
+pub fn display_name(p: Profile, all: [Profile]) -> str {
+    let name = p.name.trim()
+    let parsed = try std.url.parse(p.base_url)
+    if parsed is .Ok(u) && !u.host.is_empty() {
+        let host_port = if u.port is .Some(port) { "${u.host}:$port" } else { u.host.clone() }
+        let t = trimmed_slashes(name)
+        if name.is_empty() || t == host_port || t == u.origin() || t == trimmed_slashes(u.href()) || t == trimmed_slashes(p.base_url.trim()) {
+            for o in all {
+                if o.id != p.id && o.base_url != p.base_url && hostname(o.base_url) == u.host { return host_port }
+            }
+            return u.host.clone()
+        }
+    }
+    if name.is_empty() { p.base_url.clone() } else { name }
+}
+
+// ---------------------------------------------------------------- edits of the stored list
+
+/// Keeps `createdAt`, sets `updatedAt`.
+pub fn stamp(mut p: Profile, now_iso: str) {
+    if !(p.raw.get_view("createdAt") is .Some(x) && x.is_str()) {
+        cn.client.value.set(mut p.raw, "createdAt", .Str(now_iso.clone()))
+    }
+    cn.client.value.set(mut p.raw, "updatedAt", .Str(now_iso.clone()))
+}
+
+/// Adds a new profile without replacing an existing identity.
+pub fn append(mut all: Vec<Profile>, move p: Profile) fails { ServerError } {
+    if all.find_index({ x => x.id == p.id }) is .Some(_) { fail .Conflict }
+    all.push(p)
+}
+
+/// Applies the editor's draft to the stored profile. A change of address, SSH or TLS policy is only
+/// made on the destination the editor showed.
+pub fn apply_edit(mut current: Profile, original: Profile, draft: Profile, change_target: bool) fails { ServerError } {
+    if change_target {
+        if !same_destination(original, current) { fail .Conflict }
+        current.base_url = draft.base_url.clone()
+        current.skip_tls_verify = draft.skip_tls_verify
+        current.tls_pin = draft.tls_pin.clone()
+        current.ssh = draft.ssh.clone()
+    }
+    if draft.name != original.name { current.name = draft.name.clone() }
+}

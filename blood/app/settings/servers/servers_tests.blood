@@ -1,0 +1,182 @@
+namespace cn.app.settings.servers
+
+priv fn cx() -> cn.app.Cx { cn.app.Cx { theme: cn.theme.Theme.built_in("", true, false, false, .En) } }
+
+priv fn say(mut s: State, move msg: Msg) -> Vec<Job> {
+    let fx = cn.app.Fx.new<Msg, Job>()
+    update(mut s, cx(), move msg, mut fx)
+    let cn.app.Fx { jobs, .. } = move fx
+    jobs
+}
+
+priv fn loaded(move servers: Vec<Profile>) -> State { State { servers, loaded: true, usable: true, manageable: true, secrets: true } }
+
+priv const PIN_A: str = "abababababababababababababababababababababababababababababababab"
+
+priv fn kind(text: str) -> str {
+    match classify_link(text) {
+        .Some(.Address { base_url }) => "address $base_url"
+        .Some(.Pairing { entry, .. }) => "pairing $entry"
+        .None => "none"
+    }
+}
+
+test "a link is an address, a pairing link or nothing; secrets in the address are refused" {
+    let table = [
+        ("https://remote.example.com:9899/", "address https://remote.example.com:9899"),
+        ("https://remote.example.com/remote-pair#code=abc123", "pairing https://remote.example.com/remote-pair#abc123"),
+        ("https://remote.example.com/remote-pair?code=xyz789", "pairing https://remote.example.com/remote-pair#xyz789"),
+        ("https://remote.example.com/remote-pair", "none"),
+        ("https://remote.example.com/#frag", "none"),
+        ("https://user@remote.example.com", "none"),
+        ("ftp://remote.example.com", "none"),
+    ]
+    for row in table { assert kind(row.0) == row.1 }
+    assert carries_credentials("https://user:pass@example.com") && !carries_credentials("https://example.com/@path")
+    let pinned = "https://100.64.1.2:9898/remote-pair#one-use&tlsPin=$PIN_A"
+    assert kind(pinned) == "pairing $pinned"
+    assert kind("https://a.example/remote-pair#one-use&tlsPin=zz") == "none"
+}
+
+test "SSH destinations follow the relay's grammar" {
+    let good = ["dev.example.com", "user@10.0.0.1", "ssh://me@box:2222", "ssh://[::1]:22", "fe80::1"]
+    let bad = ["", "-bad-flag", "host with spaces", "ssh://box:0", "ssh://box:port", "a@-b", "[zz]"]
+    for h in good { assert valid_ssh_host(h) }
+    for h in bad { assert !valid_ssh_host(h) }
+}
+
+test "a stored name that repeats the address shows as the host, with the port when two share it" {
+    let a = Profile { id: "a", base_url: "https://mybox.local:9899", name: "mybox.local:9899" }
+    let b = Profile { id: "b", base_url: "https://mybox.local:9900" }
+    assert display_name(a, [a.duplicate()]) == "mybox.local"
+    assert display_name(a, [a.duplicate(), b.duplicate()]) == "mybox.local:9899"
+}
+
+test "stored profiles keep unknown members and drop malformed ones; a pin never carries its code" {
+    let v = std.json.Value.parse("{\"remoteServers\":[{\"id\":\"srv-1\",\"baseUrl\":\"https://a\",\"createdAt\":\"x\",\"skipTlsVerify\":true},{\"id\":\"\",\"baseUrl\":\"https://b\"},{\"id\":\"p\",\"baseUrl\":\"https://c\",\"tlsPin\":\"invalid\"},{\"id\":\"s\",\"baseUrl\":\"http://d\",\"ssh\":{\"host\":\"studio\"}}]}")?
+    let all = parse_profiles(v)
+    assert all.len() == 2
+    assert all[0].skip_tls_verify && all[1].ssh == .Some("studio")
+    assert cn.client.str_at(all[0].json(), "createdAt") == .Some("x")
+}
+
+test "the inline field refuses what it cannot save and only skips TLS for the address that failed" {
+    let s = loaded([])
+    let table = [
+        ("https://u:p@a.example", "folderSelection.browseMenu.errorCredentials", ""),
+        ("https://a.example/remote-pair", "remoteBrowse.pairingLinkInvalid", "https://a.example/remote-pair"),
+        ("nope", "folderSelection.browseMenu.errorInvalid", "nope"),
+    ]
+    for row in table {
+        let _ = say(mut s, .AddInput { text: row.0.clone() })
+        assert say(mut s, .Add).is_empty()
+        assert s.add_error == .Some(row.1.clone()) && s.add_input == row.2
+    }
+    let _ = say(mut s, .Done { done: .AddFailed { error: .TlsError, tls_url: .Some("https://a.example"), server: "" } })
+    let _ = say(mut s, .AddSkipTls)
+    let jobs = say(mut s, .Add)
+    assert jobs.len() == 0
+    let _ = say(mut s, .AddInput { text: "https://a.example" })
+    assert s.tls_failed_for == .None && !s.add_skip_tls
+    let jobs = say(mut s, .Add)
+    assert jobs[0] is .Add { skip_tls: false, .. }
+}
+
+test "a pairing link is cleared from the field, and needs a window allowed to type secrets" {
+    let s = loaded([])
+    s.secrets = false
+    let _ = say(mut s, .AddInput { text: "https://a.example/remote-pair#abc" })
+    assert say(mut s, .Add).is_empty()
+    assert s.add_input.is_empty() && s.add_error == .Some("remoteBrowse.secretEntryForbidden")
+}
+
+test "a change of destination is saved on the second press; a rename is not one" {
+    let s = loaded([Profile { id: "one", base_url: "https://old.example", name: "Docs", tls_pin: .Some(PIN_A) }])
+    let _ = say(mut s, .Edit { id: "one" })
+    let _ = say(mut s, .EditUrl { text: "https://new.example/remote-pair#xyz&tlsPin=$PIN_A" })
+    assert say(mut s, .Save).is_empty()
+    assert s.editor is .Some(ed) && ed.confirm_change
+    let jobs = say(mut s, .Save)
+    assert jobs[0] is .Save { draft, entry: .Some(_), change_target: true, probe: false, .. } && draft.base_url == "https://new.example" && !draft.skip_tls_verify
+    assert s.editor is .Some(ed2) && ed2.base_url.is_empty()
+
+    s.busy = false
+    let _ = say(mut s, .Edit { id: "one" })
+    let _ = say(mut s, .EditName { text: "Studio" })
+    let jobs = say(mut s, .Save)
+    assert jobs[0] is .Save { draft, change_target: false, probe: false, .. } && draft.tls_pin == .Some(PIN_A)
+}
+
+test "a new SSH host is confirmed first and keeps the pin of the same origin" {
+    let s = loaded([Profile { id: "one", base_url: "https://docs.example:8000", tls_pin: .Some(PIN_A) }])
+    let _ = say(mut s, .Edit { id: "one" })
+    let _ = say(mut s, .EditSsh { text: "ssh://box:99999" })
+    assert say(mut s, .Save).is_empty()
+    assert s.editor is .Some(ed) && ed.error == .Some("folderSelection.browseMenu.errorInvalid")
+    let _ = say(mut s, .EditSsh { text: "forward" })
+    assert say(mut s, .Save).is_empty()
+    let jobs = say(mut s, .Save)
+    assert jobs[0] is .Save { draft, change_target: true, probe: false, .. } && draft.tls_pin == .Some(PIN_A) && draft.ssh == .Some("forward")
+}
+
+priv fn replying(current: str, patch_status: u16) -> http.ClientStubConfig {
+    let headers = http.ClientHeaders.new()
+    let added = try headers.set("x-codenomad-server-profiles-revision", "abab")
+    assert added.is_ok()
+    http.ClientStubConfig.empty()
+        .with_route(http.StubRoute.ok(.Get, .Exact("/api/storage/state/ui"), 200, move headers, std.bytes.of_str(current)))
+        .with_route(http.StubRoute.text(.Patch, .Exact("/api/storage/state/ui"), patch_status, current))
+        .with_route(http.StubRoute.text(.Post, .Exact("/api/remote-servers/one/forget"), 204, ""))
+}
+
+priv const STORED: str = "{\"remoteServers\":[{\"id\":\"other\",\"baseUrl\":\"https://o\"},{\"id\":\"one\",\"baseUrl\":\"https://moved.example\",\"name\":\"Docs\"}]}"
+
+priv fn answers(move job: Job) -> Vec<Msg> needs { cn.client.Api, std.sys.Clock, std.sys.Random } fails { cn.client.Error } {
+    let got: Vec<Msg> = []
+    let b = cn.client.Api.open("http://127.0.0.1:4000")?
+    work(move job, b) { move m => got.push(m) }
+    got
+}
+
+/// Each request as `METHOD url revision body`.
+priv fn sent() -> Vec<str> needs { http.ClientStubCtrl } {
+    let out: Vec<str> = []
+    for r in http.ClientStubCtrl.requests() {
+        let revision = r.headers.get("x-codenomad-server-profiles-revision") ?? ""
+        let body = if r.body is .Json(text) { text.clone() } else { "" }
+        out.push("${r.method} ${r.url} $revision $body")
+    }
+    out
+}
+
+test "a rename writes on the stored destination with the revision it read" {
+    let original = Profile { id: "one", base_url: "https://old.example", name: "Docs" }
+    let draft = Profile { id: "one", base_url: "https://old.example", name: "Studio" }
+    provide { http.Client.Stub(replying(STORED, 200)), std.sys.Clock.Fixed, std.sys.Random.Live, cn.client.Api.Live } {
+        let _ = answers(.Save { original: .Some(original), draft, entry: .None, change_target: false, probe: false })?
+        let log = sent()
+        assert log[1].contains("Method.Patch http://127.0.0.1:4000/api/storage/state/ui abab")
+        assert log[1].contains("\"baseUrl\":\"https://moved.example\"") && log[1].contains("\"name\":\"Studio\"")
+        assert log[1].contains("\"id\":\"other\"")
+    }
+}
+
+test "removing keeps credentials when the list is not saved" {
+    provide { http.Client.Stub(replying(STORED, 409)), std.sys.Clock.Fixed, std.sys.Random.Live, cn.client.Api.Live } {
+        let got = answers(.Remove { profile: Profile { id: "one", base_url: "https://moved.example" } })?
+        assert got[0] is .Done { done: .RemoveFailed { error: .Conflict } }
+        assert sent().len() == 2
+    }
+}
+
+test "removing forgets credentials once the list is saved, and only for the destination shown" {
+    provide { http.Client.Stub(replying(STORED, 200)), std.sys.Clock.Fixed, std.sys.Random.Live, cn.client.Api.Live } {
+        let got = answers(.Remove { profile: Profile { id: "one", base_url: "https://old.example" } })?
+        assert got[0] is .Done { done: .RemoveFailed { error: .Conflict } }
+        assert sent().len() == 1
+        let got = answers(.Remove { profile: Profile { id: "one", base_url: "https://moved.example" } })?
+        assert got[0] is .Done { done: .Removed { cleanup: .None, .. } }
+        let log = sent()
+        assert log.len() == 4 && log[3].contains("Method.Post http://127.0.0.1:4000/api/remote-servers/one/forget")
+    }
+}

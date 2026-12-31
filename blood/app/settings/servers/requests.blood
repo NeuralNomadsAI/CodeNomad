@@ -1,0 +1,141 @@
+/// The calls of the Servers page: probe, the stored list, pairing and forgetting.
+namespace cn.app.settings.servers
+
+const REVISION: str = "x-codenomad-server-profiles-revision"
+const CONNECT_TIMEOUT_MS: u64 = 46_000
+
+/// The local host accepts these from its own origin only.
+priv fn local(b: cn.client.Backend, move r: cn.client.Request) -> cn.client.Request {
+    if cn.client.loopback_origin(b.base) is .Some(origin) && b.base.starts_with("http://127.0.0.1") {
+        return r.header("Origin", origin)
+    }
+    r
+}
+
+priv fn send(b: cn.client.Backend, r: cn.client.Request) -> cn.client.Reply needs { cn.client.Api } fails { ServerError } {
+    cn.client.Api.send(b, r) catch { _ => fail .Unreachable }
+}
+
+/// The code under `errorCode` or `error` of a refusal.
+priv fn code_of(v: std.json.Value) -> Option<str> {
+    if cn.client.str_at(v, "errorCode") is .Some(c) { return .Some(c.to_owned()) }
+    if cn.client.str_at(v, "error") is .Some(c) { return .Some(c.to_owned()) }
+    .None
+}
+
+priv fn refusal(r: cn.client.Reply, otherwise: str) -> ServerError {
+    let code = if (try r.json()) is .Ok(v) { code_of(v) ?? otherwise.clone() } else { otherwise.clone() }
+    ServerError.from_code(code)
+}
+
+/// Asks the host to reach the address; answers with the normalized one.
+pub fn probe(b: cn.client.Backend, base_url: str, skip_tls_verify: bool, tls_pin: Option<str>) -> str needs { cn.client.Api } fails { ServerError } {
+    let body = std.json.object()
+    body.push("baseUrl", .Str(base_url.clone()))
+    body.push("skipTlsVerify", .Bool(skip_tls_verify))
+    if tls_pin is .Some(pin) { body.push("tlsPin", .Str(pin.clone())) }
+    let r = send(b, local(b, cn.client.post("api/remote-servers/probe")).json(body.finish().encode()))?
+    if !r.is_ok() { fail refusal(r, "") }
+    let v = r.json() catch { _ => fail .Unreachable }
+    if cn.client.bool_at(v, "ok") != .Some(true) { fail ServerError.from_code(code_of(v) ?? "") }
+    let normalized = cn.client.str_at(v, "normalizedUrl") ?? ""
+    if normalized.trim().is_empty() { base_url.clone() } else { normalized.to_owned() }
+}
+
+/// The stored profiles and the document they are in.
+pub fn read_state(b: cn.client.Backend) -> std.json.Value needs { cn.client.Api } fails { ServerError } {
+    let owner = cn.client.settings.Owner.State
+    let r = send(b, cn.client.get(owner.read_url(b.base)).max(owner.document_limit()))?
+    if !r.is_ok() { fail .Save }
+    let v = r.json() catch { _ => fail .Save }
+    owner.validate(v) catch { _ => fail .Save }
+    v
+}
+
+/// Reads the list, edits it and writes it back, conditional on the revision the host gave.
+/// Answers with the saved state document.
+pub fn mutate(b: cn.client.Backend, edit: |mut Vec<Profile>| -> Option<ServerError>) -> std.json.Value needs { cn.client.Api } fails { ServerError } {
+    let owner = cn.client.settings.Owner.State
+    let current = send(b, cn.client.get(owner.read_url(b.base)).max(owner.document_limit()))?
+    if !current.is_ok() { fail .Save }
+    let revision: Option<str> = .None
+    if current.headers.get(REVISION) is .Some(x) { revision = .Some(x) }
+    let v = current.json() catch { _ => fail .Save }
+    owner.validate(v) catch { _ => fail .Save }
+    let all = parse_profiles(v)
+    if edit(mut all) is .Some(e) { fail e }
+    let rows = std.buf.new<std.json.Value>()
+    for p in all { rows.push(p.json()) }
+    let body = cn.client.value.with(cn.client.value.object(), "remoteServers", .List { items: rows })
+    let q = cn.client.patch(owner.url(b.base)).json(body.encode()).max(owner.document_limit())
+    if revision is .Some(x) { q = q.header(REVISION, x) }
+    let r = cn.client.Api.send(b, q) catch { _ => fail .Save }
+    if r.status == 409 { fail .Conflict }
+    if !r.is_ok() { fail .Save }
+    let saved = r.json() catch { _ => fail .Save }
+    owner.validate(saved) catch { _ => fail .Save }
+    saved
+}
+
+priv fn expected(p: Profile) -> std.json.Value {
+    let o = std.json.object()
+    o.push("baseUrl", .Str(p.base_url.clone()))
+    o.push("skipTlsVerify", .Bool(p.skip_tls_verify))
+    let ssh: std.json.Value = .Null
+    if p.ssh is .Some(host) { ssh = cn.client.value.with(cn.client.value.object(), "host", .Str(host.clone())) }
+    o.push("ssh", ssh)
+    if p.tls_pin is .Some(pin) { o.push("tlsPin", .Str(pin.clone())) }
+    o.finish()
+}
+
+/// Saves or retargets through a pairing exchange: the link supplies the TLS policy.
+pub fn save_paired(b: cn.client.Backend, original: Option<Profile>, draft: Profile, link: str) needs { cn.client.Api } fails { ServerError } {
+    let other = if original is .Some(o) { o.id != draft.id } else { false }
+    if !id_ok(draft.id) || other { fail .Invalid }
+    let renamed = if original is .Some(o) { o.name != draft.name } else { true }
+    let staged = std.json.object()
+    let name: std.json.Value = .Null
+    if renamed { name = .Str(draft.name.clone()) }
+    staged.push("name", name)
+    staged.push("baseUrl", .Str(draft.base_url.clone()))
+    let ssh: std.json.Value = .Null
+    if draft.ssh is .Some(host) { ssh = cn.client.value.with(cn.client.value.object(), "host", .Str(host.clone())) }
+    staged.push("ssh", ssh)
+    let body = std.json.object()
+    let was: std.json.Value = .Null
+    if original is .Some(o) { was = expected(o) }
+    body.push("expected", was)
+    body.push("pairingLink", .Str(link.clone()))
+    body.push("stagedProfile", staged.finish())
+    let q = local(b, cn.client.post("api/remote-servers/${draft.id}/connect")).json(body.finish().encode()).timeout(CONNECT_TIMEOUT_MS)
+    let r = send(b, q)?
+    if !r.is_ok() { fail refusal(r, "") }
+}
+
+/// Drops the host's stored credentials for a profile.
+pub fn forget(b: cn.client.Backend, id: str) needs { cn.client.Api } fails { ServerError } {
+    if !id_ok(id) { fail .Invalid }
+    let r = send(b, local(b, cn.client.post("api/remote-servers/$id/forget")).json("{}"))?
+    if r.is_ok() { return }
+    let denied = r.status == 401 || r.status == 403
+    let code = ""
+    if (try r.json()) is .Ok(v) {
+        if cn.client.str_at(v, "error") is .Some(c) { code = c.to_owned() } else if cn.client.str_at(v, "errorCode") is .Some(c) { code = c.to_owned() }
+    }
+    if code.is_empty() { code = if denied { "auth" } else { "save" } }
+    fail ServerError.from_code(code)
+}
+
+/// SSH aliases of the host's configuration, empty when it cannot say.
+pub fn ssh_hosts(b: cn.client.Backend) -> Vec<str> needs { cn.client.Api } {
+    let out: Vec<str> = []
+    let .Ok(r) = try cn.client.Api.send(b, local(b, cn.client.get("api/remote-servers/ssh-hosts"))) else { return out }
+    if !r.is_ok() { return out }
+    let .Ok(v) = try r.json() else { return out }
+    let .Some(list) = v.get_view("hosts") else { return out }
+    if !list.is_array() { return out }
+    for i in 0..list.len() {
+        if list.at_view(i) is .Some(x) && x.as_str() is .Some(s) { out.push(s) }
+    }
+    out
+}

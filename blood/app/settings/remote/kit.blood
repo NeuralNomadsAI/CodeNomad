@@ -1,0 +1,110 @@
+/// The few controls of these settings pages. `cn.theme`'s controls replace them when they land.
+namespace cn.app.settings.remote
+
+const BUTTON_H: f32 = 28.0
+
+/// A bordered group of rows.
+pub fn card<M>(mut v: ui.View<M>, t: cn.theme.Theme, key: str, body: |mut ui.View<M>| -> ()) {
+    let st = v.style(ui.Style { bg: .Some(t.c.surface_secondary), border_w: 1.0, border: .Some(t.c.border_base) })
+    v.col(key, ui.Box { gap: 8.0, pad: ui.Insets.all(12.0), style: st }) { mut v => body(mut v) }
+}
+
+pub fn title<M>(mut v: ui.View<M>, t: cn.theme.Theme, key: str, text: str) {
+    let st = v.style(ui.Style { font: cn.theme.font(.Section), color: .Some(t.c.text_primary) })
+    v.text(key, text, st)
+}
+
+pub fn note<M>(mut v: ui.View<M>, t: cn.theme.Theme, key: str, text: str) {
+    let st = v.style(ui.Style { font: cn.theme.font(.Small), color: .Some(t.c.text_muted) })
+    v.text_box(key, text, .Fill, .Hug, st)
+}
+
+pub fn line<M>(mut v: ui.View<M>, t: cn.theme.Theme, key: str, text: str) {
+    let st = v.style(ui.Style { font: cn.theme.font(.Label), color: .Some(t.c.text_primary) })
+    v.text_box(key, text, .Fill, .Hug, st)
+}
+
+pub fn problem<M>(mut v: ui.View<M>, t: cn.theme.Theme, key: str, text: str) {
+    let st = v.style(ui.Style { font: cn.theme.font(.Small), color: .Some(t.c.error) })
+    v.text_box(key, text, .Fill, .Hug, st)
+    v.describe_live_polite()
+}
+
+@derive(Copy, Eq)
+pub enum Tone { Plain, Primary, Danger }
+
+/// A disabled button keeps its place and name, and does nothing.
+pub fn button<M>(mut v: ui.View<M>, t: cn.theme.Theme, key: str, label: str, tone: Tone, enabled: bool, move msg: M) {
+    let ink = match tone {
+        .Primary => t.c.text_on_accent
+        .Danger => t.c.error
+        .Plain => t.c.text_primary
+    }
+    let st = ui.Style {
+        font: cn.theme.font(.Button)
+        color: .Some(if enabled { ink } else { t.c.text_muted })
+        bg: .Some(if tone == .Primary && enabled { t.c.accent } else { t.c.surface_control })
+        hover_bg: .Some(if !enabled { t.c.surface_control } else if tone == .Primary { t.c.accent_hover } else { t.c.surface_hover })
+        pad: ui.Insets.xy(12.0, 0.0)
+    }
+    let h: ui.Sizing = .Fixed(t.target(BUTTON_H))
+    if enabled {
+        cn.app.press(mut v, key, label, .Hug, h, st, move msg)
+    } else {
+        let _ = move msg
+        let box = v.style(ui.Style { bg: st.bg, pad: ui.Insets.zero() })
+        let text = v.style(ui.Style { font: st.font, color: st.color })
+        v.row(key, ui.Box { w: .Hug, h, align: .Center, pad: st.pad, style: box }) { mut v =>
+            v.describe_label(label)
+            v.describe(ui.DISABLED, "")
+            v.text("label", label, text)
+            v.decorative()
+        }
+    }
+}
+
+/// One line of text; `name` labels it and shows while it is empty.
+pub fn field<M>(mut v: ui.View<M>, t: cn.theme.Theme, key: str, name: str, value: str, enabled: bool, send: |move str| -> M) {
+    let st = v.style(ui.Style {
+        font: cn.theme.font(.Label)
+        color: .Some(t.c.text_primary)
+        caret_ink: .Some(t.c.text_primary)
+        bg: .Some(t.c.surface_field)
+        border_w: 1.0
+        border: .Some(t.c.border_base)
+        pad: ui.Insets.xy(8.0, 0.0)
+    })
+    let h: ui.Sizing = .Fixed(t.target(BUTTON_H))
+    if !enabled {
+        v.row(key, ui.Box { style: st, w: .Fill, h, align: .Center }) { mut v =>
+            v.describe_label(name)
+            v.describe(ui.DISABLED, "")
+            v.text("value", if value.is_empty() { name } else { value }, v.style(ui.Style { font: cn.theme.font(.Label), color: .Some(t.c.text_muted) }))
+        }
+        return
+    }
+    v.field(key, name, value, ui.FieldSpec { w: .Fill, h, style: st, font: .Some(cn.theme.font(.Label)) }) { move s => send(move s) }
+    v.describe_label(name)
+}
+
+/// A switch with its name beside it.
+pub fn switch<M>(mut v: ui.View<M>, t: cn.theme.Theme, key: str, name: str, on: bool, enabled: bool, move msg: M) {
+    let ink = v.style(ui.Style { font: cn.theme.font(.Label), color: .Some(if enabled { t.c.text_primary } else { t.c.text_muted }) })
+    let track = v.style(ui.Style {
+        bg: .Some(if on { t.c.accent } else { t.c.switch_off })
+        radius: 10.0
+        pad: ui.Insets.all(2.0)
+        opacity: if enabled { 1.0 } else { cn.theme.DISABLED_OPACITY }
+    })
+    v.row(key, ui.Box { h: .Fixed(t.target(BUTTON_H)), align: .Center, gap: 8.0 }) { mut v =>
+        if enabled { v.on_click(move msg) } else { let _ = move msg }
+        v.describe_label(name)
+        v.describe_switch(on)
+        v.row("track", ui.Box { style: track, w: .Fixed(32.0), h: .Fixed(20.0), justify: if on { .End } else { .Start } }) { mut v =>
+            let knob = v.style(ui.Style { bg: .Some(t.c.text_primary), radius: 8.0 })
+            v.rect("knob", ui.Box { style: knob, w: .Fixed(16.0), h: .Fixed(16.0) })
+        }
+        v.text_box("name", name, .Fill, .Hug, ink)
+        v.decorative()
+    }
+}
