@@ -565,6 +565,8 @@ fn workflow_selection_skips_rebuild_acknowledges_completed_tasks_and_returns_foc
             true,
         );
 
+        // Without a starting point, as the first load sets it, every task counts as seen.
+        panel.task_seen.apply(&Acknowledgement::Seed(0.0));
         panel.detail.observe("msn_1", 5);
         panel.detail.snapshot = Some(header_with(
             "msn_1",
