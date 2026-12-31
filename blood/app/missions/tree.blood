@@ -1,0 +1,75 @@
+/// The list as a tree of sub-Missions, the newest first, narrowed by the filter.
+namespace cn.app.missions
+
+pub struct Node {
+    /// Index in the rows.
+    pub row: u64
+    pub depth: u64
+    pub children: bool
+}
+
+/// A parent that is not in the list, or that leads back to the Mission, leaves it at the root.
+priv fn parent_of(rows: [Row], index: Map<str, u64>, i: u64) -> Option<u64> {
+    let .Some(id) = rows[i].parent.clone() else { return .None }
+    let .Some(p) = index.lookup(id) else { return .None }
+    let at = p
+    for _ in 0..rows.len() {
+        if at == i { return .None }
+        let .Some(next) = rows[at].parent.clone() else { return .Some(p) }
+        let .Some(n) = index.lookup(next) else { return .Some(p) }
+        at = n
+    }
+    .None
+}
+
+priv fn matches(r: Row, needle: str) -> bool {
+    std.text.ascii_lower_str(r.name()).contains(needle) || std.text.ascii_lower_str(r.excerpt).contains(needle)
+}
+
+/// What the list shows: with a filter, the matching Missions and their ancestors, all open; without one, children
+/// only under an expanded parent.
+pub fn visible(rows: [Row], expanded: Set<str>, filter: str) -> Vec<Node> {
+    let index = Map.new<str, u64>()
+    for i in 0..rows.len() { index.insert(rows[i].id.clone(), i) }
+    let parents: Vec<Option<u64>> = [parent_of(rows, index, i) for i in 0..rows.len()]
+    let needle = std.text.ascii_lower_str(filter.trim())
+    let keep: Vec<bool> = Vec.filled(rows.len(), needle.is_empty())
+    if !needle.is_empty() {
+        for i in 0..rows.len() {
+            if !matches(rows[i], needle) { continue }
+            let at = i
+            keep[at] = true
+            while parents[at] is .Some(p) {
+                keep[p] = true
+                at = p
+            }
+        }
+    }
+    let out: Vec<Node> = []
+    for i in 0..rows.len() {
+        if parents[i] is .None && keep[i] { walk(rows, parents, keep, expanded, !needle.is_empty(), i, 0, mut out) }
+    }
+    out
+}
+
+priv fn walk(rows: [Row], parents: Vec<Option<u64>>, keep: Vec<bool>, expanded: Set<str>, all: bool, i: u64, depth: u64, mut out: Vec<Node>) {
+    let kids: Vec<u64> = []
+    for k in 0..rows.len() { if parents[k] == .Some(i) && keep[k] { kids.push(k) } }
+    out.push(Node { row: i, depth, children: !kids.is_empty() })
+    if !all && !expanded.contains(rows[i].id) { return }
+    for k in kids { walk(rows, parents, keep, expanded, all, k, depth + 1, mut out) }
+}
+
+/// The ids of the Missions above `id`.
+pub fn ancestors(rows: [Row], id: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let at = id.clone()
+    for _ in 0..rows.len() {
+        let .Some(i) = rows.find_index({ r => r.id == at }) else { break }
+        let .Some(p) = rows[i].parent.clone() else { break }
+        if out.contains(p) { break }
+        out.push(p.clone())
+        at = p
+    }
+    out
+}

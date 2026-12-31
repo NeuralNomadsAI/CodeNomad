@@ -1,0 +1,5 @@
+- The panel has no calendars, one-time runs, saved briefs or recovery of records, and no "seen" marks.
+- The form has no agent, model or thinking choice (`cn.app.composer` has no picker yet), hence no Compare playbook, no workspace choice and no launch date.
+- The reader shows no activity, earlier or late results, sub-Mission groups, camera (zoom, pan) or "ask the coordinator".
+- `app/missions/requests.blood` stands in for `cn.client.missions`.
+- Long texts are one-line fields in the form and the step editor (`cn.richtext.Input` is not wired).

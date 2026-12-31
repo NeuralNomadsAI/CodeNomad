@@ -1,0 +1,233 @@
+/// The list: toolbar, filter, the tree of Missions and, under the selected one, its actions and steps.
+namespace cn.app.missions
+
+const INDENT: f32 = 16.0
+
+pub fn draw(s: State, cx: cn.app.Cx, _p: cn.app.Project, mut v: ui.View<Msg>) {
+    let t: view cn.theme.Theme = cx.theme
+    let c = t.c
+    v.row("bar", ui.Box { h: .Fixed(t.target(cn.theme.SELECTOR_H)), align: .Center, gap: 4.0, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
+        button(mut v, t, "create", "+ ${t.tr("missions.control.create")}", .Create)
+        button(mut v, t, "refresh", t.tr("missions.control.refresh"), .Refresh)
+    }
+    if !s.rows.is_empty() {
+        v.row("search", ui.Box { pad: ui.Insets.xy(8.0, 4.0) }) { mut v =>
+            cn.theme.search_field(mut v, t, "filter", t.tr("missionsPanel.picker.search"), s.filter, "", cn.theme.SearchLook {}, { move text => .Filter { text } })
+        }
+    }
+    v.scroll("list", ui.Box { h: .Fill, gap: 2.0 }) { mut v =>
+        if s.form is .Some(f) { form_draw(f, s, t, mut v) }
+        let nodes = visible(s.rows, s.expanded, s.filter)
+        for node in nodes { row(s, t, node, mut v) }
+        status_lines(s, t, nodes.is_empty(), mut v)
+    }
+}
+
+/// What the list says instead of, or below, its rows.
+priv fn status_lines(s: State, t: cn.theme.Theme, none: bool, mut v: ui.View<Msg>) {
+    let c = t.c
+    let muted = v.style(ui.Style { font: cn.theme.font(.Small), color: .Some(c.text_muted), pad: ui.Insets.all(12.0) })
+    let bad = v.style(ui.Style { font: cn.theme.font(.Small), color: .Some(c.error), pad: ui.Insets.all(12.0) })
+    let warning = v.style(ui.Style { font: cn.theme.font(.Small), color: .Some(c.warning), pad: ui.Insets.all(12.0) })
+    if s.error is .Some(why) {
+        match why {
+            // Retrying cannot help until that server is updated.
+            .Outdated => v.text("outdated", t.tr("missions.control.error.outdatedServer"), warning)
+            // The panel reads again until that CodeNomad is closed.
+            .Held { older: true, .. } => v.text("older", t.tr("missions.control.error.olderRunning"), warning)
+            .Held { why, .. } | .Failed { why } => {
+                v.text("error", t.tr("missions.control.error.title"), bad)
+                v.text("detail", why, muted)
+                button(mut v, t, "retry", t.tr("missionsPanel.reader.retry"), .Refresh)
+            }
+        }
+    }
+    if !none { return }
+    if s.loading && !s.loaded {
+        v.text("loading", t.tr("missions.control.loading"), muted)
+    } else if s.loaded && s.error is .None {
+        if s.rows.is_empty() {
+            v.text("empty", t.tr("missions.control.empty.title"), muted)
+            v.text("emptyDetail", t.tr("missions.control.empty.detail"), muted)
+        } else {
+            v.text("noMatch", t.tr("missionsPanel.picker.noMatch"), muted)
+        }
+    }
+}
+
+priv fn row(s: State, t: cn.theme.Theme, node: Node, mut v: ui.View<Msg>) {
+    let r: view Row = s.rows[node.row]
+    let c = t.c
+    let selected = s.selected == .Some(r.id.clone())
+    let stand = r.stand()
+    let back = v.style(ui.Style {
+        pad: ui.Insets { left: 8.0 + node.depth.to_f32() * INDENT, top: 4.0, right: 8.0, bottom: 4.0 }
+        bg: if selected { .Some(c.session_active) } else { .None }
+        hover_bg: .Some(if selected { c.session_active } else { c.surface_hover })
+    })
+    let title = v.style(ui.Style { font: cn.theme.font(.Label), color: .Some(c.text_primary) })
+    let ink = v.style(ui.Style { font: cn.theme.font(.Small), color: .Some(stand.ink(c)) })
+    let name = r.name()
+    v.row(r.id, ui.Box { align: .Center, gap: 6.0, style: back }) { mut v =>
+        v.on_click(.Select { id: r.id.clone() })
+        v.describe_click_label(name)
+        if node.children {
+            let open = s.expanded.contains(r.id) || !s.filter.trim().is_empty()
+            let key = if open { "missionsPanel.row.collapse" } else { "missionsPanel.row.expand" }
+            let st = ui.Style { font: cn.theme.font(.Label), color: .Some(c.text_muted) }
+            cn.app.press(mut v, "expand", if open { "▾" } else { "▸" }, .Fixed(20.0), .Fixed(24.0), st, .Expand { id: r.id.clone() })
+            v.describe_click_label(t.tr(key))
+        } else {
+            v.spacer("expand", .Fixed(20.0), .Fixed(24.0))
+        }
+        v.col("text", ui.Box { gap: 1.0 }) { mut v =>
+            v.text("name", name, title)
+            let state = t.tr(stand.key())
+            let when = ago(t, r.updated, s.now)
+            let line = if when.is_empty() { state.to_owned() } else { "$state · $when" }
+            v.text("state", if r.scheduled { "↻ $line" } else { line }, ink)
+        }
+    }
+    if selected { detail_view(s, t, r, mut v) }
+}
+
+/// The actions of the selected Mission, then its steps.
+priv fn detail_view(s: State, t: cn.theme.Theme, r: Row, mut v: ui.View<Msg>) {
+    let c = t.c
+    let muted = v.style(ui.Style { font: cn.theme.font(.Small), color: .Some(c.text_muted) })
+    let note = v.style(ui.Style { font: cn.theme.font(.Small), color: .Some(c.warning) })
+    v.col("detail", ui.Box { gap: 4.0, pad: ui.Insets.xy(12.0, 6.0) }) { mut v =>
+        if r.parent is .Some(parent) && parent != r.id {
+            let name = if s.rows.find_index({ x => x.id == parent }) is .Some(i) { s.rows[i].name() } else { parent.clone() }
+            button(mut v, t, "parent", "${t.tr("missions.nav.parentMission")} · $name", .Select { id: parent.clone() })
+        }
+        let detail: Option<Detail> = if s.detail is .Some(d) && d.id == r.id { .Some(d.clone()) } else { .None }
+        actions(s, t, r, detail, mut v)
+        if s.notice is .Some(key) { v.text("notice", t.tr(key), note) }
+        if detail is .Some(d) {
+            for step in d.steps { step_row(t, step, mut v) }
+        } else if s.detail_failed {
+            v.text("failed", t.tr("missionsPanel.pages.failed"), note)
+            button(mut v, t, "retry", t.tr("missionsPanel.reader.retry"), .Reload)
+        } else {
+            v.text("loading", t.tr("missions.control.loading"), muted)
+        }
+    }
+}
+
+/// The lifecycle actions the Mission's state allows, then what can always be done with it.
+pub fn lifecycle_actions(r: Row, stop_pending: bool, graceful: bool) -> Vec<(str, Msg)> {
+    let out: Vec<(str, Msg)> = []
+    let between = r.scheduled && !r.open && (r.status == .Idle || r.status == .Paused)
+    if between {
+        if r.status == .Paused {
+            out.push(("missionsPanel.action.resume", .Schedule { enabled: true }))
+        } else {
+            out.push(("missionsPanel.action.pause", .Schedule { enabled: false }))
+        }
+        out.push(("missions.scheduling.stop", .Do { action: .Stop }))
+        return out
+    }
+    let stand = r.stand()
+    let live = stand == .Prepared || stand == .Running || stand == .Paused
+    if !live { return out }
+    if !stop_pending {
+        match stand {
+            .Prepared => out.push(("missionsPanel.action.start", .Do { action: .Start }))
+            .Running => out.push(("missionsPanel.action.pause", .Do { action: .Pause }))
+            .Paused => {
+                out.push(("missionsPanel.action.resume", .Do { action: .Start }))
+                if graceful { out.push(("missionsPanel.action.interruptNow", .Do { action: .Interrupt })) }
+            }
+            _ => ()
+        }
+    }
+    out.push(("missions.control.run.stop", .Do { action: .Stop }))
+    out
+}
+
+priv fn actions(s: State, t: cn.theme.Theme, r: Row, detail: Option<Detail>, mut v: ui.View<Msg>) {
+    let (stop_pending, graceful) = if detail is .Some(d) { (d.stop_pending, d.graceful) } else { (false, false) }
+    let session = r.session.clone()
+    v.col("actions", ui.Box { gap: 2.0 }) { mut v =>
+        v.row("lifecycle", ui.Box { gap: 4.0, align: .Center }) { mut v =>
+            if s.busy == .Some(r.id.clone()) {
+                let muted = v.style(ui.Style { font: cn.theme.font(.Small), color: .Some(t.c.text_muted) })
+                v.text("busy", t.tr("missions.control.mutation.pending"), muted)
+            } else {
+                for i in 0..lifecycle_actions(r, stop_pending, graceful).len() {
+                    let (key, msg) = lifecycle_actions(r, stop_pending, graceful)[i].clone()
+                    if key.ends_with(".stop") { danger(mut v, t, key, t.tr(key), msg) } else { button(mut v, t, key, t.tr(key), msg) }
+                }
+            }
+        }
+        v.row("open", ui.Box { gap: 4.0, align: .Center }) { mut v =>
+            if session is .Some(id) {
+                button(mut v, t, "conversation", t.tr("missionsPanel.action.openConversation"), .OpenSession { id })
+            }
+            button(mut v, t, "read", t.tr("missionsPanel.overview"), .Read { msg: .Open })
+        }
+        v.row("more", ui.Box { gap: 4.0, align: .Center }) { mut v =>
+            if detail is .Some(_) && !stop_pending { button(mut v, t, "edit", t.tr("missions.control.edit"), .Edit) }
+            button(mut v, t, "delete", t.tr("missions.control.delete"), .Delete)
+        }
+    }
+}
+
+priv fn step_row(t: cn.theme.Theme, step: Step, mut v: ui.View<Msg>) {
+    let c = t.c
+    let state = step.shown()
+    let ink = v.style(ui.Style { font: cn.theme.font(.Label), color: .Some(state_ink(c, state)) })
+    let title = v.style(ui.Style { font: cn.theme.font(.Label), color: .Some(if step.retired { c.text_muted } else { c.text_primary }) })
+    let muted = v.style(ui.Style { font: cn.theme.font(.Small), color: .Some(c.text_muted) })
+    let back = v.style(ui.Style { hover_bg: .Some(c.surface_hover), pad: ui.Insets.xy(4.0, 3.0) })
+    v.row(step.id, ui.Box { align: .Center, gap: 6.0, style: back }) { mut v =>
+        v.on_click(.Read { msg: .Step { id: step.id.clone() } })
+        v.describe_click_label(step.title)
+        v.text("mark", state.glyph(), ink)
+        v.col("text", ui.Box {}) { mut v =>
+            v.text("title", step.title, title)
+            v.text("meta", "${t.tr(state.key())} · ${role_name(t, step.role)}", muted)
+        }
+    }
+}
+
+pub fn state_ink(c: cn.theme.Colors, s: StepState) -> ui.Color {
+    match s {
+        .Assigned | .Ready | .Waiting => c.accent
+        .Blocked | .Failed => c.error
+        .Done | .Retired => c.text_muted
+    }
+}
+
+/// The role's name in the catalogue, or as recorded.
+pub fn role_name(t: cn.theme.Theme, role: str) -> str {
+    let key = "missions.control.profiles.role.$role"
+    let name = t.tr(key)
+    if name == key { role.clone() } else { name.to_owned() }
+}
+
+priv fn button<M>(mut v: ui.View<M>, t: cn.theme.Theme, key: str, label: str, move msg: M) {
+    cn.theme.button(mut v, t, key, label, cn.theme.ButtonLook { size: .Small }, move msg)
+}
+
+priv fn danger<M>(mut v: ui.View<M>, t: cn.theme.Theme, key: str, label: str, move msg: M) {
+    cn.theme.button(mut v, t, key, label, cn.theme.ButtonLook { size: .Small, kind: .Danger }, move msg)
+}
+
+pub fn popup(s: State, cx: cn.app.Cx, _p: cn.app.Project, name: str, mut v: ui.View<Msg>) {
+    let t: view cn.theme.Theme = cx.theme
+    if name == "parent" { parent_popup(s, t, mut v) }
+    if name == "reader" { reader_draw(s, cx, mut v) }
+    if name != "delete" { return }
+    let c = t.c
+    let text = v.style(ui.Style { font: cn.theme.font(.Body), color: .Some(c.text_primary) })
+    v.col("delete", ui.Box { gap: 12.0, pad: ui.Insets.all(16.0), max_w: 420.0 }) { mut v =>
+        v.text("ask", t.tr("missions.control.deleteConfirm"), text)
+        cn.theme.checkbox(mut v, t, "again", t.tr("missions.control.dontAskAgain"), s.dont_ask, cn.theme.ChoiceLook {}, .DontAsk)
+        v.row("buttons", ui.Box { gap: 8.0, justify: .End }) { mut v =>
+            button(mut v, t, "cancel", t.tr("missions.control.cancel"), .Cancel)
+            danger(mut v, t, "confirm", t.tr("missions.control.delete"), .ConfirmDelete)
+        }
+    }
+}

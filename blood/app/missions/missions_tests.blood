@@ -1,0 +1,120 @@
+namespace cn.app.missions.tests
+
+priv fn row(id: str, status: cn.app.missions.Status) -> cn.app.missions.Row {
+    cn.app.missions.Row { id: id.clone(), title: id.clone(), status, revision: 3 }
+}
+
+priv fn child(id: str, parent: str) -> cn.app.missions.Row {
+    cn.app.missions.Row { id: id.clone(), title: id.clone(), status: .Running, parent: .Some(parent.clone()) }
+}
+
+priv fn json(text: str) -> std.json.Value { std.json.Value.parse(text) catch { _ => .Null } }
+
+/// The panel on screen with two Missions, one of them part of the other.
+priv fn loaded() -> cn.app.testing.Rig {
+    let r = cn.app.testing.Rig.new(1200.0, 800.0)
+    let tab = r.tab().project.tab
+    let win = r.app.wins[0].id
+    r.send(.Panel { win, area: .Missions })
+    r.tell(tab, .Missions { msg: .Refresh })
+    let read = r.tab().missions.read
+    r.tell(tab, .Missions { msg: .Rows { read, rows: [row("top", .Running), child("sub", "top")], now: 1 } })
+    r
+}
+
+priv fn list(id: str) -> ui.Id { cn.app.testing.at(.Missions).child("list").child(id) }
+
+test "an older answer never replaces a newer list" {
+    let r = loaded()
+    let tab = r.tab().project.tab
+    let read = r.tab().missions.read
+    r.tell(tab, .Missions { msg: .Refresh })
+    r.tell(tab, .Missions { msg: .Rows { read, rows: [], now: 1 } })
+    assert r.tab().missions.rows.len() == 2
+}
+
+test "sub-Missions show under an expanded parent, and a filter opens the way to its matches" {
+    let rows = [row("top", .Running), child("sub", "top"), child("other", "gone")]
+    let closed = cn.app.missions.visible(rows, Set.new(), "")
+    assert [n.row for n in closed] == [0u64, 2]
+    let found = cn.app.missions.visible(rows, Set.new(), "SUB")
+    assert [n.row for n in found] == [0u64, 1] && found[1].depth == 1
+}
+
+test "parents that lead back to each other are listed, not lost" {
+    let rows = [child("a", "b"), child("b", "a")]
+    assert cn.app.missions.visible(rows, Set.new(), "").len() == 2
+}
+
+priv fn offered(r: cn.app.missions.Row, stop_pending: bool, graceful: bool) -> Vec<str> {
+    [a.0.clone() for a in cn.app.missions.lifecycle_actions(r, stop_pending, graceful)]
+}
+
+test "a Mission offers only what its state allows" {
+    assert offered(row("m", .Draft), false, false) == ["missionsPanel.action.start", "missions.control.run.stop"]
+    assert offered(row("m", .Running), false, false) == ["missionsPanel.action.pause", "missions.control.run.stop"]
+    assert offered(row("m", .Paused), false, true)
+        == ["missionsPanel.action.resume", "missionsPanel.action.interruptNow", "missions.control.run.stop"]
+    assert offered(row("m", .Running), true, false) == ["missions.control.run.stop"]
+    assert offered(row("m", .Completed), false, false).is_empty()
+}
+
+test "only a receipt for this very request says an action was done" {
+    let done = json(r#"{"mission":{"id":"m","revision":5,"control":{"missionID":"m","requestID":"q","action":"stop",
+        "expectedRevision":3,"completedRevision":4,"pending":[]}}}"#)
+    assert cn.app.missions.settle_control(200, done, "m", .Stop, "q", 3) == .Done
+    assert cn.app.missions.settle_control(200, done, "m", .Stop, "another", 3) == .Unconfirmed
+    assert cn.app.missions.settle_control(409, json(r#"{"code":"revision-conflict"}"#), "m", .Stop, "q", 3) == .Rejected
+    assert cn.app.missions.settle_control(500, .Null, "m", .Stop, "q", 3) == .Unconfirmed
+}
+
+test "a creation whose answer says neither yes nor no is looked up, not sent again" {
+    assert cn.app.missions.settle_create(502, .Null, "q") == .Uncertain("q")
+    assert cn.app.missions.settle_create(201, json(r#"{"mission":{"id":"m"}}"#), "q") == .Done("m")
+}
+
+test "a deletion is confirmed first, and cancelling deletes nothing" {
+    let r = loaded()
+    let tab = r.tab().project.tab
+    r.click(list("top"))
+    r.tell(tab, .Missions { msg: .Delete })
+    let ask = cn.app.testing.popup(0, "missions").child("delete").child("buttons")
+    assert r.shows(ask.child("confirm"))
+    let before = r.app.work.len()
+    r.click(ask.child("cancel"))
+    assert !r.shows(ask.child("confirm")) && r.app.work.len() == before
+    r.tell(tab, .Missions { msg: .Delete })
+    r.click(ask.child("confirm"))
+    let sent = r.app.work[r.app.work.len() - 1].job
+    assert sent is .Missions { job: .Remove { id, revision: 3, sessions: false, stop_asking: false } } && id == "top"
+}
+
+test "an edit sends what changed, and detaching says so" {
+    let d = cn.app.missions.read_detail(json(r#"{"projectID":"p","directory":"/d","mission":{"id":"m","title":"Old",
+        "status":"running","revision":7,"parentID":"up","template":"debug","plan":[]}}"#))?
+    let f = cn.app.missions.Form.edit(d)
+    f.objective = "Goal"
+    let same = f.update_body("q")
+    assert !same.contains("title") && !same.contains("parentID") && !same.contains("template")
+    f.parent = .None
+    assert f.update_body("q").contains("\"parentID\":null")
+}
+
+priv fn step(key: str, move waits: Vec<str>) -> cn.app.missions.Step {
+    cn.app.missions.Step { id: key.clone(), key: key.clone(), title: key.clone(), blocked_by: waits }
+}
+
+test "the node view puts each step under what it waits for, and unlinked ones last" {
+    let steps = [step("b", ["a"]), step("a", []), step("alone", []), step("c", ["a", "b"])]
+    let g = cn.app.missions.arrange(steps, 4)
+    assert g.y[1] < g.y[0] && g.y[0] < g.y[3] && g.y[3] < g.y[2]
+    let narrow = cn.app.missions.arrange([step("a", []), step("b", [])], 1)
+    assert narrow.y[0] < narrow.y[1]
+}
+
+test "a title is the objective's first sentence, and dates follow the server's clock" {
+    assert cn.app.missions.short_title("Fix the login. Then test it") == "Fix the login"
+    assert cn.app.missions.short_title("Ship v1.2 today\nnotes") == "Ship v1.2 today"
+    assert cn.app.missions.http_date("Thu, 01 Jan 1970 00:00:01 GMT") == 1000
+    assert cn.app.missions.date(cn.app.missions.http_date("Thu, 31 Dec 2026 21:04:05 GMT")) == "2026-12-31"
+}

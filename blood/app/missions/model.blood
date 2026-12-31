@@ -1,0 +1,373 @@
+/// What the panel knows of a Mission, read from the engine's answers (`missions/v3/summaries` and `{id}/map`).
+namespace cn.app.missions
+
+/// The record's status, as the wire names it (`cn.missions.Status`, without linking the engine).
+@derive(Copy, Eq, Show)
+pub enum Status { Draft, Running, Idle, Paused, Completed, Failed, Stopped }
+
+/// A line of `summaries`.
+@derive(Eq, Show)
+pub struct Row {
+    pub id: str
+    pub parent: Option<str> = .None
+    pub title: str = ""
+    pub excerpt: str = ""
+    pub status: Status
+    pub scheduled: bool = false
+    /// A pass is open.
+    pub open: bool = false
+    /// How the latest ended pass went: `completed`, `failed` or `stopped`.
+    pub last: Option<str> = .None
+    pub steps: u64 = 0
+    pub session: Option<str> = .None
+    pub revision: u64 = 0
+    pub updated: u64 = 0
+}
+
+/// What the panel says of a Mission.
+@derive(Copy, Eq, Show)
+pub enum Stand { Prepared, Running, Paused, Waiting, Completed, Failed, Stopped }
+
+/// Between two passes, the latest ended one tells; a schedule with none yet waits.
+pub fn stand(status: Status, scheduled: bool, open: bool, last: Option<str>) -> Stand {
+    match status {
+        .Draft => .Prepared
+        .Running => .Running
+        .Completed => .Completed
+        .Failed => .Failed
+        .Stopped => .Stopped
+        .Idle | .Paused => {
+            if status == .Paused && (!scheduled || open) { return .Paused }
+            if last is .Some(l) {
+                if l == "failed" { .Failed } else if l == "stopped" { .Stopped } else { .Completed }
+            } else if scheduled {
+                if status == .Paused { .Paused } else { .Waiting }
+            } else {
+                .Prepared
+            }
+        }
+    }
+}
+
+pub fn Row.stand(r: Row) -> Stand { stand(r.status, r.scheduled, r.open, r.last.clone()) }
+
+pub fn Stand.key(s: Stand) -> str {
+    match s {
+        .Prepared => "missions.control.run.prepared"
+        .Running => "missionsPanel.state.inProgress"
+        .Paused => "missions.control.run.paused"
+        .Waiting => "missionsPanel.state.waiting"
+        .Completed => "missions.control.status.completed"
+        .Failed => "missions.control.status.failed"
+        .Stopped => "missions.control.status.stopped"
+    }
+}
+
+pub fn Stand.ink(s: Stand, c: cn.theme.Colors) -> ui.Color {
+    match s {
+        .Running => c.working
+        .Completed => c.success
+        .Failed => c.error
+        .Paused => c.warning
+        .Prepared | .Waiting | .Stopped => c.text_muted
+    }
+}
+
+/// A step as the plan shows it.
+@derive(Copy, Eq, Show)
+pub enum StepState { Done, Assigned, Ready, Waiting, Blocked, Failed, Retired }
+
+pub fn StepState.of(status: str) -> StepState {
+    match status {
+        "pending" => .Waiting
+        "running" => .Assigned
+        "blocked" => .Blocked
+        "completed" => .Done
+        "failed" => .Failed
+        "cancelled" => .Retired
+        _ => .Ready
+    }
+}
+
+pub fn StepState.key(s: StepState) -> str {
+    match s {
+        .Done => "missionsPanel.task.done"
+        .Assigned => "missionsPanel.task.assigned"
+        .Ready => "missionsPanel.task.ready"
+        .Waiting => "missionsPanel.task.waiting"
+        .Blocked => "missionsPanel.task.blocked"
+        .Failed => "missionsPanel.task.failed"
+        .Retired => "missionsPanel.task.retired"
+    }
+}
+
+pub fn StepState.glyph(s: StepState) -> str {
+    match s {
+        .Done => "✓"
+        .Assigned | .Ready => "○"
+        .Waiting => "◷"
+        .Blocked => "!"
+        .Failed => "✕"
+        .Retired => "⊘"
+    }
+}
+
+/// One recorded result of a step.
+@derive(Eq, Show)
+pub struct Outcome {
+    pub id: str
+    pub outcome: str
+    pub late: bool = false
+    pub created: u64 = 0
+    pub excerpt: str = ""
+}
+
+@derive(Eq, Show)
+pub struct Step {
+    pub id: str
+    pub key: str
+    pub title: str
+    pub role: str = ""
+    pub state: StepState = .Ready
+    pub retired: bool = false
+    pub blocked_by: Vec<str> = []
+    /// The conversation that works or worked on it.
+    pub session: Option<str> = .None
+    /// The sub-Mission a `mission` step launches.
+    pub child: Option<str> = .None
+    pub verdict: Option<str> = .None
+    pub updated: u64 = 0
+    /// The oldest first.
+    pub results: Vec<Outcome> = []
+}
+
+/// Retired steps keep their last state in the record; the panel shows them retired.
+pub fn Step.shown(s: Step) -> StepState { if s.retired { .Retired } else { s.state } }
+
+/// Whether an edit of the brief, title or role is still possible.
+pub fn Step.upcoming(s: Step) -> bool { !s.retired && s.child is .None && (s.state == .Ready || s.state == .Waiting) }
+
+/// The open Mission.
+@derive(Eq, Show)
+pub struct Detail {
+    pub id: str
+    pub row: Row
+    pub project: str = ""
+    pub directory: str = ""
+    pub template: str = "custom"
+    pub steps: Vec<Step> = []
+    pub stop_pending: bool = false
+    pub graceful: bool = false
+    /// The long texts of the Mission that are not empty: `objective`, `notes`, `summary`.
+    pub texts: Vec<str> = []
+}
+
+pub fn Detail.stand(d: Detail) -> Stand { d.row.stand() }
+
+priv fn text_at(v: std.json.Value, path: str) -> str {
+    let .Some(s) = cn.client.str_at(v, path) else { return "" }
+    s.to_owned()
+}
+
+priv fn some_at(v: std.json.Value, path: str) -> Option<str> {
+    let .Some(s) = cn.client.str_at(v, path) else { return .None }
+    if s.is_empty() { .None } else { .Some(s.to_owned()) }
+}
+
+priv fn flag(v: std.json.Value, path: str) -> bool { cn.client.bool_at(v, path) ?? false }
+
+priv fn status_of(name: str) -> Status {
+    match name {
+        "draft" => .Draft
+        "idle" => .Idle
+        "paused" => .Paused
+        "completed" => .Completed
+        "failed" => .Failed
+        "stopped" => .Stopped
+        _ => .Running
+    }
+}
+
+/// The fields `summaries` and `map` share.
+priv fn row_of(v: std.json.Value) -> Row fails { cn.client.Error } {
+    let .Some(id) = some_at(v, "id") else { fail cn.client.invalid("invalid Mission") }
+    Row {
+        id
+        parent: some_at(v, "parentID")
+        title: text_at(v, "title").trim()
+        excerpt: text_at(v, "excerpt")
+        status: status_of(text_at(v, "status"))
+        scheduled: flag(v, "scheduled")
+        open: flag(v, "open")
+        last: some_at(v, "lastOutcome")
+        steps: cn.client.u64_at(v, "steps") ?? 0
+        session: some_at(v, "sessionID")
+        revision: cn.client.u64_at(v, "revision") ?? 0
+        updated: millis(v, "updatedAt")
+    }
+}
+
+/// Dates come as whole or fractional milliseconds.
+priv fn millis(v: std.json.Value, path: str) -> u64 {
+    let .Some(x) = cn.client.at(v, path) else { return 0 }
+    if x.as_u64() is .Some(n) { return n }
+    let f = x.as_f64() ?? 0.0
+    if f > 0.0 { f.to_u64() } else { 0 }
+}
+
+/// The body of `missions/v3/summaries`, the newest first.
+pub fn read_rows(v: std.json.Value) -> Vec<Row> fails { cn.client.Error } {
+    let .Some(list) = v.get_view("missions") else { fail cn.client.invalid("invalid Mission directory page") }
+    let rows: Vec<Row> = []
+    for i in 0..list.len() {
+        let .Some(x) = list.at_view(i) else { continue }
+        rows.push(row_of(x)?)
+    }
+    rows
+}
+
+/// The body of `missions/v3/{id}/map`.
+pub fn read_detail(v: std.json.Value) -> Detail fails { cn.client.Error } {
+    let .Some(m) = v.get_view("mission") else { fail cn.client.invalid("invalid Mission map") }
+    let row = row_of(m)?
+    let d = Detail {
+        id: row.id.clone()
+        row
+        project: text_at(v, "projectID")
+        directory: text_at(v, "directory")
+        template: some_at(m, "template") ?? "custom"
+        stop_pending: flag(m, "stopPending")
+        graceful: flag(m, "gracefulPause")
+    }
+    if m.get_view("plan") is .Some(plan) {
+        for i in 0..plan.len() {
+            let .Some(s) = plan.at_view(i) else { continue }
+            d.steps.push(step_of(s, i))
+        }
+    }
+    d.row.steps = d.steps.len()
+    for field in ["objective", "notes", "summary"] {
+        if (cn.client.u64_at(m, "texts.$field") ?? 0) > 0 { d.texts.push(field.clone()) }
+    }
+    d
+}
+
+priv fn step_of(v: std.json.Value, order: u64) -> Step {
+    let id = some_at(v, "id") ?? "node-$order"
+    let key = some_at(v, "key") ?? id.clone()
+    let title = some_at(v, "title") ?? key.clone()
+    let step = Step {
+        id, key, title
+        role: some_at(v, "role") ?? "worker"
+        state: StepState.of(text_at(v, "status"))
+        retired: flag(v, "retired")
+        session: some_at(v, "sessionID")
+        child: some_at(v, "childMissionID")
+        verdict: some_at(v, "verdict")
+        updated: millis(v, "updatedAt")
+    }
+    if v.get_view("blockedBy") is .Some(b) {
+        for i in 0..b.len() {
+            let .Some(x) = b.at_view(i) else { continue }
+            if x.as_str() is .Some(k) { step.blocked_by.push(k) }
+        }
+    }
+    if v.get_view("results") is .Some(rs) {
+        for i in 0..rs.len() {
+            let .Some(r) = rs.at_view(i) else { continue }
+            step.results.push(Outcome {
+                id: text_at(r, "id")
+                outcome: text_at(r, "outcome")
+                late: flag(r, "late")
+                created: millis(r, "createdAt")
+                excerpt: text_at(r, "excerpt")
+            })
+        }
+    }
+    step
+}
+
+/// The result that stands: the latest that is not late.
+pub fn Step.result(s: Step) -> Option<Outcome> {
+    let found: Option<Outcome> = .None
+    for r in s.results { if !r.late { found = .Some(r.clone()) } }
+    found
+}
+
+/// An explicit title, or the first line or sentence of the objective.
+pub fn Row.name(r: Row) -> str {
+    if !r.title.is_empty() { return one_line(r.title) }
+    short_title(r.excerpt)
+}
+
+priv fn one_line(s: str) -> str {
+    let flat = s.replace("\n", " ").replace("\r", " ").replace("\t", " ")
+    let out = ""
+    for word in std.text.split_views(flat, " ") {
+        if word.is_empty() { continue }
+        if !out.is_empty() { out.push(" ") }
+        out.push(word)
+    }
+    out
+}
+
+pub fn short_title(raw: str) -> str {
+    let text = raw.trim()
+    let stops = [".", "!", "?", "。", "！", "？"]
+    let end = text.len()
+    for i in 0..text.len() {
+        if text.byte(i) == '\n' || text.byte(i) == '\r' {
+            end = i
+            break
+        }
+        if !text.is_char_boundary(i) { continue }
+        for s in stops {
+            if !text[i..text.len()].starts_with(s) { continue }
+            let next = i + s.len()
+            if next >= text.len() || text.byte(next) == ' ' || text.byte(next) == '\n' || text.byte(next) == '\t' || text.byte(next) == '\r' {
+                end = i
+            }
+        }
+        if end == i { break }
+    }
+    let head: view str = text[..end]
+    let head: view str = head.trim()
+    let cut = head.len()
+    loop (moved: bool = true) {
+        if !moved { break }
+        let again = false
+        for s in stops {
+            if head[..cut].ends_with(s) {
+                cut -= s.len()
+                again = true
+            }
+        }
+        continue(again)
+    }
+    one_line(head[..cut])
+}
+
+/// "5 minutes ago" from the catalogue, then the date after a week.
+pub fn ago(t: cn.theme.Theme, updated: u64, now: u64) -> str {
+    if updated == 0 || updated > 8_640_000_000_000_000 { return "" }
+    let past = if now > updated { (now - updated) / 1000 } else { 0 }
+    if past < 60 { return t.tr("time.relative.justNow").to_owned() }
+    if past < 3600 { return t.fill("time.relative.minutesAgoShort", [("count", "${past / 60}")]) }
+    if past < 86_400 { return t.fill("time.relative.hoursAgoShort", [("count", "${past / 3600}")]) }
+    if past < 7 * 86_400 { return t.fill("time.relative.daysAgoShort", [("count", "${past / 86_400}")]) }
+    date(updated)
+}
+
+/// `2020-01-15`, in UTC.
+pub fn date(ms: u64) -> str {
+    let z = ms / 86_400_000 + 719_468
+    let era = z / 146_097
+    let doe = z - era * 146_097
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100)
+    let mp = (5 * doy + 2) / 153
+    let day = doy - (153 * mp + 2) / 5 + 1
+    let month = if mp < 10 { mp + 3 } else { mp - 9 }
+    let year = yoe + era * 400 + (if month <= 2 { 1 } else { 0 })
+    "$year-${if month < 10 { "0" } else { "" }}$month-${if day < 10 { "0" } else { "" }}$day"
+}

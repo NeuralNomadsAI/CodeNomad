@@ -1,0 +1,119 @@
+/// The node view's geometry: steps in layers under what they wait for, wrapped and centred.
+namespace cn.app.missions
+
+pub const CARD_W: f32 = 200.0
+pub const CARD_H: f32 = 56.0
+pub const COL_GAP: f32 = 18.0
+pub const ROW_GAP: f32 = 40.0
+
+pub struct Graph {
+    /// Step indices of each row, left to right.
+    pub rows: Vec<Vec<u64>> = []
+    /// Where each step's card starts, by step index.
+    pub x: Vec<f32> = []
+    pub y: Vec<f32> = []
+    /// `(from, to)`: `to` waits for `from`.
+    pub edges: Vec<(u64, u64)> = []
+    pub w: f32 = 0.0
+    pub h: f32 = 0.0
+}
+
+pub fn row_width(cards: u64) -> f32 {
+    if cards == 0 { return 0.0 }
+    cards.to_f32() * CARD_W + (cards - 1).to_f32() * COL_GAP
+}
+
+/// As many cards as fit, four at most.
+pub fn per_row(width: f32) -> u64 {
+    let n: u64 = 1
+    while n < 4 && row_width(n + 1) <= width { n += 1 }
+    n
+}
+
+pub fn arrange(steps: [Step], per_row: u64) -> Graph {
+    let n = steps.len()
+    let g = Graph {}
+    if n == 0 { return g }
+    let wrap = std.num.max(per_row, 1u64)
+    for to in 0..n {
+        for key in steps[to].blocked_by {
+            let .Some(from) = steps.find_index({ s => s.key == key }) else { continue }
+            if from != to && !g.edges.contains((from, to)) { g.edges.push((from, to)) }
+        }
+    }
+    let waiting: Vec<u64> = Vec.filled(n, 0u64)
+    let linked: Vec<bool> = Vec.filled(n, false)
+    for (from, to) in g.edges {
+        waiting[to] += 1
+        linked[from] = true
+        linked[to] = true
+    }
+    let depth: Vec<u64> = Vec.filled(n, 0u64)
+    let ready: Vec<u64> = [i for i in 0..n if waiting[i] == 0]
+    let next: u64 = 0
+    while next < ready.len() {
+        let from = ready[next]
+        next += 1
+        for (a, to) in g.edges {
+            if a != from { continue }
+            depth[to] = std.num.max(depth[to], depth[from] + 1)
+            waiting[to] -= 1
+            if waiting[to] == 0 { ready.push(to) }
+        }
+    }
+    // Steps tied to nothing go under the plan.
+    let deepest: u64 = 0
+    for d in depth { deepest = std.num.max(deepest, d) }
+    let loose = if g.edges.is_empty() { 0u64 } else { deepest + 1 }
+    for i in 0..n { if !linked[i] { depth[i] = loose } }
+
+    // Seed centres so each layer sorts under what it waits for.
+    let centre: Vec<f32> = Vec.filled(n, 0.0f32)
+    for layer in 0..n + 1 {
+        let ids: Vec<u64> = []
+        let keys: Vec<f32> = []
+        for i in 0..n {
+            if depth[i] != layer { continue }
+            let sum: f32 = 0.0
+            let count: f32 = 0.0
+            for (from, to) in g.edges {
+                if to != i { continue }
+                sum += centre[from]
+                count += 1.0
+            }
+            let key: f32 = if count > 0.0 { sum / count } else { 1.0e30 }
+            let at = keys.len()
+            while at > 0 && keys[at - 1] > key { at -= 1 }
+            let _ = try keys.insert(at, key)
+            let _ = try ids.insert(at, i)
+        }
+        let from: u64 = 0
+        while from < ids.len() {
+            let to = std.num.min(from + wrap, ids.len())
+            let row: Vec<u64> = [ids[k] for k in from..to]
+            let x = -row_width(row.len()) / 2.0
+            for i in row {
+                centre[i] = x + CARD_W / 2.0
+                x += CARD_W + COL_GAP
+            }
+            g.rows.push(row)
+            from = to
+        }
+    }
+
+    for row in g.rows { g.w = std.num.max(g.w, row_width(row.len())) }
+    g.x = Vec.filled(n, 0.0f32)
+    g.y = Vec.filled(n, 0.0f32)
+    let y: f32 = 0.0
+    for r in 0..g.rows.len() {
+        let x = (g.w - row_width(g.rows[r].len())) / 2.0
+        for i in g.rows[r] {
+            g.x[i] = x
+            g.y[i] = y
+            x += CARD_W + COL_GAP
+        }
+        y += CARD_H + ROW_GAP
+    }
+    g.h = y - ROW_GAP
+    g
+}
