@@ -14,26 +14,13 @@ priv fn ink(cx: cn.app.Cx, role: cn.theme.Role, color: ui.Color) -> ui.Style {
 }
 
 priv fn button<M>(mut v: ui.View<M>, cx: cn.app.Cx, key: str, label: str, on: bool, move msg: M) {
-    let c = cx.theme.c
-    let st = ui.Style {
-        font: cn.theme.font(.Button)
-        pad: ui.Insets.xy(8.0, 0.0)
-        color: .Some(if on { c.tab_active_text } else { c.text_secondary })
-        hover_bg: .Some(c.surface_hover)
-        bg: .Some(if on { c.surface_secondary } else { ui.Color.clear() })
-        border_w: 1.0
-        border: .Some(c.border_base)
-    }
-    cn.app.press(mut v, key, label, .Hug, .Fixed(cx.theme.target(cn.theme.CONTROL_H)), st, move msg)
+    let fill: Option<ui.Color> = if on { .Some(cx.theme.c.selection_neutral_strong) } else { .None }
+    cn.theme.button(mut v, cx.theme, key, label, cn.theme.ButtonLook { size: cx.theme.sized(.Regular), fill, muted: !on }, move msg)
 }
 
-/// A button showing a sign, named for a screen reader.
-priv fn sign(cx: cn.app.Cx, key: str, glyph: str, name: str, move msg: Msg, mut v: ui.View<Msg>) {
-    let c = cx.theme.c
-    let side = cx.theme.target(cn.theme.ICON_BUTTON)
-    let st = ui.Style { font: cn.theme.font(.Body), color: .Some(c.text_muted), hover_color: .Some(c.text_primary), hover_bg: .Some(c.surface_hover) }
-    cn.app.press(mut v, key, glyph, .Fixed(side), .Fixed(side), st, move msg)
-    v.describe_click_label(name)
+/// A button showing an icon, named for a screen reader.
+priv fn sign(cx: cn.app.Cx, key: str, icon: cn.theme.Icon, name: str, move msg: Msg, mut v: ui.View<Msg>) {
+    cn.theme.icon_button(mut v, cx.theme, key, name, icon, cn.theme.IconButtonLook { kind: if icon == .XMark { .Danger } else { .Action }, side: cx.theme.target(cn.theme.ICON_BUTTON), mirror: icon == .ArrowLeft && cx.theme.rtl() }, move msg)
 }
 
 priv fn pill(cx: cn.app.Cx, key: str, text: view str, fill: ui.Color, color: ui.Color, mut v: ui.View<Msg>) {
@@ -48,15 +35,8 @@ priv fn line(cx: cn.app.Cx, key: str, mut v: ui.View<Msg>) {
 /// The title bar's button, with the number of unread messages.
 pub fn trigger(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
     let c = cx.theme.c
-    let st = ui.Style {
-        font: cn.theme.font(.Button)
-        pad: ui.Insets.xy(8.0, 0.0)
-        color: .Some(if s.open { c.text_primary } else { c.text_muted })
-        hover_color: .Some(c.text_primary)
-        hover_bg: .Some(c.surface_hover)
-    }
     let n = s.unread()
-    cn.app.press(mut v, "open", cx.theme.tr("direct.title"), .Hug, .Fixed(cx.theme.target(cn.theme.CONTROL_H)), st, .Toggle)
+    cn.theme.button(mut v, cx.theme, "open", cx.theme.tr("direct.title"), cn.theme.ButtonLook { kind: .Ghost, size: cx.theme.sized(.Regular), muted: !s.open, open: .Some(s.open) }, .Toggle)
     if n > 0 {
         v.describe_click_label("${cx.theme.tr("direct.title")}, ${cx.theme.count("direct.unread", n)}")
         pill(cx, "unread", "$n", c.accent, c.text_on_accent, mut v)
@@ -130,7 +110,7 @@ priv fn inbox(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
     head(cx, mut v) { mut v =>
         let title = v.style(ink(cx, .Button, c.text_primary))
         v.text_box("title", cx.theme.tr("direct.title"), .Fill, .Hug, title)
-        sign(cx, "close", "✕", cx.theme.tr("direct.close"), .Close, mut v)
+        sign(cx, "close", .XMark, cx.theme.tr("direct.close"), .Close, mut v)
     }
     let waiting: u64 = 0
     for t in s.threads { if t.needs_reply { waiting += 1 } }
@@ -141,8 +121,8 @@ priv fn inbox(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
     }
     if !s.threads.is_empty() || !s.query.is_empty() {
         v.row("search", ui.Box { gap: 4.0, pad: ui.Insets.xy(8.0, 4.0), align: .Center }) { mut v =>
-            v.field("query", cx.theme.tr("direct.search.label"), s.query, ui.FieldSpec { h: .Fixed(cx.theme.target(cn.theme.CONTROL_H)) }, { move text => .Search { text: text.clone() } })
-            if !s.query.is_empty() { sign(cx, "clear", "✕", cx.theme.tr("sessionList.status.clear"), .Search { text: "" }, mut v) }
+            cn.theme.text_field(mut v, cx.theme, "query", cx.theme.tr("direct.search.label"), cx.theme.tr("direct.search.label"), s.query, cn.theme.FieldLook {}, { move text => .Search { text: text.clone() } })
+            if !s.query.is_empty() { sign(cx, "clear", .XMark, cx.theme.tr("sessionList.status.clear"), .Search { text: "" }, mut v) }
         }
     }
     line(cx, "tools-line", mut v)
@@ -207,7 +187,7 @@ priv fn thread(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
     let other: u64 = 0
     for t in s.threads { if t.id != s.view { other += t.unread } }
     head(cx, mut v) { mut v =>
-        sign(cx, "back", if cx.theme.rtl() { "→" } else { "←" }, cx.theme.tr("direct.back"), .Back, mut v)
+        sign(cx, "back", .ArrowLeft, cx.theme.tr("direct.back"), .Back, mut v)
         if other > 0 {
             pill(cx, "others", "$other", c.accent, c.text_on_accent, mut v)
             v.describe_label(cx.theme.count("direct.unread", other))
@@ -223,8 +203,8 @@ priv fn thread(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
                 v.text("title", cx.theme.tr("direct.title"), title)
             }
         }
-        if target_of(s, s.view) is .Some(_) { sign(cx, "conversation", "↗", cx.theme.tr("direct.openConversation"), .Conversation, mut v) }
-        sign(cx, "close", "✕", cx.theme.tr("direct.close"), .Close, mut v)
+        if target_of(s, s.view) is .Some(_) { sign(cx, "conversation", .ArrowUpRight, cx.theme.tr("direct.openConversation"), .Conversation, mut v) }
+        sign(cx, "close", .XMark, cx.theme.tr("direct.close"), .Close, mut v)
     }
     v.key(.Escape, ui.Mods {}, .Back)
     let .Some(i) = slot else { return status(cx, "direct.loading", false, mut v) }
@@ -253,18 +233,10 @@ priv fn foot(_s: State, cx: cn.app.Cx, x: Slot, mut v: ui.View<Msg>) {
     v.col("foot", ui.Box { style: back }) { mut v =>
         if x.send_failed { v.text("failed", cx.theme.tr("direct.error.send"), v.style(ui.Style { font: cn.theme.font(.Small), color: .Some(c.error), pad: ui.Insets.xy(8.0, 4.0) })) }
         v.row("line", ui.Box { gap: 8.0, align: .Center, pad: ui.Insets.all(8.0) }) { mut v =>
-            v.field("reply", cx.theme.tr("direct.reply.placeholder"), x.draft, ui.FieldSpec { h: .Fixed(cx.theme.target(cn.theme.SELECTOR_H)) }, { move text => .Draft { text: text.clone() } })
+            cn.theme.text_field(mut v, cx.theme, "reply", cx.theme.tr("direct.reply.placeholder"), cx.theme.tr("direct.reply.placeholder"), x.draft, cn.theme.FieldLook { size: .Large }, { move text => .Draft { text: text.clone() } })
             v.key(.Enter, ui.Mods {}, .Send)
             let ready = x.sending is .None && !x.draft.trim().is_empty()
-            let st = ui.Style {
-                font: cn.theme.font(.Button)
-                pad: ui.Insets.xy(12.0, 0.0)
-                bg: .Some(c.accent)
-                hover_bg: .Some(c.accent_hover)
-                color: .Some(c.text_on_accent)
-                opacity: if ready { 1.0 } else { cn.theme.DISABLED_OPACITY }
-            }
-            cn.app.press(mut v, "send", cx.theme.tr("direct.reply.send"), .Hug, .Fixed(cx.theme.target(cn.theme.SELECTOR_H)), st, .Send)
+            cn.theme.button(mut v, cx.theme, "send", cx.theme.tr("direct.reply.send"), cn.theme.ButtonLook { kind: .Primary, size: cx.theme.sized(.Large), disabled: !ready }, .Send)
         }
     }
 }

@@ -34,17 +34,15 @@ struct Looks {
     muted: ui.StyleId
     code: ui.StyleId
     error: ui.StyleId
-    button: ui.Style
-    primary: ui.Style
-    option: ui.Style
-    chosen: ui.Style
-    off: ui.Style
+    button: cn.theme.ButtonLook
+    primary: cn.theme.ButtonLook
+    option: cn.theme.ButtonLook
+    chosen: cn.theme.ButtonLook
 }
 
 priv fn looks(cx: cn.app.Cx, mut v: ui.View<Msg>) -> Looks {
     let c = cx.theme.c
-    let button = ui.Style { font: cn.theme.font(.Button), color: .Some(c.text_primary), bg: .Some(c.surface_control), hover_bg: .Some(c.surface_interactive_hover), pad: ui.Insets.xy(12.0, 0.0) }
-    let option = ui.Style { font: cn.theme.font(.Label), color: .Some(c.text_primary), bg: .Some(c.surface_field), hover_bg: .Some(c.surface_hover), pad: ui.Insets.xy(8.0, 4.0) }
+    let button = cn.theme.ButtonLook { size: cx.theme.sized(.Regular) }
     Looks {
         title: v.style(ui.Style { font: cn.theme.font(.Button), color: .Some(c.text_primary) }),
         body: v.style(ui.Style { font: cn.theme.font(.Label), color: .Some(c.text_primary) }),
@@ -52,22 +50,20 @@ priv fn looks(cx: cn.app.Cx, mut v: ui.View<Msg>) -> Looks {
         code: v.style(ui.Style { font: cn.theme.font(.MonoSmall), color: .Some(c.text_primary), bg: .Some(c.surface_code), pad: ui.Insets.all(8.0) }),
         error: v.style(ui.Style { font: cn.theme.font(.Small), color: .Some(c.error) }),
         button,
-        primary: ui.Style { bg: .Some(c.accent), hover_bg: .Some(c.accent_hover), color: .Some(c.text_on_accent), ..button },
-        option,
-        chosen: ui.Style { bg: .Some(c.session_active), ..option },
-        off: ui.Style { color: .Some(c.text_muted), hover_bg: .None, ..button },
+        primary: cn.theme.ButtonLook { kind: .Primary, ..button },
+        option: cn.theme.ButtonLook { fill: .Some(c.surface_field), ..button },
+        chosen: cn.theme.ButtonLook { fill: .Some(c.session_active), ..button },
     }
 }
 
 /// A button of the dock; without a message it is shown but takes no input.
-priv fn control(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>, key: str, label: str, st: ui.Style, look: Looks, move msg: Option<Msg>) {
-    let h = ui.Sizing.Fixed { pt: cx.theme.target(cn.theme.CONTROL_H) }
+priv fn control(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>, key: str, label: str, st: cn.theme.ButtonLook, move msg: Option<Msg>) {
     match move msg {
         .Some(m) => {
-            cn.app.press(mut v, key, label, .Hug, h, st, move m)
+            cn.theme.button(mut v, cx.theme, key, label, st, move m)
             shortcuts(s, mut v)
         }
-        .None => v.text(key, label, v.style(look.off))
+        .None => cn.theme.button(mut v, cx.theme, key, label, cn.theme.ButtonLook { disabled: true, ..st }, .Cancel { serial: s.serial })
     }
 }
 
@@ -127,12 +123,12 @@ priv fn head(s: State, cx: cn.app.Cx, look: Looks, keys: Vec<str>, mut v: ui.Vie
     v.row("head", ui.Box { gap: 8.0, align: .Center }) { mut v =>
         let kind = if s.permission_at().is_some() { "interruption.permission" } else { "interruption.question" }
         let name = if s.is_external(s.selected) { "${t.tr(kind)} · ${t.tr("interruption.otherConversation")}" } else { t.tr(kind).to_owned() }
-        control(s, cx, mut v, "toggle", name, look.button, look, .Some(.Toggle { serial }))
+        control(s, cx, mut v, "toggle", name, look.button, .Some(.Toggle { serial }))
         v.spacer("gap", .Fill, .Fixed(1.0))
         if keys.len() > 1 {
-            control(s, cx, mut v, "prev", t.tr("interruption.previous"), look.button, look, if at > 0 { .Some(.Step { serial, forward: false }) } else { .None })
+            control(s, cx, mut v, "prev", t.tr("interruption.previous"), look.button, if at > 0 { .Some(.Step { serial, forward: false }) } else { .None })
             v.text("count", "${at + 1}/${keys.len()}", look.muted)
-            control(s, cx, mut v, "next", t.tr("interruption.next"), look.button, look, if at + 1 < keys.len() { .Some(.Step { serial, forward: true }) } else { .None })
+            control(s, cx, mut v, "next", t.tr("interruption.next"), look.button, if at + 1 < keys.len() { .Some(.Step { serial, forward: true }) } else { .None })
         }
     }
 }
@@ -162,14 +158,14 @@ priv fn permission(s: State, cx: cn.app.Cx, look: Looks, p: cn.client.agent_api.
             if count > 1 {
                 let serial = s.serial
                 v.row("pages", ui.Box { gap: 8.0, align: .Center }) { mut v =>
-                    control(s, cx, mut v, "back", t.tr("toolCall.permission.diff.previous"), look.button, look, if s.page > 0 { .Some(.Page { serial, page: s.page - 1 }) } else { .None })
+                    control(s, cx, mut v, "back", t.tr("toolCall.permission.diff.previous"), look.button, if s.page > 0 { .Some(.Page { serial, page: s.page - 1 }) } else { .None })
                     v.text("at", t.fill("toolCall.permission.diff.page", [("page", "${s.page + 1}"), ("total", "$count")]), look.muted)
-                    control(s, cx, mut v, "forward", t.tr("toolCall.permission.diff.next"), look.button, look, if s.page + 1 < count { .Some(.Page { serial, page: s.page + 1 }) } else { .None })
+                    control(s, cx, mut v, "forward", t.tr("toolCall.permission.diff.next"), look.button, if s.page + 1 < count { .Some(.Page { serial, page: s.page + 1 }) } else { .None })
                 }
                 if !s.reviewed { v.text("review-first", t.tr("toolCall.permission.diff.reviewRequired"), look.muted) }
             }
         }
-        .Some(.Deferred) => control(s, cx, mut v, "load-diff", t.tr("permissionApproval.review.loadDetails"), look.button, look, .Some(.LoadDetail { serial: s.serial }))
+        .Some(.Deferred) => control(s, cx, mut v, "load-diff", t.tr("permissionApproval.review.loadDetails"), look.button, .Some(.LoadDetail { serial: s.serial }))
         .Some(.Unavailable) => v.text("no-diff", t.tr("permissionApproval.review.unavailable"), look.error)
     }
 }
@@ -207,7 +203,7 @@ priv fn review(s: State, cx: cn.app.Cx, look: Looks, detail: cn.client.agent_per
             labelled(mut v, look, "destination", t.tr("permissionApproval.review.destination"), a.destination)
             labelled(mut v, look, "visibility", t.tr("permissionApproval.review.visibility"), t.tr("permissionApproval.review.visibility.${a.visibility.key()}").to_owned())
         }
-        .Deferred => control(s, cx, mut v, "load-review", t.tr("permissionApproval.review.loadDetails"), look.button, look, .Some(.LoadDetail { serial: s.serial }))
+        .Deferred => control(s, cx, mut v, "load-review", t.tr("permissionApproval.review.loadDetails"), look.button, .Some(.LoadDetail { serial: s.serial }))
         .Unavailable => v.text("no-review", t.tr("permissionApproval.review.unavailable"), look.error)
     }
 }
@@ -218,16 +214,16 @@ priv fn decisions(s: State, cx: cn.app.Cx, look: Looks, p: cn.client.agent_api.P
     let id = p.id.clone()
     let typed = if s.reasons.get_view(p.id) is .Some(text) { text.to_owned() } else { "" }
     let hint = t.tr("permissionApproval.rejectReason.placeholder")
-    v.field("reason", hint, typed, ui.FieldSpec {}, { move text => .Reason { id: id.clone(), text: text.clone() } })
+    cn.theme.text_field(mut v, t, "reason", hint, hint, typed, cn.theme.FieldLook {}, { move text => .Reason { id: id.clone(), text: text.clone() } })
     v.on_key(.Enter, ui.Mods { cmd: true }, .Decide { serial, decision: .Reject })
     if s.perm_error { v.text("failed", t.tr("rune.control_error"), look.error) }
     v.row("decisions", ui.Box { gap: 8.0, justify: .End }) { mut v =>
         let deny = t.tr("permissionApproval.actions.deny")
-        control(s, cx, mut v, "reject", deny, look.button, look, if s.can_decide(.Reject) { .Some(.Decide { serial, decision: .Reject }) } else { .None })
+        control(s, cx, mut v, "reject", deny, look.button, if s.can_decide(.Reject) { .Some(.Decide { serial, decision: .Reject }) } else { .None })
         if p.can_save {
-            control(s, cx, mut v, "always", t.tr("permissionApproval.actions.alwaysAllow"), look.button, look, if s.can_decide(.Always) { .Some(.Decide { serial, decision: .Always }) } else { .None })
+            control(s, cx, mut v, "always", t.tr("permissionApproval.actions.alwaysAllow"), look.button, if s.can_decide(.Always) { .Some(.Decide { serial, decision: .Always }) } else { .None })
         }
-        control(s, cx, mut v, "once", t.tr("permissionApproval.actions.allowOnce"), look.primary, look, if s.can_decide(.Once) { .Some(.Decide { serial, decision: .Once }) } else { .None })
+        control(s, cx, mut v, "once", t.tr("permissionApproval.actions.allowOnce"), look.primary, if s.can_decide(.Once) { .Some(.Decide { serial, decision: .Once }) } else { .None })
     }
 }
 
@@ -262,13 +258,13 @@ priv fn one(s: State, cx: cn.app.Cx, look: Looks, f: cn.client.agent_api.Form, f
             let url = external_url(field) ?? ""
             v.text("url", url, look.code)
             let mark = if d.acknowledged { "☑" } else { "☐" }
-            control(s, cx, mut v, "ack", "$mark ${t.tr("formRequest.openExternal")}", look.option, look, .Some(.Acknowledge { serial, field: key.clone() }))
+            control(s, cx, mut v, "ack", "$mark ${t.tr("formRequest.openExternal")}", look.option, .Some(.Acknowledge { serial, field: key.clone() }))
         }
         "boolean" => v.row("answers", ui.Box { gap: 8.0 }) { mut v =>
             let yes = if d.text == "true" { look.chosen } else { look.option }
-            control(s, cx, mut v, "true", t.tr("rune.yes"), yes, look, .Some(.Text { serial, field: key.clone(), text: "true" }))
+            control(s, cx, mut v, "true", t.tr("rune.yes"), yes, .Some(.Text { serial, field: key.clone(), text: "true" }))
             let no = if d.text == "false" { look.chosen } else { look.option }
-            control(s, cx, mut v, "false", t.tr("rune.no"), no, look, .Some(.Text { serial, field: key.clone(), text: "false" }))
+            control(s, cx, mut v, "false", t.tr("rune.no"), no, .Some(.Text { serial, field: key.clone(), text: "false" }))
         }
         _ => {
             for n in 0..offered.len() {
@@ -276,7 +272,7 @@ priv fn one(s: State, cx: cn.app.Cx, look: Looks, f: cn.client.agent_api.Form, f
                 let picked = d.selected.contains(value.clone()) || (d.custom.is_empty() && d.choice == .Some(value.clone()))
                 let line = if offered[n].hint.is_empty() { "${n + 1}. ${offered[n].label}" } else { "${n + 1}. ${offered[n].label} — ${offered[n].hint}" }
                 v.col_at("option", n, ui.Box {}) { mut v =>
-                    control(s, cx, mut v, "pick", line, if picked { look.chosen } else { look.option }, look, .Some(.Choose { serial, field: key.clone(), value: value.clone() }))
+                    control(s, cx, mut v, "pick", line, if picked { look.chosen } else { look.option }, .Some(.Choose { serial, field: key.clone(), value: value.clone() }))
                 }
             }
             let free = offered.is_empty() && kind_of(field) != "multiselect"
@@ -284,7 +280,7 @@ priv fn one(s: State, cx: cn.app.Cx, look: Looks, f: cn.client.agent_api.Form, f
                 let typed = if free { d.text.clone() } else { d.custom.clone() }
                 let hint = if free { text_at(field, "placeholder") } else { t.tr("toolCall.question.custom.placeholder").to_owned() }
                 let target = key.clone()
-                v.field("input", if hint.is_empty() { key.clone() } else { hint }, typed, ui.FieldSpec {}, { move text => .Text { serial, field: target.clone(), text: text.clone() } })
+                cn.theme.text_field(mut v, t, "input", label, hint, typed, cn.theme.FieldLook {}, { move text => .Text { serial, field: target.clone(), text: text.clone() } })
                 v.on_key(.Enter, ui.Mods { cmd: true }, .Submit { serial, key: true })
             }
         }
@@ -313,10 +309,10 @@ priv fn answers(s: State, cx: cn.app.Cx, look: Looks, mut v: ui.View<Msg>) {
     if s.form_error is .Some(why) { v.text("failed", if why.is_empty() { t.tr("rune.control_error").to_owned() } else { why.clone() }, look.error) }
     let open = s.form_sent.is_none() && s.online && s.form_known
     v.row("answers", ui.Box { gap: 8.0, justify: .End }) { mut v =>
-        control(s, cx, mut v, "cancel", t.tr("formRequest.cancel"), look.button, look, if open { .Some(.Cancel { serial }) } else { .None })
+        control(s, cx, mut v, "cancel", t.tr("formRequest.cancel"), look.button, if open { .Some(.Cancel { serial }) } else { .None })
         let label = if s.form_sent.is_some() { t.tr("formRequest.submitting") } else { t.tr("formRequest.submit") }
         let can = s.can_submit()
-        control(s, cx, mut v, "submit", label, look.primary, look, if can { .Some(.Submit { serial, key: false }) } else { .None })
+        control(s, cx, mut v, "submit", label, look.primary, if can { .Some(.Submit { serial, key: false }) } else { .None })
         // Pressing the button with the keyboard is a submit key, unlike a click.
         if can {
             v.on_key(.Enter, ui.Mods {}, .Submit { serial, key: true })

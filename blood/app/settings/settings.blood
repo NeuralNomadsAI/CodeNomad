@@ -50,6 +50,26 @@ pub fn Section.label_key(s: Section) -> str {
     }
 }
 
+priv fn Section.icon(s: Section) -> cn.theme.Icon {
+    match s {
+        .General => .SlidersHorizontal
+        .Chat => .Conversation
+        .Shortcuts => .Keyboard
+        .Notifications => .Bell
+        .Voice => .Volume2
+        .Remote => .MonitorUp
+        .Servers => .Server
+        .OpenCode => .Terminal
+        .Providers => .PlugZap
+        .Missions => .Flag
+        .Stats => .BarChart3
+        .SideCars => .AppWindow
+        .ConfigFiles => .FileCog
+        .Advanced => .Settings
+        .Info => .Info
+    }
+}
+
 pub struct State {
     pub section: Section = .General
     pub pages: Pages = Pages {}
@@ -185,19 +205,12 @@ pub fn draw(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
 }
 
 priv fn entries(s: State, t: cn.theme.Theme, mut v: ui.View<Msg>) {
-    let c = t.c
     for section in SECTIONS {
         if !listed(section) { continue }
-        let on = section == s.section
-        let st = v.style(ui.Style {
-            bg: .Some(if on { c.session_active } else { ui.Color.clear() })
-            hover_bg: .Some(if on { c.session_active } else { c.surface_hover })
-        })
-        let ink = v.style(ui.Style { font: cn.theme.font(.Label), color: .Some(if on { c.text_primary } else { c.text_secondary }) })
-        v.row(section.label_key(), ui.Box { h: .Fixed(t.target(36.0)), align: .Center, pad: ui.Insets.xy(12.0, 0.0), style: st }) { mut v =>
-            v.on_click(.Select { section })
-            v.describe_click_label(t.tr(section.label_key()))
-            v.text_box("name", t.tr(section.label_key()), .Fill, .Hug, ink)
+        let name = t.tr(section.label_key())
+        cn.theme.list_row(mut v, t, section.label_key(), name, cn.theme.RowLook { selected: section == s.section }, .Select { section }) { mut v =>
+            cn.theme.icon(mut v, "icon", section.icon(), 16.0, t.c.text_secondary)
+            cn.theme.row_text(mut v, t, name, "")
         }
     }
 }

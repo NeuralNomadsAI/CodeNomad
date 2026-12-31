@@ -4,19 +4,6 @@ namespace cn.app.timeline
 const PANEL_W: f32 = 420.0
 const EXCERPT_UNITS: u64 = 160
 
-priv fn chip(mut v: ui.View<Msg>, cx: cn.app.Cx, key: str, label: view str, on: bool, move msg: Msg) {
-    let c = cx.theme.c
-    let st = ui.Style {
-        font: cn.theme.font(.Small)
-        pad: ui.Insets.xy(8.0, 0.0)
-        color: .Some(if on { c.text_primary } else { c.text_muted })
-        bg: .Some(if on { c.selection_neutral_strong } else { c.surface_control })
-        hover_bg: .Some(c.surface_hover)
-    }
-    cn.app.press(mut v, key, label.to_owned(), .Hug, .Fixed(cx.theme.target(cn.theme.CONTROL_SMALL_H)), st, move msg)
-    v.describe(if on { ui.SELECTED } else { 0 }, "")
-}
-
 priv fn send(move msg: SearchMsg) -> Msg { .Search { msg } }
 
 /// The line under the query: progress, the count, or why there is nothing.
@@ -35,25 +22,25 @@ pub fn draw_search(s: Search, p: cn.app.Project, cx: cn.app.Cx, mut v: ui.View<M
     let t: view cn.theme.Theme = cx.theme
     let muted = v.style(ui.Style { font: cn.theme.font(.Small), color: .Some(c.text_muted) })
     let body = v.style(ui.Style { font: cn.theme.font(.Label), color: .Some(c.text_primary) })
-    let field = v.style(ui.Style { font: cn.theme.font(.Body), color: .Some(c.text_primary), bg: .Some(c.surface_field), border_w: 1.0, border: .Some(c.border_base) })
     v.col("search", ui.Box { w: .Fixed(PANEL_W), gap: 8.0, pad: ui.Insets.all(12.0) }) { mut v =>
         v.row("head", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
             v.text_box("title", t.tr("messageSection.search.ariaLabel"), .Fill, .Hug, body)
-            chip(mut v, cx, "previous", "↑", false, send(.Step { by: -1 }))
-            chip(mut v, cx, "next", "↓", false, send(.Step { by: 1 }))
-            chip(mut v, cx, "close", "✕", false, send(.Close))
+            let look = cn.theme.IconButtonLook { side: t.target(26.0) }
+            cn.theme.icon_button(mut v, t, "previous", t.tr("messageSection.search.previousAriaLabel"), .ChevronUp, look, send(.Step { by: -1 }))
+            cn.theme.icon_button(mut v, t, "next", t.tr("messageSection.search.nextAriaLabel"), .ChevronDown, look, send(.Step { by: 1 }))
+            cn.theme.close_button(mut v, t, "close", t.tr("messageSection.search.closeAriaLabel"), send(.Close))
         }
         v.col("top", ui.Box {}) { mut v =>
-            v.field("query", t.tr("messageSection.search.placeholder").to_owned(), s.query, ui.FieldSpec { h: .Fixed(t.target(cn.theme.CONTROL_H)), style: field }) { move text => send(.Query { text }) }
+            let hint = t.tr("messageSection.search.placeholder")
+            cn.theme.text_field(mut v, t, "query", hint, hint, s.query, cn.theme.FieldLook {}, { move text => send(.Query { text }) })
             // Only while the field has the keyboard: a composer's Enter stays its own.
             v.on_key(.Enter, ui.Mods {}, send(.Step { by: 1 }))
             v.on_key(.Enter, ui.Mods { shift: true }, send(.Step { by: -1 }))
         }
         v.row("scope", ui.Box { gap: 4.0, align: .Center }) { mut v =>
-            chip(mut v, cx, "session", t.tr("history.session"), !s.everywhere, send(.Scope { everywhere: false }))
-            chip(mut v, cx, "workspace", t.tr("history.workspace"), s.everywhere, send(.Scope { everywhere: true }))
+            cn.theme.segmented(mut v, t, "where", t.tr("history.scope"), [t.tr("history.session").to_owned(), t.tr("history.workspace").to_owned()], if s.everywhere { 1 } else { 0 }, { i => send(.Scope { everywhere: i == 1 }) })
             v.spacer("gap", .Fill, .Fixed(1.0))
-            chip(mut v, cx, "technical", t.tr("history.technical"), s.technical, send(.Technical { on: !s.technical }))
+            cn.theme.checkbox(mut v, t, "technical", t.tr("history.technical"), s.technical, cn.theme.ChoiceLook {}, send(.Technical { on: !s.technical }))
         }
         let line = status(s, cx)
         if !line.is_empty() { v.text("status", line, muted) }
@@ -64,7 +51,7 @@ pub fn draw_search(s: Search, p: cn.app.Project, cx: cn.app.Cx, mut v: ui.View<M
         v.scroll("hits", ui.Box { max_h: most, gap: 2.0 }) { mut v =>
             for i in 0..s.found.hits.len() { hit(s, p, cx, i, mut v) }
             if s.found.cursor is .Some(_) && !s.running && s.found.note.is_empty() {
-                chip(mut v, cx, "more", t.tr("sessionList.loadMore.label"), false, send(.More))
+                cn.theme.button(mut v, t, "more", t.tr("sessionList.loadMore.label"), cn.theme.ButtonLook { kind: .Ghost, size: t.sized(.Small) }, send(.More))
             }
         }
     }
@@ -92,7 +79,7 @@ priv fn hit(s: Search, p: cn.app.Project, cx: cn.app.Cx, i: u64, mut v: ui.View<
     if chosen && elsewhere {
         v.col_at("preview", i, ui.Box { pad: ui.Insets.xy(12.0, 6.0), gap: 6.0 }) { mut v =>
             if !s.text.is_empty() { v.text_box("text", cut(s.text, 1200), .Fill, .Hug, said) }
-            chip(mut v, cx, "open", cx.theme.tr("history.openSession"), false, send(.OpenSession))
+            cn.theme.button(mut v, cx.theme, "open", cx.theme.tr("history.openSession"), cn.theme.ButtonLook { size: cx.theme.sized(.Small) }, send(.OpenSession))
         }
     }
 }

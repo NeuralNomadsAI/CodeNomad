@@ -26,7 +26,7 @@ pub fn inks(t: cn.theme.Theme) -> cn.richtext.Inks {
     let c = t.c
     cn.richtext.Inks {
         text: c.text_primary, strong: c.text_primary, heading: c.text_primary, code: c.text_primary, link: c.accent
-        quote: c.text_secondary, marker: c.text_secondary, select: c.accent.with_alpha(0.30)
+        quote: c.text_secondary, marker: c.text_secondary, select: cn.theme.glass(c.surface_canvas, c.accent, 0.30)
         inline_back: c.surface_code, panel_back: c.surface_code, panel_line: c.border_base
         quote_back: c.surface_secondary, quote_bar: c.border_base, rule: c.border_base
         table_line: c.border_base, table_head: c.surface_secondary, tints: []
@@ -63,13 +63,15 @@ pub fn draw(s: State, cx: cn.app.Cx, p: cn.app.Project, mut v: ui.View<Msg>) {
             }
             if s.newer is .Some(_) || (!s.doc.follow && below(s) > s.doc.view_h / 4.0) {
                 v.col("jump", ui.Box { h: .Fill, align: .Center, justify: .End, pad: ui.Insets { bottom: 8.0 } }) { mut v =>
-                    let round = ui.Style {
-                        font: cn.theme.font(.Body), color: .Some(t.c.text_secondary), hover_color: .Some(t.c.text_primary)
-                        bg: .Some(t.c.surface_overlay), border: .Some(t.c.border_base), border_w: 1.0, corners: .Circle
-                    }
+                    let round = v.style(ui.Style { bg: .Some(t.c.surface_overlay), hover_bg: .Some(t.c.surface_hover), border: .Some(t.c.border_base), border_w: 1.0, corners: .Circle })
                     let side = t.target(cn.theme.CONTROL_H)
-                    cn.app.press(mut v, "latest", "", .Fixed(side), .Fixed(side), round, .Latest)
-                    v.describe_click_label(t.tr("messageSection.scroll.toLatestAriaLabel"))
+                    let name = t.tr("messageSection.scroll.toLatestAriaLabel")
+                    v.row("latest", ui.Box { w: .Fixed(side), h: .Fixed(side), align: .Center, justify: .Center, style: round }) { mut v =>
+                        v.on_click(.Latest)
+                        v.describe_click_label(name)
+                        cn.theme.icon(mut v, "icon", .ScrollToLatest, 16.0, t.c.text_secondary)
+                        cn.theme.tip(mut v, t, name)
+                    }
                 }
             }
         }
@@ -109,7 +111,7 @@ priv fn around(s: State, cx: cn.app.Cx, r: u64, mut v: ui.View<Msg>) {
     v.row("fold", ui.Box { h: .Fixed(FOLD_H - RULE), align: .Center, gap: 8.0, pad: ui.Insets.xy(12.0, 0.0), style: bar }) { mut v =>
         v.on_click(.Turn { key: i.key.clone() })
         let (name, more) = fold_name(s, cx, i)
-        v.text("mark", if open { "v" } else { ">" }, title)
+        cn.theme.chevron(mut v, t, "mark", open)
         v.text("name", name, label)
         if !more.is_empty() { v.text_box("more", more, .Fill, .Hug, title) }
         v.describe_click_label(name)

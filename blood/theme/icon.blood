@@ -35,6 +35,29 @@ priv fn icon_layer<Msg>(mut v: ui.View<Msg>, key: str, glyph: Icon, size: f32, i
     v.decorative()
 }
 
+/// The icon of a tool, by its name in OpenCode.
+pub fn tool_icon(name: str) -> Icon {
+    let n: view str = if name.starts_with("opencode_") { name[9..] } else { name[..] }
+    match n {
+        "bash" | "shell" | "terminal" | "command" => .Terminal
+        "read" => .BookOpen
+        "write" => .FileEdit
+        "edit" => .Pencil
+        "patch" => .Paperclip
+        "apply_patch" | "apply-patch" => .Link2
+        "webfetch" | "web_fetch" | "websearch" => .Globe
+        "glob" | "grep" => .Search
+        "todowrite" | "todo" | "todo_write" => .ClipboardCheck
+        "task" | "subagent" => .Bot
+        "execute" => .Code
+        "skill" => .GraduationCap
+        "question" => .HelpCircle
+        "diagnostics" => .Stethoscope
+        "invalid" => .XMark
+        _ => .LayoutGrid
+    }
+}
+
 @derive(Copy)
 priv struct Frame { k: f32, half: f32, cos: f32, sin: f32, mirror: bool }
 

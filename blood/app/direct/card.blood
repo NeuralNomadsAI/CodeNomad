@@ -33,7 +33,7 @@ priv fn card(s: State, cx: cn.app.Cx, x: Slot, m: Message, author: str, asks: bo
             }
             v.spacer("gap", .Fill, .Fixed(1.0))
             v.text("time", clock(cx, m.created), small)
-            if !m.text.is_empty() { sign(cx, "copy", "⧉", cx.theme.tr("messageItem.actions.copy"), .Copy { message: m.id.clone() }, mut v) }
+            if !m.text.is_empty() { sign(cx, "copy", .Copy, cx.theme.tr("messageItem.actions.copy"), .Copy { message: m.id.clone() }, mut v) }
         }
         if m.form is .Some(f) && f.status == .Pending {
             question_form(s, cx, x, f, mut v)
@@ -42,7 +42,10 @@ priv fn card(s: State, cx: cn.app.Cx, x: Slot, m: Message, author: str, asks: bo
         } else if !m.text.is_empty() {
             v.text("text", m.text, body)
         }
-        for i in 0..m.files.len() { v.item_styled(i, "📎 ${m.files[i].name}", small) }
+        for i in 0..m.files.len() { v.row_ix(i, ui.Box { gap: 4.0, align: .Center }) { mut v =>
+            cn.theme.icon(mut v, "icon", .Paperclip, 12.0, c.text_muted)
+            v.text("name", m.files[i].name, small)
+        } }
         if asks && !mine && !m.choices.is_empty() {
             v.row("choices", ui.Box { gap: 8.0 }) { mut v =>
                 for choice in m.choices {
@@ -94,15 +97,13 @@ priv fn question_form(s: State, cx: cn.app.Cx, x: Slot, f: Form, mut v: ui.View<
             }
             for o in options {
                 let on = entry is .Some(e) && e.picked.find_index({ p => p == o.value }) is .Some(_)
-                let mark = if on { "● " } else { "○ " }
-                button(mut v, cx, o.value, "$mark${o.label}", on, .Form { msg: .Pick { form: f.id.clone(), key: key.to_owned(), value: o.value.clone() } })
-                v.describe_radio(on)
+                cn.theme.radio(mut v, cx.theme, o.value, o.label, on, cn.theme.ChoiceLook {}, .Form { msg: .Pick { form: f.id.clone(), key: key.to_owned(), value: o.value.clone() } })
             }
             if kind == "number" || kind == "integer" || (kind != "boolean" && (options.is_empty() || (cn.client.bool_at(field, "custom") ?? false))) {
                 let form = f.id.clone()
                 let name = key.to_owned()
                 let value = if entry is .Some(e) { e.text.clone() } else { "" }
-                v.field("own", question_of(field), value, ui.FieldSpec { h: .Fixed(cx.theme.target(cn.theme.CONTROL_H)) }, { move text => .Form { msg: .Type { form: form.clone(), key: name.clone(), text: text.clone() } } })
+                cn.theme.text_field(mut v, cx.theme, "own", question_of(field), question_of(field), value, cn.theme.FieldLook {}, { move text => .Form { msg: .Type { form: form.clone(), key: name.clone(), text: text.clone() } } })
             }
         }
     }
@@ -112,7 +113,7 @@ priv fn question_form(s: State, cx: cn.app.Cx, x: Slot, f: Form, mut v: ui.View<
         v.row("actions", ui.Box { gap: 8.0, justify: .End }) { mut v =>
             button(mut v, cx, "cancel", cx.theme.tr("formRequest.cancel"), false, .Form { msg: .Answer { form: f.id.clone(), dismiss: true } })
             if s.forms.answer(f) is .Some(_) {
-                button(mut v, cx, "submit", cx.theme.tr("formRequest.submit"), true, .Form { msg: .Answer { form: f.id.clone(), dismiss: false } })
+                cn.theme.button(mut v, cx.theme, "submit", cx.theme.tr("formRequest.submit"), cn.theme.ButtonLook { kind: .Primary, size: cx.theme.sized(.Regular) }, .Form { msg: .Answer { form: f.id.clone(), dismiss: false } })
             }
         }
     }

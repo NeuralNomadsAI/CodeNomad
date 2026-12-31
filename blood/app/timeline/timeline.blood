@@ -261,10 +261,7 @@ pub fn draw(s: State, cx: cn.app.Cx, p: cn.app.Project, mut v: ui.View<Msg>) {
     if !s.marks.list.is_empty() {
         draw_rail(s, cx, mut v)
     } else if s.failed {
-        let c = cx.theme.c
-        let retry = ui.Style { font: cn.theme.font(.Body), color: .Some(c.warning), hover_bg: .Some(c.surface_hover) }
-        cn.app.press(mut v, "retry", "↻", .Fixed(WIDTH), .Fixed(WIDTH), retry, .Refresh)
-        v.describe_click_label(cx.theme.tr("history.navigation.outlineUnavailable"))
+        cn.theme.icon_button(mut v, cx.theme, "retry", cx.theme.tr("history.navigation.outlineUnavailable"), .RefreshCw, cn.theme.IconButtonLook { side: WIDTH, ink: .Some(cx.theme.c.warning) }, .Refresh)
     }
 }
 

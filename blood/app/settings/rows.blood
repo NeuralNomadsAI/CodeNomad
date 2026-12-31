@@ -139,17 +139,8 @@ pub fn field<M>(mut v: ui.View<M>, t: cn.theme.Theme, key: str, name: str, value
 
 /// The trigger of a list: shows the current choice. Its message opens the page's popup at the trigger's id.
 pub fn picker<M>(mut v: ui.View<M>, t: cn.theme.Theme, key: str, name: str, value: str, move open: M) {
-    let box = v.style(ui.Style { bg: .Some(t.c.surface_field), border_w: 1.0, border: .Some(t.c.border_base), hover_bg: .Some(t.c.surface_hover) })
-    let ink = v.style(ui.Style { font: cn.theme.font(.Label), color: .Some(t.c.text_primary) })
-    let muted = v.style(ui.Style { font: cn.theme.font(.Label), color: .Some(t.c.text_muted) })
-    let w: ui.Sizing = if v.width() <= STACKED { .Fill } else { .Fixed(CONTROL_W) }
-    v.row(key, ui.Box { w, h: .Fixed(t.target(cn.theme.CONTROL_H)), align: .Center, gap: 8.0, pad: ui.Insets.xy(8.0, 0.0), style: box }) { mut v =>
-        v.on_click(move open)
-        v.describe_click_label("$name: $value")
-        v.text_box("value", value, .Fill, .Hug, ink)
-        v.text("chevron", "�", muted)
-        v.decorative()
-    }
+    let width = if v.width() <= STACKED { 0.0 } else { CONTROL_W }
+    cn.theme.picker(mut v, t, key, name, value, "", cn.theme.SelectLook { width }, false, move open)
 }
 
 /// The list a picker opens, as the content of its popup.
@@ -159,13 +150,5 @@ pub fn options<M>(mut v: ui.View<M>, key: str, body: |mut ui.View<M>| -> ()) {
 
 /// One entry of a picker's list.
 pub fn option<M>(mut v: ui.View<M>, t: cn.theme.Theme, key: str, label: str, chosen: bool, move msg: M) {
-    let st = ui.Style {
-        font: cn.theme.font(.Label)
-        color: .Some(t.c.text_primary)
-        bg: .Some(if chosen { t.c.session_active } else { ui.Color.clear() })
-        hover_bg: .Some(t.c.menu_item_hover)
-        pad: ui.Insets.xy(8.0, 0.0)
-    }
-    cn.app.press(mut v, key, label, .Fill, .Fixed(t.target(cn.theme.CONTROL_H)), st, move msg)
-    v.describe_radio(chosen)
+    cn.theme.menu_item(mut v, t, key, cn.theme.MenuItem { label: label.clone(), checked: chosen }, false, move msg)
 }

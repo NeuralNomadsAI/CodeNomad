@@ -46,6 +46,17 @@ pub fn State.label(s: State, cx: cn.app.Cx, x: Mark) -> str {
     if tool.len() > 0 { tool.to_owned() } else { cx.theme.tr(fallback(x.block)).to_owned() }
 }
 
+priv fn glyph(block: cn.app.Block, tool: str) -> cn.theme.Icon {
+    match block {
+        .User => .User
+        .Assistant => .Bot
+        .Reasoning => .Brain
+        .Tool => cn.theme.tool_icon(tool)
+        .Compaction => .FoldVertical
+        .System => .Info
+    }
+}
+
 priv fn tone(cx: cn.app.Cx, block: cn.app.Block) -> ui.Color {
     let c = cx.theme.c
     match block {
@@ -100,7 +111,8 @@ priv fn mark(s: State, cx: cn.app.Cx, i: u64, mut v: ui.View<Msg>) {
         v.on_click(.Jump { at: i })
         v.describe_click_label(s.label(cx, x))
         let tool = s.marks.tool(x)
-        v.canvas_static("glyph", ui.Size { w: 12.0, h: 12.0 }) { g => glyph(mut g, x.block, tool, ink.with_alpha(if current { 1.0 } else { 0.75 })) }
+        let rest = if current { ink } else { cn.theme.glass(c.surface_secondary, ink, 0.75) }
+        cn.theme.icon(mut v, "glyph", glyph(x.block, tool), 12.0, rest, cn.theme.IconLook { hover: .Some(ink) })
     }
     let over = s.hover == .Some(i)
     v.on_input { (move ev: ui.InputEvent) -> ui.Reply<Msg> =>
