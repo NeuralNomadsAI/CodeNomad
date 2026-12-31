@@ -1,0 +1,412 @@
+/// A scrolled list of pages with one selection across them: a transcript, or a single document.
+///
+/// Each frame: `layout`, then `draw`. Each input event `draw` sends: `input`, and act on what it
+/// answers. Only the pages on screen are laid out.
+namespace cn.richtext
+
+/// A place in the text. Between two wrapped lines, it is the start of the second.
+@derive(Copy, Eq, Ord, Show)
+pub struct Pos { page: u64, block: u64, byte: u64 }
+
+@derive(Copy, Eq, Show)
+pub struct Sel { anchor: Pos, head: Pos }
+
+pub fn Sel.lo(s: Sel) -> Pos { if s.head < s.anchor { s.head } else { s.anchor } }
+pub fn Sel.hi(s: Sel) -> Pos { if s.head < s.anchor { s.anchor } else { s.head } }
+pub fn Sel.is_empty(s: Sel) -> bool { s.anchor == s.head }
+
+/// The part of a block of `len` bytes the selection covers.
+pub fn Sel.part(s: Sel, page: u64, block: u64, len: u64) -> Option<(u64, u64)> {
+    let (lo, hi) = (s.lo(), s.hi())
+    let here = Pos { page, block, byte: 0u64 }
+    let end = Pos { page, block, byte: len }
+    if hi <= here && !(hi == here && lo == here) || lo > end { return .None }
+    let from = if lo > here { lo.byte } else { 0u64 }
+    let to = if hi.page == page && hi.block == block { std.num.min(hi.byte, len) } else { len + 1u64 }
+    if from < to { .Some((from, to)) } else { .None }
+}
+
+/// What the caller has left to do after an event.
+@derive(Eq, Show)
+pub enum Act {
+    None
+    /// Put this text on the clipboard.
+    Copy { text: str }
+    Open { href: str, button: ui.Button, mods: ui.Mods }
+    /// Open a menu there; `href` is the link under the pointer.
+    Menu { x: f32, y: f32, href: Option<str> }
+}
+
+@derive(Copy, Eq)
+enum Unit { Char, Word, Line }
+
+pub struct Doc {
+    pages: Vec<Page> = []
+    list: ui.VList
+    sel: Option<Sel> = .None
+    /// Keep the end in view while it grows. Scrolling up lets go, scrolling to the end takes hold.
+    follow: bool = false
+    dragging: bool = false
+    /// The pointer is over a link.
+    over_link: bool = false
+    space: Space = Space {}
+    width: f32 = 0.0
+    view_h: f32 = 0.0
+    priv unit: Unit = .Char
+    priv grip: (Pos, Pos)
+    priv press: Option<str> = .None
+    priv drag_x: f32 = 0.0
+    priv drag_y: f32 = 0.0
+    priv goal: Option<f32> = .None
+    priv kept: (u64, u64)
+}
+
+const START: Pos = Pos { page: 0u64, block: 0u64, byte: 0u64 }
+/// Points realized above and below the screen.
+const OVER: f32 = 200.0
+/// Pages kept laid out on each side of the screen.
+const KEEP: u64 = 24u64
+
+fn guess(p: Page) -> f32 {
+    if p.h > 0.0 { return p.height() }
+    let n = 0u64
+    for b in p.blocks { n += b.text.len() }
+    p.pad.top + p.pad.bottom + 20.0 * (1.0 + (n / 90u64).to_f32())
+}
+
+fn list_of(pages: Vec<Page>, view: f32) -> ui.VList {
+    let hs: Vec<i64> = []
+    let heads: Vec<bool> = []
+    for p in pages { hs.push(ui.engine.height_units(guess(p))); heads.push(false) }
+    let n = pages.len()
+    ui.VList.from(n * 2u64 + 128u64, n / 2u64 + 64u64, hs, heads, view, OVER)
+}
+
+pub fn Doc.new(move pages: Vec<Page>) -> Doc {
+    let list = list_of(pages, 0.0)
+    Doc { pages, list, grip: (START, START), kept: (0u64, 0u64) }
+}
+
+fn Doc.regrow(mut d: Doc) {
+    let anchor = d.list.anchor
+    d.list = list_of(d.pages, d.view_h)
+    d.list.anchor = anchor
+}
+
+pub fn Doc.push(mut d: Doc, move p: Page) {
+    let h = guess(p)
+    d.pages.push(move p)
+    if !d.list.push(h, false) { d.regrow() }
+}
+
+/// Adds an older page at the top; what is on screen and the selection stay put.
+pub fn Doc.prepend(mut d: Doc, move p: Page) {
+    let h = guess(p)
+    let _ = d.pages.insert(0u64, move p) catch { _ => () }
+    if !d.list.prepend(h, false) {
+        d.list.anchor.row += 1u64
+        d.regrow()
+    }
+    if d.sel is .Some(s) {
+        d.sel = .Some(Sel { anchor: Pos { page: s.anchor.page + 1u64, ..s.anchor }, head: Pos { page: s.head.page + 1u64, ..s.head } })
+    }
+    d.grip = (Pos { page: d.grip.0.page + 1u64, ..d.grip.0 }, Pos { page: d.grip.1.page + 1u64, ..d.grip.1 })
+    d.kept = (d.kept.0 + 1u64, d.kept.1 + 1u64)
+}
+
+/// Lays out what `w` by `h` points show, at the current scroll.
+pub fn Doc.layout(mut d: Doc, f: Fonts, w: f32, h: f32) needs { ui.WindowHost } {
+    d.width = w
+    d.view_h = h
+    d.list.view = ui.engine.height_units(h)
+    if d.follow { let _ = d.list.scroll_to(std.i64.MAX) }
+    // Pages turn out taller or shorter than guessed, which brings others on screen.
+    for _ in 0u64..12u64 {
+        let at = d.list.shown()
+        let moved = false
+        for r in at.first..at.end {
+            let _ = d.pages[r].layout(f, d.space, w)
+            if d.list.resize(r, d.pages[r].height()) { moved = true }
+        }
+        if d.follow { let _ = d.list.scroll_to(std.i64.MAX) }
+        if !moved { break }
+    }
+    let at = d.list.shown()
+    let lo = at.first - std.num.min(at.first, KEEP)
+    let hi = std.num.min(at.end + KEEP, d.pages.len())
+    for r in d.kept.0..std.num.min(d.kept.1, d.pages.len()) {
+        if r < lo || r >= hi { d.pages[r].rest() }
+    }
+    d.kept = (lo, hi)
+}
+
+/// Throws away every measure: the fonts changed.
+pub fn Doc.refont(mut d: Doc) { for i in 0u64..d.pages.len() { d.pages[i].rest() } }
+
+pub fn Doc.offset(d: Doc) -> f32 { ui.engine.points(d.list.offset()) }
+
+pub fn Doc.scroll_by(mut d: Doc, dy: f32) -> bool {
+    let moved = d.list.scroll_by(dy)
+    let end = d.list.rows.total().saturating_sub(d.list.view)
+    d.follow = d.list.offset() >= end - 64i64 && (d.follow || dy > 0.0)
+    moved
+}
+
+/// The page and the point inside its text under a point of the view.
+fn Doc.locate(d: Doc, x: f32, y: f32) -> (u64, f32, f32) {
+    let (r, top) = d.row_at(y)
+    let p = d.pages[r].pad
+    (r, x - p.left, d.offset() + y - top - p.top)
+}
+
+fn Doc.row_at(d: Doc, y: f32) -> (u64, f32) {
+    let s = d.list.rows.seek(d.list.offset() + ui.engine.units(y))
+    (s.row, ui.engine.points(s.top))
+}
+
+pub fn Doc.hit(d: Doc, x: f32, y: f32) -> Pos {
+    if d.pages.len() == 0u64 { return START }
+    let y = std.f32.clamp(y, 0.0, std.f32.max(d.view_h, 0.0))
+    let (page, px, py) = d.locate(x, y)
+    let (block, byte) = d.pages[page].hit(px, py)
+    Pos { page, block, byte }
+}
+
+pub fn Doc.link_at(d: Doc, x: f32, y: f32) -> Option<str> {
+    if d.pages.len() == 0u64 { return .None }
+    let (page, px, py) = d.locate(x, y)
+    d.pages[page].link_at(px, py)
+}
+
+pub fn Doc.selected(d: Doc) -> str {
+    let out = ""
+    let .Some(s) = d.sel else { return out }
+    let (lo, hi) = (s.lo(), s.hi())
+    for r in lo.page..std.num.min(hi.page + 1u64, d.pages.len()) {
+        if r > lo.page && out.len() > 0u64 { out.push("\n\n") }
+        let (a, from) = if r == lo.page { (lo.block, lo.byte) } else { (0u64, 0u64) }
+        let (z, to) = if r == hi.page { (hi.block, hi.byte) } else { (d.pages[r].blocks.len(), 0u64) }
+        d.pages[r].write_text(a, from, z, to, mut out)
+    }
+    out
+}
+
+fn Doc.block(d: Doc, at: Pos) -> Option<view Block> {
+    if at.page >= d.pages.len() { return .None }
+    d.pages[at.page].blocks.get_view(at.block)
+}
+
+/// The word or the line around `at`.
+fn Doc.around(d: Doc, at: Pos, unit: Unit) -> (Pos, Pos) {
+    let .Some(b) = d.block(at) else { return (at, at) }
+    let n = b.text.len()
+    match unit {
+        .Char => (at, at),
+        .Word => {
+            let (a, z) = ui.edit_run(b.text, 0u64, n, at.byte)
+            (Pos { byte: a, ..at }, Pos { byte: z, ..at })
+        }
+        .Line => {
+            let a = at.byte
+            while a > 0u64 && b.text.byte(a - 1u64) != 10u8 { a -= 1u64 }
+            let z = at.byte
+            while z < n && b.text.byte(z) != 10u8 { z += 1u64 }
+            (Pos { byte: a, ..at }, Pos { byte: z, ..at })
+        }
+    }
+}
+
+fn Doc.drag_to(mut d: Doc, x: f32, y: f32) {
+    let at = d.hit(x, y)
+    let (a, z) = d.around(at, d.unit)
+    d.sel = .Some(if at < d.grip.0 { Sel { anchor: d.grip.1, head: a } }
+        else { Sel { anchor: d.grip.0, head: if z < d.grip.1 { d.grip.1 } else { z } } })
+}
+
+/// Whether an event is worth a frame; `draw` lets the others go on to the window.
+pub fn Doc.wants(d: Doc, ev: ui.InputEvent) -> bool {
+    match ev.kind {
+        .Down { .. } | .Up { .. } | .Cancel => true,
+        .Move => d.dragging || d.link_at(ev.x, ev.y).is_some() != d.over_link,
+        .Leave => d.over_link,
+        .Wheel { .. } => true,
+        .Key { key, .. } => match ui.edit_key(key, ev.mods) {
+            .Copy => d.sel is .Some(_),
+            .SelectAll => true,
+            .Move { extend, .. } => extend && d.sel is .Some(_),
+            _ => match key { .Up | .Down => ev.mods.shift && d.sel is .Some(_), .Escape => d.sel is .Some(_), _ => false },
+        },
+        _ => false,
+    }
+}
+
+pub fn Doc.input(mut d: Doc, ev: ui.InputEvent) -> Act {
+    match ev.kind {
+        .Down { button, clicks } => {
+            let href = d.link_at(ev.x, ev.y)
+            if button is .Right { return .Menu { x: ev.x, y: ev.y, href } }
+            d.press = href
+            if !(button is .Left) || d.pages.len() == 0u64 { return .None }
+            let at = d.hit(ev.x, ev.y)
+            d.dragging = true
+            d.goal = .None
+            d.drag_x = ev.x
+            d.drag_y = ev.y
+            d.unit = match (clicks - 1u32) % 3u32 { 0u32 => .Char, 1u32 => .Word, _ => .Line }
+            if ev.mods.shift && d.sel is .Some(s) {
+                d.grip = (s.anchor, s.anchor)
+                d.sel = .Some(Sel { anchor: s.anchor, head: at })
+            } else {
+                let (a, z) = d.around(at, d.unit)
+                d.grip = (a, z)
+                d.sel = .Some(Sel { anchor: a, head: z })
+            }
+            .None
+        }
+        .Move => {
+            d.over_link = d.link_at(ev.x, ev.y).is_some()
+            if d.dragging {
+                d.drag_x = ev.x
+                d.drag_y = ev.y
+                d.drag_to(ev.x, ev.y)
+            }
+            .None
+        }
+        .Up { button } => {
+            let press = d.press.clone()
+            d.press = .None
+            d.dragging = false
+            if d.sel is .Some(s) && s.is_empty() { d.sel = .None }
+            if d.sel is .None && press is .Some(href) && d.link_at(ev.x, ev.y) == .Some(href.clone()) {
+                return .Open { href, button, mods: ev.mods }
+            }
+            .None
+        }
+        .Cancel => { d.dragging = false; d.press = .None; .None }
+        .Leave => { d.over_link = false; .None }
+        .Wheel { dx, dy, .. } => {
+            let aside = ev.mods.shift && dx == 0.0
+            let sx = if aside { dy } else { dx }
+            let sy: f32 = if aside { 0.0 } else { dy }
+            if sx != 0.0 && std.f32.abs(sx) >= std.f32.abs(sy) { d.slide(ev.x, ev.y, sx) }
+            else { let _ = d.scroll_by(sy) }
+            .None
+        }
+        .Key { key, .. } => d.key(key, ev.mods),
+        _ => .None,
+    }
+}
+
+/// Call it on a timer, `dt` seconds apart, while `dragging`: past an edge, the selection scrolls on.
+pub fn Doc.drag_on(mut d: Doc, dt: f32) -> bool {
+    if !d.dragging { return false }
+    let past = if d.drag_y < 0.0 { d.drag_y } else if d.drag_y > d.view_h { d.drag_y - d.view_h } else { return false }
+    let moved = d.scroll_by(std.f32.clamp(past * 12.0, -2400.0, 2400.0) * dt)
+    d.drag_to(d.drag_x, d.drag_y)
+    moved
+}
+
+/// Scrolls the code or table under the pointer sideways.
+fn Doc.slide(mut d: Doc, x: f32, y: f32, dx: f32) {
+    if d.pages.len() == 0u64 { return }
+    let (r, px, py) = d.locate(x, y)
+    if d.pages[r].blocks.len() == 0u64 { return }
+    let i = d.pages[r].block_at(px, py)
+    let t = d.pages[r].blocks[i].table.to_u64()
+    if t > 0u64 {
+        let most = std.f32.max(d.pages[r].tables[t - 1u64].wide - d.pages[r].tables[t - 1u64].w, 0.0)
+        d.pages[r].tables[t - 1u64].scroll = std.f32.clamp(d.pages[r].tables[t - 1u64].scroll + dx, 0.0, most)
+    } else if d.pages[r].blocks[i].panel {
+        let most = std.f32.max(d.pages[r].blocks[i].wide - d.pages[r].blocks[i].w, 0.0)
+        d.pages[r].blocks[i].scroll = std.f32.clamp(d.pages[r].blocks[i].scroll + dx, 0.0, most)
+    }
+}
+
+pub fn Doc.select_all(mut d: Doc) {
+    if d.pages.len() == 0u64 { return }
+    let page = d.pages.len() - 1u64
+    let n = d.pages[page].blocks.len()
+    let block = if n > 0u64 { n - 1u64 } else { 0u64 }
+    let byte = if n > 0u64 { d.pages[page].blocks[block].text.len() } else { 0u64 }
+    d.sel = .Some(Sel { anchor: START, head: Pos { page, block, byte } })
+}
+
+fn Doc.key(mut d: Doc, key: ui.KeyIn, mods: ui.Mods) -> Act {
+    let edit = ui.edit_key(key, mods)
+    if edit is .SelectAll { d.select_all(); return .None }
+    let .Some(s) = d.sel else { return .None }
+    if edit is .Copy { return .Copy { text: d.selected() } }
+    if key is .Escape { d.sel = .None; return .None }
+    let x = match d.goal {
+        .Some(g) => g,
+        .None => match d.block(s.head) { .Some(b) => b.x + b.caret(s.head.byte).0, .None => 0.0 },
+    }
+    let head = if mods.shift && (key is .Up || key is .Down) { d.goal = .Some(x); d.step_line(s.head, key is .Down, x) }
+        else if edit is .Move { unit, right, .. } { d.goal = .None; d.step(s.head, unit, right) }
+        else { return .None }
+    d.sel = .Some(Sel { anchor: s.anchor, head })
+    d.reveal(head)
+    .None
+}
+
+/// The block after or before `at`'s, over empty pages.
+fn Doc.beside(d: Doc, at: Pos, right: bool) -> Option<Pos> {
+    let (page, block) = (at.page, at.block)
+    loop {
+        if right {
+            if block + 1u64 < d.pages[page].blocks.len() { block += 1u64 }
+            else if page + 1u64 < d.pages.len() { page += 1u64; block = 0u64 }
+            else { return .None }
+        } else {
+            if block > 0u64 { block -= 1u64 }
+            else if page > 0u64 { page -= 1u64; block = std.num.max(d.pages[page].blocks.len(), 1u64) - 1u64 }
+            else { return .None }
+        }
+        if block < d.pages[page].blocks.len() && !d.pages[page].blocks[block].rule {
+            return .Some(Pos { page, block, byte: 0u64 })
+        }
+    }
+}
+
+fn Doc.len_at(d: Doc, at: Pos) -> u64 { match d.block(at) { .Some(b) => b.text.len(), .None => 0u64 } }
+
+fn Doc.step(d: Doc, at: Pos, unit: ui.CaretUnit, right: bool) -> Pos {
+    let .Some(b) = d.block(at) else { return at }
+    let n = b.text.len()
+    if unit is .Line {
+        if b.lines.len() == 0u64 { return Pos { byte: if right { n } else { 0u64 }, ..at } }
+        let l = b.lines[b.line_of(at.byte)]
+        return Pos { byte: if right { l.end } else { l.start }.to_u64(), ..at }
+    }
+    let to = ui.edit_step(b.text, 0u64, n, at.byte, right, unit)
+    if to != at.byte { return Pos { byte: to, ..at } }
+    match d.beside(at, right) {
+        .Some(p) => if right { p } else { Pos { byte: d.len_at(p), ..p } },
+        .None => at,
+    }
+}
+
+/// The place a line above or below `at`, under the page's x `x`.
+fn Doc.step_line(d: Doc, at: Pos, down: bool, x: f32) -> Pos {
+    let .Some(b) = d.block(at) else { return at }
+    let (_, k) = b.caret(at.byte)
+    let inside = if down { k + 1u64 < b.lines.len() } else { k > 0u64 }
+    if inside { return Pos { byte: b.byte_at(if down { k + 1u64 } else { k - 1u64 }, x - b.x), ..at } }
+    let .Some(p) = d.beside(at, down) else { return Pos { byte: if down { b.text.len() } else { 0u64 }, ..at } }
+    let .Some(to) = d.block(p) else { return at }
+    let line = if down || to.lines.len() == 0u64 { 0u64 } else { to.lines.len() - 1u64 }
+    Pos { byte: to.byte_at(line, x - to.x), ..p }
+}
+
+/// Scrolls as little as needed to show `at`.
+pub fn Doc.reveal(mut d: Doc, at: Pos) {
+    let top = ui.engine.points(d.list.rows.top(at.page)) + d.pages[at.page].pad.top
+    let line: f32 = 24.0
+    if d.block(at) is .Some(b) {
+        let (_, k) = b.caret(at.byte)
+        top += b.y + (if k < b.lines.len() { b.lines[k].y } else { 0.0 })
+    }
+    let y = top - d.offset()
+    if y < 0.0 { let _ = d.scroll_by(y) }
+    else if y + line > d.view_h { let _ = d.scroll_by(y + line - d.view_h) }
+}

@@ -1,0 +1,100 @@
+/// Pictures and timings without a window, written to the current folder:
+/// `blood build cn.richtext.gallery.main -o gallery`.
+namespace cn.richtext.gallery
+
+fn face(pt: f32, slot: u8, line: f32) -> ui.Font { ui.Font { line_height: line, ..ui.Font.sized(pt, slot) } }
+
+pub fn faces() -> cn.richtext.Faces {
+    cn.richtext.Faces {
+        body: face(13.4, ui.FACE_REGULAR, 20.0), strong: face(13.4, ui.FACE_SEMIBOLD, 20.0)
+        em: face(13.4, ui.FACE_LIGHT, 20.0), strong_em: face(13.4, ui.FACE_MEDIUM, 20.0)
+        inline: face(12.0, ui.FACE_MONO, 20.0), small: face(11.5, ui.FACE_REGULAR, 16.0)
+        code: face(12.0, ui.FACE_MONO, 19.0), code_strong: face(12.0, ui.FACE_MONO, 19.0)
+        h1: face(20.0, ui.FACE_SEMIBOLD, 28.0), h2: face(17.0, ui.FACE_SEMIBOLD, 24.0)
+        h3: face(15.0, ui.FACE_SEMIBOLD, 22.0), h4: face(14.0, ui.FACE_SEMIBOLD, 20.0)
+        h5: face(14.0, ui.FACE_SEMIBOLD, 20.0), h6: face(13.5, ui.FACE_SEMIBOLD, 20.0)
+    }
+}
+
+fn hex(c: u32) -> ui.Color { ui.Color.from_rgb(c, 1.0) }
+
+pub fn inks() -> cn.richtext.Inks {
+    cn.richtext.Inks {
+        text: hex(0xE6E6E6u32), strong: hex(0xF2B36Bu32), heading: hex(0xFFFFFFu32), code: hex(0xE6E6E6u32)
+        link: hex(0x6BA8FFu32), quote: hex(0xB0B0B0u32), marker: hex(0xE6E6E6u32), select: ui.Color.from_rgb(0x3D7BFFu32, 0.45)
+        inline_back: hex(0x33363Bu32), panel_back: hex(0x17191Cu32), panel_line: hex(0x3A3D42u32)
+        quote_back: hex(0x2A2D31u32), quote_bar: hex(0x5A5E66u32), rule: hex(0x44474Du32)
+        table_line: hex(0x44474Du32), table_head: hex(0x2A2D31u32)
+        tints: [hex(0xE6E6E6u32), hex(0xE6E6E6u32), hex(0xC792EAu32), hex(0xA5D6A7u32), hex(0x7F848Eu32), hex(0xF78C6Cu32), hex(0xFFCB6Bu32), hex(0x82AAFFu32)]
+    }
+}
+
+pub enum Msg { Text { ev: ui.InputEvent } }
+
+pub struct App { doc: cn.richtext.Doc, fonts: cn.richtext.Fonts, inks: cn.richtext.Inks }
+
+fn draw(a: App, mut v: ui.View<Msg>) {
+    let page = v.style(ui.Style { bg: .Some(hex(0x1E2024u32)) })
+    v.col("root", ui.Box { w: .Fill, h: .Fill, style: page }, |mut v| {
+        a.doc.draw(mut v, "doc", a.fonts, a.inks, |_, mut v| { let _ = v.is_probe }, |_, _, mut v| { let _ = v.is_probe }, |move ev| Msg.Text { ev })
+    })
+}
+
+fn from(s: str, what: str) -> u32 { (s.find(what) ?? 0u64).to_u32() }
+fn past(s: str, what: str) -> u32 { from(s, what) + what.len().to_u32() }
+fn cell(s: str, join: cn.richtext.Join) -> cn.richtext.Block { cn.richtext.Block { table: 1u32, join, ..cn.richtext.Block.plain(.Body, s.clone()) } }
+
+fn blocks() -> Vec<cn.richtext.Block> {
+    let para = "Text with strong, emphasis, code_here(), a link to the docs, struck and underlined words, long enough to wrap over more than one line at this width. 漢字も入る, 👩‍👩‍👧 et accents éàü."
+    let end = para.len().to_u32()
+    let runs: Vec<cn.richtext.Run> = [
+        cn.richtext.Run { end: from(para, "strong") }, cn.richtext.Run { end: past(para, "strong"), flags: cn.richtext.STRONG },
+        cn.richtext.Run { end: from(para, "emphasis") }, cn.richtext.Run { end: past(para, "emphasis"), flags: cn.richtext.EM },
+        cn.richtext.Run { end: from(para, "code_here") }, cn.richtext.Run { end: past(para, "code_here()"), flags: cn.richtext.INLINE_CODE },
+        cn.richtext.Run { end: from(para, "the docs") }, cn.richtext.Run { end: past(para, "the docs"), link: 1u32 },
+        cn.richtext.Run { end: from(para, "struck") }, cn.richtext.Run { end: past(para, "struck"), flags: cn.richtext.STRIKE },
+        cn.richtext.Run { end: from(para, "underlined") }, cn.richtext.Run { end: past(para, "underlined"), flags: cn.richtext.UNDER },
+        cn.richtext.Run { end },
+    ]
+    [
+        cn.richtext.Block.plain(.H1, "Rich text"),
+        cn.richtext.Block { text: para, runs, links: ["https://example.com"], gap: 10.0 },
+        cn.richtext.Block { marker: "•", indent: 24.0, gap: 8.0, ..cn.richtext.Block.plain(.Body, "First point") },
+        cn.richtext.Block { marker: "12.", indent: 24.0, join: .Line, ..cn.richtext.Block.plain(.Body, "Second point, which goes on for long enough that it has to wrap to a second line under its own start") },
+        cn.richtext.Block { indent: 16.0, bars: [0.0], gap: 10.0, ..cn.richtext.Block.plain(.Body, "A quotation,") },
+        cn.richtext.Block { indent: 32.0, bars: [0.0, 16.0], gap: 6.0, ..cn.richtext.Block.plain(.Body, "and one inside it.") },
+        cell("Name", .Para), cell("What it does", .Cell), cell("layout", .Line), cell("breaks the text into lines at a width, and shares what is left between the columns", .Cell),
+        cn.richtext.Block { panel: true, gap: 10.0, ..cn.richtext.Block.plain(.Code, "fn main() {\n\tlet x = \"a tab, then a line that is much wider than the panel it is drawn in, so it scrolls sideways\";\n}") },
+        cn.richtext.Block { rule: true, gap: 14.0 },
+        cn.richtext.Block { gap: 14.0, ..cn.richtext.Block.plain(.H3, "The end") },
+    ]
+}
+
+fn page() -> cn.richtext.Page {
+    let p = cn.richtext.Page { blocks: blocks(), pad: ui.Insets { left: 16.0, top: 12.0, right: 16.0, bottom: 12.0 } }
+    p.tables.push(cn.richtext.Table { first: 6u64, cols: 2u64, rows: 2u64, gap: 12.0 })
+    p
+}
+
+pub fn main() -> u8 {
+    provide { ui.WindowHost } {
+    let sh = ui.Window.open(560.0, 560.0, "richtext", .Dark, .Headless { scale: .Retina2x })
+    defer sh.close()
+    let host = sh.host_text().handle
+    {
+        let fonts = cn.richtext.Fonts.new(host, faces())
+        let app = App { doc: cn.richtext.Doc.new([page()]), fonts, inks: inks() }
+        app.doc.layout(app.fonts, 560.0, 560.0)
+        app.doc.sel = .Some(cn.richtext.Sel { anchor: cn.richtext.Pos { page: 0u64, block: 1u64, byte: 60u64 }, head: cn.richtext.Pos { page: 0u64, block: 3u64, byte: 20u64 } })
+        let w = ui.Scene.open<Msg>(256, 560.0, 560.0)
+        w.prefer(.Instant)
+        let kind = w.step_host_with(app, mut sh, draw)
+        let sent = sh.flush_offscreen(w.slab.v.decl.bytes.view_of(), kind, false)
+        let px = sh.pixel_size()
+        let _ = dbg("handle ${sh.host_handle()} open ${sh.is_open()} kind $kind sent $sent px ${px.w}x${px.h}")
+        let ok = sh.screenshot("blocks.png")
+        let _ = dbg("picture $ok, height ${app.doc.pages[0].h}")
+    }
+    }
+    0u8
+}

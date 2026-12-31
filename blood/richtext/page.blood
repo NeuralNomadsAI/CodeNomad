@@ -1,0 +1,229 @@
+/// A column of blocks: a message, a tool's output, a document.
+namespace cn.richtext
+
+/// Cells are `Page.blocks[first..first + rows * cols]`, row by row; the first row is the header.
+pub struct Table {
+    first: u64
+    cols: u64
+    rows: u64
+    gap: f32 = 0.0
+    indent: f32 = 0.0
+    x: f32 = 0.0
+    y: f32 = 0.0
+    w: f32 = 0.0
+    h: f32 = 0.0
+    wide: f32 = 0.0
+    scroll: f32 = 0.0
+    /// Column and row edges, from the table's top left.
+    xs: Vec<f32> = []
+    ys: Vec<f32> = []
+}
+
+/// Distances in points.
+@derive(Copy)
+pub struct Space {
+    panel_x: f32 = 12.0
+    panel_y: f32 = 12.0
+    /// Room above the code of a panel, for the caller's language name and buttons.
+    panel_head: f32 = 0.0
+    cell_x: f32 = 12.0
+    cell_y: f32 = 8.0
+    /// The narrowest a column gets before its table scrolls sideways.
+    cell_min: f32 = 72.0
+    marker: f32 = 6.0
+    bar: f32 = 3.0
+    /// Above and below a quotation, inside its box.
+    quote_y: f32 = 8.0
+}
+
+pub struct Page {
+    blocks: Vec<Block> = []
+    tables: Vec<Table> = []
+    /// Room for the caller's own rows above and below the text, and at its sides.
+    pad: ui.Insets = ui.Insets {}
+    /// The height of the blocks, without `pad`.
+    h: f32 = 0.0
+    at_w: f32 = -1.0
+}
+
+pub fn Page.height(p: Page) -> f32 { p.pad.top + p.h + p.pad.bottom }
+
+/// Marks the page as changed, so the next `layout` visits it again. Blocks already laid out at
+/// the same width keep their lines.
+pub fn Page.touch(mut p: Page) { p.at_w = -1.0 }
+
+/// Lays the page out at `width`, `pad` included; true when that changed its height.
+pub fn Page.layout(mut p: Page, f: Fonts, s: Space, width: f32) -> bool needs { ui.WindowHost } {
+    if p.at_w == width { return false }
+    p.at_w = width
+    let w = std.f32.max(width - p.pad.left - p.pad.right, 40.0)
+    let y: f32 = 0.0
+    let i = 0u64
+    let n = p.blocks.len()
+    while i < n {
+        if p.blocks[i].table > 0u32 {
+            let t = p.blocks[i].table.to_u64() - 1u64
+            y = p.layout_table(t, f, s, w, y)
+            i += std.num.max(p.tables[t].rows * p.tables[t].cols, 1u64)
+            continue
+        }
+        let top = y + p.blocks[i].gap
+        let x = p.blocks[i].indent
+        if p.blocks[i].rule {
+            p.blocks[i].x = x
+            p.blocks[i].y = top
+            p.blocks[i].w = w - x
+            p.blocks[i].h = 1.0
+            y = top + 1.0
+        } else {
+            let panel = p.blocks[i].panel
+            let quoted = p.quoted(i)
+            let px: f32 = if panel { s.panel_x } else { 0.0 }
+            let above: f32 = (if panel { s.panel_y + s.panel_head } else { 0.0 }) + (if quoted && !(i > 0u64 && p.quoted(i - 1u64)) { s.quote_y } else { 0.0 })
+            let below: f32 = (if panel { s.panel_y } else { 0.0 }) + (if quoted && !p.quoted(i + 1u64) { s.quote_y } else { 0.0 })
+            let inner = std.f32.max(w - x - 2.0 * px, 24.0)
+            p.blocks[i].layout(f, inner)
+            p.blocks[i].x = x + px
+            p.blocks[i].y = top + above
+            p.blocks[i].above = above
+            p.blocks[i].below = below
+            p.blocks[i].w = inner
+            p.blocks[i].scroll = std.f32.clamp(p.blocks[i].scroll, 0.0, std.f32.max(p.blocks[i].wide - inner, 0.0))
+            y = top + above + p.blocks[i].h + below
+        }
+        i += 1u64
+    }
+    let changed = y != p.h
+    p.h = y
+    changed
+}
+
+fn Page.quoted(p: Page, i: u64) -> bool { i < p.blocks.len() && p.blocks[i].bars.len() > 0u64 }
+
+fn Page.layout_table(mut p: Page, t: u64, f: Fonts, s: Space, w: f32, y: f32) -> f32 needs { ui.WindowHost } {
+    let (first, cols, rows) = (p.tables[t].first, p.tables[t].cols, p.tables[t].rows)
+    let top = y + p.tables[t].gap
+    let left = p.tables[t].indent
+    let room = std.f32.max(w - left, 40.0)
+    let pad = 2.0 * s.cell_x
+    // What each column wants on one line, then a fair share for those that want too much.
+    let widths: Vec<f32> = []
+    for c in 0u64..cols {
+        let most: f32 = 0.0
+        for r in 0u64..rows {
+            p.blocks[first + r * cols + c].layout(f, 100000.0)
+            most = std.f32.max(most, p.blocks[first + r * cols + c].wide)
+        }
+        widths.push(std.f32.ceil(most) + 1.0 + pad)
+    }
+    let total: f32 = 0.0
+    for x in widths { total += x }
+    if total > room {
+        let left_w = room
+        let open = cols
+        let cap: f32 = 0.0
+        // Columns narrower than an even share keep their width; the rest divide what is left.
+        for _ in 0u64..cols {
+            cap = left_w / std.num.max(open, 1u64).to_f32()
+            left_w = room
+            open = 0u64
+            for x in widths { if x <= cap { left_w -= x } else { open += 1u64 } }
+        }
+        cap = std.f32.max(if open > 0u64 { left_w / open.to_f32() } else { cap }, s.cell_min + pad)
+        for c in 0u64..cols { widths[c] = std.f32.min(widths[c], cap) }
+    }
+    let xs: Vec<f32> = [0.0]
+    let edge: f32 = 0.0
+    for x in widths { edge += x; xs.push(edge) }
+    let ys: Vec<f32> = [0.0]
+    let bottom: f32 = 0.0
+    for r in 0u64..rows {
+        let tall: f32 = 0.0
+        for c in 0u64..cols {
+            let i = first + r * cols + c
+            p.blocks[i].layout(f, widths[c] - pad)
+            p.blocks[i].w = widths[c] - pad
+            p.blocks[i].x = left + xs[c] + s.cell_x
+            p.blocks[i].y = top + bottom + s.cell_y
+            tall = std.f32.max(tall, p.blocks[i].h)
+        }
+        bottom += tall + 2.0 * s.cell_y
+        ys.push(bottom)
+    }
+    p.tables[t].x = left
+    p.tables[t].y = top
+    p.tables[t].w = std.f32.min(edge, room)
+    p.tables[t].wide = edge
+    p.tables[t].scroll = std.f32.clamp(p.tables[t].scroll, 0.0, std.f32.max(edge - room, 0.0))
+    p.tables[t].h = bottom
+    p.tables[t].xs = xs
+    p.tables[t].ys = ys
+    top + bottom
+}
+
+/// Frees what layout measured, keeping every height.
+pub fn Page.rest(mut p: Page) {
+    if p.at_w < 0.0 { return }
+    p.at_w = -1.0
+    for i in 0u64..p.blocks.len() { p.blocks[i].rest() }
+}
+
+/// How far block `i` is scrolled sideways.
+fn Page.shift(p: Page, i: u64) -> f32 {
+    let b = p.blocks.get_view(i)
+    match b {
+        .Some(b) => if b.table > 0u32 { p.tables[b.table.to_u64() - 1u64].scroll } else { b.scroll },
+        .None => 0.0,
+    }
+}
+
+/// The block nearest to a point given from the top left of the page's text.
+fn Page.block_at(p: Page, x: f32, y: f32) -> u64 {
+    let best = 0u64
+    let least: f32 = 1.0e30
+    for i in 0u64..p.blocks.len() {
+        let .Some(b) = p.blocks.get_view(i) else { break }
+        if b.rule { continue }
+        let dy = if y < b.y { b.y - y } else if y > b.y + b.h { y - b.y - b.h } else { 0.0 }
+        // Above everything already passed: later blocks are only farther.
+        if dy > least && b.y > y && b.table == 0u32 { break }
+        let left = b.x - p.shift(i)
+        let dx = if b.table == 0u32 { 0.0 } else if x < left { left - x } else if x > left + b.w { x - left - b.w } else { 0.0 }
+        let d = dy * 1000.0 + dx
+        if d < least { least = d; best = i }
+    }
+    best
+}
+
+pub fn Page.hit(p: Page, x: f32, y: f32) -> (u64, u64) {
+    if p.blocks.len() == 0u64 { return (0u64, 0u64) }
+    let i = p.block_at(x, y)
+    (i, p.blocks[i].hit(x - p.blocks[i].x + p.shift(i), y - p.blocks[i].y))
+}
+
+pub fn Page.link_at(p: Page, x: f32, y: f32) -> Option<str> {
+    if p.blocks.len() == 0u64 { return .None }
+    let i = p.block_at(x, y)
+    p.blocks[i].link_at(x - p.blocks[i].x + p.shift(i), y - p.blocks[i].y)
+}
+
+/// Appends the text from byte `from` of block `a` to byte `to` of block `z`.
+pub fn Page.write_text(p: Page, a: u64, from: u64, z: u64, to: u64, mut out: str) {
+    for i in a..std.num.min(z + 1u64, p.blocks.len()) {
+        let .Some(b) = p.blocks.get_view(i) else { break }
+        if i > a {
+            out.push(match b.join { .Para => "\n\n", .Line => "\n", .Cell => "\t" })
+        }
+        if b.rule { continue }
+        let lo = if i == a { std.num.min(from, b.text.len()) } else { 0u64 }
+        let hi = if i == z { std.num.min(to, b.text.len()) } else { b.text.len() }
+        if lo == 0u64 && hi > 0u64 && b.marker.len() > 0u64 { out.push(b.marker); out.push(" ") }
+        if lo < hi { out.push(b.text[lo..hi]) }
+    }
+}
+
+pub fn Page.text(p: Page) -> str {
+    let out = ""
+    p.write_text(0u64, 0u64, p.blocks.len(), 0u64, mut out)
+    out
+}

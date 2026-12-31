@@ -1,0 +1,30 @@
+/// Text measuring, by the host that draws it.
+namespace cn.richtext
+
+/// The x of each byte offset of `at` in `text` set on one line. Without a window (`host` 0), every
+/// character is half its size wide.
+fn stops_of(host: u64, text: Vec<u8>, font: ui.Font, at: Vec<u64>, mut out: Vec<f32>) needs { ui.WindowHost } {
+    if host != 0u64 {
+        let _ = ui.host_field_offsets(host, text, font.effective_pt(), font.face.to_u64(), at, mut out)
+        return
+    }
+    out.clear()
+    let x: f32 = 0.0
+    let i = 0u64
+    for stop in at {
+        while i < stop && i < text.len() {
+            if ui.utf8_is_lead(text[i]) { x += font.effective_pt() / 2.0 }
+            i += 1u64
+        }
+        out.push(x)
+    }
+}
+
+fn metrics_of(host: u64, font: ui.Font) -> ui.FontMetrics needs { ui.WindowHost } {
+    let m: [f32; 4] = [0.0, 0.0, 0.0, 0.0]
+    let pt = font.effective_pt()
+    if host == 0u64 || ui.WindowHost.font_metrics(host, pt, font.face.to_u64(), mut m) < 4u64 {
+        return ui.FontMetrics.fallback(pt / 13.0)
+    }
+    ui.FontMetrics { ascent: m[0], descent: m[1], leading: m[2], cap_height: m[3] }
+}

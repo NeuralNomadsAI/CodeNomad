@@ -1,0 +1,247 @@
+/// Drawing: every line is painted on one node per block, so a frame costs what is on screen.
+namespace cn.richtext
+
+/// The caller's colours.
+pub struct Inks {
+    text: ui.Color
+    strong: ui.Color
+    heading: ui.Color
+    code: ui.Color
+    link: ui.Color
+    quote: ui.Color
+    marker: ui.Color
+    select: ui.Color
+    inline_back: ui.Color
+    panel_back: ui.Color
+    panel_line: ui.Color
+    quote_back: ui.Color
+    quote_bar: ui.Color
+    rule: ui.Color
+    table_line: ui.Color
+    table_head: ui.Color
+    /// What `ink(i)` names: the syntax tones first (`syntax_ink`), then what the caller adds.
+    tints: Vec<ui.Color>
+}
+
+fn Inks.tint(k: Inks, t: u32, usual: ui.Color) -> ui.Color {
+    if t == 0u32 { return usual }
+    if t >= 0x0100_0000u32 { return ui.Color.from_rgb(t & 0xFF_FFFFu32, 1.0) }
+    let i = t.to_u64() - 1u64
+    if i < k.tints.len() { k.tints[i] } else { usual }
+}
+
+fn Inks.of(k: Inks, b: Block, run: Run) -> ui.Color {
+    let usual = if run.link > 0u32 { k.link }
+        else if run.flags & (STRONG | INLINE_CODE) == STRONG && !(b.role is .Code) { k.strong }
+        else {
+            match b.role {
+                .Code => k.code,
+                .Body | .Small => if b.bars.len() > 0u64 { k.quote } else { k.text },
+                _ => k.heading,
+            }
+        }
+    let c = k.tint(run.tint, usual)
+    if run.flags & FAINT != 0u8 { c.scale_alpha(0.6) } else { c }
+}
+
+/// The part of a block on screen, in the block's own points.
+@derive(Copy)
+struct Clip { x0: f32, x1: f32, y0: f32, y1: f32 }
+
+/// Longest stretch handed to the host at once.
+const PIECE: u64 = 400u64
+
+/// Paints the lines inside `clip`, the block's top left being at (`ox`, `oy`) of the open group.
+fn Block.paint<Msg>(b: Block, mut v: ui.View<Msg>, f: Fonts, k: Inks, ox: f32, oy: f32, clip: Clip, sel: Option<(u64, u64)>) {
+    let n = b.lines.len()
+    let i = b.line_at_y(clip.y0)
+    while i < n && b.lines[i].y < clip.y1 {
+        let l = b.lines[i]
+        let (start, end) = (l.start.to_u64(), l.end.to_u64())
+        let zero = b.stops[start]
+        let x0 = ox + b.lead(l) - zero
+        let y = oy + l.y
+        if sel is .Some(part) && part.0 <= end && part.1 > start {
+            let a = std.num.max(part.0, start)
+            let z = std.num.min(part.1, end)
+            // A selected line end shows as a sliver, so an empty line shows too.
+            let past = part.1 > end && (end == b.text.len() || b.text.byte(end) == 10u8)
+            let w = b.stops[z] - b.stops[a] + (if past { 5.0 } else { 0.0 })
+            if w > 0.0 { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x0 + b.stops[a], y, w, l.h), fill: k.select }) }
+        }
+        // Only the characters in view of a line that may be far wider than its box.
+        let from = start
+        let to = end
+        if !b.wrap && b.stops[end] - zero > clip.x1 - clip.x0 {
+            from = b.byte_at(i, clip.x0)
+            from = if from > start { ui.prev_utf8_cluster(b.text, 0u64, from) } else { from }
+            to = b.byte_at(i, clip.x1)
+            to = if to < end { ui.next_utf8_cluster(b.text, to, end) } else { to }
+        }
+        let r = b.run_at(from)
+        while from < to && r < b.runs.len() {
+            let run = b.runs[r]
+            let stop = std.num.min(run.end.to_u64(), to)
+            b.paint_run(mut v, f, k, run, from, stop, x0, y, l)
+            from = stop
+            r += 1u64
+        }
+        i += 1u64
+    }
+}
+
+fn Block.paint_run<Msg>(b: Block, mut v: ui.View<Msg>, f: Fonts, k: Inks, run: Run, from: u64, to: u64, x0: f32, y: f32, l: Line) {
+    if run.flags & ATOM != 0u8 { return }
+    let cut = f.cut(b.role, run.flags)
+    let color = k.of(b, run)
+    let left = x0 + b.stops[from]
+    let ink_to = to
+    while ink_to > from && is_space(b.text.byte(ink_to - 1u64)) { ink_to -= 1u64 }
+    let right = x0 + b.stops[ink_to]
+    let size = cut.font.effective_pt()
+    if run.back != 0u32 {
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(left, y, x0 + b.stops[to] - left, l.h), fill: k.tint(run.back, k.inline_back) })
+    } else if run.flags & INLINE_CODE != 0u8 && !(b.role is .Code) {
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(left - 2.0, y + l.base - size * 1.05, right - left + 4.0, size * 1.4), fill: k.inline_back, radius: 3.0 })
+    }
+    let h = l.h
+    let top = y + l.base - cut.rise - h / 2.0
+    let at = from
+    while at < ink_to {
+        if b.text.byte(at) == 9u8 { at += 1u64; continue }
+        let stop = at
+        while stop < ink_to && b.text.byte(stop) != 9u8 && stop - at < PIECE { stop += 1u64 }
+        if stop < ink_to { while stop > at + 1u64 && !ui.utf8_is_lead(b.text.byte(stop)) { stop -= 1u64 } }
+        let x = x0 + b.stops[at]
+        // Wider than the text: the host shortens a run that does not fit its box.
+        let w = x0 + b.stops[stop] - x + size
+        let _ = v.paint_text(b.text[at..stop], ui.PaintText { at: ui.Rect.new(x, top, w, h), color, font: cut.font })
+        at = stop
+    }
+    if run.flags & UNDER != 0u8 {
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(left, y + l.base + 2.0, right - left, 1.0), fill: color })
+    }
+    if run.flags & STRIKE != 0u8 {
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(left, y + l.base - size * 0.3, right - left, 1.0), fill: color })
+    }
+}
+
+fn covered(sel: Option<Sel>, page: u64, block: u64, b: Block) -> Option<(u64, u64)> {
+    match sel { .Some(s) => s.part(page, block, b.text.len()), .None => .None }
+}
+
+fn fixed(pt: f32) -> ui.Sizing { ui.Sizing.Fixed { pt } }
+
+/// Draws the blocks between `y0` and `y1` of the page's text as one column of its height.
+/// `over` adds the caller's controls on a code panel: it gets `page` and the block's index.
+pub fn Page.draw<Msg>(p: Page, mut v: ui.View<Msg>, f: Fonts, k: Inks, s: Space, page: u64, y0: f32, y1: f32, sel: Option<Sel>, over: (u64, u64, mut ui.View<Msg>) -> ()) {
+    let n = p.blocks.len()
+    let at: f32 = 0.0
+    let i = 0u64
+    v.col("text", ui.Box { h: fixed(p.h) }, |mut v| {
+        while i < n && at < y1 {
+            let .Some(b) = p.blocks.get_view(i) else { break }
+            let t = b.table.to_u64()
+            let last = if t > 0u64 { i + p.tables[t - 1u64].rows * p.tables[t - 1u64].cols } else { i + 1u64 }
+            let bottom = if t > 0u64 { p.tables[t - 1u64].y + p.tables[t - 1u64].h } else { b.y + b.h + b.below }
+            if bottom > y0 {
+                v.stack_ix(i, ui.Box { h: fixed(bottom - at) }, |mut v| {
+                    if t > 0u64 { p.draw_table(mut v, f, k, s, t - 1u64, page, at, y0, y1, sel) }
+                    else { p.draw_block(mut v, f, k, s, i, page, at, y0, y1, sel, over) }
+                })
+            } else {
+                v.stack_ix(i, ui.Box { h: fixed(bottom - at) }, |mut v| { let _ = v.is_probe })
+            }
+            at = bottom
+            i = last
+        }
+    })
+}
+
+fn Page.draw_block<Msg>(p: Page, mut v: ui.View<Msg>, f: Fonts, k: Inks, s: Space, i: u64, page: u64, at: f32, y0: f32, y1: f32, sel: Option<Sel>, over: (u64, u64, mut ui.View<Msg>) -> ()) {
+    let .Some(b) = p.blocks.get_view(i) else { return }
+    let h = b.y + b.h + b.below - at
+    if b.bars.len() > 0u64 {
+        let from = if i > 0u64 && p.quoted(i - 1u64) { 0.0 } else { b.y - b.above - at }
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(b.bars[0], from, b.x + b.w - b.bars[0], h - from), fill: k.quote_back })
+        for x in b.bars { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x, from, s.bar, h - from), fill: k.quote_bar }) }
+    }
+    if b.rule {
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(b.x, h - 1.0, b.w, 1.0), fill: k.rule })
+        return
+    }
+    let part = covered(sel, page, i, b)
+    if b.marker.len() > 0u64 {
+        let cut = f.cut(b.role, 0u8)
+        let _ = v.paint_text(b.marker, ui.PaintText {
+            at: ui.Rect.new(b.x - 60.0, b.y - at, 60.0 - s.marker, cut.line)
+            color: k.marker
+            font: ui.Font { align: ui.TextAlign.Right, ..cut.font }
+        })
+    }
+    if !b.panel {
+        b.paint(mut v, f, k, b.x, b.y - at, Clip { x0: 0.0, x1: b.w, y0: y0 - b.y, y1: y1 - b.y }, part)
+        return
+    }
+    let box = v.style(ui.Style { bg: .Some(k.panel_back), border: .Some(k.panel_line), border_w: 1.0, clip_children: true })
+    let top = b.y - at - s.panel_y - s.panel_head
+    let x = b.x - s.panel_x
+    v.stack("in", ui.Box { h: .Fill, pad: ui.Insets { left: x, top } }, |mut v| {
+        v.stack("panel", ui.Box { w: fixed(b.w + 2.0 * s.panel_x), h: fixed(b.h + 2.0 * s.panel_y + s.panel_head), style: box }, |mut v| {
+            let clip = Clip { x0: b.scroll - s.panel_x, x1: b.scroll + b.w + s.panel_x, y0: y0 - b.y, y1: y1 - b.y }
+            b.paint(mut v, f, k, s.panel_x - b.scroll, s.panel_head + s.panel_y, clip, part)
+            if b.wide > b.w {
+                let room = b.w + 2.0 * s.panel_x - 4.0
+                let _ = v.paint_rect(ui.PaintRect {
+                    at: ui.Rect.new(2.0 + room * b.scroll / b.wide, b.h + 2.0 * s.panel_y + s.panel_head - 6.0, room * b.w / b.wide, 4.0)
+                    fill: k.panel_line, radius: 2.0
+                })
+            }
+            over(page, i, mut v)
+        })
+    })
+}
+
+fn Page.draw_table<Msg>(p: Page, mut v: ui.View<Msg>, f: Fonts, k: Inks, s: Space, t: u64, page: u64, at: f32, y0: f32, y1: f32, sel: Option<Sel>) {
+    let .Some(t) = p.tables.get_view(t) else { return }
+    let box = v.style(ui.Style { border: .Some(k.table_line), border_w: 1.0, clip_children: true })
+    v.stack("in", ui.Box { h: .Fill, pad: ui.Insets { left: t.x, top: t.y - at } }, |mut v| {
+        v.stack("table", ui.Box { w: fixed(t.w), h: fixed(t.h), style: box }, |mut v| {
+            if t.rows > 0u64 { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, 0.0, t.w, t.ys[1]), fill: k.table_head }) }
+            for r in 1u64..t.rows { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, t.ys[r], t.w, 1.0), fill: k.table_line }) }
+            for c in 1u64..t.cols { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(t.xs[c] - t.scroll, 0.0, 1.0, t.h), fill: k.table_line }) }
+            for r in 0u64..t.rows {
+                if t.y + t.ys[r + 1u64] < y0 || t.y + t.ys[r] > y1 { continue }
+                for c in 0u64..t.cols {
+                    let i = t.first + r * t.cols + c
+                    let .Some(b) = p.blocks.get_view(i) else { break }
+                    let part = covered(sel, page, i, b)
+                    b.paint(mut v, f, k, b.x - t.x - t.scroll, b.y - t.y, Clip { x0: 0.0, x1: b.w, y0: 0.0, y1: b.h }, part)
+                }
+            }
+        })
+    })
+}
+
+/// Draws the pages on screen in a box of `d.width` by `d.view_h` and sends the events `d.input`
+/// takes. `around` draws the caller's rows of a page in its `pad`; `over`, its controls on a code
+/// panel, from the page and block numbers.
+pub fn Doc.draw<Msg>(d: Doc, mut v: ui.View<Msg>, key: str, f: Fonts, k: Inks, around: (u64, mut ui.View<Msg>) -> (), over: (u64, u64, mut ui.View<Msg>) -> (), send: (move ui.InputEvent) -> Msg) {
+    v.col(key, ui.Box { w: fixed(d.width), h: fixed(d.view_h) }, |mut v| {
+        let at = d.list.shown()
+        let off = d.offset()
+        v.list("pages", ui.Box { w: .Fill, h: .Fill }, at, |mut v| {
+            for r in at.first..at.end {
+                let .Some(p) = d.pages.get_view(r) else { break }
+                let top = ui.engine.points(d.list.rows.top(r)) + p.pad.top - off
+                v.stack_ix(r, ui.Box { h: fixed(p.height()) }, |mut v| {
+                    around(r, mut v)
+                    v.stack("body", ui.Box { h: .Fill, pad: p.pad }, |mut v| {
+                        p.draw(mut v, f, k, d.space, r, 0.0 - top, d.view_h - top, d.sel, over)
+                    })
+                })
+            }
+        })
+    })
+    v.on_input(|move e| if d.wants(e) { .Send(send(move e)) } else { .Pass })
+}

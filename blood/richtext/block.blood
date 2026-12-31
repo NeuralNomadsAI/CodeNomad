@@ -1,0 +1,401 @@
+/// One paragraph, heading, code block or table cell: styled text, broken into lines at a width.
+///
+/// Widths are measured once per text. A new width only breaks the lines again, and a new palette
+/// only repaints.
+namespace cn.richtext
+
+@derive(Copy, Eq, Show)
+pub enum Role { Body, H1, H2, H3, H4, H5, H6, Small, Code }
+
+/// The caller's fonts. `line_height` is each line's height in points.
+@derive(Copy)
+pub struct Faces {
+    body: ui.Font
+    strong: ui.Font
+    em: ui.Font
+    strong_em: ui.Font
+    /// Code inside a sentence.
+    inline: ui.Font
+    small: ui.Font
+    code: ui.Font
+    code_strong: ui.Font
+    h1: ui.Font
+    h2: ui.Font
+    h3: ui.Font
+    h4: ui.Font
+    h5: ui.Font
+    h6: ui.Font
+}
+
+@derive(Copy)
+struct Cut {
+    font: ui.Font
+    /// Every ASCII character's width when they are all the same, else 0.
+    step: f32
+    /// From the middle of a line down to its baseline.
+    rise: f32
+    line: f32
+}
+
+/// `Faces`, measured. Build it again when a font or its size changes, and lay out again.
+pub struct Fonts { priv host: u64, priv cuts: Vec<Cut> }
+
+/// `host` is the window that draws: `sh.host_text().handle`.
+pub fn Fonts.new(host: u64, f: Faces) -> Fonts needs { ui.WindowHost } {
+    let all: Vec<ui.Font> = [
+        f.body, f.strong, f.em, f.strong_em, f.inline, f.small, f.code, f.code_strong,
+        f.h1, f.h2, f.h3, f.h4, f.h5, f.h6,
+    ]
+    let cuts: Vec<Cut> = []
+    for font in all {
+        let m = metrics_of(host, font)
+        let bytes: Vec<u8> = b"iM0"
+        let at: Vec<u64> = [1u64, 2u64, 3u64]
+        let xs: Vec<f32> = []
+        stops_of(host, bytes, font, at, mut xs)
+        let same = xs.len() == 3u64 && std.f32.abs(xs[1] - 2.0 * xs[0]) < 0.02 && std.f32.abs(xs[2] - 3.0 * xs[0]) < 0.03
+        cuts.push(Cut {
+            font: ui.Font { line_height: 0.0, ..font }
+            step: if same { xs[2] / 3.0 } else { 0.0 }
+            rise: (m.ascent - m.descent) / 2.0
+            line: if font.line_height > 0.0 { font.line_height } else { m.line_h() }
+        })
+    }
+    Fonts { host, cuts }
+}
+
+pub const STRONG: u8 = 1u8
+pub const EM: u8 = 2u8
+pub const STRIKE: u8 = 4u8
+pub const UNDER: u8 = 8u8
+pub const INLINE_CODE: u8 = 16u8
+/// The run is one object of `Block.atoms[tint]`, not text: a formula, a picture, a check box.
+pub const ATOM: u8 = 32u8
+pub const FAINT: u8 = 64u8
+
+/// A run's colour is 0 for its usual one, `ink(i)` for `Inks.tints[i]`, `rgb(..)` for its own.
+pub fn ink(i: u64) -> u32 { i.to_u32() + 1u32 }
+pub fn rgb(r: u8, g: u8, b: u8) -> u32 {
+    0x0100_0000u32 | (r.to_u32() << 16u32) | (g.to_u32() << 8u32) | b.to_u32()
+}
+
+/// Text up to byte `end`, from the end of the run before it.
+@derive(Copy, Eq, Show)
+pub struct Run {
+    end: u32
+    flags: u8 = 0u8
+    tint: u32 = 0u32
+    back: u32 = 0u32
+    /// 0, or 1 + an index of `Block.links`.
+    link: u32 = 0u32
+}
+
+@derive(Copy)
+pub struct Atom { w: f32, above: f32, below: f32 }
+
+/// What comes before a block when it is copied after another.
+@derive(Copy, Eq, Show)
+pub enum Join { Para, Line, Cell }
+
+@derive(Copy)
+pub struct Line { start: u32, end: u32, y: f32, h: f32, base: f32 }
+
+pub struct Block {
+    role: Role = .Body
+    text: str = ""
+    runs: Vec<Run> = []
+    links: Vec<str> = []
+    atoms: Vec<Atom> = []
+    join: Join = .Para
+    /// Drawn left of the first line, and copied with it: a bullet, a number.
+    marker: str = ""
+    /// Space above, and from the page's left edge.
+    gap: f32 = 0.0
+    indent: f32 = 0.0
+    /// The x of each quotation bar on its left.
+    bars: Vec<f32> = []
+    wrap: bool = true
+    /// Lines wider than the page scroll sideways in a box of their own, with this language.
+    panel: bool = false
+    lang: str = ""
+    /// 0, or 1 + the table it is a cell of.
+    table: u32 = 0u32
+    align: ui.TextAlign = ui.TextAlign.Left
+    rule: bool = false
+
+    // Set by layout, in page points.
+    x: f32 = 0.0
+    y: f32 = 0.0
+    w: f32 = 0.0
+    h: f32 = 0.0
+    /// From the top of its box down to its text, and below the text.
+    above: f32 = 0.0
+    below: f32 = 0.0
+    wide: f32 = 0.0
+    scroll: f32 = 0.0
+    stops: Vec<f32> = []
+    lines: Vec<Line> = []
+    at_w: f32 = -1.0
+}
+
+pub fn Block.plain(role: Role, move text: str) -> Block {
+    let end = text.len().to_u32()
+    Block { role, wrap: role != .Code, text, runs: [Run { end }] }
+}
+
+pub fn Block.line_count(b: Block) -> u64 { b.lines.len() }
+
+fn Fonts.cut(f: Fonts, role: Role, flags: u8) -> Cut {
+    let i = match role {
+        .Code => if flags & STRONG != 0u8 { 7u64 } else { 6u64 },
+        _ if flags & INLINE_CODE != 0u8 => 4u64,
+        .Body => (flags & 3u8).to_u64(),
+        .Small => 5u64,
+        .H1 => 8u64, .H2 => 9u64, .H3 => 10u64, .H4 => 11u64, .H5 => 12u64, .H6 => 13u64,
+    }
+    // `STRONG` is bit 0 and `EM` bit 1, the order `Fonts.new` lists the body's faces in.
+    f.cuts[i]
+}
+
+pub fn Fonts.line(f: Fonts, role: Role) -> f32 { f.cut(role, 0u8).line }
+
+const TAB: f32 = 4.0
+
+/// The x of each byte from the start of its hard line.
+fn Block.measure(mut b: Block, f: Fonts) needs { ui.WindowHost } {
+    let n = b.text.len()
+    let stops: Vec<f32> = Vec.with_capacity(n + 1u64)
+    let bytes: Vec<u8> = []
+    let at: Vec<u64> = []
+    let xs: Vec<f32> = []
+    let x: f32 = 0.0
+    let i = 0u64
+    for r in 0u64..b.runs.len() {
+        let run = b.runs[r]
+        let end = std.num.min(run.end.to_u64(), n)
+        if run.flags & ATOM != 0u8 {
+            while i < end { stops.push(x); i += 1u64 }
+            x += b.atoms[run.tint.to_u64()].w
+            continue
+        }
+        let cut = f.cut(b.role, run.flags)
+        while i < end {
+            let c = b.text.byte(i)
+            if c == 10u8 { stops.push(x); x = 0.0; i += 1u64; continue }
+            if c == 9u8 {
+                stops.push(x)
+                let tab = (if cut.step > 0.0 { cut.step } else { cut.line / 2.0 }) * TAB
+                x = (std.f32.floor(x / tab + 0.001) + 1.0) * tab
+                i += 1u64
+                continue
+            }
+            if cut.step > 0.0 && c < 128u8 && (i + 1u64 >= end || b.text.byte(i + 1u64) < 128u8) {
+                stops.push(x); x += cut.step; i += 1u64
+                continue
+            }
+            // Let the font place a stretch with no tab or line end.
+            let from = i
+            bytes.clear()
+            at.clear()
+            while i < end && b.text.byte(i) != 10u8 && b.text.byte(i) != 9u8 {
+                if cut.step > 0.0 && i > from && b.text.byte(i) < 128u8 && (i + 1u64 >= end || b.text.byte(i + 1u64) < 128u8) { break }
+                let next = std.num.min(ui.next_utf8_cluster(b.text, i, n), end)
+                at.push(i - from)
+                while i < next { bytes.push(b.text.byte(i)); i += 1u64 }
+            }
+            at.push(i - from)
+            stops_of(f.host, bytes, cut.font, at, mut xs)
+            let k = 0u64
+            for j in 0u64..(i - from) {
+                if k + 1u64 < at.len() && at[k + 1u64] <= j { k += 1u64 }
+                stops.push(x + (if k < xs.len() { xs[k] } else { 0.0 }))
+            }
+            if xs.len() > 0u64 { x += xs[xs.len() - 1u64] }
+        }
+    }
+    while i <= n { stops.push(x); i += 1u64 }
+    b.stops = stops
+}
+
+fn is_space(c: u8) -> bool { c == 32u8 || c == 9u8 }
+fn is_alnum(c: u8) -> bool { (c >= 48u8 && c <= 57u8) || (c >= 65u8 && c <= 90u8) || (c >= 97u8 && c <= 122u8) || c >= 128u8 }
+
+/// Chinese, Japanese and Korean text breaks between any two characters.
+fn is_wide(cp: u32) -> bool {
+    (cp >= 0x2E80u32 && cp <= 0x9FFFu32 && cp != 0x3001u32 && cp != 0x3002u32)
+        || (cp >= 0xAC00u32 && cp <= 0xD7A3u32) || (cp >= 0xF900u32 && cp <= 0xFAFFu32)
+        || (cp >= 0x20000u32 && cp <= 0x3FFFFu32)
+}
+
+/// Whether a line may end just before byte `i`, `i` being after `from`.
+fn can_break(s: str, i: u64) -> bool {
+    let before = s.byte(i - 1u64)
+    let c = s.byte(i)
+    if is_space(before) { return !is_space(c) }
+    if is_space(c) { return false }
+    if before == 45u8 { return is_alnum(c) && i > 1u64 && is_alnum(s.byte(i - 2u64)) }
+    if before == 47u8 { return c >= 65u8 && i > 1u64 && is_alnum(s.byte(i - 2u64)) }
+    if c < 128u8 && before < 128u8 { return false }
+    if c >= 128u8 && is_wide(ui.utf8_scalar(s, i, s.len()).0) { return true }
+    before >= 128u8 && is_alnum(c) && is_wide(ui.utf8_scalar(s, ui.prev_utf8_cluster(s, 0u64, i), i).0)
+}
+
+/// Breaks the text at `width` and sets `h` and `wide`. Does nothing when already done.
+pub fn Block.layout(mut b: Block, f: Fonts, width: f32) needs { ui.WindowHost } {
+    let width = if b.wrap { std.f32.max(width, 24.0) } else { 0.0 }
+    let n = b.text.len()
+    if b.stops.len() != n + 1u64 { b.measure(f) } else if b.at_w == width { return }
+    b.at_w = width
+    b.lines.clear()
+    b.wide = 0.0
+    let y: f32 = 0.0
+    let start = 0u64
+    let i = 0u64
+    let last = 0u64
+    loop {
+        let hard = i >= n || b.text.byte(i) == 10u8
+        if hard {
+            y = b.push_line(f, start, i, y)
+            if i >= n { break }
+            i += 1u64
+            start = i
+            last = i
+            continue
+        }
+        let next = if b.text.byte(i) < 128u8 && (i + 1u64 >= n || b.text.byte(i + 1u64) < 128u8) { i + 1u64 } else { ui.next_utf8_cluster(b.text, i, n) }
+        if b.wrap {
+            if i > start && can_break(b.text, i) { last = i }
+            if !is_space(b.text.byte(i)) && i > start && b.stops[next] - b.stops[start] > width {
+                let cut = if last > start { last } else { i }
+                y = b.push_line(f, start, cut, y)
+                start = cut
+                last = cut
+                i = std.num.max(cut, i)
+                if cut < i { continue }
+            }
+        }
+        i = next
+    }
+    b.h = y
+}
+
+fn Block.push_line(mut b: Block, f: Fonts, start: u64, end: u64, y: f32) -> f32 {
+    let line = f.line(b.role)
+    let cut = f.cut(b.role, 0u8)
+    let base = line / 2.0 + cut.rise
+    let below = line - base
+    if b.atoms.len() > 0u64 {
+        let from = 0u64
+        for run in b.runs {
+            let to = run.end.to_u64()
+            if run.flags & ATOM != 0u8 && from >= start && from < end {
+                let a = b.atoms[run.tint.to_u64()]
+                base = std.f32.max(base, a.above + 2.0)
+                below = std.f32.max(below, a.below + 2.0)
+            }
+            from = to
+        }
+    }
+    let ink_end = end
+    while ink_end > start && is_space(b.text.byte(ink_end - 1u64)) { ink_end -= 1u64 }
+    b.wide = std.f32.max(b.wide, b.stops[ink_end] - b.stops[start])
+    b.lines.push(Line { start: start.to_u32(), end: end.to_u32(), y, h: base + below, base })
+    y + base + below
+}
+
+/// Frees what layout measured, keeping the height.
+pub fn Block.rest(mut b: Block) {
+    b.stops = []
+    b.lines = []
+    b.at_w = -1.0
+}
+
+fn Block.line_at_y(b: Block, y: f32) -> u64 {
+    let lo = 0u64
+    let hi = b.lines.len()
+    while lo + 1u64 < hi {
+        let mid = (lo + hi) / 2u64
+        if b.lines[mid].y <= y { lo = mid } else { hi = mid }
+    }
+    lo
+}
+
+/// The line holding byte `at`; a byte between two wrapped lines is on the second.
+fn Block.line_of(b: Block, at: u64) -> u64 {
+    let lo = 0u64
+    let hi = b.lines.len()
+    while lo + 1u64 < hi {
+        let mid = (lo + hi) / 2u64
+        if b.lines[mid].start.to_u64() <= at { lo = mid } else { hi = mid }
+    }
+    lo
+}
+
+/// How far line `k` starts from the left of the block's text.
+fn Block.lead(b: Block, l: Line) -> f32 {
+    let free = b.w - (b.stops[l.end.to_u64()] - b.stops[l.start.to_u64()])
+    match b.align { ui.TextAlign.Left => 0.0, ui.TextAlign.Center => std.f32.max(free / 2.0, 0.0), ui.TextAlign.Right => std.f32.max(free, 0.0) }
+}
+
+/// The boundary between two characters of line `k` nearest to `x`.
+fn Block.byte_at(b: Block, k: u64, x: f32) -> u64 {
+    if k >= b.lines.len() { return 0u64 }
+    let l = b.lines[k]
+    let (start, end) = (l.start.to_u64(), l.end.to_u64())
+    let goal = x - b.lead(l) + b.stops[start]
+    let lo = start
+    let hi = end
+    while lo < hi {
+        let mid = (lo + hi) / 2u64
+        if b.stops[mid] < goal { lo = mid + 1u64 } else { hi = mid }
+    }
+    let right = std.num.min(ui.edit_snap(b.text, 0u64, b.text.len(), lo), end)
+    if right < lo { right = std.num.min(ui.next_utf8_cluster(b.text, right, b.text.len()), end) }
+    if right <= start { return start }
+    let left = std.num.max(ui.prev_utf8_cluster(b.text, 0u64, right), start)
+    // An object is one step wide: its bytes share one x.
+    while left > start && b.stops[left] == b.stops[left - 1u64] && b.text.byte(left) >= 32u8 && b.stops[left] < goal { left -= 1u64 }
+    if goal - b.stops[left] < b.stops[right] - goal { left } else { right }
+}
+
+/// The byte under a point given from the top left of the text.
+pub fn Block.hit(b: Block, x: f32, y: f32) -> u64 { b.byte_at(b.line_at_y(y), x) }
+
+/// Where a caret before byte `at` stands: its x, and its line.
+pub fn Block.caret(b: Block, at: u64) -> (f32, u64) {
+    if b.lines.len() == 0u64 { return (0.0, 0u64) }
+    let k = b.line_of(at)
+    let l = b.lines[k]
+    let at = std.num.min(at, l.end.to_u64())
+    (b.lead(l) + b.stops[at] - b.stops[l.start.to_u64()], k)
+}
+
+/// The run holding byte `at`.
+fn Block.run_at(b: Block, at: u64) -> u64 {
+    let lo = 0u64
+    let hi = b.runs.len()
+    while lo < hi {
+        let mid = (lo + hi) / 2u64
+        if b.runs[mid].end.to_u64() <= at { lo = mid + 1u64 } else { hi = mid }
+    }
+    lo
+}
+
+/// The link drawn under a point, not the nearest one.
+pub fn Block.link_at(b: Block, x: f32, y: f32) -> Option<str> {
+    if b.links.len() == 0u64 || b.lines.len() == 0u64 || y < 0.0 || y >= b.h { return .None }
+    let l = b.lines[b.line_at_y(y)]
+    let left = b.lead(l) - b.stops[l.start.to_u64()]
+    let from = l.start.to_u64()
+    let r = b.run_at(from)
+    while r < b.runs.len() && from < l.end.to_u64() {
+        let run = b.runs[r]
+        let to = std.num.min(run.end.to_u64(), l.end.to_u64())
+        if run.link > 0u32 && x >= left + b.stops[from] && x < left + b.stops[to] {
+            return .Some(b.links[run.link.to_u64() - 1u64].clone())
+        }
+        from = to
+        r += 1u64
+    }
+    .None
+}

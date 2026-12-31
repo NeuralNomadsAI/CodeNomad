@@ -1,0 +1,242 @@
+namespace cn.richtext
+
+fn face(line: f32) -> ui.Font { ui.Font { line_height: line, ..ui.Font.sized(20.0, ui.FACE_REGULAR) } }
+
+/// Lines of 20 points and characters of 10.
+fn test_fonts() -> Fonts needs { ui.WindowHost } {
+    let a = face(20.0)
+    Fonts.new(0u64, Faces {
+        body: a, strong: a, em: a, strong_em: a, inline: a, small: a, code: a, code_strong: a,
+        h1: a, h2: a, h3: a, h4: a, h5: a, h6: a,
+    })
+}
+
+fn lines_of(b: Block) -> str {
+    let out = ""
+    for l in b.lines { out.push(b.text[l.start.to_u64()..l.end.to_u64()]); out.push("|") }
+    out
+}
+
+fn wrapped(text: str, width: f32) -> str needs { ui.WindowHost } {
+    let f = test_fonts()
+    let b = Block.plain(.Body, text.clone())
+    b.layout(f, width)
+    lines_of(b)
+}
+
+test "text breaks at spaces, hyphens, slashes and between CJK characters, and long words anywhere" {
+    provide { ui.WindowHost } {
+        assert wrapped("one two three", 80.0) == "one two |three|"
+        // A space past the edge hangs instead of moving the next line.
+        assert wrapped("one two  three", 70.0) == "one two  |three|"
+        assert wrapped("abcdefghij", 40.0) == "abcd|efgh|ij|"
+        assert wrapped("a well-known fact", 70.0) == "a well-|known |fact|"
+        assert wrapped("src/app/main", 80.0) == "src/app/|main|"
+        assert wrapped("漢字漢字", 20.0) == "漢字|漢字|"
+        assert wrapped("one\ntwo\n\nthree", 200.0) == "one|two||three|"
+        assert wrapped("", 200.0) == "|"
+        assert wrapped("éàx", 24.0) == "éà|x|"
+        assert wrapped("a👩‍👩‍👧b", 24.0) == "a|👩‍👩‍👧|b|"
+    }
+}
+
+test "code keeps its lines, and a tab reaches the next stop" {
+    provide { ui.WindowHost } {
+        let f = test_fonts()
+        let b = Block.plain(.Code, "a\tbc\n\tx")
+        b.layout(f, 30.0)
+        assert lines_of(b) == "a\tbc|\tx|"
+        assert b.wide == 60.0
+        assert b.caret(2u64).0 == 40.0
+        assert b.caret(6u64).0 == 40.0
+        assert b.hit(39.0, 25.0) == 6u64
+    }
+}
+
+test "a new width breaks the lines again without measuring" {
+    provide { ui.WindowHost } {
+        let f = test_fonts()
+        let b = Block.plain(.Body, "one two three")
+        b.layout(f, 500.0)
+        assert b.h == 20.0
+        b.layout(f, 60.0)
+        assert lines_of(b) == "one |two |three|" && b.h == 60.0
+    }
+}
+
+fn cell(text: str, join: Join) -> Block { Block { table: 1u32, join, ..Block.plain(.Body, text.clone()) } }
+
+fn sample() -> Doc needs { ui.WindowHost } {
+    let first = Page { blocks: [
+        Block.plain(.H1, "Title"),
+        Block { text: "see the docs now", links: ["https://a.b"], runs: [Run { end: 8 }, Run { end: 12, link: 1 }, Run { end: 16 }] },
+        Block { marker: "•", indent: 20.0, ..Block.plain(.Body, "first point") },
+        Block { marker: "•", indent: 20.0, join: .Line, ..Block.plain(.Body, "second") },
+    ] }
+    let second = Page {
+        blocks: [
+            cell("a", .Para), cell("b", .Cell), cell("one", .Line), cell("two", .Cell),
+            Block { panel: true, ..Block.plain(.Code, "let x = 1\nlet y = 2") },
+        ]
+        tables: [Table { first: 0, cols: 2, rows: 2 }]
+    }
+    let d = Doc.new([first, second])
+    d.layout(test_fonts(), 400.0, 600.0)
+    d
+}
+
+fn event(move kind: ui.InputKind, x: f32, y: f32, mods: ui.Mods = ui.Mods {}) -> ui.InputEvent {
+    ui.InputEvent { kind, x, y, rect: ui.Rect.zero(), mods, time_ns: 0u64 }
+}
+
+fn press(mut d: Doc, key: ui.KeyIn) {
+    let _ = d.input(event(.Key { key, repeat: false }, 0.0, 0.0, ui.Mods { shift: true }))
+}
+
+fn drag(mut d: Doc, x0: f32, y0: f32, x1: f32, y1: f32, clicks: u32 = 1u32) -> Act {
+    let _ = d.input(event(.Down { button: .Left, clicks }, x0, y0))
+    if x0 != x1 || y0 != y1 { let _ = d.input(event(.Move, x1, y1)) }
+    d.input(event(.Up { button: .Left }, x1, y1))
+}
+
+test "a drag selects across blocks and pages, and copies clean text" {
+    provide { ui.WindowHost } {
+        let d = sample()
+        let _ = drag(mut d, 20.0, 10.0, 80.0, 70.0)
+        assert d.selected() == "tle\n\nsee the docs now\n\n• first point\n• second"
+        // Upwards gives the same text.
+        let forward = d.selected()
+        let _ = drag(mut d, 80.0, 70.0, 20.0, 10.0)
+        assert d.selected() == forward
+        d.select_all()
+        assert d.selected() == "Title\n\nsee the docs now\n\n• first point\n• second\n\na\tb\none\ttwo\n\nlet x = 1\nlet y = 2"
+        assert d.input(event(.Key { key: .Char { ch: 99u32 }, repeat: false }, 0.0, 0.0, ui.Mods { cmd: true })) is .Copy { .. }
+    }
+}
+
+test "two clicks take a word, three a line, and dragging on keeps whole words" {
+    provide { ui.WindowHost } {
+        let d = sample()
+        let _ = drag(mut d, 50.0, 30.0, 50.0, 30.0, 2u32)
+        assert d.selected() == "the"
+        let _ = drag(mut d, 50.0, 30.0, 100.0, 30.0, 2u32)
+        assert d.selected() == "the docs"
+        let _ = drag(mut d, 50.0, 30.0, 5.0, 30.0, 2u32)
+        assert d.selected() == "see the"
+        let _ = drag(mut d, 50.0, 30.0, 50.0, 30.0, 3u32)
+        assert d.selected() == "see the docs now"
+    }
+}
+
+test "a click opens the link under it, a drag that starts there does not" {
+    provide { ui.WindowHost } {
+        let d = sample()
+        assert drag(mut d, 90.0, 30.0, 90.0, 30.0) == .Open { href: "https://a.b", button: .Left, mods: ui.Mods {} }
+        assert drag(mut d, 90.0, 30.0, 40.0, 30.0) is .None && d.selected().len() > 0u64
+        assert d.link_at(300.0, 30.0) is .None
+        assert drag(mut d, 10.0, 30.0, 10.0, 30.0) is .None && d.sel is .None
+        assert d.input(event(.Down { button: .Right, clicks: 1u32 }, 90.0, 30.0)) == .Menu { x: 90.0, y: 30.0, href: .Some("https://a.b") }
+    }
+}
+
+test "shift and the arrows move the end of the selection, over blocks and pages" {
+    provide { ui.WindowHost } {
+        let d = sample()
+        let _ = drag(mut d, 0.0, 10.0, 50.0, 10.0)
+        assert d.selected() == "Title"
+        press(mut d, .Left)
+        assert d.selected() == "Titl"
+        press(mut d, .Down)
+        assert d.selected() == "Title\n\nsee "
+        press(mut d, .End)
+        assert d.selected() == "Title\n\nsee the docs now"
+        press(mut d, .Right)
+        press(mut d, .Right)
+        assert d.selected() == "Title\n\nsee the docs now\n\n• f"
+        press(mut d, .Up)
+        press(mut d, .Up)
+        assert d.sel is .Some(s) && s.head.block == 0u64
+    }
+}
+
+test "a table shares its width, and scrolls when its columns cannot shrink" {
+    provide { ui.WindowHost } {
+        let f = test_fonts()
+        let p = Page { blocks: [cell("ab", .Para), cell("a long cell that has to wrap", .Cell)], tables: [Table { first: 0, cols: 2, rows: 1 }] }
+        let _ = p.layout(f, Space {}, 200.0)
+        assert p.tables[0].w <= 200.0 && p.tables[0].wide == p.tables[0].w
+        assert p.blocks[0].line_count() == 1u64 && p.blocks[1].line_count() > 1u64
+        let _ = p.layout(f, Space {}, 120.0)
+        assert p.tables[0].wide > p.tables[0].w
+    }
+}
+
+test "adding older pages keeps the screen and the selection still" {
+    provide { ui.WindowHost } {
+        let f = test_fonts()
+        let pages: Vec<Page> = []
+        for i in 0u64..300u64 { pages.push(Page { blocks: [Block.plain(.Body, "message $i of the thread")] }) }
+        let d = Doc.new(move pages)
+        d.layout(f, 400.0, 100.0)
+        let _ = d.scroll_by(2000.0)
+        d.layout(f, 400.0, 100.0)
+        let at = d.hit(0.0, 10.0)
+        let _ = drag(mut d, 0.0, 10.0, 70.0, 10.0)
+        for i in 0u64..400u64 { d.prepend(Page { blocks: [Block.plain(.Body, "older $i")] }) }
+        d.layout(f, 400.0, 100.0)
+        assert d.hit(0.0, 10.0) == Pos { page: at.page + 400u64, ..at }
+        assert d.selected() == "message"
+    }
+}
+
+test "the end stays in view while text grows, until the reader scrolls up" {
+    provide { ui.WindowHost } {
+        let f = test_fonts()
+        let d = Doc.new([Page { blocks: [Block.plain(.Body, "a\nb\nc\nd\ne\nf\ng\nh")] }])
+        d.follow = true
+        d.layout(f, 400.0, 100.0)
+        assert d.offset() == 60.0
+        d.push(Page { blocks: [Block.plain(.Body, "i\nj")] })
+        d.layout(f, 400.0, 100.0)
+        assert d.offset() == 100.0
+        let _ = d.scroll_by(-10.0)
+        d.push(Page { blocks: [Block.plain(.Body, "k")] })
+        d.layout(f, 400.0, 100.0)
+        assert d.offset() == 90.0 && !d.follow
+    }
+}
+
+struct Probe { doc: Doc, fonts: Fonts, inks: Inks, opened: str = "", pressed: u64 = 0u64 }
+enum Heard { Text { ev: ui.InputEvent }, Button }
+
+fn probe_draw(a: Probe, mut v: ui.View<Heard>) {
+    a.doc.draw(mut v, "doc", a.fonts, a.inks, |_, mut v| { let _ = v.is_probe },
+        |_, _, mut v| v.button_box("copy", "Copy", ui.Sizing.fixed(60.0), ui.Sizing.fixed(20.0), ui.StyleId.none(), Heard.Button),
+        |move ev| Heard.Text { ev })
+}
+
+fn probe_on(mut a: Probe, move msg: Heard, move cmds: ui.Cmds<Heard>) -> ui.Cmds<Heard> {
+    match msg {
+        .Text { ev } => { if a.doc.input(ev) is .Open { href, .. } { a.opened = href.clone() } }
+        .Button => { a.pressed += 1u64 }
+    }
+    cmds
+}
+
+test "the window's events reach the text through the list, and its buttons keep theirs" {
+    provide { ui.WindowHost } {
+        let a = Probe { doc: sample(), fonts: test_fonts(), inks: cn.richtext.gallery.inks() }
+        let w = ui.Scene.open<Heard>(256, 400.0, 600.0)
+        let sh = ui.FakeShell {}
+        w.prefer(.Instant)
+        let text = ui.OutlineText {}
+        let _ = w.step_outline_with(a, mut sh, text, probe_draw)
+        let send = [ui.Input.Down { x: 90.0, y: 30.0 }, ui.Input.Up { x: 90.0, y: 30.0 }, ui.Input.Down { x: 20.0, y: 10.0 }, ui.Input.Move { x: 80.0, y: 70.0 }, ui.Input.Up { x: 80.0, y: 70.0 }]
+        for ev in send { w.input_with(mut a, ev, probe_draw, probe_on); let _ = w.step_outline_with(a, mut sh, text, probe_draw) }
+        assert a.opened == "https://a.b"
+        assert a.doc.selected() == "tle\n\nsee the docs now\n\n• first point\n• second"
+        let y = a.doc.pages[0].height() + a.doc.pages[1].blocks[4].y - 5.0
+        for ev in [ui.Input.Down { x: 20.0, y }, ui.Input.Up { x: 20.0, y }] { w.input_with(mut a, ev, probe_draw, probe_on) }
+        assert a.pressed == 1u64 && a.doc.sel is .Some(_)
+    }
+}
