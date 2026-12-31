@@ -1,0 +1,144 @@
+/// What a profile keeps between launches: the window snapshot, drafts and caches, under the
+/// restore preference. Every operation locks `state.lock`, so any thread may call it.
+///
+/// A write carries the generation read before it was asked for: turning restore off or clearing
+/// starts a new one, and a write still on its way is then dropped.
+namespace cn.app.platform.storage
+
+pub const STATE_FILE: str = "state.json"
+pub const STATE_LIMIT: u64 = 1_048_576
+pub const OUTLINES_FILE: str = "outlines-v1.json"
+pub const FILE_DRAFTS_FILE: str = "workspace-file-drafts.json"
+pub const FILE_DRAFTS_LIMIT: u64 = 262_144
+pub const PREVIEW_HISTORY_FILE: str = "preview-history.json"
+pub const PREVIEW_HISTORY_LIMIT: u64 = 262_144
+pub const TRANSCRIPTS_FILE: str = "recent-transcripts-v1.json"
+const RESTORE_FILE: str = "restore-enabled.json"
+const GENERATION_FILE: str = "generation"
+
+/// The directory of a profile's state. Plain data: hand it to a job.
+@derive(Eq, Show)
+pub struct Store { pub dir: str }
+
+/// Which parts of a clear succeeded.
+@derive(Copy, Eq, Show)
+pub struct ClearOutcome {
+    pub state_ok: bool
+    pub outlines_ok: bool
+    pub drafts_ok: bool
+    pub preview_history_ok: bool
+    pub transcripts_ok: bool
+}
+
+pub fn ClearOutcome.all_ok(o: ClearOutcome) -> bool {
+    o.state_ok && o.outlines_ok && o.drafts_ok && o.preview_history_ok && o.transcripts_ok
+}
+
+pub fn Store.open(dir: str) -> Store needs { std.sys.Fs } fails { Error } {
+    prepare_directory(dir)?
+    Store { dir: dir.clone() }
+}
+
+/// Held while reading or writing; `release` it.
+fn hold(s: Store) -> std.sys.Fs.Lock needs { std.sys.Fs } fails { Error } {
+    try { std.sys.Fs.lock_path(cn.app.platform.join(s.dir, "state.lock"))? } catch {
+        e => fail refused("state store unavailable: $e")
+    }
+}
+
+/// Absent means enabled; an unreadable marker is an error, so that nothing is written over it.
+fn enabled(dir: str) -> bool needs { std.sys.Fs } fails { Error } {
+    let bytes = read_file(dir, RESTORE_FILE, 128)? ?? return true
+    let .Ok(v) = try std.json.Value.parse_bytes(bytes) else { fail refused("invalid restore preference") }
+    let .Some(flag) = v.get_view("restoreEnabled") else { fail refused("invalid restore preference") }
+    flag.as_bool() ?? fail refused("invalid restore preference")
+}
+
+fn generation(dir: str) -> u64 needs { std.sys.Fs } fails { Error } {
+    let bytes = read_file(dir, GENERATION_FILE, 32)? ?? return 0
+    let .Ok(text) = try std.bytes.to_str(bytes) else { return 0 }
+    try { std.num.parse_u64(text)? } catch { _ => 0 }
+}
+
+pub fn Store.restore_enabled(s: Store) -> bool needs { std.sys.Fs } fails { Error } {
+    let lock = hold(s)?
+    defer lock.release()
+    enabled(s.dir)?
+}
+
+/// Read it before building what will be saved.
+pub fn Store.generation(s: Store) -> u64 needs { std.sys.Fs } fails { Error } {
+    let lock = hold(s)?
+    defer lock.release()
+    generation(s.dir)?
+}
+
+pub fn Store.load(s: Store, name: str, limit: u64) -> Option<Vec<u8>> needs { std.sys.Fs } fails { Error } {
+    let lock = hold(s)?
+    defer lock.release()
+    read_file(s.dir, name, limit)?
+}
+
+/// Saves `name`. `false` when restore is off or a clear happened since `admitted`.
+pub fn Store.save(s: Store, admitted: u64, name: str, limit: u64, bytes: [u8]) -> bool needs { std.sys.Fs } fails { Error } {
+    let lock = hold(s)?
+    defer lock.release()
+    if !enabled(s.dir)? || generation(s.dir)? != admitted { return false }
+    save_file(s.dir, name, limit, bytes)?
+    true
+}
+
+/// Reads, changes and writes a file under one lock: seen marks and other small records. They are
+/// not part of what restore keeps.
+pub fn Store.update(s: Store, name: str, limit: u64, change: |Option<Vec<u8>>| -> Vec<u8>) needs { std.sys.Fs } fails { Error } {
+    let lock = hold(s)?
+    defer lock.release()
+    let next = change(read_file(s.dir, name, limit)?)
+    save_file(s.dir, name, limit, next)?
+}
+
+fn done(dir: str, name: str) -> bool needs { std.sys.Fs } {
+    try {
+        remove_file(dir, name)?
+        true
+    } catch { _ => false }
+}
+
+fn purge(dir: str) -> ClearOutcome needs { std.sys.Fs } {
+    let blobs = try {
+        sweep_blobs(dir, [])?
+        true
+    } catch { _ => false }
+    ClearOutcome {
+        state_ok: done(dir, STATE_FILE) && blobs
+        outlines_ok: done(dir, OUTLINES_FILE)
+        drafts_ok: done(dir, FILE_DRAFTS_FILE)
+        preview_history_ok: done(dir, PREVIEW_HISTORY_FILE)
+        transcripts_ok: done(dir, TRANSCRIPTS_FILE)
+    }
+}
+
+fn next_generation(dir: str) needs { std.sys.Fs } fails { Error } {
+    let next = "${generation(dir)? + 1}"
+    save_file(dir, GENERATION_FILE, 32, std.bytes.of_str(next))?
+}
+
+pub fn Store.clear(s: Store) -> ClearOutcome needs { std.sys.Fs } fails { Error } {
+    let lock = hold(s)?
+    defer lock.release()
+    next_generation(s.dir)?
+    purge(s.dir)
+}
+
+/// Turning restore off forgets what was kept; turning it on again purges what an earlier clear
+/// left, but never on an unreadable preference. Fails when the preference was not changed.
+pub fn Store.set_restore_enabled(s: Store, on: bool) -> ClearOutcome needs { std.sys.Fs } fails { Error } {
+    let lock = hold(s)?
+    defer lock.release()
+    let was_off = try { !enabled(s.dir)? } catch { _ => false }
+    next_generation(s.dir)?
+    let nothing = ClearOutcome { state_ok: true, outlines_ok: true, drafts_ok: true, preview_history_ok: true, transcripts_ok: true }
+    if on && was_off && !purge(s.dir).all_ok() { fail refused("startup state cleanup failed") }
+    save_file(s.dir, RESTORE_FILE, 128, std.bytes.of_str("{\"restoreEnabled\":$on}"))?
+    if on { nothing } else { purge(s.dir) }
+}

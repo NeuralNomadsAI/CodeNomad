@@ -1,0 +1,91 @@
+/// Draft attachments: files named by the SHA-256 of their bytes, beside the snapshot that names them.
+namespace cn.app.platform.storage
+
+pub const BLOB_DIR: str = "composer-draft-blobs"
+pub const MAX_BLOB_BYTES: u64 = 20_971_520
+
+pub struct Blob { pub digest: str, pub bytes: Vec<u8> }
+
+pub fn digest_of(bytes: [u8]) -> str { std.enc.hex_str(std.crypto.sha256(bytes)) }
+
+pub fn valid_digest(digest: str) -> bool {
+    if digest.len() != 64 { return false }
+    for i in 0..64u64 {
+        let c = digest.byte(i)
+        if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) { return false }
+    }
+    true
+}
+
+fn named_in(names: [str], name: str) -> bool {
+    for n in names { if n == name { return true } }
+    false
+}
+
+/// Removes the blobs `keep` does not name, and temporary files left behind.
+fn sweep_blobs(dir: str, keep: [str]) needs { std.sys.Fs } fails { Error } {
+    let blobs = cn.app.platform.join(dir, BLOB_DIR)
+    if plain(blobs, true)? is .None { return }
+    try {
+        for e in std.sys.Fs.list(blobs)? {
+            if e.kind is .Dir { continue }
+            let leftover = e.name.starts_with(".") && e.name.ends_with(".tmp")
+            let unused = valid_digest(e.name) && !named_in(keep, e.name)
+            if leftover || unused { std.sys.Fs.remove(cn.app.platform.join(blobs, e.name))? }
+        }
+    } catch { e => fail refused("$e") }
+}
+
+/// The named blobs whose content still matches their name, and drops the others.
+pub fn Store.load_blobs(s: Store, digests: [str]) -> Vec<Blob> needs { std.sys.Fs } fails { Error } {
+    let lock = hold(s)?
+    defer lock.release()
+    let blobs = cn.app.platform.join(s.dir, BLOB_DIR)
+    let out: Vec<Blob> = []
+    let kept: Vec<str> = []
+    if plain(blobs, true)? is .Some(_) {
+        for d in digests {
+            if !valid_digest(d) { continue }
+            let bytes = try { read_file(blobs, d, MAX_BLOB_BYTES)? } catch { _ => .None }
+            let .Some(bytes) = bytes else { continue }
+            if digest_of(bytes) != d { continue }
+            kept.push(d.clone())
+            out.push(Blob { digest: d.clone(), bytes })
+        }
+        sweep_blobs(s.dir, kept)?
+    }
+    out
+}
+
+/// Saves the snapshot and the attachments it names. The snapshot's rename commits it: until then
+/// every blob the saved one can name stays. `named` reads the digests of a snapshot.
+pub fn Store.save_with_blobs(
+    s: Store,
+    admitted: u64,
+    state: [u8],
+    blobs: [Blob],
+    named: |[u8]| -> Vec<str>,
+) -> bool needs { std.sys.Fs } fails { Error } {
+    let lock = hold(s)?
+    defer lock.release()
+    if !enabled(s.dir)? || generation(s.dir)? != admitted { return false }
+    let wanted = named(state)
+    let next: Vec<str> = []
+    for b in blobs {
+        if wanted.contains(b.digest) && b.bytes.len() <= MAX_BLOB_BYTES && digest_of(b.bytes) == b.digest { next.push(b.digest.clone()) }
+    }
+    let previous = if read_file(s.dir, STATE_FILE, STATE_LIMIT)? is .Some(saved) { named(saved) } else { [] }
+    sweep_blobs(s.dir, previous)?
+    if !next.is_empty() {
+        let dir = cn.app.platform.join(s.dir, BLOB_DIR)
+        prepare_directory(dir)?
+        for b in blobs {
+            if !next.contains(b.digest) { continue }
+            let same = try { read_file(dir, b.digest, MAX_BLOB_BYTES)? is .Some(old) && old.len() == b.bytes.len() && digest_of(old) == b.digest } catch { _ => false }
+            if !same { save_file(dir, b.digest, MAX_BLOB_BYTES, b.bytes)? }
+        }
+    }
+    save_file(s.dir, STATE_FILE, STATE_LIMIT, state)?
+    sweep_blobs(s.dir, next)?
+    true
+}

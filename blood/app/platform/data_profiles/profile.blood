@@ -1,0 +1,117 @@
+/// Which data profile a launch opens, and where its files are.
+namespace cn.app.platform.data_profiles
+
+/// What the choice depends on, read once from the environment.
+pub struct Launch {
+    pub home: str
+    pub cwd: str
+    pub os: std.os.Os
+    pub app_data: str = ""
+    pub local_data: str = ""
+    /// `CODENOMAD_BLOOD_CONFIG`.
+    pub config: str = ""
+    /// `CODENOMAD_PROFILE` and its older alias.
+    pub profile: str = ""
+    pub channel: str = ""
+}
+
+pub struct Profile {
+    pub key: str
+    /// The environment chose it: the settings cannot choose another.
+    pub pinned: bool
+    pub home: str
+    pub config_file: str
+    pub config_identity: str
+    pub default_identity: str
+    /// `<appData>/CodeNomad-Blood`: profile choices and scope folders.
+    pub app_dir: str
+    /// `<localData>/CodeNomad-Blood`: what each profile stores.
+    pub data_dir: str
+    pub os: std.os.Os
+}
+
+pub fn flavor(os: std.os.Os) -> std.path.PathFlavor { if os is .Windows { .Windows } else { .Posix } }
+
+pub fn Launch.read(home: str, cwd: str) -> Launch needs { std.sys.Env } {
+    let var = { name: str => std.sys.Env.var(name) ?? "" }
+    Launch {
+        home: home.clone()
+        cwd: cwd.clone()
+        os: std.os.target()
+        app_data: var(if std.os.target() is .Windows { "APPDATA" } else { "XDG_CONFIG_HOME" })
+        local_data: var(if std.os.target() is .Windows { "LOCALAPPDATA" } else { "XDG_DATA_HOME" })
+        config: var(cn.app.platform.CONFIG_ENV)
+        profile: var("CODENOMAD_PROFILE")
+        channel: var("CODENOMAD_UPDATE_CHANNEL")
+    }
+}
+
+/// The user's home: `USERPROFILE` on Windows, `HOME` elsewhere.
+pub fn home_directory() -> Option<str> needs { std.sys.Env } {
+    let home = std.sys.Env.var_non_empty(if std.os.target() is .Windows { "USERPROFILE" } else { "HOME" }) ?? return .None
+    if cn.app.platform.is_abs(home) { .Some(home) } else { .None }
+}
+
+/// The set folder when it is absolute, else `fallback` under the home.
+fn under(l: Launch, set: str, fallback: str) -> str {
+    let f = flavor(l.os)
+    if std.path.is_abs_in(f, set) { set.clone() } else { std.path.join_in(f, l.home, fallback) }
+}
+
+fn roots(l: Launch) -> (str, str) {
+    let f = flavor(l.os)
+    let (app, local) = match l.os {
+        .Windows => (under(l, l.app_data, "AppData\\Roaming"), under(l, l.local_data, "AppData\\Local"))
+        .MacOs => (under(l, "", "Library/Application Support"), under(l, "", "Library/Application Support"))
+        _ => (under(l, l.app_data, ".config"), under(l, l.local_data, ".local/share"))
+    }
+    (std.path.join_in(f, app, cn.app.platform.DATA_FOLDER), std.path.join_in(f, local, cn.app.platform.DATA_FOLDER))
+}
+
+/// The environment's profile, else the remembered one, else `stable`. `choices` is the content of
+/// `profile-selection/choices.json`. An invalid explicit value stops the launch.
+pub fn select(l: Launch, choices: str) -> Profile fails { cn.webview.InvalidProfile } {
+    let f = flavor(l.os)
+    let raw = if std.text.trim_view(l.config).is_empty() { cn.app.platform.CONFIG_DEFAULT } else { l.config.clone() }
+    let config_identity = cn.webview.normalize_config_identity(raw, l.cwd, l.home, f)
+    let pinned = cn.webview.resolve_explicit_profile_key(l.profile, l.channel, true)?
+    let (app_dir, data_dir) = roots(l)
+    let is_pinned = pinned is .Some(_)
+    let key = match move pinned {
+        .Some(k) => k
+        .None => remembered(choices, choice_key(config_identity, l.os)) ?? cn.webview.DEFAULT_PROFILE_KEY
+    }
+    Profile {
+        key
+        pinned: is_pinned
+        home: l.home.clone()
+        config_file: cn.webview.config_identity_path(raw, l.cwd, l.home, f)
+        config_identity
+        default_identity: cn.webview.normalize_config_identity(cn.app.platform.CONFIG_DEFAULT, l.cwd, l.home, f)
+        app_dir
+        data_dir
+        os: l.os
+    }
+}
+
+pub fn choice_key(config_identity: str, os: std.os.Os) -> str {
+    cn.webview.profile_choice_key(config_identity, os is .Windows)
+}
+
+/// The folder name of this profile and configuration.
+pub fn Profile.scope(p: Profile) -> str {
+    let s = cn.webview.profile_scope(p.key, p.config_identity, p.default_identity)
+    if s.scoped { s.scope_name } else { "default" }
+}
+
+fn within(p: Profile, dir: str, name: str) -> str { std.path.join_in(flavor(p.os), dir, name) }
+
+pub fn Profile.state_dir(p: Profile) -> str { within(p, p.data_dir, p.scope()) }
+
+/// `<data>/<scope>.<name>`: the locks that live beside a profile's folder.
+pub fn Profile.lock_file(p: Profile, name: str) -> str { within(p, p.data_dir, "${p.scope()}.$name") }
+
+pub fn Profile.choices_dir(p: Profile) -> str { within(p, p.app_dir, "profile-selection") }
+
+/// `default` for the key `stable`, as the settings show it.
+pub fn display_name(key: str) -> str { if key == cn.webview.DEFAULT_PROFILE_KEY { "default" } else { key.clone() } }

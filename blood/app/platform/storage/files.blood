@@ -1,0 +1,67 @@
+/// Private files of one directory: bounded reads, atomic writes, never through a link.
+namespace cn.app.platform.storage
+
+@derive(Eq, Show)
+pub struct Error { pub why: str }
+
+pub fn refused(why: str) -> Error { Error { why: why.clone() } }
+
+priv fn io(e: std.sys.IoError) -> Error { Error { why: "$e" } }
+
+/// Whether `path` is a plain file or directory: `.None` when nothing is there.
+fn plain(path: str, directory: bool) -> Option<bool> needs { std.sys.Fs } fails { Error } {
+    let st = try { std.sys.Fs.lstat(path)? } catch {
+        std.sys.IoError { kind: .NotFound, .. } => return .None
+        e => fail io(e)
+    }
+    let right = if directory { st.kind is .Dir } else { st.kind is .File }
+    if !right { fail refused("invalid state storage path") }
+    .Some(true)
+}
+
+/// Creates the directory if it is missing and checks that it is a real one.
+pub fn prepare_directory(dir: str) needs { std.sys.Fs } fails { Error } {
+    if !cn.app.platform.is_abs(dir) { fail refused("absolute state directory required") }
+    try {
+        std.sys.Fs.make_dir_all(dir)?
+    } catch { e => fail io(e) }
+    if plain(dir, true)? is .None { fail refused("invalid state storage path") }
+}
+
+/// The content of `name`, `.None` when there is none.
+pub fn read_file(dir: str, name: str, limit: u64) -> Option<Vec<u8>> needs { std.sys.Fs } fails { Error } {
+    let path = cn.app.platform.join(dir, name)
+    if plain(path, false)? is .None { return .None }
+    let bytes = try { std.sys.Fs.read_regular_bounded_nofollow(path, limit + 1)? } catch {
+        std.sys.IoError { kind: .NotFound, .. } => return .None
+        e => fail io(e)
+    }
+    if bytes.len() > limit { fail refused("state too large") }
+    .Some(std.bytes.Bytes.into_vec(move bytes))
+}
+
+/// Replaces `name` atomically and durably, readable by this account only.
+pub fn save_file(dir: str, name: str, limit: u64, bytes: [u8]) needs { std.sys.Fs } fails { Error } {
+    if bytes.len > limit { fail refused("state too large") }
+    let path = cn.app.platform.join(dir, name)
+    let _ = plain(path, false)?
+    try { replace(path, bytes)? } catch { e => fail io(e) }
+}
+
+fn replace(path: str, bytes: [u8]) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let file = std.sys.AtomicFile.create(path, 384)?
+    try { file.write_all(bytes)? } catch { e => {
+        file.abort()
+        fail e
+    } }
+    file.commit_durable(.Stable)?
+}
+
+pub fn remove_file(dir: str, name: str) needs { std.sys.Fs } fails { Error } {
+    let path = cn.app.platform.join(dir, name)
+    if plain(path, false)? is .None { return }
+    try { std.sys.Fs.remove(path)? } catch {
+        std.sys.IoError { kind: .NotFound, .. } => ()
+        e => fail io(e)
+    }
+}

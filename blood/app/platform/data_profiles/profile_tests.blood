@@ -1,0 +1,43 @@
+namespace cn.app.platform.data_profiles
+
+fn windows(profile: str, config: str) -> Launch {
+    Launch { home: "C:\\Users\\u", cwd: "C:\\work", os: .Windows, profile: profile.clone(), config: config.clone() }
+}
+
+test "a launch opens its own folders, never the installed CodeNomad's" {
+    let d = select(windows("", ""), "")?
+    assert d.key == "stable" && !d.pinned
+    assert d.config_file == "C:\\Users\\u\\.config\\codenomad-blood\\config.yaml"
+    assert d.state_dir() == "C:\\Users\\u\\AppData\\Local\\CodeNomad-Blood\\default"
+    assert d.choices_dir() == "C:\\Users\\u\\AppData\\Roaming\\CodeNomad-Blood\\profile-selection"
+    let linux = select(Launch { home: "/home/u", cwd: "/", os: .Linux }, "")?
+    assert linux.state_dir() == "/home/u/.local/share/CodeNomad-Blood/default"
+    assert linux.config_file == "/home/u/.config/codenomad-blood/config.yaml"
+}
+
+test "a named profile or another configuration gets its own scope" {
+    for (profile, config, prefix) in [("Work", "", "work-"), ("", "C:\\other\\config.yaml", "stable-")] {
+        let chosen = select(windows(profile, config), "")?
+        assert chosen.scope().starts_with(prefix)
+    }
+    assert select(windows("default", ""), "")?.scope() == "default"
+    assert (try select(windows("../up", ""), "")) is .Err(_)
+}
+
+test "a remembered choice applies to its configuration only, unless the environment pins one" {
+    let base = select(windows("", ""), "")?
+    let text = with_choice("", choice_key(base.config_identity, .Windows), "work") ?? ""
+    assert select(windows("", ""), text)?.key == "work"
+    let pinned = select(windows("dev", ""), text)?
+    assert pinned.key == "dev" && pinned.pinned
+    assert select(windows("", "C:\\other\\config.yaml"), text)?.key == "stable"
+}
+
+test "a damaged file is no choice and a newer one is left alone" {
+    assert remembered("not json", "k") is .None
+    assert remembered(r#"{"version":1,"choices":{"k":"../up"}}"#, "k") is .None
+    assert with_choice(r#"{"version":2,"choices":{}}"#, "k", "work") is .None
+    let kept = with_choice("garbage", "k", "work") ?? ""
+    assert remembered(kept, "k") == .Some("work")
+    assert remembered(with_choice(kept, "k", "") ?? "", "k") is .None
+}

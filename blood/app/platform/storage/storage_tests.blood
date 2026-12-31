@@ -1,0 +1,78 @@
+namespace cn.app.platform.storage
+
+fn bytes(t: str) -> Vec<u8> { std.bytes.of_str(t) }
+
+fn text(v: Option<Vec<u8>>) -> str {
+    let .Some(v) = v else { return "" }
+    std.bytes.to_str(v) ?? "?"
+}
+
+/// The digests a test snapshot names: one per line.
+fn named(state: [u8]) -> Vec<str> {
+    let t = std.bytes.to_str(state) ?? ""
+    [line.clone() for line in t.lines() if valid_digest(line)]
+}
+
+fn blob(t: str) -> Blob { Blob { digest: digest_of(bytes(t)), bytes: bytes(t) } }
+
+test "a clear or a disabled restore drops the writes admitted before it" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("cn-store")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let s = Store.open("${dir.path()}/profile")?
+        let before = s.generation()?
+        assert s.save(before, STATE_FILE, STATE_LIMIT, bytes("one"))?
+        assert text(s.load(STATE_FILE, STATE_LIMIT)?) == "one"
+        assert s.clear()?.all_ok()
+        assert s.load(STATE_FILE, STATE_LIMIT)? is .None
+        assert !s.save(before, STATE_FILE, STATE_LIMIT, bytes("late"))?
+        assert s.save(s.generation()?, STATE_FILE, STATE_LIMIT, bytes("two"))?
+        assert s.set_restore_enabled(false)?.all_ok()
+        assert !s.restore_enabled()? && s.load(STATE_FILE, STATE_LIMIT)? is .None
+        assert !s.save(s.generation()?, STATE_FILE, STATE_LIMIT, bytes("off"))?
+        let _ = s.set_restore_enabled(true)?
+        assert s.restore_enabled()?
+    }
+}
+
+test "an unreadable preference blocks writes and keeps what is there" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("cn-store")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let s = Store.open(dir.path())?
+        save_file(s.dir, STATE_FILE, 100, bytes("kept"))?
+        save_file(s.dir, "restore-enabled.json", 100, bytes("{"))?
+        assert (try s.restore_enabled()) is .Err(_)
+        assert (try s.save(0, STATE_FILE, 100, bytes("over"))) is .Err(_)
+        let _ = s.set_restore_enabled(true)?
+        assert text(s.load(STATE_FILE, 100)?) == "kept"
+    }
+}
+
+test "a write over the limit or through a link is refused" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("cn-store")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let s = Store.open(dir.path())?
+        assert (try s.save(0, STATE_FILE, 3, bytes("long"))) is .Err(_)
+        std.sys.Fs.make_dir_all("${dir.path()}/$STATE_FILE")?
+        assert (try s.save(0, STATE_FILE, 100, bytes("x"))) is .Err(_)
+        assert (try Store.open("relative")) is .Err(_)
+    }
+}
+
+test "attachments stay while a snapshot names them, and damaged ones are dropped" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("cn-blobs")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let s = Store.open(dir.path())?
+        let (a, b) = (digest_of(bytes("a")), digest_of(bytes("b")))
+        assert s.save_with_blobs(0, bytes("$a\n$b\n"), [blob("a"), blob("b"), blob("unnamed")], named)?
+        assert s.load_blobs([a.clone(), b.clone()])?.len() == 2
+        assert !std.sys.Fs.exists("${s.dir}/composer-draft-blobs/${digest_of(bytes("unnamed"))}")?
+        assert s.save_with_blobs(0, bytes("$b\n"), [blob("b")], named)?
+        assert s.load_blobs([a.clone(), b.clone()])?.len() == 1
+        std.sys.write_text("${s.dir}/composer-draft-blobs/$b", "tampered")?
+        assert s.load_blobs([b.clone()])?.is_empty()
+    }
+}

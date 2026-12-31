@@ -1,0 +1,13 @@
+/// The names that keep this application apart from the installed CodeNomad: its own configuration
+/// folder, so its own server and `runtime.json`, and its own data folders.
+namespace cn.app.platform
+
+pub const DATA_FOLDER: str = "CodeNomad-Blood"
+pub const CONFIG_DEFAULT: str = "~/.config/codenomad-blood/config.json"
+/// Names another configuration file. `CLI_CONFIG` is not read: it may name the installed one.
+pub const CONFIG_ENV: str = "CODENOMAD_BLOOD_CONFIG"
+
+/// The path rules of the machine this runs on. `std.path`'s short forms are the POSIX ones.
+pub fn native_flavor() -> std.path.PathFlavor { if std.os.target() is .Windows { .Windows } else { .Posix } }
+pub fn join(base: str, child: str) -> str { std.path.join_in(native_flavor(), base, child) }
+pub fn is_abs(path: str) -> bool { std.path.is_abs_in(native_flavor(), path) }

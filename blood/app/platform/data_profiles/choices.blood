@@ -1,0 +1,73 @@
+/// `profile-selection/choices.json`: the profile each configuration opens next.
+namespace cn.app.platform.data_profiles
+
+const CHOICES: str = "choices.json"
+const MAX_BYTES: u64 = 65_536
+const MAX_CHOICES: u64 = 256
+
+/// The choice of `key` in the file's text. A damaged file or entry is no choice.
+pub fn remembered(text: str, key: str) -> Option<str> {
+    let entries = entries(text) ?? return .None
+    for (k, name) in entries {
+        if k == key { return try { .Some(cn.webview.parse_profile_name(name)?) } catch { _ => .None } }
+    }
+    .None
+}
+
+/// The entries of a version 1 file, `.None` for anything else.
+fn entries(text: str) -> Option<Vec<(str, str)>> {
+    let .Ok(v) = try std.json.Value.parse(text) else { return .None }
+    if v.get_view("version") is .Some(version) && version.as_u64() != .Some(1) { return .None }
+    let .Some(choices) = v.get_view("choices") else { return .None }
+    let .Object { keys, values } = choices else { return .None }
+    let out: Vec<(str, str)> = []
+    for i in 0..keys.len() {
+        if std.buf.get(values, i).as_str() is .Some(name) { out.push((std.buf.get(keys, i).clone(), name)) }
+    }
+    .Some(out)
+}
+
+/// The file's text once `key` opens `name`, `name` empty to forget it. `.None` when the file is one
+/// this version must leave alone: a newer version.
+pub fn with_choice(text: str, key: str, name: str) -> Option<str> {
+    if !std.text.trim_view(text).is_empty() && newer(text) { return .None }
+    let all = entries(text) ?? []
+    all.retain { e => e.0 != key }
+    if !name.is_empty() { all.push((key.clone(), name.clone())) }
+    while all.len() > MAX_CHOICES { let _ = try all.remove(0) }
+    let names = Map.new<str, str>()
+    for (k, v) in all { names.insert(k.clone(), v.clone()) }
+    let map = std.json.encode(names)
+    .Some("{\"version\":1,\"choices\":$map}")
+}
+
+fn newer(text: str) -> bool {
+    let .Ok(v) = try std.json.Value.parse(text) else { return false }
+    let .Some(version) = v.get_view("version") else { return false }
+    (version.as_u64() ?? 0) > 1
+}
+
+/// The file's text, empty when there is none. A file over the limit is `.None`: leave it alone.
+pub fn read_choices(dir: str) -> Option<str> needs { std.sys.Fs } {
+    try {
+        let bytes = std.sys.Fs.read_regular_bounded_nofollow(cn.app.platform.join(dir, CHOICES), MAX_BYTES)?
+        .Some(bytes.to_str()?)
+    } catch {
+        std.sys.IoError { kind: .NotFound, .. } => .Some("")
+        _ => .None
+    }
+}
+
+/// Remembers `name` for `key` (empty forgets it). Says whether it was written.
+pub fn write_choice(dir: str, key: str, name: str) -> bool needs { std.sys.Fs } {
+    try {
+        std.sys.Fs.make_dir_all(dir)?
+        let lock = std.sys.Fs.lock_path(cn.app.platform.join(dir, "choices.lock"))?
+        defer lock.release()
+        let next = (read_choices(dir) ?? return false)
+        let written = with_choice(next, key, name) ?? return false
+        if written.len() > MAX_BYTES { return false }
+        std.sys.Fs.write_atomic(cn.app.platform.join(dir, CHOICES), std.bytes.of_str(written))?
+        true
+    } catch { _ => false }
+}
