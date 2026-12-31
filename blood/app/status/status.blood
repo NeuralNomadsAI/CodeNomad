@@ -20,6 +20,7 @@ pub struct Totals { input: u64 = 0, output: u64 = 0, reasoning: u64 = 0, cached:
 
 pub struct State {
     pub cleanup: cn.app.status.cleanup.State = cn.app.status.cleanup.State {}
+    pub sessions: cn.app.status.sessions.State = cn.app.status.sessions.State {}
     open: Vec<str> = ["goal"]
     number: u64 = 0
     target: Option<Target> = .None
@@ -30,10 +31,14 @@ pub struct State {
     pub jobs: cn.app.status.jobs.State = cn.app.status.jobs.State {}
     pub permissions: cn.app.status.permissions.State = cn.app.status.permissions.State {}
     pub automations: cn.app.status.automations.State = cn.app.status.automations.State {}
+    pub context: cn.app.status.context.State = cn.app.status.context.State {}
+    pub plugins: cn.app.status.plugins.State = cn.app.status.plugins.State {}
+    pub mcp: cn.app.status.mcp.State = cn.app.status.mcp.State {}
 }
 
 pub enum Msg {
     Cleanup { msg: cn.app.status.cleanup.Msg }
+    Sessions { msg: cn.app.status.sessions.Msg }
     Toggle { id: str }
     Record { number: u64, target: Target, totals: Totals }
     Goal { number: u64, msg: cn.app.status.goal.Msg }
@@ -42,10 +47,14 @@ pub enum Msg {
     Jobs { number: u64, msg: cn.app.status.jobs.Msg }
     Permissions { number: u64, msg: cn.app.status.permissions.Msg }
     Automations { number: u64, msg: cn.app.status.automations.Msg }
+    Context { number: u64, msg: cn.app.status.context.Msg }
+    Plugins { number: u64, msg: cn.app.status.plugins.Msg }
+    Mcp { number: u64, msg: cn.app.status.mcp.Msg }
 }
 
 pub enum Job {
     Cleanup { job: cn.app.status.cleanup.Job }
+    Sessions { job: cn.app.status.sessions.Job }
     Record { number: u64, session: str, directory: str }
     Goal { number: u64, job: cn.app.status.goal.Job }
     Usage { number: u64, job: cn.app.status.usage.Job }
@@ -53,6 +62,9 @@ pub enum Job {
     Jobs { number: u64, job: cn.app.status.jobs.Job }
     Permissions { number: u64, job: cn.app.status.permissions.Job }
     Automations { number: u64, job: cn.app.status.automations.Job }
+    Context { number: u64, job: cn.app.status.context.Job }
+    Plugins { number: u64, job: cn.app.status.plugins.Job }
+    Mcp { number: u64, job: cn.app.status.mcp.Job }
 }
 
 /// Moves what a section asked for into the area's own list.
@@ -67,6 +79,12 @@ priv fn cleanup(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: cn.app
     let f = cn.app.Fx.new<cn.app.status.cleanup.Msg, cn.app.status.cleanup.Job>()
     cn.app.status.cleanup.update(mut s.cleanup, cx, p, move msg, mut f)
     forward(mut fx, move f, { move m => .Cleanup { msg: m } }, { move j => .Cleanup { job: j } })
+}
+
+priv fn sessions(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: cn.app.status.sessions.Msg, mut fx: cn.app.Fx<Msg, Job>) {
+    let f = cn.app.Fx.new<cn.app.status.sessions.Msg, cn.app.status.sessions.Job>()
+    cn.app.status.sessions.update(mut s.sessions, cx, p, move msg, mut f)
+    forward(mut fx, move f, { move m => .Sessions { msg: m } }, { move j => .Sessions { job: j } })
 }
 
 priv fn goal(mut s: State, cx: cn.app.Cx, run: |mut cn.app.status.goal.State, Target, mut cn.app.Fx<cn.app.status.goal.Msg, cn.app.status.goal.Job>| -> (), mut fx: cn.app.Fx<Msg, Job>) {
@@ -117,6 +135,30 @@ priv fn automations(mut s: State, cx: cn.app.Cx, run: |mut cn.app.status.automat
     forward(mut fx, move f, { move m => .Automations { number, msg: m } }, { move j => .Automations { number, job: j } })
 }
 
+priv fn context(mut s: State, cx: cn.app.Cx, run: |mut cn.app.status.context.State, Target, mut cn.app.Fx<cn.app.status.context.Msg, cn.app.status.context.Job>| -> (), mut fx: cn.app.Fx<Msg, Job>) {
+    let .Some(t) = s.target else { return }
+    let number = s.number
+    let f = cn.app.Fx.new<cn.app.status.context.Msg, cn.app.status.context.Job>()
+    run(mut s.context, t, mut f)
+    forward(mut fx, move f, { move m => .Context { number, msg: m } }, { move j => .Context { number, job: j } })
+}
+
+priv fn mcp(mut s: State, cx: cn.app.Cx, run: |mut cn.app.status.mcp.State, Target, mut cn.app.Fx<cn.app.status.mcp.Msg, cn.app.status.mcp.Job>| -> (), mut fx: cn.app.Fx<Msg, Job>) {
+    let .Some(t) = s.target else { return }
+    let number = s.number
+    let f = cn.app.Fx.new<cn.app.status.mcp.Msg, cn.app.status.mcp.Job>()
+    run(mut s.mcp, t, mut f)
+    forward(mut fx, move f, { move m => .Mcp { number, msg: m } }, { move j => .Mcp { number, job: j } })
+}
+
+priv fn plugins(mut s: State, cx: cn.app.Cx, run: |mut cn.app.status.plugins.State, Target, mut cn.app.Fx<cn.app.status.plugins.Msg, cn.app.status.plugins.Job>| -> (), mut fx: cn.app.Fx<Msg, Job>) {
+    let .Some(t) = s.target else { return }
+    let number = s.number
+    let f = cn.app.Fx.new<cn.app.status.plugins.Msg, cn.app.status.plugins.Job>()
+    run(mut s.plugins, t, mut f)
+    forward(mut fx, move f, { move m => .Plugins { number, msg: m } }, { move j => .Plugins { number, job: j } })
+}
+
 /// A section was shown, or what it holds may be old.
 priv fn shown(mut s: State, cx: cn.app.Cx, id: str, mut fx: cn.app.Fx<Msg, Job>) {
     match id {
@@ -125,6 +167,9 @@ priv fn shown(mut s: State, cx: cn.app.Cx, id: str, mut fx: cn.app.Fx<Msg, Job>)
         "background-processes" => shells(mut s, cx, { mut x, t, mut f => cn.app.status.shells.refresh(mut x, cx, t, mut f) }, mut fx)
         "background-jobs" => jobs(mut s, cx, { mut x, t, mut f => cn.app.status.jobs.refresh(mut x, cx, t, mut f) }, mut fx)
         "permissions" => permissions(mut s, cx, { mut x, t, mut f => cn.app.status.permissions.refresh(mut x, cx, t, mut f) }, mut fx)
+        "mcp" => mcp(mut s, cx, { mut x, t, mut f => cn.app.status.mcp.refresh(mut x, cx, t, mut f) }, mut fx)
+        "plugins" => plugins(mut s, cx, { mut x, t, mut f => cn.app.status.plugins.refresh(mut x, cx, t, mut f) }, mut fx)
+        "context-usage" => context(mut s, cx, { mut x, t, mut f => cn.app.status.context.refresh(mut x, cx, t, mut f) }, mut fx)
         "automations" => automations(mut s, cx, { mut x, t, mut f => cn.app.status.automations.refresh(mut x, cx, t, mut f) }, mut fx)
         _ => ()
     }
@@ -147,12 +192,16 @@ priv fn retarget(mut s: State, p: cn.app.Project, mut fx: cn.app.Fx<Msg, Job>) {
     s.jobs = cn.app.status.jobs.State {}
     s.permissions = cn.app.status.permissions.State {}
     s.automations = cn.app.status.automations.State {}
+    s.context = cn.app.status.context.State {}
+    s.plugins = cn.app.status.plugins.State {}
+    s.mcp = cn.app.status.mcp.State {}
     record(mut s, p, mut fx)
 }
 
 pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut fx: cn.app.Fx<Msg, Job>) {
     match move msg {
         .Cleanup { msg } => cleanup(mut s, cx, p, move msg, mut fx)
+        .Sessions { msg } => sessions(mut s, cx, p, move msg, mut fx)
         .Toggle { id } => {
             if s.open.contains(id) {
                 s.open.retain { x => x != id }
@@ -171,7 +220,9 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
                 shown(mut s, cx, "automations", mut fx)
                 shown(mut s, cx, "background-processes", mut fx)
                 shown(mut s, cx, "provider-usage", mut fx)
-                for id in ["permissions", "background-jobs"] { if s.open.contains(id) { shown(mut s, cx, id.clone(), mut fx) } }
+                shown(mut s, cx, "mcp", mut fx)
+                shown(mut s, cx, "plugins", mut fx)
+                for id in ["context-usage", "permissions", "background-jobs"] { if s.open.contains(id) { shown(mut s, cx, id.clone(), mut fx) } }
             }
         }
         .Goal { number, msg } => if number == s.number {
@@ -182,6 +233,15 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
         }
         .Shells { number, msg } => if number == s.number {
             shells(mut s, cx, { mut x, t, mut f => cn.app.status.shells.update(mut x, cx, t, msg.clone(), mut f) }, mut fx)
+        }
+        .Mcp { number, msg } => if number == s.number {
+            mcp(mut s, cx, { mut x, t, mut f => cn.app.status.mcp.update(mut x, cx, t, msg.clone(), mut f) }, mut fx)
+        }
+        .Plugins { number, msg } => if number == s.number {
+            plugins(mut s, cx, { mut x, t, mut f => cn.app.status.plugins.update(mut x, cx, t, msg.clone(), mut f) }, mut fx)
+        }
+        .Context { number, msg } => if number == s.number {
+            context(mut s, cx, { mut x, t, mut f => cn.app.status.context.update(mut x, cx, t, msg.clone(), mut f) }, mut fx)
         }
         .Automations { number, msg } => if number == s.number {
             automations(mut s, cx, { mut x, t, mut f => cn.app.status.automations.update(mut x, cx, t, msg.clone(), mut f) }, mut fx)
@@ -210,6 +270,10 @@ priv fn native(mut s: State, cx: cn.app.Cx, p: cn.app.Project, topic: str, data:
     automations(mut s, cx, { mut x, t, mut f => cn.app.status.automations.native(mut x, cx, t, name, props, true, mut f) }, mut fx)
     let open = s.open.contains("permissions")
     permissions(mut s, cx, { mut x, t, mut f => cn.app.status.permissions.native(mut x, cx, t, name, props, open, mut f) }, mut fx)
+    let open = s.open.contains("mcp")
+    mcp(mut s, cx, { mut x, t, mut f => cn.app.status.mcp.native(mut x, cx, t, name, props, open, mut f) }, mut fx)
+    let open = s.open.contains("plugins")
+    plugins(mut s, cx, { mut x, t, mut f => cn.app.status.plugins.native(mut x, cx, t, name, props, open, mut f) }, mut fx)
     let open = s.open.contains("background-jobs")
     jobs(mut s, cx, { mut x, t, mut f => cn.app.status.jobs.native(mut x, cx, t, name, props, open, mut f) }, mut fx)
 }
@@ -296,6 +360,19 @@ pub fn draw(s: State, cx: cn.app.Cx, p: cn.app.Project, mut v: ui.View<Msg>) {
                 totals_line(cx, mut v, "cached", "contextUsage.tokens.cacheRead", "${totals.cached}")
             }
         }
+        section(s, cx, mut v, "context-usage", cx.theme.tr("contextUsage.title"), cn.app.status.context.summary(s.context, cx)) { mut v =>
+            v.scope("context", { (move m: cn.app.status.context.Msg) -> Msg => .Context { number, msg: m } }) { mut v => cn.app.status.context.draw(s.context, cx, mut v) }
+        }
+        if cn.app.status.mcp.visible(s.mcp) {
+            section(s, cx, mut v, "mcp", cx.theme.tr("instanceShell.rightPanel.sections.mcp"), cn.app.status.mcp.summary(s.mcp, cx)) { mut v =>
+                v.scope("mcp", { (move m: cn.app.status.mcp.Msg) -> Msg => .Mcp { number, msg: m } }) { mut v => cn.app.status.mcp.draw(s.mcp, cx, mut v) }
+            }
+        }
+        if cn.app.status.plugins.visible(s.plugins) {
+            section(s, cx, mut v, "plugins", cx.theme.tr("instanceShell.rightPanel.sections.plugins"), cn.app.status.plugins.summary(s.plugins, cx)) { mut v =>
+                v.scope("plugins", { (move m: cn.app.status.plugins.Msg) -> Msg => .Plugins { number, msg: m } }) { mut v => cn.app.status.plugins.draw(s.plugins, cx, mut v) }
+            }
+        }
         section(s, cx, mut v, "permissions", cx.theme.tr("permissions.title"), cn.app.status.permissions.summary(s.permissions, cx)) { mut v =>
             v.scope("permissions", { (move m: cn.app.status.permissions.Msg) -> Msg => .Permissions { number, msg: m } }) { mut v => cn.app.status.permissions.draw(s.permissions, cx, mut v) }
         }
@@ -320,6 +397,7 @@ pub fn draw(s: State, cx: cn.app.Cx, p: cn.app.Project, mut v: ui.View<Msg>) {
 pub fn popup(s: State, cx: cn.app.Cx, _p: cn.app.Project, name: str, mut v: ui.View<Msg>) {
     let number = s.number
     match name {
+        "rename-session" | "delete-session" => v.scope("sessions", { (move m: cn.app.status.sessions.Msg) -> Msg => .Sessions { msg: m } }) { mut v => cn.app.status.sessions.popup(s.sessions, cx, mut v) }
         "cleanup" => v.scope("cleanup", { (move m: cn.app.status.cleanup.Msg) -> Msg => .Cleanup { msg: m } }) { mut v => cn.app.status.cleanup.popup(s.cleanup, cx, mut v) }
         "shells" => v.scope("shells", { (move m: cn.app.status.shells.Msg) -> Msg => .Shells { number, msg: m } }) { mut v => cn.app.status.shells.popup(s.shells, cx, mut v) }
         "automations" => v.scope("automations", { (move m: cn.app.status.automations.Msg) -> Msg => .Automations { number, msg: m } }) { mut v => cn.app.status.automations.popup(s.automations, cx, mut v) }
@@ -347,6 +425,7 @@ priv fn read_record(b: cn.client.Backend, session: str, fallback: str) -> (Targe
 pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api } {
     match move job {
         .Cleanup { job } => cn.app.status.cleanup.work(move job, b, { move m => tell(.Cleanup { msg: m }) })
+        .Sessions { job } => cn.app.status.sessions.work(move job, b, { move m => tell(.Sessions { msg: m }) })
         .Record { number, session, directory } => {
             let (target, totals) = read_record(b, session, directory)
             tell(.Record { number, target, totals })
@@ -357,5 +436,8 @@ pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs {
         .Jobs { number, job } => cn.app.status.jobs.work(move job, b, { move m => tell(.Jobs { number, msg: m }) })
         .Permissions { number, job } => cn.app.status.permissions.work(move job, b, { move m => tell(.Permissions { number, msg: m }) })
         .Automations { number, job } => cn.app.status.automations.work(move job, b, { move m => tell(.Automations { number, msg: m }) })
+        .Mcp { number, job } => cn.app.status.mcp.work(move job, b, { move m => tell(.Mcp { number, msg: m }) })
+        .Plugins { number, job } => cn.app.status.plugins.work(move job, b, { move m => tell(.Plugins { number, msg: m }) })
+        .Context { number, job } => cn.app.status.context.work(move job, b, { move m => tell(.Context { number, msg: m }) })
     }
 }

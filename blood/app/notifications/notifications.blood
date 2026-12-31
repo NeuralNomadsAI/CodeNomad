@@ -1,27 +1,258 @@
-/// The application's notices.
+/// The application's notices: bubbles that pass, and a bell holding what is worth reading later.
 namespace cn.app.notifications
 
 pub const READY: bool = true
+const HISTORY: u64 = 50
+const BUBBLES: u64 = 3
+const LIFETIME_MS: i64 = 10000
+const DAY_MS: u64 = 86_400_000
 
-pub struct State { notices: Vec<str> = [] }
+@derive(Copy, Eq, Show)
+pub enum Category { NeedsInput, SessionDone, DirectMessages, Updates, Files, Projects, Sessions, Opencode, Copy, Settings }
 
-pub enum Msg { Notice { text: str }, Clear }
-pub enum Job { Nothing }
-
-pub fn update(mut s: State, _cx: cn.app.Cx, move msg: Msg, mut _fx: cn.app.Fx<Msg, Job>) {
-    match move msg {
-        .Notice { text } => s.notices.push(text)
-        .Clear => s.notices.clear()
+/// The name it has in `ui.settings.notificationRouting`.
+pub fn Category.key(c: Category) -> str {
+    match c {
+        .NeedsInput => "needsInput"
+        .SessionDone => "sessionDone"
+        .DirectMessages => "directMessages"
+        .Updates => "updates"
+        .Files => "files"
+        .Projects => "projects"
+        .Sessions => "sessions"
+        .Opencode => "opencode"
+        .Copy => "copy"
+        .Settings => "settings"
     }
 }
 
-pub fn event(mut _s: State, _cx: cn.app.Cx, _e: cn.app.Event, mut _fx: cn.app.Fx<Msg, Job>) {}
+/// Where a notice of a kind goes inside the application.
+@derive(Copy, Eq, Show)
+pub struct Route { screen: bool, history: bool }
 
-pub fn draw(_s: State, _cx: cn.app.Cx, mut _v: ui.View<Msg>) {}
+pub fn route(prefs: std.json.Value, category: Category) -> Route {
+    let screen = !(category == .NeedsInput || category == .SessionDone || category == .DirectMessages)
+    let history = category == .Updates || category == .Files || category == .Projects || category == .Opencode
+    let at = "notificationRouting.${category.key()}"
+    Route {
+        screen: cn.client.bool_at(prefs, "$at.screen") ?? screen
+        history: cn.client.bool_at(prefs, "$at.history") ?? history
+    }
+}
 
-pub fn toasts(_s: State, _cx: cn.app.Cx, mut _v: ui.View<Msg>) {}
+@derive(Copy, Eq, Show)
+pub enum Variant { Info, Success, Warning, Error }
 
-pub fn popup(_s: State, _cx: cn.app.Cx, _name: str, mut _v: ui.View<Msg>) {}
+pub struct Record {
+    id: u64
+    variant: Variant
+    title: str
+    body: str
+    /// Unix milliseconds.
+    at: u64
+    read: bool = false
+}
+
+pub struct State {
+    next: u64 = 0
+    /// Newest first.
+    history: Vec<Record> = []
+    /// Oldest first.
+    toasts: Vec<Record> = []
+    filter: Option<Variant> = .None
+    /// Event ids already shown: a reconnected stream replays them.
+    seen: Vec<str> = []
+}
+
+pub enum Msg {
+    /// A plain outcome of something the user did.
+    Notice { text: str }
+    Post { category: Category, variant: Variant, title: str, body: str, lasts_ms: i64 }
+    Gone { id: u64 }
+    Open
+    Close
+    Read { id: u64 }
+    Delete { id: u64 }
+    MarkAll
+    ClearAll
+    Filter { variant: Option<Variant> }
+    Settings
+}
+
+pub enum Job { Nothing }
+
+pub fn unread(s: State) -> u64 { s.history.count { r => !r.read } }
+
+pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg, Job>) {
+    match move msg {
+        .Notice { text } => post(mut s, cx, .Projects, .Info, "", text, LIFETIME_MS, mut fx)
+        .Post { category, variant, title, body, lasts_ms } => post(mut s, cx, category, variant, title, body, lasts_ms, mut fx)
+        .Gone { id } => s.toasts.retain { r => r.id != id }
+        .Open => fx.popup("history", .Float)
+        .Close => fx.act(.ClosePopup)
+        .Read { id } => { if (s.history.find_index { r => r.id == id }) is .Some(i) { s.history[i].read = true } }
+        .Delete { id } => s.history.retain { r => r.id != id }
+        .MarkAll => { for i in 0..s.history.len() { s.history[i].read = true } }
+        .ClearAll => s.history.clear()
+        .Filter { variant } => s.filter = variant
+        .Settings => {
+            fx.act(.ClosePopup)
+            fx.act(.TogglePreferences)
+        }
+    }
+}
+
+priv fn post(mut s: State, cx: cn.app.Cx, category: Category, variant: Variant, title: str, body: str, lasts_ms: i64, mut fx: cn.app.Fx<Msg, Job>) {
+    let text = body.trim()
+    if text.is_empty() { return }
+    let to = route(cx.prefs, category)
+    s.next += 1
+    let id = s.next
+    let record = Record { id, variant, title: title.trim().clone(), body: text.clone(), at: cx.now }
+    if to.history {
+        s.history.insert(0, record.clone()) catch { std.NotFound { .. } => () }
+        s.history.truncate(HISTORY)
+    }
+    if to.screen {
+        s.toasts.push(record)
+        while s.toasts.len() > BUBBLES { let _ = s.toasts.remove(0) ?? break }
+        fx.after(lasts_ms, .Gone { id })
+    }
+}
+
+pub fn event(mut s: State, cx: cn.app.Cx, e: cn.app.Event, mut fx: cn.app.Fx<Msg, Job>) {
+    // OpenCode's own toasts. Questions and finished turns need the conversation observer.
+    let .Server { topic, data, .. } = e else { return }
+    if topic != "instance.event" || !cn.client.is_at(data, "event.type", "tui.toast.show") { return }
+    let id = cn.client.str_at(data, "event.id") ?? ""
+    let body = cn.client.str_at(data, "event.data.message") ?? ""
+    if id.is_empty() || s.seen.contains(id.to_owned()) { return }
+    s.seen.push(id.to_owned())
+    if s.seen.len() > 128 { let _ = s.seen.remove(0) ?? return }
+    let variant: Variant = match cn.client.str_at(data, "event.data.variant") ?? "" {
+        "error" => .Error
+        "warning" => .Warning
+        "success" => .Success
+        _ => .Info
+    }
+    let asked = (cn.client.at(data, "event.data.duration").and_then { move d => d.as_f64() } ?? -1.0)
+    let lasts = if asked == 0.0 { 8000 } else if asked > 0.0 { asked.to_i64() } else { LIFETIME_MS }
+    post(mut s, cx, .Opencode, variant, cn.client.str_at(data, "event.data.title") ?? "", body, lasts, mut fx)
+}
+
+/// The bell of the title bar.
+pub fn draw(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
+    let n = unread(s)
+    let name = if n == 0 { cx.theme.tr("toastHistory.title").to_owned() } else { "${cx.theme.tr("toastHistory.title")} (${cx.theme.fill("toastHistory.unread", [("count", "$n")])})" }
+    let count = v.style(ui.Style { font: cn.theme.font(.Small), color: .Some(cx.theme.c.accent) })
+    v.row("bell", ui.Box { w: .Hug, align: .Center, gap: 2.0 }) { mut v =>
+        cn.theme.icon_button(mut v, cx.theme, "open", name, .Bell, cn.theme.IconButtonLook {}, .Open)
+        if n > 0 { v.text("count", "$n", count) }
+    }
+}
+
+priv fn color(cx: cn.app.Cx, variant: Variant) -> ui.Color {
+    match variant {
+        .Info => cx.theme.c.accent
+        .Success => cx.theme.c.success
+        .Warning => cx.theme.c.warning
+        .Error => cx.theme.c.error
+    }
+}
+
+priv fn card(cx: cn.app.Cx, mut v: ui.View<Msg>, r: Record, when: str, move close: Msg) {
+    let title = v.style(ui.Style { font: cn.theme.font(.Label), color: .Some(cx.theme.c.text_primary) })
+    let body = v.style(ui.Style { font: cn.theme.font(.Body), color: .Some(cx.theme.c.text_primary) })
+    let muted = v.style(ui.Style { font: cn.theme.font(.Small), color: .Some(cx.theme.c.text_muted) })
+    v.row("card", ui.Box { gap: 8.0, pad: ui.Insets.all(8.0) }) { mut v =>
+        v.rect("mark", ui.Box { w: .Fixed(3.0), h: .Fill, style: v.style(ui.Style { bg: .Some(color(cx, r.variant)) }) })
+        v.col("text", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+            if !r.title.is_empty() { v.text_box("title", r.title, .Fill, .Hug, title) }
+            v.text_box("body", r.body, .Fill, .Hug, body)
+            if !when.is_empty() { v.text("when", when, muted) }
+        }
+        cn.theme.icon_button(mut v, cx.theme, "close", cx.theme.tr("toastHistory.deleteItem"), .CloseX, cn.theme.IconButtonLook {}, move close)
+    }
+}
+
+pub fn toasts(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
+    if s.toasts.is_empty() { return }
+    let over = v.style(ui.Style { overlay: true, blocks_input: false })
+    let box = v.style(ui.Style { overlay: true, bg: .Some(cx.theme.c.surface_overlay), border_w: 1.0, border: .Some(cx.theme.c.border_base), radius: 6.0, clip_children: true, shadow_blur: 14.0, shadow_dy: 6.0, shadow_alpha: 0.24 })
+    v.col("layer", ui.Box { h: .Fill, align: .End, justify: .End, gap: 8.0, pad: ui.Insets.all(16.0), style: over }) { mut v =>
+        for r in s.toasts {
+            v.col_at("toast", r.id, ui.Box { w: .Fixed(std.num.min<f32>(360.0, v.width() - 32.0)), style: box }) { mut v =>
+                card(cx, mut v, r, "", .Gone { id: r.id })
+            }
+        }
+    }
+}
+
+/// The local day an instant falls in, and its time of day.
+priv fn local(cx: cn.app.Cx, ms: u64) -> (i64, str) {
+    let at = ms.to_i64() + cx.utc_offset * 1000
+    let day = at / DAY_MS.to_i64()
+    let minute = (at % DAY_MS.to_i64()) / 60_000
+    let (h, m) = (minute / 60, minute % 60)
+    (day, "${if h < 10 { "0" } else { "" }}$h:${if m < 10 { "0" } else { "" }}$m")
+}
+
+priv fn group(cx: cn.app.Cx, day: i64) -> str {
+    let today = local(cx, cx.now).0
+    if day >= today { "toastHistory.today" } else if day == today - 1 { "toastHistory.yesterday" } else { "toastHistory.earlier" }
+}
+
+pub fn popup(s: State, cx: cn.app.Cx, _name: str, mut v: ui.View<Msg>) {
+    let t: view cn.theme.Theme = cx.theme
+    let head = v.style(ui.Style { font: cn.theme.font(.Button), color: .Some(t.c.text_primary) })
+    let muted = v.style(ui.Style { font: cn.theme.font(.Small), color: .Some(t.c.text_muted) })
+    let tall = std.num.min<f32>(460.0, v.vp().h - 180.0)
+    v.col("history", ui.Box { w: .Fixed(std.num.min<f32>(380.0, v.width() - 32.0)), gap: 4.0, pad: ui.Insets.all(8.0) }) { mut v =>
+        v.row("head", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
+            v.text_box("title", t.tr("toastHistory.title"), .Fill, .Hug, head)
+            cn.theme.icon_button(mut v, t, "settings", t.tr("toastHistory.viewSettings"), .Settings, cn.theme.IconButtonLook {}, .Settings)
+            cn.theme.icon_button(mut v, t, "close", t.tr("toastHistory.close"), .CloseX, cn.theme.IconButtonLook {}, .Close)
+        }
+        if s.history.is_empty() {
+            v.text("empty", t.tr("toastHistory.empty"), muted)
+            return
+        }
+        v.row("actions", ui.Box { gap: 4.0 }) { mut v =>
+            cn.app.status.button(cx, mut v, "read", t.tr("toastHistory.markAllRead"), unread(s) > 0, .MarkAll)
+            cn.app.status.button(cx, mut v, "clear", t.tr("toastHistory.clearAll"), true, .ClearAll)
+        }
+        v.row("filters", ui.Box { gap: 4.0 }) { mut v =>
+            filter(s, cx, mut v, "toastHistory.filter.all", .None)
+            filter(s, cx, mut v, "toastHistory.filter.info", .Some(.Info))
+            filter(s, cx, mut v, "toastHistory.filter.success", .Some(.Success))
+            filter(s, cx, mut v, "toastHistory.filter.warning", .Some(.Warning))
+            filter(s, cx, mut v, "toastHistory.filter.error", .Some(.Error))
+        }
+        v.scroll("list", ui.Box { h: .Fixed(tall), gap: 4.0 }) { mut v =>
+            let previous = ""
+            for r in s.history {
+                if s.filter is .Some(only) && r.variant != only { continue }
+                let (day, time) = local(cx, r.at)
+                let name = group(cx, day)
+                if name != previous { v.text(name, t.tr(name), muted) }
+                previous = name
+                let box = v.style(ui.Style { bg: if r.read { .None } else { .Some(t.c.surface_hover) }, radius: 4.0 })
+                v.col_at("item", r.id, ui.Box { style: box }) { mut v =>
+                    v.on_click(.Read { id: r.id })
+                    v.describe_click_label(r.body)
+                    card(cx, mut v, r, time, .Delete { id: r.id })
+                }
+            }
+            if previous.is_empty() { v.text("empty", t.tr("toastHistory.empty.filter"), muted) }
+        }
+    }
+}
+
+priv fn filter(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>, key: str, variant: Option<Variant>) {
+    let on = s.filter == variant
+    let name = if on { "● ${cx.theme.tr(key)}" } else { cx.theme.tr(key).to_owned() }
+    cn.app.status.button(cx, mut v, key, name, true, .Filter { variant })
+}
 
 pub fn work(move job: Job, _b: cn.client.Backend, _tell: |move Msg| -> ()) needs { cn.client.Api } {
     match job { .Nothing => () }

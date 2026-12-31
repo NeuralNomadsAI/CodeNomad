@@ -1,0 +1,182 @@
+/// What a conversation's row does: rename, archive and delete. A confirmed deletion is followed until
+/// OpenCode's word on it, and meanwhile the conversation is in no list of its project.
+namespace cn.app.status.sessions
+
+const FIRST_ASK_MS: i64 = 3_000
+/// A conversation nobody can tell about is read again this far apart at most.
+const LAST_ASK_MS: i64 = 30_000
+
+pub enum Asking {
+    Nothing
+    Rename { id: str, text: str, saving: bool, error: str }
+    Delete { id: str, title: str }
+}
+
+pub struct State {
+    asking: Asking = .Nothing
+    /// Confirmed and not settled.
+    pub pending: Vec<str> = []
+}
+
+@derive(Copy, Eq, Show)
+pub enum Outcome { Gone, Refused, Unknown }
+
+pub enum Msg {
+    AskRename { id: str, title: str }
+    AskDelete { id: str, title: str }
+    Archive { id: str }
+    Text { text: str }
+    Rename
+    Renamed { id: str, ok: bool }
+    Delete
+    Deleted { id: str, outcome: Outcome, wait_ms: i64 }
+    Ask { id: str, wait_ms: i64 }
+    Archived { ok: bool }
+    Close
+}
+
+pub enum Job {
+    Rename { id: str, title: str }
+    Archive { id: str }
+    Delete { id: str }
+    Check { id: str, wait_ms: i64 }
+}
+
+pub fn State.deleting(s: State, id: str) -> bool { s.pending.contains(id) }
+
+pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut fx: cn.app.Fx<Msg, Job>) {
+    match move msg {
+        .AskRename { id, title } => {
+            s.asking = .Rename { id, text: title, saving: false, error: "" }
+            fx.popup("rename-session", .Dialog)
+        }
+        .AskDelete { id, title } => if !s.pending.contains(id) {
+            s.asking = .Delete { id, title }
+            fx.popup("delete-session", .Dialog)
+        }
+        .Archive { id } => fx.run(.Archive { id })
+        .Archived { ok } => {
+            if !ok { fx.act(.Notify { text: cx.theme.tr("sessionList.rename.error").to_owned() }) }
+            refresh(mut fx)
+        }
+        .Text { text } => {
+            let .Rename { id, text: _, saving, error } = std.mem.replace(mut s.asking, .Nothing) else { return }
+            s.asking = .Rename { id, text, saving, error }
+        }
+        .Rename => {
+            let .Rename { id, text, saving, error } = std.mem.replace(mut s.asking, .Nothing) else { return }
+            if saving || text.trim().is_empty() {
+                s.asking = .Rename { id, text, saving, error }
+                return
+            }
+            fx.run(.Rename { id: id.clone(), title: text.clone() })
+            s.asking = .Rename { id, text, saving: true, error: "" }
+        }
+        .Renamed { id: of, ok } => {
+            let .Rename { id, text, saving, error } = std.mem.replace(mut s.asking, .Nothing) else {
+                refresh(mut fx)
+                return
+            }
+            if id != of {
+                s.asking = .Rename { id, text, saving, error }
+            } else if ok {
+                fx.act(.ClosePopup)
+            } else {
+                s.asking = .Rename { id, text, saving: false, error: cx.theme.tr("sessionList.rename.error").to_owned() }
+            }
+            refresh(mut fx)
+        }
+        .Delete => {
+            let .Delete { id, title: _ } = std.mem.replace(mut s.asking, .Nothing) else { return }
+            fx.act(.ClosePopup)
+            s.pending.push(id.clone())
+            if p.session is .Some(open) && open == id { fx.act(.OpenSession { tab: p.tab, session: .None }) }
+            fx.run(.Delete { id })
+        }
+        .Deleted { id, outcome, wait_ms } => {
+            if !s.pending.contains(id) { return }
+            if outcome == .Unknown {
+                fx.after(wait_ms, .Ask { id, wait_ms: std.num.min<i64>(wait_ms * 2, LAST_ASK_MS) })
+                return
+            }
+            s.pending.retain { x => x != id }
+            if outcome == .Refused { fx.act(.Notify { text: cx.theme.tr("sessionList.delete.error").to_owned() }) }
+            refresh(mut fx)
+        }
+        .Ask { id, wait_ms } => if s.pending.contains(id) { fx.run(.Check { id, wait_ms }) }
+        .Close => {
+            s.asking = .Nothing
+            fx.act(.ClosePopup)
+        }
+    }
+}
+
+priv fn refresh(mut fx: cn.app.Fx<Msg, Job>) { fx.act(.Tell { msg: .Sidebar { msg: .Refresh } }) }
+
+pub fn popup(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
+    let muted = cn.app.status.muted(cx, mut v)
+    let label = cn.app.status.label(cx, mut v)
+    let bad = cn.app.status.warn(cx, mut v)
+    v.col("dialog", ui.Box { w: .Fixed(std.num.min<f32>(420.0, v.width() - 64.0)), gap: 10.0, pad: ui.Insets.all(16.0) }) { mut v =>
+        match s.asking {
+            .Nothing => ()
+            .Rename { id: _, text, saving, error } => {
+                v.text("title", cx.theme.tr("sessionRenameDialog.title"), label)
+                let st = v.style(ui.Style { bg: .Some(cx.theme.c.surface_field), color: .Some(cx.theme.c.text_primary), border_w: 1.0, border: .Some(cx.theme.c.border_base), radius: 4.0, pad: ui.Insets.xy(6.0, 0.0) })
+                let h: ui.Sizing = .Fixed(cx.theme.target(cn.theme.CONTROL_H))
+                v.field("name", cx.theme.tr("sessionRenameDialog.input.label"), text, ui.FieldSpec { w: .Fill, h, style: st, font: .Some(cn.theme.font(.Label)) }) { move t => Msg.Text { text: t.clone() } }
+                if !error.is_empty() { v.text_box("error", error, .Fill, .Hug, bad) }
+                v.row("buttons", ui.Box { gap: 8.0, justify: .End }) { mut v =>
+                    cn.app.status.button(cx, mut v, "cancel", cx.theme.tr("sessionRenameDialog.actions.cancel"), true, .Close)
+                    let name = if saving { "sessionRenameDialog.actions.renaming" } else { "sessionRenameDialog.actions.rename" }
+                    cn.app.status.button(cx, mut v, "rename", cx.theme.tr(name), !saving && !text.trim().is_empty(), .Rename)
+                }
+            }
+            .Delete { id: _, title } => {
+                v.text("title", cx.theme.tr("sessionList.delete.title"), label)
+                let name = if title.is_empty() { cx.theme.tr("sessionList.session.untitled").to_owned() } else { title.clone() }
+                v.text_box("message", cx.theme.fill("sessionList.delete.confirmMessage", [("label", name)]), .Fill, .Hug, muted)
+                v.row("buttons", ui.Box { gap: 8.0, justify: .End }) { mut v =>
+                    cn.app.status.button(cx, mut v, "cancel", cx.theme.tr("sessionList.delete.cancelLabel"), true, .Close)
+                    cn.app.status.button(cx, mut v, "delete", cx.theme.tr("sessionList.delete.confirmLabel"), true, .Delete)
+                }
+            }
+        }
+    }
+}
+
+/// Gone only on OpenCode's word; a signed-out answer drops the deletion without one.
+priv fn check(b: cn.client.Backend, id: str) -> Outcome needs { cn.client.Api } {
+    try {
+        if cn.client.session_actions.is_gone(b, b.workspace, id)? { Outcome.Gone } else { Outcome.Refused }
+    } catch { e => if e.status() == 401 { .Refused } else { .Unknown } }
+}
+
+priv fn delete(b: cn.client.Backend, id: str) -> Outcome needs { cn.client.Api } {
+    cn.client.session_actions.delete(b, b.workspace, id) catch {
+        cn.client.session_actions.DeleteRefused { .. } => return .Refused,
+        e => return if e.status() == 401 { .Refused } else { check(b, id) },
+    }
+    .Gone
+}
+
+pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api } {
+    match move job {
+        .Rename { id, title } => {
+            let ok = try { cn.client.session_actions.rename(b, b.workspace, id, title)? } is .Ok(_)
+            tell(.Renamed { id, ok })
+        }
+        .Archive { id } => {
+            let ok = try { cn.client.session_actions.set_archived(b, b.workspace, id, true)? } is .Ok(_)
+            tell(.Archived { ok })
+        }
+        .Delete { id } => {
+            let outcome = delete(b, id)
+            tell(.Deleted { id, outcome, wait_ms: FIRST_ASK_MS })
+        }
+        .Check { id, wait_ms } => {
+            let outcome = check(b, id)
+            tell(.Deleted { id, outcome, wait_ms })
+        }
+    }
+}

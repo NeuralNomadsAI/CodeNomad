@@ -1,0 +1,24 @@
+namespace cn.app.notifications
+
+test "kinds go where the saved table says, else where they always went" {
+    let none: std.json.Value = .Null
+    assert route(none, .SessionDone) == Route { screen: false, history: false }
+    assert route(none, .Files) == Route { screen: true, history: true }
+    assert route(none, .Copy) == Route { screen: true, history: false }
+    let saved = std.json.Value.parse(r#"{"notificationRouting":{"files":{"screen":false},"sessionDone":{"history":true,"screen":null}}}"#)?
+    assert route(saved, .Files) == Route { screen: false, history: true }
+    assert route(saved, .SessionDone) == Route { screen: false, history: true }
+}
+
+test "three bubbles at most, fifty kept, and reading empties the count" {
+    let s = State {}
+    let cx = cn.app.Cx { theme: cn.theme.Theme.built_in("", true, false, false, .En) }
+    let fx = cn.app.Fx.new<Msg, Job>()
+    for i in 0..60u64 { update(mut s, cx, .Notice { text: "n$i" }, mut fx) }
+    assert s.toasts.len() == 3 && s.history.len() == 50 && unread(s) == 50
+    assert s.history[0].body == "n59" && s.toasts[0].body == "n57"
+    update(mut s, cx, .Read { id: s.history[0].id }, mut fx)
+    assert unread(s) == 49
+    update(mut s, cx, .MarkAll, mut fx)
+    assert unread(s) == 0
+}

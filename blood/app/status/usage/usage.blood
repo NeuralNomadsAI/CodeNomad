@@ -127,7 +127,7 @@ pub fn draw(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
             }
             if w.used is .Some(x) { cn.app.status.meter(cx, mut v, "bar", std.num.clamp<f64>(x / 100.0, 0.0, 1.0).to_f32(), "") }
             if w.reset_at is .Some(ms) && ms > 0.0 {
-                v.text("reset", cx.theme.fill("providerUsage.resets", [("time", cn.app.status.when(ms.to_i64()))]), muted)
+                v.text("reset", cx.theme.fill("providerUsage.resets", [("time", cn.app.status.when(cx, ms.to_i64()))]), muted)
             }
         }
     }

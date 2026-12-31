@@ -48,6 +48,8 @@ pub struct Project {
     pub session: Option<str> = .None
     /// Sessions of this project holding work that isn't sent: the composer keeps it, cleanup spares them.
     pub unsent: Vec<str> = []
+    /// Sessions whose deletion is on its way: no list offers them.
+    pub deleting: Vec<str> = []
     pub backend: Option<cn.client.Backend> = .None
     /// Its sessions, the open conversation and what waits for an answer: see `CONTRACTS.md`.
     pub data: cn.app.state.Data = cn.app.state.Data {}

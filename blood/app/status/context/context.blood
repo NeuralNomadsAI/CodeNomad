@@ -1,0 +1,176 @@
+/// What fills the model's context: read when the section is opened, never from the transcript.
+namespace cn.app.status.context
+
+pub struct State {
+    usage: Option<cn.client.context_usage.Usage> = .None
+    reading: bool = false
+    /// The message of what went wrong, and whether asking again can help.
+    error: str = ""
+    retry: bool = false
+}
+
+pub enum Msg {
+    Read
+    Got { usage: cn.client.context_usage.Usage }
+    Failed { key: str, retry: bool }
+}
+
+pub enum Job { Read { session: str, directory: str } }
+
+pub fn update(mut s: State, _cx: cn.app.Cx, t: cn.app.status.Target, move msg: Msg, mut fx: cn.app.Fx<Msg, Job>) {
+    match move msg {
+        .Read => read(mut s, t, mut fx)
+        .Got { usage } => {
+            s.reading = false
+            s.error = ""
+            s.usage = .Some(usage)
+        }
+        .Failed { key, retry } => {
+            s.reading = false
+            s.error = key
+            s.retry = retry
+        }
+    }
+}
+
+priv fn read(mut s: State, t: cn.app.status.Target, mut fx: cn.app.Fx<Msg, Job>) {
+    if s.reading { return }
+    s.reading = true
+    fx.run(.Read { session: t.session.clone(), directory: t.directory.clone() })
+}
+
+pub fn refresh(mut s: State, _cx: cn.app.Cx, t: cn.app.status.Target, mut fx: cn.app.Fx<Msg, Job>) { read(mut s, t, mut fx) }
+
+pub fn summary(s: State, _cx: cn.app.Cx) -> Option<str> {
+    let .Some(u) = s.usage else { return .None }
+    if u.window.limit == 0 { return .Some("${u.window.measured}") }
+    .Some("${percent(u.window.measured, u.window.limit)}%")
+}
+
+priv fn percent(part: u64, whole: u64) -> u64 { if whole == 0 { 0 } else { (part.saturating_mul(100) + whole / 2) / whole } }
+
+priv fn ratio(part: u64, whole: u64) -> f32 { std.num.min<f32>(percent(part, whole).to_f32() / 100.0, 1.0) }
+
+priv fn line(cx: cn.app.Cx, mut v: ui.View<Msg>, key: str, name: str, value: str) {
+    let muted = cn.app.status.muted(cx, mut v)
+    let label = cn.app.status.label(cx, mut v)
+    v.row(key, ui.Box { gap: 8.0 }) { mut v =>
+        v.text_box("name", name, .Fill, .Hug, muted)
+        v.text("value", value, label)
+    }
+}
+
+/// The translation key of a bucket the server names, else its own name.
+priv fn bucket_name(cx: cn.app.Cx, id: str) -> str {
+    let key = match id {
+        "system" => "contextUsage.bucket.system"
+        "instructions" => "contextUsage.bucket.instructions"
+        "skills" => "contextUsage.bucket.skills"
+        "tools" => "contextUsage.bucket.tools"
+        "tool_calls" | "toolCalls" | "tool-calls" => "contextUsage.bucket.toolCalls"
+        "tool_results" | "toolResults" | "tool-results" => "contextUsage.bucket.toolResults"
+        "messages" => "contextUsage.bucket.messages"
+        "user" => "contextUsage.bucket.user"
+        "assistant" => "contextUsage.bucket.assistant"
+        "reasoning" => "contextUsage.bucket.reasoning"
+        "files" => "contextUsage.bucket.files"
+        "attachments" => "contextUsage.bucket.attachments"
+        "media" => "contextUsage.bucket.media"
+        "summary" => "contextUsage.bucket.summary"
+        "compaction" => "contextUsage.bucket.compaction"
+        "other" => "contextUsage.bucket.other"
+        _ => return id.clone()
+    }
+    cx.theme.tr(key).to_owned()
+}
+
+pub fn draw(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
+    let muted = cn.app.status.muted(cx, mut v)
+    let label = cn.app.status.label(cx, mut v)
+    let bad = cn.app.status.warn(cx, mut v)
+    let t: view cn.theme.Theme = cx.theme
+    if !s.error.is_empty() {
+        v.text_box("error", t.tr(s.error), .Fill, .Hug, bad)
+        if s.retry { cn.app.status.button(cx, mut v, "retry", t.tr("contextUsage.actions.retry"), !s.reading, .Read) }
+    }
+    let .Some(u) = s.usage else {
+        if s.reading { v.text("loading", t.tr("contextUsage.loading"), muted) }
+        return
+    }
+    let w: view cn.client.context_usage.Window = u.window
+    v.text("window", t.tr("contextUsage.window.title"), label)
+    if w.limit > 0 { cn.app.status.meter(cx, mut v, "meter", ratio(w.measured, w.limit), "${percent(w.measured, w.limit)}%") }
+    line(cx, mut v, "measured", t.tr("contextUsage.window.measured"), "${w.measured}")
+    line(cx, mut v, "limit", t.tr("contextUsage.window.limit"), if w.limit > 0 { "${w.limit}" } else { t.tr("contextUsage.window.limitUnknown").to_owned() })
+    line(cx, mut v, "last-output", t.tr("contextUsage.window.lastOutput"), "${w.last_output}")
+    if w.last_reasoning > 0 { line(cx, mut v, "last-reasoning", t.tr("contextUsage.window.lastReasoning"), "${w.last_reasoning}") }
+    if w.compaction_trigger is .Some(n) { line(cx, mut v, "trigger", t.tr("contextUsage.window.compactionTrigger"), "$n") }
+    if w.reserve is .Some(n) { line(cx, mut v, "reserve", t.tr("contextUsage.window.reserve"), "$n") }
+
+    v.text("breakdown", t.tr("contextUsage.breakdown.title"), label)
+    let total = 0u64
+    for b in u.buckets { total = total.saturating_add(b.tokens) }
+    let whole = std.num.max<u64>(total, u.estimated_total)
+    v.text("estimated", t.fill("contextUsage.breakdown.estimatedTotal", [("tokens", "${u.estimated_total}")]), muted)
+    if u.buckets.is_empty() { v.text("empty", t.tr("contextUsage.breakdown.empty"), muted) }
+    for i in 0..u.buckets.len() {
+        let b: view cn.client.context_usage.Bucket = u.buckets[i]
+        v.col_at("bucket", i, ui.Box { gap: 2.0 }) { mut v =>
+            line(cx, mut v, "line", bucket_name(cx, b.id), "${b.tokens}")
+            cn.app.status.meter(cx, mut v, "share", ratio(b.tokens, whole), "${percent(b.tokens, whole)}%")
+        }
+    }
+
+    v.text("cache", t.tr("contextUsage.cache.title"), label)
+    cache_line(cx, mut v, "last", "contextUsage.cache.lastPrompt", u.cache.last)
+    cache_line(cx, mut v, "session", "contextUsage.cache.sessionTotal", u.cache.session)
+    line(cx, mut v, "misses", t.tr("contextUsage.cache.misses"), "${u.cache.misses}")
+    let compactions = if u.compaction_count > 0 { u.compaction_count } else if u.compacted { 1 } else { 0 }
+    line(cx, mut v, "compaction", t.tr("contextUsage.compaction.status"), if compactions == 0 { t.tr("contextUsage.compaction.none").to_owned() } else { t.count("contextUsage.compaction.count", compactions) })
+    // ponytail: the latest step only; the chart needs a plotting control the theme lacks.
+    if u.steps.len() > 0 {
+        let step: view cn.client.context_usage.Step = u.steps[u.steps.len() - 1]
+        let delta = if step.delta > 0 { "+${step.delta}" } else { "${step.delta}" }
+        v.text_box("step", t.fill("contextUsage.steps.latest", [("prompt", "${step.prompt}"), ("delta", delta)]), .Fill, .Hug, muted)
+    }
+    cn.app.status.button(cx, mut v, "refresh", t.tr("contextUsage.actions.refresh"), !s.reading, .Read)
+}
+
+priv fn cache_line(cx: cn.app.Cx, mut v: ui.View<Msg>, key: str, name: str, tokens: cn.client.context_usage.CacheTokens) {
+    let text = cx.theme.fill("contextUsage.cache.tokensSummary", [("read", "${tokens.cache_read}"), ("write", "${tokens.cache_write}"), ("input", "${tokens.input}")])
+    let total = tokens.input + tokens.cache_read + tokens.cache_write
+    if total > 0 {
+        text.push(" · ")
+        text.push(cx.theme.fill("contextUsage.cache.hitRate", [("percent", "${percent(tokens.cache_read, total)}")]))
+    }
+    let muted = cn.app.status.muted(cx, mut v)
+    v.text("${key}-name", cx.theme.tr(name), muted)
+    v.text_box(key, text, .Fill, .Hug, muted)
+}
+
+/// The message for a failed read, and whether a retry can help.
+priv fn problem(e: cn.client.context_usage.ContextError) -> (str, bool) {
+    match e {
+        .Unavailable => ("contextUsage.unavailable", false)
+        .Unauthorized => ("contextUsage.error.unauthorized", false)
+        .WorkspaceUnavailable => ("contextUsage.error.workspaceUnavailable", false)
+        .SessionUnavailable => ("contextUsage.error.sessionUnavailable", false)
+        .Forbidden(_) => ("contextUsage.error.forbidden", false)
+        .TooLarge => ("contextUsage.error.tooLarge", true)
+        .InvalidRequest(_) => ("contextUsage.error.invalidRequest", true)
+        .TemporaryUnavailable(_) => ("contextUsage.error.temporaryUnavailable", true)
+        .UnexpectedResponse => ("contextUsage.error.unexpectedResponse", true)
+        .Transport(_) => ("contextUsage.error.transport", true)
+    }
+}
+
+pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api } {
+    let .Read { session, directory } = move job
+    let at = b.in_session(session, .Some(directory))
+    tell(try { .Got { usage: cn.client.context_usage.read(at)? } } catch {
+        e => {
+            let (key, retry) = problem(e)
+            .Failed { key, retry }
+        }
+    })
+}

@@ -249,7 +249,7 @@ priv fn row(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>, id: str) {
         }
         if a.next_due_at is .Some(due) && a.status == .Active {
             line.push(" · ")
-            line.push(cn.app.status.when(due.to_i64()))
+            line.push(cn.app.status.when(cx, due.to_i64()))
         }
         v.text_box("line", line, .Fill, .Hug, muted)
         v.row("actions", ui.Box { gap: 4.0 }) { mut v =>

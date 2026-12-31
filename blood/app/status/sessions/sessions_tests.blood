@@ -1,0 +1,41 @@
+namespace cn.app.status.sessions
+
+priv fn asked(mut s: State, move m: Msg) -> u64 {
+    let cx = cn.app.Cx { theme: cn.theme.Theme.built_in("", true, false, false, .En) }
+    let p = cn.app.Project { tab: 1, win: 0, workspace: "ws_1", name: "p", path: "/p" }
+    let fx = cn.app.Fx.new<Msg, Job>()
+    update(mut s, cx, p, move m, mut fx)
+    fx.jobs.len()
+}
+
+test "nothing is deleted unconfirmed, and it stays hidden until OpenCode's word" {
+    let s = State {}
+    assert asked(mut s, .AskDelete { id: "ses_1", title: "a" }) == 0 && !s.deleting("ses_1")
+    let _ = asked(mut s, .Close)
+    assert asked(mut s, .Delete) == 0
+    let _ = asked(mut s, .AskDelete { id: "ses_1", title: "a" })
+    assert asked(mut s, .Delete) == 1 && s.deleting("ses_1")
+    let _ = asked(mut s, .Deleted { id: "ses_1", outcome: .Unknown, wait_ms: 3000 })
+    assert s.deleting("ses_1")
+    assert asked(mut s, .Ask { id: "ses_1", wait_ms: 6000 }) == 1
+    let _ = asked(mut s, .Deleted { id: "ses_1", outcome: .Gone, wait_ms: 3000 })
+    assert !s.deleting("ses_1")
+}
+
+test "a lost answer is settled by reading the conversation" {
+    let route = "workspaces/ws_1/instance/api/session/ses_1"
+    let steps: Vec<cn.client.scripted.Step> = [
+        cn.client.scripted.step("DELETE $route", 500, "{}"),
+        cn.client.scripted.step("GET $route", 404, r#"{"_tag":"SessionNotFoundError","sessionID":"ses_1"}"#),
+        cn.client.scripted.step("DELETE $route", 409, "{}"),
+        cn.client.scripted.step("DELETE $route", 502, "{}"),
+        cn.client.scripted.step("GET $route", 502, "{}"),
+    ]
+    provide { cn.client.scripted.Script(move steps) } {
+        let b = cn.client.scripted.backend().in_workspace("ws_1")
+        assert delete(b, "ses_1") == .Gone
+        assert delete(b, "ses_1") == .Refused
+        assert delete(b, "ses_1") == .Unknown
+        assert cn.client.scripted.Seen.left() == 0
+    }
+}

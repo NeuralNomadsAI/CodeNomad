@@ -60,10 +60,10 @@ pub fn meter<M>(cx: cn.app.Cx, mut v: ui.View<M>, key: str, ratio: f32, name: st
     }
 }
 
-/// An instant given in milliseconds since 1970, to the minute. Drawing can't ask for the local zone.
-pub fn when(ms: i64) -> str {
+/// An instant given in milliseconds since 1970, to the minute, on this computer's clock.
+pub fn when(cx: cn.app.Cx, ms: i64) -> str {
     if ms < 0 || ms > 8_000_000_000_000 { return "" }
-    let text = std.time.format_rfc3339(std.time.Timestamp { ns: ms * 1_000_000 })
+    let text = std.time.format_rfc3339(std.time.Timestamp { ns: (ms + cx.utc_offset * 1000) * 1_000_000 })
     if text.len() < 16 { return text }
-    "${text[0..10]} ${text[11..16]} UTC"
+    "${text[0..10]} ${text[11..16]}"
 }

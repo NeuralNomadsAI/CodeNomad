@@ -22,6 +22,9 @@ pub enum Msg {
     New
     Menu { id: str, at: ui.Id }
     CopyId
+    Rename
+    Archive
+    Delete
 }
 
 pub enum Job { Read { read: u64, directory: str } }
@@ -52,7 +55,20 @@ pub fn update(mut s: State, _cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mu
             fx.act(.ClosePopup)
             fx.act(.CopyText { text: s.menu.clone() })
         }
+        .Rename => ask(s, .AskRename { id: s.menu.clone(), title: title_of(s) }, mut fx)
+        .Archive => ask(s, .Archive { id: s.menu.clone() }, mut fx)
+        .Delete => ask(s, .AskDelete { id: s.menu.clone(), title: title_of(s) }, mut fx)
     }
+}
+
+priv fn title_of(s: State) -> str {
+    if (s.rows.find_index { r => r.id == s.menu }) is .Some(i) { s.rows[i].title.clone() } else { "" }
+}
+
+/// The menu's choice goes to the session tools, which confirm and follow it.
+priv fn ask(_s: State, move msg: cn.app.status.sessions.Msg, mut fx: cn.app.Fx<Msg, Job>) {
+    fx.act(.ClosePopup)
+    fx.act(.Tell { msg: .Status { msg: .Sessions { msg } } })
 }
 
 pub fn event(mut _s: State, _cx: cn.app.Cx, p: cn.app.Project, e: cn.app.Event, mut fx: cn.app.Fx<Msg, Job>) {
@@ -74,7 +90,7 @@ pub fn draw(s: State, cx: cn.app.Cx, p: cn.app.Project, mut v: ui.View<Msg>) {
     v.scroll("rows", ui.Box { h: .Fill }) { mut v =>
         for i in 0..s.rows.len() {
             let r: view Row = s.rows[i]
-            if r.archived || r.parent is .Some(_) { continue }
+            if r.archived || r.parent is .Some(_) || p.deleting.contains(r.id) { continue }
             let open = p.session is .Some(id) && id == r.id
             let row = v.style(ui.Style {
                 pad: ui.Insets.xy(12.0, 0.0)
@@ -95,7 +111,11 @@ pub fn draw(s: State, cx: cn.app.Cx, p: cn.app.Project, mut v: ui.View<Msg>) {
 pub fn popup(_s: State, cx: cn.app.Cx, _p: cn.app.Project, _name: str, mut v: ui.View<Msg>) {
     let c = cx.theme.c
     let item = ui.Style { font: cn.theme.font(.Label), color: .Some(c.text_primary), pad: ui.Insets.xy(12.0, 0.0), hover_bg: .Some(c.menu_item_hover) }
-    cn.app.press(mut v, "copy", cx.theme.tr("sessionList.actions.copyId.title"), .Hug, .Fixed(cx.theme.target(cn.theme.CONTROL_H)), item, .CopyId)
+    let h: ui.Sizing = .Fixed(cx.theme.target(cn.theme.CONTROL_H))
+    cn.app.press(mut v, "rename", cx.theme.tr("sessionList.actions.rename.title"), .Hug, h, item, .Rename)
+    cn.app.press(mut v, "copy", cx.theme.tr("sessionList.actions.copyId.title"), .Hug, h, item, .CopyId)
+    cn.app.press(mut v, "archive", cx.theme.tr("sessionList.actions.archive.title"), .Hug, h, item, .Archive)
+    cn.app.press(mut v, "delete", cx.theme.tr("sessionList.actions.delete.title"), .Hug, h, item, .Delete)
 }
 
 pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api } {

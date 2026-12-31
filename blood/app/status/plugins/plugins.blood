@@ -1,0 +1,119 @@
+/// The plugins of the project's folder, each switched for this project.
+/// Sources, updates and integrations are managed elsewhere.
+namespace cn.app.status.plugins
+
+pub struct State {
+    snapshot: Option<cn.client.plugins.Snapshot> = .None
+    reading: bool = false
+    unsupported: bool = false
+    failed: bool = false
+    busy: Vec<str> = []
+    error: str = ""
+}
+
+pub enum Msg {
+    Read
+    Listed { snapshot: cn.client.plugins.Snapshot }
+    ListFailed
+    Unsupported
+    Toggle { id: str, enabled: bool }
+    Toggled { id: str, error: str }
+}
+
+pub enum Job {
+    Read { directory: str }
+    Toggle { directory: str, id: str, enabled: bool }
+}
+
+pub fn visible(s: State) -> bool {
+    if s.unsupported { return false }
+    s.failed || (s.snapshot is .Some(x) && !x.controls.is_empty())
+}
+
+pub fn update(mut s: State, cx: cn.app.Cx, t: cn.app.status.Target, move msg: Msg, mut fx: cn.app.Fx<Msg, Job>) {
+    match move msg {
+        .Read => read(mut s, t, mut fx)
+        .Listed { snapshot } => {
+            s.reading = false
+            s.failed = false
+            s.snapshot = .Some(snapshot)
+        }
+        .ListFailed => {
+            s.reading = false
+            s.failed = true
+        }
+        .Unsupported => {
+            s.reading = false
+            s.unsupported = true
+        }
+        .Toggle { id, enabled } => {
+            let .Some(x) = s.snapshot else { return }
+            if !x.controls_available || s.reading || s.busy.contains(id) { return }
+            fx.run(.Toggle { directory: x.directory.clone(), id: id.clone(), enabled })
+            s.busy.push(id)
+            s.error = ""
+        }
+        .Toggled { id, error } => {
+            s.busy.retain { x => x != id }
+            if !error.is_empty() { s.error = cx.theme.tr(error).to_owned() }
+            read(mut s, t, mut fx)
+        }
+    }
+}
+
+priv fn read(mut s: State, t: cn.app.status.Target, mut fx: cn.app.Fx<Msg, Job>) {
+    if s.reading { return }
+    s.reading = true
+    fx.run(.Read { directory: t.directory.clone() })
+}
+
+pub fn refresh(mut s: State, _cx: cn.app.Cx, t: cn.app.status.Target, mut fx: cn.app.Fx<Msg, Job>) { read(mut s, t, mut fx) }
+
+pub fn native(mut s: State, _cx: cn.app.Cx, t: cn.app.status.Target, name: str, _props: std.json.Value, shown: bool, mut fx: cn.app.Fx<Msg, Job>) {
+    if shown && (name.starts_with("plugin.") || name == "plugins.changed") { read(mut s, t, mut fx) }
+}
+
+pub fn summary(s: State, _cx: cn.app.Cx) -> Option<str> {
+    let .Some(x) = s.snapshot else { return .None }
+    let on = x.controls.count { c => c.checked(.Project) }
+    .Some("$on/${x.controls.len()}")
+}
+
+pub fn draw(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
+    let muted = cn.app.status.muted(cx, mut v)
+    let label = cn.app.status.label(cx, mut v)
+    let bad = cn.app.status.warn(cx, mut v)
+    if s.failed { v.text("failed", cx.theme.tr("instanceServiceStatus.plugins.errors.load"), bad) }
+    if !s.error.is_empty() { v.text_box("error", s.error, .Fill, .Hug, bad) }
+    cn.app.status.button(cx, mut v, "refresh", cx.theme.tr("instanceServiceStatus.plugins.refresh"), !s.reading, .Read)
+    let .Some(x) = s.snapshot else { return }
+    if x.controls.is_empty() { v.text("empty", cx.theme.tr("instanceServiceStatus.plugins.empty"), muted) }
+    for i in 0..x.controls.len() {
+        let c: view cn.client.plugins.Control = x.controls[i]
+        v.row(c.id, ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+            v.text_box("name", c.id, .Fill, .Hug, label)
+            let on = c.checked(.Project)
+            let name = cx.theme.fill("instanceServiceStatus.plugins.toggleAriaLabel", [("name", c.id.clone())])
+            let look = cn.theme.ChoiceLook { text: false, compact: true, disabled: !x.controls_available || s.busy.contains(c.id) }
+            cn.theme.switch(mut v, cx.theme, "switch", name, on, look, .Toggle { id: c.id.clone(), enabled: !on })
+        }
+    }
+}
+
+pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api } {
+    match move job {
+        .Read { directory } => tell(try {
+            match cn.client.plugins.load(b, .Some(directory))? {
+                .Some(snapshot) => Msg.Listed { snapshot }
+                .None => Msg.Unsupported
+            }
+        } catch { _ => .ListFailed })
+        .Toggle { directory, id, enabled } => {
+            let error = try {
+                let _ = cn.client.plugins.set_activation(b, directory, id, .Project, enabled, false)?
+                ""
+            } catch { e => e.activation_label_key() }
+            tell(.Toggled { id, error })
+        }
+    }
+}

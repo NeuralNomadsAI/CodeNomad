@@ -1,0 +1,153 @@
+/// The project's MCP servers, each with its switch.
+namespace cn.app.status.mcp
+
+const MAX_SERVERS: u64 = 256
+const RESPONSE_BYTES: u64 = 2_097_152
+
+@derive(Copy, Eq, Show)
+pub enum Connection { Running, Pending, Stopped, NeedsAuth, NeedsRegistration, Failed }
+
+pub struct Server { name: str, title: str, state: Connection, why: str }
+
+pub struct State {
+    servers: Vec<Server> = []
+    /// The Location the list was read for: a switch names it.
+    directory: str = ""
+    reading: bool = false
+    unsupported: bool = false
+    failed: bool = false
+    busy: Vec<str> = []
+    error: str = ""
+}
+
+pub enum Msg {
+    Read
+    Listed { directory: str, servers: Vec<Server> }
+    ListFailed { unsupported: bool }
+    Toggle { name: str, connect: bool }
+    Toggled { name: str, ok: bool }
+}
+
+pub enum Job {
+    Read { directory: str }
+    Toggle { directory: str, name: str, connect: bool }
+}
+
+pub fn visible(s: State) -> bool { !s.unsupported && (s.failed || !s.servers.is_empty()) }
+
+pub fn update(mut s: State, cx: cn.app.Cx, t: cn.app.status.Target, move msg: Msg, mut fx: cn.app.Fx<Msg, Job>) {
+    match move msg {
+        .Read => read(mut s, t, mut fx)
+        .Listed { directory, servers } => {
+            s.reading = false
+            s.failed = false
+            s.directory = directory
+            s.servers = servers
+        }
+        .ListFailed { unsupported } => {
+            s.reading = false
+            s.unsupported = unsupported
+            s.failed = !unsupported
+        }
+        .Toggle { name, connect } => {
+            if s.reading || s.busy.contains(name) || s.directory.is_empty() { return }
+            s.busy.push(name.clone())
+            s.error = ""
+            fx.run(.Toggle { directory: s.directory.clone(), name, connect })
+        }
+        .Toggled { name, ok } => {
+            s.busy.retain { x => x != name }
+            if !ok { s.error = cx.theme.fill("instanceServiceStatus.mcp.toggleError", [("name", name.clone())]) }
+            read(mut s, t, mut fx)
+        }
+    }
+}
+
+priv fn read(mut s: State, t: cn.app.status.Target, mut fx: cn.app.Fx<Msg, Job>) {
+    if s.reading { return }
+    s.reading = true
+    fx.run(.Read { directory: t.directory.clone() })
+}
+
+pub fn refresh(mut s: State, _cx: cn.app.Cx, t: cn.app.status.Target, mut fx: cn.app.Fx<Msg, Job>) { read(mut s, t, mut fx) }
+
+pub fn native(mut s: State, _cx: cn.app.Cx, t: cn.app.status.Target, name: str, _props: std.json.Value, shown: bool, mut fx: cn.app.Fx<Msg, Job>) {
+    if shown && name.starts_with("mcp.") { read(mut s, t, mut fx) }
+}
+
+pub fn summary(s: State, _cx: cn.app.Cx) -> Option<str> {
+    if s.servers.is_empty() { return .None }
+    .Some("${s.servers.count { x => x.state == .Running }}/${s.servers.len()}")
+}
+
+pub fn draw(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
+    let muted = cn.app.status.muted(cx, mut v)
+    let label = cn.app.status.label(cx, mut v)
+    let bad = cn.app.status.warn(cx, mut v)
+    if s.failed {
+        v.text("failed", cx.theme.tr("integrations.line.failed"), bad)
+        cn.app.status.button(cx, mut v, "retry", cx.theme.tr("instanceShell.rightPanel.actions.refresh"), !s.reading, .Read)
+    }
+    if !s.error.is_empty() { v.text_box("error", s.error, .Fill, .Hug, bad) }
+    for i in 0..s.servers.len() {
+        let x: view Server = s.servers[i]
+        v.col(x.name, ui.Box { gap: 2.0 }) { mut v =>
+            v.row("line", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+                v.text_box("name", if x.title.is_empty() { x.name[..] } else { x.title[..] }, .Fill, .Hug, label)
+                let on = x.state == .Running
+                let name = cx.theme.fill("instanceServiceStatus.mcp.toggleAriaLabel", [("name", x.name.clone())])
+                let look = cn.theme.ChoiceLook { text: false, compact: true, success: true, disabled: s.busy.contains(x.name) }
+                cn.theme.switch(mut v, cx.theme, "switch", name, on, look, .Toggle { name: x.name.clone(), connect: !on })
+            }
+            let key = match x.state {
+                .Pending => "instanceServiceStatus.mcp.status.pending"
+                .NeedsAuth => "instanceServiceStatus.mcp.status.needsAuth"
+                .NeedsRegistration => "instanceServiceStatus.mcp.status.needsClientRegistration"
+                _ => ""
+            }
+            if !key.is_empty() { v.text("state", cx.theme.tr(key), muted) }
+            if !x.why.is_empty() { v.text_box("why", x.why, .Fill, .Hug, bad) }
+        }
+    }
+}
+
+pub fn parse(v: std.json.Value) -> (str, Vec<Server>) fails { cn.client.Error } {
+    let directory = cn.client.str_at(v, "location.directory") ?? ""
+    let .Some(items) = v.get_view("data") else { fail cn.client.invalid("invalid MCP server list") }
+    if !cn.client.apis.absolute(directory) || !items.is_array() { fail cn.client.invalid("invalid MCP server list") }
+    if items.len() > MAX_SERVERS { fail .TooLarge { max: MAX_SERVERS } }
+    let out: Vec<Server> = []
+    for i in 0..items.len() {
+        let .Some(x) = items.at_view(i) else { continue }
+        let name = cn.client.str_at(x, "name") ?? ""
+        let status = cn.client.str_at(x, "status.status") ?? ""
+        if name.is_empty() || status.is_empty() { fail cn.client.invalid("invalid MCP server") }
+        let state: Connection = match status {
+            "connected" => .Running
+            "pending" => .Pending
+            "needs_auth" => .NeedsAuth
+            "needs_client_registration" => .NeedsRegistration
+            "failed" => .Failed
+            _ => .Stopped
+        }
+        let why = if state == .Failed { (cn.client.str_at(x, "status.error") ?? "").to_owned() } else { "" }
+        out.push(Server { name: name.to_owned(), title: (cn.client.str_at(x, "title") ?? "").to_owned(), state, why })
+    }
+    (directory.to_owned(), out)
+}
+
+pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api } {
+    match move job {
+        .Read { directory } => tell(try {
+            let r = cn.client.get(b.instance("mcp")).query("location[directory]", directory).max(RESPONSE_BYTES).timeout(20_000)
+            let (found, servers) = parse(cn.client.ask_json(b, r)?)?
+            .Listed { directory: found, servers }
+        } catch { e => .ListFailed { unsupported: cn.app.status.failure(e) == .Unsupported } })
+        .Toggle { directory, name, connect } => {
+            let action = if connect { "connect" } else { "disconnect" }
+            let r = cn.client.post(b.instance("experimental/mcp/${cn.client.seg(name)}/$action")).query("location[directory]", directory)
+            let ok = try { cn.client.ask(b, r)? } is .Ok(_)
+            tell(.Toggled { name, ok })
+        }
+    }
+}
