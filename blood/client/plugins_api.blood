@@ -1,0 +1,230 @@
+/// Plugin controls, sources, native package actions and MCP servers.
+namespace cn.client.plugins
+
+priv fn not_found(v: std.json.Value, key: str) -> bool {
+    std.text.eq_ignore_ascii_case(cn.client.str_at(v, key) ?? "", "not found")
+}
+
+/// Whether a 404 body says the route itself is missing, not the thing it names.
+pub fn route_missing(text: str) -> bool {
+    let trimmed = text.trim().clone()
+    if std.text.eq_ignore_ascii_case(trimmed, "404 not found") { return true }
+    let .Ok(v) = try std.json.Value.parse(trimmed) else { return false }
+    if v.is_object() && v.len() == 1 { return not_found(v, "message") || not_found(v, "error") }
+    let route = cn.client.str_at(v, "message") ?? ""
+    cn.client.u64_at(v, "statusCode") == .Some(404) && not_found(v, "error") && route.starts_with("Route ")
+}
+
+priv fn body_text(reply: cn.client.Reply) -> str {
+    if reply.body.len() > 8192 { return "" }
+    std.text.from_utf8_slice(reply.body) catch { std.Malformed { .. } => "" }
+}
+
+/// `.None` when the server has no such route; a missing workspace stays an error.
+priv fn optional(move reply: cn.client.Reply) -> Option<std.json.Value> fails { cn.client.Error } {
+    if reply.status == 501 { return .None }
+    if reply.status == 404 && route_missing(body_text(reply)) { return .None }
+    .Some(reply.ok()?.json()?)
+}
+
+pub fn classify(status: u16, body: str) -> ActionError {
+    if status == 501 || (status == 404 && route_missing(body)) { return .Unsupported }
+    let parsed = try std.json.Value.parse(body)
+    if parsed is .Ok(v) && cn.client.str_at(v, "code") is .Some(code) && !code.is_empty() {
+        return .Code { code: code.to_owned() }
+    }
+    match status {
+        403 => .Forbidden,
+        409 => .Conflict,
+        422 => .InvalidConfig,
+        503 => .Unavailable,
+        _ => .Failed,
+    }
+}
+
+/// Sends a change; anything but 2xx is classified.
+priv fn act(b: cn.client.Backend, move r: cn.client.Request) -> cn.client.Reply needs { cn.client.Api } fails { ActionError } {
+    let .Ok(reply) = try cn.client.Api.send(b, r) else { fail .Failed }
+    if !reply.is_ok() { fail classify(reply.status, body_text(reply)) }
+    reply
+}
+
+priv fn acted(b: cn.client.Backend, move r: cn.client.Request) -> std.json.Value needs { cn.client.Api } fails { ActionError } {
+    let reply = act(b, move r)?
+    let .Ok(v) = try reply.json() else { fail .Failed }
+    v
+}
+
+priv fn scoped(b: cn.client.Backend, directory: str) -> bool {
+    cn.client.apis.valid_id(b.workspace) && cn.client.apis.absolute(directory)
+}
+
+priv fn str_value(text: str) -> std.json.Value { .Str { value: text.clone() } }
+
+priv fn located_body(directory: str, scope: Scope) -> std.json.ObjectBuilder {
+    let location = std.json.object()
+    location.push("directory", str_value(directory))
+    let body = std.json.object()
+    body.push("location", location.finish())
+    body.push("scope", str_value(scope.key()))
+    body
+}
+
+/// The directory asked for, else the session's. `.None` when neither names one.
+priv fn directory_of(b: cn.client.Backend, directory: Option<str>) -> Option<str> needs { cn.client.Api } fails { cn.client.Error } {
+    let given: Option<str> = if directory is .Some(d) { .Some(d.clone()) } else { b.directory.clone() }
+    if given is .Some(d) {
+        if !cn.client.apis.absolute(d) { fail cn.client.invalid("Invalid plugin Location") }
+        return .Some(d.clone())
+    }
+    if !cn.client.apis.valid_id(b.session) { return .None }
+    let reply = cn.client.ask_json(b, cn.client.get(b.instance("session/${b.session}")))?
+    let session = try cn.client.settings.session_directory(reply, b.session)
+    let .Ok(found) = session else { fail cn.client.invalid("Invalid session Location") }
+    .Some(found)
+}
+
+priv fn native_inventory(b: cn.client.Backend, directory: Option<str>) -> Option<std.json.Value> needs { cn.client.Api } fails { cn.client.Error } {
+    let r = cn.client.get(b.instance("plugin")).timeout(TIMEOUT_MS).max(MAX_RESPONSE_BYTES)
+    if directory is .Some(d) { r = r.query("location[directory]", d) }
+    optional(cn.client.Api.send(b, r)?)?
+}
+
+/// The plugin controls, or the read-only native inventory where the server has none.
+/// `.None` when neither route exists.
+pub fn load(b: cn.client.Backend, directory: Option<str>) -> Option<Snapshot> needs { cn.client.Api } fails { cn.client.Error } {
+    if !cn.client.apis.valid_id(b.workspace) { fail cn.client.invalid("Invalid workspace identifier") }
+    let asked = directory_of(b, directory)?
+    let cached: Option<std.json.Value> = .None
+    let dir = ""
+    if asked is .Some(d) {
+        dir = d.clone()
+    } else {
+        let .Some(native) = native_inventory(b, .None)? else { fail cn.client.invalid("Plugin inventory unavailable") }
+        let found = cn.client.str_at(native, "location.directory") ?? ""
+        if !cn.client.apis.absolute(found) { fail cn.client.invalid("Invalid plugin Location") }
+        dir = found.to_owned()
+        cached = .Some(native)
+    }
+    let r = cn.client.get(b.api("plugin-controls")).query("directory", dir).timeout(TIMEOUT_MS).max(MAX_RESPONSE_BYTES)
+    if optional(cn.client.Api.send(b, r)?)? is .Some(controls) { return .Some(snapshot(controls, dir)?) }
+    if cached is .None { cached = native_inventory(b, .Some(dir.clone()))? }
+    let .Some(native) = cached else { return .None }
+    .Some(native_snapshot(native, dir)?)
+}
+
+pub struct Activation { pub snapshot: Snapshot, pub reload_pending: bool }
+
+priv fn valid_plugin_id(id: str) -> bool {
+    !id.is_empty() && std.text.char_count(id) <= 256 && !id.starts_with("-")
+        && !id.contains("*") && !cn.client.apis.has_control(id)
+}
+
+pub fn set_activation(
+    b: cn.client.Backend,
+    directory: str,
+    plugin_id: str,
+    scope: Scope,
+    enabled: bool,
+    missions: bool,
+) -> Activation needs { cn.client.Api } fails { ActionError } {
+    if !scoped(b, directory) || !valid_plugin_id(plugin_id) { fail .Failed }
+    let body = located_body(directory, scope)
+    body.push("pluginId", str_value(plugin_id))
+    body.push("enabled", .Bool { value: enabled })
+    // The server switches its own Missions for this marker.
+    if missions { body.push("managedBy", str_value("codenomad")) }
+    let r = cn.client.patch(b.api("plugin-controls")).json(body.finish().encode()).timeout(TIMEOUT_MS).max(MAX_RESPONSE_BYTES)
+    let reply = acted(b, move r)?
+    let .Some(returned) = reply.get_view("snapshot") else { fail .Failed }
+    let .Ok(updated) = try snapshot(returned, directory) else { fail .Failed }
+    Activation { snapshot: updated, reload_pending: cn.client.bool_at(reply, "reloadPending") == .Some(true) }
+}
+
+/// Adds a package or repository source; answers the spec the server stored.
+pub fn add_source(b: cn.client.Backend, directory: str, scope: Scope, spec: str) -> str needs { cn.client.Api } fails { ActionError } {
+    let trimmed = spec.trim().clone()
+    let printable = true
+    for i in 0..trimmed.len() {
+        if trimmed.byte(i) < 0x20 || trimmed.byte(i) > 0x7e { printable = false }
+    }
+    if !scoped(b, directory) || trimmed.is_empty() || trimmed.len() > MAX_SPEC_CHARS || !printable {
+        fail .Code { code: "invalid-spec" }
+    }
+    let body = located_body(directory, scope)
+    body.push("spec", str_value(trimmed))
+    let r = cn.client.post(b.api("plugin-sources")).json(body.finish().encode()).timeout(ADD_SOURCE_TIMEOUT_MS).max(32768)
+    let reply = acted(b, move r)?
+    if cn.client.str_at(reply, "scope") != .Some(scope.key()) || cn.client.bool_at(reply, "reloadPending") != .Some(true) {
+        fail .Failed
+    }
+    let stored = cn.client.str_at(reply, "spec") ?? ""
+    if stored.is_empty() { trimmed } else { stored.to_owned() }
+}
+
+pub fn remove_source(b: cn.client.Backend, directory: str, removal: Removal) needs { cn.client.Api } fails { ActionError } {
+    if !scoped(b, directory) || removal.target.is_empty() || !valid_revision(removal.expected_revision) { fail .Failed }
+    let body = located_body(directory, removal.scope)
+    if removal.entry_index is .Some(index) {
+        body.push("target", str_value(removal.target))
+        body.push("entryIndex", std.json.Value.from_u64(index))
+    } else {
+        body.push("pluginId", str_value(removal.target))
+    }
+    body.push("expectedRevision", str_value(removal.expected_revision))
+    let r = cn.client.delete(b.api("plugin-sources")).json(body.finish().encode()).timeout(TIMEOUT_MS).max(32768)
+    let reply = acted(b, move r)?
+    if cn.client.str_at(reply, "scope") != .Some(removal.scope.key())
+        || cn.client.str_at(reply, "spec") != .Some(removal.target)
+        || cn.client.bool_at(reply, "reloadPending") != .Some(true) {
+        fail .Failed
+    }
+}
+
+/// Checks a package for an update, or updates it.
+pub fn run_package_action(b: cn.client.Backend, directory: str, target: str, update: bool) needs { cn.client.Api } fails { ActionError } {
+    if !scoped(b, directory) || target.is_empty() || std.text.char_count(target) > MAX_SPEC_CHARS
+        || cn.client.apis.has_control(target) {
+        fail .Failed
+    }
+    let body = std.json.object()
+    if update {
+        let targets: buf<std.json.Value> = std.buf.new<std.json.Value>()
+        targets.push(str_value(target))
+        body.push("targets", .List { items: targets })
+    } else {
+        body.push("target", str_value(target))
+    }
+    let route = if update { "plugin/update" } else { "plugin/check" }
+    let r = cn.client.post(b.instance(route)).query("location[directory]", directory)
+        .json(body.finish().encode()).timeout(PACKAGE_ACTION_TIMEOUT_MS)
+    let _ = act(b, move r)?
+}
+
+pub fn load_mcp(b: cn.client.Backend, directory: Option<str>) -> Option<McpSnapshot> needs { cn.client.Api } fails { cn.client.Error } {
+    if !cn.client.apis.valid_id(b.workspace) { fail cn.client.invalid("Invalid workspace identifier") }
+    let resolved = directory_of(b, directory)?
+    let r = cn.client.get(b.instance("mcp")).timeout(TIMEOUT_MS).max(MAX_RESPONSE_BYTES)
+    if resolved is .Some(d) { r = r.query("location[directory]", d) }
+    let .Some(value) = optional(cn.client.Api.send(b, r)?)? else { return .None }
+    .Some(mcp_snapshot(value, resolved)?)
+}
+
+pub fn valid_server_name(name: str) -> bool {
+    if name.is_empty() || !cn.client.within_utf16_units(name, 256) || name.contains("\\")
+        || cn.client.apis.has_control(name) {
+        return false
+    }
+    for part in name.split("/") {
+        if part.is_empty() || part == "." || part == ".." { return false }
+    }
+    true
+}
+
+pub fn toggle_mcp(b: cn.client.Backend, directory: str, server: str, connect: bool) needs { cn.client.Api } fails { ActionError } {
+    if !scoped(b, directory) || !valid_server_name(server) { fail .Failed }
+    let verb = if connect { "connect" } else { "disconnect" }
+    let r = cn.client.post(b.instance("experimental/mcp/${cn.client.seg(server)}/$verb"))
+        .query("location[directory]", directory).timeout(TIMEOUT_MS)
+    let _ = act(b, move r)?
+}

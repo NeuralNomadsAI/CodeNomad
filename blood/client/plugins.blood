@@ -1,0 +1,295 @@
+/// OpenCode's plugin activation and sources: the snapshot and what may be done with it.
+namespace cn.client.plugins
+
+pub const MAX_RESPONSE_BYTES: u64 = 524288
+pub const MAX_ITEMS: u64 = 512
+pub const MAX_SPEC_CHARS: u64 = 512
+pub const TIMEOUT_MS: u64 = 20000
+/// Beyond the server's 20 s add and 5 s abort grace, for a request queued behind another add.
+pub const ADD_SOURCE_TIMEOUT_MS: u64 = 60000
+/// Native npm check and update calls.
+pub const PACKAGE_ACTION_TIMEOUT_MS: u64 = ADD_SOURCE_TIMEOUT_MS
+pub const MISSIONS_PLUGIN_ID: str = "codenomad.missions"
+
+@derive(Copy, Eq, Show)
+pub enum Scope { Global, Project }
+
+pub fn Scope.key(s: Scope) -> str {
+    match s { .Global => "global", .Project => "project" }
+}
+
+pub fn Scope.label_key(s: Scope) -> str { "instanceServiceStatus.plugins.scope.${s.key()}" }
+
+@derive(Copy, Eq, Show)
+pub enum ConfigScope { Global, Project, Other, Virtual }
+
+pub fn ConfigScope.control_scope(s: ConfigScope) -> Option<Scope> {
+    match s {
+        .Global => .Some(.Global),
+        .Project => .Some(.Project),
+        .Other | .Virtual => .None,
+    }
+}
+
+@derive(Copy, Eq, Show)
+pub enum RuleState { Default, Enabled, Disabled }
+
+@derive(Eq, Show)
+pub enum Source {
+    Builtin,
+    Package { target: str, version: Option<str>, revision: Option<str>, outdated: bool, updating: bool },
+    Local { path: str },
+    Sdk,
+}
+
+@derive(Eq, Show)
+pub enum State {
+    Active,
+    Failed { error: Option<str>, reference: Option<str> },
+}
+
+@derive(Eq, Show)
+pub struct RuntimeEntry { pub key: str, pub id: Option<str>, pub source: Source, pub gui_feature: bool, pub state: State }
+
+/// A package's version, else its short revision.
+pub fn RuntimeEntry.display_version(e: RuntimeEntry) -> Option<str> {
+    let .Package { version, revision, .. } = e.source else { return .None }
+    if version is .Some(v) && !v.is_empty() { return .Some(v.clone()) }
+    let .Some(rev) = revision else { return .None }
+    if rev.is_empty() { return .None }
+    let end = rev.floor_char_boundary(std.num.min<u64>(7, rev.len()))
+    .Some(rev[0..end].clone())
+}
+
+@derive(Eq, Show)
+pub struct Rule { pub selector: str, pub enabled: bool, pub scope: ConfigScope, pub path: Option<str>, pub entry_index: u64 }
+
+@derive(Eq, Show)
+pub struct ConfiguredSource {
+    pub target: str,
+    pub scope: ConfigScope,
+    pub path: Option<str>,
+    pub entry_index: u64,
+    pub plugin_id: Option<str>,
+    pub expected_revision: Option<str>,
+}
+
+@derive(Eq, Show)
+pub struct Control {
+    pub id: str,
+    pub runtime: Option<RuntimeEntry>,
+    pub builtin: bool,
+    pub effective: RuleState,
+    pub global: RuleState,
+    pub project: RuleState,
+    pub orphan: bool,
+}
+
+/// Global defaults to enabled; Project inherits Global.
+pub fn Control.checked(c: Control, scope: Scope) -> bool {
+    let state = match scope { .Global => c.global, .Project => c.project }
+    match state {
+        .Enabled => true,
+        .Disabled => false,
+        .Default => scope == .Global || c.checked(.Global),
+    }
+}
+
+@derive(Eq, Show)
+pub struct Target { pub scope: Scope, pub path: str, pub exists: bool, pub expected_revision: Option<str> }
+
+@derive(Eq, Show)
+pub struct Removal {
+    pub scope: Scope,
+    pub target: str,
+    pub entry_index: Option<u64>,
+    pub path: Option<str>,
+    pub expected_revision: str,
+}
+
+@derive(Eq, Show)
+pub struct Snapshot {
+    pub directory: str,
+    pub controls_available: bool,
+    pub runtime: Vec<RuntimeEntry> = [],
+    pub rules: Vec<Rule> = [],
+    pub sources: Vec<ConfiguredSource> = [],
+    pub controls: Vec<Control> = [],
+    pub targets: Vec<Target> = [],
+}
+
+pub fn Snapshot.target_for(s: Snapshot, scope: Scope) -> Option<Target> {
+    for t in s.targets { if t.scope == scope { return .Some(t.clone()) } }
+    .None
+}
+
+pub fn Snapshot.scope_available(s: Snapshot, scope: Scope) -> bool { s.target_for(scope).is_some() }
+
+pub fn Snapshot.visible_controls(s: Snapshot) -> Vec<Control> {
+    [c.clone() for c in s.controls if !c.builtin]
+}
+
+priv fn Snapshot.has_control_id(s: Snapshot, id: str) -> bool {
+    for c in s.controls { if c.id == id { return true } }
+    false
+}
+
+/// Runtime plugins no control covers.
+pub fn Snapshot.unmatched_runtime(s: Snapshot) -> Vec<RuntimeEntry> {
+    let out: Vec<RuntimeEntry> = []
+    for e in s.runtime {
+        if e.source is .Builtin { continue }
+        if e.id is .Some(id) && s.has_control_id(id) { continue }
+        out.push(e.clone())
+    }
+    out
+}
+
+/// Configured sources neither a control nor a loaded package claims.
+pub fn Snapshot.unmatched_sources(s: Snapshot) -> Vec<ConfiguredSource> {
+    let out: Vec<ConfiguredSource> = []
+    for source in s.sources {
+        if source.plugin_id is .Some(id) && s.has_control_id(id) { continue }
+        let loaded = false
+        for e in s.runtime {
+            if e.source is .Package { target, .. } && target == source.target { loaded = true }
+        }
+        if !loaded { out.push(source.clone()) }
+    }
+    out
+}
+
+pub fn Snapshot.removal_for_source(s: Snapshot, source: ConfiguredSource) -> Option<Removal> {
+    let .Some(scope) = source.scope.control_scope() else { return .None }
+    let .Some(target) = s.target_for(scope) else { return .None }
+    let .Some(path) = source.path else { return .None }
+    if !cn.client.apis.same_path(target.path, path) { return .None }
+    let fallback: Option<str> = if source.expected_revision is .Some(own) { .Some(own.clone()) } else { target.expected_revision.clone() }
+    let .Some(rev) = fallback else { return .None }
+    if !valid_revision(rev) { return .None }
+    .Some(Removal {
+        scope,
+        target: source.target.clone(),
+        entry_index: .Some(source.entry_index),
+        path: source.path.clone(),
+        expected_revision: rev,
+    })
+}
+
+pub fn Snapshot.removable_for_target(s: Snapshot, target: str) -> Vec<Removal> {
+    let out: Vec<Removal> = []
+    for source in s.sources {
+        if source.target != target { continue }
+        if s.removal_for_source(source) is .Some(r) { out.push(r) }
+    }
+    out
+}
+
+pub fn Snapshot.removable_for_control(s: Snapshot, control: Control) -> Vec<Removal> {
+    let package: Option<str> = .None
+    if control.runtime is .Some(e) && e.source is .Package { target, .. } { package = .Some(target.clone()) }
+    let out: Vec<Removal> = []
+    for source in s.sources {
+        let ours = source.plugin_id == .Some(control.id.clone()) || package == .Some(source.target.clone())
+        if ours && s.removal_for_source(source) is .Some(r) { out.push(r) }
+    }
+    if !control.orphan { return out }
+    for target in s.targets {
+        let .Some(rev) = target.expected_revision else { continue }
+        if !valid_revision(rev) { continue }
+        let ruled = false
+        for rule in s.rules {
+            if rule.selector == control.id && rule.scope.control_scope() == .Some(target.scope)
+                && rule.path is .Some(p) && cn.client.apis.same_path(target.path, p) {
+                ruled = true
+            }
+        }
+        if ruled {
+            out.push(Removal {
+                scope: target.scope,
+                target: control.id.clone(),
+                entry_index: .None,
+                path: .Some(target.path.clone()),
+                expected_revision: rev.clone(),
+            })
+        }
+    }
+    out
+}
+
+/// Why a change was not made.
+@derive(Eq, Show)
+pub enum ActionError {
+    Unsupported,
+    Forbidden,
+    Conflict,
+    InvalidConfig,
+    Unavailable,
+    Code { code: str },
+    Failed,
+}
+
+pub fn ActionError.activation_label_key(e: ActionError) -> str {
+    let name = match e {
+        .Forbidden => "forbidden",
+        .Conflict => "conflict",
+        .InvalidConfig => "invalidConfig",
+        _ => "save",
+    }
+    "instanceServiceStatus.plugins.errors.$name"
+}
+
+pub fn ActionError.add_source_label_key(e: ActionError) -> str {
+    let name = match e {
+        .Code { code } => match code {
+            "invalid-spec" => "invalidSpec",
+            "local-path" => "localPath",
+            "plugin-id" => "pluginId",
+            "duplicate" => "duplicate",
+            "global-only" => "globalOnly",
+            "timeout" => "timeout",
+            _ => "add",
+        },
+        .Forbidden => "forbidden",
+        .Conflict => "conflict",
+        .InvalidConfig => "invalidConfig",
+        .Unavailable => "unavailable",
+        _ => "add",
+    }
+    "instanceServiceStatus.plugins.sources.errors.$name"
+}
+
+pub fn ActionError.remove_source_label_key(e: ActionError) -> str {
+    let name = match e {
+        .Conflict => "removeStale",
+        .Code { code } if code == "stale" => "removeStale",
+        .Code { code } if code == "dependent-rule" => "dependentRule",
+        _ => "remove",
+    }
+    "instanceServiceStatus.plugins.sources.errors.$name"
+}
+
+pub fn valid_revision(rev: str) -> bool { rev.len() == 64 && std.enc.is_lower_hex(rev) }
+
+/// The Linux spelling of a `\\wsl$\distro\...` path.
+priv fn wsl_alias(path: str) -> Option<str> {
+    if !path.starts_with("\\\\") { return .None }
+    let rest = path[2..path.len()].clone().replace("\\", "/")
+    let parts = rest.split("/")
+    if parts.len() < 2 { return .None }
+    let host = std.text.ascii_lower_str(parts[0])
+    if (host != "wsl$" && host != "wsl.localhost") || parts[1].is_empty() { return .None }
+    let out = ""
+    for i in 2..parts.len() {
+        if parts[i].is_empty() { continue }
+        out.push("/")
+        out.push(parts[i])
+    }
+    .Some(if out.is_empty() { "/" } else { out })
+}
+
+pub fn location_matches(requested: str, returned: str) -> bool {
+    if cn.client.apis.same_path(requested, returned) { return true }
+    if wsl_alias(requested) is .Some(posix) && cn.client.apis.same_path(posix, returned) { return true }
+    wsl_alias(returned) is .Some(posix) && cn.client.apis.same_path(requested, posix)
+}

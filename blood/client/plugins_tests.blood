@@ -1,0 +1,124 @@
+namespace cn.client.plugins
+
+const REV: str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+
+// A fixture that is not JSON traps, so that it cannot pass for a refusal.
+fn value(text: str) -> std.json.Value {
+    let parsed = try std.json.Value.parse(text)
+    assert parsed.is_ok()
+    parsed.ok() ?? .Null
+}
+
+test "an MCP inventory keeps each state and belongs to the Location asked for" {
+    let doc = value(r#"{"location":{"directory":"/repo/work"},"data":[
+        {"name":"fs","status":{"status":"connected"}},
+        {"name":"db","status":{"status":"failed","error":"connection refused"}},
+        {"name":"git","status":{"status":"disabled"}},
+        {"name":"org/linear","title":"Linear","integrationID":"mcp_1","status":{"status":"needs_auth","error":"expired"}},
+        {"name":"org/notion","status":{"status":"needs_client_registration","error":"off"}},
+        {"name":"org/github","status":{"status":"pending"}},
+        {"name":"broken","status":{"status":"failed"}}]}"#)
+    let found = mcp_snapshot(doc, .Some("/repo/work"))?
+    assert found.servers[0].state == .Running
+    assert found.servers[1].state == .Error { error: .Some("connection refused") }
+    assert found.servers[2].state == .Stopped
+    assert found.servers[3].state == .NeedsAuth { error: .Some("expired") }
+    assert found.servers[3].display_name() == "Linear" && found.servers[3].integration_id == .Some("mcp_1")
+    assert found.servers[4].state == .NeedsClientRegistration { error: .Some("off") }
+    assert found.servers[4].display_name() == "org/notion"
+    assert found.servers[5].state == .Pending
+    assert found.servers[6].state == .Error { error: .None }
+    assert mcp_snapshot(doc, .Some("\\\\wsl.localhost\\Ubuntu\\repo\\work"))?.directory == "/repo/work"
+    assert try { mcp_snapshot(doc, .Some("/repo/other"))? } is .Err(_)
+    assert try { mcp_snapshot(value(r#"{"location":{"directory":"relative/path"},"data":[]}"#), .None)? } is .Err(_)
+}
+
+fn controls_fixture() -> std.json.Value {
+    let text = r#"{"location":{"directory":"/repo"},
+    "runtime":[
+      {"key":"pkg-a","id":"plugin-a","source":{"type":"package","target":"pkg-a@1.0.0","version":"1.0.0","outdated":true},"state":{"status":"active"}},
+      {"key":"git-b","id":"plugin-b","source":{"type":"package","target":"github:org/repo","revision":"abcdef1234567890"},"features":{"gui":true},"state":{"status":"failed","error":"boom","ref":"err-42"}}],
+    "configured":{
+      "rules":[{"selector":"orphan-id","enabled":false,"scope":"global","path":"/home/opencode.jsonc","entryIndex":2}],
+      "sources":[
+        {"target":"pkg-a@1.0.0","scope":"global","path":"/home/opencode.jsonc","entryIndex":0,"pluginId":"plugin-a","expectedRevision":"REV"},
+        {"target":"pending-pkg@latest","scope":"project","path":"/repo/.opencode/opencode.jsonc","entryIndex":0}]},
+    "controls":[
+      {"id":"opencode.builtin","builtin":true,"effective":"enabled","global":"default","project":"default"},
+      {"id":"plugin-a","builtin":false,"runtime":{"key":"pkg-a","id":"plugin-a","source":{"type":"package","target":"pkg-a@1.0.0"},"state":{"status":"active"}},"effective":"disabled","global":"default","project":"disabled"},
+      {"id":"orphan-id","builtin":false,"effective":"disabled","global":"disabled","project":"default","orphan":true}],
+    "targets":[
+      {"scope":"global","path":"/home/opencode.jsonc","exists":true,"expectedRevision":"REV"},
+      {"scope":"project","path":"/repo/.opencode/opencode.jsonc","exists":true,"expectedRevision":"REV"}]}"#
+    value(text.replace("REV", REV))
+}
+
+test "controls inherit scopes and only offer removals the configuration can prove" {
+    let found = snapshot(controls_fixture(), "/repo")?
+    assert found.controls_available && found.scope_available(.Project)
+    assert try { snapshot(controls_fixture(), "/other")? } is .Err(_)
+    let visible = found.visible_controls()
+    assert visible.len() == 2
+    assert visible[0].global == .Default && visible[0].checked(.Global) && !visible[0].checked(.Project)
+    let own = found.removable_for_control(visible[0])
+    assert own.len() == 1 && own[0].entry_index == .Some(0) && own[0].expected_revision == REV
+    assert !visible[1].checked(.Global) && !visible[1].checked(.Project)
+    let orphan = found.removable_for_control(visible[1])
+    assert orphan.len() == 1 && orphan[0].entry_index == .None && orphan[0].target == "orphan-id"
+    let loose = found.unmatched_runtime()
+    assert loose.len() == 1 && loose[0].display_version() == .Some("abcdef1")
+    let pending = found.unmatched_sources()
+    assert pending.len() == 1 && pending[0].target == "pending-pkg@latest"
+    assert found.removable_for_target("pending-pkg@latest").len() == 1
+}
+
+test "only an absent route reads as unsupported, and refusals keep their meaning" {
+    for body in [
+        "404 Not Found",
+        r#"{"message":"Not Found"}"#,
+        r#"{"error":"Not found"}"#,
+        r#"{"statusCode":404,"error":"Not Found","message":"Route GET:/api/workspaces/ws/plugin-controls not found"}"#,
+    ] {
+        assert classify(404, body) == .Unsupported
+    }
+    assert classify(404, r#"{"error":"Workspace not found"}"#) == .Failed
+    assert classify(404, r#"{"message":"Workspace not found"}"#) == .Failed
+    assert valid_revision(REV) && !valid_revision("short") && !valid_revision(std.text.upper(REV))
+    let duplicate: ActionError = .Code { code: "duplicate" }
+    assert duplicate.add_source_label_key() == "instanceServiceStatus.plugins.sources.errors.duplicate"
+    let stale: ActionError = .Code { code: "stale" }
+    assert stale.remove_source_label_key() == "instanceServiceStatus.plugins.sources.errors.removeStale"
+    let dependent: ActionError = .Code { code: "dependent-rule" }
+    assert dependent.remove_source_label_key() == "instanceServiceStatus.plugins.sources.errors.dependentRule"
+    let conflict: ActionError = .Conflict
+    assert conflict.remove_source_label_key() == "instanceServiceStatus.plugins.sources.errors.removeStale"
+    assert conflict.activation_label_key() == "instanceServiceStatus.plugins.errors.conflict"
+}
+
+test "an MCP server name is one path segment and never a traversal" {
+    let fake = http.ClientStubConfig.empty().with_default_reply(.Ok { status: 204 })
+    provide { http.Client.Stub(move fake), std.sys.Clock.Fixed, std.sys.Random.Live, cn.client.Api.Live } {
+        let b = cn.client.Api.open("http://127.0.0.1:4000")?.in_workspace("owned")
+        toggle_mcp(b, "/repo/work", "org/linear", true)?
+        for name in ["..", ".", "../secret", "org/../secret", "org/./server", "/leading", "trailing/", "org//server", "org\\server", "org\0server"] {
+            assert try { toggle_mcp(b, "/repo/work", name, true)? } is .Err(.Failed)
+        }
+        let sent = http.ClientStubCtrl.requests()
+        assert sent.len() == 1
+        assert sent[0].url == "http://127.0.0.1:4000/workspaces/owned/instance/api/experimental/mcp/org%2Flinear/connect?location%5Bdirectory%5D=%2Frepo%2Fwork"
+    }
+}
+
+test "a server without plugin controls still lists its plugins" {
+    assert ADD_SOURCE_TIMEOUT_MS >= 50000
+    let fake = http.ClientStubConfig.empty()
+        .with_route(http.StubRoute.text(.Get, .Prefix("/api/workspaces/w/plugin-controls"), 501, ""))
+        .with_route(http.StubRoute.text(.Get, .Prefix("/workspaces/w/instance/api/plugin"), 200,
+            r#"{"location":{"directory":"/repo"},"data":[{"id":"a","source":{"type":"sdk"},"state":{"status":"active"}}]}"#))
+    provide { http.Client.Stub(move fake), std.sys.Clock.Fixed, std.sys.Random.Live, cn.client.Api.Live } {
+        let b = cn.client.Api.open("http://127.0.0.1:4000")?.in_workspace("w")
+        let found = load(b, .Some("/repo"))?
+        assert found.is_some()
+        if found is .Some(s) { assert !s.controls_available && s.runtime.len() == 1 && s.runtime[0].key == "a" }
+    }
+}

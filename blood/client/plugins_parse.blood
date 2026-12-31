@@ -1,0 +1,245 @@
+/// Plugin control snapshots and native plugin, MCP and integration inventories.
+namespace cn.client.plugins
+
+priv fn bad(why: str) -> cn.client.Error { cn.client.invalid(why) }
+
+priv fn text_at(v: std.json.Value, path: str) -> Option<str> {
+    let .Some(s) = cn.client.str_at(v, path) else { return .None }
+    .Some(s.to_owned())
+}
+
+priv fn filled(v: std.json.Value, path: str) -> Option<str> {
+    let .Some(s) = text_at(v, path) else { return .None }
+    if s.is_empty() { .None } else { .Some(s) }
+}
+
+priv fn need(v: std.json.Value, path: str, why: str) -> str fails { cn.client.Error } {
+    let .Some(s) = filled(v, path) else { fail bad(why) }
+    s
+}
+
+priv fn yes(v: std.json.Value, path: str) -> bool { cn.client.bool_at(v, path) == .Some(true) }
+
+priv fn list_at(v: std.json.Value, path: str, limit: u64, why: str) -> view std.json.Value from { v } fails { cn.client.Error } {
+    let .Some(items) = cn.client.at(v, path) else { fail bad(why) }
+    if !items.is_array() || items.len() > limit { fail bad(why) }
+    items
+}
+
+priv fn item(items: std.json.Value, i: u64) -> view std.json.Value from { items } fails { cn.client.Error } {
+    let .Some(x) = items.at_view(i) else { fail bad("Invalid plugin list") }
+    x
+}
+
+/// An absolute `location.directory`, checked against the one asked for.
+priv fn located(v: std.json.Value, requested: Option<str>, why: str) -> str fails { cn.client.Error } {
+    let .Some(directory) = text_at(v, "location.directory") else { fail bad(why) }
+    if !cn.client.apis.absolute(directory) { fail bad(why) }
+    if requested is .Some(asked) && !location_matches(asked, directory) { fail bad(why) }
+    directory
+}
+
+priv fn config_scope(v: std.json.Value) -> ConfigScope fails { cn.client.Error } {
+    match need(v, "scope", "Invalid plugin scope")? {
+        "global" => .Global,
+        "project" => .Project,
+        "other" => .Other,
+        "virtual" => .Virtual,
+        _ => fail bad("Invalid plugin scope"),
+    }
+}
+
+priv fn rule_state(v: std.json.Value, key: str) -> RuleState fails { cn.client.Error } {
+    match need(v, key, "Invalid control state")? {
+        "default" => .Default,
+        "enabled" => .Enabled,
+        "disabled" => .Disabled,
+        _ => fail bad("Invalid control state"),
+    }
+}
+
+priv fn revision(v: std.json.Value) -> Option<str> {
+    let .Some(rev) = text_at(v, "expectedRevision") else { return .None }
+    if valid_revision(rev) { .Some(rev) } else { .None }
+}
+
+priv fn runtime_entry(v: std.json.Value) -> RuntimeEntry fails { cn.client.Error } {
+    let source: Source = match cn.client.str_at(v, "source.type") ?? "" {
+        "builtin" => .Builtin,
+        "package" => .Package {
+            target: need(v, "source.target", "Missing package target")?,
+            version: text_at(v, "source.version"),
+            revision: text_at(v, "source.revision"),
+            outdated: yes(v, "source.outdated"),
+            updating: yes(v, "source.updating"),
+        },
+        "local" => .Local { path: need(v, "source.path", "Missing local plugin path")? },
+        "sdk" => .Sdk,
+        _ => fail bad("Invalid plugin runtime source"),
+    }
+    let state: State = match cn.client.str_at(v, "state.status") ?? "" {
+        "active" => .Active,
+        "failed" => .Failed { error: filled(v, "state.error"), reference: filled(v, "state.ref") },
+        _ => fail bad("Invalid plugin runtime state"),
+    }
+    let id = filled(v, "id")
+    let key = if filled(v, "key") is .Some(own) {
+        own
+    } else if id is .Some(known) {
+        known.clone()
+    } else {
+        match source {
+            .Package { target, .. } => target.clone(),
+            .Local { path } => path.clone(),
+            .Builtin => "builtin",
+            .Sdk => "sdk",
+        }
+    }
+    RuntimeEntry { key, id, source, gui_feature: yes(v, "features.gui"), state }
+}
+
+priv fn runtime_entries(v: std.json.Value, path: str) -> Vec<RuntimeEntry> fails { cn.client.Error } {
+    let items = list_at(v, path, MAX_ITEMS, "Invalid plugin runtime list")?
+    let out: Vec<RuntimeEntry> = []
+    for i in 0..items.len() { out.push(runtime_entry(item(items, i)?)?) }
+    out
+}
+
+pub fn snapshot(v: std.json.Value, expected_directory: str) -> Snapshot fails { cn.client.Error } {
+    let directory = located(v, .Some(expected_directory.clone()), "Plugin controls Location mismatch")?
+    let runtime = runtime_entries(v, "runtime")?
+
+    let rule_items = list_at(v, "configured.rules", MAX_ITEMS, "Invalid plugin configured rules")?
+    let rules: Vec<Rule> = []
+    for i in 0..rule_items.len() {
+        let row = item(rule_items, i)?
+        let .Some(enabled) = cn.client.bool_at(row, "enabled") else { fail bad("Missing rule enabled") }
+        let .Some(entry_index) = cn.client.u64_at(row, "entryIndex") else { fail bad("Missing rule index") }
+        rules.push(Rule {
+            selector: need(row, "selector", "Missing rule selector")?,
+            enabled,
+            scope: config_scope(row)?,
+            path: text_at(row, "path"),
+            entry_index,
+        })
+    }
+
+    let source_items = list_at(v, "configured.sources", MAX_ITEMS, "Invalid plugin configured sources")?
+    let sources: Vec<ConfiguredSource> = []
+    for i in 0..source_items.len() {
+        let row = item(source_items, i)?
+        let .Some(entry_index) = cn.client.u64_at(row, "entryIndex") else { fail bad("Missing source index") }
+        sources.push(ConfiguredSource {
+            target: need(row, "target", "Missing source target")?,
+            scope: config_scope(row)?,
+            path: text_at(row, "path"),
+            entry_index,
+            plugin_id: text_at(row, "pluginId"),
+            expected_revision: revision(row),
+        })
+    }
+
+    let control_items = list_at(v, "controls", MAX_ITEMS, "Invalid plugin controls list")?
+    let controls: Vec<Control> = []
+    for i in 0..control_items.len() {
+        let row = item(control_items, i)?
+        let runtime: Option<RuntimeEntry> = .None
+        if cn.client.at(row, "runtime") is .Some(x) && !x.is_null() { runtime = .Some(runtime_entry(x)?) }
+        controls.push(Control {
+            id: need(row, "id", "Missing control ID")?,
+            runtime,
+            builtin: yes(row, "builtin"),
+            effective: rule_state(row, "effective")?,
+            global: rule_state(row, "global")?,
+            project: rule_state(row, "project")?,
+            orphan: yes(row, "orphan"),
+        })
+    }
+
+    let target_items = list_at(v, "targets", 8, "Invalid plugin control targets")?
+    let targets: Vec<Target> = []
+    for i in 0..target_items.len() {
+        let row = item(target_items, i)?
+        let scope: Scope = match need(row, "scope", "Invalid target scope")? {
+            "global" => .Global,
+            "project" => .Project,
+            _ => fail bad("Invalid target scope"),
+        }
+        targets.push(Target {
+            scope,
+            path: need(row, "path", "Missing target path")?,
+            exists: yes(row, "exists"),
+            expected_revision: revision(row),
+        })
+    }
+
+    Snapshot { directory, controls_available: true, runtime, rules, sources, controls, targets }
+}
+
+/// The read-only inventory of `GET .../api/plugin`, for a server without plugin controls.
+pub fn native_snapshot(v: std.json.Value, requested: str) -> Snapshot fails { cn.client.Error } {
+    let directory = located(v, .Some(requested.clone()), "Plugin inventory Location mismatch")?
+    Snapshot { directory, controls_available: false, runtime: runtime_entries(v, "data")? }
+}
+
+@derive(Eq, Show)
+pub enum McpState {
+    Running,
+    Pending,
+    Stopped,
+    NeedsAuth { error: Option<str> },
+    NeedsClientRegistration { error: Option<str> },
+    Error { error: Option<str> },
+}
+
+@derive(Eq, Show)
+pub struct McpServer { pub name: str, pub title: Option<str>, pub integration_id: Option<str>, pub state: McpState }
+
+pub fn McpServer.display_name(s: McpServer) -> str {
+    if s.title is .Some(title) { title.clone() } else { s.name.clone() }
+}
+
+@derive(Eq, Show)
+pub struct McpSnapshot { pub directory: str, pub servers: Vec<McpServer> }
+
+pub fn mcp_snapshot(v: std.json.Value, requested: Option<str>) -> McpSnapshot fails { cn.client.Error } {
+    let directory = located(v, requested.clone(), "Invalid MCP Location")?
+    let items = list_at(v, "data", MAX_ITEMS, "Invalid MCP server list")?
+    let servers: Vec<McpServer> = []
+    for i in 0..items.len() {
+        let row = item(items, i)?
+        let error = filled(row, "status.error")
+        let state: McpState = match need(row, "status.status", "Missing MCP server status")? {
+            "connected" => .Running,
+            "pending" => .Pending,
+            "needs_auth" => .NeedsAuth { error },
+            "needs_client_registration" => .NeedsClientRegistration { error },
+            "failed" => .Error { error },
+            _ => .Stopped,
+        }
+        let title: Option<str> = .None
+        if text_at(row, "title") is .Some(t) {
+            let trimmed = t.trim().clone()
+            if !trimmed.is_empty() { title = .Some(trimmed) }
+        }
+        servers.push(McpServer {
+            name: need(row, "name", "Missing MCP server name")?,
+            title,
+            integration_id: filled(row, "integrationID"),
+            state,
+        })
+    }
+    McpSnapshot { directory, servers }
+}
+
+/// The first OAuth method of an MCP server's integration that asks for no form.
+pub fn mcp_oauth_method(integration: std.json.Value) -> Option<str> {
+    let .Some(methods) = integration.get_view("methods") else { return .None }
+    if !methods.is_array() { return .None }
+    for i in 0..methods.len() {
+        let .Some(method) = methods.at_view(i) else { continue }
+        if !cn.client.is_at(method, "type", "oauth") || cn.client.len_at(method, "form") > 0 { continue }
+        if filled(method, "id") is .Some(id) && !cn.client.apis.has_control(id) { return .Some(id) }
+    }
+    .None
+}
