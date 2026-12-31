@@ -1,0 +1,241 @@
+/// The workspace's background shells: inventory, output tail and removal.
+namespace cn.client.background_shells
+
+pub const LIST_BYTES: u64 = 4194304
+pub const OUTPUT_BYTES: u64 = 8388608
+pub const MAX_SHELLS: u64 = 512
+pub const DEFAULT_OUTPUT_LIMIT: u64 = 1048576
+pub const TIMEOUT_MS: u64 = 15000
+
+pub struct ShellInfo {
+    pub id: str,
+    pub command: str,
+    pub cwd: str,
+    pub shell: str,
+    pub file: str,
+    pub status: str,
+    pub pid: Option<u64>,
+    pub exit_code: Option<i64>,
+    pub signal: Option<str>,
+    pub metadata: std.json.Value,
+    pub started_at: Option<u64>,
+    pub completed_at: Option<u64>,
+}
+
+pub fn ShellInfo.session_id(s: ShellInfo) -> Option<str> { cn.client.apis.words_of(s.metadata, "sessionID") }
+
+/// `cursor` is where the next read starts; `size` is the whole output's bytes.
+@derive(Eq, Show)
+pub struct ShellOutput { pub output: str, pub cursor: u64, pub size: u64, pub truncated: bool }
+
+@derive(Copy, Eq, Show)
+pub enum OutputError {
+    /// The shell is gone or the server has no output route.
+    Unavailable,
+    /// The network or the server failed this time.
+    Transient,
+}
+
+pub fn output_error(e: cn.client.Error) -> OutputError {
+    let status = e.status()
+    if status == 404 || status == 405 || status == 501 { .Unavailable } else { .Transient }
+}
+
+priv fn find_byte(text: str, from: u64, wanted: (u8) -> bool) -> Option<u64> {
+    for i in from..text.len() {
+        if wanted(text.byte(i)) { return .Some(i) }
+    }
+    .None
+}
+
+/// Where the control sequence opening at `escape` ends; `.None` when it never does.
+priv fn sequence_end(text: str, escape: u64, kind: u8) -> Option<u64> {
+    for i in (escape + 2)..text.len() {
+        let b = text.byte(i)
+        if b == 0x18 || b == 0x1a { return .Some(i + 1) }
+        let st = b == 0x1b && i + 1 < text.len() && text.byte(i + 1) == '\\'
+        if kind == '[' {
+            if b >= 0x40 && b <= 0x7e { return .Some(i + 1) }
+        } else {
+            if st { return .Some(i + 2) }
+            if kind == ']' && b == 0x07 { return .Some(i + 1) }
+        }
+    }
+    .None
+}
+
+priv fn boundary(text: str, at: u64) -> u64 {
+    let i = at
+    while i < text.len() && !text.is_char_boundary(i) { i = i + 1 }
+    i
+}
+
+/// The end of shell output that fits `max` bytes, cutting neither a character nor an ANSI
+/// escape sequence.
+pub fn tail_shell_output(text: str, max: u64) -> str {
+    if text.len() <= max { return text.clone() }
+    if max == 0 { return "" }
+    let start = boundary(text, text.len() - max)
+    if start + 1 < text.len() && text.byte(start) == 0x1b && text.byte(start + 1) == '\\' {
+        start = start + 2
+    } else if start > 0 && start < text.len() && text.byte(start) == '\\' && text.byte(start - 1) == 0x1b {
+        start = start + 1
+    }
+    let escape: Option<u64> = .None
+    for i in 0..start {
+        if text.byte(i) == 0x1b { escape = .Some(i) }
+    }
+    if escape is .Some(at) && at + 1 < text.len() {
+        let kind = text.byte(at + 1)
+        if kind == '[' || kind == ']' || kind == 'P' || kind == 'X' || kind == '^' || kind == '_' {
+            match sequence_end(text, at, kind) {
+                .Some(end) => if end >= start { start = end },
+                .None => start = text.len(),
+            }
+        }
+    }
+    start = boundary(text, start)
+    text[start..text.len()].clone()
+}
+
+/// Appends incremental output, keeping the last `max` bytes; answers whether some were dropped.
+pub fn append_shell_output(current: str, chunk: str, max: u64) -> (str, bool) {
+    let combined = current.clone()
+    combined.push(chunk)
+    if combined.len() <= max { return (combined, false) }
+    (tail_shell_output(combined, max), true)
+}
+
+priv fn parse_shell(row: std.json.Value) -> Option<ShellInfo> {
+    let .Some(id) = cn.client.apis.words_of(row, "id") else { return .None }
+    if !cn.client.apis.valid_id(id) { return .None }
+    let exit_code: Option<i64> = if row.get_view("exit") is .Some(x) { x.as_i64() } else { .None }
+    let metadata: std.json.Value = .Null
+    if row.get_view("metadata") is .Some(m) && m.is_object() { metadata = m.to_owned() }
+    .Some(ShellInfo {
+        id,
+        command: cn.client.apis.text_of(row, "command") ?? "",
+        cwd: cn.client.apis.text_of(row, "cwd") ?? "",
+        shell: cn.client.apis.text_of(row, "shell") ?? "",
+        file: cn.client.apis.text_of(row, "file") ?? "",
+        status: cn.client.apis.text_of(row, "status") ?? "unknown",
+        pid: cn.client.apis.num_of(row, "pid"),
+        exit_code,
+        signal: cn.client.apis.text_of(row, "signal"),
+        metadata,
+        started_at: cn.client.u64_at(row, "time.started"),
+        completed_at: cn.client.u64_at(row, "time.completed"),
+    })
+}
+
+/// The rows of `data`, or of a bare list: unreadable and repeated ids are dropped.
+pub fn shells(body: std.json.Value) -> Vec<ShellInfo> fails { cn.client.Error } {
+    let items: view std.json.Value = if body.get_view("data") is .Some(data) && data.is_array() { data } else { body }
+    if !items.is_array() { fail cn.client.invalid("unexpected shell list response") }
+    if items.len() > MAX_SHELLS { fail cn.client.invalid("shell list exceeds limit") }
+    let seen: Set<str> = Set.new<str>()
+    let out: Vec<ShellInfo> = []
+    for i in 0..items.len() {
+        let .Some(row) = items.at_view(i) else { continue }
+        if parse_shell(row) is .Some(shell) && seen.insert(shell.id.clone()) { out.push(shell) }
+    }
+    out
+}
+
+priv fn valid_dir(d: str) -> bool { !d.trim().is_empty() && !d.contains("\0") }
+
+priv fn listing_request(b: cn.client.Backend, directory: str) -> cn.client.Request {
+    cn.client.get(b.api("background-shells")).query("directory", directory).timeout(TIMEOUT_MS).max(LIST_BYTES)
+}
+
+pub fn list(b: cn.client.Backend, directory: str) -> Vec<ShellInfo> needs { cn.client.Api } fails { cn.client.Error } {
+    if !cn.client.apis.valid_id(b.workspace) || !valid_dir(directory) {
+        fail cn.client.invalid("invalid background shells request")
+    }
+    shells(cn.client.ask_json(b, listing_request(b, directory))?)?
+}
+
+pub enum Listing {
+    Shells { directory: str, shells: Vec<ShellInfo> },
+    Unsupported,
+    Failed,
+}
+
+priv fn session_directory(b: cn.client.Backend) -> Option<str> needs { cn.client.Api } {
+    let .Ok(reply) = try cn.client.ask_json(b, cn.client.get(b.instance("session/${b.session}"))) else { return .None }
+    let .Ok(directory) = try cn.client.settings.session_directory(reply, b.session) else { return .None }
+    .Some(directory)
+}
+
+priv fn workspace_directory(b: cn.client.Backend) -> Option<str> needs { cn.client.Api } {
+    let .Ok(list) = try cn.client.ask_json(b, cn.client.get("api/workspaces")) else { return .None }
+    if !list.is_array() { return .None }
+    for i in 0..list.len() {
+        let .Some(row) = list.at_view(i) else { continue }
+        if cn.client.apis.text_of(row, "id") != .Some(b.workspace.clone()) { continue }
+        let .Some(path) = cn.client.apis.text_of(row, "path") else { return .None }
+        return if cn.client.apis.absolute(path) { .Some(path) } else { .None }
+    }
+    .None
+}
+
+/// The session's folder, else `fallback`, else the workspace's.
+priv fn shells_directory(b: cn.client.Backend, fallback: Option<str>) -> Option<str> needs { cn.client.Api } {
+    if b.directory is .Some(d) && valid_dir(d) { return .Some(d.clone()) }
+    let in_session = cn.client.apis.valid_id(b.session)
+    if in_session && session_directory(b) is .Some(d) && valid_dir(d) { return .Some(d) }
+    if fallback is .Some(d) && valid_dir(d) { return .Some(d.clone()) }
+    if in_session { return .None }
+    workspace_directory(b)
+}
+
+/// The shells of the active folder, telling a server without the route from a failure.
+pub fn load(b: cn.client.Backend, fallback: Option<str>) -> Listing needs { cn.client.Api } {
+    if !cn.client.apis.valid_id(b.workspace) { return .Failed }
+    let .Some(directory) = shells_directory(b, fallback) else { return .Failed }
+    let .Ok(reply) = try cn.client.Api.send(b, listing_request(b, directory)) else { return .Failed }
+    if reply.status == 404 || reply.status == 405 || reply.status == 501 { return .Unsupported }
+    if !reply.is_ok() { return .Failed }
+    let .Ok(body) = try reply.json() else { return .Failed }
+    let .Ok(found) = try shells(body) else { return .Failed }
+    let resolved = cn.client.str_at(body, "location.directory") ?? ""
+    let where_ = if valid_dir(resolved) { resolved.to_owned() } else { directory }
+    .Shells { directory: where_, shells: found }
+}
+
+priv fn addressed(b: cn.client.Backend, directory: str, id: str) -> bool {
+    cn.client.apis.valid_id(b.workspace) && valid_dir(directory) && cn.client.apis.valid_id(id)
+}
+
+/// Incremental output from `cursor`.
+pub fn output(
+    b: cn.client.Backend,
+    directory: str,
+    id: str,
+    cursor: u64,
+    limit: Option<u64>,
+) -> ShellOutput needs { cn.client.Api } fails { cn.client.Error } {
+    if !addressed(b, directory, id) { fail cn.client.invalid("invalid background shell output request") }
+    let size = std.num.max<u64>(1, std.num.min<u64>(limit ?? DEFAULT_OUTPUT_LIMIT, DEFAULT_OUTPUT_LIMIT))
+    let r = cn.client.get(b.instance("shell/$id/output"))
+        .query("location[directory]", directory).query("cursor", "$cursor").query("limit", "$size")
+        .timeout(TIMEOUT_MS).max(OUTPUT_BYTES)
+    let body = cn.client.ask_json(b, r)?
+    let data: view std.json.Value = if body.get_view("data") is .Some(d) && d.is_object() { d } else { body }
+    let .Some(text) = cn.client.apis.text_of(data, "output") else { fail cn.client.invalid("unexpected shell output response") }
+    let .Some(next) = cn.client.apis.num_of(data, "cursor") else { fail cn.client.invalid("unexpected shell output cursor") }
+    ShellOutput {
+        output: text,
+        cursor: next,
+        size: cn.client.apis.num_of(data, "size") ?? next,
+        truncated: cn.client.apis.flag_of(data, "truncated") ?? false,
+    }
+}
+
+/// Ends and removes a shell; only `204` confirms it.
+pub fn terminate(b: cn.client.Backend, directory: str, id: str) needs { cn.client.Api } fails { cn.client.Error } {
+    if !addressed(b, directory, id) { fail cn.client.invalid("invalid terminate background shell request") }
+    let r = cn.client.delete(b.instance("shell/$id")).query("location[directory]", directory).timeout(TIMEOUT_MS)
+    let reply = cn.client.Api.send(b, r)?.ok()?
+    if reply.status != 204 { fail cn.client.invalid("invalid shell removal acknowledgement") }
+}

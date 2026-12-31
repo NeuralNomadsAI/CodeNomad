@@ -1,0 +1,68 @@
+namespace cn.client.background_shells
+
+test "a tail never starts inside a character or an escape sequence" {
+    for (text, max, kept) in [
+        ("plain", 16u64, "plain"),
+        ("abcdef", 0, ""),
+        ("abcdef", 3, "def"),
+        ("a\u{e9}b", 2, "b"),
+        ("\u{1b}[31mred", 5, "red"),
+        ("\u{1b}]0;title\u{7}out", 6, "out"),
+        ("\u{1b}]0;title\u{1b}\\out", 4, "out"),
+        ("x\u{1b}[3", 2, ""),
+    ] {
+        assert tail_shell_output(text, max) == kept
+    }
+    assert append_shell_output("abc", "def", 4) == ("cdef", true)
+    assert append_shell_output("abc", "def", 6) == ("abcdef", false)
+}
+
+const BASE: str = "http://127.0.0.1:4000"
+
+test "list, output and removal follow the native shell contract" {
+    let rows = r#"{"data":[
+        {"id":"sh_1","command":"npm run dev","cwd":"/repo","shell":"/bin/bash","file":"/tmp/sh_1.log","status":"running","pid":42,"metadata":{"sessionID":"ses_1"},"time":{"started":100}},
+        {"id":"sh_2","command":"cargo test","cwd":"/repo","shell":"/bin/zsh","file":"/tmp/sh_2.log","status":"killed","exit":137,"signal":"SIGKILL","metadata":{},"time":{"started":101,"completed":250}}]}"#
+    let fake = http.ClientStubConfig.empty()
+        .with_route(http.StubRoute.text(.Get, .Exact("/api/workspaces/ws_1/background-shells"), 200, rows))
+        .with_route(http.StubRoute.text(.Get, .Exact("/workspaces/ws_1/instance/api/shell/sh_1/output"), 200,
+            r#"{"data":{"output":"ready\n","cursor":6,"size":6,"truncated":false}}"#))
+        .with_route(http.StubRoute.text(.Delete, .Exact("/workspaces/ws_1/instance/api/shell/sh_1"), 204, ""))
+        .with_route(http.StubRoute.text(.Delete, .Exact("/workspaces/ws_1/instance/api/shell/sh_2"), 307, ""))
+    provide { http.Client.Stub(move fake), std.sys.Clock.Fixed, std.sys.Random.Live, cn.client.Api.Live } {
+        let b = cn.client.Api.open(BASE)?.in_workspace("ws_1")
+        let found = list(b, "/repo")?
+        assert found.len() == 2 && found[0].id == "sh_1" && found[0].pid == .Some(42) && found[0].session_id() == .Some("ses_1")
+        assert found[0].exit_code == .None && found[0].completed_at == .None
+        assert found[1].exit_code == .Some(137) && found[1].signal == .Some("SIGKILL") && found[1].completed_at == .Some(250)
+        assert try { output(b, "/repo", "sh_1?x=1", 0, .None)? } is .Err(_)
+        assert try { terminate(b, "/repo", "../sh_1")? } is .Err(_)
+        assert http.ClientStubCtrl.request_count() == 1
+        let out = output(b, "/repo", "sh_1", 0, .None)?
+        assert out.output == "ready\n" && out.cursor == 6
+        terminate(b, "/repo", "sh_1")?
+        assert try { terminate(b, "/repo", "sh_2")? } is .Err(_)
+        let sent = http.ClientStubCtrl.requests()
+        assert sent[0].url == "$BASE/api/workspaces/ws_1/background-shells?directory=%2Frepo"
+        assert sent[1].url.contains("cursor=0")
+    }
+}
+
+test "a server without the route is unsupported, and the server's folder wins" {
+    let fake = http.ClientStubConfig.empty().with_default_reply(.Ok { status: 404 })
+    provide { http.Client.Stub(move fake), std.sys.Clock.Fixed, std.sys.Random.Live, cn.client.Api.Live } {
+        let b = cn.client.Api.open(BASE)?.in_workspace("ws_1").in_session("", .Some("/repo"))
+        assert load(b, .None) is .Unsupported
+        http.ClientStubCtrl.set_default_reply(.Some(.Ok { status: 501 }))
+        assert load(b, .None) is .Unsupported
+        http.ClientStubCtrl.set_default_reply(.Some(.Ok {
+            status: 200,
+            body: b"{\"location\":{\"directory\":\"/repo/real\"},\"data\":[{\"id\":\"sh_ok\"}]}",
+        }))
+        let found = load(b, .None)
+        assert found is .Shells { .. }
+        if found is .Shells { directory, shells } {
+            assert directory == "/repo/real" && shells.len() == 1 && shells[0].status == "unknown"
+        }
+    }
+}
