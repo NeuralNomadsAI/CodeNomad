@@ -45,6 +45,12 @@ pub fn valid_session(id: str) -> bool {
     true
 }
 
+/// Sends /goal pause|resume|clear.
+pub fn command(b: cn.client.Backend, action: Action) needs { cn.client.Api } fails { cn.client.prompt_command.Refusal } {
+    if !valid_session(b.session) { fail cn.client.prompt_command.Refusal { kind: .Rejected } }
+    cn.client.prompt_command.run(b, "goal", action.argument())?
+}
+
 pub fn read(b: cn.client.Backend) -> Snapshot needs { cn.client.Api } {
     if !cn.client.history.valid_id(b.workspace) || !valid_session(b.session) { return .Unavailable }
     let request = cn.client.get(b.api("sessions/${b.session}/goal")).timeout(10_000).max(512 * 1024)

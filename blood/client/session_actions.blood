@@ -127,9 +127,8 @@ pub fn delete_matching(b: cn.client.Backend, project: str, session: str, directo
 /// conversation is not found, still there if it can be read or is located elsewhere. Any other answer
 /// tells nothing and is a failure.
 pub fn is_gone(b: cn.client.Backend, project: str, session: str) -> bool needs { cn.client.Api } fails { cn.client.Error } {
-    let _ = cn.client.session_cleanup.read_session_parent(b, project, session) catch {
-        cn.client.session_cleanup.SessionMissing { deleted } => return deleted,
-        e => fail e,
+    match cn.client.session_cleanup.read_session_parent(b, project, session)? {
+        .Ok(_) => false,
+        .Err(absence) => absence is .NotFound,
     }
-    false
 }

@@ -1,10 +1,6 @@
 /// Where a conversation sits: its parent and folder, or the proof it is no longer here.
 namespace cn.client.session_cleanup
 
-/// Deleted when OpenCode says so (`deleted`), else located outside the workspace.
-@derive(Eq, Show)
-pub struct SessionMissing { pub deleted: bool }
-
 @derive(Eq, Show)
 pub struct SessionParentInfo {
     pub parent_id: Option<str>
@@ -31,17 +27,18 @@ priv fn first_chars(text: str, max: u64) -> str {
     out
 }
 
-/// A root (`parent_id: .None`) or a subagent's conversation, without touching any cache.
-pub fn read_session_parent(b: cn.client.Backend, project: str, session: str) -> SessionParentInfo needs { cn.client.Api } fails { SessionMissing, cn.client.Error } {
+/// A root (`parent_id: .None`) or a subagent's conversation, or the proof of where it is not,
+/// without touching any cache.
+pub fn read_session_parent(b: cn.client.Backend, project: str, session: str) -> Result<SessionParentInfo, cn.client.catalog.SessionAbsence> needs { cn.client.Api } fails { cn.client.Error } {
     if !cn.client.history.valid_id(session) || session.starts_with("ses_cn_schedule_") { fail cn.client.invalid("invalid session") }
     let reply = cn.client.Api.send(b, cn.client.get("workspaces/$project/instance/api/session/$session"))?
     if reply.status == 403 || reply.status == 404 {
         if reply.body.len() > 4096 { fail cn.client.Error.TooLarge { max: 4096 } }
         let body = reply.json()?
         if reply.status == 404 && cn.client.is_at(body, "_tag", "SessionNotFoundError") && cn.client.is_at(body, "sessionID", session) {
-            fail SessionMissing { deleted: true }
+            return .Err(.NotFound)
         }
-        if reply.status == 403 && cn.client.is_at(body, "reason", "session_located_elsewhere") { fail SessionMissing { deleted: false } }
+        if reply.status == 403 && cn.client.is_at(body, "reason", "session_located_elsewhere") { return .Err(.LocatedElsewhere) }
         fail cn.client.invalid("session placement could not be verified")
     }
     let body = (move reply).ok()?.json()?
@@ -60,20 +57,19 @@ pub fn read_session_parent(b: cn.client.Backend, project: str, session: str) -> 
         parent_id = .Some(id)
     }
     let created = time(info, "time.created") ?? 0
-    SessionParentInfo {
+    .Ok(SessionParentInfo {
         parent_id,
         title: first_chars(cn.client.value.text(info, "title"), 512),
         updated: time(info, "time.updated") ?? created,
         created,
         directory,
-    }
+    })
 }
 
 /// `.None` when the conversation is not here.
 pub fn session_parent_info(b: cn.client.Backend, project: str, session: str) -> Option<SessionParentInfo> needs { cn.client.Api } fails { cn.client.Error } {
-    let found = read_session_parent(b, project, session) catch {
-        SessionMissing { .. } => return .None,
-        e => fail e,
+    match read_session_parent(b, project, session)? {
+        .Ok(found) => .Some(found.clone()),
+        .Err(_) => .None,
     }
-    .Some(found)
 }

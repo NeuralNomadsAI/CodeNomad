@@ -18,6 +18,11 @@ test "a goal is read for this conversation, and a malformed one is unavailable" 
         // A schedule's own conversation is never asked about.
         assert read(b.in_session("ses_cn_schedule_1", .None)) == Snapshot.Unavailable
     }
+    let sent = cn.client.scripted.ok("POST workspaces/ws/instance/api/session/ses_1/command", r#"{"name":"goal","text":"pause","delivery":"steer"}"#, "")
+    provide { cn.client.scripted.Script([sent]) } {
+        command(b, .Pause)?
+        assert cn.client.scripted.Seen.left() == 0
+    }
     let bad = [
         r#"{"goal":{"id":"","objective":"o","status":"active","rounds":0,"maxRounds":1,"updatedAt":1}}"#,
         r#"{"goal":{"id":"g","objective":"o","status":"active","rounds":1.5,"maxRounds":1,"updatedAt":1}}"#,
