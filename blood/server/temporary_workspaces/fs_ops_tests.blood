@@ -1,0 +1,132 @@
+namespace cn.server.temporary_workspaces
+
+/// A symbolic link, or on Windows a junction, which needs no privilege.
+priv fn link_dir(link: str, target: str) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
+    if std.os.windows() {
+        let cmd = std.sys.command("cmd")
+        for a in ["/c", "mklink", "/J", link.replace("/", "\\"), target.replace("/", "\\")] { std.sys.arg(mut cmd, a) }
+        let _ = std.sys.Process.run(cmd)?
+    } else {
+        std.sys.Fs.symlink(target, link)?
+    }
+}
+
+priv fn temp() -> std.r#test.TempDir needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
+    std.r#test.TempDir.with_prefix("cn-temporary")?
+}
+
+/// `root/victim` holds nested files, a read-only one and links to `root/../outside`.
+priv fn build(base: str) -> (str, str) needs { std.sys.Fs, std.sys.Process, std.os.Libc }
+    fails { std.sys.IoError, std.sys.Nonzero } {
+    let root = join(base, "temporary")
+    let outside = join(base, "outside")
+    let victim = join(root, "victim")
+    std.sys.Fs.make_dir_all(join(victim, "a"))?
+    std.sys.Fs.make_dir_all(outside)?
+    std.sys.write_text(join(outside, "keep.txt"), "must survive")?
+    std.sys.write_text(join(victim, "a/nested.txt"), "x")?
+    std.sys.write_text(join(victim, "readonly.txt"), "x")?
+    link_dir(join(victim, "a/out"), outside)?
+    link_dir(join(victim, "out"), outside)?
+    link_dir(join(victim, "dangling"), join(base, "nowhere"))?
+    (root, outside)
+}
+
+priv fn refused(root: str, name: str, expected: Option<DirIdentity>, scope: str, contents: bool) -> str
+    needs { std.sys.Fs, std.os.Libc } {
+    try { remove_dir(root, name, expected, scope, contents)? } catch {
+        Changed {} => return "changed",
+        std.sys.IoError { kind: .NotEmpty, .. } => return "not empty",
+        std.sys.IoError { .. } => return "io",
+    }
+    "removed"
+}
+
+priv fn identity_at(path: str) -> Option<DirIdentity> needs { std.sys.Fs } fails { std.sys.IoError } {
+    match entry(path)? {
+        .Directory(id) => .Some(id),
+        _ => .None,
+    }
+}
+
+test "removal unlinks links and junctions without ever following them" {
+    provide { std.sys.Host, std.os.Libc } {
+        let t = temp()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let base = std.sys.Fs.resolve(t.path())?
+        let (root, outside) = build(base)?
+        let victim = join(root, "victim")
+        assert same_mount_tree(victim, identity_at(victim)?.unwrap_or(DirIdentity { dev: 0, ino: 0 }))?
+        std.test.assert_eq("result", refused(root, "victim", identity_at(victim)?, base, true), "removed")
+        assert entry(victim)? is .Missing
+        std.test.assert_eq("outside", std.sys.Fs.read_text(join(outside, "keep.txt"))?, "must survive")
+    }
+}
+
+test "a folder that was swapped, linked or filled is not deleted" {
+    provide { std.sys.Host, std.os.Libc } {
+        let t = temp()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let base = std.sys.Fs.resolve(t.path())?
+        let (root, outside) = build(base)?
+        let victim = join(root, "victim")
+        let created = identity_at(victim)?
+        std.test.assert_eq("non-empty", refused(root, "victim", created, base, false), "not empty")
+        std.sys.Fs.rename(victim, join(base, "parked"))?
+        std.sys.Fs.create_dir(victim)?
+        std.sys.write_text(join(victim, "precious.txt"), "do not delete")?
+        std.test.assert_eq("replaced", refused(root, "victim", created, base, true), "changed")
+        std.test.assert_eq("kept", std.sys.Fs.read_text(join(victim, "precious.txt"))?, "do not delete")
+        link_dir(join(root, "linked"), outside)?
+        std.test.assert_eq("junction", refused(root, "linked", .None, base, true), "changed")
+        std.sys.write_text(join(root, "file"), "x")?
+        std.test.assert_eq("file", refused(root, "file", .None, base, true), "changed")
+        std.test.assert_eq("gone", refused(root, "absent", .None, base, true), "removed")
+        link_dir(join(base, "alias"), root)?
+        std.test.assert_eq("through a link", refused(join(base, "alias"), "victim", .None, base, true), "changed")
+        std.test.assert_eq("out of scope", refused(root, "victim", .None, join(base, "outside"), true), "changed")
+        std.test.assert_eq("outside", std.sys.Fs.read_text(join(outside, "keep.txt"))?, "must survive")
+        assert entry(join(victim, "precious.txt"))? is .NotDirectory
+    }
+}
+
+test "an empty folder goes without recursion" {
+    provide { std.sys.Host, std.os.Libc } {
+        let t = temp()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let base = std.sys.Fs.resolve(t.path())?
+        std.sys.Fs.create_dir(join(base, "empty"))?
+        std.test.assert_eq("empty", refused(base, "empty", identity_at(join(base, "empty"))?, "", false), "removed")
+        assert entry(join(base, "empty"))? is .Missing
+    }
+}
+
+priv fn prepared(root: str, scope: str) -> str needs { std.sys.Fs } {
+    try { return verified_root(root, scope)? } catch {
+        Changed {} => return "changed",
+        std.sys.IoError { .. } => return "io",
+    }
+}
+
+test "the root is created without following a link below the scope" {
+    provide { std.sys.Host } {
+        let t = temp()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let base = std.sys.Fs.resolve(t.path())?
+        let scope = join(base, "scope")
+        let outside = join(base, "outside")
+        std.sys.Fs.create_dir(scope)?
+        std.sys.Fs.create_dir(outside)?
+        let deep = join(join(scope, "config"), "temporary")
+        std.test.assert_eq("created", prepared(deep, scope), deep)
+        link_dir(join(scope, "linked"), outside)?
+        std.test.assert_eq("link", prepared(join(join(scope, "linked"), "temporary"), scope), "changed")
+        std.test.assert_eq("outside scope", prepared(join(outside, "temporary"), scope), "changed")
+        assert entry(join(outside, "temporary"))? is .Missing
+        // Unrestricted, the parent may resolve a link; the leaf itself may not.
+        let through = prepared(join(join(scope, "linked"), "temporary"), "")
+        std.test.assert_eq("resolved parent", through, join(outside, "temporary"))
+        link_dir(join(base, "leaf"), outside)?
+        std.test.assert_eq("linked leaf", prepared(join(base, "leaf"), ""), "changed")
+    }
+}

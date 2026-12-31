@@ -1,0 +1,387 @@
+// `temporary_workspaces/registry.rs`: `temporary-workspaces.json` lists the folders, and the
+// `.identities` sidecar proves each is still the folder CodeNomad created.
+namespace cn.server.temporary_workspaces
+
+pub struct Failed {
+    pub message: str
+}
+
+priv struct Folder {
+    path: str
+    identity: DirIdentity
+}
+
+/// One per server; the holder serializes its mutations and publishes `list` after each.
+pub struct Registry {
+    pub root: str
+    pub scope: str
+    priv root_key: str
+    priv root_identity: DirIdentity
+    priv file: str
+    priv file_dir: str
+    priv file_dir_identity: DirIdentity
+    priv scope_identity: Option<DirIdentity>
+    /// Keyed by `host_identity`, in the order added.
+    priv folders: std.OrderedMap<str, Folder>
+}
+
+/// Node `path.normalize` of the host without its trailing separators, lowercased on Windows.
+pub fn host_identity(folder: str) -> str {
+    let normal = std.path.normalize_in(std.path.host_flavor(), folder)
+    let trimmed = if normal.len() > 1 { trim_separators(normal) } else { normal }
+    let trimmed = if trimmed.is_empty() { "/".clone() } else { trimmed }
+    if std.os.windows() { std.text.lower(trimmed) } else { trimmed }
+}
+
+priv fn trim_separators(path: str) -> str {
+    let end = path.len()
+    while end > 0 && std.path.is_sep_in(std.path.host_flavor(), path.byte(end - 1)) { end -= 1 }
+    path[..end].clone()
+}
+
+/// An absolute path on a local drive or under `/`, without `..`, streams or device names.
+priv fn local_absolute(text: str) -> bool {
+    if text.is_empty() || text.len() > 32_768 || text.contains("\0") { return false }
+    if std.os.windows() {
+        if text.len() < 3 || !std.text.is_ascii_alpha(text.byte(0)) || text.byte(1) != ':' { return false }
+        if (text.byte(2) != '\\' && text.byte(2) != '/') || text[2..].contains(":") { return false }
+    } else if !text.starts_with("/") {
+        return false
+    }
+    for part in text.replace("\\", "/").split("/") {
+        if part == ".." || (std.os.windows() && is_device(part)) { return false }
+    }
+    true
+}
+
+/// `CON`, `NUL`, `COM1`… open a device whatever their directory or extension.
+priv fn is_device(name: str) -> bool {
+    let parts = name.split(".")
+    let stem = std.text.ascii_upper_str(parts[0])
+    let end = stem.len()
+    while end > 0 && stem.byte(end - 1) == ' ' { end -= 1 }
+    let stem = stem[..end].clone()
+    if stem == "CON" || stem == "PRN" || stem == "AUX" || stem == "NUL" || stem == "CONIN$" || stem == "CONOUT$" {
+        return true
+    }
+    for port in ["COM", "LPT"] {
+        for digit in ["1", "2", "3", "4", "5", "6", "7", "8", "9", "¹", "²", "³"] {
+            if stem == "$port$digit" { return true }
+        }
+    }
+    false
+}
+
+/// The name of `folder` when it is a direct child of the root.
+priv fn direct_child(root_key: str, folder: str) -> Option<str> {
+    if !local_absolute(folder) { return .None }
+    let flavor = std.path.host_flavor()
+    let trimmed = trim_separators(std.path.normalize_in(flavor, folder))
+    if trimmed.is_empty() || host_identity(trimmed) == root_key { return .None }
+    let parent = std.path.parent_in(flavor, trimmed) catch { _ => return .None }
+    if host_identity(parent) != root_key { return .None }
+    let name = std.path.file_name_in(flavor, trimmed) catch { _ => return .None }
+    if name == "." || name == ".." || name.is_empty() { .None } else { .Some(name) }
+}
+
+/// Whether `candidate` is `root` or inside it.
+pub fn within(root: str, candidate: str) -> bool {
+    let root = host_identity(root)
+    let candidate = host_identity(candidate)
+    if candidate == root { return true }
+    let sep = if std.os.windows() { "\\" } else { "/" }
+    let prefix = root.clone()
+    if !prefix.ends_with(sep) { prefix.push(sep) }
+    candidate.starts_with(prefix)
+}
+
+pub fn folder_lock_key(folder: str) -> str { "temporary:${host_identity(folder)}" }
+
+priv fn failed(context: str, path: str) -> Failed { Failed { message: "$context: $path" } }
+
+priv fn directory(path: str) -> DirIdentity needs { std.sys.Fs } fails { Failed } {
+    let found = entry(path) catch { std.sys.IoError { .. } => fail failed("Temporary workspaces path is unreadable", path) }
+    let .Directory(id) = found else { fail failed("Temporary workspaces path is not a folder", path) }
+    id
+}
+
+priv fn prepare(path: str, scope: str, what: str) -> str needs { std.sys.Fs } fails { Failed } {
+    verified_root(path, scope) catch {
+        std.sys.IoError { .. } => fail failed("Temporary workspaces $what is unreadable", path),
+        Changed {} => fail failed("Temporary workspaces $what resolved outside expected directory", path),
+    }
+}
+
+priv fn read_json(path: str, what: str) -> Option<std.json.Value> needs { std.sys.Fs } fails { Failed } {
+    let text = read_regular(path) catch {
+        std.sys.IoError { .. } => fail failed("Failed to read temporary workspaces $what", path),
+        std.Malformed { .. } => fail failed("Invalid temporary workspaces $what", path),
+    }
+    let .Some(text) = text else { return .None }
+    .Some(std.json.Value.parse(text) catch { _ => fail failed("Invalid temporary workspaces $what", path) })
+}
+
+priv fn u64_field(value: std.json.Value, key: str) -> Option<u64> {
+    match value.get_view(key) {
+        .Some(number) => number.as_u64(),
+        .None => .None,
+    }
+}
+
+priv fn read_identities(path: str) -> Option<Map<str, DirIdentity>> needs { std.sys.Fs } fails { Failed } {
+    let .Some(parsed) = read_json(path, "identities")? else { return .None }
+    let out: Map<str, DirIdentity> = []
+    let .Some(table) = parsed.get_view("identities") else { fail failed("Invalid temporary workspaces identities", path) }
+    match table {
+        .Object { keys, values } => {
+            for i in 0..keys.len() {
+                let value = values.get(i)
+                let .Some(dev) = u64_field(value, "dev") else { fail failed("Invalid temporary workspace identity entry", path) }
+                let .Some(ino) = u64_field(value, "ino") else { fail failed("Invalid temporary workspace identity entry", path) }
+                out.insert(host_identity(keys.get(i)), DirIdentity { dev, ino })
+            }
+        }
+        _ => fail failed("Invalid temporary workspaces identities", path),
+    }
+    .Some(out)
+}
+
+priv fn quoted(text: str) -> str {
+    let out = std.bytes.Bytes.new()
+    std.json.push_str(mut out, text)
+    out.into_str_lossy()
+}
+
+priv fn write(path: str, body: str) needs { std.sys.Fs } fails { Failed } {
+    std.sys.Fs.write_atomic(path, std.bytes.of_str(body)) catch {
+        std.sys.IoError { .. } => fail failed("Failed to persist temporary registry", path),
+    }
+}
+
+/// The bytes the Rust server writes: `{"folders": […]}` pretty-printed.
+priv fn entries_body(folders: Vec<str>) -> str {
+    let rows: Vec<str> = ["    ${quoted(f)}" for f in folders]
+    if rows.is_empty() { return "{\n  \"folders\": []\n}".clone() }
+    "{\n  \"folders\": [\n${std.text.join(rows, ",\n")}\n  ]\n}"
+}
+
+priv fn identities_body(move rows: Vec<(str, DirIdentity)>) -> str {
+    rows.sort_by { a, b => a.0.cmp(b.0) }
+    let out: Vec<str> = [
+        "    ${quoted(path)}: {\n      \"dev\": ${id.dev},\n      \"ino\": ${id.ino}\n    }" for (path, id) in rows
+    ]
+    if out.is_empty() { return "{\n  \"identities\": {}\n}".clone() }
+    "{\n  \"identities\": {\n${std.text.join(out, ",\n")}\n  }\n}"
+}
+
+/// Creates the root and reads the registry, dropping entries that are gone, on another mount,
+/// outside the root or no longer the folder that was recorded.
+pub fn Registry.open(root: str, file: str, scope: str) -> Registry needs { std.sys.Fs } fails { Failed } {
+    let flavor = std.path.host_flavor()
+    if !under(scope, root) { fail failed("Temporary workspaces root is outside authorized workspace scope", root) }
+    let parent = std.path.parent_in(flavor, file) catch {
+        _ => fail failed("Temporary workspaces registry file must have a parent directory", file)
+    }
+    if !under(scope, parent) {
+        fail failed("Temporary workspaces registry file is outside authorized workspace scope", file)
+    }
+    let scope_identity = if scope.is_empty() { Option<DirIdentity>.None } else { Option.Some(directory(scope)?) }
+    let file_dir = prepare(parent, scope, "registry")?
+    let root = prepare(root, scope, "root")?
+    let reg = Registry {
+        root_key: host_identity(root),
+        root_identity: directory(root)?,
+        file_dir_identity: directory(file_dir)?,
+        file: join(file_dir, std.path.file_name_in(flavor, file) catch {
+            _ => fail failed("Temporary workspaces registry file must have a file name", file)
+        }),
+        file_dir,
+        root,
+        scope: scope.clone(),
+        scope_identity,
+        folders: std.OrderedMap.new<str, Folder>(),
+    }
+    reg.verify_root()?
+    reg.verify_file_dir()?
+    reg.load()?
+    reg
+}
+
+priv fn Registry.identities_file(reg: Registry) -> str { "${reg.file}.identities" }
+
+priv fn Registry.load(mut reg: Registry) needs { std.sys.Fs } fails { Failed } {
+    let parsed = read_json(reg.file, "registry")?
+    let existed = parsed.is_some()
+    let entries: Vec<Option<str>> = []
+    if parsed is .Some(value) {
+        if value.get_view("folders") is .Some(list) {
+            if list is .List { items } {
+                for i in 0..items.len() { entries.push(items.get(i).as_str()) }
+            }
+        }
+    }
+    let stored = read_identities(reg.identities_file())?
+    let identities_existed = stored.is_some()
+    let stored = stored.unwrap_or(Map<str, DirIdentity>.new())
+    let pruned = false
+    let dirty = false
+    for item in entries {
+        let .Some(raw) = item else {
+            pruned = true
+            continue
+        }
+        let .Some(name) = direct_child(reg.root_key, raw) else {
+            pruned = true
+            continue
+        }
+        let path = join(reg.root, name)
+        let found = (try entry(path)).ok()
+        let .Some(.Directory(id)) = found else {
+            pruned = true
+            continue
+        }
+        let mounted = (try same_mount(reg.root_identity, id, path)).ok() ?? false
+        if !mounted {
+            pruned = true
+            continue
+        }
+        let key = host_identity(path)
+        match stored.lookup(key) {
+            .Some(expected) => {
+                // The folder was swapped while the server was stopped.
+                if expected != id {
+                    pruned = true
+                    dirty = true
+                    continue
+                }
+            }
+            .None => dirty = true,
+        }
+        if reg.folders.get_view(key).is_some() {
+            pruned = true
+            continue
+        }
+        if path != raw { pruned = true }
+        reg.folders.insert(move key, Folder { path: move path, identity: id })
+    }
+    if stored.len() != reg.folders.len() { dirty = true }
+    if existed && pruned { write(reg.file, entries_body(reg.paths()))? }
+    if dirty || (identities_existed && pruned) {
+        write(reg.identities_file(), identities_body(reg.identity_rows()))?
+    }
+}
+
+priv fn Registry.keys(reg: Registry) -> Vec<str> {
+    let keys: Vec<str> = []
+    reg.folders.for_each { key, _ => keys.push(key.clone()) }
+    keys
+}
+
+priv fn Registry.paths(reg: Registry) -> Vec<str> {
+    let paths: Vec<str> = []
+    reg.folders.for_each { _, folder => paths.push(folder.path.clone()) }
+    paths
+}
+
+priv fn Registry.identity_rows(reg: Registry) -> Vec<(str, DirIdentity)> {
+    let rows: Vec<(str, DirIdentity)> = []
+    reg.folders.for_each { _, folder => rows.push((folder.path.clone(), folder.identity)) }
+    rows
+}
+
+/// The root is still the folder opened at start, on the scope's mount.
+pub fn Registry.verify_root(reg: Registry) needs { std.sys.Fs } fails { Failed } {
+    reg.verify_pinned(reg.root, reg.root_identity)?
+}
+
+priv fn Registry.verify_file_dir(reg: Registry) needs { std.sys.Fs } fails { Failed } {
+    reg.verify_pinned(reg.file_dir, reg.file_dir_identity)?
+}
+
+priv fn Registry.verify_pinned(reg: Registry, path: str, pinned: DirIdentity) needs { std.sys.Fs } fails { Failed } {
+    let ok = verify_same(path, pinned, reg.scope, reg.scope_identity) catch {
+        std.sys.IoError { .. } => false,
+        Changed {} => false,
+    }
+    if !ok { fail failed("Temporary workspaces root handle resolved outside expected directory", path) }
+}
+
+priv fn verify_same(path: str, pinned: DirIdentity, scope: str, scope_identity: Option<DirIdentity>) -> bool
+    needs { std.sys.Fs } fails { std.sys.IoError, Changed } {
+    if verified(path, .Some(pinned), scope)?.is_none() { return false }
+    match scope_identity {
+        .Some(id) => same_mount(id, pinned, path)?,
+        .None => true,
+    }
+}
+
+pub fn Registry.child_name(reg: Registry, folder: str) -> Option<str> { direct_child(reg.root_key, folder) }
+
+pub fn Registry.identity_of(reg: Registry, folder: str) -> Option<DirIdentity> {
+    match reg.folders.get_view(host_identity(folder)) {
+        .Some(found) => .Some(found.identity),
+        .None => .None,
+    }
+}
+
+/// The registered spelling of `folder`.
+pub fn Registry.lookup(reg: Registry, folder: str) -> Option<str> {
+    if direct_child(reg.root_key, folder).is_none() { return .None }
+    match reg.folders.get_view(host_identity(folder)) {
+        .Some(found) => .Some(found.path.clone()),
+        .None => .None,
+    }
+}
+
+/// Registered and still the recorded folder.
+pub fn Registry.has(reg: Registry, folder: str) -> bool needs { std.sys.Fs } {
+    let .Some(name) = direct_child(reg.root_key, folder) else { return false }
+    let .Some(expected) = reg.identity_of(folder) else { return false }
+    if (try reg.verify_root()).is_err() { return false }
+    let path = join(reg.root, name)
+    let found = (try verified(path, .Some(expected), reg.scope)).ok() ?? .None
+    found.is_some() && ((try same_mount(reg.root_identity, expected, path)).ok() ?? false)
+}
+
+pub fn Registry.list(reg: Registry) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    for path in reg.paths() {
+        if reg.has(path) { out.push(path.clone()) }
+    }
+    out
+}
+
+/// The identity is persisted before the folder is published.
+pub fn Registry.add(mut reg: Registry, folder: str, identity: DirIdentity) needs { std.sys.Fs } fails { Failed } {
+    if direct_child(reg.root_key, folder).is_none() {
+        fail failed("Folder is outside the temporary workspaces root", folder)
+    }
+    let key = host_identity(folder)
+    let paths = reg.paths()
+    let rows = reg.identity_rows()
+    if reg.folders.get_view(key).is_none() { paths.push(folder.clone()) }
+    rows.retain { row => row.0 != folder }
+    rows.push((folder.clone(), identity))
+    reg.verify_file_dir()?
+    write(reg.identities_file(), identities_body(move rows))?
+    write(reg.file, entries_body(paths))?
+    reg.folders.insert(move key, Folder { path: folder.clone(), identity })
+}
+
+/// The entry leaves the disk and memory first; the sidecar is pruned as far as it can be.
+pub fn Registry.delete(mut reg: Registry, folder: str) needs { std.sys.Fs } fails { Failed } {
+    let key = host_identity(folder)
+    if reg.folders.get_view(key).is_none() { return }
+    let paths: Vec<str> = []
+    let rows: Vec<(str, DirIdentity)> = []
+    reg.folders.for_each { held, found =>
+        if held != key {
+            paths.push(found.path.clone())
+            rows.push((found.path.clone(), found.identity))
+        }
+    }
+    reg.verify_file_dir()?
+    write(reg.file, entries_body(paths))?
+    let _ = reg.folders.remove(key)
+    let _ = try write(reg.identities_file(), identities_body(move rows))
+}

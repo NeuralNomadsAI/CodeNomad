@@ -1,0 +1,224 @@
+// `worktrees/fence.rs`: a deletion blocks its folders and drains the writes already admitted
+// there; new writes are refused while it lasts. One `FenceState` per server process, behind a lock.
+namespace cn.server.worktrees
+
+pub struct FenceState {
+    blocked: Map<str, u64> = []
+    active: Map<str, u64> = []
+    deleting_roots: Vec<str> = []
+    /// Keys a deletion blocked, with the order in which it did: invalidates captured displays.
+    deletions: Map<str, u64> = []
+    sequence: u64 = 0
+    held: std.Set<str> = []
+}
+
+/// Admissions of one write; hand it back to `leave`.
+pub struct Entered {
+    keys: Vec<str>
+}
+
+/// The folders one deletion holds; hand it back to `unblock`.
+pub struct Blocked {
+    keys: Vec<str>
+}
+
+/// What a display read saw of the deletions.
+@derive(Copy)
+pub struct Display {
+    since: u64
+}
+
+pub enum Refused {
+    Deletion
+    SessionMove
+}
+
+/// `normalizeDirectory` of host paths. Spaces and backslashes are part of POSIX names.
+pub fn fence_key(directory: str) -> str {
+    if !std.os.windows() && directory.starts_with("/") {
+        let end = directory.len()
+        while end > 0 && directory.byte(end - 1) == '/' { end -= 1 }
+        return if end == 0 { "/".clone() } else { directory[..end].clone() }
+    }
+    let n = directory.trim().replace("\\", "/")
+    let end = n.len()
+    while end > 0 && n.byte(end - 1) == '/' { end -= 1 }
+    let n = if end == 0 { "/".clone() } else { n[..end].clone() }
+    let drive = n.len() >= 3 && std.text.is_ascii_alpha(n.byte(0)) && n.byte(1) == ':' && n.byte(2) == '/'
+    if drive || n.starts_with("//") { std.text.lower(n) } else { n }
+}
+
+/// `target` is `root` or below it; both already keys.
+pub fn key_contains(root: str, target: str) -> bool {
+    if target == root { return true }
+    let below = root.clone()
+    if !below.ends_with("/") { below.push("/") }
+    target.starts_with(below)
+}
+
+priv fn overlap(left: str, right: str) -> bool { key_contains(left, right) || key_contains(right, left) }
+
+priv fn keys_of(directories: Vec<str>) -> Vec<str> {
+    let keys: Vec<str> = [fence_key(d) for d in directories]
+    keys.sort()
+    keys.dedup()
+    keys
+}
+
+priv fn count(mut counts: Map<str, u64>, keys: Vec<str>) {
+    for key in keys {
+        let held = counts.lookup(key).unwrap_or(0)
+        counts.insert(key.clone(), held + 1)
+    }
+}
+
+priv fn uncount(mut counts: Map<str, u64>, keys: Vec<str>) {
+    for key in keys {
+        let held = counts.lookup(key).unwrap_or(0)
+        if held > 1 {
+            counts.insert(key.clone(), held - 1)
+        } else {
+            let _ = counts.shift_remove(key)
+        }
+    }
+}
+
+priv fn any_overlap(counts: Map<str, u64>, key: str) -> bool {
+    for held in counts.keys_view() {
+        if overlap(held, key) { return true }
+    }
+    false
+}
+
+priv fn session_key(key: str) -> bool { key.starts_with("session:") }
+
+pub fn session_fence(id: str) -> str { "session:$id" }
+
+pub fn FenceState.enter(mut f: FenceState, directories: Vec<str>) -> Result<Entered, Refused> {
+    let keys = keys_of(directories)
+    let refused = false
+    for key in keys {
+        if any_overlap(f.blocked, key) {
+            refused = true
+            if !session_key(key) { return .Err(.Deletion) }
+        }
+    }
+    if refused { return .Err(.SessionMove) }
+    count(mut f.active, keys)
+    .Ok(Entered { keys })
+}
+
+pub fn FenceState.leave(mut f: FenceState, move entered: Entered) { uncount(mut f.active, entered.keys) }
+
+/// Keeps only the session admissions: a lasting write must not hold a checkout.
+pub fn FenceState.release_directories(mut f: FenceState, mut entered: Entered) {
+    let directories: Vec<str> = [k.clone() for k in entered.keys if !session_key(k)]
+    uncount(mut f.active, directories)
+    entered.keys.retain { k => session_key(k) }
+}
+
+/// Placement changes cannot overtake an admitted session request.
+pub fn FenceState.try_block(mut f: FenceState, directories: Vec<str>) -> Option<Blocked> {
+    let keys = keys_of(directories)
+    for key in keys {
+        if any_overlap(f.active, key) || any_overlap(f.blocked, key) { return .None }
+    }
+    count(mut f.blocked, keys)
+    .Some(Blocked { keys })
+}
+
+/// Refuses new overlapping admissions at once; the deletion starts when `drained`.
+pub fn FenceState.block(mut f: FenceState, directories: Vec<str>) -> Blocked {
+    let keys = keys_of(directories)
+    count(mut f.blocked, keys)
+    f.sequence += 1
+    for key in keys { f.deletions.insert(key.clone(), f.sequence) }
+    Blocked { keys }
+}
+
+pub fn FenceState.drained(f: FenceState, blocked: Blocked) -> bool {
+    for key in blocked.keys {
+        if any_overlap(f.active, key) { return false }
+    }
+    true
+}
+
+pub fn FenceState.unblock(mut f: FenceState, move blocked: Blocked) { uncount(mut f.blocked, blocked.keys) }
+
+pub fn FenceState.is_blocked(f: FenceState, directory: str) -> bool { any_overlap(f.blocked, fence_key(directory)) }
+
+/// Display reads do not delay deletion: `still_shown` says whether none crossed it since.
+pub fn FenceState.capture_display(f: FenceState, directory: str) -> Display {
+    Display { since: if f.is_blocked(directory) { 0 } else { f.sequence + 1 } }
+}
+
+pub fn FenceState.still_shown(f: FenceState, display: Display, directory: str) -> bool {
+    if display.since == 0 { return false }
+    let key = fence_key(directory)
+    for blocked in f.deletions.keys_view() {
+        if f.deletions.lookup(blocked).unwrap_or(0) >= display.since && overlap(blocked, key) { return false }
+    }
+    true
+}
+
+/// Reserves the checkout being deleted so no workspace opens under it; `.None` when a deletion
+/// already covers it. Hand the key back to `release_deletion_root`.
+pub fn FenceState.reserve_deletion_root(mut f: FenceState, directory: str) -> Option<str> {
+    let target = fence_key(directory)
+    for root in f.deleting_roots {
+        if overlap(root, target) { return .None }
+    }
+    f.deleting_roots.push(target.clone())
+    .Some(target)
+}
+
+pub fn FenceState.release_deletion_root(mut f: FenceState, key: str) {
+    f.deleting_roots.retain { root => root != key }
+}
+
+pub fn FenceState.is_deleting_root(f: FenceState, directory: str) -> bool {
+    let candidate = fence_key(directory)
+    for root in f.deleting_roots {
+        if key_contains(root, candidate) { return true }
+    }
+    false
+}
+
+/// One write at a time per target key.
+pub fn FenceState.try_lock(mut f: FenceState, key: str) -> bool { f.held.insert(key.clone()) }
+
+pub fn FenceState.unlock(mut f: FenceState, key: str) {
+    let _ = f.held.remove(key)
+}
+
+/// Every one of `needed` lies under one of `blocked`.
+pub fn fence_covered(blocked: Vec<str>, needed: Vec<str>) -> bool {
+    let roots: Vec<str> = [fence_key(b) for b in blocked]
+    for path in needed {
+        let target = fence_key(path)
+        let found = false
+        for root in roots { found = found || key_contains(root, target) }
+        if !found { return false }
+    }
+    true
+}
+
+/// `canonicalWorktreeIdentity` of host paths.
+pub fn worktree_identity(directory: str) -> str {
+    let normal = std.path.normalize_in(std.path.host_flavor(), directory)
+    if std.os.windows() { std.text.lower(normal) } else { normal }
+}
+
+/// Nearest folder within `scope` holding a `.git`, else `path`, without running Git.
+pub fn checkout_root(scope: str, path: str) -> str needs { std.sys.Fs } {
+    let flavor = std.path.host_flavor()
+    let at = path.clone()
+    loop (i: u64 = 0) {
+        if !scope.is_empty() && at != scope && !std.path.is_under_in(flavor, at, scope) { break path.clone() }
+        if (try std.sys.Fs.lstat(std.path.join_in(flavor, at, ".git"))).is_ok() { break at.clone() }
+        let up = std.path.parent_in(flavor, at) catch { _ => break path.clone() }
+        if up == at { break path.clone() }
+        at = up
+        continue(i + 1)
+    }
+}

@@ -1,0 +1,77 @@
+namespace cn.server.worktrees
+
+test "directories are keyed as the reference normalizes them" {
+    std.test.assert_eq("windows", fence_key(" C:\\Repo\\A\\ "), "c:/repo/a")
+    std.test.assert_eq("posix", fence_key("/srv/Repo/"), "/srv/Repo")
+    assert key_contains("c:/repo", "c:/repo/sub")
+    assert !key_contains("c:/repo", "c:/repository")
+}
+
+test "a deletion refuses new writes and drains the admitted ones" {
+    let f = FenceState {}
+    let tree = "C:\\fence-test\\Repo\\.codenomad\\worktrees\\t"
+    let root = "C:\\fence-test\\Repo"
+    let admitted = match move f.enter([tree.clone()]) {
+        .Ok(entered) => entered,
+        .Err(_) => {
+            assert false
+            return
+        }
+    }
+    let deletion = f.block([tree.clone(), root.clone()])
+    assert f.is_blocked("C:\\fence-test\\Repo\\sub")
+    assert f.enter([root.clone()]).is_err()
+    assert !f.drained(deletion)
+    f.leave(move admitted)
+    assert f.drained(deletion)
+    assert f.enter(["C:\\fence-test\\Other".clone()]).is_ok()
+    f.unblock(move deletion)
+    assert !f.is_blocked(root) && f.enter([root.clone()]).is_ok()
+}
+
+test "a completed deletion invalidates the display captured before it only" {
+    let f = FenceState {}
+    let staged = f.capture_display("/fence-test/repository/tree")
+    let other = f.capture_display("/fence-test/elsewhere")
+    let deletion = f.block(["/fence-test/repository".clone()])
+    f.unblock(move deletion)
+    assert !f.still_shown(staged, "/fence-test/repository/tree")
+    assert f.still_shown(other, "/fence-test/elsewhere")
+    let later = f.capture_display("/fence-test/repository/tree")
+    assert f.still_shown(later, "/fence-test/repository/tree")
+}
+
+test "session keys refuse as a move and survive releasing the directories" {
+    let f = FenceState {}
+    let placing = f.try_block([session_fence("ses_1")])
+    assert placing.is_some()
+    let refused = f.enter([session_fence("ses_1")])
+    assert match refused {
+        .Err(.SessionMove) => true,
+        _ => false,
+    }
+    let free = FenceState {}
+    match move free.enter([session_fence("ses_1"), "/repo".clone()]) {
+        .Ok(entered) => {
+            free.release_directories(mut entered)
+            assert free.try_block(["/repo".clone()]).is_some()
+            assert free.try_block([session_fence("ses_1")]).is_none()
+        }
+        .Err(_) => assert false,
+    }
+}
+
+test "a deletion root admits no overlapping reservation and covers what is below it" {
+    let f = FenceState {}
+    let .Some(key) = f.reserve_deletion_root("/srv/repo/wt") else {
+        assert false
+        return
+    }
+    assert f.reserve_deletion_root("/srv/repo/wt/sub").is_none()
+    assert f.reserve_deletion_root("/srv").is_none()
+    assert f.is_deleting_root("/srv/repo/wt/sub") && !f.is_deleting_root("/srv/repo")
+    f.release_deletion_root(key)
+    assert !f.is_deleting_root("/srv/repo/wt")
+    assert fence_covered(["/srv/repo".clone()], ["/srv/repo/wt".clone()])
+    assert !fence_covered(["/srv/repo/wt".clone()], ["/srv/repo".clone()])
+}

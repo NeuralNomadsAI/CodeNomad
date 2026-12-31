@@ -1,0 +1,194 @@
+// Guards of `temporary_workspaces/fs_ops`: no link or junction is ever followed, deletion is
+// anchored to the open handle of the folder whose identity was checked, mounts are never crossed.
+namespace cn.server.temporary_workspaces
+
+/// `(volume, file index)` of a folder, as `temporary-workspaces.json.identities` stores it.
+@derive(Copy, Eq, Show)
+pub struct DirIdentity {
+    pub dev: u64
+    pub ino: u64
+}
+
+/// The folder at the path is no longer the one that was verified, or is not a plain folder.
+pub struct Changed {}
+
+pub enum Entry {
+    Missing
+    /// A file, a symbolic link or a junction.
+    NotDirectory
+    Directory(DirIdentity)
+}
+
+/// Windows volume serials keep their low 32 bits, as `GetFileInformationByHandle` reports them.
+priv fn identity(dev: u64, ino: u64) -> DirIdentity {
+    DirIdentity { dev: if std.os.windows() { dev & 0xFFFF_FFFF } else { dev }, ino }
+}
+
+/// What is at `path` itself, never at what a link there points to.
+pub fn entry(path: str) -> Entry needs { std.sys.Fs } fails { std.sys.IoError } {
+    let st = std.sys.Fs.lstat(path) catch {
+        std.sys.IoError { kind: .NotFound, .. } => return .Missing,
+        std.sys.IoError { kind: .NotDir, .. } => return .Missing,
+        e => fail e,
+    }
+    if st.kind is .Dir { .Directory(identity(st.dev, st.inode)) } else { .NotDirectory }
+}
+
+/// `path` is still the plain folder `expected`, reached through no link, inside `scope`.
+pub fn verified(path: str, expected: Option<DirIdentity>, scope: str) -> Option<DirIdentity> needs { std.sys.Fs }
+    fails { std.sys.IoError, Changed } {
+    let found = match entry(path)? {
+        .Missing => return .None,
+        .NotDirectory => fail Changed {},
+        .Directory(id) => id,
+    }
+    if std.sys.Fs.resolve(path)? != path || !under(scope, path) { fail Changed {} }
+    if expected is .Some(id) && id != found { fail Changed {} }
+    .Some(found)
+}
+
+/// `scope` empty means unrestricted.
+pub fn under(scope: str, path: str) -> bool {
+    scope.is_empty() || path == scope || std.path.is_under_in(std.path.host_flavor(), path, scope)
+}
+
+pub fn join(base: str, name: str) -> str { std.path.join_in(std.path.host_flavor(), base, name) }
+
+/// Linux bind mounts share their parent's device: the mount table names them.
+priv fn mount_points() -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let out: Vec<str> = []
+    if std.os.target() is .Linux {
+        let text = std.sys.Fs.read_text("/proc/self/mountinfo") catch {
+            std.Malformed { .. } => fail std.sys.IoError { kind: .Invalid, path: "/proc/self/mountinfo".clone() },
+            std.sys.IoError { kind, path } => fail std.sys.IoError { kind, path },
+        }
+        for line in text.lines() {
+            let fields = line.split(" ")
+            if fields.len() > 4 { out.push(unescape_mount(fields[4])) }
+        }
+    }
+    out
+}
+
+priv fn unescape_mount(field: str) -> str {
+    field.replace("\\040", " ").replace("\\011", "\t").replace("\\012", "\n").replace("\\134", "\\")
+}
+
+pub fn same_mount(parent: DirIdentity, child: DirIdentity, child_path: str) -> bool needs { std.sys.Fs }
+    fails { std.sys.IoError } {
+    parent.dev == child.dev && !mount_points()?.contains(child_path)
+}
+
+/// Read-only walk: no folder below `dir` may sit on another filesystem or mount.
+pub fn same_mount_tree(dir: str, root: DirIdentity) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    if std.os.target() is .Linux {
+        for point in mount_points()? {
+            if under(dir, point) { return false }
+        }
+    }
+    let pending: Vec<str> = [dir.clone()]
+    while (try pending.pop()).ok() is .Some(at) {
+        for item in std.sys.Fs.list(at)? {
+            if !(item.kind is .Dir) { continue }
+            let child = join(at, item.name)
+            if entry(child)? is .Directory(id) {
+                if id.dev != root.dev { return false }
+                pending.push(move child)
+            }
+        }
+    }
+    true
+}
+
+pub fn is_empty(dir: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.list(dir)?.is_empty()
+}
+
+/// Opens the directory `name` of `parent` without following a link, and reads its identity.
+priv fn open_child(parent: std.os.DirFd, name: str) -> (std.os.DirFd, DirIdentity) needs { std.os.Libc }
+    fails { std.os.Errno } {
+    let child: std.os.DirFd = parent.open_dir_at_nofollow(name)?
+    errdefer std.os.DirFd.close_quiet(move child)
+    let st = child.borrow().fstat()?
+    (child, identity(std.sys.stat_dev(st), std.sys.stat_ino(st)))
+}
+
+/// Deletes `root/name`. Contents go through the open handle of the verified folder, so a folder
+/// swapped in under the same name is never emptied; the name itself is only removed when empty.
+/// `contents` false: only an already empty folder goes (`std.sys.IoKind.NotEmpty` otherwise).
+pub fn remove_dir(root: str, name: str, expected: Option<DirIdentity>, scope: str, contents: bool)
+    needs { std.sys.Fs, std.os.Libc } fails { std.sys.IoError, Changed } {
+    let path = join(root, name)
+    let .Some(before) = verified(path, expected, scope)? else { return }
+    if std.sys.Fs.resolve(root)? != root { fail Changed {} }
+    let held = entry(root)?
+    let Entry.Directory(root_id) = held else { fail Changed {} }
+    if !same_mount(root_id, before, path)? { fail Changed {} }
+    if contents && !same_mount_tree(path, before)? { fail Changed {} }
+    remove_anchored(root, name, before, contents) catch {
+        std.os.Errno { code } => {
+            if !contents && (try is_empty(path)).ok() is .Some(false) {
+                fail std.sys.IoError { kind: .NotEmpty, path: path.clone() }
+            }
+            fail std.sys.io_of(code, path)
+        }
+        Changed {} => fail Changed {},
+    }
+}
+
+priv fn remove_anchored(root: str, name: str, expected: DirIdentity, contents: bool) needs { std.os.Libc }
+    fails { std.os.Errno, Changed } {
+    let dir: std.os.DirFd = std.os.DirFd.open_dir_nofollow(root)?
+    defer std.os.DirFd.close_quiet(move dir)
+    let (child, id) = open_child(dir, name)?
+    defer std.os.DirFd.close_quiet(move child)
+    if id != expected { fail Changed {} }
+    if contents { child.clear_tree()? }
+    dir.unlink_at(name, std.os.AT_REMOVEDIR)?
+}
+
+/// Creates the missing folders of `root` without following links below `scope`; unrestricted,
+/// the existing part of the parent may resolve the system's own links. Returns the resolved path.
+pub fn verified_root(root: str, scope: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, Changed } {
+    let flavor = std.path.host_flavor()
+    if !std.path.is_abs_in(flavor, root) || !under(scope, root) { fail Changed {} }
+    let base = scope.clone()
+    if scope.is_empty() {
+        let at = std.path.parent_in(flavor, root) catch { _ => fail Changed {} }
+        while entry(at)? is .Missing { at = std.path.parent_in(flavor, at) catch { _ => fail Changed {} } }
+        base = at
+    }
+    let rest: Vec<str> = []
+    let at = root.clone()
+    while at != base {
+        rest.push(std.path.file_name_in(flavor, at) catch { _ => fail Changed {} })
+        at = std.path.parent_in(flavor, at) catch { _ => fail Changed {} }
+    }
+    let resolved = if scope.is_empty() { std.sys.Fs.resolve(base)? } else { base }
+    let Entry.Directory(parent) = entry(resolved)? else { fail Changed {} }
+    while (try rest.pop()).ok() is .Some(name) {
+        let next = join(resolved, name)
+        if entry(next)? is .Missing {
+            std.sys.Fs.create_dir(next) catch {
+                std.sys.IoError { kind: .Exists, .. } => {}
+                e => fail e,
+            }
+        }
+        let Entry.Directory(id) = entry(next)? else { fail Changed {} }
+        if !same_mount(parent, id, next)? { fail Changed {} }
+        parent = id
+        resolved = next
+    }
+    if std.sys.Fs.resolve(resolved)? != resolved { fail Changed {} }
+    resolved
+}
+
+/// The registry and its sidecar are regular files: a link there is refused, not followed.
+pub fn read_regular(path: str) -> Option<str> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let st = std.sys.Fs.lstat(path) catch {
+        std.sys.IoError { kind: .NotFound, .. } => return .None,
+        e => fail e,
+    }
+    if !(st.kind is .File) { fail std.sys.IoError { kind: .Invalid, path: path.clone() } }
+    .Some(std.sys.Fs.read_text(path)?)
+}

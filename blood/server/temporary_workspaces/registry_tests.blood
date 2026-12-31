@@ -1,0 +1,123 @@
+namespace cn.server.temporary_workspaces
+
+priv fn opened(root: str, file: str, scope: str) -> Option<Registry> needs { std.sys.Fs } {
+    try { return .Some(Registry.open(root, file, scope)?) } catch { Failed { .. } => return .None }
+}
+
+priv fn folders_in(file: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    std.sys.Fs.read_text(file)?
+}
+
+test "reopening prunes what is gone or replaced, adopts the rest and refuses corrupt files" {
+    provide { std.sys.Host } {
+        let t = temp()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let base = std.sys.Fs.resolve(t.path())?
+        let root = join(base, "temporary-workspaces")
+        let file = join(base, "temporary-workspaces.json")
+        let identities = "$file.identities"
+        std.sys.Fs.create_dir(root)?
+        let kept = join(root, "kept")
+        let deleted = join(root, "deleted")
+        std.sys.Fs.create_dir(kept)?
+        std.sys.Fs.create_dir(deleted)?
+        // A registry written without the sidecar is adopted, and the sidecar written.
+        std.sys.write_text(file, entries_body([kept.clone(), deleted.clone()]))?
+        let .Some(reg) = opened(root, file, "") else {
+            assert false
+            return
+        }
+        assert reg.has(kept) && reg.has(deleted) && !reg.has(join(base, "elsewhere"))
+        let sidecar = std.sys.Fs.read_text(identities)?
+        assert sidecar.contains(quoted(kept)) && sidecar.contains(quoted(deleted))
+
+        std.sys.Fs.remove_tree(deleted)?
+        std.sys.write_text(file, entries_body([kept.clone(), deleted.clone(), join(base, "outside-root")]))?
+        let .Some(reg) = opened(root, file, "") else {
+            assert false
+            return
+        }
+        assert reg.has(kept) && !reg.has(deleted)
+        std.test.assert_eq("persisted", folders_in(file)?, entries_body([kept.clone()]))
+
+        // Another server rewrites only `folders` while `kept` is replaced by another directory.
+        let fresh = join(root, "fresh")
+        std.sys.Fs.create_dir(fresh)?
+        std.sys.write_text(file, entries_body([kept.clone(), fresh.clone()]))?
+        std.sys.Fs.rename(kept, join(base, "parked"))?
+        std.sys.Fs.create_dir(kept)?
+        let .Some(reg) = opened(root, file, "") else {
+            assert false
+            return
+        }
+        assert !reg.has(kept) && reg.has(fresh)
+        std.test.assert_eq("replaced", folders_in(file)?, entries_body([fresh.clone()]))
+
+        std.sys.write_text(identities, "{ invalid")?
+        assert opened(root, file, "").is_none()
+        std.sys.Fs.remove(identities)?
+        std.sys.write_text(file, "{ invalid json")?
+        assert opened(root, file, "").is_none()
+    }
+}
+
+priv fn added(mut reg: Registry, folder: str) -> bool needs { std.sys.Fs } {
+    let id = (try entry(folder)).ok() ?? .Missing
+    let .Directory(id) = id else { return false }
+    (try reg.add(folder, id)).is_ok()
+}
+
+priv fn dropped(mut reg: Registry, folder: str) -> bool needs { std.sys.Fs } { (try reg.delete(folder)).is_ok() }
+
+test "folders are listed in the order added and leave the registry on delete" {
+    provide { std.sys.Host } {
+        let t = temp()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let base = std.sys.Fs.resolve(t.path())?
+        let root = join(base, "temporary-workspaces")
+        let file = join(base, "temporary-workspaces.json")
+        let .Some(reg) = opened(root, file, base) else {
+            assert false
+            return
+        }
+        let second = join(root, "b")
+        let first = join(root, "a")
+        std.sys.Fs.create_dir(second)?
+        std.sys.Fs.create_dir(first)?
+        assert added(mut reg, second) && added(mut reg, first)
+        assert !added(mut reg, base)
+        std.test.assert_eq("file", folders_in(file)?, entries_body([second.clone(), first.clone()]))
+        assert reg.list() == [second.clone(), first.clone()]
+        assert dropped(mut reg, second)
+        assert reg.list() == [first.clone()] && reg.lookup(second).is_none()
+        assert !std.sys.Fs.read_text("$file.identities")?.contains(quoted(second))
+        assert entry(second)? is .Directory(_)
+    }
+}
+
+test "only a direct child of the root is a temporary folder" {
+    let root = if std.os.windows() { "c:\\data\\temporary" } else { "/data/temporary" }
+    let cases: Vec<(str, Option<str>)> = if std.os.windows() {
+        [
+            ("C:\\Data\\Temporary\\One\\", .Some("One")),
+            ("c:/data/temporary/one", .Some("one")),
+            ("C:\\data\\temporary", .None),
+            ("C:\\data\\temporary\\one\\two", .None),
+            ("C:\\data\\temporary\\..\\one", .None),
+            ("C:\\data\\temporary\\NUL", .None),
+            ("C:\\data\\temporary\\one:stream", .None),
+            ("\\\\host\\share\\one", .None),
+            ("temporary\\one", .None),
+        ]
+    } else {
+        [
+            ("/data/temporary/one/", .Some("one")),
+            ("/data/temporary", .None),
+            ("/data/temporary/one/two", .None),
+            ("/data/temporary/../one", .None),
+            ("temporary/one", .None),
+        ]
+    }
+    for (folder, want) in cases { assert direct_child(root, folder) == want }
+    assert within("/a/b", "/a/b/c") && within("/a/b", "/a/b") && !within("/a/b", "/a/bc")
+}
