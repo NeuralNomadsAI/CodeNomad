@@ -1,0 +1,173 @@
+/// Where a link of a conversation goes. Hrefs come from a model, so only web addresses and files
+/// inside the project lead anywhere.
+namespace cn.app.chat.media
+
+@derive(Eq, Show)
+pub enum Target {
+    Web { url: str }
+    /// `path` relative to the project, with `/` separators; `line` from a `:12` or `#L12` anchor.
+    File { path: str, line: Option<u64> }
+}
+
+const HREF_LIMIT: u64 = 32768
+const URL_LIMIT: u64 = 8192
+
+pub fn target(href: str, project: str) -> Option<Target> {
+    let href = "${href.trim()}"
+    if href.is_empty() || href.len() > HREF_LIMIT { return .None }
+    let lower = std.text.lower(href[..std.num.min(href.len(), 8)])
+    if lower.starts_with("http:") || lower.starts_with("https:") {
+        return if web(href) { .Some(.Web { url: href }) } else { .None }
+    }
+    let (path, line) = if lower.starts_with("file:") { file_url(href)? } else { written(href)? }
+    .Some(.File { path: inside(path, project)?, line })
+}
+
+/// What the link asks of the application. The Files panel takes its paths once it has landed.
+pub fn open(href: str, p: cn.app.Project) -> Option<cn.app.Act> {
+    if target(href, p.path)? is .Web { url } { .Some(.OpenUrl { url }) } else { .None }
+}
+
+fn hex(b: u8) -> Option<u8> {
+    if b >= '0' && b <= '9' { .Some(b - '0') }
+    else if b >= 'a' && b <= 'f' { .Some(b - 'a' + 10) }
+    else if b >= 'A' && b <= 'F' { .Some(b - 'A' + 10) }
+    else { .None }
+}
+
+/// `.None` when an escape is malformed, names a NUL, or the result is not text.
+fn unescape(s: str) -> Option<str> {
+    let out = std.bytes.Bytes.new()
+    let i: u64 = 0
+    while i < s.len() {
+        if s.byte(i) != '%' {
+            out.push_byte(s.byte(i))
+            i += 1
+            continue
+        }
+        if i + 2 >= s.len() { return .None }
+        let byte = hex(s.byte(i + 1))? * 16 + hex(s.byte(i + 2))?
+        if byte == 0 { return .None }
+        out.push_byte(byte)
+        i += 3
+    }
+    let text = out.to_str() ?? return .None
+    .Some(text)
+}
+
+fn web(url: str) -> bool {
+    if url.len() > URL_LIMIT { return false }
+    for c in url.chars() {
+        if c <= ' ' || c == '\x7f' || c == '\\' || c == '"' || c == '<' || c == '>' || c == '`' || c == '^' || c == '{' || c == '|' || c == '}' { return false }
+    }
+    if url.contains("%") && unescape(url) is .None { return false }
+    let .Ok(at) = try url.find("://") else { return false }
+    let rest: view str = url[at + 3..]
+    let end: u64 = 0
+    while end < rest.len() && rest.byte(end) != '/' && rest.byte(end) != '?' && rest.byte(end) != '#' { end += 1 }
+    let authority: view str = rest[..end]
+    !authority.is_empty() && !authority.contains("@") && !authority.starts_with(".") && !authority.contains("..")
+}
+
+fn drive(path: str) -> bool {
+    path.len() > 2 && path.byte(1) == ':' && (path.byte(2) == '/' || path.byte(2) == '\\') && ((path.byte(0) | 32) >= 'a' && (path.byte(0) | 32) <= 'z')
+}
+
+fn digits(s: str) -> Option<u64> {
+    if s.is_empty() { return .None }
+    let n = std.num.parse_u64(s) ?? return .None
+    .Some(n)
+}
+
+/// The `12` of `#L12`, `#L12-L20`, `:12` or `:12:4`, and the path without it.
+fn anchor(href: str) -> (str, Option<u64>) {
+    let at = href.find("#") ?? href.len()
+    if at < href.len() {
+        let mark: view str = href[at + 1..]
+        let line: Option<u64> = if mark.starts_with("L") {
+            let end: u64 = 1
+            while end < mark.len() && mark.byte(end) >= '0' && mark.byte(end) <= '9' { end += 1 }
+            digits("${mark[1..end]}")
+        } else { .None }
+        return ("${href[..at]}", line)
+    }
+    let path = "$href"
+    let line: Option<u64> = .None
+    for _ in 0..2 {
+        let .Ok(at) = try path.rfind(":") else { break }
+        let .Some(n) = digits("${path[at + 1..]}") else { break }
+        line = .Some(n)
+        path = "${path[..at]}"
+    }
+    (path, line)
+}
+
+/// A path written as such: absolute, or relative to the project.
+fn written(href: str) -> Option<(str, Option<u64>)> {
+    let (path, line) = anchor(href)
+    let decoded = unescape(path) ?? path.clone()
+    let path = slashes(decoded)
+    // Any other `name:` in front is a scheme, not a folder.
+    let colon = path.find(":") ?? path.len()
+    let scheme = colon < path.len() && !drive(path) && !path[..colon].contains("/")
+    if path.is_empty() || scheme { .None } else { .Some((path, line)) }
+}
+
+fn file_url(href: str) -> Option<(str, Option<u64>)> {
+    let rest: view str = href["file:".len()..]
+    let rest: view str = if rest.starts_with("//") {
+        let after: view str = rest[2..]
+        if std.text.eq_ignore_ascii_case(after[..std.num.min(after.len(), 9)], "localhost") { after["localhost".len()..] } else { after }
+    } else { rest }
+    if !(rest.starts_with("/") || drive("$rest")) || rest.starts_with("//") { return .None }
+    let head: view str = rest[..std.num.min(rest.find("?") ?? rest.len(), rest.find("#") ?? rest.len())]
+    let lower = std.text.lower(head)
+    if lower.contains("%2f") || lower.contains("%5c") { return .None }
+    let decoded = unescape("$head")?
+    let path = slashes(decoded)
+    let path = if path.starts_with("/") && drive("${path[1..]}") { "${path[1..]}" } else { path }
+    let line = anchor(href).1
+    .Some((path, line))
+}
+
+fn slashes(path: str) -> str {
+    let out = ""
+    let first = true
+    for part in std.text.split_views(path, "\\") {
+        if !first { out.push("/") }
+        out.push(part)
+        first = false
+    }
+    out
+}
+
+/// `path` relative to `project` when it stays lexically inside it.
+fn inside(path: str, project: str) -> Option<str> {
+    for c in path.chars() { if c < ' ' || c == '\x7f' { return .None } }
+    if path.starts_with("//") { return .None }
+    let root = slashes(project)
+    while root.ends_with("/") { root = "${root[..root.len() - 1]}" }
+    let windows = drive("$root/")
+    let full = if path.starts_with("/") || drive(path) { path.clone() } else { "$root/$path" }
+    let parts: Vec<str> = []
+    for part in std.text.split_views(full, "/") {
+        match part {
+            "" | "." => ()
+            ".." => if !parts.is_empty() { parts.truncate(parts.len() - 1) }
+            _ => parts.push("$part")
+        }
+    }
+    let base: Vec<str> = []
+    for part in std.text.split_views(root, "/") { if !part.is_empty() { base.push("$part") } }
+    if parts.len() <= base.len() || full.starts_with("/") != root.starts_with("/") { return .None }
+    for i in 0..base.len() {
+        let same = if windows { std.text.eq_ignore_ascii_case(parts[i], base[i]) } else { parts[i] == base[i] }
+        if !same { return .None }
+    }
+    let out = ""
+    for i in base.len()..parts.len() {
+        if !out.is_empty() { out.push("/") }
+        out.push(parts[i])
+    }
+    .Some(out)
+}

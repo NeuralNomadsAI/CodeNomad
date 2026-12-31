@@ -1,0 +1,43 @@
+namespace cn.app.chat.media
+
+test "a path leads to a file only inside the project" {
+    for (href, project, want) in [
+        ("./src/notes%20a.md#details", "/work/linked", "src/notes a.md")
+        ("src/100%.md", "/work/linked", "src/100%.md")
+        ("d:/Work/LINKED/Notes.md", "D:\\work\\linked", "Notes.md")
+        ("file:///work/linked/src/a", "/work/linked", "src/a")
+        ("file://localhost/work/linked/a.md?view=%2F#L10", "/work/linked", "a.md")
+        ("file:///D:/work/linked/docs/r%C3%A9.md", "D:\\work\\linked", "docs/ré.md")
+        ("/work/Linked/src/a", "/work/linked", "")
+        ("/work/linked-other/src/a", "/work/linked", "")
+        ("../root/src/a", "/work/linked", "")
+        ("%2e%2e/root/src/a", "/work/linked", "")
+        ("//server/share/a", "/work/linked", "")
+        ("%2F%2Fserver/share/a", "/work/linked", "")
+        ("javascript:alert(1)", "/work/linked", "")
+        ("javascript%3Aalert(1)", "/work/linked", "")
+        ("data:text/plain,x", "/work/linked", "")
+        ("foo%00bar", "/work/linked", "foo%00bar")
+        ("file:///etc/passwd", "/work/linked", "")
+        ("file:///work/linked/../outside.md", "/work/linked", "")
+        ("file://server/share/work/linked/a", "/work/linked", "")
+        ("file:///work/linked/src%2Fa", "/work/linked", "")
+        ("#current", "/work/linked", "")
+        ("/work/linked", "/work/linked", "")
+    ] {
+        let got = if target(href, project) is .Some(.File { path, .. }) { path.clone() } else { "" }
+        assert got == want
+    }
+}
+
+test "a line anchor names its line" {
+    assert target("a.rs:12:4", "/p") == .Some(.File { path: "a.rs", line: .Some(12) })
+    assert target("a.rs#L7-L9", "/p") == .Some(.File { path: "a.rs", line: .Some(7) })
+}
+
+test "only a plain web address opens outside" {
+    assert target(" https://example.org/a?b=1 ", "/p") == .Some(.Web { url: "https://example.org/a?b=1" })
+    for href in ["https://user@example.org/", "http://..example.org/", "https://exa mple.org/", "http://", "https://example.org/%zz"] {
+        assert target(href, "/p").is_none()
+    }
+}
