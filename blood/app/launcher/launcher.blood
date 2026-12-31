@@ -1,24 +1,331 @@
-/// Opening a project: recent folders, the folder browser, saved servers.
+/// Opening a project: the start screen with recent folders, the folder browser, cloning and, while no
+/// server answers, the connect card.
 namespace cn.app.launcher
 
-/// Whether there is anything to show. The frame offers the area once this is true.
-pub const READY: bool = false
+pub const READY: bool = true
 
-pub struct State {}
-
-pub enum Msg { Nothing }
-pub enum Job { Nothing }
-
-pub fn update(mut _s: State, _cx: cn.app.Cx, move msg: Msg, mut _fx: cn.app.Fx<Msg, Job>) {
-    match msg { .Nothing => () }
+pub struct State {
+    address: str = "http://127.0.0.1:9898"
+    password: str = ""
+    signing: bool = false
+    sign_in_error: str = ""
+    recents: Vec<Recent> = []
+    loading: bool = false
+    failed: bool = false
+    /// Tells the answer to the last load from an older one.
+    read: u64 = 0
+    /// When the recent folders were read, in milliseconds, for their age.
+    now: u64 = 0
+    query: str = ""
+    meta: Meta = Meta {}
+    /// The folder on its way to becoming a project.
+    opening: str = ""
+    error: str = ""
+    /// Creation claims made so far.
+    claims: u64 = 0
+    /// The folder of the open menu or rename dialog.
+    chosen: str = ""
+    renaming: str = ""
+    browser: Browser = Browser {}
+    clone: Clone = Clone {}
 }
 
-pub fn event(mut _s: State, _cx: cn.app.Cx, _e: cn.app.Event, mut _fx: cn.app.Fx<Msg, Job>) {}
+pub enum Msg {
+    Refresh
+    Loaded { read: u64, recents: Vec<Recent>, meta: Meta, last_clone_parent: str, now: u64 }
+    LoadFailed { read: u64 }
+    Recents { recents: Vec<Recent>, now: u64 }
+    Query { text: str }
+    Open { path: str, name: str }
+    OpenFirst
+    Opened { opened: Opened }
+    OpenFailed { error: cn.client.Error }
+    Browse
+    Browser { msg: BrowserMsg }
+    CloneOpen
+    Clone { msg: CloneMsg }
+    CloseDialog
+    Menu { path: str, at: ui.Id }
+    Rename
+    Name { text: str }
+    SaveName
+    Remove
+    CopyRelease
+    Address { text: str }
+    Password { text: str }
+    Connect
+    SignedIn { backend: cn.client.Backend, projects: Vec<cn.app.link.Found>, prefs: std.json.Value }
+    SignInFailed { why: str }
+}
 
-pub fn draw(_s: State, _cx: cn.app.Cx, mut _v: ui.View<Msg>) {}
+pub enum Job {
+    Load { read: u64 }
+    Open { path: str, name: str, claim: str }
+    Change { edit: Edit }
+    List { read: u64, path: Option<str> }
+    MakeFolder { read: u64, parent: str, name: str }
+    CloneRepository { url: str, destination: str, cleanup: bool, claim: str, open_error: str, fallback: str }
+    SaveCloneParent { parent: str }
+    SignIn { address: str, password: str }
+}
 
-pub fn popup(_s: State, _cx: cn.app.Cx, _name: str, mut _v: ui.View<Msg>) {}
+priv fn claim(mut s: State, cx: cn.app.Cx) -> str {
+    s.claims += 1
+    let client = if cx.backend is .Some(b) { b.client_id.clone() } else { "" }
+    "$client-${s.claims}"
+}
 
-pub fn work(move job: Job, _b: cn.client.Backend, _tell: |move Msg| -> ()) needs { cn.client.Api } {
-    match job { .Nothing => () }
+priv fn open(mut s: State, cx: cn.app.Cx, path: str, name: str, mut fx: cn.app.Fx<Msg, Job>) {
+    if !s.opening.is_empty() || cx.link != .Online || path.trim().is_empty() { return }
+    s.opening = path.clone()
+    s.error = ""
+    let claim = claim(mut s, cx)
+    fx.run(.Open { path: path.clone(), name: name.clone(), claim })
+}
+
+priv fn opened(mut s: State, o: Opened, mut fx: cn.app.Fx<Msg, Job>) {
+    s.opening = ""
+    s.query = ""
+    fx.act(.OpenProject { workspace: o.workspace.clone(), name: o.name.clone(), path: o.path.clone() })
+}
+
+pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg, Job>) {
+    match move msg {
+        .Refresh => {
+            s.read += 1
+            s.loading = true
+            s.failed = false
+            fx.run(.Load { read: s.read })
+        }
+        .Loaded { read, recents, meta, last_clone_parent, now } => if read == s.read {
+            s.recents = recents
+            s.meta = meta
+            s.clone.last_parent = last_clone_parent
+            s.now = now
+            s.loading = false
+        }
+        .LoadFailed { read } => if read == s.read {
+            s.loading = false
+            s.failed = true
+        }
+        .Recents { recents, now } => {
+            s.recents = recents
+            s.now = now
+        }
+        .Query { text } => s.query = text
+        .Open { path, name } => open(mut s, cx, path, name, mut fx)
+        .OpenFirst => {
+            let found = s.recents.find_index { r => matches(r, s.query) }
+            if found is .Some(i) && !s.query.trim().is_empty() {
+                let (path, name) = (s.recents[i].path.clone(), s.recents[i].name.clone())
+                open(mut s, cx, path, name, mut fx)
+            }
+        }
+        .Opened { opened: o } => opened(mut s, o, mut fx)
+        .OpenFailed { error } => {
+            s.opening = ""
+            s.error = open_failure(cx.theme, error)
+        }
+        .Browse => {
+            if cx.link != .Online { return }
+            s.browser = Browser { read: s.browser.read }
+            s.browser.list(.None, mut fx)
+            fx.popup("folders", .Dialog)
+        }
+        .Browser { msg: .Choose } => {
+            let .Some(path) = s.browser.target() else { return }
+            fx.act(.ClosePopup)
+            match s.browser.purpose {
+                .Open => open(mut s, cx, path, "", mut fx)
+                .CloneDestination => {
+                    s.clone.parent = path
+                    s.clone.typed = false
+                    s.clone.destination = s.clone.parent.clone()
+                    if !s.clone.url.trim().is_empty() { s.clone.suggest(s.recents) }
+                }
+            }
+        }
+        .Browser { msg } => s.browser.update(cx.theme, msg, mut fx)
+        .CloneOpen => {
+            if !s.clone.busy { s.clone = Clone { last_parent: s.clone.last_parent.clone() } }
+            fx.popup("clone", .Dialog)
+        }
+        .Clone { msg } => clone_update(mut s, cx, msg, mut fx)
+        .CloseDialog => fx.act(.ClosePopup)
+        .Menu { path, at } => {
+            s.chosen = path
+            fx.popup("menu", .At { id: at })
+        }
+        .Rename => {
+            let found = s.recents.find_index { r => r.path == s.chosen }
+            let .Some(i) = found else { return }
+            s.renaming = s.recents[i].title().to_owned()
+            fx.act(.ClosePopup)
+            fx.popup("rename", .Dialog)
+        }
+        .Name { text } => s.renaming = text
+        .SaveName => {
+            fx.act(.ClosePopup)
+            fx.run(.Change { edit: .Rename { path: s.chosen.clone(), name: s.renaming.trim().clone() } })
+        }
+        .Remove => {
+            fx.act(.ClosePopup)
+            fx.run(.Change { edit: .Remove { path: s.chosen.clone() } })
+        }
+        .CopyRelease => if s.meta.update is .Some(o) { fx.act(.CopyText { text: o.url.clone() }) }
+        .Address { text } => s.address = text
+        .Password { text } => s.password = text
+        .Connect => {
+            let address = s.address.trim().clone()
+            if address.is_empty() || s.signing { return }
+            s.sign_in_error = ""
+            if s.password.is_empty() {
+                fx.act(.Tell { msg: .Link { msg: .Connect { address } } })
+            } else {
+                s.signing = true
+                fx.run(.SignIn { address, password: s.password.clone() })
+            }
+        }
+        .SignedIn { backend, projects, prefs } => {
+            s.signing = false
+            s.password = ""
+            fx.act(.Tell { msg: .Link { msg: .Up { backend, projects, prefs } } })
+        }
+        .SignInFailed { why } => {
+            s.signing = false
+            s.sign_in_error = why
+        }
+    }
+}
+
+priv fn clone_update(mut s: State, cx: cn.app.Cx, move msg: CloneMsg, mut fx: cn.app.Fx<Msg, Job>) {
+    let t: view cn.theme.Theme = cx.theme
+    match move msg {
+        .Url { text } => {
+            s.clone.url = text
+            s.clone.suggest(s.recents)
+        }
+        .Destination { text } => {
+            s.clone.typed = !text.trim().is_empty()
+            s.clone.destination = text
+        }
+        .Cleanup => if !s.clone.busy { s.clone.cleanup = !s.clone.cleanup }
+        .Browse => {
+            if s.clone.busy { return }
+            let start = if !s.clone.destination.trim().is_empty() && s.clone.destination != s.clone.parent {
+                cn.client.workspaces_clone.parent_directory(s.clone.destination)
+            } else {
+                s.clone.offered_parent(s.recents)
+            }
+            s.browser = Browser { purpose: .CloneDestination, read: s.browser.read }
+            s.browser.list(if start.is_empty() { .None } else { .Some(start) }, mut fx)
+            fx.popup("folders", .Dialog)
+        }
+        .Submit => {
+            if s.clone.busy { return }
+            let url = s.clone.url.trim().clone()
+            if url.is_empty() || s.clone.destination.trim().is_empty() {
+                s.clone.error = t.tr("folderSelection.clone.dialog.errorRequired").to_owned()
+                return
+            }
+            s.clone.busy = true
+            s.clone.error = ""
+            let claim = claim(mut s, cx)
+            fx.run(.CloneRepository {
+                url, destination: s.clone.destination.clone(), cleanup: s.clone.cleanup, claim
+                open_error: t.tr("rune.open_error").to_owned(), fallback: t.tr("alertDialog.fallbackTitle.error").to_owned()
+            })
+        }
+        .Cloned { opened: o, parent } => {
+            s.clone = Clone { last_parent: parent.clone() }
+            fx.act(.ClosePopup)
+            // Only this computer's folder is worth suggesting again.
+            if cx.backend is .Some(b) && cn.client.loopback_origin(b.base) is .Some(_) { fx.run(.SaveCloneParent { parent }) }
+            opened(mut s, o, mut fx)
+        }
+        .Failed { why } => {
+            s.clone.busy = false
+            s.clone.error = why
+        }
+    }
+}
+
+pub fn event(mut s: State, _cx: cn.app.Cx, e: cn.app.Event, mut fx: cn.app.Fx<Msg, Job>) {
+    match e {
+        .Online => {
+            s.sign_in_error = ""
+            fx.send(.Refresh)
+        }
+        // A claim lives on the connection that made it: what was on its way is over.
+        .Offline => {
+            s.opening = ""
+            s.clone.busy = false
+        }
+        _ => ()
+    }
+}
+
+pub fn draw(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) { home(s, cx, mut v) }
+
+pub fn popup(s: State, cx: cn.app.Cx, name: str, mut v: ui.View<Msg>) {
+    match name {
+        "folders" => s.browser.draw(cx.theme, mut v)
+        "clone" => s.clone.draw(cx.theme, mut v)
+        "menu" => menu(s, cx, mut v)
+        "rename" => rename(s, cx, mut v)
+        _ => ()
+    }
+}
+
+priv fn now_ms() -> u64 needs { std.sys.Clock } { (std.sys.Clock.wall().ns / 1_000_000).to_u64() }
+
+priv fn load(b: cn.client.Backend, read: u64) -> Msg needs { cn.client.Api, std.sys.Clock } {
+    let recents = try read_recents(b)
+    let .Ok(recents) = move recents else { return .LoadFailed { read } }
+    let meta = try cn.client.ask_json(b, cn.client.get("api/meta"))
+    let state = try cn.client.ask_json(b, cn.client.get(cn.client.settings.Owner.State.read_url(b.base)))
+    .Loaded {
+        read, recents, now: now_ms()
+        meta: if meta is .Ok(m) { meta_of(m) } else { Meta {} }
+        last_clone_parent: if state is .Ok(d) { (cn.client.str_at(d, "lastCloneParent") ?? "").to_owned() } else { "" }
+    }
+}
+
+pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api, std.sys.Clock } {
+    match move job {
+        .Load { read } => tell(load(b, read))
+        .Open { path, name, claim } => {
+            let made = try create_workspace(b, path, name, claim)
+            match move made {
+                .Err(error) => tell(.OpenFailed { error })
+                .Ok(o) => {
+                    let saved = o.path.clone()
+                    tell(.Opened { opened: o })
+                    remember(b, .Open { path: saved, name }, tell)
+                }
+            }
+        }
+        .Change { edit } => remember(b, edit, tell)
+        .List { read, path } => tell(.Browser { msg: list_folders(b, read, path) })
+        .MakeFolder { read, parent, name } => tell(.Browser { msg: make_folder(b, read, parent, name) })
+        .CloneRepository { url, destination, cleanup, claim, open_error, fallback } => {
+            let done = clone_and_open(b, url, destination, cleanup, claim, open_error, fallback)
+            let saved = if done is .Cloned { opened, .. } { opened.path.clone() } else { "" }
+            tell(.Clone { msg: done })
+            if !saved.is_empty() { remember(b, .Open { path: saved, name: "" }, tell) }
+        }
+        .SaveCloneParent { parent } => {
+            let body = std.json.object()
+            body.push("lastCloneParent", .Str { value: parent.clone() })
+            let url = cn.client.settings.Owner.State.patch_url(b.base, false)
+            let _ = try cn.client.ask(b, cn.client.patch(url).json(body.finish().encode()))
+        }
+        .SignIn { address, password } => tell(sign_in(address, password))
+    }
+}
+
+/// History is a convenience: a list that could not be saved says nothing and stays as it was.
+priv fn remember(b: cn.client.Backend, edit: Edit, tell: |move Msg| -> ()) needs { cn.client.Api, std.sys.Clock } {
+    let saved = try change_recents(b, edit)
+    if saved is .Ok(recents) { tell(.Recents { recents: recents.clone(), now: now_ms() }) }
 }

@@ -1,0 +1,153 @@
+/// The start screen: where to browse, and what was opened recently.
+namespace cn.app.launcher
+
+const SHELL_MAX_W: f32 = 960.0
+
+pub fn home(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
+    let t: view cn.theme.Theme = cx.theme
+    let c = t.c
+    let compact = v.width() < cn.app.COMPACT_W
+    let pad: f32 = if compact { 12.0 } else { 24.0 }
+    let w = std.num.min<f32>(SHELL_MAX_W, v.width() - 2.0 * pad)
+    let h = std.num.clamp<f32>(v.vp().h - 260.0, 256.0, 560.0)
+    v.scroll("page", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(c.surface_canvas) }) }) { mut v =>
+        v.col("centred", ui.Box { align: .Center, pad: ui.Insets.xy(pad, 12.0) }) { mut v =>
+            v.col("shell", ui.Box { w: .Fixed(w), gap: 12.0, align: .Center }) { mut v =>
+                let title = v.style(ui.Style { font: ui.Font { size_pt: 28.0, face: ui.FACE_SEMIBOLD, explicit_face: true, line_height: 35.0 }, color: .Some(c.text_primary) })
+                v.text("title", t.tr("window.title.main"), title)
+                if cx.link != .Online {
+                    v.col("single", ui.Box { w: .Fixed(std.num.min<f32>(480.0, w)) }) { mut v => connect_card(s, cx, mut v) }
+                } else {
+                    if s.meta.has("workspace-clone") {
+                        v.row("actions", ui.Box { gap: 8.0 }) { mut v =>
+                            button(mut v, t, "clone", t.tr("folderSelection.clone.button"), false, s.opening.is_empty(), .CloneOpen)
+                            v.spacer("gap", .Fill, .Fixed(1.0))
+                        }
+                    }
+                    if compact {
+                        browse_card(s, cx, mut v, ui.Box {})
+                        recent_card(s, cx, mut v, ui.Box { h: .Fixed(h) })
+                    } else {
+                        let half = (w - 12.0) / 2.0
+                        v.row("columns", ui.Box { gap: 12.0 }) { mut v =>
+                            browse_card(s, cx, mut v, ui.Box { w: .Fixed(half), h: .Fixed(h) })
+                            recent_card(s, cx, mut v, ui.Box { w: .Fixed(half), h: .Fixed(h) })
+                        }
+                    }
+                }
+                if !s.opening.is_empty() { words(mut v, "opening", t, t.tr("rune.loading"), .Label, c.text_muted) }
+                if !s.error.is_empty() { words(mut v, "error", t, s.error, .Label, c.error) }
+                footer(s, cx, mut v)
+            }
+        }
+    }
+}
+
+priv fn footer(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
+    if cx.link != .Online { return }
+    let t: view cn.theme.Theme = cx.theme
+    let line = s.meta.line(t)
+    let muted = v.style(ui.Style { font: cn.theme.font(.Small), color: .Some(t.c.text_muted) })
+    if !line.is_empty() { v.text("version", line, muted) }
+    if s.meta.update is .Some(o) {
+        v.row("release", ui.Box { w: .Hug, gap: 8.0, align: .Center }) { mut v =>
+            v.text("offer", t.fill("releases.devUpdateAvailable.message", [("version", o.version.clone())]), muted)
+            quiet(mut v, t, "copy", t.tr("remoteControl.pairing.copy"), o.url, .CopyRelease)
+        }
+    }
+}
+priv fn computer(cx: cn.app.Cx) -> str {
+    let here = cx.backend is .Some(b) && cn.client.loopback_origin(b.base) is .Some(_)
+    cx.theme.tr(if here { "folderSelection.browseMenu.thisComputer" } else { "folderSelection.browseMenu.remoteComputer" }).to_owned()
+}
+
+priv fn browse_card(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>, box: ui.Box) {
+    let t: view cn.theme.Theme = cx.theme
+    let c = t.c
+    let count = t.count("newTab.items", 1)
+    card(mut v, t, "browse", t.tr("folderSelection.browseMenu.title"), count, box) { mut v =>
+        let row = v.style(ui.Style { pad: ui.Insets.xy(12.0, 0.0), bg: .Some(c.session_active) })
+        v.row("computer", ui.Box { h: .Fixed(t.target(cn.theme.SELECTOR_H)), align: .Center, gap: 8.0, style: row }) { mut v =>
+            v.on_click(.Browse)
+            v.describe_click_label(computer(cx))
+            words(mut v, "name", t, computer(cx), .Label, c.text_primary)
+            quiet(mut v, t, "folders", t.tr("hotkeys.action.browse-folder"), t.tr("hotkeys.action.browse-folder"), .Browse)
+        }
+        divider(mut v, t, "end")
+    }
+}
+
+priv fn recent_card(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>, box: ui.Box) {
+    let t: view cn.theme.Theme = cx.theme
+    let c = t.c
+    let shown = s.recents.filter { r => matches(r, s.query) }
+    card(mut v, t, "recent", t.tr("newInstanceLauncher.recentTitle"), t.count("newTab.items", shown.len()), box) { mut v =>
+        if !s.recents.is_empty() {
+            v.col("search", ui.Box { pad: ui.Insets.xy(12.0, 6.0), gap: 2.0 }) { mut v =>
+                input(mut v, t, "field", "", t.tr("newInstanceLauncher.searchPlaceholder"), s.query, false, .OpenFirst) { move text => .Query { text } }
+                v.on_key(.Escape, ui.Mods {}, .Query { text: "" })
+            }
+        }
+        v.scroll("rows", ui.Box { h: .Fill }) { mut v =>
+            let note = v.style(ui.Style { font: cn.theme.font(.Label), color: .Some(c.text_muted), pad: ui.Insets.all(12.0) })
+            if s.failed {
+                v.text("failed", t.tr("integrations.line.failed"), note)
+                quiet(mut v, t, "retry", t.tr("sessionList.loadError.retry"), t.tr("sessionList.loadError.retry"), .Refresh)
+            } else if s.recents.is_empty() {
+                v.text("empty", t.tr(if s.loading { "rune.loading" } else { "newInstanceLauncher.empty" }), note)
+                if !s.loading { button(mut v, t, "browse", t.tr("hotkeys.action.browse-folder"), false, true, .Browse) }
+            } else if shown.is_empty() {
+                v.text("none", t.tr("newInstanceLauncher.noMatch"), note)
+            }
+            for r in shown { recent_row(s, cx, r, mut v) }
+        }
+    }
+}
+
+priv fn recent_row(s: State, cx: cn.app.Cx, r: Recent, mut v: ui.View<Msg>) {
+    let t: view cn.theme.Theme = cx.theme
+    let c = t.c
+    let row = v.style(ui.Style { pad: ui.Insets.xy(12.0, 6.0), hover_bg: .Some(c.surface_hover) })
+    let name = v.style(ui.Style { font: cn.theme.font(.Button), color: .Some(c.text_primary) })
+    let muted = v.style(ui.Style { font: cn.theme.font(.Small), color: .Some(c.text_muted) })
+    let sub = display_path(r.path)
+    let when = if r.at == 0 { "" } else { ago(t, r.at, s.now) }
+    v.col(r.path, ui.Box {}) { mut v =>
+        v.row("line", ui.Box { align: .Center, gap: 8.0, style: row }) { mut v =>
+            v.on_click(.Open { path: r.path.clone(), name: r.name.clone() })
+            v.describe_click_label("${r.title()} · $sub")
+            v.col("details", ui.Box { gap: 2.0 }) { mut v =>
+                v.text_box("name", r.title(), .Fill, .Hug, name)
+                v.row("meta", ui.Box { gap: 8.0 }) { mut v =>
+                    v.text_box("path", sub, .Fill, .Hug, muted)
+                    if !when.is_empty() { v.text("when", when, muted) }
+                }
+            }
+            let more = v.scope_id().child("more")
+            quiet(mut v, t, "more", "⋯", t.tr("folderSelection.recent.actions"), .Menu { path: r.path.clone(), at: more })
+        }
+        divider(mut v, t, "under")
+    }
+}
+
+pub fn menu(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
+    let t: view cn.theme.Theme = cx.theme
+    let item = ui.Style { font: cn.theme.font(.Label), color: .Some(t.c.text_primary), pad: ui.Insets.xy(12.0, 0.0), hover_bg: .Some(t.c.menu_item_hover) }
+    let h: ui.Sizing = .Fixed(t.target(cn.theme.CONTROL_H))
+    v.col("menu", ui.Box { w: .Fixed(180.0) }) { mut v =>
+        cn.app.press(mut v, "rename", t.tr("folderSelection.recent.rename"), .Fill, h, item, .Rename)
+        cn.app.press(mut v, "remove", t.tr("folderSelection.recent.remove"), .Fill, h, item, .Remove)
+    }
+}
+
+pub fn rename(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
+    let t: view cn.theme.Theme = cx.theme
+    v.col("rename", ui.Box { w: .Fixed(std.num.min<f32>(360.0, v.width() - 48.0)), gap: 8.0, pad: ui.Insets.all(12.0) }) { mut v =>
+        input(mut v, t, "field", t.tr("folderSelection.recent.rename"), "", s.renaming, false, .SaveName) { move text => .Name { text } }
+        v.row("actions", ui.Box { gap: 8.0, justify: .End }) { mut v =>
+            v.spacer("gap", .Fill, .Fixed(1.0))
+            button(mut v, t, "cancel", t.tr("folderSelection.servers.dialog.cancel"), false, true, .CloseDialog)
+            button(mut v, t, "save", t.tr("folderSelection.servers.dialog.save"), true, true, .SaveName)
+        }
+    }
+}

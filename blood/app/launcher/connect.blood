@@ -1,0 +1,40 @@
+/// The card that shows while no server answers. `link` opens an open server; a password is signed in here,
+/// because the sign-in cookie belongs to the connection it was made on.
+namespace cn.app.launcher
+
+pub fn sign_in(address: str, password: str) -> Msg needs { cn.client.Api } {
+    try {
+        let b = cn.client.Api.open(address)?
+        let body = std.json.object()
+        body.push("username", .Str { value: "codenomad" })
+        body.push("password", .Str { value: password.clone() })
+        let _ = cn.client.ask(b, cn.client.post("api/auth/login").json(body.finish().encode()))?
+        let list = cn.client.ask_json(b, cn.client.get("api/workspaces"))?
+        let projects: Vec<cn.app.link.Found> = []
+        for i in 0..(if list.is_array() { list.len() } else { 0 }) {
+            let .Some(w) = list.at_view(i) else { continue }
+            let .Some(id) = cn.client.str_at(w, "id") else { continue }
+            let .Some(path) = cn.client.str_at(w, "location.directory") else { continue }
+            let name = cn.client.str_at(w, "name") ?? cn.app.link.tail(path)
+            projects.push(cn.app.link.Found { workspace: id.to_owned(), name: name.to_owned(), path: path.to_owned() })
+        }
+        let prefs = cn.client.ask_json(b, cn.client.get("api/storage/config/ui"))?
+        .SignedIn { backend: b, projects, prefs: cn.client.value.copy_of(prefs, "settings") }
+    } catch { e => .SignInFailed { why: e.message() ?? "$e" } }
+}
+
+pub fn connect_card(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
+    let t: view cn.theme.Theme = cx.theme
+    card(mut v, t, "connect", t.tr("folderSelection.servers.dialog.title"), "", ui.Box {}) { mut v =>
+        v.col("form", ui.Box { gap: 8.0, pad: ui.Insets.all(12.0) }) { mut v =>
+            input(mut v, t, "address", t.tr("folderSelection.browseMenu.addField"), t.tr("folderSelection.servers.dialog.urlPlaceholder"), s.address, false, .Connect) { move text => .Address { text } }
+            input(mut v, t, "password", t.tr("authRecovery.password"), "", s.password, true, .Connect) { move text => .Password { text } }
+            if cx.link is .Failed { why } { words(mut v, "why", t, why, .Small, t.c.error) }
+            if !s.sign_in_error.is_empty() { words(mut v, "refused", t, s.sign_in_error, .Small, t.c.error) }
+            v.row("actions", ui.Box { gap: 8.0 }) { mut v =>
+                button(mut v, t, "submit", t.tr("folderSelection.servers.dialog.connect"), true, !s.signing && !s.address.trim().is_empty(), .Connect)
+                if s.signing || cx.link == .Connecting { words(mut v, "busy", t, t.tr("instanceShell.connection.connecting"), .Small, t.c.text_muted) }
+            }
+        }
+    }
+}

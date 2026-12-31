@@ -1,0 +1,226 @@
+/// The folder browser: the server's folders, to open one or to choose where a clone goes. The server may
+/// run another system, so its own listing is browsed rather than this computer's picker.
+namespace cn.app.launcher
+
+@derive(Copy, Eq)
+pub enum Purpose { Open, CloneDestination }
+
+pub struct Browser {
+    pub purpose: Purpose = .Open
+    /// Tells the answer to the last request from an older one.
+    pub read: u64 = 0
+    /// The path field.
+    pub typed: str = ""
+    /// The listed folder, absolute. Empty on a list of drives.
+    pub current: str = ""
+    /// The same folder as the server names it, to create in.
+    pub server: str = ""
+    pub parent: Option<str> = .None
+    pub home: Option<str> = .None
+    pub folders: Vec<cn.client.folders.Folder> = []
+    pub loading: bool = false
+    pub failed: bool = false
+    asked: Option<str> = .None
+    /// The new folder's name, while its panel is open.
+    pub naming: Option<str> = .None
+    pub creating: bool = false
+    pub refused: str = ""
+}
+
+pub struct Listing {
+    pub current: str
+    pub absolute: str
+    pub parent: Option<str>
+    pub home: Option<str>
+    pub folders: Vec<cn.client.folders.Folder>
+}
+
+pub enum BrowserMsg {
+    Listed { read: u64, listing: Listing }
+    ListFailed { read: u64 }
+    Typed { text: str }
+    Go
+    Visit { path: str }
+    Retry
+    New
+    Name { text: str }
+    CancelName
+    Create
+    Created { read: u64, path: str }
+    Refused { read: u64, why: str }
+    Choose
+}
+
+pub fn Browser.list(mut b: Browser, path: Option<str>, mut fx: cn.app.Fx<Msg, Job>) {
+    b.read += 1
+    b.loading = true
+    b.failed = false
+    b.naming = .None
+    b.creating = false
+    b.asked = path.clone()
+    fx.run(.List { read: b.read, path: path.clone() })
+}
+
+/// What `Open` acts on: the typed path, else the listed folder.
+pub fn Browser.target(b: Browser) -> Option<str> {
+    if !b.typed.trim().is_empty() { return .Some(b.typed.clone()) }
+    if b.current.is_empty() { .None } else { .Some(b.current.clone()) }
+}
+
+fn valid_name(name: str) -> bool {
+    !name.is_empty() && name != "." && name != ".." && !name.starts_with("~") && !name.contains("/") && !name.contains("\\")
+}
+
+/// Everything but `Choose`, which the launcher answers.
+pub fn Browser.update(mut b: Browser, t: cn.theme.Theme, move msg: BrowserMsg, mut fx: cn.app.Fx<Msg, Job>) {
+    match move msg {
+        .Listed { read, listing } => if read == b.read {
+            // What was typed while the folder was on its way stays.
+            if b.typed == (b.asked ?? "") || b.typed == b.current { b.typed = listing.absolute.clone() }
+            b.current = listing.absolute.clone()
+            b.server = if listing.absolute.is_empty() { "" } else { listing.current.clone() }
+            b.parent = listing.parent.clone()
+            b.home = listing.home.clone()
+            b.folders = listing.folders.clone()
+            b.folders.sort_by { (x: cn.client.folders.Folder, y: cn.client.folders.Folder) -> Ordering =>
+                std.text.lower(x.name).cmp(std.text.lower(y.name)).then(x.name.cmp(y.name)) }
+            b.loading = false
+        }
+        .ListFailed { read } => if read == b.read {
+            b.loading = false
+            b.failed = true
+        }
+        .Typed { text } => b.typed = text
+        .Go => b.list(if b.typed.trim().is_empty() { .None } else { .Some(b.typed.clone()) }, mut fx)
+        .Visit { path } => {
+            b.typed = b.current.clone()
+            b.list(.Some(path), mut fx)
+        }
+        .Retry => b.list(b.asked.clone(), mut fx)
+        .New => if !b.loading && !b.current.is_empty() {
+            b.naming = .Some("")
+            b.refused = ""
+        }
+        .Name { text } => {
+            if b.naming is .Some(_) { b.naming = .Some(text) }
+            b.refused = ""
+        }
+        .CancelName => if !b.creating { b.naming = .None }
+        .Create => {
+            let .Some(typed) = b.naming.clone() else { return }
+            if b.creating { return }
+            let name = typed.trim().clone()
+            if !valid_name(name) {
+                b.refused = "${t.tr("directoryBrowser.createFolder.invalidNameMessage")} ${t.tr("directoryBrowser.createFolder.invalidNameDetail")}"
+                return
+            }
+            b.creating = true
+            b.refused = ""
+            let parent = if b.server.is_empty() { b.current.clone() } else { b.server.clone() }
+            fx.run(.MakeFolder { read: b.read, parent, name })
+        }
+        .Created { read, path } => if read == b.read && b.creating {
+            b.typed = b.current.clone()
+            b.list(.Some(path), mut fx)
+        }
+        .Refused { read, why } => if read == b.read && b.creating {
+            b.creating = false
+            b.refused = if why.trim().is_empty() { t.tr("directoryBrowser.createFolder.errorFallback").to_owned() } else { why }
+        }
+        .Choose => ()
+    }
+}
+
+pub fn list_folders(b: cn.client.Backend, read: u64, path: Option<str>) -> BrowserMsg needs { cn.client.Api } {
+    try {
+        let l = cn.client.folders.list(b, path)?
+        .Listed { read, listing: Listing {
+            current: l.current.clone(), absolute: l.absolute.clone() ?? "", parent: l.parent.clone(), home: l.home.clone(), folders: l.folders.clone()
+        } }
+    } catch { _ => .ListFailed { read } }
+}
+
+pub fn make_folder(b: cn.client.Backend, read: u64, parent: str, name: str) -> BrowserMsg needs { cn.client.Api } {
+    try {
+        let made = cn.client.folders.create(b, .Some(parent.clone()), name)?
+        .Created { read, path: made.path.clone() }
+    } catch {
+        cn.client.Error.Invalid { why } => .Refused { read, why: why.clone() },
+        _ => .Refused { read, why: "" },
+    }
+}
+
+pub fn Browser.draw(b: Browser, t: cn.theme.Theme, mut v: ui.View<Msg>) {
+    let c = t.c
+    let w = std.num.min<f32>(600.0, v.width() - 48.0)
+    let busy = b.loading || b.creating
+    v.col("folders", ui.Box { w: .Fixed(w), gap: 8.0, pad: ui.Insets.all(12.0) }) { mut v =>
+        words(mut v, "title", t, t.tr("directoryBrowser.goTo"), .Heading, c.text_primary)
+        v.row("address", ui.Box { gap: 8.0, align: .End }) { mut v =>
+            v.col("path", ui.Box { gap: 4.0 }) { mut v =>
+                input(mut v, t, "field", t.tr("directoryBrowser.currentFolder.inputAriaLabel"), t.tr("directoryBrowser.currentFolder.inputPlaceholder"), b.typed, false, .Browser { msg: .Go }) { move text => .Browser { msg: .Typed { text } } }
+            }
+            button(mut v, t, "go", t.tr("directoryBrowser.goToTypedPath"), false, !busy && !b.typed.trim().is_empty(), .Browser { msg: .Go })
+        }
+        v.row("tools", ui.Box { gap: 8.0 }) { mut v =>
+            let parent = b.parent.clone() ?? ""
+            button(mut v, t, "parent", t.tr("directoryBrowser.goToParent"), false, !busy && b.parent is .Some(_), .Browser { msg: .Visit { path: parent } })
+            if b.home is .Some(home) {
+                button(mut v, t, "home", t.tr("directoryBrowser.goToHome"), false, !busy && home != b.current, .Browser { msg: .Visit { path: home.clone() } })
+            }
+            v.spacer("gap", .Fill, .Fixed(1.0))
+            button(mut v, t, "new", t.tr(if b.creating { "directoryBrowser.creating" } else { "directoryBrowser.newFolder" }), false,
+                !busy && !b.current.is_empty() && b.naming is .None, .Browser { msg: .New })
+        }
+        if b.naming is .Some(name) {
+            v.col("naming", ui.Box { gap: 6.0, pad: ui.Insets.all(8.0), style: v.style(ui.Style { border: .Some(c.border_base), border_w: 1.0 }) }) { mut v =>
+                v.key(.Escape, ui.Mods {}, .Browser { msg: .CancelName })
+                input(mut v, t, "name", t.tr("directoryBrowser.createFolder.inputLabel"), t.tr("directoryBrowser.createFolder.inputPlaceholder"), name, false, .Browser { msg: .Create }) { move text => .Browser { msg: .Name { text } } }
+                if !b.refused.is_empty() { words(mut v, "refused", t, b.refused, .Small, c.error) }
+                v.row("actions", ui.Box { gap: 8.0, justify: .End }) { mut v =>
+                    button(mut v, t, "cancel", t.tr("directoryBrowser.createFolder.cancelLabel"), false, !b.creating, .Browser { msg: .CancelName })
+                    button(mut v, t, "create", t.tr(if b.creating { "directoryBrowser.creating" } else { "directoryBrowser.createFolder.confirmLabel" }), true,
+                        !b.creating && !name.trim().is_empty(), .Browser { msg: .Create })
+                }
+            }
+        }
+        let list = v.style(ui.Style { border: .Some(c.border_base), border_w: 1.0, clip_children: true })
+        let h = std.num.clamp<f32>(v.vp().h - 340.0, 120.0, 360.0)
+        v.scroll("list", ui.Box { h: .Fixed(h), style: list }) { mut v =>
+            let note = v.style(ui.Style { font: cn.theme.font(.Label), color: .Some(c.text_muted), pad: ui.Insets.all(12.0) })
+            if b.failed {
+                v.text("failed", t.tr("directoryBrowser.load.errorFallback"), note)
+                button(mut v, t, "retry", t.tr("sessionList.loadError.retry"), false, !b.loading, .Browser { msg: .Retry })
+            } else if b.loading && b.folders.is_empty() && b.parent is .None {
+                v.text("loading", t.tr("directoryBrowser.loadingFolders"), note)
+            } else {
+                if b.parent is .Some(parent) {
+                    folder_row(mut v, t, "up", "..", t.tr("directoryBrowser.upOneLevel"), .Browser { msg: .Visit { path: parent.clone() } })
+                }
+                if b.folders.is_empty() { v.text("none", t.tr("directoryBrowser.noFolders"), note) }
+                for i in 0..b.folders.len() {
+                    let f: view cn.client.folders.Folder = b.folders[i]
+                    folder_row(mut v, t, f.path, f.name, "", .Browser { msg: .Visit { path: f.path.clone() } })
+                }
+            }
+        }
+        v.row("actions", ui.Box { gap: 8.0, justify: .End }) { mut v =>
+            v.spacer("gap", .Fill, .Fixed(1.0))
+            button(mut v, t, "close", t.tr("directoryBrowser.close"), false, true, .CloseDialog)
+            button(mut v, t, "choose", t.tr("directoryBrowser.openCurrent"), true, !busy && b.target() is .Some(_), .Browser { msg: .Choose })
+        }
+    }
+}
+
+priv fn folder_row(mut v: ui.View<Msg>, t: cn.theme.Theme, key: str, name: str, hint: str, move msg: Msg) {
+    let c = t.c
+    let row = v.style(ui.Style { pad: ui.Insets.xy(12.0, 0.0), hover_bg: .Some(c.surface_hover) })
+    let ink = v.style(ui.Style { font: cn.theme.font(.Label), color: .Some(c.text_primary) })
+    let muted = v.style(ui.Style { font: cn.theme.font(.Small), color: .Some(c.text_muted) })
+    v.row(key, ui.Box { h: .Fixed(t.target(cn.theme.CONTROL_H)), align: .Center, gap: 8.0, style: row }) { mut v =>
+        v.on_click(move msg)
+        v.describe_click_label(name)
+        v.text_box("name", name, .Fill, .Hug, ink)
+        if !hint.is_empty() { v.text("hint", hint, muted) }
+    }
+}

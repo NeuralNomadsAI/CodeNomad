@@ -1,0 +1,51 @@
+/// What `GET /api/meta` says that the start screen uses: capabilities, versions and a release offer.
+namespace cn.app.launcher
+
+pub struct Meta {
+    pub app: str = ""
+    pub ui: str = ""
+    pub ui_source: str = ""
+    pub capabilities: Vec<str> = []
+    pub update: Option<Offer> = .None
+}
+
+pub struct Offer { pub version: str, pub url: str }
+
+/// Only this application's own releases are offered: `runeUpdate`, else an `update` marked as one.
+pub fn meta_of(v: std.json.Value) -> Meta {
+    let caps: Vec<str> = []
+    for i in 0..cn.client.len_at(v, "capabilities") {
+        let .Some(list) = v.get_view("capabilities") else { break }
+        if list.at_view(i) is .Some(x) && x.as_str_view() is .Some(s) { caps.push(s.to_owned()) }
+    }
+    Meta {
+        app: (cn.client.str_at(v, "serverVersion") ?? "").to_owned()
+        ui: (cn.client.str_at(v, "ui.version") ?? "").to_owned()
+        ui_source: (cn.client.str_at(v, "ui.source") ?? "").to_owned()
+        capabilities: caps
+        update: if offer_of(v, "runeUpdate", false) is .Some(o) { .Some(o) } else { offer_of(v, "update", true) }
+    }
+}
+
+priv fn offer_of(v: std.json.Value, key: str, marked: bool) -> Option<Offer> {
+    let .Some(o) = v.get_view(key) else { return .None }
+    let .Some(version) = cn.client.str_at(o, "version") else { return .None }
+    let .Some(url) = cn.client.str_at(o, "url") else { return .None }
+    if marked && !(cn.client.bool_at(o, "rune") ?? false) && !(cn.client.str_at(o, "tag") is .Some(tag) && tag.starts_with("rune-")) { return .None }
+    .Some(Offer { version: version.to_owned(), url: url.to_owned() })
+}
+
+pub fn Meta.has(m: Meta, capability: str) -> bool { m.capabilities.any { c => c == capability } }
+
+/// `App <v> · UI <v> (<source>)`.
+pub fn Meta.line(m: Meta, t: cn.theme.Theme) -> str {
+    let parts: Vec<str> = []
+    if !m.app.is_empty() { parts.push(t.fill("versionPill.appWithVersion", [("version", m.app.clone())])) }
+    let source = if std.text.eq_ignore_ascii_case(m.ui_source, "missing") { "" } else { m.ui_source[..] }
+    if !m.ui.is_empty() || !source.is_empty() {
+        let ui = if m.ui.is_empty() { t.tr("versionPill.ui").to_owned() } else { t.fill("versionPill.uiWithVersion", [("version", m.ui.clone())]) }
+        if !source.is_empty() { ui.push(t.fill("versionPill.source", [("source", source.clone())])) }
+        parts.push(ui)
+    }
+    std.text.join(parts, " · ")
+}

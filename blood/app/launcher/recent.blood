@@ -1,0 +1,119 @@
+/// Recent projects: `recentFolders` of the server's `ui` state.
+namespace cn.app.launcher
+
+/// The list the server keeps; the search field finds older ones.
+pub const MAX_RECENTS: u64 = 200
+
+pub struct Recent { pub path: str, pub name: str = "", pub at: u64 = 0 }
+
+pub fn Recent.title(r: Recent) -> view str { if r.name.is_empty() { cn.app.link.tail(r.path) } else { r.name[..] } }
+
+/// The home folder of macOS, Linux and Windows written `~`.
+pub fn display_path(path: str) -> str {
+    let drive = path.len() >= 9 && path.byte(1) == ':'
+    let from: u64 = if drive { 2 } else { 0 }
+    let rest: view str = path[from..]
+    if !(rest.starts_with("/Users/") || rest.starts_with("\\Users\\") || (!drive && rest.starts_with("/home/"))) { return path.clone() }
+    let user: u64 = if rest.starts_with("/home/") { 6 } else { 7 }
+    let end = user
+    while end < rest.len() && rest.byte(end) != '/' && rest.byte(end) != '\\' { end += 1 }
+    if end == user { return path.clone() }
+    "~${rest[end..]}"
+}
+
+/// How long ago `at` was, both in milliseconds.
+pub fn ago(t: cn.theme.Theme, at: u64, now: u64) -> str {
+    let minutes = (if now > at { now - at } else { 0 }) / 60_000
+    if minutes >= 1440 { return t.fill("time.relative.daysAgoShort", [("count", "${minutes / 1440}")]) }
+    if minutes >= 60 { return t.fill("time.relative.hoursAgoShort", [("count", "${minutes / 60}")]) }
+    if minutes > 0 { return t.fill("time.relative.minutesAgoShort", [("count", "$minutes")]) }
+    t.tr("time.relative.justNow").to_owned()
+}
+
+/// Whether the name or the path holds the query, whatever the case.
+pub fn matches(r: Recent, query: str) -> bool {
+    let q = std.text.lower(query.trim())
+    q.is_empty() || std.text.lower(r.title()).contains(q) || std.text.lower(r.path).contains(q) || std.text.lower(display_path(r.path)).contains(q)
+}
+
+/// Two spellings of one folder on the server's system.
+pub fn same_folder(a: str, b: str) -> bool { a == b || cn.client.apis.same_path(a, b) }
+
+priv fn path_of(row: std.json.Value) -> view str { cn.client.str_at(row, "path") ?? "" }
+priv fn time_of(row: std.json.Value) -> u64 { cn.client.u64_at(row, "lastAccessed") ?? 0 }
+
+pub fn recents_of(rows: [std.json.Value]) -> Vec<Recent> {
+    let out: Vec<Recent> = []
+    for row in rows {
+        let path = path_of(row)
+        if path.trim().is_empty() { continue }
+        out.push(Recent { path: path.to_owned(), name: (cn.client.str_at(row, "projectName") ?? "").trim().clone(), at: time_of(row) })
+    }
+    out
+}
+
+/// Moves a folder to the front, keeping its saved name unless `name` is given. The least recently
+/// opened leave past `MAX_RECENTS`.
+pub fn upsert(mut rows: Vec<std.json.Value>, path: str, now: u64, name: str) {
+    let at = rows.find_index { r => same_folder(path_of(r), path) }
+    let row = if at is .Some(i) { rows.remove(i) ?? std.json.Value.Null } else { std.json.Value.Null }
+    if !row.is_object() { row = cn.client.value.object() }
+    cn.client.value.set(mut row, "path", cn.client.value.string(path))
+    cn.client.value.set(mut row, "lastAccessed", cn.client.value.number(now))
+    if !name.is_empty() { cn.client.value.set(mut row, "projectName", cn.client.value.string(name)) }
+    let older = std.mem.replace(mut rows, [row])
+    rows.append_move(move older)
+    if rows.len() > MAX_RECENTS {
+        rows.sort_by { (a: std.json.Value, b: std.json.Value) -> Ordering => time_of(b).cmp(time_of(a)) }
+        rows.truncate(MAX_RECENTS)
+    }
+}
+
+pub fn remove_folder(mut rows: Vec<std.json.Value>, path: str) { rows.retain { r => !same_folder(path_of(r), path) } }
+
+/// An empty name gives the folder's own back.
+pub fn set_name(mut rows: Vec<std.json.Value>, path: str, name: str) {
+    for row in mut rows {
+        if !same_folder(path_of(row), path) { continue }
+        if name.is_empty() { let _ = cn.client.value.take(mut row, "projectName") } else { cn.client.value.set(mut row, "projectName", cn.client.value.string(name)) }
+    }
+}
+
+/// What a change does to the list.
+pub enum Edit {
+    Open { path: str, name: str }
+    Rename { path: str, name: str }
+    Remove { path: str }
+}
+
+pub fn read_recents(b: cn.client.Backend) -> Vec<Recent> needs { cn.client.Api } fails { cn.client.Error } {
+    let doc = cn.client.ask_json(b, state_read(b))?
+    let .Some(rows) = cn.client.settings.recent_folders(doc) else { fail cn.client.invalid("invalid recent folders") }
+    recents_of(rows)
+}
+
+priv fn state_read(b: cn.client.Backend) -> cn.client.Request {
+    cn.client.get(cn.client.settings.Owner.State.read_url(b.base)).max(cn.client.settings.Owner.State.document_limit())
+}
+
+/// Saves a change under the list's revision, again on a fresh read when another device wrote first.
+pub fn change_recents(b: cn.client.Backend, edit: Edit) -> Vec<Recent> needs { cn.client.Api, std.sys.Clock } fails { cn.client.Error } {
+    let revision_header = cn.client.settings.RECENT_FOLDERS_REVISION
+    for _ in 0..3 {
+        let read = cn.client.ask(b, state_read(b))?
+        let .Some(rows) = cn.client.settings.recent_folders(read.json()?) else { fail cn.client.invalid("invalid recent folders") }
+        match edit {
+            .Open { path, name } => upsert(mut rows, path, (std.sys.Clock.wall().ns / 1_000_000).to_u64(), name)
+            .Rename { path, name } => set_name(mut rows, path, name)
+            .Remove { path } => remove_folder(mut rows, path)
+        }
+        let url = cn.client.settings.Owner.State.patch_url(b.base, false)
+        let request = cn.client.patch(url).json(cn.client.settings.recent_folders_patch(rows).encode()).max(cn.client.settings.Owner.State.document_limit())
+        if read.headers.get(revision_header) is .Some(revision) { request = request.header(revision_header, revision) }
+        let reply = cn.client.Api.send(b, request)?
+        if reply.status == 412 { continue }
+        let _ = reply.ok()?
+        return recents_of(rows)
+    }
+    fail cn.client.invalid("recent folders kept changing")
+}

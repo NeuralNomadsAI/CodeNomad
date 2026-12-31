@@ -1,5 +1,5 @@
-/// `cn.app.shot OUT.png [WIDTH HEIGHT [SECTION]]`: draws a sample of the application, or of a Settings section, to a
-/// picture, without a window.
+/// `cn.app.shot OUT.png [WIDTH HEIGHT [SCREEN]]`: draws a sample of the application, or of a Settings section or a
+/// start screen (`launcher`), to a picture, without a window.
 namespace cn.app.shot
 
 pub fn main() -> u8 {
@@ -18,6 +18,7 @@ pub fn main() -> u8 {
                 r.settings(s)
             }
         }
+        if section == "launcher" || section == "connect" || section == "folders" || section == "clone" { launcher(mut r, section) }
         let win = r.app.wins[std.num.min<u64>(r.front, r.app.wins.len() - 1)].id
         // The host's fonts are measured after a first pass.
         for _ in 0..3 {
@@ -42,4 +43,37 @@ priv fn sample(w: f32, h: f32) -> cn.app.testing.Rig {
     r.send(.In { tab, msg: .Sidebar { msg: .Open { id: "ses_1" } } })
     r.click(cn.app.testing.at(.Sidebar).child("rows").child("ses_2").child("more"))
     r
+}
+
+/// `launcher`, `connect`, `folders` or `clone`: the start screen and what it opens.
+priv fn launcher(mut r: cn.app.testing.Rig, screen: str) {
+    let day: u64 = 86_400_000
+    r.key(.Escape, ui.Mods {})
+    r.send(.SelectTab { win: r.app.wins[0].id, tab: 0 })
+    if screen == "connect" {
+        r.tell(0, .Link { msg: .Down { why: "connection refused" } })
+        r.tell(0, .Launcher { msg: .Password { text: "secret" } })
+        return
+    }
+    r.tell(0, .Launcher { msg: .Loaded {
+        read: 1, now: 30 * day, last_clone_parent: "/home/sam/code"
+        meta: cn.app.launcher.Meta { app: "2.4.0", ui: "2.4.0", ui_source: "bundled", capabilities: ["workspace-clone"], update: .Some(cn.app.launcher.Offer { version: "2.5.0", url: "https://example.invalid/r" }) }
+        recents: [
+            cn.app.launcher.Recent { path: "/home/sam/code/codenomad", at: 30 * day - 120_000 }
+            cn.app.launcher.Recent { path: "/home/sam/code/pocket-notes", name: "Pocket Notes", at: 29 * day }
+            cn.app.launcher.Recent { path: "C:\\work\\trailcast", at: 12 * day }
+        ]
+    } })
+    if screen == "folders" {
+        r.tell(0, .Launcher { msg: .Browse })
+        r.tell(0, .Launcher { msg: .Browser { msg: .Listed { read: 1, listing: cn.app.launcher.Listing {
+            current: ".", absolute: "/home/sam/code", parent: .Some("/home/sam"), home: .Some("/home/sam")
+            folders: [cn.client.folders.Folder { name: "codenomad", path: "codenomad" }, cn.client.folders.Folder { name: "pocket-notes", path: "pocket-notes" }]
+        } } } })
+        r.tell(0, .Launcher { msg: .Browser { msg: .New } })
+    }
+    if screen == "clone" {
+        r.tell(0, .Launcher { msg: .CloneOpen })
+        r.tell(0, .Launcher { msg: .Clone { msg: .Url { text: "https://github.com/anomalyco/blood.git" } } })
+    }
 }

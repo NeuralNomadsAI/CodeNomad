@@ -1,0 +1,66 @@
+/// Opening a folder as a project: the server's workspace records.
+namespace cn.app.launcher
+
+pub struct Opened { pub workspace: str, pub name: str, pub path: str }
+
+/// The server answered that nothing was created, so nothing needs cancelling.
+priv fn refused(status: u16, body: str) -> bool {
+    if status == 426 { return body.contains("opencode_update_required") }
+    status == 400 && match body {
+        "Workspace directory is not authorized" | "OpenCode location is unavailable" | "Workspace folder changed during opening"
+        | "Too many open workspaces" | "Too many workspace creations are already in progress" | "Workspace directory is being removed"
+        | "Workspace manager is shutting down" => true
+        _ => false
+    }
+}
+
+priv fn claim_body(request: str) -> str {
+    let body = std.json.object()
+    body.push("requestId", .Str { value: request.clone() })
+    body.finish().encode()
+}
+
+/// Creates a workspace on `path` under the claim `request`, then hands it over to the tab: the claim is
+/// released. An uncertain answer cancels the creation so that no hidden record stays.
+pub fn create_workspace(b: cn.client.Backend, path: str, name: str, request: str) -> Opened
+    needs { cn.client.Api }
+    fails { cn.client.Error }
+{
+    if !cn.client.apis.absolute(path) { fail cn.client.invalid("absolute folder required") }
+    let body = std.json.object()
+    body.push("path", .Str { value: path.clone() })
+    body.push("requestId", .Str { value: request.clone() })
+    if !name.is_empty() { body.push("name", .Str { value: name.clone() }) }
+    let made = try workspace_of(b, body.finish().encode(), request)
+    match move made {
+        .Ok(o) => {
+            let _ = cn.client.ask(b, cn.client.post("api/workspaces/${o.workspace}/creation/release").json(claim_body(request)))?
+            o
+        }
+        .Err(e) => {
+            if !(e is .Status { status, body: said } && refused(status, said)) {
+                let _ = try cn.client.ask(b, cn.client.post("api/workspaces/creation/cancel").json(claim_body(request)))
+            }
+            fail e
+        }
+    }
+}
+
+priv fn workspace_of(b: cn.client.Backend, body: str, request: str) -> Opened needs { cn.client.Api } fails { cn.client.Error } {
+    // OpenCode may have to start first.
+    let v = cn.client.ask_json(b, cn.client.post("api/workspaces").json(body).timeout(120_000))?
+    if !cn.client.is_at(v, "requestId", request) { fail cn.client.invalid("workspace creation claim mismatch") }
+    let .Some(id) = cn.client.str_at(v, "id") else { fail cn.client.invalid("invalid workspace id") }
+    if !cn.client.apis.valid_id(id.to_owned()) { fail cn.client.invalid("invalid workspace id") }
+    let .Some(path) = cn.client.str_at(v, "location.directory") else { fail cn.client.invalid("invalid workspace location") }
+    if !cn.client.apis.absolute(path.to_owned()) { fail cn.client.invalid("invalid workspace location") }
+    let name = cn.client.str_at(v, "name") ?? cn.app.link.tail(path)
+    Opened { workspace: id.to_owned(), name: name.to_owned(), path: path.to_owned() }
+}
+
+/// The message that says why a folder stayed closed.
+pub fn open_failure(t: cn.theme.Theme, e: cn.client.Error) -> str {
+    if e.status() == 426 { return t.tr("rune.opencode_update_required").to_owned() }
+    if e is .Status { status: 400, body } && refused(400, body) { return "${t.tr("rune.open_error")} $body" }
+    t.tr("rune.open_error").to_owned()
+}

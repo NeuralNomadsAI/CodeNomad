@@ -18,8 +18,7 @@ priv fn loaded() -> cn.app.testing.Rig {
 test "a project that opens reads its sessions, and an older answer never replaces a newer one" {
     let r = cn.app.testing.Rig.new(1200.0, 800.0)
     let tab = r.tab().project.tab
-    assert r.app.work.len() == 1
-    assert r.app.work[0].job is .Sidebar { job: .Read { read: 1, directory } } && directory == "/repo/demo"
+    assert r.app.work.any { w => w.job is .Sidebar { job: .Read { read: 1, directory } } && directory == "/repo/demo" }
     r.tell(tab, .Sidebar { msg: .Refresh })
     r.tell(tab, .Sidebar { msg: .Rows { read: 2, rows: rows() } })
     r.tell(tab, .Sidebar { msg: .Rows { read: 1, rows: [] } })

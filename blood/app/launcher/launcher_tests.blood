@@ -1,0 +1,137 @@
+namespace cn.app.launcher.tests
+
+priv fn row(text: str) -> std.json.Value { std.json.Value.parse(text) catch { _ => std.json.Value.Null } }
+
+priv fn paths(rows: [std.json.Value]) -> Vec<str> { [r.path.clone() for r in cn.app.launcher.recents_of(rows)] }
+
+test "opening moves a folder to the front and keeps its name; renaming and removing find it however it is spelled" {
+    let rows: Vec<std.json.Value> = [row(r#"{"path":"/a","lastAccessed":2}"#), row(r#"{"path":"C:\\Work\\app","projectName":"App","lastAccessed":1}"#)]
+    cn.app.launcher.upsert(mut rows, "c:/work/app/", 9, "")
+    assert paths(rows) == ["c:/work/app/", "/a"]
+    assert cn.app.launcher.recents_of(rows)[0].name == "App"
+    cn.app.launcher.set_name(mut rows, "C:\\work\\APP", "")
+    assert cn.app.launcher.recents_of(rows)[0].name == ""
+    cn.app.launcher.remove_folder(mut rows, "C:\\Work\\app")
+    assert paths(rows) == ["/a"]
+}
+
+test "past 200 folders the least recently opened leave" {
+    let rows: Vec<std.json.Value> = []
+    for i in 0..cn.app.launcher.MAX_RECENTS { rows.push(row("{\"path\":\"/p$i\",\"lastAccessed\":${i + 10}}")) }
+    cn.app.launcher.upsert(mut rows, "/new", 1000, "")
+    assert rows.len() == 200 && paths(rows)[0] == "/new" && !paths(rows).any { p => p == "/p0" }
+}
+
+test "a home folder reads ~" {
+    for (path, want) in [("/home/sam/code", "~/code"), ("/Users/sam", "~"), ("C:\\Users\\sam\\x", "~\\x"), ("/srv/home/sam", "/srv/home/sam"), ("/home/", "/home/")] {
+        assert cn.app.launcher.display_path(path) == want
+    }
+}
+
+test "a clone is only opened where the server's route normalizes the request to" {
+    for (asked, want) in [("/repo/./a/../b", "/repo/b"), ("C:\\repo\\b\\", "C:/repo/b")] {
+        assert cn.app.launcher.expected_destination(asked) == .Some(want.clone())
+    }
+    for bad in ["\\\\server\\share\\b", "relative/b", "C:\\repo\\b ", "C:\\repo\\b.", "/repo/b\\", "/"] {
+        assert cn.app.launcher.expected_destination(bad) is .None
+    }
+}
+
+test "only this application's releases are offered" {
+    for (meta, want) in [
+        (r#"{"runeUpdate":{"version":"2","url":"u"}}"#, "2")
+        (r#"{"update":{"version":"3","url":"u","rune":true}}"#, "3")
+        (r#"{"update":{"version":"3","url":"u","tag":"rune-v3"}}"#, "3")
+        (r#"{"update":{"version":"3","url":"u","tag":"v3"}}"#, "")
+    ] {
+        let offer = cn.app.launcher.meta_of(row(meta)).update
+        assert (if offer is .Some(o) { o.version.clone() } else { "" }) == want
+    }
+}
+
+priv fn made() -> str { r#"{"id":"ws9","requestId":"c-1","location":{"directory":"/repo/new"}}"# }
+
+priv fn posts() -> Vec<str> needs { http.ClientStubCtrl } { [r.url.clone() for r in http.ClientStubCtrl.requests()] }
+
+test "a created workspace releases its claim, and an uncertain creation is cancelled but a refused one is not" {
+    for (status, body, urls) in [
+        (200u16, made(), ["http://127.0.0.1:4000/api/workspaces", "http://127.0.0.1:4000/api/workspaces/ws9/creation/release"])
+        (500u16, "boom", ["http://127.0.0.1:4000/api/workspaces", "http://127.0.0.1:4000/api/workspaces/creation/cancel"])
+        (400u16, "Workspace directory is not authorized", ["http://127.0.0.1:4000/api/workspaces", ""])
+    ] {
+        let fake = http.ClientStubConfig.empty()
+            .with_route(http.StubRoute.text(.Post, .Exact("/api/workspaces"), status, body))
+            .with_default_reply(.Ok { status: 204, body: b"" })
+        provide { http.Client.Stub(move fake), std.sys.Clock.Fixed, std.sys.Random.Live, cn.client.Api.Live } {
+            let b = cn.client.Api.open("http://127.0.0.1:4000")?
+            let got = try cn.app.launcher.create_workspace(b, "/repo/new", "", "c-1")
+            assert got.is_ok() == (status == 200)
+            assert posts() == [u.clone() for u in urls if !u.is_empty()]
+        }
+    }
+}
+
+test "a list another device changed is read again, three times at most" {
+    let read = http.ClientHeaders.new()
+    read.set("x-codenomad-recent-folders-revision", "r1")?
+    let fake = http.ClientStubConfig.empty()
+        .with_route(http.StubRoute.ok(.Get, .Exact("/api/storage/state/ui"), 200, move read, b"{\"recentFolders\":[]}".to_vec()))
+        .with_route(http.StubRoute.text(.Patch, .Exact("/api/storage/state/ui"), 412, ""))
+    provide { http.Client.Stub(move fake), std.sys.Clock.Fixed, std.sys.Random.Live, cn.client.Api.Live } {
+        let b = cn.client.Api.open("http://127.0.0.1:4000")?
+        assert (try cn.app.launcher.change_recents(b, .Remove { path: "/a" })) is .Err(_)
+        let sent = http.ClientStubCtrl.requests()
+        assert sent.len() == 6 && sent[1].headers.get("x-codenomad-recent-folders-revision") == .Some("r1")
+    }
+}
+
+/// The start screen of a connected application.
+priv fn started() -> cn.app.testing.Rig {
+    let r = cn.app.testing.Rig.new(1200.0, 800.0)
+    r.send(.SelectTab { win: r.app.wins[0].id, tab: 0 })
+    r.tell(0, .Launcher { msg: .Loaded { read: 1, recents: [cn.app.launcher.Recent { path: "/repo/other" }], meta: cn.app.launcher.Meta {}, last_clone_parent: "", now: 0 } })
+    r.app.work.clear()
+    r
+}
+
+priv fn opens(r: cn.app.testing.Rig) -> Vec<str> {
+    let out: Vec<str> = []
+    for w in r.app.work { if w.job is .Launcher { job: .Open { path, .. } } { out.push(path.clone()) } }
+    out
+}
+
+test "a click on a recent folder opens it once, and the answer brings its tab forward" {
+    let r = started()
+    let line = cn.app.testing.at(.Launcher).child("page").child("centred").child("shell").child("columns").child("recent").child("rows").child("/repo/other").child("line")
+    r.click(line)
+    r.tell(0, .Launcher { msg: .Open { path: "/repo/other", name: "" } })
+    assert opens(r) == ["/repo/other"]
+    r.tell(0, .Launcher { msg: .Opened { opened: cn.app.launcher.Opened { workspace: "ws2", name: "other", path: "/repo/other" } } })
+    assert r.app.tabs.len() == 2 && r.app.wins[0].tab == r.app.tabs[1].project.tab && !r.shows(line)
+}
+
+test "the browser drops an older listing and opens what is typed over the listed folder" {
+    let r = started()
+    r.tell(0, .Launcher { msg: .Browse })
+    r.tell(0, .Launcher { msg: .Browser { msg: .Visit { path: "/repo/deeper" } } })
+    r.tell(0, .Launcher { msg: .Browser { msg: .Listed { read: 1, listing: cn.app.launcher.Listing { current: "/old", absolute: "/old", parent: .None, home: .None, folders: [] } } } })
+    assert r.app.own.launcher.browser.loading
+    r.tell(0, .Launcher { msg: .Browser { msg: .Listed { read: 2, listing: cn.app.launcher.Listing { current: "/repo/deeper", absolute: "/repo/deeper", parent: .None, home: .None, folders: [] } } } })
+    assert r.app.own.launcher.browser.typed == "/repo/deeper"
+    r.tell(0, .Launcher { msg: .Browser { msg: .Typed { text: "/repo/typed" } } })
+    r.app.work.clear()
+    r.tell(0, .Launcher { msg: .Browser { msg: .Choose } })
+    assert opens(r) == ["/repo/typed"] && !r.shows(cn.app.testing.popup(0, "launcher").child("folders"))
+}
+
+test "a password signs in here; without one the connection opens the server" {
+    let r = cn.app.testing.Rig.new(1200.0, 800.0)
+    r.tell(0, .Link { msg: .Down { why: "gone" } })
+    r.app.work.clear()
+    r.tell(0, .Launcher { msg: .Connect })
+    assert r.app.work.any { w => w.job is .Link { .. } }
+    r.app.work.clear()
+    r.tell(0, .Launcher { msg: .Password { text: "secret" } })
+    r.tell(0, .Launcher { msg: .Connect })
+    assert r.app.work.any { w => w.job is .Launcher { job: .SignIn { .. } } }
+}

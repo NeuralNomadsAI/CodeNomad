@@ -1,0 +1,103 @@
+/// Cloning a repository on the server, then opening the clone.
+namespace cn.app.launcher
+
+pub struct Clone {
+    pub url: str = ""
+    pub destination: str = ""
+    pub cleanup: bool = false
+    /// The folder chosen in the browser.
+    pub parent: str = ""
+    /// The one of the last clone, from the server's `ui` state.
+    pub last_parent: str = ""
+    pub typed: bool = false
+    pub busy: bool = false
+    pub error: str = ""
+}
+
+pub enum CloneMsg {
+    Url { text: str }
+    Destination { text: str }
+    Cleanup
+    Browse
+    Submit
+    Cloned { opened: Opened, parent: str }
+    Failed { why: str }
+}
+
+/// The folder a new clone is offered in: the chosen one, the last one, else the most recent project's.
+pub fn Clone.offered_parent(c: Clone, recents: [Recent]) -> str {
+    if !c.parent.is_empty() { return c.parent.clone() }
+    if !c.last_parent.is_empty() { return c.last_parent.clone() }
+    if recents.len() == 0 { return "" }
+    cn.client.workspaces_clone.parent_directory(recents[0].path)
+}
+
+pub fn Clone.suggest(mut c: Clone, recents: [Recent]) {
+    if c.typed { return }
+    let parent = c.offered_parent(recents)
+    c.destination = cn.client.workspaces_clone.suggest_clone_destination(.Some(parent), c.url)
+}
+
+/// The spelling the server's answer must name: the route normalizes an absolute path lexically. `.None`
+/// where its cleanup could reach another folder.
+pub fn expected_destination(requested: str) -> Option<str> {
+    if requested.starts_with("\\") || !cn.client.apis.absolute(requested) || requested.ends_with("\\") && requested.starts_with("/") { return .None }
+    let drive = !requested.starts_with("/")
+    let key = if drive { requested.replace("\\", "/") } else { requested.clone() }
+    let parts: Vec<str> = []
+    let first = true
+    let root = ""
+    for part in key.split("/") {
+        if first {
+            root = part.clone()
+            first = false
+        } else if part == ".." {
+            parts.truncate(if parts.is_empty() { 0 } else { parts.len() - 1 })
+        } else if !part.is_empty() && part != "." {
+            parts.push(part.clone())
+        }
+    }
+    // Win32 drops a trailing space or dot, redirecting the cleanup to the sibling.
+    if drive && (parts.any { p => p.ends_with(" ") || p.ends_with(".") }) { return .None }
+    if parts.is_empty() { .None } else { .Some("$root/${std.text.join(parts, "/")}") }
+}
+
+pub fn clone_and_open(b: cn.client.Backend, url: str, destination: str, cleanup: bool, request: str, t_open_error: str, t_fallback: str) -> CloneMsg
+    needs { cn.client.Api }
+{
+    let .Some(expected) = expected_destination(destination) else { return .Failed { why: t_open_error.clone() } }
+    // Some servers trim whitespace before stripping the final separator.
+    let sent = if destination.trim_end() != destination { "$destination/" } else { destination.clone() }
+    let cloned = try cn.client.workspaces_clone.clone_repository(b, cn.client.workspaces_clone.Cloning { repository_url: url.clone(), destination_path: sent, cleanup })
+    let path = match move cloned {
+        .Ok(p) => p
+        .Err(e) => return .Failed { why: cn.client.workspaces_clone.message(e) ?? t_fallback.clone() }
+    }
+    if !cn.client.apis.same_path(expected, path) { return .Failed { why: t_open_error.clone() } }
+    try {
+        .Cloned { opened: create_workspace(b, path, "", request)?, parent: cn.client.workspaces_clone.parent_directory(path) }
+    } catch { e => .Failed { why: e.message() ?? t_open_error.clone() } }
+}
+
+pub fn Clone.draw(c: Clone, t: cn.theme.Theme, mut v: ui.View<Msg>) {
+    let w = std.num.min<f32>(520.0, v.width() - 48.0)
+    v.col("clone", ui.Box { w: .Fixed(w), gap: 8.0, pad: ui.Insets.all(16.0) }) { mut v =>
+        words(mut v, "title", t, t.tr("folderSelection.clone.dialog.title"), .Heading, t.c.text_primary)
+        input(mut v, t, "url", t.tr("folderSelection.clone.dialog.repositoryUrl"), t.tr("folderSelection.clone.dialog.repositoryUrlPlaceholder"), c.url, false, .Clone { msg: .Submit }) { move text => .Clone { msg: .Url { text } } }
+        input(mut v, t, "destination", t.tr("folderSelection.clone.dialog.destinationPath"), t.tr("folderSelection.clone.dialog.destinationPathPlaceholder"), c.destination, false, .Clone { msg: .Submit }) { move text => .Clone { msg: .Destination { text } } }
+        button(mut v, t, "browse", t.tr("folderSelection.clone.dialog.browseDestination"), false, !c.busy, .Clone { msg: .Browse })
+        let box = v.style(ui.Style { hover_bg: .Some(t.c.surface_hover) })
+        v.row("cleanup", ui.Box { h: .Fixed(t.target(cn.theme.CONTROL_H)), gap: 8.0, align: .Center, style: box }) { mut v =>
+            v.on_click(.Clone { msg: .Cleanup })
+            v.describe_switch(c.cleanup)
+            words(mut v, "label", t, "${if c.cleanup { "☑" } else { "☐" }}  ${t.tr("folderSelection.clone.dialog.cleanupDestination")}", .Label, t.c.text_primary)
+        }
+        if !c.error.is_empty() { words(mut v, "error", t, c.error, .Small, t.c.error) }
+        v.row("actions", ui.Box { gap: 8.0, justify: .End }) { mut v =>
+            v.spacer("gap", .Fill, .Fixed(1.0))
+            button(mut v, t, "cancel", t.tr("folderSelection.clone.dialog.cancel"), false, !c.busy, .CloseDialog)
+            button(mut v, t, "submit", t.tr(if c.busy { "folderSelection.clone.dialog.cloning" } else { "folderSelection.clone.dialog.clone" }), true,
+                !c.busy, .Clone { msg: .Submit })
+        }
+    }
+}
