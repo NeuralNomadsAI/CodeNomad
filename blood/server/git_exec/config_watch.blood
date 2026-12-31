@@ -1,0 +1,396 @@
+/// Git layout discovery, configuration environment snapshots and file stamps.
+namespace cn.server.git_exec
+
+/// What must not change for a cached read to stay true.
+@derive(Copy, Eq)
+pub struct Meta { kind: std.sys.FileKind, len: u64, modified: i64, changed: i64, dev: u64, inode: u64, inode_hi: u64, mode: u16 }
+
+pub fn meta_stamp(s: std.sys.Stat) -> Meta {
+    Meta {
+        kind: s.kind, len: s.len, modified: s.modified.ns, changed: s.changed.ns, dev: s.dev, inode: s.inode,
+        inode_hi: s.inode_hi, mode: s.mode,
+    }
+}
+
+@derive(Eq)
+pub struct Stamp {
+    entry: Meta,
+    target: Option<(str, Meta)>,
+}
+
+fn absent(e: std.sys.IoError) -> bool { e.kind is .NotFound }
+
+/// `.Some(.None)` for a missing file; `None` when the path cannot be watched.
+pub fn config_stamp(path: str) -> Option<Option<Stamp>> needs { Machine } {
+    try {
+        let s = std.sys.Fs.lstat(path)?
+        match s.kind {
+            .File => .Some(.Some(Stamp { entry: meta_stamp(s), target: .None })),
+            // A dangling configuration link (an unused `config.worktree`) keeps `target: None`.
+            .Symlink => {
+                let entry = meta_stamp(s)
+                try {
+                    let real = cn.server.fs_util.canonicalize(path)?
+                    let t = std.sys.Fs.lstat(real)?
+                    if t.kind == std.sys.FileKind.File {
+                        .Some(.Some(Stamp { entry, target: .Some((real.clone(), meta_stamp(t))) }))
+                    } else {
+                        .None
+                    }
+                } catch {
+                    std.sys.IoError { kind, .. } => if kind is .NotFound { .Some(.Some(Stamp { entry, target: .None })) } else { .None },
+                }
+            },
+            _ => .None,
+        }
+    } catch {
+        std.sys.IoError { kind, .. } => if kind is .NotFound | .NotDir { .Some(.None) } else { .None },
+    }
+}
+
+/// The bytes of a regular file of at most 4 KiB, links refused.
+pub fn small(path: str) -> Option<str> needs { Machine } {
+    try {
+        let s = std.sys.Fs.lstat(path)?
+        if s.kind != std.sys.FileKind.File || s.len > 4096u64 { return .None }
+        let bytes = std.sys.Fs.read_regular_bounded_nofollow(path, 4096u64)?
+        .Some(std.text.from_utf8_lossy(bytes.view_of()))
+    } catch {
+        std.sys.IoError { .. } => .None,
+    }
+}
+
+fn local_git_target(anchor: str, text: str) -> bool {
+    if text.len() >= 3u64 && std.text.is_ascii_alpha(text.byte(0u64)) && text.byte(1u64) == 58u8
+        && cn.server.fs_util.is_sep(text.byte(2u64)) && !text[2u64..text.len()].contains(":") {
+        return true
+    }
+    cn.server.fs_util.unc_share_absolute(text) && cn.server.fs_util.same_unc_share(anchor, text)
+}
+
+/// Admits a Git pointer (`gitdir:`, `commondir`) against `anchor` before any I/O: no device or
+/// verbatim prefix, drive-relative path or other UNC share.
+pub fn resolve_git_pointer(anchor: str, raw: str) -> Option<str> {
+    let text = cn.server.fs_util.normalize_git_output(raw)
+    if text.is_empty() || text.len() > 32768u64 || text.contains("\0") { return .None }
+    if !std.os.windows() {
+        if text.starts_with("\\\\") { return .None }
+        return .Some(cn.server.fs_util.join(anchor, text))
+    }
+    for bad in ["//", "\\/", "/\\", "\\??\\", "\\\\.\\", "\\\\?\\"] {
+        if text.starts_with(bad) { return .None }
+    }
+    let drive = text.len() >= 2u64 && std.text.is_ascii_alpha(text.byte(0u64)) && text.byte(1u64) == 58u8
+    if drive || text.starts_with("\\\\") {
+        return if local_git_target(anchor, text) { .Some(text.clone()) } else { .None }
+    }
+    if cn.server.fs_util.is_sep(text.byte(0u64)) || text.contains(":") { return .None }
+    .Some(cn.server.fs_util.join(anchor, text))
+}
+
+fn physical(path: str) -> Option<str> needs { Machine } {
+    try { .Some(cn.server.fs_util.canonicalize(path)?) } catch { std.sys.IoError { .. } => .None }
+}
+
+pub struct Layout { root: str, common: str, admin: str }
+
+fn trimmed_end(s: str) -> str {
+    let end = s.len()
+    while end > 0u64 && (std.text.is_ascii_space(s.byte(end - 1u64))) { end = end - 1u64 }
+    s[0u64..end].clone()
+}
+
+/// The checkout holding `path`: its root, common Git directory and administrative directory.
+pub fn locate_git_layout(path: str, exact_root: bool) -> Option<Layout> needs { Machine } {
+    let .Some(start) = physical(path) else { return .None }
+    if exact_root && start != path { return .None }
+    loop (cur: str = start) {
+        let marker = cn.server.fs_util.join(cur, ".git")
+        let kind: Option<std.sys.FileKind> = try { .Some(std.sys.Fs.lstat(marker)?.kind) } catch { std.sys.IoError { .. } => .None }
+        if kind is .Some(.Dir) || kind is .Some(.Symlink) && cn.server.fs_util.is_dir(marker) {
+            let .Some(common) = physical(marker) else { break .None }
+            break .Some(Layout { root: cur.clone(), common: common.clone(), admin: common.clone() })
+        }
+        if kind is .Some(.File) {
+            let .Some(text) = small(marker) else { break .None }
+            let line = trimmed_end(text)
+            if !line.starts_with("gitdir: ") || line.len() == 8u64 { break .None }
+            let .Some(pointer) = resolve_git_pointer(cur, line[8u64..line.len()].clone()) else { break .None }
+            let .Some(admin) = physical(pointer) else { break .None }
+            let common_marker = cn.server.fs_util.join(admin, "commondir")
+            let common: str = match small(common_marker) {
+                .Some(value) => {
+                    let .Some(target) = resolve_git_pointer(admin, trimmed_end(value)) else { break .None }
+                    let .Some(real) = physical(target) else { break .None }
+                    real.clone()
+                },
+                // A standalone Git directory has no `commondir` marker.
+                .None => admin.clone(),
+            }
+            break .Some(Layout { root: cur.clone(), common, admin: admin.clone() })
+        }
+        if exact_root { break .None }
+        let .Some(up) = cn.server.fs_util.split_leaf(cur) else { break .None }
+        continue(up.0.clone())
+    }
+}
+
+/// The variables that decide which configuration files Git reads.
+@derive(Eq)
+pub struct ConfigEnv {
+    global: Option<str>,
+    system: Option<str>,
+    no_system: Option<str>,
+    home: Option<str>,
+    user_profile: Option<str>,
+    home_drive: Option<str>,
+    home_path: Option<str>,
+    xdg_config_home: Option<str>,
+    program_data: Option<str>,
+    path: Option<str>,
+    hooks: str,
+}
+
+pub fn ConfigEnv.current(g: Git) -> ConfigEnv {
+    ConfigEnv {
+        global: g.var("GIT_CONFIG_GLOBAL"),
+        system: g.var("GIT_CONFIG_SYSTEM"),
+        no_system: g.var("GIT_CONFIG_NOSYSTEM"),
+        home: g.var("HOME"),
+        user_profile: g.var("USERPROFILE"),
+        home_drive: g.var("HOMEDRIVE"),
+        home_path: g.var("HOMEPATH"),
+        xdg_config_home: g.var("XDG_CONFIG_HOME"),
+        program_data: g.var("PROGRAMDATA"),
+        path: g.var("PATH"),
+        hooks: g.hooks.clone(),
+    }
+}
+
+fn set(value: Option<str>) -> Option<str> {
+    match value {
+        .Some(v) if !v.is_empty() => .Some(v.clone()),
+        _ => .None,
+    }
+}
+
+fn ConfigEnv.no_system_config(e: ConfigEnv) -> bool {
+    let value = (e.no_system.clone() ?? "").trim()
+    for yes in ["1", "true", "yes", "on"] {
+        if value.eq_ignore_ascii_case(yes) { return true }
+    }
+    false
+}
+
+fn ConfigEnv.home_dirs(e: ConfigEnv) -> Vec<str> {
+    let homes: Vec<str> = Vec.new()
+    let found: Vec<str> = Vec.new()
+    if set(e.home) is .Some(h) { found.push(h.clone()) }
+    if std.os.windows() {
+        if set(e.home_drive) is .Some(drive) && set(e.home_path) is .Some(path) { found.push("$drive$path") }
+        if set(e.user_profile) is .Some(profile) { found.push(profile.clone()) }
+    }
+    for h in found {
+        if !homes.contains(h) { homes.push(h.clone()) }
+    }
+    homes
+}
+
+/// The single home directory `~/` expands to in an include.
+fn ConfigEnv.tilde_home(e: ConfigEnv) -> Option<str> {
+    if set(e.home) is .Some(h) { return .Some(h.clone()) }
+    if !std.os.windows() { return .None }
+    let homes = e.home_dirs()
+    if homes.len() == 1u64 { .Some(homes[0u64].clone()) } else { .None }
+}
+
+pub fn is_null_device(path: str) -> bool {
+    if std.os.windows() {
+        path.eq_ignore_ascii_case("nul") || path.eq_ignore_ascii_case("\\\\.\\nul")
+    } else {
+        path == "/dev/null"
+    }
+}
+
+/// One spelling per file, so watched paths compare: Git writes `/` on Windows.
+fn native_form(path: str) -> str {
+    if !std.os.windows() { return path.clone() }
+    let out = path.replace("/", "\\")
+    while out.len() > 2u64 && out[2u64..out.len()].contains("\\\\") {
+        let head: str = out[0u64..2u64].clone()
+        let tail: str = out[2u64..out.len()].clone()
+        head.push(tail.replace("\\\\", "\\"))
+        out = head
+    }
+    out
+}
+
+pub fn admit_local_path(path: str) -> bool {
+    (std.os.windows() || !path.starts_with("//")) && cn.server.fs_util.local_absolute(path)
+}
+
+fn rejected_raw(raw: str) -> bool {
+    if raw.is_empty() || raw.contains("\0") || raw.starts_with("//") || raw.starts_with("\\\\") { return true }
+    if std.os.windows() {
+        if cn.server.fs_util.is_sep(raw.byte(0u64)) { return true }
+        if raw.len() >= 2u64 && raw.byte(1u64) == 58u8 { return !raw_absolute(raw) || raw[2u64..raw.len()].contains(":") }
+        return raw.contains(":")
+    }
+    false
+}
+
+fn raw_absolute(raw: str) -> bool {
+    if std.os.windows() {
+        raw.len() >= 3u64 && std.text.is_ascii_alpha(raw.byte(0u64)) && raw.byte(1u64) == 58u8 && cn.server.fs_util.is_sep(raw.byte(2u64))
+    } else {
+        raw.starts_with("/")
+    }
+}
+
+fn add_admitted(mut found: Vec<str>, path: str) {
+    let path = native_form(path)
+    if admit_local_path(path) && !found.contains(path) { found.push(path) }
+}
+
+/// The system configuration files belonging to the Git executable `candidate`.
+pub fn push_system_prefixes(mut found: Vec<str>, candidate: str) {
+    let .Some(exe) = cn.server.fs_util.split_leaf(candidate) else { return }
+    let .Some(bin) = cn.server.fs_util.split_leaf(exe.0) else { return }
+    let prefix = bin.0.clone()
+    let tail = cn.server.fs_util.join("etc", "gitconfig")
+    add_admitted(mut found, cn.server.fs_util.join(prefix, tail))
+    if std.os.windows() {
+        for sub in ["mingw64", "clangarm64"] {
+            add_admitted(mut found, cn.server.fs_util.join(cn.server.fs_util.join(prefix, sub), tail))
+        }
+        // Git Bash and MSYS2 layouts keep the system file one level above the subsystem folder.
+        if cn.server.fs_util.split_leaf(prefix) is .Some(root) {
+            add_admitted(mut found, cn.server.fs_util.join(root.0, tail))
+        }
+    }
+}
+
+fn system_config_paths(search: Option<str>) -> Vec<str> needs { Machine } {
+    let found: Vec<str> = Vec.new()
+    if !std.os.windows() { found.push("/etc/gitconfig") }
+    let .Some(path) = search else { return found }
+    let exe = if std.os.windows() { "git.exe" } else { "git" }
+    for dir in path.split(if std.os.windows() { ";" } else { ":" }) {
+        if dir.is_empty() { continue }
+        let candidate = cn.server.fs_util.join(dir, exe)
+        let real = physical(candidate)
+        let .Some(resolved) = real else { continue }
+        push_system_prefixes(mut found, candidate)
+        push_system_prefixes(mut found, resolved)
+        break
+    }
+    found
+}
+
+fn admit(mut paths: Vec<str>, path: str) -> bool {
+    let path = native_form(path)
+    if !admit_local_path(path) { return false }
+    if !paths.contains(path) { paths.push(path) }
+    true
+}
+
+/// Every file Git may read its configuration from; `None` when one cannot be watched.
+fn join(a: str, b: str) -> str { cn.server.fs_util.join(a, b) }
+
+pub fn candidate_config_paths(common: str, admin: str, env: ConfigEnv) -> Option<Vec<str>> needs { Machine } {
+    let wanted: Vec<str> = Vec.new()
+    wanted.push(join(common, "config"))
+    wanted.push(join(admin, "config.worktree"))
+    if !env.no_system_config() {
+        // Apple's Git also reads the file bundled with its developer tools. Limit: tools installed
+        // elsewhere, or an `xcode-select` switch while the server runs, are not noticed.
+        if std.os.target() is .MacOs {
+            for tools in ["/Library/Developer/CommandLineTools", "/Applications/Xcode.app/Contents/Developer"] {
+                wanted.push(join(tools, "usr/share/git-core/gitconfig"))
+            }
+        }
+        match env.system {
+            .Some(value) => if !value.is_empty() && !is_null_device(value) { wanted.push(value.clone()) },
+            .None => {
+                for path in system_config_paths(env.path.clone()) { wanted.push(path.clone()) }
+                if std.os.windows() && set(env.program_data) is .Some(data) { wanted.push(join(join(data, "Git"), "config")) }
+            },
+        }
+    }
+    match env.global {
+        .Some(value) => if !value.is_empty() && !is_null_device(value) { wanted.push(value.clone()) },
+        .None => {
+            let homes = env.home_dirs()
+            if homes.is_empty() { return .None }
+            if set(env.xdg_config_home) is .Some(xdg) {
+                wanted.push(join(join(xdg, "git"), "config"))
+            } else {
+                for home in homes { wanted.push(join(join(join(home, ".config"), "git"), "config")) }
+            }
+            for home in homes { wanted.push(join(home, ".gitconfig")) }
+        },
+    }
+    let paths: Vec<str> = Vec.new()
+    for path in wanted {
+        if !admit(mut paths, path) { return .None }
+    }
+    .Some(paths)
+}
+
+pub struct Stamped { path: str, stamp: Option<Stamp> }
+
+pub fn stamp_all(paths: [str]) -> Option<Vec<Stamped>> needs { Machine } {
+    let out: Vec<Stamped> = Vec.new()
+    for path in paths {
+        if !admit_local_path(path) { return .None }
+        let .Some(stamp) = config_stamp(path) else { return .None }
+        out.push(Stamped { path: path.clone(), stamp: stamp.clone() })
+    }
+    .Some(out)
+}
+
+pub fn stamps_match(expected: [Stamped]) -> bool needs { Machine } {
+    for s in expected {
+        if !admit_local_path(s.path) { return false }
+        let .Some(now) = config_stamp(s.path) else { return false }
+        if now != s.stamp { return false }
+    }
+    true
+}
+
+pub fn resolve_origin_path(root: str, raw: str) -> Option<str> {
+    if rejected_raw(raw) { return .None }
+    let resolved = if raw_absolute(raw) { raw.clone() } else { cn.server.fs_util.join(root, raw) }
+    if admit_local_path(resolved) { .Some(native_form(resolved)) } else { .None }
+}
+
+pub fn resolve_include_target(origin: Option<str>, value: str, env: ConfigEnv) -> Option<str> needs { Machine } {
+    if include_target(origin, value, env) is .Some(t) { .Some(native_form(t)) } else { .None }
+}
+
+fn include_target(origin: Option<str>, value: str, env: ConfigEnv) -> Option<str> needs { Machine } {
+    if value.is_empty() || value.contains("\0") { return .None }
+    if value.starts_with("~/") || std.os.windows() && value.starts_with("~\\") {
+        let rest: str = value[2u64..value.len()].clone()
+        if rest.starts_with("/") || rest.starts_with("\\") || raw_absolute(rest) || rejected_raw(rest) { return .None }
+        let .Some(home) = env.tilde_home() else { return .None }
+        let resolved = cn.server.fs_util.join(home, rest)
+        return if admit_local_path(resolved) { .Some(resolved) } else { .None }
+    }
+    if value.starts_with("~") || rejected_raw(value) { return .None }
+    if raw_absolute(value) { return if admit_local_path(value) { .Some(value.clone()) } else { .None } }
+    let .Some(from) = origin else { return .None }
+    if !admit_local_path(from) { return .None }
+    // A relative include inside a linked configuration file is ambiguous.
+    let linked = try { std.sys.Fs.lstat(from)?.kind == std.sys.FileKind.Symlink } catch { std.sys.IoError { .. } => true }
+    if linked { return .None }
+    let .Some(split) = cn.server.fs_util.split_leaf(from) else { return .None }
+    let resolved = cn.server.fs_util.join(split.0, value)
+    if admit_local_path(resolved) { .Some(resolved) } else { .None }
+}
+
+pub fn include_if_condition_is_watch_safe(key: str) -> bool {
+    if !key.starts_with("includeif.") || !key.ends_with(".path") || key.len() < 15u64 { return false }
+    let cond: str = key[10u64..key.len() - 5u64].clone()
+    cond.starts_with("gitdir:") || cond.starts_with("gitdir/i:") || cond.starts_with("hasconfig:remote.*.url:")
+}

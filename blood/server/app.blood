@@ -5,7 +5,7 @@ namespace cn.server
 pub layer Machine = {
     std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Net.Live, std.sys.Poll.Live, std.sys.SystemStdio,
     std.sys.Random.Live, std.sys.Dns.Live, std.sys.TlsRoots.Live, std.tasks.PoolTasks, http.DnsLookup, tls.Unaudited,
-    http.Client.Live
+    http.Client.Live, cn.server.fs_util.Native
 }
 
 pub const VERSION: str = "0.0.0-blood"

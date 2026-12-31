@@ -1,0 +1,334 @@
+/// Bounded Git execution slots, the neutralized command line and the host Git availability cache.
+namespace cn.server.git_exec
+
+pub const TIMEOUT_NS: u64 = 15_000_000_000
+const STDERR_MAX: u64 = 32 * 1024
+const AVAILABLE_TTL_NS: u64 = 10_000_000_000
+
+/// What Git work needs from the machine.
+pub layer Machine = { std.sys.SystemFs, std.sys.SystemProcess, cn.server.fs_util.Native }
+
+/// Process-wide Git state; the server creates one and lends it to every request.
+pub struct Git {
+    /// The server's environment as `main` read it: `std.sys.Env` cannot be used from a task.
+    vars: Vec<(str, str)>,
+    /// `core.hooksPath=...`
+    hooks: str,
+    slots: std.sync.Semaphore,
+    /// Lightweight ownership probes keep their own slots, so heavy reads cannot starve them.
+    probes: std.sync.Semaphore,
+    filters: std.sync.Mutex<FilterCache>,
+    available: std.sync.Mutex<Availability>,
+}
+
+struct Availability { generation: u64 = 0, at: u64 = 0, known: Option<bool> = .None }
+
+pub fn environment_snapshot() -> Vec<(str, str)> needs { std.sys.Env } {
+    let out: Vec<(str, str)> = Vec.new()
+    for entry in std.sys.Env.snapshot().entries_bytes() {
+        out.push((std.text.from_utf8_lossy(entry.key.view_of()), std.text.from_utf8_lossy(entry.value.view_of())))
+    }
+    out
+}
+
+pub fn Git.new(move vars: Vec<(str, str)>) -> Git {
+    Git {
+        vars,
+        hooks: "core.hooksPath=/dev/null",
+        slots: std.sync.Semaphore.new(4u64),
+        probes: std.sync.Semaphore.new(4u64),
+        filters: std.sync.Mutex.new(FilterCache {}),
+        available: std.sync.Mutex.new(Availability {}),
+    }
+}
+
+pub fn Git.close(move g: Git) {
+    let Git { vars, hooks, slots, probes, filters, available } = move g
+    let _ = std.sync.Mutex.into_inner(move filters)
+    let _ = std.sync.Mutex.into_inner(move available)
+}
+
+pub fn Git.var(g: Git, name: str) -> Option<str> {
+    for pair in g.vars {
+        if pair.0 == name || std.os.windows() && pair.0.eq_ignore_ascii_case(name) { return .Some(pair.1.clone()) }
+    }
+    .None
+}
+
+/// `core.hooksPath` names an empty folder of the server's private data rather than relying on how
+/// Git for Windows maps `/dev/null`.
+pub fn Git.empty_hooks(mut g: Git, dir: str) needs { Machine } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(dir)?
+    if std.sys.Fs.lstat(dir)?.kind != std.sys.FileKind.Dir || std.sys.Fs.list(dir)?.len() > 0u64 {
+        // Git hooks folder must be an empty physical folder.
+        fail std.sys.io(std.sys.IoKind.NotEmpty, dir)
+    }
+    g.hooks = "core.hooksPath=$dir"
+}
+
+pub struct Output { code: i32, bytes: Vec<u8>, err: Vec<u8> }
+
+pub fn bad(message: str) -> cn.server.fs_util.Refusal { cn.server.fs_util.refusal(400u16, message) }
+pub fn conflict(message: str) -> cn.server.fs_util.Refusal { cn.server.fs_util.refusal(409u16, message) }
+
+pub fn missing_git(g: Git) -> cn.server.fs_util.Refusal {
+    g.forget_available()
+    cn.server.fs_util.Refusal {
+        status: 503u16,
+        code: "git_required",
+        message: "git_required: This Git/worktree operation requires Git in the CodeNomad backend's PATH. Conversations remain available in the explicitly opened folder. Ask your agent to help install Git, then restart CodeNomad after changing PATH.",
+    }
+}
+
+pub fn is_missing_git(e: cn.server.fs_util.Refusal) -> bool { e.code == "git_required" }
+
+pub fn sha(s: str) -> bool {
+    if s.len() != 40u64 && s.len() != 64u64 { return false }
+    for i in 0u64..s.len() {
+        let b = s.byte(i)
+        if !std.enc.is_lower_hex_byte(b) { return false }
+    }
+    true
+}
+
+pub fn Output.text(o: Output) -> str { std.text.from_utf8_lossy(o.bytes) }
+
+pub fn Output.ok(move o: Output) -> Output fails { cn.server.fs_util.Refusal } {
+    if o.code != 0i32 { fail bad("Git read failed") }
+    o
+}
+
+pub fn Output.not_a_repository(o: Output) -> bool {
+    o.code == 128i32 && std.text.from_utf8_lossy(o.err).starts_with("fatal: not a git repository (or any ")
+}
+
+pub fn Output.mutation(o: Output) fails { cn.server.fs_util.Refusal } {
+    if o.code == 0i32 { return }
+    let message = std.text.from_utf8_lossy(o.err).trim()
+    fail conflict(if message.is_empty() { "Git mutation failed" } else { message })
+}
+
+fn passed_through(name: str) -> bool {
+    for keep in [
+        "GIT_CEILING_DIRECTORIES", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM", "GIT_CONFIG_NOSYSTEM",
+        "GIT_ATTR_NOSYSTEM", "GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_AUTHOR_DATE", "GIT_COMMITTER_NAME",
+        "GIT_COMMITTER_EMAIL", "GIT_COMMITTER_DATE",
+    ] {
+        if name == keep { return true }
+    }
+    false
+}
+
+/// The server's environment without inherited `GIT_*` redirections, plus the passive switches.
+fn environment(vars: [(str, str)]) -> Vec<str> {
+    let out: Vec<str> = Vec.new()
+    for pair in vars {
+        let key = pair.0.clone()
+        let name = std.text.ascii_upper_str(key)
+        if name == "LC_ALL" || name.starts_with("GIT_") && !passed_through(name) { continue }
+        out.push("$key=${pair.1}")
+    }
+    for fixed in [
+        "GIT_TERMINAL_PROMPT=0", "LC_ALL=C", "GIT_OPTIONAL_LOCKS=0", "GIT_NO_REPLACE_OBJECTS=1", "GIT_NO_LAZY_FETCH=1",
+        "GIT_LITERAL_PATHSPECS=1",
+    ] {
+        out.push(fixed.clone())
+    }
+    out
+}
+
+pub fn command(g: Git, dir: str, args: [str]) -> std.sys.Command {
+    let cmd = std.sys.command("git")
+    for a in ["-C", dir.clone()] { std.sys.arg(mut cmd, a) }
+    for setting in [
+        g.hooks.clone(), "core.fsmonitor=false", "commit.gpgSign=false", "log.showSignature=false", "diff.external=",
+        "submodule.recurse=false",
+    ] {
+        std.sys.arg(mut cmd, "-c")
+        std.sys.arg(mut cmd, setting)
+    }
+    for a in args { std.sys.arg(mut cmd, a) }
+    cmd.env = .Some(environment(g.vars.view_of()))
+    cmd.timeout_ns = TIMEOUT_NS
+    cmd
+}
+
+enum Failure { Start { missing: bool }, TooLarge, TimedOut, Io }
+
+struct Finished { code: i32, bytes: Vec<u8>, err: Vec<u8>, truncated: bool }
+
+fn failure(e: std.sys.IoError) -> Failure { if e.kind is .TimedOut { .TimedOut } else { .Io } }
+
+fn feed(mut child: std.sys.IoChild, input: [u8], mut out: std.bytes.Bytes) fails { std.sys.IoError } {
+    loop (at: u64 = 0) {
+        if at >= input.len() { break }
+        let step = try {
+            child.write_some(input[at..input.len()])?
+        } catch {
+            std.sys.IoError { kind, path } => {
+                // Git may stop reading before the end.
+                if kind is .BrokenPipe { break }
+                if !(kind is .WouldBlock) { fail std.sys.IoError { kind, path: path.clone() } }
+                0u64
+            },
+        }
+        if step == 0u64 {
+            // The pipe is full until the child's output is drained.
+            try {
+                let _ = child.read_stdout_within(mut out, 1_000_000u64)?
+            } catch {
+                std.sys.IoError { kind, path } => if !(kind is .TimedOut) { fail std.sys.IoError { kind, path: path.clone() } },
+            }
+        }
+        continue(at + step)
+    }
+}
+
+fn drain(
+    mut child: std.sys.IoChild, input: Option<view [u8]>, max: u64, keep_prefix: bool, mut out: std.bytes.Bytes, mut err: std.bytes.Bytes,
+) -> bool needs { std.sys.Process } fails { Failure } {
+    try {
+        if input is .Some(bytes) { feed(mut child, bytes, mut out)? }
+        child.close_stdin()
+        while out.len() <= max && child.read_stdout_some(mut out)? > 0u64 {}
+        if out.len() > max {
+            if keep_prefix { return true }
+            fail Failure.TooLarge
+        }
+        while err.len() <= STDERR_MAX && child.read_stderr_some(mut err)? > 0u64 {}
+    } catch {
+        std.sys.IoError { kind, path } => fail failure(std.sys.IoError { kind, path: path.clone() }),
+        _ => ?,
+    }
+    if err.len() > STDERR_MAX { fail Failure.TooLarge }
+    false
+}
+
+fn finish(cmd: std.sys.Command, input: Option<view [u8]>, max: u64, keep_prefix: bool) -> Finished needs { std.sys.Process } fails { Failure } {
+    let options = std.sys.SpawnOptions {
+        stdin: if input is .Some(_) { .Pipe } else { .Null },
+        stdout: .Capture,
+        stderr: .Capture,
+        own_group: true,
+        reset_sigpipe: true,
+    }
+    let child = try {
+        std.sys.spawn_io(cmd, options)?
+    } catch {
+        std.sys.IoError { kind, .. } => fail Failure.Start { missing: kind is .NotFound },
+    }
+    let out = std.bytes.Bytes.new()
+    let err = std.bytes.Bytes.new()
+    let drained = try drain(mut child, input, max, keep_prefix, mut out, mut err)
+    match move drained {
+        .Err(e) => {
+            child.abort()
+            fail e
+        },
+        .Ok(truncated) => {
+            if truncated {
+                child.abort()
+                let bytes = std.bytes.Bytes.into_vec(move out)
+                bytes.truncate(max)
+                return Finished { code: 0i32, bytes, err: Vec.new(), truncated: true }
+            }
+            let exit = try { child.wait()? } catch { std.sys.IoError { kind, path } => fail failure(std.sys.IoError { kind, path: path.clone() }) }
+            let code: i32 = match exit {
+                .Code { code } => code.to_i32(),
+                _ => -1i32,
+            }
+            Finished { code, bytes: std.bytes.Bytes.into_vec(move out), err: std.bytes.Bytes.into_vec(move err), truncated: false }
+        },
+    }
+}
+
+fn exec(g: Git, probe: bool, dir: str, args: [str], input: Option<view [u8]>, max: u64, keep_prefix: bool) -> Finished needs { Machine } fails { cn.server.fs_util.Refusal } {
+    let cmd = command(g, dir, args)
+    try {
+        if probe {
+            g.probes.with_permit(1u64) { => finish(cmd, input, max, keep_prefix)? }
+        } else {
+            g.slots.with_permit(1u64) { => finish(cmd, input, max, keep_prefix)? }
+        }
+    } catch {
+        Failure.Start { missing } => fail if missing { missing_git(g) } else { bad("Git could not start") },
+        Failure.TimedOut => fail bad("Git operation timed out"),
+        Failure.TooLarge | Failure.Io => fail bad("Git output unavailable or too large"),
+    }
+}
+fn output(move f: Finished) -> Output {
+    let Finished { code, bytes, err, truncated } = move f
+    Output { code, bytes, err }
+}
+
+/// Runs Git on a general slot; output beyond `max` bytes refuses.
+pub fn run(g: Git, dir: str, args: [str], max: u64) -> Output needs { Machine } fails { cn.server.fs_util.Refusal } {
+    output(exec(g, false, dir, args, .None, max, false)?)
+}
+
+pub fn run_probe(g: Git, dir: str, args: [str], max: u64) -> Output needs { Machine } fails { cn.server.fs_util.Refusal } {
+    output(exec(g, true, dir, args, .None, max, false)?)
+}
+
+pub fn run_with_stdin(g: Git, dir: str, args: [str], input: [u8], max: u64) -> Output needs { Machine } fails { cn.server.fs_util.Refusal } {
+    output(exec(g, false, dir, args, .Some(input), max, false)?)
+}
+
+pub struct Prefix { code: i32, bytes: Vec<u8>, truncated: bool }
+
+/// A read-only command keeping up to `max` bytes of stdout; more stops Git and sets `truncated`.
+pub fn run_prefix(g: Git, dir: str, args: [str], max: u64) -> Prefix needs { Machine } fails { cn.server.fs_util.Refusal } {
+    let Finished { code, bytes, err, truncated } = exec(g, false, dir, args, .None, max, true)?
+    Prefix { code, bytes, truncated }
+}
+
+pub fn Git.forget_available(g: Git) {
+    g.available.with { mut a =>
+        a.generation = a.generation + 1u64
+        a.known = .None
+    }
+}
+
+/// Snapshot before a probe, so a completion after an invalidation is ignored.
+pub fn Git.generation(g: Git) -> u64 { g.available.with { mut a => a.generation } }
+
+pub fn Git.record_available(g: Git, generation: u64) {
+    let now = std.perf.now_ns()
+    g.available.with { mut a =>
+        if a.generation == generation {
+            a.known = .Some(true)
+            a.at = now
+        }
+    }
+}
+
+/// The cached availability, when younger than ten seconds.
+pub fn Git.known_available(g: Git) -> Option<bool> {
+    let now = std.perf.now_ns()
+    g.available.with { mut a => if now - a.at < AVAILABLE_TTL_NS { a.known } else { .None } }
+}
+
+/// Whether `git --version` answers, cached ten seconds; `None` when it could not be checked.
+/// Limit: concurrent callers each probe; `std.sync.SingleFlight` if that shows.
+pub fn Git.probe_available(g: Git) -> Option<bool> needs { Machine } {
+    if g.known_available() is .Some(known) { return .Some(known) }
+    let generation = g.generation()
+    let cmd = std.sys.command("git")
+    std.sys.arg(mut cmd, "--version")
+    cmd.timeout_ns = TIMEOUT_NS
+    let found: Option<bool> = try {
+        .Some(std.sys.Process.run_status(cmd)?.status is .Code { code: 0u8 })
+    } catch {
+        std.sys.IoError { kind, .. } => if kind is .NotFound { .Some(false) } else { .None },
+    }
+    if found is .Some(available) {
+        let now = std.perf.now_ns()
+        g.available.with { mut a =>
+            if a.generation == generation {
+                a.known = .Some(available)
+                a.at = now
+            }
+        }
+    }
+    found
+}

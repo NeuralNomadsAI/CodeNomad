@@ -1,0 +1,277 @@
+/// Passive Git reads instead of refusals: LFS filters, includes, worktree configuration, partial
+/// clones and alternates stay usable, and every effective `filter.<name>.*` driver of any scope is
+/// disabled with `-c`, so a status or diff never runs a command named by `.gitattributes`.
+/// Limit: Git has no `--no-filters` that keeps `text`/`eol`/`binary` semantics.
+namespace cn.server.git_exec
+
+const CACHE_CAP: u64 = 32
+const CONFIG_BYTES: u64 = 4 << 20
+
+struct Entry {
+    dir: str,
+    env: ConfigEnv,
+    common: str,
+    admin: str,
+    files: Vec<Stamped>,
+    /// Flags when every watched file was stamped before `git config` and unchanged after;
+    /// `None` only remembers newly discovered includes, so the next call stamps them first.
+    flags: Option<Vec<str>>,
+}
+
+struct FilterCache { entries: Vec<Entry> = Vec.new() }
+
+struct Miss {
+    dir: str,
+    root: str,
+    env: ConfigEnv,
+    common: str,
+    admin: str,
+    base: Vec<str>,
+    before: Option<Vec<Stamped>>,
+}
+
+fn position(c: FilterCache, dir: str) -> Option<u64> {
+    for i in 0u64..c.entries.len() {
+        if c.entries[i].dir == dir { return .Some(i) }
+    }
+    .None
+}
+
+fn oldest_to_back(mut c: FilterCache, i: u64) {
+    try {
+        let entry = c.entries.remove(i)?
+        c.entries.push(move entry)
+    } catch {
+        std.NotFound { .. } => {},
+    }
+}
+
+fn evict_first(mut c: FilterCache) {
+    try { let _ = c.entries.remove(0u64)? } catch { std.NotFound { .. } => {} }
+}
+
+fn forget(g: Git, dir: str) {
+    g.filters.with { mut c =>
+        c.entries.retain { e => e.dir != dir }
+    }
+}
+
+fn store(g: Git, move entry: Entry) {
+    g.filters.with { mut c =>
+        c.entries.retain { e => e.dir != entry.dir }
+        while c.entries.len() >= CACHE_CAP { evict_first(mut c) }
+        c.entries.push(move entry)
+    }
+}
+
+enum Lookup { Hit { flags: Vec<str> }, Miss { miss: Option<Miss> } }
+
+fn lookup(g: Git, dir: str) -> Lookup needs { Machine } {
+    let real = try { cn.server.fs_util.canonicalize(dir)? } catch { std.sys.IoError { .. } => "" }
+    if real.is_empty() { return .Miss { miss: .None } }
+    let env = ConfigEnv.current(g)
+    let .Some(layout) = locate_git_layout(real, false) else { return .Miss { miss: .None } }
+    let known: Vec<Stamped> = Vec.new()
+    let flags: Option<Vec<str>> = .None
+    g.filters.with { mut c =>
+        if position(c, real) is .Some(i) && c.entries[i].env == env && c.entries[i].common == layout.common && c.entries[i].admin == layout.admin {
+            for f in c.entries[i].files { known.push(Stamped { path: f.path.clone(), stamp: f.stamp.clone() }) }
+            flags = c.entries[i].flags.clone()
+        }
+    }
+    if flags is .Some(cached) && stamps_match(known) {
+        g.filters.with { mut c =>
+            if position(c, real) is .Some(i) { oldest_to_back(mut c, i) }
+        }
+        return .Hit { flags: cached.clone() }
+    }
+    let base = candidate_config_paths(layout.common, layout.admin, env)
+    let before: Option<Vec<Stamped>> = match base {
+        .Some(paths) => {
+            let wanted = paths.clone()
+            for f in known {
+                if !wanted.contains(f.path) { wanted.push(f.path.clone()) }
+            }
+            stamp_all(wanted)
+        },
+        .None => .None,
+    }
+    let .Some(base_paths) = move base else {
+        return .Miss { miss: .Some(Miss { dir: real.clone(), root: layout.root.clone(), env, common: layout.common.clone(), admin: layout.admin.clone(), base: Vec.new(), before }) }
+    }
+    .Miss { miss: .Some(Miss { dir: real.clone(), root: layout.root.clone(), env, common: layout.common.clone(), admin: layout.admin.clone(), base: base_paths, before }) }
+}
+
+fn record_key(key: str, mut names: Vec<str>) {
+    let dot = key.find(".") ?? key.len()
+    if dot == key.len() || !key[0u64..dot].clone().eq_ignore_ascii_case("filter") { return }
+    let rest: str = key[dot + 1u64..key.len()].clone()
+    let last = std.text.rfind(rest, ".") ?? 0u64
+    if last == 0u64 { return }
+    let name: str = rest[0u64..last].clone()
+    if name.contains("\0") || name.contains("\n") || name.contains("\r") || names.contains(name) { return }
+    names.push(name)
+}
+
+fn filter_flags(mut names: Vec<str>) -> Vec<str> {
+    names.sort()
+    let flags: Vec<str> = Vec.new()
+    for name in names {
+        for setting in ["clean=", "smudge=", "process=", "required=false"] {
+            flags.push("-c")
+            flags.push("filter.$name.$setting")
+        }
+    }
+    flags
+}
+
+/// Reads `git config --show-origin --show-scope --includes --null --list`, collecting filter names
+/// and the files to watch. `false` when caching would not be safe.
+fn parse_listing(listing: str, root: Option<str>, env: Option<ConfigEnv>, mut watched: Vec<str>, mut names: Vec<str>) -> bool needs { Machine } fails { cn.server.fs_util.Refusal } {
+    let parts = listing.split("\0")
+    if parts.len() > 0u64 && parts[parts.len() - 1u64].is_empty() { let _ = parts.pop() catch { _ => "" } }
+    let safe = root is .Some(_) && env is .Some(_)
+    loop (i: u64 = 0) {
+        if i >= parts.len() { break }
+        if parts[i].is_empty() || i + 2u64 >= parts.len() { fail bad("Git configuration could not be read") }
+        let origin = parts[i + 1u64].clone()
+        let entry = parts[i + 2u64].clone()
+        let cut = entry.find("\n") ?? entry.len()
+        let key: str = entry[0u64..cut].clone()
+        let value: str = if cut < entry.len() { entry[cut + 1u64..entry.len()].clone() } else { "" }
+        let origin_path: Option<str> = .None
+        if origin != "command line:" {
+            if !origin.starts_with("file:") {
+                safe = false
+            } else {
+                let file: str = origin[5u64..origin.len()].clone()
+                if !is_null_device(file) {
+                    let resolved: Option<str> = match root { .Some(r) => resolve_origin_path(r, file), .None => .None }
+                    match resolved {
+                        .Some(p) => {
+                            if !watched.contains(p) { watched.push(p.clone()) }
+                            origin_path = .Some(p.clone())
+                        },
+                        .None => { safe = false },
+                    }
+                }
+            }
+        }
+        let lower = std.text.ascii_lower_str(key)
+        let conditional = lower.starts_with("includeif.")
+        if conditional && !include_if_condition_is_watch_safe(lower) { safe = false }
+        if lower == "include.path" || conditional {
+            let path_key = lower == "include.path" || lower.ends_with(".path")
+            // Including the null device cannot load anything.
+            if !(path_key && is_null_device(value)) {
+                let target: Option<str> = match env {
+                    .Some(e) if path_key => resolve_include_target(origin_path, value, e),
+                    _ => .None,
+                }
+                match target {
+                    .Some(t) => if !watched.contains(t) { watched.push(t.clone()) },
+                    .None => { safe = false },
+                }
+            }
+        }
+        record_key(key, mut names)
+        continue(i + 3u64)
+    }
+    safe
+}
+
+fn same_stamps(before: [Stamped], after: [Stamped]) -> bool {
+    for b in before {
+        for a in after {
+            if a.path == b.path && a.stamp != b.stamp { return false }
+        }
+        let found = false
+        for a in after {
+            if a.path == b.path { found = true }
+        }
+        if !found { return false }
+    }
+    true
+}
+
+fn finish_read(g: Git, listing: str, move miss: Option<Miss>) -> Vec<str> needs { Machine } fails { cn.server.fs_util.Refusal } {
+    let names: Vec<str> = Vec.new()
+    let .Some(m) = move miss else {
+        let ignored: Vec<str> = Vec.new()
+        let _ = parse_listing(listing, .None, .None, mut ignored, mut names)?
+        return filter_flags(mut names)
+    }
+    let watched = m.base.clone()
+    let safe = parse_listing(listing, .Some(m.root.clone()), .Some(clone_env(m.env)), mut watched, mut names)?
+    let flags = filter_flags(mut names)
+    if safe && m.before is .Some(before) {
+        if stamp_all(watched) is .Some(after) && same_stamps(before, after) {
+            // Every file of the result must have been stamped before Git read it.
+            let all = true
+            for a in after {
+                let known = false
+                for b in before {
+                    if a.path == b.path { known = true }
+                }
+                if !known { all = false }
+            }
+            let files: Vec<Stamped> = Vec.new()
+            for a in after { files.push(Stamped { path: a.path.clone(), stamp: a.stamp.clone() }) }
+            store(g, Entry {
+                dir: m.dir.clone(), env: clone_env(m.env), common: m.common.clone(), admin: m.admin.clone(), files,
+                flags: if all { .Some(flags.clone()) } else { .None },
+            })
+            return flags
+        }
+    }
+    forget(g, m.dir)
+    flags
+}
+
+fn clone_env(e: ConfigEnv) -> ConfigEnv {
+    ConfigEnv {
+        global: e.global.clone(), system: e.system.clone(), no_system: e.no_system.clone(), home: e.home.clone(),
+        user_profile: e.user_profile.clone(), home_drive: e.home_drive.clone(), home_path: e.home_path.clone(),
+        xdg_config_home: e.xdg_config_home.clone(), program_data: e.program_data.clone(), path: e.path.clone(), hooks: e.hooks.clone(),
+    }
+}
+
+/// Seeds the cache from a listing whose files were stamped before `git config` ran and were
+/// unchanged afterwards.
+pub fn seed_filter_cache(g: Git, root: str, common: str, admin: str, env: ConfigEnv, verified: [Stamped], listing: str) needs { Machine } {
+    if ConfigEnv.current(g) != env { return }
+    let watched: Vec<str> = Vec.new()
+    for f in verified { watched.push(f.path.clone()) }
+    let names: Vec<str> = Vec.new()
+    let safe = try {
+        parse_listing(listing, .Some(root.clone()), .Some(clone_env(env)), mut watched, mut names)?
+    } catch {
+        cn.server.fs_util.Refusal { .. } => false,
+    }
+    if !safe || watched.len() != verified.len() { return }
+    let files: Vec<Stamped> = Vec.new()
+    for f in verified { files.push(Stamped { path: f.path.clone(), stamp: f.stamp.clone() }) }
+    store(g, Entry {
+        dir: root.clone(), env: clone_env(env), common: common.clone(), admin: admin.clone(), files,
+        flags: .Some(filter_flags(mut names)),
+    })
+}
+
+/// The `-c` overrides disabling every filter driver of the effective configuration of `dir`.
+pub fn filter_disables(g: Git, dir: str) -> Vec<str> needs { Machine } fails { cn.server.fs_util.Refusal } {
+    match move lookup(g, dir) {
+        .Hit { flags } => flags,
+        .Miss { miss } => {
+            let out = run(g, dir, ["config", "--show-origin", "--show-scope", "--includes", "--null", "--list"], CONFIG_BYTES)?.ok()?
+            finish_read(g, out.text(), move miss)?
+        },
+    }
+}
+
+/// `filter_disables` followed by `args`, ready to run.
+pub fn guarded(flags: [str], args: [str]) -> Vec<str> {
+    let out: Vec<str> = Vec.new()
+    for f in flags { out.push(f.clone()) }
+    for a in args { out.push(a.clone()) }
+    out
+}

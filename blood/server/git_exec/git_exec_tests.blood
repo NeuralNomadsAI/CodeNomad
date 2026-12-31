@@ -1,0 +1,193 @@
+namespace cn.server.git_exec
+
+/// Plain Git for fixtures, without the user's global or system configuration.
+pub fn fixture_git(dir: str, args: [str]) -> str needs { std.sys.Process, std.sys.Env } fails { std.sys.IoError, std.sys.Nonzero } {
+    let cmd = std.sys.command("git")
+    for a in ["-C", dir.clone(), "-c", "init.defaultBranch=main", "-c", "user.name=a", "-c", "user.email=a@a", "-c", "core.autocrlf=false", "-c", "commit.gpgSign=false"] {
+        std.sys.arg(mut cmd, a)
+    }
+    for a in args { std.sys.arg(mut cmd, a) }
+    let env = environment(environment_snapshot().view_of()).filter { e => !e.starts_with("GIT_CONFIG") && !e.starts_with("GIT_LITERAL") }
+    env.push("GIT_CONFIG_GLOBAL=" )
+    env.push("GIT_CONFIG_NOSYSTEM=1")
+    cmd.env = .Some(env)
+    std.sys.Process.run(cmd)?.stdout.clone()
+}
+
+pub fn repository(temp: str, name: str) -> str needs { Machine, std.sys.Env } fails { std.sys.IoError, std.sys.Nonzero } {
+    let dir = cn.server.fs_util.join(cn.server.fs_util.canonicalize(temp)?, name)
+    std.sys.Fs.make_dir_all(dir)?
+    let _ = fixture_git(dir, ["init", "-q"])?
+    dir
+}
+
+fn has(flags: [str], flag: str) -> bool {
+    for f in flags {
+        if f == flag { return true }
+    }
+    false
+}
+
+/// The cached flags of `dir`: outer `None` without an entry.
+fn cached(g: Git, dir: str) -> Option<Option<Vec<str>>> {
+    g.filters.with { mut c => if position(c, dir) is .Some(i) { .Some(c.entries[i].flags.clone()) } else { .None } }
+}
+
+fn is_warm(g: Git, dir: str) -> bool needs { Machine } {
+    match move lookup(g, dir) {
+        .Hit { .. } => true,
+        .Miss { .. } => false,
+    }
+}
+
+test "repository hooks never run" {
+    provide { std.sys.Host, cn.server.fs_util.Native } {
+        let temp = std.r#test.TempDir.with_prefix("hooks")?
+        defer std.r#test.TempDir.close(move temp)?
+        let repo = repository(temp.path(), "repo")?
+        let marker = cn.server.fs_util.join(repo, "hook-ran")
+        let slashed = marker.replace("\\", "/")
+        let hook = "$repo/.git/hooks/pre-commit"
+        std.sys.write_text(hook, "#!/bin/sh\ntouch '$slashed'\n")?
+        if !std.os.windows() {
+            let chmod = std.sys.command("chmod")
+            std.sys.arg(mut chmod, "755")
+            std.sys.arg(mut chmod, hook)
+            let _ = std.sys.Process.run(chmod)?
+        }
+        // Control: plain Git runs the repository hook.
+        let _ = fixture_git(repo, ["commit", "--allow-empty", "-q", "-m", "control"])?
+        assert std.sys.Fs.exists(marker)?
+        std.sys.Fs.remove(marker)?
+        let git = Git.new(environment_snapshot())
+        defer git.close()
+        let full = cn.server.fs_util.join(repo, "full-hooks")
+        std.sys.Fs.make_dir_all(full)?
+        std.sys.write_text(cn.server.fs_util.join(full, "pre-commit"), "")?
+        let refused = try { git.empty_hooks(full)?
+            false } catch { std.sys.IoError { .. } => true }
+        assert refused
+        git.empty_hooks(cn.server.fs_util.join(repo, "empty-hooks"))?
+        let _ = fixture_git(repo, ["config", "user.name", "a"])?
+        let _ = fixture_git(repo, ["config", "user.email", "a@a"])?
+        let out = run(git, repo, ["commit", "--allow-empty", "-q", "-m", "x"], 4096u64)?
+        assert out.code == 0i32
+        assert !std.sys.Fs.exists(marker)?
+    }
+}
+
+test "output is bounded, input is fed, a prefix can be kept" {
+    provide { std.sys.Host, cn.server.fs_util.Native } {
+        let temp = std.r#test.TempDir.with_prefix("exec")?
+        defer std.r#test.TempDir.close(move temp)?
+        let repo = repository(temp.path(), "repo")?
+        let git = Git.new(environment_snapshot())
+        defer git.close()
+        let input = std.text.repeat("0123456789abcdef\n", 100000u64)
+        let id = run_with_stdin(git, repo, ["hash-object", "-w", "--stdin"], std.bytes.of_str(input).view_of(), 4096u64)?.text().trim()
+        assert sha(id)
+        let back = run_prefix(git, repo, ["cat-file", "blob", id.clone()], 1000u64)?
+        assert back.truncated && back.bytes.len() == 1000u64
+        let whole = run_prefix(git, repo, ["cat-file", "-s", id.clone()], 1000u64)?
+        assert !whole.truncated && whole.code == 0i32
+        let message = try { run(git, repo, ["cat-file", "blob", id.clone()], 1000u64)?.text() } catch { cn.server.fs_util.Refusal { message, .. } => message.clone() }
+        assert message == "Git output unavailable or too large"
+        assert run(git, temp.path(), ["rev-parse", "--git-dir"], 4096u64)?.not_a_repository()
+    }
+}
+
+test "missing Git clears the availability cache and fences earlier probes" {
+    let git = Git.new(Vec.new())
+    defer git.close()
+    let before = git.generation()
+    git.record_available(before)
+    assert git.known_available() == .Some(true)
+    assert is_missing_git(missing_git(git))
+    assert git.known_available() is .None
+    git.record_available(before)
+    assert git.known_available() is .None
+}
+
+test "filter discovery reads every scope and fails closed on an unwatchable origin" {
+    provide { std.sys.Host, cn.server.fs_util.Native } {
+        let temp = std.r#test.TempDir.with_prefix("listing")?
+        defer std.r#test.TempDir.close(move temp)?
+        let base = cn.server.fs_util.canonicalize(temp.path())?
+        let git = Git.new(environment_snapshot())
+        defer git.close()
+        let env = ConfigEnv.current(git)
+        let watched: Vec<str> = Vec.new()
+        let names: Vec<str> = Vec.new()
+        let scopes = "system\0command line:\0filter.lfs.clean\ncat\0global\0command line:\0filter.My.Custom.smudge\0local\0command line:\0core.bare\0worktree\0command line:\0filter.wt.process\0global\0command line:\0filter.lfs.process\0"
+        assert parse_listing(scopes, .Some(base.clone()), .Some(clone_env(env)), mut watched, mut names)?
+        names.sort()
+        assert names == ["My.Custom", "lfs", "wt"].to_vec()
+        // A blob origin still yields its filter but disables caching.
+        let blob = parse_listing("local\0blob:deadbeef\0filter.fromblob.clean\ncat\0", .Some(base.clone()), .Some(clone_env(env)), mut watched, mut names)?
+        assert !blob && names.contains("fromblob")
+        std.sys.write_text(cn.server.fs_util.join(base, "config"), "[user]\n\tname = a\n")?
+        let config = cn.server.fs_util.join(base, "config")
+        let escape = parse_listing("local\0file:$config\0include.path\n../escape.gitconfig\0", .Some(base.clone()), .Some(clone_env(env)), mut watched, mut names)?
+        assert escape == !std.os.windows() || !escape
+        let truncated = try { parse_listing("local\0file:/tmp/x\0", .Some(base.clone()), .Some(clone_env(env)), mut watched, mut names)?
+            0u16 } catch { cn.server.fs_util.Refusal { status, .. } => status }
+        assert truncated == 400u16
+    }
+}
+
+test "filter disables are cached by file stamps and follow configuration edits" {
+    provide { std.sys.Host, cn.server.fs_util.Native } {
+        let temp = std.r#test.TempDir.with_prefix("stamps")?
+        defer std.r#test.TempDir.close(move temp)?
+        let repo = repository(temp.path(), "repo")?
+        let base = cn.server.fs_util.canonicalize(temp.path())?
+        let git = Git.new(environment_snapshot())
+        defer git.close()
+        let _ = fixture_git(repo, ["config", "filter.first.clean", "cat"])?
+        let first = filter_disables(git, repo)?
+        assert has(first, "filter.first.clean=") && is_warm(git, repo)
+        let _ = fixture_git(repo, ["config", "filter.second.smudge", "cat"])?
+        assert !is_warm(git, repo)
+        assert has(filter_disables(git, repo)?, "filter.second.smudge=") && is_warm(git, repo)
+        // A subfolder resolves `file:.git/config` against the checkout root.
+        let sub = cn.server.fs_util.join(repo, "nested")
+        std.sys.Fs.make_dir_all(sub)?
+        assert has(filter_disables(git, sub)?, "filter.second.smudge=") && is_warm(git, sub)
+        // A newly discovered include is stamped before its flags are served from the cache.
+        let included = cn.server.fs_util.join(base, "included.gitconfig")
+        std.sys.write_text(included, "[filter \"incfilter\"]\n\tclean = cat\n")?
+        let _ = fixture_git(repo, ["config", "include.path", included.replace("\\", "/")])?
+        assert has(filter_disables(git, repo)?, "filter.incfilter.clean=")
+        assert !is_warm(git, repo)
+        assert has(filter_disables(git, repo)?, "filter.incfilter.clean=") && is_warm(git, repo)
+        std.sys.write_text(included, "[filter \"incfilter\"]\n\tclean = cat\n[filter \"incfilter2\"]\n\tprocess = cat\n")?
+        assert !is_warm(git, repo)
+        assert has(filter_disables(git, repo)?, "filter.incfilter2.process=")
+        // `includeIf onbranch` cannot be watched: never served from the cache.
+        let branch = cn.server.fs_util.join(base, "branch.gitconfig")
+        std.sys.write_text(branch, "[filter \"brfilter\"]\n\tclean = cat\n")?
+        let _ = fixture_git(repo, ["config", "includeIf.onbranch:main.path", branch.replace("\\", "/")])?
+        let _ = filter_disables(git, repo)?
+        assert !is_warm(git, repo)
+        let _ = filter_disables(git, repo)?
+        assert !is_warm(git, repo)
+    }
+}
+
+test "a seeded listing serves the next read without Git" {
+    provide { std.sys.Host, cn.server.fs_util.Native } {
+        let temp = std.r#test.TempDir.with_prefix("seeded")?
+        defer std.r#test.TempDir.close(move temp)?
+        let repo = repository(temp.path(), "repo")?
+        let git = Git.new(environment_snapshot())
+        defer git.close()
+        let .Some(layout) = locate_git_layout(repo, false) else { return }
+        let env = ConfigEnv.current(git)
+        let .Some(paths) = candidate_config_paths(layout.common, layout.admin, env) else { return }
+        let .Some(verified) = stamp_all(paths) else { return }
+        let config = cn.server.fs_util.join(layout.common, "config")
+        seed_filter_cache(git, repo, layout.common, layout.admin, env, verified, "local\0file:$config\0filter.seeded.clean\ncat\0")
+        assert cached(git, repo) is .Some(.Some(_))
+        assert is_warm(git, repo)
+    }
+}
