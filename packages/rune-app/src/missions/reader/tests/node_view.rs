@@ -1,4 +1,4 @@
-use super::{header_with, header_with_reports, spawn_http, task_and_report, text_reply};
+use super::{TestState, header_with, header_with_reports, spawn_http, task_and_report, text_reply};
 use crate::{
     files::test_http::wait,
     missions::{
@@ -21,11 +21,11 @@ use std::sync::{
     atomic::{AtomicUsize, Ordering},
 };
 
-fn node_key(id: &str) -> String {
+pub(super) fn node_key(id: &str) -> String {
     workflow_node_key("mission-workflow-graph", id)
 }
 
-fn press(rt: &mut Runtime<Panel>, key: &str) {
+pub(super) fn press(rt: &mut Runtime<TestState>, key: &str) {
     let (x, y) = rt.find(key).unwrap_or_else(|| panic!("{key} is not shown"));
     crate::strings::with_locale("en", || {
         rt.pointer_down(x, y);
@@ -36,18 +36,14 @@ fn press(rt: &mut Runtime<Panel>, key: &str) {
     });
 }
 
-fn runtime(panel: Panel) -> Runtime<Panel> {
+pub(super) fn runtime(panel: Panel) -> Runtime<TestState> {
     Runtime::new(
-        panel,
-        |p, _| {
+        TestState::new(panel),
+        |s, _| {
             crate::strings::with_locale("en", || {
-                crate::missions::reader_view(
-                    p,
-                    |p: &mut Panel| Some(p),
-                    |p: &mut Panel, _| {
-                        p.close_reader();
-                    },
-                )
+                crate::missions::reader_view(&s.panel, TestState::owner, |s: &mut TestState, _| {
+                    s.panel.close_reader();
+                })
             })
         },
         (1100.0, 720.0),

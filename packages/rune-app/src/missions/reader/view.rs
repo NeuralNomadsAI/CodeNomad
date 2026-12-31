@@ -23,7 +23,7 @@ use rune_theme_codenomad::{
     primitives,
 };
 
-type PanelOwner<S> = fn(&mut S) -> Option<&mut Panel>;
+type PanelOwner<S> = fn(&mut S) -> (Option<&mut Panel>, &mut rune::edit::TextEdit);
 
 const READER_INFO: &str = "mission-reader-info";
 
@@ -47,7 +47,20 @@ impl<S> Scoped<S> {
     }
 
     pub(super) fn get<'a>(&self, state: &'a mut S) -> Option<&'a mut Panel> {
-        (self.owner)(state).filter(|panel| std::rc::Rc::ptr_eq(&panel.scope, &self.scope))
+        (self.owner)(state)
+            .0
+            .filter(|panel| std::rc::Rc::ptr_eq(&panel.scope, &self.scope))
+    }
+
+    pub(super) fn get_with_fallback<'a>(
+        &self,
+        state: &'a mut S,
+    ) -> (Option<&'a mut Panel>, &'a mut rune::edit::TextEdit) {
+        let (panel, fallback) = (self.owner)(state);
+        (
+            panel.filter(|panel| std::rc::Rc::ptr_eq(&panel.scope, &self.scope)),
+            fallback,
+        )
     }
 }
 
@@ -60,7 +73,7 @@ pub(crate) fn view<S: 'static>(
     view_with_open(
         panel,
         owner,
-        move |s: &mut S, _| owner(s).expect("test panel").reader.workflow_graph_mut(),
+        move |s: &mut S, _| owner(s).0.expect("test panel").reader.workflow_graph_mut(),
         [900.0, 600.0],
         None,
         on_close,

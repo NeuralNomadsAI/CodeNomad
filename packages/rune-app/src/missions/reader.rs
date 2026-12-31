@@ -99,6 +99,16 @@ impl Reader {
         }
         changed
     }
+
+    pub(super) fn poll_workflow_actions(
+        &mut self,
+    ) -> (bool, workflow::step_edit::StepEditEffect, bool) {
+        self.workflow.poll_actions()
+    }
+
+    pub(super) fn is_composing(&self) -> bool {
+        self.workflow.is_composing()
+    }
     pub(crate) fn is_open(&self) -> bool {
         self.target.is_some()
     }
@@ -114,6 +124,7 @@ impl Reader {
         self.graph = graph;
         if !graph {
             self.workflow.cancel_flights();
+            self.workflow.step_edit.cancel();
         }
     }
 
@@ -207,6 +218,7 @@ impl Reader {
             self.navigation_epoch = self.navigation_epoch.wrapping_add(1);
             self.cache.cancel_all_flights();
             self.workflow.cancel_flights();
+            self.workflow.step_edit.cancel();
             self.pages.clear();
             self.disclosures.clear();
             self.target = Some(next);
@@ -259,6 +271,10 @@ impl Reader {
 
     pub(crate) fn evict_cache(&mut self) -> usize {
         self.cache.evict_all()
+    }
+
+    pub(super) fn evict_mission_bodies(&mut self, mission_id: &str) {
+        self.cache.evict_mission(mission_id);
     }
 
     #[cfg(test)]
@@ -330,6 +346,7 @@ impl Reader {
         self.cache
             .take_auth_expired()
             .or_else(|| self.coordinator_goal.take_auth_expired())
+            .or_else(|| self.workflow.take_auth_expired())
     }
 
     pub(super) fn take_goal_errors(&mut self) -> Vec<(Backend, String)> {
@@ -414,7 +431,28 @@ impl Reader {
         let demands = self.collect_demands(&target, project_id, snapshot);
         let revision = self.active_revision(&target, snapshot);
         changed |= self.cache.drive(backend, revision, demands, reads, wake);
+        changed |= self.sync_step_edit_brief();
         changed
+    }
+
+    fn sync_step_edit_brief(&mut self) -> bool {
+        let Some(draft) = self.workflow.step_edit.draft.as_ref() else {
+            return false;
+        };
+        if !self
+            .workflow
+            .step_edit
+            .needs_brief(&draft.mission_id, &draft.task_key)
+        {
+            return false;
+        }
+        let key = (
+            draft.project_id.clone(),
+            draft.mission_id.clone(),
+            ContentSelector::task(draft.task_key.clone(), "brief"),
+        );
+        let view = self.cache.body_view(&key);
+        self.workflow.step_edit.sync_brief(view)
     }
 
     fn active_revision(&self, target: &ReaderTarget, snapshot: &Snapshot) -> u64 {
@@ -546,7 +584,8 @@ impl Reader {
             };
             (ContentSelector::task(task.key.clone(), field), version)
         };
-        if self.is_disclosure_open("task-brief")
+        if (self.is_disclosure_open("task-brief")
+            || self.workflow.step_edit.needs_brief(mission_id, &task.key))
             && let Some(body) = task.body("brief")
         {
             let (sel, ver) = step("brief", body.characters);

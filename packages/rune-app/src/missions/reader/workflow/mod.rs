@@ -1,9 +1,11 @@
 //! State container for the interactive `NodeGraph` workflow viewer, loop display mode, drawer
 //! selection, and bounded background reads of inline-expanded sub-Missions.
+pub(super) mod ask;
 pub(super) mod drawer;
 pub(super) mod labels;
 pub(super) mod layout;
 pub(super) mod scene;
+pub(in crate::missions) mod step_edit;
 #[cfg(test)]
 mod tests;
 
@@ -61,6 +63,7 @@ struct SubMissionEntry {
     failed: bool,
     failed_revision: Option<u64>,
     attempted_revision: Option<u64>,
+    force_refresh: bool,
     last_used: u64,
 }
 
@@ -84,6 +87,8 @@ pub(crate) struct WorkflowState {
     pub(super) cached_scene: WorkflowScene,
     pub(super) synced_sig: Option<u64>,
     pub(super) pending_fit: bool,
+    pub(super) step_edit: step_edit::StepEditState,
+    pub(super) ask: ask::CoordinatorAskState,
     sub_generation: u64,
     clock: u64,
     #[cfg(test)]
@@ -104,6 +109,8 @@ impl Default for WorkflowState {
             cached_scene: WorkflowScene::default(),
             synced_sig: None,
             pending_fit: true,
+            step_edit: step_edit::StepEditState::default(),
+            ask: ask::CoordinatorAskState::default(),
             sub_generation: 0,
             clock: 0,
             #[cfg(test)]
@@ -115,6 +122,32 @@ impl Default for WorkflowState {
 impl WorkflowState {
     pub(super) fn graph_mut(&mut self) -> &mut WorkflowGraphState {
         &mut self.graph
+    }
+
+    pub(super) fn is_composing(&self) -> bool {
+        self.step_edit.is_composing() || self.ask.is_composing()
+    }
+
+    pub(super) fn take_auth_expired(&mut self) -> Option<Backend> {
+        self.step_edit
+            .take_auth_expired()
+            .or_else(|| self.ask.take_auth_expired())
+    }
+
+    pub(super) fn poll_actions(&mut self) -> (bool, step_edit::StepEditEffect, bool) {
+        let (edit_changed, edit_effect) = self.step_edit.poll();
+        let (ask_changed, ask_sent) = self.ask.poll();
+        (edit_changed || ask_changed, edit_effect, ask_sent)
+    }
+
+    pub(in crate::missions) fn invalidate_sub_mission(&mut self, mission_id: &str) {
+        if let Some(entry) = self.sub_missions.get_mut(mission_id) {
+            entry.failed = false;
+            entry.failed_revision = None;
+            entry.attempted_revision = None;
+            entry.force_refresh = true;
+            self.synced_sig = None;
+        }
     }
 
     pub(in crate::missions) fn sub_snapshot(&self, mission_id: &str) -> Option<&Snapshot> {
@@ -172,6 +205,10 @@ impl WorkflowState {
     }
 
     pub(super) fn set_selection(&mut self, selection: Option<WorkflowSelection>) {
+        if self.selection != selection {
+            self.step_edit.cancel();
+            self.ask.on_selection_change();
+        }
         self.selection = selection;
         self.update_loop_row_selection();
     }
@@ -240,6 +277,8 @@ impl WorkflowState {
 
     pub(super) fn close_drawer(&mut self) {
         self.selection = None;
+        self.step_edit.cancel();
+        self.ask.on_selection_change();
         self.graph.select_node(None);
         self.update_loop_row_selection();
     }
@@ -247,6 +286,8 @@ impl WorkflowState {
     pub(super) fn reset_for_mission(&mut self) {
         self.cancel_flights();
         self.selection = None;
+        self.step_edit.reset();
+        self.ask.reset();
         self.expanded_subs.clear();
         self.root_id = None;
         self.graph.select_node(None);
@@ -333,6 +374,10 @@ impl WorkflowState {
         };
         self.graph.select_node(None);
         let changed = self.selection != next;
+        if changed {
+            self.step_edit.cancel();
+            self.ask.on_selection_change();
+        }
         self.selection = next;
         self.update_loop_row_selection();
         changed
@@ -341,12 +386,20 @@ impl WorkflowState {
     pub(super) fn select_node_id(&mut self, id: Option<String>, root_snapshot: &Snapshot) -> bool {
         let Some(node_id) = id else {
             let changed = self.selection.is_some();
+            if changed {
+                self.step_edit.cancel();
+                self.ask.on_selection_change();
+            }
             self.selection = None;
             self.update_loop_row_selection();
             return changed;
         };
         let prev = self.selection.clone();
         if node_id == "root" {
+            if prev.as_ref() != Some(&WorkflowSelection::Root) {
+                self.step_edit.cancel();
+                self.ask.on_selection_change();
+            }
             self.selection = Some(WorkflowSelection::Root);
             self.update_loop_row_selection();
             return self.selection != prev;
@@ -378,7 +431,12 @@ impl WorkflowState {
             };
             self.update_loop_row_selection();
         }
-        self.selection != prev
+        let changed = self.selection != prev;
+        if changed {
+            self.step_edit.cancel();
+            self.ask.on_selection_change();
+        }
+        changed
     }
 
     pub(super) fn resolve_scope<'a>(
@@ -418,6 +476,8 @@ impl WorkflowState {
                 self.cancel_flights();
                 self.sub_missions.clear();
                 self.expanded_subs.clear();
+                self.step_edit.reset();
+                self.ask.reset();
                 self.close_drawer();
                 self.sub_generation = self.sub_generation.wrapping_add(1);
                 self.synced_sig = None;
@@ -491,7 +551,10 @@ impl WorkflowState {
                                 (Some(failed), Some(rev)) => rev > failed,
                                 _ => false,
                             };
-                        stale_snap || retry_failed || (entry.snapshot.is_none() && !entry.failed)
+                        stale_snap
+                            || retry_failed
+                            || entry.force_refresh
+                            || (entry.snapshot.is_none() && !entry.failed)
                     }
                 }
             })
@@ -516,8 +579,10 @@ impl WorkflowState {
                     failed: false,
                     failed_revision: None,
                     attempted_revision: None,
+                    force_refresh: false,
                     last_used: self.clock,
                 });
+            entry.force_refresh = false;
             entry.last_used = self.clock;
             entry.flight = Some((token, rx));
             let backend = backend.clone();

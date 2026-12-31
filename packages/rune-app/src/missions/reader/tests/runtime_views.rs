@@ -76,13 +76,13 @@ fn runtime_renders_overview_navigates_to_task_and_closes() {
         panel.reader.open_overview("msn_1".into());
 
         let mut rt = Runtime::new(
-            panel,
+            super::TestState::new(panel),
             |p, _| {
                 crate::strings::with_locale("en", || {
                     super::super::view::view(
                         p,
-                        |p: &mut Panel| Some(p),
-                        |p: &mut Panel, _| {
+                        super::TestState::owner,
+                        |p: &mut super::TestState, _| {
                             let _ = p.close_reader();
                         },
                     )
@@ -232,13 +232,13 @@ fn pagination_controls_and_hidden_panel_keep_reader_alive() {
         assert!(panel.detail.snapshot.is_some());
 
         let mut rt = Runtime::new(
-            panel,
+            super::TestState::new(panel),
             |p, _| {
                 crate::strings::with_locale("en", || {
                     super::super::view::view(
                         p,
-                        |p: &mut Panel| Some(p),
-                        |p: &mut Panel, _| {
+                        super::TestState::owner,
+                        |p: &mut super::TestState, _| {
                             let _ = p.close_reader();
                         },
                     )
@@ -365,15 +365,20 @@ fn mission_reader_markdown_links_share_transcript_external_filter() {
 
     struct Harness {
         panel: Panel,
+        fallback: rune::edit::TextEdit,
         markdown: String,
     }
 
     let mut rt = Runtime::new(
-        Harness { panel, markdown },
+        Harness {
+            panel,
+            fallback: rune::edit::TextEdit::new(""),
+            markdown,
+        },
         |h, _| {
             crate::strings::with_locale("en", || {
                 let scoped = super::super::view::Scoped::new(
-                    |h: &mut Harness| Some(&mut h.panel),
+                    |h: &mut Harness| (Some(&mut h.panel), &mut h.fallback),
                     h.panel.scope.clone(),
                 );
                 super::super::sections::local_section(

@@ -144,12 +144,12 @@ fn open_mission_providers(s: &mut State, _: &mut rune::Tx) {
     crate::settings::open_providers(s);
 }
 
-fn mission_reader_owner(s: &mut State) -> Option<&mut missions::Panel> {
-    if crate::workspace::hooks::launcher_replaces_project(s) {
-        return None;
-    }
-    let ui = s.workspace.as_mut()?;
-    ui.entries[ui.active].missions.as_mut()
+fn mission_reader_owner(s: &mut State) -> (Option<&mut missions::Panel>, &mut TextEdit) {
+    let panel = (!crate::workspace::hooks::launcher_replaces_project(s))
+        .then_some(s.workspace.as_mut())
+        .flatten()
+        .and_then(|ui| ui.entries[ui.active].missions.as_mut());
+    (panel, &mut s.rejected_edit)
 }
 
 fn on_mission_reader_open(s: &mut State, tx: &mut rune::Tx) {

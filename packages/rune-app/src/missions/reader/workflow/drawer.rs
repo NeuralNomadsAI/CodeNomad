@@ -14,9 +14,11 @@ use super::{
         view::Scoped,
     },
     WorkflowSelection,
+    ask::render_ask_coordinator,
+    step_edit::{is_step_editable, render_step_editor},
 };
 use crate::strings::{locale, t};
-use codenomad_client::missions::Task;
+use codenomad_client::missions::{ContentSelector, Task};
 use rune::{El, Tx, col, text};
 use rune_theme_codenomad::{
     Space, TextRole,
@@ -101,6 +103,11 @@ pub(in crate::missions::reader) fn render_drawer<S: 'static>(
                 mission_id,
                 scoped,
             );
+            if let Some(ask) =
+                render_ask_coordinator(panel, root.coordinator_session_id(), None, scoped)
+            {
+                body = body.child(ask);
+            }
             Some(workflow_drawer(
                 if heading.is_empty() {
                     mission_id
@@ -137,6 +144,61 @@ pub(in crate::missions::reader) fn render_drawer<S: 'static>(
                 format!("{} · {role_model}", task.key)
             };
             let mut actions = Vec::new();
+            let editable = is_step_editable(task);
+            let editing = panel
+                .reader
+                .workflow
+                .step_edit
+                .is_editing(target_mid, &task.key);
+            if editable && !editing {
+                let edit_owner = scoped.clone();
+                let edit_project = target_snap.header.root.project_id().to_owned();
+                let edit_mission = target_mid.clone();
+                let edit_key = task.key.clone();
+                let edit_revision = target_snap.header.root.revision;
+                let edit_title = task.title.clone();
+                let edit_role = task.role().to_owned();
+                let has_brief = task.body("brief").is_some();
+                actions.push(
+                    Button::secondary(t("missions.workflow.editStep.action"))
+                        .key("workflow-drawer-edit-step")
+                        .on_press_tx(move |s: &mut S, tx| {
+                            if let Some(p) = edit_owner.get(s) {
+                                let live_editable = p
+                                    .detail
+                                    .snapshot
+                                    .as_ref()
+                                    .filter(|snap| snap.header.root.id == edit_mission)
+                                    .or_else(|| p.reader.workflow.sub_snapshot(&edit_mission))
+                                    .and_then(|snap| snap.tasks.find_by_key(&edit_key))
+                                    .is_some_and(is_step_editable);
+                                if live_editable {
+                                    let brief_view = has_brief.then(|| {
+                                        let v = p.reader.body_view(
+                                            &edit_project,
+                                            &edit_mission,
+                                            &ContentSelector::task(edit_key.clone(), "brief"),
+                                        );
+                                        (v.status, v.text.map(str::to_owned))
+                                    });
+                                    p.reader.workflow.step_edit.open(
+                                        &edit_project,
+                                        &edit_mission,
+                                        edit_revision,
+                                        &edit_key,
+                                        &edit_title,
+                                        &edit_role,
+                                        has_brief,
+                                        brief_view,
+                                    );
+                                    p.wake();
+                                    tx.instant();
+                                }
+                            }
+                        })
+                        .build(),
+                );
+            }
             if target_mid != mission_id {
                 let nav_owner = scoped.clone();
                 let child_mid = target_mid.clone();
@@ -180,8 +242,15 @@ pub(in crate::missions::reader) fn render_drawer<S: 'static>(
                     );
                 }
             }
-            let body = task_view::task_body(
-                col().full_width().separate(Space::Md),
+            let mut body = col().full_width().separate(Space::Md);
+            if editing
+                && let Some(editor) =
+                    render_step_editor(panel, target_snap.header.root.template(), task, scoped)
+            {
+                body = body.child(editor);
+            }
+            body = task_view::task_body(
+                body,
                 panel,
                 target_snap,
                 target_snap.header.root.project_id(),
@@ -189,6 +258,14 @@ pub(in crate::missions::reader) fn render_drawer<S: 'static>(
                 task,
                 scoped,
             );
+            if let Some(ask) = render_ask_coordinator(
+                panel,
+                target_snap.header.root.coordinator_session_id(),
+                Some(format!("[Task {} ({})]", task_title(task), task.key)),
+                scoped,
+            ) {
+                body = body.child(ask);
+            }
             Some(workflow_drawer(
                 task_title(task),
                 Some((status_label.as_ref(), status_tone)),
@@ -278,6 +355,14 @@ pub(in crate::missions::reader) fn render_drawer<S: 'static>(
                     })
                     .key(format!("workflow-drawer-loop-step-{}", task.key)),
                 );
+            }
+            if let Some(ask) = render_ask_coordinator(
+                panel,
+                target_snap.header.root.coordinator_session_id(),
+                Some(format!("[Loop {stage}]")),
+                scoped,
+            ) {
+                body = body.child(ask);
             }
             Some(workflow_drawer(
                 stage,
@@ -383,6 +468,14 @@ pub(in crate::missions::reader) fn render_drawer<S: 'static>(
                 task,
                 scoped,
             );
+            if let Some(ask) = render_ask_coordinator(
+                panel,
+                target_snap.header.root.coordinator_session_id(),
+                Some(format!("[Sub-mission {} ({})]", task_title(task), task.key)),
+                scoped,
+            ) {
+                body = body.child(ask);
+            }
             Some(workflow_drawer(
                 task_title(task),
                 Some((status_label.as_ref(), status_tone)),

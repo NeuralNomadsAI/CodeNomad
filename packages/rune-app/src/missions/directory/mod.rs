@@ -172,6 +172,7 @@ impl Panel {
             || self.calendars.is_composing()
             || self.one_time.is_composing()
             || self.briefs.is_composing()
+            || self.reader.is_composing()
     }
 
     pub(super) fn inline_form_open(&self) -> bool {
