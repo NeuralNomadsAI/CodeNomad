@@ -1,0 +1,91 @@
+namespace cn.server.sessions.history
+
+priv fn render(raw: str, sorted: bool) -> str {
+    let doc = parse_doc(raw) catch { _ => return "refused" }
+    let out = std.bytes.Bytes.new()
+    if sorted { canonical(doc.root(), mut out) } else { stringify(doc.root(), mut out) }
+    out.into_str_lossy()
+}
+
+priv fn number_text(x: f64) -> str {
+    let out = std.bytes.Bytes.new()
+    push_number(x, mut out)
+    out.into_str_lossy()
+}
+
+priv fn admitted(raw: str, allowance: u64) -> bool {
+    let doc = parse_doc(raw) catch { _ => return false }
+    let budget = allowance
+    admit(doc.root(), mut budget)
+}
+
+test "a value is written as JSON.stringify and canonicalContent write it" {
+    let cases: Vec<(str, bool, str)> = [
+        (r#"{"b":1e21,"10":1.0,"2":-0.0,"a":[1.5e-7,0.000001,123456789012345680000,-12.5]}"#, false,
+            r#"{"2":0,"10":1,"b":1e+21,"a":[1.5e-7,0.000001,123456789012345680000,-12.5]}"#),
+        ("{}", false, "{}"),
+        ("{}", true, "{}"),
+        (r#"{"z":1,"a":2}"#, false, r#"{"z":1,"a":2}"#),
+        (r#"{"z":1,"a":2}"#, true, r#"{"a":2,"z":1}"#),
+        (r#"{"z":1,"10":2,"2":3,"a":4}"#, false, r#"{"2":3,"10":2,"z":1,"a":4}"#),
+        (r#"{"z":1,"10":2,"2":3,"a":4}"#, true, r#"{"2":3,"10":2,"a":4,"z":1}"#),
+        ("{\"\u{e000}\":1,\"\u{1f600}\":2}", true, "{\"\u{1f600}\":2,\"\u{e000}\":1}"),
+        (r#"["\u0001\b\f\n\r\t\"\\\/",true,null]"#, false, r#"["\u0001\b\f\n\r\t\"\\/",true,null]"#),
+    ]
+    for (raw, sorted, want) in cases { std.test.assert_eq(raw, render(raw, sorted), want) }
+}
+
+test "numbers are spelled as ECMAScript spells them" {
+    let cases: Vec<(f64, str)> = [
+        (0.0, "0"), (-0.0, "0"), (std.f64.INFINITY, "null"), (1e20, "100000000000000000000"),
+        (1e21, "1e+21"), (-1e21, "-1e+21"), (1e-6, "0.000001"), (1e-7, "1e-7"), (0.5, "0.5"),
+        (123.456, "123.456"), (1.7976931348623157e308, "1.7976931348623157e+308"),
+        (2.2250738585072014e-308, "2.2250738585072014e-308"), (5e-324, "5e-324"), (100.0, "100"),
+    ]
+    for (x, want) in cases { std.test.assert_eq(want, number_text(x), want) }
+}
+
+test "array indexes follow ECMAScript" {
+    let cases: Vec<(str, Option<u64>)> = [
+        ("", .None), ("0", .Some(0)), ("00", .None), ("01", .None), ("+1", .None), ("-1", .None),
+        ("1", .Some(1)), ("4294967294", .Some(4294967294)), ("4294967295", .None),
+        ("4294967296", .None), ("99999999999999999999999", .None), ("a", .None),
+    ]
+    for (key, want) in cases { assert array_index(key) == want }
+}
+
+test "repeated keys, unreadable numbers and oversized values are refused" {
+    let big: u64 = 1 << 20
+    assert !admitted(r#"{"a":1,"a":2}"#, big)
+    assert !admitted(r#"{"ab":1,"a\u0062":2}"#, big)
+    assert !admitted(r#"[{"k1":1,"k2":2,"k3":3,"k4":4,"k5":5,"k6":6,"k7":7,"k8":8,"k2":9}]"#, big)
+    assert admitted(r#"{"k1":1,"k2":2,"k3":3,"k4":4,"k5":5,"k6":6,"k7":7,"k8":8,"k9":9}"#, big)
+    assert !admitted("[1e400]", big)
+    assert !admitted("[1,2,3]", 100)
+}
+
+test "lone surrogates are replaced, pairs and escaped slashes are not" {
+    let cases: Vec<(str, Option<str>)> = [
+        ("plain ascii", .None), (r#"a\"b\nc\\d"#, .None), (r"\\ud800", .None),
+        (r"\\\ud800", .Some(r"\\\ufdd0d800")), (r"\ud83d\ude00", .None), (r"\uD83D\uDE00", .None),
+        (r"\ud83d\ud83d\ude00", .Some(r"\ufdd0d83d\ud83d\ude00")), (r"\uD800", .Some(r"\ufdd0d800")),
+        (r"\ud\ud800", .Some(r"\ud\ufdd0d800")), (r"\", .None), (r"\ud80", .None),
+        ("été\\ud800fin", .Some("été\\ufdd0d800fin")), (r"\udc00", .Some(r"\ufdd0dc00")),
+        (r"\ud83d\uDE00", .None), (r"\ud7ff", .None), ("\\é\\ud800", .Some("\\é\\ufdd0d800")),
+    ]
+    for (raw, want) in cases { assert mask_lone_surrogates(raw) == want }
+    assert without_lone_surrogates(r"x\ud800") == .Some(r"x\ufffd")
+}
+
+test "a masked surrogate is written back as its escape" {
+    let masked = mask_for_writing(r#"{"a":"\ud800","b":"\ud83d\ude00"}"#) ?? ""
+    assert masked == r#"{"a":"\ufdd0d800","b":"\ud83d\ude00"}"#
+    assert unmask_lone_surrogates(render(masked, false)) == "{\"a\":\"\\ud800\",\"b\":\"\u{1f600}\"}"
+    assert mask_for_writing("plain") == .None
+    // Text that already holds the mark cannot be told apart, so it is refused.
+    for raw in ["\"\u{fdd0}d800\"", r#""\uFDD0d800""#] {
+        assert !admitted(mask_for_writing(raw) ?? "", 1 << 20)
+    }
+    let marked = parse_doc("[{\"\u{fdd0}d800\":1}]")?
+    assert masked_key(marked.root())
+}
