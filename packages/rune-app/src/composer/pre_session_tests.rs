@@ -396,12 +396,16 @@ fn wait_for_catalog(rt: &mut Runtime<State>, now: &mut f64) {
     panic!("pre-session catalog did not load in time");
 }
 
+fn has_state(node: &rune::rune_json::Value, state: &str) -> bool {
+    node["states"]
+        .as_array()
+        .is_some_and(|states| states.iter().any(|entry| entry.as_str() == Some(state)))
+}
+
 fn click(rt: &mut Runtime<State>, key: &str, now: &mut f64) {
-    let rect = rt.find(key).unwrap_or_else(|| panic!("missing {key}"));
-    let x = rect[0] + rect[2] * 0.5;
-    let y = rect[1] + rect[3] * 0.5;
-    rt.mouse_down(x, y);
-    rt.mouse_up(x, y);
+    let (x, y) = rt.find(key).unwrap_or_else(|| panic!("missing {key}"));
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
     *now += 0.02;
     rt.frame(*now);
 }
@@ -422,9 +426,9 @@ fn empty_project_allows_selecting_agent_model_and_thinking_before_creating_sessi
     let model_trigger = find_node(&tree, "composer-model-selector").expect("model selector");
     let thinking_trigger =
         find_node(&tree, "composer-thinking-selector").expect("thinking selector");
-    assert_ne!(agent_trigger["disabled"], json!(true));
-    assert_ne!(model_trigger["disabled"], json!(true));
-    assert_ne!(thinking_trigger["disabled"], json!(true));
+    assert!(!has_state(agent_trigger, "disabled"));
+    assert!(!has_state(model_trigger, "disabled"));
+    assert!(!has_state(thinking_trigger, "disabled"));
     assert!(
         agent_trigger["name"]
             .as_str()
@@ -475,7 +479,7 @@ fn empty_project_allows_selecting_agent_model_and_thinking_before_creating_sessi
     click(&mut rt, "composer-thinking-selector", &mut now);
     let open_tree = rt.accessibility_json();
     let high_opt = find_node(&open_tree, "thinking-option-2").expect("high variant row");
-    assert_eq!(high_opt["name"], json!("high"));
+    assert_eq!(high_opt["name"].as_str(), Some("high"));
     click(&mut rt, "thinking-option-2", &mut now);
     assert_eq!(
         rt.state.composer.pre_session.current,
@@ -530,7 +534,7 @@ fn tab_switch_and_failed_creation_preserve_pre_session_model_selection() {
     rt.update(workspace::new_tab);
     now += 0.02;
     rt.frame(now);
-    rt.update(|s, tx| workspace::select_tab(s, 0, tx));
+    rt.update(|s, tx| workspace::select_index(s, 0, tx));
     now += 0.02;
     rt.frame(now);
     assert_eq!(rt.state.composer.pre_session.current, expected);

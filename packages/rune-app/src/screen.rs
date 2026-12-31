@@ -239,8 +239,8 @@ impl State {
                 }),
             Editor::Agent => Some(&mut self.composer.agent_search),
             Editor::Model => {
-                if let Some(a) = self.agent.as_mut() {
-                    Some(&mut *a.search)
+                if self.agent.is_some() {
+                    self.agent.as_mut().map(|a| &mut *a.search)
                 } else if self.no_session_composer_active() {
                     Some(&mut self.composer.pre_session.search)
                 } else {
