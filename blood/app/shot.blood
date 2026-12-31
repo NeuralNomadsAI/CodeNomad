@@ -18,6 +18,7 @@ pub fn main() -> u8 {
                 r.settings(s)
                 if s == .Chat { bridges(mut r) }
                 if s == .Info { info(mut r) }
+                if s == .OpenCode { opencode(mut r) }
             }
         }
         if section == "launcher" || section == "connect" || section == "folders" || section == "clone" { launcher(mut r, section) }
@@ -39,6 +40,17 @@ priv fn info(mut r: cn.app.testing.Rig) {
     let meta = try std.json.Value.parse(r#"{"serverVersion":"2.4.0","ui":{"version":"2.4.0","source":"bundled"},"updateFeed":"stable","system":{"name":"Windows 11 Pro","platform":"win32","arch":"x64"},"host":"127.0.0.1","localUrl":"http://127.0.0.1:9898","workspaceRoot":"C:\\work","capabilities":["server-restart","server-shutdown"],"serverSelfUpdate":{"supported":true},"addresses":[{"ip":"127.0.0.1","family":"ipv4","scope":"loopback","remoteUrl":"https://127.0.0.1:9899"}]}"#)
     if meta is .Ok(found) {
         r.tell(0, .Settings { msg: .Page { msg: .Info { msg: .Read { meta: .Some(found.clone()), opencode: .None } } } })
+    }
+}
+
+priv fn opencode(mut r: cn.app.testing.Rig) {
+    let data = try std.json.Value.parse(r#"{"state":"ready","serviceState":"restart_available","currentVersion":"2.4.2","daemonVersion":"2.4.1","latestVersion":"2.5.0","minimumVersion":"2.0.0","recommendedVersion":"2.4.2","updateAvailable":true,"canUpgrade":true,"canRestart":true}"#)
+    let .Ok(found) = data else { return }
+    let status: Option<cn.client.settings.opencode_status.OpenCodeStatus> = try cn.client.settings.opencode_status.parse(found)
+    if status is .Some(s) {
+        let reply = cn.app.settings.opencode.Reply { status: s, extras: cn.app.settings.opencode.extras(found) }
+        r.tell(0, .Settings { msg: .Page { msg: .OpenCode { msg: .Read { reply: .Some(reply), recheck: false } } } })
+        r.tell(0, .Settings { msg: .Page { msg: .OpenCode { msg: .Server { level: "INFO", login: .Some(.Off) } } } })
     }
 }
 

@@ -2,8 +2,9 @@
 
 ## Pages not drawn yet
 
-- Providers (accounts, sign-in, models, web search, images), Integrations, OpenCode, Missions, Memory, Stats: not ported.
+- Providers (accounts, sign-in, models, web search, images), Integrations, Missions, Memory, Stats: not ported.
   Providers model visibility is ported as logic only.
+- OpenCode has no executable path picker, environment variables or saved-server picker.
 - Config Files: state and calls are ported, nothing draws them. An area needs a multi-line input it can own:
   `ui`'s editor wants a document mounted in a window, `cn.richtext.Input` wants fonts and `ui.WindowHost` in `update`.
 
