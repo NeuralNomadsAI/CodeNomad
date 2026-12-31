@@ -1,0 +1,62 @@
+# How a server area plugs in
+
+An area is a folder and a namespace (`server/git/`, `cn.server.git`). It joins the server through one file, `server/areas.blood`: one line per area in each list there. Git keeps both sides of a conflict in that file. `server/service/service.blood` is the smallest real area, `server/meta/meta.blood` a read, `server/server_tests.blood` shows a stream, a WebSocket and bodies.
+
+## Routes
+
+```blood
+pub fn route(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    if ex.on(.Get, "/api/things/:id") { ex.json(200, read(app, ex.params[0])?); return true }
+    if ex.on(.Delete, "/api/things/:id") { remove(app, ex.params[0])?; ex.send(204, "", ""); return true }
+    false
+}
+```
+
+- Add `if things.route(app, mut ex)? { return true }` to `dispatch`. Put literal paths before `:name` ones. `*` takes the rest of the path. HEAD follows GET; 404 and 405 are automatic.
+- A handler is plain blocking code on its own task. It may wait; it holds only its connection.
+- **Request:** `ex.method`, `ex.path`, `ex.params`, `ex.field("q")` (query), `ex.header("lower-case")`.
+- **Body:** nothing is read before you ask. `ex.body(max)`, `ex.json_body(max)` (413, 415, 400 included; `cn.server.BODY` is axum's 2 MiB default), or `ex.read(mut into)` piece by piece.
+- **Caller:** the gate runs before `dispatch` and fills `ex.caller` (`Local`, `Device`) and `ex.channel` (HTTPS only). Never read a cookie or token. Rust's `principal.live()` is `ex.live()`: check it after a long wait, before publishing.
+- **Answer:** `ex.set` and `ex.add` (repeating) for headers first, then once `ex.json`, `ex.send` or `ex.stream`.
+- **Errors:** `fail fs_util.refusal(404, "Workspace not found")` goes out as `{"error": …}`, plus `code` when set. For another shape, `ex.json(status, …)`.
+- A trap (index, overflow, `requires`) ends the whole server. On request data use `get_view`, `checked_add`, `??`.
+
+## Streams and WebSockets
+
+- `ex.events()` then `ex.event(name, data)`; `ex.stream(status, type)` then `ex.write(bytes)`; `ex.upgrade()?` then `ex.recv(max, ns)`, `ex.say(text)`, `ex.say_bytes`.
+- Every write answers false once nobody listens: return. `ex.wait(ns)` and `recv` answer `Closed` when the client left, its session ended or the server stops.
+- To push from another task: keep a `Channel` in the area's state and a handle from `ex.bell()`. Publish, then `bell.wake()`; the stream wakes with `Bell` and drains the channel. Release the handle when the stream ends.
+
+## Shared state
+
+- One field in `App`, one line in `App.new`, one in `App.close`. The field is the area's own type, made of `Mutex`, `Atomic`, `Semaphore` and `Channel` fields. Do not declare that type `linear`: it could not be shared.
+- `app.things.with({ mut t => … })` copies out what it needs. No I/O, no wait and no other area's lock inside.
+
+## Background work and shutdown
+
+- `tasks.push_linear(fork { things.sweep(app) })` in `run`. Loop on `while app.pause(ns) { … }` and return when it is false.
+- Work a request starts but does not wait for goes into the area's channel, for its background task. A task cannot outlive its scope.
+- `app.stop()` ends pauses, streams and the listener; requests under way get 5 seconds, then `ex.live()` is false. `app.dismiss(who)` does the same to one session.
+
+## Files, processes, environment
+
+- `app.launch.data` is the folder of `config.yaml`, `state.yaml` and the rest. Both servers must read the same files: same names, same shapes, unknown keys kept. YAML goes through `cn.server.settings`. Replace a file with `std.sys.Fs.write_atomic`; hold the area's mutex over read, change and write.
+- Short commands: `std.sys.Process.run_status` with a timeout. A process that lives on, or has children: `cn.host`, never a kill by parent ID.
+- `std.sys.Env` cannot be used from a task. Read it in `main` and add a field to `Launch`.
+
+## Tests
+
+```blood
+provide { cn.server.Machine } {
+    let app = cn.server.App.new(.{ data: dir })
+    defer app.close()
+    let got = cn.server.call(app, "GET", "/api/things/1", [("x-a", "b")], "")
+    assert got.status == 200
+}
+```
+
+`call` runs the whole path (parser, gate, dispatch, answer) without a network. Use `std.test.TempDir` for `data`.
+
+## Limits
+
+At most 200 connections at once: each holds a task, and the pool allows about 254.

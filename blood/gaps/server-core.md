@@ -1,0 +1,3 @@
+- Sign-in, pairing, the HTTPS listener and static files are not ported yet: `main` refuses to start without `--dangerously-skip-auth`, and `ex.caller` is always `Nobody`.
+- `/api/meta` lists only the capabilities whose routes work, and lacks `serverId`, `ui`, `system.name` and the update fields until their areas land.
+- One task per connection caps the server at 200 connections (`std.tasks.PoolTasks` allows about 254 tasks). A reactor would lift it, but `http`'s cannot upgrade WebSockets over TLS.

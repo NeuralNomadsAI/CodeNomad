@@ -1,0 +1,10 @@
+/// `POST /api/host/shutdown`, from any signed-in client.
+namespace cn.server.service
+
+pub fn route(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    if !ex.on(.Post, "/api/host/shutdown") { return false }
+    ex.set("cache-control", "no-store")
+    ex.json(200, "{\"ok\":true,\"stopping\":true}")
+    app.stop()
+    true
+}

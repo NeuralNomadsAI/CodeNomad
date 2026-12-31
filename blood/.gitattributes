@@ -1,1 +1,3 @@
 * text=auto eol=lf
+server/areas.blood merge=union
+server/package.blood merge=union

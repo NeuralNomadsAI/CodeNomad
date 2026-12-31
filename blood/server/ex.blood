@@ -1,0 +1,535 @@
+/// One connection and the request it carries: what an area reads, and how it answers.
+namespace cn.server
+
+/// axum's default body limit.
+pub const BODY: u64 = 2_097_152
+const LIMITS: http.ConnLimits = http.ConnLimits { max_head: 65_536, max_headers: 100 }
+const STALL_NS: u64 = 30_000_000_000
+const HEAD_NS: u64 = 60_000_000_000
+const DRAIN: u64 = 65_536
+const WIRE: std.sys.Token = std.sys.Token { raw: 1 }
+const BELL: std.sys.Token = std.sys.Token { raw: 2 }
+const OPEN: u8 = 0
+const STOPPING: u8 = 1
+const GONE: u8 = 2
+
+/// Who the gate admitted. An area never reads cookies or tokens itself.
+pub enum Caller {
+    Nobody
+    /// The password session or attach token of this computer's own interface.
+    Local { session: str }
+    /// A paired device over HTTPS. `epoch` fences what it publishes against a concurrent sign-out.
+    Device { id: str, epoch: u64 }
+}
+
+/// The HTTPS listener a request came through; absent on the loopback listener.
+pub struct Channel { origin: str, origins: Vec<str>, ingress: bool }
+
+/// Why a wait ended.
+@derive(Copy, Eq, Show)
+pub enum Wake { Data, Bell, Timeout, Closed }
+
+pub enum Message { Text { text: str }, Binary { bytes: Vec<u8> }, Bell, Timeout, Closed }
+
+/// Handlers take it as `mut ex: Ex`.
+pub linear struct Ex {
+    pub method: http.Method
+    /// Without the query, as sent.
+    pub path: str
+    pub query: str
+    /// Lower-case names, in order.
+    pub headers: Vec<(str, str)>
+    /// The `:name` and `*` parts of the matched pattern, decoded.
+    pub params: Vec<str>
+    pub caller: Caller
+    pub channel: Option<Channel>
+    priv allow: Vec<str>
+    priv extra: Vec<(str, str)>
+    priv answered: bool
+    priv chunks: bool
+    priv keep: bool
+    priv minor: u8
+    priv expect: bool
+    priv left: u64
+    priv coded: Option<http.ChunkedDecoder>
+    priv rx: std.bytes.Bytes
+    priv fd: Option<std.os.Fd>
+    priv out: std.bytes.Bytes
+    priv poller: std.sys.Poller
+    priv events: Vec<std.sys.PollEvent>
+    priv bell: std.sys.Waker
+    /// `OPEN`, `STOPPING` once the server stops, `GONE` when nothing more may be sent.
+    priv state: std.sync.Shared<std.sync.Atomic<u8>>
+    priv closed: bool
+    priv socket: bool
+    priv partial: Vec<u8>
+    priv partial_text: bool
+}
+
+fn Ex.open(move fd: Option<std.os.Fd>, move rx: std.bytes.Bytes) -> Ex needs { std.sys.Poll, std.sys.Net } fails { std.sys.IoError } {
+    errdefer hang_up(move fd)
+    let poller = std.sys.Poll.open()?
+    if fd is .Some(s) { std.sys.Poll.register(mut poller, s.borrow().raw_fd(), WIRE, std.sys.Interest.of(.Readable))? }
+    let bell = poller.waker(BELL)?
+    Ex {
+        method: .Get, path: "", query: "", headers: [], params: [], caller: .Nobody, channel: .None, allow: [], extra: [],
+        answered: false, chunks: false, keep: true, minor: 1, expect: false, left: 0, coded: .None, rx, fd,
+        out: std.bytes.Bytes.new(), poller, events: [], bell, state: std.sync.Shared.new_atomic(OPEN), closed: false,
+        socket: false, partial: [], partial_text: false,
+    }
+}
+
+fn hang_up(move fd: Option<std.os.Fd>) needs { std.sys.Net } {
+    match move fd { .Some(s) => std.sys.Net.close_quiet(move s), .None => () }
+}
+
+/// Closes the connection and gives back what it wrote when it had no socket.
+fn Ex.close(move ex: Ex) -> std.bytes.Bytes needs { std.sys.Poll, std.sys.Net } {
+    let Ex { fd, out, poller, bell, state, .. } = move ex
+    bell.release()
+    state.release_atomic()
+    std.sys.Poll.close(mut poller) ?? ()
+    hang_up(move fd)
+    out
+}
+
+// ---- Waiting
+
+/// Wakes this exchange's `wait` or `recv` from another task: publish to a queue the area keeps, then `wake()` it.
+/// The area owns the handle and releases it.
+pub fn Ex.bell(ex: Ex) -> std.sys.Waker { ex.bell.share() }
+
+/// Whether the caller still has the right to an answer: false once its session ended or it hung up.
+pub fn Ex.live(ex: Ex) -> bool { !ex.closed && ex.state.with({ s => s.load(.Acquire) }) < GONE }
+
+/// Waits for bytes, the bell or `ns`; `.Closed` when the caller left, its session ended or the server stops.
+/// A stream calls it between two writes.
+pub fn Ex.wait(mut ex: Ex, ns: Option<u64>) -> Wake needs { std.sys.Net, std.sys.Poll } {
+    if ex.state.with({ s => s.load(.Acquire) }) >= STOPPING { return .Closed }
+    let woke = ex.pull(ns)
+    if woke is .Bell && ex.state.with({ s => s.load(.Acquire) }) >= STOPPING { .Closed } else { woke }
+}
+
+fn Ex.pull(mut ex: Ex, ns: Option<u64>) -> Wake needs { std.sys.Net, std.sys.Poll } {
+    if !ex.live() { return .Closed }
+    if ex.fd is .None { return if ex.rx.is_empty() { .Closed } else { .Data } }
+    let n = std.sys.Poll.wait(mut ex.poller, mut ex.events, ns) ?? { ex.closed = true; 0u64 }
+    if !ex.live() { return .Closed }
+    let data = false
+    let rung = false
+    for e in ex.events { if e.token == BELL { rung = true } else { data = true } }
+    if data && !ex.fill() { return .Closed }
+    if data { .Data } else if rung { .Bell } else if n == 0 && ns is .Some(_) { .Timeout } else { .Bell }
+}
+
+/// Takes what the socket holds. False once the peer hung up.
+fn Ex.fill(mut ex: Ex) -> bool needs { std.sys.Net } {
+    let got = match ex.fd {
+        .None => 0u64,
+        .Some(fd) => std.sys.Net.recv_upto(fd, mut ex.rx, 65_536) catch {
+            std.sys.IoError { kind, .. } => if kind is .WouldBlock { return true } else { 0u64 }
+        },
+    }
+    if got == 0 { ex.closed = true }
+    got > 0
+}
+
+/// Waits for more bytes from the peer, ignoring the bell.
+fn Ex.more(mut ex: Ex, ns: u64) -> bool needs { std.sys.Net, std.sys.Poll } {
+    while true {
+        match ex.pull(.Some(ns)) { .Data => return true, .Bell => (), .Timeout | .Closed => return false }
+    }
+    false
+}
+
+/// Sends `bytes`; false once the peer is gone or has taken nothing for 30 seconds.
+fn Ex.push(mut ex: Ex, bytes: std.bytes.Bytes) -> bool needs { std.sys.Net, std.sys.Poll } {
+    if ex.fd is .None { ex.out.push_bytes(bytes.view_of()); return true }
+    let at: u64 = 0
+    while at < bytes.len() {
+        if !ex.live() { ex.closed = true; return false }
+        let sent = match ex.fd {
+            .None => 0u64,
+            .Some(fd) => std.sys.Net.send_from(fd, bytes, at) catch {
+                std.sys.IoError { kind, .. } => { if !(kind is .WouldBlock) { ex.closed = true }; 0u64 }
+            },
+        }
+        if ex.closed { return false }
+        at += sent
+        if sent == 0 && !ex.drained() { ex.closed = true; return false }
+    }
+    true
+}
+
+/// Waits until the socket takes bytes again.
+fn Ex.drained(mut ex: Ex) -> bool needs { std.sys.Poll } {
+    let raw = match ex.fd { .Some(fd) => fd.borrow().raw_fd(), .None => return true }
+    let ready = false
+    std.sys.Poll.modify(mut ex.poller, raw, WIRE, std.sys.Interest.of(.Writable)) ?? return false
+    while ex.live() {
+        let n = std.sys.Poll.wait(mut ex.poller, mut ex.events, .Some(STALL_NS)) ?? 0u64
+        if n == 0 { break }
+        for e in ex.events { if e.token == WIRE { ready = true } }
+        if ready { break }
+    }
+    // A bell rung meanwhile must still end the next wait.
+    ex.bell.wake()
+    std.sys.Poll.modify(mut ex.poller, raw, WIRE, std.sys.Interest.of(.Readable)) ?? return false
+    ready
+}
+
+// ---- The request
+
+/// The first header of that lower-case name.
+pub fn Ex.header(ex: Ex, name: str) -> Option<str> {
+    for h in ex.headers { if h.0 == name { return .Some(h.1.clone()) } }
+    .None
+}
+
+/// The first query field of that name, decoded.
+pub fn Ex.field(ex: Ex, name: str) -> Option<str> {
+    for part in ex.query.split("&") {
+        let at = part.find("=") ?? part.len()
+        if form(part[0..at]) == name { return .Some(if at < part.len() { form(part[at + 1..part.len()]) } else { "" }) }
+    }
+    .None
+}
+
+fn form(text: str) -> str {
+    let out = ""
+    std.enc.push_percent_decode_form_lossy(mut out, text)
+    out
+}
+
+/// Whether this request is for `pattern`: literal segments, `:name` for one segment, a last `*` for the rest.
+/// The right path with another method is remembered, and answered 405 when no area takes it.
+pub fn Ex.on(mut ex: Ex, method: http.Method, pattern: str) -> bool {
+    let params: Vec<str> = []
+    if !match_path(pattern, ex.path, mut params) { return false }
+    if ex.method != method && !(method is .Get && ex.method is .Head) {
+        ex.allow.push(method.name())
+        return false
+    }
+    ex.params = params
+    true
+}
+
+fn match_path(pattern: str, path: str, mut params: Vec<str>) -> bool {
+    let p: u64 = 1
+    let s: u64 = 1
+    if pattern.len() < 2 || path.len() < 1 { return pattern == path }
+    while true {
+        let kind: u8 = if p < pattern.len() { pattern.byte(p) } else { 0 }
+        if kind == 42 {
+            if s >= path.len() { return false }
+            params.push(decoded(path[s..path.len()].clone()))
+            return true
+        }
+        let pe = std.text.find_byte_in(pattern, p, pattern.len(), 47)
+        let se = std.text.find_byte_in(path, s, path.len(), 47)
+        if kind == 58 {
+            if se == s { return false }
+            params.push(decoded(path[s..se].clone()))
+        } else if pattern[p..pe] != path[s..se] { return false }
+        if pe == pattern.len() || se == path.len() { return pe == pattern.len() && se == path.len() }
+        p = pe + 1
+        s = se + 1
+    }
+    false
+}
+
+fn decoded(move text: str) -> str {
+    let out = ""
+    std.enc.push_percent_decode(mut out, text) catch { std.Malformed { .. } => return text }
+    out
+}
+
+/// The next bytes of the body, at most 64 KiB, appended to `into`; 0 at its end.
+pub fn Ex.read(mut ex: Ex, mut into: std.bytes.Bytes) -> u64 needs { std.sys.Net, std.sys.Poll } fails { fs_util.Refusal } {
+    if ex.expect && (ex.left > 0 || ex.coded is .Some(_)) {
+        ex.expect = false
+        let go = std.bytes.Bytes.new()
+        go.push_str("HTTP/1.1 100 Continue\r\n\r\n")
+        let _ = ex.push(go)
+    }
+    let before = into.len()
+    while true {
+        if ex.coded is .Some(_) {
+            let end = ex.unchunk(mut into)?
+            if into.len() > before || end { return into.len() - before }
+        } else if ex.left == 0 {
+            return 0
+        } else if !ex.rx.is_empty() {
+            let n = std.num.min(std.num.min(ex.left, ex.rx.len()), 65_536)
+            into.push_bytes(ex.rx.view_range(0, n))
+            ex.rx.consume(n)
+            ex.left -= n
+            return n
+        }
+        if !ex.more(STALL_NS) { fail fs_util.refusal(400, "Request body was cut short") }
+    }
+    0
+}
+
+/// Decodes what has arrived; true at the end of the body.
+fn Ex.unchunk(mut ex: Ex, mut into: std.bytes.Bytes) -> bool fails { fs_util.Refusal } {
+    let d = std.mem.replace(mut ex.coded, Option.None)
+    match move d {
+        .None => true,
+        .Some(dec) => {
+            let used = dec.feed(ex.rx.view_of(), mut into) catch { _ => { ex.keep = false; fail fs_util.refusal(400, "Invalid request body") } }
+            ex.rx.consume(used)
+            let done = dec.is_done()
+            if !done { ex.coded = .Some(dec) }
+            done
+        }
+    }
+}
+
+/// The whole body, refused past `max` bytes.
+pub fn Ex.body(mut ex: Ex, max: u64) -> std.bytes.Bytes needs { std.sys.Net, std.sys.Poll } fails { fs_util.Refusal } {
+    let out = std.bytes.Bytes.new()
+    if ex.left > max { ex.keep = false; fail fs_util.refusal(413, "Request body is too large") }
+    while ex.read(mut out)? > 0 {
+        if out.len() > max { ex.keep = false; fail fs_util.refusal(413, "Request body is too large") }
+    }
+    out
+}
+
+/// The body as JSON, which its content type must announce.
+pub fn Ex.json_body(mut ex: Ex, max: u64) -> std.json.Value needs { std.sys.Net, std.sys.Poll } fails { fs_util.Refusal } {
+    let kind = (ex.header("content-type") ?? "").lower()
+    let end = kind.find(";") ?? kind.len()
+    let media = kind[0..end].trim()
+    if media != "application/json" && !(media.starts_with("application/") && media.ends_with("+json")) {
+        fail fs_util.refusal(415, "Expected application/json")
+    }
+    let raw = ex.body(max)?
+    std.json.Value.parse_bytes(raw.view_of()) catch { std.json.Bad { .. } => fail fs_util.refusal(400, "Invalid JSON") }
+}
+
+// ---- The answer
+
+/// Sets a header of the coming answer, replacing the one of that name.
+pub fn Ex.set(mut ex: Ex, name: str, value: str) {
+    ex.extra.retain({ h => h.0 != name })
+    ex.add(name, value)
+}
+
+/// Adds a header that may repeat, such as `set-cookie`.
+pub fn Ex.add(mut ex: Ex, name: str, value: str) { ex.extra.push((name.clone(), value.clone())) }
+
+pub fn Ex.answered(ex: Ex) -> bool { ex.answered }
+
+/// Answers with a whole body. An empty `kind` sends no content type.
+pub fn Ex.send(mut ex: Ex, status: u16, kind: str, body: [u8]) needs { Machine } {
+    if ex.answered { return }
+    let out = std.bytes.Bytes.new()
+    let r = ex.head(mut out, status, kind)
+    let bodiless = status == 204 || status == 304
+    if !bodiless { let _ = http.push_header(mut out, r, "content-length", "${body.len}") }
+    http.finish_headers(mut out, move r)
+    if !bodiless && !(ex.method is .Head) { out.push_bytes(body) }
+    let _ = ex.push(out)
+}
+
+pub fn Ex.json(mut ex: Ex, status: u16, text: str) needs { Machine } { ex.send(status, "application/json", text) }
+
+pub fn Ex.refuse(mut ex: Ex, r: fs_util.Refusal) needs { Machine } {
+    let w = std.json.Writer.new()
+    w.begin_object()
+    w.field_str("error", r.message)
+    if !r.code.is_empty() { w.field_str("code", r.code) }
+    w.end_object()
+    ex.json(r.status, w.finish())
+}
+
+/// Starts an answer of unknown length; `write` sends its pieces and the end comes with the handler's return.
+pub fn Ex.stream(mut ex: Ex, status: u16, kind: str) -> bool needs { Machine } {
+    if ex.answered { return false }
+    let out = std.bytes.Bytes.new()
+    let r = ex.head(mut out, status, kind)
+    ex.chunks = ex.minor > 0
+    if ex.chunks { let _ = http.push_header(mut out, r, "transfer-encoding", "chunked") } else { ex.keep = false }
+    http.finish_headers(mut out, move r)
+    ex.push(out)
+}
+
+/// Sends a piece now; false once nobody listens, and the handler returns.
+pub fn Ex.write(mut ex: Ex, bytes: [u8]) -> bool needs { std.sys.Net, std.sys.Poll } {
+    if ex.method is .Head { return false }
+    if bytes.len == 0 { return ex.live() }
+    let out = std.bytes.Bytes.with_capacity(bytes.len + 20)
+    if ex.chunks { out.push_hex(bytes.len, 0, .Lower); out.push_str("\r\n") }
+    out.push_bytes(bytes)
+    if ex.chunks { out.push_str("\r\n") }
+    ex.push(out)
+}
+
+/// Starts a server-sent event stream.
+pub fn Ex.events(mut ex: Ex) -> bool needs { Machine } {
+    ex.set("cache-control", "no-cache")
+    ex.stream(200, "text/event-stream")
+}
+
+/// Sends one event; an empty `name` is the default `message`.
+pub fn Ex.event(mut ex: Ex, name: str, data: str) -> bool needs { std.sys.Net, std.sys.Poll } {
+    let text = if name.is_empty() { "" } else { "event: $name\n" }
+    for line in data.split("\n") { text.push("data: "); text.push(line); text.push("\n") }
+    text.push("\n")
+    ex.write(text)
+}
+
+fn Ex.head(mut ex: Ex, mut out: std.bytes.Bytes, status: u16, kind: str) -> http.ResponseWriter needs { std.sys.Clock } {
+    ex.answered = true
+    let r = http.begin_response_minor(mut out, status, http.date_header(std.sys.Clock.wall()), ex.minor)
+    if !kind.is_empty() { let _ = http.push_header(mut out, r, "content-type", kind) }
+    for h in ex.extra { let _ = http.push_header(mut out, r, h.0, h.1) }
+    if !ex.keep { let _ = http.push_header(mut out, r, "connection", "close") }
+    r
+}
+
+// ---- WebSockets
+
+/// Accepts the WebSocket the request asks for, after which only `recv`, `say` and `hang` apply.
+pub fn Ex.upgrade(mut ex: Ex) needs { Machine } fails { fs_util.Refusal } {
+    let asked = (ex.header("upgrade") ?? "").eq_ignore_ascii_case("websocket") && ex.method is .Get
+    if !asked || (ex.header("sec-websocket-version") ?? "") != "13" { fail fs_util.refusal(400, "Expected a WebSocket") }
+    let lines = ""
+    for h in ex.extra { lines.push("${h.0}: ${h.1}\r\n") }
+    let out = std.bytes.Bytes.new()
+    if !http.write_websocket_upgrade(mut out, ex.header("sec-websocket-key") ?? "", lines, http.date_header(std.sys.Clock.wall())) {
+        fail fs_util.refusal(400, "Expected a WebSocket")
+    }
+    ex.answered = true
+    ex.keep = false
+    ex.socket = true
+    let _ = ex.push(out)
+}
+
+/// The next message, at most `max` bytes, or why there is none. Pings are answered here.
+pub fn Ex.recv(mut ex: Ex, max: u64, ns: Option<u64>) -> Message needs { std.sys.Net, std.sys.Poll } {
+    while true {
+        match http.ws_decode_frame(ex.rx.view_of(), max) {
+            .Incomplete => match ex.wait(ns) {
+                .Data => (),
+                .Bell => return .Bell,
+                .Timeout => return .Timeout,
+                .Closed => return .Closed,
+            },
+            .TooLarge { .. } => { ex.hang(1009, ""); return .Closed }
+            .Malformed => { ex.hang(1002, ""); return .Closed }
+            .Frame { frame, consumed } => {
+                ex.rx.consume(consumed)
+                let op = frame.opcode
+                let fresh = op == http.WS_OPCODE_TEXT || op == http.WS_OPCODE_BINARY
+                if !frame.masked || (fresh && !ex.partial.is_empty()) { ex.hang(1002, ""); return .Closed }
+                if op == http.WS_OPCODE_CLOSE { ex.hang(1000, ""); return .Closed }
+                if op == http.WS_OPCODE_PING { let _ = ex.frame(http.WS_OPCODE_PONG, frame.payload.view_of()) }
+                if fresh || op == http.WS_OPCODE_CONTINUATION {
+                    if fresh { ex.partial_text = op == http.WS_OPCODE_TEXT }
+                    if ex.partial.len() + frame.payload.len() > max { ex.hang(1009, ""); return .Closed }
+                    ex.partial.push_bytes(frame.payload.view_of())
+                    if frame.fin {
+                        let whole = std.mem.replace(mut ex.partial, [])
+                        if !ex.partial_text { return .Binary { bytes: whole } }
+                        let text = whole.into_str() catch { std.Malformed { .. } => { ex.hang(1007, ""); return .Closed } }
+                        return .Text { text }
+                    }
+                }
+            }
+        }
+    }
+    .Closed
+}
+
+/// Sends a text message; false once the peer is gone.
+pub fn Ex.say(mut ex: Ex, text: str) -> bool needs { std.sys.Net, std.sys.Poll } { ex.frame(http.WS_OPCODE_TEXT, text) }
+pub fn Ex.say_bytes(mut ex: Ex, bytes: [u8]) -> bool needs { std.sys.Net, std.sys.Poll } { ex.frame(http.WS_OPCODE_BINARY, bytes) }
+
+/// Closes the WebSocket with a status code.
+pub fn Ex.hang(mut ex: Ex, code: u16, reason: str) needs { std.sys.Net, std.sys.Poll } {
+    let body = std.bytes.Bytes.new()
+    body.push_u16_be(code)
+    body.push_str(reason)
+    let _ = ex.frame(http.WS_OPCODE_CLOSE, body.view_of())
+    ex.closed = true
+}
+
+fn Ex.frame(mut ex: Ex, op: u8, payload: [u8]) -> bool needs { std.sys.Net, std.sys.Poll } {
+    ex.push(http.ws_encode_frame(true, op, payload, .None))
+}
+
+// ---- The connection's life
+
+/// Reads the next request's head. False when the connection is over.
+fn Ex.next(mut ex: Ex) -> bool needs { Machine } {
+    let scan: u64 = 0
+    let until = std.sys.Clock.now() + HEAD_NS
+    while true {
+        match http.next_head(ex.rx.view_of(), mut scan, LIMITS) {
+            .More => {
+                let now = std.sys.Clock.now()
+                if now >= until || ex.wait(.Some(until - now)) is .Closed { return false }
+            }
+            .Refused { status, .. } => {
+                ex.answered = false
+                ex.keep = false
+                ex.extra.clear()
+                ex.method = .Get
+                ex.refuse(fs_util.refusal(status, http.reason(status)))
+                return false
+            }
+            .Whole { head, end } => {
+                ex.take(head)
+                ex.rx.consume(end)
+                return true
+            }
+        }
+    }
+    false
+}
+
+fn Ex.take(mut ex: Ex, head: http.RequestHead) {
+    let raw = ex.rx.view_of()
+    ex.path = http.path(raw, head)
+    ex.query = http.query_text(raw, head)
+    let lines = std.bytes.Bytes.from_vec(std.slice.to_vec(raw[head.headers.off.to_u64()..(head.headers.off + head.headers.len).to_u64()])).into_str_lossy()
+    ex.headers = []
+    for line in lines.split("\r\n") {
+        let at = line.find(":") ?? continue
+        ex.headers.push((line[0..at].lower(), line[at + 1..line.len()].trim()))
+    }
+    ex.method = head.method
+    ex.minor = head.minor
+    ex.keep = head.keep_alive
+    ex.expect = head.expect_continue
+    ex.left = if head.chunked { 0 } else { head.content_length }
+    ex.coded = if head.chunked { .Some(http.ChunkedDecoder.new()) } else { .None }
+    ex.params = []
+    ex.caller = .Nobody
+    ex.allow = []
+    ex.extra = []
+    ex.answered = false
+    ex.chunks = false
+}
+
+/// Ends the exchange; true when the connection can carry another one.
+fn Ex.finish(mut ex: Ex) -> bool needs { Machine } {
+    if ex.socket { return false }
+    if !ex.answered { ex.refuse(fs_util.refusal(500, "Internal server error")) }
+    if ex.chunks && !(ex.method is .Head) {
+        let last = std.bytes.Bytes.new()
+        last.push_str("0\r\n\r\n")
+        let _ = ex.push(last)
+    }
+    if !ex.keep || !ex.live() { return false }
+    // What a handler left unread is skipped when short; a longer body costs the connection.
+    let skipped = std.bytes.Bytes.new()
+    ex.expect = false
+    while skipped.len() < DRAIN {
+        let n = ex.read(mut skipped) catch { fs_util.Refusal { .. } => return false }
+        if n == 0 { return true }
+    }
+    false
+}

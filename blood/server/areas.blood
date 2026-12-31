@@ -1,0 +1,50 @@
+/// The one place that names every area. One line each, in any order: Git keeps both sides of a conflict here.
+namespace cn.server
+
+/// Each area's shared state sits in its own `Mutex`, `Atomic` or `Semaphore`.
+pub struct App {
+    pub launch: Launch
+    pub stopping: std.sync.WaitFlag
+    priv peers: std.sync.Mutex<Vec<Peer>>
+}
+
+pub fn App.new(launch: Launch) -> App {
+    App {
+        launch: launch.clone(),
+        stopping: std.sync.WaitFlag.new(),
+        peers: std.sync.Mutex.new(Vec.new_linear<Peer>()),
+    }
+}
+
+pub fn App.close(move app: App) {
+    let App {
+        launch: _,
+        stopping,
+        peers,
+    } = move app
+    stopping.close()
+    peers.into_inner().drain_with({ move p => drop_peer(move p) })
+}
+
+/// Offers the request to each area in turn; the first that takes it returns true.
+fn dispatch(app: App, mut ex: Ex) -> bool needs { Machine } fails { fs_util.Refusal } {
+    if meta.route(app, mut ex)? { return true }
+    if service.route(app, mut ex)? { return true }
+    false
+}
+
+/// What this server can do, as `/api/meta` lists it. An area adds its own once its routes work.
+pub fn capabilities() -> Vec<str> {
+    let all: Vec<str> = []
+    all.push("server-shutdown")
+    all
+}
+
+/// Runs until `App.stop`. A background task returns as soon as `app.pause` is false.
+pub fn run(app: App, listener: std.os.Fd) needs { Machine } {
+    scope {
+        let tasks = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
+        tasks.push_linear(fork { listen(app, listener) })
+        for t in move tasks { t.join_ok() }
+    }
+}

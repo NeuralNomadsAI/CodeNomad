@@ -1,0 +1,41 @@
+/// `GET /api/meta`: the server identity, its listeners and capabilities.
+namespace cn.server.meta
+
+const API_CONTRACT: u64 = 1
+
+pub fn route(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    if !ex.on(.Get, "/api/meta") { return false }
+    ex.json(200, document(app, ex.channel is .None))
+    true
+}
+
+fn document(app: cn.server.App, local: bool) -> str {
+    let at = app.launch
+    let w = std.json.Writer.new()
+    w.object { mut w =>
+        w.field_u64("apiContract", API_CONTRACT)
+        w.field("capabilities", cn.server.capabilities())
+        // New at each start: how a client tells a restarted server from the one still stopping.
+        w.field_str("startId", at.start_id)
+        w.field_str("localUrl", "http://127.0.0.1:${at.port}")
+        w.field_u64("localPort", at.port.to_u64())
+        w.field_str("host", "127.0.0.1")
+        w.field_str("listeningMode", "local")
+        w.field_str("hostLabel", "127.0.0.1")
+        w.field_str("eventsUrl", "/api/events")
+        w.field_str("workspaceRoot", at.root)
+        w.field_array("addresses") { mut _w => () }
+        w.field_bool("localRequest", local)
+        w.field_bool("sidecarsAllowed", local)
+        w.field_bool("serversUsable", local)
+        w.field_bool("serversManageable", local)
+        w.field_bool("secretEntryAllowed", local)
+        w.field_object("system") { mut w =>
+            w.field_str("platform", match std.os.target() { .Windows => "win32", .MacOs => "macos", _ => "linux" })
+            w.field_str("arch", match std.os.host_cpu() { .X86_64 => "x64", .Aarch64 => "aarch64" })
+            if !at.hostname.is_empty() { w.field_str("hostname", at.hostname) }
+        }
+        w.field_str("serverVersion", cn.server.VERSION)
+    }
+    w.finish()
+}

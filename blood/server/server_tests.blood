@@ -1,0 +1,167 @@
+namespace cn.server
+
+fn local(app: App, port: u16, request: str) -> str needs { Machine } {
+    let fd = std.sys.Net.connect(std.sys.SocketAddr.localhost(port), .None) ?? return "refused"
+    let out = std.bytes.Bytes.new()
+    std.sys.Net.send(fd, request) ?? ()
+    while !out.is_empty() || !app.stops() {
+        let n = std.sys.Net.recv(fd, mut out) ?? 0u64
+        if n == 0 { break }
+    }
+    std.sys.Net.close_quiet(move fd)
+    out.into_str_lossy()
+}
+
+test "a request without a network reaches its area" {
+    provide { Machine } {
+        let app = App.new(.{ port: 9899, start_id: "s1" })
+        defer app.close()
+        let meta = call(app, "GET", "/api/meta", [], "")
+        assert meta.status == 200
+        assert meta.header("content-type") == "application/json"
+        let doc = std.json.Value.parse(meta.body)?
+        assert doc.get("apiContract")?.as_u64() is .Some(1)
+        assert doc.get("startId")?.as_str() is .Some("s1")
+        assert doc.get("localUrl")?.as_str() is .Some("http://127.0.0.1:9899")
+        assert call(app, "HEAD", "/api/meta", [], "").body == ""
+        assert call(app, "GET", "/api/nothing", [], "").status == 404
+        let wrong = call(app, "DELETE", "/api/meta", [], "")
+        assert wrong.status == 405
+        assert wrong.header("allow") == "GET"
+    }
+}
+
+test "the shutdown route answers, then the listener ends" {
+    provide { Machine } {
+        let app = App.new(.{})
+        defer app.close()
+        let door = listen_local(0)?
+        defer std.sys.Net.close_quiet(move door)
+        let port = std.sys.Net.local_port(door)?
+        let (meta, stopped) = scope {
+            let served = fork { run(app, door) }
+            // Two requests on one connection, then the second closes it.
+            let meta = local(app, port, "GET /api/meta HTTP/1.1\r\nhost: a\r\n\r\nGET /api/nothing HTTP/1.1\r\nhost: a\r\nconnection: close\r\n\r\n")
+            let stopped = local(app, port, "POST /api/host/shutdown HTTP/1.1\r\nhost: a\r\ncontent-length: 0\r\n\r\n")
+            served.join_ok()
+            (meta, stopped)
+        }
+        assert meta.starts_with("HTTP/1.1 200")
+        assert meta.contains("HTTP/1.1 404")
+        assert stopped.starts_with("HTTP/1.1 200")
+        assert stopped.contains("\"stopping\":true")
+    }
+}
+
+test "paths match by segment" {
+    let table: Vec<(str, str, str)> = [
+        ("/api/a/:id", "/api/a/x%20y", "x y"), ("/api/a/:id", "/api/a/", "-"), ("/api/a/:id", "/api/a/b/c", "-"),
+        ("/api/a/*", "/api/a/b/c", "b/c"), ("/api/a/*", "/api/a/", "-"), ("/api/:x/d", "/api/q/d", "q"), ("/", "/", ""), ("/a", "/", "-"),
+    ]
+    for row in table {
+        let params: Vec<str> = []
+        let got = if match_path(row.0, row.1, mut params) { std.text.join(params, "|") } else { "-" }
+        assert got == row.2
+    }
+}
+
+/// One connection of `door`, served by `handler`.
+fn once(app: App, door: std.os.Fd, handler: (App, mut Ex) -> () from { handler }) needs { Machine } {
+    while true {
+        let got = try std.sys.Net.accept_nonblocking(door)
+        match move got {
+            .Err(_) => std.sys.Clock.sleep(std.time.millis(2)),
+            .Ok(fd) => {
+                let ex = Ex.open(.Some(move fd), std.bytes.Bytes.new()) ?? return
+                app.enter(7, ex.bell, ex.state)
+                if ex.next() { handler(app, mut ex); let _ = ex.finish() }
+                app.leave(7)
+                let _ = ex.close()
+                return
+            }
+        }
+    }
+}
+
+test "a stream ends when the server stops, and a bell wakes it" {
+    provide { Machine } {
+        let app = App.new(.{})
+        defer app.close()
+        let door = listen_local(0)?
+        defer std.sys.Net.close_quiet(move door)
+        let port = std.sys.Net.local_port(door)?
+        let news = std.sync.Channel.unbounded<str>()
+        defer news.release()
+        let bells = std.sync.Channel.unbounded<std.sys.Waker>()
+        defer bells.close_drain({ move b => b.release() })
+        let seen = scope {
+            let served = fork { once(app, door) { app, mut ex =>
+                let _ = ex.events()
+                match move bells.send(ex.bell()) { .Ok(_) => (), .Err(.Full { item }) => item.release(), .Err(.Closed { item }) => item.release() }
+                while true {
+                    match ex.wait(.Some(5_000_000_000)) {
+                        .Bell => { let n = news.try_recv(); if n is .Ok(text) { let _ = ex.event("news", text) }; app.stop() }
+                        .Timeout => { let _ = ex.event("", "late") }
+                        .Data | .Closed => break
+                    }
+                }
+            } }
+            let teller = fork {
+                let got = try bells.recv()
+                match move got { .Ok(bell) => { let _ = news.send("one\ntwo"); bell.wake(); bell.release() }, .Err(_) => () }
+            }
+            let seen = local(app, port, "GET /x HTTP/1.1\r\nhost: a\r\n\r\n")
+            served.join_ok()
+            teller.join_ok()
+            seen
+        }
+        assert seen.contains("transfer-encoding: chunked")
+        assert seen.contains("event: news\ndata: one\ndata: two\n\n")
+        assert seen.ends_with("0\r\n\r\n")
+    }
+}
+
+test "a WebSocket joins fragments, answers pings and closes on a bad frame" {
+    provide { Machine } {
+        let rx = std.bytes.Bytes.new()
+        rx.push_str("GET /w HTTP/1.1\r\nhost: a\r\nconnection: Upgrade\r\nupgrade: websocket\r\nsec-websocket-version: 13\r\nsec-websocket-key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n")
+        let mask: Option<[u8; 4]> = .Some([1, 2, 3, 4])
+        rx.push_bytes(http.ws_encode_frame(false, http.WS_OPCODE_TEXT, "hel", mask).view_of())
+        rx.push_bytes(http.ws_encode_frame(true, http.WS_OPCODE_PING, "p", mask).view_of())
+        rx.push_bytes(http.ws_encode_frame(true, http.WS_OPCODE_CONTINUATION, "lo", mask).view_of())
+        rx.push_bytes(http.ws_encode_frame(true, http.WS_OPCODE_TEXT, "unmasked", .None).view_of())
+        let ex = Ex.open(.None, move rx)?
+        assert ex.next()
+        let ok = try ex.upgrade()
+        assert ok is .Ok(_)
+        assert ex.recv(100, .None) is .Text { text: "hello" }
+        assert ex.say("hi")
+        assert ex.recv(100, .None) is .Closed
+        let out = ex.close().into_str_lossy()
+        assert out.starts_with("HTTP/1.1 101")
+        assert out.contains("s3pPLMBiTxaQ9kYGzzhZRbK+xOo=")
+        assert out.contains("\u{2}hi")
+    }
+}
+
+test "bodies: length, chunks, limit, media type" {
+    provide { Machine } {
+        for (sent, max, want) in [
+            ("content-length: 7\r\n\r\n{\"a\":1}", 7u64, "1"), ("content-length: 7\r\n\r\n{\"a\":1}", 6u64, "413"),
+            ("transfer-encoding: chunked\r\n\r\n3\r\n{\"a\r\n4\r\n\":2}\r\n0\r\n\r\n", 7u64, "2"),
+            ("transfer-encoding: chunked\r\n\r\n3\r\n{\"a\r\n4\r\n\":2}\r\n0\r\n\r\n", 6u64, "413"),
+            ("content-length: 2\r\n\r\n{]", 7u64, "400"), ("content-length: 9\r\n\r\n{}", 99u64, "400"),
+        ] {
+            let rx = std.bytes.Bytes.new()
+            rx.push_str("POST /b HTTP/1.1\r\nhost: a\r\ncontent-type: application/json\r\n$sent")
+            let ex = Ex.open(.None, move rx)?
+            assert ex.next()
+            let got = try { ex.json_body(max)?.get("a")?.encode() } catch {
+                fs_util.Refusal { status, .. } => "$status"
+                std.NotFound { .. } => "none"
+            }
+            let _ = ex.close()
+            assert got == want
+        }
+    }
+}

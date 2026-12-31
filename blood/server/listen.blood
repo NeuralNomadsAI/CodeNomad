@@ -1,0 +1,121 @@
+/// The loopback listener: one task per connection.
+namespace cn.server
+
+const DRAIN_NS: u64 = 5_000_000_000
+/// Below the pool's task limit, so that background tasks and handlers keep theirs.
+const CONNECTIONS: u64 = 200
+
+pub fn listen_local(port: u16) -> std.os.Fd needs { std.sys.Net } fails { std.sys.IoError } {
+    let fd = std.sys.Net.listen(std.sys.SocketAddr.localhost(port), std.sys.ListenOptions {})?
+    errdefer std.sys.Net.close_quiet(move fd)
+    std.sys.Net.set_nonblocking(fd, true)?
+    fd
+}
+
+fn listen(app: App, listener: std.os.Fd) needs { Machine } {
+    let poller = std.sys.Poll.open() ?? return
+    defer close_poller(mut poller)
+    std.sys.Poll.register(mut poller, listener.borrow().raw_fd(), WIRE, std.sys.Interest.of(.Readable)) ?? return
+    let bell = poller.waker(BELL) ?? return
+    let state = std.sync.Shared.new_atomic(OPEN)
+    let id = std.sync.next_unique_id()
+    app.enter(id, bell, state)
+    let inbox = std.sync.Channel.unbounded<std.os.Fd>()
+    let events: Vec<std.sys.PollEvent> = []
+    scope {
+        let crew = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
+        while !app.stops() {
+            crew = reaped(move crew)
+            if crew.len_linear() >= CONNECTIONS { let _ = app.pause(20_000_000); continue }
+            let got = try std.sys.Net.accept_nonblocking(listener)
+            match move got {
+                .Ok(fd) => {
+                    match move inbox.send(move fd) {
+                        .Ok(_) => crew.push_linear(fork { serve(app, inbox) }),
+                        .Err(.Full { item }) => std.sys.Net.close_quiet(move item),
+                        .Err(.Closed { item }) => std.sys.Net.close_quiet(move item),
+                    }
+                }
+                .Err(e) => if e.kind is .WouldBlock {
+                    let _ = std.sys.Poll.wait(mut poller, mut events, .None) ?? 0u64
+                } else { let _ = app.pause(50_000_000) }
+            }
+        }
+        let until = std.sys.Clock.now() + DRAIN_NS
+        while crew.len_linear() > 0 && std.sys.Clock.now() < until {
+            crew = reaped(move crew)
+            std.sys.Clock.sleep(std.time.millis(5))
+        }
+        app.dismiss("")
+        for t in move crew { t.join_ok() }
+    }
+    inbox.close_drain({ move fd => std.sys.Net.close_quiet(move fd) })
+    app.leave(id)
+    bell.release()
+    state.release_atomic()
+}
+
+fn close_poller(mut p: std.sys.Poller) needs { std.sys.Poll } { std.sys.Poll.close(mut p) ?? () }
+
+fn reaped(move crew: Vec<std.tasks.Task<(), std.tasks.NoError>>) -> Vec<std.tasks.Task<(), std.tasks.NoError>> needs { std.tasks.Tasks } {
+    let left = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
+    for t in move crew { if t.is_finished() { t.join_ok() } else { left.push_linear(move t) } }
+    left
+}
+
+fn serve(app: App, inbox: std.sync.Channel<std.os.Fd>) needs { Machine } {
+    let fd = inbox.recv() ?? return
+    let ex = Ex.open(.Some(move fd), std.bytes.Bytes.new()) ?? return
+    let id = std.sync.next_unique_id()
+    app.enter(id, ex.bell, ex.state)
+    while ex.next() {
+        answer(app, id, mut ex)
+        if !ex.finish() { break }
+    }
+    app.leave(id)
+    let _ = ex.close()
+}
+
+fn answer(app: App, _id: u64, mut ex: Ex) needs { Machine } {
+    try {
+        if !dispatch(app, mut ex)? {
+            if ex.allow.is_empty() { ex.send(404, "", "") } else {
+                ex.set("allow", std.text.join(ex.allow, ","))
+                ex.send(405, "", "")
+            }
+        }
+    } catch {
+        r => ex.refuse(r)
+    }
+}
+
+/// What a test reads of an answer.
+pub struct Answer { pub status: u16, pub headers: Vec<(str, str)>, pub body: str }
+
+pub fn Answer.header(a: Answer, name: str) -> str {
+    for h in a.headers { if h.0 == name { return h.1.clone() } }
+    ""
+}
+
+/// Runs one request through the whole server without a network.
+pub fn call(app: App, method: str, target: str, headers: [(str, str)], body: str) -> Answer needs { Machine } {
+    let rx = std.bytes.Bytes.new()
+    rx.push_str("$method $target HTTP/1.1\r\nhost: 127.0.0.1\r\ncontent-length: ${body.len()}\r\n")
+    for h in headers { rx.push_str("${h.0}: ${h.1}\r\n") }
+    rx.push_str("\r\n$body")
+    let none = Answer { status: 0, headers: [], body: "" }
+    let ex = Ex.open(.None, move rx) ?? return none
+    if ex.next() {
+        answer(app, 0, mut ex)
+        let _ = ex.finish()
+    }
+    let out = ex.close().into_str_lossy()
+    let cut = out.find("\r\n\r\n") ?? return none
+    let lines = out[0..cut].clone().split("\r\n")
+    let answer = Answer { status: std.num.parse_u16(lines[0][9..12]) ?? 0, headers: [], body: out[cut + 4..out.len()].clone() }
+    for i in 1..lines.len() {
+        let at = lines[i].find(":") ?? continue
+        answer.headers.push((lines[i][0..at].lower(), lines[i][at + 1..lines[i].len()].trim()))
+    }
+    answer
+}
