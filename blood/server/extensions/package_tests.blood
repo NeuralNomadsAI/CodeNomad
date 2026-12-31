@@ -1,0 +1,152 @@
+namespace cn.server.extensions
+
+/// A ZIP as a package ships it.
+priv fn zipped(files: [(str, str)]) -> Vec<u8> fails { zip.Error } {
+    let archive = zip.Archive.new()
+    for (name, text) in files {
+        let plain = std.bytes.of_str(text)
+        archive.put(name.clone(), plain, .Deflated)?
+    }
+    archive.to_bytes()
+}
+
+/// `bytes` with every `from` renamed `to`, both the same length: names the writer refuses to write.
+priv fn renamed(move bytes: Vec<u8>, from: str, to: str) -> Vec<u8> {
+    let i: u64 = 0
+    while i + from.len() <= bytes.len() {
+        let hit = true
+        for k in 0..from.len() { hit = hit && bytes[i + k] == from.byte(k) }
+        if hit { for k in 0..to.len() { bytes[i + k] = to.byte(k) } }
+        i += 1
+    }
+    bytes
+}
+
+const ENTRY: str = "module.exports = {};"
+
+priv fn manifest(permissions: str) -> str {
+    let head = r#"{"id":"neuralnomads.design","name":"Design","version":"2.0.0","apiVersion":1,"author":"NeuralNomadsAI","license":"MIT","repository":"https://github.com/NeuralNomadsAI/CodeNomad-Extensions","permissions":"#
+    "$head$permissions}"
+}
+
+priv fn admitted(permissions: str, extra: [(str, str)]) -> bool fails { zip.Error } {
+    let files: Vec<(str, str)> = [("manifest.json", manifest(permissions)), ("init.js", "module.exports = {};")]
+    for (name, text) in extra { files.push((name.clone(), text.clone())) }
+    (try read_script_archive(zipped(files)?)).is_ok()
+}
+
+priv fn refused(bytes: Vec<u8>) -> Option<Refusal> {
+    match try read_script_archive(bytes) { .Ok(_) => .None, .Err(e) => .Some(e) }
+}
+
+test "a package is a manifest and its script modules" {
+    let design = manifest(r#"["session.context","session.images.read","panel.preferences"]"#)
+    let record = read_script_archive(zipped([("manifest.json", design.clone()), ("init.js", ENTRY), ("locales.js", ENTRY)])?)?
+    assert record.files.len() == 2 && record.files.contains("init.js") && record.files.contains("locales.js")
+    assert !record.enabled
+    assert refused(zipped([("manifest.json", design.clone()), ("init.ts", "export default {};")])?) is .None
+    assert refused(zipped([("manifest.json", design.clone()), ("init.js", ENTRY), ("init.ts", "export {};")])?) is .Some(.Invalid)
+    assert refused(zipped([("manifest.json", design.clone()), ("locales.js", ENTRY)])?) is .Some(.Invalid)
+    assert refused(zipped([("manifest.json", design.clone()), ("init.js", "  \n")])?) is .Some(.Invalid)
+    assert refused(zipped([("manifest.json", design.clone()), ("init.luau", "return {}")])?) is .Some(.Invalid)
+    assert refused(zipped([("manifest.json", design.clone()), ("init.js", ENTRY), ("panel.html", "<p>")])?) is .Some(.Invalid)
+    assert refused(zipped([("init.js", ENTRY), ("locales.js", ENTRY)])?) is .Some(.Manifest)
+}
+
+test "a hostile archive is refused" {
+    let design = manifest(r#"["session.context"]"#)
+    let base: [(str, str); 2] = [("manifest.json", design.clone()), ("init.js", ENTRY)]
+    assert refused(renamed(zipped([base[0].clone(), base[1].clone(), ("xx/x.js", "")])?, "xx/x.js", "../x.js")) is .Some(.Invalid)
+    assert refused(renamed(zipped([base[0].clone(), base[1].clone(), ("inix.js", "")])?, "inix.js", "init.js")) is .Some(.Invalid)
+    assert refused(zipped([base[0].clone(), base[1].clone(), ("big.js", "a".repeat(ZIP_LIMIT))])?) is .Some(.Limit)
+    assert refused(zipped([("manifest.json", "$design${" ".repeat(MANIFEST_LIMIT)}"), base[1].clone()])?) is .Some(.Limit)
+    let noise = "x".repeat(ZIP_LIMIT + 1)
+    assert refused(std.bytes.of_str(noise)) is .Some(.Limit)
+    let not_text = zip.Archive.new()
+    not_text.put("manifest.json", std.bytes.of_str(design), .Stored)?
+    not_text.put("init.js", [0xff, 0xfe], .Stored)?
+    assert refused(not_text.to_bytes()) is .Some(.Invalid)
+    let linked = zip.Archive.new()
+    linked.put("manifest.json", std.bytes.of_str(design), .Stored)?
+    linked.put("init.js", std.bytes.of_str(ENTRY), .Stored)?
+    linked.put_entry(zip.Entry {
+        path: "other.js", method: .Stored, crc32: std.hash.crc32(std.bytes.of_str("x").view_of()), uncompressed_size: 1,
+        raw_compressed: std.bytes.of_str("x"), version_made_by: 3 << 8, external_attrs: 0o120777 << 16,
+    })?
+    assert refused(linked.to_bytes()) is .Some(.Invalid)
+    let zip64 = zipped([base[0].clone(), base[1].clone()])?
+    for b in [0x50u8, 0x4b, 0x06, 0x07] { zip64.push(b) }
+    assert refused(zip64) is .Some(.Invalid)
+}
+
+test "only known permissions are admitted" {
+    for (permissions, want) in [
+        (r#"["session.context"]"#, true),
+        (r#"["session.context","integration.viewport"]"#, true),
+        (r#"["session.images.read"]"#, false),
+        (r#"["session.context","process.run"]"#, false),
+        (r#"["session.context","session.context"]"#, false),
+        (r#"["session.context","session.images.prompts"]"#, false),
+        (r#"["session.context","repository.worktrees.read"]"#, false),
+    ] {
+        assert admitted(permissions, [])? == want
+    }
+}
+
+test "OpenCode files come with opencode.agents and an agent or skill" {
+    let agent: (str, str) = ("opencode/agents/design.md", "---\ndescription: D\n---\nS")
+    let skill: (str, str) = ("opencode/skills/design-core/SKILL.md", "C")
+    let notice: (str, str) = ("opencode/NOTICE.md", "N")
+    let agents = r#"["session.context","opencode.agents"]"#
+    assert admitted(agents, [agent.clone(), skill.clone(), notice.clone()])?
+    assert admitted(agents, [skill.clone()])?
+    assert !admitted(agents, [notice.clone()])?
+    assert !admitted(agents, [])?
+    assert !admitted(r#"["session.context"]"#, [agent.clone()])?
+    assert !admitted(agents, [agent.clone(), ("opencode/agents/sub/x.md", "")])?
+    assert !admitted(agents, [agent.clone(), ("opencode/skills/x/other.md", "")])?
+}
+
+test "module, OpenCode, id, version and repository names match the reference boundaries" {
+    let s40 = "a".repeat(40)
+    let s41 = "a".repeat(41)
+    let s64 = "a".repeat(64)
+    let s65 = "a".repeat(65)
+    for name in ["a.js", "init_1-a.tsx", "data.json", "$s40.ts"] { assert is_module_name(name) }
+    for name in ["", ".js", "A.js", "a.b.js", "a.mjs", "$s41.js", "a.js\n"] { assert !is_module_name(name) }
+    for name in [
+        "opencode/README.v1.md", "opencode/a.md.md", "opencode/NOTICE.txt", "opencode/$s64.md",
+        "opencode/agents/$s40.md", "opencode/skills/$s64/SKILL.md",
+    ] { assert is_opencode_file(name) }
+    for name in [
+        "", "README.md", "opencode/.md", "opencode/a.js", "opencode/agents/bad_name.md", "opencode/agents/foo.txt",
+        "opencode/agents/a.md.md", "opencode/agents/$s41.md", "opencode/skills/a/b/SKILL.md",
+        "opencode/skills/$s65/SKILL.md", "opencode/$s65.md", "opencode/README.md\n", "opencode/../init.js",
+    ] { assert !is_opencode_file(name) }
+    for id in ["ab.cd", "a1-b.c2-d", "$s40.$s40"] { assert valid_id(id) }
+    for id in ["", "a.bb", "aa.b", "a.b.c", "aa.bb.cc", "Ab.cd", "1a.cd", "$s41.cd", "ab.cd\n"] { assert !valid_id(id) }
+    for v in ["1.2.3", "12345.0.99999", "1.2.3-a", "1.2.3--", "1.2.3--a", "1.2.3-$s40"] { assert valid_version(v) }
+    for v in ["", "1.2", "1.2.3.4", "123456.1.1", "1.2.3-", "1.2.3-$s41", "1.2.3-a_b", "1.2.3\n"] { assert !valid_version(v) }
+    for p in ["/a/b", "/a/b/", "/org_1/repo.2-3"] { assert valid_repo_path(p) }
+    for p in ["", "a/b", "/a", "/a/", "/a/b//", "/a/b/c", "/a/b\n", "//b"] { assert !valid_repo_path(p) }
+}
+
+test "a manifest is strict" {
+    let good = manifest(r#"["session.context"]"#)
+    assert (try Manifest.parse(good)).is_ok()
+    for bad in [
+        good.replace(r#""id":"#, r#""extra":1,"id":"#),
+        good.replace(r#""apiVersion":1"#, r#""apiVersion":1,"apiVersion":1"#),
+        good.replace(r#""license":"MIT","#, ""),
+        good.replace(r#""apiVersion":1"#, r#""apiVersion":1.0"#),
+    ] {
+        assert (try Manifest.parse(bad)).is_err()
+    }
+    for repository in [
+        "http://github.com/a/b", "https://gitlab.com/a/b", "https://u@github.com/a/b", "https://github.com/a/b?x",
+        "https://github.com/a/b#x", "https://github.com/a",
+    ] {
+        let m = Manifest.parse(good.replace("https://github.com/NeuralNomadsAI/CodeNomad-Extensions", repository))?
+        assert !valid_fields(m)
+    }
+}

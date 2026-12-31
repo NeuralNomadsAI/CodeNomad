@@ -1,0 +1,122 @@
+/// HTML panel extensions: a manifest and one `panel.html`, served as data. Their store is apart from the panel
+/// scripts', and one record this version cannot run makes it unavailable.
+namespace cn.server.extensions
+
+pub const HTML_STORE: str = "panel-extensions.json"
+const HTML_LOCK: str = "panel-extensions.lock"
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields: true)
+pub struct HtmlPanel {
+    pub manifest: Manifest
+    pub html: str
+    pub digest: str
+    pub global: bool
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields: true)
+struct HtmlCatalog {
+    version: u64
+    records: Vec<HtmlPanel>
+}
+
+/// The permissions this host honours: API 1, and API 4 with `opencode.designAgent` alone.
+pub fn ported_permissions(api: u8, permissions: [str]) -> bool {
+    match api {
+        1 => permissions.len() == 1 && permissions[0] == "session.context",
+        4 => permissions.len() == 2 && has(permissions, "session.context") && has(permissions, "opencode.designAgent"),
+        _ => false,
+    }
+}
+
+priv fn valid_html_manifest(m: Manifest) -> bool { ported_permissions(m.api_version, m.permissions) && valid_fields(m) }
+
+pub fn read_html_archive(bytes: [u8]) -> HtmlPanel fails { Refusal } {
+    if bytes.is_empty() { fail Refusal.Invalid }
+    let archive = open_archive(bytes)?
+    if archive.entries().len() != 2 { fail Refusal.Invalid }
+    let manifest: Option<str> = .None
+    let html: Option<str> = .None
+    for at in 0..2 {
+        let name = archive.entries()[at].path.clone()
+        let limit = if name == "manifest.json" { MANIFEST_LIMIT } else if name == "panel.html" { ZIP_LIMIT } else { fail Refusal.Invalid }
+        if is_link(archive.entries()[at]) || archive.entries()[at].uncompressed_size > limit { fail Refusal.Invalid }
+        let text = utf8_or(entry_bytes(archive, at, limit)?, .Invalid)?
+        if name == "manifest.json" { manifest = .Some(move text) } else { html = .Some(move text) }
+    }
+    let .Some(manifest) = manifest else { fail Refusal.Invalid }
+    let .Some(html) = html else { fail Refusal.Invalid }
+    let manifest = Manifest.parse(manifest) catch { _ => fail Refusal.Invalid }
+    if !valid_html_manifest(manifest) || trim_text(html).is_empty() { fail Refusal.Invalid }
+    HtmlPanel { manifest, html, digest: sha256_hex(bytes), global: false }
+}
+
+pub fn read_html_store(data: str) -> Vec<HtmlPanel> needs { std.sys.Fs } fails { Refusal } {
+    let text = read_bounded("$data/$HTML_STORE", STORE_LIMIT)? ?? return []
+    let parsed = std.json.decode<HtmlCatalog>(text) catch { _ => fail Refusal.Unavailable }
+    let ids: Set<str> = Set.new()
+    let sound = parsed.version == 1 && parsed.records.len() <= STORE_RECORDS
+    for row in parsed.records {
+        sound = sound && valid_html_manifest(row.manifest) && valid_digest(row.digest) && row.html.len() <= ZIP_LIMIT
+            && !trim_text(row.html).is_empty() && ids.insert(row.manifest.id.clone())
+    }
+    if !sound { fail Refusal.Unavailable }
+    let HtmlCatalog { records, .. } = move parsed
+    records
+}
+
+priv fn save_html_store(data: str, records: Vec<HtmlPanel>) needs { std.sys.Fs } fails { Refusal } {
+    if records.len() > STORE_RECORDS { fail Refusal.Limit }
+    let text = std.json.encode(HtmlCatalog { version: 1, records: records.clone() })
+    if text.len() > STORE_LIMIT { fail Refusal.Limit }
+    write_store("$data/$HTML_STORE", text)?
+}
+
+/// Installs the reviewed `panel`, replacing exactly the installed `previous` digest. `false`: already installed.
+pub fn install_html(data: str, move panel: HtmlPanel, previous: Option<str>) -> bool
+    needs { std.sys.Fs, std.sys.Clock } fails { Refusal } {
+    let lock = lock_file("$data/$HTML_LOCK")?
+    defer std.sys.Fs.close_quiet(move lock)
+    let rows = read_html_store(data)?
+    let at = html_position(rows, panel.manifest.id)
+    let held: Option<str> = match at { .Some(i) => .Some(rows[i].digest.clone()), .None => .None }
+    if held != previous { fail Refusal.Conflict }
+    if at is .Some(i) {
+        if rows[i].digest == panel.digest { return false }
+        let _ = try rows.remove(i)
+    }
+    rows.push(move panel)
+    save_html_store(data, rows)?
+    true
+}
+
+priv fn html_position(rows: Vec<HtmlPanel>, id: str) -> Option<u64> {
+    for i in 0..rows.len() { if rows[i].manifest.id == id { return .Some(i) } }
+    .None
+}
+
+/// Enables or disables (`.Some`), or removes (`.None`), the package installed at exactly `digest`.
+pub fn change_html(data: str, id: str, digest: str, enabled: Option<bool>) needs { std.sys.Fs, std.sys.Clock } fails { Refusal } {
+    if !valid_id(id) || !valid_digest(digest) { fail Refusal.Invalid }
+    let lock = lock_file("$data/$HTML_LOCK")?
+    defer std.sys.Fs.close_quiet(move lock)
+    let rows = read_html_store(data)?
+    let .Some(at) = html_position(rows, id) else { fail Refusal.Missing }
+    if rows[at].digest != digest { fail Refusal.Conflict }
+    match enabled {
+        .Some(enabled) => rows[at].global = enabled,
+        .None => { let _ = try rows.remove(at) }
+    }
+    save_html_store(data, rows)?
+}
+
+/// The HTML of the enabled package `id` at exactly `digest`.
+pub fn html_of(data: str, id: str, digest: str) -> str needs { std.sys.Fs } fails { Refusal } {
+    if !valid_id(id) || !valid_digest(digest) { fail Refusal.Invalid }
+    let rows = read_html_store(data)?
+    let .Some(at) = html_position(rows, id) else { fail Refusal.Missing }
+    if rows[at].digest != digest { fail Refusal.Conflict }
+    if !rows[at].global { fail Refusal.Disabled }
+    rows[at].html.clone()
+}

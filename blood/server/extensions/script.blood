@@ -1,0 +1,183 @@
+/// Panel scripts: a manifest and its script modules, plus OpenCode agents and skills with `opencode.agents`.
+namespace cn.server.extensions
+
+pub const MODULES: u64 = 16
+/// While enabled, the package's OpenCode agents and skills are added to OpenCode.
+pub const AGENTS: str = "opencode.agents"
+/// The lease `extension-agents.ts` reads at most this much of.
+const AGENTS_LIMIT: u64 = 1024 * 1024 - 64
+
+const PERMISSIONS: [str; 16] = [
+    "session.context", "session.images.read", "session.images.prompts", "composer.prefill", "images.conversation",
+    "opencode.agents", "panel.preferences", "panel.clipboard", "panel.links", "repository.workItems.read",
+    "repository.worktrees.read", "repository.worktrees.write", "panel.notes", "integration.viewport", "plugin.data",
+    "plugin.actions",
+]
+
+/// A stored package, as `panel-scripts.json` holds it.
+@derive(std.Json)
+@std.Json(deny_unknown_fields: true)
+pub struct Script {
+    pub manifest: Manifest
+    pub files: Map<str, str>
+    pub digest: str
+    pub enabled: bool
+    pub preferences: std.json.Value = std.json.Value.Null
+    @std.Json(omit_empty: true)
+    pub plugin_id: Option<str> = .None
+}
+
+pub fn Script.effective_plugin_id(s: Script) -> str {
+    match s.plugin_id { .Some(id) => id.clone(), .None => s.manifest.id.clone() }
+}
+
+/// A new package: disabled and without preferences.
+priv fn new_script(move manifest: Manifest, move files: Map<str, str>, move digest: str) -> Script {
+    let preferences = std.json.object().finish()
+    Script { manifest, files, digest, enabled: false, preferences }
+}
+
+pub fn is_module_name(name: str) -> bool {
+    let dot = name.find(".") ?? return false
+    let stem: view str = name[..dot]
+    let ext: view str = name[dot + 1..]
+    (ext == "js" || ext == "ts" || ext == "jsx" || ext == "tsx" || ext == "json")
+        && stem.len() >= 1 && stem.len() <= 40 && std.text.is_ascii_lower(stem.byte(0)) && module_tail(stem)
+}
+
+priv fn module_tail(stem: str) -> bool {
+    for i in 1..stem.len() {
+        let b = stem.byte(i)
+        if !(std.text.is_ascii_lower(b) || std.text.is_ascii_digit(b) || b == '_' || b == '-') { return false }
+    }
+    true
+}
+
+/// `agents/<id>.md`.
+priv fn agent_slug(path: str) -> Option<str> {
+    if !path.starts_with("agents/") || !path.ends_with(".md") || path.len() < 10 { return .None }
+    let slug = path[7..path.len() - 3].clone()
+    if is_slug(slug, 1, 40, false) { .Some(move slug) } else { .None }
+}
+
+/// `skills/<id>/SKILL.md`.
+priv fn skill_slug(path: str) -> Option<str> {
+    if !path.starts_with("skills/") || !path.ends_with("/SKILL.md") || path.len() < 16 { return .None }
+    let slug = path[7..path.len() - 9].clone()
+    if is_slug(slug, 1, 64, false) { .Some(move slug) } else { .None }
+}
+
+/// What a package holding `AGENTS` carries for OpenCode: agents, skills and their notices.
+pub fn is_opencode_file(name: str) -> bool {
+    if !name.starts_with("opencode/") { return false }
+    let rest: view str = name[9..]
+    if rest.starts_with("agents/") { return agent_slug(rest) is .Some(_) }
+    if rest.starts_with("skills/") { return skill_slug(rest) is .Some(_) }
+    let stem_end = if rest.ends_with(".md") { rest.len() - 3 } else if rest.ends_with(".txt") { rest.len() - 4 } else { return false }
+    if stem_end < 1 || stem_end > 64 || !std.text.is_ascii_alnum(rest.byte(0)) { return false }
+    for i in 1..stem_end {
+        let b = rest.byte(i)
+        if !(std.text.is_ascii_alnum(b) || b == '.' || b == '_' || b == '-') { return false }
+    }
+    true
+}
+
+pub fn valid_script_manifest(m: Manifest) -> bool {
+    if m.api_version != 1 || !m.holds("session.context") { return false }
+    let seen: Set<str> = Set.new()
+    for p in m.permissions {
+        if !has(PERMISSIONS, p) || !seen.insert(p.clone()) { return false }
+    }
+    for (held, needed) in [
+        ("session.images.prompts", "session.images.read"),
+        ("repository.worktrees.read", "repository.workItems.read"),
+        ("repository.worktrees.write", "repository.worktrees.read"),
+    ] {
+        if m.holds(held) && !m.holds(needed) { return false }
+    }
+    valid_fields(m)
+}
+
+/// One entry module among script modules, and OpenCode files exactly when `AGENTS` is held: then at least one agent
+/// or skill.
+pub fn valid_files(m: Manifest, files: Map<str, str>) -> bool {
+    let entries: u64 = 0
+    for name in ["init.js", "init.ts", "init.tsx", "init.jsx"] {
+        if files.get_view(name) is .Some(text) {
+            if trim_text(text).is_empty() { return false }
+            entries += 1
+        }
+    }
+    let agents = m.holds(AGENTS)
+    let lends = false
+    for name in files.keys_view() {
+        if !is_module_name(name) && !(agents && is_opencode_file(name)) { return false }
+        if agent_path(name) is .Some(_) { lends = true }
+    }
+    entries == 1 && (!agents || lends)
+}
+
+/// An agent or skill file's path under `opencode/`, as the lease names it.
+priv fn agent_path(name: str) -> Option<str> {
+    if !name.starts_with("opencode/agents/") && !name.starts_with("opencode/skills/") { return .None }
+    .Some(name[9..].clone())
+}
+
+/// Whether the store would run `s` once stored (an unrunnable one would hide the panel it replaces).
+pub fn runnable(s: Script) -> bool {
+    valid_script_manifest(s.manifest) && valid_digest(s.digest) && valid_files(s.manifest, s.files)
+        && (match s.plugin_id { .Some(id) => valid_plugin_id(id), .None => true })
+}
+
+/// Parses a package ZIP; nothing in it is written anywhere.
+pub fn read_script_archive(bytes: [u8]) -> Script fails { Refusal } {
+    let archive = open_archive(bytes)?
+    let count = archive.entries().len()
+    if count < 2 || count > MODULES + 1 { fail Refusal.Invalid }
+    let manifest: Option<str> = .None
+    let files: Map<str, str> = Map.new()
+    let total: u64 = 0
+    for at in 0..count {
+        let name = archive.entries()[at].path.clone()
+        let is_manifest = name == "manifest.json"
+        if (!is_manifest && !is_module_name(name) && !is_opencode_file(name)) || is_link(archive.entries()[at]) {
+            fail Refusal.Invalid
+        }
+        let limit = if is_manifest { MANIFEST_LIMIT } else { ZIP_LIMIT - total }
+        if archive.entries()[at].uncompressed_size > limit { fail Refusal.Limit }
+        let contents = entry_bytes(archive, at, limit)?
+        total += contents.len()
+        if total > ZIP_LIMIT { fail Refusal.Limit }
+        let text = utf8_or(contents, if is_manifest { Refusal.Manifest } else { Refusal.Invalid })?
+        if is_manifest { manifest = .Some(move text) } else { files.insert(move name, move text) }
+    }
+    let .Some(manifest) = manifest else { fail Refusal.Manifest }
+    let manifest = Manifest.parse(manifest)?
+    if !valid_script_manifest(manifest) { fail Refusal.Manifest }
+    if !valid_files(manifest, files) { fail Refusal.Invalid }
+    new_script(move manifest, move files, sha256_hex(bytes))
+}
+
+/// The names of `files` in byte order.
+priv fn sorted_names(files: Map<str, str>) -> Vec<str> {
+    let names = files.keys_view().to_vec()
+    names.sort()
+    names
+}
+
+/// The agent and skill files of every enabled package holding `AGENTS`, by path under `opencode/`, in store order: the
+/// first file of a path wins, and a package that would overflow the limit is left out.
+pub fn agent_files_for(rows: [Script]) -> Map<str, str> {
+    let files: Map<str, str> = Map.new()
+    for row in rows {
+        if !row.enabled || !row.manifest.holds(AGENTS) { continue }
+        let next = files.clone()
+        for name in sorted_names(row.files) {
+            if agent_path(name) is .Some(path) && !next.contains(path) {
+                if row.files.get_view(name) is .Some(text) { next.insert(move path, text.to_owned()) }
+            }
+        }
+        if std.json.encode(next).len() <= AGENTS_LIMIT { files = move next }
+    }
+    files
+}

@@ -1,0 +1,79 @@
+namespace cn.server.extensions
+
+priv fn number(n: u64) -> std.json.Value { std.json.Value.from_u64(n) }
+
+priv fn held(mut store: PluginDataStore, plugin: str, scope: Scope) -> bool {
+    match store.read(plugin, scope).get_view("data") { .Some(data) => !data.is_null(), .None => false }
+}
+
+priv fn session(i: u64) -> Scope { Scope.Session { id: "s$i" } }
+
+test "plugin ids and action names" {
+    for id in ["acemarke.session-docs", "plannotator", "neuralnomads.usd", "my_org.tool_1"] { assert valid_plugin_id(id) }
+    for id in ["", "../escape", "a..b", "Upper.case", "trailing."] { assert !valid_plugin_id(id) }
+    for name in ["refresh", "docs.open-file", "inbox:mark_read"] { assert valid_action_name(name) }
+    for name in ["", "1starts-digit", "has space", "a/b"] { assert !valid_action_name(name) }
+}
+
+test "snapshot reads keep what is in use" {
+    let store = PluginDataStore.new()
+    for i in 0..SNAPSHOT_SESSIONS { let _ = store.put("demo.docs", session(i), number(i), 1)? }
+    assert held(mut store, "demo.docs", session(0))
+    let _ = store.put("demo.docs", session(SNAPSHOT_SESSIONS), number(42), 1)?
+    assert held(mut store, "demo.docs", session(0))
+    assert !held(mut store, "demo.docs", session(1))
+
+    let plugins = PluginDataStore.new()
+    for i in 0..SNAPSHOT_PLUGINS { let _ = plugins.put("demo.$i", .Global, number(i), 1)? }
+    assert held(mut plugins, "demo.0", .Global)
+    assert !held(mut plugins, "demo.1", session(9))
+    let _ = plugins.put("demo.new", .Global, number(42), 1)?
+    assert held(mut plugins, "demo.0", .Global)
+    assert !held(mut plugins, "demo.1", .Global)
+}
+
+test "a store replaces, clears and bounds its snapshots" {
+    let store = PluginDataStore.new()
+    let (first, _) = store.put("acemarke.docs", session(1), number(1), 1)?
+    let (second, _) = store.put("acemarke.docs", session(1), number(2), 1)?
+    assert second > first
+    assert store.read("acemarke.docs", session(1)).encode().contains(r#""data":2"#)
+    let _ = store.put("acemarke.docs", .Global, number(3), 1)?
+    let _ = store.put("acemarke.docs", session(1), .Null, 1)?
+    assert !held(mut store, "acemarke.docs", session(1))
+    assert held(mut store, "acemarke.docs", .Global)
+    for i in 0..SNAPSHOT_PLUGINS + 10 { let _ = store.put("ghost.$i", .Global, .Null, 1)? }
+    assert held(mut store, "acemarke.docs", .Global)
+    assert (try store.put("acemarke.docs", .Global, std.json.Value.Str("x".repeat(SNAPSHOT_BYTES)), 1)) is .Err(.Limit)
+    for i in 0..SNAPSHOT_SESSIONS + 4 { let _ = store.put("acemarke.docs", session(i), number(i), 1)? }
+    assert !held(mut store, "acemarke.docs", session(0))
+    assert held(mut store, "acemarke.docs", session(SNAPSHOT_SESSIONS + 3))
+    // 16 MiB in all: the oldest sessions of the last plugin make room.
+    let big = std.json.Value.Str("x".repeat(SNAPSHOT_BYTES - 2))
+    let full = PluginDataStore.new()
+    for i in 0..SNAPSHOT_SESSIONS + 1 { let _ = full.put("acemarke.docs", session(i), big.clone(), 1)? }
+    let _ = full.put("acemarke.docs", .Global, big.clone(), 1)?
+    assert held(mut full, "acemarke.docs", .Global)
+    assert !held(mut full, "acemarke.docs", session(1))
+}
+
+test "only an enabled panel holding plugin.data takes a push" {
+    let manifest = Manifest.parse(r#"{"id":"acemarke.session-docs","name":"Docs","version":"1.0.0","apiVersion":1,"author":"A","license":"MIT","repository":"https://github.com/a/b","permissions":["session.context","plugin.data"]}"#)?
+    let files: Map<str, str> = Map.new()
+    let row = Script { manifest, files, digest: "a".repeat(64), enabled: true }
+    let installed: Vec<Script> = [move row]
+    let store = PluginDataStore.new()
+    let push = std.json.Value.parse(r#"{"type":"rpc.acemarke.session-docs.panel_data","data":{"sessionID":"ses_1","data":{"handoffs":2}}}"#)?
+    assert store.ingest(installed, push, 5) is .Changed { .. }
+    assert store.read("acemarke.session-docs", .Session { id: "ses_1" }).encode()
+        == r#"{"scope":"session","data":{"handoffs":2},"revision":1,"updatedAt":5}"#
+    let other = std.json.Value.parse(r#"{"type":"rpc.neuralnomads.blender.status_changed","data":{}}"#)?
+    assert store.ingest(installed, other, 5) is .Foreign
+    let uninstalled = std.json.Value.parse(r#"{"type":"rpc.uninstalled.plugin.panel_data","data":{"data":1}}"#)?
+    assert store.ingest(installed, uninstalled, 5) is .Consumed
+    assert !held(mut store, "uninstalled.plugin", .Global)
+    let changed = std.json.Value.parse(r#"{"type":"rpc.acemarke.session-docs.panel_changed","data":{}}"#)?
+    assert store.ingest(installed, changed, 5) is .Consumed
+    installed[0].enabled = false
+    assert store.ingest(installed, push, 5) is .Consumed
+}

@@ -1,0 +1,264 @@
+/// `plugin.data` snapshots pushed by OpenCode plugins for their panels, held in memory within bounds, and the names a
+/// `plugin.actions` call may carry.
+namespace cn.server.extensions
+
+pub const SNAPSHOT_BYTES: u64 = 256 * 1024
+pub const SNAPSHOT_PLUGINS: u64 = 64
+pub const SNAPSHOT_SESSIONS: u64 = 64
+const SNAPSHOT_TOTAL: u64 = 16 * 1024 * 1024
+pub const ACTION_REQUEST_BYTES: u64 = 64 * 1024
+pub const ACTION_RESPONSE_BYTES: u64 = 256 * 1024
+
+/// An OpenCode plugin identifier, third-party or `neuralnomads.*`.
+pub fn valid_plugin_id(raw: str) -> bool {
+    if raw.len() < 1 || raw.len() > 80 || !std.text.is_ascii_lower(raw.byte(0)) || !std.text.is_ascii_alnum(raw.byte(raw.len() - 1)) || raw.contains("..") {
+        return false
+    }
+    for i in 0..raw.len() {
+        let b = raw.byte(i)
+        if !(std.text.is_ascii_lower(b) || std.text.is_ascii_digit(b) || b == '-' || b == '_' || b == '.') { return false }
+    }
+    true
+}
+
+pub fn valid_action_name(raw: str) -> bool {
+    if raw.len() < 1 || raw.len() > 64 || !std.text.is_ascii_alpha(raw.byte(0)) { return false }
+    for i in 0..raw.len() {
+        let b = raw.byte(i)
+        if !(std.text.is_ascii_alnum(b) || b == '.' || b == '_' || b == '-' || b == ':') { return false }
+    }
+    true
+}
+
+pub fn valid_snapshot_session(raw: str) -> bool {
+    if raw.len() < 1 || raw.len() > 128 { return false }
+    for i in 0..raw.len() { let b = raw.byte(i); if b <= ' ' || b >= 127 { return false } }
+    true
+}
+
+@derive(Eq, Show)
+pub enum Scope { Global, Session { id: str } }
+
+pub fn Scope.label(s: Scope) -> str { match s { .Global => "global", .Session { .. } => "session" } }
+
+/// The scope a push names; without one, a session id selects its session.
+pub fn parse_scope(scope: Option<str>, session: Option<str>) -> Scope fails { Refusal } {
+    let named = match scope { .Some(s) => s.clone(), .None => if session is .Some(_) { "session" } else { "global" } }
+    if named == "global" { return Scope.Global }
+    if named != "session" { fail Refusal.Invalid }
+    let .Some(id) = session else { fail Refusal.Invalid }
+    if !valid_snapshot_session(id) { fail Refusal.Invalid }
+    Scope.Session { id: id.clone() }
+}
+
+pub struct Snapshot {
+    /// Compact JSON.
+    pub data: str
+    pub revision: u64
+    pub updated_at: u64
+}
+
+struct Slot {
+    plugin: str
+    global: Option<Snapshot>
+    /// Least recently used first.
+    sessions: Vec<(str, Snapshot)>
+}
+
+/// At most 64 plugins of 64 sessions and a global snapshot each, 16 MiB in all.
+pub struct PluginDataStore {
+    revision: u64
+    total: u64
+    /// Least recently used first.
+    plugins: Vec<Slot>
+}
+
+pub fn PluginDataStore.new() -> PluginDataStore { PluginDataStore { revision: 0, total: 0, plugins: [] } }
+
+priv fn Slot.bytes(s: Slot) -> u64 {
+    let n = match s.global { .Some(g) => g.data.len(), .None => 0 }
+    for (_, snap) in s.sessions { n += snap.data.len() }
+    n
+}
+
+priv fn Slot.session_at(s: Slot, id: str) -> Option<u64> {
+    for i in 0..s.sessions.len() { if s.sessions[i].0 == id { return .Some(i) } }
+    .None
+}
+
+priv fn PluginDataStore.slot_at(store: PluginDataStore, plugin: str) -> Option<u64> {
+    for i in 0..store.plugins.len() { if store.plugins[i].plugin == plugin { return .Some(i) } }
+    .None
+}
+
+priv fn PluginDataStore.drop_slot(mut store: PluginDataStore, at: u64) {
+    if (try store.plugins.remove(at)) is .Ok(slot) { store.total -= slot.bytes() }
+}
+
+priv fn drop_session(mut slot: Slot, at: u64) -> u64 {
+    match try slot.sessions.remove(at) { .Ok(gone) => gone.1.data.len(), .Err(_) => 0 }
+}
+
+priv fn PluginDataStore.touch(mut store: PluginDataStore, at: u64) {
+    if (try store.plugins.remove(at)) is .Ok(slot) { store.plugins.push(slot.clone()) }
+}
+
+/// Stores `data` (JSON; `null` clears) and returns its revision and time.
+pub fn PluginDataStore.put(mut store: PluginDataStore, plugin: str, scope: Scope, data: std.json.Value, now_ms: u64) -> (u64, u64) fails { Refusal } {
+    let text = if data.is_null() { "" } else { data.encode() }
+    if text.len() > SNAPSHOT_BYTES { fail Refusal.Limit }
+    store.revision += 1
+    let revision = store.revision
+    if text.is_empty() {
+        // Clearing never allocates a slot or evicts live plugins, and prunes emptied slots.
+        if store.slot_at(plugin) is .Some(at) {
+            let freed: u64 = 0
+            match scope {
+                .Global => if std.mem.replace(mut store.plugins[at].global, .None) is .Some(old) { freed = old.data.len() },
+                .Session { id } => if store.plugins[at].session_at(id) is .Some(i) {
+                    freed = drop_session(mut store.plugins[at], i)
+                }
+            }
+            store.total -= freed
+            if store.plugins[at].global is .None && store.plugins[at].sessions.is_empty() { store.drop_slot(at) }
+        }
+        return (revision, now_ms)
+    }
+    let added = text.len()
+    // The pushed plugin becomes the most recently used.
+    if store.slot_at(plugin) is .Some(at) {
+        store.touch(at)
+    } else {
+        store.plugins.push(Slot { plugin: plugin.clone(), global: .None, sessions: [] })
+    }
+    let at = store.plugins.len() - 1
+    let snap = Snapshot { data: text, revision, updated_at: now_ms }
+    let freed: u64 = 0
+    match scope {
+        .Global => if std.mem.replace(mut store.plugins[at].global, .Some(move snap)) is .Some(old) { freed = old.data.len() },
+        .Session { id } => {
+            if store.plugins[at].session_at(id) is .Some(i) { freed = drop_session(mut store.plugins[at], i) }
+            store.plugins[at].sessions.push((id.clone(), move snap))
+            while store.plugins[at].sessions.len() > SNAPSHOT_SESSIONS { freed += drop_session(mut store.plugins[at], 0) }
+        }
+    }
+    store.total = store.total + added - freed
+    while store.plugins.len() > SNAPSHOT_PLUGINS { store.drop_slot(0) }
+    // Over the byte budget, the least recently used plugins go first, then this one's oldest sessions.
+    while store.total > SNAPSHOT_TOTAL {
+        if store.plugins.len() > 1 {
+            store.drop_slot(0)
+            continue
+        }
+        let last = store.plugins.len() - 1
+        let keep: Option<u64> = match scope { .Session { id } => store.plugins[last].session_at(id), .Global => .None }
+        let oldest: u64 = if keep is .Some(0) { 1 } else { 0 }
+        if oldest >= store.plugins[last].sessions.len() { break }
+        store.total -= drop_session(mut store.plugins[last], oldest)
+    }
+    (revision, now_ms)
+}
+
+/// The snapshot as `plugin.getData` answers it; a read keeps it from being evicted next.
+pub fn PluginDataStore.read(mut store: PluginDataStore, plugin: str, scope: Scope) -> std.json.Value {
+    let found: Option<Snapshot> = .None
+    if store.slot_at(plugin) is .Some(at) {
+        match scope {
+            .Global => if store.plugins[at].global is .Some(g) { found = .Some(g.clone()) },
+            .Session { id } => if store.plugins[at].session_at(id) is .Some(i) {
+                if (try store.plugins[at].sessions.remove(i)) is .Ok(entry) {
+                    found = .Some(entry.1.clone())
+                    store.plugins[at].sessions.push(entry.clone())
+                }
+            }
+        }
+        if found is .Some(_) { store.touch(at) }
+    }
+    snapshot_answer(scope, found)
+}
+
+/// What `plugin.getData` answers for a snapshot, or for none.
+pub fn snapshot_answer(scope: Scope, snapshot: Option<Snapshot>) -> std.json.Value {
+    let out = std.json.object()
+    out.push("scope", .Str(scope.label()))
+    match snapshot {
+        .Some(s) => {
+            out.push("data", std.json.Value.parse(s.data) catch { _ => .Null })
+            out.push("revision", std.json.Value.from_u64(s.revision))
+            out.push("updatedAt", std.json.Value.from_u64(s.updated_at))
+        }
+        .None => {
+            out.push("data", .Null)
+            out.push("revision", std.json.Value.from_u64(0))
+            out.push("updatedAt", .Null)
+        }
+    }
+    out.finish()
+}
+
+pub fn PluginDataStore.clear(mut store: PluginDataStore, plugin: str) {
+    if store.slot_at(plugin) is .Some(at) { store.drop_slot(at) }
+}
+
+/// What an upstream event means to the snapshot store.
+@derive(Show)
+pub enum Ingest {
+    /// Not a panel event: relayed as any other.
+    Foreign
+    /// Consumed: never relayed raw to workspace clients.
+    Consumed
+    /// Consumed, and mounted panels must be told.
+    Changed { plugin: str, scope: Scope }
+}
+
+priv fn text_field(v: std.json.Value, key: str) -> Option<str> fails { Refusal } {
+    let .Some(found) = v.get_view(key) else { return .None }
+    if found.is_null() { return .None }
+    .Some(found.as_str() ?? fail Refusal.Invalid)
+}
+
+/// Handles `rpc.<pluginId>.panel_data` and `rpc.<pluginId>.panel_changed`. Only an installed, enabled panel holding
+/// `plugin.data` makes a plugin's push take room or be announced.
+pub fn PluginDataStore.ingest(mut store: PluginDataStore, installed: [Script], event: std.json.Value, now_ms: u64) -> Ingest {
+    let .Some(kind) = event.get_view("type") else { return .Foreign }
+    let .Some(kind) = kind.as_str() else { return .Foreign }
+    if !kind.starts_with("rpc.") { return .Foreign }
+    let is_data = kind.ends_with(".panel_data")
+    if !is_data && !kind.ends_with(".panel_changed") { return .Foreign }
+    let suffix: u64 = if is_data { 11 } else { 14 }
+    let plugin = if kind.len() >= 4 + suffix { kind[4..kind.len() - suffix].clone() } else { "" }
+    if !valid_plugin_id(plugin) { return .Consumed }
+    let .Some(payload) = event.get_view("data") else { return .Consumed }
+    if !payload.is_object() { return .Consumed }
+    let scope = try { push_scope(payload, is_data)? } catch { _ => return .Consumed }
+    let .Some(scope) = scope else { return .Consumed }
+    let bound = false
+    for row in installed {
+        bound = bound || (row.enabled && row.effective_plugin_id() == plugin && row.manifest.holds("plugin.data"))
+    }
+    if !bound { return .Consumed }
+    if is_data {
+        let .Some(data) = payload.get_view("data") else { return .Consumed }
+        let _ = try { store.put(plugin, scope, data.clone(), now_ms)? } catch { _ => return .Consumed }
+    }
+    .Changed { plugin, scope }
+}
+
+/// The scope an event names; `.None` for an invalidation that names nothing.
+priv fn push_scope(payload: std.json.Value, is_data: bool) -> Option<Scope> fails { Refusal } {
+    let scope = text_field(payload, "scope")?
+    let session = text_field(payload, "sessionID")?
+    if session is .None { session = text_field(payload, "sessionId")? }
+    if !is_data && scope is .None && session is .None { return .None }
+    .Some(parse_scope(scope, session)?)
+}
+
+/// The body of `PUT /api/panel-scripts/{id}/data`.
+@derive(std.Json)
+@std.Json(deny_unknown_fields: true)
+pub struct PushData {
+    pub scope: Option<str> = .None
+    @std.Json(rename: "sessionID", alias: "sessionId")
+    pub session_id: Option<str> = .None
+    pub data: std.json.Value
+}

@@ -1,0 +1,47 @@
+/// Bounded reads, atomic writes and the cross-process locks of the extension stores.
+namespace cn.server.extensions
+
+pub const STORE_LIMIT: u64 = 16 * 1024 * 1024
+pub const STORE_RECORDS: u64 = 32
+const LOCK_WAIT_NS: u64 = 2_000_000_000
+
+/// The text of `path`, `.None` when there is none; refused above `max` bytes.
+priv fn read_bounded(path: str, max: u64) -> Option<str> needs { std.sys.Fs } fails { Refusal } {
+    let bytes = try std.sys.Fs.read_regular_bounded(path, max)
+    match move bytes {
+        .Ok(bytes) => .Some(utf8_or(bytes.into_vec(), .Unavailable)?),
+        .Err(e) => if e.kind is .NotFound { .None } else { fail Refusal.Unavailable },
+    }
+}
+
+priv fn write_store(path: str, text: str) needs { std.sys.Fs } fails { Refusal } {
+    std.sys.Fs.write_atomic(path, text) catch { _ => fail Refusal.Unavailable }
+}
+
+/// The lock of `path`, held until the file is closed; `Busy` when another writer has it.
+priv fn try_lock(path: str) -> std.os.Fd needs { std.sys.Fs } fails { Refusal } {
+    let fd: std.os.Fd = std.sys.Fs.open(path, .ReadWriteCreate) catch { _ => fail Refusal.Unavailable }
+    match try std.sys.Fs.lock(fd, .ExclusiveNonBlocking) {
+        .Ok(_) => fd,
+        .Err(_) => {
+            std.sys.Fs.close_quiet(move fd)
+            fail Refusal.Busy
+        }
+    }
+}
+
+/// `try_lock`, waiting up to two seconds: the comparison and the atomic write stay together even when backends share
+/// a profile.
+priv fn lock_file(path: str) -> std.os.Fd needs { std.sys.Fs, std.sys.Clock } fails { Refusal } {
+    let deadline = std.sys.Clock.now() + LOCK_WAIT_NS
+    loop {
+        match move try try_lock(path) {
+            .Ok(fd) => return fd,
+            .Err(e) => {
+                if !(e is .Busy) { fail e }
+                if std.sys.Clock.now() >= deadline { fail Refusal.Unavailable }
+                std.sys.Clock.sleep(std.time.millis(10))
+            }
+        }
+    }
+}

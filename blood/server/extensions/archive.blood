@@ -1,0 +1,47 @@
+/// Unpacking a ZIP written by someone else: nothing is extracted to disk, every name, size, type and encoding is
+/// checked in memory.
+namespace cn.server.extensions
+
+pub const ZIP_LIMIT: u64 = 2 * 1024 * 1024
+pub const MANIFEST_LIMIT: u64 = 4096
+
+priv fn zip_refusal(e: zip.Error) -> Refusal {
+    match e {
+        .ArchiveTooLarge { .. } | .EntryTooLarge { .. } | .AggregateTooLarge { .. } | .InflatedTooLarge { .. } => .Limit,
+        _ => .Invalid,
+    }
+}
+
+/// The bytes of an archive sent as base64.
+pub fn decode_archive(value: str) -> Vec<u8> fails { Refusal } {
+    if value.len() > (ZIP_LIMIT + 2) / 3 * 4 { fail Refusal.Limit }
+    std.enc.base64_decode_vec_with(std.bytes.of_str(value), .Standard, .Strict) catch { _ => fail Refusal.Invalid }
+}
+
+priv fn open_archive(bytes: [u8]) -> zip.Archive fails { Refusal } {
+    if bytes.len() > ZIP_LIMIT { fail Refusal.Limit }
+    // Neither reader takes ZIP64: its locator sits right before the end record.
+    for i in 0..bytes.len() {
+        if i + 4 <= bytes.len() && bytes[i] == 'P' && bytes[i + 1] == 'K' && bytes[i + 2] == 6 && bytes[i + 3] == 7 {
+            fail Refusal.Invalid
+        }
+    }
+    // Refuses encrypted and repeated entries, and names that are not UTF-8.
+    zip.Archive.from_bytes(bytes) catch { e => fail zip_refusal(e) }
+}
+
+/// A Unix symbolic link, as `zip` tools mark one.
+priv fn is_link(entry: zip.Entry) -> bool {
+    entry.version_made_by >> 8 == 3 && (entry.external_attrs >> 16) & 0o170000 == 0o120000
+}
+
+/// Entry `at`, whose declared size the caller has bounded: the decoder refuses any other actual size.
+priv fn entry_bytes(archive: zip.Archive, at: u64, limit: u64) -> Vec<u8> fails { Refusal } {
+    archive.bytes_at(at, zip.Options { max_entry_bytes: limit, max_inflate_bytes: limit }) catch {
+        _ => fail Refusal.Invalid
+    }
+}
+
+priv fn utf8_or(bytes: Vec<u8>, refusal: Refusal) -> str fails { Refusal } {
+    std.text.from_utf8_slice(bytes) catch { _ => fail refusal }
+}

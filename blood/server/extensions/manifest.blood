@@ -1,0 +1,89 @@
+namespace cn.server.extensions
+
+/// A package's `manifest.json`. Unknown, repeated and missing fields are refused when read.
+@derive(std.Json)
+@std.Json(deny_unknown_fields: true, rename_all: "camelCase")
+pub struct Manifest {
+    pub id: str
+    pub name: str
+    pub version: str
+    pub author: str
+    pub license: str
+    pub repository: str
+    pub api_version: u8
+    pub permissions: Vec<str>
+}
+
+/// The manifest in `text`, its display fields trimmed.
+pub fn Manifest.parse(text: str) -> Manifest fails { Refusal } {
+    let m = std.json.decode<Manifest>(text) catch { _ => fail Refusal.Manifest }
+    Manifest.trimmed(move m)
+}
+
+pub fn Manifest.trimmed(move m: Manifest) -> Manifest {
+    let out = move m
+    out.name = trim_text(out.name)
+    out.author = trim_text(out.author)
+    out.license = trim_text(out.license)
+    out
+}
+
+pub fn Manifest.same(a: Manifest, b: Manifest) -> bool { std.json.encode(a) == std.json.encode(b) }
+
+pub fn Manifest.holds(m: Manifest, permission: str) -> bool {
+    has(m.permissions, permission)
+}
+
+/// `namespace.name`: each segment starts with a lowercase letter and holds 2 to 40 of them, digits or hyphens.
+pub fn valid_id(value: str) -> bool {
+    let dot = value.find(".") ?? return false
+    is_slug(value[..dot], 2, 40, false) && is_slug(value[dot + 1..], 2, 40, false)
+}
+
+priv fn all_bytes(s: str, extra: str) -> bool {
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if !std.text.is_ascii_alnum(b) && std.bytes.find_byte(extra, 0, extra.len(), b) == extra.len() { return false }
+    }
+    true
+}
+
+/// Three numeric components of 1 to 5 digits and an optional prerelease of 1 to 40.
+pub fn valid_version(value: str) -> bool {
+    let dash = value.find("-") ?? value.len()
+    let core = value[..dash].clone()
+    let parts = core.split(".")
+    if parts.len() != 3 { return false }
+    for part in parts {
+        if part.len() < 1 || part.len() > 5 { return false }
+        for i in 0..part.len() { if !std.text.is_ascii_digit(part.byte(i)) { return false } }
+    }
+    if dash == value.len() { return true }
+    let pre: view str = value[dash + 1..]
+    pre.len() >= 1 && pre.len() <= 40 && all_bytes(pre, ".-")
+}
+
+/// `/owner/repository`, with an optional final slash.
+pub fn valid_repo_path(path: str) -> bool {
+    if !path.starts_with("/") { return false }
+    let end = if path.len() > 1 && path.ends_with("/") { path.len() - 1 } else { path.len() }
+    let inner = path[1..end].clone()
+    let parts = inner.split("/")
+    parts.len() == 2 && repo_part(parts[0]) && repo_part(parts[1])
+}
+
+priv fn repo_part(part: str) -> bool { !part.is_empty() && all_bytes(part, "_.-") }
+
+priv fn valid_repository(value: str) -> bool {
+    let url = std.url.parse(value) catch { _ => return false }
+    url.scheme == "https" && url.host == "github.com" && url.userinfo.is_empty() && url.query is .None
+        && url.fragment is .None && valid_repo_path(url.path)
+}
+
+priv fn sized(s: str, max: u64) -> bool { !s.is_empty() && (s.len() <= max || utf16_len(s) <= max) }
+
+/// A manifest's identity and metadata, whatever its API and permissions.
+pub fn valid_fields(m: Manifest) -> bool {
+    valid_id(m.id) && valid_version(m.version) && sized(m.name, 80) && sized(m.author, 120) && sized(m.license, 80)
+        && sized(m.repository, 512) && valid_repository(m.repository)
+}

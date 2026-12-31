@@ -2,7 +2,9 @@ Package {
     name: "cn.server"
     deps: [
         Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "semver", source: .Blood }
         Dep { name: "yaml", source: .Blood }
+        Dep { name: "zip", source: .Blood }
     ]
     ffi: Ffi {
         symbols: ["cn_realpath", "cn_private_dir"]

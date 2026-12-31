@@ -1,0 +1,60 @@
+namespace cn.server.extensions
+
+priv fn sample(html: str) -> Vec<u8> fails { zip.Error } {
+    let manifest = r#"{"id":"audit.one","name":"Sample","version":"1.0.0","author":"Example","license":"MIT","repository":"https://github.com/NeuralNomadsAI/CodeNomad","apiVersion":1,"permissions":["session.context"]}"#
+    zipped([("manifest.json", manifest), ("panel.html", html.clone())])?
+}
+
+test "only permissions with a ported surface are admitted" {
+    assert ported_permissions(1, ["session.context"])
+    assert ported_permissions(4, ["session.context", "opencode.designAgent"])
+    assert ported_permissions(4, ["opencode.designAgent", "session.context"])
+    assert !ported_permissions(4, ["session.context"])
+    assert !ported_permissions(4, ["opencode.designAgent", "opencode.designAgent"])
+    assert !ported_permissions(4, ["session.context", "opencode.designAgent", "composer.prefill"])
+    assert !ported_permissions(4, ["session.context", "session.images.read"])
+    assert !ported_permissions(1, ["session.context", "opencode.designAgent"])
+    assert !ported_permissions(2, ["session.context", "session.assets.read"])
+}
+
+test "an empty archive is invalid rather than too large" {
+    assert (try read_html_archive(decode_archive("")?)) is .Err(.Invalid)
+    let over = "x".repeat(ZIP_LIMIT + 1)
+    let encoded = std.enc.base64_str(std.bytes.of_str(over), .Standard)
+    assert (try read_html_archive(decode_archive(encoded)?)) is .Err(.Limit)
+    assert (try decode_archive("not base64!")) is .Err(.Invalid)
+}
+
+test "the HTML store serializes writes and refuses what it cannot run" {
+    provide { std.sys.Host } { store_round_trip()? }
+}
+
+fn store_round_trip() needs { std.sys.Env, std.sys.Fs, std.sys.Clock } fails { Refusal, std.sys.IoError, zip.Error } {
+    let dir = std.r#test.TempDir.new()?
+    defer std.r#test.TempDir.close_quiet(move dir)
+    let data = dir.path().clone()
+    let first = read_html_archive(sample("<p>1</p>")?)?
+    let digest = first.digest.clone()
+    {
+        let held = lock_file("$data/panel-extensions.lock")?
+        defer std.sys.Fs.close_quiet(move held)
+        assert (try install_html(data, first.clone(), .None)) is .Err(.Unavailable)
+    }
+    assert (try html_of(data, "audit.one", digest)) is .Err(.Missing)
+    assert install_html(data, first.clone(), .None)?
+    assert (try html_of(data, "audit.one", digest)) is .Err(.Disabled)
+    change_html(data, "audit.one", digest, .Some(true))?
+    assert html_of(data, "audit.one", digest)? == "<p>1</p>"
+    let second = read_html_archive(sample("<p>2</p>")?)?
+    let next = second.digest.clone()
+    assert (try install_html(data, second.clone(), .None)) is .Err(.Conflict)
+    assert install_html(data, move second, .Some(digest.clone()))?
+    assert (try html_of(data, "audit.one", digest)) is .Err(.Conflict)
+    assert (try change_html(data, "audit.one", digest, .None)) is .Err(.Conflict)
+    change_html(data, "audit.one", next, .None)?
+    assert read_html_store(data)?.is_empty()
+
+    let old = r#"{"version":1,"records":[{"manifest":{"id":"audit.old","name":"Old","version":"1.0.0","author":"A","license":"MIT","repository":"https://github.com/NeuralNomadsAI/CodeNomad","apiVersion":2,"permissions":["session.context","session.assets.read"]},"html":"<p>old</p>","digest":"DIGEST","global":false}]}"#
+    std.sys.Fs.write("$data/panel-extensions.json", std.bytes.of_str(old.replace("DIGEST", "a".repeat(64))))?
+    assert (try read_html_store(data)) is .Err(.Unavailable)
+}

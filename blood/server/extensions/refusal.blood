@@ -1,0 +1,92 @@
+/// Panel extensions and panel scripts: what a package may hold, how it is stored and what it is granted.
+namespace cn.server.extensions
+
+/// Why an extension request is refused: its HTTP status and the `panel-extension-<code>` it answers.
+@derive(Copy, Eq, Show)
+pub enum Refusal { Invalid, Manifest, Limit, Missing, Disabled, Forbidden, Conflict, Busy, Unavailable }
+
+pub fn Refusal.status(r: Refusal) -> u64 {
+    match r {
+        .Invalid | .Manifest => 400,
+        .Disabled | .Forbidden => 403,
+        .Missing => 404,
+        .Conflict => 409,
+        .Limit => 413,
+        .Busy | .Unavailable => 503,
+    }
+}
+
+pub fn Refusal.code(r: Refusal) -> str {
+    let code = match r {
+        .Invalid => "invalid",
+        .Manifest => "manifest",
+        .Limit => "limit",
+        .Missing => "missing",
+        .Disabled => "disabled",
+        .Forbidden => "forbidden",
+        .Conflict => "conflict",
+        .Busy => "busy",
+        .Unavailable => "unavailable",
+    }
+    "panel-extension-$code"
+}
+
+/// A SHA-256 in lowercase hexadecimal, as packages and files are named.
+pub fn sha256_hex(bytes: [u8]) -> str { std.enc.hex_32(std.crypto.sha256(bytes)) }
+
+pub fn valid_digest(value: str) -> bool { value.len() == 64 && std.enc.is_lower_hex(value) }
+
+/// The length JavaScript and the manifest limits count.
+pub fn utf16_len(s: str) -> u64 {
+    let n: u64 = 0
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b & 0xc0 != 0x80 { n += if b >= 0xf0 { 2 } else { 1 } }
+    }
+    n
+}
+
+/// Whether `c` is white space to Rust's `str::trim`, and to JavaScript's when `js`.
+priv fn is_space(c: u32, js: bool) -> bool {
+    (c >= 0x09 && c <= 0x0d) || c == 0x20 || c == 0xa0 || c == 0x1680 || (c >= 0x2000 && c <= 0x200a)
+        || c == 0x2028 || c == 0x2029 || c == 0x202f || c == 0x205f || c == 0x3000
+        || c == if js { 0xfeff } else { 0x85 }
+}
+
+priv fn trim_with(s: str, js: bool) -> str {
+    let start = s.len()
+    let end: u64 = 0
+    let at: u64 = 0
+    while at < s.len() {
+        let next = at + 1
+        while !s.is_char_boundary(next) { next += 1 }
+        let c: u32 = std.text.decode_char(s, at).c
+        if !is_space(c, js) {
+            start = std.num.min(start, at)
+            end = next
+        }
+        at = next
+    }
+    if end == 0 { "" } else { s[start..end].clone() }
+}
+
+/// `str::trim`: Unicode white space, not only ASCII.
+pub fn trim_text(s: str) -> str { trim_with(s, false) }
+
+/// JavaScript's `String.prototype.trim`.
+pub fn js_trim(s: str) -> str { trim_with(s, true) }
+
+priv fn has(list: [str], wanted: str) -> bool {
+    for item in list { if item == wanted { return true } }
+    false
+}
+
+/// A `[a-z][a-z0-9-]` name (plus `_` when `underscore`) of `min` to `max` bytes.
+priv fn is_slug(value: str, min: u64, max: u64, underscore: bool) -> bool {
+    if value.len() < min || value.len() > max || !std.text.is_ascii_lower(value.byte(0)) { return false }
+    for i in 1..value.len() {
+        let b = value.byte(i)
+        if !(std.text.is_ascii_lower(b) || std.text.is_ascii_digit(b) || b == '-' || (underscore && b == '_')) { return false }
+    }
+    true
+}
