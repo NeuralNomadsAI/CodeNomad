@@ -287,18 +287,21 @@ fn workflow_canvas_activates_nodes_loop_steps_and_sub_mission_actions() {
     rt.pointer_up(rx, ry);
     rt.frame(0.0);
     assert_eq!(rt.state.activated_steps, vec!["step-r1"]);
+    assert!(rt.state.selected_nodes.is_empty());
 
     let (ex, ey) = find_key(&mut rt, "workflow-sub-expand-sub-1");
     rt.pointer_down(ex, ey);
     rt.pointer_up(ex, ey);
     rt.frame(0.0);
     assert_eq!(rt.state.expanded, vec!["sub-1"]);
+    assert!(rt.state.selected_nodes.is_empty());
 
     let (ox, oy) = find_key(&mut rt, "workflow-sub-open-sub-1");
     rt.pointer_down(ox, oy);
     rt.pointer_up(ox, oy);
     rt.frame(0.0);
     assert_eq!(rt.state.opened, vec!["sub-1"]);
+    assert!(rt.state.selected_nodes.is_empty());
 
     rt.update(|s, tx| {
         s.scene = sample_scene(true);
@@ -312,6 +315,7 @@ fn workflow_canvas_activates_nodes_loop_steps_and_sub_mission_actions() {
     rt.pointer_up(cx, cy);
     rt.frame(0.0);
     assert_eq!(rt.state.collapsed, vec!["sub-1"]);
+    assert!(rt.state.selected_nodes.is_empty());
 
     rt.update(|_, tx| tx.focus("workflow-loop-step-step-r1", true));
     rt.frame(0.0);
@@ -321,6 +325,7 @@ fn workflow_canvas_activates_nodes_loop_steps_and_sub_mission_actions() {
     });
     rt.frame(0.0);
     assert_eq!(rt.state.activated_steps, vec!["step-r1", "step-r1"]);
+    assert!(rt.state.selected_nodes.is_empty());
 
     let (tx_pos, ty_pos) = find_key(
         &mut rt,
@@ -346,6 +351,19 @@ fn workflow_canvas_activates_nodes_loop_steps_and_sub_mission_actions() {
     rt.frame(0.0);
     assert_eq!(rt.state.selected_nodes, vec![Some("task-a".into()), None]);
     assert_eq!(rt.state.graph.selected_node(), None);
+
+    rt.update(|s, _| s.graph.select_node(Some("loop-1")));
+    rt.frame(0.0);
+    let (r2x, r2y) = find_key(&mut rt, "workflow-loop-step-step-r2");
+    rt.pointer_down(r2x, r2y);
+    rt.pointer_up(r2x, r2y);
+    rt.frame(0.0);
+    assert_eq!(
+        rt.state.activated_steps,
+        vec!["step-r1", "step-r1", "step-r2"]
+    );
+    assert_eq!(rt.state.selected_nodes, vec![Some("task-a".into()), None]);
+    assert_eq!(rt.state.graph.selected_node(), Some("loop-1"));
 }
 
 #[test]
@@ -710,4 +728,119 @@ fn workflow_shell_and_header_handle_wide_narrow_drawer_breadcrumbs_and_plan_note
     closed_rt.frame(0.0);
     assert!(closed_rt.find("mission-workflow-shell").is_some());
     assert!(closed_rt.find("mission-workflow-split-handle").is_none());
+}
+
+#[test]
+fn workflow_header_wraps_controls_on_narrow_viewport_and_keeps_single_row_when_wide() {
+    fn build(s: &App, width: f32) -> rune::El {
+        let cam_labels = WorkflowCameraLabels {
+            toolbar: "Caméra".into(),
+            zoom_out: "Dézoomer".into(),
+            zoom_in: "Zoomer".into(),
+            fit: "Ajuster".into(),
+            box_zoom: "Zone".into(),
+        };
+        let header = workflow_header(
+            &[],
+            None,
+            [workflow_loop_switch(
+                "Boucles",
+                ["Repliées", "Dépliées"],
+                0,
+                "fr",
+                |_: &mut App, _, _| {},
+            )],
+            [workflow_camera_bar(
+                &cam_labels,
+                s.graph.zoom_percent(),
+                s.graph.box_zoom_mode(),
+                |s: &mut App, tx| s.graph.zoom_out(tx),
+                |s: &mut App, tx| s.graph.zoom_in(tx),
+                |s: &mut App, tx| s.graph.fit_graph(tx),
+                |s: &mut App, _| {
+                    s.graph.toggle_box_zoom_mode();
+                },
+            )],
+            |_: &mut App, _, _| {},
+        );
+        rune::col().w(width).full_height().child(header)
+    }
+
+    let mut narrow = Runtime::new(
+        App::default(),
+        |s, _| build(s, 280.0),
+        (280.0, 640.0),
+        Env::new(true, 1.0),
+    );
+    narrow.frame(0.0);
+    let (loop_x, loop_y) = find_key(&mut narrow, "mission-workflow-loop-mode");
+    let (_, cam_y) = find_key(&mut narrow, "mission-workflow-camera-bar");
+    assert!(
+        cam_y > loop_y + 12.0,
+        "expected camera bar below loop switch on narrow viewport: loop_y={loop_y}, cam_y={cam_y}"
+    );
+    assert!(loop_x > 0.0 && loop_x < 280.0);
+    for key in [
+        "workflow-zoom-out",
+        "workflow-zoom-in",
+        "workflow-zoom-fit",
+        "workflow-box-zoom",
+    ] {
+        let (x, _) = find_key(&mut narrow, key);
+        assert!(x > 0.0 && x < 280.0, "{key} clipped at x={x}");
+    }
+
+    let mut wide = Runtime::new(
+        App::default(),
+        |s, _| build(s, 1100.0),
+        (1100.0, 640.0),
+        Env::new(true, 1.0),
+    );
+    wide.frame(0.0);
+    let (w_loop_x, w_loop_y) = find_key(&mut wide, "mission-workflow-loop-mode");
+    let (w_cam_x, w_cam_y) = find_key(&mut wide, "mission-workflow-camera-bar");
+    assert!(
+        (w_cam_y - w_loop_y).abs() < 4.0,
+        "expected single row on wide viewport: loop_y={w_loop_y}, cam_y={w_cam_y}"
+    );
+    assert!(w_cam_x > w_loop_x);
+
+    let mut trailing_only = Runtime::new(
+        App::default(),
+        |s, _| {
+            let cam_labels = WorkflowCameraLabels {
+                toolbar: "Caméra".into(),
+                zoom_out: "Dézoomer".into(),
+                zoom_in: "Zoomer".into(),
+                fit: "Ajuster".into(),
+                box_zoom: "Zone".into(),
+            };
+            let header = workflow_header(
+                &[],
+                None,
+                [],
+                [workflow_camera_bar(
+                    &cam_labels,
+                    s.graph.zoom_percent(),
+                    s.graph.box_zoom_mode(),
+                    |s: &mut App, tx| s.graph.zoom_out(tx),
+                    |s: &mut App, tx| s.graph.zoom_in(tx),
+                    |s: &mut App, tx| s.graph.fit_graph(tx),
+                    |s: &mut App, _| {
+                        s.graph.toggle_box_zoom_mode();
+                    },
+                )],
+                |_: &mut App, _, _| {},
+            );
+            rune::col().w(1100.0).full_height().child(header)
+        },
+        (1100.0, 640.0),
+        Env::new(true, 1.0),
+    );
+    trailing_only.frame(0.0);
+    let (t_cam_x, _) = find_key(&mut trailing_only, "mission-workflow-camera-bar");
+    assert!(
+        t_cam_x > 800.0,
+        "expected camera bar aligned right: x={t_cam_x}"
+    );
 }

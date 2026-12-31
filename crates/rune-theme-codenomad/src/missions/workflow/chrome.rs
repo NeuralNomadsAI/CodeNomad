@@ -123,15 +123,45 @@ pub fn workflow_header<S: 'static>(
         header = header.child(trail);
     }
 
-    let controls = row()
-        .full_width()
-        .min_w(0.0)
-        .center_y()
-        .gap(t.space(Space::Xs).px())
-        .children(leading_controls)
-        .child(row().remaining().min_w(0.0))
-        .children(trailing_controls);
-    header = header.child(controls);
+    let leading: Vec<El> = leading_controls.into_iter().collect();
+    let trailing: Vec<El> = trailing_controls.into_iter().collect();
+    if !leading.is_empty() || !trailing.is_empty() {
+        let mut controls = row()
+            .key("mission-workflow-controls")
+            .full_width()
+            .min_w(0.0)
+            .flex_wrap()
+            .center_y()
+            .gap(t.space(Space::Xs).px());
+        controls = if leading.is_empty() {
+            controls.justify_end()
+        } else {
+            controls.justify_between()
+        };
+        if !leading.is_empty() {
+            controls = controls.child(
+                row()
+                    .shrink()
+                    .min_w(0.0)
+                    .center_y()
+                    .flex_wrap()
+                    .gap(t.space(Space::Xs).px())
+                    .children(leading),
+            );
+        }
+        if !trailing.is_empty() {
+            controls = controls.child(
+                row()
+                    .shrink()
+                    .min_w(0.0)
+                    .center_y()
+                    .flex_wrap()
+                    .gap(t.space(Space::Xs).px())
+                    .children(trailing),
+            );
+        }
+        header = header.child(controls);
+    }
 
     if let Some(note) = plan_note.map(str::trim).filter(|s| !s.is_empty()) {
         header = header.child(

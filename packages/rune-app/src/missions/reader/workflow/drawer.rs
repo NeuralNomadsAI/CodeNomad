@@ -39,7 +39,6 @@ pub(in crate::missions::reader) fn render_drawer<S: 'static>(
         if let Some(p) = close_owner.get(s) {
             p.reader.workflow.close_drawer();
             p.reader.clear_disclosures();
-            p.sync_workflow_now();
             p.wake();
             tx.instant();
         }
@@ -273,7 +272,6 @@ pub(in crate::missions::reader) fn render_drawer<S: 'static>(
                             p.reader.workflow.graph_mut().select_node(None);
                             p.reader.clear_disclosures();
                             p.acknowledge_task(&mid, &tid, &key);
-                            p.sync_workflow_now();
                             p.wake();
                             tx.instant();
                         }

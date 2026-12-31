@@ -388,17 +388,32 @@ impl Panel {
         task_id: &str,
         task_key: &str,
     ) {
-        if let Some(snap) = &self.detail.snapshot
-            && snap.header.root.id == mission_id
-            && let Some(task) = snap.tasks.find_by_id_or_key(task_id, task_key)
-            && !task.retired()
-            && task.status == TaskStatus::Completed
-        {
-            self.record_task_seen(Acknowledgement::Task {
+        let ack = self
+            .detail
+            .snapshot
+            .as_ref()
+            .filter(|snap| snap.header.root.id == mission_id)
+            .or_else(|| self.reader.workflow.sub_snapshot(mission_id))
+            .and_then(|snap| snap.tasks.find_by_id_or_key(task_id, task_key))
+            .filter(|task| !task.retired() && task.status == TaskStatus::Completed)
+            .map(|task| Acknowledgement::Task {
                 mission: mission_id.into(),
                 task: task.id.clone(),
                 at: task.updated_at(),
             });
+        if let Some(ack) = ack {
+            self.record_task_seen(ack);
+        }
+    }
+
+    pub(in crate::missions) fn acknowledge_workflow_selection(&mut self) {
+        if let Some((mission_id, task_key)) = self
+            .reader
+            .workflow
+            .selected_task()
+            .map(|(mid, key)| (mid.to_owned(), key.to_owned()))
+        {
+            self.acknowledge_task(&mission_id, "", &task_key);
         }
     }
 
