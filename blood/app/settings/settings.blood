@@ -1,24 +1,212 @@
-/// The Settings pages.
+/// The Settings window: navigation, and the pages of the section on screen.
+///
+/// ## Adding a page
+/// A page is a folder `settings/<page>/`, namespace `cn.app.settings.<page>`, with:
+///
+///     pub struct State            // every field has a default
+///     pub enum Msg
+///     pub enum Job
+///     pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg, Job>)
+///     pub fn event(mut s: State, cx: cn.app.Cx, e: cn.app.Event, mut fx: cn.app.Fx<Msg, Job>)
+///     pub fn draw(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>)
+///     pub fn popup(s: State, cx: cn.app.Cx, name: str, mut v: ui.View<Msg>)
+///     pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs { .. }
+///
+/// Then add it to `pages.blood`: one entry or arm in each block there, and its `Section`. A section with no page
+/// is not listed. A page is told `Online` each time it comes on screen (read there), and hears events only while
+/// it is on screen. Its popups are its own: `fx.popup("name", place)` comes back to its `popup` as `name`.
+/// `cx.prefs` is `ui.settings`; change it with `fx.act(.PatchPrefs { patch })`. Rows and controls: `rows.blood`.
 namespace cn.app.settings
 
-/// Whether there is anything to show. The frame offers the area once this is true.
-pub const READY: bool = false
+pub const READY: bool = true
+/// Under this width the navigation is a picker above the page.
+const NARROW: f32 = 600.0
+const NAV_W: f32 = 260.0
+const HEADER_H: f32 = 40.0
 
-pub struct State {}
+@derive(Copy, Eq, Show)
+pub enum Section { General, Chat, Shortcuts, Notifications, Voice, Remote, Servers, OpenCode, Providers, Missions, Stats, SideCars, ConfigFiles, Advanced, Info }
 
-pub enum Msg { Nothing }
-pub enum Job { Nothing }
+pub const SECTIONS: [Section; 15] = [.General, .Chat, .Shortcuts, .Notifications, .Voice, .Remote, .Servers, .OpenCode, .Providers, .Missions, .Stats, .SideCars, .ConfigFiles, .Advanced, .Info]
 
-pub fn update(mut _s: State, _cx: cn.app.Cx, move msg: Msg, mut _fx: cn.app.Fx<Msg, Job>) {
-    match msg { .Nothing => () }
+/// The message that names it, which is also its key in the navigation.
+pub fn Section.label_key(s: Section) -> str {
+    match s {
+        .General => "settings.nav.general"
+        .Chat => "settings.nav.chat"
+        .Shortcuts => "settings.nav.hotkeys"
+        .Notifications => "settings.nav.notifications"
+        .Voice => "settings.nav.voice"
+        .Remote => "settings.nav.remote"
+        .Servers => "settings.nav.servers"
+        .OpenCode => "settings.nav.opencode"
+        .Providers => "settings.nav.providers"
+        .Missions => "settings.nav.missions"
+        .Stats => "settings.usage.title"
+        .SideCars => "settings.nav.sidecars"
+        .ConfigFiles => "settings.nav.configFiles"
+        .Advanced => "settings.nav.advanced"
+        .Info => "settings.nav.info"
+    }
 }
 
-pub fn event(mut _s: State, _cx: cn.app.Cx, _e: cn.app.Event, mut _fx: cn.app.Fx<Msg, Job>) {}
+pub struct State {
+    pub section: Section = .General
+    pub pages: Pages = Pages {}
+    /// The preference documents, whether the window is open or not.
+    pub store: cn.app.settings.preferences.State = cn.app.settings.preferences.State {}
+    /// Whether the window is open: hidden pages hear nothing.
+    pub shown: bool = false
+}
 
-pub fn draw(_s: State, _cx: cn.app.Cx, mut _v: ui.View<Msg>) {}
+pub enum Msg {
+    /// The window opened.
+    Opened
+    /// The window is to close.
+    Close
+    Select { section: Section }
+    Sections { at: ui.Id }
+    Page { msg: PageMsg }
+    Store { msg: cn.app.settings.preferences.Msg }
+}
 
-pub fn popup(_s: State, _cx: cn.app.Cx, _name: str, mut _v: ui.View<Msg>) {}
+pub enum Job {
+    Page { job: PageJob }
+    Store { job: cn.app.settings.preferences.Job }
+}
 
-pub fn work(move job: Job, _b: cn.client.Backend, _tell: |move Msg| -> ()) needs { cn.client.Api } {
-    match job { .Nothing => () }
+pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg, Job>) {
+    match move msg {
+        .Opened => {
+            s.shown = true
+            appear(mut s, cx, mut fx)
+        }
+        .Close => {
+            s.shown = false
+            fx.act(.ClosePreferences)
+        }
+        .Select { section } => {
+            fx.act(.ClosePopup)
+            if section != s.section {
+                s.section = section
+                appear(mut s, cx, mut fx)
+            }
+        }
+        .Sections { at } => fx.popup("sections", .At { id: at })
+        .Page { msg } => update_page(mut s, cx, move msg, mut fx)
+        .Store { msg } => store(mut s, cx, move msg, mut fx)
+    }
+}
+
+/// Tells the pages that just came on screen to read.
+priv fn appear(mut s: State, cx: cn.app.Cx, mut fx: cn.app.Fx<Msg, Job>) {
+    if cx.link != .Online { return }
+    for page in s.section.pages() { event_page(mut s, cx, page, .Online, mut fx) }
+}
+
+priv fn store(mut s: State, cx: cn.app.Cx, move msg: cn.app.settings.preferences.Msg, mut fx: cn.app.Fx<Msg, Job>) {
+    let f = cn.app.Fx.new<cn.app.settings.preferences.Msg, cn.app.settings.preferences.Job>()
+    cn.app.settings.preferences.update(mut s.store, cx, move msg, mut f)
+    keep(mut fx, move f)
+}
+
+priv fn keep(mut out: cn.app.Fx<Msg, Job>, move fx: cn.app.Fx<cn.app.settings.preferences.Msg, cn.app.settings.preferences.Job>) {
+    let cn.app.Fx { cmds, jobs, acts } = move fx
+    cmds.drain { move e => out.cmds.push(e.map { move m => Msg.Store { msg: m } }) }
+    for job in move jobs { out.jobs.push(.Store { job }) }
+    out.acts.append_move(move acts)
+}
+
+pub fn event(mut s: State, cx: cn.app.Cx, e: cn.app.Event, mut fx: cn.app.Fx<Msg, Job>) {
+    let f = cn.app.Fx.new<cn.app.settings.preferences.Msg, cn.app.settings.preferences.Job>()
+    cn.app.settings.preferences.event(mut s.store, cx, e, mut f)
+    keep(mut fx, move f)
+    if !s.shown { return }
+    for page in s.section.pages() { event_page(mut s, cx, page, e, mut fx) }
+}
+
+priv fn listed(section: Section) -> bool { !section.pages().is_empty() }
+
+pub fn draw(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
+    let t: view cn.theme.Theme = cx.theme
+    let c = t.c
+    let edge = v.style(ui.Style { bg: .Some(c.border_base) })
+    let head = v.style(ui.Style { font: cn.theme.font(.BodyMedium), color: .Some(c.text_primary) })
+    let chrome = v.style(ui.Style { bg: .Some(c.surface_chrome) })
+    let narrow = v.width() < NARROW
+    v.row("frame", ui.Box.fill()) { mut v =>
+        if !narrow {
+            v.col("nav", ui.Box { w: .Fixed(NAV_W), h: .Fill, style: v.style(ui.Style { bg: .Some(c.surface_secondary) }) }) { mut v =>
+                v.row("head", ui.Box { h: .Fixed(HEADER_H), align: .Center, pad: ui.Insets.xy(12.0, 0.0), style: chrome }) { mut v =>
+                    v.text("title", t.tr("settings.title"), head)
+                    v.describe_heading()
+                }
+                v.rect("under", ui.Box { h: .Fixed(1.0), style: edge })
+                v.scroll("sections", ui.Box { h: .Fill, gap: 2.0, pad: ui.Insets.all(8.0) }) { mut v =>
+                    v.describe_label(t.tr("settings.navigationAriaLabel"))
+                    entries(s, t, mut v)
+                }
+            }
+            v.rect("nav-edge", ui.Box { w: .Fixed(1.0), h: .Fill, style: edge })
+        }
+        v.col("pane", ui.Box.fill()) { mut v =>
+            v.row("head", ui.Box { h: .Fixed(t.target(HEADER_H)), align: .Center, gap: 8.0, pad: ui.Insets.xy(12.0, 0.0), style: chrome }) { mut v =>
+                if narrow {
+                    let at = v.scope_id().child("picker")
+                    cn.app.settings.picker(mut v, t, "picker", t.tr("settings.navigationAriaLabel"), t.tr(s.section.label_key()), .Sections { at })
+                    v.spacer("gap", .Fill, .Fixed(1.0))
+                    cn.app.settings.button(mut v, t, "close", t.tr("settings.close"), .Plain, true, .Close)
+                } else {
+                    v.text("title", t.tr(s.section.label_key()), head)
+                    v.describe_heading()
+                }
+            }
+            v.rect("under", ui.Box { h: .Fixed(1.0), style: edge })
+            // Each section keeps its own scroll position.
+            v.scroll(s.section.label_key(), ui.Box { h: .Fill }) { mut v =>
+                v.col("section", ui.Box { gap: 12.0, pad: ui.Insets.xy(16.0, 12.0) }) { mut v =>
+                    if s.store.failed() {
+                        v.row("unsaved", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                            cn.app.settings.problem(mut v, t, "text", t.tr("settings.startup.saveError"))
+                            cn.app.settings.button(mut v, t, "retry", t.tr("sessionList.loadError.retry"), .Plain, true, .Store { msg: .Retry })
+                        }
+                    }
+                    draw_section(s, cx, mut v)
+                }
+            }
+        }
+    }
+}
+
+priv fn entries(s: State, t: cn.theme.Theme, mut v: ui.View<Msg>) {
+    let c = t.c
+    for section in SECTIONS {
+        if !listed(section) { continue }
+        let on = section == s.section
+        let st = v.style(ui.Style {
+            bg: .Some(if on { c.session_active } else { ui.Color.clear() })
+            hover_bg: .Some(if on { c.session_active } else { c.surface_hover })
+        })
+        let ink = v.style(ui.Style { font: cn.theme.font(.Label), color: .Some(if on { c.text_primary } else { c.text_secondary }) })
+        v.row(section.label_key(), ui.Box { h: .Fixed(t.target(36.0)), align: .Center, pad: ui.Insets.xy(12.0, 0.0), style: st }) { mut v =>
+            v.on_click(.Select { section })
+            v.describe_click_label(t.tr(section.label_key()))
+            v.text_box("name", t.tr(section.label_key()), .Fill, .Hug, ink)
+        }
+    }
+}
+
+pub fn popup(s: State, cx: cn.app.Cx, name: str, mut v: ui.View<Msg>) {
+    if name == "sections" {
+        v.col("sections", ui.Box { w: .Fixed(NAV_W), gap: 2.0, pad: ui.Insets.all(4.0) }) { mut v => entries(s, cx.theme, mut v) }
+        return
+    }
+    popup_page(s, cx, name, mut v)
+}
+
+pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api, std.sys.Clock, std.sys.Random } {
+    match move job {
+        .Page { job } => work_page(move job, b, { move m => tell(.Page { msg: m }) })
+        .Store { job } => cn.app.settings.preferences.work(move job, b, { move m => tell(.Store { msg: m }) })
+    }
 }

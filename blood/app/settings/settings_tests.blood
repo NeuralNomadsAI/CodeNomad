@@ -1,0 +1,62 @@
+namespace cn.app.settings.tests
+
+priv fn doc(json: str) -> std.json.Value { std.json.Value.parse(json) catch { _ => .Null } }
+
+priv fn writes(r: cn.app.testing.Rig) -> Vec<str> {
+    let out: Vec<str> = []
+    for w in r.app.work {
+        if w.job is .Settings { job: .Store { job: .Write { patch, .. } } } { out.push(patch.encode()) }
+    }
+    out
+}
+
+test "a merge patch merges objects, removes with null and replaces the rest" {
+    let base = doc(r#"{"a":{"x":1,"y":2},"b":[1,2],"c":true}"#)
+    let out = cn.app.settings.preferences.merge(base, doc(r#"{"a":{"y":null,"z":3},"b":[3]}"#))
+    assert out == doc(r#"{"c":true,"a":{"x":1,"z":3},"b":[3]}"#)
+}
+
+test "the gear opens Settings, a choice shows at once, and later ones wait for the write in flight" {
+    let r = cn.app.testing.Rig.new(1100.0, 760.0)
+    r.click(ui.key("window").child("frame").child("bar").child("settings"))
+    r.front = r.app.wins.len() - 1
+    r.draw()
+    let row = cn.app.testing.page(.General, "general").child("behavior").child("openLinksExternally")
+    let awake = cn.app.testing.page(.General, "general").child("behavior").child("keepComputerAwake")
+    r.tell(0, .Settings { msg: .Store { msg: .Saved { owner: .Config, doc: doc(r#"{"settings":{}}"#) } } })
+    r.click(row)
+    r.click(awake)
+    assert r.app.cx.pref_bool("openLinksExternally", false) && r.app.cx.pref_bool("keepComputerAwake", false)
+    assert writes(r) == [r#"{"settings":{"openLinksExternally":true}}"#]
+    r.app.work.clear()
+    r.tell(0, .Settings { msg: .Store { msg: .Saved { owner: .Config, doc: doc(r#"{"settings":{"openLinksExternally":true}}"#) } } })
+    assert writes(r) == [r#"{"settings":{"keepComputerAwake":true}}"#]
+}
+
+test "a refused choice keeps showing until Retry sends it again, or a read finds it saved" {
+    let r = cn.app.testing.Rig.new(1100.0, 760.0)
+    r.settings(.General)
+    r.tell(0, .Settings { msg: .Store { msg: .Patch { owner: .Config, patch: doc(r#"{"settings":{"keepComputerAwake":true}}"#) } } })
+    r.tell(0, .Settings { msg: .Store { msg: .Failed { owner: .Config } } })
+    assert r.app.own.settings.store.failed() && r.app.cx.pref_bool("keepComputerAwake", false)
+    r.app.work.clear()
+    r.tell(0, .Settings { msg: .Store { msg: .Retry } })
+    assert writes(r) == [r#"{"settings":{"keepComputerAwake":true}}"#]
+    r.tell(0, .Settings { msg: .Store { msg: .Failed { owner: .Config } } })
+    let read = r.app.own.settings.store.config.read
+    r.tell(0, .Settings { msg: .Store { msg: .Loaded { owner: .Config, read, doc: doc(r#"{"settings":{"keepComputerAwake":true}}"#) } } })
+    assert !r.app.own.settings.store.failed()
+}
+
+test "a narrow window picks its section from a list; closing it closes the window" {
+    let r = cn.app.testing.Rig.new(420.0, 700.0)
+    r.settings(.General)
+    let bar = cn.app.testing.at(.Settings).child("frame").child("pane").child("head")
+    let list = cn.app.testing.popup(0, "settings").child("sections")
+    r.click(bar.child("picker"))
+    assert r.shows(list.child("settings.nav.general"))
+    r.key(.Escape, ui.Mods {})
+    assert !r.shows(list)
+    r.click(bar.child("close"))
+    assert r.app.wins.len() == 1 && !r.app.own.settings.shown
+}

@@ -5,6 +5,6 @@ $out = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($
 pwsh -NoProfile -File "$PSScriptRoot\bl.ps1" build cn.app.shot.main -o $exe
 if ($LASTEXITCODE) { exit 1 }
 $w = if ($args[1]) { $args[1] } else { 1280 }; $h = if ($args[2]) { $args[2] } else { 800 }
-$p = Start-Process $exe -ArgumentList "`"$out`"", $w, $h -WindowStyle Hidden -Wait -PassThru
+$p = Start-Process $exe -ArgumentList (@("`"$out`"", $w, $h) + @($args[3] | Where-Object { $_ })) -WindowStyle Hidden -Wait -PassThru
 if ($p.ExitCode) { "No picture (code $($p.ExitCode))"; exit 1 }
 $out

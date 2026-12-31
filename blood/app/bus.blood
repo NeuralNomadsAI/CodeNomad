@@ -32,7 +32,7 @@ pub fn Bus.release(move b: Bus) {
     std.sync.Channel.release(move back)
 }
 
-pub fn Bus.serve(b: Bus) needs { Bell, cn.client.Api } {
+pub fn Bus.serve(b: Bus) needs { Bell, cn.client.Api, std.sys.Clock, std.sys.Random } {
     while true {
         let w = b.jobs.recv() catch { std.sync.ChannelClosed {} => return }
         run(move w) { move m =>

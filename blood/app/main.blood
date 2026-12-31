@@ -26,8 +26,10 @@ priv fn window(bus: cn.app.Bus) -> u8 needs { ui.WindowHost, std.sys.Env } {
         mut a,
         { a, mut sh =>
             for w in a.wins {
-                sh.window_with(w.id, cn.app.TITLE, ui.app.WindowSpec {
-                    kind: .Standard { initial_size: ui.Size { w: 1280.0, h: 800.0 }, min: .Some(ui.Size { w: 360.0, h: 480.0 }) }
+                let size = if w.settings { ui.Size { w: 1100.0, h: 760.0 } } else { ui.Size { w: 1280.0, h: 800.0 } }
+                let title: view str = if w.settings { a.cx.theme.tr("settings.title") } else { cn.app.TITLE }
+                sh.window_with(w.id, title, ui.app.WindowSpec {
+                    kind: .Standard { initial_size: size, min: .Some(ui.Size { w: 360.0, h: 480.0 }) }
                     theme: a.cx.theme.mode()
                 })
                 sh.on_close(.CloseWindow { win: w.id })

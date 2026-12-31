@@ -1,0 +1,85 @@
+/// The one list of pages. Adding a page is one entry or arm in each block, and a folder (see `settings.blood`).
+namespace cn.app.settings
+
+@derive(Copy, Eq, Show)
+pub enum Page { General }
+
+pub const PAGES: [Page; 1] = [.General]
+
+/// What a section shows, top to bottom. A section with nothing is not listed.
+pub fn Section.pages(s: Section) -> Vec<Page> {
+    match s {
+        .General => [.General]
+        _ => []
+    }
+}
+
+/// Its folder: where its nodes are, and what its popups are named after.
+pub fn Page.key(p: Page) -> str {
+    match p {
+        .General => "general"
+    }
+}
+
+pub struct Pages {
+    pub general: cn.app.settings.general.State = cn.app.settings.general.State {}
+}
+
+pub enum PageMsg {
+    General { msg: cn.app.settings.general.Msg }
+}
+
+pub enum PageJob {
+    General { job: cn.app.settings.general.Job }
+}
+
+/// Moves what a page asked for into the settings' own list; its popups carry its name.
+priv fn take<M, J>(mut out: cn.app.Fx<Msg, Job>, move fx: cn.app.Fx<M, J>, page: Page, msg: |move M| -> PageMsg, job: |move J| -> PageJob) {
+    let cn.app.Fx { cmds, jobs, acts } = move fx
+    cmds.drain { move e => out.cmds.push(e.map { move m => Msg.Page { msg: msg(move m) } }) }
+    for j in move jobs { out.jobs.push(.Page { job: job(move j) }) }
+    for act in move acts {
+        match move act {
+            .Popup { name, place } => out.act(.Popup { name: "${page.key()}/$name", place })
+            other => out.act(move other)
+        }
+    }
+}
+
+pub fn update_page(mut s: State, cx: cn.app.Cx, move msg: PageMsg, mut out: cn.app.Fx<Msg, Job>) {
+    match move msg {
+        .General { msg } => { let f = cn.app.Fx.new<cn.app.settings.general.Msg, cn.app.settings.general.Job>(); cn.app.settings.general.update(mut s.pages.general, cx, move msg, mut f); take(mut out, move f, .General, { move m => .General { msg: m } }, { move j => .General { job: j } }) }
+    }
+}
+
+pub fn event_page(mut s: State, cx: cn.app.Cx, page: Page, e: cn.app.Event, mut out: cn.app.Fx<Msg, Job>) {
+    match page {
+        .General => { let f = cn.app.Fx.new<cn.app.settings.general.Msg, cn.app.settings.general.Job>(); cn.app.settings.general.event(mut s.pages.general, cx, e, mut f); take(mut out, move f, .General, { move m => .General { msg: m } }, { move j => .General { job: j } }) }
+    }
+}
+
+pub fn draw_section(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
+    for page in s.section.pages() {
+        match page {
+            .General => v.scope("general", { (move m: cn.app.settings.general.Msg) -> Msg => .Page { msg: .General { msg: m } } }) { mut v => cn.app.settings.general.draw(s.pages.general, cx, mut v) }
+        }
+    }
+}
+
+/// `name` is `<page>/<the page's name for it>`.
+pub fn popup_page(s: State, cx: cn.app.Cx, name: str, mut v: ui.View<Msg>) {
+    for page in PAGES {
+        let prefix = "${page.key()}/"
+        if !name.starts_with(prefix) { continue }
+        let own: view str = name[prefix.len()..name.len()]
+        match page {
+            .General => v.scope("general", { (move m: cn.app.settings.general.Msg) -> Msg => .Page { msg: .General { msg: m } } }) { mut v => cn.app.settings.general.popup(s.pages.general, cx, own, mut v) }
+        }
+    }
+}
+
+pub fn work_page(move job: PageJob, b: cn.client.Backend, tell: |move PageMsg| -> ()) needs { cn.client.Api, std.sys.Clock, std.sys.Random } {
+    match move job {
+        .General { job } => cn.app.settings.general.work(move job, b, { move m => tell(.General { msg: m }) })
+    }
+}

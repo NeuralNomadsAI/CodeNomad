@@ -1,0 +1,171 @@
+/// What a settings page is made of: cards, rows and their controls. `cn.theme`'s controls replace the drawing here
+/// when they land; pages keep these calls.
+namespace cn.app.settings
+
+/// Under this width a row's control goes below its name.
+const STACKED: f32 = 760.0
+const CONTROL_W: f32 = 240.0
+
+/// A group of rows, closed by a line. `title` is its heading, or empty.
+pub fn card<M>(mut v: ui.View<M>, t: cn.theme.Theme, key: str, title: str, body: |mut ui.View<M>| -> ()) {
+    v.col(key, ui.Box { gap: 4.0 }) { mut v =>
+        if !title.is_empty() {
+            heading(mut v, t, "title", title)
+        }
+        body(mut v)
+        v.rect("end", ui.Box { h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(t.c.border_base) }) })
+    }
+}
+
+pub fn heading<M>(mut v: ui.View<M>, t: cn.theme.Theme, key: str, text: str) {
+    let st = v.style(ui.Style { font: cn.theme.font(.BodyMedium), color: .Some(t.c.text_primary) })
+    v.text_box(key, text, .Fill, .Hug, st)
+    v.describe_heading()
+}
+
+pub fn line<M>(mut v: ui.View<M>, t: cn.theme.Theme, key: str, text: str) {
+    let st = v.style(ui.Style { font: cn.theme.font(.Label), color: .Some(t.c.text_primary) })
+    v.text_box(key, text, .Fill, .Hug, st)
+}
+
+pub fn note<M>(mut v: ui.View<M>, t: cn.theme.Theme, key: str, text: str) {
+    let st = v.style(ui.Style { font: cn.theme.font(.Small), color: .Some(t.c.text_muted) })
+    v.text_box(key, text, .Fill, .Hug, st)
+}
+
+pub fn problem<M>(mut v: ui.View<M>, t: cn.theme.Theme, key: str, text: str) {
+    let st = v.style(ui.Style { font: cn.theme.font(.Small), color: .Some(t.c.error) })
+    v.text_box(key, text, .Fill, .Hug, st)
+    v.describe_live_polite()
+}
+
+/// A name with its control at the end of the line, or under it when there is no room.
+pub fn setting<M>(mut v: ui.View<M>, t: cn.theme.Theme, key: str, name: str, control: |mut ui.View<M>| -> ()) {
+    let st = v.style(ui.Style { font: cn.theme.font(.Button), color: .Some(t.c.text_primary) })
+    if v.width() <= STACKED {
+        v.col(key, ui.Box { gap: 4.0, pad: ui.Insets.xy(0.0, 4.0) }) { mut v =>
+            v.text_box("name", name, .Fill, .Hug, st)
+            v.col("control", ui.Box {}) { mut v => control(mut v) }
+        }
+        return
+    }
+    v.row(key, ui.Box { gap: 12.0, align: .Center, pad: ui.Insets.xy(0.0, 4.0) }) { mut v =>
+        v.text_box("name", name, .Fill, .Hug, st)
+        v.col("control", ui.Box { w: .Hug }) { mut v => control(mut v) }
+    }
+}
+
+/// A switch with its name, the whole line clickable.
+pub fn switch<M>(mut v: ui.View<M>, t: cn.theme.Theme, key: str, name: str, on: bool, enabled: bool, move msg: M) {
+    let ink = v.style(ui.Style { font: cn.theme.font(.Label), color: .Some(if enabled { t.c.text_primary } else { t.c.text_muted }) })
+    let track = v.style(ui.Style {
+        bg: .Some(if on { t.c.accent } else { t.c.switch_off })
+        radius: 10.0
+        pad: ui.Insets.all(2.0)
+        opacity: if enabled { 1.0 } else { cn.theme.DISABLED_OPACITY }
+    })
+    v.row(key, ui.Box { h: .Fixed(t.target(cn.theme.SELECTOR_H)), align: .Center, gap: 12.0 }) { mut v =>
+        if enabled { v.on_click(move msg) } else { let _ = move msg }
+        v.describe_label(name)
+        v.describe_switch(on)
+        v.text_box("name", name, .Fill, .Hug, ink)
+        v.row("track", ui.Box { style: track, w: .Fixed(32.0), h: .Fixed(20.0), justify: if on { .End } else { .Start } }) { mut v =>
+            let knob = v.style(ui.Style { bg: .Some(t.c.text_primary), radius: 8.0 })
+            v.rect("knob", ui.Box { style: knob, w: .Fixed(16.0), h: .Fixed(16.0) })
+        }
+        v.decorative()
+    }
+}
+
+@derive(Copy, Eq)
+pub enum Tone { Plain, Primary, Danger }
+
+/// A disabled button keeps its place and name, and does nothing.
+pub fn button<M>(mut v: ui.View<M>, t: cn.theme.Theme, key: str, label: str, tone: Tone, enabled: bool, move msg: M) {
+    let ink = match tone {
+        .Primary => t.c.text_on_accent
+        .Danger => t.c.error
+        .Plain => t.c.text_primary
+    }
+    let fill = if tone == .Primary && enabled { t.c.accent } else { t.c.surface_control }
+    let st = ui.Style {
+        font: cn.theme.font(.Button)
+        color: .Some(if enabled { ink } else { t.c.text_muted })
+        bg: .Some(fill)
+        hover_bg: .Some(if !enabled { fill } else if tone == .Primary { t.c.accent_hover } else { t.c.surface_hover })
+        pad: ui.Insets.xy(12.0, 0.0)
+    }
+    let h: ui.Sizing = .Fixed(t.target(cn.theme.CONTROL_H))
+    if enabled {
+        cn.app.press(mut v, key, label, .Hug, h, st, move msg)
+        return
+    }
+    let _ = move msg
+    let box = v.style(ui.Style { bg: st.bg, pad: ui.Insets.zero() })
+    let text = v.style(ui.Style { font: st.font, color: st.color })
+    v.row(key, ui.Box { w: .Hug, h, align: .Center, pad: st.pad, style: box }) { mut v =>
+        v.describe_label(label)
+        v.describe(ui.DISABLED, "")
+        v.text("label", label, text)
+        v.decorative()
+    }
+}
+
+/// One line of text; `name` labels it and shows while it is empty.
+pub fn field<M>(mut v: ui.View<M>, t: cn.theme.Theme, key: str, name: str, value: str, enabled: bool, send: |move str| -> M) {
+    let st = v.style(ui.Style {
+        font: cn.theme.font(.Label)
+        color: .Some(t.c.text_primary)
+        caret_ink: .Some(t.c.text_primary)
+        bg: .Some(t.c.surface_field)
+        border_w: 1.0
+        border: .Some(t.c.border_base)
+        pad: ui.Insets.xy(8.0, 0.0)
+        opacity: if enabled { 1.0 } else { cn.theme.DISABLED_OPACITY }
+    })
+    let h: ui.Sizing = .Fixed(t.target(cn.theme.CONTROL_H))
+    if !enabled {
+        let ink = v.style(ui.Style { font: cn.theme.font(.Label), color: .Some(t.c.text_muted) })
+        v.row(key, ui.Box { style: st, w: .Fill, h, align: .Center }) { mut v =>
+            v.describe_label(name)
+            v.describe(ui.DISABLED, value)
+            v.text("value", if value.is_empty() { name } else { value }, ink)
+        }
+        return
+    }
+    v.field(key, name, value, ui.FieldSpec { w: .Fill, h, style: st, font: .Some(cn.theme.font(.Label)) }) { move s => send(move s) }
+    v.describe_label(name)
+}
+
+/// The trigger of a list: shows the current choice. Its message opens the page's popup at the trigger's id.
+pub fn picker<M>(mut v: ui.View<M>, t: cn.theme.Theme, key: str, name: str, value: str, move open: M) {
+    let box = v.style(ui.Style { bg: .Some(t.c.surface_field), border_w: 1.0, border: .Some(t.c.border_base), hover_bg: .Some(t.c.surface_hover) })
+    let ink = v.style(ui.Style { font: cn.theme.font(.Label), color: .Some(t.c.text_primary) })
+    let muted = v.style(ui.Style { font: cn.theme.font(.Label), color: .Some(t.c.text_muted) })
+    let w: ui.Sizing = if v.width() <= STACKED { .Fill } else { .Fixed(CONTROL_W) }
+    v.row(key, ui.Box { w, h: .Fixed(t.target(cn.theme.CONTROL_H)), align: .Center, gap: 8.0, pad: ui.Insets.xy(8.0, 0.0), style: box }) { mut v =>
+        v.on_click(move open)
+        v.describe_click_label("$name: $value")
+        v.text_box("value", value, .Fill, .Hug, ink)
+        v.text("chevron", "�", muted)
+        v.decorative()
+    }
+}
+
+/// The list a picker opens, as the content of its popup.
+pub fn options<M>(mut v: ui.View<M>, key: str, body: |mut ui.View<M>| -> ()) {
+    v.scroll(key, ui.Box { w: .Fixed(CONTROL_W), pad: ui.Insets.all(4.0) }) { mut v => body(mut v) }
+}
+
+/// One entry of a picker's list.
+pub fn option<M>(mut v: ui.View<M>, t: cn.theme.Theme, key: str, label: str, chosen: bool, move msg: M) {
+    let st = ui.Style {
+        font: cn.theme.font(.Label)
+        color: .Some(t.c.text_primary)
+        bg: .Some(if chosen { t.c.session_active } else { ui.Color.clear() })
+        hover_bg: .Some(t.c.menu_item_hover)
+        pad: ui.Insets.xy(8.0, 0.0)
+    }
+    cn.app.press(mut v, key, label, .Fill, .Fixed(t.target(cn.theme.CONTROL_H)), st, move msg)
+    v.describe_radio(chosen)
+}

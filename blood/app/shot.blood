@@ -1,4 +1,5 @@
-/// `cn.app.shot OUT.png [WIDTH HEIGHT]`: draws a sample of the application to a picture, without a window.
+/// `cn.app.shot OUT.png [WIDTH HEIGHT [SECTION]]`: draws a sample of the application, or of a Settings section, to a
+/// picture, without a window.
 namespace cn.app.shot
 
 pub fn main() -> u8 {
@@ -10,7 +11,14 @@ pub fn main() -> u8 {
         defer sh.close()
         if !sh.is_open() { return 2 }
         let r = sample(w.to_f32(), h.to_f32())
-        let win = r.app.wins[0].id
+        let section = std.sys.Env.arg(3) ?? ""
+        for s in cn.app.settings.SECTIONS {
+            if "$s" == section || "$s".ends_with(".$section") {
+                r.send(.ClosePopup { win: r.app.wins[0].id })
+                r.settings(s)
+            }
+        }
+        let win = r.app.wins[std.num.min<u64>(r.front, r.app.wins.len() - 1)].id
         // The host's fonts are measured after a first pass.
         for _ in 0..3 {
             r.scene.invalidate()

@@ -212,7 +212,7 @@ pub fn draw_popup(a: App, p: Popup, mut v: ui.View<Msg>) {
 }
 
 /// Runs on a worker. `tell` can be called any number of times.
-pub fn run(move w: Work, tell: |move Msg| -> ()) needs { cn.client.Api } {
+pub fn run(move w: Work, tell: |move Msg| -> ()) needs { cn.client.Api, std.sys.Clock, std.sys.Random } {
     let Work { tab, job, backend } = move w
     let b = backend ?? cn.client.Backend { conn: 0, base: "", client_id: "" }
     match move job {

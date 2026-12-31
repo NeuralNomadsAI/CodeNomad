@@ -5,6 +5,8 @@ pub struct Rig {
     pub app: cn.app.App
     pub scene: ui.Scene<cn.app.Msg>
     priv shell: ui.FakeShell = ui.FakeShell {}
+    /// The window drawn and acted on, as an index of pp.wins.
+    pub front: u64 = 0
 }
 
 /// Connected, with one project open and nothing loaded yet. `work` holds what its areas asked for.
@@ -19,7 +21,7 @@ pub fn Rig.new(w: f32, h: f32) -> Rig {
 pub fn Rig.tab(r: Rig) -> view cn.app.Tab { r.app.tabs[0] }
 
 pub fn Rig.draw(mut r: Rig) {
-    let win = r.app.wins[0].id
+    let win = r.app.wins[std.num.min<u64>(r.front, r.app.wins.len() - 1)].id
     // Once more after a popup opens: its anchor is measured on the first pass.
     for _ in 0..2 {
         r.scene.invalidate()
@@ -33,7 +35,7 @@ pub fn Rig.draw(mut r: Rig) {
 pub fn Rig.tell(mut r: Rig, tab: u64, move msg: cn.app.AreaMsg) { r.send(.In { tab, msg }) }
 
 pub fn Rig.send(mut r: Rig, move msg: cn.app.Msg) {
-    let win = r.app.wins[0].id
+    let win = r.app.wins[std.num.min<u64>(r.front, r.app.wins.len() - 1)].id
     ui.dispatch_with(mut r.scene, mut r.app, move msg, { a, mut v => cn.app.draw(win, a, mut v) }) { mut a, move m, move c =>
         cn.app.update(mut a, move m, mut c)
         c
@@ -42,7 +44,7 @@ pub fn Rig.send(mut r: Rig, move msg: cn.app.Msg) {
 }
 
 pub fn Rig.input(mut r: Rig, ev: ui.Input) {
-    let win = r.app.wins[0].id
+    let win = r.app.wins[std.num.min<u64>(r.front, r.app.wins.len() - 1)].id
     r.scene.input_with(mut r.app, ev, { a, mut v => cn.app.draw(win, a, mut v) }) { mut a, move m, move c =>
         cn.app.update(mut a, move m, mut c)
         c
@@ -70,8 +72,21 @@ pub fn at(area: cn.app.Area) -> ui.Id {
         .Missions => body.child("right").child("missions")
         .Status => body.child("right").child("status")
         .Notifications => ui.key("window").child("frame").child("bar").child("notifications")
+        .Settings => ui.key("window").child("frame").child("settings")
         _ => body
     }
+}
+
+/// Opens Settings on a section, and draws that window from now on.
+pub fn Rig.settings(mut r: Rig, section: cn.app.settings.Section) {
+    r.send(.TogglePreferences)
+    r.front = r.app.wins.len() - 1
+    r.tell(0, .Settings { msg: .Select { section } })
+}
+
+/// Where a settings page draws.
+pub fn page(section: cn.app.settings.Section, name: str) -> ui.Id {
+    at(.Settings).child("frame").child("pane").child(section.label_key()).child("section").child(name)
 }
 
 /// Where the popup on level `level` draws its area, itself named `area`.

@@ -1,0 +1,171 @@
+/// The server's `ui` documents: what is saved, and what was chosen and is not saved yet. A choice shows at once;
+/// one write per document is in flight, later choices are merged behind it.
+namespace cn.app.settings.preferences
+
+pub struct Doc {
+    saved: std.json.Value = .Null
+    /// Sent and not answered, or refused: it keeps showing.
+    sent: Option<std.json.Value> = .None
+    /// Chosen while a write was in flight.
+    next: Option<std.json.Value> = .None
+    failed: bool = false
+    /// Tells the answer to the last read from an older one.
+    read: u64 = 0
+}
+
+pub struct State { pub config: Doc = Doc {} }
+
+pub enum Msg {
+    /// A merge patch of the document.
+    Patch { owner: cn.client.settings.Owner, patch: std.json.Value }
+    Loaded { owner: cn.client.settings.Owner, read: u64, doc: std.json.Value }
+    Saved { owner: cn.client.settings.Owner, doc: std.json.Value }
+    Failed { owner: cn.client.settings.Owner }
+    Retry
+}
+
+pub enum Job {
+    Read { owner: cn.client.settings.Owner, read: u64 }
+    Write { owner: cn.client.settings.Owner, patch: std.json.Value }
+}
+
+/// Whether a choice could not be saved.
+pub fn State.failed(s: State) -> bool { s.config.failed }
+
+/// The document as the interface shows it.
+pub fn Doc.shown(d: Doc) -> std.json.Value {
+    let out = d.saved.clone()
+    if d.sent is .Some(p) { out = merge(out, p) }
+    if d.next is .Some(p) { out = merge(out, p) }
+    out
+}
+
+/// A JSON merge patch: objects merge key by key, `null` removes, anything else replaces.
+pub fn merge(base: std.json.Value, patch: std.json.Value) -> std.json.Value {
+    let .Object { keys, values } = patch else { return patch.clone() }
+    let out = std.json.object()
+    if base is .Object { keys: names, values: old } {
+        for i in 0..names.len() {
+            if patch.get_view(names[i]) is .None { out.push(names[i], old[i].clone()) }
+        }
+    }
+    for i in 0..keys.len() {
+        if values[i].is_null() { continue }
+        let under: std.json.Value = if base.get_view(keys[i]) is .Some(v) { v.to_owned() } else { .Null }
+        out.push(keys[i], merge(under, values[i]))
+    }
+    out.finish()
+}
+
+priv fn read(mut d: Doc, owner: cn.client.settings.Owner, mut fx: cn.app.Fx<Msg, Job>) {
+    d.read += 1
+    fx.run(.Read { owner, read: d.read })
+}
+
+/// Sends what waits, when nothing is in flight.
+priv fn send(mut d: Doc, owner: cn.client.settings.Owner, mut fx: cn.app.Fx<Msg, Job>) {
+    if d.sent is .Some(_) { return }
+    let .Some(patch) = std.mem.replace(mut d.next, .None) else { return }
+    d.sent = .Some(patch.clone())
+    fx.run(.Write { owner, patch })
+}
+
+/// Shows the documents to the rest of the application.
+priv fn publish(s: State, mut fx: cn.app.Fx<Msg, Job>) {
+    let doc = s.config.shown()
+    let prefs: std.json.Value = if doc.get_view("settings") is .Some(v) { v.to_owned() } else { .Null }
+    fx.act(.SetPrefs { prefs })
+}
+
+pub fn update(mut s: State, _cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg, Job>) {
+    match move msg {
+        .Patch { owner, patch } => {
+            let waiting: std.json.Value = if s.config.next is .Some(p) { p.clone() } else { std.json.object().finish() }
+            s.config.next = .Some(stack(waiting, patch))
+            // A new choice retries the refused one with it.
+            if s.config.failed { requeue(mut s.config) }
+            send(mut s.config, owner, mut fx)
+            publish(s, mut fx)
+        }
+        .Loaded { owner, read, doc } => if read == s.config.read {
+            s.config.saved = doc
+            // The answer of a write may be lost after it was applied.
+            if s.config.failed && s.config.sent is .Some(p) && merge(s.config.saved, p) == s.config.saved {
+                s.config.sent = .None
+                s.config.failed = false
+                send(mut s.config, owner, mut fx)
+            }
+            publish(s, mut fx)
+        }
+        .Saved { owner, doc } => {
+            s.config.saved = doc
+            s.config.sent = .None
+            s.config.failed = false
+            s.config.read += 1
+            send(mut s.config, owner, mut fx)
+            publish(s, mut fx)
+        }
+        .Failed { owner } => {
+            s.config.failed = true
+            read(mut s.config, owner, mut fx)
+        }
+        .Retry => {
+            requeue(mut s.config)
+            send(mut s.config, .Config, mut fx)
+        }
+    }
+}
+
+/// `later` over `earlier`, keeping the `null`s that remove.
+priv fn stack(earlier: std.json.Value, later: std.json.Value) -> std.json.Value {
+    let .Object { keys, values } = later else { return later.clone() }
+    let out = std.json.object()
+    if earlier is .Object { keys: names, values: old } {
+        for i in 0..names.len() {
+            if later.get_view(names[i]) is .None { out.push(names[i], old[i].clone()) }
+        }
+    }
+    for i in 0..keys.len() {
+        if earlier.get_view(keys[i]) is .Some(v) && v.is_object() && values[i].is_object() {
+            out.push(keys[i], stack(v.to_owned(), values[i]))
+        } else {
+            out.push(keys[i], values[i].clone())
+        }
+    }
+    out.finish()
+}
+
+/// Puts the refused patch back in line, under what was chosen since.
+priv fn requeue(mut d: Doc) {
+    d.failed = false
+    let .Some(sent) = std.mem.replace(mut d.sent, .None) else { return }
+    let later: std.json.Value = if d.next is .Some(p) { p.clone() } else { std.json.object().finish() }
+    d.next = .Some(stack(sent, later))
+}
+
+pub fn event(mut s: State, cx: cn.app.Cx, e: cn.app.Event, mut fx: cn.app.Fx<Msg, Job>) {
+    match e {
+        // What the connection just read is what is saved, unless a choice is on its way.
+        .Prefs => if s.config.sent is .None && s.config.next is .None {
+            let doc = std.json.object()
+            doc.push("settings", cx.prefs.clone())
+            s.config.saved = doc.finish()
+        }
+        .Online => if s.config.sent is .Some(_) { read(mut s.config, .Config, mut fx) }
+        .Server { topic, .. } => if topic == "storage.configChanged" { read(mut s.config, .Config, mut fx) }
+        _ => ()
+    }
+}
+
+pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api } {
+    match move job {
+        .Read { owner, read } => try {
+            let doc = cn.client.ask_json(b, cn.client.get(owner.read_url(b.base)).max(owner.document_limit()))?
+            tell(.Loaded { owner, read, doc })
+        } catch { _ => () }
+        .Write { owner, patch } => try {
+            let request = cn.client.patch(owner.patch_url(b.base, false)).json(patch.encode()).max(owner.document_limit())
+            tell(.Saved { owner, doc: cn.client.ask_json(b, request)? })
+        } catch { _ => tell(.Failed { owner }) }
+    }
+}
