@@ -1,0 +1,116 @@
+/// The workspace's saved ("allow always") permission rules, read without a session.
+namespace cn.client.agent_api
+
+pub const MAX_SAVED_PERMISSIONS_ITEMS: u64 = 2000
+const MAX_SAFE_MS: u64 = 9007199254740991
+
+@derive(Eq, Show)
+pub struct SavedPermission {
+    pub id: str,
+    pub action: str,
+    pub resource: str,
+    pub created_ms: u64,
+    pub updated_ms: u64,
+}
+
+@derive(Eq, Show)
+pub struct SavedPermissions {
+    pub project_id: str,
+    pub items: Vec<SavedPermission>,
+}
+
+@derive(Copy, Eq, Show)
+pub enum SavedPermissionsError {
+    /// The server or the daemon has no such route.
+    Unavailable,
+    Unauthorized,
+    /// The workspace is missing or closed.
+    WorkspaceUnavailable,
+    /// A foreign directory, a project override or a shared scope.
+    Forbidden,
+    /// Over the byte or item limit; never partial.
+    TooLarge,
+    InvalidRequest,
+    Temporary,
+    /// A malformed, incomplete or inconsistent answer.
+    Unexpected,
+    Transport,
+}
+
+/// What a refusal means; `message` is the server's `error` or `message`.
+pub fn saved_permissions_refusal(status: u16, message: Option<str>) -> SavedPermissionsError {
+    match status {
+        401 => .Unauthorized,
+        403 => .Forbidden,
+        404 => if message == .Some("Workspace not found") { .WorkspaceUnavailable } else { .Unavailable },
+        405 | 501 => .Unavailable,
+        413 => .TooLarge,
+        400 | 422 => .InvalidRequest,
+        _ => if status >= 500 && status < 600 { .Temporary } else { .Transport },
+    }
+}
+
+fn saved_text(row: std.json.Value, key: str, max: u64, reject_control: bool) -> str fails { SavedPermissionsError } {
+    let .Some(text) = cn.client.apis.text_of(row, key) else { fail .Unexpected }
+    if text.is_empty() || text.contains("\0") || (reject_control && cn.client.apis.has_control(text)) { fail .Unexpected }
+    let n: u64 = 0
+    for c in text.chars() { n += 1 }
+    if n > max { fail .Unexpected }
+    text.clone()
+}
+
+fn saved_time(row: std.json.Value, key: str) -> u64 fails { SavedPermissionsError } {
+    let .Some(ms) = whole(row, key) else { fail .Unexpected }
+    if ms > MAX_SAFE_MS { fail .Unexpected }
+    ms
+}
+
+pub fn decode_saved_permissions(body: std.json.Value) -> SavedPermissions fails { SavedPermissionsError } {
+    let project_id = saved_text(body, "projectId", 256, true)?
+    if project_id.trim() != project_id { fail .Unexpected }
+    let .Some(rows) = body.get_view("items") else { fail .Unexpected }
+    if !rows.is_array() { fail .Unexpected }
+    if rows.len() > MAX_SAVED_PERMISSIONS_ITEMS { fail .TooLarge }
+    let items: Vec<SavedPermission> = []
+    for i in 0..rows.len() {
+        let .Some(row) = rows.at_view(i) else { fail .Unexpected }
+        if !row.is_object() { fail .Unexpected }
+        for key in ["projectId", "projectID"] {
+            if row.get_view(key).is_some() && cn.client.apis.text_of(row, key) != .Some(project_id.clone()) { fail .Unexpected }
+        }
+        items.push(SavedPermission {
+            id: saved_text(row, "id", 256, true)?,
+            action: saved_text(row, "action", 512, true)?,
+            resource: saved_text(row, "resource", 4096, false)?,
+            created_ms: saved_time(row, "createdMs")?,
+            updated_ms: saved_time(row, "updatedMs")?,
+        })
+    }
+    SavedPermissions { project_id, items }
+}
+
+/// No `directory` reads the workspace root's rules; a refused directory never falls back to it.
+pub fn saved_permissions(b: cn.client.Backend, directory: Option<str>) -> SavedPermissions needs { cn.client.Api } fails { SavedPermissionsError } {
+    if !cn.client.apis.valid_id(b.workspace) { fail .InvalidRequest }
+    let r = cn.client.get(b.api("permission/saved")).timeout(CONTROL_READ_MS)
+    if directory is .Some(dir) {
+        let n: u64 = 0
+        for c in dir.chars() { n += 1 }
+        if !cn.client.apis.absolute(dir) || n > 4096 { fail .InvalidRequest }
+        r = r.query("directory", dir)
+    }
+    let reply = match try cn.client.Api.send(b, r) {
+        .Ok(reply) => reply,
+        .Err(e) => fail if e is .TooLarge { .. } { SavedPermissionsError.TooLarge } else { SavedPermissionsError.Transport },
+    }
+    if !reply.is_ok() {
+        let message: Option<str> = if reply.body.len() <= 4096 && (try reply.json()) is .Ok(body) {
+            cn.client.apis.refusal_text(body)
+        } else {
+            .None
+        }
+        fail saved_permissions_refusal(reply.status, message)
+    }
+    let .Ok(body) = try reply.json() else { fail .Unexpected }
+    decode_saved_permissions(body)?
+}

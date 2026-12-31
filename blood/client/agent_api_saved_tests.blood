@@ -1,0 +1,50 @@
+namespace cn.client.agent_api
+
+priv fn decoded(body: str) -> Option<SavedPermissionsError> {
+    let parsed = try std.json.Value.parse(body)
+    assert parsed.is_ok()
+    let read = try { decode_saved_permissions(parsed.ok() ?? .Null)? }
+    if read is .Err(e) { .Some(e) } else { .None }
+}
+
+test "a refusal is told apart by status, and a missing workspace by its words" {
+    let cases: Vec<(u16, str, SavedPermissionsError)> = [
+        (404, "Not Found", .Unavailable), (404, "Workspace not found", .WorkspaceUnavailable), (405, "", .Unavailable),
+        (501, "", .Unavailable), (401, "", .Unauthorized), (403, "", .Forbidden), (413, "", .TooLarge),
+        (400, "", .InvalidRequest), (503, "", .Temporary), (507, "", .Temporary), (302, "", .Transport),
+    ]
+    for c in cases { assert saved_permissions_refusal(c.0, .Some(c.1.clone())) == c.2 }
+}
+
+test "a page is whole and of one project, or refused" {
+    let row = r#""id":"psv_1","action":"edit","resource":"a","updatedMs":1"#
+    let bad = ["{\"projectId\":\"\",\"items\":[]}", "{\"projectId\":\" p \",\"items\":[]}",
+        "{\"projectId\":\"p\",\"items\":[{$row,\"createdMs\":1,\"projectId\":\"other\"}]}",
+        "{\"projectId\":\"p\",\"items\":[{$row,\"createdMs\":1,\"projectId\":\"p\",\"projectID\":\"other\"}]}",
+        "{\"projectId\":\"p\",\"items\":[{$row,\"createdMs\":\"bad\"}]}",
+        "{\"projectId\":\"p\",\"items\":[{$row,\"createdMs\":9007199254740992}]}"]
+    for body in bad { assert decoded(body.clone()) == .Some(.Unexpected) }
+    let many: Vec<str> = []
+    for i in 0u64..2001 { many.push("{$row,\"createdMs\":1}") }
+    assert decoded("{\"projectId\":\"p\",\"items\":[${std.text.join(many, ",")}]}") == .Some(.TooLarge)
+}
+
+test "saved rules are read without a session, for the root or an absolute directory only" {
+    let body = r#"{"projectId":"p","items":[{"id":"psv_1","action":"edit","resource":"src/*","createdMs":1700000001000,"updatedMs":1700000002000}]}"#
+    let fake = http.ClientStubConfig.empty().with_default_reply(.Ok { status: 200, body: std.bytes.of_str(body).view_of().to_vec() })
+    provide { http.Client.Stub(move fake), std.sys.Clock.Fixed, std.sys.Random.Live, cn.client.Api.Live } {
+        let b = cn.client.Api.open("http://127.0.0.1:4000")?.in_workspace("ws1")
+        let root = try saved_permissions(b, .None)
+        assert match root {
+            .Ok(page) => page.project_id == "p" && page.items == [SavedPermission { id: "psv_1", action: "edit",
+                resource: "src/*", created_ms: 1700000001000, updated_ms: 1700000002000 }],
+            .Err(_) => false,
+        }
+        assert (try saved_permissions(b, .Some("/repo/wt"))) is .Ok(_)
+        assert (try saved_permissions(b, .Some("relative/path"))) is .Err(.InvalidRequest)
+        let urls: Vec<str> = []
+        for sent in http.ClientStubCtrl.requests() { urls.push(sent.url.clone()) }
+        assert urls == ["http://127.0.0.1:4000/api/workspaces/ws1/permission/saved",
+            "http://127.0.0.1:4000/api/workspaces/ws1/permission/saved?directory=%2Frepo%2Fwt"]
+    }
+}
