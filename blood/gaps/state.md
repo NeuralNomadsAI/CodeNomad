@@ -6,3 +6,6 @@
 - What was moved in the last two seconds before closing is not saved: nothing tells the areas that the application closes.
 - `Cx.memory` counts conversations only, not files, Git, Missions or drawings (Rust: `memory_budget.rs`, `Pool`).
 - Background shells, temporary workspaces and the import of the Tauri application's state are not ported here.
+- No area sends `Event.Server` yet, so `app/state` only knows what it reads on `Online`. Once `Event.Gap` exists, `cn.app.state.event` must treat it as `Online`: without it, lost events leave the conversation out of date.
+- Nothing here has run against a real server: the reads are tested on canned answers.
+- The settings page that forgets what was seen must send `cn.app.state.ask(.Forget)`: nothing calls it yet.
