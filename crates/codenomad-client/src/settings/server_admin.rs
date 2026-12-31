@@ -218,7 +218,7 @@ async fn wait_for_restart_with(
     let since = crate::runtime::Instant::now();
     loop {
         crate::runtime::sleep(interval).await;
-        match crate::settings::info::metadata(backend).await {
+        match crate::settings::info::metadata_across_restart(backend).await {
             Ok(meta) if restart_confirmed(&meta, before, lost) => return Ok(meta),
             answer => lost = answer.is_err(),
         }
