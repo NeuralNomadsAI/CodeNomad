@@ -1,0 +1,96 @@
+namespace cn.server.events.upstream
+
+priv fn pushed(mut d: Decoder, chunk: [u8]) -> Vec<str> fails { EventTooLarge } {
+    let out: Vec<str> = []
+    d.push(chunk, mut out)?
+    out
+}
+
+priv fn finished(mut d: Decoder) -> Vec<str> {
+    let out: Vec<str> = []
+    d.finish(mut out)
+    out
+}
+
+priv fn filled(n: u64) -> Vec<u8> { Vec.filled<u8>(n, 'x') }
+
+priv fn data_line(n: u64) -> Vec<u8> {
+    let v: Vec<u8> = b"data:"
+    v.append_move(filled(n))
+    v
+}
+
+test "one chunk delivers every event and ignores comments and other fields" {
+    let d = Decoder.new()
+    assert pushed(mut d, b": heartbeat\n\ndata: {\"a\":1}\n\nid: 7\nevent: x\nretry: 5\ndata: {}\n\n: beat\n\n")? == ["{\"a\":1}", "{}"]
+    assert finished(mut d).is_empty()
+}
+
+test "CRLF and CR normalize across chunks" {
+    let d = Decoder.new()
+    assert pushed(mut d, b"data: 1\r")?.is_empty()
+    assert pushed(mut d, b"\n\r")?.is_empty()
+    assert pushed(mut d, b"\ndata: 2\r\rdata: 3\n")? == ["1", "2"]
+    assert finished(mut d) == ["3"]
+}
+
+test "data lines join and a leading byte order mark is dropped" {
+    let d = Decoder.new()
+    assert pushed(mut d, "\u{feff}data:a\ndata:  b\n\n")? == ["a\nb"]
+}
+
+test "every split of a character decodes as one chunk" {
+    for c in ["\u{e9}", "\u{2580}", "\u{1f600}", "\u{1f469}\u{200d}\u{1f4bb}"] {
+        let text = "data: {\"text\":\"$c\"}\n\ndata: a$c\r\ndata: $c$c\r\n\r\ndata: $c"
+        let bytes = std.bytes.of_str(text)
+        let all = Decoder.new()
+        let whole = pushed(mut all, bytes)?
+        whole.append_move(finished(mut all))
+        assert whole.len() == 3
+        for split in 1..bytes.len() {
+            let d = Decoder.new()
+            let got = pushed(mut d, bytes.view_of()[0..split])?
+            got.append_move(pushed(mut d, bytes.view_of()[split..])?)
+            got.append_move(finished(mut d))
+            assert got == whole
+        }
+    }
+}
+
+test "invalid UTF-8 becomes a replacement character" {
+    let d = Decoder.new()
+    assert pushed(mut d, b"data: \xff\n\n")? == ["\u{fffd}"]
+    assert pushed(mut d, b"data: \xe2\x98")?.is_empty()
+    assert finished(mut d) == ["\u{fffd}"]
+}
+
+test "the size limit counts the raw bytes of the open event only" {
+    let d = Decoder.new()
+    assert pushed(mut d, data_line(MAX_EVENT_BYTES - 8))?.is_empty()
+    assert (try pushed(mut d, b"xxxx")).is_err()
+    let done = Decoder.new()
+    for _ in 0..2 {
+        let half = data_line(MAX_EVENT_BYTES / 2)
+        half.append_move(b"\n\n")
+        assert pushed(mut done, half)?.len() == 1
+    }
+}
+
+test "a chunk reaching the limit exactly is accepted" {
+    // A complete line, an open line, then a held CR that brings the event to the limit.
+    let quarter = MAX_EVENT_BYTES / 4
+    let d = Decoder.new()
+    let first = data_line(quarter - 6)
+    first.push('\n')
+    assert pushed(mut d, first)?.is_empty()
+    assert pushed(mut d, data_line(MAX_EVENT_BYTES - quarter - 6))?.is_empty()
+    assert pushed(mut d, b"\r")?.is_empty()
+    assert (try pushed(mut d, b"\n")).is_err()
+}
+
+test "a fragment can end one bounded event and start the next" {
+    let d = Decoder.new()
+    assert pushed(mut d, data_line(MAX_EVENT_BYTES - 7))?.is_empty()
+    let got = pushed(mut d, b"\n\ndata:next\n\n")?
+    assert got.len() == 2 && got[0].len() == MAX_EVENT_BYTES - 7 && got[1] == "next"
+}

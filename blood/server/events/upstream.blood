@@ -1,0 +1,122 @@
+/// Reads OpenCode's event stream: `data:` lines join with newlines, a blank line ends an event.
+/// Bytes wait for a complete line, so a character split across chunks is decoded once.
+namespace cn.server.events.upstream
+
+/// OpenCode's inbox can carry all 20 MiB of admitted uploads in base64.
+pub const MAX_EVENT_BYTES: u64 = 33_554_432
+/// Only upstream bytes, heartbeat comments included, renew this deadline.
+pub const SILENCE_NS: u64 = 60_000_000_000
+
+@derive(Copy, Eq, Show)
+pub struct EventTooLarge {}
+
+pub struct Decoder {
+    /// The unterminated last line.
+    priv line: std.bytes.Bytes
+    /// The open event's `data:` values.
+    priv data: std.bytes.Bytes
+    /// An empty `data:` value still adds a newline.
+    priv has_data: bool
+    /// Bytes of the open event's complete lines, line ends included.
+    priv block_bytes: u64
+    /// A trailing CR is held back: the next chunk may start with LF.
+    priv held_cr: bool
+    priv started: bool
+}
+
+pub fn Decoder.new() -> Decoder {
+    Decoder { line: std.bytes.Bytes.new(), data: std.bytes.Bytes.new(), has_data: false, block_bytes: 0, held_cr: false, started: false }
+}
+
+/// Adds a chunk and appends the payloads of the events it completes.
+pub fn Decoder.push(mut d: Decoder, chunk: [u8], mut payloads: Vec<str>) fails { EventTooLarge } {
+    let at: u64 = 0
+    let end = chunk.len()
+    if d.held_cr && end > 0 {
+        d.held_cr = false
+        let crlf = chunk[0] == '\n'
+        if crlf { at = 1 }
+        d.admit(1 + at)?
+        d.end_line(chunk[0..0], crlf, mut payloads)
+    }
+    while at < end {
+        let stop = std.bytes.find_byte2(chunk, at, end, '\n', '\r')
+        if stop == end { break }
+        if chunk[stop] == '\r' && stop + 1 == end {
+            d.admit(stop + 1 - at)?
+            d.line.push_bytes(chunk[at..stop])
+            d.held_cr = true
+            return
+        }
+        let crlf = chunk[stop] == '\r' && chunk[stop + 1] == '\n'
+        let next = if crlf { stop + 2 } else { stop + 1 }
+        d.admit(next - at)?
+        d.end_line(chunk[at..stop], crlf, mut payloads)
+        at = next
+    }
+    d.admit(end - at)?
+    d.line.push_bytes(chunk[at..end])
+}
+
+/// Ends the stream: an unterminated last event still counts.
+pub fn Decoder.finish(mut d: Decoder, mut payloads: Vec<str>) {
+    if d.held_cr || !d.line.is_empty() {
+        d.held_cr = false
+        let none: [u8; 0] = []
+        d.end_line(none, false, mut payloads)
+    }
+    d.dispatch(mut payloads)
+}
+
+priv fn Decoder.admit(d: Decoder, more: u64) fails { EventTooLarge } {
+    if d.block_bytes + d.line.len() + more > MAX_EVENT_BYTES { fail EventTooLarge {} }
+}
+
+/// Ends the line made of the buffered bytes and `tail`.
+priv fn Decoder.end_line(mut d: Decoder, tail: [u8], crlf: bool, mut payloads: Vec<str>) {
+    if d.line.is_empty() {
+        d.decode(tail, mut payloads)
+    } else {
+        let line = std.mem.replace(mut d.line, std.bytes.Bytes.new())
+        line.push_bytes(tail)
+        d.decode(line.view_of(), mut payloads)
+        line.clear()
+        d.line = move line
+    }
+    if crlf && d.block_bytes != 0 { d.block_bytes += 1 }
+}
+
+priv fn Decoder.decode(mut d: Decoder, line: [u8], mut payloads: Vec<str>) {
+    let from: u64 = if !d.started && std.bytes.starts_with(line, b"\xef\xbb\xbf") { 3 } else { 0 }
+    d.started = true
+    if from == line.len() {
+        d.dispatch(mut payloads)
+        return
+    }
+    d.block_bytes += line.len() + 1
+    if std.bytes.starts_with(line[from..], b"data:") {
+        if d.has_data { d.data.push_byte('\n') }
+        d.has_data = true
+        let value = std.text.from_utf8_lossy(line[from + 5..])
+        d.data.push_str(value[cn.server.events.upstream.blank_prefix(value)..])
+    }
+}
+
+priv fn Decoder.dispatch(mut d: Decoder, mut payloads: Vec<str>) {
+    d.block_bytes = 0
+    d.has_data = false
+    if !d.data.is_empty() {
+        payloads.push(std.mem.replace(mut d.data, std.bytes.Bytes.new()).into_str_lossy())
+    }
+}
+
+/// Bytes of leading Unicode white space and byte order marks.
+priv fn blank_prefix(s: str) -> u64 {
+    let at: u64 = 0
+    while at < s.len() {
+        let c = std.text.decode_char(s, at)
+        if !(std.text.is_whitespace(c.c) || c.c == 0xFEFF) { break }
+        at += c.len
+    }
+    at
+}
