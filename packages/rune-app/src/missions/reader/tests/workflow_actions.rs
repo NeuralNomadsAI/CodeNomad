@@ -1,6 +1,6 @@
 use super::{
     header_with,
-    node_view::{node_key, press, runtime},
+    node_view::{click_node, node_key, runtime},
 };
 use crate::{
     files::test_http::{Http, wait},
@@ -102,7 +102,7 @@ fn workflow_drawer_edits_upcoming_step_and_locks_running_or_completed_tasks() {
         let mut rt = runtime(panel);
         rt.frame(0.0);
 
-        press(&mut rt, "mission-reader-mode-1");
+        click_node(&mut rt, "mission-reader-mode-1");
         rt.update(|p, tx| {
             crate::strings::with_locale("en", || {
                 p.sync_workflow_now();
@@ -115,9 +115,9 @@ fn workflow_drawer_edits_upcoming_step_and_locks_running_or_completed_tasks() {
             }
         });
 
-        press(&mut rt, &node_key("step:ready"));
+        click_node(&mut rt, &node_key("step:ready"));
         assert!(rt.find("workflow-drawer-edit-step").is_some());
-        press(&mut rt, "workflow-drawer-edit-step");
+        click_node(&mut rt, "workflow-drawer-edit-step");
         assert!(rt.find("workflow-step-editor").is_some());
         rt.update(|p, _| {
             crate::strings::with_locale("en", || {
@@ -179,7 +179,7 @@ fn workflow_drawer_edits_upcoming_step_and_locks_running_or_completed_tasks() {
         });
         rt.frame(0.0);
 
-        press(&mut rt, "workflow-step-edit-save");
+        click_node(&mut rt, "workflow-step-edit-save");
         let conflict_req = wait(async {
             loop {
                 let req = http.accept().await;
@@ -249,7 +249,7 @@ fn workflow_drawer_edits_upcoming_step_and_locks_running_or_completed_tasks() {
             "Updated brief"
         );
 
-        press(&mut rt, "workflow-step-edit-save");
+        click_node(&mut rt, "workflow-step-edit-save");
         let save_req = wait(async {
             loop {
                 let req = http.accept().await;
@@ -277,9 +277,9 @@ fn workflow_drawer_edits_upcoming_step_and_locks_running_or_completed_tasks() {
         })
         .await;
 
-        press(&mut rt, &node_key("step:running"));
+        click_node(&mut rt, &node_key("step:running"));
         assert!(rt.find("workflow-drawer-edit-step").is_none());
-        press(&mut rt, &node_key("step:done"));
+        click_node(&mut rt, &node_key("step:done"));
         assert!(rt.find("workflow-drawer-edit-step").is_none());
     });
 }
@@ -320,7 +320,7 @@ fn workflow_drawer_sends_coordinator_instruction_without_leaking_chat_directory(
         let mut rt = runtime(panel);
         rt.frame(0.0);
 
-        press(&mut rt, "mission-reader-mode-1");
+        click_node(&mut rt, "mission-reader-mode-1");
         rt.update(|p, tx| {
             crate::strings::with_locale("en", || {
                 p.sync_workflow_now();
@@ -333,13 +333,13 @@ fn workflow_drawer_sends_coordinator_instruction_without_leaking_chat_directory(
             }
         });
 
-        press(&mut rt, &node_key("root"));
+        click_node(&mut rt, &node_key("root"));
         rt.update(|p, _| {
             p.reader.workflow.ask.input = TextEdit::new("Please add a smoke check");
         });
         rt.frame(0.0);
 
-        press(&mut rt, "workflow-ask-send");
+        click_node(&mut rt, "workflow-ask-send");
         let err_req = wait(http.accept()).await;
         assert!(
             err_req
@@ -381,7 +381,7 @@ fn workflow_drawer_sends_coordinator_instruction_without_leaking_chat_directory(
             "Please add a smoke check"
         );
 
-        press(&mut rt, "workflow-ask-send");
+        click_node(&mut rt, "workflow-ask-send");
         let auth_req = wait(http.accept()).await;
         auth_req.reply(401, json!({})).await;
         wait(async {
@@ -401,8 +401,8 @@ fn workflow_drawer_sends_coordinator_instruction_without_leaking_chat_directory(
         .await;
         assert!(rt.state.take_reader_auth_expired().is_some());
 
-        press(&mut rt, &node_key("step:done"));
-        press(&mut rt, "workflow-ask-send");
+        click_node(&mut rt, &node_key("step:done"));
+        click_node(&mut rt, "workflow-ask-send");
         let ok_req = wait(http.accept()).await;
         assert_eq!(
             ok_req.body["text"],

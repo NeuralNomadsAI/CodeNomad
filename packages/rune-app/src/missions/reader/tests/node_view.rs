@@ -25,7 +25,7 @@ pub(super) fn node_key(id: &str) -> String {
     workflow_node_key("mission-workflow-graph", id)
 }
 
-pub(super) fn press(rt: &mut Runtime<TestState>, key: &str) {
+pub(super) fn click_node(rt: &mut Runtime<TestState>, key: &str) {
     let (x, y) = rt.find(key).unwrap_or_else(|| panic!("{key} is not shown"));
     crate::strings::with_locale("en", || {
         rt.pointer_down(x, y);
@@ -87,7 +87,7 @@ fn node_view_opens_drawer_reopens_after_close_and_activates_full_task_page() {
         rt.frame(0.0);
         assert!(rt.find(&node_key("step:find")).is_none());
 
-        press(&mut rt, "mission-reader-mode-1");
+        click_node(&mut rt, "mission-reader-mode-1");
         rt.update(|p, tx| {
             crate::strings::with_locale("en", || {
                 p.sync_workflow_now();
@@ -102,17 +102,17 @@ fn node_view_opens_drawer_reopens_after_close_and_activates_full_task_page() {
         let (_, below) = rt.find(&node_key("step:fix")).expect("fix node");
         assert!(root_y < above && above < below);
 
-        press(&mut rt, &node_key("step:fix"));
+        click_node(&mut rt, &node_key("step:fix"));
         assert!(rt.state.reader.is_overview_open("msn_1"));
         let drawer = rt.accessibility_json().to_string();
         assert!(rt.find("mission-workflow-drawer").is_some());
         assert!(drawer.contains("Fix it") && drawer.contains("Failed"));
 
-        press(&mut rt, "mission-workflow-drawer-close");
+        click_node(&mut rt, "mission-workflow-drawer-close");
         assert!(rt.find("mission-workflow-drawer").is_none());
         assert_eq!(rt.state.reader.workflow.graph.selected_node(), None);
 
-        press(&mut rt, &node_key("step:fix"));
+        click_node(&mut rt, &node_key("step:fix"));
         assert!(rt.find("mission-workflow-drawer").is_some());
 
         crate::strings::with_locale("en", || {
@@ -129,7 +129,7 @@ fn node_view_opens_drawer_reopens_after_close_and_activates_full_task_page() {
             Some(ReaderTarget::Task { task_id, .. }) if task_id == "tsk_b"
         ));
 
-        press(&mut rt, "mission-reader-nodes");
+        click_node(&mut rt, "mission-reader-nodes");
         assert!(rt.state.reader.is_overview_open("msn_1"));
         assert!(rt.find(&node_key("step:fix")).is_some());
 
@@ -139,10 +139,10 @@ fn node_view_opens_drawer_reopens_after_close_and_activates_full_task_page() {
             rt.frame(1.0 / 60.0);
         }
         assert!(rt.find(&node_key("step:fix")).is_some());
-        press(&mut rt, "mission-reader-detail-retry");
+        click_node(&mut rt, "mission-reader-detail-retry");
         assert!(rt.state.reader.is_overview_open("msn_1"));
 
-        press(&mut rt, "mission-reader-mode-0");
+        click_node(&mut rt, "mission-reader-mode-0");
         assert!(rt.find(&node_key("step:fix")).is_none());
     });
 }
@@ -225,8 +225,8 @@ fn retired_completed_node_shows_retired_in_drawer_and_preserves_frozen_assignmen
         panel.reader.open_overview("msn_1".into());
         let mut rt = runtime(panel);
         rt.frame(0.0);
-        press(&mut rt, "mission-reader-mode-1");
-        press(&mut rt, &node_key("step:old"));
+        click_node(&mut rt, "mission-reader-mode-1");
+        click_node(&mut rt, &node_key("step:old"));
         let drawer = find_node(&rt.accessibility_json(), "mission-workflow-drawer")
             .expect("drawer")
             .to_string();
@@ -236,7 +236,7 @@ fn retired_completed_node_shows_retired_in_drawer_and_preserves_frozen_assignmen
                 && drawer.contains("Initial check passed"),
             "drawer={drawer}"
         );
-        press(&mut rt, "mission-reader-toggle-task-assignment");
+        click_node(&mut rt, "mission-reader-toggle-task-assignment");
         wait(async {
             loop {
                 rt.update(|p, _| {
@@ -257,9 +257,9 @@ fn retired_completed_node_shows_retired_in_drawer_and_preserves_frozen_assignmen
         })
         .await;
 
-        press(&mut rt, &node_key("step:unrec"));
+        click_node(&mut rt, &node_key("step:unrec"));
         assert!(!rt.state.reader.is_disclosure_open("task-assignment"));
-        press(&mut rt, "mission-reader-toggle-task-assignment");
+        click_node(&mut rt, "mission-reader-toggle-task-assignment");
         assert!(rt.state.reader.is_disclosure_open("task-assignment"));
         for _ in 0..4 {
             rt.update(|p, _| {
@@ -305,8 +305,8 @@ fn loop_rows_open_exact_passage_and_switch_expands_rounds() {
         panel.reader.open_overview("msn_1".into());
         let mut rt = runtime(panel);
         rt.frame(0.0);
-        press(&mut rt, "mission-reader-mode-1");
-        press(&mut rt, "workflow-loop-step-step:rev1");
+        click_node(&mut rt, "mission-reader-mode-1");
+        click_node(&mut rt, "workflow-loop-step-step:rev1");
         let drawer = find_node(&rt.accessibility_json(), "mission-workflow-drawer")
             .expect("drawer")
             .to_string();
@@ -330,7 +330,7 @@ fn loop_rows_open_exact_passage_and_switch_expands_rounds() {
         }
         assert!(rt.find("mission-workflow-drawer").is_none());
 
-        press(&mut rt, "mission-workflow-loop-mode-1");
+        click_node(&mut rt, "mission-workflow-loop-mode-1");
         assert!(rt.find("workflow-loop-step-step:rev1").is_none());
         assert!(rt.find(&node_key("step:rev1")).is_some());
         assert!(rt.find(&node_key("step:rev2")).is_some());
@@ -428,8 +428,8 @@ fn sub_mission_expands_inline_and_navigates_with_breadcrumbs() {
         panel.reader.open_overview("msn_1".into());
         let mut rt = runtime(panel);
         rt.frame(0.0);
-        press(&mut rt, "mission-reader-mode-1");
-        press(&mut rt, "workflow-sub-expand-step:sub");
+        click_node(&mut rt, "mission-reader-mode-1");
+        click_node(&mut rt, "workflow-sub-expand-step:sub");
         wait(async {
             loop {
                 rt.update(|p, _| {
@@ -446,7 +446,7 @@ fn sub_mission_expands_inline_and_navigates_with_breadcrumbs() {
         })
         .await;
 
-        press(&mut rt, "workflow-sub-open-step:sub");
+        click_node(&mut rt, "workflow-sub-open-step:sub");
         assert_eq!(rt.state.selected.as_deref(), Some("msn_child"));
     });
 }
@@ -575,7 +575,7 @@ fn workflow_selection_skips_rebuild_acknowledges_completed_tasks_and_returns_foc
         let mut rt = runtime(panel);
         rt.frame(0.0);
 
-        press(&mut rt, "mission-reader-mode-1");
+        click_node(&mut rt, "mission-reader-mode-1");
         rt.update(|p, tx| {
             crate::strings::with_locale("en", || {
                 p.sync_workflow_now();
@@ -609,7 +609,7 @@ fn workflow_selection_skips_rebuild_acknowledges_completed_tasks_and_returns_foc
             node_key("step:ret"),
             "workflow-loop-step-step:l1".to_owned(),
         ] {
-            press(&mut rt, &target);
+            click_node(&mut rt, &target);
             rt.update(|p, _| {
                 crate::strings::with_locale("en", || {
                     p.poll();
@@ -627,7 +627,7 @@ fn workflow_selection_skips_rebuild_acknowledges_completed_tasks_and_returns_foc
         assert_eq!(loop_row_selected(&rt.state, "step:l1"), Some(true));
         assert_eq!(loop_row_selected(&rt.state, "step:l2"), Some(false));
 
-        press(&mut rt, "mission-workflow-drawer-close");
+        click_node(&mut rt, "mission-workflow-drawer-close");
         rt.update(|p, _| {
             crate::strings::with_locale("en", || {
                 p.poll();
