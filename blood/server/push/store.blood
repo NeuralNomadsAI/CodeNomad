@@ -1,0 +1,494 @@
+/// Subscriptions, opaque route tokens and dedup, persisted in `<data>/web-push.json`.
+/// The server guards one `PushState` with a mutex.
+namespace cn.server.push
+
+const STORE_VERSION: u32 = 1
+pub const MAX_SUBSCRIPTIONS: u64 = 64
+pub const MAX_ROUTE_TOKENS: u64 = 512
+const MAX_SEEN_EVENTS: u64 = 1024
+const MAX_STORE_BYTES: u64 = 262_144
+const DAY_MS: u64 = 86_400_000
+
+pub enum PushError {
+    Invalid { message: str },
+    Io { message: str },
+}
+
+@derive(std.Json, std.Eq, Show)
+@std.Json(rename_all: "camelCase", deny_unknown_fields)
+pub struct Preferences {
+    pub direct_messages: bool
+    pub needs_input: bool
+    pub session_done: bool
+}
+
+pub fn default_preferences() -> Preferences {
+    Preferences { direct_messages: true, needs_input: true, session_done: false }
+}
+
+@derive(std.Json, std.Eq, Copy, Show)
+@std.Json(rename_all: "snake_case")
+pub enum AlertKind {
+    DirectMessage,
+    NeedsInput,
+    SessionDone,
+}
+
+priv fn wanted(preferences: Preferences, kind: AlertKind) -> bool {
+    match kind {
+        .DirectMessage => preferences.direct_messages,
+        .NeedsInput => preferences.needs_input,
+        .SessionDone => preferences.session_done,
+    }
+}
+
+/// Who owns a subscription: a paired device on one HTTPS origin, or a local user on one.
+pub struct Caller {
+    pub owner_key: str
+    pub device_id: Option<str>
+    pub origin: str
+}
+
+pub fn device_caller(device_id: str, origin: str) -> Caller needs { Crypto } {
+    Caller { owner_key: hash_hex("device:$device_id:$origin"), device_id: .Some(device_id.clone()), origin: origin.clone() }
+}
+
+pub fn local_caller(username: str, origin: str) -> Caller needs { Crypto } {
+    Caller { owner_key: hash_hex("local:$username:$origin"), device_id: .None, origin: origin.clone() }
+}
+
+pub fn hash_hex(input: str) -> str needs { Crypto } {
+    std.enc.hex_str(Crypto.sha256(std.bytes.of_str(input)))
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct Subscription {
+    pub owner_key: str
+    @std.Json(omit_empty)
+    pub device_id: Option<str>
+    pub origin: str
+    pub endpoint: str
+    pub endpoint_hash: str
+    pub p256dh: str
+    pub auth: str
+    pub preferences: Preferences
+    pub created_at: u64
+    pub updated_at: u64
+}
+
+/// What an alert opens, read by its owner after authentication.
+@derive(std.Json, std.Eq, Show)
+@std.Json(rename_all: "camelCase")
+pub struct RouteTarget {
+    pub kind: AlertKind
+    @std.Json(omit_empty)
+    pub thread_id: Option<str>
+    @std.Json(omit_empty)
+    pub workspace_id: Option<str>
+    @std.Json(omit_empty)
+    pub session_id: Option<str>
+    /// The project folder of the conversation, for an app that has no tab of it yet.
+    @std.Json(omit_empty)
+    pub directory: Option<str>
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+priv struct Route {
+    token: str
+    owner_key: str
+    @std.Json(omit_empty)
+    device_id: Option<str>
+    target: RouteTarget
+    expires_at: u64
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+priv struct Document {
+    version: u32
+    vapid_pkcs8: str
+    subscriptions: Vec<Subscription>
+    routes: Vec<Route>
+}
+
+priv struct Loaded {
+    document: Document
+    public_key: str
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct Status {
+    pub enabled: bool
+    pub vapid_public_key: str
+    pub subscribed: bool
+    pub preferences: Preferences
+}
+
+/// One alert to send to one subscriber.
+pub struct Dispatch {
+    pub subscription: Subscription
+    pub route_token: str
+    pub vapid_pkcs8: str
+}
+
+pub struct PushState {
+    priv file: str
+    priv loaded: Option<Loaded>
+    /// `(owner, event)` pairs already claimed, so an event rings once.
+    priv seen: Map<str, u64>
+}
+
+pub fn PushState.new(data_dir: str) -> PushState {
+    PushState { file: std.path.join(data_dir, "web-push.json"), loaded: .None, seen: Map.new<str, u64>() }
+}
+
+priv fn io(message: str) -> PushError {
+    .Io { message: message.clone() }
+}
+
+priv fn read_document(file: str) -> Option<Document> needs { std.sys.Fs } fails { PushError } {
+    let bytes = try {
+        std.sys.Fs.read(file)?
+    } catch {
+        std.sys.IoError { kind, .. } => {
+            if kind is .NotFound { return .None }
+            fail io("web push store is unreadable")
+        }
+    }
+    if bytes.len() > MAX_STORE_BYTES { fail io("web push store exceeds size bound") }
+    let document = try {
+        std.json.decode_bytes<Document>(bytes)?
+    } catch {
+        std.json.Bad { .. } => fail io("web push store is invalid")
+    }
+    if document.version != STORE_VERSION { fail io("unsupported web push store version") }
+    if document.subscriptions.len() > MAX_SUBSCRIPTIONS || document.routes.len() > MAX_ROUTE_TOKENS {
+        fail io("web push store exceeds entry bounds")
+    }
+    .Some(move document)
+}
+
+/// Writes the document, dropping the oldest routes while it exceeds the size bound.
+priv fn persist(file: str, mut document: Document)
+    needs { std.sys.Fs, std.sys.Random, cn.server.fs_util.Native }
+    fails { PushError }
+{
+    let text = std.json.encode(document)
+    while text.len() > MAX_STORE_BYTES {
+        if document.routes.is_empty() { fail io("web push store exceeds size bound") }
+        for _ in 0..std.num.max(document.routes.len() / 4, 1) {
+            let _ = std.Vec.try_remove(mut document.routes, 0)
+        }
+        text = std.json.encode(document)
+    }
+    try {
+        let parent = std.path.parent(file) ?? ""
+        if !parent.is_empty() { private_directory(parent)? }
+        write_private(file, std.bytes.of_str(text))?
+    } catch {
+        std.sys.IoError { .. } => fail io("web push store could not be written")
+    }
+}
+
+/// Loads the store, creating it with a fresh VAPID key when the file is missing.
+priv fn load(mut state: PushState)
+    needs { Crypto, std.sys.Fs, std.sys.Random, cn.server.fs_util.Native }
+    fails { PushError }
+{
+    if state.loaded is .Some(_) { return }
+    let found = read_document(state.file)?
+    let loaded = try {
+        match move found {
+            .Some(document) => {
+                let public_key = b64u(Crypto.p256_public(decode_b64u(document.vapid_pkcs8)?)?)
+                Loaded { document: move document, public_key }
+            }
+            .None => {
+                let key = Crypto.p256_generate()?
+                let public_key = b64u(Crypto.p256_public(key)?)
+                let document = Document { version: STORE_VERSION, vapid_pkcs8: b64u(key), subscriptions: [], routes: [] }
+                persist(state.file, mut document)?
+                Loaded { document: move document, public_key }
+            }
+        }
+    } catch {
+        CryptoError { what } => fail io(what),
+        _ => ?
+    }
+    state.loaded = .Some(move loaded)
+}
+
+priv fn PushState.on_disk(state: PushState) -> bool needs { std.sys.Fs } {
+    state.loaded is .Some(_) || (std.sys.Fs.exists(state.file) ?? false)
+}
+
+priv fn owned_by(subscriptions: Vec<Subscription>, owner_key: str) -> Option<u64> {
+    for i in 0..subscriptions.len() {
+        if subscriptions[i].owner_key == owner_key { return .Some(i) }
+    }
+    .None
+}
+
+pub fn PushState.status(mut state: PushState, caller: Caller) -> Status
+    needs { Crypto, std.sys.Fs, std.sys.Random, cn.server.fs_util.Native }
+    fails { PushError }
+{
+    load(mut state)?
+    let .Some(loaded) = state.loaded else { fail io("web push store unavailable") }
+    let found = owned_by(loaded.document.subscriptions, caller.owner_key)
+    Status {
+        enabled: true,
+        vapid_public_key: loaded.public_key.clone(),
+        subscribed: found is .Some(_),
+        preferences: if found is .Some(i) {
+            loaded.document.subscriptions[i].preferences.clone()
+        } else {
+            default_preferences()
+        },
+    }
+}
+
+/// Stores the caller's one subscription; an endpoint belongs to one owner.
+pub fn PushState.subscribe(
+    mut state: PushState,
+    caller: Caller,
+    raw_endpoint: str,
+    p256dh: str,
+    auth: str,
+    preferences: Preferences,
+    now_ms: u64,
+) -> Status
+    needs { Crypto, std.sys.Fs, std.sys.Random, cn.server.fs_util.Native }
+    fails { PushError }
+{
+    let url = endpoint(raw_endpoint)?.url.clone()
+    let _ = subscriber_keys(p256dh, auth)?
+    let endpoint_hash = hash_hex(url)
+    load(mut state)?
+    let .Some(loaded) = state.loaded else { fail io("web push store unavailable") }
+    let document = copy_document(loaded.document)
+    let created_at = if owned_by(document.subscriptions, caller.owner_key) is .Some(i) {
+        document.subscriptions[i].created_at
+    } else {
+        now_ms
+    }
+    document.subscriptions.retain { s => s.owner_key != caller.owner_key && s.endpoint_hash != endpoint_hash }
+    while document.subscriptions.len() >= MAX_SUBSCRIPTIONS {
+        let oldest: u64 = 0
+        for i in 1..document.subscriptions.len() {
+            if document.subscriptions[i].updated_at < document.subscriptions[oldest].updated_at { oldest = i }
+        }
+        let _ = std.Vec.try_remove(mut document.subscriptions, oldest)
+    }
+    document.subscriptions.push(Subscription {
+        owner_key: caller.owner_key.clone(),
+        device_id: caller.device_id.clone(),
+        origin: caller.origin.clone(),
+        endpoint: move url,
+        endpoint_hash: move endpoint_hash,
+        p256dh: p256dh.trim(),
+        auth: auth.trim(),
+        preferences: preferences.clone(),
+        created_at,
+        updated_at: now_ms,
+    })
+    persist(state.file, mut document)?
+    let public_key = loaded.public_key.clone()
+    state.loaded = .Some(Loaded { document: move document, public_key: public_key.clone() })
+    Status { enabled: true, vapid_public_key: move public_key, subscribed: true, preferences: preferences.clone() }
+}
+
+priv fn copy_document(document: Document) -> Document {
+    Document {
+        version: document.version,
+        vapid_pkcs8: document.vapid_pkcs8.clone(),
+        subscriptions: document.subscriptions.clone(),
+        routes: document.routes.clone(),
+    }
+}
+
+pub fn PushState.unsubscribe(mut state: PushState, caller: Caller)
+    needs { Crypto, std.sys.Fs, std.sys.Random, cn.server.fs_util.Native }
+    fails { PushError }
+{
+    load(mut state)?
+    let .Some(loaded) = state.loaded else { return }
+    let document = copy_document(loaded.document)
+    document.subscriptions.retain { s => s.owner_key != caller.owner_key }
+    document.routes.retain { r => r.owner_key != caller.owner_key }
+    if document.subscriptions.len() == loaded.document.subscriptions.len()
+        && document.routes.len() == loaded.document.routes.len()
+    {
+        return
+    }
+    persist(state.file, mut document)?
+    let public_key = loaded.public_key.clone()
+    state.loaded = .Some(Loaded { document: move document, public_key })
+}
+
+/// What a revocation removes.
+pub enum Revoke {
+    Device { id: str },
+    /// Every paired device.
+    Devices,
+    /// Local origins, after the server password changes.
+    Local,
+    /// A subscription the push service no longer knows.
+    Endpoint { hash: str },
+}
+
+priv fn revokes(revoke: Revoke, device_id: Option<str>) -> bool {
+    match revoke {
+        .Device { id } => match device_id { .Some(own) => own == id, .None => false },
+        .Devices => device_id is .Some(_),
+        .Local => device_id is .None,
+        .Endpoint { .. } => false,
+    }
+}
+
+/// Removes subscriptions and their route tokens. Memory is cleared even when the disk refuses.
+pub fn PushState.revoke(mut state: PushState, revoke: Revoke)
+    needs { Crypto, std.sys.Fs, std.sys.Random, std.sys.Stdio, cn.server.fs_util.Native }
+{
+    if !state.on_disk() { return }
+    try {
+        load(mut state)?
+    } catch {
+        PushError.Invalid { message } | PushError.Io { message } => {
+            std.sys.Stdio.eprintln("web push revocation failed: $message")
+            return
+        }
+    }
+    let .Some(loaded) = state.loaded else { return }
+    let document = copy_document(loaded.document)
+    let dead = if revoke is .Endpoint { hash } { hash.clone() } else { "" }
+    document.subscriptions.retain { s => !revokes(revoke, s.device_id) && s.endpoint_hash != dead }
+    document.routes.retain { r => !revokes(revoke, r.device_id) }
+    try {
+        persist(state.file, mut document)?
+    } catch {
+        PushError.Invalid { message } | PushError.Io { message } => {
+            std.sys.Stdio.eprintln("web push revocation persist failed: $message")
+        }
+    }
+    let public_key = loaded.public_key.clone()
+    state.loaded = .Some(Loaded { document: move document, public_key })
+}
+
+pub fn PushState.still_subscribed(state: PushState, owner_key: str, endpoint_hash: str) -> bool {
+    let .Some(loaded) = state.loaded else { return false }
+    for s in loaded.document.subscriptions {
+        if s.owner_key == owner_key && s.endpoint_hash == endpoint_hash { return true }
+    }
+    false
+}
+
+/// Whether any subscription asks for `kind`, so nothing is read for an alert nobody wants.
+pub fn PushState.wants(mut state: PushState, kind: AlertKind) -> bool
+    needs { Crypto, std.sys.Fs, std.sys.Random, cn.server.fs_util.Native }
+{
+    if !state.on_disk() { return false }
+    if (try load(mut state)).is_err() { return false }
+    let .Some(loaded) = state.loaded else { return false }
+    for s in loaded.document.subscriptions {
+        if wanted(s.preferences, kind) { return true }
+    }
+    false
+}
+
+/// A route token per subscriber that wants `kind` and has not been rung for `event`,
+/// persisted before anything is sent.
+pub fn PushState.prepare(
+    mut state: PushState,
+    kind: AlertKind,
+    event: str,
+    target: RouteTarget,
+    now_ms: u64,
+) -> Vec<Dispatch>
+    needs { Crypto, std.sys.Fs, std.sys.Random, cn.server.fs_util.Native }
+    fails { PushError }
+{
+    let out: Vec<Dispatch> = []
+    if !state.on_disk() { return out }
+    load(mut state)?
+    let .Some(loaded) = state.loaded else { return out }
+    if state.seen.len() > MAX_SEEN_EVENTS {
+        let cutoff = if now_ms > DAY_MS { now_ms - DAY_MS } else { 0u64 }
+        let recent = Map.new<str, u64>()
+        for (key, at) in state.seen.entries() {
+            if at >= cutoff { recent.insert(key.clone(), at) }
+        }
+        if recent.len() > MAX_SEEN_EVENTS { recent = Map.new<str, u64>() }
+        state.seen = move recent
+    }
+    let document = copy_document(loaded.document)
+    document.routes.retain { r => r.expires_at > now_ms }
+    let claimed: Vec<str> = []
+    for subscription in loaded.document.subscriptions {
+        if !wanted(subscription.preferences, kind) { continue }
+        let claim = "${subscription.owner_key} $event"
+        if state.seen.contains(claim) { continue }
+        let token = random_token(24)?
+        while document.routes.len() >= MAX_ROUTE_TOKENS {
+            let _ = std.Vec.try_remove(mut document.routes, 0)
+        }
+        document.routes.push(Route {
+            token: token.clone(),
+            owner_key: subscription.owner_key.clone(),
+            device_id: subscription.device_id.clone(),
+            target: target.clone(),
+            expires_at: now_ms + DAY_MS,
+        })
+        claimed.push(move claim)
+        out.push(Dispatch {
+            subscription: subscription.clone(),
+            route_token: move token,
+            vapid_pkcs8: document.vapid_pkcs8.clone(),
+        })
+    }
+    if !out.is_empty() {
+        persist(state.file, mut document)?
+        let public_key = loaded.public_key.clone()
+        state.loaded = .Some(Loaded { document: move document, public_key })
+        for claim in move claimed { state.seen.insert(move claim, now_ms) }
+    }
+    out
+}
+
+pub fn valid_route_token(token: str) -> bool {
+    if token.len() < 16 || token.len() > 128 { return false }
+    for i in 0..token.len() {
+        let b = token.byte(i)
+        if !std.text.is_ascii_alnum(b) && b != 0x5f && b != 0x2d { return false }
+    }
+    true
+}
+
+/// Compares secrets in time independent of where they differ.
+pub fn same_secret(a: [u8], b: [u8]) -> bool {
+    if a.len() != b.len() { return false }
+    let difference: u8 = 0
+    for i in 0..a.len() { difference = difference | (a[i] ^ b[i]) }
+    difference == 0
+}
+
+/// A route token's target, for its owner only and until it expires.
+pub fn PushState.resolve(mut state: PushState, caller: Caller, token: str, now_ms: u64) -> Option<RouteTarget>
+    needs { Crypto, std.sys.Fs, std.sys.Random, cn.server.fs_util.Native }
+    fails { PushError }
+{
+    if !valid_route_token(token) || !state.on_disk() { return .None }
+    load(mut state)?
+    let .Some(loaded) = state.loaded else { return .None }
+    for route in loaded.document.routes {
+        if route.owner_key == caller.owner_key && route.expires_at > now_ms
+            && same_secret(std.bytes.of_str(route.token), std.bytes.of_str(token))
+        {
+            return .Some(route.target.clone())
+        }
+    }
+    .None
+}

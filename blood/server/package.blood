@@ -10,6 +10,10 @@ Package {
         Dep { name: "regex", source: .Blood }
         Dep { name: "tls", source: .Blood, caps: [.Fs] }
     ]
+    test_deps: [
+        Dep { name: "crypto", source: .Blood }
+        Dep { name: "crypto.awslc", source: .Blood, allow_ffi: true }
+    ]
     ffi: Ffi {
         symbols: ["cn_realpath", "cn_private_dir"]
         common: Link { c_sources: ["fs_util/native/fs.c"] }

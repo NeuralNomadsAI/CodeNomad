@@ -1,0 +1,84 @@
+/// Which push endpoints are dialled: canonical public HTTPS hosts on port 443.
+namespace cn.server.push
+
+const MAX_ENDPOINT_CHARS: u64 = 2048
+
+pub struct Endpoint {
+    pub url: str
+    /// The origin, the VAPID `aud`.
+    pub audience: str
+    pub host: str
+}
+
+priv fn refuse(message: str) -> PushError {
+    .Invalid { message: message.clone() }
+}
+
+pub fn endpoint(raw: str) -> Endpoint fails { PushError } {
+    let text = raw.trim()
+    if text.is_empty() || text.len() > MAX_ENDPOINT_CHARS { fail refuse("push endpoint length is invalid") }
+    let url = try {
+        std.url.parse(text)?
+    } catch {
+        std.Malformed { .. } => fail refuse("push endpoint is not a valid URL")
+    }
+    if url.scheme != "https" { fail refuse("push endpoint must use https") }
+    if !url.userinfo.is_empty() { fail refuse("push endpoint must not include credentials") }
+    if url.fragment is .Some(_) { fail refuse("push endpoint must not include a fragment") }
+    let host = url.host.clone()
+    if host.is_empty() || host.starts_with(".") || host.ends_with(".") || host.contains("..") {
+        fail refuse("push endpoint host is not allowed")
+    }
+    let is_address = (try std.sys.IpAddr.parse(host)).is_ok()
+    if is_address || host.starts_with("[") || host.ends_with(".localhost") || host.ends_with(".local")
+        || host.ends_with(".internal") || !host.contains(".")
+    {
+        fail refuse("push endpoint host is not allowed")
+    }
+    if url.port is .Some(_) { fail refuse("push endpoint must use standard HTTPS port 443") }
+    Endpoint { url: url.text.clone(), audience: "https://$host", host }
+}
+
+/// Whether an address is on the public Internet (IPv6: global unicast only).
+pub fn is_public(ip: std.sys.IpAddr) -> bool {
+    match ip {
+        .V4(v4) => public_v4(std.sys.Ipv4Addr.octets(v4)),
+        .V6(v6) => {
+            let o = std.sys.Ipv6Addr.octets(v6)
+            let mapped = o[10] == 0xff && o[11] == 0xff && all_zero(o, 10)
+            if mapped { return public_v4([o[12], o[13], o[14], o[15]]) }
+            let first = (o[0].to_u16() << 8) | o[1].to_u16()
+            let second = (o[2].to_u16() << 8) | o[3].to_u16()
+            // Inside 2000::/3: documentation (2001:db8::/32, 3fff::/20), 6to4 and IETF 2001::/23.
+            let special = first == 0x2002
+                || (first == 0x2001 && (second == 0x0db8 || (second & 0xfe00) == 0))
+                || (first == 0x3fff && (second & 0xf000) == 0)
+            (first & 0xe000) == 0x2000 && !special
+        }
+    }
+}
+
+priv fn all_zero(o: [u8; 16], n: u64) -> bool {
+    for i in 0..n {
+        if o[i] != 0 { return false }
+    }
+    true
+}
+
+priv fn public_v4(o: [u8; 4]) -> bool {
+    let (a, b, c) = (o[0], o[1], o[2])
+    !(a == 0 || a == 10 || a == 127 || a >= 224
+        || (a == 100 && (b & 0xc0) == 64) // CGNAT
+        || (a == 169 && b == 254)
+        || (a == 172 && (b & 0xf0) == 16)
+        || (a == 192 && b == 168)
+        || (a == 192 && b == 0 && (c == 0 || c == 2))
+        || (a == 198 && (b == 18 || b == 19 || (b == 51 && c == 100)))
+        || (a == 203 && b == 0 && c == 113))
+}
+
+/// The RFC 8030 `Topic` of a dedup tag: at most 32 URL-safe characters.
+pub fn topic(tag: str) -> str needs { Crypto } {
+    let digest = Crypto.sha256(std.bytes.of_str(tag))
+    b64u(digest[0..18])
+}

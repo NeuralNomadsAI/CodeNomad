@@ -1,0 +1,157 @@
+/// Web Push cryptography: VAPID ES256 (RFC 8292) and `aes128gcm` content coding (RFC 8291/8188),
+/// over the `Crypto` service.
+namespace cn.server.push
+
+/// The primitives push and the tunnel need beyond `tls.Tls`. `cn.tls` provides them on AWS-LC.
+pub shareable service Crypto {
+    fn sha256(data: [u8]) -> [u8; 32]
+    fn hmac_sha256(key: [u8], data: [u8]) -> [u8; 32]
+    /// Ciphertext followed by the 16-byte tag, without associated data.
+    fn aes128gcm_seal(key: [u8; 16], nonce: [u8; 12], plain: [u8]) -> Vec<u8> fails { CryptoError }
+    /// A new P-256 private key, PKCS#8 DER.
+    fn p256_generate() -> Vec<u8> fails { CryptoError }
+    /// The uncompressed public point of a PKCS#8 key; fails for any other key.
+    fn p256_public(pkcs8: [u8]) -> [u8; 65] fails { CryptoError }
+    /// ES256: `r || s` over the SHA-256 of `message`.
+    fn p256_sign(pkcs8: [u8], message: [u8]) -> [u8; 64] fails { CryptoError }
+    /// ECDH with a fresh key pair; fails when `peer` is not a point of the curve.
+    fn p256_agree(peer: [u8]) -> Agreement fails { CryptoError }
+}
+
+@derive(Show)
+pub struct CryptoError { pub what: str }
+
+pub struct Agreement {
+    pub public: [u8; 65]
+    pub secret: [u8; 32]
+}
+
+pub const VAPID_SUBJECT: str = "https://github.com/NeuralNomadsAI/CodeNomad"
+const VAPID_TTL_SECS: u64 = 43_200
+const RECORD_SIZE: u32 = 4096
+const MAX_PLAINTEXT: u64 = 3072
+
+pub fn b64u(bytes: [u8]) -> str {
+    std.enc.base64_str(bytes, .UrlNoPad)
+}
+
+/// base64url, padded or not, of at most 2048 characters.
+pub fn decode_b64u(raw: str) -> Vec<u8> fails { PushError } {
+    let text = raw.trim()
+    if text.is_empty() || text.len() > 2048 { fail .Invalid { message: "invalid base64url length" } }
+    let alphabet: std.enc.Base64 = if text.ends_with("=") { .Url } else { .UrlNoPad }
+    try {
+        std.enc.base64_decode_vec(std.bytes.of_str(text), alphabet)?
+    } catch {
+        std.Malformed { .. } => fail .Invalid { message: "invalid base64url encoding" }
+    }
+}
+
+pub fn random_bytes(n: u64) -> Vec<u8> needs { std.sys.Random } fails { PushError } {
+    try {
+        std.sys.Random.bytes(n)?
+    } catch {
+        _ => fail .Io { message: "random entropy unavailable" }
+    }
+}
+
+pub fn random_token(n: u64) -> str needs { std.sys.Random } fails { PushError } {
+    b64u(random_bytes(n)?)
+}
+
+/// A subscriber's keys: the 65-byte uncompressed point and the 16-byte authentication secret.
+pub struct SubscriberKeys {
+    pub p256dh: Vec<u8>
+    pub auth: Vec<u8>
+}
+
+pub fn subscriber_keys(p256dh: str, auth: str) -> SubscriberKeys needs { Crypto } fails { PushError } {
+    let point = decode_b64u(p256dh)?
+    if point.len() != 65 || point[0] != 0x04 {
+        fail .Invalid { message: "p256dh must be a 65-byte uncompressed P-256 public key" }
+    }
+    let secret = decode_b64u(auth)?
+    if secret.len() != 16 { fail .Invalid { message: "auth secret must be 16 bytes" } }
+    // A throwaway agreement proves the point lies on the curve.
+    try {
+        let _ = Crypto.p256_agree(point)?
+    } catch {
+        CryptoError { .. } => fail .Invalid { message: "p256dh is not a valid P-256 curve point" }
+    }
+    SubscriberKeys { p256dh: move point, auth: move secret }
+}
+
+@derive(std.Json)
+priv struct Claims { aud: str, exp: u64, sub: str }
+
+/// The `Authorization` header of one push service (`audience` is its origin).
+pub fn vapid_header(pkcs8: [u8], audience: str, now_secs: u64) -> str
+    needs { Crypto }
+    fails { CryptoError }
+{
+    let claims = std.json.encode(Claims { aud: audience.clone(), exp: now_secs + VAPID_TTL_SECS, sub: VAPID_SUBJECT })
+    let header = b64u(std.bytes.of_str(r#"{"typ":"JWT","alg":"ES256"}"#))
+    let input = "$header.${b64u(std.bytes.of_str(claims))}"
+    let signature = Crypto.p256_sign(pkcs8, std.bytes.of_str(input))?
+    let public = Crypto.p256_public(pkcs8)?
+    "vapid t=$input.${b64u(signature)}, k=${b64u(public)}"
+}
+
+/// Encrypts `plain` for one subscriber with a fresh salt and key pair.
+pub fn encrypt(plain: [u8], keys: SubscriberKeys) -> Vec<u8>
+    needs { Crypto, std.sys.Random }
+    fails { PushError }
+{
+    let salt = random_bytes(16)?
+    try {
+        let agreement = Crypto.p256_agree(keys.p256dh)?
+        seal_record(plain, keys, salt, agreement)?
+    } catch {
+        CryptoError { what } => fail .Io { message: what.clone() }
+    }
+}
+
+/// The RFC 8188 message: `salt || rs || 65 || as_public || ciphertext`.
+pub fn seal_record(plain: [u8], keys: SubscriberKeys, salt: [u8], agreement: Agreement) -> Vec<u8>
+    needs { Crypto }
+    fails { CryptoError }
+{
+    if plain.is_empty() || plain.len() > MAX_PLAINTEXT { fail CryptoError { what: "push plaintext exceeds RFC 8291 bound" } }
+    // HKDF: each output used here fits in one HMAC block.
+    let prk_key = Crypto.hmac_sha256(keys.auth, agreement.secret)
+    let info = std.bytes.Bytes.new()
+    info.push_str("WebPush: info")
+    info.push_byte(0)
+    info.push_bytes(keys.p256dh)
+    info.push_bytes(agreement.public)
+    info.push_byte(1)
+    let ikm = Crypto.hmac_sha256(prk_key, info.view_of())
+    let prk = Crypto.hmac_sha256(salt, ikm)
+    let cek_block = expand(prk, "aes128gcm")
+    let nonce_block = expand(prk, "nonce")
+    let cek: [u8; 16] = [0; 16]
+    for i in 0..16u64 { cek[i] = cek_block[i] }
+    let nonce: [u8; 12] = [0; 12]
+    for i in 0..12u64 { nonce[i] = nonce_block[i] }
+
+    let record = std.bytes.Bytes.new()
+    record.push_bytes(plain)
+    record.push_byte(2) // RFC 8188 final record delimiter
+    let out = std.bytes.Bytes.new()
+    out.push_bytes(salt)
+    out.push_u32_be(RECORD_SIZE)
+    out.push_byte(65)
+    out.push_bytes(agreement.public)
+    out.push_bytes(Crypto.aes128gcm_seal(cek, nonce, record.view_of())?.view_of())
+    std.bytes.Bytes.into_vec(move out)
+}
+
+/// `HKDF-Expand(prk, "Content-Encoding: <what>\0")`, one block.
+priv fn expand(prk: [u8], what: str) -> [u8; 32] needs { Crypto } {
+    let info = std.bytes.Bytes.new()
+    info.push_str("Content-Encoding: ")
+    info.push_str(what)
+    info.push_byte(0)
+    info.push_byte(1)
+    Crypto.hmac_sha256(prk, info.view_of())
+}

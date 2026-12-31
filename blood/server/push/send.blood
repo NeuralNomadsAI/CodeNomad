@@ -1,0 +1,85 @@
+/// Delivery of one alert to a push service: public addresses only, no redirect, retry or proxy.
+namespace cn.server.push
+
+const PUSH_TIMEOUT_MS: u64 = 10_000
+
+pub enum Outcome {
+    Delivered,
+    /// 404 or 410: the subscription is dead.
+    Gone,
+    Transient { reason: str },
+}
+
+/// Refuses a name with any non-public address, before the client dials (and pins) one of them.
+pub layer PublicLookup: http.HostLookup needs { http.HostLookup } {
+    fn resolve(host: str) -> Vec<str> fails { http.FetchError } {
+        let addresses = http.HostLookup.resolve(host)?
+        for address in addresses {
+            let ip = try {
+                std.sys.IpAddr.parse(address)?
+            } catch {
+                std.Malformed { .. } => fail http.FetchError.NoAddress { host: host.clone() }
+            }
+            if !is_public(ip) { fail http.FetchError.NoAddress { host: host.clone() } }
+        }
+        addresses
+    }
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+priv struct Alert { v: u32, kind: AlertKind, tag: str, route_token: str, ts: u64 }
+
+/// The alert's payload: no text, output or identifier, only the opaque route token.
+pub fn alert_payload(kind: AlertKind, tag: str, route_token: str, now_ms: u64) -> str {
+    std.json.encode(Alert { v: 1, kind, tag: tag.clone(), route_token: route_token.clone(), ts: now_ms })
+}
+
+/// Encrypts and posts one dispatch. The caller re-checks that it is still wanted just before.
+pub fn deliver(dispatch: Dispatch, kind: AlertKind, tag: str, now_ms: u64) -> Outcome
+    needs { Crypto, http.Client, std.sys.Random }
+{
+    try {
+        let target = endpoint(dispatch.subscription.endpoint)?
+        let keys = subscriber_keys(dispatch.subscription.p256dh, dispatch.subscription.auth)?
+        let body = encrypt(std.bytes.of_str(alert_payload(kind, tag, dispatch.route_token, now_ms)), keys)?
+        let authorization = vapid_header(decode_b64u(dispatch.vapid_pkcs8)?, target.audience, now_ms / 1000)?
+        post(target, authorization, move body, tag)
+    } catch {
+        PushError.Invalid { message } | PushError.Io { message } => .Transient { reason: message.clone() },
+        CryptoError { what } => .Transient { reason: what.clone() },
+    }
+}
+
+priv fn post(target: Endpoint, authorization: str, move body: Vec<u8>, tag: str) -> Outcome
+    needs { http.Client }
+{
+    try {
+        let request = http.ClientRequest.post(target.url)
+            .with_header("Authorization", authorization)?
+            .with_header("Content-Encoding", "aes128gcm")?
+            .with_header("Content-Type", "application/octet-stream")?
+            .with_header("TTL", "300")?
+            .with_header("Urgency", "high")?
+            .with_header("Topic", tag)?
+            .with_bytes_body(move body)
+            .with_timeout(http.ClientTimeout {
+                connect_ms: PUSH_TIMEOUT_MS,
+                headers_ms: PUSH_TIMEOUT_MS,
+                total_ms: PUSH_TIMEOUT_MS,
+                idle_ms: PUSH_TIMEOUT_MS,
+            })
+        let status = http.Client.execute(request)?.status
+        if status >= 200 && status < 300 {
+            .Delivered
+        } else if status == 404 || status == 410 {
+            .Gone
+        } else {
+            .Transient { reason: "push service returned HTTP $status" }
+        }
+    } catch {
+        http.InvalidHeader.BadNameByte { .. } | http.InvalidHeader.BadValueByte { .. } =>
+            .Transient { reason: "invalid push request header" },
+        _ => .Transient { reason: "push delivery request failed" },
+    }
+}

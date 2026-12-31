@@ -1,0 +1,37 @@
+/// Owner-only atomic writes, for the secrets push and the tunnel keep on disk.
+namespace cn.server.push
+
+/// Writes `bytes` to a sibling temporary file readable by its owner only, then renames it over `path`.
+/// On Windows the file inherits its folder's ACL, which `private_directory` restricts.
+pub fn write_private(path: str, bytes: [u8])
+    needs { std.sys.Fs, std.sys.Random }
+    fails { std.sys.IoError }
+{
+    let suffix = std.enc.hex_str(std.sys.Random.bytes(8) ?? [0, 0, 0, 0, 0, 0, 0, 0])
+    let temporary = "$path.$suffix.tmp"
+    errdefer {
+        let _ = try std.sys.Fs.remove(temporary)
+    }
+    let fd: std.os.Fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(temporary), .CreateNew, 0o600)?
+    try {
+        std.sys.Fs.write_all(fd, bytes)?
+        std.sys.Fs.sync(fd, .Stable)?
+    } catch {
+        error => {
+            let _ = try std.sys.Fs.close(move fd)
+            fail error
+        }
+    }
+    std.sys.Fs.close(move fd)?
+    std.sys.Fs.rename(temporary, path)?
+}
+
+/// Creates `path` (and its parents) and keeps it for the owner only.
+pub fn private_directory(path: str)
+    needs { std.sys.Fs, cn.server.fs_util.Native }
+    fails { std.sys.IoError }
+{
+    std.sys.Fs.make_dir_all(path)?
+    let code = cn.server.fs_util.Native.private_dir(std.bytes.of_str(path))
+    if code < 0 { fail std.sys.io_of(0 - code, path) }
+}

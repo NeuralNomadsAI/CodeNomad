@@ -1,0 +1,338 @@
+namespace cn.server.push
+
+/// Deterministic and insecure: enough to follow who gets what.
+layer FakeCrypto: Crypto {
+    fn sha256(data: [u8]) -> [u8; 32] { digest(data) }
+    fn hmac_sha256(key: [u8], data: [u8]) -> [u8; 32] {
+        let all = std.bytes.Bytes.new()
+        all.push_bytes(key)
+        all.push_bytes(data)
+        digest(all.view_of())
+    }
+    fn aes128gcm_seal(_key: [u8; 16], _nonce: [u8; 12], plain: [u8]) -> Vec<u8> fails { CryptoError } {
+        let out = plain.to_vec()
+        for _ in 0..16u64 { out.push(0) }
+        out
+    }
+    fn p256_generate() -> Vec<u8> fails { CryptoError } { [7, 7, 7, 7] }
+    fn p256_public(pkcs8: [u8]) -> [u8; 65] fails { CryptoError } {
+        if pkcs8.len() != 4 { fail CryptoError { what: "invalid key" } }
+        point()
+    }
+    fn p256_sign(_pkcs8: [u8], message: [u8]) -> [u8; 64] fails { CryptoError } {
+        let half = digest(message)
+        let out: [u8; 64] = [0; 64]
+        for i in 0..32u64 { out[i] = half[i] }
+        out
+    }
+    fn p256_agree(peer: [u8]) -> Agreement fails { CryptoError } {
+        if peer.len() != 65 || peer[1] == 4 { fail CryptoError { what: "off the curve" } }
+        Agreement { public: point(), secret: digest(peer) }
+    }
+}
+
+@overflow(wrap)
+fn digest(data: [u8]) -> [u8; 32] {
+    let out: [u8; 32] = [0; 32]
+    let state: u64 = 0xcbf29ce484222325
+    for i in 0..data.len() {
+        state = (state ^ data[i].to_u64()) * 0x100000001b3
+    }
+    for i in 0..32u64 {
+        state = (state ^ i) * 0x100000001b3
+        out[i] = (state >> 24).to_u8()
+    }
+    out
+}
+
+fn point() -> [u8; 65] {
+    let out: [u8; 65] = [9; 65]
+    out[0] = 4
+    out
+}
+
+/// Real HMAC and AES-GCM from AWS-LC, for the RFC 8291 vector.
+layer VectorCrypto: Crypto needs { crypto.Crypto } {
+    fn sha256(_data: [u8]) -> [u8; 32] { [0; 32] }
+    fn hmac_sha256(key: [u8], data: [u8]) -> [u8; 32] {
+        crypto.Crypto.hmac_sha256(key, data) ?? [0; 32]
+    }
+    fn aes128gcm_seal(key: [u8; 16], nonce: [u8; 12], plain: [u8]) -> Vec<u8> fails { CryptoError } {
+        let out: Vec<u8> = []
+        try {
+            crypto.Crypto.aes_gcm_seal_into(key, nonce, [], plain, mut out)?
+        } catch {
+            _ => fail CryptoError { what: "seal" }
+        }
+        out
+    }
+    fn p256_generate() -> Vec<u8> fails { CryptoError } { fail CryptoError { what: "unused" } }
+    fn p256_public(_pkcs8: [u8]) -> [u8; 65] fails { CryptoError } { fail CryptoError { what: "unused" } }
+    fn p256_sign(_pkcs8: [u8], _message: [u8]) -> [u8; 64] fails { CryptoError } { fail CryptoError { what: "unused" } }
+    fn p256_agree(_peer: [u8]) -> Agreement fails { CryptoError } { fail CryptoError { what: "unused" } }
+}
+
+fn fixed32(text: str) -> [u8; 32] fails { PushError } {
+    let bytes = decode_b64u(text)?
+    let out: [u8; 32] = [0; 32]
+    for i in 0..32u64 { out[i] = bytes[i] }
+    out
+}
+
+fn fixed65(text: str) -> [u8; 65] fails { PushError } {
+    let bytes = decode_b64u(text)?
+    let out: [u8; 65] = [0; 65]
+    for i in 0..65u64 { out[i] = bytes[i] }
+    out
+}
+
+test "RFC 8291 appendix A" {
+    provide { crypto.awslc.Sys, crypto.awslc.Live, VectorCrypto } {
+        let keys = SubscriberKeys {
+            p256dh: decode_b64u("BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4")?,
+            auth: decode_b64u("BTBZMqHH6r4Tts7J_aSIgg")?,
+        }
+        let agreement = Agreement {
+            public: fixed65("BP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A8")?,
+            secret: fixed32("kyrL1jIIOHEzg3sM2ZWRHDRB62YACZhhSlknJ672kSs")?,
+        }
+        let salt = decode_b64u("DGv6ra1nlYgDCS1FRnbzlw")?
+        let body = seal_record(std.bytes.of_str("When I grow up, I want to be a watermelon"), keys, salt, agreement)?
+        assert b64u(body) == "DGv6ra1nlYgDCS1FRnbzlwAAEABBBP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A_yl95bQpu6cVPTpK4Mqgkf1CXztLVBSt2Ks3oZwbuwXPXLWyouBWLVWGNWQexSgSxsj_Qulcy4a-fN"
+    }
+}
+
+test "VAPID header carries the claims of one push service" {
+    provide { FakeCrypto } {
+        let header = vapid_header([7, 7, 7, 7], "https://fcm.googleapis.com", 1_700_000_000)?
+        assert header.starts_with("vapid t=")
+        let rest = header[8..header.len()].clone()
+        let parts = rest.split(", k=")
+        assert parts[1] == b64u(point())
+        let jwt = parts[0].split(".")
+        assert jwt.len() == 3
+        let claims = std.text.from_utf8(decode_b64u(jwt[1])?)?
+        assert claims == "{\"aud\":\"https://fcm.googleapis.com\",\"exp\":1700043200,\"sub\":\"https://github.com/NeuralNomadsAI/CodeNomad\"}"
+    }
+}
+
+test "subscriber keys are checked" {
+    provide { FakeCrypto } {
+        let good = b64u(point())
+        let auth = b64u([1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1])
+        assert (try subscriber_keys(good, auth)).is_ok()
+        let off_curve: [u8; 65] = [4; 65]
+        for (p256dh, secret) in [(b64u(off_curve), auth.clone()), (b64u([2, 1, 1]), auth.clone()), (good.clone(), b64u([1, 1]))] {
+            assert (try subscriber_keys(p256dh, secret)).is_err()
+        }
+    }
+}
+
+test "endpoints are canonical public HTTPS hosts on 443" {
+    let ok = endpoint("https://fcm.googleapis.com/fcm/send/abc123")?
+    assert ok.audience == "https://fcm.googleapis.com"
+    assert ok.host == "fcm.googleapis.com"
+    for bad in [
+        "http://fcm.googleapis.com/fcm/send/abc",
+        "https://user:pass@fcm.googleapis.com/send",
+        "https://fcm.googleapis.com/send#frag",
+        "https://fcm.googleapis.com./send",
+        "https://.fcm.googleapis.com/send",
+        "https://fcm..googleapis.com/send",
+        "https://127.0.0.1/send",
+        "https://[::1]/send",
+        "https://localhost/send",
+        "https://foo.localhost/send",
+        "https://printer.local/send",
+        "https://service.internal/send",
+        "https://fcm.googleapis.com:8443/send",
+        "https://intranet/send",
+    ] {
+        std.test.assert_eq(bad, (try endpoint(bad)).is_err(), true)
+    }
+}
+
+test "only public addresses are dialled" {
+    for (address, public) in [
+        ("142.250.190.78", true), ("2607:f8b0:4005:80b::200e", true), ("127.0.0.1", false), ("10.0.0.1", false),
+        ("172.16.0.1", false), ("192.168.1.1", false), ("169.254.169.254", false), ("100.64.0.1", false),
+        ("0.0.0.0", false), ("224.0.0.1", false), ("::1", false), ("fe80::1", false), ("fc00::1", false),
+        ("2001:db8::1", false), ("2001::1", false), ("2001:2::1", false), ("2001:20::1", false),
+        ("2002:7f00:1::1", false), ("3fff::1", false), ("::ffff:127.0.0.1", false), ("::ffff:169.254.169.254", false),
+    ] {
+        std.test.assert_eq(address, is_public(std.sys.IpAddr.parse(address)?), public)
+    }
+}
+
+layer SplitDns: http.HostLookup {
+    fn resolve(host: str) -> Vec<str> fails { http.FetchError } {
+        if host == "public.example" { ["142.250.190.78"] } else { ["142.250.190.78", "127.0.0.1"] }
+    }
+}
+
+test "a name with any private address is refused" {
+    provide { SplitDns, PublicLookup } {
+        assert (try http.HostLookup.resolve("public.example")).is_ok()
+        assert (try http.HostLookup.resolve("rebinding.example")).is_err()
+    }
+}
+
+const ENDPOINT: str = "https://fcm.googleapis.com/fcm/send/device-a"
+
+fn subscribe(mut state: PushState, caller: Caller, endpoint: str, preferences: Preferences, now: u64)
+    needs { Crypto, std.sys.Fs, std.sys.Random, cn.server.fs_util.Native }
+{
+    let auth = b64u([1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1])
+    try {
+        let _ = state.subscribe(caller, endpoint, b64u(point()), auth, preferences, now)?
+    } catch {
+        _ => { assert false }
+    }
+}
+
+fn direct_target() -> RouteTarget {
+    RouteTarget {
+        kind: .DirectMessage,
+        thread_id: .Some("dth_abcdef0123456789"),
+        workspace_id: .None,
+        session_id: .Some("ses_1"),
+        directory: .None,
+    }
+}
+
+test "each event rings a subscriber once and its route opens for that owner only" {
+    provide { std.sys.Host, FakeCrypto, cn.server.fs_util.Native } {
+        let dir = std.r#test.TempDir.new()?
+        let root = dir.path().clone()
+        defer std.r#test.TempDir.close(move dir)?
+        let state = PushState.new(root)
+        let a = device_caller("a", "https://remote.example")
+        let b = device_caller("b", "https://remote.example")
+        subscribe(mut state, a, ENDPOINT, default_preferences(), 1)
+        let sent = state.prepare(.DirectMessage, "direct:t:1", direct_target(), 10)?
+        assert sent.len() == 1
+        assert state.prepare(.DirectMessage, "direct:t:1", direct_target(), 11)?.len() == 0
+        // Session done is off by default.
+        assert state.prepare(.SessionDone, "done:1", direct_target(), 12)?.len() == 0
+        assert state.wants(.NeedsInput) && !state.wants(.SessionDone)
+
+        let token = sent[0].route_token.clone()
+        assert state.resolve(a, token, 20)? == .Some(direct_target())
+        assert state.resolve(b, token, 20)? == .None
+        assert state.resolve(a, token, 10 + 86_400_000)? == .None
+        // The tokens and subscriptions survive a restart.
+        let reloaded = PushState.new(root)
+        assert reloaded.status(a)?.subscribed
+        assert reloaded.resolve(a, token, 20)? == .Some(direct_target())
+    }
+}
+
+test "an endpoint belongs to one owner, and revocations remove only their own" {
+    provide { std.sys.Host, FakeCrypto, cn.server.fs_util.Native } {
+        let dir = std.r#test.TempDir.new()?
+        let root = dir.path().clone()
+        defer std.r#test.TempDir.close(move dir)?
+        let state = PushState.new(root)
+        let a = device_caller("a", "https://remote.example")
+        let b = device_caller("b", "https://remote.example")
+        let local = local_caller("pascal", "http://localhost:9898")
+        subscribe(mut state, a, ENDPOINT, default_preferences(), 1)
+        subscribe(mut state, b, ENDPOINT, default_preferences(), 2)
+        assert !state.status(a)?.subscribed
+        subscribe(mut state, a, "https://fcm.googleapis.com/fcm/send/a", default_preferences(), 3)
+        subscribe(mut state, local, "https://fcm.googleapis.com/fcm/send/local", default_preferences(), 4)
+        state.revoke(.Device { id: "a" })
+        assert !state.status(a)?.subscribed && state.status(b)?.subscribed
+        state.revoke(.Local)
+        assert !state.status(local)?.subscribed && state.status(b)?.subscribed
+        subscribe(mut state, local, "https://fcm.googleapis.com/fcm/send/local", default_preferences(), 5)
+        state.revoke(.Devices)
+        assert state.status(local)?.subscribed && !state.status(b)?.subscribed
+        state.unsubscribe(local)?
+        assert !state.status(local)?.subscribed
+    }
+}
+
+test "at the subscription bound the least recently updated leaves" {
+    provide { std.sys.Host, FakeCrypto, cn.server.fs_util.Native } {
+        let dir = std.r#test.TempDir.new()?
+        let root = dir.path().clone()
+        defer std.r#test.TempDir.close(move dir)?
+        let state = PushState.new(root)
+        for i in 0..(MAX_SUBSCRIPTIONS + 1) {
+            let caller = device_caller("d$i", "https://remote.example")
+            subscribe(mut state, caller, "https://fcm.googleapis.com/fcm/send/$i", default_preferences(), i)
+        }
+        assert !state.status(device_caller("d0", "https://remote.example"))?.subscribed
+        assert state.status(device_caller("d1", "https://remote.example"))?.subscribed
+    }
+}
+
+/// The store as the Rust server writes it.
+const RUST_STORE: str = r#"{"version":1,"vapidPkcs8":"BwcHBw","subscriptions":[{"ownerKey":"o","deviceId":"11111111-2222-3333-4444-555555555555","origin":"https://remote.example","endpoint":"https://fcm.googleapis.com/fcm/send/x","endpointHash":"h","p256dh":"p","auth":"a","preferences":{"directMessages":true,"needsInput":false,"sessionDone":true},"createdAt":1,"updatedAt":2}],"routes":[{"token":"0123456789abcdef0123","ownerKey":"o","target":{"kind":"session_done","sessionId":"ses_1"},"expiresAt":100}]}"#
+
+test "reads the Rust store, and refuses another version without replacing it" {
+    provide { std.sys.Host, FakeCrypto, cn.server.fs_util.Native } {
+        let dir = std.r#test.TempDir.new()?
+        let root = dir.path().clone()
+        defer std.r#test.TempDir.close(move dir)?
+        let file = std.path.join(root, "web-push.json")
+        std.sys.write_text(file, RUST_STORE)?
+        let state = PushState.new(root)
+        let owner = Caller { owner_key: "o", device_id: .None, origin: "https://remote.example" }
+        assert state.status(owner)?.preferences.session_done
+        let route = state.resolve(owner, "0123456789abcdef0123", 50)?
+        assert route.map { move target => target.kind == .SessionDone } == .Some(true)
+
+        std.sys.write_text(file, "{\"version\":2}")?
+        let other = PushState.new(root)
+        assert (try other.status(owner)).is_err()
+        assert std.sys.Fs.read_text(file)? == "{\"version\":2}"
+    }
+}
+
+fn dispatch() -> Dispatch {
+    Dispatch {
+        subscription: Subscription {
+            owner_key: "o",
+            device_id: .None,
+            origin: "https://remote.example",
+            endpoint: "https://fcm.googleapis.com/fcm/send/x",
+            endpoint_hash: "h",
+            p256dh: b64u(point()),
+            auth: b64u([1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]),
+            preferences: default_preferences(),
+            created_at: 1,
+            updated_at: 1,
+        },
+        route_token: "tok_0123456789abcdef",
+        vapid_pkcs8: "BwcHBw",
+    }
+}
+
+test "the alert names only its kind, tag, route and time" {
+    let alert = alert_payload(.NeedsInput, "tag", "token", 5)
+    assert alert == "{\"v\":1,\"kind\":\"needs_input\",\"tag\":\"tag\",\"routeToken\":\"token\",\"ts\":5}"
+}
+
+test "delivery posts one encrypted request and reads the push service's verdict" {
+    for (status, verdict) in [(201u16, "delivered"), (410, "gone"), (404, "gone"), (500, "transient")] {
+        let config = http.ClientStubConfig.empty().with_route(
+            http.StubRoute.text(.Post, .Any, status, ""),
+        )
+        provide { std.sys.Random.Fixed, FakeCrypto, http.Client.Stub(move config) } {
+            let outcome = deliver(dispatch(), .DirectMessage, "tag", 1_000)
+            let got = match outcome {
+                .Delivered => "delivered",
+                .Gone => "gone",
+                .Transient { .. } => "transient",
+            }
+            std.test.assert_eq("$status", got, verdict)
+            let requests = http.ClientStubCtrl.requests()
+            assert requests.len() == 1
+            assert requests[0].headers.get("Topic") == .Some("tag")
+            assert requests[0].headers.get("Content-Encoding") == .Some("aes128gcm")
+            assert requests[0].headers.get("TTL") == .Some("300")
+        }
+    }
+}
