@@ -253,7 +253,7 @@ pub layer Live(pin: Option<Pin>): tls.Tls, Endpoint needs { Native } {
         plain.resize_u8(start + 16384, 0)
         let result = Native.open(ptr, rx, mut plain.slice_mut(start, start + 16384), mut got, mut used, mut pending, mut why)
         plain.truncate(start + got)
-        if result == -2 { fail .Protocol { rule: .SeqOverflow, at: .Connected } }
+        if result == -2 { fail .Protocol { rule: .InternalError, at: .Connected } }
         rx.consume(used)
         take(ptr, pending, mut tx)
         match result {
@@ -269,7 +269,7 @@ pub layer Live(pin: Option<Pin>): tls.Tls, Endpoint needs { Native } {
         let pending: u64 = 0
         let why = Fault { kind: 0, code: 0 }
         let result = Native.seal(ptr, head, body, mut pending, mut why)
-        if result == -2 { fail .Protocol { rule: .SeqOverflow, at: .Connected } }
+        if result == -2 { fail .Protocol { rule: .InternalError, at: .Connected } }
         take(ptr, pending, mut tx)
         if result < 0 { fail error_of(why, .Connected) }
     }

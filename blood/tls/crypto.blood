@@ -19,6 +19,7 @@ pub shareable extern service Native {
     priv fn p256_shared(key: [u8], point: [u8], mut out: [u8]) -> bool = "cn_tls_p256_shared"
 
     priv fn mozilla(mut out: [u8]) -> u64 = "cn_tls_mozilla"
+    priv fn private_dir(path: [u8]) -> bool = "cn_tls_private_dir"
     priv fn key_new(mut out: [u8]) -> i64 = "cn_tls_key_new"
     priv fn key_id(pem: [u8], mut out: [u8]) -> bool = "cn_tls_key_id"
     priv fn cert(pem: [u8], mut ids: [u8], mut from: i64, mut to: i64) -> u32 = "cn_tls_cert"
@@ -76,12 +77,13 @@ pub fn random(len: u64) -> Vec<u8> needs { Native } {
 /// Compares secrets in a time that says nothing about where they differ.
 pub fn equal(a: [u8], b: [u8]) -> bool needs { Native } { Native.equal(a, b) }
 
-/// scrypt under Node's rule, `128 * n * r <= maxmem`, and at most 256 MiB and 1 KiB of key; none
-/// for other parameters, which a file may hold.
+/// scrypt under Node's rule, `128 * n * r <= maxmem`, and at most 256 MiB, with a key of 10 to 64 bytes
+/// as Rust's `scrypt`; none for other parameters, which a file may hold. `p` is free there, up to
+/// 128 GiB of `128 * r * p`; here AWS-LC refuses more than 1 GiB in all.
 pub fn scrypt(password: str, salt: [u8], n: u64, r: u32, p: u32, maxmem: u64, len: u64) -> Option<Vec<u8>> needs { Native } {
     let limit = std.num.min(maxmem, 256 << 20)
     let block = 128 * r.to_u64()
-    if n < 2 || n & (n - 1) != 0 || block == 0 || p == 0 || n > limit / block || len < 1 || len > 1024 { return .None }
+    if n < 2 || n & (n - 1) != 0 || block == 0 || p == 0 || n > limit / block || len < 10 || len > 64 { return .None }
     let out = Vec.filled<u8>(len, 0)
     if Native.scrypt(password, salt, n, r.to_u64(), p.to_u64(), mut out) { .Some(out) } else { .None }
 }

@@ -28,7 +28,7 @@ provide { cn.tls.Live(.Some(pin)), std.sys.TlsRoots.Empty, http.DnsLookup, http.
     if cn.tls.Endpoint.learned_key() is .Some(key) { }  // store it beside the pin
 }
 
-// The listener. Make `dir` private to its owner first.
+// The listener. `dir` is made if absent, and private to its owner.
 let m = cn.tls.material(cn.tls.Settings { dir, ip: "0.0.0.0", name: "localhost" })?
 let server = cn.tls.Endpoint.serve(m)?
 bound.run_tls(server)?
@@ -58,7 +58,7 @@ bound.run_tls(server)?
 ## Sources
 
 - `package.blood` pins the AWS-LC 5.19.0 archives of `tls.awslc`, by the same hashes. `native.c` is the
-  only code between them and Blood.
+  only code between them and Blood; `folder.c` makes the keys' folder private.
 - `roots.c` is Mozilla's list as published by curl. To update it: download
   `https://curl.se/ca/cacert.pem`, check it against `cacert.pem.sha256`, run `roots.ps1`.
 - The HTTPS tests need `openssl` and `curl`; on Windows, those of Git.

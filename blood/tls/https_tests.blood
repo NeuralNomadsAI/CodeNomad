@@ -128,7 +128,11 @@ test "a pinned application reads from an OpenSSL server, in TLS 1.2 and 1.3" {
                 "-cert", std.path.join(temp.path(), "server-cert.pem"), "-key", std.path.join(temp.path(), "server-key.pem")]
             let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped())?
             let said = std.bytes.Bytes.new()
-            let _: Option<u64> = try child.read_stdout_within(mut said, 10 * SECOND)
+            // OpenSSL speaks before it listens, then says ACCEPT.
+            while !std.text.from_utf8_lossy(said.view_of()).contains("ACCEPT") {
+                let more: Option<u64> = try child.read_stdout_within(mut said, 10 * SECOND)
+                if (more ?? 0) == 0 { break }
+            }
             let text = provide {
                 Live(.Some(pin.clone())), std.sys.TlsRoots.Empty, http.LiteralLookup, http.ClientFetch(LOCAL),
             } { page("https://127.0.0.1:$port/") }

@@ -182,6 +182,56 @@ test "an answer that is not TLS is a protocol error, not a refused certificate" 
     }
 }
 
+test "a client needs a server's name, and a connection its handshake" {
+    provide { std.sys.Host, Native, Live(.None) } {
+        let store = std.sync.Shared.new<tls.TrustStore>(tls.TrustStore.new())
+        defer std.sync.Shared.release<tls.TrustStore>(move store)
+        // `ServerName.parse` refuses both; AWS-LC would check no name for one, any subdomain for the other.
+        for name in ["", ".example"] {
+            let refused = try {
+                tls.Tls.close(tls.Tls.open_client(.Dns { name: name.clone() }, store, [], [], [0; 32], std.sys.Clock.wall())?)
+                false
+            } catch { _ => true }
+            assert refused
+        }
+        let here = tls.Tls.open_client(tls.ServerName.parse("localhost")?, store, [], [], [0; 32], std.sys.Clock.wall())?
+        defer tls.Tls.close(move here)
+        let rx: Vec<u8> = []
+        let plain: Vec<u8> = []
+        let tx: Vec<u8> = []
+        assert (try tls.Tls.open_record(here, mut rx, mut plain, mut tx)) is .Err(tls.Error.Protocol { rule: .InternalError, .. })
+        assert (try tls.Tls.seal_pair(here, [], [1], mut tx)) is .Err(tls.Error.Protocol { rule: .InternalError, .. })
+        assert plain.is_empty() && tx.is_empty() && tls.Tls.step(here, mut rx, mut tx)? is .NeedMore
+    }
+}
+
+test "the keys' folder is made for its owner alone, and a link is not followed" {
+    provide { std.sys.Host, Native } {
+        let temp = std.r#test.TempDir.with_prefix("cn-tls-private")?
+        defer temp.close_quiet()
+        let dir = std.path.join(temp.path(), "tls")
+        // A name keeps its line break: one name, not two.
+        let made = material(settings(dir, "one.example\ntwo.example"))?
+        assert !Native.cert_names(made.chain, "one.example") && !Native.cert_names(made.chain, "two.example")
+        assert Native.cert_names(made.chain, "one.example\ntwo.example") && Native.cert_names(made.chain, "localhost")
+
+        let key = std.path.join(dir, "server-key.pem")
+        if std.os.windows() {
+            // The mode of a file says nothing there: its list of rights does.
+            let cmd = std.sys.command("powershell.exe")
+            cmd.args = ["-NoProfile", "-NonInteractive", "-Command", "[IO.Directory]::GetAccessControl('$dir').GetSecurityDescriptorSddlForm('Access'); [IO.File]::GetAccessControl('$key').GetSecurityDescriptorSddlForm('Access')"]
+            let out = std.sys.Process.run_status(cmd)?
+            let said = "${out.stdout}${out.stderr}"
+            expect(said.trim() == "D:P(A;OICI;FA;;;OW)(A;OICI;FA;;;SY)\r\nD:(A;ID;FA;;;OW)(A;ID;FA;;;SY)", said)
+        } else {
+            assert std.sys.Fs.stat(dir)?.mode & 0o777 == 0o700 && std.sys.Fs.stat(key)?.mode & 0o777 == 0o600
+            let link = std.path.join(temp.path(), "link")
+            std.sys.Fs.symlink(dir, link)?
+            assert (try material(settings(link, ""))) is .Err(Error.Io { .. })
+        }
+    }
+}
+
 test "the pinned leaf corrects a wrong recalled key" {
     provide { std.sys.Host, Native } {
         let temp = std.r#test.TempDir.with_prefix("cn-tls-recalled")?

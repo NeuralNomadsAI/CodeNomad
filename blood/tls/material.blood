@@ -19,7 +19,7 @@ const AUTHORITY_NAME: str = "CodeNomad Local CA"
 pub enum Error { Io { fault: std.sys.IoError }, Invalid { message: str } }
 
 pub struct Settings {
-    /// The folder of the generated files, which the caller has made private to its owner.
+    /// The folder of the generated files, made here and private to its owner.
     pub dir: str
     /// The address listened on.
     pub ip: str
@@ -109,8 +109,13 @@ priv fn pem_of(len: i64, move out: Vec<u8>) -> str fails { Error } {
 /// `issuer` and `names` are empty for the authority itself.
 priv fn issue(key: str, issuer: str, issuer_key: str, cn: str, printable: bool, names: Vec<str>, from: i64, to: i64) -> str
     needs { Native } fails { Error } {
+    let listed: Vec<u8> = []
+    for name in names {
+        if !listed.is_empty() { listed.push(0xff) }
+        listed.push_str(name)
+    }
     let out = Vec.filled<u8>(65536, 0)
-    let n = Native.issue(key, issuer, issuer_key, cn, printable, std.text.join(names, "\n"), from, to, mut out)
+    let n = Native.issue(key, issuer, issuer_key, cn, printable, listed, from, to, mut out)
     pem_of(n, move out)?
 }
 
@@ -138,6 +143,16 @@ priv fn supplied(path: str) -> str needs { std.sys.Fs } fails { Error } {
     std.text.from_utf8(bytes) ?? fail .Invalid("$path is not a PEM text")
 }
 
+/// Makes `dir`, or an existing one private again: its owner alone, and SYSTEM on Windows, reads it and
+/// what is made in it.
+priv fn private_folder(dir: str) needs { Native, std.sys.Fs } fails { Error } {
+    let there: Option<std.sys.Stat> = try std.sys.Fs.lstat(dir)
+    if there is .Some(s) && !(s.kind is .Dir) { fail .Io(std.sys.io(.NotDir, dir)) }
+    try { std.sys.Fs.make_dir_all(dir)? } catch { std.sys.IoError { path, kind } => fail .Io(std.sys.IoError { path, kind }) }
+    if !Native.private_dir(std.bytes.of_str(dir)) { fail .Io(std.sys.io(.Denied, dir)) }
+}
+
+/// On the disk before it replaces the former file: a key lost to a power cut cuts paired applications.
 priv fn write_private(path: str, text: str) needs { std.sys.Fs } fails { Error } {
     try {
         let file = std.sys.AtomicFile.create(path, 0o600)?
@@ -147,7 +162,7 @@ priv fn write_private(path: str, text: str) needs { std.sys.Fs } fails { Error }
                 fail std.sys.IoError { path, kind }
             }
         }
-        std.sys.AtomicFile.commit(move file)?
+        std.sys.AtomicFile.commit_durable(move file, .Stable)?
     } catch { std.sys.IoError { path, kind } => fail .Io(std.sys.IoError { path, kind }) }
 }
 
@@ -187,6 +202,7 @@ pub fn material(s: Settings) -> Material needs { Native, std.sys.Clock, std.sys.
         let issuers = match s.ca { .Some(path) => supplied(path)?, .None => "" }
         return Material { key: supplied(key)?, chain: chain(supplied(cert)?, issuers), paired: .None, warnings: [] }
     }
+    private_folder(s.dir)?
     let names = names_of(s)
     let warnings: Vec<str> = []
     // The folder is shared with the reference (`server/tls.ts`), whose `node-forge` reads RSA keys only:

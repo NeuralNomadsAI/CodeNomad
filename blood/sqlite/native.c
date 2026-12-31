@@ -1,5 +1,6 @@
 // SQLite for cn.sqlite: lengths instead of NUL-terminated strings, copies instead of borrowed
 // pointers, and an interrupt that is safe once the connection is closed.
+#define _POSIX_C_SOURCE 200809L // clock_gettime
 #include "vendor/sqlite3.h"
 #include <stdbool.h>
 #include <stdint.h>

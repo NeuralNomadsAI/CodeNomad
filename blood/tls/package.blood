@@ -51,7 +51,7 @@ Package {
             },
         ]
         common: Link {
-            c_sources: ["native.c", "roots.c"]
+            c_sources: ["native.c", "folder.c", "roots.c"]
             c_flags: ["-std=c17", "-O2", "-Wall", "-Wextra"]
             libs: ["anomaly_awslc_ssl", "anomaly_awslc_crypto"]
         }

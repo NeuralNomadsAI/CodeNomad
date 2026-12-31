@@ -34,7 +34,7 @@ test "scrypt reads the reference's records and bounds its parameters" {
         assert scrypt("correct horse", salt, 16384, 8, 1, 32 << 20, 64) is .Some(hash) && hash == node
         assert scrypt("correct horse ", salt, 16384, 8, 1, 32 << 20, 64) is .Some(other) && other != node
         let refused: Vec<(u64, u64, u64)> = [(16384, 1024, 64), (1000, 32 << 20, 64), (1048576, 4 << 30, 64), (0, 32 << 20, 64),
-            (16384, 32 << 20, 0), (16384, 32 << 20, 1025)]
+            (16384, 32 << 20, 9), (16384, 32 << 20, 65)]
         for (n, maxmem, len) in refused {
             assert scrypt("correct horse", salt, n, 8, 1, maxmem, len) is .None
         }
@@ -58,12 +58,16 @@ test "signatures verify, and an altered message does not" {
     }
 }
 
-test "both sides of a P-256 exchange find the same secret, and a point off the curve gives none" {
+test "both sides of a P-256 exchange find the same secret, and a point off the curve or in another form gives none" {
     provide { Native } {
         let a = P256.new()
         let b = P256.new()
         assert a.shared(b.point) is .Some(one) && b.shared(a.point) is .Some(two) && one == two
         assert a.shared(Vec.filled<u8>(65, 4)) is .None && a.shared(Vec.filled<u8>(33, 2)) is .None
+        // The same point, in the hybrid form of X9.62.
+        let hybrid = b.point.clone()
+        hybrid[0] = 6 | (hybrid[64] & 1)
+        assert a.shared(hybrid) is .None && !p256_verify(hybrid, ascii("a.b"), b.sign(ascii("a.b")))
     }
 }
 

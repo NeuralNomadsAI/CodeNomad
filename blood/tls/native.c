@@ -1,5 +1,6 @@
 // AWS-LC for cn.tls: digests and keys, the certificates this machine issues, and TLS 1.2 and 1.3
 // over memory. Nothing here opens a socket or a file, and no slice is kept after a call returns.
+// `OPENSSL_free`, and so every AWS-LC object, wipes what it frees: keys need nothing more.
 #include <openssl/aead.h>
 #include <openssl/asn1.h>
 #include <openssl/bio.h>
@@ -22,7 +23,6 @@
 #include <openssl/ssl.h>
 #include <openssl/x509.h>
 #include <openssl/x509v3.h>
-#include <stdatomic.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <string.h>
@@ -120,7 +120,6 @@ int64_t cn_tls_p256_new(uint8_t *out, size_t cap) {
         else
             CBB_cleanup(&cbb);
     }
-    if (der) OPENSSL_cleanse(der, len);
     OPENSSL_free(der);
     EVP_PKEY_free(key);
     EC_KEY_free(ec);
@@ -153,8 +152,9 @@ bool cn_tls_p256_sign(const uint8_t *der, size_t der_len, const uint8_t *message
     return ok;
 }
 
+// Uncompressed only, as `ring`: AWS-LC also reads the hybrid form, which has the same length.
 static EC_POINT *point_in(const EC_GROUP *group, const uint8_t *point, size_t len) {
-    EC_POINT *p = len == 65 ? EC_POINT_new(group) : NULL;
+    EC_POINT *p = len == 65 && point[0] == POINT_CONVERSION_UNCOMPRESSED ? EC_POINT_new(group) : NULL;
     if (p && !EC_POINT_oct2point(group, p, point, len, NULL)) {
         EC_POINT_free(p);
         p = NULL;
@@ -275,8 +275,8 @@ uint32_t cn_tls_cert(const uint8_t *pem, size_t len, uint8_t *ids, size_t cap, i
     X509 *cert = cert_in(pem, len);
     uint8_t *der = NULL;
     uint32_t flags = 0;
-    int der_len = cert ? i2d_X509(cert, &der) : 0;
-    if (cap == 64 && digest_of(der, der_len, ids) && cert_key_id(cert, ids + 32) &&
+    int der_len = cert && cap == 64 ? i2d_X509(cert, &der) : 0;
+    if (digest_of(der, der_len, ids) && cert_key_id(cert, ids + 32) &&
         ASN1_TIME_to_posix(X509_get0_notBefore(cert), from) && ASN1_TIME_to_posix(X509_get0_notAfter(cert), to)) {
         flags = 1;
         BIGNUM *serial = ASN1_INTEGER_to_BN(X509_get0_serialNumber(cert), NULL);
@@ -293,8 +293,9 @@ uint32_t cn_tls_cert(const uint8_t *pem, size_t len, uint8_t *ids, size_t cap, i
     return flags;
 }
 
+// NULL when empty: an empty slice may have no address, and an empty name checks nothing.
 static char *text_of(const uint8_t *data, size_t len) {
-    return memchr(data, 0, len) ? NULL : OPENSSL_strndup((const char *)data, len);
+    return len == 0 || memchr(data, 0, len) ? NULL : OPENSSL_strndup((const char *)data, len);
 }
 
 // Whether the first certificate of `pem` is for `name`, itself and not through a wildcard.
@@ -356,7 +357,7 @@ static bool add_server_auth(X509 *cert) {
 }
 
 static bool push_name(GENERAL_NAMES *names, const uint8_t *text, size_t len) {
-    char *name = len ? text_of(text, len) : NULL;
+    char *name = text_of(text, len);
     GENERAL_NAME *entry = GENERAL_NAME_new();
     ASN1_STRING *value = name ? a2i_IPADDRESS(name) : NULL;
     int type = value ? GEN_IPADD : GEN_DNS;
@@ -381,12 +382,12 @@ static bool push_name(GENERAL_NAMES *names, const uint8_t *text, size_t len) {
     return false;
 }
 
-// `names`: one per line.
+// `names`: separated by 0xff, which no text holds.
 static bool add_names(X509 *cert, const uint8_t *names, size_t len) {
     GENERAL_NAMES *all = GENERAL_NAMES_new();
     bool ok = all != NULL;
     for (size_t at = 0; ok && at < len;) {
-        const uint8_t *end = memchr(names + at, '\n', len - at);
+        const uint8_t *end = memchr(names + at, 0xff, len - at);
         size_t n = end ? (size_t)(end - names) - at : len - at;
         ok = push_name(all, names + at, n);
         at += n + 1;
@@ -448,10 +449,10 @@ typedef struct {
     uint32_t kind, code;
 } fault;
 
+// One thread at a time: `tls.Conn` is linear, so Blood lends it to no other task.
 typedef struct {
     SSL *ssl;
     SSL_CTX *paired; // A server's second certificate.
-    atomic_flag busy;
     int state;
     bool key_known, mismatch, leaf_matched;
     uint8_t leaf[32], key[32]; // The pin; `key` becomes the server's own once `leaf_matched`.
@@ -486,7 +487,6 @@ static cn_conn *conn_new(SSL_CTX *ctx) {
         OPENSSL_free(c);
         return NULL;
     }
-    atomic_flag_clear(&c->busy);
     SSL_set0_wbio(ssl, out);
     SSL_set_app_data(ssl, c);
     c->ssl = ssl;
@@ -525,7 +525,7 @@ static enum ssl_verify_result_t check_pin(SSL *ssl, uint8_t *alert) {
 static bool trust(SSL_CTX *ctx, const uint8_t *der, size_t len) {
     X509_STORE *store = X509_STORE_new();
     const uint8_t *at = der, *end = der + len;
-    bool ok = store != NULL;
+    bool ok = store && len <= INT32_MAX; // `long` has 32 bits on Windows.
     while (ok && at < end) {
         X509 *cert = d2i_X509(NULL, &at, (long)(end - at));
         ok = cert && X509_STORE_add_cert(store, cert);
@@ -537,10 +537,11 @@ static bool trust(SSL_CTX *ctx, const uint8_t *der, size_t len) {
 }
 
 // `host`: a DNS name when `dns`, otherwise the 4 or 16 bytes of an address. `pin`: empty, a leaf's
-// SHA-256, or that and its key's; a pin replaces `roots`.
+// SHA-256, or that and its key's; a pin replaces `roots`. AWS-LC checks no name when it is empty, and
+// takes one that starts with a dot for all its subdomains: neither is a server's name.
 uint64_t cn_tls_connect(const uint8_t *host, size_t host_len, bool dns, const uint8_t *roots, size_t roots_len,
                         const uint8_t *alpn, size_t alpn_len, const uint8_t *pin, size_t pin_len, int64_t now) {
-    if (pin_len != 0 && pin_len != 32 && pin_len != 64) return 0;
+    if (host_len == 0 || (dns && host[0] == '.') || (pin_len != 0 && pin_len != 32 && pin_len != 64)) return 0;
     SSL_CTX *ctx = context();
     char *name = dns ? text_of(host, host_len) : NULL;
     bool ok = ctx && (name || !dns) && (pin_len || trust(ctx, roots, roots_len));
@@ -639,13 +640,8 @@ uint64_t cn_tls_accept(cn_server *s) {
 }
 
 static bool enter(cn_conn *c, int state) {
-    if (atomic_flag_test_and_set(&c->busy)) return false;
-    if (c->state == state) {
-        ERR_clear_error();
-        return true;
-    }
-    atomic_flag_clear(&c->busy);
-    return false;
+    ERR_clear_error();
+    return c->state == state;
 }
 
 static int32_t leave(cn_conn *c, int32_t result, fault *why) {
@@ -677,7 +673,6 @@ static int32_t leave(cn_conn *c, int32_t result, fault *why) {
         }
     }
     ERR_clear_error();
-    atomic_flag_clear(&c->busy);
     return result;
 }
 
@@ -723,6 +718,7 @@ int32_t cn_tls_step(cn_conn *c, const uint8_t *rx, size_t len, uint64_t *used, u
 // One record of up to 16384 bytes.
 int32_t cn_tls_open(cn_conn *c, const uint8_t *rx, size_t len, uint8_t *out, size_t cap, uint64_t *got,
                     uint64_t *used, uint64_t *pending, fault *why) {
+    if (c->state == ENDED) return CLOSED;
     if (!enter(c, OPEN)) return REFUSED;
     len = records(rx, len);
     if (!lend(c, rx, len)) return leave(c, FAILED, why);
