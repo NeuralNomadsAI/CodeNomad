@@ -1,0 +1,223 @@
+/// Pieces several screens share: setting rows, help, project tabs, attachments, resize handles and the sound level.
+namespace cn.theme
+
+// ---------------------------------------------------------------- settings
+
+/// A setting: its name, what `help` draws beside it, and its control at the end. `stacked` puts the control under the
+/// name, for a narrow page.
+pub fn setting_row<Msg>(mut v: ui.View<Msg>, t: Theme, key: str, name: str, stacked: bool, help: |mut ui.View<Msg>| -> (), control: |mut ui.View<Msg>| -> ()) {
+    let pad = v.style(ui.Style { pad: ui.Insets.xy(0.0, 5.0) })
+    if stacked {
+        v.col(key, ui.Box { style: pad, gap: SPACE_XS }) { mut v =>
+            v.row("name", ui.Box { gap: SPACE_XS, align: .Center }) { mut v =>
+                label(mut v, "text", name, .Button, t.c.text_primary)
+                help(mut v)
+            }
+            control(mut v)
+        }
+        return
+    }
+    v.row(key, ui.Box { style: pad, min_h: 36.0, gap: SPACE_MD, align: .Center }) { mut v =>
+        v.row("name", ui.Box { gap: SPACE_XS, align: .Center }) { mut v =>
+            label(mut v, "text", name, .Button, t.c.text_primary)
+            help(mut v)
+        }
+        control(mut v)
+    }
+}
+
+/// A fact and its value: a version, a path (`mono`), an address (`mono`).
+pub fn value_row<Msg>(mut v: ui.View<Msg>, t: Theme, key: str, name: str, value: str, mono: bool) {
+    let pad = v.style(ui.Style { pad: ui.Insets.xy(0.0, 5.0) })
+    v.row(key, ui.Box { style: pad, min_h: 36.0, gap: SPACE_MD, align: .Center, justify: .SpaceBetween }) { mut v =>
+        label(mut v, "name", name, .Button, t.c.text_secondary)
+        // Paths and versions read left to right in every language.
+        let st = v.style(ui.Style { direction: if mono { .LeftToRight } else { .Inherit } })
+        v.col("value", ui.Box { style: st, w: .Hug }) { mut v => label(mut v, "text", value, if mono { .MonoSmall } else { .Label }, t.c.text_primary) }
+    }
+}
+
+/// The small "i" that explains something: its text shows under the pointer, and stays open when pressed. `open` keeps
+/// where it is; draw `info_popup` with it.
+pub fn info_button<Msg: std.Storable>(mut v: ui.View<Msg>, t: Theme, key: str, name: str, help: str, is_open: bool, open: |Anchor| -> Msg) {
+    let look = IconButtonLook { side: t.target(20.0), glyph: 12.0, open: .Some(is_open) }
+    trigger(mut v, key, icon_box(mut v, look), name, is_open, { a => open(a) }) { mut v => icon_face(mut v, t, help, .Info, look) }
+}
+
+/// The text of an open `info_button`. Draw it last in the window's root stack.
+pub fn info_popup<Msg: std.Clone + std.Storable>(mut v: ui.View<Msg>, t: Theme, key: str, name: str, help: str, anchor: Anchor, move close: Msg) {
+    popup(mut v, t, key, name, anchor, 300.0, move close) { mut v =>
+        let pad = v.style(ui.Style { pad: ui.Insets.all(SPACE_MD) })
+        v.col("help", ui.Box { style: pad, gap: SPACE_XS }) { mut v =>
+            label(mut v, "name", name, .Section, t.c.text_primary)
+            label(mut v, "text", help, .Small, t.c.text_secondary)
+        }
+    }
+}
+
+// ---------------------------------------------------------------- project tabs
+
+/// What a project is doing, shown on its tab.
+@derive(Copy, Eq, Show)
+pub enum Activity { None, Idle, Working, Compacting, Permission, Unavailable }
+
+/// The words for an activity, or nothing for `None`.
+pub fn Theme.activity(t: Theme, a: Activity) -> view str from { t } {
+    match a {
+        .None => ""
+        .Idle => t.tr("instanceTab.status.idle")
+        .Working => t.tr("instanceTab.status.working")
+        .Compacting => t.tr("instanceTab.status.compacting")
+        .Permission => t.tr("instanceTab.status.permission")
+        .Unavailable => t.tr("instanceShell.worktree.unavailable")
+    }
+}
+
+/// The mark of an activity: an icon that catches the eye when something runs or waits, else a dot.
+pub fn activity_mark<Msg>(mut v: ui.View<Msg>, t: Theme, key: str, a: Activity) {
+    match a {
+        .None => {}
+        .Idle => status_dot(mut v, key, t.c.success)
+        .Unavailable => status_dot(mut v, key, t.c.error)
+        .Working => icon(mut v, key, .Activity, ICON, t.c.working)
+        .Compacting => icon(mut v, key, .Activity, ICON, t.c.compacting)
+        .Permission => icon(mut v, key, .ShieldAlert, ICON, t.c.error)
+    }
+}
+
+pub struct Tab {
+    title: str
+    /// What kind of project: a folder, a server, a temporary one.
+    icon: Option<Icon> = .None
+    activity: Activity = .None
+    closable: bool = true
+}
+
+@derive(Copy, Eq)
+pub enum TabEvent { Pick { at: u64 }, Close { at: u64 }, New }
+
+/// The projects' tabs, sharing the width they are given, then the button for a new one. The left and right arrows move
+/// from tab to tab.
+pub fn tab_strip<Msg>(mut v: ui.View<Msg>, t: Theme, key: str, tabs: [Tab], chosen: Option<u64>, send: |TabEvent| -> Msg) {
+    let bar = v.style(ui.Style { bg: .Some(t.c.surface_secondary) })
+    let h = std.f32.max(39.0, t.target(39.0))
+    v.row(key, ui.Box { style: bar, h: .Fixed { pt: h }, align: .Center }) { mut v =>
+        for i in 0..tabs.len() { tab(mut v, t, i, tabs[i], tabs.len(), chosen == .Some(i), h, send) }
+        icon_button(mut v, t, "new", t.tr("instanceTabs.new.ariaLabel"), .Plus, IconButtonLook { side: t.target(TOUCH_COMPACT) }, send(.New))
+    }
+}
+
+priv fn tab<Msg>(mut v: ui.View<Msg>, t: Theme, i: u64, one: Tab, count: u64, on: bool, h: f32, send: |TabEvent| -> Msg) {
+    let ink = if on { t.c.tab_active_text } else { t.c.tab_inactive_text }
+    let st = v.style(ui.Style {
+        bg: .Some(if on { t.c.surface_canvas } else { t.c.surface_secondary })
+        hover_bg: if on { .None } else { .Some(t.c.tab_inactive_hover) }
+        pad: ui.Insets { left: SPACE_MD, right: SPACE_XS, top: 0.0, bottom: 0.0 }
+    })
+    v.row_ix(i, ui.Box { style: st, h: .Fixed { pt: h }, max_w: if on { 300.0 } else { 200.0 }, gap: SPACE_SM, align: .Center }) { mut v =>
+        v.on_click(send(.Pick { at: i }))
+        v.describe_label(one.title)
+        v.describe(ui.SELECTABLE | (if on { ui.SELECTED } else { 0 }), t.activity(one.activity))
+        if i > 0 { v.on_key(if t.rtl() { .Right } else { .Left }, ui.Mods {}, send(.Pick { at: i - 1 })) }
+        if i + 1 < count { v.on_key(if t.rtl() { .Left } else { .Right }, ui.Mods {}, send(.Pick { at: i + 1 })) }
+        if one.icon is .Some(g) { icon(mut v, "icon", g, 16.0, ink) }
+        cut_label(mut v, "title", one.title, .Label, ink)
+        v.decorative()
+        activity_mark(mut v, t, "activity", one.activity)
+        if one.closable { icon_button(mut v, t, "x", t.tr("instanceTab.actions.close.ariaLabel"), .XMark, IconButtonLook { kind: .Danger, side: t.target(20.0), glyph: 12.0 }, send(.Close { at: i })) }
+    }
+    let line = v.style(ui.Style { bg: .Some(t.c.tab_border) })
+    v.col_ix(count + i, ui.Box { w: .Hug }) { mut v => v.rect("line", ui.Box { style: line, w: .Fixed { pt: 1.0 }, h: .Fixed { pt: h } }) }
+}
+
+// ---------------------------------------------------------------- attachments
+
+/// A file joined to a message: `picture` when it is one, its name, and an X when `removable`. `open` shows it.
+pub fn attachment<Msg>(mut v: ui.View<Msg>, t: Theme, key: str, name: str, glyph: Icon, picture: Option<ui.ImageId>, remove_name: str, removable: bool, move open: Msg, move remove: Msg) {
+    let (bg, ink, border) = t.tone(.Attachment)
+    let st = v.style(ui.Style { bg: .Some(bg), hover_bg: .Some(t.c.surface_hover), border_w: 1.0, border, pad: ui.Insets.xy(SPACE_SM, 0.0) })
+    v.row(key, ui.Box { style: st, w: .Hug, max_w: 260.0, h: .Fixed { pt: t.target(CONTROL_SMALL_H) }, gap: SPACE_XS, align: .Center }) { mut v =>
+        pressable(mut v, name, 0, move open)
+        match picture {
+            .Some(id) => { v.image("picture", ui.Size { w: 16.0, h: 16.0 }, id); v.decorative() }
+            .None => icon(mut v, "icon", glyph, 12.0, ink)
+        }
+        label(mut v, "name", name, .Small, ink)
+        v.decorative()
+        if removable { icon_button(mut v, t, "remove", remove_name, .XMark, IconButtonLook { kind: .Danger, side: t.target(18.0), glyph: 10.0 }, move remove) } else { let _ = move remove }
+    }
+}
+
+// ---------------------------------------------------------------- resizing
+
+/// What a resize handle asks for. Hand it to `SplitState.apply`.
+@derive(Copy, Eq)
+pub enum SplitEvent { Start, Move { by: f32 }, End, Cancel, Step { by: f32 } }
+
+/// The size a drag began at, while there is one.
+@derive(Copy, Eq)
+pub struct SplitState { from: Option<f32> = .None }
+
+/// Changes `size`, kept between `min` and `max`. A cancelled drag puts it back. True when it is time to save it.
+pub fn SplitState.apply(mut s: SplitState, mut size: f32, min: f32, max: f32, e: SplitEvent) -> bool {
+    match e {
+        .Start => { s.from = .Some(size) }
+        .Move { by } => { if s.from is .Some(from) { size = std.f32.max(std.f32.min(from + by, max), min) } }
+        .Cancel => {
+            if s.from is .Some(from) { size = from }
+            s.from = .None
+        }
+        .End => {
+            s.from = .None
+            return true
+        }
+        .Step { by } => {
+            size = std.f32.max(std.f32.min(size + by, max), min)
+            return true
+        }
+    }
+    false
+}
+
+/// The line between two panes, dragged to resize the one before it, or the one after it when `after`. With the
+/// keyboard, the arrows move it by 8 points. `tall` is a line between left and right panes.
+pub fn splitter<Msg>(mut v: ui.View<Msg>, t: Theme, key: str, name: str, size: f32, min: f32, max: f32, tall: bool, after: bool, s: SplitState, send: |SplitEvent| -> Msg) {
+    let sign: f32 = if after != (tall && t.rtl()) { -1.0 } else { 1.0 }
+    let line = v.style(ui.Style {
+        bg: .Some(if s.from is .Some(_) { t.c.accent } else { t.c.border_base })
+        hover_bg: .Some(t.c.accent)
+        pressed_bg: .Some(t.c.accent)
+        inherit_hover: true
+    })
+    let grab: ui.Sizing = .Fixed { pt: 5.0 }
+    let thin: ui.Sizing = .Fixed { pt: 1.0 }
+    v.row(key, ui.Box { w: if tall { grab } else { .Fill }, h: if tall { .Fill } else { grab }, align: .Center, justify: .Center }) { mut v =>
+        v.on_drag { e =>
+            match e.kind {
+                .Start => .Some(send(.Start))
+                .Move => .Some(send(.Move { by: (if tall { e.dx } else { e.dy }) * sign }))
+                .End => .Some(send(.End))
+                .Cancel => .Some(send(.Cancel))
+            }
+        }
+        v.on_key(if tall { .Left } else { .Up }, ui.Mods {}, send(.Step { by: -8.0 * sign }))
+        v.on_key(if tall { .Right } else { .Down }, ui.Mods {}, send(.Step { by: 8.0 * sign }))
+        v.describe_label(name)
+        v.describe_range(size, min, max, true)
+        v.rect("line", ui.Box { style: line, w: if tall { thin } else { .Fill }, h: if tall { .Fill } else { thin } })
+        v.decorative()
+    }
+}
+
+// ---------------------------------------------------------------- voice
+
+/// Five bars that follow a sound level from 0 to 1.
+pub fn level_meter<Msg>(mut v: ui.View<Msg>, t: Theme, key: str, level: f32) {
+    let weights: [f32; 5] = [0.45, 0.8, 1.0, 0.75, 0.5]
+    let st = v.style(ui.Style { bg: .Some(t.c.accent) })
+    let loud = std.f32.max(std.f32.min(level, 1.0), 0.0)
+    v.row(key, ui.Box { w: .Hug, h: .Fixed { pt: 16.0 }, gap: 2.0, align: .Center }) { mut v =>
+        v.decorative()
+        for i in 0..5 { v.col_ix(i, ui.Box { w: .Hug }) { mut v => v.rect("bar", ui.Box { style: st, w: .Fixed { pt: 2.0 }, h: .Fixed { pt: 4.0 + loud * 12.0 * weights[i] } }) } }
+    }
+}

@@ -5,9 +5,11 @@ pub fn main() -> u8 {
     provide { std.sys.Host, ui.WindowHost } {
         let id = std.sys.Env.arg(0) ?? "mist"
         let dark = (std.sys.Env.arg(1) ?? "dark") == "dark"
-        let page = std.sys.Env.arg(2) ?? "buttons"
+        // `rtl-popups` draws a page in Hebrew, `touch-forms` at the finger size.
+        let asked = std.sys.Env.arg(2) ?? "buttons"
+        let page = asked.replace("rtl-", "").replace("touch-", "")
         let steps = std.sys.Env.arg(3) ?? ""
-        let g = Gallery { t: cn.theme.Theme.built_in(id, dark, false, page == "touch", .En), page }
+        let g = Gallery { t: cn.theme.Theme.built_in(id, dark, false, asked.starts_with("touch-"), if asked.starts_with("rtl-") { .He } else { .En }), page }
         run(mut g, steps)
     }
 }
@@ -84,14 +86,16 @@ fn update(mut g: Gallery, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
 
 fn draw(g: Gallery, mut v: ui.View<Msg>) {
     let t = g.t
-    v.stack("window", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+    let all = v.style(ui.Style { direction: if t.rtl() { .RightToLeft } else { .LeftToRight } })
+    v.stack("window", ui.Box { style: all, w: .Fill, h: .Fill }) { mut v =>
         let page = v.style(ui.Style { bg: .Some(t.c.surface_canvas), pad: ui.Insets.all(cn.theme.SPACE_LG) })
         v.col("page", ui.Box { style: page, w: .Fill, h: .Fill, gap: cn.theme.SPACE_LG }) { mut v =>
             match g.page {
                 "icons" => icons(t, mut v)
                 "popups" => popups(g, mut v)
-                "forms" | "touch" => forms(g, mut v)
+                "forms" => forms(g, mut v)
                 "surfaces" => surfaces(g, mut v)
+                "shared" => shared(g, mut v)
                 "dialog" => {}
                 _ => buttons(t, mut v)
             }
@@ -199,6 +203,34 @@ fn surfaces(g: Gallery, mut v: ui.View<Msg>) {
             cn.theme.disclosure(mut v, t, "older", "Yesterday", false, Msg.Nothing) { mut _v => }
             cn.theme.list_row(mut v, t, "mission", "Mission", cn.theme.RowLook { selected: true, tone: .Highlight }, Msg.Nothing) { mut v => cn.theme.row_text(mut v, t, "Mission", "2 of 5 steps") }
         }
+    }
+}
+
+fn shared(g: Gallery, mut v: ui.View<Msg>) {
+    let t = g.t
+    let tabs = [
+        cn.theme.Tab { title: "codenomad", icon: .Some(.FolderOpen), activity: .Working }
+        cn.theme.Tab { title: "A project whose name is far too long for its tab", icon: .Some(.FolderOpen), activity: .Permission }
+        cn.theme.Tab { title: "Server", icon: .Some(.Server), activity: .Idle }
+        cn.theme.Tab { title: "Home", closable: false }
+    ]
+    cn.theme.tab_strip(mut v, t, "tabs", tabs, .Some(g.tab), { _ => Msg.Nothing })
+    v.row("panes", ui.Box { h: .Fixed { pt: 90.0 } }) { mut v =>
+        v.col("a", ui.Box { w: .Fixed { pt: 200.0 }, h: .Fill }) { mut v => cn.theme.label(mut v, "x", "Left pane", .Label, t.c.text_muted) }
+        cn.theme.splitter(mut v, t, "split", "Resize", 200.0, 100.0, 400.0, true, false, cn.theme.SplitState {}, { _ => Msg.Nothing })
+        v.col("b", ui.Box { h: .Fill }) { mut v => cn.theme.label(mut v, "x", "Right pane", .Label, t.c.text_muted) }
+    }
+    cn.theme.card(mut v, t, "settings", cn.theme.CardLook { gap: 0.0 }) { mut v =>
+        cn.theme.setting_row(mut v, t, "s1", "Notifications", false, { mut v => cn.theme.info_button(mut v, t, "i", "Notifications", "Tells you when a session needs an answer, even while the window is hidden.", false, { _ => Msg.Nothing }) }, { mut v => cn.theme.switch(mut v, t, "s", "Notifications", g.on, cn.theme.ChoiceLook { text: false }, Msg.Flip) })
+        cn.theme.divider(mut v, t, "d")
+        cn.theme.setting_row(mut v, t, "s2", "Effort", false, { mut _v => }, { mut v => cn.theme.select(mut v, t, "s", "Effort", "Medium", "", cn.theme.SelectLook { width: 160.0 }, g.select, { e => Msg.Select { e } }) })
+        cn.theme.divider(mut v, t, "d2")
+        cn.theme.value_row(mut v, t, "v", "OpenCode", "C:\\Users\\ada\\bin\\opencode.exe", true)
+    }
+    v.row("files", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+        cn.theme.attachment(mut v, t, "f1", "notes.md", .FileText, .None, "Remove", true, Msg.Nothing, Msg.Nothing)
+        cn.theme.attachment(mut v, t, "f2", "screenshot.png", .Image, .None, "Remove", false, Msg.Nothing, Msg.Nothing)
+        cn.theme.level_meter(mut v, t, "level", 0.8)
     }
 }
 

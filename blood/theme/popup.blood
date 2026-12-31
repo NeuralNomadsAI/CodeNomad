@@ -61,7 +61,8 @@ pub fn popup<Msg: std.Clone + std.Storable>(mut v: ui.View<Msg>, t: Theme, key: 
     let above = below < 260.0 && from.y > below
     let wide = if width > 0.0 { width } else { POPUP_MAX_W }
     let end = from.x + wide > vp.w - SPACE_SM && from.right() > vp.w * 0.5
-    let layer = v.style(ui.Style { overlay: true })
+    // Places are measured from the left, whatever the language; the content takes its direction back below.
+    let layer = v.style(ui.Style { overlay: true, direction: .LeftToRight })
     v.stack(key, ui.Box { style: layer, w: .Fixed { pt: vp.w }, h: .Fixed { pt: vp.h } }) { mut v =>
         v.key(.Escape, ui.Mods {}, close.clone())
         v.rect("outside", ui.Box { w: .Fill, h: .Fill })
@@ -77,6 +78,7 @@ pub fn popup<Msg: std.Clone + std.Storable>(mut v: ui.View<Msg>, t: Theme, key: 
             v.row("side", ui.Box { justify: if end { .End } else { .Start } }) { mut v =>
                 let st = v.style(ui.Style {
                     overlay: true
+                    direction: if t.rtl() { .RightToLeft } else { .LeftToRight }
                     bg: .Some(t.c.surface_overlay)
                     border_w: 1.0
                     border: .Some(t.c.border_base)

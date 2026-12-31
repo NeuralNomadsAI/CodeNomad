@@ -68,6 +68,18 @@ test "a menu opens under its button, and the keyboard skips what cannot be chose
     assert !a.list.open
 }
 
+test "a click chooses a line of a menu, and one on a disabled line does nothing" {
+    let a = TestApp { t: Theme.built_in("mist", true, false, false, .En) }
+    let sh = ui.FakeShell {}
+    let w = test_scene(a, mut sh)
+    click(mut w, mut a, mut sh, 13.0, 113.0)
+    // Open is 28 high from 135, then a separator of 9, then Fork, disabled.
+    click(mut w, mut a, mut sh, 60.0, 185.0)
+    assert a.list.open && a.picked is .None
+    click(mut w, mut a, mut sh, 60.0, 148.0)
+    assert !a.list.open && a.picked == .Some(0)
+}
+
 test "a menu closes on Escape and on a click outside, which presses nothing under it" {
     let a = TestApp { t: Theme.built_in("mist", true, false, false, .En) }
     let sh = ui.FakeShell {}
@@ -109,4 +121,58 @@ test "a translucent colour looks on its canvas as the web mixes it" {
     let want = ui.Color.over_srgb(t.c.surface_canvas, t.c.text_muted, 0.2)
     let got = over(t.c.surface_canvas, t.c.list_highlight)
     assert (got.r - want.r).abs() < 0.004 && (got.g - want.g).abs() < 0.004 && (got.b - want.b).abs() < 0.004
+}
+
+test "a resize follows the pointer from where it began, stays in its limits, and a cancelled one goes back" {
+    let s = SplitState {}
+    let size: f32 = 300.0
+    assert !s.apply(mut size, 200.0, 400.0, .Start)
+    let _ = s.apply(mut size, 200.0, 400.0, .Move { by: 500.0 })
+    assert size == 400.0
+    // Back inside the limits, the pointer and the line meet again.
+    let _ = s.apply(mut size, 200.0, 400.0, .Move { by: 40.0 })
+    assert size == 340.0
+    let _ = s.apply(mut size, 200.0, 400.0, .Cancel)
+    assert size == 300.0
+    // A move after the end is not a resize.
+    let _ = s.apply(mut size, 200.0, 400.0, .Move { by: 40.0 })
+    assert size == 300.0
+    assert s.apply(mut size, 200.0, 400.0, .Step { by: -8.0 })
+    assert size == 292.0
+}
+
+struct TabApp { t: Theme, at: u64 = 1, closed: Option<u64> = .None }
+
+priv fn tabs_draw(a: TabApp, mut v: ui.View<TabEvent>) {
+    let tabs = [Tab { title: "One" }, Tab { title: "Two", activity: .Working }, Tab { title: "Three", closable: false }]
+    v.col("page", ui.Box { w: .Fill, h: .Fill }) { mut v => tab_strip(mut v, a.t, "tabs", tabs, .Some(a.at), { e => e }) }
+}
+
+priv fn tabs_on(mut a: TabApp, move msg: TabEvent, move cmds: ui.Cmds<TabEvent>) -> ui.Cmds<TabEvent> {
+    match msg {
+        .Pick { at } => { a.at = at }
+        .Close { at } => { a.closed = .Some(at) }
+        .New => {}
+    }
+    cmds
+}
+
+test "closing a tab does not choose it, and the arrows move between tabs" {
+    let a = TabApp { t: Theme.built_in("mist", true, false, false, .En) }
+    let sh = ui.FakeShell {}
+    let w = ui.Scene.open<TabEvent>(256, 900.0, 100.0)
+    w.prefer(.Instant)
+    let _ = w.step_with(a, mut sh, ui.OutlineText {}, tabs_draw)
+    // The first tab is 200 wide: its X ends 5 points before.
+    for ev in [ui.Input.Move { x: 185.0, y: 20.0 }, ui.Input.Down { x: 185.0, y: 20.0 }, ui.Input.Up { x: 185.0, y: 20.0 }] {
+        w.input_with(mut a, ev, tabs_draw, tabs_on)
+        let _ = w.step_with(a, mut sh, ui.OutlineText {}, tabs_draw)
+    }
+    assert a.at == 1
+    assert a.closed == .Some(0)
+    for ev in [ui.Input.Move { x: 60.0, y: 20.0 }, ui.Input.Down { x: 60.0, y: 20.0 }, ui.Input.Up { x: 60.0, y: 20.0 }, ui.Input.Key { key: .Right }] {
+        w.input_with(mut a, ev, tabs_draw, tabs_on)
+        let _ = w.step_with(a, mut sh, ui.OutlineText {}, tabs_draw)
+    }
+    assert a.at == 1
 }

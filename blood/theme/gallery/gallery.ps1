@@ -10,7 +10,7 @@ if ($Build -or -not (Test-Path $exe)) {
     $env:BLOOD_CACHE_DIR = 'R:\cn-blood\cache\theme-gallery'
     robocopy "$PSScriptRoot\.." "$root\src\theme" *.blood /S /PURGE /XD gallery /XF *_tests.blood | Out-Null
     robocopy $PSScriptRoot "$root\src\gallery" *.blood | Out-Null
-    (Get-Content "$PSScriptRoot\..\..\workspace.blood") | Set-Content "$root\src\workspace.blood"
+    "Workspace {`n    toolchain: `"0.0.28`"`n    members: [`"*`"]`n}`n" | Set-Content "$root\src\workspace.blood"
     Push-Location "$root\src"
     & blood pkg lock | Out-Null
     & blood build --dev cn.theme.gallery.main -o $exe

@@ -49,11 +49,17 @@ Each call starts with `(mut v, t, key, ...)` unless written otherwise; `look` is
 | Nothing to show, waiting, a share used | `empty_state(title, detail, icon)`, `loading(text)`, `progress(name, ratio, ink)` |
 | A window | `dialog(title, look, close, { mut v => body }, { mut v => footer })`; `window_header(title, close) { mut v => actions }` for a panel |
 | A question before acting | `confirm(title, text, action, danger, cancel, act)` |
+| A setting, a fact | `setting_row(name, stacked, { mut v => help }, { mut v => control })`, `value_row(name, value, mono)` |
+| An explanation | `info_button(name, help, open, { anchor => ... })` and `info_popup(name, help, anchor, close)` |
+| Project tabs | `tab_strip(tabs, chosen, { e => ... })`; `activity_mark(activity)` and `t.activity(activity)` for the same state elsewhere |
+| A file joined to a message | `attachment(name, icon, picture, remove_name, removable, open, remove)` |
+| A line that resizes two panes | `splitter(name, size, min, max, tall, after, state, { e => ... })`, with a `SplitState` whose `apply` changes the size |
+| A sound level | `level_meter(level)` |
 
-What floats is drawn last in a stack that fills the window, never beside its button, or a scroll area would cut it. The state of a menu or a select is one `ListState` the caller keeps:
+In an area of the application, open popups through its frame and draw only their content here: `menu_lines` for a menu or a list. Elsewhere, what floats is drawn last in a stack that fills the window, never beside its button, or a scroll area would cut it. The state of a menu or a select is one `ListState` the caller keeps:
 
 ```
 .Menu { e } => { if s.menu.apply(e, mut cmds) is .Some(i) { ... } }
 ```
 
-`theme/gallery` draws every control: `pwsh -File theme\gallery\gallery.ps1 mist dark forms out.png -Build`. Icons come from the Rust ones: `node blood/theme/icons.generate.mjs`.
+`theme/gallery` draws every control: `pwsh -File theme\gallery\gallery.ps1 mist dark forms out.png -Build`; `rtl-forms` draws the page right to left and `touch-forms` at the finger size. Icons come from the Rust ones: `node blood/theme/icons.generate.mjs`.
