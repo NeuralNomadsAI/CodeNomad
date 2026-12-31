@@ -1,0 +1,83 @@
+/// What follows the pointer in a window: its shape and the tooltip. The window reads both from what it just drew, so a
+/// scroll area cuts neither, and controls need no message of their own.
+namespace cn.theme
+
+/// The pointer's shape over the control under it, or over the one being dragged.
+pub fn pointer<Msg>(scene: ui.Scene<Msg>) -> ui.PointerCursor {
+    let drag = scene.drag_id()
+    let id = if drag.is_none() { scene.hovered() } else { drag }
+    if id.is_none() { return .Default }
+    if scene.rect_of(id.child("resize-x")) is .Some(_) { return .ResizeEW }
+    if scene.rect_of(id.child("resize-y")) is .Some(_) { return .ResizeNS }
+    for f in scene.slab.v.fields { if f.id == id { return .Text } }
+    if scene.slab.v.decl.find(id) is .Some(i) && scene.slab.v.decl.msg[i.to_u64()] is .Some(_) { .Pointer } else { .Default }
+}
+
+/// Gives the control whose box is open a tooltip. `hint_box` draws it while the pointer is there.
+pub fn tip<Msg>(mut v: ui.View<Msg>, t: Theme, text: str) {
+    if text.is_empty() || t.touch { return }
+    let st = v.style(ui.Style { opacity: 0.0 })
+    v.text_box("tip", text, .Fixed { pt: 0.0 }, .Fixed { pt: 0.0 }, st)
+    v.decorative()
+}
+
+/// The tooltip of a window.
+@derive(Eq)
+pub struct Hint { id: ui.Id = ui.Id.none(), rect: ui.Rect = ui.Rect.zero(), text: str = "" }
+
+/// Call it after each frame. True when the window must be drawn again.
+pub fn Hint.follow<Msg>(mut h: Hint, scene: ui.Scene<Msg>) -> bool {
+    let id = scene.hovered()
+    let decl: view ui.engine.Decl = scene.slab.v.decl
+    if !id.is_none() && scene.pressed().is_none() && scene.drag_id().is_none() && scene.rect_of(id) is .Some(rect) && decl.find(id.child("tip")) is .Some(node) {
+        let from = decl.text_at[node.to_u64()].to_u64()
+        let text = str.from_utf8(decl.bytes[from..from + decl.text_len[node.to_u64()].to_u64()].to_vec()) ?? ""
+        if h.id == id && h.rect == rect && h.text == text { return false }
+        h = Hint { id, rect, text: text.clone() }
+        return true
+    }
+    if h.id.is_none() { return false }
+    h = Hint {}
+    true
+}
+
+const HINT_W: f32 = 280.0
+
+/// Draws the tooltip, under its control or over it, whole in the window. Draw it last in the window's root stack.
+pub fn hint_box<Msg>(mut v: ui.View<Msg>, t: Theme, key: str, h: Hint) {
+    if h.id.is_none() { return }
+    let vp = v.vp()
+    let above = vp.h - h.rect.bottom() < 48.0
+    let middle = h.rect.x + h.rect.w * 0.5
+    // Centred on its control, or against the side of the window it would cross.
+    let (left, justify): (f32, ui.Justify) = if middle < HINT_W * 0.5 + SPACE_XS { (SPACE_XS, .Start) } else if middle > vp.w - HINT_W * 0.5 - SPACE_XS { (vp.w - HINT_W - SPACE_XS, .End) } else { (middle - HINT_W * 0.5, .Center) }
+    let layer = v.style(ui.Style { overlay: true, blocks_input: false, direction: .LeftToRight, pad: ui.Insets {
+        left
+        right: 0.0
+        top: if above { 0.0 } else { h.rect.bottom() + SPACE_XS }
+        bottom: if above { vp.h - h.rect.y + SPACE_XS } else { 0.0 }
+    } })
+    v.col(key, ui.Box { style: layer, w: .Fixed { pt: vp.w }, h: .Fixed { pt: vp.h }, justify: if above { .End } else { .Start } }) { mut v =>
+        v.decorative()
+        v.row_ix(h.id.bits, ui.Box { w: .Fixed { pt: HINT_W }, justify }) { mut v =>
+            let st = v.style(ui.Style {
+                overlay: true
+                blocks_input: false
+                direction: if t.rtl() { .RightToLeft } else { .LeftToRight }
+                bg: .Some(t.c.surface_overlay)
+                border_w: 1.0
+                border: .Some(t.c.border_base)
+                pad: ui.Insets.xy(SPACE_SM, SPACE_XS)
+                shadow_blur: 12.0
+                shadow_dy: 4.0
+                shadow_alpha: 0.24
+                fade_enter: true
+                // The opacity climbs slowly and only its end is shown: this is the wait before the tooltip.
+                opacity_window: ui.OpacityWindow { start: 0.97, end: 1.0 }
+                transition: .Curve(motion.SETTLE.enter)
+                group_opacity: true
+            })
+            v.row("box", ui.Box { style: st, w: .Hug, max_w: HINT_W }) { mut v => label(mut v, "text", h.text, .Small, t.c.text_primary) }
+        }
+    }
+}

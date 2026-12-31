@@ -13,13 +13,15 @@ pub struct FieldLook {
     /// What it holds cannot be used as it is.
     invalid: bool = false
     disabled: bool = false
+    /// A password: its text is not drawn. Draw `secret_dots` over it, in the same stack.
+    secret: bool = false
 }
 
 /// The look of whatever the user types into, for an editor drawn elsewhere.
 pub fn Theme.field_style(t: Theme, look: FieldLook) -> ui.Style {
     ui.Style {
         font: font(look.role)
-        color: .Some(t.c.text_primary)
+        color: .Some(if look.secret { ui.Color.clear() } else { t.c.text_primary })
         caret_ink: .Some(t.c.text_primary)
         bg: .Some(if look.bare { ui.Color.clear() } else { t.c.surface_field })
         border_w: if look.bare { 0.0 } else { 1.0 }
@@ -33,7 +35,9 @@ pub fn Theme.field_style(t: Theme, look: FieldLook) -> ui.Style {
 /// One line of text. `name` is its accessible name and `hint` what it shows while empty. To act on Enter, call
 /// `v.on_key(.Enter, ui.Mods {}, msg)` right after.
 pub fn text_field<Msg>(mut v: ui.View<Msg>, t: Theme, key: str, name: str, hint: str, value: str, look: FieldLook, send: |move str| -> Msg) {
-    let style = v.style(t.field_style(look))
+    // `ui` draws the hint in the ink of the text.
+    let own = t.field_style(look)
+    let style = v.style(if value.is_empty() { ui.Style { color: .Some(t.c.text_muted), ..own } } else { own })
     let h: ui.Sizing = .Fixed { pt: t.target(look.size.height()) }
     let w: ui.Sizing = if look.width > 0.0 { .Fixed { pt: look.width } } else { .Fill }
     if look.disabled {
@@ -47,6 +51,17 @@ pub fn text_field<Msg>(mut v: ui.View<Msg>, t: Theme, key: str, name: str, hint:
     }
     v.field(key, hint, value, ui.FieldSpec { w, h, style, font: .Some(font(look.role)) }) { move s => send(move s) }
     v.describe_label(name)
+}
+
+/// The bullets of a `secret` field, which `ui` does not have: it would show the text.
+pub fn secret_dots<Msg>(mut v: ui.View<Msg>, t: Theme, key: str, value: str, look: FieldLook) {
+    let dots = ""
+    for _ in value.chars() { dots.push("\u{2022}") }
+    let pad = v.style(ui.Style { pad: ui.Insets.xy(if look.bare { 0.0 } else { SPACE_SM }, 0.0) })
+    v.row(key, ui.Box { style: pad, h: .Fixed { pt: t.target(look.size.height()) }, align: .Center }) { mut v =>
+        label(mut v, "dots", dots, look.role, t.c.text_primary)
+        v.decorative()
+    }
 }
 
 @derive(Copy)
@@ -72,7 +87,7 @@ pub fn search_field<Msg>(mut v: ui.View<Msg>, t: Theme, key: str, hint: str, val
             label(mut v, "status", status, .Small, t.c.text_muted)
             v.describe_live_polite()
         }
-        if !value.is_empty() { icon_button(mut v, t, "clear", t.tr("files.contentSearch.clear"), .XMark, IconButtonLook { kind: .Danger, side: 20.0, tip: .BelowEnd }, send("")) }
+        if !value.is_empty() { icon_button(mut v, t, "clear", t.tr("files.contentSearch.clear"), .XMark, IconButtonLook { kind: .Danger, side: 20.0 }, send("")) }
     }
 }
 
@@ -153,21 +168,26 @@ pub fn switch<Msg>(mut v: ui.View<Msg>, t: Theme, key: str, name: str, on: bool,
     v.row(key, choice_box(mut v, t, look)) { mut v =>
         choice_act(mut v, name, look, move msg)
         v.describe_switch(on)
-        let (w, h): (f32, f32) = if look.compact { (32.0, 20.0) } else { (36.0, 24.0) }
-        let full = if look.success { t.c.success } else { t.c.accent }
-        let knob = if on { if look.success { t.c.text_on_success } else { t.c.text_on_accent } } else if t.dark { t.c.text_primary } else { t.c.surface_field }
-        let track = v.style(ui.Style {
-            bg: .Some(if on { full } else { t.c.switch_off })
-            border_w: 1.0
-            border: .Some(if on { full } else { t.c.border_base })
-            radius: h * 0.5
-            pad: ui.Insets.all(2.0)
-        })
-        v.row("track", ui.Box { style: track, w: .Fixed { pt: w }, h: .Fixed { pt: h }, justify: if on { .End } else { .Start } }) { mut v =>
-            let st = v.style(ui.Style { bg: .Some(knob), radius: (h - 4.0) * 0.5, animate: true })
-            v.rect("knob", ui.Box { style: st, w: .Fixed { pt: h - 4.0 }, h: .Fixed { pt: h - 4.0 } })
-        }
+        switch_track(mut v, t, "track", on, look)
         choice_text(mut v, t, name, look)
+    }
+}
+
+/// What a switch shows, for a row that switches as a whole and says so with `describe_switch`.
+pub fn switch_track<Msg>(mut v: ui.View<Msg>, t: Theme, key: str, on: bool, look: ChoiceLook) {
+    let (w, h): (f32, f32) = if look.compact { (32.0, 20.0) } else { (36.0, 24.0) }
+    let full = if look.success { t.c.success } else { t.c.accent }
+    let knob = if on { if look.success { t.c.text_on_success } else { t.c.text_on_accent } } else if t.dark { t.c.text_primary } else { t.c.surface_field }
+    let track = v.style(ui.Style {
+        bg: .Some(if on { full } else { t.c.switch_off })
+        border_w: 1.0
+        border: .Some(if on { full } else { t.c.border_base })
+        radius: h * 0.5
+        pad: ui.Insets.all(2.0)
+    })
+    v.row(key, ui.Box { style: track, w: .Fixed { pt: w }, h: .Fixed { pt: h }, justify: if on { .End } else { .Start } }) { mut v =>
+        let st = v.style(ui.Style { bg: .Some(knob), radius: (h - 4.0) * 0.5, animate: true })
+        v.rect("knob", ui.Box { style: st, w: .Fixed { pt: h - 4.0 }, h: .Fixed { pt: h - 4.0 } })
     }
 }
 

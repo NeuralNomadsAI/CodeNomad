@@ -23,9 +23,14 @@ struct Gallery {
     query: str = ""
     on: bool = true
     tab: u64 = 0
+    strip: cn.theme.TabsState = cn.theme.TabsState {}
+    names: Vec<str> = ["codenomad", "A project whose name is far too long for its tab", "Server", "Home"]
+    size: f32 = 200.0
+    split: cn.theme.SplitState = cn.theme.SplitState {}
+    hint: cn.theme.Hint = cn.theme.Hint {}
 }
 
-enum Msg { Nothing, Menu { e: cn.theme.ListEvent }, Select { e: cn.theme.ListEvent }, Flip, Tab { i: u64 }, Query { s: str } }
+enum Msg { Nothing, Menu { e: cn.theme.ListEvent }, Select { e: cn.theme.ListEvent }, Flip, Tab { i: u64 }, Query { s: str }, Strip { e: cn.theme.TabEvent }, Split { e: cn.theme.SplitEvent } }
 
 /// Plays `steps`, then closes the window, which writes the picture: `m X Y` moves the pointer, `l X Y` clicks,
 /// `k CODE` presses a key, `w N` waits N frames. Commas separate them, and `_` stands for the space.
@@ -45,6 +50,12 @@ fn run(mut g: Gallery, steps: str) -> u8 needs { ui.WindowHost } {
         { _id, g, mut v => draw(g, mut v) }
         { mut g, move msg, mut cmds => update(mut g, move msg, mut cmds) }
     ) {
+        if r.take_slot(0) is .Some(slot) {
+            let _ = slot.sh.set_cursor(cn.theme.pointer(slot.session.scene))
+            let _ = g.hint.follow(slot.session.scene)
+            let _ = g.strip.follow(slot.session.scene, ui.key("window").child("page").child("tabs"), .Some(g.tab), g.t.rtl())
+            r.restore_slot(0, move slot)
+        }
         r.invalidate(ui.app.MAIN)
         if wait > 0 { wait = wait - 1; continue }
         let step = (if next < todo.len() { todo[next] } else { "q" }).split("_")
@@ -64,6 +75,11 @@ fn run(mut g: Gallery, steps: str) -> u8 needs { ui.WindowHost } {
                     let _ = w.post_event(ui.engine.EV_DOWN, 0, a, b)
                     let _ = w.post_event(ui.engine.EV_UP, 0, a, b)
                 }
+                // `d` presses and holds, `u` lets go: a drag is `d`, some `m`, then `u`.
+                "d" => { let _ = w.post_event(ui.engine.EV_DOWN, 0, a, b) }
+                "u" => { let _ = w.post_event(ui.engine.EV_UP, 0, a, b) }
+                // The wheel, Y points down, over the point last moved to.
+                "s" => { let _ = w.post_event(ui.engine.EV_SCROLL, 0, 0, -b) }
                 "k" => { let _ = w.post_event(ui.engine.EV_KEY, 0, x.to_i32(), 0) }
                 "q" => { let _ = w.post_event(ui.engine.EV_QUIT, 0, 0, 0) }
                 _ => {}
@@ -80,6 +96,21 @@ fn update(mut g: Gallery, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .Flip => { g.on = !g.on }
         .Tab { i } => { g.tab = i }
         .Query { s } => { g.query = move s }
+        .Split { e } => { let _ = g.split.apply(mut g.size, 100.0, 400.0, e) }
+        .Strip { e } => {
+            g.strip.apply(e, mut cmds)
+            match e {
+                .Pick { at } => { g.tab = at }
+                .New => { g.names.push("Project ${g.names.len()}") }
+                .Close { at } => { let _ = g.names.remove(at) ?? "" }
+                .Move { from, to } => {
+                    let n = g.names.remove(from) ?? ""
+                    let _ = g.names.insert(to, n) ?? ()
+                    g.tab = to
+                }
+                _ => {}
+            }
+        }
         .Nothing => {}
     }
 }
@@ -102,6 +133,7 @@ fn draw(g: Gallery, mut v: ui.View<Msg>) {
         }
         cn.theme.menu(mut v, t, "menu-open", "Actions", actions(), g.menu, { e => Msg.Menu { e } })
         cn.theme.select_list(mut v, t, "select-open", "Effort", options(g.chosen), g.select, { e => Msg.Select { e } })
+        cn.theme.hint_box(mut v, t, "hint", g.hint)
         if g.page == "dialog" {
             cn.theme.confirm(mut v, t, "confirm", "Delete session", "This deletes the session and its messages. It cannot be undone.", "Delete", true, Msg.Nothing, Msg.Nothing)
         }
@@ -133,15 +165,15 @@ fn popups(g: Gallery, mut v: ui.View<Msg>) {
     // The scroll area proves that what floats is not cut by what it sits in.
     v.scroll("area", ui.Box { h: .Fixed { pt: 60.0 } }) { mut v =>
         v.row("row", ui.Box { gap: 24.0 }) { mut v =>
-            cn.theme.menu_button(mut v, t, "menu", "Actions", .MoreHorizontal, cn.theme.IconButtonLook { tip: .BelowStart }, g.menu, { e => Msg.Menu { e } })
+            cn.theme.menu_button(mut v, t, "menu", "Actions", .MoreHorizontal, cn.theme.IconButtonLook {}, g.menu, { e => Msg.Menu { e } })
             cn.theme.select(mut v, t, "select", "Effort", names[g.chosen], "Choose", cn.theme.SelectLook { width: 220.0 }, g.select, { e => Msg.Select { e } })
             cn.theme.select(mut v, t, "inline", "Effort", names[g.chosen], "Choose", cn.theme.SelectLook { inline: true }, g.select, { e => Msg.Select { e } })
             v.spacer("fill", .Fill, .Fixed { pt: 1.0 })
-            cn.theme.menu_button(mut v, t, "end", "More actions", .MoreHorizontal, cn.theme.IconButtonLook { tip: .BelowEnd }, g.menu, { e => Msg.Menu { e } })
+            cn.theme.menu_button(mut v, t, "end", "More actions", .MoreHorizontal, cn.theme.IconButtonLook {}, g.menu, { e => Msg.Menu { e } })
         }
     }
     v.spacer("push", .Fill, .Fill)
-    cn.theme.menu_button(mut v, t, "up", "Above", .ChevronUp, cn.theme.IconButtonLook { tip: .Above }, g.menu, { e => Msg.Menu { e } })
+    cn.theme.menu_button(mut v, t, "up", "Above", .ChevronUp, cn.theme.IconButtonLook {}, g.menu, { e => Msg.Menu { e } })
 }
 
 fn forms(g: Gallery, mut v: ui.View<Msg>) {
@@ -208,16 +240,14 @@ fn surfaces(g: Gallery, mut v: ui.View<Msg>) {
 
 fn shared(g: Gallery, mut v: ui.View<Msg>) {
     let t = g.t
-    let tabs = [
-        cn.theme.Tab { title: "codenomad", icon: .Some(.FolderOpen), activity: .Working }
-        cn.theme.Tab { title: "A project whose name is far too long for its tab", icon: .Some(.FolderOpen), activity: .Permission }
-        cn.theme.Tab { title: "Server", icon: .Some(.Server), activity: .Idle }
-        cn.theme.Tab { title: "Home", closable: false }
-    ]
-    cn.theme.tab_strip(mut v, t, "tabs", tabs, .Some(g.tab), { _ => Msg.Nothing })
+    let tabs: Vec<cn.theme.Tab> = []
+    for i in 0..g.names.len() {
+        tabs.push(cn.theme.Tab { title: g.names[i].clone(), icon: .Some(if i == 2 { .Server } else { .FolderOpen }), activity: match i { 0 => .Working, 1 => .Permission, 2 => .Idle, _ => .None }, closable: i != 3 })
+    }
+    cn.theme.tab_strip(mut v, t, "tabs", tabs, .Some(g.tab), g.strip, { e => Msg.Strip { e } })
     v.row("panes", ui.Box { h: .Fixed { pt: 90.0 } }) { mut v =>
-        v.col("a", ui.Box { w: .Fixed { pt: 200.0 }, h: .Fill }) { mut v => cn.theme.label(mut v, "x", "Left pane", .Label, t.c.text_muted) }
-        cn.theme.splitter(mut v, t, "split", "Resize", 200.0, 100.0, 400.0, true, false, cn.theme.SplitState {}, { _ => Msg.Nothing })
+        v.col("a", ui.Box { w: .Fixed { pt: g.size }, h: .Fill }) { mut v => cn.theme.label(mut v, "x", "Left pane", .Label, t.c.text_muted) }
+        cn.theme.splitter(mut v, t, "split", "Resize", g.size, 100.0, 400.0, true, false, g.split, { e => Msg.Split { e } })
         v.col("b", ui.Box { h: .Fill }) { mut v => cn.theme.label(mut v, "x", "Right pane", .Label, t.c.text_muted) }
     }
     cn.theme.card(mut v, t, "settings", cn.theme.CardLook { gap: 0.0 }) { mut v =>

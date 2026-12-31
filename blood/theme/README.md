@@ -33,12 +33,13 @@ Each call starts with `(mut v, t, key, ...)` unless written otherwise; `look` is
 | A button with only an icon | `icon_button(name, .Copy, look, msg)`: `name` is also its tooltip; `on` for a toggle, `kind: .Danger` to remove |
 | The X of a window or a panel | `close_button(name, msg)` |
 | Text input | `text_field(name, hint, value, look, { move s => ... })` |
+| A password | `text_field` with `secret: true`, then `secret_dots(value, look)` in the same `v.stack` |
 | Search or filter | `search_field(hint, value, status, look, { move s => ... })`; `band: true` at the top of a list |
-| On or off, applied at once | `switch(name, on, look, msg)` |
+| On or off, applied at once | `switch(name, on, look, msg)`; `switch_track(on, look)` alone in a row that switches as a whole |
 | Any number of choices | `checkbox(name, on, look, msg)` |
 | One of a few, all visible | `segmented(name, labels, chosen, { i => ... })`, or `radio(name, on, look, msg)` with explanations |
-| One of many | `select(name, value, hint, look, state, { e => ... })` and `select_list(name, items, state, { e => ... })` |
-| Actions behind a button | `menu_button(name, .MoreHorizontal, look, state, { e => ... })` and `menu(name, items, state, { e => ... })` |
+| One of many | `select(name, value, hint, look, state, { e => ... })` and `select_list(name, items, state, { e => ... })`; `picker(name, value, hint, look, open, msg)` when the application's frame opens the list |
+| Actions behind a button | `menu_button(name, .MoreHorizontal, look, state, { e => ... })` and `menu(name, items, state, { e => ... })`; `menu_item(item, lit, msg)` for one line with its own message |
 | Any other popup | `trigger(mut v, key, box, name, open, { anchor => ... }) { mut v => }` and `popup(name, anchor, width, close) { mut v => }` |
 | A bordered box, a line | `card(look) { mut v => }`, `divider()` |
 | A section title | `section_header(title, detail, look) { mut v => trailing }` |
@@ -51,7 +52,8 @@ Each call starts with `(mut v, t, key, ...)` unless written otherwise; `look` is
 | A question before acting | `confirm(title, text, action, danger, cancel, act)` |
 | A setting, a fact | `setting_row(name, stacked, { mut v => help }, { mut v => control })`, `value_row(name, value, mono)` |
 | An explanation | `info_button(name, help, open, { anchor => ... })` and `info_popup(name, help, anchor, close)` |
-| Project tabs | `tab_strip(tabs, chosen, { e => ... })`; `activity_mark(activity)` and `t.activity(activity)` for the same state elsewhere |
+| Project tabs | `tab_strip(tabs, chosen, state, { e => ... })`: they scroll sideways and change order by dragging. Give each event to the `TabsState`'s `apply`, act on `Pick`, `Close`, `New` and `Move`, and call `follow` after each frame |
+| What a project is doing | `activity_mark(activity)` and `t.activity(activity)` |
 | A file joined to a message | `attachment(name, icon, picture, remove_name, removable, open, remove)` |
 | A line that resizes two panes | `splitter(name, size, min, max, tall, after, state, { e => ... })`, with a `SplitState` whose `apply` changes the size |
 | A sound level | `level_meter(level)` |
@@ -61,5 +63,7 @@ In an area of the application, open popups through its frame and draw only their
 ```
 .Menu { e } => { if s.menu.apply(e, mut cmds) is .Some(i) { ... } }
 ```
+
+Icon buttons show their name as a tooltip; `tip(mut v, t, text)`, called inside any other control, gives it one. The window draws it with `hint_box` and asks `pointer(scene)` for the pointer's shape: the application's frame does both.
 
 `theme/gallery` draws every control: `pwsh -File theme\gallery\gallery.ps1 mist dark forms out.png -Build`; `rtl-forms` draws the page right to left and `touch-forms` at the finger size. Icons come from the Rust ones: `node blood/theme/icons.generate.mjs`.

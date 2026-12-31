@@ -1,50 +1,5 @@
-/// What floats over the page: tooltips, popups, menus and selects.
+/// What floats over the page: popups, menus and selects.
 namespace cn.theme
-
-/// Where a tooltip floats around its control. A scroll area cuts what leaves it: near its edges, choose `Start` or `End`,
-/// which line up with that side of the control.
-@derive(Copy, Eq, Show)
-pub enum Tip { None, Below, BelowStart, BelowEnd, Above, AboveStart, AboveEnd }
-
-/// The tooltip of the control whose box is open, `side` points high. It follows the pointer without a new draw.
-pub fn tip<Msg>(mut v: ui.View<Msg>, t: Theme, place: Tip, text: str, side: f32) {
-    if place == .None || text.is_empty() || t.touch { return }
-    let above = place == .Above || place == .AboveStart || place == .AboveEnd
-    let justify: ui.Justify = match place {
-        .BelowEnd | .AboveEnd => .End
-        .BelowStart | .AboveStart => .Start
-        _ => .Center
-    }
-    let shift = v.style(ui.Style { pad: ui.Insets { left: 0.0, right: 0.0, top: if above { 0.0 } else { side + SPACE_XS }, bottom: if above { side + SPACE_XS } else { 0.0 } } })
-    v.col("tip", ui.Box { style: shift, w: .Fill, h: .Fill, justify: if above { .End } else { .Start } }) { mut v =>
-        v.decorative()
-        // The tooltip is wider than its control: a row of the largest width leaves it room.
-        v.row("side", ui.Box { justify }) { mut v => v.row("at", ui.Box { w: .Fixed { pt: 280.0 }, justify }) { mut v =>
-            let st = v.style(ui.Style {
-                overlay: true
-                blocks_input: false
-                bg: .Some(t.c.surface_overlay)
-                border_w: 1.0
-                border: .Some(t.c.border_base)
-                pad: ui.Insets.xy(SPACE_SM, SPACE_XS)
-                shadow_blur: 12.0
-                shadow_dy: 4.0
-                shadow_alpha: 0.24
-                opacity: 0.0
-                hover_opacity: .Some(1.0)
-                inherit_hover: true
-                // The opacity climbs slowly and only its end is shown: this is the wait before the tooltip.
-                opacity_window: ui.OpacityWindow { start: 0.97, end: 1.0 }
-                transition: .Curve(motion.SETTLE.enter)
-                group_opacity: true
-            })
-            v.row("box", ui.Box { style: st, w: .Hug, max_w: 280.0 }) { mut v =>
-                let ink = v.style(ui.Style { font: font(.Small), color: .Some(t.c.text_primary) })
-                v.text("text", text, ink)
-            }
-        } }
-    }
-}
 
 /// The control that opened something, and its place in the window.
 @derive(Copy, Eq)
@@ -117,6 +72,7 @@ pub fn trigger<Msg: std.Storable>(mut v: ui.View<Msg>, key: str, box: ui.Box, na
         }
     }
 }
+
 // ---------------------------------------------------------------- lists that open: menus and selects
 
 /// What a menu or a select asks for. Hand it to `ListState.apply`.
@@ -209,13 +165,14 @@ pub fn menu_lines<Msg: std.Storable>(mut v: ui.View<Msg>, t: Theme, items: [Menu
                     let pad = v.style(ui.Style { pad: ui.Insets.xy(SPACE_SM, SPACE_XS) })
                     v.col_ix(i, ui.Box { style: pad }) { mut v => label(mut v, "title", m.label, .Section, t.c.text_muted) }
                 }
-                .Action | .Danger => menu_line(mut v, t, i, m, current == .Some(i), send(.Pick { at: i }))
+                .Action | .Danger => v.col_ix(i, ui.Box {}) { mut v => menu_item(mut v, t, "item", m, current == .Some(i), send(.Pick { at: i })) }
             }
         }
     }
 }
 
-priv fn menu_line<Msg>(mut v: ui.View<Msg>, t: Theme, i: u64, m: MenuItem, lit: bool, move pick: Msg) {
+/// One line of a menu, alone: for a menu whose lines each have their own message. `lit` is where the keyboard is.
+pub fn menu_item<Msg>(mut v: ui.View<Msg>, t: Theme, key: str, m: MenuItem, lit: bool, move pick: Msg) {
     let ink = if m.kind == .Danger { t.c.error } else { t.c.text_primary }
     let rest = if lit { t.c.menu_item_hover } else if m.checked { t.c.menu_item_selected } else { ui.Color.clear() }
     let st = v.style(ui.Style {
@@ -224,7 +181,7 @@ priv fn menu_line<Msg>(mut v: ui.View<Msg>, t: Theme, i: u64, m: MenuItem, lit: 
         pad: ui.Insets.xy(SPACE_SM, SPACE_XS)
         opacity: if m.disabled { DISABLED_OPACITY } else { 1.0 }
     })
-    v.row_ix(i, ui.Box { style: st, min_h: t.target(CONTROL_H), gap: SPACE_SM, align: .Center }) { mut v =>
+    v.row(key, ui.Box { style: st, min_h: t.target(CONTROL_H), gap: SPACE_SM, align: .Center }) { mut v =>
         pressable(mut v, m.label, ui.SELECTABLE | (if m.checked || lit { ui.SELECTED } else { 0 }) | (if m.disabled { ui.DISABLED } else { 0 }), move pick)
         if m.icon is .Some(g) { icon(mut v, "icon", g, ICON, if m.kind == .Danger { ink } else { t.c.text_secondary }) }
         v.col("text", ui.Box { w: .Fill }) { mut v =>
@@ -260,10 +217,8 @@ pub struct SelectLook {
     disabled: bool = false
 }
 
-/// A field that opens a list to choose from, drawn by `select_list`. `name` is its accessible name, `value` the
-/// choice it shows, and `hint` what it shows without one.
-pub fn select<Msg: std.Storable>(mut v: ui.View<Msg>, t: Theme, key: str, name: str, value: str, hint: str, look: SelectLook, s: ListState, send: |ListEvent| -> Msg) {
-    let st = v.style(ui.Style {
+priv fn select_box<Msg>(mut v: ui.View<Msg>, t: Theme, look: SelectLook) -> ui.Box {
+    let style = v.style(ui.Style {
         bg: .Some(if look.inline { ui.Color.clear() } else { t.c.surface_control })
         hover_bg: if look.disabled { .None } else { .Some(if look.inline { t.c.surface_interactive_hover } else { t.c.surface_hover }) }
         border_w: if look.inline { 0.0 } else { 1.0 }
@@ -272,18 +227,29 @@ pub fn select<Msg: std.Storable>(mut v: ui.View<Msg>, t: Theme, key: str, name: 
         opacity: if look.disabled { DISABLED_OPACITY } else { 1.0 }
     })
     let w: ui.Sizing = if look.width > 0.0 { .Fixed { pt: look.width } } else if look.inline { .Hug } else { .Fill }
-    let box = ui.Box { style: st, w, h: .Fixed { pt: t.target(CONTROL_H) } }
+    ui.Box { style, w, h: .Fixed { pt: t.target(CONTROL_H) } }
+}
+
+/// A field that opens a list to choose from, drawn by `select_list`. `name` is its accessible name, `value` the
+/// choice it shows, and `hint` what it shows without one.
+pub fn select<Msg: std.Storable>(mut v: ui.View<Msg>, t: Theme, key: str, name: str, value: str, hint: str, look: SelectLook, s: ListState, send: |ListEvent| -> Msg) {
     if look.disabled {
-        v.stack(key, box) { mut v =>
-            v.describe_label(name)
-            v.describe(ui.DISABLED, value)
-            select_face(mut v, t, value, hint, look, false)
-        }
+        picker(mut v, t, key, name, value, hint, look, false, send(.Close))
         return
     }
-    trigger(mut v, key, box, name, s.open, { from => send(.Toggle { from }) }) { mut v =>
+    trigger(mut v, key, select_box(mut v, t, look), name, s.open, { from => send(.Toggle { from }) }) { mut v =>
         v.describe(if s.open { ui.EXPANDED } else { 0 }, value)
         select_face(mut v, t, value, hint, look, s.open)
+    }
+}
+
+/// The same field when something else places and draws its list, such as the application's own popups.
+pub fn picker<Msg>(mut v: ui.View<Msg>, t: Theme, key: str, name: str, value: str, hint: str, look: SelectLook, open: bool, move msg: Msg) {
+    v.stack(key, select_box(mut v, t, look)) { mut v =>
+        if look.disabled { let _ = move msg } else { v.on_click(move msg) }
+        v.describe_label(name)
+        v.describe((if open { ui.EXPANDED } else { 0 }) | (if look.disabled { ui.DISABLED } else { 0 }), value)
+        select_face(mut v, t, value, hint, look, open)
     }
 }
 
@@ -296,6 +262,7 @@ priv fn select_face<Msg>(mut v: ui.View<Msg>, t: Theme, value: str, hint: str, l
         icon(mut v, "chevron", .ChevronDown, 12.0, t.c.text_muted, IconLook { turn: if open { 180.0 } else { 0.0 } })
     }
 }
+
 /// The open list of a `select`, as wide as it, or nothing. Draw it last in the window's root stack.
 pub fn select_list<Msg: std.Clone + std.Storable>(mut v: ui.View<Msg>, t: Theme, key: str, name: str, items: [MenuItem], s: ListState, send: |ListEvent| -> Msg) {
     if !s.open { return }

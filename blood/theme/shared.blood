@@ -1,4 +1,4 @@
-/// Pieces several screens share: setting rows, help, project tabs, attachments, resize handles and the sound level.
+/// Pieces several screens share: setting rows, help, activity marks, attachments, resize handles and the sound level.
 namespace cn.theme
 
 // ---------------------------------------------------------------- settings
@@ -55,7 +55,7 @@ pub fn info_popup<Msg: std.Clone + std.Storable>(mut v: ui.View<Msg>, t: Theme, 
     }
 }
 
-// ---------------------------------------------------------------- project tabs
+// ---------------------------------------------------------------- activity
 
 /// What a project is doing, shown on its tab.
 @derive(Copy, Eq, Show)
@@ -83,51 +83,6 @@ pub fn activity_mark<Msg>(mut v: ui.View<Msg>, t: Theme, key: str, a: Activity) 
         .Compacting => icon(mut v, key, .Activity, ICON, t.c.compacting)
         .Permission => icon(mut v, key, .ShieldAlert, ICON, t.c.error)
     }
-}
-
-pub struct Tab {
-    title: str
-    /// What kind of project: a folder, a server, a temporary one.
-    icon: Option<Icon> = .None
-    activity: Activity = .None
-    closable: bool = true
-}
-
-@derive(Copy, Eq)
-pub enum TabEvent { Pick { at: u64 }, Close { at: u64 }, New }
-
-/// The projects' tabs, sharing the width they are given, then the button for a new one. The left and right arrows move
-/// from tab to tab.
-pub fn tab_strip<Msg>(mut v: ui.View<Msg>, t: Theme, key: str, tabs: [Tab], chosen: Option<u64>, send: |TabEvent| -> Msg) {
-    let bar = v.style(ui.Style { bg: .Some(t.c.surface_secondary) })
-    let h = std.f32.max(39.0, t.target(39.0))
-    v.row(key, ui.Box { style: bar, h: .Fixed { pt: h }, align: .Center }) { mut v =>
-        for i in 0..tabs.len() { tab(mut v, t, i, tabs[i], tabs.len(), chosen == .Some(i), h, send) }
-        icon_button(mut v, t, "new", t.tr("instanceTabs.new.ariaLabel"), .Plus, IconButtonLook { side: t.target(TOUCH_COMPACT) }, send(.New))
-    }
-}
-
-priv fn tab<Msg>(mut v: ui.View<Msg>, t: Theme, i: u64, one: Tab, count: u64, on: bool, h: f32, send: |TabEvent| -> Msg) {
-    let ink = if on { t.c.tab_active_text } else { t.c.tab_inactive_text }
-    let st = v.style(ui.Style {
-        bg: .Some(if on { t.c.surface_canvas } else { t.c.surface_secondary })
-        hover_bg: if on { .None } else { .Some(t.c.tab_inactive_hover) }
-        pad: ui.Insets { left: SPACE_MD, right: SPACE_XS, top: 0.0, bottom: 0.0 }
-    })
-    v.row_ix(i, ui.Box { style: st, h: .Fixed { pt: h }, max_w: if on { 300.0 } else { 200.0 }, gap: SPACE_SM, align: .Center }) { mut v =>
-        v.on_click(send(.Pick { at: i }))
-        v.describe_label(one.title)
-        v.describe(ui.SELECTABLE | (if on { ui.SELECTED } else { 0 }), t.activity(one.activity))
-        if i > 0 { v.on_key(if t.rtl() { .Right } else { .Left }, ui.Mods {}, send(.Pick { at: i - 1 })) }
-        if i + 1 < count { v.on_key(if t.rtl() { .Left } else { .Right }, ui.Mods {}, send(.Pick { at: i + 1 })) }
-        if one.icon is .Some(g) { icon(mut v, "icon", g, 16.0, ink) }
-        cut_label(mut v, "title", one.title, .Label, ink)
-        v.decorative()
-        activity_mark(mut v, t, "activity", one.activity)
-        if one.closable { icon_button(mut v, t, "x", t.tr("instanceTab.actions.close.ariaLabel"), .XMark, IconButtonLook { kind: .Danger, side: t.target(20.0), glyph: 12.0 }, send(.Close { at: i })) }
-    }
-    let line = v.style(ui.Style { bg: .Some(t.c.tab_border) })
-    v.col_ix(count + i, ui.Box { w: .Hug }) { mut v => v.rect("line", ui.Box { style: line, w: .Fixed { pt: 1.0 }, h: .Fixed { pt: h } }) }
 }
 
 // ---------------------------------------------------------------- attachments
@@ -204,7 +159,8 @@ pub fn splitter<Msg>(mut v: ui.View<Msg>, t: Theme, key: str, name: str, size: f
         v.on_key(if tall { .Right } else { .Down }, ui.Mods {}, send(.Step { by: 8.0 * sign }))
         v.describe_label(name)
         v.describe_range(size, min, max, true)
-        v.rect("line", ui.Box { style: line, w: if tall { thin } else { .Fill }, h: if tall { .Fill } else { thin } })
+        // The name of the line gives the pointer its shape: see `pointer`.
+        v.rect(if tall { "resize-x" } else { "resize-y" }, ui.Box { style: line, w: if tall { thin } else { .Fill }, h: if tall { .Fill } else { thin } })
         v.decorative()
     }
 }

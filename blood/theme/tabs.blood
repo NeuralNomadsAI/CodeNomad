@@ -1,0 +1,259 @@
+/// The projects' tabs. They scroll sideways when they do not fit, and change order by dragging.
+namespace cn.theme
+
+pub struct Tab {
+    title: str
+    /// What kind of project: a folder, a server, a temporary one.
+    icon: Option<Icon> = .None
+    activity: Activity = .None
+    closable: bool = true
+}
+
+@derive(Copy, Eq)
+pub enum TabEvent {
+    Pick { at: u64 }
+    Close { at: u64 }
+    New
+    /// The tab `from` goes to the place `to`.
+    Move { from: u64, to: u64 }
+    // These only concern `TabsState.apply`.
+    Scroll { to: f32 }
+    Hold { at: u64 }
+    Drag { by: f32, x: f32 }
+    Release
+}
+
+@derive(Copy, Eq)
+struct TabHold {
+    at: u64
+    /// How far the pointer went, and where it is in the window.
+    by: f32 = 0.0
+    x: f32 = 0.0
+    /// The scroll when the drag began.
+    from: f32 = 0.0
+    moved: bool = false
+}
+
+/// The scroll and the drag of a tab strip. Give every event to `apply`, and call `follow` after each frame.
+@derive(Copy, Eq)
+pub struct TabsState {
+    shift: f32 = 0.0
+    held: Option<TabHold> = .None
+    strip: ui.Id = ui.Id.none()
+    /// The visible part, in the window.
+    view: ui.Rect = ui.Rect.zero()
+    /// The chosen tab last brought into view, and its width then.
+    seen: Option<u64> = .None
+    seen_w: f32 = 0.0
+    clock: u64 = 0
+}
+
+const DRAG_START: f32 = 6.0
+const EDGE: f32 = 28.0
+/// Points per second when a tab is held at an edge.
+const EDGE_SPEED: f32 = 640.0
+
+fn TabsState.id(s: TabsState, at: u64) -> ui.Id { s.strip.child("view").child("reel").child("all").index(at).child("tab") }
+
+/// Applies what concerns the strip itself. `Pick`, `Close`, `New` and `Move` are the caller's to carry out as well.
+pub fn TabsState.apply<Msg>(mut s: TabsState, e: TabEvent, mut cmds: ui.Cmds<Msg>) {
+    match e {
+        .Pick { at } => {
+            s.held = .None
+            cmds.focus(s.id(at))
+        }
+        .Move { to, .. } => {
+            s.held = .None
+            s.seen = .None
+            cmds.focus(s.id(to))
+        }
+        .Scroll { to } => { s.shift = to }
+        .Hold { at } => { s.held = .Some(TabHold { at, from: s.shift }) }
+        .Drag { by, x } => { if s.held is .Some(h) { s.held = .Some(TabHold { by, x, moved: h.moved || by.abs() >= DRAG_START, ..h }) } }
+        .Release => { s.held = .None }
+        .Close { .. } | .New => { s.held = .None }
+    }
+}
+
+/// Keeps the scroll within the tabs, brings a newly chosen tab into view, and scrolls under a tab held at an edge.
+/// `strip` is the strip's id. True when the window must be drawn again.
+pub fn TabsState.follow<Msg>(mut s: TabsState, scene: ui.Scene<Msg>, strip: ui.Id, chosen: Option<u64>, rtl: bool) -> bool {
+    s.strip = strip
+    let .Some(view) = scene.rect_of(strip.child("view")) else { return false }
+    let .Some(all) = scene.rect_of(strip.child("view").child("reel").child("all")) else { return false }
+    let was = s
+    s.view = view
+    let most = std.f32.max(all.w - view.w, 0.0)
+    s.shift = std.f32.max(std.f32.min(s.shift, most), 0.0)
+    if s.held is .Some(h) {
+        if !h.moved { return s != was }
+        let side: f32 = if h.x < view.x + EDGE { -1.0 } else if h.x > view.right() - EDGE { 1.0 } else { 0.0 }
+        let now = scene.now_ns
+        let past = std.f32.min((now - std.num.min<u64>(s.clock, now)).to_f32() / 1_000_000_000.0, 0.05)
+        s.clock = now
+        if side != 0.0 { s.shift = std.f32.max(std.f32.min(s.shift + side * (if rtl { -1.0 } else { 1.0 }) * EDGE_SPEED * past, most), 0.0) }
+        return s.shift != was.shift || s.view != was.view
+    }
+    if chosen is .Some(at) && scene.rect_of(s.id(at)) is .Some(r) && (chosen != s.seen || r.w != s.seen_w) {
+        s.seen = chosen
+        s.seen_w = r.w
+        let x = if rtl { all.right() - r.right() } else { r.x - all.x }
+        if x + r.w > s.shift + view.w { s.shift = x + r.w - view.w }
+        if x < s.shift { s.shift = x }
+    }
+    s != was
+}
+
+/// Where each tab starts, and where a held one would land.
+fn tab_places(widths: [f32], held: Option<TabHold>, shift: f32) -> (Vec<f32>, u64) {
+    let out: Vec<f32> = []
+    let x: f32 = 0.0
+    for w in widths {
+        out.push(x)
+        x += w
+    }
+    let .Some(h) = held else { return (move out, 0) }
+    if !h.moved || h.at >= widths.len() { return (move out, h.at) }
+    let left = std.f32.max(std.f32.min(out[h.at] + h.by + shift - h.from, x - widths[h.at]), 0.0)
+    // It takes the place of a neighbour once it covers more than half of it.
+    let to: u64 = 0
+    x = 0.0
+    for i in 0..widths.len() {
+        if i == h.at { continue }
+        if left > x + widths[i] * 0.5 { to += 1 }
+        x += widths[i]
+    }
+    x = 0.0
+    let place: u64 = 0
+    for i in 0..widths.len() {
+        if i == h.at { continue }
+        if place == to { x += widths[h.at] }
+        out[i] = x
+        x += widths[i]
+        place += 1
+    }
+    out[h.at] = left
+    (move out, to)
+}
+
+/// A tab is as wide as what it shows, up to 200 points, or 300 for the chosen one.
+priv fn tab_width<Msg>(mut v: ui.View<Msg>, t: Theme, one: Tab, on: bool) -> f32 {
+    let w = SPACE_MD + v.measure_text(one.title, font(.Label)) + 1.0 + SPACE_SM + t.target(20.0) + SPACE_XS + 1.0
+    if one.icon is .Some(_) { w += 16.0 + SPACE_SM }
+    match one.activity {
+        .None => {}
+        .Idle | .Unavailable => { w += 8.0 + SPACE_SM }
+        _ => { w += ICON + SPACE_SM }
+    }
+    std.f32.min(w, if on { 300.0 } else { 200.0 }).ceil()
+}
+
+/// The projects' tabs, then the button for a new one. The wheel scrolls them, the arrows go from tab to tab, and
+/// Alt+Shift with an arrow moves the tab itself. A middle click closes it. By touch, a drag scrolls tabs that do not fit.
+pub fn tab_strip<Msg: std.Clone + std.Storable>(mut v: ui.View<Msg>, t: Theme, key: str, tabs: [Tab], chosen: Option<u64>, s: TabsState, send: |TabEvent| -> Msg) {
+    let bar = v.style(ui.Style { bg: .Some(t.c.surface_secondary) })
+    let h = std.f32.max(39.0, t.target(39.0))
+    let widths: Vec<f32> = []
+    let total: f32 = 0.0
+    for i in 0..tabs.len() {
+        widths.push(tab_width(mut v, t, tabs[i], chosen == .Some(i)))
+        total += widths[i]
+    }
+    let most = if s.view.w > 0.0 { std.f32.max(total - s.view.w, 0.0) } else { 0.0 }
+    let shift = std.f32.max(std.f32.min(s.shift, most), 0.0)
+    let (places, to) = tab_places(widths, s.held, shift)
+    let moving = s.held is .Some(hold) && hold.moved
+    if moving { v.key(.Escape, ui.Mods {}, send(.Release)) }
+    v.row(key, ui.Box { style: bar, h: .Fixed { pt: h }, align: .Center }) { mut v =>
+        if !tabs.is_empty() {
+            let clip = v.style(ui.Style { clip_children: true })
+            v.stack("view", ui.Box { style: clip, h: .Fixed { pt: h }, max_w: total }) { mut v =>
+                // `ui` only scrolls down: here the tabs stick out of the start of a box that ends where they do.
+                v.row("reel", ui.Box { w: .Fixed { pt: total - shift }, h: .Fill, justify: .End }) { mut v =>
+                    v.stack("all", ui.Box { w: .Fixed { pt: total }, h: .Fill }) { mut v =>
+                        for i in 0..tabs.len() { if s.held is .Some(hold) && hold.at == i { continue } else { tab(mut v, t, i, tabs, chosen == .Some(i), places[i], widths[i], h, s, to, most, send) } }
+                        // The held tab goes over the others.
+                        if s.held is .Some(hold) && hold.at < tabs.len() { tab(mut v, t, hold.at, tabs, chosen == .Some(hold.at), places[hold.at], widths[hold.at], h, s, to, most, send) }
+                    }
+                }
+                if most > 0.0 {
+                    let thumb = v.style(ui.Style { bg: .Some(glass(t.c.surface_secondary, t.c.border_strong, 0.9)) })
+                    let at = v.style(ui.Style { pad: ui.Insets { left: shift * s.view.w / total, top: 0.0, right: 0.0, bottom: 0.0 } })
+                    v.col("bar", ui.Box { style: at }) { mut v =>
+                        v.decorative()
+                        v.rect("thumb", ui.Box { style: thumb, w: .Fixed { pt: s.view.w * s.view.w / total }, h: .Fixed { pt: 2.0 } })
+                    }
+                }
+            }
+            if most > 0.0 {
+                let back = t.rtl()
+                v.on_input_masked(ui.InputMask.of(.Wheel)) { move e =>
+                    match e.kind {
+                        .Wheel { dx, dy, .. } => {
+                            let by = if dx.abs() > dy.abs() { if back { -dx } else { dx } } else { dy }
+                            .Send(send(.Scroll { to: std.f32.max(std.f32.min(shift + by, most), 0.0) }))
+                        }
+                        _ => .Pass
+                    }
+                }
+            }
+        }
+        icon_button(mut v, t, "new", t.tr("instanceTabs.new.ariaLabel"), .Plus, IconButtonLook { side: t.target(TOUCH_COMPACT) }, send(.New))
+    }
+}
+
+priv fn tab<Msg: std.Clone + std.Storable>(mut v: ui.View<Msg>, t: Theme, i: u64, tabs: [Tab], on: bool, x: f32, w: f32, h: f32, s: TabsState, to: u64, most: f32, send: |TabEvent| -> Msg) {
+    let one: view Tab = tabs[i]
+    let sign: f32 = if t.rtl() { -1.0 } else { 1.0 }
+    let ink = if on { t.c.tab_active_text } else { t.c.tab_inactive_text }
+    let at = v.style(ui.Style { pad: ui.Insets { left: x, top: 0.0, right: 0.0, bottom: 0.0 } })
+    let line = v.style(ui.Style { bg: .Some(t.c.tab_border) })
+    let st = v.style(ui.Style {
+        bg: .Some(if on { t.c.surface_canvas } else { t.c.surface_secondary })
+        hover_bg: if on { .None } else { .Some(t.c.tab_inactive_hover) }
+        pad: ui.Insets { left: SPACE_MD, right: SPACE_XS, top: 0.0, bottom: 0.0 }
+    })
+    v.row_ix(i, ui.Box { style: at, h: .Fill }) { mut v =>
+        v.row("tab", ui.Box { style: st, w: .Fixed { pt: w - 1.0 }, h: .Fixed { pt: h }, gap: SPACE_SM, align: .Center }) { mut v =>
+            v.on_click(send(.Pick { at: i }))
+            v.on_drag { e =>
+                match e.kind {
+                    .Start => .Some(send(.Hold { at: i }))
+                    .Move if t.touch && most > 0.0 => if s.held is .Some(hold) { .Some(send(.Scroll { to: std.f32.max(std.f32.min(hold.from - e.dx * sign, most), 0.0) })) } else { .None }
+                    .Move => .Some(send(.Drag { by: e.dx * sign, x: e.x }))
+                    .End => {
+                        let .Some(hold) = s.held else { return .None }
+                        if hold.moved { .Some(send(if to == i { .Release } else { .Move { from: i, to } })) } else { .Some(send(if e.dx.abs() < DRAG_START { .Pick { at: i } } else { .Release })) }
+                    }
+                    .Cancel => .Some(send(.Release))
+                }
+            }
+            v.describe_label(one.title)
+            v.describe(ui.SELECTABLE | (if on { ui.SELECTED } else { 0 }), t.activity(one.activity))
+            let (before, after): (ui.KeyIn, ui.KeyIn) = if t.rtl() { (.Right, .Left) } else { (.Left, .Right) }
+            let carry = ui.Mods { opt: true, shift: true }
+            if i > 0 {
+                v.on_key(before, ui.Mods {}, send(.Pick { at: i - 1 }))
+                v.on_key(before, carry, send(.Move { from: i, to: i - 1 }))
+            }
+            if i + 1 < tabs.len() {
+                v.on_key(after, ui.Mods {}, send(.Pick { at: i + 1 }))
+                v.on_key(after, carry, send(.Move { from: i, to: i + 1 }))
+            }
+            if one.icon is .Some(g) { icon(mut v, "icon", g, 16.0, ink) }
+            cut_label(mut v, "title", one.title, .Label, ink)
+            v.decorative()
+            activity_mark(mut v, t, "activity", one.activity)
+            if one.closable { icon_button(mut v, t, "x", t.tr("instanceTab.actions.close.ariaLabel"), .XMark, IconButtonLook { kind: .Danger, side: t.target(20.0), glyph: 12.0 }, send(.Close { at: i })) } else { v.spacer("x", .Fixed { pt: t.target(20.0) }, .Fixed { pt: 1.0 }) }
+        }
+        if one.closable {
+            v.on_input_masked(ui.InputMask.of(.Down)) { move e =>
+                match e.kind {
+                    .Down { button: .Middle, .. } => .Send(send(.Close { at: i }))
+                    _ => .Pass
+                }
+            }
+        }
+        v.rect("line", ui.Box { style: line, w: .Fixed { pt: 1.0 }, h: .Fixed { pt: h } })
+    }
+}

@@ -120,6 +120,10 @@ pub enum IconKind {
     Danger
 }
 
+/// Whether an icon button shows its name as a tooltip.
+@derive(Copy, Eq, Show)
+pub enum Tip { None, Name }
+
 @derive(Copy)
 pub struct IconButtonLook {
     kind: IconKind = .Action
@@ -136,7 +140,7 @@ pub struct IconButtonLook {
     turn: f32 = 0.0
     /// Flips the arrow in a right-to-left language.
     mirror: bool = false
-    tip: Tip = .Below
+    tip: Tip = .Name
 }
 
 /// A button that only shows an icon. `name` is its accessible name and its tooltip.
@@ -176,9 +180,9 @@ fn icon_face<Msg>(mut v: ui.View<Msg>, t: Theme, name: str, glyph: Icon, look: I
     v.row("plate", ui.Box { style: st, w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
         icon(mut v, "icon", glyph, look.glyph, ink, IconLook { hover: if look.disabled { .None } else { .Some(hover_ink) }, turn: look.turn, mirror: look.mirror && t.rtl() })
     }
-    if look.open != .Some(true) { tip(mut v, t, look.tip, name, look.side) }
+    if look.tip == .Name && look.open != .Some(true) { tip(mut v, t, name) }
 }
 /// The X that closes a window, clears a field or dismisses an item. `label` says which.
 pub fn close_button<Msg>(mut v: ui.View<Msg>, t: Theme, key: str, label: str, move msg: Msg) {
-    icon_button(mut v, t, key, label, .XMark, IconButtonLook { kind: .Danger, side: t.target(CONTROL_SMALL_H), tip: .BelowEnd }, move msg)
+    icon_button(mut v, t, key, label, .XMark, IconButtonLook { kind: .Danger, side: t.target(CONTROL_SMALL_H) }, move msg)
 }

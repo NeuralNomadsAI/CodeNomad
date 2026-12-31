@@ -79,6 +79,9 @@ pub const DISABLED_OPACITY: f32 = 0.5
 /// `pointer`, or the finger size on a touch layout.
 pub fn Theme.target(t: Theme, pointer: f32) -> f32 { if t.touch { TOUCH_TARGET } else { pointer } }
 
+/// `size`, or the finger size on a touch layout, for a button.
+pub fn Theme.sized(t: Theme, size: Size) -> Size { if t.touch { .Touch } else { size } }
+
 // ---------------------------------------------------------------- fonts
 
 @derive(Copy, Eq)
@@ -103,6 +106,8 @@ pub enum Role {
     Section
     /// 16, semibold.
     Heading
+    /// 28, semibold: the name on the start screen.
+    Title
     /// 13, fixed width.
     Mono
     /// 12, fixed width.
@@ -122,8 +127,9 @@ pub fn font(r: Role) -> ui.Font {
         .SmallMedium => (11.0, ui.FACE_MEDIUM)
         .Section => (11.0, ui.FACE_SEMIBOLD)
         .Heading => (16.0, ui.FACE_SEMIBOLD)
+        .Title => (28.0, ui.FACE_SEMIBOLD)
         .Mono => (13.0, ui.FACE_MONO)
         .MonoSmall => (12.0, ui.FACE_MONO)
     }
-    ui.Font { size_pt: size, face, explicit_face: true, line_height: size * (if r == .Heading { 1.25 } else { 1.5 }) }
+    ui.Font { size_pt: size, face, explicit_face: true, line_height: size * (if r == .Heading || r == .Title { 1.25 } else { 1.5 }) }
 }

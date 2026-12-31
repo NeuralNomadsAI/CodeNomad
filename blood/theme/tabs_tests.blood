@@ -1,0 +1,144 @@
+namespace cn.theme
+
+struct TabApp { t: Theme, names: Vec<str>, at: u64 = 0, s: TabsState = TabsState {}, closed: Option<u64> = .None }
+
+priv fn tabs_draw(a: TabApp, mut v: ui.View<TabEvent>) {
+    let tabs: Vec<Tab> = []
+    for n in a.names { tabs.push(Tab { title: n.clone() }) }
+    let st = v.style(ui.Style { direction: if a.t.rtl() { .RightToLeft } else { .LeftToRight } })
+    v.col("page", ui.Box { style: st, w: .Fill, h: .Fill }) { mut v =>
+        tab_strip(mut v, a.t, "tabs", tabs, .Some(a.at), a.s, { e => e })
+        splitter(mut v, a.t, "split", "Resize", 20.0, 10.0, 40.0, false, false, SplitState {}, { _ => TabEvent.New })
+        text_field(mut v, a.t, "name", "Name", "", "", FieldLook {}, { move _s => TabEvent.New })
+    }
+}
+
+priv fn tabs_on(mut a: TabApp, move msg: TabEvent, move cmds: ui.Cmds<TabEvent>) -> ui.Cmds<TabEvent> {
+    a.s.apply(msg, mut cmds)
+    match msg {
+        .Pick { at } => { a.at = at }
+        .Close { at } => { a.closed = .Some(at) }
+        .Move { from, to } => {
+            let n = a.names.remove(from) ?? ""
+            let _ = a.names.insert(to, n) ?? ()
+            a.at = to
+        }
+        _ => {}
+    }
+    cmds
+}
+
+priv fn play(mut w: ui.Scene<TabEvent>, mut a: TabApp, mut sh: ui.FakeShell, evs: [ui.Input]) {
+    for ev in evs {
+        w.input_with(mut a, ev, tabs_draw, tabs_on)
+        settle(mut w, mut a, mut sh)
+    }
+}
+
+priv fn settle(mut w: ui.Scene<TabEvent>, mut a: TabApp, mut sh: ui.FakeShell) {
+    for _ in 0..3 {
+        let _ = w.step_with(a, mut sh, ui.OutlineText {}, tabs_draw)
+        if a.s.follow(w, ui.key("page").child("tabs"), .Some(a.at), a.t.rtl()) { w.invalidate() }
+    }
+}
+
+priv fn tab_app(n: u64, rtl: bool) -> TabApp {
+    let names: Vec<str> = []
+    for i in 0..n { names.push("Project number $i") }
+    TabApp { t: Theme.built_in("mist", true, false, false, if rtl { .He } else { .En }), names: move names }
+}
+
+priv fn tab_scene(mut a: TabApp, mut sh: ui.FakeShell) -> ui.Scene<TabEvent> {
+    let w = ui.Scene.open<TabEvent>(512, 600.0, 200.0)
+    w.prefer(.Instant)
+    settle(mut w, mut a, mut sh)
+    w
+}
+
+/// The middle of a tab, in the window.
+priv fn middle(w: ui.Scene<TabEvent>, a: TabApp, i: u64) -> f32 {
+    let r = w.rect_of(a.s.id(i)) ?? ui.Rect.zero()
+    r.x + r.w * 0.4
+}
+
+test "closing a tab does not choose it, and the arrows go from tab to tab" {
+    let a = tab_app(3, false)
+    let sh = ui.FakeShell {}
+    let w = tab_scene(mut a, mut sh)
+    let r = w.rect_of(a.s.id(1).child("x")) ?? ui.Rect.zero()
+    let x = r.x + 10.0
+    play(mut w, mut a, mut sh, [.Move { x, y: 20.0 }, .Down { x, y: 20.0 }, .Up { x, y: 20.0 }])
+    assert a.closed == .Some(1)
+    assert a.at == 0
+    let m = middle(w, a, 0)
+    play(mut w, mut a, mut sh, [.Move { x: m, y: 20.0 }, .Down { x: m, y: 20.0 }, .Up { x: m, y: 20.0 }])
+    // The keyboard follows the choice, so the arrow works twice.
+    play(mut w, mut a, mut sh, [.Key { key: .Right }, .Key { key: .Right }])
+    assert a.at == 2
+    play(mut w, mut a, mut sh, [.Key { key: .Left, mods: ui.Mods { opt: true, shift: true } }])
+    assert a.names[1] == "Project number 2"
+    assert a.at == 1
+}
+
+test "a dragged tab lands past the neighbours it covers, and Escape puts it back" {
+    let a = tab_app(3, false)
+    let sh = ui.FakeShell {}
+    let w = tab_scene(mut a, mut sh)
+    let from = middle(w, a, 0)
+    let to = middle(w, a, 2)
+    play(mut w, mut a, mut sh, [.Move { x: from, y: 20.0 }, .Down { x: from, y: 20.0 }, .Move { x: from + 40.0, y: 20.0 }, .Move { x: to, y: 20.0 }])
+    // It is drawn under the pointer before it lands.
+    assert (middle(w, a, 0) - to).abs() < 1.0
+    play(mut w, mut a, mut sh, [.Key { key: .Escape }, .Up { x: to, y: 20.0 }])
+    assert a.names[0] == "Project number 0"
+    play(mut w, mut a, mut sh, [.Move { x: from, y: 20.0 }, .Down { x: from, y: 20.0 }, .Move { x: from + 40.0, y: 20.0 }, .Move { x: to, y: 20.0 }, .Up { x: to, y: 20.0 }])
+    assert a.names[2] == "Project number 0"
+    assert a.names[0] == "Project number 1"
+}
+
+test "tabs that do not fit scroll with the wheel and stop at their ends, in both directions of writing" {
+    for rtl in [false, true] {
+        let a = tab_app(8, rtl)
+        let sh = ui.FakeShell {}
+        let w = tab_scene(mut a, mut sh)
+        let view = a.s.view
+        assert view.w > 300.0 && view.w < 600.0
+        assert a.s.shift == 0.0
+        play(mut w, mut a, mut sh, [.Wheel { x: 300.0, y: 20.0, dy: 100.0 }])
+        assert a.s.shift == 100.0
+        play(mut w, mut a, mut sh, [.Wheel { x: 300.0, y: 20.0, dy: 9000.0 }])
+        let last = w.rect_of(a.s.id(7)) ?? ui.Rect.zero()
+        // The last tab ends where the strip does, but for its line.
+        if rtl { assert (last.x - view.x - 1.0).abs() < 1.0 } else { assert (last.right() + 1.0 - view.right()).abs() < 1.0 }
+        // A tab chosen elsewhere comes into view.
+        a.at = 0
+        a.s.seen = .None
+        w.invalidate()
+        settle(mut w, mut a, mut sh)
+        assert a.s.shift == 0.0
+    }
+}
+
+test "the pointer takes the shape of what it is over, and a tooltip names an icon button" {
+    let a = tab_app(1, false)
+    let sh = ui.FakeShell {}
+    let w = tab_scene(mut a, mut sh)
+    let h = Hint {}
+    play(mut w, mut a, mut sh, [.Move { x: middle(w, a, 0), y: 20.0 }])
+    assert pointer(w) == .Pointer
+    assert !h.follow(w)
+    play(mut w, mut a, mut sh, [.Move { x: 300.0, y: 41.0 }])
+    assert pointer(w) == .ResizeNS
+    play(mut w, mut a, mut sh, [.Move { x: 300.0, y: 60.0 }])
+    assert pointer(w) == .Text
+    play(mut w, mut a, mut sh, [.Move { x: 300.0, y: 180.0 }])
+    assert pointer(w) == .Default
+    let r = w.rect_of(ui.key("page").child("tabs").child("new")) ?? ui.Rect.zero()
+    play(mut w, mut a, mut sh, [.Move { x: r.x + 10.0, y: 20.0 }])
+    assert h.follow(w)
+    assert h.text == a.t.tr("instanceTabs.new.ariaLabel")
+    assert h.rect == r
+    assert !h.follow(w)
+    play(mut w, mut a, mut sh, [.Move { x: 300.0, y: 180.0 }])
+    assert h.follow(w) && h.id.is_none()
+}
