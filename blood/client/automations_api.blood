@@ -1,0 +1,80 @@
+/// The automation routes of a session.
+namespace cn.client.automations
+
+priv fn path(workspace: str, session: str, tail: str) -> str {
+    "api/workspaces/$workspace/sessions/$session/automations$tail"
+}
+
+priv fn addressable(workspace: str, session: str) -> bool {
+    cn.client.apis.valid_id(workspace) && cn.client.apis.valid_id(session)
+}
+
+/// The status and JSON body of a change; `None` when no answer came back.
+priv fn exchange(b: cn.client.Backend, move r: cn.client.Request) -> Option<(u16, Option<std.json.Value>)> needs { cn.client.Api } {
+    let .Ok(reply) = try cn.client.Api.send(b, r.header("cache-control", "no-store")) else { return .None }
+    .Some((reply.status, (try reply.json()).ok()))
+}
+
+pub fn list(b: cn.client.Backend, workspace: str, session: str) -> Listing needs { cn.client.Api } {
+    if !listable(workspace, session) { return .Unsupported }
+    let r = cn.client.get(path(workspace, session, "")).timeout(READ_TIMEOUT_MS).max(LIST_BYTES)
+    let .Ok(reply) = try cn.client.Api.send(b, r.header("cache-control", "no-store")) else { return .Unavailable }
+    if reply.status == 404 || reply.status == 405 { return .Unsupported }
+    if !reply.is_ok() { return .Unavailable }
+    let .Ok(value) = try reply.json() else { return .Unavailable }
+    listing(value)
+}
+
+pub fn mutate(
+    b: cn.client.Backend,
+    workspace: str,
+    session: str,
+    id: str,
+    action: Action,
+) -> Option<Automation> needs { cn.client.Api } fails { Rejection } {
+    if !addressable(workspace, session) || !valid_id(id) { fail Rejection {} }
+    let r = match action {
+        .Pause => cn.client.post(path(workspace, session, "/$id/pause")),
+        .Resume => cn.client.post(path(workspace, session, "/$id/resume")),
+        .Run => cn.client.post(path(workspace, session, "/$id/run")),
+        .Delete => cn.client.delete(path(workspace, session, "/$id")),
+    }
+    let timeout = if action == .Run { RUN_TIMEOUT_MS } else { MUTATION_TIMEOUT_MS }
+    let .Some(answer) = exchange(b, move r.timeout(timeout)) else { fail Rejection {} }
+    changed(id, answer.0, answer.1)?
+}
+
+/// Deletes every finished entry, one by one on a server without the bulk route.
+pub fn delete_done(
+    b: cn.client.Backend,
+    workspace: str,
+    session: str,
+    fallback_ids: [str],
+) -> Cleared needs { cn.client.Api } fails { Rejection } {
+    if !listable(workspace, session) { fail Rejection {} }
+    let r = cn.client.delete(path(workspace, session, "/done")).timeout(RUN_TIMEOUT_MS)
+    let .Some(answer) = exchange(b, r) else { fail Rejection {} }
+    if answer.0 != 404 && answer.0 != 405 { return cleared(answer.0, answer.1)? }
+    let deleted = 0u64
+    let failed = 0u64
+    for id in fallback_ids {
+        let outcome = try mutate(b, workspace, session, id, .Delete)
+        if outcome.is_ok() { deleted = deleted + 1 } else { failed = failed + 1 }
+    }
+    cleared_one_by_one(deleted, failed)?
+}
+
+/// Saves `after` over `before`, the automation as the edit found it.
+pub fn edit(
+    b: cn.client.Backend,
+    workspace: str,
+    session: str,
+    before: Automation,
+    after: Draft,
+) -> Edited needs { cn.client.Api } fails { Rejection } {
+    let .Some(body) = edit_body(before, after) else { fail Rejection {} }
+    if !addressable(workspace, session) || !valid_id(before.id) { fail Rejection {} }
+    let r = cn.client.patch(path(workspace, session, "/${before.id}")).json(body).timeout(MUTATION_TIMEOUT_MS)
+    let .Some(answer) = exchange(b, r) else { fail Rejection {} }
+    edited(before.id, answer.0, answer.1)?
+}

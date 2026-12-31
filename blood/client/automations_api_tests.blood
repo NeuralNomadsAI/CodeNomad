@@ -1,0 +1,47 @@
+namespace cn.client.automations
+
+test "the run route is posted to, and bulk delete falls back where it is missing" {
+    let fake = http.ClientStubConfig.empty().with_default_reply(.Ok { status: 200, body: b"{\"status\":\"ok\"}" })
+    provide { http.Client.Stub(move fake), std.sys.Clock.Fixed, std.sys.Random.Live, cn.client.Api.Live } {
+        let b = cn.client.Api.open("http://127.0.0.1:4000")?
+        let base = "http://127.0.0.1:4000/api/workspaces/ws1/sessions/ses1/automations"
+        assert mutate(b, "ws1", "ses1", "aut_run1", .Run)? is .None
+        let done = "/api/workspaces/ws1/sessions/ses1/automations/done"
+        http.ClientStubCtrl.on_delete(done, 200, r#"{"status":"ok","deleted":3,"failed":0}"#)
+        assert delete_done(b, "ws1", "ses1", [])? == Cleared { deleted: 3, failed: 0 }
+        http.ClientStubCtrl.clear_routes()
+        http.ClientStubCtrl.on_delete(done, 404, r#"{"error":"not found"}"#)
+        http.ClientStubCtrl.on_delete("/api/workspaces/ws1/sessions/ses1/automations/aut_d1", 200, r#"{"status":"ok"}"#)
+        http.ClientStubCtrl.on_delete("/api/workspaces/ws1/sessions/ses1/automations/aut_d2", 200, r#"{"status":"ok"}"#)
+        http.ClientStubCtrl.on_delete("/api/workspaces/ws1/sessions/ses1/automations/aut_d3", 200, r#"{"status":"#)
+        assert delete_done(b, "ws1", "ses1", ["aut_d1", "aut_d2"])? == Cleared { deleted: 2, failed: 0 }
+        assert try { delete_done(b, "ws1", "ses1", ["aut_d3"])? } is .Err(_)
+        let sent = http.ClientStubCtrl.requests()
+        assert sent[0].url == "$base/aut_run1/run" && sent[1].url == "$base/done"
+        assert sent[3].url == "$base/aut_d1" && sent[4].url == "$base/aut_d2"
+    }
+}
+
+test "a list between two and four megabytes is read whole" {
+    let output = std.text.join(["x" for _ in 0..65536], "")
+    let rows: Vec<str> = []
+    for i in 0..48 {
+        let row = "{\"id\":\"aut_$i\",\"name\":\"n\",\"status\":\"done\",\"runCount\":1,\"createdAt\":1,\"updatedAt\":2,"
+        row.push(r#""trigger":{"type":"at","at":"2026-12-01T10:00:00Z"},"action":{"type":"prompt","prompt":"p"},"lastOutput":""#)
+        row.push(output)
+        row.push("\"}")
+        rows.push(row)
+    }
+    let body = r#"{"status":"ok","automations":["#.clone()
+    body.push(std.text.join(rows, ","))
+    body.push("]}")
+    assert body.len() > cn.client.REPLY_BYTES && body.len() < LIST_BYTES
+    let fake = http.ClientStubConfig.empty().with_default_reply(.Ok { status: 200, body: std.bytes.of_str(body) })
+    provide { http.Client.Stub(move fake), std.sys.Clock.Fixed, std.sys.Random.Live, cn.client.Api.Live } {
+        let b = cn.client.Api.open("http://127.0.0.1:4000")?
+        let found = list(b, "ws", "ses")
+        assert found is .Rows { .. }
+        if found is .Rows { items, .. } { assert items.len() == 48 }
+        assert list(b, "ws", "ses_cn_schedule_1") is .Unsupported
+    }
+}
