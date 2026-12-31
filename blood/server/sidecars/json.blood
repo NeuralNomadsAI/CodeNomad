@@ -1,0 +1,55 @@
+// `JSON.stringify` of a parsed request body: key order kept, a repeated key keeps its first position and
+// last value, numbers in JavaScript's spelling.
+namespace cn.server.sidecars
+
+pub fn stringify(value: std.json.Value) -> str {
+    let out = ""
+    write_value(value, mut out)
+    out
+}
+
+priv fn write_value(value: std.json.Value, mut out: str) {
+    match value {
+        .Null => out.push("null"),
+        .Bool { value: b } => out.push(if b { "true" } else { "false" }),
+        .Number { value: n } => out.push(js_number(n.text)),
+        .Str { value: s } => out.push(std.json.encode<str>(s)),
+        .List { items } => {
+            out.push("[")
+            for i in 0..items.len() {
+                if i > 0 { out.push(",") }
+                write_value(items.get(i), mut out)
+            }
+            out.push("]")
+        },
+        .Object { keys, values } => {
+            let order: Vec<str> = []
+            let last: Map<str, u64> = Map.new()
+            for i in 0..keys.len() {
+                let key = keys.get(i).clone()
+                if !last.contains(key) { order.push(key.clone()) }
+                last.insert(move key, i)
+            }
+            out.push("{")
+            for i in 0..order.len() {
+                if i > 0 { out.push(",") }
+                out.push(std.json.encode<str>(order[i]))
+                out.push(":")
+                write_value(values.get(last.lookup(order[i]) ?? 0), mut out)
+            }
+            out.push("}")
+        },
+    }
+}
+
+/// An integer of 64 bits keeps its spelling; any other number takes JavaScript's.
+pub fn js_number(text: str) -> str {
+    if !text.contains(".") && !text.contains("e") && !text.contains("E") && text != "-0" {
+        try { let _ = std.json.decode<i64>(text)?; return text.clone() } catch { std.json.Bad { .. } => () }
+        try { let _ = std.json.decode<u64>(text)?; return text.clone() } catch { std.json.Bad { .. } => () }
+    }
+    let f = try { std.json.decode<f64>(text)? } catch { std.json.Bad { .. } => std.f64.INFINITY }
+    let out = std.bytes.Bytes.new()
+    cn.server.sessions.history.push_number(f, mut out)
+    out.into_str_lossy()
+}

@@ -1,0 +1,420 @@
+// SideCars: local services on 127.0.0.1 kept in `config.yaml` (`server.sidecars`), their input schema and events.
+namespace cn.server.sidecars
+
+pub const MAX_ID_LEN: u64 = 100
+
+pub struct SideCar {
+    id: str
+    name: str
+    /// Any integer a hand-edited document holds.
+    port: i64
+    insecure: bool
+    /// `strip` or `preserve`.
+    prefix_mode: str
+    /// `running` or `stopped`.
+    status: str
+    created_at: str
+    updated_at: str
+}
+
+priv fn string_field(item: std.json.Value, key: str) -> Option<str> {
+    item.get_view(key)?.as_str()
+}
+
+priv fn is_text(item: std.json.Value, key: str, want: str) -> bool {
+    string_field(item, key) == .Some(want.clone())
+}
+
+priv fn text_field(item: std.json.Value, key: str) -> Option<str> {
+    let t = js_trim(item.get_view(key)?.as_str_view()?)
+    if t.is_empty() { .None } else { .Some(t.clone()) }
+}
+
+/// The configured records of the `server` settings section: malformed ones are skipped, statuses start
+/// stopped, and a repeated id keeps its first position with its last record.
+pub fn load(server: std.json.Value, now: str) -> Vec<SideCar> {
+    let records: Vec<SideCar> = []
+    let list = server.get_view("sidecars")
+    if list is .Some(sidecars) {
+        for i in 0..sidecars.len() {
+            let .Some(item) = sidecars.at_view(i) else { continue }
+            let .Some(id) = text_field(item, "id") else { continue }
+            let .Some(name) = text_field(item, "name") else { continue }
+            let .Some(number) = item.get_view("port") else { continue }
+            let .Some(port) = number.as_f64() else { continue }
+            if port != port.to_i64().to_f64() || port == 0.0 || !is_text(item, "kind", "port") { continue }
+            let created = string_field(item, "createdAt")
+            let created_at = if created is .Some(c) && !c.is_empty() { c.clone() } else { now.clone() }
+            let updated = string_field(item, "updatedAt")
+            let updated_at = if updated is .Some(u) && !u.is_empty() { u.clone() } else { created_at.clone() }
+            let record = SideCar {
+                id,
+                name,
+                port: port.to_i64(),
+                insecure: if item.get_view("insecure") is .Some(v) { v.as_bool() == .Some(true) } else { false },
+                prefix_mode: if is_text(item, "prefixMode", "preserve") { "preserve" } else { "strip" },
+                status: "stopped",
+                created_at,
+                updated_at,
+            }
+            put(mut records, move record)
+        }
+    }
+    records
+}
+
+priv fn put(mut records: Vec<SideCar>, move record: SideCar) {
+    for i in 0..records.len() {
+        if records[i].id == record.id {
+            records[i] = record
+            return
+        }
+    }
+    records.push(move record)
+}
+
+/// The wire form of a record; `status` is absent from the saved document.
+pub fn to_json(r: SideCar, with_status: bool) -> std.json.Value {
+    let o = std.json.object()
+    o.push("id", std.json.Value.Str(r.id.clone()))
+    o.push("kind", std.json.Value.Str("port"))
+    o.push("name", std.json.Value.Str(r.name.clone()))
+    o.push("port", std.json.Value.from_i64(r.port))
+    o.push("insecure", std.json.Value.Bool(r.insecure))
+    o.push("prefixMode", std.json.Value.Str(r.prefix_mode.clone()))
+    if with_status { o.push("status", std.json.Value.Str(r.status.clone())) }
+    o.push("createdAt", std.json.Value.Str(r.created_at.clone()))
+    o.push("updatedAt", std.json.Value.Str(r.updated_at.clone()))
+    o.finish()
+}
+
+priv fn updated_event(r: SideCar) -> std.json.Value {
+    let o = std.json.object()
+    o.push("type", std.json.Value.Str("sidecar.updated"))
+    o.push("sidecar", to_json(r, true))
+    o.finish()
+}
+
+/// `/sidecars/<encodeURIComponent(id)>`.
+pub fn base(id: str) -> str {
+    let out = "/sidecars/"
+    let bytes: [u8] = id
+    for b in bytes {
+        if std.text.is_ascii_alnum(b) || (b < 128 && "-_.!~*'()".contains(ascii_text(b))) {
+            out.push(ascii_text(b))
+        } else {
+            out.push("%")
+            out.push(ascii_text(hex_digit(b >> 4)))
+            out.push(ascii_text(hex_digit(b & 15)))
+        }
+    }
+    out
+}
+
+priv fn hex_digit(n: u8) -> u8 { if n < 10 { n + '0' } else { n - 10 + 'A' } }
+
+/// One ASCII byte as text; empty for the others, which no caller keeps.
+priv fn ascii_text(b: u8) -> str {
+    let bytes: Vec<u8> = []
+    if b < 128 { bytes.push(b) }
+    std.text.from_utf8(bytes) ?? ""
+}
+
+/// The public path, kept or stripped of its base. `search` is empty or starts with `?`.
+pub fn target_path(record: SideCar, path: str, search: str) -> str {
+    let root = base(record.id)
+    let full = if path.is_empty() { root.clone() } else { path.clone() }
+    if record.prefix_mode == "preserve" { return "$full$search" }
+    let stripped = if full.starts_with(root) { full[root.len()..].clone() } else { full.clone() }
+    if stripped.is_empty() || stripped == "/" { "/$search" }
+    else if !stripped.starts_with("/") { "/$stripped$search" }
+    else { "$stripped$search" }
+}
+
+/// The id of a new SideCar, from its name.
+pub fn slug(name: str) -> str fails { cn.server.fs_util.Refusal } {
+    let lower = std.text.lower(js_trim(name))
+    let out = ""
+    let bytes: [u8] = lower
+    for b in bytes {
+        if std.text.is_ascii_lower(b) || std.text.is_ascii_digit(b) { out.push(ascii_text(b)) }
+        else if !out.ends_with("-") { out.push("-") }
+    }
+    let from: u64 = if out.starts_with("-") { 1 } else { 0 }
+    let to = if out.len() > from && out.ends_with("-") { out.len() - 1 } else { out.len() }
+    let id = out[from..to].clone()
+    if id.len() > MAX_ID_LEN { fail cn.server.fs_util.refusal(400, "SideCar id must not exceed $MAX_ID_LEN characters") }
+    if id.is_empty() { fail cn.server.fs_util.refusal(400, "SideCar name must include letters or numbers") }
+    id
+}
+
+/// A creation, or a partial update whose `insecure` and `prefix_mode` defaults still apply.
+pub struct Input {
+    name: Option<str>
+    port: Option<i64>
+    insecure: bool
+    prefix_mode: str
+}
+
+const SAFE: f64 = 9007199254740991.0
+
+/// `{key: value}` of one zod issue; values are already JSON text, a list is printed one item per line.
+priv enum Json {
+    Raw(str)
+    List(Vec<str>)
+}
+
+priv struct Field {
+    key: str
+    value: Json
+}
+
+priv fn quoted(s: str) -> str { std.json.encode<str>(s) }
+
+priv fn raw(key: str, text: str) -> Field { Field { key: key.clone(), value: Json.Raw(text.clone()) } }
+
+priv fn string(key: str, text: str) -> Field { Field { key: key.clone(), value: Json.Raw(quoted(text)) } }
+
+priv fn list(key: str, items: Vec<str>) -> Field { Field { key: key.clone(), value: Json.List([quoted(item) for item in items]) } }
+
+priv fn path(key: str) -> Field { list("path", [key.clone()]) }
+
+priv fn render(issues: Vec<Vec<Field>>) -> str {
+    let rows: Vec<str> = []
+    for issue in issues {
+        let fields: Vec<str> = []
+        for field in issue {
+            let value = match field.value {
+                .Raw(text) => text.clone(),
+                .List(items) => if items.is_empty() { "[]" } else {
+                    let lines = ["      $item" for item in items]
+                    "[\n${std.text.join(lines, ",\n")}\n    ]"
+                },
+            }
+            fields.push("    ${quoted(field.key)}: $value")
+        }
+        rows.push("  {\n${std.text.join(fields, ",\n")}\n  }")
+    }
+    "[\n${std.text.join(rows, ",\n")}\n]"
+}
+
+priv fn kind_name(v: Option<view std.json.Value>) -> str {
+    let .Some(value) = v else { return "undefined" }
+    match value.kind() {
+        .Null => "null",
+        .Bool => "boolean",
+        .Number => "number",
+        .Str => "string",
+        .Array => "array",
+        .Object => "object",
+    }
+}
+
+priv fn expected(key: str, want: str, got: Option<view std.json.Value>) -> Vec<Field> {
+    [string("expected", want), string("code", "invalid_type"), path(key), string("message", "Invalid input: expected $want, received ${kind_name(got)}")]
+}
+
+priv fn bound(key: str, code: str, origin: str, limit: i64, message: str) -> Vec<Field> {
+    let name = if code == "too_big" { "maximum" } else { "minimum" }
+    [string("origin", origin), string("code", code), raw(name, "$limit"), raw("inclusive", "true"), path(key), string("message", message)]
+}
+
+/// The create schema and its partial update form; a refusal carries the reference's `ZodError` message.
+pub fn parse_input(body: std.json.Value, create: bool) -> Input fails { cn.server.fs_util.Refusal } {
+    if !body.is_object() {
+        let issue: Vec<Field> = [string("expected", "object"), string("code", "invalid_type"), list("path", []), string("message", "Invalid input: expected object, received ${kind_name(.Some(body))}")]
+        let all: Vec<Vec<Field>> = [move issue]
+        fail cn.server.fs_util.refusal(400, render(all))
+    }
+    let issues: Vec<Vec<Field>> = []
+    let kind = body.get_view("kind")
+    if create && kind is .Some(k) && (k.as_str()) != .Some("port") {
+        issues.push([string("code", "invalid_value"), list("values", ["port"]), path("kind"), string("message", "Invalid input: expected \"port\"")])
+    }
+
+    let name: Option<str> = .None
+    let given = body.get_view("name")
+    if create || given.is_some() {
+        if given is .Some(v) && v.as_str_view() is .Some(text) {
+            let trimmed = js_trim(text)
+            if trimmed.is_empty() { issues.push(bound("name", "too_small", "string", 1, "Too small: expected string to have >=1 characters")) }
+            name = .Some(move trimmed)
+        } else {
+            issues.push(expected("name", "string", given))
+            // zod still measures an array's length.
+            if given is .Some(v) && v.is_array() && v.len() == 0 {
+                issues.push(bound("name", "too_small", "array", 1, "Too small: expected array to have >=1 items"))
+            }
+        }
+    }
+
+    let port: Option<i64> = .None
+    let given = body.get_view("port")
+    if create || given.is_some() {
+        if given is .Some(v) && v.is_number() {
+            let n = v.as_f64() ?? 0.0
+            if n != std.f64.trunc(n) {
+                issues.push([string("expected", "int"), string("format", "safeint"), string("code", "invalid_type"), path("port"), string("message", "Invalid input: expected int, received number")])
+            } else {
+                if n > SAFE || n < -SAFE {
+                    let (code, limit_name, limit, op, word) = if n > 0.0 { ("too_big", "maximum", SAFE.to_i64(), "<=", "big") } else { ("too_small", "minimum", -SAFE.to_i64(), ">=", "small") }
+                    issues.push([string("code", code), raw(limit_name, "$limit"), string("note", "Integers must be within the safe integer range."), string("origin", "int"), raw("inclusive", "true"), path("port"), string("message", "Too $word: expected int to be $op$limit")])
+                }
+                if n < 1.0 { issues.push(bound("port", "too_small", "number", 1, "Too small: expected number to be >=1")) }
+                else if n > 65535.0 { issues.push(bound("port", "too_big", "number", 65535, "Too big: expected number to be <=65535")) }
+            }
+            port = .Some(n.to_i64())
+        } else {
+            issues.push(expected("port", "number", given))
+        }
+    }
+
+    let insecure = false
+    let given = body.get_view("insecure")
+    if given is .Some(v) {
+        if v.as_bool() is .Some(b) { insecure = b }
+        else { issues.push(expected("insecure", "boolean", given)) }
+    }
+
+    let prefix_mode = "strip"
+    let given = body.get_view("prefixMode")
+    if given is .Some(v) {
+        let text = v.as_str() ?? ""
+        if text == "preserve" || text == "strip" { prefix_mode = move text }
+        else {
+            issues.push([string("code", "invalid_value"), list("values", ["strip", "preserve"]), path("prefixMode"), string("message", "Invalid option: expected one of \"strip\"|\"preserve\"")])
+        }
+    }
+
+    if !issues.is_empty() { fail cn.server.fs_util.refusal(400, render(issues)) }
+    Input { name, port, insecure, prefix_mode }
+}
+
+/// A requested change to the list.
+pub enum Edit {
+    Create { input: Input }
+    Update { id: str, input: Input }
+    Remove { id: str }
+}
+
+/// What an edit leaves: the live records, the list to save and the event to publish. The caller commits
+/// `list` only while `server.sidecars` still is the value read, else refuses with
+/// "SideCars changed; reload before saving".
+pub struct Edited {
+    id: str
+    records: Vec<SideCar>
+    list: std.json.Value
+    event: std.json.Value
+}
+
+priv fn record_id(item: std.json.Value) -> str {
+    let .Some(v) = item.get_view("id") else { return "" }
+    js_trim(v.as_str_view() ?? "")
+}
+
+/// Edits only one id of a fresh snapshot of the `server` section; other entries keep their bytes.
+pub fn edit_list(server: std.json.Value, live: Vec<SideCar>, move edit: Edit, now: str) -> Edited fails { cn.server.fs_util.Refusal } {
+    let saved: Vec<std.json.Value> = []
+    let current = server.get_view("sidecars")
+    if current is .Some(value) {
+        if !value.is_array() { fail cn.server.fs_util.refusal(400, "Settings document could not be read authoritatively") }
+        for i in 0..value.len() {
+            if value.at_view(i) is .Some(item) { saved.push(item.to_owned()) }
+        }
+    }
+    let records = load(server, now)
+    // Probe transitions live in memory only, including the timestamp clients use to order them.
+    for r in mut records {
+        for old in live {
+            if old.id == r.id && old.port == r.port {
+                r.status = old.status.clone()
+                if old.created_at == r.created_at && old.updated_at > r.updated_at { r.updated_at = old.updated_at.clone() }
+                break
+            }
+        }
+    }
+    let id = match move edit {
+        .Create { input } => {
+            let name = input.name.clone() ?? ""
+            let id = slug(name)?
+            if records.any({ r => r.id == id }) { fail cn.server.fs_util.refusal(400, "SideCar '$id' already exists") }
+            records.push(SideCar {
+                id: id.clone(),
+                name,
+                port: input.port ?? 0,
+                insecure: input.insecure,
+                prefix_mode: input.prefix_mode.clone(),
+                status: "stopped",
+                created_at: now.clone(),
+                updated_at: now.clone(),
+            })
+            id
+        },
+        .Update { id, input } => {
+            let .Some(at) = records.find_index({ r => r.id == id }) else { fail cn.server.fs_util.refusal(400, "SideCar not found") }
+            if input.name is .Some(name) { records[at].name = name.clone() }
+            if input.port is .Some(port) && port != records[at].port {
+                records[at].port = port
+                records[at].status = "stopped"
+            }
+            records[at].insecure = input.insecure
+            records[at].prefix_mode = input.prefix_mode.clone()
+            records[at].updated_at = now.clone()
+            id
+        },
+        .Remove { id } => {
+            let .Some(at) = records.find_index({ r => r.id == id }) else { fail cn.server.fs_util.refusal(404, "SideCar not found") }
+            let _ = records.remove(at) ?? fail cn.server.fs_util.refusal(404, "SideCar not found")
+            id
+        },
+    }
+    let found = records.find_index({ r => r.id == id })
+    let items: buf<std.json.Value> = std.buf.new<std.json.Value>()
+    let placed = false
+    for item in saved {
+        if record_id(item) != id {
+            items.push(item.clone())
+        } else if !placed && found is .Some(i) {
+            items.push(to_json(records[i], false))
+            placed = true
+        }
+    }
+    let event = if found is .Some(i) {
+        if !placed { items.push(to_json(records[i], false)) }
+        updated_event(records[i])
+    } else {
+        let o = std.json.object()
+        o.push("type", std.json.Value.Str("sidecar.removed"))
+        o.push("sidecarId", std.json.Value.Str(id.clone()))
+        o.finish()
+    }
+    let value = std.json.Value.List { items: move items }
+    Edited { id, records, list: value, event }
+}
+
+/// Applies a port probe: a changed status gets a new `updatedAt` and returns its event. A record whose
+/// port changed since the probe started is left alone.
+pub fn apply_probe(mut records: Vec<SideCar>, id: str, port: i64, running: bool, now: str) -> Option<std.json.Value> {
+    let status = if running { "running" } else { "stopped" }
+    for r in mut records {
+        if r.id == id && r.port == port && r.status != status {
+            r.status = status.clone()
+            r.updated_at = now.clone()
+            return .Some(updated_event(r))
+        }
+    }
+    .None
+}
+
+/// Something accepts on 127.0.0.1:`port`.
+pub fn listening(port: i64) -> bool needs { std.sys.Net } {
+    if port < 0 || port > 65535 { return false }
+    let addr = std.sys.SocketAddr.v4(std.sys.Ipv4Addr.LOCALHOST, port.to_u64().to_u16())
+    try {
+        let fd: std.os.Fd = std.sys.Net.connect(addr, .None)?
+        std.sys.Net.close(move fd) ?? ()
+        true
+    } catch {
+        std.sys.IoError { .. } => false,
+    }
+}

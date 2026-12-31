@@ -1,0 +1,265 @@
+namespace cn.server.sidecars
+
+priv fn value(text: str) -> std.json.Value {
+    try { std.json.Value.parse(text)? } catch { std.json.Bad { .. } => .Null }
+}
+
+priv fn headers(pairs: [(str, str)]) -> http.ClientHeaders {
+    let out = http.ClientHeaders.new()
+    for pair in pairs { keep_header(mut out, pair.0, pair.1) }
+    out
+}
+
+priv fn url(text: str) -> std.url.Url {
+    try { std.url.parse(text)? } catch { std.Malformed { .. } => std.url.parse("http://invalid.test/") ?? trap_url() }
+}
+
+priv fn trap_url() -> std.url.Url {
+    assert false
+    url("http://invalid.test/")
+}
+
+priv fn squeeze(text: str) -> str { text.replace("\n", "").replace(" ", "") }
+
+priv fn refusal(body: str, create: bool) -> str {
+    try { let _ = parse_input(value(body), create)?; "" } catch { cn.server.fs_util.Refusal { message, .. } => message.clone() }
+}
+
+test "ids, records and paths follow the manager" {
+    assert (slug("  My Docs -- Server! ") ?? "") == "my-docs-server"
+    assert (slug("Été 2") ?? "") == "t-2"
+    assert (try slug(" !! ")).is_err()
+    let server = value(r#"{"sidecars": [
+        {"id": " a ", "kind": "port", "name": "A", "port": 3000.0, "prefixMode": "preserve", "insecure": true},
+        {"id": "b", "kind": "port", "name": "B", "port": 0}, {"id": "c", "kind": "x", "name": "C", "port": 1},
+        {"id": "d", "kind": "port", "name": " ", "port": 1}, "x",
+        {"id": "a", "kind": "port", "name": "A2", "port": 3001, "createdAt": "t"}]}"#)
+    let records = load(server, "now")
+    assert records.len() == 1
+    assert records[0].name == "A2" && records[0].port == 3001 && records[0].prefix_mode == "strip"
+    assert records[0].created_at == "t" && records[0].updated_at == "t"
+    let record = SideCar { id: "a b", name: "A", port: 3001, insecure: false, prefix_mode: "strip", status: "stopped", created_at: "", updated_at: "" }
+    assert target_path(record, "/sidecars/a%20b/x/y", "?q") == "/x/y?q"
+    assert target_path(record, "/sidecars/a%20b", "") == "/"
+    record.prefix_mode = "preserve"
+    assert target_path(record, "/sidecars/a%20b/x", "?q") == "/sidecars/a%20b/x?q"
+    assert base("a'(b)*~!é/") == "/sidecars/a'(b)*~!%C3%A9%2F"
+}
+
+test "refusals are the reference messages" {
+    assert squeeze(refusal("{}", true)) == r#"[{"expected":"string","code":"invalid_type","path":["name"],"message":"Invalidinput:expectedstring,receivedundefined"},{"expected":"number","code":"invalid_type","path":["port"],"message":"Invalidinput:expectednumber,receivedundefined"}]"#
+    assert refusal(r#"{"name": "a", "port": 70000}"#, true) == "[\n  {\n    \"origin\": \"number\",\n    \"code\": \"too_big\",\n    \"maximum\": 65535,\n    \"inclusive\": true,\n    \"path\": [\n      \"port\"\n    ],\n    \"message\": \"Too big: expected number to be <=65535\"\n  }\n]"
+    assert squeeze(refusal(r#"{"kind": "x", "name": " ", "port": 1.5, "insecure": "a", "prefixMode": "z"}"#, true)) == r#"[{"code":"invalid_value","values":["port"],"path":["kind"],"message":"Invalidinput:expected\"port\""},{"origin":"string","code":"too_small","minimum":1,"inclusive":true,"path":["name"],"message":"Toosmall:expectedstringtohave>=1characters"},{"expected":"int","format":"safeint","code":"invalid_type","path":["port"],"message":"Invalidinput:expectedint,receivednumber"},{"expected":"boolean","code":"invalid_type","path":["insecure"],"message":"Invalidinput:expectedboolean,receivedstring"},{"code":"invalid_value","values":["strip","preserve"],"path":["prefixMode"],"message":"Invalidoption:expectedoneof\"strip\"|\"preserve\""}]"#
+    assert squeeze(refusal(r#"{"name": [], "port": []}"#, true)) == r#"[{"expected":"string","code":"invalid_type","path":["name"],"message":"Invalidinput:expectedstring,receivedarray"},{"origin":"array","code":"too_small","minimum":1,"inclusive":true,"path":["name"],"message":"Toosmall:expectedarraytohave>=1items"},{"expected":"number","code":"invalid_type","path":["port"],"message":"Invalidinput:expectednumber,receivedarray"}]"#
+    assert squeeze(refusal(r#"{"name": "a", "port": 1e20}"#, true)) == r#"[{"code":"too_big","maximum":9007199254740991,"note":"Integersmustbewithinthesafeintegerrange.","origin":"int","inclusive":true,"path":["port"],"message":"Toobig:expectedinttobe<=9007199254740991"},{"origin":"number","code":"too_big","maximum":65535,"inclusive":true,"path":["port"],"message":"Toobig:expectednumbertobe<=65535"}]"#
+    assert squeeze(refusal("null", true)) == r#"[{"expected":"object","code":"invalid_type","path":[],"message":"Invalidinput:expectedobject,receivednull"}]"#
+    // An empty update still applies the defaults.
+    let empty = parse_input(value(r#"{"foo": 1}"#), false)?
+    assert empty.name.is_none() && !empty.insecure && empty.prefix_mode == "strip"
+    let spaced = parse_input(value("{\"name\": \"\u{a0}x\u{2028}\", \"port\": 5}"), true)?
+    assert spaced.name == .Some("x")
+}
+
+test "edits change one id, keep the other entries and publish it" {
+    let server = value(r#"{"sidecars": [{"id": "docs", "kind": "port", "name": "Docs", "port": 3000, "createdAt": "a"},
+        {"id": "api", "kind": "port", "name": "API", "port": 8000, "extra": 1}]}"#)
+    let live = load(server, "now")
+    let _ = apply_probe(mut live, "docs", 3000, true, "probe")
+    // A rename keeps the live status and is published even though the status is unchanged.
+    let input = parse_input(value(r#"{"name": "Manual", "insecure": true}"#), false)?
+    let renamed = edit_list(server, live, Edit.Update { id: "docs", input }, "later")?
+    assert renamed.records[0].name == "Manual" && renamed.records[0].status == "running"
+    assert stringify(renamed.event) == r#"{"type":"sidecar.updated","sidecar":{"id":"docs","kind":"port","name":"Manual","port":3000,"insecure":true,"prefixMode":"strip","status":"running","createdAt":"a","updatedAt":"later"}}"#
+    // A new port stops it, and a probe of the old port leaves it alone.
+    let input = parse_input(value(r#"{"port": 3001}"#), false)?
+    let moved = edit_list(server, live, Edit.Update { id: "docs", input }, "later")?
+    assert moved.records[0].status == "stopped"
+    assert apply_probe(mut moved.records, "docs", 3000, true, "stale").is_none()
+    // Deleting one keeps the others' bytes.
+    let removed = edit_list(server, live, Edit.Remove { id: "docs" }, "later")?
+    assert stringify(removed.list) == r#"[{"id":"api","kind":"port","name":"API","port":8000,"extra":1}]"#
+    assert stringify(removed.event) == r#"{"type":"sidecar.removed","sidecarId":"docs"}"#
+    let input = parse_input(value(r#"{"name": "Docs", "port": 1}"#), true)?
+    assert (try edit_list(server, live, Edit.Create { input }, "later")).is_err()
+    assert (try edit_list(value(r#"{"sidecars": 1}"#), [], Edit.Remove { id: "docs" }, "later")).is_err()
+}
+
+test "application cookies stay out of sidecars" {
+    let request = headers([
+        ("cookie", "codenomad_session=a; service_login=a=b%2Fc"),
+        ("cookie", "codenomad_session_1_2=s; __Host-codenomad_device=d; custom=x; theme=dark"),
+    ])
+    assert request_cookies(request, "custom") == .Some("service_login=a=b%2Fc; theme=dark")
+    assert request_cookies(http.ClientHeaders.new(), "custom").is_none()
+    let response = headers([
+        ("set-cookie", "service_login=a=b%2Fc; HttpOnly; Path=/"),
+        ("set-cookie", "theme=dark; Expires=Wed, 21 Oct 2037 07:28:00 GMT; Path=/"),
+        ("set-cookie", "custom=injected; Path=/"),
+        ("set-cookie", "codenomad_session=x"),
+        ("set-cookie", "codenomad_session_9=x"),
+        ("set-cookie", "__Host-codenomad_device=x"),
+        ("set-cookie", "=nameless"),
+        ("set-cookie", "noequals"),
+        ("set-cookie", "bad name=x"),
+        ("set-cookie2", "a=b"),
+    ])
+    let kept = response_cookies(response, "custom")
+    assert kept.get_all("set-cookie") == ["service_login=a=b%2Fc; HttpOnly; Path=/", "theme=dark; Expires=Wed, 21 Oct 2037 07:28:00 GMT; Path=/"]
+    assert !kept.contains("set-cookie2")
+}
+
+test "requests lose credentials and routing headers" {
+    let source = headers([
+        ("authorization", "Basic x"), ("proxy-authorization", "x"), ("x-forwarded-for", "1"), ("forwarded", "for=1"),
+        ("expect", "100-continue"), ("host", "127.0.0.1:1"), ("origin", "http://127.0.0.1:1"),
+        ("connection", "keep-alive, x-drop"), ("x-drop", "1"), ("x-keep", "1"), ("cookie", "codenomad_session=a"),
+    ])
+    let target = url("http://127.0.0.1:3000/x")
+    let out = request_headers(source, target, "codenomad_session", false)
+    let names = [entry.name.clone() for entry in out.entries()]
+    names.sort()
+    assert names == ["host", "origin", "x-keep"]
+    assert out.get("origin") == .Some("http://127.0.0.1:3000")
+    assert out.get("host") == .Some("127.0.0.1:3000")
+    // A WebSocket handshake keeps its Connection and Upgrade headers.
+    assert request_headers(source, target, "codenomad_session", true).contains("x-drop")
+}
+
+test "redirects stay under the public path" {
+    let record = SideCar { id: "app", name: "App", port: 3000, insecure: true, prefix_mode: "strip", status: "running", created_at: "", updated_at: "" }
+    let cases = [
+        ("/login?x=1", "/sidecars/app/login?x=1"),
+        ("http://127.0.0.1:3000/a?b#c", "/sidecars/app/a?b#c"),
+        ("http://127.0.0.1:3000/a?", "/sidecars/app/a"),
+        ("https://example.test/a", "https://example.test/a"),
+        ("relative", "relative"),
+        ("//static.example.org/docs", "//static.example.org/docs"),
+        ("//127.0.0.1:3000/login", "/sidecars/app/login"),
+    ]
+    for case in cases {
+        let h = headers([("location", case.0.clone())])
+        rewrite_location(mut h, record, "http://127.0.0.1:3000")
+        assert h.get("location") == .Some(case.1.clone())
+    }
+    record.prefix_mode = "preserve"
+    let h = headers([("location", "/login")])
+    rewrite_location(mut h, record, "http://127.0.0.1:3000")
+    assert h.get("location") == .Some("/login")
+    assert decode_uri("/%61pi/%2Fx%25") == .Some("/api/%2Fx%25")
+    assert decode_uri("/%FF").is_none()
+    assert decode_uri("/api/v1") == .Some("/api/v1")
+}
+
+test "framing headers allow the same origin only" {
+    let source = headers([
+        ("x-frame-options", "DENY"),
+        ("content-security-policy", "default-src 'self'; FRAME-ANCESTORS 'none'; img-src data:; frame-ancestors-custom 'none'"),
+        ("content-security-policy", "frame-ancestors https://other.example, script-src 'self'; frame-ancestors"),
+        ("content-security-policy", "frame-ancestors 'none';"),
+        ("content-security-policy-report-only", "default-src 'self'; frame-ancestors 'none'"),
+        ("content-security-policy-report-only", "frame-ancestors 'none'"),
+    ])
+    let out = rewrite_framing(source)
+    assert !out.contains("x-frame-options")
+    assert out.get_all("content-security-policy") == ["default-src 'self'; img-src data:; frame-ancestors-custom 'none'", "script-src 'self'", "frame-ancestors 'self'"]
+    assert out.get_all("content-security-policy-report-only") == ["default-src 'self'"]
+    assert rewrite_framing(http.ClientHeaders.new()).get_all("content-security-policy") == ["frame-ancestors 'self'"]
+    let cases = [("default-src 'self', img-src data:; script-src 'self'", "default-src 'self', img-src data:; script-src 'self'"), ("a, , b", "a, b"), ("FRAME-ANCESTORS 'none'", "")]
+    for case in cases {
+        let bytes: [u8] = case.0
+        let kept = strip_frame_ancestors(bytes) ?? []
+        assert std.text.from_utf8_lossy(kept.view_of()) == case.1
+    }
+}
+
+test "upgrade ids come from the first segment" {
+    let cases = [
+        ("/sidecars/app", "app"), ("/sidecars/app/", "app"), ("/sidecars/app/ws/1", "app"), ("/sidecars/", ""),
+        ("/sidecars//ws", ""), ("/sidecars", ""), ("/other/app", ""), ("/sidecars/app/a\nb", ""),
+    ]
+    for case in cases { assert (upgrade_id(case.0) ?? "") == case.1 }
+}
+
+priv fn relayed(path: str) -> str {
+    match route(path) {
+        .Unrouted => "unrouted",
+        .Invalid => "invalid",
+        .Relay { id, request_path } => "$id $request_path",
+    }
+}
+
+priv fn upstream(mode: str, path: str, query: Option<str>) -> str {
+    let record = SideCar { id: "docs", name: "Docs", port: 3000, insecure: true, prefix_mode: mode.clone(), status: "running", created_at: "", updated_at: "" }
+    let .Relay { request_path, .. } = route(path) else { return "none" }
+    try { target_url(record, request_path, query)?.href() } catch { cn.server.fs_util.Refusal { message, .. } => message.clone() }
+}
+
+test "routes split, decode and keep the upstream spelling" {
+    assert relayed("/sidecars/docs/") == "docs /sidecars/docs/"
+    assert relayed("/sidecars/docs;x/y") == "docs /sidecars/docs"
+    assert relayed("/sidecars/a%20b//c") == "a b /sidecars/a%20b/c"
+    assert relayed("/sidecars/%zz") == "invalid"
+    assert relayed("/sidecars/docs/%FF") == "invalid"
+    let long = "a".repeat(101)
+    assert relayed("/sidecars/$long/") == "unrouted"
+    assert upstream("preserve", "/sidecars/docs/", .None) == "http://127.0.0.1:3000/sidecars/docs/"
+    assert upstream("strip", "/sidecars/docs/a%23b.txt", .Some("v=1")) == "http://127.0.0.1:3000/a%23b.txt?v=1"
+}
+
+test "this server's ports are never relayed to" {
+    let listeners = Listeners { local: 9000, https: .Some(9443), ingress: .None }
+    let cases = [
+        ("http://127.0.0.1:3000/api/x", ""),
+        ("http://127.0.0.1:9000/api/x", "Not found"),
+        ("http://127.0.0.1:9000/%61pi/x", "Not found"),
+        ("http://127.0.0.1:9000/%FF", "Not found"),
+        ("http://127.0.0.1:9000/assets/x", "SideCar proxy failed"),
+        ("https://127.0.0.1:9443/api/x", "SideCar proxy failed"),
+    ]
+    for case in cases {
+        let got = if own_listener(listeners, url(case.0)) is .Some(r) { r.message.clone() } else { "" }
+        assert got == case.1
+    }
+}
+
+test "upgrades need both headers and only served methods relay" {
+    assert upgrade_requested(headers([("upgrade", "websocket"), ("connection", "keep-alive, Upgrade")]))
+    assert !upgrade_requested(headers([("upgrade", "websocket")]))
+    assert !upgrade_requested(headers([("connection", "upgrade")]))
+    assert routed("PROPFIND") && routed("MKCALENDAR") && !routed("CONNECT")
+}
+
+priv fn encoded(method: str, head: [(str, str)], parsed: Parsed) -> str {
+    let h = headers(head)
+    let body: Option<(str, str)> = if has_body(method, h) { encode_body(parsed) } else { .None }
+    frame_body(mut h, method, body.clone())
+    let length = h.get("content-length") ?? "-"
+    if body is .Some(pair) { "${pair.1} $length ${pair.0}" } else { "none $length" }
+}
+
+test "bodies are re-encoded as the reference forwards them" {
+    let json = [("content-type", "application/json; charset=utf-8"), ("content-length", "20")]
+    let parsed = Parsed.Json { value: value(r#"{"b":1,"a":[true,null,-2,1.50,1e21,1e-7,"\u0001\n\"\\"],"b":3}"#) }
+    assert encoded("POST", json.clone(), parsed) == r#"application/json 56 {"b":3,"a":[true,null,-2,1.5,1e+21,1e-7,"\u0001\n\"\\"]}"#
+    assert encoded("POST", json.clone(), Parsed.Json { value: value("0") }) == "none 0"
+    assert encoded("GET", json.clone(), Parsed.Json { value: value("1") }) == "none -"
+    assert encoded("DELETE", [("content-type", "application/json")], Parsed.Empty) == "none -"
+    assert encoded("PUT", [], Parsed.Empty) == "none 0"
+    assert encoded("PATCH", [("content-type", "text/plain")], Parsed.Text { text: "hi" }) == "text/plain 2 hi"
+}
+
+test "numbers take JavaScript's spelling" {
+    let cases = [("1", "1"), ("-0", "0"), ("1.50", "1.5"), ("1e3", "1000"), ("-2.5e-3", "-0.0025"), ("1e20", "100000000000000000000"), ("1e21", "1e+21"), ("1.5e-7", "1.5e-7"), ("18446744073709551615", "18446744073709551615"), ("0.0", "0"), ("123.456", "123.456")]
+    for case in cases { assert js_number(case.0) == case.1 }
+}
+
+test "a probe finds a listening port" {
+    provide { std.sys.Net.Live } {
+        let addr = std.sys.SocketAddr.v4(std.sys.Ipv4Addr.LOCALHOST, 0)
+        let fd: std.os.Fd = std.sys.Net.listen(addr, std.sys.ListenOptions {})?
+        defer std.sys.Net.close(move fd) ?? ()
+        let port = std.sys.Net.local_port(fd)?
+        assert listening(port.to_u64().to_i64())
+        assert !listening(70000)
+    }
+}

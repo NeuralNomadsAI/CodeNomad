@@ -1,0 +1,375 @@
+// `/sidecars/:id/*`: what a relayed request and its answer may carry. Application cookies are filtered
+// both ways and this server's ports are excluded.
+namespace cn.server.sidecars
+
+pub const DEVICE_COOKIE: str = "__Host-codenomad_device"
+pub const DEFAULT_COOKIE: str = "codenomad_session"
+
+// Desktop backends name their cookie codenomad_session_<process>_<time>, and cookies ignore ports.
+priv fn reserved(name: str, session: str) -> bool {
+    name == session || name == DEFAULT_COOKIE || name.starts_with("codenomad_session_") || name == DEVICE_COOKIE
+}
+
+priv fn cookie_name(pair: str) -> str {
+    let end = pair.find("=") ?? pair.len()
+    pair[0..end].trim().clone()
+}
+
+/// Visible ASCII or tabs, the values the reference reads as text.
+pub fn header_text(value: [u8]) -> Option<str> {
+    for b in value { if b != 9 && (b < 32 || b > 126) { return .None } }
+    try { .Some(std.text.from_utf8_slice(value)?) } catch { std.Malformed { .. } => .None }
+}
+
+/// The first value of a header as text.
+pub fn header(headers: http.ClientHeaders, name: str) -> Option<str> {
+    header_text(headers.get_bytes(name)?)
+}
+
+/// Every textual value of a header.
+pub fn header_values(headers: http.ClientHeaders, name: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for entry in headers.entries() {
+        if std.text.eq_ignore_ascii_case(entry.name, name) && header_text(entry.value) is .Some(text) { out.push(text.clone()) }
+    }
+    out
+}
+
+/// The comma separated tokens of every value of a header.
+pub fn header_tokens(headers: http.ClientHeaders, name: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for value in header_values(headers, name) {
+        for token in value.split(",") {
+            let t = token.trim()
+            if !t.is_empty() { out.push(move t) }
+        }
+    }
+    out
+}
+
+/// Copies one raw entry; it was validated when it entered its first collection.
+pub fn keep_header(mut out: http.ClientHeaders, name: str, value: [u8]) {
+    try { out.append_bytes(name, value)? } catch { _ => () }
+}
+
+/// Sets one header to a text built here; a value a header cannot carry leaves it absent.
+pub fn set_header(mut out: http.ClientHeaders, name: str, value: str) {
+    out.remove(name)
+    try { out.append(name, value)? } catch { _ => () }
+}
+
+/// The application's own cookies never reach a SideCar.
+pub fn request_cookies(headers: http.ClientHeaders, session: str) -> Option<str> {
+    let kept: Vec<str> = []
+    for raw in header_values(headers, "cookie") {
+        for part in raw.split(";") {
+            let pair = part.trim()
+            if !pair.is_empty() && !reserved(cookie_name(pair), session) { kept.push(move pair) }
+        }
+    }
+    if kept.is_empty() { .None } else { .Some(std.text.join(kept, "; ")) }
+}
+
+priv fn cookie_token(name: str) -> bool {
+    let bytes: [u8] = name
+    for b in bytes { if !std.text.is_ascii_alnum(b) && !(b < 128 && "!#$%&'*+-.^_`|~".contains(ascii_text(b))) { return false } }
+    !name.is_empty()
+}
+
+priv fn settable(value: [u8], session: str) -> bool {
+    let end: u64 = 0
+    while end < value.len() && value[end] != ';' { end += 1 }
+    let pair = std.text.from_utf8_lossy(value[0..end])
+    let at = pair.find("=") ?? 0
+    let name = cookie_name(pair)
+    at > 0 && cookie_token(name) && !reserved(name, session)
+}
+
+/// Nor can a SideCar set them, or a malformed or nameless cookie.
+pub fn response_cookies(headers: http.ClientHeaders, session: str) -> http.ClientHeaders {
+    let out = http.ClientHeaders.new()
+    for entry in headers.entries() {
+        if std.text.eq_ignore_ascii_case(entry.name, "set-cookie2") { continue }
+        if std.text.eq_ignore_ascii_case(entry.name, "set-cookie") && !settable(entry.value, session) { continue }
+        keep_header(mut out, entry.name, entry.value)
+    }
+    out
+}
+
+priv fn authority(url: std.url.Url) -> str {
+    if url.port is .Some(port) { "${url.host}:$port" } else { url.host.clone() }
+}
+
+/// The headers a SideCar receives: routing and authorization headers removed, its own `Host` and
+/// `Origin`, and no application cookie. A WebSocket handshake keeps its connection headers.
+pub fn request_headers(source: http.ClientHeaders, target: std.url.Url, session: str, upgrade: bool) -> http.ClientHeaders {
+    let dropped = if upgrade { [] } else { header_tokens(source, "connection") }
+    let out = http.ClientHeaders.new()
+    for entry in source.entries() {
+        let name = std.text.ascii_lower_str(entry.name)
+        let blocked = match name {
+            "host" | "expect" | "authorization" | "proxy-authorization" | "forwarded" | "x-forwarded-for" | "x-forwarded-host" | "x-forwarded-port" | "x-forwarded-proto" | "cookie" | "origin" => true,
+            "connection" | "transfer-encoding" => !upgrade,
+            _ => false,
+        }
+        // An empty value is falsy, so the reference drops it.
+        if entry.value.is_empty() || blocked || dropped.any({ t => std.text.eq_ignore_ascii_case(t, name) }) { continue }
+        keep_header(mut out, entry.name, entry.value)
+    }
+    if request_cookies(source, session) is .Some(cookies) { set_header(mut out, "cookie", cookies) }
+    set_header(mut out, "origin", target.origin())
+    set_header(mut out, "host", authority(target))
+    out
+}
+
+/// `?query` and `#fragment`, each omitted when empty.
+pub fn url_suffix(url: std.url.Url) -> str {
+    let out = ""
+    if url.query is .Some(q) && !q.is_empty() { out.push("?$q") }
+    if url.fragment is .Some(f) && !f.is_empty() { out.push("#$f") }
+    out
+}
+
+/// A stripped SideCar's redirects stay under its public path.
+pub fn rewrite_location(mut headers: http.ClientHeaders, record: SideCar, origin: str) {
+    if record.prefix_mode == "preserve" { return }
+    let .Some(location) = header(headers, "location") else { return }
+    let root = base(record.id)
+    if location.starts_with("/") && !location.starts_with("//") {
+        set_header(mut headers, "location", "$root$location")
+        return
+    }
+    try {
+        let url = if location.starts_with("//") { std.url.resolve(origin, location)? } else { std.url.parse(location)? }
+        if url.origin() == origin { set_header(mut headers, "location", "$root${url.path}${url_suffix(url)}") }
+    } catch {
+        std.Malformed { .. } => (),
+    }
+}
+
+priv fn ascii_space(b: u8) -> bool { b == ' ' || b == 9 || b == 10 || b == 12 || b == 13 }
+
+/// Drops `frame-ancestors` directives from a serialized CSP (comma separated policies included) and
+/// keeps every other directive. `.None` when nothing is left.
+pub fn strip_frame_ancestors(raw: [u8]) -> Option<Vec<u8>> {
+    let out: Vec<u8> = []
+    let wrote = false
+    let start: u64 = 0
+    for i in 0..=raw.len() {
+        if i < raw.len() && raw[i] != ',' && raw[i] != ';' { continue }
+        let from = start
+        let to = i
+        start = i + 1
+        while from < to && ascii_space(raw[from]) { from += 1 }
+        while to > from && ascii_space(raw[to - 1]) { to -= 1 }
+        let name_end = from
+        while name_end < to && !ascii_space(raw[name_end]) { name_end += 1 }
+        let name = std.text.from_utf8_lossy(raw[from..name_end])
+        if from < to && !std.text.eq_ignore_ascii_case(name, "frame-ancestors") {
+            if wrote { out.push_bytes("; ") }
+            else if !out.is_empty() { out.push_bytes(", ") }
+            out.push_bytes(raw[from..to])
+            wrote = true
+        }
+        if i < raw.len() && raw[i] == ',' { wrote = false }
+    }
+    if out.is_empty() { .None } else { .Some(move out) }
+}
+
+priv const CSP: str = "content-security-policy"
+priv const CSP_REPORT_ONLY: str = "content-security-policy-report-only"
+
+/// Local SideCars render inside CodeNomad's same-origin frame while other origins still cannot frame them.
+pub fn rewrite_framing(headers: http.ClientHeaders) -> http.ClientHeaders {
+    let out = http.ClientHeaders.new()
+    for entry in headers.entries() {
+        if std.text.eq_ignore_ascii_case(entry.name, "x-frame-options") { continue }
+        if std.text.eq_ignore_ascii_case(entry.name, CSP) || std.text.eq_ignore_ascii_case(entry.name, CSP_REPORT_ONLY) {
+            if strip_frame_ancestors(entry.value) is .Some(value) { keep_header(mut out, entry.name, value) }
+            continue
+        }
+        keep_header(mut out, entry.name, entry.value)
+    }
+    keep_header(mut out, CSP, "frame-ancestors 'self'")
+    out
+}
+
+/// The headers of a relayed answer.
+pub fn response_headers(source: http.ClientHeaders, record: SideCar, origin: str, session: str) -> http.ClientHeaders {
+    let headers = response_cookies(source, session)
+    headers.remove("transfer-encoding")
+    headers.remove("connection")
+    headers.remove("keep-alive")
+    rewrite_location(mut headers, record, origin)
+    rewrite_framing(headers)
+}
+
+/// `decodeURI` as the reference's routing applies it (reserved escapes and `%25` kept); `.None` when
+/// malformed.
+pub fn decode_uri(path: str) -> Option<str> {
+    if !path.contains("%") { return .Some(path.clone()) }
+    let bytes: [u8] = path
+    let out: Vec<u8> = []
+    let i: u64 = 0
+    while i < bytes.len() {
+        if bytes[i] != '%' {
+            out.push(bytes[i])
+            i += 1
+            continue
+        }
+        if i + 2 >= bytes.len() { return .None }
+        let high = hex_value(bytes[i + 1])?
+        let byte = high * 16 + hex_value(bytes[i + 2])?
+        if byte < 128 && ";/?:@&=+$,#%".contains(ascii_text(byte)) { out.push_bytes(bytes[i..i + 3]) }
+        else { out.push(byte) }
+        i += 3
+    }
+    try { .Some(std.text.from_utf8_slice(out.view_of())?) } catch { std.Malformed { .. } => .None }
+}
+
+priv fn hex_value(b: u8) -> Option<u8> {
+    if std.text.is_ascii_digit(b) { .Some(b - '0') }
+    else if b >= 'a' && b <= 'f' { .Some(b - 'a' + 10) }
+    else if b >= 'A' && b <= 'F' { .Some(b - 'A' + 10) }
+    else { .None }
+}
+
+/// The ports this server itself answers on.
+pub struct Listeners {
+    local: u16
+    https: Option<u16>
+    ingress: Option<u16>
+}
+
+/// The port a URL reaches.
+pub fn url_port(url: std.url.Url) -> u16 {
+    url.port ?? (if url.scheme == "https" { 443 } else { 80 })
+}
+
+priv fn host_path(path: str) -> bool {
+    match path {
+        "/api" | "/login" | "/auth" | "/sidecars" | "/previews" => true,
+        _ => path.starts_with("/api/") || path.starts_with("/workspaces/") || path.starts_with("/auth/") || path.starts_with("/sidecars/") || path.starts_with("/previews/"),
+    }
+}
+
+/// A SideCar on one of this server's ports never reaches it: `Not found` for its API and host-only
+/// paths, a failed proxy otherwise.
+pub fn own_listener(listeners: Listeners, target: std.url.Url) -> Option<cn.server.fs_util.Refusal> {
+    let port = url_port(target)
+    if port != listeners.local && listeners.https != .Some(port) && listeners.ingress != .Some(port) { return .None }
+    let api = if decode_uri(target.path) is .Some(p) { host_path(p) } else { true }
+    .Some(cn.server.fs_util.refusal(404, if port == listeners.local && api { "Not found" } else { "SideCar proxy failed" }))
+}
+
+/// `Connection: upgrade` with an `Upgrade` header.
+pub fn upgrade_requested(headers: http.ClientHeaders) -> bool {
+    headers.contains("upgrade") && header_tokens(headers, "connection").any({ t => std.text.eq_ignore_ascii_case(t, "upgrade") })
+}
+
+/// Methods the reference's router serves: its own and the proxied WebDAV, CalDAV and SEARCH ones.
+pub fn routed(method: str) -> bool {
+    match method {
+        "GET" | "HEAD" | "TRACE" | "DELETE" | "OPTIONS" | "PATCH" | "PUT" | "POST" | "QUERY" | "PROPFIND" | "PROPPATCH" | "MKCOL" | "COPY" | "MOVE" | "LOCK" | "UNLOCK" | "SEARCH" | "REPORT" | "MKCALENDAR" => true,
+        _ => false,
+    }
+}
+
+/// How a `/sidecars/...` path is served.
+pub enum Route {
+    /// No SideCar route matches: the UI fallback answers.
+    Unrouted
+    Invalid
+    Relay { id: str, request_path: str }
+}
+
+pub fn route(path: str) -> Route {
+    // The reference's router ends a path at the first `;`.
+    let path = path[0..(path.find(";") ?? path.len())]
+    let rest = if path.starts_with("/sidecars/") { path[10..] } else { "" }
+    let cut = rest.find("/") ?? rest.len()
+    let id = rest[0..cut]
+    let suffix = rest[cut..]
+    if id.len() > MAX_ID_LEN { return .Unrouted }
+    // Both components are validated, while escaped delimiters and the root slash go upstream as written.
+    let .Some(decoded) = decode_component(id) else { return .Invalid }
+    if decode_component(suffix).is_none() { return .Invalid }
+    let request_path = base(decoded)
+    if !suffix.is_empty() {
+        let from: u64 = 0
+        while from < suffix.len() && suffix[from..].starts_with("/") { from += 1 }
+        request_path.push("/${suffix[from..]}")
+    }
+    .Relay { id: decoded, request_path }
+}
+
+/// The SideCar's own origin: always loopback, over HTTPS unless the record is insecure.
+pub fn origin(record: SideCar) -> str {
+    "${if record.insecure { "http" } else { "https" }}://127.0.0.1:${record.port}"
+}
+
+/// The upstream URL of a request; a port a URL cannot hold is refused.
+pub fn target_url(record: SideCar, request_path: str, query: Option<str>) -> std.url.Url fails { cn.server.fs_util.Refusal } {
+    let search = if query is .Some(q) { "?$q" } else { "" }
+    try {
+        std.url.parse("${origin(record)}${target_path(record, request_path, search)}")?
+    } catch {
+        std.Malformed { .. } => fail cn.server.fs_util.refusal(500, "Invalid URL"),
+    }
+}
+
+/// The id a WebSocket upgrade names, from its normalized path.
+pub fn upgrade_id(path: str) -> Option<str> {
+    if !path.starts_with("/sidecars/") { return .None }
+    let rest = path[10..]
+    let cut = rest.find("/") ?? rest.len()
+    if cut == 0 || rest[cut..].contains("\n") { .None } else { .Some(rest[0..cut].clone()) }
+}
+
+/// Whether a request carries a body to re-encode; otherwise the SideCar gets none.
+pub fn has_body(method: str, headers: http.ClientHeaders) -> bool {
+    if method == "GET" || method == "HEAD" || method == "TRACE" || method == "UNLOCK" { return false }
+    let framed = headers.contains("content-length") || headers.contains("transfer-encoding")
+    let kind = header(headers, "content-type") ?? ""
+    let essence = kind[0..(kind.find(";") ?? kind.len())].trim()
+    // A bodiless DELETE or OPTIONS passes as such even when it declares JSON.
+    if (method == "DELETE" || method == "OPTIONS") && !framed && std.text.eq_ignore_ascii_case(essence, "application/json") { return false }
+    let empty = if headers.get_bytes("content-length") is .Some(n) { header_text(n) == .Some("0") } else { true }
+    headers.contains("content-type") || headers.contains("transfer-encoding") || !empty
+}
+
+/// The body as the server's parsers read it.
+pub enum Parsed {
+    Empty
+    Json { value: std.json.Value }
+    Text { text: str }
+}
+
+/// A parsed body re-encoded as the reference forwards it, with its content type; only a truthy one goes.
+pub fn encode_body(parsed: Parsed) -> Option<(str, str)> {
+    match parsed {
+        .Empty => .None,
+        .Json { value } => {
+            let truthy = match value {
+                .Null => false,
+                .Bool { value: b } => b,
+                .Number { value: n } => (try { std.json.decode<f64>(n.text)? } catch { std.json.Bad { .. } => 0.0 }) != 0.0,
+                .Str { value: s } => !s.is_empty(),
+                .List { .. } | .Object { .. } => true,
+            }
+            if truthy { .Some((stringify(value), "application/json")) } else { .None }
+        },
+        .Text { text } => if text.is_empty() { .None } else { .Some((text.clone(), "text/plain")) },
+    }
+}
+
+/// Frames the upstream request around its re-encoded body.
+pub fn frame_body(mut headers: http.ClientHeaders, method: str, body: Option<(str, str)>) {
+    headers.remove("content-length")
+    if body is .Some(pair) {
+        set_header(mut headers, "content-length", "${pair.0.len()}")
+        set_header(mut headers, "content-type", pair.1)
+    } else if method == "POST" || method == "PUT" || method == "PATCH" {
+        set_header(mut headers, "content-length", "0")
+    }
+}

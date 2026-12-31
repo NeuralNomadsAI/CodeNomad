@@ -1,0 +1,29 @@
+// JavaScript text semantics the proxies need; `shared/` of the server core supersedes these once it lands.
+namespace cn.server.sidecars
+
+priv fn js_space(c: u32) -> bool {
+    (c >= 9 && c <= 13) || c == 32 || c == 0xa0 || c == 0x1680 || (c >= 0x2000 && c <= 0x200a) || c == 0x2028 || c == 0x2029 || c == 0x202f || c == 0x205f || c == 0x3000 || c == 0xfeff
+}
+
+/// `String.prototype.trim`.
+pub fn js_trim(s: str) -> str {
+    let start: u64 = 0
+    while start < s.len() {
+        let d = std.text.decode_char(s, start)
+        if !js_space(d.c) { break }
+        start += d.len
+    }
+    let end = s.len()
+    while end > start {
+        let at = s.floor_char_boundary(end - 1)
+        if !js_space(std.text.decode_char(s, at).c) { break }
+        end = at
+    }
+    s[start..end].clone()
+}
+
+/// `decodeURIComponent`: `.None` on a malformed escape or UTF-8.
+pub fn decode_component(s: str) -> Option<str> {
+    let out = ""
+    try { std.url.decode_segment(s, mut out)?; .Some(move out) } catch { std.Malformed { .. } => .None }
+}
