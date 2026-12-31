@@ -3,16 +3,18 @@
 <meta name="viewport" content="width=device-width">
 <title>Trial page</title>
 <style>body { margin: 0; background: #1e90ff; font: 16px sans-serif } button, input, p { position: absolute; left: 20px; width: 160px; height: 30px; margin: 0 }</style>
-<button id="count" style="top: 20px" onclick="window.clicks = (window.clicks ?? 0) + 1">Count</button>
+<button id="count" style="top: 20px" onclick="this.dataset.clicks = +(this.dataset.clicks ?? 0) + 1">Count</button>
 <input id="text" style="top: 60px">
-<input id="file" type="file" style="top: 100px" onchange="window.picked = this.files[0].name">
+<input id="file" type="file" style="top: 100px" onchange="this.dataset.picked = this.files[0].name">
 <button id="open" style="top: 140px" onclick="window.open('/popup', '_blank', 'width=400,height=300')">Open</button>
 <p id="note" style="top: 180px">A paragraph to comment</p>
+<!-- State is kept in the DOM, which WebKit's isolated programs can read. -->
+<div style="height: 3000px"></div>
 <iframe id="other" style="position: absolute; top: 220px; left: 20px; width: 160px; height: 60px"></iframe>
 <script>
-    addEventListener('message', e => window.said = e.data);
+    addEventListener('message', e => document.body.dataset.said = e.data);
     other.src = `http://127.0.0.1:${location.port}/frame`;
-    const turn = () => { window.frames_drawn = (window.frames_drawn ?? 0) + 1; requestAnimationFrame(turn) };
+    const turn = () => { document.body.dataset.frames = +(document.body.dataset.frames ?? 0) + 1; requestAnimationFrame(turn) };
     turn();
     console.error('page error', { a: 1 });
     fetch('/data').then(r => r.text()).then(t => window.data = t);

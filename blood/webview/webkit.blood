@@ -1,0 +1,101 @@
+/// What WebKit needs instead of the DevTools protocol: programs in an isolated world, native pointer
+/// events, and history items compared by identity.
+namespace cn.webview
+
+/// The identities of the previous, current and next history items when a traversal was prepared; 0 is
+/// none. The host keeps those items alive, so an identity is never reused meanwhile.
+struct History { captured: [u64; 3] = [0u64; 3] }
+
+/// The position as JSON. An item is named by its place in the captured three, whatever moved since.
+fn History.snapshot(mut h: History, capture: bool, items: [u64; 3], url: str) -> str {
+    if capture { h.captured = items }
+    let slot: fn(History, u64) -> str = { h, item =>
+        let found = "null"
+        if item != 0 { for i in 0u64..3 { if h.captured[i] == item && found == "null" { found = "$i" } } }
+        found
+    }
+    let shown = if items[1] == 0 { "null" } else { quote(url) }
+    "\"back\":${slot(h, items[0])},\"current\":${slot(h, items[1])},\"forward\":${slot(h, items[2])},\"url\":$shown,\"canGoBack\":${items[0] != 0},\"canGoForward\":${items[2] != 0}"
+}
+
+/// Whether the neighbour is still the captured one: the page may have moved since it was read. The
+/// toolbar's own back and forward can skip entries a script made; automation goes to the item itself.
+fn History.leads(h: History, forward: bool, items: [u64; 3]) -> bool {
+    let side: u64 = if forward { 2 } else { 0 }
+    items[1] != 0 && items[side] != 0 && h.captured[1] == items[1] && h.captured[side] == items[side]
+}
+
+const INPUT_MOVE: u32 = 0
+const INPUT_DRAG: u32 = 1
+const INPUT_DOWN: u32 = 2
+const INPUT_UP: u32 = 3
+const INPUT_WHEEL: u32 = 4
+/// A program that clicks: a file chooser it opens is the agent's.
+const INPUT_CLICK: u32 = 5
+/// Any other program that can move the keyboard focus.
+const INPUT_OTHER: u32 = 6
+
+/// `None` when `op` touches neither the pointer nor the focus.
+fn native_input(op: PageOp) -> Option<(u32, WheelEvent)> fails { WebViewError } {
+    let still = WheelEvent { x: 0.0, y: 0.0, delta_x: 0.0, delta_y: 0.0 }
+    match op {
+        .Pointer(e) => {
+            let left = e.button == .Some("left")
+            let action = if e.kind == "mouseMoved" && e.button is .None { INPUT_MOVE }
+                else if !left { fail .UnsupportedPlatform }
+                else if e.kind == "mouseMoved" { INPUT_DRAG }
+                else if e.kind == "mousePressed" { INPUT_DOWN }
+                else { INPUT_UP }
+            .Some((action, WheelEvent { x: e.x, y: e.y, ..still }))
+        }
+        .Wheel(e) => .Some((INPUT_WHEEL, e))
+        .Call { function, .. } => .Some((if function == "programmatic-click" { INPUT_CLICK } else { INPUT_OTHER }, still))
+        .InsertText { .. } => .Some((INPUT_OTHER, still))
+        _ => .None
+    }
+}
+
+/// Starts `op` on WebKit; the answer has `ticket`.
+fn State.webkit_op(mut s: State, op: PageOp, document: str, ticket: u64) needs { Native } fails { WebViewError } {
+    if op is .Screenshot {
+        if Native.capture(s.raw, s.expect(.Raw { ticket })) == 0 { fail .RuntimeInitFailed }
+        return
+    }
+    if op is .History { capture } {
+        let items: [u64; 3] = [0u64; 3]
+        Native.history(s.raw, if capture { 1 } else { 0 }, mut items)
+        let position = s.history.snapshot(capture, items, host_text(s.raw, 2))
+        if Native.script(s.raw, s.expect(.Witness { ticket, position }), 0, cn.webview.assets.HISTORY) == 0 { fail .RuntimeInitFailed }
+        return
+    }
+    let input = native_input(op)?
+    // Once WebKit has processed the event, the program answers with the live document's token.
+    let native = op is .Pointer { .. } || op is .Wheel { .. }
+    let program = webkit_script(if native { .Checkpoint } else { op.clone() }, document)?
+    if input is .Some((action, e)) && Native.input(s.raw, action, e.x, e.y, e.delta_x, e.delta_y) == 0 { fail .RuntimeInitFailed }
+    if Native.script(s.raw, s.expect(.Raw { ticket }), 0, program) == 0 { fail .RuntimeInitFailed }
+}
+
+fn State.expect(mut s: State, move waiting: Waiting) -> u64 {
+    let id = s.ticket()
+    let _ = s.calls.insert(id, move waiting)
+    id
+}
+
+fn State.webkit_profile(mut s: State, mobile: Option<Profile>, zoom: f64) -> bool needs { Native } {
+    if Native.zoom(s.raw, zoom) == 0 { return false }
+    if mobile.is_some() != s.mobile.applied.is_some() || !s.mobile.same_size(mobile) {
+        s.mobile.applied = mobile
+        Native.identity(s.raw, if mobile.is_some() { WEBKIT_PHONE } else { "" }, 1)
+    }
+    true
+}
+
+fn Mobile.same_size(m: Mobile, profile: Option<Profile>) -> bool {
+    match (m.applied, profile) {
+        (.Some(a), .Some(b)) => a.width == b.width && a.height == b.height
+        _ => true
+    }
+}
+
+const WEBKIT_PHONE: str = "Mozilla/5.0 (Mobile) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile Safari/605.1.15"

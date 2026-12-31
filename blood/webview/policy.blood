@@ -112,11 +112,16 @@ priv fn download_name(suggested: str) -> (str, str) {
     (name[..name.floor_char_boundary(room)].clone(), name[cut..].clone())
 }
 
+/// The `n`-th name to try for a download, from 0.
+pub fn download_candidate(suggested: str, n: u64) -> str {
+    let (stem, ext) = download_name(suggested)
+    if n == 0 { "$stem$ext" } else { "$stem ($n)$ext" }
+}
+
 /// A download's file in `dir`, made unique with ` (n)`. Nothing once 999 copies exist.
 pub fn download_destination(dir: str, suggested: str) -> Option<str> needs { std.sys.Fs } {
-    let (stem, ext) = download_name(suggested)
-    for n in 0..1000 {
-        let path = std.path.join(dir, if n == 0 { "$stem$ext" } else { "$stem ($n)$ext" })
+    for n in 0u64..1000 {
+        let path = std.path.join(dir, download_candidate(suggested, n))
         // Only a missing entry is free: a dangling link or an unreadable entry is taken.
         let missing = try { let _ = std.sys.Fs.lstat(path)?; false } catch {
             std.sys.IoError { kind, .. } => kind is .NotFound

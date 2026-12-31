@@ -7,7 +7,7 @@ pub struct EventHead { id: u64 = 0, a_len: u64 = 0, b_len: u64 = 0, kind: u32 = 
 /// The C functions of the host.
 pub extern service Host {
     fn engine() -> u32 = "cw_engine"
-    fn open(host: u64, kind: u32, restricted: u32, folder: [u8], store: [u8], origin: [u8], scope: [u8], prefix: [u8], links: [u8]) -> u64 = "cw_open"
+    fn open(host: u64, kind: u32, restricted: u32, folder: [u8], store: [u8], origin: [u8], scope: [u8], prefix: [u8], links: [u8], history: [u8]) -> u64 = "cw_open"
     fn close(view: u64) = "cw_close"
     fn next(view: u64, mut head: EventHead) -> u32 = "cw_next"
     fn take(view: u64, mut a: [u8], mut b: [u8]) = "cw_take"
@@ -27,12 +27,21 @@ pub extern service Host {
     fn popup_show(view: u64, how: u32) -> u32 = "cw_popup_show"
     fn own(host: u64, owner: u64) -> u32 = "cw_own"
     fn process_start() -> u64 = "cw_process_start"
+    // WebKit has these instead of `call`.
+    fn script(view: u64, id: u64, world: u32, source: [u8]) -> u32 = "cw_script"
+    fn input(view: u64, action: u32, x: f64, y: f64, dx: f64, dy: f64) -> u32 = "cw_input"
+    fn capture(view: u64, id: u64) -> u32 = "cw_capture"
+    fn history(view: u64, keep: u32, mut items: [u64]) = "cw_history"
+    fn traverse(view: u64, forward: u32) -> u32 = "cw_traverse"
+    fn identity(view: u64, agent: [u8], reload: u32) = "cw_identity"
+    fn hidden(view: u64, draw: u32) = "cw_hidden"
+    fn names(view: u64, relay: [u8], logical: [u8]) = "cw_names"
 }
 
 /// The same, as a service that tests can replace.
 pub service Native {
     fn engine() -> u32
-    fn open(host: u64, kind: u32, restricted: u32, folder: [u8], store: [u8], origin: [u8], scope: [u8], prefix: [u8], links: [u8]) -> u64
+    fn open(host: u64, kind: u32, restricted: u32, folder: [u8], store: [u8], origin: [u8], scope: [u8], prefix: [u8], links: [u8], history: [u8]) -> u64
     fn close(view: u64)
     fn next(view: u64, mut head: EventHead) -> u32
     fn take(view: u64, mut a: [u8], mut b: [u8])
@@ -52,11 +61,19 @@ pub service Native {
     fn popup_show(view: u64, how: u32) -> u32
     fn own(host: u64, owner: u64) -> u32
     fn process_start() -> u64
+    fn script(view: u64, id: u64, world: u32, source: [u8]) -> u32
+    fn input(view: u64, action: u32, x: f64, y: f64, dx: f64, dy: f64) -> u32
+    fn capture(view: u64, id: u64) -> u32
+    fn history(view: u64, keep: u32, mut items: [u64])
+    fn traverse(view: u64, forward: u32) -> u32
+    fn identity(view: u64, agent: [u8], reload: u32)
+    fn hidden(view: u64, draw: u32)
+    fn names(view: u64, relay: [u8], logical: [u8])
 }
 
 pub layer Native.Live: Native needs { Host } {
     fn engine() -> u32 { Host.engine() }
-    fn open(host: u64, kind: u32, restricted: u32, folder: [u8], store: [u8], origin: [u8], scope: [u8], prefix: [u8], links: [u8]) -> u64 { Host.open(host, kind, restricted, folder, store, origin, scope, prefix, links) }
+    fn open(host: u64, kind: u32, restricted: u32, folder: [u8], store: [u8], origin: [u8], scope: [u8], prefix: [u8], links: [u8], history: [u8]) -> u64 { Host.open(host, kind, restricted, folder, store, origin, scope, prefix, links, history) }
     fn close(view: u64) { Host.close(view) }
     fn next(view: u64, mut head: EventHead) -> u32 { Host.next(view, mut head) }
     fn take(view: u64, mut a: [u8], mut b: [u8]) { Host.take(view, mut a, mut b) }
@@ -76,6 +93,14 @@ pub layer Native.Live: Native needs { Host } {
     fn popup_show(view: u64, how: u32) -> u32 { Host.popup_show(view, how) }
     fn own(host: u64, owner: u64) -> u32 { Host.own(host, owner) }
     fn process_start() -> u64 { Host.process_start() }
+    fn script(view: u64, id: u64, world: u32, source: [u8]) -> u32 { Host.script(view, id, world, source) }
+    fn input(view: u64, action: u32, x: f64, y: f64, dx: f64, dy: f64) -> u32 { Host.input(view, action, x, y, dx, dy) }
+    fn capture(view: u64, id: u64) -> u32 { Host.capture(view, id) }
+    fn history(view: u64, keep: u32, mut items: [u64]) { Host.history(view, keep, mut items) }
+    fn traverse(view: u64, forward: u32) -> u32 { Host.traverse(view, forward) }
+    fn identity(view: u64, agent: [u8], reload: u32) { Host.identity(view, agent, reload) }
+    fn hidden(view: u64, draw: u32) { Host.hidden(view, draw) }
+    fn names(view: u64, relay: [u8], logical: [u8]) { Host.names(view, relay, logical) }
 }
 
 const EV_CREATED: u32 = 1
@@ -103,11 +128,23 @@ pub fn native_allows(download: u32, url: [u8], origin: [u8], prefix: [u8]) -> u3
 }
 
 @c_fn("cn_webview_origin")
-pub fn native_origin(url: [u8], mut out: [u8]) -> u64 {
-    let origin = extract_origin(lossy(url)) ?? ""
-    if origin.len() > out.len { return 0 }
-    for i in 0..origin.len() { out[i] = origin.byte(i) }
-    origin.len()
+pub fn native_origin(url: [u8], mut out: [u8]) -> u64 { fill(mut out, extract_origin(lossy(url)) ?? "") }
+
+/// The title of a popup whose page has none.
+@c_fn("cn_webview_title")
+pub fn native_title(url: [u8], relay: [u8], logical: [u8], mut out: [u8]) -> u64 {
+    fill(mut out, popup_display_origin(lossy(url), lossy(relay), lossy(logical)))
+}
+
+/// The `n`-th name to try for a download, from 0.
+@c_fn("cn_webview_download")
+pub fn native_download(suggested: [u8], n: u64, mut out: [u8]) -> u64 { fill(mut out, download_candidate(lossy(suggested), n)) }
+
+/// Nothing when `s` does not fit.
+priv fn fill(mut out: [u8], s: str) -> u64 {
+    if s.len() > out.len { return 0 }
+    for i in 0..s.len() { out[i] = s.byte(i) }
+    s.len()
 }
 
 /// A preview's engine exists: diagnostics start before its first page.

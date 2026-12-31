@@ -153,7 +153,7 @@ fn run(folder: str, site: str) needs { ui.WindowHost, Win32, WebView, std.sys.Cl
     t.spin(view, 6000)
 
     t.click(view, 60.0, 35.0)
-    t.check("pointer", t.until(view, "window.clicks", "1").is_empty(), t.js(view, "window.clicks"))
+    t.check("pointer", t.until(view, "count.dataset.clicks", "\"1\"").is_empty(), t.js(view, "count.dataset.clicks"))
     let hit = t.op(view, .HitTest { x: 60, y: 75 })
     let node = node_of(hit)
     t.check("hit test", node > 0, hit)
@@ -172,7 +172,7 @@ fn run(folder: str, site: str) needs { ui.WindowHost, Win32, WebView, std.sys.Cl
     let described = t.op(view, .DescribeFileInput { node: input })
     // The hit test can answer the button inside the control.
     let upload = t.op(view, .SetFileInputFiles { node: input, files: ["$folder/upload.txt"] })
-    t.check("file upload", t.until(view, "window.picked", "\"upload.txt\"").is_empty(), "$described $upload")
+    t.check("file upload", t.until(view, "file.dataset.picked", "\"upload.txt\"").is_empty(), "$described $upload")
     let intercept = t.op(view, .SetFileChooserIntercept { enabled: true })
     t.check("file chooser intercept", intercept == "{}", intercept)
     let _ = t.op(view, .SetFileChooserIntercept { enabled: false })
@@ -201,7 +201,7 @@ fn run(folder: str, site: str) needs { ui.WindowHost, Win32, WebView, std.sys.Cl
     if t.popups.len() == 1 {
         let popup = t.popups[0].view
         t.check("popup shown", WebView.show_popup(popup, false), "")
-        t.check("popup has its opener", t.until(view, "window.said", "\"opened true\"").is_empty(), t.js(view, "window.said"))
+        t.check("popup has its opener", t.until(view, "document.body.dataset.said", "\"opened true\"").is_empty(), t.js(view, "document.body.dataset.said"))
         t.check("popup page", t.until(popup, "document.title", "\"Popup\"").is_empty(), "")
         let _ = t.op(popup, .Evaluate { script: "setTimeout(close, 50), 1", handle: .None, timeout_ms: 5000 })
         for _ in 0..200 { if !t.closed { t.turn(popup) } }
@@ -224,12 +224,12 @@ fn run(folder: str, site: str) needs { ui.WindowHost, Win32, WebView, std.sys.Cl
 
     WebView.set_visible(view, false)
     t.spin(view, 300)
-    let still = t.js(view, "window.frames_drawn")
+    let still = t.js(view, "document.body.dataset.frames")
     t.spin(view, 300)
-    t.check("hidden page is still", t.js(view, "window.frames_drawn") == still, still)
+    t.check("hidden page is still", t.js(view, "document.body.dataset.frames") == still, still)
     let _ = try WebView.set_hidden_rendering(view, true)
     t.spin(view, 500)
-    t.check("hidden page draws on request", t.js(view, "window.frames_drawn") != still, still)
+    t.check("hidden page draws on request", t.js(view, "document.body.dataset.frames") != still, still)
     let _ = try WebView.set_hidden_rendering(view, false)
     let _ = t.place(view, .First)
     WebView.set_visible(view, true)

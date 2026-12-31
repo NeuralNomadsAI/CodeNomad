@@ -15,6 +15,12 @@ enum Waiting {
     CommentFrame { ticket: u64, generation: u64 }
     CommentWorld { ticket: u64, generation: u64 }
     Comment { ticket: u64, generation: u64 }
+    /// WebKit's answer, as it is.
+    Raw { ticket: u64 }
+    /// The history position, completed by the page's own account of it.
+    Witness { ticket: u64, position: str }
+    /// WebKit's answer to a comment.
+    Picked { ticket: u64 }
 }
 
 /// The answer to `page_op` or `read_comment`, by the ticket they returned.
@@ -23,6 +29,7 @@ pub struct Reply { pub ticket: u64, pub result: Result<str, WebViewError> }
 
 struct State {
     raw: u64
+    webkit: bool = false
     kind: ViewKind
     popup: bool = false
     /// The engine exists and has the first page.
@@ -40,6 +47,7 @@ struct State {
     shown: bool = false
     on_screen: bool = false
     history_pending: bool = false
+    history: History = History {}
     diagnostics: Diagnostics
     mobile: Mobile = Mobile {}
     starts_mobile: bool = false
@@ -87,6 +95,7 @@ fn State.show(mut s: State, visible: bool) needs { Native } {
 fn State.set_hidden_rendering(mut s: State, active: bool) needs { Native } fails { WebViewError } {
     if !(s.kind is .WebPreview) { return }
     if !s.ready { fail .RuntimeInitFailed }
+    if s.webkit { Native.hidden(s.raw, if active { 1 } else { 0 }); return }
     // A popup that is not shown has a window of its own to draw in.
     if active && !s.popup {
         let .Some(b) = s.placed else { fail .InvalidBounds }
@@ -122,15 +131,22 @@ fn State.reparent(mut s: State, host: u64) needs { Native } fails { WebViewError
 
 fn State.traverse(mut s: State, forward: bool) needs { Native } fails { WebViewError } {
     if !s.ready || !(s.kind is .WebPreview) { fail .RuntimeInitFailed }
+    if s.webkit {
+        let items: [u64; 3] = [0u64; 3]
+        Native.history(s.raw, 0, mut items)
+        if !s.history.leads(forward, items) || Native.traverse(s.raw, if forward { 1 } else { 0 }) == 0 { fail .NavigationFailed }
+        return
+    }
     s.history_pending = true
     if Native.command(s.raw, if forward { 2 } else { 1 }) == 0 { fail .NavigationFailed }
 }
 
 /// Starts `op`; its reply has the ticket this returns.
-fn State.page_op(mut s: State, op: PageOp) -> u64 needs { Native } fails { WebViewError } {
+fn State.page_op(mut s: State, op: PageOp, document: str) -> u64 needs { Native } fails { WebViewError } {
     if !s.ready || !(s.kind is .WebPreview) { fail .RuntimeInitFailed }
     op.validate()?
     let ticket = s.ticket()
+    if s.webkit { s.webkit_op(op, document, ticket)?; return ticket }
     let sent = match op {
         .Checkpoint => { s.answer_now(ticket, "{}"); true }
         // The engine can already name the entry a cancelled traversal wanted: only its own event counts.
@@ -155,8 +171,9 @@ fn State.answer_now(mut s: State, ticket: u64, text: str) needs { Native } {
 
 fn State.set_preview_profile(mut s: State, mobile: Option<(u32, u32)>, zoom: f64) -> bool needs { Native } {
     if !std.f64.is_finite(zoom) || zoom <= 0.0 || !s.created { return false }
-    if Native.zoom(s.raw, if mobile.is_some() { 1.0 } else { zoom }) == 0 { return false }
     let profile: Option<Profile> = if mobile is .Some((width, height)) { .Some(Profile { width, height, scale: zoom }) } else { .None }
+    if s.webkit { return s.webkit_profile(profile, zoom) }
+    if Native.zoom(s.raw, if mobile.is_some() { 1.0 } else { zoom }) == 0 { return false }
     s.emulate(profile)
     // The caller may stop asking only once the change is in effect.
     s.mobile.settled(profile)
@@ -191,6 +208,10 @@ fn State.read_comment(mut s: State) -> u64 needs { Native } fails { WebViewError
     if !s.ready { fail .RuntimeInitFailed }
     let ticket = s.ticket()
     let generation = s.comment_generation
+    if s.webkit {
+        if Native.script(s.raw, s.expect(.Picked { ticket }), 1, cn.webview.assets.COMMENT) == 0 { fail .RuntimeInitFailed }
+        return ticket
+    }
     let sent = if s.comment_context is .Some(context) {
         s.send(comment_call(context, cn.webview.assets.COMMENT), .Comment { ticket, generation })
     } else {
@@ -202,11 +223,14 @@ fn State.read_comment(mut s: State) -> u64 needs { Native } fails { WebViewError
 
 fn State.stop_comment(mut s: State) needs { Native } {
     s.comment_generation += 1
+    if s.webkit { let _ = Native.script(s.raw, 0, 1, STOP_COMMENT); return }
     if s.comment_context is .Some(context) {
-        let c = comment_call(context, "window.__codenomadPreviewComment?.(false) ?? ''")
+        let c = comment_call(context, STOP_COMMENT)
         let _ = Native.call(s.raw, 0, "", c.method, c.params)
     }
 }
+
+const STOP_COMMENT: str = "window.__codenomadPreviewComment?.(false) ?? ''"
 
 fn comment_call(context: i64, script: str) -> CdpCall {
     call("Runtime.evaluate", "{\"contextId\":$context,\"expression\":${quote(script)},\"returnByValue\":true}")
@@ -233,6 +257,14 @@ fn State.created(mut s: State, ok: bool) needs { Native } {
     }
     // The first page must already see the phone.
     let wanted = s.mobile.desired
+    if s.webkit && wanted is .Some(p) {
+        s.mobile.applied = wanted
+        Native.identity(s.raw, WEBKIT_PHONE, 0)
+        // The page is laid out for the phone even before the application places it.
+        let _ = Native.bounds(s.raw, 0, 0, p.width, p.height, 1.0)
+        s.start()
+        return
+    }
     if s.starts_mobile { s.emulate(wanted) } else { s.start() }
 }
 
@@ -255,6 +287,12 @@ fn State.answered(mut s: State, id: u64, result: Option<str>) needs { Native } {
             if s.send(call("Page.setInterceptFileChooserDialog", "{\"enabled\":true}"), .Op { ticket, op: .SetFileChooserIntercept { enabled } }) { return }
             s.reply(ticket, .Err(.RuntimeInitFailed))
         }
+        .Raw { ticket } => s.reply(ticket, if result is .Some(text) { .Ok(text.clone()) } else { .Err(.RuntimeInitFailed) })
+        .Witness { ticket, position } => {
+            let page = if parsed.is_some() { result ?? "null" } else { "null" }
+            s.reply(ticket, .Ok("{$position,\"webkit\":$page}"))
+        }
+        .Picked { ticket } => s.reply(ticket, .Ok((result ?? "").clone()))
         .Mobile => s.mobile_answer(result.is_some())
         .CommentFrame { ticket, generation } => {
             let frame = if parsed is .Some(v) { text_at(v, "frameTree/frame/id") ?? "" } else { "" }

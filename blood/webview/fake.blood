@@ -9,7 +9,8 @@ struct FakeState {
     log: Vec<str> = []
     events: Vec<FakeEvent> = []
     answers: Map<str, Option<str>> = Map.new()
-    title: str = ""
+    webkit: bool = false
+    history: [u64; 3] = [0u64; 3]
 }
 
 pub service FakeEngine {
@@ -20,6 +21,19 @@ pub service FakeEngine {
     /// The host reports `kind` (`EV_*` in `native.blood`) on the `view`-th view opened, from 1.
     fn report(view: u64, kind: u32, flags: u32, a: str)
     fn protocol(view: u64, method: str, session: str, params: str)
+    /// Behaves as WebKit from the next view on: programs are answered under the name `script`.
+    fn use_webkit()
+    /// The identities of the previous, current and next history items.
+    fn set_history(items: [u64; 3])
+}
+
+/// Queues the scripted answer to `method`.
+priv fn reply_to(state: std.sync.Shared<std.sync.Mutex<FakeState>>, view: u64, id: u64, method: str) {
+    if id == 0 { return }
+    let answer = std.sync.Shared.with_mutex<FakeState, Option<str>>(state, |mut st: FakeState| -> Option<str> {
+        st.answers.get_cloned(method) ?? .Some("{}")
+    })
+    put(state, view, EV_REPLY, if answer.is_some() { 1 } else { 0 }, id, answer ?? "", "")
 }
 
 priv fn put(state: std.sync.Shared<std.sync.Mutex<FakeState>>, view: u64, kind: u32, flags: u32, id: u64, a: str, b: str) {
@@ -49,8 +63,10 @@ priv fn load(state: std.sync.Shared<std.sync.Mutex<FakeState>>, view: u64, url: 
 pub layer Native.Fake: Native, FakeEngine {
     let state: std.sync.Shared<std.sync.Mutex<FakeState>> = std.sync.Shared.new_mutex<FakeState>(FakeState {})
 
-    fn engine() -> u32 { 1 }
-    fn open(_host: u64, kind: u32, restricted: u32, folder: [u8], _store: [u8], origin: [u8], _scope: [u8], prefix: [u8], _links: [u8]) -> u64 {
+    fn engine() -> u32 {
+        std.sync.Shared.with_mutex<FakeState, u32>(state, |mut st: FakeState| -> u32 { if st.webkit { 2 } else { 1 } })
+    }
+    fn open(_host: u64, kind: u32, restricted: u32, folder: [u8], _store: [u8], origin: [u8], _scope: [u8], prefix: [u8], _links: [u8], _history: [u8]) -> u64 {
         let _ = note(state, "open $kind $restricted ${lossy(folder)} ${lossy(origin)}${lossy(prefix)}")
         let view = new_view(state)
         put(state, view, EV_CREATED, 1, 0, "", "")
@@ -96,16 +112,13 @@ pub layer Native.Fake: Native, FakeEngine {
     }
     fn command(_view: u64, command: u32) -> u32 { note(state, "command $command") }
     fn text(_view: u64, what: u32, mut out: [u8]) -> u64 {
-        let s = if what == 0 { "Fake page" } else { "150.0.1.2" }
+        let s = match what { 0 => "Fake page", 1 => "150.0.1.2", _ => "https://same.test/" }
         copy_into(mut out, s)
         s.len()
     }
     fn call(view: u64, id: u64, session: [u8], method: [u8], params: [u8]) -> u32 {
         let method = lossy(method)
-        let answer = std.sync.Shared.with_mutex<FakeState, Option<str>>(state, |mut st: FakeState| -> Option<str> {
-            st.answers.get_cloned(method) ?? .Some("{}")
-        })
-        if id != 0 { put(state, view, EV_REPLY, if answer.is_some() { 1 } else { 0 }, id, answer ?? "", "") }
+        reply_to(state, view, id, method)
         note(state, "call $method${if session.len > 0 { "@" } else { "" }}${lossy(session)} ${lossy(params)}")
     }
     fn listen(_view: u64, method: [u8]) { let _ = note(state, "listen ${lossy(method)}") }
@@ -118,6 +131,24 @@ pub layer Native.Fake: Native, FakeEngine {
     fn popup_show(_view: u64, how: u32) -> u32 { note(state, "show popup $how") }
     fn own(host: u64, owner: u64) -> u32 { note(state, "own $host $owner") }
     fn process_start() -> u64 { 42 }
+    fn script(view: u64, id: u64, world: u32, source: [u8]) -> u32 {
+        reply_to(state, view, id, "script")
+        note(state, "script $world ${source.len}")
+    }
+    fn input(_view: u64, action: u32, x: f64, y: f64, dx: f64, dy: f64) -> u32 { note(state, "input $action $x $y $dx $dy") }
+    fn capture(view: u64, id: u64) -> u32 {
+        reply_to(state, view, id, "capture")
+        note(state, "capture")
+    }
+    fn history(_view: u64, _keep: u32, mut items: [u64]) {
+        let known = std.sync.Shared.with_mutex<FakeState, [u64; 3]>(state, |mut st: FakeState| -> [u64; 3] { st.history })
+        for i in 0u64..3 { items[i] = known[i] }
+    }
+    fn traverse(_view: u64, forward: u32) -> u32 { note(state, "traverse $forward") }
+    fn identity(_view: u64, agent: [u8], reload: u32) { let _ = note(state, "identity ${agent.len > 0} $reload") }
+    fn hidden(_view: u64, draw: u32) { let _ = note(state, "hidden $draw") }
+    fn names(_view: u64, relay: [u8], logical: [u8]) { let _ = note(state, "names ${lossy(relay)} ${lossy(logical)}") }
+
 
     fn log() -> Vec<str> {
         std.sync.Shared.with_mutex<FakeState, Vec<str>>(state, |mut st: FakeState| -> Vec<str> { std.mem.take(mut st.log) })
@@ -125,6 +156,8 @@ pub layer Native.Fake: Native, FakeEngine {
     fn answer(method: str, result: Option<str>) {
         std.sync.Shared.with_mutex<FakeState, ()>(state, |mut st: FakeState| { let _ = st.answers.insert(method.clone(), result.clone()) })
     }
+    fn use_webkit() { std.sync.Shared.with_mutex<FakeState, ()>(state, |mut st: FakeState| { st.webkit = true }) }
+    fn set_history(items: [u64; 3]) { std.sync.Shared.with_mutex<FakeState, ()>(state, |mut st: FakeState| { st.history = items }) }
     fn report(view: u64, kind: u32, flags: u32, a: str) { put(state, view, kind, flags, 0, a, "") }
     fn protocol(view: u64, method: str, session: str, params: str) {
         put(state, view, EV_PROTOCOL, 0, session.len(), "$method$session", params)

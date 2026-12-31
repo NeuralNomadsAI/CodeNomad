@@ -8,15 +8,15 @@
 void *blood_win_hwnd_for_host(uint64_t host);
 
 typedef struct View {
-    int refs, kind, queued_popups;
-    bool restricted, popups, closed, on_screen, offline_load;
-    uint64_t host, navigation;
+    Queue q;
+    int refs, kind;
+    bool restricted, popups, on_screen, offline_load;
+    uint64_t navigation;
     HWND parent, window; // `window` is this view's own when it is a popup.
     void *env, *controller, *web;
     void *request, *deferral; // The site's request for this popup, until it is answered.
     char *origin, *scope_origin, *prefix;
     wchar_t *links;
-    Event *first, *last;
 } View;
 
 // ---- Text ----
@@ -66,17 +66,6 @@ static void view_release(View *v) {
     free(v);
 }
 
-static void push(View *v, uint32_t kind, uint32_t flags, uint64_t id, char *a, char *b) {
-    if (v->closed) { free(a); free(b); return; }
-    Event *e = calloc(1, sizeof *e);
-    if (!e) abort();
-    *e = (Event){ .kind = kind, .flags = flags, .id = id, .a = a, .b = b };
-    bool wake = !v->first;
-    if (v->last) v->last->next = e; else v->first = e;
-    v->last = e;
-    if (wake) blood_ui_post_event(v->host, 1, 0, 0, 0);
-}
-
 // Every handler and completion is this object: they all take two pointer-sized arguments.
 typedef struct Handler Handler;
 typedef HRESULT (*Run)(View *v, Handler *h, void *a, void *b);
@@ -106,7 +95,7 @@ static ULONG STDMETHODCALLTYPE handler_release(void *self) {
     LONG left = InterlockedDecrement(&h->refs);
     if (left) return (ULONG)left;
     // The engine dropped the call: its caller still gets an answer.
-    if (h->id && !h->ran) push(h->view, EV_REPLY, 0, h->id, NULL, NULL);
+    if (h->id && !h->ran) push(&h->view->q, EV_REPLY, 0, h->id, NULL, NULL);
     view_release(h->view);
     free(h->name);
     free(h);
@@ -135,22 +124,12 @@ static Handler *handler(View *v, const IID *iid, Run run) {
 
 // ---- Lifetime ----
 
+void cw_close(uint64_t view);
+
 static void answer(View *v) {
     if (v->deferral) wvDeferral_Complete(v->deferral);
     com_release(v->deferral); com_release(v->request);
     v->deferral = v->request = NULL;
-}
-
-static void view_close(View *v);
-
-static void drop_events(View *v) {
-    for (Event *e = v->first, *next; e; e = next) {
-        next = e->next;
-        if (e->kind == EV_POPUP) view_close((View *)(uintptr_t)e->id);
-        free(e->a); free(e->b); free(e);
-    }
-    v->first = v->last = NULL;
-    v->queued_popups = 0;
 }
 
 static void close_controller(void *controller) {
@@ -171,9 +150,8 @@ static void view_shut(View *v) {
 }
 
 static void view_close(View *v) {
-    if (v->closed) return;
-    v->closed = true;
-    drop_events(v);
+    if (v->q.closed) return;
+    queue_close(&v->q, cw_close);
     view_shut(v);
     if (v->window) DestroyWindow(v->window);
     view_release(v);
@@ -186,7 +164,7 @@ static View *view_new(const View *like, const char *origin) {
     v->origin = copy_of(origin);
     v->scope_origin = copy_of(""); v->prefix = copy_of("");
     if (like) {
-        v->host = like->host; v->parent = like->parent;
+        v->q.host = like->q.host; v->parent = like->parent;
         v->restricted = like->restricted; v->popups = like->popups;
         v->links = like->links ? _wcsdup(like->links) : NULL;
         v->env = like->env;
@@ -201,7 +179,7 @@ static uint32_t history(void *web) {
     BOOL back = FALSE, forward = FALSE;
     wv_get_CanGoBack(web, &back);
     wv_get_CanGoForward(web, &forward);
-    return (back ? F_BACK : 0) | (forward ? F_FORWARD : 0);
+    return (back ? FLAG_BACK : 0) | (forward ? FLAG_FORWARD : 0);
 }
 
 static bool page_allows(View *v, const char *url) {
@@ -211,11 +189,11 @@ static bool page_allows(View *v, const char *url) {
 static HRESULT on_starting(View *v, Handler *, void *, void *args) {
     char *url = GET(wvNavigationStartingEventArgs_get_Uri, args);
     bool ok = false;
-    if (v->closed) {
+    if (v->q.closed) {
     } else if (v->kind == KIND_OFFLINE) {
         ok = v->offline_load && (!_stricmp(url, "about:blank") || !strncmp(url, "data:text/html", 14));
         if (ok) v->offline_load = false;
-        else push(v, EV_BLOCKED, 0, 0, NULL, NULL);
+        else push(&v->q, EV_BLOCKED, 0, 0, NULL, NULL);
     } else if ((ok = page_allows(v, url))) {
         char *origin = origin_of(url);
         if (*origin) set_text(&v->origin, origin); else free(origin);
@@ -223,7 +201,7 @@ static HRESULT on_starting(View *v, Handler *, void *, void *args) {
         UINT64 id = 0;
         if (SUCCEEDED(wvNavigationStartingEventArgs_get_NavigationId(args, &id)) && id != v->navigation) {
             v->navigation = id;
-            push(v, EV_STARTING, 0, id, copy_of(url), NULL);
+            push(&v->q, EV_STARTING, 0, id, copy_of(url), NULL);
         }
     }
     if (!ok) wvNavigationStartingEventArgs_put_Cancel(args, TRUE);
@@ -232,7 +210,7 @@ static HRESULT on_starting(View *v, Handler *, void *, void *args) {
 }
 
 static HRESULT on_source(View *v, Handler *, void *web, void *) {
-    push(v, EV_SOURCE, history(web), 0, GET(wv_get_Source, web), NULL);
+    push(&v->q, EV_SOURCE, history(web), 0, GET(wv_get_Source, web), NULL);
     return S_OK;
 }
 
@@ -241,12 +219,12 @@ static HRESULT on_completed(View *v, Handler *, void *web, void *args) {
     BOOL ok = FALSE;
     wvNavigationCompletedEventArgs_get_NavigationId(args, &id);
     wvNavigationCompletedEventArgs_get_IsSuccess(args, &ok);
-    if (id == v->navigation) push(v, EV_COMPLETED, history(web) | (ok ? F_OK : 0), id, NULL, NULL);
+    if (id == v->navigation) push(&v->q, EV_COMPLETED, history(web) | (ok ? FLAG_OK : 0), id, NULL, NULL);
     return S_OK;
 }
 
 static HRESULT on_history(View *v, Handler *, void *web, void *) {
-    push(v, EV_HISTORY, history(web), 0, NULL, NULL);
+    push(&v->q, EV_HISTORY, history(web), 0, NULL, NULL);
     return S_OK;
 }
 
@@ -255,14 +233,14 @@ static HRESULT on_permission(View *v, Handler *, void *, void *args) {
     int kind = 0;
     wvPermissionRequestedEventArgs_get_PermissionKind(args, &kind);
     // The kinds a browser asks the person about itself, or grants without risk.
-    bool ask = !v->closed && !v->restricted && kind >= 5 && kind <= 13;
+    bool ask = !v->q.closed && !v->restricted && kind >= 5 && kind <= 13;
     return wvPermissionRequestedEventArgs_put_State(args, ask ? DEFAULT : DENY);
 }
 
 static HRESULT on_download(View *v, Handler *, void *, void *args) {
     void *op = NULL;
     bool ok = false;
-    if (!v->closed && v->kind != KIND_OFFLINE && SUCCEEDED(wvDownloadStartingEventArgs_get_DownloadOperation(args, &op))) {
+    if (!v->q.closed && v->kind != KIND_OFFLINE && SUCCEEDED(wvDownloadStartingEventArgs_get_DownloadOperation(args, &op))) {
         char *url = GET(wvDownloadOperation_get_Uri, op);
         ok = allows(true, url, v->origin, "");
         free(url);
@@ -278,13 +256,13 @@ static HRESULT on_download(View *v, Handler *, void *, void *args) {
 // The offline document says when the reader follows one of its links.
 static HRESULT on_message(View *v, Handler *, void *, void *args) {
     char *text = GET(wvWebMessageReceivedEventArgs_TryGetWebMessageAsString, args);
-    if (!strcmp(text, "codenomad-preview:leaving")) push(v, EV_BLOCKED, 0, 0, NULL, NULL);
+    if (!strcmp(text, "codenomad-preview:leaving")) push(&v->q, EV_BLOCKED, 0, 0, NULL, NULL);
     free(text);
     return S_OK;
 }
 
 static HRESULT on_reply(View *v, Handler *h, void *hr, void *result) {
-    if (h->id) push(v, EV_REPLY, SUCCEEDED((HRESULT)(intptr_t)hr) ? F_OK : 0, h->id, narrow(result), NULL);
+    if (h->id) push(&v->q, EV_REPLY, SUCCEEDED((HRESULT)(intptr_t)hr) ? FLAG_OK : 0, h->id, narrow(result), NULL);
     return S_OK;
 }
 
@@ -305,7 +283,7 @@ static HRESULT on_protocol(View *v, Handler *h, void *, void *args) {
     memcpy(both, h->name, name);
     memcpy(both + name, session, tail + 1);
     free(session);
-    push(v, EV_PROTOCOL, 0, tail, both, params);
+    push(&v->q, EV_PROTOCOL, 0, tail, both, params);
     return S_OK;
 }
 
@@ -329,7 +307,7 @@ static HRESULT on_new_window(View *v, Handler *, void *web, void *args) {
     wvNewWindowRequestedEventArgs_put_Handled(args, TRUE);
     BOOL person = FALSE;
     wvNewWindowRequestedEventArgs_get_IsUserInitiated(args, &person);
-    if (!person || v->closed || v->kind == KIND_OFFLINE) return S_OK;
+    if (!person || v->q.closed || v->kind == KIND_OFFLINE) return S_OK;
     LPWSTR raw = NULL;
     if (FAILED(wvNewWindowRequestedEventArgs_get_Uri(args, &raw))) return S_OK;
     char *url = narrow(raw);
@@ -399,18 +377,18 @@ static HRESULT on_ready(View *v, Handler *, void *, void *) {
         return S_OK;
     }
     answer(v);
-    push(v, EV_CREATED, F_OK, 0, NULL, NULL);
+    push(&v->q, EV_CREATED, FLAG_OK, 0, NULL, NULL);
     return S_OK;
 }
 
 static HRESULT on_controller(View *v, Handler *, void *hr, void *controller) {
     com_retain(controller);
-    if (v->closed || !v->env) { close_controller(controller); return S_OK; }
+    if (v->q.closed || !v->env) { close_controller(controller); return S_OK; }
     void *web = NULL;
     if (FAILED((HRESULT)(intptr_t)hr) || !controller || FAILED(wvController_get_CoreWebView2(controller, &web))) {
         close_controller(controller);
         answer(v);
-        push(v, EV_CREATED, 0, 0, NULL, NULL);
+        push(&v->q, EV_CREATED, 0, 0, NULL, NULL);
         return S_OK;
     }
     v->controller = controller;
@@ -448,13 +426,13 @@ static bool create_controller(View *v) {
 }
 
 static HRESULT on_environment(View *v, Handler *, void *hr, void *env) {
-    if (v->closed) return S_OK;
+    if (v->q.closed) return S_OK;
     if (SUCCEEDED((HRESULT)(intptr_t)hr) && env) {
         com_retain(env);
         v->env = env;
         if (create_controller(v)) return S_OK;
     }
-    push(v, EV_CREATED, 0, 0, NULL, NULL);
+    push(&v->q, EV_CREATED, 0, 0, NULL, NULL);
     return S_OK;
 }
 
@@ -530,7 +508,7 @@ static LRESULT CALLBACK popup_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     if (v && msg == WM_DESTROY) {
         v->window = NULL;
         view_shut(v);
-        push(v, EV_CLOSED, 0, 0, NULL, NULL);
+        push(&v->q, EV_CLOSED, 0, 0, NULL, NULL);
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
         view_release(v);
     }
@@ -556,7 +534,7 @@ static bool popup_window(View *v, int x, int y, int w, int h) {
 
 // A site's popup keeps `window.opener`: the engine gives it the page once its controller exists.
 static void popup_requested(View *opener, void *args) {
-    if (opener->queued_popups >= 8 || !opener->env) return;
+    if (opener->q.popups >= MAX_POPUPS || !opener->env) return;
     View *v = view_new(opener, opener->origin);
     if (FAILED(wvNewWindowRequestedEventArgs_GetDeferral(args, &v->deferral))) { view_close(v); return; }
     com_retain(v->request = args);
@@ -578,21 +556,18 @@ static void popup_requested(View *opener, void *args) {
         com_release(features);
     }
     if (!popup_window(v, x, y, w, h) || !create_controller(v)) { view_close(v); return; }
-    opener->queued_popups++;
-    push(opener, EV_POPUP, opener->on_screen ? F_OK : 0, (uint64_t)(uintptr_t)v, NULL, NULL);
+    push(&opener->q, EV_POPUP, opener->on_screen ? FLAG_OK : 0, (uint64_t)(uintptr_t)v, NULL, NULL);
 }
 
 // ---- What Blood calls ----
 
-#undef TEXT
-#define TEXT(name) const uint8_t *name, size_t name##_n
 #define VIEW(raw) ((View *)(uintptr_t)(raw))
 
 uint32_t cw_engine(void) { return 1; } // Speaks the DevTools protocol.
 
-uint64_t cw_open(uint64_t host, uint32_t kind, uint32_t restricted, TEXT(folder), TEXT(store), TEXT(origin),
-                 TEXT(scope), TEXT(prefix), TEXT(links)) {
-    (void)store; (void)store_n;
+uint64_t cw_open(uint64_t host, uint32_t kind, uint32_t restricted, TEXT_ARG(folder), TEXT_ARG(store), TEXT_ARG(origin),
+                 TEXT_ARG(scope), TEXT_ARG(prefix), TEXT_ARG(links), TEXT_ARG(history)) {
+    (void)store; (void)store_n; (void)history; (void)history_n;
     HWND parent = blood_win_hwnd_for_host(host);
     if (!IsWindow(parent)) return 0;
     (void)CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
@@ -600,7 +575,7 @@ uint64_t cw_open(uint64_t host, uint32_t kind, uint32_t restricted, TEXT(folder)
     char *from = text_of(origin, origin_n);
     View *v = view_new(NULL, from);
     free(from);
-    v->host = host; v->parent = parent;
+    v->q.host = host; v->parent = parent;
     v->kind = (int)kind; v->restricted = restricted != 0;
     v->popups = kind == KIND_PREVIEW && !prefix_n;
     set_text(&v->scope_origin, text_of(scope, scope_n));
@@ -619,25 +594,10 @@ uint64_t cw_open(uint64_t host, uint32_t kind, uint32_t restricted, TEXT(folder)
 void cw_close(uint64_t view) { view_close(VIEW(view)); }
 
 // The next event's sizes, or 0. `cw_take` then copies and removes it.
-uint32_t cw_next(uint64_t view, EventHead *head) {
-    Event *e = VIEW(view)->first;
-    if (!e) return 0;
-    *head = (EventHead){ e->id, e->a ? strlen(e->a) : 0, e->b ? strlen(e->b) : 0, e->kind, e->flags };
-    return 1;
-}
+uint32_t cw_next(uint64_t view, EventHead *head) { return queue_head(&VIEW(view)->q, head); }
 
-void cw_take(uint64_t view, uint8_t *a, size_t a_n, uint8_t *b, size_t b_n) {
-    View *v = VIEW(view);
-    Event *e = v->first;
-    if (!e) return;
-    if (a_n) memcpy(a, e->a, a_n);
-    if (b_n) memcpy(b, e->b, b_n);
-    if (e->kind == EV_POPUP) v->queued_popups--;
-    if (!(v->first = e->next)) v->last = NULL;
-    free(e->a); free(e->b); free(e);
-}
-
-void cw_cookie(uint64_t view, TEXT(name), TEXT(value), TEXT(domain), TEXT(path), uint32_t secure, uint32_t http_only) {
+void cw_take(uint64_t view, uint8_t *a, size_t a_n, uint8_t *b, size_t b_n) { queue_take(&VIEW(view)->q, a, a_n, b, b_n); }
+void cw_cookie(uint64_t view, TEXT_ARG(name), TEXT_ARG(value), TEXT_ARG(domain), TEXT_ARG(path), uint32_t secure, uint32_t http_only) {
     void *web2 = com_as(VIEW(view)->web, &IID_wv_2), *jar = NULL, *cookie = NULL;
     if (web2 && SUCCEEDED(wv_2_get_CookieManager(web2, &jar))) {
         wchar_t *n = wide(name, name_n), *v = wide(value, value_n), *d = wide(domain, domain_n), *p = wide(path, path_n);
@@ -657,7 +617,7 @@ uint32_t cw_parent(uint64_t view, uint64_t host) {
     if (!IsWindow(parent) || !v->controller || FAILED(wvController_put_ParentWindow(v->controller, parent))) return 0;
     wvController_NotifyParentWindowPositionChanged(v->controller);
     v->parent = parent;
-    v->host = host;
+    v->q.host = host;
     SetWindowSubclass(parent, host_input, 0, 0);
     return 1;
 }
@@ -679,7 +639,7 @@ uint32_t cw_zoom(uint64_t view, double zoom) {
     return v->controller && SUCCEEDED(wvController_put_ZoomFactor(v->controller, zoom));
 }
 
-uint32_t cw_navigate(uint64_t view, TEXT(url)) {
+uint32_t cw_navigate(uint64_t view, TEXT_ARG(url)) {
     View *v = VIEW(view);
     if (!v->web) return 0;
     char *text = text_of(url, url_n);
@@ -691,7 +651,7 @@ uint32_t cw_navigate(uint64_t view, TEXT(url)) {
     return SUCCEEDED(hr);
 }
 
-uint32_t cw_html(uint64_t view, TEXT(html)) {
+uint32_t cw_html(uint64_t view, TEXT_ARG(html)) {
     View *v = VIEW(view);
     if (!v->web) return 0;
     wchar_t *text = wide(html, html_n);
@@ -702,7 +662,7 @@ uint32_t cw_html(uint64_t view, TEXT(html)) {
     return SUCCEEDED(hr);
 }
 
-void cw_wake(uint64_t view) { blood_ui_post_event(VIEW(view)->host, 1, 0, 0, 0); }
+void cw_wake(uint64_t view) { blood_ui_post_event(VIEW(view)->q.host, 1, 0, 0, 0); }
 
 // 0 reloads, 1 goes back, 2 goes forward.
 uint32_t cw_command(uint64_t view, uint32_t command) {
@@ -723,7 +683,7 @@ uint64_t cw_text(uint64_t view, uint32_t what, uint8_t *out, size_t out_n) {
 }
 
 // The answer comes as an `EV_REPLY` with `id`; nobody waits for the answer to 0.
-uint32_t cw_call(uint64_t view, uint64_t id, TEXT(session), TEXT(method), TEXT(params)) {
+uint32_t cw_call(uint64_t view, uint64_t id, TEXT_ARG(session), TEXT_ARG(method), TEXT_ARG(params)) {
     View *v = VIEW(view);
     if (!v->web) return 0;
     wchar_t *s = wide(session, session_n), *m = wide(method, method_n), *p = wide(params, params_n);
@@ -741,7 +701,7 @@ uint32_t cw_call(uint64_t view, uint64_t id, TEXT(session), TEXT(method), TEXT(p
     return SUCCEEDED(hr);
 }
 
-void cw_listen(uint64_t view, TEXT(method)) {
+void cw_listen(uint64_t view, TEXT_ARG(method)) {
     View *v = VIEW(view);
     wchar_t *name = wide(method, method_n);
     void *receiver = NULL;
@@ -757,7 +717,7 @@ void cw_listen(uint64_t view, TEXT(method)) {
 }
 
 // A window the agent opens beside the preview, without `window.opener`.
-uint64_t cw_popup(uint64_t view, TEXT(origin), uint32_t focus) {
+uint64_t cw_popup(uint64_t view, TEXT_ARG(origin), uint32_t focus) {
     View *opener = VIEW(view);
     if (!opener->env || !opener->popups) return 0;
     char *from = text_of(origin, origin_n);
@@ -792,3 +752,12 @@ uint64_t cw_process_start(void) {
     if (!GetProcessTimes(GetCurrentProcess(), &start, &a, &b, &c)) return 0;
     return (((uint64_t)start.dwHighDateTime << 32) | start.dwLowDateTime) + 504911232000000000ull;
 }
+// What `cw_call` does on this engine.
+uint32_t cw_script(uint64_t, uint64_t, uint32_t, const uint8_t *, size_t) { return 0; }
+uint32_t cw_input(uint64_t, uint32_t, double, double, double, double) { return 0; }
+uint32_t cw_capture(uint64_t, uint64_t) { return 0; }
+void cw_history(uint64_t, uint32_t, uint64_t *, size_t) {}
+uint32_t cw_traverse(uint64_t, uint32_t) { return 0; }
+void cw_identity(uint64_t, const uint8_t *, size_t, uint32_t) {}
+void cw_hidden(uint64_t, uint32_t) {}
+void cw_names(uint64_t, const uint8_t *, size_t, const uint8_t *, size_t) {}
