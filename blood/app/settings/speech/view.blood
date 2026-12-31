@@ -26,6 +26,9 @@ priv fn row(t: cn.theme.Theme, key: str, title: str, mut v: ui.View<Msg>, contro
     }
 }
 
+/// The room of an action button, so that the controls of every row line up.
+priv fn no_action(mut v: ui.View<Msg>) { v.spacer("no-action", .Fixed(26.0), .Fixed(1.0)) }
+
 priv fn note(t: cn.theme.Theme, key: str, message: str, mut v: ui.View<Msg>) {
     cn.theme.note(mut v, t, key, t.tr(message), .Danger, .Inline) { mut _v => () }
 }
@@ -127,10 +130,12 @@ priv fn playback(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
     row(t, "mode-row", "settings.speech.playbackMode.title", mut v) { mut v =>
         info(t, "info-mode", "settings.speech.playbackMode.title", mut v)
         picker(s, cx, "mode", "settings.speech.playbackMode.title", mut v)
+        no_action(mut v)
     }
     if support == .Some(.NoStreaming) { note(t, "no-streaming", "settings.speech.compatibility.streamingUnavailable", mut v) }
     row(t, "format-row", "settings.speech.ttsFormat.title", mut v) { mut v =>
         picker(s, cx, "format", "settings.speech.ttsFormat.title", mut v)
+        no_action(mut v)
     }
     if support == .Some(.BadFormat) { note(t, "bad-format", "voice.command.unsupportedFormat", mut v) }
     if s.save_failed == .Some(.Options) { note(t, "options-error", "settings.speech.save.error", mut v) }
@@ -147,6 +152,7 @@ priv fn voice_field(s: State, t: cn.theme.Theme, card: Card, d: Draft, enabled: 
             let word = if s.saving == .Some(card) { "settings.speech.save.saving" } else { "settings.speech.save.action" }
             button(t, "save", word, enabled, .SaveVoice { card }, mut v)
         }
+        no_action(mut v)
     }
 }
 
@@ -154,6 +160,7 @@ priv fn conversation(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
     let t: view cn.theme.Theme = cx.theme
     row(t, "head", "settings.voice.conversation.title", mut v) { mut v =>
         picker(s, cx, "conversation", "settings.voice.conversation.title", mut v)
+        no_action(mut v)
     }
     if s.conversation_problem() is .Some(key) { note(t, "problem", key, mut v) }
     if s.conv.read_failed {
