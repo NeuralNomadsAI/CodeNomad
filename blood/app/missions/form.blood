@@ -15,8 +15,8 @@ pub struct Form {
     pub parent: Option<str> = .None
     pub autostart: bool = false
     /// The models of the saved configuration applied, kept with its playbook.
-    pub profiles: Option<cn.client.settings.missions.Profiles> = .None
-    pub task_mode: Option<cn.client.settings.missions.TaskMode> = .None
+    pub profiles: Option<cn.client.missions.Profiles> = .None
+    pub task_mode: Option<cn.client.missions.TaskMode> = .None
     pub busy: bool = false
     /// Editing waits for the whole texts.
     pub loading: bool = false
@@ -102,8 +102,8 @@ pub fn Form.create_request(f: Form, directory: str) -> cn.client.missions.Create
         title
         notes
         template: f.playbook
-        profiles: if f.profiles is .Some(p) { .Some(client_profiles(p)) } else { .None }
-        task_mode: .Some(if f.task_mode == .Some(.Independent) { .Independent } else { .Native })
+        profiles: f.profiles.clone()
+        task_mode: .Some(f.task_mode ?? .Native)
         directory: .Some(directory.clone())
         parent_id: f.parent.clone()
     }
@@ -118,7 +118,7 @@ pub fn Form.update_request(f: Form) -> cn.client.missions.UpdateRequest {
     if f.playbook != was.playbook { r.template = .Some(f.playbook) }
     if f.notes != was.notes { r.notes = .Some(f.notes.clone()) }
     if f.parent != was.parent { r.parent_id = .Some(f.parent.clone()) }
-    if f.profiles is .Some(p) { r.profiles = .Some(client_profiles(p)) }
+    r.profiles = f.profiles.clone()
     r
 }
 
@@ -309,7 +309,7 @@ fn form_draw(f: Form, s: State, t: cn.theme.Theme, mut v: ui.View<Msg>) {
             }
         }
         v.text("about", t.tr("${f.playbook.label_key()}.description"), label)
-        for group in cn.client.settings.missions.summary_groups(f.profiles.clone(), library_template(f.playbook)) {
+        for group in cn.client.settings.missions.summary_groups(f.profiles.clone(), f.playbook) {
             if cn.client.settings.missions.execution_label(group.execution.clone(), { _ => .None }) is .Some(said) {
                 let roles = [role_name(t, r) for r in group.roles]
                 v.text("models${group.roles[0]}", "${std.text.join(roles, ", ")} · $said", label)

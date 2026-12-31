@@ -81,54 +81,6 @@ priv fn configuration_name(text: str) -> str {
     name
 }
 
-fn library_template(t: cn.client.missions.Template) -> cn.client.settings.missions.Template {
-    cn.client.settings.missions.parse_template(t.key()) ?? .Custom
-}
-
-fn client_template(t: cn.client.settings.missions.Template) -> cn.client.missions.Template {
-    match t {
-        .Custom => .Custom
-        .Debug => .Debug
-        .Wayfinder => .Wayfinder
-        .Delivery => .Delivery
-        .Compare => .Compare
-    }
-}
-
-fn client_execution(e: cn.client.settings.missions.Execution) -> cn.client.missions.Execution {
-    let model: Option<cn.client.missions.Model> = if e.model is .Some(m) {
-        .Some(cn.client.missions.Model { provider: m.provider_id.clone(), id: m.id.clone(), variant: m.variant.clone() })
-    } else {
-        .None
-    }
-    cn.client.missions.Execution { agent: e.agent.clone(), model }
-}
-
-fn client_profiles(p: cn.client.settings.missions.Profiles) -> cn.client.missions.Profiles {
-    let coordinator: Option<cn.client.missions.Execution> =
-        if p.coordinator is .Some(c) { .Some(client_execution(c)) } else { .None }
-    let out = cn.client.missions.Profiles { coordinator }
-    p.roles.for_each { role, e => out.roles.insert(role.clone(), client_execution(e)) }
-    out
-}
-
-fn library_execution(e: cn.client.missions.Execution) -> cn.client.settings.missions.Execution {
-    let model: Option<cn.client.settings.missions.ModelRef> = if e.model is .Some(m) {
-        .Some(cn.client.settings.missions.ModelRef { provider_id: m.provider.clone(), id: m.id.clone(), variant: m.variant.clone() })
-    } else {
-        .None
-    }
-    cn.client.settings.missions.Execution { agent: e.agent.clone(), model }
-}
-
-fn library_profiles(p: cn.client.missions.Profiles) -> cn.client.settings.missions.Profiles {
-    let coordinator: Option<cn.client.settings.missions.Execution> =
-        if p.coordinator is .Some(c) { .Some(library_execution(c)) } else { .None }
-    let out = cn.client.settings.missions.Profiles { coordinator }
-    p.roles.for_each { role, e => out.roles.insert(role.clone(), library_execution(e)) }
-    out
-}
-
 priv fn open_briefs(mut s: State, saving: bool, mut fx: cn.app.Fx<Msg, Job>) -> Briefs {
     s.brief_seq += 1
     fx.popup("briefs", .Dialog)
@@ -148,7 +100,7 @@ fn brief_update(mut s: State, move msg: BriefMsg, mut fx: cn.app.Fx<Msg, Job>) {
             let brief = cn.client.settings.missions.Brief {
                 objective: f.objective.clone()
                 notes: f.notes.clone()
-                template: library_template(f.playbook)
+                template: f.playbook
                 profiles: f.profiles.clone()
                 task_mode: f.task_mode.clone()
                 start_on_creation: if f.editing is .None { .Some(f.autostart) } else { .None }
@@ -167,8 +119,8 @@ fn brief_update(mut s: State, move msg: BriefMsg, mut fx: cn.app.Fx<Msg, Job>) {
             let brief = cn.client.settings.missions.Brief {
                 objective: ""
                 notes: ""
-                template: library_template(root.template)
-                profiles: if root.profiles is .Some(p) { .Some(library_profiles(p)) } else { .None }
+                template: root.template
+                profiles: root.profiles.clone()
             }
             let name = configuration_name(root.title.clone() ?? root.excerpt.clone())
             let mission = root.id.clone()
@@ -245,7 +197,7 @@ priv fn apply(mut held: Option<Form>, model: cn.client.settings.missions.UserMod
     f.title = model.configuration_title()
     f.objective = model.brief.objective.clone()
     f.notes = model.brief.notes.clone()
-    f.playbook = client_template(model.brief.template)
+    f.playbook = model.brief.template
     f.profiles = model.brief.profiles.clone()
     f.task_mode = model.brief.task_mode.clone()
     // While editing, the choice to start belongs to the Mission.
