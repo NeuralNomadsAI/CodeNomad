@@ -1,0 +1,515 @@
+/// Usage statistics of a workspace: the cached and the fresh snapshot, checked before they are shown.
+namespace cn.client.settings.stats
+
+pub const PERIODS: [u64; 4] = [7, 30, 90, 365]
+pub const DAY: u64 = 86_400_000
+pub const MAX_SPAN_DAYS: u64 = 366
+pub const MAX_EPOCH_MS: u64 = 8_640_000_000_000_000
+pub const MAX_TEXT_CHARS: u64 = 256
+pub const MAX_LIVE_MODELS: u64 = 2000
+pub const MAX_LIVE_TOOLS: u64 = 2000
+/// A 366-day `[from, to)` window starting late in the day and crossing DST can touch 368 local dates.
+pub const MAX_LIVE_ACTIVITY_DAYS: u64 = 368
+pub const MAX_STATS_BYTES: u64 = 8388608
+const HEADROOM_BYTES: u64 = 4096
+const READ_TIMEOUT_MS: u64 = 180_000
+
+/// `YYYY-MM-DD HH:MM:SS` in UTC.
+pub fn utc_stamp(millis: u64) -> Option<str> {
+    if millis > MAX_EPOCH_MS { return .None }
+    let seconds = millis / 1000
+    let days = seconds / 86400
+    if days > 2_900_000 { return .None }
+    let date = std.time.format_date(std.time.civil_from_days(days.to_i64()))
+    let out = "$date "
+    let parts: [u64; 3] = [seconds % 86400 / 3600, seconds % 3600 / 60, seconds % 60]
+    for i in 0u64..3 {
+        if i > 0 { out.push(":") }
+        if parts[i] < 10 { out.push("0") }
+        out.push_u64(parts[i])
+    }
+    .Some(out)
+}
+
+@derive(Copy, Eq, Show)
+pub enum StatsScope { Service, Project }
+
+pub fn StatsScope.key(s: StatsScope) -> str {
+    match s { .Service => "service", .Project => "project" }
+}
+
+@derive(Copy, Eq, Show)
+pub enum ToolMode { Off, Summary, Detail }
+
+pub fn ToolMode.key(m: ToolMode) -> str {
+    match m { .Off => "none", .Summary => "summary", .Detail => "detail" }
+}
+
+@derive(Copy, Eq, Show)
+pub struct StatsQuery {
+    pub from: u64
+    pub to: u64
+    pub scope: StatsScope
+    pub tools: ToolMode
+}
+
+pub fn StatsQuery.validate(q: StatsQuery) fails { StatsError } {
+    if q.to > MAX_EPOCH_MS || q.to <= q.from || q.to - q.from > MAX_SPAN_DAYS * DAY {
+        fail .InvalidRequest("Invalid statistics range")
+    }
+}
+
+@derive(Eq, Show)
+pub enum StatsError {
+    /// Bad workspace ID, timezone or range.
+    InvalidRequest { why: str }
+    Unauthorized
+    /// The workspace root is the shared `"global"` project; never falls back to service statistics.
+    GlobalScopeNotAllowed
+    Forbidden { why: str }
+    /// Workspace missing or closed.
+    WorkspaceUnavailable
+    /// This server or OpenCode has no statistics.
+    Unavailable
+    /// The answer, its models or its tools exceed the ceiling; never truncated.
+    TooLarge
+    TemporaryUnavailable
+    /// Not the shape, scope, range or project that was asked.
+    UnexpectedResponse
+    Transport { why: str }
+}
+
+pub fn StatsError.code(e: StatsError) -> str {
+    match e {
+        .InvalidRequest { why } => "stats_invalid_request: $why",
+        .Unauthorized => "stats_unauthorized",
+        .GlobalScopeNotAllowed => "stats_global_scope_not_allowed",
+        .Forbidden { why } => "stats_forbidden: $why",
+        .WorkspaceUnavailable => "stats_workspace_unavailable",
+        .Unavailable => "stats_unavailable",
+        .TooLarge => "stats_too_large",
+        .TemporaryUnavailable => "stats_temporary_unavailable",
+        .UnexpectedResponse => "stats_unexpected_response",
+        .Transport { why } => "stats_transport: $why",
+    }
+}
+
+/// Who the statistics are of: the OpenCode owner, its identity and the connection.
+@derive(Eq, Show)
+pub struct Proof {
+    pub owner: Option<str> = .None
+    pub identity: Option<str> = .None
+    pub connection: Option<str> = .None
+}
+
+fn Proof.live(p: Proof) -> bool {
+    p.owner is .Some(owner) && !owner.is_empty() && (p.connection is .Some(c) && !c.is_empty())
+}
+
+fn differs(a: Option<str>, b: Option<str>) -> bool {
+    a.is_some() && b.is_some() && a != b
+}
+
+pub fn Proof.different_owner(p: Proof, next: Proof) -> bool {
+    differs(p.owner, next.owner) || differs(p.identity, next.identity)
+}
+
+pub fn Proof.conflicts(p: Proof, next: Proof) -> bool {
+    p.different_owner(next) || p.identity.is_none() && differs(p.connection, next.connection)
+}
+
+pub fn Proof.adopt_identity(mut p: Proof, source: Proof) {
+    if p.identity.is_none() && p.owner.is_some() && p.owner == source.owner
+        && p.connection.is_some() && p.connection == source.connection {
+        p.identity = source.identity.clone()
+    }
+}
+
+@derive(Copy, Eq, Show)
+pub struct ToolTotals {
+    pub calls: u64
+    pub succeeded: u64
+    pub failed: u64
+    pub unfinished: u64
+}
+
+@derive(Eq)
+pub struct ToolUsage {
+    pub name: str
+    pub totals: ToolTotals
+    pub duration_p50_ms: Option<f64>
+}
+
+@derive(Eq)
+pub enum Tools {
+    Off,
+    Summary { totals: ToolTotals },
+    Detail { totals: ToolTotals, usage: Vec<ToolUsage> },
+}
+
+pub fn Tools.mode(t: Tools) -> ToolMode {
+    match t { .Off => .Off, .Summary { .. } => .Summary, .Detail { .. } => .Detail }
+}
+
+pub fn Tools.totals(t: Tools) -> Option<ToolTotals> {
+    match t { .Off => .None, .Summary { totals } | .Detail { totals, .. } => .Some(totals) }
+}
+
+@derive(Copy, Eq, Show)
+pub struct Range { pub from: u64, pub to: u64 }
+
+pub struct Tokens {
+    pub input: u64
+    pub output: u64
+    pub reasoning: u64
+    pub cache_read: u64
+    pub cache_write: u64
+}
+
+pub struct ModelId { pub provider: str, pub id: str, pub variant: Option<str> }
+
+pub struct Model { pub model: ModelId, pub steps: u64, pub tokens: Tokens, pub cost: f64 }
+
+pub struct Day { pub date: str, pub steps: u64 }
+
+pub struct Stats {
+    pub range: Range
+    pub sessions: u64
+    pub subagents: u64
+    pub prompts: u64
+    pub steps: u64
+    pub tokens: Tokens
+    pub cost: f64
+    pub tools: Option<Tools>
+    pub active_days: u64
+    pub streak: u64
+    pub models: Vec<Model>
+    pub activity: Vec<Day>
+}
+
+pub struct Snapshot {
+    pub scope: StatsScope
+    pub project_id: Option<str>
+    pub proof: Proof
+    pub stats: Stats
+}
+
+pub struct Cached {
+    pub days: u64
+    pub proof: Proof
+    pub snapshot: Option<Snapshot>
+}
+
+pub fn Snapshot.days(s: Snapshot) -> u64 { (s.stats.range.to - s.stats.range.from) / DAY }
+
+// Readers: a missing member or another type is an unexpected response.
+
+fn member(v: std.json.Value, key: str) -> std.json.Value fails { StatsError } {
+    let .Some(found) = v.get_view(key) else { fail .UnexpectedResponse }
+    found.to_owned()
+}
+
+fn count(v: std.json.Value, key: str) -> u64 fails { StatsError } {
+    let .Some(n) = cn.client.apis.num_of(v, key) else { fail .UnexpectedResponse }
+    n
+}
+
+fn amount(v: std.json.Value, key: str) -> f64 fails { StatsError } {
+    let .Some(found) = v.get_view(key) else { fail .UnexpectedResponse }
+    let .Some(n) = found.as_f64() else { fail .UnexpectedResponse }
+    n
+}
+
+fn name(v: std.json.Value, key: str) -> str fails { StatsError } {
+    let .Some(text) = cn.client.apis.text_of(v, key) else { fail .UnexpectedResponse }
+    text
+}
+
+fn optional(v: std.json.Value, key: str) -> Option<str> fails { StatsError } {
+    if cn.client.apis.absent(v, key) { return .None }
+    .Some(name(v, key)?)
+}
+
+fn rows(v: std.json.Value, key: str, limit: u64) -> std.json.Value fails { StatsError } {
+    let list = member(v, key)?
+    if !list.is_array() { fail .UnexpectedResponse }
+    if list.len() > limit { fail .TooLarge }
+    list
+}
+
+fn row(list: std.json.Value, i: u64) -> std.json.Value fails { StatsError } {
+    let .Some(found) = list.at_view(i) else { fail .UnexpectedResponse }
+    found.to_owned()
+}
+
+fn proof_of(v: std.json.Value) -> Proof fails { StatsError } {
+    Proof { owner: optional(v, "owner")?, identity: optional(v, "identity")?, connection: optional(v, "connection")? }
+}
+
+fn tokens_of(v: std.json.Value) -> Tokens fails { StatsError } {
+    let cache = member(v, "cache")?
+    Tokens {
+        input: count(v, "input")?,
+        output: count(v, "output")?,
+        reasoning: count(v, "reasoning")?,
+        cache_read: count(cache, "read")?,
+        cache_write: count(cache, "write")?,
+    }
+}
+
+fn totals_of(v: std.json.Value) -> ToolTotals fails { StatsError } {
+    ToolTotals {
+        calls: count(v, "calls")?,
+        succeeded: count(v, "succeeded")?,
+        failed: count(v, "failed")?,
+        unfinished: count(v, "unfinished")?,
+    }
+}
+
+fn tools_of(v: std.json.Value) -> Tools fails { StatsError } {
+    let mode = name(v, "mode")?
+    if mode == "none" { return .Off }
+    let totals = totals_of(member(v, "totals")?)?
+    if mode == "summary" { return .Summary(totals) }
+    if mode != "detail" { fail .UnexpectedResponse }
+    let list = rows(v, "usage", MAX_LIVE_TOOLS)?
+    let usage: Vec<ToolUsage> = []
+    for i in 0..list.len() {
+        let item = row(list, i)?
+        let p50: Option<f64> = if cn.client.apis.absent(item, "durationP50") { .None } else { .Some(amount(item, "durationP50")?) }
+        usage.push(ToolUsage { name: name(item, "name")?, totals: totals_of(item)?, duration_p50_ms: p50 })
+    }
+    .Detail { totals, usage }
+}
+
+fn stats_of(v: std.json.Value, days: u64) -> Stats fails { StatsError } {
+    let range = member(v, "range")?
+    let models: Vec<Model> = []
+    let list = rows(v, "models", MAX_LIVE_MODELS)?
+    for i in 0..list.len() {
+        let item = row(list, i)?
+        let id = member(item, "model")?
+        models.push(Model {
+            model: ModelId { provider: name(id, "providerID")?, id: name(id, "id")?, variant: optional(id, "variant")? },
+            steps: count(item, "steps")?,
+            tokens: tokens_of(member(item, "tokens")?)?,
+            cost: amount(item, "cost")?,
+        })
+    }
+    let activity: Vec<Day> = []
+    let dates = member(v, "activity")?
+    if !dates.is_array() || dates.len() > days { fail .UnexpectedResponse }
+    for i in 0..dates.len() {
+        let item = row(dates, i)?
+        activity.push(Day { date: name(item, "date")?, steps: count(item, "steps")? })
+    }
+    let tools: Option<Tools> = if cn.client.apis.absent(v, "tools") { .None } else { .Some(tools_of(member(v, "tools")?)?) }
+    Stats {
+        range: Range { from: count(range, "from")?, to: count(range, "to")? },
+        sessions: count(v, "sessions")?,
+        subagents: count(v, "subagents")?,
+        prompts: count(v, "prompts")?,
+        steps: count(v, "steps")?,
+        tokens: tokens_of(member(v, "tokens")?)?,
+        cost: amount(v, "cost")?,
+        tools,
+        active_days: count(v, "activeDays")?,
+        streak: count(v, "streak")?,
+        models,
+        activity,
+    }
+}
+
+fn snapshot_of(v: std.json.Value, days: u64) -> Snapshot fails { StatsError } {
+    let scope: StatsScope = match name(v, "scope")? {
+        "service" => .Service,
+        "project" => .Project,
+        _ => fail .UnexpectedResponse,
+    }
+    Snapshot {
+        scope,
+        project_id: optional(v, "projectId")?,
+        proof: proof_of(v)?,
+        stats: stats_of(member(v, "stats")?, days)?,
+    }
+}
+
+fn bounded(text: str, empty: bool) -> bool {
+    if !empty && text.is_empty() || cn.client.apis.has_control(text) { return false }
+    let letters = 0u64
+    for _ in text.chars() { letters += 1 }
+    letters <= MAX_TEXT_CHARS
+}
+
+fn date_ok(date: str) -> bool {
+    if date.len() != 10 { return false }
+    for i in 0u64..10 {
+        let ok = if i == 4 || i == 7 { date.byte(i) == '-' } else { std.text.is_ascii_digit(date.byte(i)) }
+        if !ok { return false }
+    }
+    true
+}
+
+fn common(s: Stats) fails { StatsError } {
+    let range = s.range
+    if range.to <= range.from || range.to - range.from > MAX_SPAN_DAYS * DAY || range.to > MAX_EPOCH_MS
+        || !s.cost.is_finite() || s.cost < 0.0 {
+        fail .UnexpectedResponse
+    }
+    for m in s.models {
+        let variant = if m.model.variant is .Some(v) { bounded(v, true) } else { true }
+        if !m.cost.is_finite() || m.cost < 0.0 || !bounded(m.model.provider, true) || !bounded(m.model.id, true) || !variant {
+            fail .UnexpectedResponse
+        }
+    }
+    for day in s.activity {
+        if !date_ok(day.date) { fail .UnexpectedResponse }
+    }
+}
+
+/// The default periods: service-wide, live, a whole number of days and no tool detail.
+fn checked_default(move s: Snapshot) -> Snapshot fails { StatsError } {
+    let span = if s.stats.range.to > s.stats.range.from { s.stats.range.to - s.stats.range.from } else { 0 }
+    let period = false
+    for days in PERIODS { period = period || span == days * DAY }
+    let plain = if s.stats.tools is .Some(t) { t is .Off } else { true }
+    if s.scope != .Service || s.project_id.is_some() || !s.proof.live() || !period || !plain { fail .UnexpectedResponse }
+    common(s.stats)?
+    s
+}
+
+fn checked_filtered(move s: Snapshot, query: StatsQuery) -> Snapshot fails { StatsError } {
+    if s.scope != query.scope || !s.proof.live() { fail .UnexpectedResponse }
+    let project = if s.project_id is .Some(id) {
+        query.scope == .Project && bounded(id, false) && id.trim() == id && id != "global"
+    } else {
+        query.scope == .Service
+    }
+    if !project { fail .UnexpectedResponse }
+    common(s.stats)?
+    if s.stats.range.from != query.from || s.stats.range.to != query.to { fail .UnexpectedResponse }
+    let .Some(tools) = s.stats.tools else { fail .UnexpectedResponse }
+    if tools.mode() != query.tools { fail .UnexpectedResponse }
+    if tools is .Detail { usage, .. } {
+        for item in usage {
+            let finite = if item.duration_p50_ms is .Some(d) { d.is_finite() } else { true }
+            if !bounded(item.name, false) || !finite { fail .UnexpectedResponse }
+        }
+    }
+    s
+}
+
+fn route(workspace: str, suffix: str) -> str { "api/workspaces/$workspace/service-usage$suffix" }
+
+pub fn owner(b: cn.client.Backend, workspace: str) -> Proof needs { cn.client.Api } fails { cn.client.Error, StatsError } {
+    if !cn.client.apis.valid_id(workspace) { fail cn.client.invalid("Invalid statistics workspace") }
+    let r = cn.client.get(route(workspace, "/owner")).timeout(15000).max(1048576 + HEADROOM_BYTES)
+    proof_of(cn.client.ask_json(b, r)?)?
+}
+
+/// The snapshot the server kept for `days`, or for the saved period.
+pub fn cached(b: cn.client.Backend, workspace: str, zone: str, days: Option<u64>) -> Cached
+    needs { cn.client.Api }
+    fails { cn.client.Error, StatsError }
+{
+    if !cn.client.apis.valid_id(workspace) { fail cn.client.invalid("Invalid statistics workspace") }
+    let r = cn.client.get(route(workspace, "/cache")).query("timezone", zone).timeout(15000).max(1048576 + HEADROOM_BYTES)
+    if days is .Some(d) { r = r.query("days", "$d") }
+    let reply = cn.client.ask_json(b, r)?
+    let period = count(reply, "days")?
+    let known = false
+    for p in PERIODS { known = known || p == period }
+    if !known || days is .Some(d) && d != period { fail cn.client.invalid("Invalid cached statistics period") }
+    let proof = proof_of(reply)?
+    let snapshot: Option<Snapshot> = .None
+    if !cn.client.apis.absent(reply, "snapshot") {
+        let s = checked_default(snapshot_of(member(reply, "snapshot")?, MAX_SPAN_DAYS)?)?
+        if period != s.days() || s.stats.models.len() > 256 || !proof.live() || proof.identity.is_none() || proof != s.proof {
+            fail cn.client.invalid("Invalid cached statistics identity")
+        }
+        snapshot = .Some(s)
+    }
+    Cached { days: period, proof, snapshot }
+}
+
+/// A new snapshot of one of the default periods ending at `to`; `restore` keeps the saved start.
+pub fn fresh(b: cn.client.Backend, workspace: str, zone: str, days: u64, to: u64, restore: bool) -> Snapshot
+    needs { cn.client.Api }
+    fails { StatsError }
+{
+    check_request(workspace, zone)?
+    if days > MAX_SPAN_DAYS || days * DAY > to { fail .InvalidRequest("Invalid statistics range") }
+    let from = to - days * DAY
+    let query: Vec<(str, str)> = [("timezone", zone.clone()), ("from", "$from"), ("to", "$to")]
+    if restore { query.push(("restorePeriod", "true")) }
+    let result = checked_default(fetch(b, workspace, query)?)?
+    if result.stats.range.to != to || !restore && result.stats.range.from != from { fail .UnexpectedResponse }
+    result
+}
+
+/// An explicit window, scope and tool detail, outside the saved period and the server's cache.
+pub fn fresh_filtered(b: cn.client.Backend, workspace: str, zone: str, query: StatsQuery) -> Snapshot
+    needs { cn.client.Api }
+    fails { StatsError }
+{
+    check_request(workspace, zone)?
+    query.validate()?
+    let params: Vec<(str, str)> = [
+        ("timezone", zone.clone()), ("from", "${query.from}"), ("to", "${query.to}"),
+        ("scope", query.scope.key()), ("tools", query.tools.key()),
+    ]
+    checked_filtered(fetch(b, workspace, params)?, query)?
+}
+
+fn check_request(workspace: str, zone: str) fails { StatsError } {
+    if !cn.client.apis.valid_id(workspace) { fail .InvalidRequest("Invalid statistics workspace") }
+    let letters = 0u64
+    for _ in zone.chars() { letters += 1 }
+    if zone.is_empty() || letters > 128 || cn.client.apis.has_control(zone) {
+        fail .InvalidRequest("Invalid statistics timezone")
+    }
+}
+
+fn fetch(b: cn.client.Backend, workspace: str, query: Vec<(str, str)>) -> Snapshot
+    needs { cn.client.Api }
+    fails { StatsError }
+{
+    let r = cn.client.get(route(workspace, "")).timeout(READ_TIMEOUT_MS).max(MAX_STATS_BYTES + HEADROOM_BYTES)
+    for pair in query { r = r.query(pair.0, pair.1) }
+    let reply = cn.client.Api.send(b, r) catch {
+        cn.client.Error.TooLarge { .. } => fail StatsError.TooLarge,
+        _ => fail StatsError.Transport("Statistics request failed"),
+    }
+    if !reply.is_ok() { fail classify(reply.status, reply) }
+    let parsed = try std.json.Value.parse_bytes(reply.body)
+    let .Ok(value) = parsed else { fail .UnexpectedResponse }
+    snapshot_of(value, MAX_LIVE_ACTIVITY_DAYS)?
+}
+
+fn classify(status: u16, reply: cn.client.Reply) -> StatsError {
+    if status == 401 { return .Unauthorized }
+    if status == 403 {
+        if reply.body.len() <= 16384 && (try std.json.Value.parse_bytes(reply.body)) is .Ok(v)
+            && cn.client.apis.text_of(v, "code") == .Some("global_scope_not_allowed") {
+            return .GlobalScopeNotAllowed
+        }
+        return .Forbidden("Project statistics unavailable")
+    }
+    match status {
+        404 => .WorkspaceUnavailable,
+        413 => .TooLarge,
+        501 | 405 => .Unavailable,
+        400 | 422 => .InvalidRequest("Invalid statistics query"),
+        502 => .UnexpectedResponse,
+        _ => .TemporaryUnavailable,
+    }
+}
+
+/// Whether an event of the server makes the statistics stale: `.Some(true)` when it removed some.
+pub fn event(kind: str) -> Option<bool> {
+    match kind {
+        "session.execution.succeeded" | "session.execution.failed" | "session.execution.interrupted" => .Some(false),
+        "session.deleted" | "rpc.codenomad.session-pruning.pruned" | "server.connected" => .Some(true),
+        _ => .None,
+    }
+}
