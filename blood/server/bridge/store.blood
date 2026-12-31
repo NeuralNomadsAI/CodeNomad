@@ -33,6 +33,12 @@ pub fn granted(s: Store, grant: u64) -> bool {
     false
 }
 
+/// Whether a chat or channel is paired.
+pub fn has_place(mut s: Store, place: str) -> bool needs { Vault, std.sys.Fs } {
+    let d = try { current(mut s)? } catch { _ => return false }
+    is_paired(d, place)
+}
+
 pub fn open_store(kind: Kind, data_dir: str) -> Store {
     let name = keys(kind).name
     Store {

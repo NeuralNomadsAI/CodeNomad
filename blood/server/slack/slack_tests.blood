@@ -1,0 +1,158 @@
+namespace cn.server.slack
+
+const BOT: str = "xoxb-synthetic-AAAAbbbbCCCCdddd"
+const APP: str = "xapp-1-synthetic-EEEEffffGGGGhhhh"
+const AUTH: str = "{\"ok\":true,\"team_id\":\"T1\",\"team\":\"Acme\",\"user_id\":\"UBOT\",\"bot_id\":\"B1\"}"
+const OPEN: str = "{\"ok\":true,\"url\":\"wss://wss.slack.example/link\"}"
+const SENT: str = "{\"ok\":true,\"ts\":\"100.000100\",\"channel\":\"D111\"}"
+const OK: str = "{\"ok\":true}"
+
+priv fn message(channel: str, user: str, ts: str, text: str, extra: str) -> str {
+    "{\"type\":\"events_api\",\"envelope_id\":\"e-$ts\",\"payload\":{\"team_id\":\"T1\",\"event\":{\"type\":\"message\",\"channel_type\":\"im\",\"channel\":\"$channel\",\"user\":\"$user\",\"ts\":\"$ts\",\"text\":\"$text\"$extra}}}"
+}
+
+priv fn press(team: str, user: str, data: str, value: str) -> str {
+    "{\"type\":\"interactive\",\"envelope_id\":\"p\",\"payload\":{\"type\":\"block_actions\",\"team\":{\"id\":\"$team\"},\"user\":{\"id\":\"$user\"},\"channel\":{\"id\":\"D111\"},\"message\":{\"ts\":\"100.000100\",\"text\":\"Ship it?\"},\"actions\":[{\"action_id\":\"c:$data\",\"value\":\"$value\"}]}}"
+}
+
+priv fn event_of(raw: str) -> Option<Event> {
+    let .Some(envelope) = parse_envelope(raw, "UBOT") else { return .None }
+    match envelope.inbound { .Event(e) => .Some(e.clone()), _ => .None }
+}
+
+priv fn deliver(st: std.sync.Mutex<cn.server.bridge.Store>, d: cn.server.direct.Direct, raw: str)
+    needs { cn.server.direct.Host, cn.server.bridge.Messenger, cn.server.bridge.Vault, std.sys.Fs, std.sys.Random,
+        std.sys.Stdio, std.sys.Clock }
+{
+    let .Some(event) = event_of(raw) else { return }
+    let .Some(snap) = st.with(|mut s| try { cn.server.bridge.snapshot(mut s)? } catch { _ => Option<cn.server.bridge.Snapshot>.None })
+    else { return }
+    handle_event(st, d, snap, event, cn.server.direct.now_ms())
+}
+
+test "every envelope is acknowledged and only a person's direct message or own button counts" {
+    let good = message("D111", "U222", "10.000001", "hi", "")
+    for row in [(good.clone(), true), (message("D111", "U222", "10.000001", "hi", ",\"bot_id\":\"B9\""), false),
+        (message("D111", "U222", "10.000001", "hi", ",\"subtype\":\"message_changed\""), false),
+        (message("C111", "U222", "10.000001", "hi", ""), false), (message("D111", "UBOT", "10.000001", "hi", ""), false),
+        (message("D111", "U222", "10", "hi", ""), false), (message("D111", "U222", "10.000001", "hi", ",\"thread_ts\":7"), false),
+        (press("T1", "U222", "tok", "tok"), true), (press("T1", "U222", "tok", "other"), false),
+        (good.replace("\"im\"", "\"channel\""), false)]
+    {
+        let .Some(envelope) = parse_envelope(row.0, "UBOT") else { assert false; return }
+        assert envelope.ack != "" && (envelope.inbound is .Event(_)) == row.1
+    }
+    let own_root = message("D111", "U222", "10.000001", "hi", ",\"thread_ts\":\"10.000001\"")
+    match event_of(own_root) {
+        .Some(Event.Message { thread, .. }) => assert thread == "",
+        _ => assert false,
+    }
+    assert parse_envelope("{\"type\":\"hello\"}", "") is .Some(_) && parse_envelope("nope", "") is .None
+    assert (pairing_command("/pair cn abcde fghjk") ?? "") == "CNABCDEFGHJK" && pairing_command("pairing x") is .None
+}
+
+test "a paired channel gets questions with buttons and only its user answers" {
+    provide { std.sys.Host, std.os.Libc } {
+        std.test.with_temp_dir("cn-slack", |dir| {
+            let log = "$dir/log"
+            provide {
+                cn.server.bridge.Vault.Fake(false), http.Client.Stub(http.ClientStubConfig.empty()),
+                cn.server.direct.Host.Logged(log)
+            } {
+                provide { Slack.Messages } {
+                    provide { Slack.Setup } {
+                        let d = cn.server.direct.Direct.new(dir)
+                        defer cn.server.direct.Direct.close(move d)
+                        let st = std.sync.Mutex.new(cn.server.bridge.open_store(.Slack, dir))
+                        defer cn.server.bridge.release(move st)
+
+                        cn.server.bridge.answers("/api/", [("auth.test", 200, AUTH), ("apps.connections.open", 200, OPEN)])
+                        let (status, body) = cn.server.bridge.ask(st, d, "PUT", "config",
+                            "{\"botToken\":\"$BOT\",\"appToken\":\"$APP\",\"enabled\":true,\"autoMirrorNewThreads\":true}")
+                        assert status == 200 && body.contains("xoxb-***") && !body.contains("AAAAbbbb") && !body.contains("EEEEffff")
+                        let (_, pairing) = cn.server.bridge.ask(st, d, "POST", "pairing", "")
+                        let code = cn.server.bridge.json_field(pairing, "code")
+
+                        cn.server.bridge.answers("/api/", [("chat.postMessage", 200, SENT), ("chat.update", 200, OK)])
+                        deliver(st, d, message("D111", "U222", "1.000001", "pair CN-AAAAA-AAAAA", ""))
+                        assert cn.server.bridge.posted("chat.postMessage").len() == 0
+                        deliver(st, d, message("D111", "U222", "2.000001", code, ""))
+                        assert cn.server.bridge.last("chat.postMessage").contains("bridges.paired")
+
+                        let choices: Vec<cn.server.direct.Choice> = []
+                        choices.push(cn.server.direct.Choice { id: "y", label: "Yes" })
+                        let (thread, question) = cn.server.bridge.agent_says(d, "Ship it?", .Question, choices)?
+                        cn.server.bridge.mirror(st, d, thread, question)
+                        let posted = cn.server.bridge.last("chat.postMessage")
+                        let data = cn.server.bridge.quoted_after(posted, "\"value\":\"")
+                        assert posted.contains("\"action_id\":\"c:$data\"") && data.len() == 22
+
+                        deliver(st, d, press("T1", "U333", data, data))
+                        deliver(st, d, press("T2", "U222", data, data))
+                        deliver(st, d, message("D111", "U333", "3.000001", "rm", ""))
+                        assert cn.server.bridge.replies(d, thread)?.len() == 0
+                        deliver(st, d, press("T1", "U222", data, data))
+                        let got = std.text.join(cn.server.bridge.replies(d, thread)?, "\n")
+                        assert got.contains("Yes|sl_choice_$data|slack:U222")
+                        assert cn.server.bridge.last("chat.update").contains("\"blocks\":[]")
+
+                        deliver(st, d, message("D111", "U222", "4.000001", "go", ",\"thread_ts\":\"100.000100\""))
+                        let after = std.text.join(cn.server.bridge.replies(d, thread)?, "\n")
+                        assert after.contains("go|sl_msg_D111_4.000001|slack:U222")
+                    }
+                }
+            }
+        })?
+    }
+}
+
+test "Slack's refusals keep the tokens out, and a binding opens its thread" {
+    provide { std.sys.Host, std.os.Libc } {
+        std.test.with_temp_dir("cn-slack", |dir| {
+            let log = "$dir/log"
+            provide {
+                cn.server.bridge.Vault.Fake(false), http.Client.Stub(http.ClientStubConfig.empty()),
+                cn.server.direct.Host.Logged(log)
+            } {
+                provide { Slack.Messages } {
+                    provide { Slack.Setup } {
+                        let d = cn.server.direct.Direct.new(dir)
+                        defer cn.server.direct.Direct.close(move d)
+                        let st = std.sync.Mutex.new(cn.server.bridge.open_store(.Slack, dir))
+                        defer cn.server.bridge.release(move st)
+                        let both = "{\"botToken\":\"$BOT\",\"appToken\":\"$APP\",\"enabled\":true}"
+
+                        let echo = "{\"ok\":false,\"error\":\"bad $BOT\"}"
+                        for row in [("{\"ok\":false,\"error\":\"invalid_auth\"}", 400u16),
+                            ("{\"ok\":false,\"error\":\"ratelimited\"}", 502u16), (echo.clone(), 400u16)]
+                        {
+                            cn.server.bridge.answers("/api/", [("auth.test", 200, row.0.clone())])
+                            let (status, body) = cn.server.bridge.ask(st, d, "PUT", "config", both)
+                            assert status == row.1 && !body.contains("AAAAbbbb")
+                        }
+                        let (missing, _) = cn.server.bridge.ask(st, d, "PUT", "config", "{\"botToken\":\"$BOT\",\"enabled\":true}")
+                        let (swapped, _) = cn.server.bridge.ask(st, d, "PUT", "config", "{\"botToken\":\"$APP\"}")
+                        assert missing == 400 && swapped == 400
+
+                        cn.server.bridge.answers("/api/", [("auth.test", 200, AUTH), ("apps.connections.open", 200, OPEN)])
+                        let (status, _) = cn.server.bridge.ask(st, d, "PUT", "config", both)
+                        assert status == 200
+                        st.with(|mut s| cn.server.bridge.paired(mut s, "D111", "U222")?)
+                        let (thread, _) = cn.server.bridge.agent_says(d, "Hello", .Info, Vec.new())?
+                        cn.server.bridge.answers("/api/", [("chat.postMessage", 200, SENT)])
+                        for bad in ["{\"channelId\":\"C111\"}", "{}", "{\"channelId\":\"D111\",\"threadTs\":\"x\"}",
+                            "{\"channelId\":\"D111\",\"createThread\":true,\"threadTs\":\"1.2\"}"]
+                        {
+                            let (refused, _) = cn.server.bridge.ask(st, d, "PUT", "bindings/$thread", bad)
+                            assert refused == 400
+                        }
+                        let (bound, body) = cn.server.bridge.ask(st, d, "PUT", "bindings/$thread", "{\"channelId\":\"D111\",\"createThread\":true}")
+                        assert bound == 200 && body.contains("\"threadTs\":\"100.000100\"")
+                        let (tested, result) = cn.server.bridge.ask(st, d, "POST", "test", "{\"threadId\":\"$thread\"}")
+                        assert tested == 200 && result.contains("\"messageTs\":\"100.000100\"") && result.contains("\"threadTs\":\"100.000100\"")
+                    }
+                }
+            }
+        })?
+    }
+}

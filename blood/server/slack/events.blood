@@ -1,0 +1,208 @@
+/// Socket Mode envelopes: what a paired user writes or presses goes to the shared conversation.
+namespace cn.server.slack
+
+const ACTION_PREFIX: str = "c:"
+
+/// `<seconds>.<microseconds>`, which names a message and its thread.
+pub fn thread_ts(raw: str) -> Option<str> {
+    let t = raw.trim()
+    if t.len() < 3 || t.len() > 32 { return .None }
+    let parts = t.split(".")
+    if parts.len() != 2 || parts[0].len() == 0 || parts[1].len() == 0 { return .None }
+    if parts[0].len() > 16 || parts[1].len() > 12 { return .None }
+    if !cn.server.bridge.digits(std.bytes.of_str(parts[0])) || !cn.server.bridge.digits(std.bytes.of_str(parts[1])) {
+        return .None
+    }
+    .Some(t)
+}
+
+pub enum Event {
+    Message { team: str, channel: str, user: str, text: str, ts: str, thread: str },
+    Press { team: str, channel: str, user: str, ts: str, thread: str, text: str, data: str },
+}
+
+pub enum Inbound {
+    Hello,
+    Disconnect { reason: str },
+    Event(Event),
+    Ignored,
+}
+
+pub struct Envelope { ack: str, inbound: Inbound }
+
+priv fn member(v: std.json.Value, key: str) -> std.json.Value { cn.server.direct.json_at(v, key) }
+
+priv fn present(v: std.json.Value, key: str) -> bool {
+    if v.get_view(key) is .Some(x) { !x.is_null() } else { false }
+}
+
+/// A Slack id under `key`, or nothing when it is not one.
+priv fn id_at(v: std.json.Value, key: str, first: str) -> Option<str> {
+    let t = cn.server.direct.json_text(v, key).trim()
+    if cn.server.bridge.slack_id(t, first) { .Some(t) } else { .None }
+}
+
+/// The thread of a message, empty when it is its own root; nothing when it is malformed.
+priv fn thread_of(v: std.json.Value, own: str) -> Option<str> {
+    if !present(v, "thread_ts") { return .Some("") }
+    let .Some(raw) = cn.server.direct.json_str(v, "thread_ts") else { return .None }
+    let .Some(ts) = thread_ts(raw) else { return .None }
+    .Some(if ts == own { "" } else { ts })
+}
+
+/// A direct message a person wrote: no channel, bot, edit or other subtype.
+priv fn message_event(payload: std.json.Value, bot_user: str) -> Option<Event> {
+    let event = member(payload, "event")
+    if cn.server.direct.json_text(event, "type") != "message" { return .None }
+    if cn.server.direct.json_text(event, "channel_type") != "im" { return .None }
+    if present(event, "bot_id") || present(event, "subtype") { return .None }
+    let .Some(user) = id_at(event, "user", "UW") else { return .None }
+    if user == bot_user { return .None }
+    let .Some(channel) = id_at(event, "channel", "D") else { return .None }
+    let .Some(ts) = thread_ts(cn.server.direct.json_text(event, "ts")) else { return .None }
+    let .Some(thread) = thread_of(event, ts) else { return .None }
+    let .Some(text) = cn.server.direct.json_str(event, "text") else { return .None }
+    let team = cn.server.direct.json_str(payload, "team_id") ?? cn.server.direct.json_text(event, "team")
+    .Some(Event.Message { team: team.trim(), channel, user, text, ts, thread })
+}
+
+priv fn press_event(payload: std.json.Value) -> Option<Event> {
+    if cn.server.direct.json_text(payload, "type") != "block_actions" { return .None }
+    let .Some(user) = id_at(member(payload, "user"), "id", "UW") else { return .None }
+    let .Some(channel) = id_at(member(payload, "channel"), "id", "D") else { return .None }
+    let message = member(payload, "message")
+    let .Some(ts) = thread_ts(cn.server.direct.json_text(message, "ts")) else { return .None }
+    let .Some(thread) = thread_of(message, ts) else { return .None }
+    let team = cn.server.direct.json_text(member(payload, "team"), "id").trim()
+    for action in cn.server.direct.json_items(payload, "actions") {
+        let id = cn.server.direct.json_text(action, "action_id")
+        if !id.starts_with(ACTION_PREFIX) { continue }
+        let data = cn.server.direct.json_text(action, "value")
+        if data == "" || id != "$ACTION_PREFIX$data" { return .None }
+        return .Some(Event.Press {
+            team, channel, user, ts, thread, text: cn.server.direct.json_text(message, "text"), data,
+        })
+    }
+    .None
+}
+
+/// Every envelope with an id is acknowledged, whatever it carries.
+pub fn parse_envelope(raw: str, bot_user: str) -> Option<Envelope> {
+    let .Some(envelope) = cn.server.direct.parse_json(raw) else { return .None }
+    let kind = cn.server.direct.json_text(envelope, "type")
+    if kind == "" { return .None }
+    let payload = member(envelope, "payload")
+    let inbound: Inbound = if kind == "hello" {
+        .Hello
+    } else if kind == "disconnect" {
+        .Disconnect { reason: cn.server.direct.json_text(envelope, "reason") }
+    } else {
+        let event: Option<Event> = if kind == "events_api" {
+            message_event(payload, bot_user)
+        } else if kind == "interactive" {
+            press_event(payload)
+        } else {
+            .None
+        }
+        match move event { .Some(e) => .Event(move e), .None => .Ignored }
+    }
+    .Some(Envelope { ack: cn.server.direct.json_text(envelope, "envelope_id").trim(), inbound })
+}
+
+/// The code of `pair` or `/pair`.
+pub fn pairing_command(text: str) -> Option<str> {
+    let words = std.text.split_whitespace(text)
+    if words.len() < 2 || words.len() > 4 { return .None }
+    let verb = std.text.ascii_lower_str(words[0])
+    if verb != "pair" && verb != "/pair" { return .None }
+    let code = std.bytes.Bytes.new()
+    for i in 1..words.len() { code.push_str(words[i]) }
+    cn.server.bridge.normalize_code(code.into_str_lossy())
+}
+
+/// A message that is only a code.
+pub fn raw_code(text: str) -> Option<str> {
+    let words = std.text.split_whitespace(text)
+    if words.len() == 0 || words.len() > 3 { return .None }
+    cn.server.bridge.normalize_code(std.text.join(words, ""))
+}
+
+pub fn command_of(text: str) -> cn.server.bridge.Command {
+    let t = std.text.ascii_lower_str(text.trim())
+    if t == "unpair" || t == "/unpair" { .Unpair } else if t == "/threads" { .Threads } else { .Plain }
+}
+
+priv fn on_message(st: std.sync.Mutex<cn.server.bridge.Store>, d: cn.server.direct.Direct,
+    snap: cn.server.bridge.Snapshot, team: str, channel: str, user: str, raw: str, ts: str, thread: str, now: u64)
+    needs { cn.server.direct.Host, cn.server.bridge.Messenger, cn.server.bridge.Vault, std.sys.Fs, std.sys.Random,
+        std.sys.Stdio, std.sys.Clock }
+{
+    let text = raw.trim()
+    if text == "" { return }
+    let explicit = pairing_command(text)
+    let paired = st.with(|mut s| cn.server.bridge.has_place(mut s, channel))
+    let code: Option<str> = match explicit {
+        .Some(c) => .Some(c.clone()),
+        .None => {
+            // While a code is out, an unpaired channel may send it alone; a paired one only in full.
+            if !st.with(|mut s| cn.server.bridge.has_pairing(mut s, now)) {
+                .None
+            } else {
+                match raw_code(text) {
+                    .Some(c) => if !paired || c.starts_with("CN") && c.len() == 12 { .Some(c.clone()) } else { .None },
+                    .None => .None,
+                }
+            }
+        }
+    }
+    let info: Vec<(str, str)> = []
+    info.push(("teamId", if team == "" { snap.team.clone() } else { team.clone() }))
+    if snap.team_name != "" { info.push(("teamName", snap.team_name.clone())) }
+    let incoming = cn.server.bridge.Incoming {
+        place: channel.clone(), sub: thread.clone(), sender: user.clone(), text, id: ts.clone(), reply_to: "",
+        reply_place: "", code, code_only: explicit is .Some(_) || !paired,
+        paired: cn.server.bridge.Paired { place: channel.clone(), by: user.clone(), at: now, info },
+        command: command_of(text),
+    }
+    cn.server.bridge.receive(st, d, snap.epoch, snap.token, incoming, now)
+}
+
+priv fn on_press(st: std.sync.Mutex<cn.server.bridge.Store>, d: cn.server.direct.Direct,
+    snap: cn.server.bridge.Snapshot, channel: str, user: str, ts: str, thread: str, text: str, data: str)
+    needs { cn.server.direct.Host, cn.server.bridge.Messenger, cn.server.bridge.Vault, std.sys.Fs, std.sys.Random,
+        std.sys.Stdio, std.sys.Clock }
+{
+    let .Some(who) = st.with(|mut s| cn.server.bridge.principal(mut s, channel, user)) else { return }
+    let token = snap.token
+    match cn.server.bridge.click(st, d, data, channel, thread) {
+        .Expired | .Elsewhere => {}
+        .Form { callback, action } => {
+            let notice = cn.server.bridge.press_form(st, d, who, token, callback, action, ts)
+            if notice != "" { cn.server.bridge.say(token, channel, thread, "", notice) }
+        }
+        .Answered => try { cn.server.bridge.Messenger.clear_buttons(token, channel, ts, text)? } catch { _ => {} },
+        .Choice { callback } => {
+            let shown = if text == "" { callback.choice_label.clone() } else { text.clone() }
+            if cn.server.bridge.choose(st, d, who, callback, user) is .Delivered {
+                try { cn.server.bridge.Messenger.clear_buttons(token, channel, ts, shown)? } catch { _ => {} }
+            }
+        }
+    }
+}
+
+/// Handles an event of the connection `snap` opened. Another team's events are dropped.
+pub fn handle_event(st: std.sync.Mutex<cn.server.bridge.Store>, d: cn.server.direct.Direct,
+    snap: cn.server.bridge.Snapshot, event: Event, now: u64)
+    needs { cn.server.direct.Host, cn.server.bridge.Messenger, cn.server.bridge.Vault, std.sys.Fs, std.sys.Random,
+        std.sys.Stdio, std.sys.Clock }
+{
+    if st.with(|mut s| s.epoch) != snap.epoch { return }
+    let team = match event { Event.Message { team, .. } | Event.Press { team, .. } => team.clone() }
+    if team != "" && snap.team != "" && team != snap.team { return }
+    match event {
+        Event.Message { team, channel, user, text, ts, thread } =>
+            on_message(st, d, snap, team, channel, user, text, ts, thread, now),
+        Event.Press { channel, user, ts, thread, text, data, .. } =>
+            on_press(st, d, snap, channel, user, ts, thread, text, data),
+    }
+}

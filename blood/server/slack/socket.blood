@@ -1,0 +1,163 @@
+/// One Socket Mode connection at a time: acknowledge, ping when idle, reconnect.
+namespace cn.server.slack
+
+const HELLO_MS: u64 = 15000
+const IDLE_MS: u64 = 45000
+const PONG_MS: u64 = 15000
+const RAPID_MS: u64 = 5000
+const MAX_FRAME_BYTES: u64 = 1048576
+
+/// How a connection ended.
+enum Ended {
+    /// The configuration changed.
+    Changed,
+    /// Nothing to connect, or a refused token: wait for another configuration.
+    Idle,
+    Unreadable,
+    Failed { reason: str },
+    /// Slack asked for a new connection; `after_ms` since this one opened.
+    Again { after_ms: u64 },
+}
+
+priv fn report(st: std.sync.Mutex<cn.server.bridge.Store>, epoch: u64, running: bool, error: Option<str>)
+    needs { cn.server.direct.Host, cn.server.bridge.Vault, std.sys.Fs, std.sys.Clock }
+{
+    let ran = st.with(|mut s| cn.server.bridge.set_running(mut s, epoch, running))
+    let told = match error {
+        .Some(text) => st.with(|mut s| cn.server.bridge.set_error(mut s, epoch, text)),
+        .None => false,
+    }
+    if ran || told { cn.server.bridge.publish(st, cn.server.direct.now_ms()) }
+}
+
+/// Reads frames until the connection is over. Events are handled here, after their acknowledgement.
+priv fn listen(st: std.sync.Mutex<cn.server.bridge.Store>, d: cn.server.direct.Direct,
+    snap: cn.server.bridge.Snapshot, mut conn: http.WsConn, stopping: std.sync.WaitFlag) -> Ended
+    needs { cn.server.direct.Host, cn.server.bridge.Messenger, cn.server.bridge.Vault, std.sys.Fs, std.sys.Random,
+        std.sys.Stdio, std.sys.Clock, std.sys.Net, std.sys.Poll, tls.Tls }
+{
+    let opened = cn.server.bridge.now_ms_monotonic()
+    let heard = opened
+    let pinged: u64 = 0
+    let greeted = false
+    while !stopping.is_set() {
+        if st.with(|mut s| s.epoch) != snap.epoch { return .Changed }
+        let now = cn.server.bridge.now_ms_monotonic()
+        if !greeted && now - opened >= HELLO_MS { return .Failed { reason: "Slack Socket Mode hello timed out" } }
+        if greeted && pinged != 0 && now - pinged >= PONG_MS {
+            return .Failed { reason: "Slack Socket Mode keepalive timed out" }
+        }
+        if greeted && pinged == 0 && now - heard >= IDLE_MS {
+            let sent = try { conn.send_ping([], http.read_deadline(std.sys.Clock.now(), 5000))?; true } catch {
+                http.WsConnError.Protocol(_) | http.WsConnError.Transport(_) => false
+            }
+            if !sent { return .Failed { reason: "Failed to send Slack Socket Mode ping" } }
+            pinged = now
+        }
+        match cn.server.bridge.read_frame(mut conn, 1000) {
+            .Quiet => continue,
+            .Closed { .. } => return .Failed { reason: "Slack Socket Mode connection closed" },
+            .Lost => return .Failed { reason: "Slack Socket Mode transport error" },
+            .Alive => {}
+            .Text { data } => if parse_envelope(data, snap.bot_user) is .Some(envelope) {
+                if envelope.ack != "" {
+                    let ack = std.json.object()
+                    ack.push("envelope_id", cn.server.direct.js(envelope.ack))
+                    if !cn.server.bridge.send_frame(mut conn, ack.finish().encode()) {
+                        return .Failed { reason: "Failed to acknowledge Slack Socket Mode envelope" }
+                    }
+                }
+                let wall = cn.server.direct.now_ms()
+                match envelope.inbound {
+                    .Hello => {
+                        greeted = true
+                        st.with(|mut s| cn.server.bridge.set_seen(mut s, snap.epoch, wall))
+                        report(st, snap.epoch, true, .Some(""))
+                    }
+                    .Disconnect { reason } => return if reason == "link_disabled" {
+                        .Failed { reason: "Slack Socket Mode link disabled for this app" }
+                    } else {
+                        .Again { after_ms: cn.server.bridge.now_ms_monotonic() - opened }
+                    },
+                    .Event(event) => {
+                        st.with(|mut s| cn.server.bridge.set_seen(mut s, snap.epoch, wall))
+                        handle_event(st, d, snap, event, wall)
+                    }
+                    .Ignored => {}
+                }
+            },
+        }
+        heard = cn.server.bridge.now_ms_monotonic()
+        pinged = 0
+    }
+    .Changed
+}
+
+priv fn session(st: std.sync.Mutex<cn.server.bridge.Store>, d: cn.server.direct.Direct, stopping: std.sync.WaitFlag)
+    -> Ended
+    needs { http.Client, cn.server.direct.Host, cn.server.bridge.Messenger, cn.server.bridge.Vault, std.sys.Fs,
+        std.sys.Random, std.sys.Stdio, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, http.HostLookup,
+        tls.Tls }
+{
+    let epoch = st.with(|mut s| s.epoch)
+    let taken = try {
+        st.with(|mut s| cn.server.bridge.snapshot(mut s)?)
+    } catch {
+        e => {
+            report(st, epoch, false, .Some(cn.server.bridge.public_message(.Slack, e)))
+            return .Unreadable
+        }
+    }
+    let .Some(snap) = taken else {
+        report(st, epoch, false, .Some(""))
+        return .Idle
+    }
+    let url = try { open_connection(snap.app)? } catch {
+        cn.server.bridge.ApiError { unauthorized, message, .. } => {
+            if st.with(|mut s| s.epoch) != snap.epoch { return .Changed }
+            report(st, snap.epoch, false, .Some(message.clone()))
+            return if unauthorized { .Idle } else { .Failed { reason: message.clone() } }
+        }
+    }
+    let conn = try { cn.server.bridge.open_socket(url, MAX_FRAME_BYTES)? } catch {
+        http.WsConnError.Protocol(_) | http.WsConnError.Transport(_) =>
+            return .Failed { reason: "Could not connect to Slack Socket Mode WebSocket" }
+    }
+    let ended = listen(st, d, snap, mut conn, stopping)
+    conn.close(http.WsClose.normal(), 250)
+    ended
+}
+
+/// Listens until the server stops.
+pub fn run(st: std.sync.Mutex<cn.server.bridge.Store>, d: cn.server.direct.Direct, stopping: std.sync.WaitFlag)
+    needs { http.Client, cn.server.direct.Host, cn.server.bridge.Messenger, cn.server.bridge.Vault, std.sys.Fs,
+        std.sys.Random, std.sys.Stdio, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, http.HostLookup,
+        tls.Tls }
+{
+    let failures: u64 = 0
+    let rapid: u64 = 0
+    while !stopping.is_set() {
+        let epoch = st.with(|mut s| s.epoch)
+        let wait: u64 = match session(st, d, stopping) {
+            .Changed => { failures = 0; rapid = 0; 0 }
+            .Idle => std.u64.MAX,
+            .Unreadable => 5000,
+            .Failed { reason } => {
+                if st.with(|mut s| s.epoch) != epoch {
+                    0
+                } else {
+                    report(st, epoch, false, .Some(reason.clone()))
+                    failures += 1
+                    cn.server.bridge.backoff_ms(failures - 1)
+                }
+            }
+            .Again { after_ms } => {
+                failures = 0
+                rapid = if after_ms < RAPID_MS { rapid + 1 } else { 0 }
+                if rapid >= 2 { cn.server.bridge.backoff_ms(rapid - 2) } else { 50 }
+            }
+        }
+        if !cn.server.bridge.wait_change(st, epoch, wait, stopping) { break }
+    }
+    st.with(|mut s| cn.server.bridge.stop(mut s))
+}

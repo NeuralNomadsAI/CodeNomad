@@ -1,0 +1,52 @@
+/// A stubbed messenger and the routes, for the three bridges' tests.
+namespace cn.server.bridge
+
+/// Replaces the stub's answers: `(method, status, body)` below `prefix`.
+pub fn answers(prefix: str, rows: [(str, u64, str)]) needs { http.ClientStubCtrl } {
+    http.ClientStubCtrl.clear_routes()
+    for row in rows {
+        let path = "$prefix${row.0}"
+        let matcher = http.StubMatch.Exact { path }
+        http.ClientStubCtrl.add_route(http.StubRoute.any(move matcher,
+            .Ok { status: row.1.to_u16(), body: std.bytes.of_str(row.2) }))
+    }
+}
+
+/// The bodies sent to the URLs ending in `/method`, oldest first.
+pub fn posted(method: str) -> Vec<str> needs { http.ClientStubCtrl } {
+    let out: Vec<str> = []
+    for r in http.ClientStubCtrl.requests() {
+        if r.url.ends_with("/$method") {
+            match r.body { .Json { data } => out.push(data.clone()), _ => out.push("") }
+        }
+    }
+    out
+}
+
+pub fn last(method: str) -> str needs { http.ClientStubCtrl } {
+    let all = posted(method)
+    if all.len() == 0 { "" } else { all[all.len() - 1].clone() }
+}
+
+pub fn ask(st: std.sync.Mutex<Store>, d: cn.server.direct.Direct, method: str, path: str, body: str) -> (u16, str)
+    needs { Setup, cn.server.direct.Host, Messenger, Vault, std.sys.Fs, std.sys.Random, std.sys.Stdio, std.sys.Clock }
+{
+    let caller = cn.server.direct.Caller { id: 1 }
+    match handle(st, d, caller, method, path, body) {
+        .Some(reply) => (reply.status, reply.body.clone()),
+        .None => (0, ""),
+    }
+}
+
+pub fn json_field(json: str, key: str) -> str {
+    let .Some(v) = cn.server.direct.parse_json(json) else { return "" }
+    cn.server.direct.json_text(v, key)
+}
+
+/// The text between the first `before` and the next quote.
+pub fn quoted_after(body: str, before: str) -> str {
+    let parts = body.split(before)
+    if parts.len() < 2 { return "" }
+    let rest = parts[1].split("\"")
+    rest[0].clone()
+}

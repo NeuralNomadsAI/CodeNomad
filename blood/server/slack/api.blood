@@ -1,0 +1,178 @@
+/// The Slack Web API. A token travels only in the `Authorization` header.
+namespace cn.server.slack
+
+const API: str = "https://slack.com/api"
+const SECTION_CHARS: u64 = 2900
+const BUTTON_CHARS: u64 = 75
+const MAX_BUTTONS: u64 = 25
+
+pub fn redact(token: str, text: str) -> str {
+    let secrets: Vec<str> = []
+    secrets.push(token.clone())
+    let parts = token.split("-")
+    if parts.len() > 1 {
+        let tail: Vec<str> = []
+        for i in 1..parts.len() { tail.push(parts[i].clone()) }
+        let suffix = std.text.join(tail, "-")
+        if suffix.len() >= 8 { secrets.push(suffix) }
+    }
+    cn.server.bridge.redact("Slack", text, secrets)
+}
+
+priv fn auth_error(code: str) -> bool {
+    for known in ["invalid_auth", "not_authed", "token_revoked", "token_expired", "account_inactive",
+        "missing_scope", "not_allowed_token_type", "ekm_access_denied"]
+    {
+        if code == known { return true }
+    }
+    false
+}
+
+pub fn call(token: str, method: str, body: Option<std.json.Value>) -> std.json.Value
+    needs { http.Client }
+    fails { cn.server.bridge.ApiError }
+{
+    let bare = http.ClientRequest.post("$API/$method")
+    let request = try { bare.with_bearer(token)? } catch {
+        _ => fail cn.server.bridge.rejected("Slack token contains invalid characters")
+    }
+    let full = match body {
+        .Some(v) => request.with_json_body(v.encode()),
+        .None => move request,
+    }
+    let got = cn.server.bridge.exchange("Slack", move full, cn.server.bridge.API_TIMEOUT_MS)?
+    let status = got.status
+    let answer = match got.body {
+        .Some(v) => v.clone(),
+        .None => {
+            if status == 401 || status == 403 { fail cn.server.bridge.unauthorized("Slack rejected the token") }
+            if status == 429 { fail cn.server.bridge.transient("Slack API rate limited the request") }
+            fail cn.server.bridge.transient("Slack API returned unreadable response (HTTP $status)")
+        }
+    }
+    let ok = match answer.get_view("ok") { .Some(v) => v.as_bool(), .None => Option<bool>.None }
+    let .Some(accepted) = ok else { fail cn.server.bridge.transient("Slack API returned unexpected envelope shape") }
+    if accepted { return move answer }
+    let code = cn.server.direct.json_str(answer, "error") ?? "unknown_error"
+    let clean = redact(token, code)
+    if status == 401 || status == 403 || auth_error(code) {
+        fail cn.server.bridge.unauthorized("Slack rejected the token: $clean")
+    }
+    if status == 429 || code == "ratelimited" { fail cn.server.bridge.transient("Slack API rate limited ($clean)") }
+    if status >= 500 || code == "internal_error" || code == "fatal_error" || code == "service_unavailable" {
+        fail cn.server.bridge.transient("Slack API temporary error ($clean)")
+    }
+    fail cn.server.bridge.rejected("Slack API rejected request: $clean")
+}
+
+priv fn required(v: std.json.Value, key: str, what: str) -> str fails { cn.server.bridge.ApiError } {
+    let found = cn.server.direct.json_text(v, key).trim()
+    if found == "" { fail cn.server.bridge.transient(what) }
+    found
+}
+
+pub fn auth_test(token: str) -> cn.server.bridge.Identity needs { http.Client } fails { cn.server.bridge.ApiError } {
+    let raw = call(token, "auth.test", .None)?
+    let team = required(raw, "team_id", "Slack auth.test omitted team_id")?
+    let user = required(raw, "user_id", "Slack auth.test omitted user_id")?
+    let name = cn.server.bridge.label(cn.server.direct.json_text(raw, "team"), cn.server.bridge.MAX_LABEL_CHARS)
+    cn.server.bridge.Identity {
+        bot_id: cn.server.direct.json_text(raw, "bot_id").trim(), bot_name: "", bot_user: user, team,
+        team_name: name ?? "",
+    }
+}
+
+/// The URL of one Socket Mode connection.
+pub fn open_connection(token: str) -> str needs { http.Client } fails { cn.server.bridge.ApiError } {
+    let raw = call(token, "apps.connections.open", .None)?
+    let url = required(raw, "url", "Slack apps.connections.open omitted url")?
+    if !url.starts_with("wss://") { fail cn.server.bridge.transient("Slack Socket Mode URL must use wss://") }
+    url
+}
+
+priv fn plain_text(text: str) -> std.json.Value {
+    let o = std.json.object()
+    o.push("type", cn.server.direct.js("plain_text"))
+    o.push("text", cn.server.direct.js(text))
+    o.push("emoji", .Bool { value: true })
+    o.finish()
+}
+
+priv fn section(text: str) -> std.json.Value {
+    let o = std.json.object()
+    o.push("type", cn.server.direct.js("section"))
+    o.push("text", plain_text(text))
+    o.finish()
+}
+
+/// The text in sections, then the buttons.
+pub fn blocks(text: str, buttons: Vec<cn.server.bridge.Button>) -> std.json.Value {
+    let out: Vec<std.json.Value> = []
+    let chunk = std.bytes.Bytes.new()
+    let held: u64 = 0
+    for c in text.chars() {
+        chunk.push_scalar(c)
+        held += 1
+        if held == SECTION_CHARS {
+            out.push(section(std.mem.replace(mut chunk, std.bytes.Bytes.new()).into_str_lossy()))
+            held = 0
+        }
+    }
+    if held > 0 { out.push(section(chunk.into_str_lossy())) }
+    let elements: Vec<std.json.Value> = []
+    for b in buttons {
+        if elements.len() == MAX_BUTTONS { break }
+        let button = std.json.object()
+        button.push("type", cn.server.direct.js("button"))
+        button.push("action_id", cn.server.direct.js("$ACTION_PREFIX${b.data}"))
+        button.push("value", cn.server.direct.js(b.data))
+        button.push("text", plain_text(cn.server.bridge.truncate_chars(b.label, BUTTON_CHARS)))
+        elements.push(button.finish())
+    }
+    if elements.len() > 0 {
+        let actions = std.json.object()
+        actions.push("type", cn.server.direct.js("actions"))
+        actions.push("elements", cn.server.direct.json_list(elements))
+        out.push(actions.finish())
+    }
+    cn.server.direct.json_list(out)
+}
+
+priv fn update_message(token: str, place: str, message: str, text: str, buttons: Vec<cn.server.bridge.Button>)
+    needs { http.Client }
+    fails { cn.server.bridge.ApiError }
+{
+    let body = std.json.object()
+    body.push("channel", cn.server.direct.js(place))
+    body.push("ts", cn.server.direct.js(message))
+    body.push("text", cn.server.direct.js(text))
+    let none: Vec<std.json.Value> = []
+    body.push("blocks", if buttons.len() == 0 { cn.server.direct.json_list(none) } else { blocks(text, buttons) })
+    let _ = call(token, "chat.update", .Some(body.finish()))?
+}
+
+pub layer Slack.Messages: cn.server.bridge.Messenger needs { http.Client } {
+    fn post(token: str, place: str, sub: str, reply_to: str, text: str, buttons: Vec<cn.server.bridge.Button>) -> str
+        fails { cn.server.bridge.ApiError }
+    {
+        let body = std.json.object()
+        body.push("channel", cn.server.direct.js(place))
+        body.push("text", cn.server.direct.js(text))
+        body.push("unfurl_links", .Bool { value: false })
+        body.push("unfurl_media", .Bool { value: false })
+        if sub != "" { body.push("thread_ts", cn.server.direct.js(sub)) }
+        if buttons.len() > 0 { body.push("blocks", blocks(text, buttons)) }
+        let raw = call(token, "chat.postMessage", .Some(body.finish()))?
+        required(raw, "ts", "Slack chat.postMessage omitted ts")?
+    }
+
+    fn edit(token: str, place: str, message: str, text: str, buttons: Vec<cn.server.bridge.Button>)
+        fails { cn.server.bridge.ApiError }
+    {
+        update_message(token, place, message, text, buttons)?
+    }
+
+    fn clear_buttons(token: str, place: str, message: str, text: str) fails { cn.server.bridge.ApiError } {
+        update_message(token, place, message, text, Vec.new())?
+    }
+}

@@ -1,0 +1,68 @@
+/// What Slack's configuration and bindings need from Slack.
+namespace cn.server.slack
+
+priv fn token_field(body: std.json.Value, key: str, app: bool) -> Option<str> fails { cn.server.bridge.Refused } {
+    let .Some(raw) = cn.server.bridge.text_field(.Slack, body, key)? else { return .None }
+    let token = cn.server.bridge.check_token(.Slack, app, raw) catch {
+        cn.server.bridge.BadToken { message } => fail cn.server.bridge.bad(message)
+    }
+    .Some(token)
+}
+
+pub layer Slack.Setup: cn.server.bridge.Setup needs { http.Client, cn.server.bridge.Messenger, cn.server.bridge.Vault, std.sys.Fs, std.sys.Clock } {
+    fn config(st: std.sync.Mutex<cn.server.bridge.Store>, body: std.json.Value) -> cn.server.bridge.Update
+        fails { cn.server.bridge.ApiError, cn.server.bridge.Refused, cn.server.bridge.StoreError }
+    {
+        let u = cn.server.bridge.common_update(.Slack, body)?
+        let bot = token_field(body, "botToken", false)?
+        let app = token_field(body, "appToken", true)?
+        let has_bot = bot is .Some(_)
+        let has_app = app is .Some(_)
+        let enable = u.enabled ?? false
+        st.with(|mut s| cn.server.bridge.preflight(mut s, has_bot, has_app, enable)?)
+        if bot is .Some(token) {
+            u.identity = .Some(auth_test(token)?)
+            u.token = .Some(token.clone())
+        }
+        if app is .Some(token) {
+            let _ = open_connection(token)?
+            u.app = .Some(token.clone())
+        }
+        u
+    }
+
+    fn binding(st: std.sync.Mutex<cn.server.bridge.Store>, thread: cn.server.direct.DirectThread, body: std.json.Value)
+        -> (cn.server.bridge.Binding, Option<u64>)
+        fails { cn.server.bridge.ApiError, cn.server.bridge.Refused, cn.server.bridge.StoreError }
+    {
+        let .Some(channel) = cn.server.bridge.place_field(.Slack, body, "channelId")? else {
+            fail cn.server.bridge.bad("Invalid Slack request payload")
+        }
+        let given = cn.server.bridge.text_field(.Slack, body, "threadTs")?
+        let create = cn.server.bridge.flag_field(.Slack, body, "createThread")? ?? false
+        let asked = cn.server.bridge.text_field(.Slack, body, "threadLabel")? ?? ""
+        if create && given is .Some(_) { fail cn.server.bridge.bad("Specify either createThread or threadTs, not both") }
+        let sub = ""
+        if given is .Some(raw) {
+            let .Some(ts) = thread_ts(raw) else { fail cn.server.bridge.bad("Slack threadTs is invalid") }
+            sub = ts.clone()
+        }
+        let chars = cn.server.bridge.MAX_LABEL_CHARS
+        let label = cn.server.bridge.label(asked, chars) ?? ""
+        let expected: Option<u64> = .None
+        if create {
+            let name = cn.server.bridge.label(asked, chars) ?? cn.server.bridge.label(thread.label ?? "", chars)
+                ?? cn.server.bridge.label(thread.title, chars) ?? "CodeNomad"
+            let context = st.with(|mut s| cn.server.bridge.creation(mut s, channel)?)
+            let posted = cn.server.bridge.Messenger.post(context.token, channel, "", "", "CodeNomad \u{b7} $name", Vec.new())?
+            let .Some(ts) = thread_ts(posted) else {
+                fail cn.server.bridge.transient("Slack threadTs is invalid")
+            }
+            sub = ts.clone()
+            label = name
+            expected = .Some(context.epoch)
+        }
+        let at = cn.server.direct.now_ms()
+        (cn.server.bridge.Binding { thread: thread.id.clone(), place: channel, sub, label, at }, expected)
+    }
+}
