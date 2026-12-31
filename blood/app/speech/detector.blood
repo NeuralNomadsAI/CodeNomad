@@ -1,0 +1,68 @@
+/// Cuts a microphone stream into utterances. Time is counted in the bytes heard: 16 kHz mono PCM16.
+namespace cn.app.speech
+
+/// Bytes in a millisecond.
+const MS: u64 = 32
+const PRE_ROLL: u64 = 600 * MS
+const ONSET: u64 = 200 * MS
+const QUIET: u64 = 1_400 * MS
+/// A longer utterance is handed over in parts.
+const MAX_UTTERANCE: u64 = 45_000 * MS
+// Levels are four times the true RMS of full scale.
+const LEAST_SPEECH: f32 = 0.04
+const LEAST_FLOOR: f32 = 0.01
+
+pub enum Heard {
+    Nothing
+    Started
+    /// An utterance, or a finished part of a long one.
+    Speech(Vec<u8>)
+}
+
+pub struct Detector {
+    /// Level of the background noise.
+    floor: f32 = 0.0
+    /// The pre-roll, then the utterance.
+    audio: Vec<u8> = []
+    voiced: u64 = 0
+    quiet: u64 = 0
+    speaking: bool = false
+}
+
+pub fn level(pcm: [u8]) -> f32 {
+    let count = pcm.len / 2
+    if count == 0 { return 0.0 }
+    let sum: f32 = 0.0
+    for i in 0..count {
+        let s = sample(pcm, 2 * i).to_f32() / 32_768.0
+        sum += s * s
+    }
+    4.0 * std.f32.sqrt(sum / count.to_f32())
+}
+
+pub fn Detector.hear(mut d: Detector, pcm: [u8], level: f32) -> Heard {
+    // Falls at once to a quieter level and rises 2 % per 100 ms, absorbing a steady noise.
+    let rise = 1.0 + 0.02 * (pcm.len.to_f32() / (100 * MS).to_f32())
+    d.floor = std.num.max(std.num.min(d.floor * rise, level), LEAST_FLOOR)
+    let ease: f32 = if d.speaking { 0.6 } else { 1.0 }
+    let voiced = level > std.num.max(LEAST_SPEECH, 3.0 * d.floor) * ease
+    d.audio.append_move(pcm.to_vec())
+    if !d.speaking {
+        // A short dip between syllables only delays the start.
+        d.voiced = if voiced { d.voiced + pcm.len } else { d.voiced - std.num.min(d.voiced, pcm.len) }
+        let keep = PRE_ROLL + d.voiced
+        if d.audio.len() > keep { d.audio = d.audio.view_of()[d.audio.len() - keep..].to_vec() }
+        if d.voiced < ONSET { return .Nothing }
+        d.speaking = true
+        d.quiet = 0
+        return .Started
+    }
+    d.quiet = if voiced { 0 } else { d.quiet + pcm.len }
+    if d.quiet >= QUIET {
+        d.speaking = false
+        d.voiced = 0
+    } else if d.audio.len() < MAX_UTTERANCE {
+        return .Nothing
+    }
+    .Speech(std.mem.replace(mut d.audio, []))
+}

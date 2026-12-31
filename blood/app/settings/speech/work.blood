@@ -1,12 +1,7 @@
 /// The page's requests, files and sound, away from the window's thread.
 namespace cn.app.settings.speech
 
-pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api, std.sys.Fs, std.sys.Env, std.sys.Random, std.sys.Clock } {
-    // The platform's sound, once it lands, replaces this layer.
-    provide { Audio.Absent } { run(move job, b, tell) }
-}
-
-priv fn run(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api, Audio, std.sys.Fs, std.sys.Env, std.sys.Random, std.sys.Clock } {
+pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api, Audio, std.sys.Fs, std.sys.Env, std.sys.Random, std.sys.Clock } {
     match move job {
         .ReadDevice => {
             let devices = Audio.devices()

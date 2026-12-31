@@ -1,4 +1,3 @@
-- No sound: the page needs the `Audio` service of `settings/speech/audio.blood` (devices, record/take/finish, play/halt, speak). `work.blood` provides `Audio.Absent`, so tests, device voices, Hex and system dictation show as unavailable.
 - Hex preparation (download size, progress, cancel, resume) is not ported; only an already verified install (`Devices.hex_ready`) can be chosen.
 - No "+" to Settings > Providers on the cards: a page cannot select another section.
 - One server only: Rust keeps playback mode, format and the microphone switch on this computer's server and voices on the selected one.

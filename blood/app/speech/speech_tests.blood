@@ -1,0 +1,71 @@
+namespace cn.app.speech
+
+/// `ms` of a square wave at `amplitude`, 16 kHz mono.
+priv fn tone(ms: u64, amplitude: u64) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for i in 0..ms * 16 {
+        let v = if (i / 8) % 2 == 0 { amplitude } else { 65_536 - amplitude }
+        out.push((v % 256).to_u8())
+        out.push(((v / 256) % 256).to_u8())
+    }
+    out
+}
+
+/// Feeds `ms` at `amplitude` in 20 ms parts: how often speech started, and the utterances' lengths.
+priv fn feed(mut d: Detector, ms: u64, amplitude: u64) -> (u64, Vec<u64>) {
+    let starts: u64 = 0
+    let speech: Vec<u64> = []
+    let part = tone(20, amplitude)
+    for _ in 0..ms / 20 {
+        match move d.hear(part.view_of(), level(part.view_of())) {
+            .Started => starts += 1
+            .Speech(audio) => speech.push(audio.len() / 32)
+            .Nothing => ()
+        }
+    }
+    (starts, speech)
+}
+
+test "a short word is kept, a cough ignored, and a pause inside a sentence does not end it" {
+    let d = Detector {}
+    let _ = feed(mut d, 1_000, 0)
+    assert feed(mut d, 140, 4_096).0 == 0
+    assert feed(mut d, 2_000, 0).1.is_empty()
+    assert feed(mut d, 240, 2_400).0 == 1
+    let heard = feed(mut d, 1_500, 0).1
+    // Pre-roll, word and the closing quiet.
+    assert heard.len() == 1 && heard[0] == 600 + 240 + 1_400
+    assert feed(mut d, 500, 2_400).0 == 1
+    assert feed(mut d, 1_200, 0).1.is_empty() && feed(mut d, 500, 2_400).0 == 0
+    assert feed(mut d, 1_400, 0).1.len() == 1
+}
+
+test "a steady noise is absorbed" {
+    let d = Detector {}
+    let (starts, speech) = feed(mut d, 30_000, 800)
+    assert starts == 1 && speech.len() == 1 && !d.speaking
+}
+
+test "a recording is wrapped as a WAV and read back, at half the rate when asked" {
+    let pcm = tone(10, 1_000)
+    let file = wav(pcm.view_of(), 16_000)
+    assert file.len() == 44 + pcm.len()
+    assert parse_wav(file.view_of()) is .Some(p) && p.rate == 16_000 && p.channels == 1 && p.bytes.view_of() == pcm.view_of()
+    let half = halve(pcm.view_of())
+    assert half.len() == pcm.len() / 2 && sample(half.view_of(), 0) == 1_000 && sample(half.view_of(), 8) == -1_000
+    file[22] = 9
+    assert parse_wav(file.view_of()) is .None
+    assert parse_wav(pcm.view_of()) is .None
+}
+
+test "a recording stopped before it starts never opens the microphone" {
+    let switch = Switch.shared()
+    provide { std.sys.Host, cn.host.audio.AudioSys, std.tasks.PoolTasks } {
+        provide { cn.app.settings.speech.Audio.Host(switch.share()) } {
+            cn.app.settings.speech.Audio.finish(7, false)
+            let taken = try { cn.app.settings.speech.Audio.take(7)? }
+            assert taken is .Ok(clip) && clip is .None
+        }
+    }
+    drop_switch(move switch)
+}

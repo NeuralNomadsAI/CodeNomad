@@ -223,7 +223,7 @@ pub fn popup(s: State, cx: cn.app.Cx, name: str, mut v: ui.View<Msg>) {
     popup_page(s, cx, name, mut v)
 }
 
-pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Random } {
+pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api, cn.app.settings.speech.Audio, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Random } {
     match move job {
         .Page { job } => work_page(move job, b, { move m => tell(.Page { msg: m }) })
         .Store { job } => cn.app.settings.preferences.work(move job, b, { move m => tell(.Store { msg: m }) })

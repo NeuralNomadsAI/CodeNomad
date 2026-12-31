@@ -14,10 +14,12 @@ pub struct Bus {
     back: std.sync.Channel<Msg>
     /// The window to wake, or 0 before it opens.
     host: std.sync.Atomic<u64>
+    /// What one worker tells another to stop recording or playing.
+    sound: std.sync.Shared<cn.app.speech.Switch>
 }
 
 pub fn Bus.new() -> Bus {
-    Bus { jobs: std.sync.Channel.unbounded<Work>(), back: std.sync.Channel.unbounded<Msg>(), host: std.sync.Atomic.new<u64>(0) }
+    Bus { jobs: std.sync.Channel.unbounded<Work>(), back: std.sync.Channel.unbounded<Msg>(), host: std.sync.Atomic.new<u64>(0), sound: cn.app.speech.Switch.shared() }
 }
 
 /// Lets the workers finish their job and stop.
@@ -27,12 +29,17 @@ pub fn Bus.close(b: Bus) {
 }
 
 pub fn Bus.release(move b: Bus) {
-    let Bus { jobs, back, .. } = move b
+    let Bus { jobs, back, sound, .. } = move b
+    cn.app.speech.drop_switch(move sound)
     std.sync.Channel.release(move jobs)
     std.sync.Channel.release(move back)
 }
 
-pub fn Bus.serve(b: Bus) needs { Bell, cn.client.Api, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Random, std.tasks.Tasks } {
+pub fn Bus.serve(b: Bus) needs { Bell, cn.client.Api, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Random, cn.host.audio.AudioSys, std.sys.Process, std.tasks.Tasks } {
+    provide { cn.app.settings.speech.Audio.Host(b.sound.share()), cn.app.speech.Mic.Host(b.sound.share()) } { b.take_jobs() }
+}
+
+priv fn Bus.take_jobs(b: Bus) needs { Bell, cn.client.Api, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Random, cn.app.settings.speech.Audio, cn.app.speech.Mic, std.tasks.Tasks } {
     while true {
         let w = b.jobs.recv() catch { std.sync.ChannelClosed {} => return }
         run(move w) { move m =>

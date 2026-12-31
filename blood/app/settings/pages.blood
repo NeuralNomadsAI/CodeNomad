@@ -135,7 +135,7 @@ pub fn popup_page(s: State, cx: cn.app.Cx, name: str, mut v: ui.View<Msg>) {
     }
 }
 
-pub fn work_page(move job: PageJob, b: cn.client.Backend, tell: |move PageMsg| -> ()) needs { cn.client.Api, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Random } {
+pub fn work_page(move job: PageJob, b: cn.client.Backend, tell: |move PageMsg| -> ()) needs { cn.client.Api, cn.app.settings.speech.Audio, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Random } {
     match move job {
         .General { job } => cn.app.settings.general.work(move job, b, { move m => tell(.General { msg: m }) })
         .Bridges { job } => cn.app.settings.bridges.work(move job, b, { move m => tell(.Bridges { msg: m }) })

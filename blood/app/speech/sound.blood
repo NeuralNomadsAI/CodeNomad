@@ -1,0 +1,96 @@
+/// This computer's microphone and speaker, over `cn.host.audio`.
+namespace cn.app.speech
+
+/// What one worker tells another: which recording, stream or playback to end. Ids differ between
+/// areas, and the workers that record or play watch these.
+pub struct Switch {
+    /// The recording or stream to drop.
+    ended: std.sync.Atomic<u64>
+    /// The recording to end, keeping its audio.
+    kept: std.sync.Atomic<u64>
+    /// The playback to cut.
+    cut: std.sync.Atomic<u64>
+    /// The playbacks running: the microphone is deaf while there are any, for lack of echo
+    /// cancellation.
+    playing: std.sync.Atomic<u64>
+}
+
+// The layers hold a shared handle: Blood type-checks a layer with borrowed state but cannot lower it.
+pub fn Switch.shared() -> std.sync.Shared<Switch> {
+    std.sync.Shared.new(Switch { ended: std.sync.Atomic.new<u64>(0), kept: std.sync.Atomic.new<u64>(0), cut: std.sync.Atomic.new<u64>(0), playing: std.sync.Atomic.new<u64>(0) })
+}
+
+pub fn drop_switch(move s: std.sync.Shared<Switch>) { std.sync.Shared.release(move s) }
+
+/// A microphone as a stream.
+pub service Mic {
+    /// Hands 16 kHz mono PCM16 to `on_chunk`, about 100 ms at a time, until it answers false or
+    /// `close(id)`. False when the device failed.
+    fn listen(id: u64, on_chunk: |view [u8]| -> bool) -> bool;
+    fn close(id: u64);
+}
+
+pub layer Mic.Host(move switch: std.sync.Shared<Switch>): Mic needs { cn.host.audio.AudioSys, std.sys.Process } {
+    defer drop_switch(move switch)
+    fn listen(id: u64, on_chunk: |view [u8]| -> bool) -> bool {
+        try {
+            cn.host.audio.stream_input(RATE.to_u32(), { chunk =>
+                let (ended, deaf) = switch.with { s => (s.ended.load(.Acquire) == id, s.playing.load(.Acquire) > 0) }
+                !ended && (deaf || on_chunk(chunk))
+            })?
+            true
+        } catch { _ => false }
+    }
+    fn close(id: u64) { switch.with { s => s.ended.store(id, .Release) } }
+}
+
+/// The sound the Voice page and spoken replies need.
+pub layer cn.app.settings.speech.Audio.Host(move switch: std.sync.Shared<Switch>): cn.app.settings.speech.Audio
+    needs { cn.host.audio.AudioSys, std.sys.Process, std.sys.Clock, std.sys.Fs, std.sys.Env, std.tasks.Tasks } {
+    // A recording is asked for, then taken, by the same worker.
+    let rate: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+    let max: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+    defer drop_switch(move switch)
+
+    fn devices() -> cn.app.settings.speech.Devices {
+        cn.app.settings.speech.Devices { microphone: cn.host.audio.input_available(), playback: cn.host.audio.output_available() }
+    }
+    fn record(id: u64, rate_wanted: u64, max_wanted: u64) fails { cn.app.settings.speech.CaptureError } {
+        if !cn.host.audio.input_available() { fail .Failed }
+        rate.store(rate_wanted, .Release)
+        max.store(max_wanted, .Release)
+    }
+    fn take(id: u64) -> Option<cn.app.settings.speech.Clip> fails { cn.app.settings.speech.CaptureError } {
+        let taken = try {
+            cn.host.audio.record(rate.load(.Acquire).to_u32(), max.load(.Acquire), { _ =>
+                switch.with { s =>
+                    if s.ended.load(.Acquire) == id { .Cancel } else if s.kept.load(.Acquire) == id { .Finish } else { .Record }
+                }
+            }, { _ => })?
+        }
+        match move taken {
+            .Ok(r) => .Some(cn.app.settings.speech.Clip { mime: "audio/wav", bytes: wav(r.pcm.view_of(), r.rate.to_u64()) })
+            .Err(.Cancelled) => .None
+            .Err(.Empty) => fail .Empty
+            .Err(.Failed) => fail .Failed
+        }
+    }
+    fn finish(id: u64, keep: bool) {
+        switch.with { s => if keep { s.kept.store(id, .Release) } else { s.ended.store(id, .Release) } }
+    }
+    fn play(id: u64, clip: cn.app.settings.speech.Clip) fails { cn.app.settings.speech.PlayFailed } {
+        let _ = switch.with { s => s.playing.fetch_add(1, .AcqRel) }
+        let played = if clip.mime.starts_with("audio/mpeg") {
+            cn.host.audio.play_mp3(clip.bytes.view_of(), { => switch.with { s => s.cut.load(.Acquire) == id } })
+        } else if parse_wav(clip.bytes.view_of()) is .Some(p) {
+            cn.host.audio.play(p.rate.to_u32(), p.channels.to_u32(), p.bytes.view_of(), { => switch.with { s => s.cut.load(.Acquire) == id } })
+        } else {
+            false
+        }
+        let _ = switch.with { s => s.playing.fetch_sub(1, .AcqRel) }
+        if !played { fail cn.app.settings.speech.PlayFailed {} }
+    }
+    fn halt(id: u64) { switch.with { s => s.cut.store(id, .Release) } }
+    // The device's own voices are not ported.
+    fn speak(text: str, language: str) -> Option<cn.app.settings.speech.Clip> { .None }
+}

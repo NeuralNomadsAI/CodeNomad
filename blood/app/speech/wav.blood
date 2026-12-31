@@ -1,0 +1,80 @@
+/// 16-bit PCM RIFF/WAVE, as recorded and as the server speaks it.
+namespace cn.app.speech
+
+/// The microphone's rate for speech.
+pub const RATE: u64 = 16_000
+
+pub struct Pcm { pub rate: u64, pub channels: u64, pub bytes: Vec<u8> }
+
+priv fn push_le(mut out: Vec<u8>, value: u64, width: u64) {
+    for i in 0..width { out.push(((value >> (8 * i)) & 255).to_u8()) }
+}
+
+priv fn le(bytes: [u8], at: u64, width: u64) -> u64 {
+    let out: u64 = 0
+    for i in 0..width { out |= bytes[at + i].to_u64() << (8 * i) }
+    out
+}
+
+/// Mono samples in a 44-byte header.
+pub fn wav(pcm: [u8], rate: u64) -> Vec<u8> {
+    let len = pcm.len / 2 * 2
+    let out: Vec<u8> = []
+    out.append_move(std.bytes.of_str("RIFF"))
+    push_le(mut out, 36 + len, 4)
+    out.append_move(std.bytes.of_str("WAVEfmt "))
+    let fields: [(u64, u64); 7] = [(16, 4), (1, 2), (1, 2), (rate, 4), (rate * 2, 4), (2, 2), (16, 2)]
+    for (value, width) in fields { push_le(mut out, value, width) }
+    out.append_move(std.bytes.of_str("data"))
+    push_le(mut out, len, 4)
+    out.append_move(pcm[0..len].to_vec())
+    out
+}
+
+/// Any rate, 1 to 8 channels, chunks in any order.
+pub fn parse_wav(bytes: [u8]) -> Option<Pcm> {
+    if bytes.len < 12 || !tag(bytes, 0, "RIFF") || !tag(bytes, 8, "WAVE") { return .None }
+    let at: u64 = 12
+    let rate: u64 = 0
+    let channels: u64 = 0
+    let data: Vec<u8> = []
+    while bytes.len >= at + 8 {
+        let size = le(bytes, at + 4, 4)
+        let start = at + 8
+        // A streamed WAV declares more than it holds.
+        let end = std.num.min(start + size, bytes.len)
+        if tag(bytes, at, "fmt ") && end - start >= 16 {
+            let format = le(bytes, start, 2)
+            channels = le(bytes, start + 2, 2)
+            rate = le(bytes, start + 4, 4)
+            if format != 1 || channels == 0 || channels > 8 || rate == 0 || le(bytes, start + 14, 2) != 16 { return .None }
+        } else if tag(bytes, at, "data") {
+            data = bytes[start..end].to_vec()
+        }
+        at = start + size + size % 2
+    }
+    if channels == 0 || data.len() < channels * 2 { return .None }
+    .Some(Pcm { rate, channels, bytes: data })
+}
+
+priv fn tag(bytes: [u8], at: u64, name: str) -> bool {
+    for i in 0..4u64 { if bytes[at + i] != name.byte(i) { return false } }
+    true
+}
+
+/// Half the samples of mono PCM: every pair becomes its mean.
+pub fn halve(pcm: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for i in 0..pcm.len / 4 {
+        let a = sample(pcm, 4 * i)
+        let b = sample(pcm, 4 * i + 2)
+        push_le(mut out, ((a + b) / 2 + 65_536).to_u64() % 65_536, 2)
+    }
+    out
+}
+
+/// One signed sample at byte `at`.
+pub fn sample(pcm: [u8], at: u64) -> i64 {
+    let v = le(pcm, at, 2).to_i64()
+    if v >= 32_768 { v - 65_536 } else { v }
+}
