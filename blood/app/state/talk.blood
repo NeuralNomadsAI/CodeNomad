@@ -1,0 +1,421 @@
+/// The open conversation: its rows, kept current by the events and settled by reads.
+namespace cn.app.state
+
+@derive(Eq)
+pub enum Phase {
+    /// No conversation is open.
+    Closed
+    /// Nothing to show yet.
+    Loading
+    /// `rows` come from an earlier visit, or are only the last ones: the rest is being read.
+    Stale
+    Ready
+    Failed { why: str }
+    /// OpenCode's history can't be read here, for the reason behind this message key. What is said
+    /// from now on still shows.
+    Unreadable { key: str }
+}
+
+/// An end of a tool call or of a text which the events left out: only a read says it.
+@derive(Eq)
+struct Owed { row: str, call: str, ordinal: u64 = 0, tries: u64 = 0 }
+struct Report { row: str, tries: u64 = 0, before: u64 }
+struct Frozen { row: str, call: str, at: u64 }
+
+pub struct Talk {
+    pub session: str = ""
+    pub phase: Phase = .Closed
+    pub rows: Vec<cn.client.Message> = []
+    /// For each row, the value of `rev` when it last changed: compare to redraw only what did.
+    pub revs: Vec<u64> = []
+    pub rev: u64 = 0
+    /// Changes when rows are added, removed or replaced, not when one grows.
+    pub shape: u64 = 0
+    /// Earlier rows exist: ask for them with `.Older`.
+    pub older: Option<std.json.Value> = .None
+    /// Set while `rows` are an earlier part of the conversation: later ones exist, and what is said
+    /// now isn't shown.
+    pub newer: Option<std.json.Value> = .None
+    pub reading_older: bool = false
+    /// A turn is in progress.
+    pub running: bool = false
+    pub usage: Option<cn.client.content.Usage> = .None
+    /// The first message a staged undo hides. `Talk.shown` counts what stays.
+    pub undo: Option<str> = .None
+    pub queue: Vec<cn.client.inbox.QueuedPrompt> = []
+    /// The server has a queue, and it was read.
+    pub queue_known: bool = false
+    /// Where it was being read, if not at the end: the transcript opens there and says where it goes.
+    pub place: Option<Place> = .None
+
+    known: Set<str> = Set.new<str>()
+    totals: cn.client.history.RowTotals = cn.client.history.RowTotals {}
+    overlap: Vec<Overlap> = []
+    /// The event count at the last event of this conversation, and at the last one about its turn.
+    heard: u64 = 0
+    ran: u64 = 0
+    /// Counts what rewrites the history: rows read before are worthless.
+    history: u64 = 0
+    /// Rows on screen don't count any more: the next read replaces them as it is.
+    rewritten: bool = false
+    read: u64 = 0
+    reading: bool = false
+    dirty: bool = false
+    /// Read again once the words stop: the last read was taken while they came.
+    calm: bool = false
+    cooling: bool = false
+    repair: bool = false
+    failures: u64 = 0
+    appended: Vec<str> = []
+    /// Rows from the disk, which hold only the words.
+    prose: Vec<str> = []
+    /// Orders the kept conversations of all tabs.
+    stamp: u64 = 0
+    owed: Vec<Owed> = []
+    reports: Vec<Report> = []
+    frozen: Vec<Frozen> = []
+    /// Reads left to see the turn end.
+    settling: u64 = 0
+    ended: Option<u64> = .None
+    queue_read: u64 = 0
+    queue_due: bool = false
+    queue_failures: u64 = 0
+}
+
+const SETTLE_TRIES: u64 = 7
+const MAX_OWED: u64 = 64
+const FAST_TAIL: u64 = 12
+
+fn settle_ms(tries: u64) -> i64 {
+    match tries { 0 | 1 => 100, 2 => 200, 3 => 400, 4 => 800, 5 => 1600, _ => 2500 }
+}
+
+/// How many of `rows` show, a staged undo hiding the last ones.
+pub fn Talk.shown(t: Talk) -> u64 {
+    let .Some(first) = t.undo else { return t.rows.len() }
+    for i in 0..t.rows.len() { if t.rows[i].id == first { return i } }
+    for i in 0..t.rows.len() { if t.rows[i].id >= first { return i } }
+    t.rows.len()
+}
+
+/// From the end: the rows which change are the last ones.
+fn row_at(rows: Vec<cn.client.Message>, id: str) -> Option<u64> {
+    let i = rows.len()
+    while i > 0 {
+        i -= 1
+        if rows[i].id == id { return .Some(i) }
+    }
+    .None
+}
+
+fn Talk.at(t: Talk, id: str) -> Option<u64> { if t.known.contains_str(id) { row_at(t.rows, id) } else { .None } }
+
+fn Talk.touch(mut t: Talk, i: u64) {
+    t.rev += 1
+    t.revs[i] = t.rev
+}
+
+/// Adds a row said live, `false` when it is already there.
+fn Talk.append(mut t: Talk, move row: cn.client.Message) -> bool {
+    if t.known.contains_str(row.id) { return false }
+    if t.rows.len() >= cn.client.history.MAX_ROWS { t.drop_first(t.rows.len() - cn.client.history.MAX_ROWS + 1) }
+    t.totals.add(cn.client.history.RowTotals.of_row(row))
+    t.known.insert(row.id.clone())
+    t.appended.push(row.id.clone())
+    t.rows.push(row)
+    t.rev += 1
+    t.revs.push(t.rev)
+    t.shape += 1
+    true
+}
+
+/// The oldest rows leave: they can be read back.
+fn Talk.drop_first(mut t: Talk, n: u64) {
+    for i in 0..n { let _ = t.known.remove(t.rows[i].id) }
+    t.rows.drop_front(n)
+    t.revs.drop_front(n)
+    if !t.rows.is_empty() { t.older = .Some(cursor("before", t.rows[0].id)) }
+    t.totals = cn.client.history.RowTotals.of_rows(t.rows)
+    t.shape += 1
+}
+
+fn cursor(kind: str, id: str) -> std.json.Value {
+    cn.client.value.with(cn.client.value.with(cn.client.value.object(), "kind", cn.client.value.string(kind)), "messageID", cn.client.value.string(id))
+}
+
+fn is_open(tool: cn.client.content.Tool) -> bool { tool.is_active() }
+
+fn Talk.owe(mut t: Talk, row: str, call: str, ordinal: u64) {
+    if t.owed.len() < MAX_OWED && !t.owed.any({ o => o.row == row && o.call == call && o.ordinal == ordinal }) {
+        t.owed.push(Owed { row: row.clone(), call: call.clone(), ordinal })
+    }
+}
+
+/// Reads the conversation in `ms`, or sooner if that was asked before.
+fn Talk.soon(mut t: Talk, ms: i64, mut fx: cn.app.Fx<Msg, Job>) {
+    t.dirty = true
+    t.calm = false
+    fx.after(ms, .Due { session: t.session.clone() })
+}
+
+/// An event didn't fit the rows. Repairs are spaced out: a burst of such events needs one.
+fn Talk.mend(mut t: Talk, mut fx: cn.app.Fx<Msg, Job>) {
+    if t.cooling { t.repair = true; return }
+    t.cooling = true
+    t.soon(100, mut fx)
+    fx.after(750, .Cooled { session: t.session.clone() })
+}
+
+fn Talk.queue_soon(mut t: Talk, mut fx: cn.app.Fx<Msg, Job>) {
+    if t.queue_due { return }
+    t.queue_due = true
+    fx.after(100, .QueueDue { session: t.session.clone() })
+}
+
+/// An event of this conversation. `now` is its number.
+fn Talk.hear(mut t: Talk, kind: str, e: std.json.Value, now: u64, mut fx: cn.app.Fx<Msg, Job>) {
+    t.heard = now
+    let created = ms_at(e, "created")
+    let done = kind == "session.execution.succeeded" || kind == "session.execution.failed" || kind == "session.execution.interrupted"
+    if kind == "session.step.started" || kind == "session.execution.started" { t.running = true; t.ran = now; t.settling = 0 }
+    if done {
+        t.running = false
+        t.ran = now
+        t.settling = SETTLE_TRIES
+        t.ended = created
+        t.rev += 1
+    }
+    if kind.starts_with("session.inbox.") { t.hear_queue(kind, e, mut fx); return }
+    match kind {
+        "session.usage.updated" => {
+            if e.get_view("data") is .Some(d) && cn.client.content.Usage.decode(d) is .Some(u) { t.usage = .Some(u); t.rev += 1 }
+            return
+        }
+        "session.revert.staged" | "session.revert.cleared" | "session.revert.committed" | "rpc.codenomad.session-pruning.pruned" => {
+            t.rewrite()
+            t.soon(0, mut fx)
+            return
+        }
+        _ => ()
+    }
+    // An earlier part of the conversation is on screen: the end is read when it comes back.
+    if t.newer is .Some(_) { return }
+    match kind {
+        "session.synthetic" => t.hear_report(e, created, mut fx)
+        "session.step.started" => t.hear_step(e, mut fx)
+        "session.step.ended" => {
+            if t.at(cn.client.str_at(e, "data.assistantMessageID") ?? "") is .Some(i) && !t.rows[i].completed
+                && e.get_view("data") is .Some(d) && cn.client.content.Usage.decode(d) is .Some(u) {
+                t.rows[i].usage = .Some(u)
+                t.touch(i)
+            }
+        }
+        "session.shell.started" | "session.shell.ended" | "session.step.failed" | "session.compaction.started"
+        | "session.compaction.ended" | "session.compaction.failed" | "session.execution.succeeded"
+        | "session.execution.failed" | "session.execution.interrupted" => t.soon(100, mut fx)
+        _ => {
+            if kind.starts_with("session.text.") { t.hear_text(kind[13..], e, mut fx) }
+            else if kind.starts_with("session.reasoning.") { t.hear_reasoning(kind[18..], e, created, mut fx) }
+            else if kind.starts_with("session.tool.") && kind != "session.tool.durable" { t.hear_tool(kind, e, created, mut fx) }
+        }
+    }
+}
+
+/// What was read before is wrong. The rows stay on screen until the next read replaces them.
+fn Talk.rewrite(mut t: Talk) {
+    t.history += 1
+    t.rewritten = true
+    t.overlap.clear()
+    t.owed.clear()
+    t.reports.clear()
+    t.frozen.clear()
+    t.appended.clear()
+}
+
+fn Talk.hear_step(mut t: Talk, e: std.json.Value, mut fx: cn.app.Fx<Msg, Job>) {
+    let .Some(id) = id_in(e, "data.assistantMessageID") else { return }
+    // A step begins only once the tools of the previous ones ended.
+    let from = t.turn_start()
+    let owes = false
+    for i in from..t.rows.len() {
+        if t.rows[i].id == id { continue }
+        for call in open_calls(t.rows[i]) { let row = t.rows[i].id.clone(); t.owe(row, call, 0); owes = true }
+    }
+    if owes { t.soon(100, mut fx) }
+    if t.at(id) is .Some(i) {
+        if !is_blank(t.rows[i]) { t.mend(mut fx) }
+        return
+    }
+    let _ = t.append(cn.client.Message { id, role: "assistant", completed: false, body: "", usage: .None, parts: [] })
+}
+
+/// The first row after the last prompt.
+fn Talk.turn_start(t: Talk) -> u64 {
+    let i = t.rows.len()
+    while i > 0 && t.rows[i - 1].role != "user" { i -= 1 }
+    i
+}
+
+fn open_calls(row: cn.client.Message) -> Vec<str> {
+    let out: Vec<str> = []
+    for p in row.parts { if p is .Tool(tool) && is_open(tool) { out.push(tool.id.clone()) } }
+    out
+}
+
+/// Nothing was said in it: a repeated start changes nothing.
+fn is_blank(row: cn.client.Message) -> bool {
+    !row.completed && row.body.is_empty() && row.parts.all({ p => p is .Text(x) && x.text.is_empty() && x.provenance == .Live })
+}
+
+fn text_count(row: cn.client.Message) -> u64 { row.parts.count { p => p is .Text(_) } }
+
+fn ordinal_in(e: std.json.Value) -> Option<u64> {
+    if cn.client.u64_at(e, "data.ordinal") is .Some(n) && n < 1000 { .Some(n) } else { .None }
+}
+
+fn Talk.hear_text(mut t: Talk, what: str, e: std.json.Value, mut fx: cn.app.Fx<Msg, Job>) {
+    let .Some(id) = id_in(e, "data.assistantMessageID") else { return }
+    let ordinal = ordinal_in(e)
+    if ordinal is .None && cn.client.value.present(e, "data.ordinal") { return }
+    let .Some(i) = t.at(id) else { t.mend(mut fx); return }
+    let last = text_count(t.rows[i])
+    let place = ordinal ?? if last > 0 { last - 1 } else { 0 }
+    let event = match what {
+        "started" => cn.client.content.TextEvent.Start { ordinal }
+        "delta" => {
+            let .Some(said) = cn.client.str_at(e, "data.delta") else { return }
+            let text = unseen(mut t.overlap, id, false, place, said) ?? said.to_owned()
+            if text.is_empty() { return }
+            cn.client.content.TextEvent.Delta { ordinal, text }
+        }
+        "ended" => {
+            let .Some(said) = cn.client.str_at(e, "data.text") else { return }
+            cn.client.content.TextEvent.End { ordinal, text: said.to_owned() }
+        }
+        _ => return
+    }
+    let ends = event.is_end()
+    let change = cn.client.content.apply_text_checked(mut t.rows, mut t.totals, i, event) catch { _ => { t.mend(mut fx); return } }
+    if !change.fits { t.owe(id, "", place); t.soon(100, mut fx); t.touch(i); return }
+    match change.fit {
+        .Applied => if ends { t.owed.retain { o => !(o.call.is_empty() && o.row == id && o.ordinal == place) } }
+        .Repair => { t.owe(id, "", place); t.mend(mut fx); return }
+        .Settlement => t.owe(id, "", place)
+        .Drop => return
+    }
+    t.touch(i)
+}
+
+fn Talk.hear_reasoning(mut t: Talk, what: str, e: std.json.Value, created: Option<u64>, mut fx: cn.app.Fx<Msg, Job>) {
+    let .Some(id) = id_in(e, "data.assistantMessageID") else { return }
+    let .Some(ordinal) = ordinal_in(e) else { return }
+    let .Some(i) = t.at(id) else { t.mend(mut fx); return }
+    let event = match what {
+        "started" => {
+            let .Some(at) = created else { return }
+            cn.client.content.ReasoningEvent.Start { ordinal, at }
+        }
+        "delta" => {
+            let .Some(said) = cn.client.str_at(e, "data.delta") else { return }
+            let text = unseen(mut t.overlap, id, true, ordinal, said) ?? said.to_owned()
+            if text.is_empty() { return }
+            cn.client.content.ReasoningEvent.Delta { ordinal, text }
+        }
+        "ended" => {
+            let .Some(said) = cn.client.str_at(e, "data.text") else { return }
+            let .Some(at) = created else { return }
+            cn.client.content.ReasoningEvent.End { ordinal, at, text: said.to_owned() }
+        }
+        _ => return
+    }
+    let change = cn.client.content.apply_reasoning_checked(mut t.rows, mut t.totals, i, event)
+    if !change.fits { t.soon(100, mut fx); t.touch(i); return }
+    match change.fit {
+        .Applied | .Settlement => t.touch(i)
+        .Repair => t.mend(mut fx)
+        .Drop => ()
+    }
+}
+
+fn Talk.hear_tool(mut t: Talk, kind: str, e: std.json.Value, created: Option<u64>, mut fx: cn.app.Fx<Msg, Job>) {
+    let .Some(id) = id_in(e, "data.assistantMessageID") else { return }
+    let .Some(data) = e.get_view("data") else { return }
+    let call = cn.client.value.text(data, "id")
+    let ends = kind == "session.tool.success" || kind == "session.tool.failed"
+    let .Some(i) = t.at(id) else { t.mend(mut fx); return }
+    if kind == "session.tool.called" { t.settling = 0 }
+    let change = cn.client.content.apply_tool_checked(mut t.rows, mut t.totals, i, kind, data, created)
+    match change.fit {
+        .Applied(_) => {
+            if change.fits { t.touch(i); return }
+            if ends { t.owe(id, call, 0) }
+            t.soon(100, mut fx)
+        }
+        .Settled(_) => {
+            if change.fits { t.touch(i) }
+            t.owe(id, call, 0)
+            t.soon(100, mut fx)
+        }
+        .Drop => ()
+        .Repair => {
+            if ends && t.rows[i].parts.any({ p => p is .Tool(x) && x.id == call }) {
+                t.owe(id, call, 0)
+                t.soon(100, mut fx)
+            } else { t.mend(mut fx) }
+        }
+    }
+}
+
+/// The report of a subagent, said between two turns.
+fn Talk.hear_report(mut t: Talk, e: std.json.Value, created: Option<u64>, mut fx: cn.app.Fx<Msg, Job>) {
+    t.soon(100, mut fx)
+    let .Some(id) = first_id(e, ["data.messageID", "id"]) else { return }
+    let text = cn.client.value.text(e, "data.text")
+    let .Some(at) = (if created is .Some(_) { created } else { ms_at(e, "data.time.created") }) else { return }
+    if text.len() > 256 * 1024 { return }
+    let time = cn.client.value.with(cn.client.value.object(), "created", cn.client.value.number(at))
+    let v = cn.client.value.with(cn.client.value.with(cn.client.value.object(), "text", cn.client.value.string(text)), "time", time)
+    let .Some(report) = cn.client.content.decode_subagent_report(v) else { return }
+    let row = cn.client.Message { id: id.clone(), role: "synthetic", completed: true, body: "", usage: .None, parts: [.SubagentReport(report)] }
+    let before = t.rows.count { r => same_report(r, row) }
+    if t.append(row) && t.reports.len() < 16 { t.reports.push(Report { row: id, before }) }
+}
+
+fn report_of(row: cn.client.Message) -> Option<cn.client.content.SubagentReport> {
+    if row.role != "synthetic" { return .None }
+    for p in row.parts { if p is .SubagentReport(r) { return .Some(r.clone()) } }
+    .None
+}
+
+fn same_report(a: cn.client.Message, b: cn.client.Message) -> bool {
+    report_of(a) is .Some(x) && report_of(b) is .Some(y) && x.child == y.child && x.state == y.state && x.body == y.body
+}
+
+fn Talk.hear_queue(mut t: Talk, kind: str, e: std.json.Value, mut fx: cn.app.Fx<Msg, Job>) {
+    t.queue_known = true
+    t.queue_failures = 0
+    t.queue_soon(mut fx)
+    t.rev += 1
+    let id = cn.client.inbox.event_id(e) ?? ""
+    match kind {
+        "session.inbox.enqueued" => {
+            let .Some(q) = cn.client.inbox.enqueued(e) else { return }
+            // Already taken: only the order of the news is off.
+            if t.known.contains_str(q.id) { t.soon(0, mut fx); return }
+            if t.queue.find_index({ x => x.id == q.id }) is .Some(i) { t.queue[i] = q.clone() }
+            else if t.queue.len() < cn.client.inbox.MAX_ITEMS { t.queue.push(q.clone()) }
+        }
+        "session.inbox.delivery.changed" => {
+            let .Some((_, delivery)) = cn.client.inbox.delivery_changed(e) else { return }
+            if t.queue.find_index({ x => x.id == id }) is .Some(i) { t.queue[i].delivery = delivery }
+        }
+        "session.inbox.delivered" | "session.inbox.cancelled" => {
+            if t.queue.find_index({ x => x.id == id }) is .Some(i) {
+                let q = t.queue.remove(i) ?? return
+                if kind == "session.inbox.delivered" && t.newer is .None { let _ = t.append(q.into_message()) }
+            }
+            t.soon(100, mut fx)
+        }
+        _ => ()
+    }
+}

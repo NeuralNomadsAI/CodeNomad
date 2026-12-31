@@ -1,0 +1,307 @@
+/// The sessions of a project, and what each is doing.
+namespace cn.app.state
+
+@derive(Eq)
+pub struct Session {
+    pub id: str
+    pub title: str = ""
+    pub parent: Option<str> = .None
+    pub directory: str = ""
+    pub created: u64 = 0
+    pub updated: u64 = 0
+    pub archived: bool = false
+    /// When it was interrupted, if nothing ran since.
+    pub interrupted: Option<u64> = .None
+    /// The first message a staged undo hides.
+    pub undo: Option<str> = .None
+    /// The last event that changed it: a read which began before says nothing newer.
+    changed: u64 = 0
+    /// The last whole reading that listed it.
+    listed: u64 = 0
+}
+
+@derive(Eq)
+pub enum Doing {
+    Idle
+    Working
+    Compacting
+    /// Waits until `next_ms` (wall clock) to try again.
+    Retrying { attempt: u64, next_ms: u64, message: str, quota: bool }
+}
+
+struct Activity { doing: Doing = .Idle, changed: u64 = 0, unseen: bool = false }
+
+pub struct Sessions {
+    /// The last active first. Children and archived ones included.
+    pub rows: Vec<Session> = []
+    /// Changes whenever `rows` or an activity does.
+    pub rev: u64 = 0
+    /// All of them are listed. Before, `rows` holds those already read.
+    pub complete: bool = false
+    pub loading: bool = false
+    pub failed: Option<str> = .None
+    /// The folders of the project's checkouts.
+    pub folders: Vec<str> = []
+    activity: Map<str, Activity> = Map.new<str, Activity>()
+    /// Those deleted or moved away, and when.
+    gone: Map<str, u64> = Map.new<str, u64>()
+    read: u64 = 0
+    /// The event count when the reading in progress began.
+    since: u64 = 0
+}
+
+pub fn Sessions.find(s: Sessions, id: str) -> Option<view Session> {
+    let .Some(i) = s.rows.find_index({ r => r.id == id }) else { return .None }
+    s.rows.get_view(i)
+}
+
+pub fn Sessions.doing(s: Sessions, id: str) -> Doing {
+    if s.activity.get_view(id) is .Some(a) { a.doing.clone() } else { .Idle }
+}
+
+pub fn Sessions.is_busy(s: Sessions, id: str) -> bool {
+    if s.activity.get_view(id) is .Some(a) { !(a.doing is .Idle) } else { false }
+}
+
+/// It finished while another conversation was open, and wasn't opened since.
+pub fn Sessions.is_unseen(s: Sessions, id: str) -> bool {
+    if s.activity.get_view(id) is .Some(a) { a.unseen } else { false }
+}
+
+fn Sessions.owns(s: Sessions, directory: str) -> bool {
+    s.folders.is_empty() || s.folders.any({ f => cn.client.server_path.within(directory, f) })
+}
+
+fn Sessions.sort(mut s: Sessions) {
+    s.rows.sort_by { (a: Session, b: Session) -> Ordering => b.updated.cmp(a.updated).then(b.id.cmp(a.id)) }
+    s.rev += 1
+}
+
+fn Sessions.set_doing(mut s: Sessions, id: str, move doing: Doing, at: u64) {
+    let unseen = doing is .Idle && s.is_unseen(id)
+    s.activity.insert(id.clone(), Activity { doing, changed: at, unseen })
+    s.rev += 1
+}
+
+fn Sessions.set_unseen(mut s: Sessions, id: str, unseen: bool) {
+    if s.is_unseen(id) == unseen { return }
+    let _ = s.activity.modify(id) { mut a => a.unseen = unseen }
+    s.rev += 1
+}
+
+/// Puts a session in the list, or its news in the one already there.
+fn Sessions.put(mut s: Sessions, move row: Session) {
+    if s.rows.find_index({ r => r.id == row.id }) is .Some(i) { s.rows[i] = row } else { s.rows.push(row) }
+}
+
+fn Sessions.drop(mut s: Sessions, id: str, at: u64) {
+    s.gone.insert(id.clone(), at)
+    s.rows.retain { r => r.id != id }
+    let _ = s.activity.remove(id)
+    s.rev += 1
+}
+
+/// Rows read by the reading in progress. Events received since it began win.
+fn Sessions.take_page(mut s: Sessions, move rows: Vec<Session>) {
+    for row in move rows {
+        if s.gone.get_view(row.id) is .Some(at) && at > s.since { continue }
+        if !s.owns(row.directory) { continue }
+        row.listed = s.read
+        if s.rows.find_index({ r => r.id == row.id }) is .Some(i) {
+            if s.rows[i].changed > s.since { s.rows[i].listed = s.read; continue }
+        }
+        s.put(row)
+    }
+    s.sort()
+}
+
+/// Every page was read: those it did not list are gone, but for those which appeared since.
+fn Sessions.finish(mut s: Sessions) {
+    let read = s.read
+    let since = s.since
+    s.rows.retain { r => r.listed == read || r.changed > since }
+    s.gone.retain { (_: str, at: u64) -> bool => at > since }
+    s.complete = true
+    s.loading = false
+    s.failed = .None
+    s.rev += 1
+}
+
+/// The sessions running when the event count was `since`. Not `complete`: the others are unknown.
+fn Sessions.take_active(mut s: Sessions, ids: Vec<str>, complete: bool, since: u64) {
+    if complete {
+        for id in s.activity.keys() {
+            if ids.contains(id) || !s.is_busy(id) { continue }
+            let old = if s.activity.get_view(id) is .Some(a) { a.changed <= since } else { false }
+            if old { s.set_doing(id, .Idle, since) }
+        }
+    }
+    for id in ids {
+        let known = if s.activity.get_view(id) is .Some(a) { a.changed > since || !(a.doing is .Idle) } else { false }
+        if !known { s.set_doing(id, .Working, since) }
+    }
+}
+
+fn text_in(v: std.json.Value, path: str) -> Option<str> {
+    if cn.client.str_at(v, path) is .Some(s) { .Some(s.to_owned()) } else { .None }
+}
+
+fn id_in(v: std.json.Value, path: str) -> Option<str> {
+    if text_in(v, path) is .Some(s) && cn.client.history.valid_id(s) { .Some(s) } else { .None }
+}
+
+fn first_id(v: std.json.Value, paths: [str]) -> Option<str> {
+    for path in paths { if id_in(v, path) is .Some(id) { return .Some(id) } }
+    .None
+}
+
+/// A time in milliseconds, which some versions send as a fraction.
+fn ms_at(v: std.json.Value, path: str) -> Option<u64> {
+    let .Some(x) = cn.client.at(v, path) else { return .None }
+    if x.as_u64() is .Some(n) { return .Some(n) }
+    if x.as_f64() is .Some(n) && n >= 0.0 { .Some(n.to_u64()) } else { .None }
+}
+
+fn scheduled(id: str) -> bool { id.starts_with("ses_cn_schedule_") }
+
+/// The folder of a location in this server, not in one of its cloud workspaces.
+fn folder_in(v: std.json.Value, path: str) -> Option<str> {
+    if cn.client.at(v, "$path.workspaceID") is .Some(_) { return .None }
+    if text_in(v, "$path.directory") is .Some(d) && cn.client.apis.absolute(d) { .Some(d) } else { .None }
+}
+
+/// One row of `GET session`, or the record of `GET session/{id}`.
+fn read_session(v: std.json.Value) -> Session fails { cn.client.Error } {
+    let .Some(id) = id_in(v, "id") else { fail cn.client.invalid("invalid session id") }
+    let .Some(directory) = folder_in(v, "location") else { fail cn.client.invalid("invalid session location") }
+    let parent = id_in(v, "parentID")
+    if parent is .None && cn.client.value.present(v, "parentID") { fail cn.client.invalid("invalid session parent") }
+    let title = cn.client.value.text(v, "title")
+    if title.len() > 4096 { fail cn.client.invalid("oversized session title") }
+    let created = ms_at(v, "time.created") ?? 0
+    let status = cn.client.value.text(v, "status")
+    let active = status == "busy" || status == "running" || status == "compacting" || status == "retrying"
+        || cn.client.bool_at(v, "pendingPermission") == .Some(true) || cn.client.bool_at(v, "pendingForm") == .Some(true)
+        || cn.client.value.present(v, "retry")
+    Session {
+        id, title, parent, directory, created
+        updated: ms_at(v, "time.updated") ?? created
+        archived: cn.client.value.present(v, "time.archived")
+        interrupted: if cn.client.is_at(v, "outcome", "interrupted") && !active { .Some(ms_at(v, "time.idle") ?? 0) } else { .None }
+        undo: id_in(v, "revert.messageID")
+    }
+}
+
+/// A page of sessions and the cursor of the next one.
+fn read_page(v: std.json.Value) -> (Vec<Session>, Option<str>) fails { cn.client.Error } {
+    let .Some(.List { items }) = v.get_view("data") else { fail cn.client.invalid("invalid session inventory") }
+    if items.len() > 200 { fail cn.client.invalid("invalid session inventory") }
+    let rows: Vec<Session> = []
+    for i in 0..items.len() {
+        let row = read_session(items[i])?
+        if !scheduled(row.id) { rows.push(row) }
+    }
+    let next = cn.client.value.text(v, "cursor.next")
+    if next.len() > 65536 { fail cn.client.invalid("invalid session cursor") }
+    (rows, if next.is_empty() { .None } else { .Some(next) })
+}
+
+/// What a session event changes in the list. Says whether the session has to be read.
+fn Sessions.hear(mut s: Sessions, kind: str, e: std.json.Value, at: u64) -> bool {
+    let .Some(id) = id_in(e, "data.sessionID") else { return false }
+    if scheduled(id) { return false }
+    let row = s.rows.find_index({ r => r.id == id })
+    match kind {
+        "session.created" | "session.forked" => {
+            let folder = folder_in(e, "location")
+            if cn.client.at(e, "location.workspaceID") is .Some(_) { return false }
+            if folder is .Some(d) && !s.owns(d) { return false }
+            let _ = s.gone.remove(id)
+            // A fork names its source and doesn't describe the copy.
+            let .Some(directory) = folder else { return true }
+            if kind == "session.forked" { return true }
+            let created = ms_at(e, "data.time.created") ?? ms_at(e, "created") ?? 0
+            let parent = id_in(e, "data.parentID")
+            if parent == .Some(id.clone()) { return false }
+            s.put(Session {
+                id, title: cn.client.value.text(e, "data.title"), parent, directory, created
+                updated: ms_at(e, "data.time.updated") ?? created, changed: at
+            })
+            s.sort()
+        }
+        "session.renamed" => {
+            let .Some(i) = row else { return true }
+            s.rows[i].title = cn.client.value.text(e, "data.title")
+            s.rows[i].changed = at
+            s.rev += 1
+        }
+        "session.archived" | "session.unarchived" => {
+            let .Some(i) = row else { return kind == "session.unarchived" }
+            s.rows[i].archived = kind == "session.archived"
+            s.rows[i].changed = at
+            s.rev += 1
+        }
+        "session.deleted" => s.drop(id, at)
+        "session.moved" => {
+            let .Some(to) = folder_in(e, "data.location") else { s.drop(id, at); return false }
+            if !s.owns(to) { s.drop(id, at); return false }
+            let .Some(i) = row else { return true }
+            s.rows[i].directory = to
+            s.rows[i].changed = at
+            s.rev += 1
+        }
+        "session.revert.staged" | "session.revert.cleared" | "session.revert.committed" => return row is .Some(_)
+        _ => {
+            let doing: Doing = match kind {
+                "session.execution.started" | "session.step.started" => .Working
+                "session.compaction.started" => .Compacting
+                "session.retry.scheduled" => retrying(e)
+                "session.execution.succeeded" | "session.execution.failed" | "session.execution.interrupted"
+                | "session.compaction.ended" | "session.compaction.failed" => .Idle
+                _ => return false
+            }
+            let idle = doing is .Idle
+            let created = ms_at(e, "created") ?? 0
+            let was = s.doing(id)
+            if was != doing { s.set_doing(id, doing, at) } else { let _ = s.activity.modify(id) { mut a => a.changed = at } }
+            let .Some(i) = row else { return true }
+            let interrupted = kind == "session.execution.interrupted"
+            if interrupted || !idle {
+                s.rows[i].interrupted = if interrupted { .Some(created) } else { .None }
+                s.rows[i].changed = at
+            }
+            // A turn that starts or ends brings its session to the top.
+            if was != s.doing(id) && created > s.rows[i].updated {
+                s.rows[i].updated = created
+                s.rows[i].changed = at
+                s.sort()
+            }
+        }
+    }
+    false
+}
+
+fn retrying(e: std.json.Value) -> Doing {
+    let message = text_in(e, "data.error.message") ?? text_in(e, "data.error.data.message") ?? cn.client.value.text(e, "data.error")
+    .Retrying {
+        attempt: cn.client.u64_at(e, "data.attempt") ?? 1, next_ms: ms_at(e, "data.at") ?? 0
+        quota: is_quota(e, message), message
+    }
+}
+
+/// A usage limit, not a passing throttle, which a 429 alone can also be.
+fn is_quota(e: std.json.Value, message: str) -> bool {
+    match cn.client.value.text(e, "data.error.type") {
+        "provider.quota" | "provider.free-limit" | "provider.go-limit" | "provider.chatgpt-limit"
+        | "provider.chatgpt-workspace-limit" | "provider.budget-limit" | "provider.model-budget-limit" => return true
+        _ => ()
+    }
+    if cn.client.u64_at(e, "data.error.status") != .Some(429) { return false }
+    let body = cn.client.value.text(e, "data.error.response.body")
+    names_quota(message) || (body.len() <= 16384 && names_quota(body))
+}
+
+fn names_quota(text: str) -> bool {
+    let low = std.text.ascii_lower_str(text)
+    ["quota", "usage limit", "usage_limit", "out of credits", "credit balance"].any({ w => low.contains(w) })
+}

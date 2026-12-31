@@ -1,0 +1,528 @@
+/// What the application knows of a project's sessions and conversations. It lives in `Project.data`:
+/// every area reads it, and it is up to date before any of them hears of an event.
+///
+/// Everything here happens on the window's thread. A read runs elsewhere and comes back as a message
+/// with the event count at which it began: what was heard since wins over what it says.
+namespace cn.app.state
+
+pub struct Data {
+    pub sessions: Sessions = Sessions {}
+    /// The open conversation.
+    pub talk: Talk = Talk {}
+    pub pending: Pending = Pending {}
+    pub visits: Visits = Visits {}
+    /// Conversations seen before, the last one first: they show at once.
+    kept: Vec<Talk> = []
+    /// Counts the events heard.
+    count: u64 = 0
+    /// The last events' ids: OpenCode can repeat some after a reconnection.
+    recent: std.VecDeque<str> = std.VecDeque.new<str>()
+    recent_set: Set<str> = Set.new<str>()
+    /// The whole project's requests are about to be read.
+    scan_due: bool = false
+    /// OpenCode was lost: what it said meanwhile is unknown.
+    lost: bool = false
+    /// The server's identity, once what was saved is read: nothing is saved before.
+    server: Option<str> = .None
+    recalling: bool = false
+    /// Counts what is worth saving.
+    unsaved: u64 = 0
+    /// Conversations whose saved words are wrong.
+    gone: Vec<str> = []
+    /// The conversation opened again at launch, until the list says it still exists.
+    reopened: Option<str> = .None
+}
+
+const RECENT: u64 = 256
+
+pub enum Msg {
+    /// Shows the rows before those on screen.
+    Older
+    /// Shows the conversation around a message.
+    Around { message: str }
+    /// Back to the first messages, or to the end.
+    Oldest
+    Latest
+    /// Tries again what failed.
+    Retry
+    /// Where the open conversation is being read; `.None` at its end.
+    At { place: Option<Place> }
+    /// To the conversation opened before, or after.
+    Back
+    Forward
+    /// What was seen before is forgotten, in memory and on disk.
+    Forget
+    // From the reads and the timers.
+    Due { session: str }
+    Calm { session: str, heard: u64 }
+    Cooled { session: str }
+    QueueDue { session: str }
+    ScanDue
+    Tail { session: str, history: u64, tail: cn.client.history.Tail }
+    Read { session: str, read: u64, history: u64, since: u64, reading: Reading }
+    Unread { session: str, read: u64, why: Unread }
+    Before { session: str, history: u64, page: cn.client.history.Page }
+    NoBefore { session: str }
+    Queue { session: str, read: u64, rows: Option<Vec<cn.client.inbox.QueuedPrompt>> }
+    NoQueue { session: str, read: u64 }
+    Asked { asks: Asks }
+    NotAsked { session: str }
+    AllAsks { asks: Asks, open: str, complete: bool }
+    Sessions { read: u64, rows: Vec<Session> }
+    Folders { read: u64, folders: Vec<str> }
+    AllSessions { read: u64 }
+    NoSessions { read: u64, why: str }
+    OneSession { since: u64, row: Session }
+    Active { since: u64, ids: Vec<str>, complete: bool }
+    Recalled { server: str, all: Vec<Saved>, opened: Option<Opened> }
+    NotRecalled
+    SaveDue { unsaved: u64 }
+    Save { generation: u64 }
+}
+
+pub enum Job {
+    Talk { session: str, read: u64, history: u64, since: u64, at: Where }
+    Tail { session: str, history: u64 }
+    Before { session: str, history: u64, cursor: std.json.Value }
+    Queue { session: str, read: u64 }
+    Asks { session: str }
+    AllAsks { open: str, folders: Vec<str> }
+    Sessions { read: u64, path: str }
+    OneSession { id: str, since: u64 }
+    Active { since: u64 }
+    Recall { store: cn.app.platform.storage.Store, root: str }
+    Generation { store: cn.app.platform.storage.Store }
+    Save { store: cn.app.platform.storage.Store, generation: u64, server: str, root: str, mine: Vec<Saved>, gone: Vec<str>, opened: Opened }
+}
+
+/// What another area asks of the conversation: `fx.act(state.ask(.Older))`.
+pub fn ask(move msg: Msg) -> cn.app.Act { .Tell { msg: .State { msg } } }
+
+pub fn update(mut p: cn.app.Project, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg, Job>) {
+    let unsaved = p.data.unsaved
+    match move msg {
+        .Save { generation } => if cx.store is .Some(store) { p.data.save(store, p.path, p.session.clone() ?? "", generation, mut fx) }
+        .Back => step(mut p, true, mut fx)
+        .Forward => step(mut p, false, mut fx)
+        .Recalled { server, all, opened } => {
+            p.data.recall(server, all)
+            let .Some(was) = opened else { return }
+            // Something was opened meanwhile: that wins.
+            if p.session is .Some(_) || !p.data.visits.ids.is_empty() { return }
+            p.data.visits = was.visits.clone()
+            if was.session.is_empty() || p.data.sessions.gone.get_view(was.session) is .Some(_) { return }
+            p.data.reopened = .Some(was.session.clone())
+            fx.act(.OpenSession { tab: p.tab, session: .Some(was.session.clone()) })
+        }
+        .AllSessions { read } => {
+            p.data.take(p.path, .AllSessions { read }, mut fx)
+            if !p.data.sessions.complete { return }
+            // It was deleted while the application was closed.
+            if std.mem.replace(mut p.data.reopened, .None) is .Some(id) && p.data.sessions.find(id) is .None { close(mut p, id, mut fx) }
+        }
+        .SaveDue { unsaved } => if unsaved == p.data.unsaved && cx.store is .Some(store) { fx.run(.Generation { store: store.clone() }) }
+        m => p.data.take(p.path, m, mut fx)
+    }
+    // Written once nothing moves any more.
+    if p.data.unsaved != unsaved { fx.after(2000, .SaveDue { unsaved: p.data.unsaved }) }
+}
+
+fn Data.take(mut d: Data, path: str, move msg: Msg, mut fx: cn.app.Fx<Msg, Job>) {
+    match move msg {
+        .Older => {
+            let .Some(older) = d.talk.older else { return }
+            let cursor = older.clone()
+            if d.talk.reading_older { return }
+            d.talk.reading_older = true
+            fx.run(.Before { session: d.talk.session.clone(), history: d.talk.history, cursor })
+        }
+        .Around { message } => {
+            if d.talk.at(message) is .None { d.go(.Around { message }, mut fx) }
+        }
+        .Oldest => if d.talk.older is .Some(_) { d.go(.Oldest, mut fx) }
+        .Latest => if d.talk.newer is .Some(_) { d.go(.Latest, mut fx) }
+        .Retry => {
+            if d.sessions.failed is .Some(_) { d.read_sessions(path, mut fx) }
+            d.talk.failures = 0
+            d.read_talk(.Latest, mut fx)
+        }
+        .Due { session } => if session == d.talk.session && d.talk.dirty && !d.talk.reading { d.read_talk(.Latest, mut fx) }
+        .Calm { session, heard } => if session == d.talk.session && d.talk.calm {
+            if d.talk.heard == heard { d.read_talk(.Latest, mut fx) } else { fx.after(1500, .Calm { session, heard: d.talk.heard }) }
+        }
+        .Cooled { session } => if session == d.talk.session {
+            d.talk.cooling = false
+            if std.mem.replace(mut d.talk.repair, false) { d.talk.mend(mut fx) }
+        }
+        .QueueDue { session } => if session == d.talk.session { d.read_queue(mut fx) }
+        .ScanDue => d.scan(path, mut fx)
+        .Tail { session, history, tail } => {
+            if session != d.talk.session || history != d.talk.history || !(d.talk.phase is .Loading) || tail.rows.is_empty() { return }
+            let older: Option<std.json.Value> = if tail.has_older { .Some(cursor("before", tail.rows[0].id)) } else { .None }
+            d.talk.overlap = overlaps([], tail.rows, [])
+            d.talk.install(tail.rows, older, .None)
+            d.talk.phase = .Stale
+        }
+        .Read { session, read, history, since, reading } => {
+            if session != d.talk.session || read != d.talk.read { return }
+            d.talk.reading = false
+            if history != d.talk.history { d.talk.soon(0, mut fx); return }
+            d.talk.settle(reading, since, mut fx)
+            if !d.talk.running { d.unsaved += 1 }
+        }
+        .Unread { session, read, why } => if session == d.talk.session && read == d.talk.read { d.talk.unread(why, mut fx) }
+        .Before { session, history, page } => {
+            if session != d.talk.session { return }
+            d.talk.reading_older = false
+            if history != d.talk.history { return }
+            // Joined to rows which moved on meanwhile, or too many of them: go there instead.
+            let first = if page.rows.is_empty() { "" } else { page.rows[page.rows.len() - 1].id.clone() }
+            let joined: Option<()> = try d.talk.prepend(page)
+            if joined is .None && !first.is_empty() { d.go(.Around { message: first }, mut fx) }
+        }
+        .NoBefore { session } => if session == d.talk.session { d.talk.reading_older = false }
+        .Queue { session, read, rows } => {
+            if session != d.talk.session || read != d.talk.queue_read { return }
+            d.talk.queue_failures = 0
+            d.talk.queue_known = rows is .Some(_)
+            d.talk.queue = rows ?? []
+            d.talk.rev += 1
+            let known: view Set<str> = d.talk.known
+            d.talk.queue.retain { q => !known.contains_str(q.id) }
+        }
+        .NoQueue { session, read } => if session == d.talk.session && read == d.talk.queue_read && d.talk.queue_failures < 3 {
+            d.talk.queue_failures += 1
+            d.talk.queue_due = true
+            fx.after(200 * d.talk.queue_failures.to_i64(), .QueueDue { session })
+        }
+        .Asked { asks } => {
+            let session = asks.session.clone()
+            if session == d.talk.session { d.pending.known = true }
+            d.pending.reading.retain { s => s != session }
+            if d.pending.again.contains(session) { d.pending.again.retain { s => s != session }; d.ask(session, mut fx) }
+            d.pending.take(asks)
+        }
+        .NotAsked { session } => {
+            d.pending.reading.retain { s => s != session }
+            if d.pending.again.contains(session) { d.pending.again.retain { s => s != session }; d.ask(session, mut fx) }
+        }
+        .AllAsks { asks, open, complete } => d.pending.take_all(asks, open, complete)
+        .Sessions { read, rows } => if read == d.sessions.read { d.sessions.take_page(rows) }
+        .Folders { read, folders } => if read == d.sessions.read {
+            d.sessions.folders = folders
+            d.scan(path, mut fx)
+        }
+        .AllSessions { read } => if read == d.sessions.read { d.sessions.finish() }
+        .NoSessions { read, why } => if read == d.sessions.read {
+            d.sessions.loading = false
+            d.sessions.failed = .Some(why)
+            d.sessions.rev += 1
+        }
+        .OneSession { since, row } => {
+            let newer = d.sessions.find(row.id) is .Some(r) && r.changed > since
+            let gone = d.sessions.gone.get_view(row.id) is .Some(at) && at > since
+            if newer || gone || !d.sessions.owns(row.directory) { return }
+            row.changed = d.count
+            d.sessions.put(row)
+            d.sessions.sort()
+        }
+        .Active { since, ids, complete } => d.sessions.take_active(ids, complete, since)
+        .At { place } => if d.talk.place != place {
+            d.talk.place = place
+            d.unsaved += 1
+        }
+        .Forget => {
+            d.kept.clear()
+            d.unsaved += 1
+        }
+        .NotRecalled => d.recalling = false
+        .SaveDue { .. } | .Save { .. } | .Recalled { .. } | .Back | .Forward => ()
+    }
+}
+
+pub fn event(mut p: cn.app.Project, cx: cn.app.Cx, e: cn.app.Event, mut fx: cn.app.Fx<Msg, Job>) {
+    if p.data.server is .None && !p.data.recalling && p.backend is .Some(_) && cx.store is .Some(store) {
+        p.data.recalling = true
+        fx.run(.Recall { store: store.clone(), root: p.path.clone() })
+    }
+    match e {
+        .Online => p.data.refresh(p.path, mut fx)
+        .Session => {
+            let session = p.session.clone() ?? ""
+            p.data.open(session, mut fx)
+        }
+        .Server { data, .. } => {
+            p.data.hear(data, p.path, mut fx)
+            if cn.client.stream.change_of(data) is .Deleted { session, .. } { close(mut p, session, mut fx) }
+        }
+        _ => ()
+    }
+}
+
+/// The conversation doesn't exist any more.
+fn close(mut p: cn.app.Project, session: str, mut fx: cn.app.Fx<Msg, Job>) {
+    p.data.visits.forget(session)
+    if p.session == .Some(session.clone()) { fx.act(.OpenSession { tab: p.tab, session: .None }) }
+}
+
+fn step(mut p: cn.app.Project, back: bool, mut fx: cn.app.Fx<Msg, Job>) {
+    let .Some(i) = p.data.visits.next(back, p.session.clone() ?? "") else { return }
+    p.data.visits.at = i
+    fx.act(.OpenSession { tab: p.tab, session: .Some(p.data.visits.ids[i].clone()) })
+}
+
+/// Anything may have been missed.
+fn Data.refresh(mut d: Data, path: str, mut fx: cn.app.Fx<Msg, Job>) {
+    d.count += 1
+    d.read_sessions(path, mut fx)
+    fx.run(.Active { since: d.count })
+    if d.talk.session.is_empty() { return }
+    d.talk.heard = d.count
+    d.talk.failures = 0
+    // A page being read may be older than what was missed.
+    d.talk.reading = false
+    if d.talk.newer is .None { d.read_talk(.Latest, mut fx) }
+    d.read_queue(mut fx)
+    let session = d.talk.session.clone()
+    d.ask(session, mut fx)
+}
+
+fn Data.read_sessions(mut d: Data, path: str, mut fx: cn.app.Fx<Msg, Job>) {
+    d.sessions.read += 1
+    d.sessions.since = d.count
+    d.sessions.loading = true
+    d.sessions.rev += 1
+    fx.run(.Sessions { read: d.sessions.read, path: path.clone() })
+}
+
+/// Another conversation is on screen. The one leaving stays at hand.
+fn Data.open(mut d: Data, session: str, mut fx: cn.app.Fx<Msg, Job>) {
+    if session == d.talk.session { return }
+    let old = std.mem.replace(mut d.talk, Talk { session: session.clone() })
+    d.keep(old)
+    // All tabs share the memory for them.
+    fx.act(.Trim)
+    d.unsaved += 1
+    d.pending.known = false
+    if session.is_empty() { return }
+    d.visits.record(session)
+    d.sessions.set_unseen(session, false)
+    if d.kept.find_index({ k => k.session == session }) is .Some(i) {
+        d.talk.recall(d.kept.remove(i) ?? return)
+    } else {
+        d.talk.phase = .Loading
+        fx.run(.Tail { session: session.clone(), history: 0 })
+    }
+    d.talk.heard = d.count
+    d.talk.running = d.sessions.is_busy(session)
+    d.read_talk(.Latest, mut fx)
+    d.read_queue(mut fx)
+    d.ask(session, mut fx)
+}
+
+/// Shows again a conversation seen before, until it is read.
+fn Talk.recall(mut t: Talk, move old: Talk) {
+    t.rev = old.rev + 1
+    t.shape = old.shape + 1
+    t.rows = old.rows
+    t.revs = old.revs
+    t.known = old.known
+    t.totals = old.totals
+    t.older = old.older
+    t.usage = old.usage
+    t.undo = old.undo
+    t.queue = old.queue
+    t.queue_known = old.queue_known
+    t.rewritten = old.rewritten
+    t.place = old.place
+    t.prose = old.prose
+    // Only its place was kept.
+    t.phase = if t.rows.is_empty() { .Loading } else { .Stale }
+}
+
+/// What was saved for this project before the application closed.
+fn Data.recall(mut d: Data, move server: str, move all: Vec<Saved>) {
+    d.recalling = false
+    d.server = .Some(server)
+    for s in all {
+        if d.gone.contains(s.session) || d.sessions.gone.get_view(s.session) is .Some(_) { continue }
+        if s.session == d.talk.session {
+            if d.talk.phase is .Loading && d.talk.rows.is_empty() { d.talk.recall(s.talk()) }
+        } else if !d.kept.any({ k => k.session == s.session }) { d.kept.push(s.talk()) }
+    }
+}
+
+fn Data.save(mut d: Data, store: cn.app.platform.storage.Store, root: str, session: str, generation: u64, mut fx: cn.app.Fx<Msg, Job>) {
+    let .Some(server) = d.server else { return }
+    let mine: Vec<Saved> = []
+    if d.talk.saved(server, root) is .Some(s) { mine.push(s) }
+    for k in d.kept { if mine.len() < MAX_SAVED && k.saved(server, root) is .Some(s) { mine.push(s) } }
+    let opened = Opened { server: server.clone(), root: root.clone(), session: session.clone(), visits: d.visits.clone() }
+    let job: Job = .Save { store: store.clone(), generation, server: server.clone(), root: root.clone(), mine, gone: std.mem.replace(mut d.gone, []), opened }
+    fx.run(job)
+}
+
+fn Data.go(mut d: Data, move at: Where, mut fx: cn.app.Fx<Msg, Job>) {
+    // Another place of the conversation: the rows there replace these.
+    d.talk.history += 1
+    d.talk.rewritten = true
+    d.talk.reading = false
+    d.talk.reading_older = false
+    d.read_talk(move at, mut fx)
+}
+
+fn Data.read_talk(mut d: Data, move at: Where, mut fx: cn.app.Fx<Msg, Job>) {
+    if d.talk.session.is_empty() || d.talk.reading { d.talk.dirty = true; return }
+    d.talk.read += 1
+    d.talk.reading = true
+    d.talk.dirty = false
+    d.talk.calm = false
+    d.talk.appended.clear()
+    fx.run(.Talk { session: d.talk.session.clone(), read: d.talk.read, history: d.talk.history, since: d.count, at })
+}
+
+fn Data.read_queue(mut d: Data, mut fx: cn.app.Fx<Msg, Job>) {
+    d.talk.queue_due = false
+    d.talk.queue_read += 1
+    if !d.talk.session.is_empty() { fx.run(.Queue { session: d.talk.session.clone(), read: d.talk.queue_read }) }
+}
+
+/// Reads what a session asks; once more after, when it is already being read.
+fn Data.ask(mut d: Data, session: str, mut fx: cn.app.Fx<Msg, Job>) {
+    if d.pending.reading.contains(session) {
+        if !d.pending.again.contains(session) { d.pending.again.push(session.clone()) }
+        return
+    }
+    d.pending.reading.push(session.clone())
+    fx.run(.Asks { session: session.clone() })
+}
+
+fn Data.scan(mut d: Data, path: str, mut fx: cn.app.Fx<Msg, Job>) {
+    d.scan_due = false
+    let folders: Vec<str> = if d.sessions.folders.is_empty() { [path.clone()] } else { d.sessions.folders.clone() }
+    fx.run(.AllAsks { open: d.talk.session.clone(), folders })
+}
+
+/// Whether the event is told for the first time.
+fn Data.is_new(mut d: Data, id: str) -> bool {
+    if id.is_empty() { return true }
+    if d.recent_set.contains_str(id) { return false }
+    if d.recent.len() >= RECENT { if d.recent.pop_front() is .Some(old) { let _ = d.recent_set.remove(old) } }
+    d.recent.push_back(id.clone())
+    d.recent_set.insert(id.clone())
+    true
+}
+
+fn Data.hear(mut d: Data, v: std.json.Value, path: str, mut fx: cn.app.Fx<Msg, Job>) {
+    match cn.client.stream.change_of(v) {
+        .Status { connected, .. } => if std.mem.replace(mut d.lost, !connected) && connected { d.refresh(path, mut fx) }
+        .Ended { .. } => d.lost = true
+        .Relocated { .. } => d.read_sessions(path, mut fx)
+        _ => ()
+    }
+    let .Some(route) = cn.client.stream.route_of(v) else { return }
+    let .Some(e) = v.get_view("event") else { return }
+    let kind: view str = route.native
+    let own = route.session is .Some(s) && s == d.talk.session
+    // The words of a conversation nobody looks at.
+    if route.streaming && !own { return }
+    if !d.is_new(cn.client.value.text(e, "id")) { return }
+    d.count += 1
+    let now = d.count
+    if own { d.talk.hear(kind, e, now, mut fx) }
+    if route.streaming { return }
+    if cn.client.stream.rewrites_history(kind) {
+        if !own { d.forget(route.session ?? "", kind) } else if d.talk.rewritten { d.outdated(route.session ?? "") }
+    }
+    let busy = if route.session is .Some(s) { d.sessions.is_busy(s) } else { false }
+    if d.sessions.hear(kind, e, now) && route.session is .Some(s) { fx.run(.OneSession { id: s.clone(), since: now }) }
+    if route.session is .Some(s) && busy && !own && kind != "session.execution.interrupted" && !d.sessions.is_busy(s) { d.sessions.set_unseen(s, true) }
+    if kind == "form.created" && cn.client.is_at(e, "data.form.sessionID", "global") && !d.scan_due {
+        d.scan_due = true
+        fx.after(100, .ScanDue)
+    } else if d.pending.hear(kind, e) is .Some(session) { d.ask(session, mut fx) }
+}
+
+/// What is kept of a conversation is wrong, or it is gone.
+fn Data.forget(mut d: Data, session: str, kind: str) {
+    // A prompt taken from the queue only adds to the history.
+    if kind.starts_with("session.inbox.") { return }
+    d.kept.retain { k => k.session != session }
+    d.outdated(session)
+}
+
+/// Its words on disk are wrong, until they are saved again.
+fn Data.outdated(mut d: Data, session: str) {
+    if !d.gone.contains(session) { d.gone.push(session.clone()) }
+    d.unsaved += 1
+}
+
+/// A read failed: again a few times, then it says so.
+fn Talk.unread(mut t: Talk, why: Unread, mut fx: cn.app.Fx<Msg, Job>) {
+    t.reading = false
+    match why {
+        .Anchor => t.soon(0, mut fx)
+        .Never { key } => {
+            t.phase = .Unreadable(key.clone())
+            t.rev += 1
+        }
+        .Retry { why } => {
+            t.failures += 1
+            if t.failures <= 4 { t.soon(75 * (1i64 << t.failures.to_i64()), mut fx); return }
+            // Rows already there stay, said to be old: the next connection reads them again.
+            if t.rows.is_empty() { t.phase = .Failed(why.clone()) } else { t.phase = .Stale }
+            t.rev += 1
+        }
+    }
+}
+
+pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api, std.sys.Fs } {
+    match move job {
+        .Talk { session, read, history, since, at } => match move (try read_talk(b, session, at)) {
+            .Ok(reading) => tell(.Read { session, read, history, since, reading })
+            .Err(why) => tell(.Unread { session, read, why })
+        }
+        .Tail { session, history } => if move (try read_tail(b, session, FAST_TAIL)) is .Ok(tail) { tell(.Tail { session, history, tail }) }
+        .Before { session, history, cursor } => match move (try read_window(b, session, cursor)) {
+            .Ok(page) => tell(.Before { session, history, page })
+            .Err(_) => tell(.NoBefore { session })
+        }
+        .Queue { session, read } => match move (try cn.client.inbox.read(b.in_session(session, .None))) {
+            .Ok(rows) => tell(.Queue { session, read, rows })
+            .Err(_) => tell(.NoQueue { session, read })
+        }
+        .Asks { session } => match move (try read_asks(b, session)) {
+            .Ok(asks) => tell(.Asked { asks })
+            .Err(_) => tell(.NotAsked { session })
+        }
+        .AllAsks { open, folders } => if move (try read_all_asks(b, folders)) is .Ok(.Some((asks, complete))) { tell(.AllAsks { asks, open, complete }) }
+        .Sessions { read, path } => {
+            let done = try read_sessions(b, path, read, tell)
+            match move done { .Ok(_) => tell(.AllSessions { read }), .Err(e) => tell(.NoSessions { read, why: why(e) }) }
+        }
+        .OneSession { id, since } => {
+            let row = try {
+                let v = cn.client.ask_json(b, cn.client.get(b.instance("session/$id")))?
+                let record: view std.json.Value = if v.get_view("data") is .Some(d) { d } else { v }
+                read_session(record)?
+            }
+            if move row is .Ok(row) { tell(.OneSession { since, row }) }
+        }
+        .Active { since } => if move (try read_active(b)) is .Ok((ids, complete)) { tell(.Active { since, ids, complete }) }
+        .Recall { store, root } => {
+            let found: Option<(str, Vec<Saved>, Option<Opened>)> = try read_saved(b, store, root)
+            tell(if move found is .Some((server, all, opened)) { .Recalled { server, all, opened } } else { .NotRecalled })
+        }
+        .Generation { store } => if move (try store.generation()) is .Ok(generation) { tell(.Save { generation }) }
+        .Save { store, generation, server, root, mine, gone, opened } => {
+            let _ = try store.merge(generation, cn.app.platform.storage.STATE_FILE, cn.app.platform.storage.STATE_LIMIT) { old =>
+                let before: Vec<Opened> = if old is .Some(bytes) { decode_opened(bytes) } else { [] }
+                encode_opened(merge_opened(before, opened))
+            }
+            let _ = try store.merge(generation, cn.app.platform.storage.TRANSCRIPTS_FILE, SAVED_FILE) { old =>
+                let before: Vec<Saved> = if old is .Some(bytes) { decode_saved(bytes) } else { [] }
+                encode_saved(merge_saved(before, mine, gone, server, root))
+            }
+        }
+    }
+}

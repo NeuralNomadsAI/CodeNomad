@@ -3,7 +3,7 @@ namespace cn.app
 
 /// The areas of the application. Each has its own folder and namespace, `cn.app.chat` for `.Chat`.
 @derive(Copy, Eq, Show)
-pub enum Area { Shell, Link, Sidebar, Launcher, Settings, Chat, Composer, Timeline, Files, Git, Missions, Preview, Agent, Status, Notifications, Direct }
+pub enum Area { Shell, State, Link, Sidebar, Launcher, Settings, Chat, Composer, Timeline, Files, Git, Missions, Preview, Agent, Status, Notifications, Direct }
 
 @derive(Eq, Show)
 pub enum Link { Offline, Connecting, Online, Failed { why: str } }
@@ -22,6 +22,10 @@ pub struct Cx {
     pub now: u64 = 0
     /// Seconds east of UTC on this computer, to show times.
     pub utc_offset: i64 = 0
+    /// Where this profile keeps its state between launches; none in a test.
+    pub store: Option<cn.app.platform.storage.Store> = .None
+    /// The memory for conversations not on screen, all tabs together.
+    pub memory: u64 = 33_554_432
 }
 
 pub fn Cx.pref_bool(cx: Cx, key: str, otherwise: bool) -> bool { cn.client.bool_at(cx.prefs, key) ?? otherwise }
@@ -45,6 +49,8 @@ pub struct Project {
     /// Sessions of this project holding work that isn't sent: the composer keeps it, cleanup spares them.
     pub unsent: Vec<str> = []
     pub backend: Option<cn.client.Backend> = .None
+    /// Its sessions, the open conversation and what waits for an answer: see `CONTRACTS.md`.
+    pub data: cn.app.state.Data = cn.app.state.Data {}
 }
 
 /// The block kinds of a transcript, as the timeline marks them.
@@ -117,6 +123,8 @@ pub enum Act {
     // From the areas of the shell only.
     SetLink { link: Link, backend: Option<cn.client.Backend> }
     SetPrefs { prefs: std.json.Value }
+    /// A tab keeps one more conversation: the oldest leave when there are too many.
+    Trim
 }
 
 /// What an update leaves behind: commands to the window, work for another thread, requests to the application.

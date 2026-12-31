@@ -1,0 +1,241 @@
+/// What a read of the history changes in the conversation on screen.
+namespace cn.app.state
+
+/// A page of the history, with what the session's record said just after.
+pub struct Reading {
+    pub page: cn.client.history.Page
+    pub undo: Option<str> = .None
+    pub usage: Option<cn.client.content.Usage> = .None
+}
+
+fn row_in(rows: Vec<cn.client.Message>, id: str) -> bool { rows.any({ r => r.id == id }) }
+
+/// The rows as OpenCode has them. `since` is the event count when the read began.
+fn Talk.settle(mut t: Talk, move r: Reading, since: u64, mut fx: cn.app.Fx<Msg, Job>) {
+    let Reading { page, undo, usage } = move r
+    let running = page.running
+    let rewritten = std.mem.replace(mut t.rewritten, false)
+    t.failures = 0
+    t.undo = undo
+    if usage is .Some(_) { t.usage = usage }
+    // Checked on what was read, before the live rows are mixed in.
+    t.owed.retain { o => o.call.is_empty() || !call_ended(page.rows, o.row, o.call) }
+    t.frozen.retain { f => row_in(page.rows, f.row) && !call_ended(page.rows, f.row, f.call) }
+    if t.settling > 0 && !running && t.ran <= since {
+        t.settling = 0
+        t.freeze(page.rows)
+    }
+    let rows = page.rows
+    let older = page.older
+    t.drop_prose()
+    if page.newer is .None {
+        t.keep_appended(mut rows)
+        t.keep_reports(mut rows)
+    }
+    if !rewritten {
+        cn.client.content.merge_page_if_needed(t.rows, mut rows)
+        // The page is a window on the end: the rows read before it are still right.
+        if page.newer is .None && t.newer is .None && !rows.is_empty() && row_at(t.rows, rows[0].id) is .Some(n) && n > 0 {
+            let joined: Option<Vec<cn.client.Message>> = try cn.client.history.join(t.rows.view_of()[..n + 1], rows)
+            if move joined is .Some(all) {
+                rows = all
+                older = t.older.clone()
+            }
+        }
+    }
+    for f in t.frozen { stop_clock(mut rows, f) }
+    t.owed.retain { o => !o.call.is_empty() || !text_closed(rows, o.row, o.ordinal) }
+    t.owed.retain { o => row_in(rows, o.row) }
+    t.overlap = if rewritten { overlaps([], rows, []) } else { overlaps(t.overlap, rows, t.rows) }
+    t.install(rows, older, page.newer)
+    t.appended.clear()
+    t.phase = .Ready
+    let still = t.heard <= since
+    if t.ran <= since { t.running = running }
+    t.queue_overlap(mut fx)
+    if t.newer is .Some(_) { t.owed.clear(); t.reports.clear(); t.settling = 0; return }
+    t.try_again(running, still, mut fx)
+}
+
+fn Talk.drop_prose(mut t: Talk) {
+    if t.prose.is_empty() { return }
+    let prose = std.mem.replace(mut t.prose, [])
+    let rows: Vec<cn.client.Message> = []
+    let revs: Vec<u64> = []
+    for i in 0..t.rows.len() {
+        if prose.contains(t.rows[i].id) { continue }
+        rows.push(t.rows[i].clone())
+        revs.push(t.revs[i])
+    }
+    t.rows = rows
+    t.revs = revs
+}
+
+/// The next read, if the turn, a tool, a text or a report still has to settle.
+fn Talk.try_again(mut t: Talk, running: bool, still: bool, mut fx: cn.app.Fx<Msg, Job>) {
+    let next: Option<i64> = .None
+    if t.settling > 0 {
+        if running { t.settling -= 1 }
+        if t.settling > 0 { next = .Some(settle_ms(if running { SETTLE_TRIES - t.settling } else { 1 })) }
+    }
+    let tries: u64 = 0
+    for o in mut t.owed { o.tries += 1; tries = std.num.max<u64>(tries, o.tries) }
+    for r in mut t.reports { r.tries += 1; tries = std.num.max<u64>(tries, r.tries) }
+    // A turn in progress says itself how its texts end.
+    t.owed.retain { o => o.tries < SETTLE_TRIES }
+    t.reports.retain { r => r.tries < SETTLE_TRIES }
+    if !t.owed.is_empty() || !t.reports.is_empty() {
+        let ms = settle_ms(tries)
+        next = .Some(if next is .Some(n) { std.num.min<i64>(n, ms) } else { ms })
+    }
+    if next is .Some(ms) { t.soon(ms, mut fx); return }
+    if !still && !t.dirty { t.calm = true; fx.after(1500, .Calm { session: t.session.clone(), heard: t.heard }) }
+}
+
+/// Puts `rows` on screen, telling the drawing which ones changed.
+fn Talk.install(mut t: Talk, move rows: Vec<cn.client.Message>, move older: Option<std.json.Value>, move newer: Option<std.json.Value>) {
+    let revs: Vec<u64> = []
+    let same = rows.len() == t.rows.len()
+    t.rev += 1
+    let from: u64 = 0
+    let known = Set.new<str>()
+    for i in 0..rows.len() {
+        let found: Option<u64> = .None
+        for j in from..t.rows.len() { if t.rows[j].id == rows[i].id { found = .Some(j); break } }
+        if found is .Some(j) {
+            if j != i { same = false }
+            from = j + 1
+            revs.push(if same_row(t.rows[j], rows[i]) { t.revs[j] } else { t.rev })
+        } else {
+            same = false
+            revs.push(t.rev)
+        }
+        known.insert(rows[i].id.clone())
+    }
+    if !same { t.shape += 1 }
+    t.totals = cn.client.history.RowTotals.of_rows(rows)
+    t.rows = rows
+    t.revs = revs
+    t.known = known
+    t.older = older
+    t.newer = newer
+}
+
+fn same_row(a: cn.client.Message, b: cn.client.Message) -> bool {
+    if a.completed != b.completed || a.role != b.role || a.usage != b.usage || a.parts.len() != b.parts.len() || a.body != b.body { return false }
+    for i in 0..a.parts.len() { if !same_part(a.parts[i], b.parts[i]) { return false } }
+    true
+}
+
+fn same_part(a: cn.client.content.Part, b: cn.client.content.Part) -> bool {
+    match a {
+        .Text(x) => b is .Text(y) && x == y
+        .Reasoning(x) => b is .Reasoning(y) && x == y
+        .SubagentReport(x) => b is .SubagentReport(y) && x == y
+        .System(x) => b is .System(y) && x == y
+        .Shell(x) => b is .Shell(y) && x == y
+        .Tool(x) => b is .Tool(y) && x == y
+        .Skill(x) => b is .Skill(y) && x == y
+        .File(x) => b is .File(y) && x == y
+        .PriorUsage(x) => b is .PriorUsage(y) && x == y
+        .TooLarge => b is .TooLarge
+    }
+}
+
+fn call_ended(rows: Vec<cn.client.Message>, row: str, call: str) -> bool {
+    let .Some(i) = row_at(rows, row) else { return false }
+    for p in rows[i].parts { if p is .Tool(x) && x.id == call { return !x.is_active() } }
+    false
+}
+
+fn text_closed(rows: Vec<cn.client.Message>, row: str, ordinal: u64) -> bool {
+    let .Some(i) = row_at(rows, row) else { return false }
+    let n: u64 = 0
+    for p in rows[i].parts {
+        if p is .Text(x) {
+            if n == ordinal { return x.provenance == .Closed }
+            n += 1
+        }
+    }
+    false
+}
+
+/// The turn is over: tools without an end are asked for again, and their clocks stop.
+fn Talk.freeze(mut t: Talk, rows: Vec<cn.client.Message>) {
+    let ended = std.mem.replace(mut t.ended, .None)
+    let from = rows.len()
+    while from > 0 && rows[from - 1].role != "user" { from -= 1 }
+    for i in from..rows.len() {
+        for p in rows[i].parts {
+            let .Tool(x) = p else { continue }
+            if !x.is_active() { continue }
+            t.owe(rows[i].id, x.id, 0)
+            let at = if ended is .Some(e) && (x.started ?? 0) <= e { ended } else { x.started }
+            if at is .Some(ms) && t.frozen.len() < MAX_OWED && !t.frozen.any({ f => f.row == rows[i].id && f.call == x.id }) {
+                t.frozen.push(Frozen { row: rows[i].id.clone(), call: x.id.clone(), at: ms })
+            }
+        }
+    }
+}
+
+fn stop_clock(mut rows: Vec<cn.client.Message>, f: Frozen) {
+    let .Some(i) = row_at(rows, f.row) else { return }
+    for k in 0..rows[i].parts.len() {
+        let late = rows[i].parts[k] is .Tool(x) && x.id == f.call && x.ended is .None && (x.status == "running" || x.status == "streaming") && (x.started ?? 0) <= f.at
+        if !late { continue }
+        if move std.mem.replace(mut rows[i].parts[k], .TooLarge) is .Tool(x) {
+            let tool = x
+            tool.ended = .Some(f.at)
+            rows[i].parts[k] = .Tool(tool)
+        }
+    }
+}
+
+/// Rows said while the read was under way, which it may be too old to hold.
+fn Talk.keep_appended(t: Talk, mut rows: Vec<cn.client.Message>) {
+    for id in t.appended {
+        if row_in(rows, id) { continue }
+        let .Some(i) = row_at(t.rows, id) else { continue }
+        let at = rows.len()
+        for j in i + 1..t.rows.len() { if row_at(rows, t.rows[j].id) is .Some(k) { at = k; break } }
+        keep(mut rows, at, t.rows[i])
+    }
+}
+
+/// Subagent reports which the history doesn't list yet.
+fn Talk.keep_reports(mut t: Talk, mut rows: Vec<cn.client.Message>) {
+    let left: Vec<Report> = []
+    for r in move std.mem.replace(mut t.reports, []) {
+        if row_in(rows, r.row) { continue }
+        if row_at(t.rows, r.row) is .Some(i) {
+            // It can come back under another id.
+            if !r.row.starts_with("msg_") && rows.count({ x => same_report(x, t.rows[i]) }) > r.before { continue }
+            keep(mut rows, rows.len(), t.rows[i])
+        }
+        left.push(r)
+    }
+    t.reports = left
+}
+
+fn keep(mut rows: Vec<cn.client.Message>, at: u64, row: cn.client.Message) {
+    if rows.len() >= cn.client.history.MAX_ROWS { return }
+    rows.insert(at, row.clone()) catch { _ => return }
+    let fits: Option<()> = try cn.client.history.check(rows)
+    if fits is .None { let _ = rows.try_remove(at) }
+}
+
+/// A prompt the conversation shows isn't waiting any more.
+fn Talk.queue_overlap(mut t: Talk, mut fx: cn.app.Fx<Msg, Job>) {
+    let n = t.queue.len()
+    let known: view Set<str> = t.known
+    t.queue.retain { q => !known.contains_str(q.id) }
+    if t.queue.len() != n { t.queue_soon(mut fx) }
+}
+
+/// The page before the rows, joined to them.
+fn Talk.prepend(mut t: Talk, move page: cn.client.history.Page) fails { cn.client.Error, cn.client.history.ResidentLimit, cn.client.history.ReasoningLimit } {
+    cn.client.history.edge_page(page, t.rows, .Before)?
+    let rows = cn.client.history.join(page.rows, t.rows)?
+    let newer = t.newer.clone()
+    t.install(rows, page.older, newer)
+}

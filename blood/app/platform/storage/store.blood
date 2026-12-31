@@ -88,6 +88,16 @@ pub fn Store.save(s: Store, admitted: u64, name: str, limit: u64, bytes: [u8]) -
     true
 }
 
+/// `save` of what `change` makes of the saved content, under one lock: tabs can share a file.
+pub fn Store.merge(s: Store, admitted: u64, name: str, limit: u64, change: |Option<Vec<u8>>| -> Vec<u8>) -> bool needs { std.sys.Fs } fails { Error } {
+    let lock = hold(s)?
+    defer lock.release()
+    if !enabled(s.dir)? || generation(s.dir)? != admitted { return false }
+    let next = change(read_file(s.dir, name, limit)?)
+    save_file(s.dir, name, limit, next)?
+    true
+}
+
 /// Reads, changes and writes a file under one lock: seen marks and other small records. They are
 /// not part of what restore keeps.
 pub fn Store.update(s: Store, name: str, limit: u64, change: |Option<Vec<u8>>| -> Vec<u8>) needs { std.sys.Fs } fails { Error } {

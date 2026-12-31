@@ -160,6 +160,31 @@ pub fn App.arrange(mut a: App, win: u64, scene: ui.Scene<Msg>, host: u64) -> Vec
     out
 }
 
+/// Keeps the conversations not on screen within `Cx.memory`: the oldest leave first, then the earlier
+/// rows of the tabs nobody sees.
+priv fn trim(mut a: App) {
+    let stamp = a.fresh()
+    let bytes: u64 = 0
+    for i in 0..a.tabs.len() {
+        a.tabs[i].project.data.stamp(stamp)
+        bytes += a.tabs[i].project.data.spare_bytes(a.is_hidden(i))
+    }
+    while bytes > a.cx.memory {
+        let last: Option<(u64, u64)> = .None
+        for i in 0..a.tabs.len() {
+            if a.tabs[i].project.data.oldest() is .Some(at) && (last is .None || (last is .Some(l) && at < l.1)) { last = .Some((i, at)) }
+        }
+        let .Some((i, _)) = last else { break }
+        let was = a.tabs[i].project.data.spare_bytes(false)
+        a.tabs[i].project.data.drop_oldest()
+        bytes = bytes.saturating_sub(was - a.tabs[i].project.data.spare_bytes(false))
+    }
+    if bytes <= a.cx.memory { return }
+    for i in 0..a.tabs.len() { if a.is_hidden(i) { a.tabs[i].project.data.shrink() } }
+}
+
+priv fn App.is_hidden(a: App, i: u64) -> bool { !a.wins.any({ w => w.tab == a.tabs[i].project.tab }) }
+
 /// Tells an event to every area, or to those of the project it is about.
 pub fn tell(mut a: App, event: Event, mut cmds: ui.Cmds<Msg>) {
     let out = Fx.new<Msg, Work>()
@@ -275,6 +300,7 @@ priv fn perform(mut a: App, tab: u64, area: Area, move act: Act, mut cmds: ui.Cm
             let is = a.cx.link == .Online
             if was != is { tell(mut a, if is { .Online } else { .Offline }, mut cmds) }
         }
+        .Trim => trim(mut a)
         .SetPrefs { prefs } => {
             a.cx.prefs = prefs
             tell(mut a, .Prefs, mut cmds)

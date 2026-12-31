@@ -1,0 +1,99 @@
+/// The conversations opened in a project, to go back and forward through as a browser does, and what
+/// was open when the application closed.
+namespace cn.app.state
+
+const MAX_VISITS: u64 = 50
+const MAX_OPENED: u64 = 64
+
+@derive(Eq)
+pub struct Visits { ids: Vec<str> = [], at: u64 = 0 }
+
+fn Visits.record(mut v: Visits, id: str) {
+    if v.at < v.ids.len() && v.ids[v.at] == id { return }
+    v.ids.truncate(v.at + 1)
+    v.ids.push(id.clone())
+    if v.ids.len() > MAX_VISITS { v.ids.drop_front(1) }
+    v.at = v.ids.len() - 1
+}
+
+/// Where a step leads from the conversation `shown`, `""` for none.
+fn Visits.next(v: Visits, back: bool, shown: str) -> Option<u64> {
+    let i = v.at
+    if back {
+        // A new conversation isn't a visit: back leads to the last one.
+        if i < v.ids.len() && v.ids[i] != shown { return .Some(i) }
+        while i > 0 {
+            i -= 1
+            if v.ids[i] != shown { return .Some(i) }
+        }
+        return .None
+    }
+    while i + 1 < v.ids.len() {
+        i += 1
+        if v.ids[i] != shown { return .Some(i) }
+    }
+    .None
+}
+
+pub fn Visits.can_go(v: Visits, back: bool, shown: str) -> bool { v.next(back, shown) is .Some(_) }
+
+/// The conversation is gone.
+fn Visits.forget(mut v: Visits, id: str) {
+    let i: u64 = 0
+    while i < v.ids.len() {
+        if v.ids[i] != id { i += 1; continue }
+        let _ = v.ids.try_remove(i)
+        if v.at >= i && v.at > 0 { v.at -= 1 }
+    }
+}
+
+/// What was open in a project.
+@derive(Eq)
+struct Opened { server: str, root: str, session: str = "", visits: Visits = Visits {} }
+
+fn encode_opened(all: Vec<Opened>) -> Vec<u8> {
+    let rows: Vec<std.json.Value> = []
+    for p in all {
+        let ids: Vec<std.json.Value> = []
+        for id in p.visits.ids { ids.push(cn.client.value.string(id)) }
+        let o = std.json.object()
+        o.push("server", cn.client.value.string(p.server))
+        o.push("root", cn.client.value.string(p.root))
+        o.push("session", cn.client.value.string(p.session))
+        o.push("visits", list_of(ids))
+        o.push("at", cn.client.value.number(p.visits.at))
+        rows.push(o.finish())
+    }
+    let o = std.json.object()
+    o.push("projects", list_of(rows))
+    std.bytes.of_str(o.finish().encode())
+}
+
+fn decode_opened(bytes: [u8]) -> Vec<Opened> {
+    let out: Vec<Opened> = []
+    let .Ok(v) = try std.json.Value.parse_bytes(bytes) else { return out }
+    let .Some(.List { items }) = v.get_view("projects") else { return out }
+    for i in 0..items.len() {
+        let x: view std.json.Value = items[i]
+        let p = Opened { server: cn.client.value.text(x, "server"), root: cn.client.value.text(x, "root"), session: id_in(x, "session") ?? "" }
+        if p.server.is_empty() || !cn.client.apis.absolute(p.root) || out.len() >= MAX_OPENED { continue }
+        if x.get_view("visits") is .Some(.List { items: ids }) {
+            for j in 0..ids.len() {
+                let id = if ids[j] is .Str(s) { s.clone() } else { "" }
+                if cn.client.history.valid_id(id) && p.visits.ids.len() < MAX_VISITS { p.visits.ids.push(id) }
+            }
+        }
+        p.visits.at = std.num.min<u64>(cn.client.u64_at(x, "at") ?? 0, p.visits.ids.len().saturating_sub(1))
+        out.push(p)
+    }
+    out
+}
+
+/// The projects used last come first.
+fn merge_opened(old: Vec<Opened>, mine: Opened) -> Vec<Opened> {
+    let out: Vec<Opened> = [mine.clone()]
+    for o in old {
+        if out.len() < MAX_OPENED && !(o.server == mine.server && cn.client.server_path.same(o.root, mine.root)) { out.push(o.clone()) }
+    }
+    out
+}

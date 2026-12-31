@@ -1,0 +1,140 @@
+/// What the workers read for the state of a project.
+namespace cn.app.state
+
+/// Why a page couldn't be read.
+pub enum Unread {
+    /// Another try may do.
+    Retry { why: str }
+    /// The message it was asked around is gone.
+    Anchor
+    Never { key: str }
+}
+
+fn why(e: cn.client.Error) -> str { e.message() ?? "$e" }
+
+/// Which part of a conversation.
+pub enum Where { Latest, Cursor { cursor: std.json.Value }, Around { message: str }, Oldest }
+
+fn Where.target(w: Where) -> std.json.Value {
+    match w {
+        .Latest => cn.client.value.with(cn.client.value.object(), "kind", cn.client.value.string("latest"))
+        .Oldest => cn.client.value.with(cn.client.value.object(), "kind", cn.client.value.string("oldest"))
+        .Around { message } => cursor("around", message)
+        .Cursor { cursor } => cursor.clone()
+    }
+}
+
+fn read_window(b: cn.client.Backend, session: str, target: std.json.Value) -> cn.client.history.Page needs { cn.client.Api } fails { Unread } {
+    let body = cn.client.value.with(cn.client.value.with(cn.client.value.object(), "sessionID", cn.client.value.string(session)), "target", target.clone())
+    let q = cn.client.post(b.api("session-history/window")).json(body.encode()).max(cn.client.history.WINDOW_BYTES)
+        .header("x-codenomad-user-files", "reference-v1").header("x-codenomad-media", "deferred")
+    let v = cn.client.ask_json(b, q) catch { e => fail .Retry(why(e)) }
+    let never = cn.client.history.Unreadable.of(v)
+    cn.client.history.decode_target(v, target) catch {
+        cn.client.history.AnchorMissing {} => fail .Anchor
+        cn.client.history.HistoryUnavailable {} => {
+            if never is .Some(u) { fail .Never(u.message_key()) }
+            fail .Retry("history unavailable")
+        }
+        cn.client.history.ResidentLimit {} | cn.client.history.ReasoningLimit {} => fail .Retry("history window too large")
+        cn.client.Error.Invalid { why } => fail .Retry(why)
+        _ => fail .Retry("history unavailable")
+    }
+}
+
+/// The last rows as OpenCode has them, the reply being written included.
+fn read_tail(b: cn.client.Backend, session: str, limit: u64) -> cn.client.history.Tail needs { cn.client.Api } fails { Unread } {
+    let q = cn.client.get(b.instance("session/$session/message")).query("limit", "$limit").query("order", "desc")
+        .header("x-codenomad-media", "deferred").max(cn.client.history.WINDOW_BYTES)
+    let v = cn.client.ask_json(b, q) catch { e => fail .Retry(why(e)) }
+    cn.client.history.decode_tail_messages(v, limit) catch { _ => fail .Retry("invalid message tail") }
+}
+
+/// A window, the reply being written, and what the session's record says after them.
+fn read_talk(b: cn.client.Backend, session: str, at: Where) -> Reading needs { cn.client.Api } fails { Unread } {
+    let page = read_window(b, session, at.target())?
+    // The window leaves out what is still being written.
+    let last = page.rows.len()
+    while last > 0 && page.rows[last - 1].role != "assistant" { last -= 1 }
+    if page.newer is .None && last > 0 && !page.rows[last - 1].completed {
+        if (try read_tail(b, session, 4)) is .Ok(tail) { cn.client.content.merge_page_if_needed(tail.rows, mut page.rows) }
+    }
+    if at is .Cursor { .. } { return Reading { page } }
+    let v = cn.client.ask_json(b, cn.client.get(b.instance("session/$session"))) catch { e => fail .Retry(why(e)) }
+    let record: view std.json.Value = if v.get_view("data") is .Some(d) { d } else { v }
+    if ms_at(record, "time.busy") is .Some(busy) { page.running = busy > (ms_at(record, "time.idle") ?? 0) }
+    Reading { page, undo: id_in(record, "revert.messageID"), usage: cn.client.content.Usage.decode(record) }
+}
+
+/// The folders of the project's checkouts, and whether Git lists them.
+fn read_folders(b: cn.client.Backend, path: str) -> (Vec<str>, bool) needs { cn.client.Api } fails { cn.client.Error } {
+    let v = cn.client.ask_json(b, cn.client.get(b.api("worktrees")).max(8 * 1024 * 1024))?
+    let .Some(.List { items }) = v.get_view("worktrees") else { fail cn.client.invalid("invalid worktree inventory") }
+    let out: Vec<str> = [path.clone()]
+    for i in 0..items.len() {
+        if cn.client.bool_at(items[i], "nestedFolderMissing") == .Some(true) { continue }
+        let folder = text_in(items[i], "serviceDirectory") ?? cn.client.value.text(items[i], "directory")
+        if !cn.client.apis.absolute(folder) { fail cn.client.invalid("invalid worktree directory") }
+        if !out.any({ f => cn.client.server_path.same(f, folder) }) { out.push(folder) }
+    }
+    (out, cn.client.bool_at(v, "isGitRepo") == .Some(true) && cn.client.bool_at(v, "gitAvailable") != .Some(false))
+}
+
+/// The id OpenCode gives the project of this folder; none outside Git.
+fn read_project(b: cn.client.Backend, path: str) -> Option<str> needs { cn.client.Api } fails { cn.client.Error } {
+    let v = cn.client.ask_json(b, cn.client.get(b.instance("location")).query("location[directory]", path))?
+    let place: view std.json.Value = if v.get_view("data") is .Some(d) { d } else { v }
+    if id_in(place, "project.id") is .Some(id) && id != "global" { .Some(id) } else { .None }
+}
+
+/// Reads every session of the project, giving each page as it comes.
+fn read_sessions(b: cn.client.Backend, path: str, read: u64, tell: |move Msg| -> ()) needs { cn.client.Api } fails { cn.client.Error } {
+    let list = cn.client.get(b.instance("session"))
+    // The project's own conversations first: they are what is looked for.
+    let (rows, _) = read_page(cn.client.ask_json(b, list.clone().query("directory", path).query("parentID", "null").query("limit", "200").query("order", "desc"))?)?
+    tell(.Sessions { read, rows })
+    let (owned, git) = read_folders(b, path)?
+    tell(.Folders { read, folders: owned })
+    let id: Option<str> = if git { read_project(b, path)? } else { .None }
+    let scopes: Vec<cn.client.Request> = if id is .Some(id) {
+        // Those of the folder which OpenCode files under no project come after.
+        [list.clone().query("project", id), list.clone().query("project", "global").query("directory", path)]
+    } else { [list.clone().query("directory", path)] }
+    for i in 0..scopes.len() {
+        let q = scopes[i].clone().query("limit", "200").query("order", "desc")
+        let seen = Set.new<str>()
+        for _ in 0..1000 {
+            let reply = cn.client.ask_json(b, q) catch {
+                // Older versions refuse the second scope.
+                e => if i > 0 && seen.is_empty() { break } else { fail e }
+            }
+            let (rows, next) = read_page(reply)?
+            tell(.Sessions { read, rows })
+            let .Some(cursor) = next else { break }
+            if !seen.insert(cursor.clone()) { fail cn.client.invalid("session pagination does not advance") }
+            q = list.clone().query("cursor", cursor).query("limit", "200")
+        }
+    }
+}
+
+/// The running sessions, and whether they are all known.
+fn read_active(b: cn.client.Backend) -> (Vec<str>, bool) needs { cn.client.Api } fails { cn.client.Error } {
+    let out: Vec<str> = []
+    let whole = true
+    let after = ""
+    let seen = Set.new<str>()
+    for _ in 0..16 {
+        let q = cn.client.get(b.instance("session/active")).query("paginated", "1")
+        if !after.is_empty() { q = q.query("after", after) }
+        let v = cn.client.ask_json(b, q)?
+        let data: view std.json.Value = if v.get_view("data") is .Some(d) { d } else { v }
+        let .Object { keys, .. } = data else { fail cn.client.invalid("invalid active session map") }
+        for i in 0..keys.len() { let id = keys[i].clone(); if cn.client.history.valid_id(id) && !scheduled(id) && !out.contains(id) { out.push(id) } }
+        if cn.client.bool_at(v, "paginated") != .Some(true) { return (out, false) }
+        if cn.client.value.present(v, "incomplete") && cn.client.bool_at(v, "incomplete") != .Some(false) { whole = false }
+        after = cn.client.value.text(v, "nextCursor")
+        if after.is_empty() { return (out, whole) }
+        if !seen.insert(after.clone()) { return (out, false) }
+    }
+    (out, false)
+}

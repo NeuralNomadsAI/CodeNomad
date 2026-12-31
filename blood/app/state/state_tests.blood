@@ -1,0 +1,245 @@
+/// The state of a project fed with the server's frames and answers, without a server.
+namespace cn.app.state
+
+/// A project's state, and the work it asked for.
+struct Bench { d: Data = Data {}, fx: cn.app.Fx<Msg, Job>, n: u64 = 0 }
+
+fn Bench.new() -> Bench { Bench { fx: cn.app.Fx.new<Msg, Job>() } }
+
+fn Bench.msg(mut b: Bench, move m: Msg) { b.d.take("/repo", move m, mut b.fx) }
+
+/// A native event, with its own id.
+fn Bench.say(mut b: Bench, kind: str, data: str) {
+    b.n += 1
+    b.repeat(kind, data)
+}
+
+/// The last event again, id included.
+fn Bench.repeat(mut b: Bench, kind: str, data: str) {
+    let v = json("{\"type\":\"instance.event\",\"instanceId\":\"ws1\",\"event\":{\"id\":\"evt_${b.n}\",\"type\":\"$kind\",\"created\":${1000 + b.n},\"location\":{\"directory\":\"/repo\"},\"data\":$data}}")
+    b.d.hear(v, "/repo", mut b.fx)
+}
+
+fn Bench.delta(mut b: Bench, text: str) {
+    b.say("session.text.delta", "{\"sessionID\":\"ses_a\",\"assistantMessageID\":\"msg_2\",\"ordinal\":0,\"delta\":\"$text\"}")
+}
+
+fn json(text: str) -> std.json.Value { std.json.Value.parse(text) ?? std.json.Value.Null }
+
+fn user(id: str, text: str) -> str { "{\"id\":\"$id\",\"type\":\"user\",\"text\":\"$text\",\"time\":{\"created\":1}}" }
+
+fn reply(id: str, text: str, done: bool) -> str {
+    let time = if done { "{\"created\":1,\"completed\":2}" } else { "{\"created\":1}" }
+    "{\"id\":\"$id\",\"type\":\"assistant\",\"time\":$time,\"content\":[{\"type\":\"text\",\"text\":\"$text\"}]}"
+}
+
+fn page(rows: [str], older: str, running: bool) -> Reading {
+    let all = ""
+    for i in 0..rows.len() { if i > 0 { all.push(",") }; all.push(rows[i]) }
+    let v = json("{\"status\":\"window\",\"latest\":true,\"newer\":null,\"older\":$older,\"messages\":[$all]}")
+    let p = cn.client.history.decode(v) catch { _ => cn.client.history.Page {} }
+    p.running = running
+    Reading { page: p }
+}
+
+/// Answers the read in progress, which began at `since`.
+fn Bench.answer(mut b: Bench, since: u64, move r: Reading) {
+    let m: Msg = .Read { session: b.d.talk.session.clone(), read: b.d.talk.read, history: b.d.talk.history, since, reading: r }
+    b.msg(m)
+}
+
+/// `ses_a` open, one prompt answered so far by "Hel", still running.
+fn talking() -> Bench {
+    let b = Bench.new()
+    b.d.open("ses_a", mut b.fx)
+    b.answer(0, page([user("msg_1", "hi"), reply("msg_2", "Hel", false)], "null", true))
+    b
+}
+
+fn Bench.body(b: Bench) -> str { if b.d.talk.rows.is_empty() { "" } else { b.d.talk.rows[b.d.talk.rows.len() - 1].body.clone() } }
+
+test "words said while a page was read are neither lost nor doubled" {
+    // (delta after delta, what shows): the page already held "Hel".
+    let cases: [([str; 3], str); 4] = [
+        (["p me", " no", "w"], "Help me now"),
+        // The events of the page's own text arrive after it.
+        (["Hel", "lo", "!"], "Hello!"),
+        (["H", "el", "lo"], "Hello"),
+        (["el", "lo", "?"], "Hello?"),
+    ]
+    for c in cases {
+        let b = talking()
+        for text in c.0 { b.delta(text) }
+        assert b.body() == c.1
+        assert b.d.talk.phase == .Ready && b.d.talk.running
+    }
+}
+
+test "a turn is built from its events, and an event told twice counts once" {
+    let b = talking()
+    b.say("session.text.ended", "{\"sessionID\":\"ses_a\",\"assistantMessageID\":\"msg_2\",\"ordinal\":0,\"text\":\"Hello\"}")
+    assert b.body() == "Hello"
+    let id = "\"sessionID\":\"ses_a\",\"assistantMessageID\":\"msg_3\""
+    b.say("session.step.started", "{$id}")
+    b.say("session.reasoning.started", "{$id,\"ordinal\":0}")
+    b.say("session.reasoning.delta", "{$id,\"ordinal\":0,\"delta\":\"think\"}")
+    b.say("session.text.started", "{$id,\"ordinal\":0}")
+    b.say("session.text.delta", "{$id,\"ordinal\":0,\"delta\":\"ab\"}")
+    b.repeat("session.text.delta", "{$id,\"ordinal\":0,\"delta\":\"ab\"}")
+    b.say("session.tool.input.started", "{$id,\"id\":\"call_1\",\"name\":\"read\"}")
+    b.say("session.tool.called", "{$id,\"id\":\"call_1\",\"input\":{\"path\":\"a\"}}")
+    let last = b.d.talk.rows[2].clone()
+    assert b.d.talk.rows.len() == 3 && last.id == "msg_3" && last.body == "ab" && last.parts.len() == 3
+    assert last.parts[0] is .Reasoning(r) && r.text == "think"
+    assert last.parts[2] is .Tool(t) && t.status == "running"
+    // Another conversation's words change nothing here.
+    let rev = b.d.talk.rev
+    b.say("session.text.delta", "{\"sessionID\":\"ses_b\",\"assistantMessageID\":\"msg_3\",\"ordinal\":0,\"delta\":\"zz\"}")
+    assert b.d.talk.rev == rev
+}
+
+test "only the rows that changed get a new revision" {
+    let b = talking()
+    let revs = b.d.talk.revs.clone()
+    let shape = b.d.talk.shape
+    b.delta("p")
+    assert b.d.talk.revs[0] == revs[0] && b.d.talk.revs[1] > revs[1] && b.d.talk.shape == shape
+    // The same rows read again redraw nothing.
+    let was = b.d.talk.revs.clone()
+    b.d.talk.soon(0, mut b.fx)
+    b.msg(.Due { session: "ses_a" })
+    b.answer(b.d.count, page([user("msg_1", "hi"), reply("msg_2", "Hel", false)], "null", true))
+    assert b.d.talk.revs == was && b.body() == "Help"
+}
+
+test "a page read before the conversation was rewritten is thrown away" {
+    let b = talking()
+    b.d.talk.soon(0, mut b.fx)
+    b.msg(.Due { session: "ses_a" })
+    let old: Msg = .Read { session: "ses_a", read: b.d.talk.read, history: b.d.talk.history, since: b.d.count, reading: page([user("msg_1", "old")], "null", false) }
+    b.say("session.revert.committed", "{\"sessionID\":\"ses_a\"}")
+    b.msg(old)
+    assert b.d.talk.rows.len() == 2 && b.d.talk.dirty
+    b.msg(.Due { session: "ses_a" })
+    b.answer(b.d.count, page([user("msg_1", "hi")], "null", false))
+    assert b.d.talk.rows.len() == 1 && !b.d.talk.running
+}
+
+test "the end of a turn is read again until the history has it" {
+    let b = talking()
+    b.say("session.tool.input.started", "{\"sessionID\":\"ses_a\",\"assistantMessageID\":\"msg_2\",\"id\":\"call_1\",\"name\":\"read\"}")
+    b.say("session.execution.succeeded", "{\"sessionID\":\"ses_a\"}")
+    assert !b.d.talk.running && b.d.talk.dirty
+    b.msg(.Due { session: "ses_a" })
+    // OpenCode has not written the end yet.
+    b.answer(b.d.count, page([user("msg_1", "hi"), reply("msg_2", "Hello", false)], "null", true))
+    assert b.d.talk.dirty
+    b.msg(.Due { session: "ses_a" })
+    b.answer(b.d.count, page([user("msg_1", "hi"), reply("msg_2", "Hello", true)], "null", false))
+    assert !b.d.talk.dirty && b.d.talk.rows[1].completed
+}
+
+test "earlier rows stay when the end is read again, and are read back once dropped" {
+    let b = Bench.new()
+    b.d.open("ses_a", mut b.fx)
+    let before = "{\"kind\":\"before\",\"messageID\":\"msg_3\"}"
+    b.answer(0, page([user("msg_3", "c"), reply("msg_4", "d", true)], before, false))
+    b.msg(.Older)
+    let p = page([user("msg_1", "a"), reply("msg_2", "b", true), user("msg_3", "c")], "null", false).page
+    b.msg(.Before { session: "ses_a", history: b.d.talk.history, page: p })
+    assert b.d.talk.rows.len() == 4 && b.d.talk.older is .None
+    b.d.talk.soon(0, mut b.fx)
+    b.msg(.Due { session: "ses_a" })
+    b.answer(b.d.count, page([user("msg_3", "c"), reply("msg_4", "d", true), user("msg_5", "e")], before, false))
+    assert b.d.talk.rows.len() == 5 && b.d.talk.rows[0].id == "msg_1" && b.d.talk.older is .None
+}
+
+test "a conversation already seen shows at once, unless it was rewritten meanwhile" {
+    for rewritten in [false, true] {
+        let b = talking()
+        b.d.open("ses_b", mut b.fx)
+        assert b.d.talk.phase == .Loading && b.d.talk.rows.is_empty()
+        if rewritten { b.say("session.revert.committed", "{\"sessionID\":\"ses_a\"}") }
+        b.d.open("ses_a", mut b.fx)
+        assert b.d.talk.rows.len() == (if rewritten { 0u64 } else { 2 })
+        assert b.d.talk.phase == (if rewritten { Phase.Loading } else { .Stale })
+    }
+}
+
+test "a staged undo hides the end, whatever the ids before it" {
+    let t = Talk { undo: .Some("msg_5") }
+    assert t.shown() == 0
+    for id in ["msg_9", "msg_1", "msg_5", "msg_6"] {
+        let _ = t.append(cn.client.Message { id: id.clone(), role: "user", completed: true, body: "", usage: .None, parts: [] })
+    }
+    assert t.shown() == 2
+}
+
+test "a delivered prompt leaves the queue for the conversation" {
+    let b = talking()
+    let item = "\"item\":{\"type\":\"user\",\"delivery\":\"queue\",\"payload\":{\"text\":\"next\"}}"
+    b.say("session.inbox.enqueued", "{\"sessionID\":\"ses_a\",\"inboxID\":\"msg_7\",$item}")
+    assert b.d.talk.queue.len() == 1 && b.d.talk.queue[0].editable && b.d.talk.queue[0].delivery == .Queue
+    b.say("session.inbox.delivery.changed", "{\"sessionID\":\"ses_a\",\"inboxID\":\"msg_7\",\"delivery\":\"steer\"}")
+    assert b.d.talk.queue[0].delivery == .Steer
+    b.say("session.inbox.delivered", "{\"sessionID\":\"ses_a\",\"inboxID\":\"msg_7\"}")
+    assert b.d.talk.queue.is_empty() && b.body() == "next" && b.d.talk.rows.len() == 3
+}
+
+fn listed(id: str, updated: u64) -> Session { Session { id: id.clone(), directory: "/repo", updated } }
+
+test "events win over a reading of the sessions which began before them" {
+    let b = Bench.new()
+    b.d.refresh("/repo", mut b.fx)
+    let read = b.d.sessions.read
+    b.say("session.created", "{\"sessionID\":\"ses_new\",\"title\":\"New\",\"parentID\":null,\"time\":{\"created\":50}}")
+    b.say("session.renamed", "{\"sessionID\":\"ses_new\",\"title\":\"Named\"}")
+    b.say("session.deleted", "{\"sessionID\":\"ses_gone\"}")
+    b.msg(.Sessions { read, rows: [listed("ses_gone", 9), listed("ses_a", 10), listed("ses_new", 1)] })
+    b.msg(.AllSessions { read })
+    let s: view Sessions = b.d.sessions
+    assert s.rows.len() == 2 && s.rows[0].id == "ses_new" && s.rows[0].title == "Named" && s.rows[1].id == "ses_a"
+    // The next whole reading decides again.
+    b.d.refresh("/repo", mut b.fx)
+    let next = b.d.sessions.read
+    b.msg(.Sessions { read: next, rows: [listed("ses_a", 10)] })
+    b.msg(.AllSessions { read: next })
+    assert b.d.sessions.rows.len() == 1
+}
+
+test "a session works, waits, ends unseen, and is seen once opened" {
+    let b = Bench.new()
+    b.d.sessions.put(listed("ses_b", 1))
+    b.d.sessions.put(listed("ses_c", 2))
+    let id = "{\"sessionID\":\"ses_b\"}"
+    b.say("session.execution.started", id)
+    assert b.d.sessions.doing("ses_b") == .Working && b.d.sessions.rows[0].id == "ses_b"
+    b.say("session.retry.scheduled", "{\"sessionID\":\"ses_b\",\"attempt\":2,\"at\":77,\"error\":{\"status\":429,\"message\":\"Usage Limit reached\"}}")
+    assert b.d.sessions.doing("ses_b") is .Retrying { attempt: 2, next_ms: 77, quota: true, .. }
+    // A list of running sessions older than the news doesn't undo it.
+    b.msg(.Active { since: 0, ids: [], complete: true })
+    assert b.d.sessions.is_busy("ses_b")
+    b.say("session.execution.succeeded", id)
+    assert !b.d.sessions.is_busy("ses_b") && b.d.sessions.is_unseen("ses_b")
+    b.d.open("ses_b", mut b.fx)
+    assert !b.d.sessions.is_unseen("ses_b")
+}
+
+fn asks(session: str, id: str) -> Asks {
+    let page = "{\"data\":[{\"id\":\"$id\",\"sessionID\":\"$session\",\"action\":\"bash\",\"resources\":[\"ls\"],\"save\":[]}]}"
+    let list = cn.client.agent_permissions.parse_page(page, session) catch { _ => cn.client.agent_permissions.PermissionList {} }
+    for p in mut list.rows { p.session_id = session.clone() }
+    Asks { session: session.clone(), permissions: list.rows }
+}
+
+test "a request answered while it was read doesn't come back" {
+    let b = Bench.new()
+    b.say("permission.asked", "{\"sessionID\":\"ses_b\",\"id\":\"per_1\"}")
+    assert b.fx.jobs.any({ j => j is .Asks { session } && session == "ses_b" })
+    b.msg(.Asked { asks: asks("ses_b", "per_1") })
+    assert b.d.pending.asks("ses_b") && !b.d.pending.asks("ses_a")
+    b.say("permission.replied", "{\"sessionID\":\"ses_b\",\"requestID\":\"per_1\"}")
+    assert !b.d.pending.asks("ses_b")
+    b.msg(.Asked { asks: asks("ses_b", "per_1") })
+    assert b.d.pending.permissions.is_empty()
+}

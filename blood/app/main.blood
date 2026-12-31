@@ -2,7 +2,7 @@
 namespace cn.app.main
 
 pub fn main() -> u8 {
-    provide { http.Client.Host, tls.Disabled, ui.WindowHost, cn.client.Api.Live, cn.app.Bell } {
+    provide { http.Client.Host, tls.Disabled, ui.WindowHost, cn.client.Api.Live, cn.app.Bell, cn.host.ProcessSys } {
         // Workers may only read the environment's immutable snapshot.
         provide { std.sys.Env.Snapshot } {
             let bus = cn.app.Bus.new()
@@ -20,10 +20,22 @@ pub fn main() -> u8 {
     }
 }
 
-priv fn window(bus: cn.app.Bus) -> u8 needs { ui.WindowHost, std.sys.Env, std.sys.Clock, std.sys.Process } {
+/// The folder of the profile this launch opens. Without one the application works and keeps nothing.
+priv fn store() -> Option<cn.app.platform.storage.Store> needs { std.sys.Env, std.sys.Fs } {
+    let home = cn.app.platform.data_profiles.home_directory() ?? return .None
+    let launch = cn.app.platform.data_profiles.Launch.read(home, home)
+    let first = cn.app.platform.data_profiles.select(launch, "") catch { _ => return .None }
+    let choices = cn.app.platform.data_profiles.read_choices(first.choices_dir()) ?? ""
+    let profile = cn.app.platform.data_profiles.select(launch, choices) catch { _ => return .None }
+    try cn.app.platform.storage.Store.open(profile.state_dir())
+}
+
+priv fn window(bus: cn.app.Bus) -> u8 needs { ui.WindowHost, std.sys.Env, std.sys.Clock, std.sys.Fs, std.sys.Process, cn.host.ProcessSys } {
     let r = ui.app.Runner.open<u64, cn.app.Msg>()
     defer r.close()
     let a = cn.app.App.new(cn.theme.Theme.built_in("", true, false, false, .En))
+    a.cx.store = store()
+    a.cx.memory = cn.app.state.memory_for(cn.host.total_physical_memory())
     a.cx.utc_offset = std.sys.Clock.zone_offset(std.sys.Clock.wall()) catch { _ => 0 }
     let first = true
     while r.next(

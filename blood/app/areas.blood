@@ -26,6 +26,7 @@ pub struct Tab {
 }
 
 pub enum AreaMsg {
+    State { msg: cn.app.state.Msg }
     Link { msg: cn.app.link.Msg }
     Launcher { msg: cn.app.launcher.Msg }
     Settings { msg: cn.app.settings.Msg }
@@ -44,6 +45,7 @@ pub enum AreaMsg {
 }
 
 pub enum AreaJob {
+    State { job: cn.app.state.Job }
     Link { job: cn.app.link.Job }
     Launcher { job: cn.app.launcher.Job }
     Settings { job: cn.app.settings.Job }
@@ -63,6 +65,7 @@ pub enum AreaJob {
 
 pub fn AreaMsg.area(m: AreaMsg) -> Area {
     match m {
+        .State { .. } => .State
         .Link { .. } => .Link
         .Launcher { .. } => .Launcher
         .Settings { .. } => .Settings
@@ -83,7 +86,7 @@ pub fn AreaMsg.area(m: AreaMsg) -> Area {
 
 pub fn Area.ready(a: Area) -> bool {
     match a {
-        .Shell => true
+        .Shell | .State => true
         .Link => cn.app.link.READY
         .Launcher => cn.app.launcher.READY
         .Settings => cn.app.settings.READY
@@ -124,6 +127,7 @@ pub fn update_own(mut o: Own, cx: Cx, move msg: AreaMsg, mut out: Fx<Msg, Work>)
 pub fn update_tab(mut t: Tab, cx: Cx, move msg: AreaMsg, mut out: Fx<Msg, Work>) {
     let tab = t.project.tab
     match move msg {
+        .State { msg } => { let f = Fx.new<cn.app.state.Msg, cn.app.state.Job>(); cn.app.state.update(mut t.project, cx, move msg, mut f); out.take(move f, tab, t.project.backend, { move m => .State { msg: m } }, { move j => .State { job: j } }) }
         .Sidebar { msg } => { let f = Fx.new<cn.app.sidebar.Msg, cn.app.sidebar.Job>(); cn.app.sidebar.update(mut t.sidebar, cx, t.project, move msg, mut f); out.take(move f, tab, t.project.backend, { move m => .Sidebar { msg: m } }, { move j => .Sidebar { job: j } }) }
         .Chat { msg } => { let f = Fx.new<cn.app.chat.Msg, cn.app.chat.Job>(); cn.app.chat.update(mut t.chat, cx, t.project, move msg, mut f); out.take(move f, tab, t.project.backend, { move m => .Chat { msg: m } }, { move j => .Chat { job: j } }) }
         .Composer { msg } => { let f = Fx.new<cn.app.composer.Msg, cn.app.composer.Job>(); cn.app.composer.update(mut t.composer, cx, t.project, move msg, mut f); out.take(move f, tab, t.project.backend, { move m => .Composer { msg: m } }, { move j => .Composer { job: j } }) }
@@ -148,6 +152,8 @@ pub fn tell_own(mut o: Own, cx: Cx, e: Event, mut out: Fx<Msg, Work>) {
 
 pub fn tell_tab(mut t: Tab, cx: Cx, e: Event, mut out: Fx<Msg, Work>) {
     let tab = t.project.tab
+    // First: the others read what it knows.
+    { let f = Fx.new<cn.app.state.Msg, cn.app.state.Job>(); cn.app.state.event(mut t.project, cx, e, mut f); out.take(move f, tab, t.project.backend, { move m => .State { msg: m } }, { move j => .State { job: j } }) }
     { let f = Fx.new<cn.app.sidebar.Msg, cn.app.sidebar.Job>(); cn.app.sidebar.event(mut t.sidebar, cx, t.project, e, mut f); out.take(move f, tab, t.project.backend, { move m => .Sidebar { msg: m } }, { move j => .Sidebar { job: j } }) }
     { let f = Fx.new<cn.app.chat.Msg, cn.app.chat.Job>(); cn.app.chat.event(mut t.chat, cx, t.project, e, mut f); out.take(move f, tab, t.project.backend, { move m => .Chat { msg: m } }, { move j => .Chat { job: j } }) }
     { let f = Fx.new<cn.app.composer.Msg, cn.app.composer.Job>(); cn.app.composer.event(mut t.composer, cx, t.project, e, mut f); out.take(move f, tab, t.project.backend, { move m => .Composer { msg: m } }, { move j => .Composer { job: j } }) }
@@ -169,7 +175,7 @@ pub fn draw_area(a: App, tab: u64, area: Area, mut v: ui.View<Msg>) {
         .Settings => v.scope("settings", { (move m: cn.app.settings.Msg) -> Msg => .In { tab: 0, msg: .Settings { msg: m } } }) { mut v => cn.app.settings.draw(a.own.settings, cx, mut v) }
         .Notifications => v.scope("notifications", { (move m: cn.app.notifications.Msg) -> Msg => .In { tab: 0, msg: .Notifications { msg: m } } }) { mut v => cn.app.notifications.draw(a.own.notifications, cx, mut v) }
         .Direct => v.scope("direct", { (move m: cn.app.direct.Msg) -> Msg => .In { tab: 0, msg: .Direct { msg: m } } }) { mut v => cn.app.direct.draw(a.own.direct, cx, mut v) }
-        .Shell => ()
+        .Shell | .State => ()
         _ => {
             let .Some(i) = a.tab_at(tab) else { return }
             let t: view Tab = a.tabs[i]
@@ -199,7 +205,7 @@ pub fn draw_popup(a: App, p: Popup, mut v: ui.View<Msg>) {
         .Settings => v.scope("settings", { (move m: cn.app.settings.Msg) -> Msg => .In { tab: 0, msg: .Settings { msg: m } } }) { mut v => cn.app.settings.popup(a.own.settings, cx, p.name, mut v) }
         .Notifications => v.scope("notifications", { (move m: cn.app.notifications.Msg) -> Msg => .In { tab: 0, msg: .Notifications { msg: m } } }) { mut v => cn.app.notifications.popup(a.own.notifications, cx, p.name, mut v) }
         .Direct => v.scope("direct", { (move m: cn.app.direct.Msg) -> Msg => .In { tab: 0, msg: .Direct { msg: m } } }) { mut v => cn.app.direct.popup(a.own.direct, cx, p.name, mut v) }
-        .Shell => ()
+        .Shell | .State => ()
         _ => {
             let .Some(i) = a.tab_at(tab) else { return }
             let t: view Tab = a.tabs[i]
@@ -225,6 +231,7 @@ pub fn run(move w: Work, tell: |move Msg| -> ()) needs { cn.client.Api, std.sys.
     let Work { tab, job, backend } = move w
     let b = backend ?? cn.client.Backend { conn: 0, base: "", client_id: "" }
     match move job {
+        .State { job } => cn.app.state.work(move job, b, { move m => tell(.In { tab, msg: .State { msg: m } }) })
         .Link { job } => cn.app.link.work(move job, b, { move m => tell(.In { tab, msg: .Link { msg: m } }) })
         .Launcher { job } => cn.app.launcher.work(move job, b, { move m => tell(.In { tab, msg: .Launcher { msg: m } }) })
         .Settings { job } => cn.app.settings.work(move job, b, { move m => tell(.In { tab, msg: .Settings { msg: m } }) })

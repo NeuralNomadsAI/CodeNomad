@@ -1,0 +1,136 @@
+namespace cn.app.state
+
+fn job_of(b: Bench, pick: |Job| -> bool) -> Option<Job> {
+    let .Some(i) = b.fx.jobs.find_index(pick) else { return .None }
+    .Some(b.fx.jobs[i].clone())
+}
+
+/// What a job answers.
+fn said(move job: Job) -> Vec<Msg> needs { cn.client.Api, std.sys.Fs } {
+    let all = std.sync.Mutex.new(Vec.new<Msg>())
+    work(move job, server()) { move m => all.with { mut all => all.push(m) } }
+    all.into_inner()
+}
+
+fn Bench.does(mut b: Bench, move job: Job) needs { cn.client.Api, std.sys.Fs } {
+    for m in move said(move job) {
+        match move m {
+            .Recalled { server, all, .. } => b.d.recall(server, all)
+            other => b.msg(other)
+        }
+    }
+}
+
+test "a conversation shows its last words after a restart, then the server's" {
+    let meta = "{\"serverId\":\"srv\",\"apiContract\":1}"
+    provide { std.sys.Host, Canned([("api/meta", 200, meta)]) } {
+        let dir = std.r#test.TempDir.with_prefix("cn-state")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let store = cn.app.platform.storage.Store.open(dir.path())?
+        let b = talking()
+        b.does(.Recall { store: store.clone(), root: "/repo" })
+        b.answer(b.d.count, page([user("msg_1", "hi"), reply("msg_2", "Hello", true), reply("msg_3", "never saved", false)], "null", false))
+        b.msg(.At { place: .Some(Place { message: "msg_1", offset: -12.5 }) })
+        b.d.save(store, "/repo", "ses_a", store.generation()?, mut b.fx)
+        b.does(job_of(b, { j => j is .Save { .. } }) ?? return)
+
+        let again = Bench.new()
+        again.d.open("ses_a", mut again.fx)
+        assert again.d.talk.phase == .Loading
+        again.does(.Recall { store: store.clone(), root: "/repo" })
+        let t = again.d.talk.clone()
+        assert t.phase == .Stale && t.rows.len() == 2 && t.rows[1].body == "Hello" && t.place == .Some(Place { message: "msg_1", offset: -12.5 })
+        // Another project's conversations stay its own.
+        let other = Bench.new()
+        other.d.open("ses_a", mut other.fx)
+        other.does(.Recall { store: store.clone(), root: "/elsewhere" })
+        assert other.d.talk.rows.is_empty()
+        // What the server says replaces the words, not what was said since.
+        again.say("session.step.started", "{\"sessionID\":\"ses_a\",\"assistantMessageID\":\"msg_4\"}")
+        again.answer(0, page([user("msg_1", "hi, edited"), reply("msg_2", "Hello", true)], "null", true))
+        let ids = [r.id.clone() for r in again.d.talk.rows]
+        assert ids == ["msg_1", "msg_2", "msg_4"] && again.d.talk.rows[0].body == "hi, edited" && !again.d.talk.rows[1].parts.is_empty()
+    }
+}
+
+fn saved(session: str, body: str) -> Saved {
+    let rows: Vec<SavedRow> = if body.is_empty() { [] } else { [SavedRow { id: "msg_1", role: "user", body: body.clone() }] }
+    Saved { server: "srv", root: "/repo", session: session.clone(), rows }
+}
+
+test "saving replaces this project's conversations and leaves out those rewritten" {
+    let foreign = Saved { root: "/other", ..saved("ses_a", "theirs") }
+    let old: Vec<Saved> = [saved("ses_a", "old"), saved("ses_b", "undone"), saved("ses_c", "same"), foreign]
+    let out = merge_saved(old, [saved("ses_a", "new"), saved("ses_c", "")], ["ses_b"], "srv", "/repo")
+    let seen = [if s.rows.is_empty() { "" } else { s.rows[0].body.clone() } for s in out]
+    assert seen == ["new", "same", "theirs"]
+    assert decode_saved(encode_saved(out)) == out
+    // A damaged entry goes alone.
+    assert decode_saved(std.bytes.of_str("[{\"server\":\"srv\",\"root\":\"/repo\",\"session\":\"ses_a\",\"rows\":[[\"msg_1\",\"tool\",\"x\"]]},{\"server\":\"srv\",\"root\":\"/repo\",\"session\":\"ses_b\",\"rows\":[]}]")).len() == 1
+    assert decode_saved(std.bytes.of_str("{")).is_empty()
+}
+
+fn long(session: str, rows: u64) -> Talk {
+    let t = Talk { session: session.clone(), phase: .Ready }
+    for i in 0..rows { let _ = t.append(cn.client.Message { id: "msg_${1000 + i}", role: "user", completed: true, body: "hello", usage: .None, parts: [] }) }
+    t
+}
+
+test "a kept conversation holds its end, or from where it was being read" {
+    let t = long("ses_a", 300)
+    t.trim()
+    assert t.rows.len() == 120 && t.rows[119].id == "msg_1299" && t.older is .Some(_)
+    let read = long("ses_a", 300)
+    read.place = .Some(Place { message: "msg_1100" })
+    read.trim()
+    assert read.rows[0].id == "msg_1080" && read.rows.len() == 220
+}
+
+test "conversations not on screen share the memory, the oldest leaving first" {
+    let r = cn.app.testing.Rig.new(1200.0, 800.0)
+    let tab = r.tab().project.tab
+    let one = long("ses_x", 10).bytes()
+    r.app.cx.memory = one * 2
+    for name in ["ses_1", "ses_2", "ses_3", "ses_4"] {
+        r.tell(tab, .Sidebar { msg: .Open { id: name.clone() } })
+        r.app.tabs[0].project.data.talk = long(name, 10)
+    }
+    r.tell(tab, .Sidebar { msg: .Open { id: "ses_5" } })
+    let kept = [k.session.clone() for k in r.app.tabs[0].project.data.kept]
+    assert kept == ["ses_4", "ses_3"]
+}
+test "back and forward step over what is shown, and a deleted conversation leaves the way" {
+    let v = Visits {}
+    for id in ["a", "b", "c"] { v.record(id) }
+    assert v.next(true, "c") == .Some(1) && !v.can_go(false, "c")
+    // From a new conversation, back leads to the last one.
+    assert v.next(true, "") == .Some(2)
+    v.at = 1
+    v.record("b")
+    assert v.next(false, "b") == .Some(2)
+    v.forget("b")
+    assert v.ids == ["a", "c"] && v.next(false, "a") == .Some(1)
+    // Going elsewhere from there drops what was ahead.
+    v.record("d")
+    assert v.ids == ["a", "d"] && !v.can_go(false, "d")
+}
+
+test "a project opens again on its last conversation, unless it is gone" {
+    let was = Opened { server: "srv", root: "/repo/demo", session: "ses_b", visits: Visits { ids: ["ses_a", "ses_b"], at: 1 } }
+    let other = Opened { root: "/other", ..was.clone() }
+    assert decode_opened(encode_opened(merge_opened([other.clone(), Opened { session: "ses_old", ..was.clone() }], was))) == [was.clone(), other]
+    for exists in [true, false] {
+        let r = cn.app.testing.Rig.new(1200.0, 800.0)
+        let tab = r.tab().project.tab
+        r.tell(tab, .State { msg: .Recalled { server: "srv", all: [], opened: .Some(was.clone()) } })
+        assert r.tab().project.session == .Some("ses_b")
+        let read = r.tab().project.data.sessions.read
+        let rows: Vec<Session> = if exists { [listed("ses_b", 1)] } else { [] }
+        for s in mut rows { s.directory = "/repo/demo" }
+        r.tell(tab, .State { msg: .Sessions { read, rows } })
+        r.tell(tab, .State { msg: .AllSessions { read } })
+        assert (r.tab().project.session is .Some(_)) == exists
+        r.tell(tab, .State { msg: .Back })
+        assert r.tab().project.session == .Some("ses_a")
+    }
+}

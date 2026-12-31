@@ -57,7 +57,8 @@ pub fn Frame.read(kind: str, data: str) -> Frame {
     Frame { kind: kind.clone(), size: kind.len() + data.len(), value, broken, route, change, digest: Digest.of(text) }
 }
 
-priv fn route_of(v: std.json.Value) -> Option<Route> {
+/// Which native event of which session `v` is, when it is one of OpenCode's.
+pub fn route_of(v: std.json.Value) -> Option<Route> {
     if !cn.client.is_at(v, "type", "instance.event") { return .None }
     let native = text_at(v, "event.type") ?? ""
     let tool = native.starts_with("session.tool.input.") || native == "session.tool.progress"
@@ -87,7 +88,8 @@ pub fn rewrites_history(native: str) -> bool {
     }
 }
 
-priv fn change_of(v: std.json.Value) -> Change {
+/// What `v` changes for everyone on the connection.
+pub fn change_of(v: std.json.Value) -> Change {
     let kind = text_at(v, "type") ?? ""
     if kind == "workspace.stopped" || kind == "workspace.worktreesChanged" {
         let .Some(workspace) = id_at(v, "workspaceId") else { return .None }

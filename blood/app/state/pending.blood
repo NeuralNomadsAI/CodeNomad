@@ -1,0 +1,186 @@
+/// What waits for the user's answer, in every session of the project.
+namespace cn.app.state
+
+/// Answered requests remembered, so that a read begun before the answer doesn't bring them back.
+const MAX_SETTLED: u64 = 1024
+
+pub struct Pending {
+    /// `session_id` always names the session which asks.
+    pub permissions: Vec<cn.client.agent_api.Permission> = []
+    /// `owner` always names the session which asks, or `.Global`.
+    pub forms: Vec<cn.client.agent_api.Form> = []
+    pub rev: u64 = 0
+    /// The open session's were read.
+    pub known: bool = false
+    settled: std.VecDeque<str> = std.VecDeque.new<str>()
+    /// Sessions being read, and those to read once more after.
+    reading: Vec<str> = []
+    again: Vec<str> = []
+}
+
+/// The requests of one session.
+pub struct Asks { pub session: str, pub permissions: Vec<cn.client.agent_api.Permission> = [], pub forms: Vec<cn.client.agent_api.Form> = [] }
+
+pub fn owner(f: cn.client.agent_api.Form) -> str { f.owner.session_id("") }
+
+pub fn Pending.asks(p: Pending, session: str) -> bool {
+    p.permissions.any({ x => x.session_id == session }) || p.forms.any({ x => owner(x) == session })
+}
+
+fn Pending.is_settled(p: Pending, id: str) -> bool {
+    for i in 0..p.settled.len() { if p.settled.get(i) is .Some(x) && x == id { return true } }
+    false
+}
+
+/// Answered, here or elsewhere.
+fn Pending.settle(mut p: Pending, id: str) {
+    if p.settled.len() >= MAX_SETTLED { let _ = p.settled.pop_front() }
+    p.settled.push_back(id.clone())
+    p.permissions.retain { x => x.id != id }
+    p.forms.retain { x => x.id != id }
+    p.rev += 1
+}
+
+fn Pending.forget(mut p: Pending, session: str) {
+    p.permissions.retain { x => x.session_id != session }
+    p.forms.retain { x => owner(x) != session }
+    p.rev += 1
+}
+
+/// All that `a.session` asks.
+fn Pending.take(mut p: Pending, move a: Asks) {
+    let Asks { session, permissions, forms } = move a
+    p.forget(session)
+    p.add(move permissions, move forms)
+}
+
+fn Pending.add(mut p: Pending, move permissions: Vec<cn.client.agent_api.Permission>, move forms: Vec<cn.client.agent_api.Form>) {
+    for x in move permissions {
+        if !p.is_settled(x.id) && !p.permissions.any({ y => y.id == x.id }) { p.permissions.push(x) }
+    }
+    for x in move forms {
+        if !p.is_settled(x.id) && !p.forms.any({ y => y.id == x.id }) { p.forms.push(x) }
+    }
+    p.rev += 1
+}
+
+/// The requests of the whole project. The open session has its own read. Not `complete`: those
+/// missing may still wait.
+fn Pending.take_all(mut p: Pending, move found: Asks, open: str, complete: bool) {
+    let Asks { permissions, forms, .. } = move found
+    if complete {
+        p.permissions.retain { x => x.session_id == open }
+        p.forms.retain { x => owner(x) == open }
+    }
+    p.add(move permissions, move forms)
+}
+
+/// The session to read again after this event, if any.
+fn Pending.hear(mut p: Pending, kind: str, e: std.json.Value) -> Option<str> {
+    match kind {
+        "permission.asked" => id_in(e, "data.sessionID")
+        // A global one has no session: the whole project is read.
+        "form.created" => id_in(e, "data.form.sessionID")
+        "permission.replied" => {
+            if first_id(e, ["data.requestID", "data.id"]) is .Some(id) { p.settle(id) }
+            .None
+        }
+        "form.replied" | "form.cancelled" => {
+            if id_in(e, "data.id") is .Some(id) { p.settle(id) }
+            .None
+        }
+        "session.deleted" => {
+            if id_in(e, "data.sessionID") is .Some(id) { p.forget(id) }
+            .None
+        }
+        _ => .None
+    }
+}
+
+fn read_asks(b: cn.client.Backend, session: str) -> Asks needs { cn.client.Api } fails { cn.client.Error } {
+    let ms = cn.client.agent_api.CONTROL_READ_MS
+    let q = cn.client.get(b.instance("session/$session/permission")).header("x-codenomad-permission-diff", "summary-v1")
+    let page = cn.client.ask(b, q.timeout(ms).max(16 * 1024 * 1024))?.text()?
+    let list = cn.client.agent_permissions.parse_page(page, session) catch { _ => fail cn.client.invalid("invalid permissions") }
+    for x in mut list.rows { if x.session_id.is_empty() { x.session_id = session.clone() } }
+    let reply = cn.client.ask_json(b, cn.client.get(b.instance("session/$session/form")).timeout(ms))?
+    let forms = cn.client.agent_api.forms(reply, session) catch { _ => fail cn.client.invalid("invalid forms") }
+    for x in mut forms { x.owner = .OtherSession(session.clone()) }
+    Asks { session: session.clone(), permissions: list.rows, forms }
+}
+
+/// The folders of one request: at most 16, and an address servers accept.
+fn batches(folders: Vec<str>) -> Vec<Vec<str>> {
+    let out: Vec<Vec<str>> = []
+    let now: Vec<str> = []
+    let bytes: u64 = 0
+    for f in folders {
+        let cost = 13 + f.len() * 3
+        if !now.is_empty() && (now.len() >= 16 || bytes + cost > 6000) {
+            out.push(std.mem.replace(mut now, []))
+            bytes = 0
+        }
+        now.push(f.clone())
+        bytes += cost
+    }
+    if !now.is_empty() { out.push(now) }
+    out
+}
+
+/// What every session of these folders asks, and whether all of it was read. `.None` for a server
+/// which can't say.
+fn read_all_asks(b: cn.client.Backend, folders: Vec<str>) -> Option<(Asks, bool)> needs { cn.client.Api } fails { cn.client.Error } {
+    let out = Asks { session: "" }
+    let whole = true
+    let queue = batches(folders)
+    let at: u64 = 0
+    let seen = Set.new<str>()
+    // A slow folder is read apart from the others; the bound holds however many are.
+    while at < queue.len() && at < 32 {
+        let batch = queue[at].clone()
+        at += 1
+        let q = cn.client.get(b.api("pending-requests")).timeout(5_000).max(4 * 1024 * 1024)
+        for f in batch { q = q.query("directories", f) }
+        let reply = cn.client.Api.send(b, q) catch {
+            cn.client.Error.Timeout => { halve(batch, mut queue, mut whole); continue }
+            e => fail e
+        }
+        if reply.status == 404 || reply.status == 405 || reply.status == 501 { return .None }
+        if reply.status == 503 { halve(batch, mut queue, mut whole); continue }
+        let v = reply.ok()?.json()?
+        if cn.client.bool_at(v, "supported") != .Some(true) { return .None }
+        let .Some(.List { items }) = v.get_view("directories") else { fail cn.client.invalid("invalid pending requests") }
+        for i in 0..items.len() { whole = read_folder(items[i], mut seen, mut out) && whole }
+    }
+    .Some((out, whole && at >= queue.len()))
+}
+
+fn halve(batch: Vec<str>, mut queue: Vec<Vec<str>>, mut whole: bool) {
+    if batch.len() < 2 { whole = false; return }
+    let half = batch.len() / 2
+    queue.push(batch.slice(0, half))
+    queue.push(batch.slice(half, batch.len()))
+}
+
+/// One folder of the answer. `false` when something in it couldn't be read.
+fn read_folder(v: std.json.Value, mut seen: Set<str>, mut out: Asks) -> bool {
+    if !cn.client.is_at(v, "status", "ok") { return false }
+    let .Some(.List { items }) = v.get_view("locations") else { return false }
+    let whole = true
+    for i in 0..items.len() {
+        let x: view std.json.Value = items[i]
+        let place: Option<std.json.Value> = if x.get_view("location") is .Some(l) { .Some(l.to_owned()) } else { .None }
+        let location = cn.client.agent_api.form_location(place, text_in(v, "directory"))
+        let rows = if x.get_view("permissions") is .Some(p) { p.encode() } else { "" }
+        match move (try cn.client.agent_permissions.parse_external(rows, "")) {
+            .Ok(list) => {
+                if list.truncated { whole = false }
+                for p in move list.rows { if seen.insert(p.id.clone()) { out.permissions.push(p) } }
+            }
+            .Err(_) => whole = false
+        }
+        let .Some(forms) = x.get_view("forms") else { whole = false; continue }
+        if !cn.client.agent_api.workspace_form_rows(forms, "", true, location, mut seen, mut out.forms) { whole = false }
+    }
+    whole
+}

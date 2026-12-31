@@ -1,0 +1,62 @@
+/// The conversations seen before, kept to show at once, within a share of the memory common to all tabs.
+namespace cn.app.state
+
+/// What a kept conversation holds at most.
+const KEPT_ROWS: u64 = 120
+const KEPT_BYTES: u64 = 4 * 1024 * 1024
+const MIN_MEMORY: u64 = 32 * 1024 * 1024
+const MAX_MEMORY: u64 = 512 * 1024 * 1024
+
+/// The memory for kept conversations on a machine with `ram` bytes.
+pub fn memory_for(ram: Option<u64>) -> u64 {
+    let .Some(n) = ram else { return MIN_MEMORY }
+    std.num.max<u64>(MIN_MEMORY, std.num.min<u64>(MAX_MEMORY, n / 200 * 3))
+}
+
+fn row_bytes(row: cn.client.Message) -> u64 {
+    let t = cn.client.history.RowTotals.of_row(row)
+    t.resident + t.reasoning + t.attachments
+}
+
+fn Talk.bytes(t: Talk) -> u64 { t.totals.resident + t.totals.reasoning + t.totals.attachments }
+
+/// Keeps the last rows, and those from where the reader was when that isn't too far.
+fn Talk.trim(mut t: Talk) {
+    let n = t.rows.len()
+    let from = n.saturating_sub(KEPT_ROWS)
+    if t.place is .Some(p) && row_at(t.rows, p.message) is .Some(i) { from = std.num.min<u64>(from, i.saturating_sub(20)) }
+    let bytes: u64 = 0
+    let first = n
+    while first > from {
+        bytes += row_bytes(t.rows[first - 1])
+        if bytes > KEPT_BYTES && first < n { break }
+        first -= 1
+    }
+    if first > 0 { t.drop_first(first) }
+}
+
+fn Data.keep(mut d: Data, move old: Talk) {
+    // An earlier part, or nothing: there is no end to show.
+    if old.rows.is_empty() || old.newer is .Some(_) || old.phase is .Failed { .. } { return }
+    old.trim()
+    old.stamp = 0
+    d.kept.insert(0, old) catch { _ => () }
+}
+
+/// What `d` holds of conversations not on screen; `hidden` when its tab isn't.
+pub fn Data.spare_bytes(d: Data, hidden: bool) -> u64 {
+    let n = if hidden { d.talk.bytes() } else { 0 }
+    for k in d.kept { n += k.bytes() }
+    n
+}
+
+/// Gives the conversations just kept the number `stamp`, which orders them across tabs.
+pub fn Data.stamp(mut d: Data, stamp: u64) { for k in mut d.kept { if k.stamp == 0 { k.stamp = stamp } } }
+
+/// The number of the conversation kept for longest.
+pub fn Data.oldest(d: Data) -> Option<u64> { if d.kept.is_empty() { .None } else { .Some(d.kept[d.kept.len() - 1].stamp) } }
+
+pub fn Data.drop_oldest(mut d: Data) { if !d.kept.is_empty() { d.kept.truncate(d.kept.len() - 1) } }
+
+/// The tab isn't on screen and memory is short: the earlier rows are read back on the way up.
+pub fn Data.shrink(mut d: Data) { if d.talk.newer is .None { d.talk.trim() } }

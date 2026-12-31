@@ -32,6 +32,17 @@ Every area has `State` (all fields with a default), `Msg`, `Job` and:
 - `Project`: tab, window, workspace, path, open `session`, `backend` for its requests.
 - What two areas both show belongs in `Project` or `Cx`, not in one area's state. Add the field there.
 
+## Sessions, messages, activity, requests: `p.data`
+
+`app/state/` keeps it current from the server's events, before any area hears of them. Read it, never write it.
+
+- `p.data.sessions`: `rows` (last active first, children and archived ones included), `find(id)`, `doing(id)`, `is_busy(id)`, `is_unseen(id)`, `folders`, `loading`, `failed`; `rev` changes with any of these.
+- `p.data.talk`, the open conversation: `phase`, `rows` (`cn.client.Message`, the reply being written included), `running`, `usage`, `queue`, `older`, `newer`. Draw only the first `shown()` rows: a staged undo hides the rest. `revs[i]` changes when row `i` does, `shape` when rows come, go or are replaced: a token changes one entry of `revs`, so lay out only that row.
+- `p.data.pending`: the permissions and forms waiting, of every session; `asks(id)` for one.
+- To ask: `fx.act(cn.app.state.ask(.Older))`, or `.Around { message }`, `.Oldest`, `.Latest`, `.Retry`, `.Back`, `.Forward` (`visits.can_go` says whether they lead anywhere).
+- Chat says where the reader is with `ask(.At { place })`, `.None` at the end; `talk.place` is where to open.
+- `Cx.store` is the profile's folder: hand it to a job, and write with `Store.merge`, since several tabs share a file.
+
 ## Popups, menus, dialogs, keys
 
 - `fx.popup("name", .At { id })` attaches one to a node; pass the node's id in the message, from `v.scope_id().child("key")` while drawing. `.Dialog` centres it over a scrim. The frame places it, closes it on Escape or a click outside, and returns the focus. Never draw your own overlay.

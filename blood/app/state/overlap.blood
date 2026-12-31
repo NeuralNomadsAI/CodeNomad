@@ -1,0 +1,58 @@
+/// Text can be in the rows just read and in events still on their way. Each open part remembers how
+/// it was read, and the live text is matched against its end.
+namespace cn.app.state
+
+struct Overlap { row: str, reasoning: bool, ordinal: u64, text: str, seen: str = "" }
+
+struct Open { reasoning: bool, ordinal: u64, text: str }
+
+fn open_parts(row: cn.client.Message) -> Vec<Open> {
+    let out: Vec<Open> = []
+    let texts: u64 = 0
+    for part in row.parts {
+        match part {
+            .Text(t) => {
+                if !t.bounded { out.push(Open { reasoning: false, ordinal: texts, text: t.text.clone() }) }
+                texts += 1
+            }
+            .Reasoning(r) => if !r.bounded { out.push(Open { reasoning: true, ordinal: r.ordinal, text: r.text.clone() }) }
+            _ => ()
+        }
+    }
+    out
+}
+
+/// What to watch once `rows` replace `live`: the open parts which don't hold the text `live` had,
+/// since the events on their way only extend that one.
+fn overlaps(old: Vec<Overlap>, rows: Vec<cn.client.Message>, live: Vec<cn.client.Message>) -> Vec<Overlap> {
+    let out: Vec<Overlap> = []
+    for row in rows {
+        if row.role != "assistant" || row.completed { continue }
+        let known: Vec<Open> = if row_at(live, row.id) is .Some(i) { open_parts(live[i]) } else { [] }
+        for p in open_parts(row) {
+            let held = old.find_index { o => o.row == row.id && o.reasoning == p.reasoning && o.ordinal == p.ordinal && o.text == p.text }
+            if held is .Some(i) { out.push(old[i].clone()); continue }
+            let same = known.any { k => k.reasoning == p.reasoning && k.ordinal == p.ordinal && k.text == p.text }
+            if !p.text.is_empty() && !same { out.push(Overlap { row: row.id.clone(), reasoning: p.reasoning, ordinal: p.ordinal, text: p.text.clone() }) }
+        }
+    }
+    out
+}
+
+/// The part of `delta` which the rows don't hold yet, or `.None` when nothing is watched there.
+/// While all that came still occurs in what was read, nothing is new. Text that repeats itself can
+/// be misjudged until the part ends: that event carries it whole.
+fn unseen(mut all: Vec<Overlap>, row: str, reasoning: bool, ordinal: u64, delta: str) -> Option<str> {
+    if all.is_empty() { return .None }
+    let .Some(i) = all.find_index { o => o.row == row && o.reasoning == reasoning && o.ordinal == ordinal } else { return .None }
+    all[i].seen.push(delta)
+    if all[i].text.contains(all[i].seen) { return .Some("") }
+    let o = all.remove(i) ?? return .None
+    let n = o.seen.len()
+    while n > 0 {
+        n -= 1
+        if !o.seen.is_char_boundary(n) || !o.text.ends_with(o.seen[..n]) { continue }
+        return .Some(o.seen[n..].clone())
+    }
+    .Some(o.seen)
+}

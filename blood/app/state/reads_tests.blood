@@ -1,0 +1,80 @@
+/// The reads against the answers of a server, as OpenCode and CodeNomad write them.
+namespace cn.app.state
+
+/// Answers a request with the first entry whose text its path holds.
+layer Canned(move replies: Vec<(str, u16, str)>): cn.client.Api {
+    let all: Vec<(str, u16, str)> = move replies
+
+    fn open(_address: str) -> cn.client.Backend fails { cn.client.Error } { server() }
+    fn send(_b: cn.client.Backend, r: cn.client.Request) -> cn.client.Reply fails { cn.client.Error } {
+        for x in all {
+            if r.path.contains(x.0) { return cn.client.Reply { status: x.1, headers: http.ClientHeaders.new(), body: std.bytes.of_str(x.2) } }
+        }
+        fail cn.client.invalid("no answer for ${r.path}")
+    }
+    fn set_cookie(_b: cn.client.Backend, _cookie: str) fails { cn.client.Error } {}
+    fn cookies_for(_b: cn.client.Backend, _url: str) -> Vec<(str, str)> { [] }
+    fn forget(_b: cn.client.Backend) {}
+}
+
+fn server() -> cn.client.Backend { cn.client.Backend { conn: 1, base: "http://h/", workspace: "ws1", client_id: "test" } }
+
+fn row(id: str, project: str) -> str {
+    "{\"id\":\"$id\",\"title\":\"T\",\"projectID\":\"$project\",\"location\":{\"directory\":\"/repo\"},\"time\":{\"created\":1,\"updated\":2}}"
+}
+
+test "a conversation is read with the reply being written and what its record says" {
+    let window = "{\"status\":\"window\",\"latest\":true,\"newer\":null,\"older\":null,\"messages\":[${user("msg_1", "hi")},${reply("msg_2", "Hel", false)}]}"
+    let tail = "{\"data\":[${reply("msg_2", "Hello", false)},${user("msg_1", "hi")}],\"cursor\":{}}"
+    let record = "{\"data\":{\"id\":\"ses_a\",\"time\":{\"created\":1,\"busy\":9,\"idle\":5},\"revert\":{\"messageID\":\"msg_9\"}}}"
+    provide { Canned([("session-history/window", 200, window), ("/message?", 200, tail), ("session/ses_a", 200, record)]) } {
+        let r = read_talk(server(), "ses_a", .Latest)?
+        assert r.page.running && r.undo == .Some("msg_9") && r.page.rows.len() == 2 && r.page.rows[1].body == "Hello"
+    }
+}
+
+test "every session of a Git project is read, page after page, and an older server's refusal is fine" {
+    let folders = "{\"isGitRepo\":true,\"gitAvailable\":true,\"worktrees\":[{\"directory\":\"/repo\"},{\"directory\":\"/tree\"}]}"
+    for refused in [false, true] {
+        let global: (u16, str) = if refused { (400, "{}") } else { (200, "{\"data\":[${row("ses_g", "global")}],\"cursor\":{}}") }
+        provide { std.sys.Host, Canned([
+            ("parentID=null", 200, "{\"data\":[${row("ses_1", "prj_1")}],\"cursor\":{\"next\":\"unused\"}}"),
+            ("/worktrees", 200, folders.clone()),
+            ("/location", 200, "{\"data\":{\"project\":{\"id\":\"prj_1\"}}}"),
+            ("project=prj_1", 200, "{\"data\":[${row("ses_1", "prj_1")}],\"cursor\":{\"next\":\"c1\"}}"),
+            ("cursor=c1", 200, "{\"data\":[${row("ses_2", "prj_1")},${row("ses_cn_schedule_x", "prj_1")}],\"cursor\":{}}"),
+            ("project=global", global.0, global.1),
+        ]) } {
+            let b = Bench.new()
+            b.d.refresh("/repo", mut b.fx)
+            let read = b.d.sessions.read
+            b.does(.Sessions { read, path: "/repo" })
+            assert b.d.sessions.complete && b.d.sessions.failed is .None && b.d.sessions.folders.len() == 2
+            assert b.d.sessions.rows.len() == (if refused { 2u64 } else { 3 })
+        }
+    }
+}
+
+test "a session missing from the running ones is idle only when all of them were listed" {
+    let cases: [(str, bool, u64); 3] = [
+        ("{\"data\":{\"ses_a\":{\"type\":\"running\"}},\"paginated\":true}", true, 1),
+        // An older server lists what it likes.
+        ("{\"data\":{\"ses_a\":{\"type\":\"running\"}}}", false, 1),
+        ("{\"data\":{},\"paginated\":true,\"incomplete\":true}", false, 0),
+    ]
+    for c in cases {
+        provide { Canned([("session/active", 200, c.0.clone())]) } {
+            let (ids, whole) = read_active(server())?
+            assert whole == c.1 && ids.len() == c.2
+        }
+    }
+}
+
+test "a history that can't be read here says so, one that failed is tried again" {
+    provide { Canned([("session-history/window", 503, "{}")]) } {
+        assert (try read_window(server(), "ses_a", Where.Latest.target())) is .Err(.Retry { .. })
+    }
+    provide { Canned([("session-history/window", 200, "{\"status\":\"anchorMissing\"}")]) } {
+        assert (try read_window(server(), "ses_a", Where.Latest.target())) is .Err(_)
+    }
+}

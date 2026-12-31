@@ -1,0 +1,160 @@
+/// The last conversations on disk: their final words and where they were being read, to show at once
+/// after a restart. Prose only; the server's answer replaces it.
+namespace cn.app.state
+
+const MAX_SAVED: u64 = 12
+const SAVED_ROWS: u64 = 32
+const SAVED_BYTES: u64 = 48 * 1024
+const SAVED_FILE: u64 = 1024 * 1024
+
+/// Where a conversation was being read: `offset` pixels from the top of the view to that of the message.
+@derive(Eq)
+pub struct Place { pub message: str, pub offset: f64 = 0.0 }
+
+@derive(Eq)
+struct SavedRow { id: str, role: str, body: str }
+
+@derive(Eq)
+struct Saved {
+    /// The server's identity: its address can change.
+    server: str
+    root: str
+    session: str
+    /// Earlier rows exist.
+    older: bool = false
+    rows: Vec<SavedRow> = []
+    place: Option<Place> = .None
+}
+
+fn Saved.is_for(s: Saved, server: str, root: str) -> bool { s.server == server && cn.client.server_path.same(s.root, root) }
+
+/// `.None` when there is nothing worth keeping.
+fn Talk.saved(t: Talk, server: str, root: str) -> Option<Saved> {
+    let out = Saved { server: server.clone(), root: root.clone(), session: t.session.clone(), place: t.place.clone() }
+    // An earlier part of the conversation isn't what to show first.
+    if t.newer is .None && !t.rewritten {
+        let from = t.shown()
+        let end = from
+        let bytes: u64 = 0
+        while from > 0 {
+            let row: view cn.client.Message = t.rows[from - 1]
+            if row.completed && !row.body.is_empty() && (row.role == "user" || row.role == "assistant") {
+                bytes += row.id.len() + row.body.len()
+                if out.rows.len() >= SAVED_ROWS || bytes > SAVED_BYTES { break }
+                out.rows.push(SavedRow { id: row.id.clone(), role: row.role.clone(), body: row.body.clone() })
+            }
+            from -= 1
+        }
+        out.rows.reverse()
+        // Nothing but a long last message: cut, it would be taken for the whole.
+        out.older = t.older is .Some(_) || from > 0 || end < t.rows.len()
+    }
+    if out.rows.is_empty() && out.place is .None { .None } else { .Some(out) }
+}
+
+/// The conversation as it was saved, until it is read.
+fn Saved.talk(s: Saved) -> Talk {
+    let t = Talk { session: s.session.clone(), phase: .Stale, place: s.place.clone() }
+    for r in s.rows {
+        let _ = t.append(cn.client.Message { id: r.id.clone(), role: r.role.clone(), completed: true, body: r.body.clone(), usage: .None, parts: [] })
+        t.prose.push(r.id.clone())
+    }
+    t.appended.clear()
+    if s.older && !t.rows.is_empty() { t.older = .Some(cursor("before", t.rows[0].id)) }
+    t
+}
+
+fn list_of(move items: Vec<std.json.Value>) -> std.json.Value { .List { items: items.items } }
+
+fn encode_saved(all: Vec<Saved>) -> Vec<u8> {
+    let out: Vec<std.json.Value> = []
+    let bytes: u64 = 2
+    for s in all {
+        let rows: Vec<std.json.Value> = []
+        for r in s.rows { rows.push(list_of([cn.client.value.string(r.id), cn.client.value.string(r.role), cn.client.value.string(r.body)])) }
+        let o = std.json.object()
+        o.push("server", cn.client.value.string(s.server))
+        o.push("root", cn.client.value.string(s.root))
+        o.push("session", cn.client.value.string(s.session))
+        o.push("older", .Bool(s.older))
+        o.push("rows", list_of(rows))
+        if s.place is .Some(p) { o.push("place", list_of([cn.client.value.string(p.message), std.json.Value.from_f64(p.offset)])) }
+        let v = o.finish()
+        // The last ones used come first.
+        bytes += v.encode().len() + 1
+        if bytes > SAVED_FILE { break }
+        out.push(v)
+    }
+    std.bytes.of_str(list_of(out).encode())
+}
+/// What the file holds; an entry which isn't right is left out.
+fn decode_saved(bytes: [u8]) -> Vec<Saved> {
+    let out: Vec<Saved> = []
+    let .Ok(.List { items }) = try std.json.Value.parse_bytes(bytes) else { return out }
+    for i in 0..items.len() { if out.len() < MAX_SAVED && decode_one(items[i]) is .Some(s) { out.push(s) } }
+    out
+}
+
+fn decode_one(v: std.json.Value) -> Option<Saved> {
+    let .Some(session) = id_in(v, "session") else { return .None }
+    let s = Saved {
+        server: cn.client.value.text(v, "server"), root: cn.client.value.text(v, "root"), session
+        older: cn.client.bool_at(v, "older") == .Some(true)
+    }
+    if s.server.is_empty() || !cn.client.apis.absolute(s.root) { return .None }
+    if v.get_view("rows") is .Some(.List { items }) {
+        if items.len() > SAVED_ROWS { return .None }
+        let bytes: u64 = 0
+        for i in 0..items.len() {
+            let r = SavedRow { id: cell(items[i], 0), role: cell(items[i], 1), body: cell(items[i], 2) }
+            bytes += r.body.len()
+            if !cn.client.history.valid_id(r.id) || (r.role != "user" && r.role != "assistant") || bytes > SAVED_BYTES { return .None }
+            s.rows.push(r)
+        }
+    }
+    if v.get_view("place") is .Some(p) {
+        let message = cell(p, 0)
+        let offset = if p.at_view(1) is .Some(n) { n.as_f64() ?? 0.0 } else { 0.0 }
+        if cn.client.history.valid_id(message) && offset > -1.0e7 && offset < 1.0e7 { s.place = .Some(Place { message, offset }) }
+    }
+    .Some(s)
+}
+
+fn cell(v: std.json.Value, i: u64) -> str {
+    if v.at_view(i) is .Some(.Str(s)) { s.clone() } else { "" }
+}
+
+/// `mine` replaces what the file has of the same conversations and `gone` leaves it. Without rows,
+/// one keeps those of the file.
+fn merge_saved(old: Vec<Saved>, mine: Vec<Saved>, gone: Vec<str>, server: str, root: str) -> Vec<Saved> {
+    let out: Vec<Saved> = []
+    for m in mine {
+        let s = m.clone()
+        if s.rows.is_empty() && !gone.contains(s.session) && old.find_index({ o => o.session == s.session && o.is_for(server, root) }) is .Some(i) {
+            s.rows = old[i].rows.clone()
+            s.older = old[i].older
+        }
+        out.push(s)
+    }
+    for o in old {
+        if o.is_for(server, root) && (gone.contains(o.session) || mine.any({ m => m.session == o.session })) { continue }
+        out.push(o.clone())
+    }
+    out.truncate(MAX_SAVED)
+    out
+}
+
+/// What was saved for this project, what was open in it, and the server's identity.
+fn read_saved(b: cn.client.Backend, store: cn.app.platform.storage.Store, root: str) -> (str, Vec<Saved>, Option<Opened>) needs { cn.client.Api, std.sys.Fs } fails { cn.client.Error, cn.app.platform.storage.Error } {
+    let server = cn.client.catalog.server_id(cn.client.ask_json(b, cn.client.get("api/meta"))?)?
+    let out: Vec<Saved> = []
+    if !store.restore_enabled()? { return (server, out, .None) }
+    if store.load(cn.app.platform.storage.TRANSCRIPTS_FILE, SAVED_FILE)? is .Some(bytes) {
+        for s in decode_saved(bytes) { if s.is_for(server, root) { out.push(s.clone()) } }
+    }
+    let opened: Option<Opened> = .None
+    if store.load(cn.app.platform.storage.STATE_FILE, cn.app.platform.storage.STATE_LIMIT)? is .Some(bytes) {
+        for o in decode_opened(bytes) { if o.server == server && cn.client.server_path.same(o.root, root) { opened = .Some(o.clone()) } }
+    }
+    (server, out, opened)
+}
