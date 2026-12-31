@@ -1,0 +1,17 @@
+namespace cn.app.settings.config_files.syntax_tests
+
+test "JSONC diagnostics keep the draft's lines and leave strings alone" {
+    let valid = "{\n  /* comment */ \"url\": \"https://example.test/\", // note\n}"
+    for (text, jsonc, line) in [
+        (valid.clone(), true, 0u64),
+        (valid.clone(), false, 2),
+        ("{\n  /* note\n  */ \"a\": truX\n}", true, 3),
+        ("{\n/* never closed", true, 2),
+        ("[,]", true, 1),
+        ("[1,,]", true, 1),
+        ("{\"escaped\":\"\\\" // /*\"}", true, 0),
+        ("  \n", false, 0),
+    ] {
+        assert (cn.app.settings.config_files.error_line(text, jsonc) ?? 0) == line
+    }
+}
