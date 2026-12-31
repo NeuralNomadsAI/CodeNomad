@@ -268,6 +268,7 @@ pub fn rows(s: &State, touch: bool) -> El {
         row_keys_ver,
         touch,
         super::tools::reveal_header_actions_global(s, touch),
+        super::tools::compact_tool_status(s),
         (!pending.is_empty()).then(|| (super::queue::available(s), super::queue::can_edit(s))),
     ))
 }
@@ -357,6 +358,7 @@ pub fn rows_for_preview(
         place,
         touch,
         super::tools::reveal_header_actions_global(s, touch),
+        super::tools::compact_tool_status(s),
     ))
 }
 

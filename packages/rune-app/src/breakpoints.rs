@@ -12,6 +12,10 @@ pub(crate) const COMPACT_DIFF_WIDTH: f32 = 640.0;
 /// switch to compact controls (`width < 560`).
 pub(crate) const COMPACT_VOICE_WIDTH: f32 = 560.0;
 
+/// Shell viewport width threshold below which Completed and Running tool row statuses render
+/// as icon-only badges to preserve title space (`width > 0 && width < 600`).
+pub(crate) const COMPACT_TOOL_STATUS_WIDTH: f32 = 600.0;
+
 /// Shell viewport width threshold below which the project tab strip folds its trailing action
 /// buttons (Preferences, notification history, Remote Control) into an overflow menu
 /// (`width > 0 && width < 640`).
@@ -27,6 +31,10 @@ pub(crate) fn is_compact_diff_width(width: f32) -> bool {
 
 pub(crate) fn is_compact_voice_width(width: f32) -> bool {
     width < COMPACT_VOICE_WIDTH
+}
+
+pub(crate) fn is_compact_tool_status_width(width: f32) -> bool {
+    width > 0.0 && width < COMPACT_TOOL_STATUS_WIDTH
 }
 
 pub(crate) fn tab_strip_actions_collapsed(width: f32) -> bool {

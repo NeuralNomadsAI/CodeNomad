@@ -155,7 +155,7 @@ Wählen Sie in der Befehlspalette **Unterhaltung importieren…** und dann die e
 
 Antworten zeigen formatierten Text, Code, Diffs, Bilder und Mathematik. Bei Denkschritten und Werkzeugen steht, wie lange sie gedauert haben. Für mehr oder weniger Details verwenden Sie **Nachrichteninhalt**: Er blendet nur aus und löscht nie. Seine Voreinstellung **Alles** ergänzt die Tokens und Kosten jeder Antwort.
 
-Wählen Sie eine Denk- oder Werkzeugzeile aus, um sie aufzuklappen; gruppierte Denkzeilen zeigen Gesamtdauer und Schrittanzahl. Auf dem Desktop ersetzt das Überfahren oder Fokussieren einer Werkzeugzeile Status und Dauer durch die Aktionsschaltflächen (bei laufenden Werkzeugen bleibt die Hintergrundaktion sichtbar). Auf Touchscreens, schmalen Bildschirmen oder bei schwebendem Bereich tippen Sie am Zeilenende auf **⋯** für Aktionen, während Status und Dauer sichtbar bleiben.
+Wählen Sie eine Denk- oder Werkzeugzeile aus, um sie aufzuklappen; gruppierte Denkzeilen zeigen Gesamtdauer und Schrittanzahl. Auf dem Desktop ersetzt das Überfahren oder Fokussieren einer Werkzeugzeile Status und Dauer durch die Aktionsschaltflächen (bei laufenden Werkzeugen bleibt die Hintergrundaktion sichtbar). Auf Touchscreens, schmalen Bildschirmen oder bei schwebendem Bereich tippen Sie am Zeilenende auf **⋯** für Aktionen, während Status und Dauer sichtbar bleiben. Auf kompakten Bildschirmen zeigen abgeschlossene und laufende Werkzeugzeilen nur Symbol und Dauer; Fehler und ausstehende Zeilen behalten ihre Beschriftung.
 
 ### Diagramme {#mermaid}
 

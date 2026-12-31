@@ -37,6 +37,10 @@ fn tool_header_focused(s: &State, key: &str) -> bool {
     focused.strip_prefix(key) == Some("-wrap")
 }
 
+pub(in crate::chat) fn compact_tool_status(s: &State) -> bool {
+    crate::breakpoints::is_compact_tool_status_width(s.shell.width())
+}
+
 pub(in crate::chat) fn reveal_header_actions_global(s: &State, touch: bool) -> bool {
     message_actions::touch_input(s, touch)
         || s.shell.has_floating()
@@ -110,7 +114,8 @@ pub(super) fn build_header(s: &State, spec: HeaderSpec<'_>) -> El {
         "toolCall.status.pending" => transcript::ToolStatus::Pending,
         _ => transcript::ToolStatus::Unknown,
     };
-    let status_badge = transcript::tool_status(status_kind, t(status));
+    let status_badge =
+        transcript::tool_status_compact(status_kind, t(status), compact_tool_status(s));
     let status_el = if probe {
         status_badge
     } else {

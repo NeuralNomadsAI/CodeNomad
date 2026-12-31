@@ -28,6 +28,10 @@ pub enum TodoStatus {
 }
 
 pub fn tool_status(status: ToolStatus, label: &str) -> El {
+    tool_status_compact(status, label, false)
+}
+
+pub fn tool_status_compact(status: ToolStatus, label: &str, compact: bool) -> El {
     let t = tokens(dark());
     let (glyph, color) = match status {
         ToolStatus::Completed => (&CHECK, t.color("status-success")),
@@ -36,6 +40,13 @@ pub fn tool_status(status: ToolStatus, label: &str) -> El {
         ToolStatus::Pending => (&shell_icons::HOURGLASS, t.color("text-secondary")),
         ToolStatus::Unknown => (&CIRCLE_ELLIPSIS, t.color("text-secondary")),
     };
+    if compact && matches!(status, ToolStatus::Completed | ToolStatus::Running) {
+        return row()
+            .items_center()
+            .role("status")
+            .label(label)
+            .child(icon(glyph, STATUS_ICON_SIZE).color(color).a11y_hidden());
+    }
     row()
         .items_center()
         .gap(t.space(Space::Xs).px())

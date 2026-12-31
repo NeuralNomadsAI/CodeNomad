@@ -126,6 +126,7 @@ fn touch_menu_keeps_tool_status_and_time_visible_until_arguments_are_requested()
             settle(rt);
         };
         settle(&mut rt);
+        assert!(rt.accessibility_json().to_string().contains("Completed"));
         let trigger = "part-actions-tool-step:4:call:trigger";
         let arguments = "part-actions-tool-step:4:call:item:arguments";
         assert!(rt.find("header-input-tool-step:4:call").is_none());
@@ -135,19 +136,89 @@ fn touch_menu_keeps_tool_status_and_time_visible_until_arguments_are_requested()
         assert_eq!(rt.find(trigger), Some(before));
         assert!(rt.find("part-actions-tool-step:4:call:item:copy").is_some());
         for text in ["Completed", "12s"] {
-            assert!(
-                rt.elements()
-                    .iter()
-                    .any(|el| el.text.as_deref() == Some(text)
-                        && el.visible[2] > 0.0
-                        && el.rect[0] + el.rect[2] <= before.0)
-            );
+            let visible_text = rt.elements().iter().any(|el| {
+                el.text.as_deref() == Some(text)
+                    && el.visible[2] > 0.0
+                    && el.rect[0] + el.rect[2] <= before.0
+            });
+            if width < crate::breakpoints::COMPACT_TOOL_STATUS_WIDTH && text == "Completed" {
+                assert!(
+                    !visible_text,
+                    "Completed label should be hidden at compact width {width}"
+                );
+            } else {
+                assert!(
+                    visible_text,
+                    "{text} should be visible before trigger at width {width}"
+                );
+            }
         }
         assert!(!rt.accessibility_json().to_string().contains("Output body"));
         tap(&mut rt, arguments, 0.6);
         assert!(rt.find(arguments).is_none());
         assert!(rt.accessibility_json().to_string().contains("filePath"));
     }
+}
+
+#[test]
+fn compact_width_hides_running_label_until_widened_and_keeps_error_label() {
+    let mut s = init();
+    s.phase = Phase::Ready;
+    let row = crate::history::decode_message(&json!({
+        "id":"step","type":"assistant","time":{},"content":[
+            {
+                "type":"tool","id":"run","name":"bash","time":{"ran":1000},
+                "state":{"status":"running","input":{"command":"echo hi"}}
+            },
+            {
+                "type":"tool","id":"err","name":"read","time":{"ran":1000,"completed":3000},
+                "state":{"status":"error","input":{"filePath":"missing.rs"},
+                    "error":{"message":"not found"}}
+            }
+        ]
+    }))
+    .unwrap();
+    s.messages.push(row.into());
+    s.messages.push(
+        crate::history::decode_message(&json!({
+            "id": "shell-done",
+            "type": "shell",
+            "command": "echo ok",
+            "status": "exited",
+            "exit": 0,
+            "output": "ok"
+        }))
+        .unwrap()
+        .into(),
+    );
+    let mut rt = Runtime::new(
+        s,
+        |s, cx| with_locale("en", || crate::view(s, cx)),
+        (390.0, 844.0),
+        Env::new(false, 1.0),
+    );
+    rt.set_touch_controls(true);
+    rt.poll = Some(crate::poll);
+    for _ in 0..12 {
+        rt.frame(0.02);
+    }
+    let has_visible_text = |rt: &Runtime<crate::State>, target: &str| {
+        rt.elements()
+            .iter()
+            .any(|el| el.text.as_deref() == Some(target) && el.visible[2] > 0.0)
+    };
+    assert!(!has_visible_text(&rt, "Running"));
+    assert!(!has_visible_text(&rt, "Completed"));
+    assert!(has_visible_text(&rt, "Error"));
+    assert!(rt.accessibility_json().to_string().contains("Running"));
+
+    rt.set_viewport((600.0, 844.0), 1.0);
+    for _ in 0..12 {
+        rt.frame(0.02);
+    }
+    assert!(has_visible_text(&rt, "Running"));
+    assert!(has_visible_text(&rt, "Completed"));
+    assert!(has_visible_text(&rt, "Error"));
 }
 
 #[test]
