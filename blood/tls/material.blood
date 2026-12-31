@@ -1,0 +1,226 @@
+/// The certificates the HTTPS listener presents: the supplied ones, or what this server issues in its
+/// private `tls/` folder, keeps and makes again.
+///
+/// Paired applications recognise a generated leaf or its public key and ignore its date, so both keys
+/// are kept whenever a certificate is made again: deleting `server-key.pem` is how a person replaces
+/// the server's key.
+namespace cn.tls
+
+/// Apple platforms require 825 days or fewer of "all TLS server certificates":
+/// <https://support.apple.com/en-us/103769>.
+const LEAF_DAYS: i64 = 820
+const AUTHORITY_DAYS: i64 = 3650
+/// A certificate closer than this to its end is made again.
+const MARGIN_DAYS: i64 = 3
+const DAY: i64 = 86400
+const AUTHORITY_NAME: str = "CodeNomad Local CA"
+
+@derive(Eq, Show)
+pub enum Error { Io { fault: std.sys.IoError }, Invalid { message: str } }
+
+pub struct Settings {
+    /// The folder of the generated files, which the caller has made private to its owner.
+    pub dir: str
+    /// The address listened on.
+    pub ip: str
+    /// The listener's name in its address.
+    pub name: str
+    /// More names for the certificate, separated by commas.
+    pub sans: str = ""
+    /// Supplied PEM files. One of them set, nothing is generated.
+    pub key: Option<str> = .None
+    pub cert: Option<str> = .None
+    pub ca: Option<str> = .None
+}
+
+@derive(Eq)
+pub struct Material {
+    pub key: str
+    /// The leaf and its authority.
+    pub chain: str
+    /// The generated chain applications are paired with: the first leaf of the server's key.
+    pub paired: Option<str>
+    /// To log and show: a private key that could not be read and was replaced.
+    pub warnings: Vec<str>
+}
+
+/// The first certificate of a PEM text.
+@derive(Eq, Show)
+pub struct Leaf {
+    /// Lowercase hex SHA-256 of the certificate, what a pairing link pins, and of its public key.
+    pub sha256: str
+    pub key: str
+    pub not_before: i64
+    pub not_after: i64
+    positive_serial: bool
+    printable_name: bool
+}
+
+pub fn Leaf.read(pem: str) -> Option<Leaf> needs { Native } {
+    let ids = Vec.filled<u8>(64, 0)
+    let not_before: i64 = 0
+    let not_after: i64 = 0
+    let flags = Native.cert(pem, mut ids, mut not_before, mut not_after)
+    if flags & 1 == 0 { return .None }
+    .Some(Leaf {
+        sha256: std.enc.hex_str(ids.view_of()[0..32]),
+        key: std.enc.hex_str(ids.view_of()[32..64]),
+        not_before,
+        not_after,
+        positive_serial: flags & 2 != 0,
+        printable_name: flags & 4 != 0,
+    })
+}
+
+priv fn now() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns / 1_000_000_000 }
+
+/// Whether `pem` is valid now and `days` from now, for each of `names`.
+pub fn fresh(pem: str, days: i64, names: [str]) -> bool needs { Native, std.sys.Clock } {
+    let .Some(leaf) = Leaf.read(pem) else { return false }
+    let at = now()
+    if leaf.not_before > at || leaf.not_after <= at + days * DAY || !leaf.positive_serial { return false }
+    for name in names { if !Native.cert_names(pem, name) { return false } }
+    true
+}
+
+priv fn key_in(pem: str) -> str needs { Native } {
+    match Leaf.read(pem) { .Some(leaf) => leaf.key, .None => "" }
+}
+
+/// Empty when `pem` holds no private key.
+priv fn key_id(pem: str) -> str needs { Native } {
+    let id = Vec.filled<u8>(32, 0)
+    if Native.key_id(pem, mut id) { std.enc.hex_str(id) } else { "" }
+}
+
+priv fn chain(leaf: str, authority: str) -> str { "${leaf.trim_end()}\n$authority" }
+
+priv fn new_key() -> str needs { Native } fails { Error } {
+    let out = Vec.filled<u8>(4096, 0)
+    pem_of(Native.key_new(mut out), move out)?
+}
+
+priv fn pem_of(len: i64, move out: Vec<u8>) -> str fails { Error } {
+    if len < 0 { fail .Invalid("AWS-LC could not make a TLS key or certificate") }
+    out.truncate(len.to_u64())
+    std.text.from_utf8_lossy(out)
+}
+
+/// `issuer` and `names` are empty for the authority itself.
+priv fn issue(key: str, issuer: str, issuer_key: str, cn: str, printable: bool, names: Vec<str>, from: i64, to: i64) -> str
+    needs { Native } fails { Error } {
+    let out = Vec.filled<u8>(65536, 0)
+    let n = Native.issue(key, issuer, issuer_key, cn, printable, std.text.join(names, "\n"), from, to, mut out)
+    pem_of(n, move out)?
+}
+
+/// `former`: some authorities of this folder spell their name as a `PrintableString`. A browser
+/// holding one matches the name byte for byte, so its successor spells it alike.
+priv fn authority(key: str, former: str) -> str needs { Native, std.sys.Clock } fails { Error } {
+    let printable = Leaf.read(former) is .Some(leaf) && leaf.printable_name
+    issue(key, "", "", AUTHORITY_NAME, printable, [], now() - 60, now() + AUTHORITY_DAYS * DAY)?
+}
+
+/// The bytes of a file; none when it is absent. Another error stops the start.
+priv fn saved(path: str) -> Option<Vec<u8>> needs { std.sys.Fs } fails { Error } {
+    try { .Some(std.sys.Fs.read(path)?) } catch {
+        std.sys.IoError { path, kind } => {
+            if kind is .NotFound { .None } else { fail .Io(std.sys.IoError { path, kind }) }
+        }
+    }
+}
+
+/// Empty when absent or no text.
+priv fn text(bytes: Option<Vec<u8>>) -> str { std.text.from_utf8(bytes ?? []) ?? "" }
+
+priv fn supplied(path: str) -> str needs { std.sys.Fs } fails { Error } {
+    let .Some(bytes) = saved(path)? else { fail .Io(std.sys.io(.NotFound, path)) }
+    std.text.from_utf8(bytes) ?? fail .Invalid("$path is not a PEM text")
+}
+
+priv fn write_private(path: str, text: str) needs { std.sys.Fs } fails { Error } {
+    try {
+        let file = std.sys.AtomicFile.create(path, 0o600)?
+        try { std.sys.AtomicFile.write_all(file, std.bytes.of_str(text))? } catch {
+            std.sys.IoError { path, kind } => {
+                std.sys.AtomicFile.abort(move file)
+                fail std.sys.IoError { path, kind }
+            }
+        }
+        std.sys.AtomicFile.commit(move file)?
+    } catch { std.sys.IoError { path, kind } => fail .Io(std.sys.IoError { path, kind }) }
+}
+
+/// The key saved at `path`, or a new one saved there when the file is absent or holds none. True when
+/// the key is new.
+priv fn kept_key(path: str, mut warnings: Vec<str>) -> (str, bool) needs { Native, std.sys.Fs } fails { Error } {
+    if saved(path)? is .Some(bytes) {
+        let pem = text(.Some(bytes))
+        if key_id(pem) != "" { return (pem, false) }
+        // A new key is the only way to start; applications paired with the former one are cut.
+        warnings.push("TLS: $path holds no readable private key and is replaced")
+    }
+    let key = new_key()?
+    write_private(path, key)?
+    (key, true)
+}
+
+priv fn unbracketed(name: str) -> str { name.trim_matches("[]") }
+
+/// The names of the certificate, sorted and once each.
+priv fn names_of(s: Settings) -> Vec<str> {
+    let names: Vec<str> = ["localhost", "127.0.0.1"]
+    names.push(if s.ip == "::" { "::1" } else if s.ip == "0.0.0.0" { "0.0.0.0" } else { unbracketed(s.name) })
+    for part in s.sans.split(",") {
+        let name = part.trim()
+        if !name.is_empty() { names.push(std.text.ascii_lower_str(unbracketed(name).split("%")[0])) }
+    }
+    names.sort()
+    names.dedup()
+    names
+}
+
+pub fn material(s: Settings) -> Material needs { Native, std.sys.Clock, std.sys.Fs } fails { Error } {
+    if s.key is .Some(_) || s.cert is .Some(_) || s.ca is .Some(_) {
+        let .Some(cert) = s.cert else { fail .Invalid("TLS certificate missing") }
+        let .Some(key) = s.key else { fail .Invalid("TLS key missing") }
+        let issuers = match s.ca { .Some(path) => supplied(path)?, .None => "" }
+        return Material { key: supplied(key)?, chain: chain(supplied(cert)?, issuers), paired: .None, warnings: [] }
+    }
+    let names = names_of(s)
+    let warnings: Vec<str> = []
+    // The folder is shared with the reference (`server/tls.ts`), whose `node-forge` reads RSA keys only:
+    // its authority key is reused as is, and what this server issues is what the reference issues.
+    let ca_path = std.path.join(s.dir, "ca-cert.pem")
+    let leaf_path = std.path.join(s.dir, "server-cert.pem")
+    let first_path = std.path.join(s.dir, "server-cert-first.pem")
+    let (ca_key, new_authority) = kept_key(std.path.join(s.dir, "ca-key.pem"), mut warnings)?
+    let (key, _) = kept_key(std.path.join(s.dir, "server-key.pem"), mut warnings)?
+    let server_key = key_id(key)
+   let certificate = text(saved(leaf_path)?)
+    let ca = std.sys.Fs.read_text(ca_path) ?? ""
+    // Nothing is written while the leaf and its authority are good: the folder may be read-only.
+    let renew = new_authority || !fresh(ca, 0, []) || !fresh(certificate, MARGIN_DAYS, names)
+        || key_in(certificate) != server_key
+
+    // The authority outlives what it signs, and is the one of the saved key.
+    if renew && (!fresh(ca, LEAF_DAYS, []) || key_in(ca) != key_id(ca_key)) {
+        ca = authority(ca_key, ca)?
+        write_private(ca_path, ca)?
+    }
+
+    let first = text(saved(first_path)?)
+    if key_in(first) != server_key { first = "" }
+    if renew {
+        // Applications older than key recognition know the first leaf only: kept before it goes.
+        if first == "" && key_in(certificate) == server_key {
+            write_private(first_path, certificate)?
+            first = certificate
+        }
+        let cn = if s.name == "127.0.0.1" || s.ip == "0.0.0.0" || s.ip == "::" { "localhost" } else { s.name.clone() }
+        certificate = issue(key, ca, ca_key, cn, false, names, now() - 60, now() + LEAF_DAYS * DAY)?
+        write_private(leaf_path, certificate)?
+    }
+    let paired = chain(if first == "" { certificate } else { first }, ca)
+    Material { key, chain: chain(certificate, ca), paired: .Some(paired), warnings }
+}

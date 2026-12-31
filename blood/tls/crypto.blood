@@ -1,0 +1,160 @@
+/// Digests, random numbers, password and message keys. `README.md` shows how to use them.
+namespace cn.tls
+
+/// AWS-LC. The program's root provides it; every operation of this package needs it.
+pub shareable extern service Native {
+    priv fn sha256(data: [u8], mut out: [u8]) = "cn_tls_sha256"
+    priv fn hmac_sha256(key: [u8], data: [u8], mut out: [u8]) -> bool = "cn_tls_hmac_sha256"
+    priv fn random(mut out: [u8]) -> bool = "cn_tls_random"
+    priv fn equal(a: [u8], b: [u8]) -> bool = "cn_tls_equal"
+    priv fn scrypt(password: [u8], salt: [u8], n: u64, r: u64, p: u64, mut out: [u8]) -> bool = "cn_tls_scrypt"
+    priv fn hkdf_sha256(secret: [u8], salt: [u8], info: [u8], mut out: [u8]) -> bool = "cn_tls_hkdf_sha256"
+    priv fn aes128gcm_seal(key: [u8], nonce: [u8], text: [u8], mut out: [u8]) -> bool = "cn_tls_aes128gcm_seal"
+    priv fn ed25519_verify(key: [u8], message: [u8], signature: [u8]) -> bool = "cn_tls_ed25519_verify"
+
+    priv fn p256_new(mut out: [u8]) -> i64 = "cn_tls_p256_new"
+    priv fn p256_public(key: [u8], mut out: [u8]) -> bool = "cn_tls_p256_public"
+    priv fn p256_sign(key: [u8], message: [u8], mut out: [u8]) -> bool = "cn_tls_p256_sign"
+    priv fn p256_verify(point: [u8], message: [u8], signature: [u8]) -> bool = "cn_tls_p256_verify"
+    priv fn p256_shared(key: [u8], point: [u8], mut out: [u8]) -> bool = "cn_tls_p256_shared"
+
+    priv fn mozilla(mut out: [u8]) -> u64 = "cn_tls_mozilla"
+    priv fn key_new(mut out: [u8]) -> i64 = "cn_tls_key_new"
+    priv fn key_id(pem: [u8], mut out: [u8]) -> bool = "cn_tls_key_id"
+    priv fn cert(pem: [u8], mut ids: [u8], mut from: i64, mut to: i64) -> u32 = "cn_tls_cert"
+    priv fn cert_names(pem: [u8], name: [u8]) -> bool = "cn_tls_cert_names"
+    priv fn issue(
+        key: [u8], issuer: [u8], issuer_key: [u8], cn: [u8], printable: bool, names: [u8],
+        from: i64, to: i64, mut out: [u8],
+    ) -> i64 = "cn_tls_issue"
+
+    priv fn connect(host: [u8], dns: bool, roots: [u8], alpn: [u8], pin: [u8], now: i64) -> u64 = "cn_tls_connect"
+    priv fn server_new(key: [u8], chain: [u8], paired: [u8]) -> u64 = "cn_tls_server_new"
+    priv fn server_free(s: ServerPtr) = "cn_tls_server_free"
+    priv fn accept(s: ServerPtr) -> u64 = "cn_tls_accept"
+    priv fn step(c: ConnPtr, rx: [u8], mut used: u64, mut pending: u64, mut why: Fault) -> i32 = "cn_tls_step"
+    priv fn open(
+        c: ConnPtr, rx: [u8], mut out: [u8], mut got: u64, mut used: u64, mut pending: u64, mut why: Fault,
+    ) -> i32 = "cn_tls_open"
+    priv fn seal(c: ConnPtr, head: [u8], body: [u8], mut pending: u64, mut why: Fault) -> i32 = "cn_tls_seal"
+    priv fn update(c: ConnPtr, both: bool, mut why: Fault) -> i32 = "cn_tls_update"
+    priv fn take(c: ConnPtr, mut out: [u8]) -> u64 = "cn_tls_take"
+    priv fn shutdown(c: ConnPtr) -> u64 = "cn_tls_shutdown"
+    priv fn is_open(c: ConnPtr) -> bool = "cn_tls_is_open"
+    priv fn is_ended(c: ConnPtr) -> bool = "cn_tls_is_ended"
+    priv fn learned(c: ConnPtr, mut out: [u8]) -> bool = "cn_tls_learned"
+    priv fn info(
+        c: ConnPtr, mut suite: u32, mut group: u32, mut scheme: u32, mut chain: u32, mut not_after: i64,
+        mut alpn: [u8],
+    ) -> u64 = "cn_tls_info"
+    priv fn free(c: ConnPtr) = "cn_tls_free"
+}
+
+pub fn sha256(data: [u8]) -> Vec<u8> needs { Native } {
+    let out = Vec.filled<u8>(32, 0)
+    Native.sha256(data, mut out)
+    out
+}
+
+pub fn sha256_hex(data: [u8]) -> str needs { Native } { std.enc.hex_str(sha256(data)) }
+
+pub fn hmac_sha256(key: [u8], data: [u8]) -> Vec<u8> needs { Native } {
+    let out = Vec.filled<u8>(32, 0)
+    let done = Native.hmac_sha256(key, data, mut out)
+    assert done // HMAC failed
+    out
+}
+
+/// Bytes nobody can guess: keys, tokens, salts. Stops the program when the system gives none.
+pub fn random(len: u64) -> Vec<u8> needs { Native } {
+    let out = Vec.filled<u8>(len, 0)
+    let done = Native.random(mut out)
+    assert done // secure random source unavailable
+    out
+}
+
+/// Compares secrets in a time that says nothing about where they differ.
+pub fn equal(a: [u8], b: [u8]) -> bool needs { Native } { Native.equal(a, b) }
+
+/// scrypt under Node's rule, `128 * n * r <= maxmem`, and at most 256 MiB and 1 KiB of key; none
+/// for other parameters, which a file may hold.
+pub fn scrypt(password: str, salt: [u8], n: u64, r: u32, p: u32, maxmem: u64, len: u64) -> Option<Vec<u8>> needs { Native } {
+    let limit = std.num.min(maxmem, 256 << 20)
+    let block = 128 * r.to_u64()
+    if n < 2 || n & (n - 1) != 0 || block == 0 || p == 0 || n > limit / block || len < 1 || len > 1024 { return .None }
+    let out = Vec.filled<u8>(len, 0)
+    if Native.scrypt(password, salt, n, r.to_u64(), p.to_u64(), mut out) { .Some(out) } else { .None }
+}
+
+/// HKDF extract then expand; `len` is at most 8160.
+pub fn hkdf_sha256(secret: [u8], salt: [u8], info: [u8], len: u64) -> Vec<u8> needs { Native } {
+    let out = Vec.filled<u8>(len, 0)
+    let done = Native.hkdf_sha256(secret, salt, info, mut out)
+    assert done // HKDF length out of range
+    out
+}
+
+/// `text` encrypted, then its 16-byte tag. A nonce serves once per key.
+pub fn aes128gcm_seal(key: [u8], nonce: [u8], text: [u8]) -> Vec<u8> needs { Native } {
+    let out = Vec.filled<u8>(text.len() + 16, 0)
+    let done = Native.aes128gcm_seal(key, nonce, text, mut out)
+    assert done // AES-128-GCM takes a 16-byte key and a 12-byte nonce
+    out
+}
+
+pub fn ed25519_verify(key: [u8], message: [u8], signature: [u8]) -> bool needs { Native } {
+    Native.ed25519_verify(key, message, signature)
+}
+
+/// A P-256 private key as PKCS#8, the form it is stored in.
+pub struct P256 { pub der: Vec<u8>, pub point: Vec<u8> }
+
+pub fn P256.new() -> P256 needs { Native } {
+    let der = Vec.filled<u8>(256, 0)
+    let n = Native.p256_new(mut der)
+    assert n > 0
+    der.truncate(n.to_u64())
+    let point = Vec.filled<u8>(65, 0)
+    let read = Native.p256_public(der, mut point)
+    assert read
+    P256 { der, point }
+}
+
+/// `point` is the public key, uncompressed: 65 bytes. None when `der` is another kind of key.
+pub fn P256.from_der(der: [u8]) -> Option<P256> needs { Native } {
+    let point = Vec.filled<u8>(65, 0)
+    if Native.p256_public(der, mut point) { .Some(P256 { der: der.to_vec(), point }) } else { .None }
+}
+
+/// ES256: r then s, 64 bytes.
+pub fn P256.sign(k: P256, message: [u8]) -> Vec<u8> needs { Native } {
+    let out = Vec.filled<u8>(64, 0)
+    let done = Native.p256_sign(k.der, message, mut out)
+    assert done // P-256 signature failed
+    out
+}
+
+/// The ECDH secret shared with the holder of `point`; none for a point that is not on the curve.
+pub fn P256.shared(k: P256, point: [u8]) -> Option<Vec<u8>> needs { Native } {
+    let out = Vec.filled<u8>(32, 0)
+    if Native.p256_shared(k.der, point, mut out) { .Some(out) } else { .None }
+}
+
+pub fn p256_verify(point: [u8], message: [u8], signature: [u8]) -> bool needs { Native } {
+    Native.p256_verify(point, message, signature)
+}
+
+/// Mozilla's roots as PEM.
+pub fn mozilla_roots() -> Vec<u8> needs { Native } {
+    let none: Vec<u8> = []
+    let out = Vec.filled<u8>(Native.mozilla(mut none), 0)
+    let _ = Native.mozilla(mut out)
+    out
+}
+
+/// Mozilla's roots instead of the machine's, as the Rust server and application use.
+pub layer Mozilla: std.sys.TlsRoots needs { Native } {
+    fn system_roots() -> std.sys.RootSource fails { std.sys.IoError } {
+        .Pem { bytes: std.bytes.Bytes.from_vec(mozilla_roots()) }
+    }
+}
