@@ -134,8 +134,8 @@ pub fn draw(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
     v.row("modes", ui.Box { gap: 4.0 }) { mut v =>
         for mode in [Mode.Autonomous, Mode.Supervised] {
             let on = s.mode == .Some(mode)
-            let name = if on { "● ${cx.theme.tr(key(mode))}" } else { cx.theme.tr(key(mode)).to_owned() }
-            cn.app.status.button(cx, mut v, key(mode), name, !on && s.mode is .Some(_) && !s.writing && !s.reading, .Change { mode })
+            let still = on || s.mode is .None || s.writing || s.reading
+            cn.theme.button(mut v, cx.theme, key(mode), cx.theme.tr(key(mode)), cn.theme.ButtonLook { size: cx.theme.sized(.Small), icon: if on { .Some(.Check) } else { .None }, on: .Some(on), disabled: still }, .Change { mode })
         }
     }
     if s.writing { v.text("applying", cx.theme.tr("permissions.applying"), muted) }

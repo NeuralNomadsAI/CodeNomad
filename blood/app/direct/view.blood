@@ -23,11 +23,6 @@ priv fn sign(cx: cn.app.Cx, key: str, icon: cn.theme.Icon, name: str, move msg: 
     cn.theme.icon_button(mut v, cx.theme, key, name, icon, cn.theme.IconButtonLook { kind: if icon == .XMark { .Danger } else { .Action }, side: cx.theme.target(cn.theme.ICON_BUTTON), mirror: icon == .ArrowLeft && cx.theme.rtl() }, move msg)
 }
 
-priv fn pill(cx: cn.app.Cx, key: str, text: view str, fill: ui.Color, color: ui.Color, mut v: ui.View<Msg>) {
-    let st = v.style(ui.Style { font: cn.theme.font(.SmallMedium), color: .Some(color), bg: .Some(fill), pad: ui.Insets.xy(6.0, 0.0), radius: cn.theme.CHIP_RADIUS })
-    v.text(key, text, st)
-}
-
 priv fn line(cx: cn.app.Cx, key: str, mut v: ui.View<Msg>) {
     v.rect(key, ui.Box { h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(cx.theme.c.border_base) }) })
 }
@@ -39,7 +34,7 @@ pub fn trigger(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
     cn.theme.button(mut v, cx.theme, "open", cx.theme.tr("direct.title"), cn.theme.ButtonLook { kind: .Ghost, size: cx.theme.sized(.Regular), muted: !s.open, open: .Some(s.open) }, .Toggle)
     if n > 0 {
         v.describe_click_label("${cx.theme.tr("direct.title")}, ${cx.theme.count("direct.unread", n)}")
-        pill(cx, "unread", "$n", c.accent, c.text_on_accent, mut v)
+        cn.theme.chip(mut v, cx.theme, "unread", "$n", .Accent)
     }
 }
 
@@ -167,9 +162,9 @@ priv fn row(t: Thread, cx: cn.app.Cx, mut v: ui.View<Msg>) {
         v.row("bottom", ui.Box { gap: 8.0, align: .Center }) { mut v =>
             let words = if t.messages.is_empty() { "" } else { one_line(t.messages[t.messages.len() - 1].readable()) }
             v.col("words", ui.Box { max_h: 18.0, style: v.style(ui.Style { clip_children: true }) }) { mut v => v.text("preview", words, preview) }
-            if t.needs_reply { pill(cx, "needs", cx.theme.tr("direct.badge.needsReply"), c.warning_bg, c.warning, mut v) }
+            if t.needs_reply { cn.theme.chip(mut v, cx.theme, "needs", cx.theme.tr("direct.badge.needsReply"), .Warning) }
             if t.unread > 0 {
-                pill(cx, "unread", "${t.unread}", c.accent, c.text_on_accent, mut v)
+                cn.theme.chip(mut v, cx.theme, "unread", "${t.unread}", .Accent)
                 v.describe_label(cx.theme.count("direct.unread", t.unread))
             }
         }
@@ -189,7 +184,7 @@ priv fn thread(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
     head(cx, mut v) { mut v =>
         sign(cx, "back", .ArrowLeft, cx.theme.tr("direct.back"), .Back, mut v)
         if other > 0 {
-            pill(cx, "others", "$other", c.accent, c.text_on_accent, mut v)
+            cn.theme.chip(mut v, cx.theme, "others", "$other", .Accent)
             v.describe_label(cx.theme.count("direct.unread", other))
         }
         let title = v.style(ink(cx, .Button, c.text_primary))

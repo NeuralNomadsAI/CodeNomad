@@ -25,7 +25,7 @@ priv fn card(s: State, cx: cn.app.Cx, x: Slot, m: Message, author: str, asks: bo
                 } else {
                     ""
                 }
-                if !badge.is_empty() { pill(cx, "kind", cx.theme.tr(badge), c.badge_neutral, c.text_secondary, mut v) }
+                if !badge.is_empty() { cn.theme.chip(mut v, cx.theme, "kind", cx.theme.tr(badge), .Metadata) }
             }
             if m.source is .Some(source) {
                 let kind = if source.kind == "mission-run" { cx.theme.tr("direct.source.missionRun").to_owned() } else { source.kind.clone() }

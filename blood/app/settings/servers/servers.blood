@@ -358,40 +358,40 @@ pub fn draw(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
         if s.manageable {
             v.row("add", ui.Box { gap: 8.0, align: .Center }) { mut v =>
                 v.col("input", ui.Box.fill()) { mut v =>
-                    cn.app.settings.remote.field(mut v, t, "address", t.tr("folderSelection.browseMenu.addField"), s.add_input, idle) { move text => Msg.AddInput { text } }
+                    cn.app.settings.field(mut v, t, "address", t.tr("folderSelection.browseMenu.addField"), s.add_input, idle) { move text => Msg.AddInput { text } }
                     v.on_key(.Enter, ui.Mods {}, Msg.Add)
                 }
-                cn.app.settings.remote.button(mut v, t, "submit", t.tr("folderSelection.browseMenu.add"), .Primary, idle && !s.add_input.trim().is_empty(), .Add)
-                cn.app.settings.remote.button(mut v, t, "ssh", t.tr("settings.servers.addSsh"), .Plain, idle, .AddSsh)
+                cn.app.settings.button(mut v, t, "submit", t.tr("folderSelection.browseMenu.add"), .Primary, idle && !s.add_input.trim().is_empty(), .Add)
+                cn.app.settings.button(mut v, t, "ssh", t.tr("settings.servers.addSsh"), .Plain, idle, .AddSsh)
             }
             if s.add_error is .Some(key) {
                 let text = if s.add_error_server.is_empty() { t.tr(key).to_owned() } else { "${s.add_error_server} · ${t.tr(key)}" }
-                cn.app.settings.remote.problem(mut v, t, "add-error", text)
+                cn.app.settings.problem(mut v, t, "add-error", text)
             }
             if s.tls_failed_for is .Some(_) {
                 cn.app.settings.remote.switch(mut v, t, "skip-tls", t.tr("folderSelection.browseMenu.skipTls"), s.add_skip_tls, idle, .AddSkipTls)
             }
         }
-        if s.row_error is .Some(key) { cn.app.settings.remote.problem(mut v, t, "row-error", t.tr(key)) }
+        if s.row_error is .Some(key) { cn.app.settings.problem(mut v, t, "row-error", t.tr(key)) }
         if s.confirm_remove is .Some(id) && find(s, id) is .Some(p) {
             v.col("confirm", ui.Box { gap: 8.0 }) { mut v =>
-                cn.app.settings.remote.line(mut v, t, "question", t.fill("folderSelection.remoteProject.removeConfirm", [("name", display_name(p, s.servers))]))
+                cn.app.settings.line(mut v, t, "question", t.fill("folderSelection.remoteProject.removeConfirm", [("name", display_name(p, s.servers))]))
                 v.row("actions", ui.Box { gap: 8.0 }) { mut v =>
-                    cn.app.settings.remote.button(mut v, t, "no", t.tr("folderSelection.servers.dialog.cancel"), .Plain, !s.busy, .CancelRemove)
-                    cn.app.settings.remote.button(mut v, t, "yes", t.tr("folderSelection.servers.remove"), .Danger, idle, .ConfirmRemove)
+                    cn.app.settings.button(mut v, t, "no", t.tr("folderSelection.servers.dialog.cancel"), .Plain, !s.busy, .CancelRemove)
+                    cn.app.settings.button(mut v, t, "yes", t.tr("folderSelection.servers.remove"), .Danger, idle, .ConfirmRemove)
                 }
             }
         }
-        if s.servers.is_empty() { cn.app.settings.remote.note(mut v, t, "empty", t.tr("folderSelection.servers.empty.title")) }
+        if s.servers.is_empty() { cn.app.settings.note(mut v, t, "empty", t.tr("folderSelection.servers.empty.title")) }
         for p in s.servers {
             v.row(p.id, ui.Box { gap: 8.0, align: .Center }) { mut v =>
                 v.col("who", ui.Box.fill()) { mut v =>
-                    cn.app.settings.remote.line(mut v, t, "name", display_name(p, s.servers))
-                    cn.app.settings.remote.note(mut v, t, "url", p.base_url)
+                    cn.app.settings.line(mut v, t, "name", display_name(p, s.servers))
+                    cn.app.settings.note(mut v, t, "url", p.base_url)
                 }
                 if s.manageable {
-                    cn.app.settings.remote.button(mut v, t, "edit", t.tr("folderSelection.remoteProject.edit"), .Plain, idle, .Edit { id: p.id.clone() })
-                    cn.app.settings.remote.button(mut v, t, "remove", t.tr("folderSelection.servers.remove"), .Danger, idle, .Remove { id: p.id.clone() })
+                    cn.app.settings.button(mut v, t, "edit", t.tr("folderSelection.remoteProject.edit"), .Plain, idle, .Edit { id: p.id.clone() })
+                    cn.app.settings.button(mut v, t, "remove", t.tr("folderSelection.servers.remove"), .Danger, idle, .Remove { id: p.id.clone() })
                 }
             }
         }
@@ -404,25 +404,25 @@ pub fn popup(s: State, cx: cn.app.Cx, _name: str, mut v: ui.View<Msg>) {
     let free = !s.busy
     v.col("editor", ui.Box { w: .Fixed(420.0), gap: 8.0, pad: ui.Insets.all(16.0) }) { mut v =>
         cn.app.settings.remote.title(mut v, t, "title", t.tr(if ed.original is .Some(_) { "folderSelection.remoteProject.edit" } else { "folderSelection.browseMenu.add" }))
-        cn.app.settings.remote.line(mut v, t, "url-label", t.tr("settings.servers.dialog.url"))
-        cn.app.settings.remote.field(mut v, t, "url", t.tr("folderSelection.servers.dialog.urlPlaceholder"), ed.base_url, free) { move text => Msg.EditUrl { text } }
-        cn.app.settings.remote.note(mut v, t, "url-hint", t.tr("folderSelection.servers.dialog.urlHint"))
-        cn.app.settings.remote.line(mut v, t, "name-label", t.tr("settings.servers.dialog.name"))
-        cn.app.settings.remote.field(mut v, t, "name", t.tr("folderSelection.servers.dialog.namePlaceholder"), ed.name, free) { move text => Msg.EditName { text } }
-        cn.app.settings.remote.line(mut v, t, "ssh-label", t.tr("folderSelection.servers.dialog.sshHost"))
-        cn.app.settings.remote.field(mut v, t, "ssh", t.tr("folderSelection.servers.dialog.sshHost"), ed.ssh_host, free) { move text => Msg.EditSsh { text } }
-        cn.app.settings.remote.note(mut v, t, "ssh-hint", t.tr("folderSelection.servers.dialog.sshHint"))
+        cn.app.settings.line(mut v, t, "url-label", t.tr("settings.servers.dialog.url"))
+        cn.app.settings.field(mut v, t, "url", t.tr("folderSelection.servers.dialog.urlPlaceholder"), ed.base_url, free) { move text => Msg.EditUrl { text } }
+        cn.app.settings.note(mut v, t, "url-hint", t.tr("folderSelection.servers.dialog.urlHint"))
+        cn.app.settings.line(mut v, t, "name-label", t.tr("settings.servers.dialog.name"))
+        cn.app.settings.field(mut v, t, "name", t.tr("folderSelection.servers.dialog.namePlaceholder"), ed.name, free) { move text => Msg.EditName { text } }
+        cn.app.settings.line(mut v, t, "ssh-label", t.tr("folderSelection.servers.dialog.sshHost"))
+        cn.app.settings.field(mut v, t, "ssh", t.tr("folderSelection.servers.dialog.sshHost"), ed.ssh_host, free) { move text => Msg.EditSsh { text } }
+        cn.app.settings.note(mut v, t, "ssh-hint", t.tr("folderSelection.servers.dialog.sshHint"))
         for i in 0..std.num.min<u64>(s.ssh_aliases.len(), 8) {
-            cn.app.settings.remote.button(mut v, t, s.ssh_aliases[i], s.ssh_aliases[i], .Plain, free, .EditSsh { text: s.ssh_aliases[i].clone() })
+            cn.app.settings.button(mut v, t, s.ssh_aliases[i], s.ssh_aliases[i], .Plain, free, .EditSsh { text: s.ssh_aliases[i].clone() })
         }
         let pinned = if ed.original is .Some(o) { o.tls_pin.is_some() } else { false }
         cn.app.settings.remote.switch(mut v, t, "skip-tls", t.tr("folderSelection.browseMenu.skipTls"), ed.skip_tls, free && !pinned, .EditSkipTls)
-        cn.app.settings.remote.note(mut v, t, "tls-hint", t.tr("settings.servers.dialog.skipTls"))
-        if ed.confirm_change { cn.app.settings.remote.problem(mut v, t, "confirm", t.tr("remoteRestore.confirmChange")) }
-        if ed.error is .Some(key) { cn.app.settings.remote.problem(mut v, t, "error", t.tr(key)) }
+        cn.app.settings.note(mut v, t, "tls-hint", t.tr("settings.servers.dialog.skipTls"))
+        if ed.confirm_change { cn.app.settings.problem(mut v, t, "confirm", t.tr("remoteRestore.confirmChange")) }
+        if ed.error is .Some(key) { cn.app.settings.problem(mut v, t, "error", t.tr(key)) }
         v.row("actions", ui.Box { gap: 8.0, justify: .End }) { mut v =>
-            cn.app.settings.remote.button(mut v, t, "cancel", t.tr("folderSelection.servers.dialog.cancel"), .Plain, free, .Cancel)
-            cn.app.settings.remote.button(mut v, t, "save", t.tr("folderSelection.servers.dialog.save"), .Primary, free, .Save)
+            cn.app.settings.button(mut v, t, "cancel", t.tr("folderSelection.servers.dialog.cancel"), .Plain, free, .Cancel)
+            cn.app.settings.button(mut v, t, "save", t.tr("folderSelection.servers.dialog.save"), .Primary, free, .Save)
         }
     }
 }

@@ -314,7 +314,7 @@ priv fn section(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>, id: str, title: st
             v.describe_click_label(title)
             v.text_box("title", title, .Fill, .Hug, name)
             if !open && summary is .Some(x) { v.text("summary", x, muted) }
-            v.text("chevron", if open { "▾" } else { "▸" }, muted)
+            cn.theme.icon(mut v, "chevron", .ChevronDown, 12.0, c.text_muted, cn.theme.IconLook { turn: if open { 180.0 } else { 0.0 } })
         }
         if open {
             v.col("body", ui.Box { gap: 6.0, pad: ui.Insets { left: 12.0, right: 12.0, top: 4.0, bottom: 10.0 } }) { mut v => body(mut v) }

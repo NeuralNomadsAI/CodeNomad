@@ -12,36 +12,6 @@ pub fn title<M>(mut v: ui.View<M>, t: cn.theme.Theme, key: str, text: str) {
     v.text(key, text, st)
 }
 
-pub fn note<M>(mut v: ui.View<M>, t: cn.theme.Theme, key: str, text: str) {
-    let st = v.style(ui.Style { font: cn.theme.font(.Small), color: .Some(t.c.text_muted) })
-    v.text_box(key, text, .Fill, .Hug, st)
-}
-
-pub fn line<M>(mut v: ui.View<M>, t: cn.theme.Theme, key: str, text: str) {
-    let st = v.style(ui.Style { font: cn.theme.font(.Label), color: .Some(t.c.text_primary) })
-    v.text_box(key, text, .Fill, .Hug, st)
-}
-
-pub fn problem<M>(mut v: ui.View<M>, t: cn.theme.Theme, key: str, text: str) {
-    let st = v.style(ui.Style { font: cn.theme.font(.Small), color: .Some(t.c.error) })
-    v.text_box(key, text, .Fill, .Hug, st)
-    v.describe_live_polite()
-}
-
-@derive(Copy, Eq)
-pub enum Tone { Plain, Primary, Danger }
-
-/// A disabled button keeps its place and name, and does nothing.
-pub fn button<M>(mut v: ui.View<M>, t: cn.theme.Theme, key: str, label: str, tone: Tone, enabled: bool, move msg: M) {
-    let kind: cn.theme.ButtonKind = match tone { .Plain => .Secondary, .Primary => .Primary, .Danger => .Danger }
-    cn.theme.button(mut v, t, key, label, cn.theme.ButtonLook { kind, size: t.sized(.Regular), disabled: !enabled }, move msg)
-}
-
-/// One line of text; `name` labels it and shows while it is empty.
-pub fn field<M>(mut v: ui.View<M>, t: cn.theme.Theme, key: str, name: str, value: str, enabled: bool, send: |move str| -> M) {
-    cn.theme.text_field(mut v, t, key, name, name, value, cn.theme.FieldLook { disabled: !enabled }, send)
-}
-
 /// A switch with its name beside it.
 pub fn switch<M>(mut v: ui.View<M>, t: cn.theme.Theme, key: str, name: str, on: bool, enabled: bool, move msg: M) {
     cn.theme.switch(mut v, t, key, name, on, cn.theme.ChoiceLook { compact: true, disabled: !enabled }, move msg)

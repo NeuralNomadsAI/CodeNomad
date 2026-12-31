@@ -296,70 +296,70 @@ pub fn draw(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
     let free = !s.busy()
     cn.app.settings.remote.card(mut v, t, "form") { mut v =>
         cn.app.settings.remote.title(mut v, t, "title", t.tr("settings.section.sidecars.title"))
-        cn.app.settings.remote.line(mut v, t, "name-label", t.tr("sidecars.form.name"))
-        cn.app.settings.remote.field(mut v, t, "name", t.tr("sidecars.form.name"), s.draft.name, free) { move text => Msg.Name { text } }
-        cn.app.settings.remote.note(mut v, t, "base", "${t.tr("sidecars.basePath")}: ${base_path(s)}")
-        cn.app.settings.remote.line(mut v, t, "port-label", t.tr("sidecars.form.port"))
-        cn.app.settings.remote.field(mut v, t, "port", "3000", s.draft.port, free) { move text => Msg.Port { text } }
-        cn.app.settings.remote.note(mut v, t, "host", "127.0.0.1")
+        cn.app.settings.line(mut v, t, "name-label", t.tr("sidecars.form.name"))
+        cn.app.settings.field(mut v, t, "name", t.tr("sidecars.form.name"), s.draft.name, free) { move text => Msg.Name { text } }
+        cn.app.settings.note(mut v, t, "base", "${t.tr("sidecars.basePath")}: ${base_path(s)}")
+        cn.app.settings.line(mut v, t, "port-label", t.tr("sidecars.form.port"))
+        cn.app.settings.field(mut v, t, "port", "3000", s.draft.port, free) { move text => Msg.Port { text } }
+        cn.app.settings.note(mut v, t, "host", "127.0.0.1")
         v.row("protocol", ui.Box { gap: 8.0, align: .Center }) { mut v =>
-            cn.app.settings.remote.line(mut v, t, "label", t.tr("sidecars.form.protocol"))
+            cn.app.settings.line(mut v, t, "label", t.tr("sidecars.form.protocol"))
             choice(mut v, t, "https", t.tr("sidecars.form.protocol.https"), !s.draft.insecure, free, .Https { on: true })
             choice(mut v, t, "http", t.tr("sidecars.form.protocol.http"), s.draft.insecure, free, .Https { on: false })
         }
         v.row("prefix", ui.Box { gap: 8.0, align: .Center }) { mut v =>
-            cn.app.settings.remote.line(mut v, t, "label", t.tr("sidecars.form.prefixMode"))
+            cn.app.settings.line(mut v, t, "label", t.tr("sidecars.form.prefixMode"))
             choice(mut v, t, "strip", t.tr("sidecars.form.prefixMode.strip"), !s.draft.preserve, free, .Preserve { on: false })
             choice(mut v, t, "preserve", t.tr("sidecars.form.prefixMode.preserve"), s.draft.preserve, free, .Preserve { on: true })
         }
-        cn.app.settings.remote.note(mut v, t, "prefix-help", t.tr("sidecars.form.prefixMode.help"))
-        if s.form_error is .Some(e) { cn.app.settings.remote.problem(mut v, t, "error", t.tr(e)) }
+        cn.app.settings.note(mut v, t, "prefix-help", t.tr("sidecars.form.prefixMode.help"))
+        if s.form_error is .Some(e) { cn.app.settings.problem(mut v, t, "error", t.tr(e)) }
         v.row("actions", ui.Box { gap: 8.0 }) { mut v =>
             let label = t.tr(if s.editing.is_empty() { "sidecars.form.add" } else { "folderSelection.servers.dialog.save" })
-            cn.app.settings.remote.button(mut v, t, "submit", label, .Primary, !s.blocked(), .Submit)
+            cn.app.settings.button(mut v, t, "submit", label, .Primary, !s.blocked(), .Submit)
             if !s.editing.is_empty() {
-                cn.app.settings.remote.button(mut v, t, "cancel", t.tr("folderSelection.servers.dialog.cancel"), .Plain, free, .CancelEdit)
+                cn.app.settings.button(mut v, t, "cancel", t.tr("folderSelection.servers.dialog.cancel"), .Plain, free, .CancelEdit)
             }
         }
     }
     cn.app.settings.remote.card(mut v, t, "list") { mut v =>
         v.row("head", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
             v.col("title", ui.Box.fill()) { mut v => cn.app.settings.remote.title(mut v, t, "text", t.tr("sidecars.settings.listTitle")) }
-            cn.app.settings.remote.button(mut v, t, "refresh", t.tr("sidecars.refresh"), .Plain, !s.cache.loading, .Refresh)
+            cn.app.settings.button(mut v, t, "refresh", t.tr("sidecars.refresh"), .Plain, !s.cache.loading, .Refresh)
         }
         if s.action_error is .Some(e) {
-            cn.app.settings.remote.problem(mut v, t, "action-error", t.tr(e))
+            cn.app.settings.problem(mut v, t, "action-error", t.tr(e))
         } else if s.cache.error is .Some(e) {
-            cn.app.settings.remote.problem(mut v, t, "read-error", t.tr(e))
+            cn.app.settings.problem(mut v, t, "read-error", t.tr(e))
         }
         if s.cache.items.is_empty() {
-            cn.app.settings.remote.note(mut v, t, "empty", t.tr(if s.cache.loading { "sidecars.picker.loading" } else { "sidecars.settings.empty" }))
+            cn.app.settings.note(mut v, t, "empty", t.tr(if s.cache.loading { "sidecars.picker.loading" } else { "sidecars.settings.empty" }))
         }
         for x in s.cache.items {
             v.row(x.id, ui.Box { gap: 8.0, align: .Center }) { mut v =>
                 v.col("what", ui.Box.fill()) { mut v =>
-                    cn.app.settings.remote.line(mut v, t, "name", x.name)
+                    cn.app.settings.line(mut v, t, "name", x.name)
                     let mode = t.tr(if x.prefix_mode == .Preserve { "sidecars.form.prefixMode.preserve" } else { "sidecars.form.prefixMode.strip" })
-                    cn.app.settings.remote.note(mut v, t, "url", "${if x.insecure { "http" } else { "https" }}://127.0.0.1:${x.port}")
-                    cn.app.settings.remote.note(mut v, t, "path", "${t.tr("sidecars.basePath")}: /sidecars/${x.id} · $mode")
-                    cn.app.settings.remote.note(mut v, t, "status", t.tr(if x.running { "sidecars.status.running" } else { "sidecars.status.stopped" }))
+                    cn.app.settings.note(mut v, t, "url", "${if x.insecure { "http" } else { "https" }}://127.0.0.1:${x.port}")
+                    cn.app.settings.note(mut v, t, "path", "${t.tr("sidecars.basePath")}: /sidecars/${x.id} · $mode")
+                    cn.app.settings.note(mut v, t, "status", t.tr(if x.running { "sidecars.status.running" } else { "sidecars.status.stopped" }))
                 }
                 let mine = if s.writing is .Some((.Delete { id }, _)) { id == x.id } else { false }
-                cn.app.settings.remote.button(mut v, t, "edit", t.tr("hotkeys.edit"), .Plain, free && !mine, .Edit { id: x.id.clone() })
-                cn.app.settings.remote.button(mut v, t, "delete", t.tr("settings.appearance.colorScheme.custom.delete"), .Danger, !s.blocked(), .Delete { id: x.id.clone() })
+                cn.app.settings.button(mut v, t, "edit", t.tr("hotkeys.edit"), .Plain, free && !mine, .Edit { id: x.id.clone() })
+                cn.app.settings.button(mut v, t, "delete", t.tr("settings.appearance.colorScheme.custom.delete"), .Danger, !s.blocked(), .Delete { id: x.id.clone() })
             }
         }
     }
     if s.own_server && s.direct_https is .Some(on) {
         cn.app.settings.remote.card(mut v, t, "direct") { mut v =>
             cn.app.settings.remote.switch(mut v, t, "switch", t.tr("sidecars.directHttps.title"), on, !s.https_pending, .ToggleDirect)
-            cn.app.settings.remote.note(mut v, t, "info", t.tr("sidecars.directHttps.info"))
+            cn.app.settings.note(mut v, t, "info", t.tr("sidecars.directHttps.info"))
         }
     }
 }
 
 priv fn choice(mut v: ui.View<Msg>, t: cn.theme.Theme, key: str, name: str, on: bool, enabled: bool, move msg: Msg) {
-    cn.app.settings.remote.button(mut v, t, key, name, if on { .Primary } else { .Plain }, enabled, move msg)
+    cn.app.settings.button(mut v, t, key, name, if on { .Primary } else { .Plain }, enabled, move msg)
 }
 
 pub fn popup(_s: State, _cx: cn.app.Cx, _name: str, mut _v: ui.View<Msg>) {}

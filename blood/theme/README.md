@@ -10,6 +10,8 @@ CodeNomad's look. The application builds one `Theme` and lends it to every draw;
 | A colour | `t.c.surface_canvas`, `t.c.text_muted`... Choose by role: the list is `Colors` in `palettes.blood` |
 | A translucent colour | `glass(under, colour, alpha)`, never `with_alpha`: `ui` mixes in linear light and the fill would come out too light |
 | A translucent colour already laid on a surface | `over(t.c.surface_canvas, t.c.surface_hover_overlay)` |
+| A fill behind text | A `chip`, or a box with the fill holding the text: `ui` draws no fill on a text node |
+| The icon of a tool | `tool_icon(name)` |
 | A size | `SPACE_SM`, `CONTROL_H`, `t.target(CONTROL_H)` for the finger size on touch |
 | A font | `font(.Label)`: the list is `Role` in `theme.blood` |
 | A message | `t.tr("settings.title")` |

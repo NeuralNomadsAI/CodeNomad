@@ -33,6 +33,7 @@ struct Looks {
     body: ui.StyleId
     muted: ui.StyleId
     code: ui.StyleId
+    panel: ui.StyleId
     error: ui.StyleId
     button: cn.theme.ButtonLook
     primary: cn.theme.ButtonLook
@@ -47,13 +48,19 @@ priv fn looks(cx: cn.app.Cx, mut v: ui.View<Msg>) -> Looks {
         title: v.style(ui.Style { font: cn.theme.font(.Button), color: .Some(c.text_primary) }),
         body: v.style(ui.Style { font: cn.theme.font(.Label), color: .Some(c.text_primary) }),
         muted: v.style(ui.Style { font: cn.theme.font(.Small), color: .Some(c.text_muted) }),
-        code: v.style(ui.Style { font: cn.theme.font(.MonoSmall), color: .Some(c.text_primary), bg: .Some(c.surface_code), pad: ui.Insets.all(8.0) }),
+        code: v.style(ui.Style { font: cn.theme.font(.MonoSmall), color: .Some(c.text_primary) }),
+        panel: v.style(ui.Style { bg: .Some(c.surface_code), pad: ui.Insets.all(8.0) }),
         error: v.style(ui.Style { font: cn.theme.font(.Small), color: .Some(c.error) }),
         button,
         primary: cn.theme.ButtonLook { kind: .Primary, ..button },
         option: cn.theme.ButtonLook { fill: .Some(c.surface_field), ..button },
         chosen: cn.theme.ButtonLook { fill: .Some(c.session_active), ..button },
     }
+}
+
+/// Text on the surface of code, which a text node cannot draw itself.
+priv fn code(mut v: ui.View<Msg>, look: Looks, key: str, text: str) {
+    v.col(key, ui.Box { style: look.panel }) { mut v => v.text("text", text, look.code) }
 }
 
 /// A button of the dock; without a message it is shown but takes no input.
@@ -138,12 +145,12 @@ priv fn permission(s: State, cx: cn.app.Cx, look: Looks, p: cn.client.agent_api.
     v.text("action", p.action, look.title)
     if !p.message.is_empty() { v.text("message", p.message, look.body) }
     for i in 0..p.resources.len() {
-        v.col_at("resource", i, ui.Box {}) { mut v => v.text("text", p.resources[i], look.code) }
+        v.col_at("resource", i, ui.Box {}) { mut v => code(mut v, look, "text", p.resources[i]) }
     }
     if p.can_save {
         v.text("save", t.tr("permissionApproval.review.saveScope"), look.muted)
         for i in 0..p.save.len() {
-            v.col_at("saved", i, ui.Box {}) { mut v => v.text("text", p.save[i], look.code) }
+            v.col_at("saved", i, ui.Box {}) { mut v => code(mut v, look, "text", p.save[i]) }
         }
     }
     if p.detail is .Some(detail) { review(s, cx, look, detail, mut v) }
@@ -154,7 +161,7 @@ priv fn permission(s: State, cx: cn.app.Cx, look: Looks, p: cn.client.agent_api.
             let name = if path is .Some(x) { t.fill("toolCall.permission.requestedDiff.withPath", [("path", x.label.clone())]) } else { t.tr("toolCall.permission.requestedDiff.label").to_owned() }
             v.text("diff-title", name, look.muted)
             let count = pages(p.diff.clone())
-            v.text("diff", page_of(text, s.page), look.code)
+            code(mut v, look, "diff", page_of(text, s.page))
             if count > 1 {
                 let serial = s.serial
                 v.row("pages", ui.Box { gap: 8.0, align: .Center }) { mut v =>
@@ -173,7 +180,7 @@ priv fn permission(s: State, cx: cn.app.Cx, look: Looks, p: cn.client.agent_api.
 priv fn labelled(mut v: ui.View<Msg>, look: Looks, key: str, label: str, value: str) {
     v.col(key, ui.Box { gap: 2.0 }) { mut v =>
         v.text("label", label, look.muted)
-        v.text("value", value, look.code)
+        code(mut v, look, "value", value)
     }
 }
 
@@ -256,9 +263,8 @@ priv fn one(s: State, cx: cn.app.Cx, look: Looks, f: cn.client.agent_api.Form, f
     match kind_of(field) {
         "external" => {
             let url = external_url(field) ?? ""
-            v.text("url", url, look.code)
-            let mark = if d.acknowledged { "☑" } else { "☐" }
-            control(s, cx, mut v, "ack", "$mark ${t.tr("formRequest.openExternal")}", look.option, .Some(.Acknowledge { serial, field: key.clone() }))
+            code(mut v, look, "url", url)
+            control(s, cx, mut v, "ack", t.tr("formRequest.openExternal"), cn.theme.ButtonLook { icon: .Some(if d.acknowledged { .CheckSquare } else { .Square }), on: .Some(d.acknowledged), ..look.option }, .Some(.Acknowledge { serial, field: key.clone() }))
         }
         "boolean" => v.row("answers", ui.Box { gap: 8.0 }) { mut v =>
             let yes = if d.text == "true" { look.chosen } else { look.option }
