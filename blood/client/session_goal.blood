@@ -1,0 +1,95 @@
+/// A conversation's goal: the scoped snapshot, and the fixed actions of the `/goal` command.
+namespace cn.client.session_goal
+
+pub const CAPABILITY: str = "session-goals"
+pub const CHANGED_EVENT: str = "rpc.opencode.goal.changed"
+
+@derive(Copy, Eq, Show)
+pub enum GoalStatus { Active, Paused, Complete }
+
+@derive(Eq, Show)
+pub struct Goal {
+    pub id: str
+    pub objective: str
+    pub reason: Option<str>
+    pub status: GoalStatus
+    pub rounds: u64
+    pub max_rounds: u64
+    pub updated_at: u64
+}
+
+@derive(Eq, Show)
+pub enum Snapshot {
+    Known { goal: Option<Goal> }
+    Unsupported
+    Unavailable
+}
+
+/// What `/goal` takes; the command's receipt only confirms dispatch.
+@derive(Copy, Eq)
+pub enum Action { Pause, Resume, Clear }
+
+pub fn Action.argument(a: Action) -> str {
+    match a {
+        .Pause => "pause",
+        .Resume => "resume",
+        .Clear => "clear",
+    }
+}
+
+pub fn valid_session(id: str) -> bool {
+    if id.len() < 4 || id.len() > 512 || !id.starts_with("ses") || id.starts_with("ses_cn_schedule_") { return false }
+    for i in 0..id.len() {
+        if !std.text.is_ascii_alnum(id.byte(i)) && id.byte(i) != '_' && id.byte(i) != '-' { return false }
+    }
+    true
+}
+
+pub fn read(b: cn.client.Backend) -> Snapshot needs { cn.client.Api } {
+    if !cn.client.history.valid_id(b.workspace) || !valid_session(b.session) { return .Unavailable }
+    let request = cn.client.get(b.api("sessions/${b.session}/goal")).timeout(10_000).max(512 * 1024)
+    let .Ok(reply) = try cn.client.ask_json(b, request) else { return .Unavailable }
+    match cn.client.str_at(reply, "status") ?? "" {
+        "unsupported" => .Unsupported,
+        "goal" => goal_snapshot(reply),
+        _ => .Unavailable,
+    }
+}
+
+/// The `goal` member of an answer or an event: `null` is no goal.
+pub fn goal_snapshot(holder: std.json.Value) -> Snapshot {
+    let .Some(raw) = holder.get_view("goal") else { return .Unavailable }
+    if raw.is_null() { return .Known(.None) }
+    match decode(raw.to_owned()) {
+        .Some(goal) => .Known(.Some(goal)),
+        .None => .Unavailable,
+    }
+}
+
+priv fn count(v: std.json.Value, key: str) -> Option<u64> {
+    let .Some(n) = cn.client.value.real(v, key) else { return .None }
+    if n < 0.0 || n > 9_007_199_254_740_991.0 || n.to_u64().to_f64() != n { return .None }
+    .Some(n.to_u64())
+}
+
+priv fn decode(v: std.json.Value) -> Option<Goal> {
+    let id = cn.client.value.text(v, "id")
+    let .Some(objective) = cn.client.str_at(v, "objective") else { return .None }
+    if id.is_empty() || !cn.client.within_utf16_units(id, 256) || !cn.client.within_utf16_units(objective, 64 * 1024) { return .None }
+    let reason: Option<str> = .None
+    if v.get_view("reason") is .Some(said) {
+        let .Some(text) = said.as_str_view() else { return .None }
+        if !cn.client.within_utf16_units(text, 16 * 1024) { return .None }
+        reason = .Some(text.to_owned())
+    }
+    let status = match cn.client.str_at(v, "status") ?? "" {
+        "active" => GoalStatus.Active,
+        "paused" => GoalStatus.Paused,
+        "complete" => GoalStatus.Complete,
+        _ => return .None,
+    }
+    let .Some(updated) = cn.client.value.real(v, "updatedAt") else { return .None }
+    let .Some(rounds) = count(v, "rounds") else { return .None }
+    let .Some(max_rounds) = count(v, "maxRounds") else { return .None }
+    .Some(Goal { id, objective: objective.to_owned(), reason, status, rounds, max_rounds, updated_at: updated.to_u64() })
+}

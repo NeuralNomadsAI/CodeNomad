@@ -1,0 +1,67 @@
+/// A server for tests: answers a script of requests in order, and says which it got.
+namespace cn.client.scripted
+
+pub struct Step {
+    /// `METHOD path?query`, relative to the backend's base.
+    pub call: str
+    /// The JSON body expected, `""` for any.
+    pub body: str = ""
+    pub status: u16 = 200
+    pub reply: str = "{}"
+    /// The call ends this way instead of answering.
+    pub broken: Option<cn.client.Error> = .None
+}
+
+pub fn step(call: str, status: u16, reply: str) -> Step { Step { call: call.clone(), status, reply: reply.clone() } }
+
+pub fn ok(call: str, body: str, reply: str) -> Step { Step { call: call.clone(), body: body.clone(), reply: reply.clone() } }
+
+pub fn backend() -> cn.client.Backend { cn.client.Backend { conn: 1, base: "http://h/", workspace: "ws", session: "ses", client_id: "test" } }
+
+pub shareable service Seen {
+    fn left() -> u64;
+    fn calls() -> Vec<str>;
+}
+
+priv struct Log { steps: Vec<Step>, at: u64 = 0, calls: Vec<str> = [] }
+
+priv fn new_log(move steps: Vec<Step>) -> std.sync.Mutex<Log> { std.sync.Mutex.new(Log { steps }) }
+
+priv fn verb(m: http.Method) -> str {
+    match m {
+        .Get => "GET",
+        .Head => "HEAD",
+        .Post => "POST",
+        .Put => "PUT",
+        .Patch => "PATCH",
+        .Delete => "DELETE",
+        _ => "OTHER",
+    }
+}
+
+pub layer Script(move steps: Vec<Step>): cn.client.Api, Seen {
+    let log: std.sync.Mutex<Log> = new_log(move steps)
+
+    fn open(address: str) -> cn.client.Backend fails { cn.client.Error } { backend() }
+    fn send(b: cn.client.Backend, r: cn.client.Request) -> cn.client.Reply fails { cn.client.Error } {
+        let call = "${verb(r.method)} ${r.path}"
+        let body = match r.body {
+            .Json(text) => text.clone(),
+            _ => "",
+        }
+        let next = log.with { mut l =>
+            l.calls.push(call.clone())
+            l.at += 1
+            if l.at > l.steps.len() { Option<Step>.None } else { Option.Some(l.steps[l.at - 1].clone()) }
+        }
+        let .Some(step) = next else { fail cn.client.invalid("unscripted call $call") }
+        if step.call != call || (!step.body.is_empty() && step.body != body) { fail cn.client.invalid("expected ${step.call} ${step.body}, got $call $body") }
+        if step.broken is .Some(error) { fail error.clone() }
+        cn.client.Reply { status: step.status, headers: http.ClientHeaders.new(), body: std.bytes.of_str(step.reply) }
+    }
+    fn set_cookie(b: cn.client.Backend, cookie: str) fails { cn.client.Error } {}
+    fn cookies_for(b: cn.client.Backend, url: str) -> Vec<(str, str)> { [] }
+    fn forget(b: cn.client.Backend) {}
+    fn left() -> u64 { log.with { mut l => l.steps.len().saturating_sub(l.at) } }
+    fn calls() -> Vec<str> { log.with { mut l => l.calls.clone() } }
+}

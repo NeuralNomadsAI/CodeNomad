@@ -1,0 +1,31 @@
+namespace cn.client.interruption_receipts
+
+priv fn entry(request: str, session: str, source: str) -> str {
+    "{\"requestId\":\"$request\",\"sessionId\":\"$session\",\"source\":$source,\"resources\":[],\"decision\":\"once\",\"origin\":\"codenomad\",\"reason\":\"Approved once\"}"
+}
+
+priv fn source(message: str) -> str { "{\"messageId\":\"$message\",\"callId\":\"call\"}" }
+
+test "a page keeps the exact scope, and an empty one can continue" {
+    let rows: Vec<str> = [entry("one", "ses", source("m")), entry("two", "other", source("m")), entry("three", "ses", source("later")), entry("four", "ses", "null")]
+    let body = "{\"receipts\":[${std.text.join(rows, ",")}],\"next\":\"abc.json\"}"
+    let call = "GET api/workspaces/ws/sessions/ses/permission-receipts?limit=16"
+    let steps: Vec<cn.client.scripted.Step> = [
+        cn.client.scripted.step("$call&messageId=m", 200, body),
+        cn.client.scripted.step("$call&unanchored=true", 200, body),
+        cn.client.scripted.step("$call&messageId=other", 200, body),
+        // Too large a page is asked again with fewer rows; a cursor must advance.
+        cn.client.scripted.Step { call: "$call&unanchored=true&cursor=abc.json", broken: .Some(.TooLarge { max: 1 }) },
+        cn.client.scripted.step("GET api/workspaces/ws/sessions/ses/permission-receipts?limit=5&unanchored=true&cursor=abc.json", 200, body),
+    ]
+    provide { cn.client.scripted.Script(move steps) } {
+        let b = cn.client.scripted.backend()
+        let anchored = permission_receipts(b, .Some("m"), .None)?
+        assert anchored.receipts.len() == 1 && anchored.receipts[0].request_id == "one"
+        assert permission_receipts(b, .None, .None)?.receipts[0].request_id == "four"
+        let empty = permission_receipts(b, .Some("other"), .None)?
+        assert empty.receipts.is_empty() && empty.next == .Some("abc.json")
+        assert (try permission_receipts(b, .None, .Some("abc.json"))) is .Err(.Invalid { .. })
+        assert cn.client.scripted.Seen.left() == 0
+    }
+}

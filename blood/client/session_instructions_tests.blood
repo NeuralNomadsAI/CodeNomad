@@ -1,0 +1,36 @@
+namespace cn.client.session_instructions
+
+priv fn entry_call(verb: str, key: str, query: str) -> str {
+    "$verb workspaces/ws/instance/api/experimental/session/ses/instructions/entries/$key$query"
+}
+
+test "voice is written best-effort, then the placement with the worktree parent" {
+    let b = cn.client.scripted.backend().in_session("ses", .Some("/repo/wt"))
+    let query = "?directory=%2Frepo%2Fwt"
+    let placement = std.json.object()
+    placement.push("value", .Str(placement_value(.Some("/repo/.codenomad/worktrees"))))
+    let steps: Vec<cn.client.scripted.Step> = [
+        cn.client.scripted.step(entry_call("PUT", VOICE_MODE_KEY, query), 200, "{}"),
+        cn.client.scripted.ok(entry_call("PUT", PLACEMENT_KEY, query), placement.finish().encode(), "{}"),
+        // Voice off: the entry is removed, and a failure there blocks nothing.
+        cn.client.scripted.step(entry_call("DELETE", VOICE_MODE_KEY, query), 500, "{}"),
+        cn.client.scripted.step(entry_call("PUT", PLACEMENT_KEY, query), 401, "{}"),
+    ]
+    provide { cn.client.scripted.Script(move steps) } {
+        sync(b, SessionInstructions { voice_mode: true, default_worktree_directory: .Some("/repo/.codenomad/worktrees") })?
+        let refused = try sync(b, SessionInstructions {})
+        assert match refused { .Err(e) => e.is_unauthorized(), _ => false }
+        assert cn.client.scripted.Seen.left() == 0
+    }
+    assert placement_value(.Some("/p")).ends_with("The default worktree parent for this CodeNomad project is: /p")
+    assert placement_value(.Some("")) == placement_value(.None)
+}
+
+test "a send given up after the voice writes no placement" {
+    let steps: Vec<cn.client.scripted.Step> = [cn.client.scripted.step(entry_call("DELETE", VOICE_MODE_KEY, ""), 204, "")]
+    provide { cn.client.scripted.Script(move steps) } {
+        let gone = try sync_admitted(cn.client.scripted.backend(), SessionInstructions {}) { => false }
+        assert gone is .Err(.NotSent { .. })
+        assert cn.client.scripted.Seen.calls().len() == 1
+    }
+}

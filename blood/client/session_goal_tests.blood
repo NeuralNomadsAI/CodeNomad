@@ -1,0 +1,29 @@
+namespace cn.client.session_goal
+
+test "a goal is read for this conversation, and a malformed one is unavailable" {
+    let call = "GET api/workspaces/ws/sessions/ses_1/goal"
+    let goal = r#"{"status":"goal","goal":{"id":"g","objective":"ship","status":"paused","rounds":2,"maxRounds":5,"updatedAt":7}}"#
+    let steps: Vec<cn.client.scripted.Step> = [
+        cn.client.scripted.step(call, 200, goal),
+        cn.client.scripted.step(call, 200, r#"{"status":"goal","goal":null}"#),
+        cn.client.scripted.step(call, 200, r#"{"status":"unsupported"}"#),
+        cn.client.scripted.step(call, 500, "{}"),
+    ]
+    let b = cn.client.scripted.backend().in_session("ses_1", .None)
+    provide { cn.client.scripted.Script(move steps) } {
+        assert read(b) == Snapshot.Known(.Some(Goal { id: "g", objective: "ship", reason: .None, status: .Paused, rounds: 2, max_rounds: 5, updated_at: 7 }))
+        assert read(b) == Snapshot.Known(.None)
+        assert read(b) == Snapshot.Unsupported
+        assert read(b) == Snapshot.Unavailable
+        // A schedule's own conversation is never asked about.
+        assert read(b.in_session("ses_cn_schedule_1", .None)) == Snapshot.Unavailable
+    }
+    let bad = [
+        r#"{"goal":{"id":"","objective":"o","status":"active","rounds":0,"maxRounds":1,"updatedAt":1}}"#,
+        r#"{"goal":{"id":"g","objective":"o","status":"active","rounds":1.5,"maxRounds":1,"updatedAt":1}}"#,
+        r#"{"goal":{"id":"g","objective":"o","status":"gone","rounds":0,"maxRounds":1,"updatedAt":1}}"#,
+        r#"{"goal":{"id":"g","objective":"o","status":"active","reason":null,"rounds":0,"maxRounds":1,"updatedAt":1}}"#,
+        "{}",
+    ]
+    for reply in bad { assert goal_snapshot(std.json.Value.parse(reply)?) == Snapshot.Unavailable }
+}

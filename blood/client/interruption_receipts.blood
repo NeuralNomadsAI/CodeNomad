@@ -1,0 +1,131 @@
+/// Read-only notes on the transcript that CodeNomad's server keeps: how each permission was answered.
+namespace cn.client.interruption_receipts
+
+@derive(Copy, Eq, Show)
+pub enum Decision { Once, Always, Reject }
+
+@derive(Copy, Eq, Show)
+pub enum Origin { Codenomad, Yolo, Native }
+
+pub struct Receipt {
+    pub request_id: str
+    pub action: Option<str>
+    pub resources: Vec<str>
+    pub request_message: Option<str>
+    pub decision: Decision
+    pub origin: Origin
+    pub reason: Option<str>
+}
+
+pub struct ReceiptPage {
+    pub receipts: Vec<Receipt>
+    pub next: Option<str>
+}
+
+priv fn cursor(value: str) -> bool {
+    if value.is_empty() || value.len() > 256 { return false }
+    for i in 0..value.len() {
+        let c = value.byte(i)
+        if !std.text.is_ascii_alnum(c) && c != '-' && c != '_' && c != '.' { return false }
+    }
+    true
+}
+
+priv fn bad() -> cn.client.Error { cn.client.invalid("invalid permission receipt page") }
+
+/// A string member that may be absent or `null`.
+priv fn optional(v: std.json.Value, key: str) -> Option<str> fails { cn.client.Error } {
+    match v.get_view(key) {
+        .None | .Some(.Null) => .None,
+        .Some(.Str { value }) => .Some(value.clone()),
+        _ => fail bad(),
+    }
+}
+
+priv fn required(v: std.json.Value, key: str) -> str fails { cn.client.Error } {
+    let .Some(found) = cn.client.str_at(v, key) else { fail bad() }
+    found.to_owned()
+}
+
+priv fn short(text: Option<str>) -> bool { if text is .Some(t) { cn.client.within_utf16_units(t, 4096) } else { true } }
+
+/// A receipt of this conversation at this `message` (`.None`: tied to none), within bounds; else `.None`.
+priv fn receipt(v: std.json.Value, session: str, message: Option<str>) -> Option<Receipt> fails { cn.client.Error } {
+    let request_id = required(v, "requestId")?
+    let owner = required(v, "sessionId")?
+    let decision = match required(v, "decision")? {
+        "once" => Decision.Once,
+        "always" => Decision.Always,
+        "reject" => Decision.Reject,
+        _ => fail bad(),
+    }
+    let origin = match required(v, "origin")? {
+        "codenomad" => Origin.Codenomad,
+        "yolo" => Origin.Yolo,
+        "native" => Origin.Native,
+        _ => fail bad(),
+    }
+    let anchor: Option<str> = .None
+    let call: Option<str> = .None
+    if v.get_view("source") is .Some(source) && !source.is_null() {
+        let value = source.to_owned()
+        anchor = .Some(required(value, "messageId")?)
+        call = .Some(required(value, "callId")?)
+    }
+    let .Some(list) = v.get_view("resources") else { fail bad() }
+    if !list.is_array() { fail bad() }
+    let resources: Vec<str> = []
+    for i in 0..list.len() {
+        let .Some(item) = list.at_view(i) else { fail bad() }
+        let .Some(resource) = item.as_str_view() else { fail bad() }
+        resources.push(resource.to_owned())
+    }
+    let action = optional(v, "action")?
+    let request_message = optional(v, "requestMessage")?
+    let reason = optional(v, "reason")?
+    let fits = owner == session && anchor == message && cn.client.history.valid_id(request_id)
+        && (if call is .Some(c) { cn.client.within_utf16_units(c, 512) } else { true })
+        && short(action) && short(request_message) && short(reason)
+        && resources.len() <= 64 && resources.view_of().all({ r => cn.client.within_utf16_units(r, 4096) })
+    if !fits { return .None }
+    .Some(Receipt { request_id, action, resources, request_message, decision, origin, reason })
+}
+
+priv fn decode(v: std.json.Value, session: str, message: Option<str>) -> ReceiptPage fails { cn.client.Error } {
+    let .Some(list) = v.get_view("receipts") else { fail bad() }
+    if !list.is_array() || list.len() > 16 { fail bad() }
+    let next = optional(v, "next")?
+    if next is .Some(n) && !cursor(n) { fail bad() }
+    let receipts: Vec<Receipt> = []
+    let seen = Set.new<str>()
+    for i in 0..list.len() {
+        let .Some(entry) = list.at_view(i) else { fail bad() }
+        if receipt(entry.to_owned(), session, message)? is .Some(found) && seen.insert(found.request_id.clone()) {
+            receipts.push(found.clone())
+        }
+    }
+    ReceiptPage { receipts, next }
+}
+
+priv fn page(b: cn.client.Backend, message: Option<str>, next: Option<str>, limit: str) -> std.json.Value needs { cn.client.Api } fails { cn.client.Error } {
+    let request = cn.client.get(b.api("sessions/${b.session}/permission-receipts")).query("limit", limit)
+    if message is .Some(id) { request = request.clone().query("messageId", id) } else { request = request.clone().query("unanchored", "true") }
+    if next is .Some(at) { request = request.clone().query("cursor", at) }
+    cn.client.ask_json(b, request.max(6 * 1024 * 1024))?
+}
+
+/// The receipts of `message`, or those tied to no message. A page may hold none and still continue.
+pub fn permission_receipts(b: cn.client.Backend, message: Option<str>, next: Option<str>) -> ReceiptPage needs { cn.client.Api } fails { cn.client.Error } {
+    let scoped = cn.client.history.valid_id(b.workspace) && cn.client.history.valid_id(b.session)
+    if !scoped || (message is .Some(id) && !cn.client.history.valid_id(id)) || (next is .Some(at) && !cursor(at)) {
+        fail cn.client.invalid("invalid permission receipt scope")
+    }
+    // Five 1 MiB records plus the envelope fit the 6 MiB read budget.
+    let reply = page(b, message, next, "16") catch {
+        cn.client.Error.TooLarge { .. } => page(b, message, next, "5")?,
+        e => fail e,
+    }
+    let found = decode(reply, b.session, message)?
+    if next.is_some() && found.next == next { fail cn.client.invalid("permission receipt cursor did not advance") }
+    found
+}

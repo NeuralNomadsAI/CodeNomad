@@ -1,0 +1,68 @@
+/// Written before each prompt, slash command or shell command, so OpenCode always holds the project's
+/// placement rule and the voice mode, without a cache here.
+namespace cn.client.session_instructions
+
+pub const PLACEMENT_KEY: str = "codenomad.session-placement"
+pub const VOICE_MODE_KEY: str = "codenomad.voice-mode"
+
+// Written into every conversation: the details are the server's `help` topic `worktrees`.
+const PLACEMENT: str = "CodeNomad session: the local repo and its Git worktrees share one project; creating a worktree does not move this conversation. Use session_move only for an authorized context change, else workdir. Before creating a worktree or moving a conversation, read tools.codenomad.help({topic:\"worktrees\"}) in Code Mode."
+
+const VOICE_MODE: str = "Voice mode enabled. Start your reply with a ```spoken fenced block: a concise, natural spoken summary in 2-4 sentences (no code, bullets, markdown, or long technical detail). Follow it with your normal detailed response."
+
+@derive(Eq)
+pub struct SessionInstructions {
+    pub voice_mode: bool = false
+    pub default_worktree_directory: Option<str> = .None
+}
+
+pub fn placement_value(default_worktree_directory: Option<str>) -> str {
+    let value = PLACEMENT.clone()
+    if default_worktree_directory is .Some(dir) && !dir.is_empty() {
+        value.push("\n\nThe default worktree parent for this CodeNomad project is: ")
+        value.push(dir)
+    }
+    value
+}
+
+priv fn entry(b: cn.client.Backend, move r: cn.client.Request) -> cn.client.Request {
+    if b.directory is .Some(dir) {
+        r.query("directory", dir).header("x-codenomad-session-directory", cn.client.seg(dir))
+    } else {
+        r
+    }
+}
+
+priv fn route(b: cn.client.Backend, key: str) -> str fails { cn.client.Error } {
+    if !cn.client.history.valid_id(b.workspace) || !cn.client.history.valid_id(b.session) || key.is_empty() || key.contains("/") {
+        fail .NotSent("invalid instruction scope")
+    }
+    b.instance("experimental/session/${b.session}/instructions/entries/$key")
+}
+
+pub fn put_entry(b: cn.client.Backend, key: str, value: str) needs { cn.client.Api } fails { cn.client.Error } {
+    let body = std.json.object()
+    body.push("value", .Str(value.clone()))
+    let _ = cn.client.ask(b, entry(b, cn.client.put(route(b, key)?)).json(body.finish().encode()))?
+}
+
+pub fn delete_entry(b: cn.client.Backend, key: str) needs { cn.client.Api } fails { cn.client.Error } {
+    let _ = cn.client.ask(b, entry(b, cn.client.delete(route(b, key)?)))?
+}
+
+/// The voice mode never blocks the send; the placement is awaited.
+pub fn sync(b: cn.client.Backend, instructions: SessionInstructions) needs { cn.client.Api } fails { cn.client.Error } {
+    sync_admitted(b, instructions) { => true }?
+}
+
+/// `admitted` is asked between the two writes: a send given up meanwhile writes no placement.
+pub fn sync_admitted(b: cn.client.Backend, instructions: SessionInstructions, admitted: () -> bool) needs { cn.client.Api } fails { cn.client.Error } {
+    if instructions.voice_mode {
+        let _ = try put_entry(b, VOICE_MODE_KEY, VOICE_MODE)
+    } else {
+        let _ = try delete_entry(b, VOICE_MODE_KEY)
+    }
+    let value = placement_value(instructions.default_worktree_directory)
+    if !admitted() { fail .NotSent("the send was given up") }
+    put_entry(b, PLACEMENT_KEY, value)?
+}
