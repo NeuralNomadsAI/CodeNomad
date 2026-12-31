@@ -1,0 +1,2 @@
+/// Keeps the workspace checkable while the real packages arrive.
+Package { name: "cn.smoke", caps: [] }

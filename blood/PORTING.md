@@ -1,0 +1,37 @@
+# CodeNomad in Blood
+
+A port of CodeNomad from Rust and Rune to [Blood](https://github.com/anomalyco/blood) 0.0.28 and its `ui` package. The Rust sources in this branch are the reference; they do not change here.
+
+## Packages
+
+| Folder | Package | Ports |
+|---|---|---|
+| `client/` | `cn.client` | `crates/codenomad-client` |
+| `missions/` | `cn.missions` | `crates/codenomad-missions` |
+| `sqlite/` | `cn.sqlite` | the SQLite C library, for OpenCode's live database |
+| `host/` | `cn.host` | `crates/codenomad-host-process`, Windows install and notifications, desktop updater |
+| `webview/` | `cn.webview` | `crates/codenomad-desktop-webview` |
+| `panels/` | `cn.panels` | `crates/codenomad-panel-script` |
+| `theme/` | `cn.theme` | `crates/rune-theme-codenomad`: tokens, palettes, controls, translations |
+| `richtext/` | `cn.richtext` | selectable text, Markdown, code, diffs, ANSI |
+| `server/` | `cn.server` | `packages/server-rs` |
+| `app/` | `cn.app` | `packages/rune-app` |
+
+One namespace per area, named after the Rust module: `packages/server-rs/src/git/` becomes `server/git/`, namespace `cn.server.git`. `CONTRACTS.md`, once it exists, holds the shared types and how an area plugs into the server and the application.
+
+## What a port is
+
+- Same behaviour, same wire formats, same files on disk, same limits. Read the area's document in `dev-docs/AREAS.md` and the Rust code before writing; do not port from its name or its comments.
+- Not a transcription. Drop what only served Rust or Rune, use what `std`, Blood's own packages and `ui` already do (`blood pkg search`, `blood map`), and write short, dense code with few comments.
+- The Rust tests are the specification. Port those that state a behaviour, grouped as tables where possible. Skip those that check Rust, Rune or a layout.
+- A missing piece is never hidden. No stub that pretends to work: leave the feature out and write one line in `gaps/<area>.md` (what, why, what would unblock it). Limits of Blood itself go there too, with the smallest reproduction. Do not publish issues.
+
+## Rules
+
+- Learn the language first: `blood guide`, then `blood guide` with `language`, `ownership`, `effects`, `traps`, `testing`, `packages` and, for screens, `ui`. The skill is in `%LOCALAPPDATA%\Programs\Blood\share\blood\skill`. A larger working example, with native code, a window and a worker, is `D:\diskitude-blood\src`.
+- Work in your own worktree: `pwsh -NoProfile -File D:\CodeNomad\.codenomad\worktrees\feat-blood\blood\tools\start.ps1 <task>`. Never edit `D:\CodeNomad` itself, another worktree, or a folder another task owns.
+- Run `blood` only through `blood\tools\bl.ps1` (`check .`, `test <package folder>`, `test -k <name>`). It keeps memory free for the user. Never run `cargo`.
+- Land often, at least after each module that checks and passes its tests: commit, then `pwsh -NoProfile -File blood\tools\land.ps1 <package folder>`. The run can be cut at any time; what has not landed is lost.
+- Needing something from another area: use what has landed. Otherwise declare the smallest interface you need in your own area and say so in your report.
+- Never touch the user's CodeNomad or OpenCode data, services, ports or windows. Tests use temporary folders and free ports. A window opens only through `D:\opencode_bundles-work\hidden-desktop\launch-hidden.ps1`. Start console programs without a window.
+- Any repository rule about compiling is about Rust. Checking and testing Blood is expected.
