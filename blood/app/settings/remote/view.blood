@@ -272,7 +272,7 @@ priv fn draw_addresses(d: Direct, s: State, t: cn.theme.Theme, mut v: ui.View<Ms
         if n > 0 && !d.show_other { break }
         let a: view cn.client.settings.remote.NetworkAddress = meta.addresses[remote[n]]
         let scope = t.tr(if a.scope == "external" { "remoteAccess.address.scope.network" } else { "remoteAccess.address.scope.internal" })
-        draw_address(d, s, t, mut v, a.remote_url, "${a.family} · $scope · ${a.ip}", true)
+        draw_address(d, s, t, mut v, a.remote_url, "${if a.family == "ipv4" { "IPv4" } else if a.family == "ipv6" { "IPv6" } else { a.family.clone() }} · $scope · ${a.ip}", true)
     }
     if remote.len() > 1 {
         let name: str = if d.show_other { t.tr("remoteAccess.addresses.actions.hideOther").to_owned() } else { t.fill("remoteAccess.addresses.actions.showOther", [("count", "${remote.len() - 1}")]) }

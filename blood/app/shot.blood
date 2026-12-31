@@ -25,6 +25,9 @@ pub fn main() -> u8 {
                         created: "2026-12-01T00:00:00Z", updated: "2026-12-01T00:00:00Z", revision: "a".repeat(64), flagged: false,
                     }], error: .None } } } })
                 }
+                if s == .Remote { remote(mut r) }
+                if s == .Servers { servers(mut r) }
+                if s == .SideCars { sidecars(mut r) }
             }
         }
         if section == "launcher" || section == "connect" || section == "folders" || section == "clone" { launcher(mut r, section) }
@@ -187,4 +190,53 @@ priv fn files_sample(mut r: cn.app.testing.Rig) {
     answer(mut r, "blood", [entry("blood/app", true), entry("blood/client", true), entry("blood/PORTING.md", false)])
     r.tell(tab, .Files { msg: .Toggle { path: "blood/app" } })
     answer(mut r, "blood/app", [entry("blood/app/app.blood", false), entry("blood/app/frame.blood", false)])
+}
+
+/// Settings > Remote Access: a connected tunnel with its link, a paired device and Direct HTTPS open.
+priv fn remote(mut r: cn.app.testing.Rig) {
+    let status = cn.client.settings.remote.Status {
+        manageable: true, tunnel_manageable: .None, server_id: .None, enabled: true, starts_on_launch: true, previews: false,
+        state: .Connected, paired_devices: 1, disabled_by_administrator: false, remote_url: .Some("https://codenomad-sample.opentunnel.xyz"),
+        tunnel_pairing_id: .None, direct_pairing_id: .None, error: .None, direct_origins: ["https://192.168.1.20:9898"],
+    }
+    let link = cn.client.settings.remote.Pairing {
+        url: "https://codenomad-sample.opentunnel.xyz/remote-pair#sample-pairing-code-0001", expires_at_rfc3339: "2026-01-01T12:05:00Z",
+        id: .None, expires_at: std.time.Timestamp { ns: 0 },
+    }
+    let qr = cn.app.settings.remote.qr_encode(link.url)
+    r.app.own.settings.pages.remote = cn.app.settings.remote.State {
+        online: true, shown: true, verified: true, devices_verified: true,
+        status: .Some(status),
+        devices: .Some([cn.client.settings.remote.Device { id: "d", name: "Sam's phone", last_seen_at: "2026-01-01T11:00:00Z", origin: .None, invitation_name: .None, approved_by: .None, revocation_pending: false }]),
+        link: .Some(cn.app.settings.remote.Link { pairing: link, direct: false, qr }),
+        direct: cn.app.settings.remote.Direct {
+            verified: true, disclosure: .Some(true), saved_mode: .Some(.All),
+            auth: .Some(cn.client.settings.remote.AuthStatus { authenticated: true, username: .Some("codenomad"), password_user_provided: true }),
+            meta: .Some(cn.client.settings.remote.DirectAccessMeta {
+                listening_mode: .All, saved_listening_mode: .Some(.All), saved_https_port: .None, https_port: .Some(9898),
+                listening_locked: false, can_restart: true, host: .None, local_url: .Some("https://127.0.0.1:9898"),
+                addresses: [cn.client.settings.remote.NetworkAddress { ip: "192.168.1.20", family: "ipv4", scope: "internal", remote_url: "https://192.168.1.20:9898" }],
+            }),
+        },
+    }
+}
+
+priv fn servers(mut r: cn.app.testing.Rig) {
+    r.app.own.settings.pages.servers = cn.app.settings.servers.State {
+        loaded: true, usable: true, manageable: true, secrets: true,
+        servers: [
+            cn.app.settings.servers.Profile { id: "a", base_url: "https://studio.local:9898", name: "Studio" }
+            cn.app.settings.servers.Profile { id: "b", base_url: "https://build.example.com", name: "Build machine" }
+        ],
+    }
+}
+
+priv fn sidecars(mut r: cn.app.testing.Rig) {
+    r.app.own.settings.pages.sidecars = cn.app.settings.sidecars.State {
+        direct_https: .Some(false),
+        cache: cn.app.settings.sidecars.Cache {
+            loaded: true,
+            items: [cn.client.sidecars.SideCar { id: "docs", name: "Docs", port: 4000, insecure: true, prefix_mode: .Strip, running: true, created_at: "", updated_at: "" }],
+        },
+    }
 }
