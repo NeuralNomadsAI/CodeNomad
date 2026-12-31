@@ -69,6 +69,14 @@ int32_t cn_private_dir(const uint8_t *path, size_t len) {
     free(w);
     return result;
 }
+// Whether the entry itself is a directory, so a dangling directory link is told apart.
+int32_t cn_directory_entry(const uint8_t *path, size_t len) {
+    wchar_t *w = cn_wide(path, len);
+    if (!w) return 0;
+    DWORD attributes = GetFileAttributesW(w);
+    free(w);
+    return attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+}
 #else
 #include <errno.h>
 #include <limits.h>
@@ -96,5 +104,12 @@ int32_t cn_private_dir(const uint8_t *path, size_t len) {
     char in[PATH_MAX + 1];
     if (!cn_copy(in, sizeof in, path, len)) return -ENOENT;
     return chmod(in, 0700) ? -errno : 0;
+}
+
+// A POSIX link never carries a directory kind of its own.
+int32_t cn_directory_entry(const uint8_t *path, size_t len) {
+    (void)path;
+    (void)len;
+    return 0;
 }
 #endif

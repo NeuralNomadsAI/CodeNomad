@@ -1,0 +1,516 @@
+/// `.ignore` and `.gitignore` rules for workspace listings and searches.
+namespace cn.server.fs_util.ignore
+
+const MAX_FILE_BYTES: u64 = 1024 * 1024
+const MAX_RULES: u64 = 4000
+const MAX_POINTER_BYTES: u64 = 4096
+
+@derive(Copy, Eq, Show)
+pub enum Decision { None, Ignored, Unignored }
+
+/// One step of a compiled pattern.
+enum Token {
+    Char { c: u32 },
+    /// `?`: one character, never `/`.
+    One,
+    /// `*`: any run without `/`.
+    Star,
+    /// `**/`: nothing, or directories ending in `/`.
+    Dirs,
+    DirsBody,
+    /// Any character at all, then any run (`/**` after its slash, or a lone `**`).
+    Any,
+    Rest,
+    Class { negated: bool, lows: Vec<u32>, highs: Vec<u32> },
+}
+
+struct Rule { tokens: Vec<Token>, anchored: bool, negated: bool, dir_only: bool }
+
+pub struct RuleSet { rules: Vec<Rule> }
+
+fn code_points(s: str) -> Vec<u32> {
+    let out: Vec<u32> = Vec.new()
+    for c in s.chars() {
+        let u: u32 = c
+        out.push(u)
+    }
+    out
+}
+
+fn fold(s: str) -> str { if std.os.windows() { std.text.lower(s) } else { s.clone() } }
+
+/// `None` for a class without its closing bracket or with a reversed range.
+fn class(p: [u32], start: u64) -> Option<(Token, u64, bool)> {
+    let i = start + 1u64
+    if i >= p.len() { return .None }
+    let negated = p[i] == 33u32 || p[i] == 94u32
+    if negated { i = i + 1u64 }
+    let first = i
+    let lows: Vec<u32> = Vec.new()
+    let highs: Vec<u32> = Vec.new()
+    let valid = true
+    let pending = false
+    while i < p.len() {
+        if p[i] == 93u32 && i > first {
+            if pending {
+                lows.push(45u32)
+                highs.push(45u32)
+            }
+            return .Some((Token.Class { negated, lows, highs }, i + 1u64, valid))
+        }
+        let c = p[i]
+        let literal = true
+        if c == 92u32 && i + 1u64 < p.len() {
+            c = p[i + 1u64]
+            i = i + 2u64
+        } else {
+            if c == 45u32 {
+                let edge = i == first || i + 1u64 < p.len() && p[i + 1u64] == 93u32
+                let doubled = i > first && p[i - 1u64] == 45u32 || i + 1u64 < p.len() && p[i + 1u64] == 45u32
+                if !edge && !doubled && lows.len() > 0u64 && !pending {
+                    pending = true
+                    literal = false
+                }
+            }
+            i = i + 1u64
+        }
+        if literal {
+            if pending {
+                let last = highs.len() - 1u64
+                if c < lows[last] { valid = false }
+                highs[last] = c
+                pending = false
+            } else {
+                lows.push(c)
+                highs.push(c)
+            }
+        }
+    }
+    .None
+}
+
+/// `None` when the pattern cannot match anything (an invalid class).
+fn compile(pattern: str) -> Option<Vec<Token>> {
+    let p = code_points(pattern)
+    let n = p.len()
+    let out: Vec<Token> = Vec.new()
+    if pattern == "**" {
+        out.push(Token.Rest)
+        return .Some(out)
+    }
+    loop (i: u64 = 0) {
+        if i >= n { break }
+        if (i == 0u64 || p[i - 1u64] == 47u32) && i + 2u64 < n && p[i] == 42u32 && p[i + 1u64] == 42u32 && p[i + 2u64] == 47u32 {
+            out.push(Token.Dirs)
+            out.push(Token.DirsBody)
+            continue(i + 3u64)
+        }
+        if i + 3u64 == n && p[i] == 47u32 && p[i + 1u64] == 42u32 && p[i + 2u64] == 42u32 {
+            out.push(Token.Char { c: 47u32 })
+            out.push(Token.Any)
+            out.push(Token.Rest)
+            break
+        }
+        let c = p[i]
+        if c == 42u32 {
+            out.push(Token.Star)
+        } else if c == 63u32 {
+            out.push(Token.One)
+        } else if c == 92u32 {
+            out.push(Token.Char { c: if i + 1u64 < n { p[i + 1u64] } else { c } })
+            continue(i + 2u64)
+        } else if c == 91u32 {
+            match class(p.view_of(), i) {
+                .Some((token, next, valid)) => {
+                    if !valid { return .None }
+                    out.push(move token)
+                    continue(next)
+                },
+                .None => out.push(Token.Char { c }),
+            }
+        } else {
+            out.push(Token.Char { c })
+        }
+        continue(i + 1u64)
+    }
+    .Some(out)
+}
+
+/// Adds state `i` and every state reachable from it without reading a character.
+fn reach(tokens: [Token], mut on: Vec<bool>, i: u64) {
+    if on[i] { return }
+    on[i] = true
+    if i < tokens.len() {
+        match tokens[i] {
+            .Star | .Rest => reach(tokens, mut on, i + 1u64),
+            .Dirs => reach(tokens, mut on, i + 2u64),
+            _ => {},
+        }
+    }
+}
+
+fn class_has(lows: [u32], highs: [u32], c: u32) -> bool {
+    for i in 0u64..lows.len() {
+        if c >= lows[i] && c <= highs[i] { return true }
+    }
+    false
+}
+
+/// Whether the whole of `text` matches, in one pass over a set of states.
+fn matches(tokens: [Token], text: [u32]) -> bool {
+    let n = tokens.len()
+    let on: Vec<bool> = Vec.filled(n + 1u64, false)
+    reach(tokens, mut on, 0u64)
+    for c in text {
+        let next: Vec<bool> = Vec.filled(n + 1u64, false)
+        for i in 0u64..n {
+            if !on[i] { continue }
+            match tokens[i] {
+                .Char { c: want } => if c == want { reach(tokens, mut next, i + 1u64) },
+                .One => if c != 47u32 { reach(tokens, mut next, i + 1u64) },
+                .Star => if c != 47u32 { reach(tokens, mut next, i) },
+                .Dirs => reach(tokens, mut next, i + 1u64),
+                .DirsBody => {
+                    reach(tokens, mut next, i)
+                    if c == 47u32 { reach(tokens, mut next, i + 1u64) }
+                },
+                .Any => reach(tokens, mut next, i + 1u64),
+                .Rest => reach(tokens, mut next, i),
+                .Class { negated, lows, highs } => {
+                    if c != 47u32 && class_has(lows.view_of(), highs.view_of(), c) != negated { reach(tokens, mut next, i + 1u64) }
+                },
+            }
+        }
+        on = next
+    }
+    on[n]
+}
+
+fn odd_backslashes_before(s: str, end: u64) -> bool {
+    let n: u64 = 0
+    while end > n && s.byte(end - n - 1u64) == 92u8 { n = n + 1u64 }
+    n % 2u64 == 1u64
+}
+
+fn parse_rule(raw: str) -> Option<Rule> {
+    let end = raw.len()
+    if end > 0u64 && raw.byte(end - 1u64) == 13u8 { end = end - 1u64 }
+    while end > 0u64 && raw.byte(end - 1u64) == 32u8 && !odd_backslashes_before(raw, end - 1u64) { end = end - 1u64 }
+    if end == 0u64 || raw.byte(0u64) == 35u8 { return .None }
+    let negated = raw.byte(0u64) == 33u8
+    let start: u64 = if negated { 1u64 } else { 0u64 }
+    if start >= end { return .None }
+    let dir_only = raw.byte(end - 1u64) == 47u8 && !odd_backslashes_before(raw, end - 1u64)
+    if dir_only { end = end - 1u64 }
+    if start >= end { return .None }
+    let rooted = raw.byte(start) == 47u8
+    if rooted { start = start + 1u64 }
+    if start >= end { return .None }
+    let pattern: str = raw[start..end].clone()
+    let anchored = rooted || pattern.contains("/")
+    let .Some(tokens) = compile(fold(pattern)) else { return .Some(Rule { tokens: Vec.new(), anchored, negated, dir_only }) }
+    .Some(Rule { tokens, anchored, negated, dir_only })
+}
+
+pub fn RuleSet.parse(content: str) -> Option<RuleSet> {
+    let body: str = if content.starts_with("\u{FEFF}") { content[3u64..content.len()].clone() } else { content.clone() }
+    let rules: Vec<Rule> = Vec.new()
+    for line in body.split("\n") {
+        if rules.len() >= MAX_RULES { break }
+        match parse_rule(line) {
+            .Some(rule) => rules.push(move rule),
+            .None => {},
+        }
+    }
+    if rules.is_empty() { .None } else { .Some(RuleSet { rules }) }
+}
+
+/// The last matching rule decides.
+pub fn RuleSet.check(s: RuleSet, rel: str, is_dir: bool) -> Decision {
+    let full = code_points(fold(rel))
+    let slash = std.text.rfind(rel, "/") catch { _ => rel.len() }
+    let name = code_points(fold(if slash == rel.len() { rel.clone() } else { rel[slash + 1u64..rel.len()].clone() }))
+    let i = s.rules.len()
+    while i > 0u64 {
+        i = i - 1u64
+        if s.rules[i].dir_only && !is_dir || s.rules[i].tokens.is_empty() { continue }
+        let text: view [u32] = if s.rules[i].anchored { full.view_of() } else { name.view_of() }
+        if matches(s.rules[i].tokens.view_of(), text) {
+            return if s.rules[i].negated { .Unignored } else { .Ignored }
+        }
+    }
+    .None
+}
+
+struct Layer {
+    /// Ancestor layers hold the path from their directory to the root; others their own
+    /// directory relative to the root (`""` for the root).
+    ancestor: bool,
+    at: str,
+    gitignore: Option<RuleSet>,
+    dot_ignore: Option<RuleSet>,
+}
+
+/// Rules in effect, outermost first; `truncate` returns to a parent directory.
+pub struct Matcher { layers: Vec<Layer> = Vec.new() }
+
+/// Which entries a directory listing already saw, to skip probing for the others.
+@derive(Copy)
+pub struct Hints { has_git: bool = false, has_gitignore: bool = false, has_dot_ignore: bool = false }
+
+pub const ALL_HINTS: Hints = Hints { has_git: true, has_gitignore: true, has_dot_ignore: true }
+
+pub fn Hints.observe(mut h: Hints, name: str) {
+    if !name.starts_with(".") { return }
+    if name.eq_ignore_ascii_case(".git") { h.has_git = true }
+    else if name.eq_ignore_ascii_case(".gitignore") { h.has_gitignore = true }
+    else if name.eq_ignore_ascii_case(".ignore") { h.has_dot_ignore = true }
+}
+
+/// The directory an ignore file governs, and whether it belongs to the `.gitignore` family.
+pub fn ignore_file_scope(path: str) -> Option<(str, bool)> {
+    let .Some(file) = cn.server.fs_util.split_leaf(path) else { return .None }
+    if file.1.eq_ignore_ascii_case(".gitignore") { return .Some((file.0.clone(), true)) }
+    if file.1.eq_ignore_ascii_case(".ignore") { return .Some((file.0.clone(), false)) }
+    if file.1.eq_ignore_ascii_case("exclude") {
+        let .Some(info) = cn.server.fs_util.split_leaf(file.0) else { return .None }
+        let .Some(git) = cn.server.fs_util.split_leaf(info.0) else { return .None }
+        if info.1.eq_ignore_ascii_case("info") && git.1.eq_ignore_ascii_case(".git") { return .Some((git.0.clone(), true)) }
+    }
+    .None
+}
+
+/// Refuses UNC, device and raw object-namespace spellings; a verbatim local disk passes.
+pub fn is_safe_git_pointer(raw: str, resolved: str) -> bool {
+    if raw.contains("\0") { return false }
+    let verbatim = raw.starts_with("\\\\?\\") && raw.len() >= 7u64 && std.text.is_ascii_alpha(raw.byte(4u64))
+        && raw.byte(5u64) == 58u8 && (raw.byte(6u64) == 92u8 || raw.byte(6u64) == 47u8)
+    if !verbatim && (raw.starts_with("\\") || raw.starts_with("//") || std.os.windows() && raw.starts_with("/")) { return false }
+    if !std.os.windows() { return true }
+    let p = cn.server.fs_util.parts(resolved)
+    // `parts` keeps device and verbatim spellings in the prefix; only a verbatim disk passes.
+    if p.unc && !verbatim { return false }
+    if resolved.starts_with("\\\\") && !(verbatim && resolved.starts_with("\\\\?\\") && resolved.len() >= 6u64 && resolved.byte(5u64) == 58u8) {
+        return false
+    }
+    let skip_disk = verbatim
+    for name in p.names {
+        if skip_disk && name.len() == 2u64 && name.ends_with(":") {
+            skip_disk = false
+            continue
+        }
+        if name.contains(":") || cn.server.fs_util.is_windows_device(name) { return false }
+    }
+    true
+}
+
+fn is_link_entry(path: str) -> Option<bool> needs { cn.server.git_exec.Machine } {
+    try { .Some(std.sys.Fs.lstat(path)?.kind == std.sys.FileKind.Symlink) } catch { std.sys.IoError { .. } => .None }
+}
+
+/// Checks every component without following links, so a link to a share or device is refused
+/// before anything opens it.
+pub fn path_has_unsafe_link(path: str, depth: u64) -> bool needs { cn.server.git_exec.Machine } {
+    if depth > 4u64 { return true }
+    let parts = cn.server.fs_util.parts(path)
+    let cur: str = parts.prefix.clone()
+    if parts.rooted { cur.push(if std.os.windows() { "\\" } else { "/" }) }
+    for name in parts.names {
+        let next = cn.server.fs_util.join(cur, name)
+        cur = next
+        if name == ".." || is_link_entry(cur) != .Some(true) { continue }
+        let target = try { std.sys.Fs.read_link(cur)? } catch { std.sys.IoError { .. } => "" }
+        if target.is_empty() { return true }
+        let parent: str = if cn.server.fs_util.split_leaf(cur) is .Some(split) { split.0.clone() } else { "" }
+        let resolved = cn.server.fs_util.join(parent, target)
+        if !is_safe_git_pointer(target, resolved) || path_has_unsafe_link(resolved, depth + 1u64) { return true }
+    }
+    false
+}
+
+fn bounded(path: str, max: u64) -> Option<str> needs { cn.server.git_exec.Machine } {
+    try {
+        let real = cn.server.fs_util.canonicalize(path)?
+        let s = std.sys.Fs.lstat(real)?
+        if s.kind != std.sys.FileKind.File || s.len > max { return .None }
+        let bytes = std.sys.Fs.read_regular_bounded(real, max)?
+        .Some(std.text.from_utf8_lossy(bytes.view_of()))
+    } catch {
+        std.sys.IoError { .. } => .None,
+    }
+}
+
+// Limit: rules are parsed again for each listing or search; cache them by stamp if that shows.
+fn load_rules(path: str) -> Option<RuleSet> needs { cn.server.git_exec.Machine } {
+    if !is_safe_git_pointer(path, path) || is_link_entry(path) is .None || path_has_unsafe_link(path, 0u64) { return .None }
+    let .Some(text) = bounded(path, MAX_FILE_BYTES) else { return .None }
+    RuleSet.parse(text)
+}
+
+/// A real `.git` directory of a nested repository; a pointer file there could redirect reads.
+fn nested_git_dir(dir: str) -> Option<str> needs { cn.server.git_exec.Machine } {
+    let git = cn.server.fs_util.join(dir, ".git")
+    if is_link_entry(git) != .Some(false) || !cn.server.fs_util.is_dir(git) { return .None }
+    .Some(git)
+}
+
+fn pointer_target(base: str, raw: str) -> Option<str> needs { cn.server.git_exec.Machine } {
+    let target = cn.server.fs_util.join(base, raw)
+    if raw.is_empty() || !is_safe_git_pointer(raw, target) || path_has_unsafe_link(target, 0u64) || is_link_entry(target) != .Some(false) {
+        return .None
+    }
+    .Some(target)
+}
+
+fn first_line(text: str) -> str { text[0u64..text.find("\n") ?? text.len()].clone().trim() }
+
+fn common_git_dir(dir: str) -> Option<str> needs { cn.server.git_exec.Machine } {
+    let git = cn.server.fs_util.join(dir, ".git")
+    if is_link_entry(git) != .Some(false) { return .None }
+    if cn.server.fs_util.is_dir(git) { return .Some(git) }
+    let .Some(text) = bounded(git, MAX_POINTER_BYTES) else { return .None }
+    let line = first_line(text)
+    if !line.starts_with("gitdir:") { return .None }
+    let .Some(gitdir) = pointer_target(dir, line[7u64..line.len()].clone().trim()) else { return .None }
+    let marker = cn.server.fs_util.join(gitdir, "commondir")
+    if is_link_entry(marker) == .Some(false) && bounded(marker, MAX_POINTER_BYTES) is .Some(value) {
+        let raw = first_line(value)
+        if !raw.is_empty() { return pointer_target(gitdir, raw) }
+    }
+    .Some(gitdir.clone())
+}
+
+/// Stops at the first `.git`, so an unresolved pointer never reaches an enclosing repository.
+fn enclosing_repository(start: str) -> Option<str> needs { cn.server.git_exec.Machine } {
+    loop (dir: str = start.clone()) {
+        if is_link_entry(cn.server.fs_util.join(dir, ".git")) is .Some(_) { break .Some(dir) }
+        let .Some(up) = cn.server.fs_util.split_leaf(dir) else { break .None }
+        continue(up.0.clone())
+    }
+}
+
+/// `child` below `base`, `/`-separated; `None` when it is not strictly below.
+fn slash_relative(base: str, child: str) -> Option<str> {
+    let (b, c) = (cn.server.fs_util.parts(base), cn.server.fs_util.parts(child))
+    if b.prefix != c.prefix || c.names.len() <= b.names.len() { return .None }
+    for i in 0u64..b.names.len() {
+        if b.names[i] != c.names[i] { return .None }
+    }
+    let rest: Vec<str> = Vec.new()
+    for i in b.names.len()..c.names.len() { rest.push(c.names[i].clone()) }
+    .Some(std.text.join(rest, "/"))
+}
+
+/// Repository exclusions and the ignore files above `root`, up to the enclosing repository.
+pub fn Matcher.for_ancestors(root: str, gitignore: bool, dot_ignore: bool) -> Matcher needs { cn.server.git_exec.Machine } {
+    let m = Matcher {}
+    if !gitignore && !dot_ignore { return m }
+    let canon = try { cn.server.fs_util.canonicalize(root)? } catch { std.sys.IoError { .. } => root.clone() }
+    let .Some(repo) = enclosing_repository(canon) else { return m }
+    if gitignore && common_git_dir(repo) is .Some(common) {
+        let info = cn.server.fs_util.join(common, "info")
+        if !path_has_unsafe_link(info, 0u64) {
+            let rules = load_rules(cn.server.fs_util.join(info, "exclude"))
+            if rules is .Some(_) {
+                if repo == canon {
+                    m.layers.push(Layer { ancestor: false, at: "", gitignore: move rules, dot_ignore: .None })
+                } else if slash_relative(repo, canon) is .Some(prefix) {
+                    m.layers.push(Layer { ancestor: true, at: prefix.clone(), gitignore: move rules, dot_ignore: .None })
+                } else {
+                    return Matcher {}
+                }
+            }
+        }
+    }
+    // Directories from the repository root down to the parent of `root`, outermost first.
+    let above: Vec<str> = Vec.new()
+    let cur = canon.clone()
+    while cur != repo {
+        let .Some(up) = cn.server.fs_util.split_leaf(cur) else { break }
+        above.push(up.0.clone())
+        cur = up.0.clone()
+    }
+    above.reverse()
+    for dir in above {
+        let .Some(prefix) = slash_relative(dir, canon) else { continue }
+        let gi: Option<RuleSet> = if gitignore { load_rules(cn.server.fs_util.join(dir, ".gitignore")) } else { .None }
+        let di: Option<RuleSet> = if dot_ignore { load_rules(cn.server.fs_util.join(dir, ".ignore")) } else { .None }
+        if gi is .Some(_) || di is .Some(_) {
+            m.layers.push(Layer { ancestor: true, at: prefix.clone(), gitignore: move gi, dot_ignore: move di })
+        }
+    }
+    m
+}
+
+/// Adds the ignore files of `absolute` (and a nested repository's exclusions) for `relative`.
+pub fn Matcher.enter(mut m: Matcher, relative: str, absolute: str, gitignore: bool, dot_ignore: bool, hints: Hints) needs { cn.server.git_exec.Machine } {
+    if gitignore && !relative.is_empty() && hints.has_git && nested_git_dir(absolute) is .Some(git) {
+        let info = cn.server.fs_util.join(git, "info")
+        if !path_has_unsafe_link(info, 0u64) {
+            let rules = load_rules(cn.server.fs_util.join(info, "exclude"))
+            if rules is .Some(_) {
+                m.layers.push(Layer { ancestor: false, at: relative.clone(), gitignore: move rules, dot_ignore: .None })
+            }
+        }
+    }
+    let gi: Option<RuleSet> = if gitignore && hints.has_gitignore { load_rules(cn.server.fs_util.join(absolute, ".gitignore")) } else { .None }
+    let di: Option<RuleSet> = if dot_ignore && hints.has_dot_ignore { load_rules(cn.server.fs_util.join(absolute, ".ignore")) } else { .None }
+    if gi is .Some(_) || di is .Some(_) {
+        m.layers.push(Layer { ancestor: false, at: relative.clone(), gitignore: move gi, dot_ignore: move di })
+    }
+}
+
+pub fn Matcher.depth(m: Matcher) -> u64 { m.layers.len() }
+
+pub fn Matcher.truncate(mut m: Matcher, depth: u64) { m.layers.truncate(depth) }
+
+fn Matcher.check_kind(m: Matcher, rel: str, is_dir: bool, dot: bool) -> Decision {
+    let i = m.layers.len()
+    while i > 0u64 {
+        i = i - 1u64
+        let local: str = if m.layers[i].ancestor {
+            "${m.layers[i].at}/$rel"
+        } else if m.layers[i].at.is_empty() {
+            rel.clone()
+        } else {
+            let under: str = "${m.layers[i].at}/"
+            if !rel.starts_with(under) { continue }
+            rel[under.len()..rel.len()].clone()
+        }
+        let decision: Decision = if dot {
+            match m.layers[i].dot_ignore { .Some(r) => r.check(local, is_dir), .None => .None }
+        } else {
+            match m.layers[i].gitignore { .Some(r) => r.check(local, is_dir), .None => .None }
+        }
+        if decision != .None { return decision }
+    }
+    .None
+}
+
+/// `rel` is `/`-separated from the root. Every `.ignore` layer wins over every `.gitignore` and
+/// exclude layer, so an ancestor `.ignore` overrides nested `.gitignore` rules.
+pub fn Matcher.check(m: Matcher, rel: str, is_dir: bool) -> Decision {
+    let dot = m.check_kind(rel, is_dir, true)
+    if dot != .None { dot } else { m.check_kind(rel, is_dir, false) }
+}
+
+/// The rules for listing `key` (`.` or `a/b`), or `None` when an ancestor of it is ignored.
+pub fn Matcher.for_directory(root: str, key: str, physical: str, gitignore: bool, dot_ignore: bool) -> Option<Matcher> needs { cn.server.git_exec.Machine } {
+    if !gitignore && !dot_ignore { return .Some(Matcher {}) }
+    let m = Matcher.for_ancestors(root, gitignore, dot_ignore)
+    m.enter("", if key == "." { physical } else { root }, gitignore, dot_ignore, ALL_HINTS)
+    if key == "." { return .Some(m) }
+    let segments: Vec<str> = Vec.new()
+    for s in key.split("/") {
+        if !s.is_empty() { segments.push(s.clone()) }
+    }
+    let acc: str = ""
+    for i in 0u64..segments.len() {
+        if !acc.is_empty() { acc.push("/") }
+        acc.push(segments[i])
+        if m.check(acc, true) == .Ignored { return .None }
+        let absolute: str = if i + 1u64 == segments.len() { physical.clone() } else { cn.server.fs_util.join(root, acc) }
+        m.enter(acc, absolute, gitignore, dot_ignore, ALL_HINTS)
+    }
+    .Some(m)
+}

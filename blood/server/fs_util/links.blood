@@ -1,0 +1,118 @@
+/// Project files follow symbolic links and junctions: a request path is confined lexically under
+/// the project folder, then the filesystem resolves links wherever they point, outside the project
+/// included. Refused: `..` past the root, absolute paths, device spellings, reserved names, `.git`
+/// components and a resolved target inside the project's own `.git`.
+namespace cn.server.fs_util.links
+
+fn changed() -> cn.server.fs_util.Refusal { cn.server.fs_util.refusal(409u16, "File changed on disk") }
+fn large() -> cn.server.fs_util.Refusal { cn.server.fs_util.refusal(400u16, "Selected file is too large to attach") }
+fn not_file() -> cn.server.fs_util.Refusal { cn.server.fs_util.refusal(400u16, "Selected path is not a file") }
+
+fn resolve(path: str) -> Option<str> needs { cn.server.git_exec.Machine } {
+    try { .Some(cn.server.fs_util.canonicalize(path)?) } catch { std.sys.IoError { .. } => .None }
+}
+
+fn resolve_parent(path: str, conditional: bool) -> str needs { cn.server.git_exec.Machine } fails { cn.server.fs_util.Refusal } {
+    let .Some(split) = cn.server.fs_util.split_leaf(path) else { fail cn.server.fs_util.unavailable() }
+    let real = try {
+        cn.server.fs_util.canonicalize(split.0)?
+    } catch {
+        std.sys.IoError { kind, .. } => fail if conditional && kind is .NotFound | .NotDir { changed() } else { cn.server.fs_util.unavailable() },
+    }
+    if !cn.server.fs_util.is_dir(real) { fail if conditional { changed() } else { cn.server.fs_util.unavailable() } }
+    real
+}
+
+/// The lexical location of an admitted relative path.
+pub fn target(base: str, relative: str) -> str {
+    if relative == "." { base.clone() } else { cn.server.fs_util.join(base, relative) }
+}
+
+/// The text of a link at `path`, `None` when it is not one.
+fn link_text(path: str) -> Option<str> needs { cn.server.git_exec.Machine } {
+    try { .Some(std.sys.Fs.read_link(path)?) } catch { std.sys.IoError { .. } => .None }
+}
+
+fn is_dir_link(path: str, link: str) -> bool needs { cn.server.git_exec.Machine } {
+    link.ends_with("/") || std.os.windows() && (link.ends_with("\\") || cn.server.fs_util.is_directory_entry(path))
+}
+
+/// Resolves the file or its parent before a write, including a missing file behind a directory link.
+pub fn write_target(start: str, reject_dir_link: bool, conditional: bool) -> str needs { cn.server.git_exec.Machine } fails { cn.server.fs_util.Refusal } {
+    let path = start.clone()
+    for _ in 0u64..40u64 {
+        if resolve(path) is .Some(real) { return real.clone() }
+        match link_text(path) {
+            .Some(link) => {
+                if reject_dir_link && is_dir_link(path, link) { fail if conditional { changed() } else { not_file() } }
+                let parent = resolve_parent(path, conditional)?
+                let next = cn.server.fs_util.join(parent, link)
+                path = next
+            },
+            .None => {
+                let parent = resolve_parent(path, conditional)?
+                let .Some(split) = cn.server.fs_util.split_leaf(path) else {
+                    fail if conditional { changed() } else { cn.server.fs_util.unavailable() }
+                }
+                return cn.server.fs_util.join(parent, split.1)
+            },
+        }
+    }
+    fail cn.server.fs_util.unavailable()
+}
+
+/// Refuses a resolved target that is in this project's `.git` or under a reserved name.
+pub fn guard_resolved(base: str, real: str) fails { cn.server.fs_util.Refusal } {
+    let (b, r) = (cn.server.fs_util.parts(base), cn.server.fs_util.parts(real))
+    if b.prefix != r.prefix || r.names.len() < b.names.len() { return }
+    for i in 0u64..b.names.len() {
+        if b.names[i] != r.names[i] { return }
+    }
+    for i in b.names.len()..r.names.len() {
+        cn.server.fs_util.check_component(r.names[i])?
+    }
+}
+
+/// `guard_resolved` for what `candidate` leads to. A dangling or looping link passes: the access
+/// itself then fails.
+pub fn guard_path(base: str, candidate: str) needs { cn.server.git_exec.Machine } fails { cn.server.fs_util.Refusal } {
+    let real: str = match resolve(candidate) {
+        .Some(r) => r.clone(),
+        .None => try { write_target(candidate, false, false)? } catch { cn.server.fs_util.Refusal { .. } => "" },
+    }
+    if !real.is_empty() { guard_resolved(base, real)? }
+}
+
+pub fn guard(base: str, relative: str) needs { cn.server.git_exec.Machine } fails { cn.server.fs_util.Refusal } {
+    guard_path(base, target(base, relative))?
+}
+
+/// A regular file through links, of at most `max` bytes; `None` when missing or unreadable.
+pub fn read(base: str, relative: str, max: u64) -> Option<Vec<u8>> needs { cn.server.git_exec.Machine } fails { cn.server.fs_util.Refusal } {
+    guard(base, relative)?
+    // Stat first, so directories, special files and large files are refused before opening.
+    let .Some(real) = resolve(target(base, relative)) else { return .None }
+    let stat: Option<std.sys.Stat> = try { .Some(std.sys.Fs.lstat(real)?) } catch { std.sys.IoError { .. } => .None }
+    let .Some(s) = stat else { return .None }
+    if s.kind != std.sys.FileKind.File { fail not_file() }
+    if s.len > max { fail large() }
+    let bytes: Option<Vec<u8>> = try {
+        .Some(std.bytes.Bytes.into_vec(std.sys.Fs.read_regular_bounded(real, max + 1u64)?))
+    } catch {
+        std.sys.IoError { .. } => .None,
+    }
+    if bytes is .Some(b) && b.len() > max { fail large() }
+    bytes
+}
+
+/// A diff's working-tree side: anything unreadable is `None`; only the size bound refuses.
+pub fn read_lenient(base: str, relative: str, max: u64) -> Option<Vec<u8>> needs { cn.server.git_exec.Machine } fails { cn.server.fs_util.Refusal } {
+    try {
+        read(base, relative, max)?
+    } catch {
+        cn.server.fs_util.Refusal { status, message, code } => {
+            if message == large().message { fail cn.server.fs_util.Refusal { status, message: message.clone(), code: code.clone() } }
+            .None
+        },
+    }
+}

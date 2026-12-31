@@ -3,6 +3,7 @@ namespace cn.server.fs_util
 shareable extern service Native {
     fn realpath(path: [u8], mut out: [u8]) -> i64 = "cn_realpath"
     fn private_dir(path: [u8]) -> i32 = "cn_private_dir"
+    fn directory_entry(path: [u8]) -> i32 = "cn_directory_entry"
 }
 
 fn io_of(code: i64, path: str) -> std.sys.IoError {
@@ -24,3 +25,6 @@ pub fn canonicalize(path: str) -> str needs { Native } fails { std.sys.IoError }
     if real.is_empty() { fail std.sys.io(std.sys.IoKind.Invalid, path) }
     simplify(real)
 }
+
+/// Whether the entry at `path`, not what it leads to, is a directory (a Windows directory link).
+pub fn is_directory_entry(path: str) -> bool needs { Native } { Native.directory_entry(std.bytes.of_str(path)) != 0i32 }

@@ -1,0 +1,31 @@
+namespace cn.server.fs_util
+
+test "publication replaces files and directory links, never a folder" {
+    provide { std.sys.Host, Native } {
+        let temp = std.r#test.TempDir.with_prefix("publish")?
+        defer std.r#test.TempDir.close(move temp)?
+        let dir = canonicalize(temp.path())?
+        let private = join(dir, "private")
+        private_directory(private)?
+        private_directory(private)?
+        let file = join(private, "state.json")
+        write_private(file, std.bytes.of_str("one").view_of())?
+        write_private(file, std.bytes.of_str("two").view_of())?
+        assert std.sys.Fs.read_text(file)? == "two"
+        assert std.sys.Fs.list(private)?.len() == 1u64
+        assert read_regular_nofollow(file, 16u64) is .Some(_)
+        assert read_regular_nofollow(file, 2u64) is .None
+        let target = join(dir, "kept")
+        std.sys.Fs.make_dir_all(target)?
+        std.sys.write_text(join(target, "inside"), "untouched")?
+        let link = join(dir, "name")
+        std.test.make_dir_link(link, target)?
+        write_replacing(link, std.bytes.of_str("file now").view_of())?
+        assert std.sys.Fs.read_text(link)? == "file now"
+        assert std.sys.Fs.read_text(join(target, "inside"))? == "untouched"
+        let refused = try { write_replacing(target, std.bytes.of_str("x").view_of())?
+            false } catch { std.sys.IoError { .. } => true }
+        assert refused
+        assert read_regular_nofollow(link, 16u64) is .Some(_)
+    }
+}

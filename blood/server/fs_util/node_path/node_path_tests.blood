@@ -1,0 +1,38 @@
+namespace cn.server.fs_util.node_path
+
+test "normalize, dirname and basename follow Node on both systems" {
+    let w: Style = .Win32
+    for row in [
+        ("", ".", ".", ""), ("C:", "C:.", "C:", ""), ("C:foo\\bar", "C:foo\\bar", "C:foo", "bar"), ("c:/", "c:\\", "c:\\", ""),
+        ("C:/foo/bar", "C:\\foo\\bar", "C:\\foo", "bar"), ("C:\\..\\a", "C:\\a", "C:\\..", "a"),
+        ("\\\\host\\share\\a\\..\\b", "\\\\host\\share\\b", "\\\\host\\share\\a\\..", "b"),
+        ("//host/share", "\\\\host\\share\\", "\\\\host\\share\\", ""), ("\\foo\\bar", "\\foo\\bar", "\\foo", "bar"),
+        ("a//b/", "a\\b\\", "a", "b"), ("../../a", "..\\..\\a", "../..", "a"),
+    ] {
+        assert w.normalize(row.0) == row.1
+        assert w.dirname(row.0) == row.2
+        assert w.basename(row.0) == row.3
+    }
+    let p: Style = .Posix
+    for row in [("", ".", "."), ("/../../a", "/a", "/../.."), ("///a///b///", "/a/b/", "/a"), ("./a", "a", "."), ("a\\b", "a\\b", ".")] {
+        assert p.normalize(row.0) == row.1
+        assert p.dirname(row.0) == row.2
+    }
+}
+
+test "relative, containment and equality fold case on Windows only" {
+    let w: Style = .Win32
+    let p: Style = .Posix
+    assert w.relative("C:\\a\\b", "c:\\A\\c\\d") == "..\\c\\d"
+    assert w.relative("C:\\a", "D:\\b\\") == "D:\\b"
+    assert p.relative("/a/b", "/a/c") == "../c"
+    assert w.same("C:\\I\\a", "c:\\i\u{307}\\a") == false || w.fold("I") == "i"
+    assert w.same("C:\\k\\a", "c:\\\u{212a}\\a")
+    assert w.contains("C:\\Users\\Été", "c:\\users\\été\\sub")
+    assert !w.contains("C:\\a", "C:\\b")
+    assert p.contains("/a", "/a/b") && !p.contains("/a", "/ab")
+    assert w.join("C:\\a", "..\\b") == "C:\\b" && p.join("", "a//b") == "a/b"
+    assert !w.is_absolute("İ:foo") && !w.is_absolute("é:foo")
+    assert Style.of("C:\\a") == .Win32 && Style.of("é:\\a") == .Posix
+    assert w.valid_absolute("C:\\a") && !w.valid_absolute("C:\\a\u{1f}b") && !p.valid_absolute("/a\u{7f}b")
+}

@@ -1,0 +1,61 @@
+namespace cn.server.fs_util.links
+
+fn text_of(base: str, rel: str) -> str needs { cn.server.git_exec.Machine } fails { cn.server.fs_util.Refusal } {
+    match read(base, rel, 64u64)? {
+        .Some(b) => std.text.from_utf8_lossy(b.view_of()),
+        .None => "<none>",
+    }
+}
+
+fn guarded(base: str, rel: str) -> bool needs { cn.server.git_exec.Machine } {
+    try { guard(base, rel)?
+        false } catch { cn.server.fs_util.Refusal { .. } => true }
+}
+
+fn status_of(path: str, conditional: bool) -> u16 needs { cn.server.git_exec.Machine } {
+    try { let _ = write_target(path, true, conditional)?
+        0u16 } catch { cn.server.fs_util.Refusal { status, .. } => status }
+}
+
+test "links are followed outside the project but not into .git" {
+    provide { std.sys.Host, cn.server.fs_util.Native } {
+        let temp = std.r#test.TempDir.with_prefix("links")?
+        defer std.r#test.TempDir.close(move temp)?
+        let top = cn.server.fs_util.canonicalize(temp.path())?
+        let base = cn.server.fs_util.join(top, "project")
+        let outside = cn.server.fs_util.join(top, "outside")
+        std.sys.Fs.make_dir_all(cn.server.fs_util.join(base, ".git/hooks"))?
+        std.sys.Fs.make_dir_all(outside)?
+        std.sys.write_text(cn.server.fs_util.join(outside, "note.txt"), "outside\n")?
+        std.sys.write_text(cn.server.fs_util.join(base, ".git/config"), "[core]\n")?
+        std.test.make_dir_link(cn.server.fs_util.join(base, "out"), outside)?
+        std.test.make_dir_link(cn.server.fs_util.join(base, "gitalias"), cn.server.fs_util.join(base, ".git"))?
+        std.test.make_dir_link(cn.server.fs_util.join(base, "hooksalias"), cn.server.fs_util.join(base, ".git/hooks"))?
+        assert text_of(base, "out/note.txt")? == "outside\n"
+        assert guarded(base, "gitalias/config")
+        assert guarded(base, "gitalias/new-hook")
+        if std.test.try_make_file_link(cn.server.fs_util.join(base, ".git/hooks/rel"), "../new-hook")? {
+            assert guarded(base, "hooksalias/rel")
+        }
+        assert text_of(base, "missing.txt")? == "<none>"
+        let directory = try { text_of(base, "out")? } catch { cn.server.fs_util.Refusal { message, .. } => message.clone() }
+        assert directory == "Selected path is not a file"
+        assert read_lenient(base, "out", 64u64)? is .None
+        std.sys.write_text(cn.server.fs_util.join(outside, "big.txt"), std.text.repeat("x", 65u64))?
+        let big = try { let _ = read_lenient(base, "out/big.txt", 64u64)?
+            false } catch { cn.server.fs_util.Refusal { .. } => true }
+        assert big
+        let deleted = cn.server.fs_util.join(top, "deleted-dir")
+        std.sys.Fs.make_dir_all(deleted)?
+        std.test.make_dir_link(cn.server.fs_util.join(base, "broken-dir-link"), deleted)?
+        std.sys.Fs.remove_tree(deleted)?
+        assert status_of(cn.server.fs_util.join(base, "broken-dir-link"), false) == 400u16
+        assert status_of(cn.server.fs_util.join(base, "broken-dir-link"), true) == 409u16
+        assert !std.sys.Fs.exists(deleted)?
+        assert status_of(cn.server.fs_util.join(base, "absent-dir/note.txt"), false) == 400u16
+        assert status_of(cn.server.fs_util.join(base, "absent-dir/note.txt"), true) == 409u16
+        std.sys.write_text(cn.server.fs_util.join(base, "regular-file"), "not-a-dir")?
+        assert status_of(cn.server.fs_util.join(base, "regular-file/note.txt"), false) == 400u16
+        assert status_of(cn.server.fs_util.join(base, "regular-file/note.txt"), true) == 409u16
+    }
+}

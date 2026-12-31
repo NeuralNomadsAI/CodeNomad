@@ -1,0 +1,113 @@
+namespace cn.server.fs_util.ignore
+
+fn check(rules: RuleSet, table: [(str, bool, Decision)]) -> bool {
+    for row in table {
+        if rules.check(row.0, row.1) != row.2 {
+            let _ = dbg(row.0.clone())
+            return false
+        }
+    }
+    true
+}
+
+test "comments, negations, directory-only rules, escapes, BOM and globs" {
+    let text = "\u{FEFF}# comment\ngenerated/\r\n*.log\n!important.log\n/root-only.txt\na/**/b.txt\ninside/**\n!inside/keep.txt\n\\#literal-hash\n\\!literal-bang\ntrail\\ \n[!a-z].dat\n[\\^x].car\n[z\\-a].dash\n[a--b].dbl\nfoo[.-0]bar\n"
+    let .Some(rules) = RuleSet.parse(text) else { return }
+    assert check(rules, [
+        ("generated", true, .Ignored), ("sub/generated", true, .Ignored), ("generated", false, .None),
+        ("app.log", false, .Ignored), ("dir/important.log", false, .Unignored), ("root-only.txt", false, .Ignored),
+        ("sub/root-only.txt", false, .None), ("a/b.txt", false, .Ignored), ("a/x/y/b.txt", false, .Ignored),
+        ("inside", true, .None), ("inside/drop.txt", false, .Ignored), ("inside/keep.txt", false, .Unignored),
+        ("#literal-hash", false, .Ignored), ("!literal-bang", false, .Ignored), ("trail ", false, .Ignored),
+        ("1.dat", false, .Ignored), ("a.dat", false, .None), ("^.car", false, .Ignored), ("x.car", false, .Ignored),
+        ("y.car", false, .None), ("-.dash", false, .Ignored), ("z.dash", false, .Ignored), ("m.dash", false, .None),
+        ("-.dbl", false, .Ignored), ("a.dbl", false, .Ignored), ("foo.bar", false, .Ignored),
+        ("foo0bar", false, .Ignored), ("foo/bar", false, .None),
+    ])
+}
+
+test "the later rule wins between name rules and path rules" {
+    let .Some(name_later) = RuleSet.parse("/src/keep.log\n!keep.log\n") else { return }
+    assert name_later.check("src/keep.log", false) == .Unignored
+    let .Some(path_later) = RuleSet.parse("*.log\n!/src/keep.log\n") else { return }
+    assert check(path_later, [("src/keep.log", false, .Unignored), ("src/drop.log", false, .Ignored)])
+    let .Some(dir_only) = RuleSet.parse("/src/name\n!name/\n") else { return }
+    assert check(dir_only, [("src/name", false, .Ignored), ("src/name", true, .Unignored)])
+}
+
+test ".ignore overrides nested .gitignore and follows the directory hierarchy" {
+    provide { std.sys.Host, cn.server.fs_util.Native } {
+        let temp = std.r#test.TempDir.with_prefix("ignore")?
+        defer std.r#test.TempDir.close(move temp)?
+        let dir = cn.server.fs_util.canonicalize(temp.path())?
+        std.sys.Fs.make_dir_all(cn.server.fs_util.join(dir, ".git/info"))?
+        std.sys.Fs.make_dir_all(cn.server.fs_util.join(dir, "sub"))?
+        std.sys.write_text(cn.server.fs_util.join(dir, ".git/info/exclude"), "excluded-by-info.txt\n")?
+        std.sys.write_text(cn.server.fs_util.join(dir, ".gitignore"), "*.log\n.env\ngen/\n")?
+        std.sys.write_text(cn.server.fs_util.join(dir, ".ignore"), "!.env\n*.snap\ncustom-ignore/\n")?
+        std.sys.write_text(cn.server.fs_util.join(dir, "sub/.gitignore"), ".env\n!keep.snap\n!sub.log\n")?
+        let m = Matcher.for_ancestors(dir, true, true)
+        m.enter("", dir, true, true, ALL_HINTS)
+        assert m.check("excluded-by-info.txt", false) == .Ignored
+        assert m.check(".env", false) == .Unignored
+        assert m.check("debug.log", false) == .Ignored
+        assert m.check("custom-ignore", true) == .Ignored
+        let top = m.depth()
+        m.enter("sub", cn.server.fs_util.join(dir, "sub"), true, true, ALL_HINTS)
+        assert m.check("sub/.env", false) == .Unignored
+        assert m.check("sub/keep.snap", false) == .Ignored
+        assert m.check("sub/sub.log", false) == .Unignored
+        assert m.check("sub/other.log", false) == .Ignored
+        // Non-UTF-8 bytes in a comment do not discard the rest of the file.
+        let bytes = std.bytes.of_str("# invalid ")
+        bytes.push(255u8)
+        bytes.push(254u8)
+        for b in std.bytes.of_str(" comment\nbin-ignored.txt\n") { bytes.push(b) }
+        std.sys.Fs.write(cn.server.fs_util.join(dir, "sub/.ignore"), bytes)?
+        m.truncate(top)
+        m.enter("sub", cn.server.fs_util.join(dir, "sub"), true, true, ALL_HINTS)
+        assert m.check("sub/bin-ignored.txt", false) == .Ignored
+        // With `.gitignore` off, only `.ignore` applies.
+        let dot = Matcher {}
+        dot.enter("", dir, false, true, ALL_HINTS)
+        assert dot.check("gen", true) == .None
+        assert dot.check("custom-ignore", true) == .Ignored
+    }
+}
+
+test "hints skip the files a listing did not see" {
+    provide { std.sys.Host, cn.server.fs_util.Native } {
+        let hints = Hints {}
+        hints.observe("main.rs")
+        assert !hints.has_git && !hints.has_gitignore && !hints.has_dot_ignore
+        for name in [".GiT", ".GitIgnore", ".IGNORE"] { hints.observe(name) }
+        assert hints.has_git && hints.has_gitignore && hints.has_dot_ignore
+        let temp = std.r#test.TempDir.with_prefix("hints")?
+        defer std.r#test.TempDir.close(move temp)?
+        let dir = cn.server.fs_util.canonicalize(temp.path())?
+        let nested = cn.server.fs_util.join(dir, "nested")
+        std.sys.Fs.make_dir_all(cn.server.fs_util.join(nested, ".git/info"))?
+        std.sys.write_text(cn.server.fs_util.join(nested, ".git/info/exclude"), "excl.txt\n")?
+        std.sys.write_text(cn.server.fs_util.join(nested, ".gitignore"), "*.log\n")?
+        let m = Matcher {}
+        m.enter("nested", nested, true, true, Hints {})
+        assert m.depth() == 0u64
+        m.enter("nested", nested, true, true, hints)
+        assert m.check("nested/excl.txt", false) == .Ignored
+        assert m.check("nested/a.log", false) == .Ignored
+        assert m.check("nested/ok.rs", false) == .None
+    }
+}
+
+test "unsafe gitdir pointers are refused and a verbatim local disk passes" {
+    for bad in ["\\\\attacker\\share\\repo", "//attacker/share/repo", "\\\\.\\pipe\\evil", "\\\\?\\UNC\\attacker\\share", "\\\\?\\GLOBALROOT\\Device\\Harddisk0", "\\Device\\Mup\\attacker\\share", "\\??\\pipe\\evil"] {
+        assert !is_safe_git_pointer(bad, bad)
+    }
+    if std.os.windows() {
+        for bad in ["CON", "COM1.txt", "D:\\repo\\foo:stream"] {
+            assert !is_safe_git_pointer(bad, bad)
+        }
+    }
+    assert is_safe_git_pointer("\\\\?\\D:\\CodeNomad\\.git", "\\\\?\\D:\\CodeNomad\\.git")
+    assert is_safe_git_pointer("../.git/worktrees/wt1", "/repo/.git/worktrees/wt1")
+}

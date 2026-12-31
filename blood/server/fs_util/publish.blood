@@ -1,0 +1,114 @@
+/// Single-file no-follow reads, owner-only folders and whole-file publication.
+namespace cn.server.fs_util
+
+fn single_file(s: std.sys.Stat) -> bool { s.kind == std.sys.FileKind.File && s.nlink == 1u64 }
+
+fn same_file(a: std.sys.Stat, b: std.sys.Stat) -> bool {
+    a.dev == b.dev && a.inode == b.inode && a.inode_hi == b.inode_hi && a.len == b.len
+}
+
+/// A bounded read of an existing regular file with one name, never through a link, verified
+/// unchanged through its own handle.
+pub fn read_regular_nofollow(path: str, max: u64) -> Option<Vec<u8>> needs { std.sys.Fs } {
+    try {
+        let named = std.sys.Fs.lstat(path)?
+        if !single_file(named) || named.len > max { return .None }
+        let fd = std.sys.Fs.open(path, .ReadNonBlockNoFollow)?
+        defer std.sys.Fs.close_quiet(move fd)
+        let held = std.sys.Fs.stat_fd(fd)?
+        if !single_file(held) || held.inode == 0u64 && held.inode_hi == 0u64 || !same_file(held, named) { return .None }
+        let bytes = std.bytes.Bytes.new()
+        while bytes.len() <= held.len && std.sys.Fs.read_some(fd, mut bytes)? > 0u64 {}
+        if bytes.len() != held.len { return .None }
+        let after = std.sys.Fs.stat_fd(fd)?
+        let now = std.sys.Fs.lstat(path)?
+        if !single_file(after) || !single_file(now) || !same_file(after, held) || !same_file(now, held)
+            || after.modified != held.modified || after.changed != held.changed {
+            return .None
+        }
+        .Some(std.bytes.Bytes.into_vec(move bytes))
+    } catch {
+        std.sys.IoError { .. } => .None,
+    }
+}
+
+/// Creates `path` as a folder only its owner (and SYSTEM) can read.
+pub fn private_directory(path: str) needs { std.sys.Fs, Native } fails { std.sys.IoError } {
+    let kind: Option<std.sys.FileKind> = try { .Some(std.sys.Fs.lstat(path)?.kind) } catch { std.sys.IoError { .. } => .None }
+    // A private directory must be physical.
+    if kind is .Some(found) && found != std.sys.FileKind.Dir { fail std.sys.io(std.sys.IoKind.NotDir, path) }
+    std.sys.Fs.make_dir_all(path)?
+    let code = Native.private_dir(std.bytes.of_str(path))
+    if code < 0i32 { fail io_of((0i32 - code).to_i64(), path) }
+}
+
+fn temporary(path: str) -> str needs { std.sys.Process } {
+    let id = std.sys.Process.pid()
+    let now = std.perf.now_ns()
+    "$path.$id-$now.tmp"
+}
+
+/// Writes a new file beside `path` with `mode`, flushed to disk.
+fn write_new(path: str, bytes: [u8], mode: u32) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .CreateNew, mode)?
+    defer std.sys.Fs.close_quiet(move fd)
+    std.sys.Fs.write_all(fd, bytes)?
+    std.sys.Fs.sync(fd, .Stable)?
+}
+
+fn discard(path: str) needs { std.sys.Fs } {
+    try { std.sys.Fs.remove(path)? } catch { std.sys.IoError { .. } => {} }
+}
+
+/// Atomically replaces `path` with an owner-readable file.
+pub fn write_private(path: str, bytes: [u8]) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    let temp = temporary(path)
+    errdefer discard(temp)
+    write_new(temp, bytes, 0o600u32)?
+    std.sys.Fs.rename(temp, path)?
+}
+
+fn refuse_directory(path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let folder = try { std.sys.Fs.lstat(path)?.kind == std.sys.FileKind.Dir } catch { std.sys.IoError { .. } => false }
+    // A folder stands where CodeNomad writes a file, and CodeNomad never removes it.
+    if folder { fail std.sys.io(std.sys.IoKind.IsDir, path) }
+}
+
+/// Publishes a file whole under its own name, never over a link's target. A directory link that
+/// cannot be renamed over is removed as a link.
+pub fn write_replacing(path: str, bytes: [u8]) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    refuse_directory(path)?
+    let temp = temporary(path)
+    defer discard(temp)
+    write_new(temp, bytes, 0o666u32)?
+    try {
+        std.sys.Fs.rename(temp, path)?
+        return
+    } catch {
+        std.sys.IoError { kind, path: at } => {
+            if !(kind is .Denied | .IsDir | .Exists | .NotEmpty) { fail std.sys.IoError { kind, path: at.clone() } }
+            refuse_directory(path)?
+            if std.sys.Fs.lstat(path)?.kind != std.sys.FileKind.Symlink { fail std.sys.IoError { kind, path: at.clone() } }
+        },
+    }
+    try {
+        std.sys.Fs.remove(path)?
+    } catch {
+        std.sys.IoError { kind, path: at } => {
+            // Another writer can have repaired the name meanwhile, with these bytes or others.
+            if read_regular_nofollow(path, bytes.len()) is .Some(held) && same_bytes(held.view_of(), bytes) {
+                return
+            }
+            fail std.sys.IoError { kind, path: at.clone() }
+        },
+    }
+    std.sys.Fs.rename(temp, path)?
+}
+
+fn same_bytes(a: [u8], b: [u8]) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0u64..a.len() {
+        if a[i] != b[i] { return false }
+    }
+    true
+}

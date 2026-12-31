@@ -1,0 +1,178 @@
+/// Node `path.win32` / `path.posix`: the subset the reference's location rules rely on.
+namespace cn.server.fs_util.node_path
+
+@derive(Copy, Eq, Show)
+pub enum Style { Win32, Posix }
+
+pub fn Style.host() -> Style { if std.os.windows() { .Win32 } else { .Posix } }
+
+/// A drive or UNC prefix means Windows.
+pub fn Style.of(path: str) -> Style {
+    let drive = path.len() >= 3u64 && std.text.is_ascii_alpha(path.byte(0u64)) && path.byte(1u64) == 58u8
+        && (path.byte(2u64) == 92u8 || path.byte(2u64) == 47u8)
+    if drive || path.starts_with("\\\\") { .Win32 } else { .Posix }
+}
+
+fn Style.is_sep(s: Style, b: u8) -> bool { b == 47u8 || s == .Win32 && b == 92u8 }
+
+fn Style.sep_at(s: Style, p: str, i: u64) -> bool { i < p.len() && s.is_sep(p.byte(i)) }
+
+fn Style.sep(s: Style) -> str { if s == .Win32 { "\\" } else { "/" } }
+
+pub fn Style.fold(s: Style, text: str) -> str { if s == .Win32 { std.text.lower(text) } else { text.clone() } }
+
+fn Style.eq_fold(s: Style, a: str, b: str) -> bool { a == b || s.fold(a) == s.fold(b) }
+
+fn Style.split(s: Style, text: str) -> Vec<str> {
+    let out: Vec<str> = Vec.new()
+    loop (start: u64 = 0) {
+        let end = start
+        while end < text.len() && !s.is_sep(text.byte(end)) { end = end + 1u64 }
+        out.push(text[start..end].clone())
+        if end >= text.len() { break }
+        continue(end + 1u64)
+    }
+    out
+}
+
+struct Root { root: str, absolute: bool, rest: str }
+
+fn Style.root(s: Style, p: str) -> Root {
+    let n = p.len()
+    if s == .Posix {
+        let at: u64 = 0
+        while at < n && p.byte(at) == 47u8 { at = at + 1u64 }
+        return Root { root: if at > 0u64 { "/" } else { "" }, absolute: at > 0u64, rest: p[at..n].clone() }
+    }
+    if s.sep_at(p, 0u64) && s.sep_at(p, 1u64) {
+        let parts: Vec<str> = Vec.new()
+        for part in s.split(p) {
+            if !part.is_empty() { parts.push(part.clone()) }
+        }
+        if parts.len() >= 2u64 {
+            let tail: Vec<str> = Vec.new()
+            for i in 2u64..parts.len() { tail.push(parts[i].clone()) }
+            return Root { root: "\\\\${parts[0u64]}\\${parts[1u64]}\\", absolute: true, rest: std.text.join(tail, "\\") }
+        }
+    }
+    if n >= 2u64 && std.text.is_ascii_alpha(p.byte(0u64)) && p.byte(1u64) == 58u8 {
+        let absolute = s.sep_at(p, 2u64)
+        let root: str = p[0u64..2u64].clone()
+        if absolute { root.push("\\") }
+        return Root { root, absolute, rest: p[if absolute { 3u64 } else { 2u64 }..n].clone() }
+    }
+    if s.sep_at(p, 0u64) {
+        Root { root: "\\", absolute: true, rest: p[1u64..n].clone() }
+    } else {
+        Root { root: "", absolute: false, rest: p.clone() }
+    }
+}
+
+pub fn Style.is_absolute(s: Style, p: str) -> bool {
+    if s == .Posix { return p.starts_with("/") }
+    !p.is_empty() && s.is_sep(p.byte(0u64))
+        || p.len() >= 3u64 && std.text.is_ascii_alpha(p.byte(0u64)) && p.byte(1u64) == 58u8 && s.is_sep(p.byte(2u64))
+}
+
+fn Style.segments(s: Style, rest: str, absolute: bool) -> Vec<str> {
+    let out: Vec<str> = Vec.new()
+    for part in s.split(rest) {
+        if part == "" || part == "." { continue }
+        if part == ".." && out.len() > 0u64 && out[out.len() - 1u64] != ".." {
+            out.truncate(out.len() - 1u64)
+        } else if !(part == ".." && absolute) {
+            out.push(part.clone())
+        }
+    }
+    out
+}
+
+pub fn Style.normalize(s: Style, p: str) -> str {
+    if p.is_empty() { return "." }
+    let r = s.root(p)
+    let tail = std.text.join(s.segments(r.rest, r.absolute), s.sep())
+    if tail.is_empty() && !r.absolute { tail = "." }
+    if !tail.is_empty() && s.is_sep(p.byte(p.len() - 1u64)) { tail.push(s.sep()) }
+    "${r.root}$tail"
+}
+
+pub fn Style.join(s: Style, a: str, b: str) -> str {
+    if a.is_empty() { return s.normalize(b) }
+    let both: str = a.clone()
+    both.push(s.sep())
+    both.push(b)
+    s.normalize(both)
+}
+
+fn Style.trim_end(s: Style, text: str) -> str {
+    let end = text.len()
+    while end > 0u64 && s.is_sep(text.byte(end - 1u64)) { end = end - 1u64 }
+    text[0u64..end].clone()
+}
+
+fn Style.last_sep(s: Style, text: str) -> Option<u64> {
+    let i = text.len()
+    while i > 0u64 {
+        i = i - 1u64
+        if s.is_sep(text.byte(i)) { return .Some(i) }
+    }
+    .None
+}
+
+pub fn Style.dirname(s: Style, p: str) -> str {
+    let r = s.root(p)
+    let rest = s.trim_end(r.rest)
+    match s.last_sep(rest) {
+        .None => if r.root.is_empty() { "." } else { r.root.clone() },
+        .Some(i) => {
+            let head = s.trim_end(rest[0u64..i].clone())
+            if head.is_empty() { r.root.clone() } else { "${r.root}$head" }
+        },
+    }
+}
+
+pub fn Style.basename(s: Style, p: str) -> str {
+    let rest = s.trim_end(s.root(p).rest)
+    match s.last_sep(rest) {
+        .None => rest,
+        .Some(i) => rest[i + 1u64..rest.len()].clone(),
+    }
+}
+
+pub fn Style.relative(s: Style, from: str, to: str) -> str {
+    let (a, b) = (s.normalize(from), s.normalize(to))
+    let (f, t) = (s.root(a), s.root(b))
+    if !s.eq_fold(f.root, t.root) { return s.trim_end(b) }
+    let x = s.segments(f.rest, f.absolute)
+    let y = s.segments(t.rest, t.absolute)
+    let common: u64 = 0
+    while common < x.len() && common < y.len() && s.eq_fold(x[common], y[common]) { common = common + 1u64 }
+    let parts: Vec<str> = Vec.new()
+    for _ in common..x.len() { parts.push("..") }
+    for i in common..y.len() { parts.push(y[i].clone()) }
+    std.text.join(parts, s.sep())
+}
+
+/// `containsPath`: `directory` is `candidate` or below it.
+pub fn Style.contains(s: Style, candidate: str, directory: str) -> bool {
+    let relative = s.relative(candidate, directory)
+    let parent = if s == .Win32 { "..\\" } else { "../" }
+    relative.is_empty() || !relative.starts_with(parent) && relative != ".." && !s.is_absolute(relative)
+}
+
+/// `samePath` of the plugin controls.
+pub fn Style.same(s: Style, a: str, b: str) -> bool {
+    s.eq_fold(without_last_sep(s.normalize(a)), without_last_sep(s.normalize(b)))
+}
+
+fn without_last_sep(v: str) -> str {
+    if v.ends_with("\\") || v.ends_with("/") { v[0u64..v.len() - 1u64].clone() } else { v.clone() }
+}
+
+pub fn Style.valid_absolute(s: Style, p: str) -> bool {
+    if !s.is_absolute(p) { return false }
+    for i in 0u64..p.len() {
+        if p.byte(i) < 32u8 || p.byte(i) == 127u8 { return false }
+    }
+    true
+}
