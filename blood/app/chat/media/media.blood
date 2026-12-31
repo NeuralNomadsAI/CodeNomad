@@ -1,0 +1,157 @@
+/// The pictures of a transcript: fetched and decoded on a worker, uploaded to the window by the
+/// loop, drawn from `Cx.images`.
+///
+/// An area that shows pictures keeps a `State`, asks `want` for each one it shows (in `update` or
+/// `event`), runs the job with `work`, and hands the answer to `update`, whose `Act` it passes on.
+namespace cn.app.chat.media
+
+/// The longest side kept: enough for the full view.
+const SIDE: u32 = 1600
+/// Uploaded pixels kept; the oldest go first and are fetched again when shown.
+const BUDGET: u64 = 96 * 1024 * 1024
+
+/// An uploaded picture; `id` is none when it can't be shown.
+@derive(Copy)
+pub struct Uploaded { id: ui.ImageId, w: u64, h: u64 }
+
+pub struct Images {
+    all: Map<str, Uploaded> = Map.new()
+    order: Vec<str> = []
+    bytes: u64 = 0
+    /// What the loop has to upload: window, key, straight RGBA, size. Empty pixels record a failure.
+    queue: Vec<(u64, str, Vec<u8>, u64, u64)> = []
+}
+
+fn full_key(win: u64, key: str) -> str { "$win:$key" }
+
+pub fn Images.get(i: Images, win: u64, key: str) -> Option<Uploaded> { 
+    if i.all.get_view_str(full_key(win, key)) is .Some(u) { .Some(u) } else { .None }
+}
+
+pub fn Images.push(mut i: Images, win: u64, key: str, move rgba: Vec<u8>, w: u64, h: u64) { i.queue.push((win, full_key(win, key), rgba, w, h)) }
+
+/// Uploads what waits for window `win`; true when the window has to draw again.
+pub fn Images.upload(mut i: Images, win: u64, mut sh: ui.Window) -> bool needs { ui.WindowHost } {
+    let drawn = false
+    for entry in move std.mem.replace(mut i.queue, []) {
+        let (target, key, rgba, w, h) = move entry
+        if target != win {
+            i.queue.push((target, key, rgba, w, h))
+            continue
+        }
+        let id = if rgba.is_empty() { ui.ImageId.none() } else { sh.upload_image(rgba, w, h) }
+        if !id.is_none() {
+            i.bytes += w * h * 4
+            i.order.push(key.clone())
+        }
+        i.all.insert(key, Uploaded { id, w, h })
+        drawn = true
+    }
+    while i.bytes > BUDGET && i.order.len() > 1 {
+        let old = i.order.remove(0) ?? return drawn
+        if i.all.remove(old) is .Some(u) {
+            sh.release_image(u.id)
+            i.bytes -= u.w * u.h * 4
+        }
+    }
+    drawn
+}
+
+// ---------------------------------------------------------------- loading
+
+pub struct State {
+    /// Keys whose bytes are on their way.
+    asked: Set<str> = Set.new()
+}
+
+pub enum Job { Load { key: str, mime: str, source: cn.client.content.PictureSource } }
+
+pub enum Msg {
+    Loaded { key: str, rgba: Vec<u8>, w: u64, h: u64 }
+    Failed { key: str }
+}
+
+/// The job that fetches `key`, unless it is there or on its way.
+pub fn want(mut s: State, images: Images, win: u64, key: str, mime: str, source: cn.client.content.PictureSource) -> Option<Job> {
+    if images.get(win, key) is .Some(_) || s.asked.contains(key) { return .None }
+    let _ = s.asked.insert(key.clone())
+    .Some(.Load { key: key.clone(), mime: mime.clone(), source: source.clone() })
+}
+
+pub fn update(mut s: State, win: u64, move msg: Msg) -> cn.app.Act {
+    match move msg {
+        .Loaded { key, rgba, w, h } => {
+            let _ = s.asked.remove(key)
+            .Upload { win, key, rgba, w, h }
+        }
+        .Failed { key } => {
+            let _ = s.asked.remove(key)
+            .Upload { win, key, rgba: [], w: 0, h: 0 }
+        }
+    }
+}
+
+pub fn work(move job: Job, b: Option<cn.client.Backend>, tell: |move Msg| -> ()) needs { cn.client.Api } {
+    let .Load { key, mime, source } = move job
+    let answer: Msg = try {
+        let bytes = source.bytes(b, mime)?
+        match decode(bytes) {
+            .Some(picture) => .Loaded { key: key.clone(), rgba: picture.0, w: picture.1, h: picture.2 }
+            .None => .Failed { key: key.clone() }
+        }
+    } catch { _ => .Failed { key: key.clone() } }
+    tell(move answer)
+}
+
+/// Straight RGBA no larger than `SIDE`.
+fn decode(bytes: [u8]) -> Option<(Vec<u8>, u64, u64)> {
+    let .Ok(picture) = try image.decode(bytes, image.Caps.default()) else { return .None }
+    let long = std.num.max(picture.w, picture.h)
+    if long > SIDE {
+        let w = std.num.max((picture.w.to_u64() * SIDE.to_u64() / long.to_u64()), 1)
+        let h = std.num.max((picture.h.to_u64() * SIDE.to_u64() / long.to_u64()), 1)
+        let .Ok(small) = try image.resize(picture, w.to_u32(), h.to_u32()) else { return .None }
+        return .Some((small.pixels.clone(), w, h))
+    }
+    .Some((picture.pixels.clone(), picture.w.to_u64(), picture.h.to_u64()))
+}
+
+// ---------------------------------------------------------------- drawing
+
+/// `w × h` scaled down to fit the box, never up.
+pub fn fit(w: u64, h: u64, max_w: f32, max_h: f32) -> ui.Size {
+    let (w, h) = (std.num.max(w, 1).to_f32(), std.num.max(h, 1).to_f32())
+    let scale = std.f32.min(1.0, std.f32.min(max_w / w, max_h / h))
+    ui.Size { w: w * scale, h: h * scale }
+}
+
+/// The picture within `max_w × max_h`, or its name while it loads and when it can't be shown.
+pub fn picture<M>(images: Images, t: cn.theme.Theme, win: u64, key: str, name: str, max_w: f32, max_h: f32, mut v: ui.View<M>) {
+    let found = images.get(win, key)
+    if found is .Some(u) && !u.id.is_none() {
+        v.image("picture", fit(u.w, u.h, max_w, max_h), u.id)
+        v.describe_image(name)
+        return
+    }
+    let tone: cn.theme.Tone = if found is .Some(_) { .Attachment } else { .Metadata }
+    cn.theme.chip(mut v, t, "name", name, tone)
+}
+
+/// The picture as large as the window lets it, for a dialog.
+pub fn viewer<M>(images: Images, t: cn.theme.Theme, win: u64, key: str, name: str, mut v: ui.View<M>) {
+    let vp = v.vp()
+    let pad = v.style(ui.Style { pad: ui.Insets.all(12.0) })
+    v.col("viewer", ui.Box { w: .Hug, style: pad }) { mut v =>
+        picture(images, t, win, key, name, vp.w * 0.85, vp.h * 0.8, mut v)
+    }
+}
+
+/// One file of a message: a thumbnail for a picture, its name for the rest.
+pub fn file<M>(images: Images, t: cn.theme.Theme, win: u64, key: str, f: cn.client.content.File, mut v: ui.View<M>) {
+    let name: str = if f.name is .Some(n) { n.clone() } else { "${t.tr("messageItem.attachment.defaultName")}" }
+    if f.picture is .Some(_) && cn.client.content.is_image(f.mime) {
+        picture(images, t, win, key, name, 320.0, 200.0, mut v)
+    } else {
+        cn.theme.chip(mut v, t, "name", name, .Attachment, .Some(.File))
+    }
+}

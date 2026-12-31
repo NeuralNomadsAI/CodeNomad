@@ -81,6 +81,7 @@ priv fn window(bus: cn.app.Bus) -> u8 needs { ui.WindowHost, std.sys.Env, std.sy
                 if a.anchor(slot.id, slot.session.scene) { slot.session.invalidate() }
                 for m in move a.arrange(slot.id, slot.session.scene, slot.sh.host_text().handle) { later.push((slot.id, m)) }
                 let _ = slot.sh.set_cursor(cn.theme.pointer(slot.session.scene))
+                if a.cx.images.upload(slot.id, mut slot.sh) { slot.session.invalidate() }
                 if std.mem.replace(mut a.clip, .None) is .Some(text) { let _ = slot.sh.clipboard_write(text) }
                 if std.mem.replace(mut a.url, .None) is .Some(url) { browse(url) }
                 r.restore_slot(i, move slot)

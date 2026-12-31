@@ -1,0 +1,25 @@
+namespace cn.app.chat.media
+
+test "a picture is asked for once, until its answer arrives" {
+    let s = State {}
+    let images = Images {}
+    let source: cn.client.content.PictureSource = .Unavailable
+    assert want(mut s, images, 1, "a", "image/png", source).is_some()
+    assert want(mut s, images, 1, "a", "image/png", source).is_none()
+    assert want(mut s, images, 2, "a", "image/png", source).is_none()
+    assert update(mut s, 1, .Failed { key: "a" }) is .Upload { rgba, .. } && rgba.is_empty()
+    assert want(mut s, images, 1, "a", "image/png", source).is_some()
+}
+
+test "a decoded picture is scaled down to the longest side kept" {
+    let wide = image.Image { w: 3200, h: 4, pixels: Vec.filled(3200 * 4 * 4, 255u8) }
+    let bytes = image.png_encode(wide) catch { _ => [] }
+    let out = decode(bytes) ?? ([], 0, 0)
+    assert out.1 == 1600 && out.2 == 2
+    assert decode([1, 2, 3]).is_none()
+}
+
+test "a picture keeps its shape inside its box and is never enlarged" {
+    assert fit(400, 100, 200.0, 200.0) == ui.Size { w: 200.0, h: 50.0 }
+    assert fit(20, 10, 200.0, 200.0) == ui.Size { w: 20.0, h: 10.0 }
+}

@@ -26,6 +26,8 @@ pub struct Cx {
     pub store: Option<cn.app.platform.storage.Store> = .None
     /// The memory for conversations not on screen, all tabs together.
     pub memory: u64 = 33_554_432
+    /// Uploaded pictures, by window and key.
+    pub images: cn.app.chat.media.Images = cn.app.chat.media.Images {}
 }
 
 pub fn Cx.pref_bool(cx: Cx, key: str, otherwise: bool) -> bool { cn.client.bool_at(cx.prefs, key) ?? otherwise }
@@ -113,6 +115,8 @@ pub enum Act {
     Tell { msg: AreaMsg }
     Notify { text: str }
     CopyText { text: str }
+    /// Straight RGBA for `Cx.images`, uploaded by the loop; empty pixels record that `key` can't be shown.
+    Upload { win: u64, key: str, rgba: Vec<u8>, w: u64, h: u64 }
     /// Opens the Settings window, or closes it when it is open.
     TogglePreferences
     ClosePreferences

@@ -17,6 +17,8 @@ pub enum Msg {
     Session { id: str }
     /// Lets the running command or subagent go on while the conversation continues.
     Background
+    /// Show a picture of a call at full size: `pictures` gave its key.
+    Picture { key: str }
 }
 
 /// What a card's message leaves the transcript to do.
@@ -43,6 +45,7 @@ pub fn update(mut s: State, p: cn.app.Project, move msg: Msg) -> Reply {
         .Copy { message, call, section } => return .Copy { message, call, section }
         .Session { id } => return .Act { act: .OpenSession { tab: p.tab, session: .Some(id) } }
         .Background => return .Background
+        .Picture { key } => return .Act { act: .Popup { name: "picture:$key", place: .Dialog } }
     }
     .Done
 }
@@ -120,6 +123,8 @@ struct Ctx {
     call: str
     key: str
     now: u64
+    images: view cn.app.chat.media.Images
+    win: u64
 }
 
 fn Ctx.copier(c: Ctx, section: Section) -> Msg { .Copy { message: c.message.clone(), call: c.call.clone(), section } }
@@ -129,7 +134,7 @@ pub fn card(s: State, cx: cn.app.Cx, p: cn.app.Project, message: str, tool: cn.c
     let t: view cn.theme.Theme = cx.theme
     let key = key_of(message, tool.id)
     let open = expanded(s, cx.prefs, message, tool)
-    let cxx = Ctx { t, message: message.clone(), call: tool.id.clone(), key: key.clone(), now: cx.now }
+    let cxx = Ctx { t, message: message.clone(), call: tool.id.clone(), key: key.clone(), now: cx.now, images: cx.images, win: p.win }
     let bg = v.style(ui.Style { bg: .Some(t.c.message_assistant_bg) })
     v.col("card", ui.Box { style: bg }) { mut v =>
         header(cxx, p, tool, open, delivery, mut v)
@@ -137,7 +142,10 @@ pub fn card(s: State, cx: cn.app.Cx, p: cn.app.Project, message: str, tool: cn.c
         if open {
             v.col("body", ui.Box { style: body_pad }) { mut v =>
                 let frame = v.style(ui.Style { bg: .Some(t.c.surface_code), border: .Some(t.c.border_base), border_w: 1.0, pad: ui.Insets.all(1.0) })
-                v.col("frame", ui.Box { style: frame }) { mut v => body(s, cxx, p, cx.prefs, tool, delivery, mut v) }
+                v.col("frame", ui.Box { style: frame }) { mut v =>
+                    body(s, cxx, p, cx.prefs, tool, delivery, mut v)
+                    pictures(cxx, tool, mut v)
+                }
             }
         }
         let shown = mode(cx.prefs, "diagnostics")
@@ -359,6 +367,33 @@ fn body(s: State, c: Ctx, p: cn.app.Project, prefs: std.json.Value, tool: cn.cli
 
 fn waiting_or_empty(t: cn.theme.Theme, tool: cn.client.content.Tool, mut v: ui.View<Msg>) {
     if tool.status == "running" || status(tool) == .Pending { waiting(t, mut v) }
+}
+
+// ---------------------------------------------------------------- pictures
+
+/// The pictures a call returned: the key `card` draws each under, its type and where its bytes are.
+pub fn pictures_of(message: str, tool: cn.client.content.Tool) -> Vec<(str, str, cn.client.content.PictureSource)> {
+    let out: Vec<(str, str, cn.client.content.PictureSource)> = []
+    for i in 0..tool.pictures.len() {
+        out.push(("$message/${tool.id}/$i", tool.pictures[i].mime.clone(), tool.pictures[i].source.clone()))
+    }
+    out
+}
+
+fn pictures(c: Ctx, tool: cn.client.content.Tool, mut v: ui.View<Msg>) {
+    if tool.pictures.is_empty() { return }
+    let t: view cn.theme.Theme = c.t
+    block("pictures", mut v) { mut v =>
+        for i in 0..tool.pictures.len() {
+            let key = "${c.key}/$i"
+            let name: str = if tool.pictures[i].name is .Some(n) { n.clone() } else { "${t.tr("messageItem.attachment.defaultName")}" }
+            v.col_at("picture", i, ui.Box { w: .Hug }) { mut v =>
+                v.on_click(.Picture { key: key.clone() })
+                v.describe_click_label(name)
+                cn.app.chat.media.picture(c.images, t, c.win, key, name, 320.0, 200.0, mut v)
+            }
+        }
+    }
 }
 
 // ---------------------------------------------------------------- patches

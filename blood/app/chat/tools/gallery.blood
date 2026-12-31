@@ -22,6 +22,17 @@ pub fn main() -> u8 {
             left: []
             right: []
         }
+        if page == 2 {
+            // A gradient, standing for a tool's screenshot.
+            let rgba: Vec<u8> = []
+            for y in 0u64..180u64 {
+                for x in 0u64..320u64 {
+                    rgba.push((x % 256).to_u8()); rgba.push(y.to_u8()); rgba.push(160); rgba.push(255)
+                }
+            }
+            app.cx.images.push(1, "m1/read-completed/0", rgba, 320, 180)
+            let _ = app.cx.images.upload(1, mut sh)
+        }
         for tool in move all { if app.left.len() < half { app.left.push(tool) } else { app.right.push(tool) } }
         let scene = ui.Scene.open<cn.app.chat.tools.Msg>(8192, w, h)
         for _ in 0..3 {
@@ -42,6 +53,18 @@ fn draw(a: Sample, mut v: ui.View<cn.app.chat.tools.Msg>) {
 }
 
 fn column(a: Sample, list: Vec<cn.client.content.Tool>, mut v: ui.View<cn.app.chat.tools.Msg>) {
+    if list.len() == 1 {
+        let g = cn.app.chat.tools.Grouper {}
+        for i in 0u64..3u64 { g.call(.Null, i, "m1", tool("read", "completed", "{}")) }
+        g.stop()
+        for i in 3u64..5u64 { g.call(.Null, i, "m1", tool("shell", "running", "{}")) }
+        let groups = (move g).finish()
+        for i in 0..groups.len() {
+            v.col_at("group", i, ui.Box {}) { mut v => cn.app.chat.tools.group_head(a.s, a.cx, groups[i], false, mut v) }
+        }
+        let f = cn.client.content.File { id: "f", mime: "application/pdf", name: .Some("spec.pdf") }
+        cn.app.chat.media.file(a.cx.images, a.cx.theme, 1, "f", f, mut v)
+    }
     for i in 0..list.len() {
         v.col_at("card", i, ui.Box {}) { mut v => cn.app.chat.tools.card(a.s, a.cx, a.p, "m1", list[i], mut v) }
     }
@@ -77,6 +100,14 @@ fn samples(page: u64) -> Vec<cn.client.content.Tool> {
         out.push(edit)
         let write = tool("write", "running", r##"{"filePath":"/repo/demo/notes.md","content":"# Notes\n\nFirst line.\nSecond line."}"##)
         out.push(write)
+    } else if page == 2 {
+        let shot = tool("read", "completed", r#"{"filePath":"/repo/demo/shot.png"}"#)
+        shot.output = "Image read successfully"
+        shot.pictures = [cn.client.content.Picture { name: .Some("shot.png"), mime: "image/png", source: .Unavailable }]
+        out.push(shot)
+        let lost = tool("browser_screenshot", "completed", "{}")
+        lost.pictures = [cn.client.content.Picture { mime: "image/png", source: .Unavailable }]
+        out.push(lost)
     } else {
         let patch = tool("apply_patch", "completed", "{}")
         patch.metadata = json(r#"{"files":[{"relativePath":"src/a.rs","type":"update","diff":"@@ -1 +1 @@\n-old\n+new"},{"relativePath":"src/b.rs","type":"add","diff":"@@ -0,0 +1 @@\n+created"}]}"#)
