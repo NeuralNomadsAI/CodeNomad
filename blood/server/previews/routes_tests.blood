@@ -52,7 +52,7 @@ test "a preview relays its site without credentials and rewrites documents" {
         let upstream = cn.server.listen_local(0)?
         defer std.sys.Net.close_quiet(move upstream)
         let there = std.sys.Net.local_port(upstream)?
-        let app = cn.server.App.new(.{ port })
+        let app = cn.server.App.new(.{ port, auth: .{ skip: true } })
         defer app.close()
         scope {
             let served = fork { cn.server.run(app, door) }
@@ -93,7 +93,7 @@ test "a SideCar is listed from the settings and relayed with its own cookies" {
             let door = cn.server.listen_local(0)?
             defer std.sys.Net.close_quiet(move door)
             let port = std.sys.Net.local_port(door)?
-            let app = cn.server.App.new(.{ port, data: dir.path().clone() })
+            let app = cn.server.App.new(.{ port, data: dir.path().clone(), auth: .{ skip: true } })
             defer app.close()
             scope {
                 let served = fork { cn.server.run(app, door) }

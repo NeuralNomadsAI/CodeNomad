@@ -1,0 +1,67 @@
+/// scrypt (RFC 7914), as Node's `crypto.scrypt` derives the password records.
+namespace cn.server.auth
+
+/// None when the parameters are out of scrypt's range.
+pub fn scrypt(password: [u8], salt: [u8], n: u64, r: u64, p: u64, len: u64) -> Option<Vec<u8>> {
+    if n < 2 || n & (n - 1) != 0 || r == 0 || p == 0 || r > 0x3fff_ffff || p > 0x3fff_ffff || r * p >= 0x4000_0000 { return .None }
+    let block = r * 128
+    let words = r * 32
+    let b = std.crypto.pbkdf2_hmac_sha256(password, salt, 1, block * p) catch { _ => return .None }
+    let x: Vec<u32> = Vec.filled(words, 0u32)
+    let y: Vec<u32> = Vec.filled(words, 0u32)
+    let v: Vec<u32> = Vec.filled(words * n, 0u32)
+    for lane in 0..p {
+        let base = lane * block
+        for i in 0..words { x[i] = std.bytes.load_u32_le(b, base + i * 4) }
+        for i in 0..n {
+            for k in 0..words { v[i * words + k] = x[k] }
+            mix(mut x, mut y, r)
+        }
+        for _ in 0..n {
+            let j = x[words - 16].to_u64() & (n - 1)
+            let at = j * words
+            for k in 0..words { x[k] = x[k] ^ v[at + k] }
+            mix(mut x, mut y, r)
+        }
+        for i in 0..words { std.bytes.store_u32_le_slice(mut b[..], base + i * 4, x[i]) }
+    }
+    let out = std.crypto.pbkdf2_hmac_sha256(password, b, 1, len) catch { _ => return .None }
+    .Some(out)
+}
+
+/// BlockMix with Salsa20/8: `x` in and out, `y` as scratch.
+fn mix(mut x: Vec<u32>, mut y: Vec<u32>, r: u64) {
+    let t: [u32; 16] = [0; 16]
+    for i in 0..16 { t[i] = x[(r * 2 - 1) * 16 + i] }
+    for i in 0..r * 2 {
+        for k in 0..16 { t[k] = t[k] ^ x[i * 16 + k] }
+        salsa(mut t)
+        let at = (i / 2 + if i % 2 == 0 { 0 } else { r }) * 16
+        for k in 0..16 { y[at + k] = t[k] }
+    }
+    std.mem.swap(mut x, mut y)
+}
+
+@overflow(wrap)
+fn salsa(mut t: [u32; 16]) {
+    let s = t
+    for _ in 0..4 {
+        quarter(mut s, 0, 4, 8, 12)
+        quarter(mut s, 5, 9, 13, 1)
+        quarter(mut s, 10, 14, 2, 6)
+        quarter(mut s, 15, 3, 7, 11)
+        quarter(mut s, 0, 1, 2, 3)
+        quarter(mut s, 5, 6, 7, 4)
+        quarter(mut s, 10, 11, 8, 9)
+        quarter(mut s, 15, 12, 13, 14)
+    }
+    for i in 0..16 { t[i] = t[i] + s[i] }
+}
+
+@overflow(wrap)
+fn quarter(mut s: [u32; 16], a: u64, b: u64, c: u64, d: u64) {
+    s[b] = s[b] ^ (s[a] + s[d]).rotate_left(7)
+    s[c] = s[c] ^ (s[b] + s[a]).rotate_left(9)
+    s[d] = s[d] ^ (s[c] + s[b]).rotate_left(13)
+    s[a] = s[a] ^ (s[d] + s[c]).rotate_left(18)
+}

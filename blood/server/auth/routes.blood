@@ -1,0 +1,177 @@
+/// `/api/auth/*`, `/login` and `/auth/token`.
+namespace cn.server.auth
+
+const LOGIN_BODY: u64 = 24 * 1024
+
+pub fn route(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    if ex.on(.Get, "/api/auth/status") { status(app, mut ex); return true }
+    if ex.on(.Post, "/api/auth/login") { login(app, mut ex)?; return true }
+    if ex.on(.Post, "/api/auth/logout") { logout(app, mut ex); return true }
+    if ex.path == "/api/auth/logout" { fail not_found() }
+    if ex.on(.Post, "/api/auth/password") { set_password(app, mut ex)?; return true }
+    if ex.channel is .Some(_) { return false }
+    if ex.on(.Post, "/api/auth/token") { token(app, mut ex)?; return true }
+    if ex.on(.Get, "/login") { login_page(app, mut ex); return true }
+    if ex.on(.Get, "/auth/token") {
+        if !app.auth.settings.token || app.auth.settings.skip { fail not_found() }
+        page(mut ex, TOKEN_PAGE)
+        return true
+    }
+    false
+}
+
+fn not_found() -> cn.server.fs_util.Refusal { cn.server.fs_util.refusal(404, "Not found") }
+fn invalid(what: str) -> cn.server.fs_util.Refusal { cn.server.fs_util.refusal(400, "Invalid $what body") }
+
+fn status(app: cn.server.App, mut ex: cn.server.Ex) needs { cn.server.Machine } {
+    let w = std.json.Writer.new()
+    let known = !(ex.caller is .Nobody)
+    let (username, provided) = if app.auth.settings.skip { (app.auth.settings.username.clone(), false) } else { identity(app) }
+    w.object { mut w =>
+        w.field_bool("authenticated", known)
+        if known {
+            w.field_str("username", username)
+            w.field_bool("passwordUserProvided", provided)
+        }
+    }
+    ex.json(200, w.finish())
+}
+
+/// The session cookie. Keys are base64url, which a cookie carries unchanged.
+fn give(app: cn.server.App, mut ex: cn.server.Ex, key: str, age: str) {
+    ex.add("set-cookie", "${app.auth.settings.cookie}=$key; HttpOnly; Path=/; SameSite=Lax$age")
+}
+
+fn welcome(app: cn.server.App, mut ex: cn.server.Ex, key: str) needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    if key.is_empty() { fail cn.server.fs_util.refusal(503, "Login unavailable") }
+    give(app, mut ex, key, if app.auth.settings.skip { "" } else { "; Max-Age=604800" })
+    ex.json(200, "{\"ok\":true}")
+}
+
+/// The text of `key` in a JSON body; None when the body or the field is not what it must be.
+fn text_field(mut ex: cn.server.Ex, max: u64, keys: [str]) -> Option<Vec<str>> needs { cn.server.Machine } {
+    let doc = ex.json_body(max) catch { cn.server.fs_util.Refusal { .. } => return .None }
+    let out: Vec<str> = []
+    for key in keys { out.push((doc.get(key) ?? return .None).as_str() ?? return .None) }
+    .Some(out)
+}
+
+fn login(app: cn.server.App, mut ex: cn.server.Ex) needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    let given = text_field(mut ex, LOGIN_BODY, ["username", "password"]) ?? fail invalid("login")
+    let username = given[0].clone()
+    let password = given[1].clone()
+    if username.is_empty() || password.is_empty() || username.len() > 1024 || password.len() > 8192 { fail invalid("login") }
+    if app.auth.settings.skip {
+        welcome(app, mut ex, open_session(app, username, .None))?
+        return
+    }
+    let wrong = cn.server.fs_util.refusal(401, "Invalid credentials")
+    let (version, held) = app.auth.state.with({ s => (s.version, s.current.clone()) })
+    let checked = app.auth.logins.try_with_permit(1) {
+        match held { .Some(c) => c.record.verify(password) && c.username == username, .None => false }
+    }
+    let valid = checked ?? fail cn.server.fs_util.refusal(429, "Login busy")
+    if !valid { fail wrong }
+    // Empty when the password changed while this one was checked.
+    let key = open_session(app, username, .Some(version))
+    if key.is_empty() { fail wrong }
+    welcome(app, mut ex, key)?
+}
+
+/// Exchanges the one-time desktop token, or the desktop's reusable attach secret.
+fn token(app: cn.server.App, mut ex: cn.server.Ex) needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    let attachable = app.auth.state.with({ s => !s.attach.is_empty() })
+    if app.auth.settings.skip || !app.auth.settings.token && !attachable { fail not_found() }
+    let given = text_field(mut ex, 4096, ["token"]) ?? fail invalid("token")
+    if given[0].is_empty() { fail invalid("token") }
+    let key = take_token(app, given[0])
+    if key.is_empty() { key = attach(app, given[0]) }
+    if key.is_empty() { fail cn.server.fs_util.refusal(401, "Invalid token") }
+    welcome(app, mut ex, key)?
+}
+
+/// Ends the caller's session, and the desktop's right to renew it.
+fn logout(app: cn.server.App, mut ex: cn.server.Ex) needs { cn.server.Machine } {
+    if ex.channel is .Some(_) {
+        ex.add("set-cookie", "$DEVICE_COOKIE=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0")
+        ex.json(200, "{\"ok\":true}")
+        return
+    }
+    let sent = cookies(ex.all("cookie"), app.auth.settings.cookie) ?? (Option.None, Option.None)
+    app.auth.change.with({ mut _turn => revoke(app, sent.0 ?? "") })
+    give(app, mut ex, "", "; Max-Age=0")
+    ex.json(200, "{\"ok\":true}")
+}
+
+fn conflict(mut ex: cn.server.Ex, text: str) needs { cn.server.Machine } { ex.send(409, "text/plain", text) }
+
+/// Writes `auth.json` and ends every session of that user.
+fn set_password(app: cn.server.App, mut ex: cn.server.Ex) needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    let gone = cn.server.fs_util.refusal(401, "Unauthorized")
+    if !standing(app, ex) { fail gone }
+    let given = text_field(mut ex, LOGIN_BODY, ["password"]) ?? fail invalid("password")
+    let password = given[0].clone()
+    let letters: u64 = 0
+    for _ in password.chars() { letters += 1 }
+    if letters < 8 || password.len() > 8192 { fail invalid("password") }
+    let at = app.auth.settings
+    if at.skip { conflict(mut ex, "Internal authentication is disabled"); return }
+    if at.file.is_empty() || !at.password.trim().is_empty() {
+        conflict(mut ex, "Server password is provided via CLI/env and cannot be changed while running. Restart without --password / CODENOMAD_SERVER_PASSWORD to use auth.json.")
+        return
+    }
+    let record = Record.new(password) ?? { conflict(mut ex, "Password hashing failed"); return }
+    let username = identity(app).0
+    // The turn is held across the file's replacement on purpose: a sign-out waits for it.
+    let problem: Option<str> = app.auth.change.with({ mut _turn =>
+        app.auth.state.with({ mut s => s.writing = true })
+        defer app.auth.state.with({ mut s => s.writing = false })
+        if !standing(app, ex) { return .Some("") }
+        let file = AuthFile {
+            version: 1, username: username.clone(), password: record.clone(), userProvided: true,
+            updatedAt: cn.server.workspaces.iso_millis(std.sys.Clock.wall()),
+        }
+        save(at.file, file) catch { e => return .Some("$e") }
+        app.auth.state.with { mut s =>
+            s.version += 1
+            s.current = .Some(Credentials { username: username.clone(), record: record.clone(), user_provided: true })
+            s.managed = Managed {}
+            let left: Vec<Session> = []
+            for one in move std.mem.replace(mut s.sessions, []) { if one.username == username { s.ended.push(one.key.clone()) } else { left.push(move one) } }
+            s.sessions = left
+        }
+        settle(app)
+        .None
+    })
+    if problem is .Some(text) {
+        if text.is_empty() { fail gone }
+        conflict(mut ex, text)
+        return
+    }
+    give(app, mut ex, "", "; Max-Age=0")
+    let w = std.json.Writer.new()
+    w.object { mut w =>
+        w.field_bool("ok", true)
+        w.field_str("username", username)
+        w.field_bool("passwordUserProvided", true)
+    }
+    ex.json(200, w.finish())
+}
+
+fn page(mut ex: cn.server.Ex, text: str) needs { cn.server.Machine } {
+    ex.set("cache-control", "no-store")
+    ex.set("pragma", "no-cache")
+    ex.set("expires", "0")
+    ex.send(200, "text/html", text)
+}
+
+/// The sign-in page with the configured user name, or `/` once signed in.
+fn login_page(app: cn.server.App, mut ex: cn.server.Ex) needs { cn.server.Machine } {
+    if !(ex.caller is .Nobody) {
+        ex.set("location", "/")
+        ex.send(302, "", "")
+        return
+    }
+    let name = identity(app).0.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;")
+    page(mut ex, LOGIN_PAGE.replace("{{DEFAULT_USERNAME}}", name))
+}

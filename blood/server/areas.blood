@@ -7,6 +7,7 @@ pub struct App {
     pub stopping: std.sync.WaitFlag
     pub previews: previews.Previews
     pub native_browser: native_browser.Holds
+    pub auth: cn.server.auth.Auth
     priv peers: std.sync.Mutex<Vec<Peer>>
     pub open: cn.server.workspaces.Open
     pub temporary: cn.server.temporary_workspaces.Temporary
@@ -17,8 +18,9 @@ pub struct App {
     pub extensions: cn.server.extensions.Jobs
 }
 
-pub fn App.new(launch: Launch) -> App {
+pub fn App.new(launch: Launch) -> App needs { Machine } {
     App {
+        auth: cn.server.auth.Auth.new(launch.auth),
         launch: launch.clone(),
         stopping: std.sync.WaitFlag.new(),
         previews: previews.Previews.new(),
@@ -38,6 +40,7 @@ pub fn App.new(launch: Launch) -> App {
 pub fn App.close(move app: App) {
     let App {
         launch: _,
+        auth,
         stopping,
         previews,
         native_browser,
@@ -55,15 +58,23 @@ pub fn App.close(move app: App) {
     cn.server.workspaces.Open.close(move open)
     cn.server.temporary_workspaces.Temporary.close(move temporary)
     releases.close()
+    auth.close()
     stopping.close()
     previews.close()
     native_browser.close()
     peers.into_inner().drain_with({ move p => drop_peer(move p) })
 }
 
+/// What needs no password, on any listener: it carries its own capability. Runs before the gate.
+fn open(app: App, mut ex: Ex) -> bool needs { Machine } fails { fs_util.Refusal } {
+    if previews.content(app, mut ex)? { return true }
+    false
+}
+
 /// Offers the request to each area in turn; the first that takes it returns true.
 fn dispatch(app: App, mut ex: Ex) -> bool needs { Machine } fails { fs_util.Refusal } {
     if previews.route(app, mut ex)? { return true }
+    if auth.route(app, mut ex)? { return true }
     if meta.route(app, mut ex)? { return true }
     if native_browser.route(app, mut ex)? { return true }
     if sidecars.route(app, mut ex)? { return true }
@@ -91,6 +102,7 @@ pub fn run(app: App, listener: std.os.Fd) needs { Machine } {
         tasks.push_linear(fork { listen(app, listener) })
         tasks.push_linear(fork { meta.watch(app) })
         tasks.push_linear(fork { worktrees.refresh(app) })
+        tasks.push_linear(fork { auth.sweep(app) })
         for t in move tasks { t.join_ok() }
     }
 }

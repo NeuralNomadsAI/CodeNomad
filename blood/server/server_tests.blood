@@ -18,7 +18,7 @@ test "a request without a network reaches its area" {
         defer app.close()
         let meta = call(app, "GET", "/api/meta", [], "")
         assert meta.status == 200
-        assert meta.header("content-type") == "application/json"
+        assert meta.header("content-type") == "application/json; charset=utf-8"
         let doc = std.json.Value.parse(meta.body)?
         assert doc.get("apiContract")?.as_u64() is .Some(1)
         assert doc.get("startId")?.as_str() is .Some("s1")
@@ -33,7 +33,7 @@ test "a request without a network reaches its area" {
 
 test "the shutdown route answers, then the listener ends" {
     provide { Machine } {
-        let app = App.new(.{})
+        let app = App.new(.{ auth: auth.Settings { skip: true } })
         defer app.close()
         let door = listen_local(0)?
         defer std.sys.Net.close_quiet(move door)
@@ -41,8 +41,8 @@ test "the shutdown route answers, then the listener ends" {
         let (meta, stopped) = scope {
             let served = fork { run(app, door) }
             // Two requests on one connection, then the second closes it.
-            let meta = local(app, port, "GET /api/meta HTTP/1.1\r\nhost: a\r\n\r\nGET /api/nothing HTTP/1.1\r\nhost: a\r\nconnection: close\r\n\r\n")
-            let stopped = local(app, port, "POST /api/host/shutdown HTTP/1.1\r\nhost: a\r\ncontent-length: 0\r\n\r\n")
+            let meta = local(app, port, "GET /api/meta HTTP/1.1\r\nhost: 127.0.0.1:9898\r\n\r\nGET /api/nothing HTTP/1.1\r\nhost: 127.0.0.1:9898\r\nconnection: close\r\n\r\n")
+            let stopped = local(app, port, "POST /api/host/shutdown HTTP/1.1\r\nhost: 127.0.0.1:9898\r\ncontent-length: 0\r\n\r\n")
             served.join_ok()
             (meta, stopped)
         }
@@ -85,7 +85,7 @@ fn once(app: App, door: std.os.Fd, handler: (App, mut Ex) -> () from { handler }
 
 test "a stream ends when the server stops, and a bell wakes it" {
     provide { Machine } {
-        let app = App.new(.{})
+        let app = App.new(.{ auth: auth.Settings { skip: true } })
         defer app.close()
         let door = listen_local(0)?
         defer std.sys.Net.close_quiet(move door)
@@ -110,7 +110,7 @@ test "a stream ends when the server stops, and a bell wakes it" {
                 let got = try bells.recv()
                 match move got { .Ok(bell) => { let _ = news.send("one\ntwo"); bell.wake(); bell.release() }, .Err(_) => () }
             }
-            let seen = local(app, port, "GET /x HTTP/1.1\r\nhost: a\r\n\r\n")
+            let seen = local(app, port, "GET /x HTTP/1.1\r\nhost: 127.0.0.1:9898\r\n\r\n")
             served.join_ok()
             teller.join_ok()
             seen
@@ -124,7 +124,7 @@ test "a stream ends when the server stops, and a bell wakes it" {
 test "a WebSocket joins fragments, answers pings and closes on a bad frame" {
     provide { Machine } {
         let rx = std.bytes.Bytes.new()
-        rx.push_str("GET /w HTTP/1.1\r\nhost: a\r\nconnection: Upgrade\r\nupgrade: websocket\r\nsec-websocket-version: 13\r\nsec-websocket-key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n")
+        rx.push_str("GET /w HTTP/1.1\r\nhost: 127.0.0.1:9898\r\nconnection: Upgrade\r\nupgrade: websocket\r\nsec-websocket-version: 13\r\nsec-websocket-key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n")
         let mask: Option<[u8; 4]> = .Some([1, 2, 3, 4])
         rx.push_bytes(http.ws_encode_frame(false, http.WS_OPCODE_TEXT, "hel", mask).view_of())
         rx.push_bytes(http.ws_encode_frame(true, http.WS_OPCODE_PING, "p", mask).view_of())
@@ -153,7 +153,7 @@ test "bodies: length, chunks, limit, media type" {
             ("content-length: 2\r\n\r\n{]", 7u64, "400"), ("content-length: 9\r\n\r\n{}", 99u64, "400"),
         ] {
             let rx = std.bytes.Bytes.new()
-            rx.push_str("POST /b HTTP/1.1\r\nhost: a\r\ncontent-type: application/json\r\n$sent")
+            rx.push_str("POST /b HTTP/1.1\r\nhost: 127.0.0.1:9898\r\ncontent-type: application/json\r\n$sent")
             let ex = Ex.open(.None, move rx)?
             assert ex.next()
             let got = try { ex.json_body(max)?.get("a")?.encode() } catch {

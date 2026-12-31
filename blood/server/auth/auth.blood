@@ -1,0 +1,314 @@
+/// The password session of this computer's own interface: credentials, sessions, the bootstrap and attach tokens.
+namespace cn.server.auth
+
+pub const DEFAULT_COOKIE: str = "codenomad_session"
+pub const DEVICE_COOKIE: str = "__Host-codenomad_device"
+const SECOND: u64 = 1_000_000_000
+const TOKEN_TTL: u64 = 60 * SECOND
+const LOGINS: u64 = 4
+
+/// Start-up choices.
+pub struct Settings {
+    pub username: str = "codenomad"
+    /// `--password`: hashed for this run, `auth.json` ignored.
+    pub password: str = ""
+    /// `auth.json` beside `config.yaml`; empty keeps the runtime password only.
+    pub file: str = ""
+    pub cookie: str = "codenomad_session"
+    /// Issues the one-time desktop token.
+    pub token: bool = false
+    pub managed_local: bool = false
+    /// `--dangerously-skip-auth`.
+    pub skip: bool = false
+    pub idle: u64 = 86_400_000_000_000
+    pub absolute: u64 = 604_800_000_000_000
+}
+
+struct Session { key: str, born: u64, seen: u64, username: str }
+
+struct Credentials { username: str, record: Record, user_provided: bool }
+
+/// The desktop's own session, which its parent may renew; empty when there is none.
+struct Managed { current: str = "", previous: str = "", delivered: bool = false }
+
+struct State {
+    /// Counts password changes, so that a sign-in checked against the former one opens nothing.
+    version: u64
+    /// None: bootstrap only, until a password is set.
+    current: Option<Credentials>
+    sessions: Vec<Session>
+    managed: Managed
+    writing: bool
+    token: str
+    issued: u64
+    attach: str
+    runtime: str
+    /// Keys whose open exchanges must be cut.
+    ended: Vec<str>
+}
+
+pub struct Auth {
+    pub settings: Settings
+    priv state: std.sync.Mutex<State>
+    /// Held while the password file is replaced, or a session signs out.
+    priv change: std.sync.Mutex<u8>
+    priv logins: std.sync.Semaphore
+}
+
+fn random_id() -> str needs { std.sys.Random } {
+    let raw = std.sys.Random.bytes(32) ?? return ""
+    std.enc.base64_str(raw, .UrlNoPad)
+}
+
+pub fn Auth.close(move a: Auth) {
+    let Auth { state, change, .. } = move a
+    let _ = state.into_inner()
+    let _ = change.into_inner()
+}
+
+pub fn Auth.new(settings: Settings) -> Auth needs { std.sys.Fs, std.sys.Random, std.sys.Clock } {
+    let current: Option<Credentials> = .None
+    if !settings.skip {
+        if !settings.password.trim().is_empty() {
+            if Record.new(settings.password.trim()) is .Some(record) {
+                current = .Some(Credentials { username: settings.username.clone(), record, user_provided: true })
+            }
+        } else if !settings.file.is_empty() {
+            if load(settings.file) is .Some(f) {
+                current = .Some(Credentials { username: f.username, record: f.password, user_provided: f.userProvided })
+            }
+        }
+    }
+    Auth {
+        settings: settings.clone(),
+        state: std.sync.Mutex.new(State {
+            version: 0, current, sessions: [], managed: Managed {}, writing: false,
+            token: if settings.token && !settings.skip { random_id() } else { "" }, issued: std.sys.Clock.now(),
+            attach: "", runtime: "", ended: [],
+        }),
+        change: std.sync.Mutex.new(0u8),
+        logins: std.sync.Semaphore.new(LOGINS),
+    }
+}
+
+/// Whether anyone can sign in: a server started without a password, token or paired access refuses to start.
+pub fn Auth.reachable(a: Auth) -> bool {
+    a.settings.skip || a.state.with({ s => s.current is .Some(_) || !s.token.is_empty() })
+}
+
+/// The one-time desktop token, printed once as `CODENOMAD_BOOTSTRAP_TOKEN:<token>`.
+pub fn Auth.bootstrap_token(a: Auth) -> str { a.state.with({ s => s.token.clone() }) }
+
+/// `--auth-cookie-name`, made a cookie token.
+pub fn cookie_name(value: str) -> str {
+    let out = ""
+    for c in value.trim().chars() {
+        let u: u32 = c
+        if u < 128 && word(u.to_u8()) { out.push_char(c) } else { out.push("_") }
+    }
+    if out.is_empty() { DEFAULT_COOKIE.clone() } else { out }
+}
+
+fn Auth.expired(a: Auth, s: Session, now: u64) -> bool {
+    now - s.seen >= a.settings.idle || now - s.born >= a.settings.absolute
+}
+
+fn Auth.prune(a: Auth, mut s: State, now: u64) {
+    let left: Vec<Session> = []
+    for one in move std.mem.replace(mut s.sessions, []) {
+        if a.expired(one, now) { s.ended.push(one.key.clone()) } else { left.push(move one) }
+    }
+    s.sessions = left
+}
+
+/// Cuts the exchanges of the sessions that just ended.
+fn settle(app: cn.server.App) {
+    let ended = app.auth.state.with({ mut s => std.mem.replace(mut s.ended, []) })
+    for key in ended { app.dismiss(key) }
+}
+
+fn State.end(mut s: State, key: str) {
+    let before = s.sessions.len()
+    s.sessions.retain({ one => one.key != key })
+    if s.sessions.len() < before { s.ended.push(key.clone()) }
+}
+
+/// Whether `key` opens this server now; counts as activity.
+pub fn admits(app: cn.server.App, key: str) -> bool needs { std.sys.Clock } {
+    if app.auth.settings.skip { return true }
+    if key.is_empty() { return false }
+    let now = std.sys.Clock.now()
+    let out = app.auth.state.with { mut s =>
+        let live = false
+        let gone = false
+        for one in mut s.sessions {
+            if one.key == key {
+                if app.auth.expired(one, now) { gone = true } else { one.seen = now; live = true }
+            }
+        }
+        if gone { s.end(key) }
+        if live && s.managed.current == key { s.managed.delivered = true }
+        live
+    }
+    settle(app)
+    out
+}
+
+/// Whether the session that admitted this request still stands.
+fn standing(app: cn.server.App, ex: cn.server.Ex) -> bool {
+    match ex.caller {
+        .Nobody => false,
+        .Local { session } => app.auth.settings.skip || app.auth.state.with({ s =>
+            let found = false
+            for one in s.sessions { if one.key == session { found = true } }
+            found
+        }),
+        .Device { .. } => ex.live(),
+    }
+}
+
+/// `(username, passwordUserProvided)`.
+pub fn identity(app: cn.server.App) -> (str, bool) {
+    app.auth.state.with({ s => match s.current {
+        .Some(c) => (c.username.clone(), c.user_provided),
+        .None => (app.auth.settings.username.clone(), false),
+    } })
+}
+
+fn Auth.can_renew(a: Auth, s: State) -> bool needs { std.sys.Fs } {
+    let at = a.settings
+    !at.skip && at.managed_local && at.token && s.current is .None && (at.file.is_empty() || !(std.sys.Fs.exists(at.file) ?? true))
+}
+
+fn Auth.insert(a: Auth, mut s: State, username: str, id: str, now: u64) {
+    a.prune(mut s, now)
+    s.sessions.push(Session { key: id.clone(), born: now, seen: now, username: username.clone() })
+}
+
+/// Opens a session, unless the password changed since `version`. Empty when it could not.
+pub fn open_session(app: cn.server.App, username: str, version: Option<u64>) -> str needs { std.sys.Random, std.sys.Clock } {
+    let id = random_id()
+    let now = std.sys.Clock.now()
+    let out = app.auth.state.with { mut s =>
+        if version is .Some(v) {
+            let same = match s.current { .Some(c) => c.username == username, .None => false }
+            if s.version != v || !same { return "" }
+        }
+        if !id.is_empty() { app.auth.insert(mut s, username, id, now) }
+        id.clone()
+    }
+    settle(app)
+    out
+}
+
+/// Exchanges the one-time token for a session.
+fn take_token(app: cn.server.App, supplied: str) -> str needs { std.sys.Random, std.sys.Clock, std.sys.Fs } {
+    let id = random_id()
+    let now = std.sys.Clock.now()
+    let out = app.auth.state.with { mut s =>
+        if s.token.is_empty() || now - s.issued > TOKEN_TTL || !std.crypto.ct_eq(std.bytes.of_str(s.token), std.bytes.of_str(supplied)) { return "" }
+        s.token = ""
+        if id.is_empty() { return "" }
+        let username = match s.current { .Some(c) => c.username.clone(), .None => app.auth.settings.username.clone() }
+        let renews = app.auth.can_renew(s)
+        app.auth.insert(mut s, username, id, now)
+        if renews { s.managed = Managed { current: id.clone(), delivered: true } }
+        id.clone()
+    }
+    settle(app)
+    out
+}
+
+/// Registers a reusable loopback secret tied to `<data>/runtime.json`, which only this OS account can read. It opens
+/// the desktop window even when a password protects the server; every other client still signs in.
+pub fn install_attach_token(app: cn.server.App, runtime: str) -> str needs { std.sys.Random } {
+    if app.auth.settings.skip { return "" }
+    let secret = random_id()
+    app.auth.state.with({ mut s => s.attach = secret.clone(); s.runtime = runtime.clone() })
+    secret
+}
+
+pub fn clear_attach_token(app: cn.server.App) { app.auth.state.with({ mut s => s.attach = "" }) }
+
+/// Exchanges the attach secret for a session while the private runtime record still exists.
+fn attach(app: cn.server.App, supplied: str) -> str needs { std.sys.Random, std.sys.Clock, std.sys.Fs } {
+    let (secret, runtime) = app.auth.state.with({ s => (s.attach.clone(), s.runtime.clone()) })
+    if secret.is_empty() || !std.crypto.ct_eq(std.bytes.of_str(secret), std.bytes.of_str(supplied)) { return "" }
+    let there = std.sys.Fs.stat(runtime) ?? return ""
+    if there.kind != std.sys.FileKind.File { return "" }
+    open_session(app, identity(app).0, .None)
+}
+
+/// Ends the session of `key`; the managed session's former key ends its successor too.
+fn revoke(app: cn.server.App, key: str) {
+    if app.auth.settings.skip || key.is_empty() { return }
+    let out = app.auth.state.with { mut s =>
+        let target = key.clone()
+        if s.managed.current == key || s.managed.previous == key {
+            target = s.managed.current.clone()
+            s.managed = Managed {}
+        }
+        s.end(target)
+    }
+    settle(app)
+    out
+}
+
+/// Ends sessions as they expire.
+pub fn sweep(app: cn.server.App) needs { cn.server.Machine } {
+    if app.auth.settings.skip { return }
+    let wait = 30 * SECOND
+    while app.pause(wait) {
+        let now = std.sys.Clock.now()
+        wait = app.auth.state.with { mut s =>
+            app.auth.prune(mut s, now)
+            let next = 30 * SECOND
+            for one in s.sessions {
+                let end = std.num.min(one.seen + app.auth.settings.idle, one.born + app.auth.settings.absolute)
+                next = std.num.min(next, end - now)
+            }
+            next
+        }
+        settle(app)
+    }
+}
+
+// ---- The attached parent's renewal, over its private pipe
+
+const RENEW: str = "codenomad:renew-session "
+const RENEWED: str = "CODENOMAD_MANAGED_SESSION:"
+
+/// Answers a control line of the attached parent, or None for a line that is not one.
+pub fn control(app: cn.server.App, line: str) -> Option<str> needs { std.sys.Random, std.sys.Clock, std.sys.Fs } {
+    if !line.starts_with(RENEW) || app.stops() { return .None }
+    let id = line[RENEW.len()..line.len()].clone()
+    if id.len() != 36 { return .None }
+    for i in 0..36 {
+        let b = id.byte(i)
+        let dash = i == 8 || i == 13 || i == 18 || i == 23
+        if dash && b != 45 || !dash && !(b >= 48 && b <= 57 || b >= 97 && b <= 102) { return .None }
+    }
+    let key = renew(app)
+    .Some("$RENEWED$id ${if key.is_empty() { "-" } else { key }}")
+}
+
+fn renew(app: cn.server.App) -> str needs { std.sys.Random, std.sys.Clock, std.sys.Fs } {
+    let id = random_id()
+    let now = std.sys.Clock.now()
+    let out = app.auth.state.with { mut s =>
+        if s.writing || !app.auth.can_renew(s) { return "" }
+        app.auth.prune(mut s, now)
+        let current = s.managed.current.clone()
+        let delivered = s.managed.delivered
+        if current.is_empty() { return "" }
+        for one in s.sessions { if one.key == current { return if delivered { "" } else { current } } }
+        if id.is_empty() { return "" }
+        app.auth.insert(mut s, app.auth.settings.username, id, now)
+        if delivered { s.managed.previous = current }
+        s.managed.current = id.clone()
+        s.managed.delivered = false
+        id.clone()
+    }
+    settle(app)
+    out
+}

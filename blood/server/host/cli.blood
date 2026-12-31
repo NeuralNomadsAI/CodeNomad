@@ -1,0 +1,364 @@
+/// `codenomad serve`: a flag wins over its variable, which wins over the default; bare words such as `serve` are
+/// ignored. Options with no ported effect are accepted, or refused when ignoring them would drop what was asked.
+namespace cn.server.host
+
+enum Kind { Value, Flag, Maybe }
+
+struct Opt { name: str, kind: Kind, variable: str }
+
+const OPTIONS: [Opt; 30] = [
+    Opt { name: "host", kind: .Value, variable: "CLI_HOST" },
+    Opt { name: "host-from-config", kind: .Flag, variable: "" },
+    Opt { name: "https", kind: .Value, variable: "CLI_HTTPS" },
+    Opt { name: "http", kind: .Value, variable: "CLI_HTTP" },
+    Opt { name: "https-port", kind: .Value, variable: "CLI_HTTPS_PORT" },
+    Opt { name: "http-port", kind: .Value, variable: "CLI_HTTP_PORT" },
+    Opt { name: "tls-key", kind: .Value, variable: "CLI_TLS_KEY" },
+    Opt { name: "tls-cert", kind: .Value, variable: "CLI_TLS_CERT" },
+    Opt { name: "tls-ca", kind: .Value, variable: "CLI_TLS_CA" },
+    Opt { name: "tlsSANs", kind: .Value, variable: "CLI_TLS_SANS" },
+    Opt { name: "workspace-root", kind: .Value, variable: "CLI_WORKSPACE_ROOT" },
+    Opt { name: "unrestricted-root", kind: .Flag, variable: "CLI_UNRESTRICTED_ROOT" },
+    Opt { name: "config", kind: .Value, variable: "CLI_CONFIG" },
+    Opt { name: "log-level", kind: .Value, variable: "CLI_LOG_LEVEL" },
+    Opt { name: "log-destination", kind: .Value, variable: "CLI_LOG_DESTINATION" },
+    Opt { name: "ui-dir", kind: .Value, variable: "CLI_UI_DIR" },
+    Opt { name: "ui-dev-server", kind: .Value, variable: "CLI_UI_DEV_SERVER" },
+    Opt { name: "ui-no-update", kind: .Flag, variable: "CLI_UI_NO_UPDATE" },
+    Opt { name: "ui-auto-update", kind: .Value, variable: "CLI_UI_AUTO_UPDATE" },
+    Opt { name: "ui-manifest-url", kind: .Value, variable: "CLI_UI_MANIFEST_URL" },
+    Opt { name: "launch", kind: .Flag, variable: "CLI_LAUNCH" },
+    Opt { name: "username", kind: .Value, variable: "CODENOMAD_SERVER_USERNAME" },
+    Opt { name: "password", kind: .Value, variable: "CODENOMAD_SERVER_PASSWORD" },
+    Opt { name: "auth-cookie-name", kind: .Value, variable: "CODENOMAD_AUTH_COOKIE_NAME" },
+    Opt { name: "generate-token", kind: .Flag, variable: "CODENOMAD_GENERATE_TOKEN" },
+    Opt { name: "remote-control", kind: .Flag, variable: "CLI_REMOTE_CONTROL" },
+    Opt { name: "dangerously-skip-auth", kind: .Flag, variable: "CODENOMAD_SKIP_AUTH" },
+    Opt { name: "desktop-daemon", kind: .Flag, variable: "" },
+    Opt { name: "start-opencode-on-boot", kind: .Flag, variable: "" },
+    Opt { name: "upgrade", kind: .Maybe, variable: "" },
+]
+
+const PAIR: [Opt; 8] = [
+    Opt { name: "config", kind: .Value, variable: "CLI_CONFIG" },
+    Opt { name: "address", kind: .Value, variable: "" },
+    Opt { name: "invite", kind: .Flag, variable: "" },
+    Opt { name: "name", kind: .Value, variable: "" },
+    Opt { name: "days", kind: .Value, variable: "" },
+    Opt { name: "invites", kind: .Flag, variable: "" },
+    Opt { name: "revoke-invite", kind: .Value, variable: "" },
+    Opt { name: "with-devices", kind: .Flag, variable: "" },
+]
+
+/// Where a listener binds. `fallback`: a default port only, any free one when it is taken.
+pub struct Bind { pub ip: str, pub port: u16, pub fallback: bool }
+
+pub struct Tls { pub bind: Bind, pub name: str, pub dir: str, pub key: str, pub cert: str, pub ca: str, pub sans: str }
+
+/// What the command line and the environment asked for.
+pub struct Asked {
+    pub root: str
+    /// The YAML settings file, and the folder of everything else the server keeps.
+    pub config: str
+    pub data: str
+    pub http: Bind
+    pub https: Option<Tls>
+    /// Whether `server.listeningMode` and `server.httpsPort` choose the listener.
+    pub from_config: bool
+    pub host_locked: bool
+    pub unrestricted: bool
+    pub auth: cn.server.auth.Settings
+    pub ui_dir: str
+    pub ui_dev: str
+    pub log_to: str
+    pub log_level: str
+    pub remote_control: bool
+    pub desktop_daemon: bool
+    pub native_parent: bool
+    pub boot_opencode: bool
+}
+
+pub enum Pairing { Pair { address: str }, Invite { name: str, days: u8 }, Invites, Revoke { name: str, with_devices: bool } }
+
+pub enum Command {
+    Serve { asked: Asked }
+    Pair { config: str, what: Pairing }
+    /// The desktop app deleted that configuration folder.
+    RemoveLoginEntry { folder: str }
+    /// An empty `feed` keeps the installed one.
+    Upgrade { feed: str }
+    Print { text: str }
+}
+
+/// A command line the server refuses.
+pub struct Usage { text: str }
+
+fn usage(text: str) -> Usage { Usage { text: text.clone() } }
+
+struct Given { values: Map<str, str>, flags: Vec<str>, vars: Map<str, str> }
+
+fn Given.flagged(g: Given, name: str) -> bool { g.flags.contains(name) || g.values.contains(name) }
+
+fn variable(name: str) -> str {
+    for o in OPTIONS { if o.name == name { return o.variable.clone() } }
+    ""
+}
+
+fn Given.value(g: Given, name: str) -> Option<str> {
+    if g.values.get_cloned(name) is .Some(v) { return .Some(v) }
+    let from = variable(name)
+    if from.is_empty() { return .None }
+    g.vars.get_cloned(from)
+}
+
+/// Whether the option was chosen at all, by a flag or a non-empty variable.
+fn Given.explicit(g: Given, name: str) -> bool {
+    g.values.contains(name) || !(g.vars.get_cloned(variable(name)) ?? "").is_empty()
+}
+
+fn Given.enabled(g: Given, name: str, default: str) -> bool {
+    match (g.value(name) ?? default.clone()).trim().lower() { "1" | "true" | "yes" | "y" | "on" => true, _ => false }
+}
+
+/// A flag, or its variable read strictly.
+fn Given.switch(g: Given, name: str) -> bool fails { Usage } {
+    let from = variable(name)
+    let on = match (g.vars.get_cloned(from) ?? "").trim().lower() {
+        "1" | "true" | "yes" | "on" => true,
+        "0" | "false" | "no" | "off" | "" => false,
+        _ => fail usage("$from must be 1, true, yes, on, 0, false, no, off, or empty (case-insensitive)"),
+    }
+    on || g.flagged(name)
+}
+
+fn Given.port(g: Given, name: str, default: u16) -> u16 fails { Usage } {
+    let text = g.value(name) ?? return default
+    let port = if text.trim().is_empty() { 0.0 } else { std.num.parse_f64(text.trim()) ?? -1.0 }
+    for n in 0u32..65536 { if n.to_f64() == port { return n.to_u16() } }
+    fail usage("Port must be an integer between 0 and 65535 (got '$text')")
+}
+
+/// Whether these arguments name a command of this grammar.
+pub fn serves(args: [str]) -> bool { args.len == 0 || args[0] == "serve" || args[0] == "pair" || args[0].starts_with("-") }
+
+fn known(options: [Opt], name: str) -> Option<Kind> {
+    for o in options { if o.name == name { return .Some(o.kind) } }
+    .None
+}
+
+/// `home` and `cwd` resolve `--config`.
+pub fn parse(args: [str], vars: Map<str, str>, home: str, cwd: str) -> Command fails { Usage } {
+    let pair = args.len > 0 && args[0] == "pair"
+    let given = Given { values: Map.new(), flags: [], vars: vars.clone() }
+    let i: u64 = if pair { 1 } else { 0 }
+    while i < args.len {
+        let arg = args[i].clone()
+        i += 1
+        if arg == "--" { break }
+        if arg == "-v" || arg == "--version" { return .Print { text: cn.server.VERSION } }
+        if arg == "-h" || arg == "--help" { return .Print { text: help() } }
+        if !pair && (!arg.starts_with("-") || arg == "-") { continue }
+        if !pair && arg == "--remove-login-entry" {
+            if i >= args.len { fail usage("option '$arg <value>' argument missing") }
+            return .RemoveLoginEntry { folder: args[i].clone() }
+        }
+        if !arg.starts_with("--") { fail usage("unknown option '$arg'") }
+        let eq = arg.find("=") ?? arg.len()
+        let name = arg[2..std.num.max(eq, 2)].clone()
+        let inline: Option<str> = if eq < arg.len() { .Some(arg[eq + 1..arg.len()].clone()) } else { .None }
+        let kind = (if pair { known(PAIR, name) } else { known(OPTIONS, name) }) ?? fail usage("unknown option '$arg'")
+        match kind {
+            .Flag => {
+                if inline is .Some(_) { fail usage("option '--$name' does not take an argument") }
+                given.flags.push(name)
+            }
+            .Value => {
+                let value = inline ?? {
+                    if i >= args.len || args[i] == "--" || pair && args[i].starts_with("--") { fail usage("option '--$name <value>' argument missing") }
+                    i += 1
+                    args[i - 1].clone()
+                }
+                given.values.insert(name, value)
+            }
+            .Maybe => {
+                if inline is .None && i < args.len && !(args[i].len() > 1 && args[i].starts_with("-")) { inline = .Some(args[i].clone()); i += 1 }
+                given.values.insert(name, inline ?? "")
+            }
+        }
+    }
+    let config = config_file(given.value("config") ?? "", home, cwd)
+    if pair { return .Pair { config, what: pairing(given)? } }
+    if given.values.get_cloned("upgrade") is .Some(feed) {
+        match feed {
+            "" | "stable" | "preview" | "alpha" => (),
+            _ => fail usage("unsupported update channel '$feed' for --upgrade (expected stable, preview, or alpha)"),
+        }
+        return .Upgrade { feed }
+    }
+    if given.switch("launch")? { fail usage("--launch is not supported by the Rust server") }
+    let _ = given.switch("ui-no-update")?
+    .Serve { asked: serve(given, config, cwd)? }
+}
+
+fn serve(given: Given, config: str, cwd: str) -> Asked fails { Usage } {
+    let remote_control = given.switch("remote-control")?
+    let policy = given.vars.get_cloned("CODENOMAD_REMOTE_CONTROL") ?? ""
+    if !policy.is_empty() && policy.trim().lower() != "disabled" { fail usage("CODENOMAD_REMOTE_CONTROL accepts only \"disabled\"") }
+    if remote_control && !policy.is_empty() { fail usage("Remote Control is disabled by the administrator") }
+    let locked = given.vars.get_cloned("CODENOMAD_LOCKED_HOST") ?? ""
+    let host_locked = !locked.is_empty()
+    if host_locked && locked.trim().is_empty() { fail usage("CODENOMAD_LOCKED_HOST must be an address") }
+    // Choosing the HTTP port is a request for HTTP; an explicit `--http=false` still wins.
+    let http = if given.explicit("http") { given.enabled("http", "false") } else { given.explicit("http-port") }
+    let https = given.enabled("https", "true")
+    if !https && !http { fail usage("At least one listener must be enabled (--https or --http)") }
+    let https_port = given.port("https-port", 9898)?
+    let http_port = given.port("http-port", 9899)?
+    let desktop_daemon = given.switch("desktop-daemon")?
+    let native_parent = (given.vars.get_cloned("CODENOMAD_NATIVE_PARENT") ?? "") == "1"
+    let managed = native_parent || desktop_daemon
+    let host = given.value("host")
+    let from_config = managed && https && given.flagged("host-from-config") && !host_locked && host is .None
+    let ip = if host_locked { resolve_host(locked, "CODENOMAD_LOCKED_HOST")? } else { resolve_host(host ?? "", "--host")? }
+    if !is_ip(ip) { fail usage("--host $ip: the Rust server listens on IP addresses only") }
+    // Loopback unless HTTP is the only, non-desktop listener.
+    if http && !https && !managed && ip != "127.0.0.1" { fail usage("--host $ip: the Rust server serves HTTP on 127.0.0.1 only") }
+    let key = given.value("tls-key") ?? ""
+    let cert = given.value("tls-cert") ?? ""
+    if key.is_empty() != cert.is_empty() { fail usage("--tls-key and --tls-cert must be provided together") }
+    let data = std.path.parent(config) ?? cwd.clone()
+    let tls: Option<Tls> = if https {
+        .Some(Tls {
+            bind: Bind { ip: ip.clone(), port: https_port, fallback: !given.explicit("https-port") },
+            name: if ip == "127.0.0.1" || ip == "0.0.0.0" || ip == "::" { "localhost" } else if ip.contains(":") { "[$ip]" } else { ip.clone() },
+            dir: std.path.join(data, "tls"), ca: if key.is_empty() { "" } else { given.value("tls-ca") ?? "" }, key, cert,
+            sans: given.value("tlsSANs") ?? "",
+        })
+    } else { .None }
+    let asked = Asked {
+        root: given.value("workspace-root") ?? cwd.clone(), config: config.clone(), data: data.clone(),
+        http: Bind { ip: "127.0.0.1", port: if http { http_port } else { 0 }, fallback: !(http && given.explicit("http-port")) },
+        https: tls, from_config, host_locked, unrestricted: given.switch("unrestricted-root")?,
+        auth: cn.server.auth.Settings {
+            username: given.value("username") ?? "codenomad", password: given.value("password") ?? "",
+            file: std.path.join(data, "auth.json"), cookie: cn.server.auth.cookie_name(given.value("auth-cookie-name") ?? ""),
+            token: given.switch("generate-token")?, managed_local: managed, skip: given.switch("dangerously-skip-auth")?,
+            idle: seconds(given.vars, "CODENOMAD_SESSION_IDLE_SECONDS", 86_400)?,
+            absolute: seconds(given.vars, "CODENOMAD_SESSION_ABSOLUTE_SECONDS", 604_800)?,
+        },
+        ui_dir: given.value("ui-dir") ?? "", ui_dev: given.value("ui-dev-server") ?? "",
+        log_to: given.value("log-destination") ?? "", log_level: given.value("log-level") ?? "",
+        remote_control, desktop_daemon, native_parent, boot_opencode: given.switch("start-opencode-on-boot")?,
+    }
+    asked.yield_http()
+    asked
+}
+
+/// A preferred HTTP port gives way to the HTTPS port it would shadow.
+pub fn Asked.yield_http(mut a: Asked) {
+    let taken = match a.https {
+        .Some(tls) => tls.bind.port == a.http.port && (tls.bind.ip == a.http.ip || tls.bind.ip == "0.0.0.0" || tls.bind.ip == "::"),
+        .None => false,
+    }
+    if a.http.fallback && taken { a.http.port = 0 }
+}
+
+/// The YAML settings file `--config` names: itself, or `config.yaml` in the folder it gives. `~/` is the home folder.
+pub fn config_file(raw: str, home: str, cwd: str) -> str {
+    let input = if raw.trim().is_empty() { "~/.config/codenomad/config.json" } else { raw.trim() }
+    let path = if input.starts_with("~/") {
+        std.path.join(home, input[2..input.len()].clone())
+    } else if std.path.is_abs(input) { input } else { std.path.join(cwd, input) }
+    let path = std.path.normalize(path)
+    let lower = path.lower()
+    if lower.ends_with(".yaml") || lower.ends_with(".yml") { return path }
+    std.path.join(if lower.ends_with(".json") { std.path.parent(path) ?? path.clone() } else { path }, "config.yaml")
+}
+
+fn is_ip(text: str) -> bool {
+    let got = try std.sys.IpAddr.parse(text)
+    got is .Ok(_)
+}
+
+/// Brackets, case and IPv4-mapped IPv6 normalised, `localhost` and empty as 127.0.0.1.
+fn resolve_host(input: str, source: str) -> str fails { Usage } {
+    let value = input.trim().lower()
+    if value.starts_with("[") && value.ends_with("]") { value = value[1..value.len() - 1].clone() }
+    if value.is_empty() || value == "localhost" { return "127.0.0.1" }
+    if value.contains("%") && is_ip(value[0..value.find("%") ?? 0].clone()) { fail usage("IPv6 zone identifiers are not supported in $source") }
+    let ip = std.sys.IpAddr.parse(value) ?? return value
+    match ip {
+        .V6(six) => if six.hi == 0 && six.lo >> 32 == 0xffff { std.sys.Ipv4Addr.from_bits((six.lo & 0xffff_ffff).to_u32()).text() } else { "$six" },
+        .V4(four) => four.text(),
+    }
+}
+
+fn seconds(vars: Map<str, str>, name: str, default: u64) -> u64 fails { Usage } {
+    let text = vars.get_cloned(name) ?? "$default"
+    let n = std.num.parse_u64(text) ?? 0
+    if n == 0 || n >= 9_007_199_254_740 || text.starts_with("+") { fail usage("$name must be a positive integer number of seconds") }
+    // Past what the clock can count, never.
+    std.num.min(n, 9_000_000_000) * 1_000_000_000
+}
+
+fn pairing(given: Given) -> Pairing fails { Usage } {
+    if given.values.get_cloned("address") is .Some(raw) {
+        if raw.trim().is_empty() { fail usage("--address requires an HTTPS address or host") }
+        for other in ["invite", "invites", "revoke-invite", "name", "days", "with-devices"] {
+            if given.flagged(other) { fail usage("--address cannot be used with invitation options") }
+        }
+        return .Pair { address: raw.trim() }
+    }
+    let revoke = given.values.get_cloned("revoke-invite")
+    if given.flagged("invite") && !given.flagged("invites") && revoke is .None && !given.flagged("with-devices") {
+        let name = label(given.values.get_cloned("name") ?? fail usage("--invite requires --name <label>"))?
+        let days = std.num.parse_u8(given.values.get_cloned("days") ?? "7") ?? 0
+        if days < 1 || days > 30 { fail usage("--days must be an integer between 1 and 30") }
+        return .Invite { name, days }
+    }
+    if given.flagged("invite") || given.flagged("name") || given.flagged("days") {
+        fail usage("Use --invite --name <label> [--days N], --invites, or --revoke-invite <name> [--with-devices]")
+    }
+    if revoke is .Some(name) && !given.flagged("invites") { return .Revoke { name: label(name)?, with_devices: given.flagged("with-devices") } }
+    if revoke is .Some(_) || given.flagged("with-devices") { fail usage("Use --revoke-invite <name> with optional --with-devices") }
+    if given.flagged("invites") { .Invites } else { .Pair { address: "" } }
+}
+
+fn label(raw: str) -> str fails { Usage } {
+    let name = raw.trim()
+    if !valid_label(name) { fail usage("Use an invitation name of 1-80 characters without control characters") }
+    name
+}
+
+/// An invitation name: 1 to 80 UTF-16 units, trimmed, without control characters.
+pub fn valid_label(name: str) -> bool {
+    let units: u64 = 0
+    for c in name.chars() {
+        let u: u32 = c
+        if u < 32 || u >= 127 && u < 160 { return false }
+        units += if u > 0xffff { 2 } else { 1 }
+    }
+    units > 0 && units <= 80 && name == name.trim()
+}
+
+fn help() -> str {
+    let text = """
+        Usage: codenomad [serve] [options]
+               codenomad pair [--address <address>] [--config <path>]
+               codenomad pair --invite --name <label> [--days N] [--config <path>]
+               codenomad pair --invites [--config <path>]
+               codenomad pair --revoke-invite <name> [--with-devices] [--config <path>]
+
+        Options:
+          -v, --version
+          -h, --help
+
+        """
+    for o in OPTIONS {
+        text.push("  --${o.name}")
+        text.push(match o.kind { .Value => " <value>", .Flag => "", .Maybe => " [version]" })
+        if !o.variable.is_empty() { text.push("  (env: ${o.variable})") }
+        text.push("\n")
+    }
+    text
+}

@@ -12,7 +12,7 @@ pub const VERSION: str = "0.0.0-blood"
 
 /// What `main` learned before the first request.
 pub struct Launch {
-    pub port: u16 = 0
+    pub port: u16 = 9898
     /// The folder of `config.yaml` and `state.yaml`.
     pub data: str = ""
     /// The server's environment, for the processes areas start.
@@ -31,6 +31,9 @@ pub struct Launch {
     pub repository: str = ""
     pub curl: str = ""
     pub scratch: str = ""
+    /// This installation's lasting identity, from `config.yaml`.
+    pub server_id: str = ""
+    pub auth: cn.server.auth.Settings = cn.server.auth.Settings {}
 }
 
 /// A connection or listener to reach when a session ends or the server stops.
@@ -69,6 +72,14 @@ fn App.enter(app: App, id: u64, bell: std.sys.Waker, state: std.sync.Shared<std.
 /// Ties a connection to the session the gate admitted, so that `dismiss` finds it.
 fn App.claim(app: App, id: u64, who: str) {
     app.peers.with({ mut peers => for p in mut peers { if p.id == id { p.who = who.clone() } } })
+}
+
+/// Forgets who holds the connection, and takes back a dismissal meant for them.
+fn App.unclaim(app: App, id: u64) {
+    app.peers.with({ mut peers => for p in mut peers { if p.id == id {
+        p.who = ""
+        p.state.with({ s => s.store(if app.stops() { STOPPING } else { OPEN }, .Release) })
+    } } })
 }
 
 fn App.leave(app: App, id: u64) {

@@ -1,25 +1,15 @@
 /// `serve`: start-up and the end of the process.
 namespace cn.server
 
-pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Fs } {
     let args: Vec<str> = []
     let i: u64 = 1
     while std.sys.Env.arg(i) is .Some(a) { args.push(a); i += 1 }
-    let port: u16 = 0
-    let open = false
-    for i in 0..args.len() {
-        if args[i] == "--http-port" && i + 1 < args.len() { port = std.num.parse_u16(args[i + 1]) ?? 0 }
-        if args[i] == "--dangerously-skip-auth" { open = true }
-    }
-    let config = std.sys.Env.var("CLI_CONFIG") ?? ""
-    for i in 0..args.len() {
-        if args[i] == "--config" && i + 1 < args.len() { config = args[i + 1].clone() }
-    }
+    let vars: Map<str, str> = Map.new()
+    for v in std.sys.Env.vars() { vars.insert(v.0.clone(), v.1.clone()) }
     let home = std.sys.Env.var(if std.os.windows() { "USERPROFILE" } else { "HOME" }) ?? ""
-    let environment = cn.server.git_exec.environment_snapshot()
-    if !open {
-        std.sys.Stdio.eprintln("Sign-in is not ported yet: this server only starts with --dangerously-skip-auth")
-        return 2
+    let command = host.parse(args, vars, home, std.sys.Fs.resolve(".") ?? "") catch {
+        host.Usage { text } => { std.sys.Stdio.eprintln("error: $text"); return 1 }
     }
     let hostname = std.sys.Env.hostname() ?? ""
     let releases = Launch {
@@ -28,25 +18,74 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
         curl: cn.updater.curl_program(),
         scratch: cn.updater.temp_root(),
         env: cn.server.git_exec.environment_snapshot(),
+        environment: cn.server.git_exec.environment_snapshot(),
+        home: home.clone(),
     }
-    provide { Machine } { start(port, hostname, config, home, environment, releases) }
+    match command {
+        .Serve { asked } => provide { Machine } { start(asked, hostname, releases) },
+        .Print { text } => { say(text); 0 },
+        _ => { std.sys.Stdio.eprintln("error: this command is not ported yet"); 1 },
+    }
 }
 
-fn start(port: u16, hostname: str, config: str, home: str, move environment: Vec<(str, str)>, releases: Launch) -> u8
-    needs { Machine } {
-    let listener = listen_local(port) catch { e => { std.sys.Stdio.eprintln("$e"); return 1 } }
-    let root = std.sys.Fs.resolve(".") ?? ""
-    let launch = Launch {
-        port: std.sys.Net.local_port(listener) ?? 0, hostname: hostname.clone(), config: config.clone(), home: home.clone(),
-        data: cn.server.settings.Location.resolve(config, home, root).base.clone(), environment: environment.clone(),
-        root: root.clone(), start_id: (std.Uuid.v4() ?? std.Uuid.nil()).text(),
+fn start(asked: host.Asked, hostname: str, releases: Launch) -> u8 needs { Machine } {
+    let listener = open_local(asked.http) catch { e => { std.sys.Stdio.eprintln("error: $e"); return 1 } }
+    let port = std.sys.Net.local_port(listener) ?? 0
+    let app = App.new(Launch {
+        port, data: asked.data.clone(), hostname: hostname.clone(), root: std.sys.Fs.resolve(asked.root) ?? asked.root.clone(),
+        start_id: (std.Uuid.v4() ?? std.Uuid.nil()).text(), auth: asked.auth.clone(),
         releases_api: releases.releases_api.clone(), repository: releases.repository.clone(),
-        curl: releases.curl.clone(), scratch: releases.scratch.clone(), env: releases.env.clone(),
+        curl: releases.curl.clone(), scratch: releases.scratch.clone(),
+        config: asked.config.clone(), home: releases.home.clone(), environment: releases.environment.clone(), env: releases.env.clone(),
+    })
+    if !app.auth.reachable() {
+        std.sys.Stdio.eprintln("error: No server password configured. Create ${asked.auth.file} or start with --password / CODENOMAD_SERVER_PASSWORD.")
+        app.close()
+        std.sys.Net.close_quiet(move listener)
+        return 1
     }
-    std.sys.Stdio.eprintln("Server ready local=http://127.0.0.1:${launch.port}")
-    let app = App.new(launch)
-    run(app, listener)
+    let token = app.auth.bootstrap_token()
+    if !token.is_empty() { say("CODENOMAD_BOOTSTRAP_TOKEN:$token") }
+    say("Local Connection URL : http://127.0.0.1:$port")
+    let parented = asked.native_parent
+    scope {
+        let input = fork { read_commands(app, parented) }
+        run(app, listener)
+        say("CODENOMAD_SHUTDOWN_STATUS:complete")
+        // Its read of stdin cannot be interrupted.
+        std.sys.Process.exit(0)
+        input.join_ok()
+    }
     app.close()
     std.sys.Net.close_quiet(move listener)
     0
 }
+
+fn open_local(at: host.Bind) -> std.os.Fd needs { std.sys.Net } fails { std.sys.IoError } {
+    let got = try listen_local(at.port)
+    match move got {
+        .Ok(fd) => fd,
+        .Err(e) => { if !at.fallback { fail e }; listen_local(0)? }
+    }
+}
+
+/// Whole lines from the parent: `codenomad:shutdown` stops the server, a renewal is answered. A server the desktop
+/// started also stops when that pipe closes, so that it never outlives a parent that died.
+fn read_commands(app: App, parented: bool) needs { Machine } {
+    let held = std.bytes.Bytes.new()
+    while true {
+        let n = std.sys.Stdio.read_in(mut held) ?? 0u64
+        if n == 0 { if parented { app.stop() }; return }
+        while true {
+            let end = std.bytes.find_byte(held.view_of(), 0, held.len(), 10)
+            if end == held.len() { break }
+            let line = held.view_range(0, end).to_vec().into_str_lossy().trim()
+            held.consume(end + 1)
+            if line == "codenomad:shutdown" { app.stop() } else if parented {
+                if auth.control(app, line) is .Some(answer) { say(answer) }
+            }
+        }
+    }
+}
+
+fn say(line: str) needs { std.sys.Stdio } { std.sys.Stdio.write_out("$line\n") ?? () }

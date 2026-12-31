@@ -43,6 +43,7 @@ pub linear struct Ex {
     pub params: Vec<str>
     pub caller: Caller
     pub channel: Option<Channel>
+    peer: u64
     priv allow: Vec<str>
     priv extra: Vec<(str, str)>
     priv answered: bool
@@ -64,7 +65,17 @@ pub linear struct Ex {
     priv socket: bool
     priv partial: Vec<u8>
     priv partial_text: bool
+    /// Adds `Vary`, the credentialed CORS grant for `origin` and the JSON charset to the answer.
+    cors: bool
+    origin: Option<str>
+    store: Store
+    /// The answer to a caller's identity challenge, sent with a 200.
+    proof: str
 }
+
+/// Which answers no cache may keep.
+@derive(Copy, Eq, Show)
+pub enum Store { Free, Refusals, Never }
 
 fn Ex.open(move fd: Option<std.os.Fd>, move rx: std.bytes.Bytes) -> Ex needs { std.sys.Poll, std.sys.Net } fails { std.sys.IoError } {
     errdefer hang_up(move fd)
@@ -72,10 +83,10 @@ fn Ex.open(move fd: Option<std.os.Fd>, move rx: std.bytes.Bytes) -> Ex needs { s
     if fd is .Some(s) { std.sys.Poll.register(mut poller, s.borrow().raw_fd(), WIRE, std.sys.Interest.of(.Readable))? }
     let bell = poller.waker(BELL)?
     Ex {
-        method: .Get, path: "", query: "", headers: [], params: [], caller: .Nobody, channel: .None, allow: [], extra: [],
+        method: .Get, path: "", query: "", headers: [], params: [], caller: .Nobody, channel: .None, peer: 0, allow: [], extra: [],
         answered: false, chunks: false, keep: true, minor: 1, expect: false, left: 0, coded: .None, rx, fd,
         out: std.bytes.Bytes.new(), poller, events: [], bell, state: std.sync.Shared.new_atomic(OPEN), closed: false,
-        socket: false, partial: [], partial_text: false,
+        socket: false, partial: [], partial_text: false, cors: false, origin: .None, store: .Free, proof: "",
     }
 }
 
@@ -184,6 +195,13 @@ fn Ex.drained(mut ex: Ex) -> bool needs { std.sys.Poll } {
 pub fn Ex.header(ex: Ex, name: str) -> Option<str> {
     for h in ex.headers { if h.0 == name { return .Some(h.1.clone()) } }
     .None
+}
+
+/// Every header of that lower-case name.
+pub fn Ex.all(ex: Ex, name: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for h in ex.headers { if h.0 == name { out.push(h.1.clone()) } }
+    out
 }
 
 /// The first query field of that name, decoded.
@@ -319,6 +337,9 @@ pub fn Ex.set(mut ex: Ex, name: str, value: str) {
 /// Adds a header that may repeat, such as `set-cookie`.
 pub fn Ex.add(mut ex: Ex, name: str, value: str) { ex.extra.push((name.clone(), value.clone())) }
 
+/// Ends the connection after this answer.
+pub fn Ex.last(mut ex: Ex) { ex.keep = false }
+
 pub fn Ex.answered(ex: Ex) -> bool { ex.answered }
 
 /// Answers with a whole body. An empty `kind` sends no content type.
@@ -380,10 +401,29 @@ pub fn Ex.event(mut ex: Ex, name: str, data: str) -> bool needs { std.sys.Net, s
     ex.write(text)
 }
 
+fn Ex.grant(mut ex: Ex) {
+    let vary = ""
+    for h in ex.extra { if h.0 == "vary" { vary = h.1.clone() } }
+    let listed = false
+    for part in vary.split(",") { if part.trim() == "*" || part.trim().eq_ignore_ascii_case("origin") { listed = true } }
+    if !listed { ex.set("vary", if vary.is_empty() { "Origin" } else { "$vary, Origin" }) }
+    let origin = ex.origin ?? ""
+    if !origin.is_empty() {
+        ex.set("access-control-allow-origin", origin)
+        ex.set("access-control-allow-credentials", "true")
+    }
+}
+
 fn Ex.head(mut ex: Ex, mut out: std.bytes.Bytes, status: u16, kind: str) -> http.ResponseWriter needs { std.sys.Clock } {
     ex.answered = true
     let r = http.begin_response_minor(mut out, status, http.date_header(std.sys.Clock.wall()), ex.minor)
-    if !kind.is_empty() { let _ = http.push_header(mut out, r, "content-type", kind) }
+    let refused = status < 200 || status > 299
+    if ex.store == .Never || ex.store == .Refusals && refused { ex.set("cache-control", "no-store") }
+    if status == 200 && !ex.proof.is_empty() { let _ = http.push_header(mut out, r, "x-codenomad-server-challenge", ex.proof) }
+    if ex.cors { ex.grant() }
+    if !kind.is_empty() {
+        let _ = http.push_header(mut out, r, "content-type", if ex.cors && kind == "application/json" { "application/json; charset=utf-8" } else { kind })
+    }
     for h in ex.extra { let _ = http.push_header(mut out, r, h.0, h.1) }
     if !ex.keep { let _ = http.push_header(mut out, r, "connection", "close") }
     r
@@ -512,6 +552,10 @@ fn Ex.take(mut ex: Ex, head: http.RequestHead) {
     ex.extra = []
     ex.answered = false
     ex.chunks = false
+    ex.cors = false
+    ex.origin = .None
+    ex.store = .Free
+    ex.proof = ""
 }
 
 /// Ends the exchange; true when the connection can carry another one.

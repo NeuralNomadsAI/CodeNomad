@@ -1,0 +1,109 @@
+namespace cn.server.host
+
+const HOME: str = "/home/u"
+
+fn command(args: [str], vars: [(str, str)]) -> Command fails { Usage } {
+    let map: Map<str, str> = Map.new()
+    for v in vars { map.insert(v.0.clone(), v.1.clone()) }
+    parse(args, map, HOME, "/work")?
+}
+
+fn launch(args: [str], vars: [(str, str)] = []) -> Asked fails { Usage } {
+    match command(args, vars)? { .Serve { asked } => asked, _ => fail usage("another command") }
+}
+
+fn refusal(args: [str]) -> str {
+    let got = try command(args, [])
+    match got { .Err(e) => e.text.clone(), .Ok(_) => "" }
+}
+
+fn https(a: Asked) -> str { match a.https { .Some(t) => "${t.bind.ip} ${t.bind.port} ${t.bind.fallback} ${t.name}", .None => "off" } }
+
+test "the desktop's arguments and the defaults" {
+    let base = std.path.join(HOME, ".config/codenomad")
+    let l = launch(["serve", "--host", "127.0.0.1", "--auth-cookie-name", "codenomad_session_42", "--generate-token", "--unrestricted-root", "--https", "true", "--http", "true"])?
+    assert l.auth.token && !l.auth.skip && l.unrestricted
+    assert l.auth.cookie == "codenomad_session_42" && l.auth.username == "codenomad"
+    assert l.http.port == 9899 && l.http.fallback
+    assert https(l) == "127.0.0.1 9898 true localhost"
+    assert std.path.normalize(l.data) == std.path.normalize(base)
+    assert l.auth.file == std.path.join(l.data, "auth.json")
+    assert l.auth.idle == 86_400_000_000_000
+    let dev = launch(["--https", "false", "--http", "true", "--http-port", "0", "--ui-dev-server", "http://localhost:3000"])?
+    assert https(dev) == "off" && dev.http.port == 0 && !dev.http.fallback && dev.ui_dev == "http://localhost:3000"
+    let table: Vec<(str, str)> = [
+        ("LOCALHOST", "127.0.0.1 9898 true localhost"), ("[::ffff:10.1.2.3]", "10.1.2.3 9898 true 10.1.2.3"),
+        ("::1", "::1 9898 true [::1]"), ("0.0.0.0", "0.0.0.0 9898 true localhost"), ("::", ":: 9898 true localhost"),
+    ]
+    for row in table { std.test.assert_eq(row.0, https(launch(["--host", row.0.clone()])?), row.1) }
+    let daemon = launch(["--desktop-daemon", "--host-from-config", "--start-opencode-on-boot"])?
+    assert daemon.from_config && daemon.boot_opencode && daemon.auth.managed_local
+    assert !launch(["--host-from-config"])?.from_config
+    let locked = launch(["--host", "::"], [("CODENOMAD_LOCKED_HOST", " LOCALHOST ")])?
+    assert locked.host_locked && https(locked).starts_with("127.0.0.1")
+}
+
+test "ports: HTTP follows its port, yields to HTTPS, and `--` ends the options" {
+
+    assert http(launch(["--host", "0.0.0.0", "--http-port=9899"])?) == "9899 false"
+    assert http(launch(["--http-port=4100", "--http=false"])?) == "0 true"
+    assert http(launch([])?) == "0 true"
+    assert http(launch(["--http=true", "--https-port=9899"])?) == "0 true"
+    assert http(launch(["--http=true", "--", "--http-port=1234"])?) == "9899 true"
+    assert launch(["--http-port="])?.http.port == 0
+}
+
+fn http(a: Asked) -> str { "${a.http.port} ${a.http.fallback}" }
+
+fn at(raw: str) -> str { std.path.normalize(config_file(raw, HOME, "/work")) }
+
+test "variables stand in for flags, which win" {
+    let vars: Vec<(str, str)> = [("CLI_HTTP_PORT", "4000"), ("CODENOMAD_SERVER_PASSWORD", "env"), ("CODENOMAD_SKIP_AUTH", "on"), ("CODENOMAD_SESSION_IDLE_SECONDS", "5")]
+    let l = launch(["--password", "flag"], vars)?
+    assert l.http.port == 4000 && l.auth.password == "flag" && l.auth.skip && l.auth.idle == 5_000_000_000
+    for bad in [("CODENOMAD_SKIP_AUTH", "maybe"), ("CODENOMAD_SESSION_IDLE_SECONDS", "0"), ("CODENOMAD_REMOTE_CONTROL", "off"), ("CODENOMAD_LOCKED_HOST", " ")] {
+        let got = try launch([], [bad.clone()])
+        assert got is .Err(_)
+    }
+}
+
+test "the settings file a --config names" {
+
+    assert at("x/custom.yml") == std.path.normalize("/work/x/custom.yml")
+    assert at("/y/config.json") == std.path.normalize("/y/config.yaml")
+    assert at("~/z") == std.path.normalize("/home/u/z/config.yaml")
+    assert at(" ") == std.path.normalize("/home/u/.config/codenomad/config.yaml")
+}
+
+test "refusals say what to change" {
+    let table: Vec<(Vec<str>, str)> = [
+        (["--https", "no", "--http", "off"], "At least one listener must be enabled (--https or --http)"),
+        (["--http-port", "70000"], "Port must be an integer between 0 and 65535 (got '70000')"),
+        (["--http-port", "1.5"], "Port must be an integer between 0 and 65535 (got '1.5')"),
+        (["--host"], "option '--host <value>' argument missing"),
+        (["--bogus"], "unknown option '--bogus'"), (["-x"], "unknown option '-x'"),
+        (["--generate-token=1"], "option '--generate-token' does not take an argument"),
+        (["--tls-key", "k.pem"], "--tls-key and --tls-cert must be provided together"),
+        (["--host", "fe80::1%eth0"], "IPv6 zone identifiers are not supported in --host"),
+        (["--host", "example.test"], "--host example.test: the Rust server listens on IP addresses only"),
+        (["--upgrade", "1.2.3"], "unsupported update channel '1.2.3' for --upgrade (expected stable, preview, or alpha)"),
+        (["--launch"], "--launch is not supported by the Rust server"),
+        (["--host", "0.0.0.0", "--https", "false", "--http", "true"], "--host 0.0.0.0: the Rust server serves HTTP on 127.0.0.1 only"),
+        (["pair", "--address", "--config=test"], "option '--address <value>' argument missing"),
+        (["pair", "--invite", "--name", "--days=1"], "option '--name <value>' argument missing"),
+        (["pair", "--invite", "--name", "Ada", "--days", "31"], "--days must be an integer between 1 and 30"),
+        (["--remove-login-entry"], "option '--remove-login-entry <value>' argument missing"),
+    ]
+    for row in table { std.test.assert_eq(row.1, refusal(row.0), row.1) }
+}
+
+test "the other commands never start a server" {
+    assert command(["pair", "--address", "192.0.2.10"], [])? is .Pair { what: .Pair { address: "192.0.2.10" }, .. }
+    assert command(["pair", "--invite", "--name=--x", "--days=1"], [])? is .Pair { what: .Invite { name: "--x", days: 1 }, .. }
+    assert command(["pair", "--invites"], [])? is .Pair { what: .Invites, .. }
+    assert command(["pair", "--revoke-invite", "Ada", "--with-devices"], [])? is .Pair { what: .Revoke { with_devices: true, .. }, .. }
+    assert command(["--remove-login-entry", "/scopes/work é"], [])? is .RemoveLoginEntry { folder: "/scopes/work é" }
+    assert command(["serve", "-v"], [])? is .Print { .. }
+    assert command(["--upgrade"], [])? is .Upgrade { feed: "" }
+    assert serves([]) && serves(["serve"]) && serves(["--host"]) && !serves(["root"])
+}

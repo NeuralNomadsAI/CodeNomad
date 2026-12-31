@@ -16,7 +16,8 @@ pub fn route(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { cn.server
 - A handler is plain blocking code on its own task. It may wait; it holds only its connection.
 - **Request:** `ex.method`, `ex.path`, `ex.params`, `ex.field("q")` (query), `ex.header("lower-case")`.
 - **Body:** nothing is read before you ask. `ex.body(max)`, `ex.json_body(max)` (413, 415, 400 included; `cn.server.BODY` is axum's 2 MiB default), or `ex.read(mut into)` piece by piece.
-- **Caller:** the gate runs before `dispatch` and fills `ex.caller` (`Local`, `Device`) and `ex.channel` (HTTPS only). Never read a cookie or token. Rust's `principal.live()` is `ex.live()`: check it after a long wait, before publishing.
+- **Caller:** the gate runs before `dispatch` and fills `ex.caller` (`Local`, `Device`) and `ex.channel` (HTTPS only). Never read a cookie or token. What carries its own capability, such as a preview's content, goes in `open` instead, before the gate. Rust's `principal.live()` is `ex.live()`: check it after a long wait, before publishing.
+- `ex.all(name)` lists a repeated header; `ex.last()` closes the connection after the answer.
 - **Answer:** `ex.set` and `ex.add` (repeating) for headers first, then once `ex.json`, `ex.send` or `ex.stream`.
 - **Errors:** `fail fs_util.refusal(404, "Workspace not found")` goes out as `{"error": …}`, plus `code` when set. For another shape, `ex.json(status, …)`.
 - A trap (index, overflow, `requires`) ends the whole server. On request data use `get_view`, `checked_add`, `??`.
@@ -26,6 +27,20 @@ pub fn route(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { cn.server
 - `ex.events()` then `ex.event(name, data)`; `ex.stream(status, type)` then `ex.write(bytes)`; `ex.upgrade()?` then `ex.recv(max, ns)`, `ex.say(text)`, `ex.say_bytes`.
 - Every write answers false once nobody listens: return. `ex.wait(ns)` and `recv` answer `Closed` when the client left, its session ended or the server stops.
 - To push from another task: keep a `Channel` in the area's state and a handle from `ex.bell()`. Publish, then `bell.wake()`; the stream wakes with `Bell` and drains the channel. Release the handle when the stream ends.
+
+### Relaying a WebSocket to another server
+
+`cn.ws` (`blood/ws`) holds the other end: a `Wire` carries bytes, a `Socket` messages, over a plain socket or TLS, and `Handle.cut` ends either from any task. `ex.handle` and `ex.relay` below arrive as soon as `cn.ws` has landed; write against them now.
+
+```blood
+let cut = ex.handle()                 // a cn.ws.Handle: leave a share where a revocation finds it, release both
+let up = cn.ws.Wire.new()?
+up.dial(host, port, roots, until)?    // then push the request's head and read the answer's
+ex.set("sec-websocket-accept", accept)
+ex.relay(move up)                     // answers 101 with the headers set, then carries bytes both ways, those already read included
+```
+
+`relay` returns when a side ends, `cut` is called, the caller's session ends or the server stops. Neither side is read faster than the other takes. An area that reads the messages itself (live voice, the tunnel) keeps `upgrade`, `recv` and `say` towards the caller and a `cn.ws.Socket` towards the other server, one task each, woken through `ex.bell()` and `Socket.handle`.
 
 ## Shared state
 
@@ -55,7 +70,7 @@ provide { cn.server.Machine } {
 }
 ```
 
-`call` runs the whole path (parser, gate, dispatch, answer) without a network. Use `std.test.TempDir` for `data`.
+`call` runs the whole path (parser, gate, dispatch, answer) without a network, signed in; `ask` sends only the headers you give it. Use `std.test.TempDir` for `data`.
 
 ## Limits
 

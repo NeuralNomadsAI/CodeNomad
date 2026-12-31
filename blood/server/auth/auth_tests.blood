@@ -1,0 +1,231 @@
+namespace cn.server.auth
+
+const ID: str = "9d754f99-0b08-44d0-a99c-0d6c95229647"
+const MS: u64 = 1_000_000
+
+fn opened(set: Settings) -> cn.server.App needs { cn.server.Machine } { cn.server.App.new(.{ port: 9899, server_id: "me", auth: set.clone() }) }
+
+/// `METHOD path` with a cookie value and a JSON body.
+fn send(app: cn.server.App, line: str, cookie: str, body: str) -> cn.server.Answer needs { cn.server.Machine } {
+    let at = line.find(" ") ?? 0
+    let headers: Vec<(str, str)> = [("content-type", "application/json")]
+    if !cookie.is_empty() { headers.push(("cookie", cookie.clone())) }
+    cn.server.ask(app, line[0..at].clone(), line[at + 1..line.len()].clone(), headers, body)
+}
+
+/// `name=value` of the cookie an answer sets.
+fn given(a: cn.server.Answer) -> str {
+    let line = a.header("set-cookie")
+    line[0..line.find(";") ?? 0].clone()
+}
+
+fn renewed(app: cn.server.App) -> str needs { cn.server.Machine } {
+    let line = control(app, "$RENEW$ID") ?? return "none"
+    line[RENEWED.len() + 37..line.len()].clone()
+}
+
+test "scrypt matches Node, and a record's parameters are bounded" {
+    // Node's `hashPasswordSync("correct horse", Buffer.alloc(16, 7))`.
+    let record = Record {
+        algorithm: "scrypt", saltBase64: "BwcHBwcHBwcHBwcHBwcHBw==",
+        hashBase64: "5TRHB2ApnfGdNDl3bNPaEguAozb+v0jyBBXcGVyselY7jfrf29WRCzvD5ZjsxkhZIzn8Zw7uCBKGN3SSwYSMxQ==",
+        keyLength: 64, params: Params { N: 16384, r: 8, p: 1, maxmem: 33554432 },
+    }
+    assert record.verify("correct horse")
+    assert !record.verify("correct horse ")
+    for bad in [Params { N: 16384, r: 8, p: 1, maxmem: 1024 }, Params { N: 1000, r: 8, p: 1, maxmem: 33554432 }, Params { N: 1048576, r: 8, p: 1, maxmem: 4294967296 }] {
+        let other = record.clone()
+        other.params = bad.clone()
+        assert !other.verify("correct horse")
+    }
+    // RFC 7914, section 12: more than one lane.
+    let long = scrypt("password", "NaCl", 1024, 8, 16, 64) ?? []
+    assert std.enc.hex_str(long).starts_with("fdbabe1c9d3472007856e7190d01e9fe7c6ad7cbc8237830e77376634b373162")
+}
+
+test "cookies: unrelated ones never break a request, ours must be sound and single" {
+    let ours = "codenomad_session"
+    let (key, device) = cookies(["cf_clearance=100%; bad_pct=foo%ZZbar; bad_utf8=%FF%FE; trailing=abc%; $DEVICE_COOKIE=dev%2Btoken; $ours=sess%2F1"], ours)?
+    assert key == .Some("sess/1")
+    assert device == .Some("dev+token")
+    let none = cookies(["third_party=50%off; other=%C0%AF; duplicate=1; duplicate=2; bare_flag"], ours)?
+    assert none.0 is .None
+    assert none.1 is .None
+    let bad: Vec<Vec<str>> = [
+        ["$ours=abc%2"], ["$ours=abc%ZZ"], ["$ours=%FF%FE"], ["$DEVICE_COOKIE=dev%1"], ["$DEVICE_COOKIE=dev%GG"], ["$DEVICE_COOKIE=%80"],
+        ["good=1; $ours=ok; $ours=dup"], ["$DEVICE_COOKIE=one; $DEVICE_COOKIE=two"], ["$DEVICE_COOKIE=one", "$DEVICE_COOKIE=two"],
+        ["other=é; $ours=ok"],
+    ]
+    for lines in bad {
+        let got = try cookies(lines, ours)
+        assert got is .Err(_)
+    }
+    assert cookie_name(" a b;c ") == "a_b_c"
+    assert cookie_name(" ") == DEFAULT_COOKIE
+}
+
+test "signing in, the status, and signing out" {
+    provide { cn.server.Machine } {
+        let app = opened(Settings { password: "local-secret-password" })
+        defer app.close()
+        assert send(app, "GET /api/meta", "", "").status == 401
+        assert send(app, "GET /api/auth/status", "", "").body == "{\"authenticated\":false}"
+        for body in ["", "[]", "{\"username\":\"codenomad\"}", "{\"username\":\"\",\"password\":\"x\"}"] {
+            assert send(app, "POST /api/auth/login", "", body).status == 400
+        }
+        assert send(app, "POST /api/auth/login", "", "{\"username\":\"codenomad\",\"password\":\"wrong\"}").status == 401
+        assert send(app, "POST /api/auth/login", "", "{\"username\":\"other\",\"password\":\"local-secret-password\"}").status == 401
+        let login = send(app, "POST /api/auth/login", "", "{\"username\":\"codenomad\",\"password\":\"local-secret-password\"}")
+        assert login.status == 200
+        assert login.header("set-cookie").ends_with("; HttpOnly; Path=/; SameSite=Lax; Max-Age=604800")
+        let cookie = given(login)
+        assert send(app, "GET /api/meta", cookie, "").status == 200
+        assert send(app, "GET /login", cookie, "").header("location") == "/"
+        assert send(app, "GET /api/auth/status", cookie, "").body == "{\"authenticated\":true,\"username\":\"codenomad\",\"passwordUserProvided\":true}"
+        assert send(app, "POST /api/auth/password", cookie, "{\"password\":\"long enough\"}").status == 409
+        let out = send(app, "POST /api/auth/logout", cookie, "")
+        assert out.status == 200
+        assert out.header("set-cookie").starts_with("codenomad_session=;")
+        assert out.header("set-cookie").contains("Max-Age=0")
+        assert send(app, "GET /api/meta", cookie, "").status == 401
+        assert send(app, "POST /api/auth/logout", "", "").status == 200
+        assert send(app, "GET /api/auth/logout", "", "").status == 404
+    }
+}
+
+test "the loopback gate refuses other hosts, origins and forged authority" {
+    provide { cn.server.Machine } {
+        let app = opened(Settings { password: "local-secret-password" })
+        defer app.close()
+        let key = open_session(app, "codenomad", .None)
+        let cookie = ("cookie", "codenomad_session=$key")
+        let table: Vec<(Vec<(str, str)>, u16)> = [
+            ([], 200), ([("host", "localhost:9899")], 200), ([("host", "127.0.0.1")], 403), ([("host", "evil.test:9899")], 403),
+            ([("origin", "http://127.0.0.1:9899")], 200), ([("origin", "http://localhost:9899")], 403), ([("origin", "null")], 403),
+            ([("referer", "http://127.0.0.1:9899/a?b")], 200), ([("referer", "http://evil.test/")], 403), ([("referer", "nonsense")], 403),
+            ([("sec-fetch-site", "cross-site")], 403), ([("sec-fetch-site", " Same-Site ")], 403), ([("sec-fetch-site", "none")], 200),
+            ([("x-forwarded-for", "1.2.3.4")], 403), ([("forwarded", "for=1.2.3.4")], 403), ([("x-codenomad-backend-authority", "x")], 403),
+            ([("x-codenomad-expected-server-id", "me")], 200), ([("x-codenomad-expected-server-id", "you")], 404),
+            ([("x-codenomad-server-request", "1")], 401), ([("x-codenomad-server-pairing", "1")], 403),
+        ]
+        for row in table {
+            let headers: Vec<(str, str)> = [cookie.clone()]
+            for h in row.0 { headers.push(h.clone()) }
+            let got = cn.server.ask(app, "GET", "/api/meta", headers, "")
+            std.test.assert_eq("${row.0}", got.status, row.1)
+        }
+        assert send(app, "GET /api/meta?a=1&__codenomad%5Fauthority=x", "codenomad_session=$key", "").status == 403
+        assert send(app, "GET /api/meta", "$DEVICE_COOKIE=x", "").header("x-codenomad-before-dispatch") == "1"
+        let pair = send(app, "POST /api/remote-control/server-pair", "", "")
+        assert pair.status == 404
+        assert pair.header("cache-control") == "no-store"
+        assert send(app, "POST /api/remote-control/pair", "", "").status == 404
+        assert send(app, "GET /api/direct/x", "", "").header("cache-control") == "no-store"
+    }
+}
+
+test "pages without a session lead to the sign-in page, API calls to 401" {
+    provide { cn.server.Machine } {
+        let app = opened(Settings { username: "a\"<b", password: "local-secret-password" })
+        defer app.close()
+        for path in ["/", "/index.html", "/a%2Ehtml"] {
+            let got = send(app, "GET $path", "", "")
+            assert got.status == 302
+            assert got.header("location") == "/login"
+        }
+        assert cn.server.ask(app, "GET", "/anything", [("accept", "Text/HTML")], "").status == 302
+        assert cn.server.ask(app, "GET", "/api/meta", [("accept", "text/html")], "").status == 401
+        assert cn.server.ask(app, "GET", "/workspaces/w", [("accept", "text/html")], "").status == 302
+        let shown = send(app, "GET /login", "", "")
+        assert shown.header("cache-control") == "no-store"
+        assert shown.body.contains("value=\"a&quot;&lt;b\"")
+        assert send(app, "GET /auth/token", "", "").status == 404
+    }
+}
+
+test "cross-origin answers: grant, charset, preflight and the identity proof" {
+    provide { cn.server.Machine } {
+        let app = opened(Settings { skip: true })
+        defer app.close()
+        let own = ("origin", "http://127.0.0.1:9899")
+        let meta = cn.server.ask(app, "GET", "/api/meta", [own.clone()], "")
+        assert meta.header("access-control-allow-origin") == "http://127.0.0.1:9899"
+        assert meta.header("access-control-allow-credentials") == "true"
+        assert meta.header("vary") == "Origin"
+        assert meta.header("content-type") == "application/json; charset=utf-8"
+        let asked = cn.server.ask(app, "OPTIONS", "/api/meta", [own.clone(), ("access-control-request-method", "PUT"), ("access-control-request-headers", "x-a")], "")
+        assert asked.status == 204
+        assert asked.header("access-control-allow-headers") == "x-a"
+        assert asked.header("vary") == "Origin, Access-Control-Request-Headers"
+        assert cn.server.ask(app, "OPTIONS", "/api/meta", [own.clone()], "").status == 400
+        let challenge = "0123456789012345678901234567890123456789012"
+        let status = cn.server.ask(app, "GET", "/api/auth/status", [("x-codenomad-server-challenge", challenge.clone())], "")
+        assert status.header("x-codenomad-server-challenge") == std.enc.base64_str(std.crypto.sha256("${challenge}me"), .UrlNoPad)
+        assert status.body == "{\"authenticated\":true,\"username\":\"codenomad\",\"passwordUserProvided\":false}"
+    }
+}
+
+test "the desktop renews its expired session, until sign-out or a password ends that right" {
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        let dir = std.test.TempDir.new()?
+        defer dir.close_quiet()
+        let file = std.path.join(dir.path(), "data/auth.json")
+        let app = opened(Settings { username: "local", file: file.clone(), token: true, managed_local: true, idle: 400 * MS })
+        defer app.close()
+        let token = app.auth.bootstrap_token()
+        assert send(app, "POST /api/auth/token", "", "{\"token\":\"nope\"}").status == 401
+        let old = given(send(app, "POST /api/auth/token", "", "{\"token\":\"$token\"}"))
+        assert old.len() > 40
+        assert renewed(app) == "-"
+        std.sys.Clock.sleep(std.time.millis(450))
+        assert send(app, "GET /api/meta", old, "").status == 401
+        assert send(app, "POST /api/auth/token", "", "{\"token\":\"$token\"}").status == 401
+        let next = renewed(app)
+        assert next.len() == 43
+        // The same hand-off survives a lost answer, until it is used.
+        assert renewed(app) == next
+        let cookie = "codenomad_session=$next"
+        assert send(app, "GET /api/meta", cookie, "").status == 200
+        assert renewed(app) == "-"
+        // Signing out with the predecessor's cookie ends its successor too.
+        assert send(app, "POST /api/auth/logout", old, "").status == 200
+        assert send(app, "GET /api/meta", cookie, "").status == 401
+        assert renewed(app) == "-"
+        assert send(app, "POST /api/auth/password", cookie, "{\"password\":\"after-logout\"}").status == 401
+        assert !std.sys.Fs.exists(file)?
+
+        let key = open_session(app, "local", .None)
+        let version = app.auth.state.with({ s => s.version })
+        assert send(app, "POST /api/auth/password", "codenomad_session=$key", "{\"password\":\"short\"}").status == 400
+        let set = send(app, "POST /api/auth/password", "codenomad_session=$key", "{\"password\":\"first-password\"}")
+        assert set.body == "{\"ok\":true,\"username\":\"local\",\"passwordUserProvided\":true}"
+        assert send(app, "GET /api/meta", "codenomad_session=$key", "").status == 401
+        // A sign-in checked against the former password opens nothing.
+        assert open_session(app, "local", .Some(version)) == ""
+        let kept = load(file)
+        assert (match kept { .Some(f) => f.password.verify("first-password"), .None => false })
+        let again = opened(Settings { file: file.clone() })
+        defer again.close()
+        assert send(again, "POST /api/auth/login", "", "{\"username\":\"local\",\"password\":\"first-password\"}").status == 200
+    }
+}
+
+test "control lines must be exact, and the attach secret needs its runtime file" {
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        let app = opened(Settings { password: "local-secret-password" })
+        defer app.close()
+        for bad in ["", " short", " ------------------------------------", " 9d754f990b0844d0a99c0d6c95229647aaaa", " 9D754F99-0B08-44D0-A99C-0D6C95229647", " $ID extra"] {
+            assert control(app, "codenomad:renew-session$bad") is .None
+        }
+        assert send(app, "POST /api/auth/token", "", "{\"token\":\"x\"}").status == 404
+        let dir = std.test.TempDir.new()?
+        defer dir.close_quiet()
+        let file = std.path.join(dir.path(), "runtime.json")
+        let secret = install_attach_token(app, file)
+        assert send(app, "POST /api/auth/token", "", "{\"token\":\"$secret\"}").status == 401
+        std.sys.Fs.write_atomic(file, "{}")?
+        assert send(app, "POST /api/auth/token", "", "{\"token\":\"$secret\"}").status == 200
+        clear_attach_token(app)
+        assert send(app, "POST /api/auth/token", "", "{\"token\":\"$secret\"}").status == 404
+    }
+}

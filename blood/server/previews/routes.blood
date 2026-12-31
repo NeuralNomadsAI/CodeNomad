@@ -40,10 +40,11 @@ priv fn Previews.lookup(p: Previews, token: str) -> Option<str> {
     })
 }
 
-/// Comes first in `dispatch`: a preview origin takes every path of its host.
-pub fn route(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+/// A preview's content, which its token alone opens: answered before the gate, on its own origin or under `/previews`.
+pub fn content(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    if ex.channel.is_some() { return false }
     let headers = cn.server.sidecars.client_headers(ex)
-    let admission = admit_local(ex.path, headers, app.launch.port, { _ => false }, { t => app.previews.lookup(t).is_some() })
+    let admission = admit_local(ex.path, headers, app.launch.port, { p => cn.server.auth.no_store_always(p) }, { t => app.previews.lookup(t).is_some() })
     match admission {
         .Pass => (),
         .NotFound => fail cn.server.fs_util.refusal(404, "Preview not found"),
@@ -62,6 +63,10 @@ pub fn route(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { cn.server
             return true
         },
     }
+    false
+}
+
+pub fn route(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
     if ex.on(.Post, "/api/previews") {
         create(app, mut ex)?
         return true

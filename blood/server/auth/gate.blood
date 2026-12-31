@@ -1,0 +1,192 @@
+/// Who may ask what: every request passes here before an area sees it.
+namespace cn.server.auth
+
+/// Proxy and routing headers no client may supply: refused locally, stripped from paired devices.
+pub const AUTHORITY_HEADERS: [str; 7] = [
+    "forwarded", "x-forwarded-for", "x-forwarded-host", "x-forwarded-proto", "x-real-ip", "x-codenomad-remote-control",
+    "x-codenomad-backend-authority",
+]
+const PROOF: str = "x-codenomad-backend-authority"
+const HOLDS: str = "/api/native-browser/holds/"
+
+fn has(ex: cn.server.Ex, name: str) -> bool { ex.header(name) is .Some(_) }
+
+/// The session and device cookies. Those of other sites on this host are ignored, malformed or not.
+pub fn cookies(headers: [str], session: str) -> (Option<str>, Option<str>) fails { cn.server.fs_util.Refusal } {
+    let key: Option<str> = .None
+    let device: Option<str> = .None
+    for line in headers {
+        for b in std.bytes.of_str(line) { if b > 126 || b < 32 && b != 9 { fail invalid_cookie() } }
+        for field in line.split(";") {
+            let at = field.find("=") ?? continue
+            let name = field[0..at].trim()
+            if name != DEVICE_COOKIE && name != session { continue }
+            let raw = field[at + 1..field.len()].trim()
+            if !sound_escapes(raw) { fail invalid_cookie() }
+            let value = unescaped(raw) ?? fail invalid_cookie()
+            if name == DEVICE_COOKIE {
+                if device is .Some(_) { fail invalid_cookie() }
+                device = .Some(value)
+            } else {
+                if key is .Some(_) { fail invalid_cookie() }
+                key = .Some(value)
+            }
+        }
+    }
+    (key, device)
+}
+
+fn invalid_cookie() -> cn.server.fs_util.Refusal { cn.server.fs_util.refusal(400, "Invalid cookie") }
+
+fn forbidden(text: str) -> cn.server.fs_util.Refusal { cn.server.fs_util.refusal(403, text) }
+
+/// The caller named the server it expects, or none.
+fn expected(app: cn.server.App, ex: cn.server.Ex) -> bool {
+    let named = ex.all("x-codenomad-expected-server-id")
+    named.is_empty() || named.len() == 1 && !app.launch.server_id.is_empty() && named[0] == app.launch.server_id
+}
+
+/// Proves this server's identity to a caller that sent a challenge.
+fn prove(app: cn.server.App, mut ex: cn.server.Ex) {
+    let challenge = ex.header("x-codenomad-server-challenge") ?? return
+    if !sound_proof(challenge) || app.launch.server_id.is_empty() { return }
+    ex.proof = std.enc.base64_str(std.crypto.sha256(std.bytes.of_str("$challenge${app.launch.server_id}")), .UrlNoPad)
+}
+
+pub fn sound_proof(text: str) -> bool {
+    if text.len() != 43 { return false }
+    for b in std.bytes.of_str(text) { if !word(b) { return false } }
+    true
+}
+
+fn server_id(id: str) -> bool {
+    if id.is_empty() || id.len() > 64 { return false }
+    for b in std.bytes.of_str(id) { if !word(b) { return false } }
+    true
+}
+
+/// The proof an EventSource, a WebSocket or a video element carries in its address, as none of them can set a header.
+pub fn event_proof(ex: cn.server.Ex) -> Option<str> {
+    let root = "/api/backends/"
+    if !(ex.method is .Get) || !ex.path.starts_with(root) { return .None }
+    let parts = ex.path[root.len()..ex.path.len()].clone().split("/")
+    if !server_id(parts[0]) { return .None }
+    let rest = if parts.len() > 1 { ex.path[root.len() + parts[0].len() + 1..ex.path.len()].clone() } else { "" }
+    let media = parts.len() == 6 && parts[1] == "api" && parts[2] == "workspaces" && server_id(parts[3]) && parts[4] == "files" && parts[5] == "media"
+    if !media && rest != "api/events" && rest != "api/speech/conversation/live" && rest != "api/filesystem/files/media" { return .None }
+    let name = "__codenomad_authority="
+    let found: Option<str> = .None
+    for field in ex.query.split("&") {
+        if !field.starts_with(name) { continue }
+        if found is .Some(_) { return .None }
+        found = .Some(field[name.len()..field.len()].clone())
+    }
+    let proof = found ?? return .None
+    if sound_proof(proof) { .Some(proof) } else { .None }
+}
+
+/// Lets the request through to the areas, or answers it: false when it is answered.
+pub fn admit(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    ex.store = if no_store_always(ex.path) { .Never } else if no_store_account(ex.path) { .Refusals } else { .Free }
+    if !expected(app, ex) { fail cn.server.fs_util.refusal(404, "Not found") }
+    local(app, mut ex)?
+}
+
+/// The loopback listener: this computer's own interface.
+fn local(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    let (key, device) = cookies(ex.all("cookie"), app.auth.settings.cookie)?
+    let relayed = has(ex, "x-codenomad-server-request")
+    if ex.path.starts_with(HOLDS) && (device is .Some(_) || relayed || has(ex, "via")) { fail forbidden("Local views only") }
+    let hosts = ex.all("host")
+    if hosts.len() != 1 || hosts[0] != "127.0.0.1:${app.launch.port}" && hosts[0] != "localhost:${app.launch.port}" {
+        fail forbidden("Loopback prototype only")
+    }
+    same_origin(ex, "http://${hosts[0]}")?
+    // SameSite=Lax still sends the cookie on another site's top-level navigation (no Origin, no Referer with
+    // rel=noreferrer): Fetch Metadata names it. Same-origin pages, direct navigations and non-browser callers (`none`
+    // or no header) are unaffected.
+    if key is .Some(_) {
+        for site in ex.all("sec-fetch-site") {
+            if site.eq_ignore_ascii_case("cross-site") || site.eq_ignore_ascii_case("same-site") { fail forbidden("Cross-origin request rejected") }
+        }
+    }
+    let backend = ex.path.starts_with("/api/backends/")
+    for name in AUTHORITY_HEADERS { if has(ex, name) && !(backend && name == PROOF) { fail forbidden("Unsupported authority") } }
+    if event_proof(ex) is .None && ex.field("__codenomad_authority") is .Some(_) { fail forbidden("Unsupported authority") }
+    if ex.path == "/api/auth/status" && ex.method is .Get { prove(app, mut ex) }
+    if device is .Some(_) || relayed {
+        ex.set("x-codenomad-before-dispatch", "1")
+        fail cn.server.fs_util.refusal(401, "This device is not paired")
+    }
+    if ex.path == "/api/remote-control/server-pair" {
+        ex.store = .Never
+        ex.last()
+        fail cn.server.fs_util.refusal(404, "Server pairing request rejected")
+    }
+    if ex.path == "/api/remote-control/pair" || ex.path == "/remote-pair" { fail cn.server.fs_util.refusal(404, "Not found") }
+    if has(ex, "x-codenomad-server-pairing") { fail forbidden("Server pairing request rejected") }
+    ex.cors = true
+    ex.origin = ex.header("origin")
+    if ex.method is .Options && ex.origin is .Some(_) { preflight(mut ex); return false }
+    // Public sign-in routes and pages, then the session; pages without one go to `/login`, other paths outside the
+    // API reach the interface's files only.
+    let public = match ex.path {
+        "/api/auth/login" | "/api/auth/logout" | "/api/auth/status" | "/api/auth/token" | "/login" => true,
+        "/auth/token" => app.auth.settings.token,
+        _ => false,
+    }
+    let session = key ?? ""
+    // Tied before the check, so that a session ending in between still cuts this request. The sign-in routes end
+    // sessions themselves and must still answer.
+    if !ex.path.starts_with("/api/auth/") { app.claim(ex.peer, session) }
+    if admits(app, session) {
+        ex.caller = .Local { session }
+        return true
+    }
+    app.unclaim(ex.peer)
+    if public { return true }
+    let api = false
+    for root in ["/api/", "/workspaces/", "/sidecars/", "/previews/"] { if ex.path.starts_with(root) { api = true } }
+    let page = !api && html_path(unescaped(ex.path) ?? "")
+    if ex.path == "/" || page || wants_html(ex) && (!api || ex.method is .Get && !ex.path.starts_with("/api/")) {
+        ex.set("location", "/login")
+        ex.send(302, "", "")
+        return false
+    }
+    if api {
+        ex.set("x-codenomad-before-dispatch", "1")
+        fail cn.server.fs_util.refusal(401, "Unauthorized")
+    }
+    true
+}
+
+fn same_origin(ex: cn.server.Ex, own: str) fails { cn.server.fs_util.Refusal } {
+    let origins = ex.all("origin")
+    let referers = ex.all("referer")
+    let source = if !origins.is_empty() { origins[0].clone() } else if !referers.is_empty() { origin_of(referers[0]) } else { own.clone() }
+    if origins.len() > 1 || referers.len() > 1 || source != own { fail forbidden("Cross-origin request rejected") }
+}
+
+fn origin_of(address: str) -> str {
+    let url = std.url.parse(address) ?? return ""
+    url.origin()
+}
+
+fn wants_html(ex: cn.server.Ex) -> bool {
+    for line in ex.all("accept") {
+        let kinds = line.lower()
+        if kinds.contains("text/html") || kinds.contains("application/xhtml") { return true }
+    }
+    false
+}
+
+fn preflight(mut ex: cn.server.Ex) needs { cn.server.Machine } {
+    if (ex.header("access-control-request-method") ?? "").is_empty() {
+        ex.send(400, "text/plain; charset=utf-8", "Invalid Preflight Request")
+        return
+    }
+    ex.set("access-control-allow-methods", "GET,HEAD,PUT,PATCH,POST,DELETE")
+    ex.set("vary", "Origin, Access-Control-Request-Headers")
+    if ex.header("access-control-request-headers") is .Some(asked) { ex.set("access-control-allow-headers", asked) }
+    ex.send(204, "", "")
+}

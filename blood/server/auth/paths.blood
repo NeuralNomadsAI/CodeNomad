@@ -1,0 +1,134 @@
+/// Which paths a paired device reaches, and which answers no cache may keep.
+namespace cn.server.auth
+
+pub const APPROVAL_ROOT: str = "/api/remote-control/device-requests"
+pub const APPROVAL_DECISION: str = "/api/remote-control/device-requests/decision"
+
+fn within(path: str, root: str) -> bool { path == root || path.starts_with(root) && path.byte(root.len()) == 47 }
+
+fn reads(method: http.Method) -> bool { method is .Get | .Head }
+
+/// A paired computer reaches what a paired browser does. What belongs to a browser (its login, logout and push
+/// subscription) stays with browsers.
+pub fn paired_server_path(path: str, method: http.Method) -> bool {
+    if within(path, "/api/auth") {
+        return path == "/api/auth/status" && reads(method) || path == "/api/auth/password" && method is .Post
+    }
+    (path.starts_with("/api/") || path.starts_with("/workspaces/")) && !within(path, "/api/push") && !host_only_path(path, method)
+}
+
+/// What a paired session never reaches by itself: the local login and bootstrap, pairing exchange, another server's
+/// relay and relayed pages.
+pub fn host_only_path(path: str, method: http.Method) -> bool {
+    // Paired browsers clear their device cookie; any paired device sets the host's password.
+    if (path == "/api/auth/logout" || path == "/api/auth/password") && method is .Post { return false }
+    // Paired browsers manage their own Web Push subscription and resolve opaque route tokens.
+    if reads(method) && path == "/api/push/status" { return false }
+    if method is .Put | .Delete && path == "/api/push/subscription" { return false }
+    let route = "/api/push/routes/"
+    if reads(method) && path.starts_with(route) && push_route_token(path[route.len()..path.len()].clone()) { return false }
+    // A code, a proof or the CLI's secret claims a pairing; `paired_approval_route` is the gate's exception for
+    // approving one.
+    match path {
+        "/login" | "/api/remote-control/pair" | "/api/remote-control/server-pair" | "/api/remote-control/local-pair" => return true,
+        _ => (),
+    }
+    if path.starts_with(APPROVAL_ROOT) || path.starts_with("/api/auth/") && path != "/api/auth/status" { return true }
+    for root in ["/auth", "/api/backends", "/api/remote-proxy", "/api/remote-servers", "/sidecars", "/previews", "/api/push"] {
+        if within(path, root) { return true }
+    }
+    false
+}
+
+pub fn paired_approval_route(path: str, method: http.Method) -> bool {
+    path == APPROVAL_ROOT && reads(method) || path == APPROVAL_DECISION && method is .Post
+}
+
+pub fn push_route_token(token: str) -> bool {
+    if token.len() < 16 || token.len() > 128 { return false }
+    for b in std.bytes.of_str(token) { if !word(b) { return false } }
+    true
+}
+
+/// A letter, a digit, `-` or `_`.
+fn word(b: u8) -> bool { b >= 48 && b <= 57 || b >= 65 && b <= 90 || b >= 97 && b <= 122 || b == 45 || b == 95 }
+
+fn hex(b: u8) -> bool { b >= 48 && b <= 57 || b >= 65 && b <= 70 || b >= 97 && b <= 102 }
+
+/// Whether every `%` starts a two-digit escape.
+fn sound_escapes(text: str) -> bool {
+    let i: u64 = 0
+    while i < text.len() {
+        if text.byte(i) == 37 && (i + 2 >= text.len() || !hex(text.byte(i + 1)) || !hex(text.byte(i + 2))) { return false }
+        i += 1
+    }
+    true
+}
+
+fn unescaped(text: str) -> Option<str> {
+    let out = ""
+    std.enc.push_percent_decode(mut out, text) catch { _ => return .None }
+    .Some(out)
+}
+
+/// Whether a device's request path is safe to route: refused when a segment decodes to something the router and the
+/// rules above would read differently.
+pub fn sound_route(path: str) -> bool {
+    if !path.starts_with("/") || path.starts_with("//") || !sound_escapes(path) { return false }
+    for bad in ["\\", ";", "#"] { if path.contains(bad) { return false } }
+    let parts = path[1..path.len()].clone().split("/")
+    let media_route = path.starts_with("/api/workspaces/") && parts.len() > 3 && parts[3] == "session-media"
+    for i in 0..parts.len() {
+        let text = unescaped(parts[i]) ?? return false
+        // The instance storage route accepts encoded physical paths as its final key, and rechecks them against an
+        // open workspace.
+        let storage = i == 3 && path.starts_with("/api/storage/instances/")
+        let media = media_route && (i == 4 || i == 5)
+        // The capability tail belongs to the upstream path, not to this server's routes.
+        let preview = i >= 2 && path.starts_with("/previews/")
+        if text == "." || text == ".." || text.contains("\0") { return false }
+        if !media && !preview && (text.contains(";") || text.contains("#") || text.contains("?")) { return false }
+        if !storage && !media && (text.contains("/") || text.contains("\\") || !preview && text.contains("%")) { return false }
+    }
+    true
+}
+
+/// Paths whose answer no cache may keep, refusals and encoded spellings included.
+pub fn no_store_always(path: str) -> bool {
+    let end = path.find(";") ?? path.len()
+    let parts = path[0..end].clone().split("/")
+    let names: Vec<str> = []
+    for i in 1..std.num.min(parts.len(), 5) { names.push(unescaped(parts[i]) ?? "") }
+    if names.len() < 2 || names[0] != "api" { return false }
+    match names[1] {
+        "direct" | "push" | "telegram" | "discord" | "slack" => true,
+        "workspaces" => names.len() > 3 && !parts[3].is_empty() && names[3] == "integrations",
+        _ => false,
+    }
+}
+
+/// Provider account paths, whose refusals no cache may keep.
+pub fn no_store_account(path: str) -> bool {
+    let plain = ""
+    std.enc.push_percent_decode_lossy(mut plain, path)
+    for p in [path.clone(), plain] {
+        if p.starts_with("/api/workspaces/") && p.contains("/provider-accounts/") { return true }
+        if p.starts_with("/workspaces/") && (p.contains("/instance/api/credential") || p.contains("/instance/api/integration/") && p.contains("/connect/")) { return true }
+    }
+    false
+}
+
+/// Whether a path names a page, which the sign-in page replaces without a session.
+pub fn html_path(path: str) -> bool {
+    let p = path.clone()
+    while p.ends_with("/") || p.ends_with(".") || p.ends_with(" ") { p = p[0..p.len() - 1].clone() }
+    while true {
+        let at = p.rfind(".") ?? return false
+        match p[at + 1..p.len()].lower() {
+            "html" | "htm" => return true,
+            "br" | "gz" | "deflate" => p = p[0..at].clone(),
+            _ => return false,
+        }
+    }
+    false
+}

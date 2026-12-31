@@ -1,0 +1,48 @@
+namespace cn.server.auth
+
+test "a paired computer reaches the host's administration" {
+    let open: Vec<(http.Method, str)> = [
+        (.Get, "/api/meta"), (.Get, "/api/auth/status"), (.Put, "/api/workspaces/ws-1/session-favorites/ses_1"),
+        (.Delete, "/api/a-feature-added-tomorrow"), (.Post, "/workspaces/ws-1/instance/api/session"),
+        (.Post, "/api/host/shutdown"), (.Post, "/api/server/restart"), (.Get, "/api/remote-control/status"),
+        (.Get, "/api/native-developer/channel"), (.Get, "/api/memory/settings"), (.Post, "/api/memory"),
+        (.Post, "/api/auth/password"), (.Get, "/api/remote-control/devices"), (.Post, "/api/remote-control/pairings"),
+        (.Put, "/api/remote-control/previews"), (.Post, "/api/remote-control/start"), (.Post, "/api/remote-control/stop"),
+        (.Delete, "/api/remote-control"), (.Get, "/api/server/update"), (.Post, "/api/server/update"),
+        (.Get, "/api/desktop/update"), (.Post, "/api/desktop/update"),
+    ]
+    for row in open { assert paired_server_path(row.1, row.0) }
+    let shut: Vec<(http.Method, str)> = [
+        (.Post, "/api/auth/status"), (.Post, "/api/auth/logout"), (.Post, "/api/auth/token"), (.Get, "/api/push/status"),
+        (.Put, "/api/push/subscription"), (.Get, "/api/backends/a/api/meta"), (.Get, "/api/remote-servers/ssh-hosts"),
+        (.Post, "/api/remote-control/pair"), (.Post, "/api/remote-control/server-pair"),
+        (.Post, "/api/remote-control/local-pair"), (.Post, "/api/remote-control/device-requests"),
+        (.Post, "/api/remote-control/device-requests/claim"), (.Get, "/sidecars/docs/"), (.Get, "/previews/token/"),
+        (.Get, "/login"), (.Get, "/"),
+    ]
+    for row in shut { assert !paired_server_path(row.1, row.0) }
+}
+
+test "a device's path is refused when a segment hides another" {
+    for path in ["/api/meta", "/api/storage/instances/D%3A%5Cwork%2Fa", "/api/workspaces/w/session-media/a%2Fb/c%23d", "/previews/t/a%3Fb%25"] {
+        assert sound_route(path)
+    }
+    for path in [
+        "api", "//host/x", "/a;b", "/a\\b", "/a%2", "/a%zz", "/api/%2e%2e/x", "/api/./x", "/api/a%2Fb", "/api/a%5Cb",
+        "/api/a%00", "/api/a%3Bb", "/api/a%25b", "/api/%FF", "/previews/t/a%2Fb",
+    ] { assert !sound_route(path) }
+}
+
+test "account, channel and page paths are recognised in every spelling" {
+    for path in ["/api/direct", "/api/direct/x", "/%61pi/push/status", "/api/slack;x", "/api/workspaces/w/integrations", "/api/workspaces/w/%69ntegrations/x"] {
+        assert no_store_always(path)
+    }
+    for path in ["/api/directory", "/api/workspaces//integrations", "/api/workspaces/w/files", "/x/direct", "/"] {
+        assert !no_store_always(path)
+    }
+    assert no_store_account("/api/workspaces/w/provider-accounts/a")
+    assert no_store_account("/workspaces/w/instance/api/%63redential")
+    assert !no_store_account("/api/workspaces/w/files")
+    for path in ["/index.html", "/a.HTM", "/index.html.br", "/index.html./ "] { assert html_path(path) }
+    for path in ["/app.js", "/app.js.gz", "/", "/html"] { assert !html_path(path) }
+}

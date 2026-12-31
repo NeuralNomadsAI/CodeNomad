@@ -6,7 +6,8 @@ const DRAIN_NS: u64 = 5_000_000_000
 const CONNECTIONS: u64 = 200
 
 pub fn listen_local(port: u16) -> std.os.Fd needs { std.sys.Net } fails { std.sys.IoError } {
-    let fd = std.sys.Net.listen(std.sys.SocketAddr.localhost(port), std.sys.ListenOptions {})?
+    // On Windows that option would let two servers share the port.
+    let fd = std.sys.Net.listen(std.sys.SocketAddr.localhost(port), std.sys.ListenOptions { reuse_addr: !std.os.windows() })?
     errdefer std.sys.Net.close_quiet(move fd)
     std.sys.Net.set_nonblocking(fd, true)?
     fd
@@ -68,16 +69,19 @@ fn serve(app: App, inbox: std.sync.Channel<std.os.Fd>) needs { Machine } {
     let ex = Ex.open(.Some(move fd), std.bytes.Bytes.new()) ?? return
     let id = std.sync.next_unique_id()
     app.enter(id, ex.bell, ex.state)
+    ex.peer = id
     while ex.next() {
-        answer(app, id, mut ex)
+        answer(app, mut ex)
         if !ex.finish() { break }
     }
     app.leave(id)
     let _ = ex.close()
 }
 
-fn answer(app: App, _id: u64, mut ex: Ex) needs { Machine } {
+fn answer(app: App, mut ex: Ex) needs { Machine } {
+    defer app.claim(ex.peer, "")
     try {
+        if open(app, mut ex)? || !auth.admit(app, mut ex)? { return }
         if !dispatch(app, mut ex)? {
             if ex.allow.is_empty() { ex.send(404, "", "") } else {
                 ex.set("allow", std.text.join(ex.allow, ","))
@@ -97,16 +101,29 @@ pub fn Answer.header(a: Answer, name: str) -> str {
     ""
 }
 
-/// Runs one request through the whole server without a network.
+/// Runs one request of the signed-in interface through the whole server, without a network.
 pub fn call(app: App, method: str, target: str, headers: [(str, str)], body: str) -> Answer needs { Machine } {
+    let key = auth.open_session(app, "test", .None)
+    let all: Vec<(str, str)> = [("cookie", "${app.auth.settings.cookie}=$key")]
+    for h in headers { all.push((h.0.clone(), h.1.clone())) }
+    let answer = ask(app, method, target, all, body)
+    auth.revoke(app, key)
+    answer
+}
+
+/// The same without a session: only the given headers.
+pub fn ask(app: App, method: str, target: str, headers: [(str, str)], body: str) -> Answer needs { Machine } {
     let rx = std.bytes.Bytes.new()
-    rx.push_str("$method $target HTTP/1.1\r\nhost: 127.0.0.1\r\ncontent-length: ${body.len()}\r\n")
+    rx.push_str("$method $target HTTP/1.1\r\ncontent-length: ${body.len()}\r\n")
+    let hosted = false
+    for h in headers { if h.0 == "host" { hosted = true } }
+    if !hosted { rx.push_str("host: 127.0.0.1:${app.launch.port}\r\n") }
     for h in headers { rx.push_str("${h.0}: ${h.1}\r\n") }
     rx.push_str("\r\n$body")
     let none = Answer { status: 0, headers: [], body: "" }
     let ex = Ex.open(.None, move rx) ?? return none
     if ex.next() {
-        answer(app, 0, mut ex)
+        answer(app, mut ex)
         let _ = ex.finish()
     }
     let out = ex.close().into_str_lossy()
