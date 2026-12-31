@@ -1,0 +1,21 @@
+namespace cn.client.history
+
+pub const MAX_ROWS: u64 = 2048
+pub const MAX_BYTES: u64 = 8 * 1024 * 1024
+pub const MESSAGE_BYTES: u64 = 16 * 1024 * 1024
+pub const WINDOW_BYTES: u64 = 24 * 1024 * 1024
+pub const MAX_TOOL_TEXT_BYTES: u64 = 32 * 1024 * 1024
+
+pub struct AnchorMissing {}
+pub struct HistoryUnavailable {}
+pub struct ResidentLimit {}
+pub struct ReasoningLimit {}
+
+pub fn valid_id(id: str) -> bool {
+    if id.is_empty() || id.len() > 256 { return false }
+    for i in 0..id.len() {
+        let c = id.byte(i)
+        if !std.text.is_ascii_alnum(c) && c != '_' && c != '-' { return false }
+    }
+    true
+}

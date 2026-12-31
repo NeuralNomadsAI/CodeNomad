@@ -1,0 +1,179 @@
+/// What resident parts weigh, for the history budgets.
+namespace cn.client.content
+
+pub fn json_bytes(v: std.json.Value) -> u64 {
+    let size = resident_json(v)
+    size.0.saturating_add(size.1)
+}
+
+/// Node bytes and string bytes of a value.
+pub fn resident_json(v: std.json.Value) -> (u64, u64) {
+    let nodes = std.mem.size_of<std.json.Value>()
+    let text: u64 = 0
+    match v {
+        .List { items } => for i in 0..items.len() {
+            let child = resident_json(items[i])
+            nodes += child.0
+            text += child.1
+        }
+        .Object { keys, values } => for i in 0..keys.len() {
+            let child = resident_json(values[i])
+            nodes += keys[i].len() + std.mem.size_of<str>() * 2 + child.0
+            text += child.1
+        }
+        .Str { value } => text = value.len()
+        .Null | .Bool { .. } | .Number { .. } => {}
+    }
+    (nodes, text)
+}
+
+pub struct BoundedJson {
+    pub input: std.json.Value
+    pub metadata: std.json.Value
+    pub input_nodes: u64
+    pub input_text: u64
+    pub md_nodes: u64
+    pub md_text: u64
+}
+
+/// A tool's `input` and `metadata`, each replaced by `null` when it does not fit.
+pub fn bounded_tool_json(state: std.json.Value, room: u64, text_room: u64) -> BoundedJson {
+    let node = std.mem.size_of<std.json.Value>()
+    let out = BoundedJson { input: .Null, metadata: .Null, input_nodes: node, input_text: 0, md_nodes: node, md_text: 0 }
+    let left = room
+    if state.get_view("input") is .Some(raw) {
+        let size = resident_json(raw)
+        let extra = size.0.saturating_add(size.1).saturating_sub(node)
+        if extra <= left {
+            left -= extra
+            out.input = raw.to_owned()
+            out.input_nodes = size.0
+            out.input_text = size.1
+        }
+    }
+    if state.get_view("metadata") is .Some(raw) {
+        let size = resident_json(raw)
+        if size.0.saturating_sub(node) <= left && size.1 <= text_room {
+            out.metadata = raw.to_owned()
+            out.md_nodes = size.0
+            out.md_text = size.1
+        }
+    }
+    out
+}
+
+pub struct PartBytes {
+    pub bytes: u64 = 0
+    pub reasoning: u64 = 0
+    pub attachment: u64 = 0
+    pub media: u64 = 0
+    pub tool_text: u64 = 0
+}
+
+fn skill_bytes(s: Skill) -> u64 { s.id.len() + s.skill_id.len() + s.name.len() }
+
+fn file_bytes(f: File) -> u64 {
+    let n = f.id.len() + f.mime.len()
+    if f.name is .Some(name) { n += name.len() }
+    if f.picture is .Some(picture) { n += picture.retained_bytes() }
+    if f.reference is .Some(r) { n += r.message.len() + r.sha256.len() }
+    n
+}
+
+fn report_bytes(r: SubagentReport) -> u64 { r.body.len() + r.child.len() + r.state.len() }
+
+pub fn part_bytes(parts: [Part]) -> PartBytes {
+    let totals = PartBytes { bytes: std.mem.size_of<Part>() * parts.len() }
+    for part in parts {
+        match part {
+            .Text(t) => totals.bytes += t.text.len()
+            .Reasoning(t) => {
+                totals.bytes += t.text.len()
+                totals.reasoning += t.text.len()
+            }
+            .SubagentReport(r) => totals.tool_text += report_bytes(r)
+            .System(s) => totals.bytes += s.description.len()
+            .Shell(s) => {
+                totals.bytes += s.resident_bytes()
+                totals.tool_text += s.output_bytes()
+            }
+            .Tool(t) => {
+                totals.bytes += t.bytes
+                totals.tool_text += t.output_bytes
+                totals.media += t.media_bytes()
+            }
+            .Skill(s) => {
+                totals.bytes += skill_bytes(s)
+                totals.attachment += skill_bytes(s)
+            }
+            .File(f) => {
+                totals.bytes += file_bytes(f)
+                totals.attachment += file_bytes(f)
+            }
+            .PriorUsage(p) => totals.bytes += p.gap_bytes()
+            .TooLarge => {}
+        }
+    }
+    totals
+}
+
+/// Bytes of the parts as shown: without tool output, media and subagent reports.
+pub fn bytes(parts: [Part]) -> u64 {
+    let total = std.mem.size_of<Part>() * parts.len()
+    for part in parts {
+        total += match part {
+            .Text(t) => t.text.len(),
+            .Reasoning(t) => t.text.len(),
+            .SubagentReport(_) => 0,
+            .System(s) => s.description.len(),
+            .Shell(s) => s.resident_bytes(),
+            .Tool(t) => t.bytes,
+            .Skill(s) => skill_bytes(s),
+            .File(f) => file_bytes(f),
+            .PriorUsage(p) => p.gap_bytes(),
+            .TooLarge => 0,
+        }
+    }
+    total
+}
+
+pub fn reasoning_bytes(parts: [Part]) -> u64 {
+    let total: u64 = 0
+    for part in parts {
+        if part is .Reasoning(r) { total += r.text.len() }
+    }
+    total
+}
+
+pub fn tool_text_bytes(parts: [Part]) -> u64 {
+    let total: u64 = 0
+    for part in parts {
+        total += match part {
+            .Tool(t) => t.output_bytes,
+            .Shell(s) => s.output_bytes(),
+            .SubagentReport(r) => report_bytes(r),
+            _ => 0,
+        }
+    }
+    total
+}
+
+pub fn media_bytes(parts: [Part]) -> u64 {
+    let total: u64 = 0
+    for part in parts {
+        if part is .Tool(t) { total += t.media_bytes() }
+    }
+    total
+}
+
+pub fn attachment_bytes(parts: [Part]) -> u64 {
+    let total: u64 = 0
+    for part in parts {
+        total += match part {
+            .File(f) => file_bytes(f),
+            .Skill(s) => skill_bytes(s),
+            _ => 0,
+        }
+    }
+    total
+}

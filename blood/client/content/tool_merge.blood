@@ -1,0 +1,101 @@
+/// What the live stream knows about a tool that a fetched page does not yet.
+namespace cn.client.content
+
+pub fn merge_tool(live: Tool, mut fetched: Tool, mut images: u64) {
+    let replace = false
+    match (live.status, fetched.status) {
+        ("streaming", "streaming") | ("streaming", "pending") => {
+            if live.input.as_str() is .Some(input) {
+                let extends = match fetched.input {
+                    .Null => true,
+                    .Str { value } => input.starts_with(value) && (input != value || live.input_gapped || fetched.status == "pending"),
+                    _ => false,
+                }
+                if extends {
+                    fetched.input = live.input.clone()
+                    fetched.input_gapped = live.input_gapped
+                    fetched.status = live.status.clone()
+                    measure(mut fetched)
+                }
+            }
+        }
+        ("running", "streaming") | ("running", "pending") => replace = true
+        ("completed", "streaming") | ("completed", "pending") | ("completed", "running") => replace = true
+        ("error", "streaming") | ("error", "pending") | ("error", "running") => replace = true
+        ("running", "running") => {
+            if no_progress(fetched.metadata) && !no_progress(live.metadata) {
+                // Native history can retain the initial {} after SSE-only progress.
+                fetched.metadata = live.metadata.clone()
+                fetched.input_gapped = live.input_gapped
+                fetched.trimmed_patches = live.trimmed_patches.clone()
+                measure(mut fetched)
+            } else if live.name == "execute" && fetched.name == "execute" {
+                merge_execute(live, mut fetched)
+            }
+        }
+        _ => {}
+    }
+    if replace {
+        let index = fetched.part_index
+        let ordinal = fetched.tool_ordinal
+        let started = fetched.started
+        let created = fetched.message_created
+        fetched = live.clone()
+        fetched.part_index = index
+        if fetched.tool_ordinal.is_none() { fetched.tool_ordinal = ordinal }
+        if fetched.started.is_none() { fetched.started = started }
+        if fetched.message_created.is_none() { fetched.message_created = created }
+        fit_images(mut fetched, mut images)
+    } else if fetched.is_active() {
+        if live.is_active() && fetched.started.is_none() && live.started.is_some() { fetched.started = live.started }
+        if fetched.ended.is_none() && live.ended.is_some() { fetched.ended = live.ended }
+    }
+}
+
+fn running(call: std.json.Value) -> bool { cn.client.value.equals(call, "status", "running") }
+
+fn merge_execute(live: Tool, mut fetched: Tool) {
+    let saved = array_len(live.metadata, "toolCalls") ?? 0
+    let published = array_len(fetched.metadata, "toolCalls") ?? 0
+    if saved < published { return }
+    let live_calls_ahead = saved > published
+    let http_calls_ahead = false
+    for i in 0..published {
+        let sse = element(live.metadata, "toolCalls", i)
+        let http = element(fetched.metadata, "toolCalls", i)
+        if !same_member(sse, http, "tool") { return }
+        if running(http) && !running(sse) { live_calls_ahead = true }
+        if running(sse) && !running(http) { http_calls_ahead = true }
+    }
+    let calls: Option<std.json.Value> = .None
+    if saved > 0 {
+        let out: buf<std.json.Value> = std.buf.new<std.json.Value>()
+        for i in 0..saved {
+            let sse = element(live.metadata, "toolCalls", i)
+            if i >= published {
+                out.push(sse)
+                continue
+            }
+            let http = element(fetched.metadata, "toolCalls", i)
+            if running(http) && !running(sse) {
+                if sse.get_view("input").is_none() && http.get_view("input").is_some() {
+                    cn.client.value.set(mut sse, "input", cn.client.value.copy_of(http, "input"))
+                }
+                out.push(sse)
+            } else {
+                out.push(http)
+            }
+        }
+        calls = .Some(.List { items: out })
+    }
+    let files = merge_execute_files(fetched.metadata, live, live_calls_ahead, http_calls_ahead)
+    if calls.is_none() && files.is_none() { return }
+    if !fetched.metadata.is_object() { return }
+    if calls is .Some(value) { cn.client.value.set(mut fetched.metadata, "toolCalls", value.clone()) }
+    if files is .Some(value) {
+        cn.client.value.set(mut fetched.metadata, "files", value.clone())
+        fetched.input_gapped = live.input_gapped
+        fetched.trimmed_patches = live.trimmed_patches.clone()
+    }
+    measure(mut fetched)
+}

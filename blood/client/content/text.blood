@@ -1,0 +1,180 @@
+/// Streamed prose: fragments are identified by their ordinal; the body derives from them.
+namespace cn.client.content
+
+pub const LIVE_TEXT_BUDGET: u64 = 256 * 1024
+
+pub enum TextEvent {
+    Start { ordinal: Option<u64> },
+    Delta { ordinal: Option<u64>, text: str },
+    End { ordinal: Option<u64>, text: str },
+}
+
+pub fn TextEvent.ordinal(e: TextEvent) -> Option<u64> {
+    match e {
+        .Start { ordinal } => ordinal,
+        .Delta { ordinal, .. } => ordinal,
+        .End { ordinal, .. } => ordinal,
+    }
+}
+
+pub fn TextEvent.is_end(e: TextEvent) -> bool { e is .End { .. } }
+
+@derive(Copy, Eq, Show)
+pub enum TextFit { Applied, Drop, Repair, Settlement }
+
+pub fn text_body(parts: [Part]) -> str {
+    let out = ""
+    let first = true
+    for part in parts {
+        if part is .Text(t) {
+            if !first { out.push("\n") }
+            out.push(t.text)
+            first = false
+        }
+    }
+    out
+}
+
+/// An empty fragment, not yet numbered.
+pub fn Text.new(part_index: Option<u64>, text: str, provenance: TextProvenance) -> Text {
+    Text { part_index, text: text.clone(), provenance }
+}
+
+fn mark_missing_start(mut parts: Vec<Part>) {
+    let i = parts.len()
+    while i > 0 {
+        i -= 1
+        if parts[i] is .Text(_) {
+            let text = take_text(mut parts, i)
+            text.missing_next = true
+            parts[i] = .Text(text)
+            return
+        }
+    }
+}
+
+/// Move the text fragment at `i` out; the caller puts it back.
+fn take_text(mut parts: Vec<Part>, i: u64) -> Text {
+    match move std.mem.replace(mut parts[i], Part.TooLarge) {
+        .Text(t) => t,
+        _ => Text.new(.None, "", .Partial),
+    }
+}
+
+/// Insert a fragment after the displayed ones, before the usage metadata.
+pub fn append_fragment(mut row: cn.client.Message, move part: Part) {
+    let at = row.display_count()
+    std.Vec.insert(mut row.parts, at, part) catch { _ => {} }
+}
+
+/// Apply the native fragment identity, then derive the display body from those same parts.
+pub fn apply_text(mut row: cn.client.Message, event: TextEvent) -> TextFit fails { cn.client.Invalid } {
+    if row.role != "assistant" { return .Repair }
+    let ordinal = event.ordinal()
+    if row.completed && (!event.is_end() || ordinal.is_none()) { return .Drop }
+    if ordinal is .Some(o) && o >= 1000 { fail cn.client.Invalid { why: "text ordinal bound reached" } }
+    let started = event is .Start { .. }
+    let count: u64 = 0
+    let total_text_bytes: u64 = 0
+    let target_index: Option<u64> = .None
+    let last_text_index: Option<u64> = .None
+    for i in 0..row.parts.len() {
+        if row.parts[i] is .Text(t) {
+            if ordinal is .Some(o) && o == count { target_index = .Some(i) }
+            last_text_index = .Some(i)
+            total_text_bytes = total_text_bytes.saturating_add(t.text.len())
+            count += 1
+        }
+    }
+    if ordinal is .Some(o) {
+        let expected = if started { o } else { o + 1 }
+        if count > expected { return .Drop }
+        if count < expected { return .Repair }
+    }
+    let expected_body_len = total_text_bytes.saturating_add(count.saturating_sub(1))
+    if started {
+        if row.display_count() >= 1000 {
+            mark_missing_start(mut row.parts)
+            return .Repair
+        }
+        let extra: u64 = if count > 0 { 1 } else { 0 }
+        let exhausted = row.body.len().saturating_add(extra) > LIVE_TEXT_BUDGET
+        append_fragment(mut row, Part.Text(Text.new(.None, "", if exhausted { .Partial } else { .Live })))
+        if count > 0 {
+            if row.body.len() == expected_body_len {
+                row.body.push("\n")
+            } else {
+                row.body = text_body(row.parts)
+            }
+        } else if row.body != "" {
+            row.body = text_body(row.parts)
+        }
+        return if exhausted { .Settlement } else { .Applied }
+    }
+    let found = if ordinal.is_some() { target_index } else { last_text_index }
+    let .Some(index) = found else { return .Repair }
+    let is_last_text = last_text_index == .Some(index)
+    let old_part_len: u64 = 0
+    if row.parts[index] is .Text(t) {
+        if ordinal.is_none() && t.missing_next { return if event.is_end() { .Repair } else { .Drop } }
+        old_part_len = t.text.len()
+    }
+    let other_bytes = total_text_bytes.saturating_sub(old_part_len)
+    let fragment_budget = LIVE_TEXT_BUDGET.saturating_sub(other_bytes.saturating_add(count.saturating_sub(1)))
+    let prior = take_text(mut row.parts, index)
+    let fit: TextFit = .Applied
+    match event {
+        .Delta { text, .. } => {
+            if prior.bounded || prior.provenance == .Closed {
+                row.parts[index] = .Text(prior)
+                return .Drop
+            }
+            if ordinal.is_some() && prior.provenance == .Partial { fit = .Settlement }
+            let room = fragment_budget.saturating_sub(old_part_len)
+            let added = text.len()
+            if text.len() > room {
+                added = text.floor_char_boundary(room)
+                fit = .Settlement
+                prior.provenance = .Partial
+                prior.bounded = true
+            } else if text.is_empty() && prior.provenance == .Partial {
+                prior.bounded = false
+            } else {
+                prior.provenance = .Live
+                prior.bounded = false
+            }
+            prior.text.push(text[0..added])
+            row.parts[index] = .Text(prior)
+            if is_last_text && row.body.len() == expected_body_len {
+                row.body.push(text[0..added])
+            } else {
+                row.body = text_body(row.parts)
+            }
+        }
+        .End { text, .. } => {
+            if text.len() > fragment_budget {
+                let cut = text.floor_char_boundary(fragment_budget)
+                if prior.provenance == .Closed && prior.text == text {
+                    prior.bounded = false
+                } else if prior.text.len() > cut && text.starts_with(prior.text) {
+                    fit = .Settlement
+                    prior.provenance = .Partial
+                    prior.bounded = true
+                } else {
+                    fit = .Settlement
+                    prior.text = text[0..cut].clone()
+                    prior.provenance = .Partial
+                    prior.bounded = true
+                }
+            } else {
+                if prior.text != text { prior.text = text.clone() }
+                prior.provenance = .Closed
+                prior.bounded = false
+            }
+            row.parts[index] = .Text(prior)
+            row.body = text_body(row.parts)
+        }
+        .Start { .. } => row.parts[index] = .Text(prior)
+    }
+    fit
+}

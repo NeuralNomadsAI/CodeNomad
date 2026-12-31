@@ -1,0 +1,388 @@
+/// Native message JSON to ordered parts. Without a budget an oversized message is refused;
+/// with one, the parts are clipped to it.
+namespace cn.client.content
+
+pub fn decode(v: std.json.Value) -> Vec<Part> fails { cn.client.history.ResidentLimit, cn.client.Invalid } {
+    if cn.client.value.flag(v, "tooLarge") {
+        let parts: Vec<Part> = [Part.TooLarge]
+        if projection_metadata(v) is .Some(p) { parts.push(Part.PriorUsage(p)) }
+        return parts
+    }
+    decode_parts(v, .None)?
+}
+
+pub fn decode_bounded(v: std.json.Value, budget: u64) -> Vec<Part> fails { cn.client.history.ResidentLimit, cn.client.Invalid } {
+    decode_parts(v, .Some(budget))?
+}
+
+/// The usage gap a notice row carries for the next joined page.
+pub fn notice_gap(v: std.json.Value) -> Option<Part> {
+    let .Some(gap) = prior_gap(v) else { return .None }
+    .Some(Part.PriorUsage(ProjectionMetadata { prior_gap: .Some(gap) }))
+}
+
+fn prior_gap(v: std.json.Value) -> Option<PriorGap> {
+    let .Some(id) = cn.client.value.str_of(v, "priorGapAfter") else { return .None }
+    if !cn.client.history.valid_id(id) { return .None }
+    let .Some(record) = v.get_view("priorGapUsage") else { return .None }
+    let .Some(usage) = Usage.decode(record) else { return .None }
+    .Some(PriorGap { after: id.to_owned(), usage })
+}
+
+fn prior_usage(v: std.json.Value) -> Option<Usage> {
+    let .Some(record) = v.get_view("priorTurnUsage") else { return .None }
+    Usage.decode(record)
+}
+
+fn projection_metadata(v: std.json.Value) -> Option<ProjectionMetadata> {
+    if !cn.client.value.equals(v, "type", "assistant") { return .None }
+    let prior = prior_usage(v)
+    let prior_turn_complete = prior.is_some() && cn.client.value.flag(v, "priorTurnComplete")
+    let gap = prior_gap(v)
+    let completed = cn.client.value.present(v, "time.completed")
+    let separated_answer = completed && cn.client.value.flag(v, "separatedAnswer")
+    let continuation_part_index = if completed { cn.client.value.uint(v, "continuationPartIndex") } else { Option<u64>.None }
+    let hidden = if completed { cn.client.value.uint(v, "hiddenTechnicalAfter") } else { Option<u64>.None }
+    // Assistant files bound usage without allocating attachment slots or splitting visual runs.
+    let named_file_bounds: Option<(u64, u64)> = .None
+    let slots: u64 = 0
+    if v.get_view("content") is .Some(.List { items }) {
+        for i in 0..items.len() {
+            let part: view std.json.Value = items[i]
+            match cn.client.value.str_of(part, "type") ?? "" {
+                "tool" | "reasoning" => slots += 1
+                "text" => if cn.client.value.str_of(part, "text").is_some() { slots += 1 }
+                "file" => if (cn.client.value.str_of(part, "name") ?? "") != "" {
+                    let first = match named_file_bounds {
+                        .Some(bounds) => bounds.0,
+                        .None => slots,
+                    }
+                    named_file_bounds = .Some((first, slots))
+                }
+                _ => {}
+            }
+        }
+    }
+    let hidden_technical_after: Option<u64> = .None
+    if hidden is .Some(n) && n <= slots { hidden_technical_after = .Some(n) }
+    if prior.is_none() && gap.is_none() && hidden_technical_after.is_none() && named_file_bounds.is_none() && continuation_part_index.is_none() && !separated_answer {
+        return .None
+    }
+    .Some(ProjectionMetadata {
+        has_prior: prior.is_some(),
+        prior: prior ?? Usage {},
+        prior_turn_complete,
+        prior_gap: gap,
+        hidden_technical_after,
+        named_file_bounds,
+        separated_answer,
+        continuation_part_index,
+    })
+}
+
+fn charge(mut resident: u64, added: u64) fails { cn.client.history.ResidentLimit } {
+    resident = resident.saturating_add(added)
+    if resident > cn.client.history.MAX_BYTES { fail cn.client.history.ResidentLimit {} }
+}
+
+fn status_of(v: std.json.Value, fallback: str) -> str {
+    match cn.client.value.str_of(v, "status") {
+        .Some(s) => if s.len() <= 64 { s.to_owned() } else { "unknown" },
+        .None => fallback.clone(),
+    }
+}
+
+fn positive(v: std.json.Value, path: str) -> Option<u64> {
+    match cn.client.value.uint(v, path) {
+        .Some(at) if at > 0 => .Some(at),
+        _ => .None,
+    }
+}
+
+fn decode_parts(v: std.json.Value, budget: Option<u64>) -> Vec<Part> fails { cn.client.history.ResidentLimit, cn.client.Invalid } {
+    let kind = cn.client.value.str_of(v, "type") ?? ""
+    if kind == "user" { return decode_user(v)? }
+    if kind == "synthetic" {
+        if decode_subagent_report(v) is .Some(report) { return [Part.SubagentReport(report)] }
+    }
+    if kind == "shell" { return [Part.Shell(decode_shell(v, budget)?)] }
+    let bounded = budget.is_some()
+    let limit = budget ?? cn.client.history.MAX_BYTES
+    let slot = std.mem.size_of<Part>()
+    let result: Vec<Part> = []
+    let resident: u64 = 0
+    if kind == "system" {
+        let desc = (cn.client.value.str_of(v, "description") ?? "").trim()
+        if desc != "" {
+            if !bounded {
+                charge(mut resident, slot + desc.len())?
+                result.push(Part.System(SystemContext { description: desc.clone() }))
+            } else if slot <= limit {
+                let kept = cn.client.clip(desc, limit - slot)
+                resident += slot + kept.len()
+                result.push(Part.System(SystemContext { description: kept.to_owned() }))
+            }
+        }
+    }
+    let .Some(content) = v.get_view("content") else { return result }
+    let .List { items: parts } = content else { return result }
+    let usage = projection_metadata(v)
+    let limit = limit
+    if bounded {
+        // The metadata is reserved first: it is small and carries the turn's totals.
+        let fits = match usage {
+            .Some(p) => limit >= p.resident_bytes(),
+            .None => false,
+        }
+        if !fits { usage = .None }
+        if usage is .Some(p) { limit -= p.resident_bytes() }
+    } else {
+        if parts.len() > cn.client.history.MAX_BYTES / slot { fail cn.client.history.ResidentLimit {} }
+        charge(mut resident, parts.len() * slot)?
+    }
+    let tool_text: u64 = 0
+    let ids = Set.new<str>()
+    let reasoning_ordinal: u64 = 0
+    let media_bytes = ROW_IMAGE_BYTES
+    let closed_row = cn.client.value.present(v, "time.completed")
+    let message = cn.client.value.text(v, "id")
+    for index in 0..parts.len() {
+        let part: view std.json.Value = parts[index]
+        let native_index = cn.client.value.uint(part, "partIndex") ?? index
+        match cn.client.value.str_of(part, "type") ?? "" {
+            "text" => {
+                let .Some(full) = cn.client.value.str_of(part, "text") else { continue }
+                let text = if !bounded {
+                    charge(mut resident, full.len())?
+                    full.to_owned()
+                } else {
+                    if resident + slot > limit { continue }
+                    let kept = cn.client.clip(full, limit - resident - slot)
+                    resident += slot + kept.len()
+                    kept.to_owned()
+                }
+                let provenance = if closed_row || cn.client.value.present(part, "native") || cn.client.value.present(part, "state") {
+                    TextProvenance.Closed
+                } else if full.is_empty() {
+                    TextProvenance.Live
+                } else {
+                    TextProvenance.Partial
+                }
+                result.push(Part.Text(Text {
+                    part_index: .Some(native_index),
+                    text_run_ordinal: cn.client.value.uint(part, "textRunOrdinal"),
+                    text,
+                    provenance,
+                }))
+            }
+            "reasoning" => {
+                if !bounded || resident + slot <= limit {
+                    if bounded { resident += slot }
+                    result.push(Part.Reasoning(decode_reasoning(part, reasoning_ordinal, native_index, closed_row)))
+                }
+                reasoning_ordinal += 1
+            }
+            "tool" => {
+                let id = cn.client.value.str_of(part, "id") ?? ""
+                if id == "" || id.len() > 256 { fail cn.client.Invalid { why: "invalid tool id" } }
+                if !ids.insert(id.to_owned()) { fail cn.client.Invalid { why: "duplicate tool id" } }
+                let .Some(name) = cn.client.value.str_of(part, "name") else { fail cn.client.Invalid { why: "invalid tool name" } }
+                if name.len() > 256 { fail cn.client.Invalid { why: "invalid tool name" } }
+                let null: std.json.Value = .Null
+                let state: view std.json.Value = match part.get_view("state") {
+                    .Some(found) => found,
+                    .None => null,
+                }
+                let status = status_of(state, "streaming")
+                let base = id.len() + name.len() + status.len() + std.mem.size_of<Tool>()
+                let input: std.json.Value = .Null
+                let metadata: std.json.Value = .Null
+                let bytes: u64 = 0
+                let md_text: u64 = 0
+                let raw_error = cn.client.value.str_of(state, "error.message") ?? ""
+                let error = ""
+                let output = ""
+                if !bounded {
+                    input = cn.client.value.copy_of(state, "input")
+                    metadata = cn.client.value.copy_of(state, "metadata")
+                    let in_size = resident_json(input)
+                    let md_size = resident_json(metadata)
+                    error = raw_error.to_owned()
+                    output = tool_output(state, std.u64.MAX)
+                    md_text = md_size.1
+                    bytes = base + in_size.0 + in_size.1 + md_size.0
+                    charge(mut resident, bytes)?
+                } else {
+                    let floor = slot + base + 2 * std.mem.size_of<std.json.Value>()
+                    if resident + floor > limit { continue }
+                    let budgeted = bounded_tool_json(state, limit - resident - floor, cn.client.history.MAX_TOOL_TEXT_BYTES.saturating_sub(tool_text))
+                    md_text = budgeted.md_text
+                    let text_rem = cn.client.history.MAX_TOOL_TEXT_BYTES.saturating_sub(tool_text.saturating_add(md_text))
+                    error = cn.client.clip(raw_error, text_rem).to_owned()
+                    output = tool_output(state, text_rem.saturating_sub(error.len()))
+                    bytes = base + budgeted.input_nodes + budgeted.input_text + budgeted.md_nodes
+                    input = budgeted.input.clone()
+                    metadata = budgeted.metadata.clone()
+                    resident = resident.saturating_add(slot + bytes)
+                }
+                let output_bytes = md_text + error.len() + output.len()
+                tool_text = tool_text.saturating_add(output_bytes)
+                if !bounded && tool_text > cn.client.history.MAX_TOOL_TEXT_BYTES { fail cn.client.history.ResidentLimit {} }
+                let started = match positive(part, "time.ran") {
+                    .Some(at) => Option<u64>.Some(at),
+                    .None => positive(part, "time.created"),
+                }
+                result.push(Part.Tool(Tool {
+                    part_index: .Some(native_index),
+                    tool_ordinal: cn.client.value.uint(part, "toolOrdinal"),
+                    id: id.to_owned(),
+                    name: name.to_owned(),
+                    status,
+                    input,
+                    metadata,
+                    output,
+                    error,
+                    pictures: tool_pictures(state, message, native_index, mut media_bytes),
+                    started,
+                    message_created: positive(v, "time.created"),
+                    ended: positive(part, "time.completed"),
+                    bytes,
+                    output_bytes,
+                }))
+            }
+            _ => {}
+        }
+    }
+    if usage is .Some(p) {
+        if !bounded { charge(mut resident, p.resident_bytes())? }
+        result.push(Part.PriorUsage(p.clone()))
+    }
+    result
+}
+
+/// The text items of a tool result, one per line, cut at `room` bytes.
+fn tool_output(state: std.json.Value, room: u64) -> str {
+    let out = ""
+    let first = true
+    let left = room
+    let .Some(.List { items }) = state.get_view("content") else { return out }
+    for i in 0..items.len() {
+        let item: view std.json.Value = items[i]
+        if !cn.client.value.equals(item, "type", "text") { continue }
+        let .Some(text) = cn.client.value.str_of(item, "text") else { continue }
+        let sep: u64 = if first { 0 } else { 1 }
+        if left < sep { break }
+        let kept = cn.client.clip(text, left - sep)
+        if !first { out.push("\n") }
+        out.push(kept)
+        first = false
+        left -= sep + kept.len()
+        if kept.len() < text.len() { break }
+    }
+    out
+}
+
+fn decode_shell(v: std.json.Value, budget: Option<u64>) -> Shell fails { cn.client.history.ResidentLimit } {
+    let command = cn.client.value.str_of(v, "command") ?? ""
+    let status = status_of(v, "")
+    let raw: Option<str> = .None
+    if cn.client.value.str_of(v, "output.output") is .Some(text) {
+        raw = .Some(text.to_owned())
+    } else if cn.client.value.str_of(v, "output") is .Some(text) {
+        raw = .Some(text.to_owned())
+    }
+    let kept_command = ""
+    let output: Option<str> = .None
+    match budget {
+        .None => {
+            let resident: u64 = 0
+            charge(mut resident, std.mem.size_of<Part>() + std.mem.size_of<Shell>() + command.len() + status.len())?
+            if raw is .Some(text) && text.len() > cn.client.history.MAX_TOOL_TEXT_BYTES { fail cn.client.history.ResidentLimit {} }
+            kept_command = command.to_owned()
+            output = raw
+        }
+        .Some(limit) => {
+            let base = std.mem.size_of<Shell>() + status.len()
+            let room = limit.saturating_sub(std.mem.size_of<Part>())
+            kept_command = cn.client.clip(command, room.saturating_sub(base)).to_owned()
+            if raw is .Some(text) { output = .Some(cn.client.clip(text, cn.client.history.MAX_TOOL_TEXT_BYTES).to_owned()) }
+        }
+    }
+    Shell {
+        command: kept_command,
+        status,
+        exit: cn.client.value.int(v, "exit"),
+        output,
+        created: positive(v, "time.created"),
+        completed: positive(v, "time.completed"),
+    }
+}
+
+fn decode_reasoning(part: std.json.Value, ordinal: u64, index: u64, row_completed: bool) -> Reasoning {
+    let completed = cn.client.value.uint(part, "time.completed")
+    let text = cn.client.value.text(part, "text")
+    let units = cn.client.utf16_units(text)
+    let provenance = if row_completed || completed.is_some() {
+        TextProvenance.Closed
+    } else if text.is_empty() {
+        TextProvenance.Live
+    } else {
+        TextProvenance.Partial
+    }
+    Reasoning {
+        part_index: .Some(index),
+        run_ordinal: cn.client.value.uint(part, "reasoningRunOrdinal"),
+        ordinal,
+        text,
+        units,
+        retained_units: units,
+        provenance,
+        created: cn.client.value.uint(part, "time.created"),
+        completed,
+    }
+}
+
+fn decode_subagent_report(native: std.json.Value) -> Option<SubagentReport> {
+    let .Some(full) = cn.client.value.str_of(native, "text") else { return .None }
+    let raw = full.to_owned()
+    // Only trailing white space: the header must start the text.
+    let end = raw.len()
+    while end > 0 && std.text.is_ascii_space(raw.byte(end - 1)) { end -= 1 }
+    let trimmed: view str = raw[0..end]
+    let newline = find_from(trimmed, "\n", 0) ?? return .None
+    let header: view str = trimmed[0..newline]
+    let body: view str = trimmed[newline + 1..]
+    let closing = ""
+    let prefix: u64 = 0
+    if header.starts_with("<subagent sessionID=\"") {
+        closing = "\n</subagent>"
+        prefix = "<subagent sessionID=\"".len()
+    } else if header.starts_with("<background-result kind=\"subagent\" sessionID=\"") {
+        closing = "\n</background-result>"
+        prefix = "<background-result kind=\"subagent\" sessionID=\"".len()
+    } else {
+        return .None
+    }
+    let rest: view str = header[prefix..]
+    let quote = find_from(rest, "\"", 0) ?? return .None
+    let child: view str = rest[0..quote]
+    let tail: view str = rest[quote + 1..]
+    if !tail.starts_with(" state=\"") { return .None }
+    let after: view str = tail[" state=\"".len()..]
+    let end_quote = find_from(after, "\"", 0) ?? return .None
+    let state: view str = after[0..end_quote]
+    let attributes: view str = after[end_quote + 1..]
+    let known = state == "running" || state == "completed" || state == "error" || state == "cancelled"
+    if !cn.client.history.valid_id(child) || !known || !attributes.ends_with(">") || !body.ends_with(closing) { return .None }
+    let .Some(created) = cn.client.value.uint(native, "time.created") else { return .None }
+    .Some(SubagentReport {
+        child: child.to_owned(),
+        state: state.to_owned(),
+        body: body[0..body.len() - closing.len()].clone(),
+        created,
+    })
+}
+
+fn find_from(text: str, needle: str, from: u64) -> Option<u64> {
+    (try text.find_from(needle, from)).ok()
+}

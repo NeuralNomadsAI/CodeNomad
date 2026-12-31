@@ -1,0 +1,241 @@
+/// Native message rows, history windows and tails into resident rows.
+namespace cn.client.history
+
+const MAX_SHELL_BODY_BYTES: u64 = 32 * 1024
+
+pub struct Page {
+    pub rows: Vec<cn.client.Message> = []
+    pub older: Option<std.json.Value> = .None
+    pub newer: Option<std.json.Value> = .None
+    pub running: bool = false
+    pub user_file_references: bool = false
+}
+
+/// Why OpenCode's history can never be read here: the `cause` of a blocked window.
+@derive(Copy, Eq, Show)
+pub enum Unreadable { OtherSystem, UnsupportedOpencode }
+
+pub fn Unreadable.of(answer: std.json.Value) -> Option<Unreadable> {
+    match cn.client.value.str_of(answer, "cause") ?? "" {
+        "other_system" => .Some(.OtherSystem),
+        "unsupported_opencode" => .Some(.UnsupportedOpencode),
+        _ => .None,
+    }
+}
+
+pub fn Unreadable.message_key(u: Unreadable) -> str {
+    match u {
+        .OtherSystem => "history.unreadable.otherSystem",
+        .UnsupportedOpencode => "history.unreadable.unsupportedOpencode",
+    }
+}
+
+/// How many leading messages (session order) a staged undo at `boundary` leaves visible: those
+/// before the boundary message when it is loaded, whatever their IDs (earlier prompts may carry
+/// random IDs), else those before the first message whose ID sorts at or after it.
+pub fn before_revert(ids: [str], boundary: str) -> u64 {
+    for i in 0..ids.len() {
+        if ids[i] == boundary { return i }
+    }
+    for i in 0..ids.len() {
+        if ids[i] >= boundary { return i }
+    }
+    ids.len()
+}
+
+fn shell_body(v: std.json.Value) -> str {
+    let command = cn.client.value.text(v, "command")
+    let output = cn.client.value.text(v, "output.output")
+    if output == "" { output = cn.client.value.text(v, "output") }
+    if command == "" { return cn.client.clip(output, MAX_SHELL_BODY_BYTES).to_owned() }
+    if output == "" { return cn.client.clip(command, MAX_SHELL_BODY_BYTES).to_owned() }
+    let body = "$$ ${cn.client.clip(command, MAX_SHELL_BODY_BYTES - 3)}\n"
+    body.push(cn.client.clip(output, MAX_SHELL_BODY_BYTES.saturating_sub(body.len())))
+    body
+}
+
+fn message_from(v: std.json.Value, move parts: Vec<cn.client.content.Part>) -> cn.client.Message fails { cn.client.Invalid } {
+    let id = cn.client.value.text(v, "id")
+    if !valid_id(id) { fail cn.client.Invalid { why: "invalid message id" } }
+    let .Some(found) = cn.client.value.str_of(v, "type") else { fail cn.client.Invalid { why: "missing message type" } }
+    let role = found.to_owned()
+    let body = ""
+    match role {
+        "user" => {
+            let .Some(text) = cn.client.value.str_of(v, "text") else { fail cn.client.Invalid { why: "invalid native user text" } }
+            body = text.to_owned()
+        }
+        "system" => {
+            body = cn.client.value.text(v, "text")
+            if body == "" { body = cn.client.content.text_body(parts) }
+        }
+        "compaction" => {
+            body = cn.client.value.text(v, "summary")
+            if cn.client.value.str_of(v, "summary").is_none() { body = cn.client.value.text(v, "error.message") }
+        }
+        "shell" => body = shell_body(v)
+        _ => body = cn.client.content.text_body(parts)
+    }
+    let completed = role == "user" || cn.client.value.present(v, "time.completed") || (role == "shell" && cn.client.value.str_of(v, "status").is_some() && !cn.client.value.equals(v, "status", "running"))
+    let usage = if role == "assistant" { cn.client.content.Usage.decode(v) } else { Option<cn.client.content.Usage>.None }
+    cn.client.Message { id, role, completed, body, usage, parts }
+}
+
+pub fn decode_message(v: std.json.Value) -> cn.client.Message fails { ResidentLimit, cn.client.Invalid } {
+    let parts = cn.client.content.decode(v)?
+    message_from(v, parts)?
+}
+
+/// A row of a window or tail: an oversized one is clipped instead of refused.
+fn decode_window_message(v: std.json.Value) -> cn.client.Message fails { ResidentLimit, cn.client.Invalid } {
+    let parts = cn.client.content.decode(v) catch {
+        ResidentLimit { .. } => cn.client.content.decode_bounded(v, MAX_BYTES)?,
+        e => fail e
+    }
+    let row = message_from(v, parts)?
+    if row.role == "system" || row.role == "synthetic" || row.role == "compaction" || row.role == "idle" {
+        if cn.client.content.notice_gap(v) is .Some(gap) { row.parts.push(gap.clone()) }
+    }
+    row
+}
+
+pub fn cursor(v: std.json.Value, kind: str) -> Option<std.json.Value> fails { cn.client.Invalid } {
+    if v.is_null() { return .None }
+    if !cn.client.value.equals(v, "kind", kind) || !valid_id(cn.client.value.text(v, "messageID")) || v.encode().len() > 4096 {
+        fail cn.client.Invalid { why: "invalid history cursor" }
+    }
+    .Some(v.clone())
+}
+
+fn cursor_value(kind: str, id: str) -> std.json.Value {
+    cn.client.value.with(cn.client.value.with(cn.client.value.object(), "kind", cn.client.value.string(kind)), "messageID", cn.client.value.string(id))
+}
+
+/// The stored projection's size, before the database row's identity is added.
+pub fn stored_size(row: std.json.Value) -> u64 fails { cn.client.Invalid } {
+    match row {
+        .Object { keys, values } => {
+            let fields = std.json.object()
+            for i in 0..keys.len() {
+                if keys[i] != "id" && keys[i] != "type" { fields.push(keys[i].clone(), values[i].clone()) }
+            }
+            fields.finish().encode().len()
+        }
+        _ => fail cn.client.Invalid { why: "invalid native history row" },
+    }
+}
+
+pub fn decode(v: std.json.Value) -> Page fails { AnchorMissing, HistoryUnavailable, ResidentLimit, ReasoningLimit, cn.client.Invalid } {
+    let target: std.json.Value = .Null
+    decode_target(v, target)?
+}
+
+pub fn decode_target(v: std.json.Value, target: std.json.Value) -> Page fails { AnchorMissing, HistoryUnavailable, ResidentLimit, ReasoningLimit, cn.client.Invalid } {
+    if cn.client.value.equals(v, "status", "blocked") {
+        if cn.client.value.equals(v, "reason", "anchor_missing") { fail AnchorMissing {} }
+        if cn.client.value.equals(v, "reason", "unavailable") { fail HistoryUnavailable {} }
+    }
+    if !cn.client.value.equals(v, "status", "window") { fail cn.client.Invalid { why: "history unavailable or anchor changed" } }
+    let .Some(.List { items: native }) = v.get_view("messages") else { fail cn.client.Invalid { why: "invalid history window" } }
+    if native.len() > 200 { fail cn.client.Invalid { why: "invalid history window" } }
+    let window_bytes: u64 = 0
+    let seen = Set.new<str>()
+    for i in 0..native.len() {
+        let row: view std.json.Value = native[i]
+        let bytes = stored_size(row)?
+        window_bytes += bytes
+        if bytes > MESSAGE_BYTES || window_bytes > WINDOW_BYTES { fail cn.client.Invalid { why: "native history window exceeds its bound" } }
+        let id = cn.client.value.text(row, "id")
+        if !valid_id(id) { fail cn.client.Invalid { why: "invalid message id" } }
+        if !seen.insert(id) { fail cn.client.Invalid { why: "duplicate native row" } }
+    }
+    let rows: Vec<cn.client.Message> = []
+    let running = false
+    for i in 0..native.len() {
+        let row: view std.json.Value = native[i]
+        rows.push(decode_window_message(row)?)
+        if cn.client.value.equals(row, "type", "assistant") { running = !cn.client.value.present(row, "time.completed") }
+        if cn.client.value.equals(row, "type", "idle") { running = false }
+    }
+    let newer = cursor(cn.client.value.copy_of(v, "newer"), "after")?
+    let latest: Option<bool> = .None
+    if v.get_view("latest") is .Some(marker) { latest = marker.as_bool() }
+    if latest != .Some(newer.is_none()) { fail cn.client.Invalid { why: "inconsistent latest marker" } }
+    let older = cursor(cn.client.value.copy_of(v, "older"), "before")?
+    // The wire window has a fixed size. Keep a smaller contiguous reader window
+    // around the requested row; a single large native row must remain readable.
+    if rows.len() > 0 {
+        let kind = cn.client.value.text(target, "kind")
+        let forward = kind == "oldest" || kind == "after"
+        let anchor = if forward { 0 } else { rows.len() - 1 }
+        let wanted = cn.client.value.text(target, "messageID")
+        for i in 0..rows.len() {
+            if rows[i].id == wanted {
+                anchor = i
+                break
+            }
+        }
+        let range = trim_window(rows, anchor, !forward, kind)
+        let start = range.0
+        let end = range.1
+        if end < rows.len() { newer = .Some(cursor_value("after", rows[end - 1].id)) }
+        if start > 0 { older = .Some(cursor_value("before", rows[start].id)) }
+        keep_range(mut rows, start, end)
+        bound_window_rows(mut rows)
+    }
+    check(rows)?
+    Page { rows, older, newer, running, user_file_references: cn.client.value.equals(v, "userFiles", "reference-v1") }
+}
+
+fn keep_range(mut rows: Vec<cn.client.Message>, start: u64, end: u64) {
+    if start == 0 && end == rows.len() { return }
+    let kept: Vec<cn.client.Message> = []
+    for i in start..end { kept.push(rows[i].clone()) }
+    rows = kept
+}
+
+pub struct Tail {
+    pub rows: Vec<cn.client.Message>
+    pub has_older: bool
+}
+
+/// A descending native `GET /api/session/:id/message?limit=N&order=desc` tail into
+/// chronological rows, and whether older history exists behind it.
+pub fn decode_tail_messages(v: std.json.Value, limit: u64) -> Tail fails { ResidentLimit, ReasoningLimit, cn.client.Invalid } {
+    let .Some(.List { items: native }) = v.get_view("data") else { fail cn.client.Invalid { why: "invalid message tail" } }
+    if native.len() > limit { fail cn.client.Invalid { why: "invalid message tail" } }
+    let total: u64 = 0
+    let seen = Set.new<str>()
+    let kept: Vec<u64> = []
+    for i in 0..native.len() {
+        let row: view std.json.Value = native[i]
+        let bytes = stored_size(row)?
+        // An oversized message is left out alone: the others are shown.
+        if bytes > MESSAGE_BYTES { continue }
+        total += bytes
+        kept.push(i)
+    }
+    if total > WINDOW_BYTES { fail cn.client.Invalid { why: "native message tail exceeds its bound" } }
+    for i in kept {
+        let row: view std.json.Value = native[i]
+        let id = cn.client.value.text(row, "id")
+        if !valid_id(id) { fail cn.client.Invalid { why: "invalid message id" } }
+        if !seen.insert(id) { fail cn.client.Invalid { why: "duplicate native row" } }
+    }
+    let rows: Vec<cn.client.Message> = []
+    let n = kept.len()
+    while n > 0 {
+        n -= 1
+        let row: view std.json.Value = native[kept[n]]
+        rows.push(decode_window_message(row)?)
+    }
+    let has_older = cn.client.value.text(v, "cursor.next") != ""
+    if rows.len() > 0 {
+        let range = trim_window(rows, rows.len() - 1, true, "latest")
+        if range.0 > 0 { has_older = true }
+        keep_range(mut rows, range.0, range.1)
+        bound_window_rows(mut rows)
+    }
+    check(rows)?
+    Tail { rows, has_older }
+}

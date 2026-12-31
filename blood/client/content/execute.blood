@@ -1,0 +1,137 @@
+/// Code Mode `execute`: its calls and files stay useful within the live budget.
+namespace cn.client.content
+
+fn array_len(v: std.json.Value, key: str) -> Option<u64> {
+    match v.get_view(key) {
+        .Some(.List { items }) => .Some(items.len()),
+        _ => .None,
+    }
+}
+
+fn element(v: std.json.Value, key: str, index: u64) -> std.json.Value {
+    let .Some(.List { items }) = v.get_view(key) else { return .Null }
+    if index >= items.len() { return .Null }
+    items[index].clone()
+}
+
+fn file_entry_path(file: std.json.Value) -> str {
+    let names = ["file", "relativePath", "filePath", "path"]
+    for name in names {
+        let path = cn.client.value.text(file, name)
+        if path != "" { return path }
+    }
+    ""
+}
+
+fn has_file_patch(file: std.json.Value) -> bool {
+    cn.client.value.str_of(file, "patch").is_some() || cn.client.value.str_of(file, "diff").is_some()
+}
+
+fn sha256_hex(text: str) -> str {
+    let digest = std.crypto.sha256(std.bytes.of_str(text))
+    std.enc.hex_str(digest)
+}
+
+fn same_member(a: std.json.Value, b: std.json.Value, key: str) -> bool {
+    cn.client.value.copy_of(a, key) == cn.client.value.copy_of(b, key)
+}
+
+/// The files to show for a running `execute`, `.None` to keep the published ones.
+fn merge_execute_files(published: std.json.Value, live: Tool, live_calls_ahead: bool, http_calls_ahead: bool) -> Option<std.json.Value> {
+    let .Some(saved) = array_len(live.metadata, "files") else { return .None }
+    if http_calls_ahead { return .None }
+    let known = array_len(published, "files")
+    let use_saved = live_calls_ahead || match known {
+        .Some(n) => saved > n,
+        .None => saved > 0,
+    }
+    if !use_saved { return .None }
+    let out: buf<std.json.Value> = std.buf.new<std.json.Value>()
+    for index in 0..saved {
+        let sse = element(live.metadata, "files", index)
+        let trimmed = live.trimmed_patches.view_of().any({ p => p.index == index })
+        let path = file_entry_path(sse)
+        if !has_file_patch(sse) && trimmed && path != "" {
+            for i in 0..known ?? 0 {
+                let http = element(published, "files", i)
+                if file_entry_path(http) == path && same_member(http, sse, "status") && same_member(http, sse, "additions") && same_member(http, sse, "deletions") && has_file_patch(http) {
+                    for key in ["patch", "diff"] {
+                        // Repeated edits can have the same path and line counts.
+                        if cn.client.value.str_of(http, key) is .Some(value) {
+                            let digest = sha256_hex(value.to_owned())
+                            if live.trimmed_patches.view_of().any({ p => p.index == index && p.sha256 == digest }) {
+                                cn.client.value.set(mut sse, key, cn.client.value.string(value.to_owned()))
+                            }
+                        }
+                    }
+                    break
+                }
+            }
+        }
+        out.push(sse)
+    }
+    .Some(.List { items: out })
+}
+
+struct FieldSize {
+    index: u64
+    key: str
+    size: u64
+}
+
+/// Drop the largest of `keys` across `items` until `over` bytes are gone; returns the digests of
+/// the dropped patches.
+fn drop_largest_fields(mut items: buf<std.json.Value>, keys: [str], over: u64) -> Vec<TrimmedPatch> {
+    let sizes: Vec<FieldSize> = []
+    for index in 0..items.len() {
+        for key in keys {
+            if items[index].get_view(key) is .Some(value) {
+                let size = resident_json(value)
+                sizes.push(FieldSize { index, key: key.clone(), size: key.len() + std.mem.size_of<str>() * 2 + size.0 + size.1 })
+            }
+        }
+    }
+    sizes.sort_by({ a, b => b.size.cmp(a.size) })
+    let left = over
+    let trimmed: Vec<TrimmedPatch> = []
+    for field in sizes {
+        if left == 0 { break }
+        let removed = cn.client.value.take(mut items[field.index], field.key)
+        if removed is .Some(.Str { value }) && (field.key == "patch" || field.key == "diff") {
+            trimmed.push(TrimmedPatch { index: field.index, sha256: sha256_hex(value) })
+            left = left.saturating_add(std.mem.size_of<TrimmedPatch>())
+        }
+        left = left.saturating_sub(field.size)
+    }
+    trimmed
+}
+
+fn over_budget(tool: Tool) -> u64 { tool.bytes.saturating_add(tool.output_bytes).saturating_sub(LIVE_BYTES) }
+
+/// Trim the list at `metadata[key]`, if there is one.
+fn trim_list(mut tool: Tool, key: str, keys: [str]) -> Vec<TrimmedPatch> {
+    let over = over_budget(tool)
+    match move cn.client.value.take(mut tool.metadata, key) {
+        .Some(.List { items }) => {
+            let list = items
+            let trimmed = drop_largest_fields(mut list, keys, over)
+            cn.client.value.set(mut tool.metadata, key, .List { items: list })
+            trimmed
+        }
+        .Some(other) => {
+            cn.client.value.set(mut tool.metadata, key, other)
+            []
+        }
+        .None => [],
+    }
+}
+
+fn trim_execute_progress(mut tool: Tool) {
+    if tool.name != "execute" || over_budget(tool) == 0 { return }
+    let _ = trim_list(mut tool, "toolCalls", ["input"])
+    measure(mut tool)
+    if over_budget(tool) > 0 {
+        tool.trimmed_patches = trim_list(mut tool, "files", ["patch", "diff"])
+        measure(mut tool)
+    }
+}

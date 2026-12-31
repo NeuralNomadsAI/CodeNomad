@@ -1,0 +1,236 @@
+/// Transcript images and tool files: which sources are kept, within which bytes.
+namespace cn.client.content
+
+pub const ROW_IMAGE_BYTES: u64 = 256 * 1024
+const MAX_INLINE_FILE_BYTES: u64 = 5 * 1024 * 1024
+const MAX_NON_IMAGE_TOOL_FILES: u64 = 64
+const TOOL_FILE_SOURCE_BYTES: u64 = 256 * 1024
+
+pub fn is_image(mime: str) -> bool {
+    mime.len() <= 128 && mime.len() >= 6 && std.text.eq_ignore_ascii_case(mime[0..mime.floor_char_boundary(6)], "image/")
+}
+
+pub fn Picture.is_image(p: Picture) -> bool { is_image(p.mime) }
+
+pub fn PictureSource.retained_bytes(s: PictureSource) -> u64 {
+    match s {
+        .Inline(value) | .Http(value) => value.len(),
+        .Attachment(reference) => reference.message.len() + reference.sha256.len(),
+        .Deferred(path) => path.len(),
+        .Unavailable => 0,
+    }
+}
+
+/// The source if `left` can still hold it.
+pub fn PictureSource.fit(move s: PictureSource, mut left: u64) -> PictureSource {
+    let size = s.retained_bytes()
+    if size > left { return .Unavailable }
+    left -= size
+    s
+}
+
+pub fn remaining_image_bytes(parts: [Part], replacing: str) -> u64 {
+    let left = ROW_IMAGE_BYTES
+    for part in parts {
+        if part is .Tool(tool) && tool.id != replacing {
+            for picture in tool.pictures {
+                if picture.is_image() { left = left.saturating_sub(picture.source.retained_bytes()) }
+            }
+        }
+    }
+    left
+}
+
+pub fn fit_images(mut tool: Tool, mut left: u64) {
+    for i in 0..tool.pictures.len() {
+        if tool.pictures[i].is_image() {
+            let size = tool.pictures[i].source.retained_bytes()
+            if size <= left {
+                left -= size
+            } else {
+                tool.pictures[i].source = .Unavailable
+            }
+        }
+    }
+}
+
+fn inline_fits(value: str) -> bool { !value.is_empty() && value.len() <= (MAX_INLINE_FILE_BYTES + 2) / 3 * 4 }
+
+/// The MIME type a raster's first bytes prove.
+fn raster_mime(bytes: [u8]) -> Option<str> {
+    if begins(bytes, 0, [0x89, 'P', 'N', 'G', 0x0d, 0x0a, 0x1a, 0x0a]) { return .Some("image/png") }
+    if begins(bytes, 0, [0xff, 0xd8, 0xff]) { return .Some("image/jpeg") }
+    if begins(bytes, 0, ['G', 'I', 'F', '8']) { return .Some("image/gif") }
+    if begins(bytes, 0, ['R', 'I', 'F', 'F']) && begins(bytes, 8, ['W', 'E', 'B', 'P']) { return .Some("image/webp") }
+    if begins(bytes, 0, ['B', 'M']) { return .Some("image/bmp") }
+    if begins(bytes, 0, [0, 0, 1, 0]) { return .Some("image/x-icon") }
+    if begins(bytes, 4, ['f', 't', 'y', 'p']) && (begins(bytes, 8, ['a', 'v', 'i', 'f']) || begins(bytes, 8, ['a', 'v', 'i', 's'])) { return .Some("image/avif") }
+    .None
+}
+
+fn begins(bytes: [u8], at: u64, magic: [u8]) -> bool {
+    if bytes.len() < at + magic.len() { return false }
+    for i in 0..magic.len() {
+        if bytes[at + i] != magic[i] { return false }
+    }
+    true
+}
+
+pub fn raster_type(bytes: [u8], claimed: str) -> bool {
+    let .Some(mime) = raster_mime(bytes) else { return false }
+    std.text.eq_ignore_ascii_case(claimed, mime) || (mime == "image/x-icon" && std.text.eq_ignore_ascii_case(claimed, "image/vnd.microsoft.icon"))
+}
+
+pub fn PictureSource.inline(mime: str, value: str) -> PictureSource {
+    if !inline_fits(value) { return .Unavailable }
+    // 64 characters are enough for every signature.
+    let prefix = cn.client.clip(value, 64)
+    let .Ok(bytes) = try std.enc.base64_decode_vec(std.bytes.of_str(prefix), .Standard) else { return .Unavailable }
+    if raster_type(bytes, mime) { .Inline(value.clone()) } else { .Unavailable }
+}
+
+pub fn PictureSource.uri(mime: str, uri: str) -> PictureSource {
+    if (try uri.find(",")) is .Ok(comma) {
+        let header: view str = uri[0..comma]
+        if header.len() >= 5 && std.text.eq_ignore_ascii_case(header[0..header.floor_char_boundary(5)], "data:") {
+            let body = uri[comma + 1..].clone()
+            if !std.text.eq_ignore_ascii_case(header, "data:$mime;base64") { return .Unavailable }
+            if is_image(mime) { return PictureSource.inline(mime, body) }
+            return if inline_fits(body) { .Inline(body.clone()) } else { .Unavailable }
+        }
+    }
+    if uri.len() > 8192 || uri.contains("\\") { return .Unavailable }
+    match external_http_url(uri) {
+        .Some(url) => .Http(url),
+        .None => .Unavailable,
+    }
+}
+
+/// An absolute `http(s)` URL without credentials, in its canonical form.
+fn external_http_url(raw: str) -> Option<str> {
+    let trimmed = raw.trim()
+    for i in 0..trimmed.len() {
+        let c = trimmed.byte(i)
+        if c < ' ' || c == 0x7f || c == '\\' { return .None }
+    }
+    let .Ok(colon) = try trimmed.find("://") else { return .None }
+    let scheme: view str = trimmed[0..colon]
+    if !std.text.eq_ignore_ascii_case(scheme, "http") && !std.text.eq_ignore_ascii_case(scheme, "https") { return .None }
+    let rest: view str = trimmed[colon + 3..]
+    let end = rest.len()
+    for i in 0..rest.len() {
+        let c = rest.byte(i)
+        if c == '/' || c == '?' || c == '#' {
+            end = i
+            break
+        }
+    }
+    if rest[0..end].contains("@") { return .None }
+    let .Ok(url) = try std.url.parse(trimmed) else { return .None }
+    if url.userinfo != "" { return .None }
+    .Some(url.text.clone())
+}
+
+/// `/api/workspaces/{workspace}/session-media/{session}/{message}/{part}/{index}/{digest}`, for
+/// exactly this slot.
+pub fn deferred_path(uri: str, message: str, part: u64, index: u64) -> Option<str> {
+    if uri.len() > 4096 || !cn.client.history.valid_id(message) || part > 100000 || index > 100000 { return .None }
+    if !uri.starts_with("/api/workspaces/") { return .None }
+    let tail = uri["/api/workspaces/".len()..].clone()
+    let pieces = tail.split("/")
+    if pieces.len() != 7 { return .None }
+    let ok = pieces[1] == "session-media" && cn.client.history.valid_id(pieces[0]) && cn.client.history.valid_id(pieces[2]) && pieces[3] == message && pieces[4] == "$part" && pieces[5] == "$index" && is_digest(pieces[6])
+    if ok { .Some(uri.clone()) } else { .None }
+}
+
+/// A SHA-256 as 64 lowercase hex digits.
+pub fn is_digest(value: str) -> bool {
+    if value.len() != 64 { return false }
+    for i in 0..value.len() {
+        let c = value.byte(i)
+        if !std.text.is_ascii_digit(c) && (c < 'a' || c > 'f') { return false }
+    }
+    true
+}
+
+struct ToolFiles {
+    count: u64 = 0
+    uri_bytes: u64 = TOOL_FILE_SOURCE_BYTES
+}
+
+fn tool_file_item(item: std.json.Value, message: str, part: u64, index: u64, mut bytes: u64, mut others: ToolFiles, require_file_type: bool) -> Option<Picture> {
+    if require_file_type && !cn.client.value.equals(item, "type", "file") { return .None }
+    let uri = match cn.client.value.str_of(item, "uri") {
+        .Some(uri) => uri.to_owned(),
+        .None => {
+            if require_file_type { return .None }
+            let .Some(url) = cn.client.value.str_of(item, "url") else { return .None }
+            url.to_owned()
+        }
+    }
+    let mime = (cn.client.value.str_of(item, "mime") ?? "").trim().clone()
+    if mime == "" || mime.len() > 128 { return .None }
+    let source = if is_image(mime) {
+        let found = match deferred_path(uri, message, part, index) {
+            .Some(path) => PictureSource.Deferred(path),
+            .None => PictureSource.uri(mime, uri),
+        }
+        found.fit(mut bytes)
+    } else {
+        if others.count >= MAX_NON_IMAGE_TOOL_FILES { return .None }
+        others.count += 1
+        if uri.len() <= others.uri_bytes {
+            PictureSource.uri(mime, uri).fit(mut others.uri_bytes)
+        } else {
+            PictureSource.Unavailable
+        }
+    }
+    let name = match cn.client.value.str_of(item, "name") {
+        .Some(name) => name.trim().clone(),
+        .None => (cn.client.value.str_of(item, "filename") ?? "").trim().clone(),
+    }
+    .Some(Picture {
+        name: if name == "" || name.len() > 512 { .None } else { .Some(name) },
+        mime,
+        source,
+    })
+}
+
+pub fn tool_content_pictures(items: [std.json.Value], message: str, part: u64, mut bytes: u64) -> Vec<Picture> {
+    let others = ToolFiles {}
+    let out: Vec<Picture> = []
+    for index in 0..items.len() {
+        if tool_file_item(items[index], message, part, index, mut bytes, mut others, true) is .Some(picture) {
+            out.push(picture.clone())
+        }
+    }
+    out
+}
+
+pub fn tool_pictures(state: std.json.Value, message: str, part: u64, mut bytes: u64) -> Vec<Picture> {
+    if !cn.client.value.equals(state, "status", "completed") { return [] }
+    let pictures: Vec<Picture> = []
+    if state.get_view("content") is .Some(.List { items }) { pictures = tool_content_pictures(items.view_of(), message, part, mut bytes) }
+    let has_images = false
+    let has_files = false
+    for picture in pictures {
+        if picture.is_image() {
+            has_images = true
+        } else if !(picture.source is .Unavailable) {
+            has_files = true
+        }
+    }
+    if has_images && has_files { return pictures }
+    let others = ToolFiles {}
+    let .Some(.List { items: attachments }) = state.get_view("attachments") else { return pictures }
+    for index in 0..attachments.len() {
+        let item: view std.json.Value = attachments[index]
+        let .Some(mime) = cn.client.value.str_of(item, "mime") else { continue }
+        let image = is_image(mime.trim())
+        if (image && has_images) || (!image && has_files) { continue }
+        if tool_file_item(item, message, part, index, mut bytes, mut others, false) is .Some(picture) {
+            pictures.push(picture.clone())
+        }
+    }
+    pictures
+}

@@ -1,0 +1,233 @@
+/// The resident window's budgets and how rows are cut to fit them.
+namespace cn.client.history
+
+pub struct RowTotals {
+    pub resident: u64 = 0
+    pub reasoning: u64 = 0
+    pub attachments: u64 = 0
+    pub media: u64 = 0
+    pub tool_text: u64 = 0
+}
+
+pub fn RowTotals.of_row(row: cn.client.Message) -> RowTotals {
+    let b = cn.client.content.part_bytes(row.parts)
+    RowTotals {
+        resident: row.body.len().saturating_add(b.bytes).saturating_sub(b.attachment).saturating_sub(b.reasoning),
+        reasoning: b.reasoning,
+        attachments: b.attachment,
+        media: b.media,
+        tool_text: b.tool_text,
+    }
+}
+
+pub fn RowTotals.of_rows(rows: [cn.client.Message]) -> RowTotals {
+    let totals = RowTotals {}
+    for row in rows { totals.add(RowTotals.of_row(row)) }
+    totals
+}
+
+pub fn RowTotals.add(mut t: RowTotals, other: RowTotals) {
+    t.resident = t.resident.saturating_add(other.resident)
+    t.reasoning = t.reasoning.saturating_add(other.reasoning)
+    t.attachments = t.attachments.saturating_add(other.attachments)
+    t.media = t.media.saturating_add(other.media)
+    t.tool_text = t.tool_text.saturating_add(other.tool_text)
+}
+
+/// Which budget is exceeded, if any.
+pub fn RowTotals.excess(t: RowTotals) -> Option<str> {
+    if t.resident > MAX_BYTES { return .Some("resident history limit reached") }
+    if t.reasoning > WINDOW_BYTES { return .Some("resident reasoning exceeds its bound") }
+    if t.attachments > WINDOW_BYTES { return .Some("resident attachments exceed their bound") }
+    if t.media > WINDOW_BYTES { return .Some("resident image references exceed their bound") }
+    if t.tool_text > MAX_TOOL_TEXT_BYTES { return .Some("resident tool text limit reached") }
+    .None
+}
+
+pub fn RowTotals.within_limits(t: RowTotals) fails { ResidentLimit, ReasoningLimit, cn.client.Invalid } {
+    if t.resident > MAX_BYTES { fail ResidentLimit {} }
+    if t.reasoning > WINDOW_BYTES { fail ReasoningLimit {} }
+    if t.excess() is .Some(why) { fail cn.client.Invalid { why: why.clone() } }
+}
+
+pub fn check(rows: [cn.client.Message]) fails { ResidentLimit, ReasoningLimit, cn.client.Invalid } {
+    if rows.len() > MAX_ROWS { fail ResidentLimit {} }
+    RowTotals.of_rows(rows).within_limits()?
+    let ids = Set.new<str>()
+    for row in rows {
+        if !ids.insert(row.id.clone()) { fail cn.client.Invalid { why: "duplicate native row" } }
+    }
+}
+
+pub fn retained_bytes(rows: [cn.client.Message]) -> u64 {
+    let total: u64 = 0
+    for row in rows {
+        let parts = cn.client.content.part_bytes(row.parts)
+        total = total.saturating_add(std.mem.size_of<cn.client.Message>() + row.id.len() + row.role.len() + row.body.len() + parts.bytes + parts.tool_text + parts.media)
+    }
+    total
+}
+
+/// The range of `rows` around `anchor` that stays within the window budgets.
+pub fn trim_window(rows: [cn.client.Message], anchor: u64, bias_older: bool, kind: str) -> (u64, u64) {
+    let start = anchor
+    let end = anchor + 1
+    // A continuation retains its overlap anchor and makes progress.
+    if kind == "before" && start > 0 { start -= 1 }
+    if kind == "after" && end < rows.len() { end += 1 }
+    let initial = RowTotals.of_rows(rows[start..end])
+    let left = RowTotals {
+        resident: MAX_BYTES.saturating_sub(initial.resident),
+        reasoning: MAX_BYTES.saturating_sub(initial.reasoning),
+        attachments: WINDOW_BYTES.saturating_sub(initial.attachments),
+        media: WINDOW_BYTES.saturating_sub(initial.media),
+        tool_text: MAX_TOOL_TEXT_BYTES.saturating_sub(initial.tool_text),
+    }
+    loop {
+        let previous_start = start
+        let previous_end = end
+        for turn in 0..2 {
+            let take_older = (turn == 0) == bias_older
+            if end - start >= MAX_ROWS { break }
+            if take_older && start == 0 { continue }
+            if !take_older && end >= rows.len() { continue }
+            let index = if take_older { start - 1 } else { end }
+            let t = RowTotals.of_row(rows[index])
+            if t.resident <= left.resident && t.reasoning <= left.reasoning && t.attachments <= left.attachments && t.media <= left.media && t.tool_text <= left.tool_text {
+                left.resident -= t.resident
+                left.reasoning -= t.reasoning
+                left.attachments -= t.attachments
+                left.media -= t.media
+                left.tool_text -= t.tool_text
+                if take_older { start -= 1 } else { end += 1 }
+            }
+        }
+        if previous_start == start && previous_end == end { break }
+    }
+    (start, end)
+}
+
+fn resident_bytes(row: cn.client.Message) -> u64 { RowTotals.of_row(row).resident }
+
+/// Cut oversized rows so the window fits, leaving rows within their fair share whole.
+pub fn bound_window_rows(mut rows: Vec<cn.client.Message>) {
+    let sizes: Vec<u64> = []
+    let total: u64 = 0
+    for row in rows {
+        let size = resident_bytes(row)
+        sizes.push(size)
+        total += size
+    }
+    if total <= MAX_BYTES || rows.len() == 0 { return }
+    let caps: Vec<u64> = Vec.filled<u64>(rows.len(), 0)
+    let pending: Vec<u64> = []
+    for i in 0..rows.len() { pending.push(i) }
+    let remaining = MAX_BYTES
+    while pending.len() > 0 {
+        let share = remaining / pending.len()
+        let small: Vec<u64> = []
+        let large: Vec<u64> = []
+        for i in pending {
+            if sizes[i] <= share { small.push(i) } else { large.push(i) }
+        }
+        if small.len() == 0 {
+            let extra = remaining % large.len()
+            for pos in 0..large.len() { caps[large[pos]] = share + if pos < extra { 1 } else { 0 } }
+            break
+        }
+        for i in small {
+            caps[i] = sizes[i]
+            remaining -= sizes[i]
+        }
+        pending = large
+    }
+    for i in 0..rows.len() {
+        if sizes[i] > caps[i] { rows[i] = bound_message(rows[i], caps[i]) }
+    }
+}
+
+fn derives_body(role: str) -> bool { role != "user" && role != "system" && role != "compaction" && role != "shell" }
+
+pub fn bound_message(row: cn.client.Message, budget: u64) -> cn.client.Message {
+    let out = row.clone()
+    if resident_bytes(row) <= budget { return out }
+    let slot = std.mem.size_of<cn.client.content.Part>()
+    let derived = derives_body(out.role)
+    let max_parts = budget / slot
+    truncate_parts(mut out.parts, max_parts)
+    if out.role == "user" && out.body.len() > budget.saturating_sub(slot * out.parts.len()) {
+        // Charge the truncation marker to this row's share, just like the attachment slots.
+        truncate_parts(mut out.parts, max_parts.saturating_sub(1))
+        let marker = cn.client.content.Text.new(.None, "", .Partial)
+        marker.user_digest = .Some(std.enc.hex_str(std.crypto.sha256(std.bytes.of_str(out.body))))
+        marker.bounded = true
+        out.parts.push(cn.client.content.Part.Text(marker))
+    }
+    let remaining = budget.saturating_sub(slot * out.parts.len())
+    if out.parts.len() > 0 {
+        let last = out.parts.len() - 1
+        if out.parts[last] is .PriorUsage(metadata) {
+            let kept = metadata.clone()
+            if kept.gap_bytes() > remaining { kept.prior_gap = .None }
+            remaining -= kept.gap_bytes()
+            out.parts[last] = .PriorUsage(kept)
+        }
+    }
+    if !derived {
+        out.body = cn.client.clip(out.body, remaining).to_owned()
+        remaining = remaining.saturating_sub(out.body.len())
+    }
+    let text_parts: u64 = 0
+    let kept: Vec<cn.client.content.Part> = []
+    for part in out.parts {
+        match part {
+            .Text(t) => {
+                let text = t.clone()
+                if derived {
+                    let sep: u64 = if text_parts > 0 { 1 } else { 0 }
+                    if remaining < sep { continue }
+                    text.text = cn.client.clip(t.text, (remaining - sep) / 2).to_owned()
+                    remaining -= text.text.len() * 2 + sep
+                    text_parts += 1
+                } else {
+                    text.text = cn.client.clip(t.text, remaining).to_owned()
+                    remaining -= text.text.len()
+                }
+                kept.push(cn.client.content.Part.Text(text))
+            }
+            .Tool(tool) => {
+                if tool.bytes <= remaining {
+                    remaining -= tool.bytes
+                    kept.push(cn.client.content.Part.Tool(tool.clone()))
+                } else if tool.min_resident_bytes() <= remaining {
+                    let trimmed = tool.with_resident_budget(remaining)
+                    remaining = remaining.saturating_sub(trimmed.bytes)
+                    kept.push(cn.client.content.Part.Tool(trimmed))
+                }
+            }
+            .System(context) => {
+                let description = cn.client.clip(context.description, remaining).to_owned()
+                remaining -= description.len()
+                kept.push(cn.client.content.Part.System(cn.client.content.SystemContext { description }))
+            }
+            .Shell(shell) => {
+                if shell.resident_bytes() <= remaining {
+                    remaining -= shell.resident_bytes()
+                    kept.push(cn.client.content.Part.Shell(shell.clone()))
+                } else if shell.min_resident_bytes() <= remaining {
+                    let trimmed = shell.with_resident_budget(remaining)
+                    remaining = remaining.saturating_sub(trimmed.resident_bytes())
+                    kept.push(cn.client.content.Part.Shell(trimmed))
+                }
+            }
+            other => kept.push(other.clone()),
+        }
+    }
+    out.parts = kept
+    if derived { out.body = cn.client.content.text_body(out.parts) }
+    out
+}
+
+fn truncate_parts(mut parts: Vec<cn.client.content.Part>, keep: u64) {
+    if parts.len() > keep { std.Vec.truncate(mut parts, keep) }
+}

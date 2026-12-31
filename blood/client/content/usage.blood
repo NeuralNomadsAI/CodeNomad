@@ -1,0 +1,33 @@
+namespace cn.client.content
+
+pub fn Usage.decode(record: std.json.Value) -> Option<Usage> {
+    let cost: Option<f64> = .None
+    if cn.client.value.real(record, "cost") is .Some(found) && found >= 0.0 && found <= std.f64.MAX { cost = .Some(found) }
+    let .Some(tokens) = record.get_view("tokens") else {
+        let .Some(cost) = cost else { return .None }
+        return .Some(Usage { cost })
+    }
+    if !tokens.is_object() { return .None }
+    .Some(Usage {
+        input: counter(tokens, "input"),
+        output: counter(tokens, "output"),
+        reasoning: counter(tokens, "reasoning"),
+        cache_read: counter(tokens, "cache.read"),
+        cache_write: counter(tokens, "cache.write"),
+        cost: cost ?? 0.0,
+    })
+}
+
+fn counter(tokens: std.json.Value, path: str) -> u64 { cn.client.value.uint(tokens, path) ?? 0 }
+
+pub fn Usage.plus(a: Usage, b: Usage) -> Usage {
+    let cost = a.cost + b.cost
+    Usage {
+        input: a.input.saturating_add(b.input),
+        output: a.output.saturating_add(b.output),
+        reasoning: a.reasoning.saturating_add(b.reasoning),
+        cache_read: a.cache_read.saturating_add(b.cache_read),
+        cache_write: a.cache_write.saturating_add(b.cache_write),
+        cost: if cost > std.f64.MAX { std.f64.MAX } else { cost },
+    }
+}

@@ -1,0 +1,307 @@
+/// The native tool event transitions used before the authoritative page settles.
+namespace cn.client.content
+
+const LIVE_BYTES: u64 = 256 * 1024
+
+pub enum ToolFit {
+    Applied(Tool),
+    /// Settled, but the payload still has to come from the server.
+    Settled(Tool),
+    Drop,
+    Repair,
+}
+
+pub struct ToolChange {
+    pub fit: ToolFit
+    /// False when the window's resident budget refused the change.
+    pub fits: bool = true
+}
+
+fn no_progress(metadata: std.json.Value) -> bool {
+    match metadata {
+        .Null => true,
+        .Object { keys, .. } => keys.len() == 0,
+        _ => false,
+    }
+}
+
+fn tool_at(row: cn.client.Message, id: str) -> Option<u64> {
+    for i in 0..row.parts.len() {
+        if row.parts[i] is .Tool(t) && t.id == id { return .Some(i) }
+    }
+    .None
+}
+
+fn tool_copy(row: cn.client.Message, index: u64) -> Tool {
+    match row.parts[index] {
+        .Tool(t) => t.clone(),
+        _ => Tool { id: "", name: "", status: "" },
+    }
+}
+
+/// Install a tool fetched outside the page, within the row's image budget.
+pub fn install_tool(mut row: cn.client.Message, move tool: Tool) {
+    let installed = tool
+    if installed.pictures.len() > 0 {
+        let images = remaining_image_bytes(row.parts, installed.id)
+        fit_images(mut installed, mut images)
+    }
+    match tool_at(row, installed.id) {
+        .Some(index) => row.parts[index] = .Tool(installed),
+        .None => append_fragment(mut row, Part.Tool(installed)),
+    }
+}
+
+/// The inline text of a result, `.None` when it is too large; other content needs the page.
+fn extract_inline_text(items: [std.json.Value], mut needs_backfill: bool) -> Option<str> {
+    let out = ""
+    let fits = true
+    let count: u64 = 0
+    for i in 0..items.len() {
+        let item: view std.json.Value = items[i]
+        if !cn.client.value.equals(item, "type", "text") {
+            needs_backfill = true
+            continue
+        }
+        let .Some(text) = cn.client.value.str_of(item, "text") else {
+            needs_backfill = true
+            continue
+        }
+        if !fits { continue }
+        let sep: u64 = if count > 0 { 1 } else { 0 }
+        if out.len().saturating_add(text.len().saturating_add(sep)) > LIVE_BYTES {
+            fits = false
+            needs_backfill = true
+            continue
+        }
+        if sep > 0 { out.push("\n") }
+        out.push(text)
+        count += 1
+    }
+    if fits { .Some(out) } else { .None }
+}
+
+fn commit_totals(mut totals: Option<cn.client.history.RowTotals>, prior: Tool, next: Tool) -> bool {
+    let .Some(t) = totals else { return true }
+    let candidate = cn.client.history.RowTotals {
+        resident: t.resident.saturating_sub(prior.bytes).saturating_add(next.bytes),
+        reasoning: t.reasoning,
+        attachments: t.attachments,
+        media: t.media.saturating_sub(prior.media_bytes()).saturating_add(next.media_bytes()),
+        tool_text: t.tool_text.saturating_sub(prior.output_bytes).saturating_add(next.output_bytes),
+    }
+    if candidate.excess().is_some() { return false }
+    totals = .Some(candidate)
+    true
+}
+
+/// Apply one `session.tool.*` event. With `totals`, the change is refused when the window's
+/// budgets would be exceeded.
+pub fn apply_tool(mut row: cn.client.Message, mut totals: Option<cn.client.history.RowTotals>, kind: str, data: std.json.Value, at: Option<u64>) -> ToolChange {
+    // Durable tool checkpoints carry opaque restart state for Code Mode, not transcript UI changes.
+    if kind == "session.tool.durable" { return ToolChange { fit: .Drop } }
+    let at = match at {
+        .Some(value) if value > 0 => Option<u64>.Some(value),
+        _ => Option<u64>.None,
+    }
+    let id = cn.client.value.text(data, "id")
+    if id == "" || id.len() > 256 { return ToolChange { fit: .Repair } }
+    let terminal = kind == "session.tool.success" || kind == "session.tool.failed"
+    if row.role != "assistant" || (row.completed && !terminal) { return ToolChange { fit: .Drop } }
+    let prior_index = tool_at(row, id)
+    if kind == "session.tool.input.started" { return start_tool(mut row, mut totals, id, data, at, prior_index) }
+    let .Some(index) = prior_index else { return ToolChange { fit: .Repair } }
+    match kind {
+        "session.tool.input.delta" | "session.tool.input.ended" => tool_input(mut row, mut totals, index, kind.ends_with(".delta"), data),
+        "session.tool.called" => tool_called(mut row, mut totals, index, data, at),
+        "session.tool.progress" => tool_progress(mut row, mut totals, index, data),
+        "session.tool.success" | "session.tool.failed" => tool_settled(mut row, mut totals, index, kind == "session.tool.success", data, at),
+        _ => ToolChange { fit: .Repair },
+    }
+}
+
+fn start_tool(mut row: cn.client.Message, mut totals: Option<cn.client.history.RowTotals>, id: str, data: std.json.Value, at: Option<u64>, prior: Option<u64>) -> ToolChange {
+    if prior.is_some() { return ToolChange { fit: .Drop } }
+    let .Some(name) = cn.client.value.str_of(data, "name") else { return ToolChange { fit: .Repair } }
+    if name.len() > 256 || row.display_count() >= 1000 { return ToolChange { fit: .Repair } }
+    let tool = Tool {
+        id: id.clone(),
+        name: name.to_owned(),
+        status: "streaming",
+        input: .Str(""),
+        started: at,
+    }
+    measure(mut tool)
+    if totals is .Some(t) {
+        let next = t.resident.saturating_add(std.mem.size_of<Part>().saturating_add(tool.bytes))
+        if next > cn.client.history.MAX_BYTES { return ToolChange { fit: .Applied(tool), fits: false } }
+        let updated = t.clone()
+        updated.resident = next
+        totals = .Some(updated)
+    }
+    append_fragment(mut row, Part.Tool(tool.clone()))
+    ToolChange { fit: .Applied(tool) }
+}
+
+fn tool_input(mut row: cn.client.Message, mut totals: Option<cn.client.history.RowTotals>, index: u64, append: bool, data: std.json.Value) -> ToolChange {
+    let tool = tool_copy(row, index)
+    if tool.status != "streaming" { return ToolChange { fit: .Drop } }
+    if append && tool.input_gapped { return ToolChange { fit: .Drop } }
+    let .Some(next) = cn.client.value.str_of(data, if append { "delta" } else { "text" }) else {
+        tool.input_gapped = true
+        row.parts[index] = .Tool(tool)
+        return ToolChange { fit: .Repair }
+    }
+    let .Some(old) = tool.input.as_str() else { return ToolChange { fit: .Repair } }
+    let new_input_len = if append { old.len().saturating_add(next.len()) } else { next.len() }
+    let new_bytes = tool.bytes.saturating_sub(old.len()).saturating_add(new_input_len)
+    if new_bytes.saturating_add(tool.output_bytes) > LIVE_BYTES {
+        tool.input_gapped = true
+        row.parts[index] = .Tool(tool)
+        return ToolChange { fit: .Repair }
+    }
+    if totals is .Some(t) {
+        let resident = t.resident.saturating_sub(tool.bytes).saturating_add(new_bytes)
+        if resident > cn.client.history.MAX_BYTES {
+            tool.input_gapped = true
+            row.parts[index] = .Tool(tool.clone())
+            return ToolChange { fit: .Applied(tool), fits: false }
+        }
+        let updated = t.clone()
+        updated.resident = resident
+        totals = .Some(updated)
+    }
+    tool.input_gapped = false
+    let input = if append { old } else { "" }
+    input.push(next)
+    tool.input = .Str(input)
+    tool.bytes = new_bytes
+    row.parts[index] = .Tool(tool.clone())
+    ToolChange { fit: .Applied(tool) }
+}
+
+/// Put `next` in place when it fits the window, and report it.
+fn replace_tool(mut row: cn.client.Message, mut totals: Option<cn.client.history.RowTotals>, index: u64, move next: Tool, settled: bool) -> ToolChange {
+    let prior = tool_copy(row, index)
+    let fits = commit_totals(mut totals, prior, next)
+    if fits { row.parts[index] = .Tool(next.clone()) }
+    ToolChange { fit: if settled { .Settled(next) } else { .Applied(next) }, fits }
+}
+
+fn tool_called(mut row: cn.client.Message, mut totals: Option<cn.client.history.RowTotals>, index: u64, data: std.json.Value, at: Option<u64>) -> ToolChange {
+    let tool = tool_copy(row, index)
+    if (tool.status != "streaming" && tool.status != "pending") || tool.ended.is_some() { return ToolChange { fit: .Drop } }
+    tool.status = "running"
+    if at.is_some() { tool.started = at }
+    tool.input = cn.client.value.copy_of(data, "input")
+    tool.input_gapped = false
+    tool.metadata = .Null
+    measure(mut tool)
+    if tool.bytes.saturating_add(tool.output_bytes) > LIVE_BYTES { return ToolChange { fit: .Repair } }
+    replace_tool(mut row, mut totals, index, tool, false)
+}
+
+fn tool_progress(mut row: cn.client.Message, mut totals: Option<cn.client.history.RowTotals>, index: u64, data: std.json.Value) -> ToolChange {
+    let tool = tool_copy(row, index)
+    if tool.ended.is_some() { return ToolChange { fit: .Drop } }
+    if tool.status != "running" { return ToolChange { fit: if tool.status == "streaming" { .Repair } else { .Drop } } }
+    tool.metadata = cn.client.value.copy_of(data, "metadata")
+    tool.trimmed_patches = []
+    measure(mut tool)
+    trim_execute_progress(mut tool)
+    if tool.bytes.saturating_add(tool.output_bytes) > LIVE_BYTES { return ToolChange { fit: .Repair } }
+    replace_tool(mut row, mut totals, index, tool, false)
+}
+
+fn has_attachments(data: std.json.Value) -> bool {
+    match data.get_view("attachments") {
+        .Some(.List { items }) => items.len() > 0,
+        _ => false,
+    }
+}
+
+fn tool_settled(mut row: cn.client.Message, mut totals: Option<cn.client.history.RowTotals>, index: u64, success: bool, data: std.json.Value, at: Option<u64>) -> ToolChange {
+    let tool = tool_copy(row, index)
+    if !tool.is_active() { return ToolChange { fit: .Drop } }
+    let ended = if at.is_some() { at } else { tool.ended }
+    if ended.is_none() { return ToolChange { fit: .Repair } }
+    let needs_backfill = tool.status != "running" || row.completed || tool.started.is_none()
+    tool.ended = ended
+    tool.input_gapped = false
+    tool.trimmed_patches = []
+    if cn.client.value.flag(data, "truncated") { needs_backfill = true }
+    if data.get_view("omitted") is .Some(omitted) && !omitted.is_null() && omitted.as_bool() != .Some(false) { needs_backfill = true }
+    if has_attachments(data) { needs_backfill = true }
+    if success {
+        tool.status = "completed"
+        match data.get_view("content") {
+            .Some(.List { items }) => {
+                if extract_inline_text(items.view_of(), mut needs_backfill) is .Some(out) { tool.output = out.clone() }
+                let budget = remaining_image_bytes(row.parts, tool.id)
+                let live = tool_content_pictures(items.view_of(), row.id, tool.part_index ?? 0, mut budget)
+                adopt_pictures(mut tool, live)
+            }
+            _ => needs_backfill = true,
+        }
+    } else {
+        tool.status = "error"
+        match data.get_view("content") {
+            .None | .Some(.Null) => {}
+            .Some(.List { items }) => {
+                if extract_inline_text(items.view_of(), mut needs_backfill) is .Some(out) { tool.output = out.clone() }
+            }
+            _ => needs_backfill = true,
+        }
+        let message = match cn.client.value.str_of(data, "error.message") {
+            .Some(text) => Option<str>.Some(text.to_owned()),
+            .None => if cn.client.value.str_of(data, "error") is .Some(text) { Option<str>.Some(text.to_owned()) } else { Option<str>.None },
+        }
+        match message {
+            .Some(text) if text.len() <= LIVE_BYTES => tool.error = text.clone(),
+            _ => needs_backfill = true,
+        }
+    }
+    if cn.client.value.present(data, "metadata") {
+        let metadata = cn.client.value.copy_of(data, "metadata")
+        let size = resident_json(metadata)
+        if size.0.saturating_add(size.1) <= LIVE_BYTES { tool.metadata = metadata } else { needs_backfill = true }
+    } else if !no_progress(tool.metadata) {
+        needs_backfill = true
+    }
+    measure(mut tool)
+    if tool.bytes.saturating_add(tool.output_bytes).saturating_add(tool.media_bytes()) > LIVE_BYTES {
+        // Keep settled status and frozen timer even when payload awaits HTTP.
+        needs_backfill = true
+        tool.output = ""
+        tool.error = ""
+        tool.metadata = .Null
+        tool.pictures = []
+        measure(mut tool)
+    }
+    replace_tool(mut row, mut totals, index, tool, needs_backfill)
+}
+
+/// Live images replace the known ones only when none of them was lost to the budget.
+fn adopt_pictures(mut tool: Tool, live: Vec<Picture>) {
+    let has_images = false
+    let complete = true
+    let has_files = false
+    for picture in live {
+        if picture.is_image() {
+            has_images = true
+            if picture.source is .Unavailable { complete = false }
+        } else {
+            has_files = true
+        }
+    }
+    let known_image = tool.pictures.view_of().any({ p => p.is_image() && !(p.source is .Unavailable) })
+    let replaces_images = has_images && (complete || !known_image)
+    let kept: Vec<Picture> = []
+    for picture in tool.pictures {
+        if (picture.is_image() && !replaces_images) || (!picture.is_image() && !has_files) { kept.push(picture.clone()) }
+    }
+    for picture in live {
+        if !picture.is_image() || replaces_images { kept.push(picture.clone()) }
+    }
+    tool.pictures = kept
+}

@@ -1,0 +1,207 @@
+/// Live events applied to the resident window, rolled back when a window budget would be exceeded.
+namespace cn.client.content
+
+@derive(Copy, Eq, Show)
+pub enum ToolEventOutcome { Applied, Drop, Pending }
+
+fn find_row(rows: Vec<cn.client.Message>, id: str) -> Option<u64> {
+    let i = rows.len()
+    while i > 0 {
+        i -= 1
+        if rows[i].id == id { return .Some(i) }
+    }
+    .None
+}
+
+fn find_call(rows: Vec<cn.client.Message>, call: str) -> Option<u64> {
+    let i = rows.len()
+    while i > 0 {
+        i -= 1
+        if rows[i].role == "assistant" && rows[i].parts.view_of().any({ p => p is .Tool(t) && t.id == call }) { return .Some(i) }
+    }
+    .None
+}
+
+pub fn apply_tool_event(mut rows: Vec<cn.client.Message>, message_id: Option<str>, kind: str, data: std.json.Value, at: Option<u64>) -> ToolEventOutcome {
+    let call = cn.client.value.text(data, "id")
+    let index: Option<u64> = .None
+    if message_id is .Some(message) {
+        index = find_row(rows, message)
+    } else if call != "" {
+        index = find_call(rows, call)
+    }
+    if index.is_none() {
+        let .Some(message) = message_id else { return .Pending }
+        if kind != "session.tool.input.started" || rows.len() >= cn.client.history.MAX_ROWS || !cn.client.history.valid_id(message) { return .Pending }
+        rows.push(cn.client.Message { id: message.clone(), role: "assistant", completed: false, body: "", usage: .None, parts: [] })
+        index = .Some(rows.len() - 1)
+    }
+    let .Some(found) = index else { return .Pending }
+    let totals: Option<cn.client.history.RowTotals> = .None
+    match apply_tool(mut rows[found], mut totals, kind, data, at).fit {
+        .Applied(_) | .Settled(_) => .Applied,
+        .Drop => .Drop,
+        .Repair => .Pending,
+    }
+}
+
+pub fn apply_tool_checked(mut rows: Vec<cn.client.Message>, mut totals: cn.client.history.RowTotals, row: u64, kind: str, data: std.json.Value, at: Option<u64>) -> ToolChange {
+    let checked = Option<cn.client.history.RowTotals>.Some(totals.clone())
+    let change = apply_tool(mut rows[row], mut checked, kind, data, at)
+    if checked is .Some(next) { totals = next.clone() }
+    change
+}
+
+pub struct TextChange {
+    pub fit: TextFit
+    pub fits: bool = true
+}
+
+enum TextUndo {
+    Remove(u64),
+    Delta { index: u64, len: u64 },
+    Replace { index: u64, part: Text },
+    Nothing,
+}
+
+fn nth_text(parts: Vec<Part>, ordinal: Option<u64>) -> Option<u64> {
+    let seen: u64 = 0
+    let last: Option<u64> = .None
+    for i in 0..parts.len() {
+        if parts[i] is .Text(_) {
+            if ordinal == .Some(seen) { return .Some(i) }
+            seen += 1
+            last = .Some(i)
+        }
+    }
+    if ordinal.is_some() { .None } else { last }
+}
+
+fn text_len_at(parts: Vec<Part>, index: u64, fallback: u64) -> u64 {
+    if index < parts.len() && parts[index] is .Text(t) { return t.text.len() }
+    fallback
+}
+
+pub fn apply_text_checked(mut rows: Vec<cn.client.Message>, mut totals: cn.client.history.RowTotals, row: u64, event: TextEvent) -> TextChange fails { cn.client.Invalid } {
+    let old_body = rows[row].body.len()
+    let old_parts = rows[row].parts.len()
+    let undo: TextUndo = .Nothing
+    if event is .Start { .. } {
+        undo = .Remove(rows[row].display_count())
+    } else if nth_text(rows[row].parts, event.ordinal()) is .Some(index) {
+        if rows[row].parts[index] is .Text(prior) {
+            undo = if event is .Delta { .. } { .Delta { index, len: prior.text.len() } } else { .Replace { index, part: prior.clone() } }
+        }
+    }
+    let fit = apply_text(mut rows[row], event)?
+    if fit != .Applied && fit != .Settlement { return TextChange { fit } }
+    let next = match undo {
+        .Remove(_) => totals.resident.saturating_sub(old_body).saturating_add(rows[row].body.len()).saturating_add(rows[row].parts.len().saturating_sub(old_parts) * std.mem.size_of<Part>()),
+        .Delta { index, len } => totals.resident.saturating_sub(old_body.saturating_add(len)).saturating_add(rows[row].body.len().saturating_add(text_len_at(rows[row].parts, index, len))),
+        .Replace { index, part } => totals.resident.saturating_sub(old_body.saturating_add(part.text.len())).saturating_add(rows[row].body.len().saturating_add(text_len_at(rows[row].parts, index, part.text.len()))),
+        .Nothing => totals.resident,
+    }
+    if next <= cn.client.history.MAX_BYTES {
+        totals.resident = next
+        return TextChange { fit }
+    }
+    match undo {
+        .Remove(index) => {
+            std.Vec.remove(mut rows[row].parts, index) catch { _ => Part.TooLarge }
+            mark_missing_start(mut rows[row].parts)
+        }
+        .Delta { index, len } => {
+            let part = take_text(mut rows[row].parts, index)
+            part.text = part.text[0..len].clone()
+            // Mark gapped and bounded so later, smaller deltas drop instead of appending
+            // across the rolled-back gap until a resync replaces the fragment.
+            part.provenance = .Partial
+            part.bounded = true
+            rows[row].parts[index] = .Text(part)
+        }
+        .Replace { index, part } => {
+            let restored = part.clone()
+            restored.provenance = .Partial
+            restored.bounded = true
+            rows[row].parts[index] = .Text(restored)
+        }
+        .Nothing => {}
+    }
+    rows[row].body = text_body(rows[row].parts)
+    totals.resident = totals.resident.saturating_sub(old_body).saturating_add(rows[row].body.len())
+    TextChange { fit, fits: false }
+}
+
+enum ReasoningUndo {
+    Remove(u64),
+    Delta { index: u64, len: u64, units: u64, retained: u64 },
+    Replace { index: u64, part: Reasoning },
+    Nothing,
+}
+
+fn last_reasoning(parts: Vec<Part>, ordinal: u64) -> Option<u64> {
+    let i = parts.len()
+    while i > 0 {
+        i -= 1
+        if parts[i] is .Reasoning(r) && r.ordinal == ordinal { return .Some(i) }
+    }
+    .None
+}
+
+fn reasoning_len_at(parts: Vec<Part>, index: u64, fallback: u64) -> u64 {
+    if index < parts.len() && parts[index] is .Reasoning(r) { return r.text.len() }
+    fallback
+}
+
+pub fn apply_reasoning_checked(mut rows: Vec<cn.client.Message>, mut totals: cn.client.history.RowTotals, row: u64, event: ReasoningEvent) -> TextChange {
+    let old_parts = rows[row].parts.len()
+    let undo: ReasoningUndo = .Nothing
+    if event is .Start { .. } {
+        undo = .Remove(rows[row].display_count())
+    } else if last_reasoning(rows[row].parts, event.ordinal()) is .Some(index) {
+        if rows[row].parts[index] is .Reasoning(prior) {
+            undo = if event is .Delta { .. } {
+                .Delta { index, len: prior.text.len(), units: prior.units, retained: prior.retained_units }
+            } else {
+                .Replace { index, part: prior.clone() }
+            }
+        }
+    }
+    let fit = apply_with_window_reasoning(mut rows[row], totals.reasoning, event)
+    if fit != .Applied { return TextChange { fit } }
+    let next = totals.clone()
+    match undo {
+        .Remove(_) => next.resident = next.resident.saturating_add(rows[row].parts.len().saturating_sub(old_parts) * std.mem.size_of<Part>())
+        .Delta { index, len, .. } => next.reasoning = next.reasoning.saturating_sub(len).saturating_add(reasoning_len_at(rows[row].parts, index, len))
+        .Replace { index, part } => next.reasoning = next.reasoning.saturating_sub(part.text.len()).saturating_add(reasoning_len_at(rows[row].parts, index, part.text.len()))
+        .Nothing => {}
+    }
+    if next.excess().is_none() {
+        totals = next
+        return TextChange { fit }
+    }
+    match undo {
+        .Remove(index) => std.Vec.remove(mut rows[row].parts, index) catch { _ => Part.TooLarge }
+        .Delta { index, len, units, retained } => {
+            let part = take_reasoning(mut rows[row].parts, index)
+            let delta = if event is .Delta { text, .. } { cn.client.utf16_units(text) } else { 0 }
+            part.text = part.text[0..len].clone()
+            part.retained_units = retained
+            // Units stay above what is retained so later deltas never append to the pre-gap prefix.
+            part.units = std.num.max<u64>(units.saturating_add(delta), retained.saturating_add(1))
+            part.provenance = .Partial
+            part.bounded = true
+            rows[row].parts[index] = .Reasoning(part)
+        }
+        .Replace { index, part } => {
+            let restored = part.clone()
+            let end = if event is .End { text, .. } { cn.client.utf16_units(text) } else { 0 }
+            restored.units = std.num.max<u64>(std.num.max<u64>(restored.units, end), restored.retained_units.saturating_add(1))
+            restored.provenance = .Partial
+            restored.bounded = true
+            rows[row].parts[index] = .Reasoning(restored)
+        }
+        .Nothing => {}
+    }
+    TextChange { fit, fits: false }
+}

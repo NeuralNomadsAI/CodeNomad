@@ -1,0 +1,116 @@
+/// Reading and editing native JSON of unknown shape. A path is member names joined by dots.
+namespace cn.client.value
+
+pub fn find(v: std.json.Value, path: str) -> Option<view std.json.Value> from { v } {
+    if !path.contains(".") { return v.get_view(path) }
+    let dot = path.find(".") ?? 0
+    let .Some(next) = v.get_view(path[0..dot]) else { return .None }
+    find(next, path[dot + 1..])
+}
+
+pub fn str_of(v: std.json.Value, path: str) -> Option<view str> from { v } {
+    let .Some(found) = find(v, path) else { return .None }
+    found.as_str_view()
+}
+
+/// The string at `path`, `""` on another shape.
+pub fn text(v: std.json.Value, path: str) -> str {
+    let .Some(found) = str_of(v, path) else { return "" }
+    found.to_owned()
+}
+
+pub fn equals(v: std.json.Value, path: str, want: str) -> bool {
+    let .Some(found) = str_of(v, path) else { return false }
+    found == want
+}
+
+pub fn uint(v: std.json.Value, path: str) -> Option<u64> {
+    let .Some(found) = find(v, path) else { return .None }
+    found.as_u64()
+}
+
+pub fn int(v: std.json.Value, path: str) -> Option<i64> {
+    let .Some(found) = find(v, path) else { return .None }
+    found.as_i64()
+}
+
+pub fn real(v: std.json.Value, path: str) -> Option<f64> {
+    let .Some(found) = find(v, path) else { return .None }
+    found.as_f64()
+}
+
+pub fn flag(v: std.json.Value, path: str) -> bool {
+    let .Some(found) = find(v, path) else { return false }
+    found.as_bool() ?? false
+}
+
+/// Present and not `null`.
+pub fn present(v: std.json.Value, path: str) -> bool {
+    let .Some(found) = find(v, path) else { return false }
+    !found.is_null()
+}
+
+/// An owned copy of the member at `path`, `null` when absent.
+pub fn copy_of(v: std.json.Value, path: str) -> std.json.Value {
+    let .Some(found) = find(v, path) else { return .Null }
+    found.to_owned()
+}
+
+/// Set or replace a member of an object; another shape is left alone.
+pub fn set(mut v: std.json.Value, key: str, move item: std.json.Value) {
+    match move std.mem.replace(mut v, .Null) {
+        .Object { keys, values } => {
+            let ks = keys
+            let vs = values
+            let at = ks.len()
+            for i in 0..ks.len() {
+                if ks[i] == key {
+                    at = i
+                    break
+                }
+            }
+            if at < ks.len() {
+                vs[at] = item
+            } else {
+                ks.push(key.clone())
+                vs.push(item)
+            }
+            v = .Object { keys: ks, values: vs }
+        }
+        other => v = other
+    }
+}
+
+/// Remove a member of an object and hand it back.
+pub fn take(mut v: std.json.Value, key: str) -> Option<std.json.Value> {
+    let taken: Option<std.json.Value> = .None
+    match move std.mem.replace(mut v, .Null) {
+        .Object { keys, values } => {
+            let ks = keys
+            let vs = values
+            let kept = std.json.object()
+            for i in 0..ks.len() {
+                if ks[i] == key {
+                    taken = .Some(vs[i].clone())
+                } else {
+                    kept.push(ks[i].clone(), vs[i].clone())
+                }
+            }
+            v = kept.finish()
+        }
+        other => v = other
+    }
+    taken
+}
+
+pub fn object() -> std.json.Value { std.json.object().finish() }
+
+/// `value` with `key` set, to write request bodies and expected fixtures.
+pub fn with(move v: std.json.Value, key: str, move item: std.json.Value) -> std.json.Value {
+    let out = v
+    set(mut out, key, item)
+    out
+}
+
+pub fn string(s: str) -> std.json.Value { .Str(s.clone()) }
+pub fn number(n: u64) -> std.json.Value { std.json.Value.from_u64(n) }

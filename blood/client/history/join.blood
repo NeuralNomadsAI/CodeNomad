@@ -1,0 +1,156 @@
+/// Joining overlapping history windows.
+namespace cn.client.history
+
+@derive(Copy, Eq, Show)
+pub enum HistoryEdge { Oldest, Before, After }
+
+/// The longest suffix of `left` that is a prefix of `right`.
+fn overlap(left: [cn.client.Message], right: [cn.client.Message]) -> u64 fails { cn.client.Invalid } {
+    let n = std.num.min<u64>(left.len(), right.len())
+    while n > 0 {
+        let same = true
+        for i in 0..n {
+            if left[left.len() - n + i].id != right[i].id {
+                same = false
+                break
+            }
+        }
+        if same { return n }
+        n -= 1
+    }
+    fail cn.client.Invalid { why: "history windows lost their overlap" }
+}
+
+/// The server's ordered overlap is the continuity proof; IDs never determine ordering.
+pub fn join(left: [cn.client.Message], right: [cn.client.Message]) -> Vec<cn.client.Message> fails { ResidentLimit, ReasoningLimit, cn.client.Invalid } {
+    let rows: Vec<cn.client.Message> = []
+    if left.len() == 0 || right.len() == 0 {
+        for row in left { rows.push(row.clone()) }
+        for row in right { rows.push(row.clone()) }
+        check(rows)?
+        return rows
+    }
+    let prefix = left.len() - overlap(left, right)?
+    for i in 0..prefix { rows.push(left[i].clone()) }
+    for row in right { rows.push(row.clone()) }
+    // A page-head total includes the retained prefix. Walk that prefix locally
+    // so omissions still apply, keeping only the intervening filtered work.
+    reconcile_usage(left, mut rows, prefix)
+    check(rows)?
+    rows
+}
+
+fn relevant(row: cn.client.Message) -> bool { row.role == "assistant" || row.starts_usage_turn() }
+
+fn reconcile_usage(left: [cn.client.Message], mut rows: Vec<cn.client.Message>, prefix: u64) {
+    let previous: Option<u64> = .None
+    let i = prefix
+    while i > 0 && previous.is_none() {
+        i -= 1
+        if relevant(left[i]) { previous = .Some(i) }
+    }
+    let index = rows.len() - 1
+    for at in prefix..rows.len() {
+        if relevant(rows[at]) {
+            index = at
+            break
+        }
+    }
+    if rows[index].starts_usage_turn() { return }
+    if index < left.len() {
+        if rows[index].role == "assistant" && left[index].role == "assistant" {
+            let retained = previous is .Some(p) && left[p].role == "assistant"
+            reconcile_shared_usage(left[index], mut rows[index], retained)
+        }
+        return
+    }
+    let .Some(before) = previous else { return }
+    let .Some(projection) = rows[index].projection() else { return }
+    let .Some(wanted) = projection.prior_gap.clone() else { return }
+    let gap = wanted.usage.clone()
+    if wanted.after != left[before].id {
+        let cursor = left.len() - 1
+        if wanted.after != left[cursor].id { return }
+        let .Some(at_cursor) = left[cursor].projection() else { return }
+        let .Some(carried) = at_cursor.prior_gap.clone() else { return }
+        if carried.after != left[before].id { return }
+        gap = carried.usage.plus(wanted.usage)
+    }
+    let assistant = rows[index].role == "assistant"
+    let last = rows[index].parts.len() - 1
+    if rows[index].parts[last] is .PriorUsage(metadata) {
+        let next = metadata.clone()
+        if assistant {
+            next.prior = gap
+            next.has_prior = true
+            next.prior_turn_complete = false
+            next.prior_gap = .None
+        } else {
+            // A whole continuation page can consist of notices.
+            next.prior_gap = .Some(cn.client.content.PriorGap { after: left[before].id.clone(), usage: gap })
+        }
+        rows[index].parts[last] = .PriorUsage(next)
+    }
+}
+
+/// Only the first shared assistant can have a different predecessor on the two pages. Preserve
+/// the interval, never the older fragments or their markers.
+fn reconcile_shared_usage(old: cn.client.Message, mut row: cn.client.Message, retained_assistant: bool) {
+    let has_left = false
+    let left_complete = false
+    let left_usage = cn.client.content.Usage {}
+    if old.projection() is .Some(p) && p.has_prior {
+        has_left = true
+        left_complete = p.prior_turn_complete
+        left_usage = p.prior.clone()
+    }
+    let metadata = cn.client.content.ProjectionMetadata {}
+    let has_right = false
+    let right_complete = false
+    if row.projection() is .Some(p) {
+        metadata = p.to_owned()
+        has_right = p.has_prior
+        right_complete = p.prior_turn_complete
+    }
+    let use_left = if has_right { right_complete && retained_assistant && !left_complete } else { has_left }
+    if !use_left { return }
+    metadata.prior = left_usage
+    metadata.has_prior = has_left
+    metadata.prior_turn_complete = left_complete
+    metadata.prior_gap = .None
+    let n = row.parts.len()
+    if n > 0 && row.parts[n - 1] is .PriorUsage(_) {
+        row.parts[n - 1] = .PriorUsage(metadata)
+    } else {
+        row.parts.push(cn.client.content.Part.PriorUsage(metadata))
+    }
+}
+
+/// An edge page must keep the overlap with what is shown.
+pub fn edge_page(page: Page, shown: [cn.client.Message], edge: HistoryEdge) fails { ResidentLimit, ReasoningLimit, cn.client.Invalid } {
+    check(page.rows)?
+    if edge == .Oldest {
+        if page.older.is_some() { fail cn.client.Invalid { why: "oldest history has an older cursor" } }
+        return
+    }
+    if shown.len() == 0 || page.rows.len() == 0 { return }
+    let anchor = if edge == .Before { 0 } else { shown.len() - 1 }
+    for row in page.rows {
+        if row.id == shown[anchor].id { return }
+    }
+    fail cn.client.Invalid { why: "history windows lost their overlap" }
+}
+
+/// True when every row present in both snapshots keeps the same relative order.
+pub fn order_consistent(left: [cn.client.Message], right: [cn.client.Message]) -> bool {
+    let positions = Map.new<str, u64>()
+    for i in 0..left.len() { positions.insert(left[i].id.clone(), i) }
+    let previous: Option<u64> = .None
+    for row in right {
+        if positions.lookup(row.id) is .Some(index) {
+            if previous is .Some(prior) && index <= prior { return false }
+            previous = .Some(index)
+        }
+    }
+    true
+}

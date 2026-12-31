@@ -1,0 +1,125 @@
+namespace cn.client.content
+
+pub fn Shell.resident_bytes(s: Shell) -> u64 { std.mem.size_of<Shell>() + s.command.len() + s.status.len() }
+pub fn Shell.min_resident_bytes(s: Shell) -> u64 { std.mem.size_of<Shell>() + s.status.len() }
+pub fn Shell.output_bytes(s: Shell) -> u64 {
+    match s.output {
+        .Some(output) => output.len(),
+        .None => 0,
+    }
+}
+
+pub fn Shell.with_resident_budget(s: Shell, budget: u64) -> Shell {
+    let out = s.clone()
+    if s.resident_bytes() > budget {
+        out.command = cn.client.clip(s.command, budget.saturating_sub(s.min_resident_bytes())).to_owned()
+    }
+    out
+}
+
+/// A passive `Tool` view for the shared shell renderer. `failure` carries the localized notice
+/// for cancelled, timed-out or non-zero exits.
+pub fn Shell.as_tool(s: Shell, id: str, failure: Option<str>) -> Tool {
+    let status = if s.status == "running" { "running" } else if failure.is_some() { "error" } else { "completed" }
+    let input = cn.client.value.with(cn.client.value.object(), "command", cn.client.value.string(s.command))
+    let metadata = cn.client.value.object()
+    if s.output is .Some(output) { cn.client.value.set(mut metadata, "output", cn.client.value.string(output)) }
+    let tool = Tool {
+        id: id.clone(),
+        name: "shell",
+        status: status.clone(),
+        input,
+        metadata,
+        output: if status == "completed" { s.output.clone() ?? "" } else { "" },
+        error: failure.clone() ?? "",
+        started: s.created,
+        message_created: s.created,
+        ended: s.completed,
+    }
+    measure(mut tool)
+    tool
+}
+
+/// Account a tool's resident and output text bytes after it changed.
+pub fn measure(mut tool: Tool) {
+    let input = resident_json(tool.input)
+    let metadata = resident_json(tool.metadata)
+    tool.bytes = std.mem.size_of<Tool>() + tool.id.len() + tool.name.len() + tool.status.len() + std.mem.size_of<TrimmedPatch>() * tool.trimmed_patches.len() + input.0 + input.1 + metadata.0
+    tool.output_bytes = metadata.1 + tool.output.len() + tool.error.len()
+}
+
+pub fn Tool.retained_bytes(t: Tool) -> u64 { t.bytes + t.output_bytes + t.media_bytes() }
+
+pub fn Tool.min_resident_bytes(t: Tool) -> u64 {
+    t.id.len() + t.name.len() + t.status.len() + std.mem.size_of<Tool>() + 2 * std.mem.size_of<std.json.Value>()
+}
+
+pub fn Tool.media_bytes(t: Tool) -> u64 {
+    let total: u64 = 0
+    for item in t.pictures {
+        total += std.mem.size_of<Picture>() + item.mime.len() + item.source.retained_bytes()
+        if item.name is .Some(name) { total += name.len() }
+    }
+    total
+}
+
+pub fn Tool.with_resident_budget(t: Tool, budget: u64) -> Tool {
+    let out = t.clone()
+    if t.bytes <= budget { return out }
+    let base = t.id.len() + t.name.len() + t.status.len() + std.mem.size_of<Tool>()
+    let room = budget.saturating_sub(base + 2 * std.mem.size_of<std.json.Value>())
+    let fields = cn.client.value.with(cn.client.value.with(cn.client.value.object(), "input", t.input.clone()), "metadata", t.metadata.clone())
+    let kept = bounded_tool_json(fields, room, std.u64.MAX)
+    out.input = kept.input.clone()
+    out.metadata = kept.metadata.clone()
+    out.output_bytes = kept.md_text + t.error.len() + t.output.len()
+    out.input_gapped = false
+    out.trimmed_patches = []
+    out.bytes = base + kept.input_nodes + kept.input_text + kept.md_nodes
+    out
+}
+
+/// The whole tool cut to `budget`, pictures dropped.
+pub fn Tool.with_budget(t: Tool, budget: u64) -> Tool {
+    if t.retained_bytes() <= budget { return t.clone() }
+    let status = if t.status.len() <= 64 { t.status.clone() } else { "unknown" }
+    let base = t.id.len() + t.name.len() + status.len() + std.mem.size_of<Tool>()
+    let node = std.mem.size_of<std.json.Value>()
+    let left = budget.saturating_sub(base + 2 * node)
+    let input = take_json(t.input, mut left)
+    let metadata = take_json(t.metadata, mut left)
+    let error = take_str(t.error, mut left)
+    let output = take_str(t.output, mut left)
+    let in_size = resident_json(input)
+    let md_size = resident_json(metadata)
+    Tool {
+        part_index: t.part_index,
+        tool_ordinal: t.tool_ordinal,
+        id: t.id.clone(),
+        name: t.name.clone(),
+        status,
+        input,
+        metadata,
+        output_bytes: md_size.1 + error.len() + output.len(),
+        output,
+        error,
+        started: t.started,
+        message_created: t.message_created,
+        ended: t.ended,
+        bytes: base + in_size.0 + in_size.1 + md_size.0,
+    }
+}
+
+fn take_str(src: str, mut left: u64) -> str {
+    let kept = cn.client.clip(src, left).to_owned()
+    left -= kept.len()
+    kept
+}
+
+fn take_json(value: std.json.Value, mut left: u64) -> std.json.Value {
+    let size = resident_json(value)
+    let extra = size.0 - std.mem.size_of<std.json.Value>() + size.1
+    if extra > left { return .Null }
+    left -= extra
+    value.clone()
+}

@@ -1,0 +1,74 @@
+/// The resident message and the text rules every area shares.
+namespace cn.client
+
+/// A native value or payload that does not have the shape CodeNomad consumes.
+pub struct Invalid { pub why: str }
+
+pub struct Message {
+    pub id: str
+    pub role: str
+    pub completed: bool
+    pub body: str
+    pub usage: Option<cn.client.content.Usage>
+    pub parts: Vec<cn.client.content.Part>
+}
+
+/// Usage metadata follows all native fragments, outside display and stream limits.
+pub fn Message.display_count(m: Message) -> u64 {
+    let n = m.parts.len()
+    if n > 0 && m.parts[n - 1] is .PriorUsage(_) { n - 1 } else { n }
+}
+
+pub fn Message.display_parts(m: Message) -> [cn.client.content.Part] from { m } {
+    let n = m.display_count()
+    m.parts[0..n]
+}
+
+pub fn Message.projection(m: Message) -> Option<view cn.client.content.ProjectionMetadata> from { m } {
+    if m.parts.len() == 0 { return .None }
+    match m.parts[m.parts.len() - 1] {
+        .PriorUsage(metadata) => .Some(metadata),
+        _ => .None,
+    }
+}
+
+/// Session shell commands are user inputs. Assistant tool calls stay in their step.
+pub fn Message.starts_usage_turn(m: Message) -> bool { m.role == "user" || m.role == "shell" }
+
+/// The row holds less than the stored text: shortened, or too large to be sent.
+pub fn Message.text_is_partial(m: Message) -> bool {
+    m.truncated_user_digest().is_some() || m.parts.view_of().any({ p => p is .TooLarge })
+}
+
+pub fn Message.truncated_user_digest(m: Message) -> Option<str> {
+    if m.parts.len() == 0 { return .None }
+    match m.parts.view_of()[m.parts.len() - 1] {
+        .Text(text) => text.user_digest.clone(),
+        _ => .None,
+    }
+}
+
+/// The longest prefix of at most `max` bytes that ends on a character boundary.
+pub fn clip(text: str, max: u64) -> view str from { text } {
+    if text.len() <= max { return text[0..text.len()] }
+    text[0..text.floor_char_boundary(max)]
+}
+
+pub fn utf16_units(text: str) -> u64 {
+    if std.text.is_ascii(text) { return text.len() }
+    let n: u64 = 0
+    for c in text.chars() {
+        let code: u32 = c
+        n += if code > 0xffff { 2 } else { 1 }
+    }
+    n
+}
+
+/// Whether `text` fits within `max` UTF-16 code units, scanning only when it might not.
+pub fn within_utf16_units(text: str, max: u64) -> bool {
+    text.len() <= max || (text.len() / 3 <= max && utf16_units(text) <= max)
+}
+
+pub fn lowercase(text: str) -> str {
+    if std.text.is_ascii(text) { std.text.ascii_lower_str(text) } else { std.text.lower(text) }
+}

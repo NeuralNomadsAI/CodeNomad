@@ -1,0 +1,184 @@
+/// Ordered native message blocks. Tool data is passive; this module never executes calls.
+namespace cn.client.content
+
+pub enum Part {
+    Text(Text),
+    Reasoning(Reasoning),
+    SubagentReport(SubagentReport),
+    System(SystemContext),
+    Shell(Shell),
+    Tool(Tool),
+    Skill(Skill),
+    File(File),
+    PriorUsage(ProjectionMetadata),
+    /// A message too large to serve: its place is kept, its content is not sent.
+    TooLarge,
+}
+
+@derive(Eq)
+pub struct SystemContext { pub description: str }
+
+/// Window provenance kept outside the native fragment list.
+@derive(Eq)
+pub struct ProjectionMetadata {
+    pub prior: Usage = Usage {}
+    pub has_prior: bool = false
+    pub prior_turn_complete: bool = false
+    /// Only filtered work since the preceding visible assistant, for a joined page.
+    pub prior_gap: Option<PriorGap> = .None
+    pub hidden_technical_after: Option<u64> = .None
+    /// Display positions of the first and last named files in this step.
+    pub named_file_bounds: Option<(u64, u64)> = .None
+    pub separated_answer: bool = false
+    pub continuation_part_index: Option<u64> = .None
+}
+
+@derive(Eq)
+pub struct PriorGap {
+    pub after: str
+    pub usage: Usage
+}
+
+pub fn ProjectionMetadata.gap_bytes(p: ProjectionMetadata) -> u64 {
+    match p.prior_gap {
+        .Some(gap) => gap.after.len(),
+        .None => 0,
+    }
+}
+
+pub fn ProjectionMetadata.resident_bytes(p: ProjectionMetadata) -> u64 {
+    std.mem.size_of<Part>() + p.gap_bytes()
+}
+
+@derive(Copy, Eq)
+pub enum TextProvenance { Live, Partial, Closed }
+
+@derive(Eq)
+pub struct Text {
+    pub part_index: Option<u64>
+    pub text_run_ordinal: Option<u64> = .None
+    pub text: str
+    pub provenance: TextProvenance
+    pub bounded: bool = false
+    /// An unnumbered delta or end now belongs to a later, missing fragment.
+    pub missing_next: bool = false
+    /// Only the empty fragment following a truncated user body carries its original digest.
+    pub user_digest: Option<str> = .None
+}
+
+/// A native reasoning fragment, identified by its ordinal within the assistant step.
+@derive(Eq)
+pub struct Reasoning {
+    pub part_index: Option<u64> = .None
+    pub run_ordinal: Option<u64> = .None
+    pub ordinal: u64
+    pub text: str = ""
+    pub units: u64 = 0
+    pub retained_units: u64 = 0
+    pub provenance: TextProvenance
+    pub bounded: bool = false
+    pub created: Option<u64> = .None
+    pub completed: Option<u64> = .None
+}
+
+pub fn Reasoning.visible(r: Reasoning) -> bool { r.units > r.retained_units || !r.text.trim().is_empty() }
+
+@derive(Eq)
+pub struct SubagentReport {
+    pub child: str
+    pub state: str
+    pub body: str
+    pub created: u64
+}
+
+@derive(Eq)
+pub struct Shell {
+    pub command: str
+    pub status: str
+    pub exit: Option<i64> = .None
+    pub output: Option<str> = .None
+    pub created: Option<u64> = .None
+    pub completed: Option<u64> = .None
+}
+
+@derive(Eq)
+pub struct Tool {
+    pub part_index: Option<u64> = .None
+    pub tool_ordinal: Option<u64> = .None
+    pub id: str
+    pub name: str
+    pub status: str
+    pub input: std.json.Value = .Null
+    pub metadata: std.json.Value = .Null
+    pub output: str = ""
+    pub error: str = ""
+    pub started: Option<u64> = .None
+    pub message_created: Option<u64> = .None
+    pub ended: Option<u64> = .None
+    pub pictures: Vec<Picture> = []
+    /// Live streaming state: a gap in the input, and the patches dropped to fit the budget.
+    pub input_gapped: bool = false
+    pub trimmed_patches: Vec<TrimmedPatch> = []
+    /// Resident bytes outside output, and output text bytes.
+    pub bytes: u64 = 0
+    pub output_bytes: u64 = 0
+}
+
+@derive(Eq)
+pub struct TrimmedPatch {
+    pub index: u64
+    pub sha256: str
+}
+
+pub fn Tool.is_active(t: Tool) -> bool { t.status == "pending" || t.status == "streaming" || t.status == "running" }
+
+@derive(Eq)
+pub struct Skill {
+    pub id: str
+    pub skill_id: str
+    pub name: str
+}
+
+@derive(Eq)
+pub struct File {
+    pub id: str
+    pub mime: str
+    pub name: Option<str> = .None
+    pub reference: Option<Reference> = .None
+    pub picture: Option<PictureSource> = .None
+}
+
+@derive(Eq)
+pub struct Reference {
+    pub message: str
+    pub ordinal: u64
+    pub sha256: str
+}
+
+@derive(Eq)
+pub struct Picture {
+    pub name: Option<str> = .None
+    pub mime: str
+    pub source: PictureSource
+}
+
+@derive(Eq)
+pub enum PictureSource {
+    Inline(str),
+    Http(str),
+    Attachment(Reference),
+    /// The server's `session-media` path for an image it did not inline.
+    Deferred(str),
+    Unavailable,
+}
+
+/// Native counters and USD cost on an assistant step or session.
+@derive(Eq)
+pub struct Usage {
+    pub input: u64 = 0
+    pub output: u64 = 0
+    pub reasoning: u64 = 0
+    pub cache_read: u64 = 0
+    pub cache_write: u64 = 0
+    pub cost: f64 = 0.0
+}

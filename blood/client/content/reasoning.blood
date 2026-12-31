@@ -1,0 +1,99 @@
+namespace cn.client.content
+
+pub enum ReasoningEvent {
+    Start { ordinal: u64, at: u64 },
+    Delta { ordinal: u64, text: str },
+    End { ordinal: u64, at: u64, text: str },
+}
+
+pub fn ReasoningEvent.ordinal(e: ReasoningEvent) -> u64 {
+    match e {
+        .Start { ordinal, .. } => ordinal,
+        .Delta { ordinal, .. } => ordinal,
+        .End { ordinal, .. } => ordinal,
+    }
+}
+
+pub fn apply_reasoning(mut rows: Vec<cn.client.Message>, id: str, event: ReasoningEvent) -> TextFit {
+    let index = rows.len()
+    let total: u64 = 0
+    for i in 0..rows.len() {
+        if rows[i].id == id { index = i }
+        total += reasoning_bytes(rows[i].parts)
+    }
+    if index == rows.len() { return .Repair }
+    apply_with_window_reasoning(mut rows[index], total, event)
+}
+
+/// The fragment's share of the window: what the other rows' reasoning leaves it.
+pub fn apply_with_window_reasoning(mut row: cn.client.Message, window_reasoning: u64, event: ReasoningEvent) -> TextFit {
+    let outside = window_reasoning.saturating_sub(reasoning_bytes(row.parts))
+    let cap = std.num.max<u64>(cn.client.history.MAX_BYTES, reasoning_bytes(row.parts))
+    let capacity = std.num.min<u64>(cn.client.history.WINDOW_BYTES.saturating_sub(outside), cap)
+    apply_reasoning_within(mut row, event, capacity)
+}
+
+fn take_reasoning(mut parts: Vec<Part>, i: u64) -> Reasoning {
+    match move std.mem.replace(mut parts[i], Part.TooLarge) {
+        .Reasoning(r) => r,
+        _ => Reasoning { ordinal: 0, provenance: .Partial },
+    }
+}
+
+/// `capacity` bounds the reasoning text of this row.
+pub fn apply_reasoning_within(mut row: cn.client.Message, event: ReasoningEvent, capacity: u64) -> TextFit {
+    if row.role != "assistant" || row.completed { return .Drop }
+    let ordinal = event.ordinal()
+    let count: u64 = 0
+    let other_bytes: u64 = 0
+    let target: Option<u64> = .None
+    for i in 0..row.parts.len() {
+        if row.parts[i] is .Reasoning(r) {
+            count += 1
+            if r.ordinal == ordinal { target = .Some(i) } else { other_bytes = other_bytes.saturating_add(r.text.len()) }
+        }
+    }
+    if event is .Start { at, .. } {
+        if ordinal < count { return .Drop }
+        if ordinal != count || row.display_count() >= 1000 { return .Repair }
+        append_fragment(mut row, Part.Reasoning(Reasoning { ordinal, provenance: .Live, created: .Some(at) }))
+        return .Applied
+    }
+    if ordinal.saturating_add(1) < count { return .Drop }
+    let .Some(index) = target else { return .Repair }
+    let budget = capacity.saturating_sub(other_bytes)
+    let part = take_reasoning(mut row.parts, index)
+    if part.provenance == .Closed {
+        row.parts[index] = .Reasoning(part)
+        return .Drop
+    }
+    let fit: TextFit = .Applied
+    match event {
+        .Delta { text, .. } => {
+            if part.bounded {
+                fit = .Drop
+            } else {
+                let delta_units = cn.client.utf16_units(text)
+                if part.retained_units == part.units {
+                    let cut = cn.client.clip(text, budget.saturating_sub(part.text.len()))
+                    part.retained_units += if cut.len() == text.len() { delta_units } else { cn.client.utf16_units(cut) }
+                    part.text.push(cut)
+                }
+                part.units = part.units.saturating_add(delta_units)
+            }
+        }
+        .End { at, text, .. } => {
+            let cut = text.floor_char_boundary(std.num.min<u64>(text.len(), budget))
+            part.text = text[0..cut].clone()
+            let total = cn.client.utf16_units(text)
+            part.retained_units = if cut == text.len() { total } else { cn.client.utf16_units(part.text) }
+            part.units = total
+            part.completed = .Some(at)
+            part.provenance = .Closed
+            part.bounded = false
+        }
+        .Start { .. } => fit = .Repair
+    }
+    row.parts[index] = .Reasoning(part)
+    fit
+}
