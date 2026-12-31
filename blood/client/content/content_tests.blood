@@ -1,0 +1,338 @@
+namespace cn.client.content
+
+priv const PNG: str = "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAECAYAAACzzX7wAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAAEklEQVQImWNQSFjwHx9moL0CAFNzQ+EMxFw9AAAAAElFTkSuQmCC"
+
+priv fn json(text: str) -> std.json.Value { std.json.Value.parse(text) ?? .Null }
+
+priv fn quote(text: str) -> str { std.json.Value.Str(text.clone()).encode() }
+
+priv fn msg(text: str) -> cn.client.Message {
+    let decoded: Option<cn.client.Message> = try cn.client.history.decode_message(json(text))
+    if decoded is .Some(row) { return row.clone() }
+    cn.client.Message { id: "", role: "", completed: false, body: "", usage: .None, parts: [] }
+}
+
+priv fn step(content: str, completed: bool) -> cn.client.Message {
+    let time = if completed { "{\"completed\":12000}" } else { "{}" }
+    msg("{\"id\":\"row\",\"type\":\"assistant\",\"time\":$time,\"content\":[$content]}")
+}
+
+priv fn call(id: str, name: str, state: str) -> str { "{\"type\":\"tool\",\"id\":\"$id\",\"name\":\"$name\",\"state\":$state}" }
+
+priv fn apply(mut row: cn.client.Message, kind: str, data: str, at: Option<u64>) -> ToolFit {
+    let totals: Option<cn.client.history.RowTotals> = .None
+    apply_tool(mut row, mut totals, "session.tool.$kind", json(data), at).fit
+}
+
+priv fn applied(mut row: cn.client.Message, kind: str, data: str) -> bool { apply(mut row, kind, data, .None) is .Applied(_) }
+
+priv fn tool(row: cn.client.Message, id: str) -> Tool {
+    for part in row.parts {
+        if part is .Tool(t) && t.id == id { return t.clone() }
+    }
+    Tool { id: "", name: "", status: "" }
+}
+
+priv fn merged(live: cn.client.Message, move fetched: cn.client.Message) -> cn.client.Message {
+    let lives: Vec<cn.client.Message> = [live.clone()]
+    let page: Vec<cn.client.Message> = [fetched]
+    let joined: Option<()> = try merge_page(lives, mut page)
+    if joined.is_none() { return cn.client.Message { id: "", role: "", completed: false, body: "", usage: .None, parts: [] } }
+    page[0].clone()
+}
+
+priv fn of_length(v: std.json.Value, path: str) -> u64 { (cn.client.str_at(v, path) ?? "").len() }
+
+test "usage keeps named file boundaries outside the display slots" {
+    for (name, bounds) in [("notes.txt", Option<(u64, u64)>.Some((1u64, 1u64))), ("", .None)] {
+        let row = json("{\"type\":\"assistant\",\"time\":{\"completed\":2},\"content\":[{\"type\":\"text\",\"text\":\"a\"},{\"type\":\"file\",\"name\":${quote(name)}},{\"type\":\"text\",\"text\":\"b\"}],\"priorTurnUsage\":{\"tokens\":{\"input\":120}}}")
+        for parts in [decode(row)?, decode_bounded(row, 4096)?] {
+            assert parts.len() == 3 && parts[0] is .Text(_)
+            assert parts[1] is .Text(t) && t.part_index == .Some(2)
+            assert parts[2] is .PriorUsage(p) && p.named_file_bounds == bounds
+        }
+    }
+}
+
+test "usage leaves the thousandth fragment to each stream" {
+    let content = std.text.join([("{\"type\":\"text\",\"text\":\"x\"}").clone() for _ in 0..999], ",")
+    let row = msg("{\"id\":\"a\",\"type\":\"assistant\",\"content\":[$content],\"priorTurnUsage\":{\"tokens\":{\"input\":120}}}")
+    let text = row.clone()
+    let thought = row.clone()
+    let tooled = row.clone()
+    let start = TextEvent.Start { ordinal: .None }
+    assert apply_text(mut text, start)? == .Applied
+    assert apply_with_window_reasoning(mut thought, 0, .Start { ordinal: 0, at: 1 }) == .Applied
+    assert applied(mut tooled, "input.started", "{\"id\":\"read\",\"name\":\"read\"}")
+    for row in [text, thought, tooled] {
+        let full = row.clone()
+        assert full.display_parts().len() == 1000
+        assert full.parts[full.parts.len() - 1] is .PriorUsage(p) && p.prior.input == 120
+        assert apply_text(mut full, start)? == .Repair
+    }
+}
+
+test "a usage gap alone fits both decoders without becoming a turn total" {
+    let source = std.text.repeat("a", 256)
+    let row = json("{\"type\":\"assistant\",\"time\":{\"completed\":1},\"content\":[{\"type\":\"text\",\"text\":\"ok\"}],\"priorGapAfter\":\"$source\",\"priorGapUsage\":{\"tokens\":{\"input\":7},\"cost\":0.125}}")
+    let budget = 2 * std.mem.size_of<Part>() + source.len() + 2
+    let parts = decode_bounded(row, budget)?
+    let whole = decode(row)?
+    assert parts.len() == whole.len() && bytes(parts) == budget && part_bytes(parts).bytes == budget
+    assert parts[parts.len() - 1] is .PriorUsage(p) && !p.prior_turn_complete && p.prior == Usage {}
+        && p.prior_gap is .Some(gap) && gap.after == source && gap.usage.input == 7
+    assert bytes(decode_bounded(row, budget - 1)?) < budget
+}
+
+test "filtered usage stays within the resident budget" {
+    let budget = 2 * std.mem.size_of<Part>() + 3
+    for (hint, completed, expected) in [
+        ("1", "2", Option<u64>.Some(1u64)), ("2", "2", .None), ("true", "2", .None), ("1", "null", .None),
+    ] {
+        let row = json("{\"type\":\"assistant\",\"time\":{\"completed\":$completed},\"content\":[{\"type\":\"text\",\"text\":\"\\ufeff\"}],\"priorTurnUsage\":{\"tokens\":{\"input\":120}},\"hiddenTechnicalAfter\":$hint}")
+        let parts = decode_bounded(row, budget)?
+        assert bytes(parts) <= budget
+        assert parts[parts.len() - 1] is .PriorUsage(p) && p.prior.input == 120 && p.hidden_technical_after == expected
+        assert bytes(decode_bounded(row, budget - 1)?) < budget
+    }
+}
+
+test "subagent and background reports need matching closing tags" {
+    for (text, expected) in [
+        ("<subagent sessionID=\"child1\" state=\"completed\" description=\"Check \"foo\"\" >\nDone\n</subagent>", "child1 completed Done"),
+        ("<background-result kind=\"subagent\" sessionID=\"child2\" state=\"error\" description=\"Verify \"bar\"\">\nFailed\n</background-result>", "child2 error Failed"),
+        ("<background-result kind=\"shell\" sessionID=\"child2\" state=\"completed\">\nNope\n</background-result>", ""),
+        ("<background-result kind=\"subagent\" sessionID=\"child2\" state=\"completed\">\nMismatch\n</subagent>", ""),
+    ] {
+        let row = msg("{\"id\":\"s\",\"type\":\"synthetic\",\"time\":{\"created\":100},\"text\":${quote(text)}}")
+        let found = ""
+        for part in row.parts {
+            if part is .SubagentReport(r) { found = "${r.child} ${r.state} ${r.body}" }
+        }
+        assert found == expected
+    }
+}
+
+test "media needs a passive signature and matching type" {
+    assert !raster_type(b"<svg xmlns='http://www.w3.org/2000/svg'></svg>", "image/png")
+    assert !raster_type(b"\x89PNG\r\n\x1a\n", "image/jpeg")
+    assert !raster_type(b"<!doctype html>", "image/png")
+    let state = json("{\"status\":\"completed\",\"content\":[{\"type\":\"file\",\"uri\":\"file:///private.png\",\"mime\":\"image/png\"},{\"type\":\"file\",\"uri\":\"https://user:secret@example.com/image.png\",\"mime\":\"image/png\"},{\"type\":\"file\",\"uri\":\"data:image/png;base64,$PNG\",\"mime\":\"image/png\"},{\"type\":\"text\",\"text\":\"log\"}]}")
+    let pictures = tool_pictures(state, "message", 0, mut ROW_IMAGE_BYTES.clone())
+    assert pictures.len() == 3
+    assert pictures[0].source is .Unavailable && pictures[1].source is .Unavailable && pictures[2].source is .Inline(_)
+}
+
+test "tool results keep every fitting image and their other files" {
+    let many = std.text.join(["{\"type\":\"file\",\"uri\":\"https://example.invalid/$i.png\",\"mime\":\"image/png\"}" for i in 0..16], ",")
+    let budget = ROW_IMAGE_BYTES
+    let pictures = tool_pictures(json("{\"status\":\"completed\",\"content\":[$many]}"), "message", 0, mut budget)
+    assert pictures.len() == 16 && pictures.view_of().all({ p => p.source is .Http(_) })
+    let note = "{\"type\":\"file\",\"name\":\"notes.txt\",\"mime\":\"text/plain\",\"uri\":\"data:text/plain;base64,bm90ZXM=\"}"
+    let shot = "{\"type\":\"file\",\"name\":\"shot.png\",\"mime\":\"image/png\",\"uri\":\"data:image/png;base64,$PNG\"}"
+    let report = "{\"type\":\"file\",\"name\":\"report.pdf\",\"mime\":\"application/pdf\",\"uri\":\"file:///tmp/report.pdf\"}"
+    let budget = ROW_IMAGE_BYTES
+    let only = tool_pictures(json("{\"status\":\"completed\",\"content\":[$note]}"), "msg_1", 0, mut budget)
+    assert only.len() == 1 && only[0].source == .Inline("bm90ZXM=") && budget == ROW_IMAGE_BYTES
+    let mixed = tool_pictures(json("{\"status\":\"completed\",\"content\":[$report,$shot]}"), "msg_1", 0, mut budget)
+    assert mixed.len() == 2 && !mixed[0].is_image() && mixed[0].source is .Unavailable && mixed[1].source is .Inline(_)
+    let attached = "{\"status\":\"completed\",\"attachments\":[{\"filename\":\"assets/preview.png\",\"mime\":\"image/png\",\"url\":\"data:image/png;base64,$PNG\"},{\"filename\":\"audio.mp3\",\"mime\":\"audio/mpeg\",\"url\":\"file:///tmp/audio.mp3\"}]}"
+    let budget = ROW_IMAGE_BYTES
+    let both = tool_pictures(json(attached), "msg_1", 0, mut budget)
+    assert both.len() == 2
+    assert [p.name.clone() for p in both] == [.Some("assets/preview.png"), .Some("audio.mp3")]
+}
+
+test "a deferred image names its exact native slot" {
+    let digest = std.text.repeat("a", 64)
+    let uri = "/api/workspaces/w/session-media/s/m/23/5/$digest"
+    assert deferred_path(uri, "m", 23, 5).is_some()
+    for (bad, message, index) in [
+        (uri.clone(), "wrong", 5u64), (uri.clone(), "m", 4u64), (uri.replace("/23/", "/023/"), "m", 5u64),
+        (uri.replace("/w/", "/../"), "m", 5u64), ("$uri?x", "m", 5u64),
+    ] { assert deferred_path(bad, message, 23, index).is_none() }
+}
+
+test "a decoded window numbers reasoning apart from prose" {
+    let row = step("{\"type\":\"reasoning\",\"text\":\"\"},{\"type\":\"text\",\"text\":\"Visible reply\"},{\"type\":\"reasoning\",\"text\":\"Working\",\"time\":{\"created\":25}},{\"type\":\"reasoning\",\"text\":\"Settled\",\"time\":{\"created\":30,\"completed\":50}}", false)
+    assert row.body == "Visible reply" && row.parts.len() == 4 && row.parts[1] is .Text(_)
+    assert row.parts[0] is .Reasoning(first) && first.ordinal == 0
+    assert row.parts[2] is .Reasoning(working) && working.ordinal == 1 && working.provenance == .Partial
+    assert row.parts[3] is .Reasoning(settled) && settled.ordinal == 2 && settled.provenance == .Closed
+        && settled.created == .Some(30) && settled.completed == .Some(50)
+}
+
+test "live reasoning keeps its ordinal until the authoritative end" {
+    let row = msg("{\"id\":\"step\",\"type\":\"assistant\"}")
+    row.body = "Reply"
+    let start = ReasoningEvent.Start { ordinal: 0, at: 1 }
+    let delta = ReasoningEvent.Delta { ordinal: 0, text: "Preview" }
+    let end = ReasoningEvent.End { ordinal: 0, at: 2, text: "Final thought" }
+    assert apply_reasoning_within(mut row, delta, 1024) == .Repair
+    assert apply_reasoning_within(mut row, start, 1024) == .Applied
+    assert apply_reasoning_within(mut row, start, 1024) == .Drop
+    assert apply_reasoning_within(mut row, delta, 1024) == .Applied
+    assert apply_reasoning_within(mut row, end, 1024) == .Applied
+    assert apply_reasoning_within(mut row, delta, 1024) == .Drop
+    assert row.body == "Reply" && row.parts.len() == 1
+    assert row.parts[0] is .Reasoning(r) && r.text == "Final thought" && r.provenance == .Closed
+}
+
+test "reasoning counts the units it cannot retain" {
+    let row = msg("{\"id\":\"step\",\"type\":\"assistant\"}")
+    assert apply_reasoning_within(mut row, .Start { ordinal: 0, at: 1 }, 5) == .Applied
+    // Two UTF-16 units for the last character, which would cross the capacity.
+    assert apply_reasoning_within(mut row, .Delta { ordinal: 0, text: "a\u{e9}\u{1F980}" }, 4) == .Applied
+    assert row.parts[0] is .Reasoning(part) && part.text == "a\u{e9}" && part.retained_units == 2 && part.units == 4
+    let long = msg("{\"id\":\"step\",\"type\":\"assistant\"}")
+    let capacity = 320 * 1024 + 1
+    assert apply_reasoning_within(mut long, .Start { ordinal: 0, at: 1 }, capacity) == .Applied
+    for text in [std.text.repeat("a", 256 * 1024), std.text.repeat("b", 64 * 1024), "\u{1F980}", "c"] {
+        assert apply_reasoning_within(mut long, .Delta { ordinal: 0, text: text.clone() }, capacity) == .Applied
+    }
+    assert long.parts[0] is .Reasoning(part) && part.text.len() == 320 * 1024 && part.units == 320 * 1024 + 3
+}
+
+test "input appends while progress replaces" {
+    let row = step("", false)
+    assert applied(mut row, "input.started", "{\"id\":\"call\",\"name\":\"bash\"}")
+    assert applied(mut row, "input.delta", "{\"id\":\"call\",\"delta\":\"{\\\"command\\\":\"}")
+    assert applied(mut row, "input.delta", "{\"id\":\"call\",\"delta\":\"\\\"sample\\\"}\"}")
+    assert tool(row, "call").input.as_str() == .Some("{\"command\":\"sample\"}")
+    assert applied(mut row, "called", "{\"id\":\"call\",\"input\":{\"command\":\"sample\"}}")
+    assert applied(mut row, "progress", "{\"id\":\"call\",\"metadata\":{\"output\":\"first\",\"title\":\"old\"}}")
+    assert applied(mut row, "progress", "{\"id\":\"call\",\"metadata\":{\"output\":\"second\"}}")
+    assert tool(row, "call").metadata.encode() == "{\"output\":\"second\"}"
+    assert apply(mut row, "input.delta", "{\"id\":\"call\",\"delta\":\"stale\"}", .None) is .Drop
+    assert apply(mut row, "progress", "{\"id\":\"missing\",\"metadata\":{}}", .None) is .Repair
+    assert apply(mut row, "durable", "{\"id\":\"call\",\"data\":{\"checkpoint\":1}}", .Some(1200)) is .Drop
+}
+
+test "a settled tool survives stale pages and late events" {
+    let running = call("a", "bash", "{\"status\":\"running\",\"input\":{\"command\":\"echo hi\"}}")
+    let live = step("", false)
+    assert apply(mut live, "input.started", "{\"id\":\"a\",\"name\":\"bash\"}", .Some(1000)) is .Applied(_)
+    assert apply(mut live, "called", "{\"id\":\"a\",\"input\":{\"command\":\"echo hi\"}}", .Some(2000)) is .Applied(_)
+    // A page without timestamps keeps the live start.
+    assert tool(merged(live, step(running, false)), "a").started == .Some(2000)
+    assert apply(mut live, "progress", "{\"id\":\"a\",\"metadata\":{\"output\":\"hi\"}}", .Some(2500)) is .Applied(_)
+    let files = "{\"type\":\"file\",\"name\":\"report.pdf\",\"mime\":\"application/pdf\",\"uri\":\"file:///report.pdf\"},{\"type\":\"file\",\"name\":\"ready.png\",\"mime\":\"image/png\",\"uri\":\"https://example.test/ready.png\"},{\"type\":\"file\",\"name\":\"absent.png\",\"mime\":\"image/png\",\"uri\":\"file:///absent.png\"}"
+    let fit = apply(mut live, "success", "{\"id\":\"a\",\"content\":[{\"type\":\"text\",\"text\":\"hi\"},$files]}", .Some(5000))
+    assert fit is .Settled(done) && done.status == "completed" && done.started == .Some(2000) && done.ended == .Some(5000)
+        && done.output == "hi" && done.pictures.len() == 3 && !done.pictures[0].is_image() && done.pictures[1].source is .Http(_)
+    let kept = tool(merged(live, step(running, false)), "a")
+    assert kept.status == "completed" && kept.ended == .Some(5000) && kept.output == "hi"
+
+    assert apply(mut live, "input.started", "{\"id\":\"b\",\"name\":\"bash\"}", .Some(6000)) is .Applied(_)
+    assert apply(mut live, "called", "{\"id\":\"b\",\"input\":{}}", .Some(6500)) is .Applied(_)
+    let failed = apply(mut live, "failed", "{\"id\":\"b\",\"error\":{\"message\":\"exit 1\"}}", .Some(8000))
+    assert failed is .Applied(t) && t.status == "error" && t.error == "exit 1" && t.ended == .Some(8000)
+
+    // `called` missed: a running page still takes the end.
+    assert apply(mut live, "input.started", "{\"id\":\"c\",\"name\":\"bash\"}", .Some(9000)) is .Applied(_)
+    assert apply(mut live, "success", "{\"id\":\"c\"}", .Some(11000)) is .Settled(_)
+    let c = call("c", "bash", "{\"status\":\"running\",\"input\":{}}")
+    assert tool(merged(live, step(c, false)), "c").ended == .Some(11000)
+
+    let late = call("late", "bash", "{\"status\":\"running\",\"input\":{}}")
+    let done_row = step(late, true)
+    assert apply(mut done_row, "success", "{\"id\":\"late\"}", .Some(13000)) is .Settled(_)
+    assert apply(mut done_row, "progress", "{\"id\":\"late\",\"metadata\":{}}", .Some(14000)) is .Drop
+    assert apply(mut done_row, "failed", "{\"id\":\"late\"}", .Some(15000)) is .Drop
+    assert tool(merged(done_row, step(late, true)), "late").ended == .Some(13000)
+}
+
+test "a newer live tool keeps the page's place" {
+    let live = step("", false)
+    assert applied(mut live, "input.started", "{\"id\":\"p\",\"name\":\"read\"}")
+    assert applied(mut live, "called", "{\"id\":\"p\",\"input\":{\"filePath\":\"a.rs\"}}")
+    let page = step("{\"type\":\"tool\",\"id\":\"p\",\"name\":\"read\",\"partIndex\":3,\"toolOrdinal\":2,\"state\":{\"status\":\"streaming\",\"input\":{}}}", true)
+    let kept = tool(merged(live, move page), "p")
+    assert kept.status == "running" && kept.part_index == .Some(3) && kept.tool_ordinal == .Some(2)
+}
+
+priv fn exec(metadata: str) -> cn.client.Message {
+    step(call("e", "execute", "{\"status\":\"running\",\"input\":{\"code\":\"run()\"},\"metadata\":$metadata}"), false)
+}
+
+priv fn progressed(metadata: str) -> cn.client.Message {
+    let row = exec("{}")
+    let _ = apply(mut row, "progress", "{\"id\":\"e\",\"metadata\":$metadata}", .None)
+    row
+}
+
+priv fn calls(list: str) -> str { "\"toolCalls\":[$list]" }
+
+priv fn file(name: str, extra: str) -> str { "{\"file\":\"$name\",\"status\":\"modified\",$extra}" }
+
+priv fn stats(name: str, additions: u64, deletions: u64, patch: str) -> str {
+    file(name, "\"additions\":$additions,\"deletions\":$deletions,\"patch\":${quote(patch)}")
+}
+
+priv fn metadata_of(live: cn.client.Message, fetched: str) -> std.json.Value { tool(merged(live, exec(fetched)), "e").metadata.clone() }
+
+priv fn item(v: std.json.Value, list: str, index: u64) -> std.json.Value {
+    let .Some(found) = cn.client.at(v, list) else { return .Null }
+    if found.at_view(index) is .Some(x) { x.to_owned() } else { .Null }
+}
+
+test "execute progress is bounded and pages give back what it dropped" {
+    let content = std.text.repeat("x", 70 * 1024)
+    let many = std.text.join(["{\"tool\":\"write\",\"status\":\"${if i == 3 { "running" } else { "completed" }}\",\"input\":{\"filePath\":\"$i.txt\",\"content\":\"$content\"}}" for i in 0..4], ",")
+    let live = progressed("{${calls(many)}}")
+    let kept = tool(live, "e")
+    assert cn.client.len_at(kept.metadata, "toolCalls") == 4 && kept.bytes + kept.output_bytes <= 256 * 1024
+    let one = "{\"tool\":\"write\",\"status\":\"completed\",\"input\":{\"filePath\":\"0.txt\",\"content\":\"$content\"}}"
+    let restored = metadata_of(live, "{\"title\":\"HTTP title\",${calls(one)}}")
+    assert cn.client.len_at(restored, "toolCalls") == 4 && cn.client.is_at(restored, "title", "HTTP title")
+    assert of_length(item(restored, "toolCalls", 0), "input.content") == 70 * 1024
+}
+
+test "execute files survive a stale page and follow whichever side is ahead" {
+    let v1 = "@@ -1 +1 @@\n-old\n+v1\n"
+    let v2 = "@@ -1 +1,2 @@\n-old\n+v2\n+more\n"
+    let a = stats("src/a.rs", 2, 1, v2)
+    let b = stats("src/b.rs", 1, 0, "@@ -0,0 +1 @@\n+new\n")
+    let done = "{\"tool\":\"edit\",\"status\":\"completed\"}"
+    let going = "{\"tool\":\"edit\",\"status\":\"running\"}"
+    let old = stats("src/a.rs", 1, 1, v1)
+    // A page without files keeps the live ones.
+    let kept = metadata_of(progressed("{${calls("$done,{\"tool\":\"write\",\"status\":\"running\"}")},\"files\":[$a,$b]}"), "{\"title\":\"T\",${calls(going)}}")
+    assert cn.client.len_at(kept, "files") == 2 && cn.client.len_at(kept, "toolCalls") == 2 && cn.client.is_at(kept, "title", "T")
+    assert cn.client.is_at(item(kept, "files", 0), "patch", v2)
+    // Live calls ahead: live files win, also when there are fewer.
+    let ahead = metadata_of(progressed("{${calls(done)},\"files\":[$a]}"), "{${calls(going)},\"files\":[$old,${stats("tmp.txt", 1, 0, v1)}]}")
+    assert cn.client.len_at(ahead, "files") == 1 && cn.client.is_at(item(ahead, "files", 0), "patch", v2)
+    assert cn.client.len_at(metadata_of(progressed("{${calls(done)},\"files\":[]}"), "{${calls(going)},\"files\":[$old]}"), "files") == 0
+    // Page calls ahead: its files win.
+    let newer = metadata_of(progressed("{${calls(going)},\"files\":[$old,$b]}"), "{${calls(done)},\"files\":[$a]}")
+    assert cn.client.len_at(newer, "files") == 1 && cn.client.is_at(item(newer, "files", 0), "patch", v2)
+    assert cn.client.len_at(metadata_of(progressed("{${calls(going)},\"files\":[$old]}"), "{${calls(done)},\"files\":[]}"), "files") == 0
+    // Files alone do not invent calls.
+    let alone = metadata_of(progressed("{\"files\":[$old]}"), "{\"title\":\"Running\"}")
+    assert cn.client.len_at(alone, "files") == 1 && cn.client.at(alone, "toolCalls").is_none()
+    // A trimmed newer entry never takes an older patch.
+    let trimmed = metadata_of(progressed("{${calls(done)},\"files\":[${file("src/a.rs", "\"additions\":5,\"deletions\":2")}]}"), "{${calls(going)},\"files\":[$old]}")
+    assert cn.client.u64_at(item(trimmed, "files", 0), "additions") == .Some(5) && cn.client.at(item(trimmed, "files", 0), "patch").is_none()
+}
+
+test "inputs are trimmed before patches, and only an oversized patch goes" {
+    let patch = "@@ -1 +1 @@\n-old\n+v1\n"
+    let big = std.text.repeat("x", 256 * 1024)
+    let input = "{\"tool\":\"write\",\"status\":\"completed\",\"input\":{\"content\":\"$big\"}}"
+    let first = tool(progressed("{${calls(input)},\"files\":[${stats("src/a.rs", 1, 1, patch)}]}"), "e")
+    assert cn.client.at(item(first.metadata, "toolCalls", 0), "input").is_none()
+    assert cn.client.is_at(item(first.metadata, "files", 0), "patch", patch)
+    let huge = "@@ -1 +1 @@\n-old\n+${std.text.repeat("z", 256 * 1024)}\n"
+    let two = "{\"tool\":\"edit\",\"status\":\"completed\"},{\"tool\":\"write\",\"status\":\"completed\"}"
+    let live = progressed("{${calls(two)},\"files\":[${stats("src/huge.rs", 1, 1, huge)},${stats("src/small.rs", 1, 0, patch)}]}")
+    let kept = tool(live, "e")
+    assert cn.client.at(item(kept.metadata, "files", 0), "patch").is_none() && cn.client.u64_at(item(kept.metadata, "files", 0), "additions") == .Some(1)
+    assert cn.client.is_at(item(kept.metadata, "files", 1), "patch", patch) && kept.bytes + kept.output_bytes <= 256 * 1024
+    let back = metadata_of(live, "{${calls("{\"tool\":\"edit\",\"status\":\"completed\"}")},\"files\":[${stats("src/huge.rs", 1, 1, huge)}]}")
+    assert cn.client.len_at(back, "files") == 2 && cn.client.is_at(item(back, "files", 0), "patch", huge)
+    assert cn.client.is_at(item(back, "files", 1), "patch", patch)
+    // Oversized metadata that cannot be trimmed asks for a page.
+    let row = exec("{}")
+    assert apply(mut row, "progress", "{\"id\":\"e\",\"metadata\":\"$big$big\"}", .None) is .Repair
+}
