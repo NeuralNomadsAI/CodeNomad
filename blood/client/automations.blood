@@ -1,0 +1,402 @@
+/// A session's `/automation` entries: what the server lists, what a change answers, what an edit sends.
+namespace cn.client.automations
+
+pub const MAX_ITEMS: u64 = 512
+pub const LIST_BYTES: u64 = 4194304
+pub const READ_TIMEOUT_MS: u64 = 10000
+pub const MUTATION_TIMEOUT_MS: u64 = 12000
+/// Also the bulk delete's.
+pub const RUN_TIMEOUT_MS: u64 = 35000
+
+@derive(Copy, Eq, Show)
+pub enum Status { Active, Paused, Done }
+
+pub fn Status.key(s: Status) -> str {
+    match s { .Active => "active", .Paused => "paused", .Done => "done" }
+}
+
+pub fn Status.label_key(s: Status) -> str { "instanceShell.automations.status.${s.key()}" }
+
+priv fn status_of(raw: str) -> Option<Status> {
+    match raw {
+        "active" => .Some(.Active),
+        "paused" => .Some(.Paused),
+        "done" => .Some(.Done),
+        _ => .None,
+    }
+}
+
+@derive(Copy, Eq, Show)
+pub enum Outcome { Fired, Late, Skipped, Disabled, Failed, Expired }
+
+pub fn Outcome.label_key(o: Outcome) -> str {
+    let name = match o {
+        .Fired => "fired",
+        .Late => "late",
+        .Skipped => "skipped",
+        .Disabled => "disabled",
+        .Failed => "failed",
+        .Expired => "expired",
+    }
+    "instanceShell.automations.outcome.$name"
+}
+
+priv fn outcome_of(raw: str) -> Option<Outcome> {
+    match raw {
+        "fired" => .Some(.Fired),
+        "late" => .Some(.Late),
+        "skipped" => .Some(.Skipped),
+        "disabled" => .Some(.Disabled),
+        "failed" => .Some(.Failed),
+        "expired" => .Some(.Expired),
+        _ => .None,
+    }
+}
+
+@derive(Eq, Show)
+pub enum Trigger {
+    At { at: str, tz: Option<str> },
+    Every { every: str, tz: Option<str> },
+    Cron { cron: str, tz: Option<str> },
+    Event { server: str, event: str },
+}
+
+pub fn Trigger.summary(t: Trigger) -> str {
+    match t {
+        .At { at, .. } => at.clone(),
+        .Every { every, .. } => every.clone(),
+        .Cron { cron, .. } => cron.clone(),
+        .Event { server, event } => "$server/$event",
+    }
+}
+
+@derive(Eq, Show)
+pub enum Payload {
+    Prompt { prompt: str, target_session: Option<str>, target_subagent: Option<str>, target_model: Option<str> },
+    Code { code: str },
+    Shell { command: str },
+}
+
+pub struct Automation {
+    pub id: str,
+    pub name: str,
+    pub status: Status,
+    pub trigger: Trigger,
+    pub tz: str,
+    pub payload: Payload,
+    pub run_count: u64,
+    pub next_due_at: Option<f64>,
+    pub last_run_at: Option<f64>,
+    pub last_outcome: Option<Outcome>,
+    pub last_output: Option<str>,
+    pub expires: Option<f64>,
+    pub timeout: Option<str>,
+    pub state_json: Option<str>,
+    /// A run is in progress (OpenCode 2.4.6 and later report it).
+    pub running: bool,
+    /// The stored definition of a prompt on a timer, shown whole: see `draft`.
+    pub revision: Option<str>,
+    /// The expiry as a wall-clock time in `tz`.
+    pub expires_local: Option<str>,
+    pub created_at: f64,
+    pub updated_at: f64,
+}
+
+pub fn valid_id(id: str) -> bool {
+    if !id.starts_with("aut_") { return false }
+    let rest = id[4..id.len()].clone()
+    cn.client.apis.valid_id(rest)
+}
+
+/// Whether the session can have automations of its own: a scheduled run's cannot.
+pub fn listable(workspace: str, session: str) -> bool {
+    cn.client.apis.valid_id(workspace) && cn.client.apis.valid_id(session)
+        && !session.starts_with("ses_cn_schedule_")
+}
+
+priv fn order(a: f64, b: f64) -> Ordering {
+    if a < b { .Less } else if a > b { .Greater } else { .Equal }
+}
+
+priv fn rank(a: Automation) -> u64 {
+    (if a.last_outcome == .Some(.Failed) { 0u64 } else { 2u64 }) + (if a.status == .Paused { 1u64 } else { 0u64 })
+}
+
+/// Failed first, paused last, active ones by their next run, then the latest change.
+pub fn sort_live(mut items: Vec<Automation>) {
+    items.sort_by { (a: Automation, b: Automation) -> Ordering =>
+        let first = rank(a).cmp(rank(b))
+        if first != .Equal {
+            first
+        } else {
+            let due: Ordering = if a.status == .Active && b.status == .Active {
+                order(a.next_due_at ?? std.f64.INFINITY, b.next_due_at ?? std.f64.INFINITY)
+            } else {
+                .Equal
+            }
+            if due != .Equal {
+                due
+            } else {
+                let changed = order(b.updated_at, a.updated_at)
+                if changed != .Equal { changed } else { a.id.cmp(b.id) }
+            }
+        }
+    }
+}
+
+pub fn sort_done(mut items: Vec<Automation>) {
+    items.sort_by { (a: Automation, b: Automation) -> Ordering =>
+        let at = order(b.last_run_at ?? b.updated_at, a.last_run_at ?? a.updated_at)
+        if at != .Equal { at } else { a.id.cmp(b.id) }
+    }
+}
+
+priv fn number_of(v: std.json.Value, key: str) -> Option<f64> {
+    let .Some(member) = v.get_view(key) else { return .None }
+    let .Some(n) = member.as_f64() else { return .None }
+    if std.f64.is_finite(n) { .Some(n) } else { .None }
+}
+
+/// A count the server may spell as a float.
+priv fn count_of(v: std.json.Value, key: str) -> Option<u64> {
+    if cn.client.apis.num_of(v, key) is .Some(n) { return .Some(n) }
+    let .Some(n) = number_of(v, key) else { return .None }
+    if n >= 0.0 { .Some(n.to_u64()) } else { .None }
+}
+
+priv fn trigger_of(v: std.json.Value) -> Option<Trigger> {
+    let .Some(kind) = cn.client.apis.text_of(v, "type") else { return .None }
+    let tz = cn.client.apis.text_of(v, "tz")
+    match kind {
+        "at" => {
+            let .Some(at) = cn.client.apis.text_of(v, "at") else { return .None }
+            .Some(.At { at, tz })
+        }
+        "every" => {
+            let .Some(every) = cn.client.apis.text_of(v, "every") else { return .None }
+            .Some(.Every { every, tz })
+        }
+        "cron" => {
+            let .Some(cron) = cn.client.apis.text_of(v, "cron") else { return .None }
+            .Some(.Cron { cron, tz })
+        }
+        "event" => {
+            let .Some(server) = cn.client.apis.text_of(v, "server") else { return .None }
+            let .Some(event) = cn.client.apis.text_of(v, "event") else { return .None }
+            .Some(.Event { server, event })
+        }
+        _ => .None,
+    }
+}
+
+priv fn target_of(action: std.json.Value, key: str) -> Option<str> {
+    let .Some(target) = action.get_view("target") else { return .None }
+    cn.client.apis.text_of(target, key)
+}
+
+priv fn payload_of(v: std.json.Value) -> Option<Payload> {
+    let .Some(kind) = cn.client.apis.text_of(v, "type") else { return .None }
+    match kind {
+        "prompt" => {
+            let .Some(prompt) = cn.client.apis.text_of(v, "prompt") else { return .None }
+            .Some(.Prompt {
+                prompt,
+                target_session: target_of(v, "session"),
+                target_subagent: target_of(v, "subagent"),
+                target_model: target_of(v, "model"),
+            })
+        }
+        "code" => {
+            let .Some(code) = cn.client.apis.text_of(v, "code") else { return .None }
+            .Some(.Code { code })
+        }
+        "shell" => {
+            let .Some(command) = cn.client.apis.text_of(v, "command") else { return .None }
+            .Some(.Shell { command })
+        }
+        _ => .None,
+    }
+}
+
+pub fn parse(v: std.json.Value) -> Option<Automation> {
+    let .Some(id) = cn.client.apis.text_of(v, "id") else { return .None }
+    if !valid_id(id) { return .None }
+    let .Some(name) = cn.client.apis.text_of(v, "name") else { return .None }
+    let .Some(raw_status) = cn.client.apis.text_of(v, "status") else { return .None }
+    let .Some(status) = status_of(raw_status) else { return .None }
+    let .Some(run_count) = count_of(v, "runCount") else { return .None }
+    let .Some(created_at) = number_of(v, "createdAt") else { return .None }
+    let .Some(updated_at) = number_of(v, "updatedAt") else { return .None }
+    let .Some(raw_trigger) = v.get_view("trigger") else { return .None }
+    let .Some(trigger) = trigger_of(raw_trigger) else { return .None }
+    let .Some(raw_action) = v.get_view("action") else { return .None }
+    let .Some(payload) = payload_of(raw_action) else { return .None }
+    let last_outcome: Option<Outcome> =
+        if cn.client.apis.text_of(v, "lastOutcome") is .Some(raw) { outcome_of(raw) } else { .None }
+    .Some(Automation {
+        id,
+        name,
+        status,
+        trigger,
+        tz: cn.client.apis.text_of(v, "tz") ?? "",
+        payload,
+        run_count,
+        next_due_at: number_of(v, "nextDueAt"),
+        last_run_at: number_of(v, "lastRunAt"),
+        last_outcome,
+        last_output: cn.client.apis.text_of(v, "lastOutput"),
+        expires: number_of(v, "expires"),
+        timeout: cn.client.apis.text_of(v, "timeout"),
+        state_json: cn.client.apis.text_of(v, "stateJson"),
+        running: cn.client.apis.flag_of(v, "running") ?? false,
+        revision: cn.client.apis.text_of(v, "revision"),
+        expires_local: cn.client.apis.text_of(v, "expiresLocal"),
+        created_at,
+        updated_at,
+    })
+}
+
+pub enum Listing {
+    /// `can_edit`: the server and OpenCode offer editing.
+    Rows { items: Vec<Automation>, can_run_now: bool, can_edit: bool },
+    Unsupported,
+    Unavailable,
+}
+
+pub fn listing(reply: std.json.Value) -> Listing {
+    let state = cn.client.apis.text_of(reply, "status") ?? ""
+    if state == "unsupported" { return .Unsupported }
+    if state != "ok" { return .Unavailable }
+    let .Some(rows) = reply.get_view("automations") else { return .Unavailable }
+    if !rows.is_array() || rows.len() > MAX_ITEMS { return .Unavailable }
+    let items: Vec<Automation> = []
+    for i in 0..rows.len() {
+        let .Some(row) = rows.at_view(i) else { return .Unavailable }
+        let .Some(item) = parse(row) else { return .Unavailable }
+        items.push(item)
+    }
+    .Rows {
+        items,
+        can_run_now: cn.client.apis.flag_of(reply, "canRunNow") ?? false,
+        can_edit: cn.client.apis.flag_of(reply, "canEdit") ?? false,
+    }
+}
+
+@derive(Copy, Eq, Show)
+pub enum Action { Pause, Resume, Run, Delete }
+
+/// A change the server did not confirm; `upstream` when OpenCode refused it.
+@derive(Eq, Show)
+pub struct Rejection { pub message: Option<str> = .None, pub upstream: bool = false }
+
+/// The body of a confirmed change: 2xx and `status: "ok"`. `None` is a reply that is not JSON.
+pub fn confirmed(status: u16, body: Option<std.json.Value>) -> std.json.Value fails { Rejection } {
+    let .Some(reply) = body else { fail Rejection {} }
+    if status >= 200 && status < 300 && cn.client.apis.text_of(reply, "status") == .Some("ok") {
+        return reply.clone()
+    }
+    fail Rejection {
+        message: cn.client.apis.words_of(reply, "error"),
+        upstream: cn.client.apis.flag_of(reply, "upstream") ?? false,
+    }
+}
+
+/// The answer to an `Action` on `id`: the entry as it now is, when the server sends it.
+pub fn changed(id: str, status: u16, body: Option<std.json.Value>) -> Option<Automation> fails { Rejection } {
+    let reply = confirmed(status, body)?
+    let .Some(row) = reply.get_view("automation") else { return .None }
+    let .Some(item) = parse(row) else { fail Rejection {} }
+    if item.id != id { fail Rejection {} }
+    .Some(item)
+}
+
+@derive(Eq, Show)
+pub struct Cleared { pub deleted: u64, pub failed: u64 }
+
+/// The answer to deleting every finished entry: both counts, or nothing is claimed.
+pub fn cleared(status: u16, body: Option<std.json.Value>) -> Cleared fails { Rejection } {
+    let reply = confirmed(status, body)?
+    let .Some(deleted) = cn.client.apis.num_of(reply, "deleted") else { fail Rejection {} }
+    let .Some(failed) = cn.client.apis.num_of(reply, "failed") else { fail Rejection {} }
+    Cleared { deleted, failed }
+}
+
+/// The count of a server without the bulk route, deleted one by one: a failure when none went.
+pub fn cleared_one_by_one(deleted: u64, failed: u64) -> Cleared fails { Rejection } {
+    if deleted == 0 && failed > 0 { fail Rejection {} }
+    Cleared { deleted, failed }
+}
+
+@derive(Copy, Eq, Show)
+pub enum ScheduleKind { At, Every, Cron }
+
+pub fn ScheduleKind.key(k: ScheduleKind) -> str {
+    match k { .At => "at", .Every => "every", .Cron => "cron" }
+}
+
+/// The editable fields of a prompt automation, as text fields hold them.
+@derive(Eq, Show)
+pub struct Draft {
+    pub name: str,
+    pub kind: ScheduleKind,
+    pub schedule: str,
+    pub prompt: str,
+    /// Empty when it never expires.
+    pub expires: str,
+}
+
+/// What an edit starts from; `None` when only the agent may change it.
+pub fn Automation.draft(a: Automation) -> Option<Draft> {
+    let .Prompt { prompt, .. } = a.payload else { return .None }
+    if a.revision.is_none() { return .None }
+    let (kind, schedule): (ScheduleKind, str) = match a.trigger {
+        .At { at, .. } => (.At, at.clone()),
+        .Every { every, .. } => (.Every, every.clone()),
+        .Cron { cron, .. } => (.Cron, cron.clone()),
+        .Event { .. } => return .None,
+    }
+    .Some(Draft {
+        name: a.name.clone(),
+        kind,
+        schedule,
+        prompt: prompt.clone(),
+        expires: a.expires_local.clone() ?? "",
+    })
+}
+
+/// Only what changed, with the revision the edit started from, so that the server refuses to write
+/// over a change made meanwhile.
+pub fn edit_body(before: Automation, after: Draft) -> Option<str> {
+    let .Some(from) = before.draft() else { return .None }
+    let .Some(revision) = before.revision else { return .None }
+    let body = std.json.object()
+    body.push("base", .Str { value: revision.clone() })
+    if after.name != from.name { body.push("name", .Str { value: after.name.clone() }) }
+    if after.kind != from.kind || after.schedule != from.schedule {
+        let schedule = std.json.object()
+        schedule.push("type", .Str { value: after.kind.key() })
+        schedule.push("value", .Str { value: after.schedule.clone() })
+        body.push("schedule", schedule.finish())
+    }
+    if after.prompt != from.prompt { body.push("prompt", .Str { value: after.prompt.clone() }) }
+    if after.expires != from.expires { body.push("expires", .Str { value: after.expires.clone() }) }
+    .Some(body.finish().encode())
+}
+
+pub enum Edited {
+    Saved(Option<Automation>),
+    /// It changed since the edit started; nothing was written.
+    Changed,
+}
+
+pub fn edited(id: str, status: u16, body: Option<std.json.Value>) -> Edited fails { Rejection } {
+    let success = status >= 200 && status < 300
+    if !success && body is .Some(reply) && cn.client.apis.text_of(reply, "code") == .Some("changed") {
+        return .Changed
+    }
+    let reply = confirmed(status, body)?
+    let .Some(row) = reply.get_view("automation") else { return .Saved(.None) }
+    let .Some(item) = parse(row) else { return .Saved(.None) }
+    if item.id != id { return .Saved(.None) }
+    .Saved(.Some(item))
+}

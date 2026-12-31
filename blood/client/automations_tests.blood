@@ -1,0 +1,93 @@
+namespace cn.client.automations
+
+// A fixture that is not JSON traps, so that it cannot pass for a refusal.
+fn value(text: str) -> std.json.Value {
+    let parsed = try std.json.Value.parse(text)
+    assert parsed.is_ok()
+    parsed.ok() ?? .Null
+}
+
+fn row(id: str, status: str, extra: str) -> str {
+    let out = "{\"id\":\"$id\",\"name\":\"Check\",\"status\":\"$status\",\"tz\":\"UTC\","
+    out.push(r#""trigger":{"type":"every","every":"15 minutes"},"action":{"type":"prompt","prompt":"Check"},"#)
+    out.push(r#""createdAt":1000,"updatedAt":2000"#)
+    out.push(extra)
+    out.push("}")
+    out
+}
+
+// An unreadable fixture traps on the absent element.
+fn item(id: str, status: str, extra: str) -> Automation {
+    let found: Vec<Automation> = []
+    if parse(value(row(id, status, extra))) is .Some(a) { found.push(a) }
+    found.pop() ?? item(id, status, extra)
+}
+
+fn count(n: u64) -> Listing {
+    let rows: Vec<str> = []
+    for i in 0..n { rows.push(row("aut_$i", "done", r#","runCount":1"#)) }
+    let out = r#"{"status":"ok","automations":["#.clone()
+    out.push(std.text.join(rows, ","))
+    out.push("]}")
+    listing(value(out))
+}
+
+test "a list is whole or unavailable" {
+    assert count(513) is .Unavailable
+    let full = count(512)
+    assert full is .Rows { .. }
+    if full is .Rows { items, .. } { assert items.len() == 512 }
+    assert listing(value(r#"{"status":"ok","automations":[{"id":null}]}"#)) is .Unavailable
+    assert listing(value(r#"{"status":"unsupported"}"#)) is .Unsupported
+    assert listing(value(r#"{"status":"unavailable"}"#)) is .Unavailable
+    assert listing(value(r#"{"status":"ok","automations":[]}"#)) is .Rows { can_run_now: false, can_edit: false, .. }
+    assert listing(value(r#"{"status":"ok","automations":[],"canRunNow":true,"canEdit":true}"#))
+        is .Rows { can_run_now: true, can_edit: true, .. }
+    assert item("aut_float_1", "active", r#","runCount":363.0"#).run_count == 363
+}
+
+test "live entries show failures first, then the next run, then paused ones" {
+    let live: Vec<Automation> = [
+        item("aut_paused", "paused", r#","runCount":3"#),
+        item("aut_late", "active", r#","runCount":3,"nextDueAt":200"#),
+        item("aut_soon", "active", r#","runCount":3,"nextDueAt":100"#),
+        item("aut_fail", "active", r#","runCount":3,"nextDueAt":500,"lastOutcome":"failed""#),
+    ]
+    sort_live(mut live)
+    let ids: Vec<str> = []
+    for a in live { ids.push(a.id.clone()) }
+    assert ids == ["aut_fail", "aut_soon", "aut_late", "aut_paused"]
+}
+
+test "a change is only what the server confirms for that entry" {
+    let text = r#"{"status":"ok","automation":"#.clone()
+    text.push(row("aut_0", "done", r#","runCount":1"#))
+    text.push("}")
+    let other = value(text)
+    assert try { changed("aut_target", 200, .Some(other.clone()))? } is .Err(_)
+    assert try { changed("aut_0", 200, .Some(other.clone()))? } is .Ok(.Some(_))
+    assert try { changed("aut_0", 200, .Some(value(r#"{"status":"ok"}"#)))? } is .Ok(.None)
+    for reply in [
+        r#"{"status":"error"}"#,
+        r#"{"status":"error","deleted":1,"failed":0}"#,
+        r#"{"status":"ok","deleted":1}"#,
+        r#"{"status":"ok","deleted":-1,"failed":0}"#,
+    ] {
+        assert try { cleared(200, .Some(value(reply)))? } is .Err(_)
+    }
+    assert cleared(200, .Some(value(r#"{"status":"ok","deleted":3,"failed":0}"#)))? == Cleared { deleted: 3, failed: 0 }
+    assert cleared_one_by_one(2, 0)? == Cleared { deleted: 2, failed: 0 }
+    assert try { cleared_one_by_one(0, 1)? } is .Err(_)
+}
+
+test "an edit sends the starting revision and only what changed" {
+    let before = item("aut_1", "active",
+        r#","runCount":0,"revision":"r1","expires":1800000000000,"expiresLocal":"2027-01-15T09:00""#)
+    assert before.draft().is_some()
+    let after = before.draft() ?? Draft { name: "", kind: .At, schedule: "", prompt: "", expires: "" }
+    after.kind = .Cron
+    after.schedule = "0 9 * * *"
+    assert edit_body(before, after) == .Some(r#"{"base":"r1","schedule":{"type":"cron","value":"0 9 * * *"}}"#)
+    before.payload = .Shell { command: "ls" }
+    assert before.draft().is_none()
+}
