@@ -1,0 +1,12 @@
+namespace cn.host.desktop
+
+// No key is ever sent by a test.
+@target(os: "windows")
+test "a power request is held and released" {
+    provide { std.sys.Host, DesktopSys } {
+        for display in [false, true] {
+            let .Some(held) = move KeepAwake.acquire("cn.host test", display) else { fail std.NotFound {} }
+            held.release()
+        }
+    }
+}

@@ -1,0 +1,20 @@
+namespace cn.host.file_stamp
+
+test "a stamp follows the file and refuses everything else" {
+    provide { std.sys.Host, StampSys } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let path = dir.join("a.txt")?
+        std.sys.Fs.write(path, b"one".to_vec())?
+        let first = file_stamp(path) ?? fail std.NotFound {}
+        assert first.len == 3
+        assert first.node_stamp.split(":").len() == 5
+        assert file_stamp(path) == .Some(first.clone())
+        std.sys.Fs.write(path, b"three".to_vec())?
+        assert (file_stamp(path) ?? fail std.NotFound {}).node_stamp != first.node_stamp
+        assert file_stamp(dir.path()) is .None
+        assert file_stamp(dir.join("missing")?) is .None
+        assert is_plain_directory(dir.path())
+        assert !is_plain_directory(path)
+    }
+}

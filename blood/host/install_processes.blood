@@ -1,0 +1,184 @@
+/// Copies of the application running from an install, closed before its files are replaced or
+/// removed, and the application as its own uninstaller.
+namespace cn.host.install
+
+/// A process whose program matched. Windows does not reuse its id while `query` is held.
+struct Running {
+    pid: u32
+    parent: u32
+    query: u64
+    /// Waits for and ends the process; 0 when Windows refuses (another account's).
+    control: u64
+}
+
+enum Which {
+    /// Programs under a folder.
+    Under { folder: str },
+    /// One executable.
+    Exact { exe: str },
+    /// A server login launcher.
+    Launcher,
+}
+
+fn image(query: u64) -> Option<str> needs { InstallSys } {
+    let out: Vec<u8> = Vec.filled(4096, 0)
+    let n = InstallSys.process_image(query, mut out)
+    if n == 0 { .None } else { .Some(text(out, n)) }
+}
+
+/// Opens `pid` to read its program and, only when it matches, again with the right to end it.
+fn open(pid: u32, which: Which) -> Option<Running> needs { InstallSys, std.sys.Env } {
+    let query = InstallSys.process_query(pid)
+    if query == 0 { return .None }
+    let matched = match image(query) {
+        .Some(program) => {
+            let program = std.text.lower(real(program))
+            match which {
+                .Under { folder } => program.starts_with(folder),
+                .Exact { exe } => program == exe,
+                .Launcher => is_server_launcher(program),
+            }
+        },
+        .None => false,
+    }
+    if !matched {
+        InstallSys.process_close(query)
+        return .None
+    }
+    .Some(Running { pid, parent: 0, query, control: InstallSys.process_control(pid) })
+}
+
+fn matching(which: Which) -> Vec<Running> needs { InstallSys, std.sys.Env } {
+    let pids: Vec<u32> = Vec.filled(16_384, 0)
+    let parents: Vec<u32> = Vec.filled(16_384, 0)
+    let n = InstallSys.processes(mut pids.items.slice_mut(0, 16_384), mut parents.items.slice_mut(0, 16_384))
+    let found: Vec<Running> = []
+    for i in 0..n {
+        if open(pids[i], which.clone()) is .Some(running) {
+            found.push(Running { pid: running.pid, parent: parents[i], query: running.query, control: running.control })
+        }
+    }
+    found
+}
+
+fn release(running: Vec<Running>) needs { InstallSys } {
+    for r in running {
+        InstallSys.process_close(r.control)
+        InstallSys.process_close(r.query)
+    }
+}
+
+/// The folder as the disk names it, like the program paths Windows reports.
+fn under(root: str) -> Which needs { InstallSys } { .Under { folder: "${normal(root)}\\" } }
+
+fn pids_of(running: Vec<Running>) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for r in running { out.push(r.pid) }
+    out
+}
+
+/// The id of every other process whose program lives under `root`.
+pub fn running_under(root: str) -> Vec<u32> needs { InstallSys, std.sys.Env } {
+    let running = matching(under(root))
+    let pids = pids_of(running)
+    release(running)
+    pids
+}
+
+/// Asks every copy running from `root` to close, as its close button would, shuts its desktop
+/// daemon down through its loopback `runtime.json`, and ends those still running after `grace_ms`.
+/// True once none runs.
+pub fn close_running(root: str, grace_ms: u32) -> bool needs { InstallSys, std.sys.Fs, std.sys.Env, std.sys.Clock } {
+    close_matching(under(root), grace_ms, true)
+}
+
+/// Asks every process running exactly `exe` to close, leaving its neighbours untouched.
+pub fn close_executable(exe: str, grace_ms: u32) -> bool needs { InstallSys, std.sys.Fs, std.sys.Env, std.sys.Clock } {
+    close_matching(.Exact { exe: std.text.lower(real(exe)) }, grace_ms, false)
+}
+
+fn close_matching(which: Which, grace_ms: u32, daemon: bool) -> bool needs { InstallSys, std.sys.Fs, std.sys.Env, std.sys.Clock } {
+    let running = matching(which.clone())
+    if running.is_empty() { return true }
+    let pids = pids_of(running)
+    InstallSys.close_windows(pids.view_of())
+    if daemon { request_graceful_shutdown(pids) }
+    let timer = std.time.Timer.start()
+    for process in running {
+        let left = std.num.min(timer.elapsed_ms(), grace_ms.to_u64())
+        if process.control == 0 || InstallSys.process_wait(process.control, grace_ms - left.to_u32()) { continue }
+        if daemon && image(process.query) is .Some(program) && std.text.lower(file_name(program)) == SERVER_EXE {
+            end_supervisor(process.query, process.parent)
+        }
+        InstallSys.process_terminate(process.control)
+        let _ = InstallSys.process_wait(process.control, 2000)
+    }
+    release(running)
+    let left = matching(which)
+    let gone = left.is_empty()
+    release(left)
+    gone
+}
+
+/// Ends the login launcher that is the server's parent first: it would start the server again.
+fn end_supervisor(server: u64, parent_pid: u32) needs { InstallSys, std.sys.Env } {
+    let .Some(launcher) = open(parent_pid, .Launcher) else { return }
+    // Windows reuses the id of a parent that exited: a parent is no younger than its child.
+    let born = InstallSys.process_created(launcher.query)
+    if born != 0 && born <= InstallSys.process_created(server) && launcher.control != 0 {
+        InstallSys.process_terminate(launcher.control)
+        let _ = InstallSys.process_wait(launcher.control, 2000)
+    }
+    InstallSys.process_close(launcher.control)
+    InstallSys.process_close(launcher.query)
+}
+
+/// Lets a window program print to the terminal it was started from.
+pub fn attach_parent_console() needs { InstallSys } { InstallSys.attach_console() }
+
+/// How long a running copy has to close on its own before it is ended.
+const CLOSE_GRACE_MS: u32 = 10_000
+
+/// `CodeNomad.exe --uninstall [--quiet]`: the installed application removes itself, as its Apps &
+/// features entry asks. `.None` when this run is not the uninstaller; otherwise exit with the code:
+/// 0 once removed, 1 when it could not, 2 when the person declined. Call it first, before any
+/// window or server. Settings and conversations stay.
+pub fn run_uninstall_if_asked(p: Product, args: Vec<str>, exe: str) -> Option<i32> needs { InstallSys, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process } {
+    if args.is_empty() || args[0] != "--uninstall" { return .None }
+    let quiet = false
+    for a in args {
+        if a == "--quiet" { quiet = true }
+    }
+    let .Some(root) = parent(exe) else { return .Some(1) }
+    let code = try { uninstall(p, root, quiet)? } catch {
+        Refused { why } => {
+            if !quiet {
+                let _ = InstallSys.ask(p.name, "${p.name} was not uninstalled: $why.", false)
+            }
+            1
+        },
+    }
+    .Some(code)
+}
+
+fn uninstall(p: Product, root: str, quiet: bool) -> i32 needs { InstallSys, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process } fails { Refused } {
+    // Refused before the question: a copy that is not the install has nothing to ask about.
+    check(p, root)?
+    if !quiet && !InstallSys.ask(p.name, "Uninstall ${p.name} from $root?\n\nYour settings and conversations are kept.", true) {
+        return 2
+    }
+    if !close_running(root, CLOSE_GRACE_MS) { fail Refused { why: "a running copy did not close" } }
+    if p.id == APP_ID { let _ = remove_owned_login_tasks(root) }
+    let _ = unregister(p, root)
+    // Only the setup that created a staging folder or backup can identify it.
+    if !InstallSys.remove_after_exit(root) { fail Refused { why: "the files could not be removed" } }
+    0
+}
+
+fn check(p: Product, root: str) needs { InstallSys, std.sys.Fs } fails { Refused } {
+    if !(installed_root(p) is .Some(r) && same_path(r, root)) {
+        fail Refused { why: "this copy was not installed by its setup" }
+    }
+    // The entry is the user's to write: what it names must still be an install folder.
+    try { check_installed(root)? } catch { Refused { why } => fail Refused { why: "its folder cannot be removed ($why)" } }
+}

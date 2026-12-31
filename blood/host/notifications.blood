@@ -1,0 +1,92 @@
+/// Windows toasts (crates/codenomad-windows-notifications). Linux, macOS and mobile delivery is
+/// `ui.desktop`'s or the app's.
+namespace cn.host.notifications
+
+pub shareable extern service ToastSys {
+    fn xml_loads(xml: [u8]) -> bool = "cnh_toast_xml_loads"
+    fn register(identity: [u8]) -> bool = "cnh_toast_register"
+    fn enabled(identity: [u8]) -> i32 = "cnh_toast_enabled"
+    fn show(identity: [u8], xml: [u8], id: u64, quiet: bool) -> u64 = "cnh_toast_show"
+    fn hide(handle: u64) = "cnh_toast_hide"
+    fn click(mut id: u64, wait_ms: u32) -> bool = "cnh_toast_click"
+}
+
+/// A registered sender. Use it, and drop its toasts, on one thread.
+pub struct Delivery {
+    priv identity: str
+}
+
+/// A toast on screen or in the notification centre.
+pub linear struct Presented {
+    priv handle: u64
+}
+
+/// The sender of the data profile's toasts. `.None` off Windows, for a malformed profile and when
+/// Windows refuses the registration.
+pub fn Delivery.for_profile(profile: Option<str>) -> Option<Delivery> needs { ToastSys } {
+    if !(std.os.target() is .Windows) { return .None }
+    let identity = identity(profile)?
+    if !ToastSys.register(identity) { return .None }
+    .Some(Delivery { identity })
+}
+
+/// Whether Windows lets this sender notify. `.None` when it cannot say.
+pub fn Delivery.enabled(d: Delivery) -> Option<bool> needs { ToastSys } {
+    match ToastSys.enabled(d.identity) {
+        0 => .Some(false),
+        1 => .Some(true),
+        _ => .None,
+    }
+}
+
+/// Shows a silent toast; `id` comes back from `next_click`. `quiet` sends it to the notification
+/// centre without a popup. `.None` when notifications are off or Windows refused it.
+pub fn Delivery.show(d: Delivery, title: str, body: str, id: u64, quiet: bool) -> Option<Presented> needs { ToastSys } {
+    let handle = ToastSys.show(d.identity, toast_xml(title, body), id, quiet)
+    if handle == 0 { .None } else { .Some(Presented { handle }) }
+}
+
+/// Removes the toast and its click handler.
+pub fn Presented.hide(move p: Presented) needs { ToastSys } {
+    let Presented { handle } = move p
+    ToastSys.hide(handle)
+}
+
+/// The `id` of the next clicked toast, waiting up to `wait_ms`.
+pub fn next_click(wait_ms: u32) -> Option<u64> needs { ToastSys } {
+    let id: u64 = 0
+    if ToastSys.click(mut id, wait_ms) { .Some(id) } else { .None }
+}
+
+const APP_ID: str = "ai.neuralnomads.codenomad.rune"
+
+fn identity(profile: Option<str>) -> Option<str> {
+    let .Some(p) = profile else { return .Some(APP_ID) }
+    if p.len() == 0 || p.len() > 64 { return .None }
+    for i in 0..p.len() {
+        let c = p.byte(i)
+        if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '.' || c == '_' || c == '-') { return .None }
+    }
+    .Some("$APP_ID.scope.$p")
+}
+
+fn toast_xml(title: str, body: str) -> str {
+    "<toast><visual><binding template=\"ToastGeneric\"><text>${escape(title)}</text><text>${escape(body)}</text></binding></visual><audio silent=\"true\"/></toast>"
+}
+
+/// Session text as XML text, without the characters XML 1.0 forbids.
+fn escape(value: str) -> str {
+    let out = ""
+    for c in value.chars() {
+        match c {
+            '&' => out = "${out}&amp;",
+            '<' => out = "${out}&lt;",
+            '>' => out = "${out}&gt;",
+            _ => {
+                let n: u32 = c
+                if n == 9 || n == 10 || n == 13 || n >= 32 && n != 0xFFFE && n != 0xFFFF { std.text.push_char(mut out, c) }
+            },
+        }
+    }
+    out
+}

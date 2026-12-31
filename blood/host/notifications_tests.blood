@@ -1,0 +1,47 @@
+namespace cn.host.notifications
+
+test "each profile has its own sender" {
+    assert identity(.None) == .Some("ai.neuralnomads.codenomad.rune")
+    assert identity(.Some("work.1_a-b")) == .Some("ai.neuralnomads.codenomad.rune.scope.work.1_a-b")
+    for bad in ["", "Work", "a b", "a\\b"] {
+        assert identity(.Some(bad.clone())) is .None
+    }
+}
+
+test "session content stays silent text" {
+    let xml = toast_xml("Projet & <branche>", "</text><actions>")
+    assert xml.contains("<text>Projet &amp; &lt;branche&gt;</text>")
+    assert xml.contains("<text>&lt;/text&gt;&lt;actions&gt;</text>")
+    assert xml.contains("<audio silent=\"true\"/>")
+    assert escape("a\u{1b}b\u{0}\u{8}c\td\r\ne\u{FFFE}\u{FFFF}\u{10000}") == "abc\td\r\ne\u{10000}"
+}
+
+@target(os: "windows")
+test "WinRT reads the toast and a test sender posts it without a popup" {
+    provide { std.sys.Host, ToastSys } {
+        assert ToastSys.xml_loads(toast_xml("Title \u{1b}[32m", "Line 1\nLine\t2 &<>\"'"))
+        assert !ToastSys.xml_loads("<toast>")
+        // A sender of the test's own, removed afterwards: the installed one is never touched.
+        let profile = "cnh-test-${std.sys.Process.pid()}"
+        let delivery = Delivery.for_profile(.Some(profile)) ?? fail std.NotFound {}
+        defer forget(delivery.identity)
+        assert delivery.enabled() is .Some(_)
+        match move delivery.show("cn.host test", "no popup", 7, true) {
+            .Some(shown) => shown.hide(),
+            // Turned off for the whole account.
+            .None => assert delivery.enabled() == .Some(false),
+        }
+        assert next_click(0) is .None
+    }
+}
+
+fn forget(identity: str) needs { std.sys.Process } {
+    for key in [
+        "HKCU\\Software\\Classes\\AppUserModelId\\$identity",
+        "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Notifications\\Settings\\$identity",
+    ] {
+        let cmd = std.sys.command("reg")
+        cmd.args = ["delete", key.clone(), "/f"]
+        let _ = try std.sys.Process.run_status(cmd)
+    }
+}

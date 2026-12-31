@@ -1,0 +1,26 @@
+/// Identity stamps of plain files and directories, never through a link (host-process/src/file_stamp).
+namespace cn.host.file_stamp
+
+pub shareable extern service StampSys {
+    fn plain_directory(path: [u8]) -> bool = "cnh_plain_directory"
+    fn file_stamp(path: [u8], mut out: [u8], mut size: u64) -> u64 = "cnh_file_stamp"
+}
+
+/// Equal stamps mean the same, unchanged file.
+@derive(Eq, Show)
+pub struct FileStamp {
+    pub len: u64
+    /// `dev:ino:size:mtimeNs:ctimeNs`, as Node's `hex-files.mjs` writes it.
+    pub node_stamp: str
+}
+
+/// `.None` unless `path` is a plain file.
+pub fn file_stamp(path: str) -> Option<FileStamp> needs { StampSys } {
+    let out: Vec<u8> = Vec.filled(160, 0)
+    let len: u64 = 0
+    let n = StampSys.file_stamp(path, mut out, mut len)
+    if n == 0 { return .None }
+    .Some(FileStamp { len, node_stamp: std.text.from_utf8_lossy(out.view_of()[0..n]) })
+}
+
+pub fn is_plain_directory(path: str) -> bool needs { StampSys } { StampSys.plain_directory(path) }

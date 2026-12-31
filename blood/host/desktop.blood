@@ -1,0 +1,71 @@
+/// What a desktop window asks of the system beyond `ui.desktop`: no sleep while work runs, and
+/// Windows voice typing (rune-app/src/platform/wake_lock, host-process/src/voice_typing).
+namespace cn.host.desktop
+
+pub shareable extern service DesktopSys {
+    fn wake_acquire(reason: [u8], display: bool) -> u64 = "cnh_wake_acquire"
+    fn wake_release(handle: u64) = "cnh_wake_release"
+    fn foreground_window() -> i64 = "cnh_foreground_window"
+    fn voice_typing() -> i32 = "cnh_voice_typing"
+}
+
+/// Holds sleep off until `release`.
+pub linear struct KeepAwake {
+    priv handle: u64
+    priv child: Option<std.sys.IoChild>
+}
+
+/// `display` also keeps the screen on. `.None` when this system cannot.
+pub fn KeepAwake.acquire(reason: str, display: bool) -> Option<KeepAwake> needs { DesktopSys, std.sys.Process } {
+    if std.os.target() is .Windows {
+        let handle = DesktopSys.wake_acquire(reason, display)
+        return if handle == 0 { .None } else { .Some(KeepAwake { handle, child: .None }) }
+    }
+    let cmd = if std.os.target() is .Linux {
+        // The inhibitor lasts as long as its command, which ends with the pipe this process holds.
+        let c = std.sys.command("systemd-inhibit")
+        c.args = ["--what=idle:sleep", "--who=CodeNomad", "--why=$reason", "cat"]
+        c
+    } else {
+        let c = std.sys.command("caffeinate")
+        c.args = [if display { "-di" } else { "-i" }, "-w", "${std.sys.Process.pid()}"]
+        c
+    }
+    match move try cn.host.spawn(cmd) {
+        .Ok(c) => {
+            let child: std.sys.IoChild = move c
+            // A refused inhibitor exits at once.
+            let exited = try { child.wait_within(200_000_000)? is .Some(_) } catch { _ => false }
+            if exited {
+                child.abort()
+                .None
+            } else {
+                .Some(KeepAwake { handle: 0, child: .Some(move child) })
+            }
+        },
+        .Err(_) => .None,
+    }
+}
+
+pub fn KeepAwake.release(move k: KeepAwake) needs { DesktopSys, std.sys.Process } {
+    let KeepAwake { handle, child } = move k
+    match move child {
+        .Some(c) => c.abort(),
+        .None => DesktopSys.wake_release(handle),
+    }
+}
+
+/// The `HWND` in front, when it is one of this process's windows. Windows only.
+pub fn foreground_window() -> Option<i64> needs { DesktopSys } {
+    let window = DesktopSys.foreground_window()
+    if window == 0 { .None } else { .Some(window) }
+}
+
+/// Sends Win+H, which opens voice typing or closes it. `.None` sends nothing and asks for another
+/// try: a held modifier would change the shortcut, and another application in front would receive
+/// it. `.Some(false)` is Windows refusing the input, and every other system.
+pub fn open_voice_typing() -> Option<bool> needs { DesktopSys } {
+    if !(std.os.target() is .Windows) { return .Some(false) }
+    let sent = DesktopSys.voice_typing()
+    if sent < 0 { .None } else { .Some(sent == 1) }
+}

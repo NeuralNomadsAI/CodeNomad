@@ -1,0 +1,710 @@
+/// The per-user Windows install, shared by the setup and by the application, which removes itself
+/// and refreshes its entry after an update (crates/codenomad-windows-install).
+///
+/// Every file is under the user's profile and every key under `HKEY_CURRENT_USER`, so nothing needs
+/// an administrator. A copy is the install when the entry names its folder (`installed_root`); any
+/// other copy registers nothing.
+///
+/// Derived from `crates/win-install` of `anomalyco/opencode-rune` (MIT, see THIRD_PARTY_NOTICES.md).
+namespace cn.host.install
+
+pub shareable extern service InstallSys {
+    fn known_folder(which: u32, mut out: [u8]) -> u64 = "cnh_known_folder"
+    fn real_path(path: [u8], mut out: [u8]) -> u64 = "cnh_real_path"
+    fn is_link(path: [u8]) -> bool = "cnh_is_link"
+    fn reg_get(key: [u8], name: [u8], mut kind: u32, mut out: [u8], mut len: u32) -> i32 = "cnh_reg_get"
+    fn reg_set(key: [u8], name: [u8], kind: u32, data: [u8]) -> i32 = "cnh_reg_set"
+    fn reg_delete_value(key: [u8], name: [u8]) -> i32 = "cnh_reg_delete_value"
+    fn reg_create_key(key: [u8]) -> i32 = "cnh_reg_create_key"
+    fn reg_has_key(key: [u8]) -> bool = "cnh_reg_has_key"
+    fn reg_delete_tree(key: [u8]) -> i32 = "cnh_reg_delete_tree"
+    fn reg_subkey(key: [u8], index: u32, mut out: [u8]) -> u64 = "cnh_reg_subkey"
+    fn utf16(text: [u8], mut out: [u8]) -> u64 = "cnh_utf16"
+    fn utf8_of_utf16(data: [u8], mut out: [u8]) -> u64 = "cnh_utf8_of_utf16"
+    fn windows_build() -> u32 = "cnh_windows_build"
+    fn shortcut_create(path: [u8], target: [u8], app_id: [u8], description: [u8], workdir: [u8]) -> i32 = "cnh_shortcut_create"
+    fn shortcut_read(path: [u8], what: u32, mut out: [u8]) -> u64 = "cnh_shortcut_read"
+    fn processes(mut pids: [u32], mut parents: [u32]) -> u64 = "cnh_processes"
+    fn process_query(pid: u32) -> u64 = "cnh_process_query"
+    fn process_control(pid: u32) -> u64 = "cnh_process_control"
+    fn process_image(handle: u64, mut out: [u8]) -> u64 = "cnh_process_image"
+    fn process_created(handle: u64) -> u64 = "cnh_process_created"
+    fn process_wait(handle: u64, ms: u32) -> bool = "cnh_process_wait"
+    fn process_terminate(handle: u64) = "cnh_process_terminate"
+    fn process_close(handle: u64) = "cnh_process_close"
+    fn close_windows(pids: [u32]) = "cnh_close_windows"
+    fn attach_console() = "cnh_attach_console"
+    fn ask(title: [u8], text: [u8], question: bool) -> bool = "cnh_ask"
+    fn split_arguments(arguments: [u8], mut out: [u8]) -> u64 = "cnh_split_arguments"
+    fn remove_after_exit(root: [u8]) -> bool = "cnh_remove_after_exit"
+    fn loopback_exchange(port: u16, request: [u8], mut out: [u8]) -> u64 = "cnh_loopback_exchange"
+    fn clear_toast_history(identity: [u8]) = "cnh_toast_clear_history"
+}
+
+/// The application's executable in the install root.
+pub const EXE: str = "CodeNomad.exe"
+/// The executable of pre-2.0 CodeNomad Rune installs, recognized during migration.
+pub const LEGACY_RUNE_EXE: str = "codenomad-rune.exe"
+/// The executable of Tauri 1.x installs, recognized during migration.
+pub const LEGACY_TAURI_EXE: str = "codenomad-tauri.exe"
+pub const LEGACY_RUNE_NAME: str = "CodeNomad Rune"
+/// The AppUserModelID of the window and its toasts, and the key of the Apps & features entry.
+pub const APP_ID: str = "ai.neuralnomads.codenomad.rune"
+pub const PUBLISHER: str = "neuralnomads"
+
+const UNINSTALL: str = "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall"
+const IDENTITIES: str = "Software\\Classes\\AppUserModelId"
+const NOTIFICATION_SETTINGS: str = "Software\\Microsoft\\Windows\\CurrentVersion\\Notifications\\Settings"
+const REG_SZ: u32 = 1
+const REG_DWORD: u32 = 4
+const NOT_FOUND: i32 = 2
+
+/// Why the install was left as it is.
+@derive(Eq, Show)
+pub struct Refused {
+    pub why: str
+}
+
+/// What one build installs as.
+@derive(Eq, Show)
+pub struct Product {
+    /// The Start menu entry, the install folder and the Apps & features name.
+    pub name: str
+    pub id: str
+    pub version: str
+}
+
+/// What a release installs as: `CodeNomad` in `%LOCALAPPDATA%\Programs\CodeNomad`.
+pub fn Product.release(version: str) -> Product {
+    Product { name: "CodeNomad", id: APP_ID, version: version.clone() }
+}
+
+/// "11" on Windows 11, "10" on Windows 10.
+pub fn windows_major_marketing_version() -> Option<str> needs { InstallSys } {
+    let build = InstallSys.windows_build()
+    if build >= 22_000 { .Some("11") } else if build >= 10_240 { .Some("10") } else { .None }
+}
+
+/// Whether `root` holds the application, current or pre-rename.
+pub fn has_app_exe(root: str) -> bool needs { std.sys.Fs } {
+    is_file(join(root, EXE)) || is_file(join(root, LEGACY_RUNE_EXE))
+}
+
+/// A registered pre-rename `CodeNomad Rune` install root on this account.
+pub fn legacy_rune_root(p: Product) -> Option<str> needs { InstallSys, std.sys.Fs } {
+    let root = installed_root(p)?
+    let named = std.text.lower(file_name(root)) == std.text.lower(LEGACY_RUNE_NAME)
+    if named || is_file(join(root, LEGACY_RUNE_EXE)) { .Some(root) } else { .None }
+}
+
+/// Where the setup installs `p` by default: `%LOCALAPPDATA%\Programs\<name>`.
+pub fn default_root(p: Product) -> Option<str> needs { InstallSys } {
+    .Some(join(user_programs()?, p.name))
+}
+
+/// The folder `p`'s Apps & features entry names, when it is installed.
+pub fn installed_root(p: Product) -> Option<str> needs { InstallSys } {
+    let location = reg_string(entry_key(p), "InstallLocation")?
+    if location.is_empty() { .None } else { .Some(location) }
+}
+
+/// Registers the install at `root`: the Start menu shortcut (and the desktop one when asked) and
+/// the Apps & features entry. A shortcut of the same name that starts another program is never
+/// replaced: nothing is written and the error names it.
+pub fn register(p: Product, root: str, desktop_shortcut: bool) needs { InstallSys, std.sys.Fs } fails { Refused } {
+    register_in(p, root, link_dirs(desktop_shortcut)?)?
+}
+
+/// Refuses when a shortcut `register` would write already starts another program, so the setup can
+/// say so before it replaces any file.
+pub fn check_shortcuts(p: Product, root: str, desktop_shortcut: bool) needs { InstallSys, std.sys.Fs } fails { Refused } {
+    check_links(p, root, links(p, link_dirs(desktop_shortcut)?))?
+}
+
+/// Refuses `root` unless the setup may install `p` there: a folder that can be an install folder
+/// and is absent, empty, or `p`'s registered install. The setup replaces what it finds.
+pub fn check_install_target(p: Product, root: str) needs { InstallSys, std.sys.Fs } fails { Refused } {
+    check_folder(root)?
+    let entries = try { std.sys.Fs.list(root)? } catch {
+        _ => {
+            if exists(root) { fail Refused { why: "it is not a folder that can be read" } }
+            return
+        },
+    }
+    if entries.is_empty() { return }
+    if installed_root(p) is .Some(r) && same_path(r, root) && has_app_exe(root) { return }
+    fail Refused { why: "it holds files that are not ${p.name}" }
+}
+
+/// Refuses `root` unless the uninstall may delete it.
+fn check_installed(root: str) needs { InstallSys, std.sys.Fs } fails { Refused } {
+    check_folder(root)?
+    if !has_app_exe(root) { fail Refused { why: "it has no $EXE" } }
+}
+
+/// Absolute and below a drive's top, not one of the user's own folders (nor holding one), and not
+/// a junction or link.
+fn check_folder(root: str) needs { InstallSys, std.sys.Fs } fails { Refused } {
+    let parts = components(root)
+    if !is_absolute(root) || parts.len() < if root.starts_with("\\\\") { 4 } else { 3 } || parts[parts.len() - 1] == ".." {
+        fail Refused { why: "it is not a folder below a drive's top" }
+    }
+    // Compared as the disk names them: a short 8.3 name or a junction in a parent spells one of the
+    // user's folders another way.
+    let mine = lower_components(real(root))
+    for which in 0..16 {
+        let .Some(kept) = known_folder(which.to_u32()) else { continue }
+        let theirs = lower_components(real(kept))
+        if theirs.len() >= mine.len() && theirs.view_of()[0..mine.len()].to_vec() == mine {
+            fail Refused { why: "it is, or holds, one of your own folders" }
+        }
+    }
+    if InstallSys.is_link(root) { fail Refused { why: "it is a junction or link" } }
+}
+
+/// Whether the Desktop holds a shortcut to a legacy install, to keep as `CodeNomad.lnk`.
+pub fn has_legacy_desktop_shortcut(old_root: Option<str>) -> bool needs { InstallSys, std.sys.Fs } {
+    let .Some(desktop) = desktop() else { return false }
+    if old_root is .Some(root) {
+        if shortcut_target(join(desktop, "$LEGACY_RUNE_NAME.lnk")) is .Some(t) {
+            if same_path(t, join(root, LEGACY_RUNE_EXE)) || same_path(t, join(root, EXE)) { return true }
+        }
+    }
+    let tauri = legacy_tauri_exe()
+    match shortcut_target(join(desktop, "CodeNomad.lnk")) {
+        .Some(t) => is_legacy_tauri_target(t, tauri),
+        .None => false,
+    }
+}
+
+/// Removes `CodeNomad Rune.lnk` shortcuts to `old_root` from the Start menu, the Desktop and the
+/// taskbar pins after a migration.
+pub fn remove_legacy_rune_shortcuts(old_root: str) -> Vec<str> needs { InstallSys, std.sys.Fs } {
+    let done: Vec<str> = []
+    for dir in shortcut_dirs() {
+        let link = join(dir, "$LEGACY_RUNE_NAME.lnk")
+        let .Some(t) = shortcut_target(link) else { continue }
+        if (same_path(t, join(old_root, LEGACY_RUNE_EXE)) || same_path(t, join(old_root, EXE))) && remove_file(link) {
+            done.push("removed $link")
+        }
+    }
+    done
+}
+
+/// A per-user Tauri 1.x NSIS installation.
+@derive(Eq, Show)
+pub struct LegacyTauriInstall {
+    pub root: str
+    pub exe: str
+    pub uninstall_exe: Option<str>
+}
+
+pub fn legacy_tauri_install() -> Option<LegacyTauriInstall> needs { InstallSys, std.sys.Fs } {
+    let key = "$UNINSTALL\\CodeNomad"
+    if std.text.lower(reg_string(key, "DisplayName")?) != "codenomad" { return .None }
+    let publisher = std.text.lower(reg_string(key, "Publisher") ?? "")
+    if publisher != PUBLISHER && publisher != "codenomad" { return .None }
+    let root = unquote(reg_string(key, "InstallLocation")?)
+    if root.is_empty() { return .None }
+    let usable = try {
+        check_folder(root)?
+        true
+    } catch { _ => false }
+    if !usable { return .None }
+    let exe = join(root, LEGACY_TAURI_EXE)
+    if !is_file(exe) { exe = join(root, EXE) }
+    if !is_file(exe) { return .None }
+    let uninstall_exe: Option<str> = .None
+    if reg_string(key, "UninstallString") is .Some(raw) {
+        if parse_uninstall_exe(raw) is .Some(path) {
+            if is_file(path) && !InstallSys.is_link(path) && parent(path) is .Some(dir) && same_path(dir, root) {
+                uninstall_exe = .Some(path.clone())
+            }
+        }
+    }
+    .Some(LegacyTauriInstall { root, exe, uninstall_exe })
+}
+
+fn legacy_tauri_exe() -> Option<str> needs { InstallSys, std.sys.Fs } {
+    match legacy_tauri_install() {
+        .Some(t) => .Some(t.exe.clone()),
+        .None => .None,
+    }
+}
+
+/// Closes a running Tauri 1.x copy and removes only its own program files and Apps & features
+/// entry. Never runs its uninstaller and never touches the data folders that share
+/// `%LOCALAPPDATA%\CodeNomad`.
+pub fn remove_legacy_tauri(close_grace_ms: u32, log: str -> ()) needs { InstallSys, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.tasks.Tasks } {
+    let .Some(tauri) = legacy_tauri_install() else { return }
+    log("found legacy Tauri install at ${tauri.root}")
+    let _ = close_executable(tauri.exe, close_grace_ms)
+    let resources = join(tauri.root, "resources")
+    if is_dir(resources) && !InstallSys.is_link(resources) && (is_dir(join(resources, "ui-loading")) || is_dir(join(resources, "server"))) {
+        let _ = close_running(resources, close_grace_ms)
+        if remove_dir(resources) { log("removed legacy Tauri $resources") }
+    }
+    let files: Vec<str> = [tauri.exe.clone()]
+    if tauri.uninstall_exe is .Some(u) { files.push(u.clone()) }
+    for file in files {
+        if is_file(file) && !InstallSys.is_link(file) && remove_file(file) { log("removed legacy Tauri $file") }
+    }
+    for dir in shortcut_dirs() {
+        let link = join(dir, "CodeNomad.lnk")
+        let .Some(t) = shortcut_target(link) else { continue }
+        if is_legacy_tauri_target(t, .Some(tauri.exe.clone())) && remove_file(link) { log("removed legacy Tauri $link") }
+    }
+    let key = "$UNINSTALL\\CodeNomad"
+    if InstallSys.reg_has_key(key) && InstallSys.reg_delete_tree(key) == 0 { log("removed HKCU\\$key") }
+}
+
+/// After an update put a new version in `root`: its version and size in Apps & features. Nothing
+/// when `root` is not `p`'s registered install.
+pub fn refresh(p: Product, root: str) needs { InstallSys, std.sys.Fs } fails { Refused } {
+    if installed_root(p) is .Some(r) && same_path(r, root) { write_entry(p, root, size_kb(root))? }
+}
+
+/// Takes away what the install at `root` left outside its folder: the shortcuts that start it (a
+/// taskbar pin too), its Apps & features entry and its notification identities. Returns what
+/// changed, for the log.
+pub fn unregister(p: Product, root: str) -> Vec<str> needs { InstallSys, std.sys.Fs } {
+    unregister_in(p, root, shortcut_dirs())
+}
+
+fn unregister_in(p: Product, root: str, dirs: Vec<str>) -> Vec<str> needs { InstallSys, std.sys.Fs } {
+    let done: Vec<str> = []
+    let exe = join(root, EXE)
+    for dir in dirs {
+        let link = join(dir, "${p.name}.lnk")
+        let .Some(t) = shortcut_target(link) else { continue }
+        if same_path(t, exe) && remove_file(link) { done.push("removed $link") }
+    }
+    if installed_root(p) is .Some(r) && same_path(r, root) {
+        let key = entry_key(p)
+        if InstallSys.reg_has_key(key) && InstallSys.reg_delete_tree(key) == 0 { done.push("removed HKCU\\$key") }
+        remove_identities(p, mut done)
+    }
+    done
+}
+
+/// The identities registered for toasts (`<id>` and `<id>.scope.<profile>`), the notification
+/// settings Windows keeps for each, and their toasts in the notification centre.
+fn remove_identities(p: Product, mut done: Vec<str>) needs { InstallSys } {
+    let scoped = "${p.id}.scope."
+    for parent_key in [IDENTITIES, NOTIFICATION_SETTINGS] {
+        let ours: Vec<str> = []
+        for name in subkeys(parent_key) {
+            if name == p.id || name.starts_with(scoped) { ours.push(name.clone()) }
+        }
+        for name in ours {
+            if parent_key == IDENTITIES { InstallSys.clear_toast_history(name) }
+            let key = "$parent_key\\$name"
+            if InstallSys.reg_delete_tree(key) == 0 { done.push("removed HKCU\\$key") }
+        }
+    }
+}
+
+/// Removes `dir` and everything in it, retrying while a scanner or an exiting process still holds
+/// a file. True once it is gone.
+pub fn remove_dir(dir: str) -> bool needs { std.sys.Fs, std.tasks.Tasks } {
+    for _ in 0..40 {
+        let removed = try {
+            std.sys.Fs.remove_tree(dir)?
+            true
+        } catch { _ => false }
+        if removed || !exists(dir) { return true }
+        std.tasks.sleep(std.time.millis(250)) ?? return false
+    }
+    false
+}
+
+/// Whether `a` and `b` name the same path: short 8.3 names, `\\?\` prefixes, junctions, case and
+/// trailing separators aside, down to the nearest existing ancestor.
+pub fn same_path(a: str, b: str) -> bool needs { InstallSys } { normal(a) == normal(b) }
+
+fn normal(path: str) -> str needs { InstallSys } {
+    let out = std.text.lower(real(path))
+    while out.ends_with("\\") || out.ends_with("/") {
+        out = out[0..out.len() - 1].clone()
+    }
+    out
+}
+
+/// `path` as the disk names it: its nearest existing ancestor resolved, with what does not exist
+/// yet appended.
+fn real(path: str) -> str needs { InstallSys } {
+    let missing: Vec<str> = []
+    let at = path.clone()
+    loop {
+        let out: Vec<u8> = Vec.filled(8192, 0)
+        let n = InstallSys.real_path(at, mut out)
+        if n > 0 {
+            let resolved = text(out, n)
+            for i in 0..missing.len() {
+                resolved = join(resolved, missing[missing.len() - 1 - i])
+            }
+            return resolved
+        }
+        let name = file_name(at)
+        match parent(at) {
+            .Some(up) => {
+                if name.is_empty() { return path.clone() }
+                missing.push(name)
+                at = up
+            },
+            .None => return path.clone(),
+        }
+    }
+}
+
+fn register_in(p: Product, root: str, dirs: Vec<str>) needs { InstallSys, std.sys.Fs } fails { Refused } {
+    let exe = join(root, EXE)
+    if !is_file(exe) { fail Refused { why: "$root has no $EXE" } }
+    let targets = links(p, dirs)
+    check_links(p, root, targets)?
+    let workdir = known_folder(5) ?? root.clone()
+    register_links(
+        targets,
+        { link =>
+            try {
+                create_shortcut(link, exe, p.id, p.name, workdir)?
+                .None
+            } catch { Refused { why } => .Some(why.clone()) }
+        },
+        { =>
+            try {
+                write_entry(p, root, size_kb(root))?
+                .None
+            } catch { Refused { why } => .Some(why.clone()) }
+        },
+    )?
+}
+
+/// Writes every shortcut then the entry, restoring the shortcuts when either fails. `create` and
+/// `write` answer why they failed.
+fn register_links(targets: Vec<str>, create: str -> Option<str>, write: () -> Option<str>) needs { InstallSys, std.sys.Fs } fails { Refused } {
+    let saved: Vec<(str, Option<Vec<u8>>)> = []
+    let failure: Option<str> = .None
+    for link in targets {
+        let previous: Option<Vec<u8>> = .None
+        if exists(link) {
+            let read = try {
+                previous = .Some(std.sys.Fs.read(link)?)
+                true
+            } catch { _ => false }
+            if !read {
+                failure = .Some("$link: it cannot be read")
+                break
+            }
+        }
+        // A failed save can itself leave a partial file.
+        saved.push((link.clone(), previous))
+        failure = create(link)
+        if failure is .Some(_) { break }
+    }
+    if failure is .None { failure = write() }
+    let .Some(why) = failure else { return }
+    for i in 0..saved.len() {
+        let (link, previous) = saved[saved.len() - 1 - i].clone()
+        let restored = match previous {
+            .Some(bytes) => try {
+                std.sys.Fs.write(link, bytes.clone())?
+                true
+            } catch { _ => false },
+            .None => remove_file(link) || !exists(link),
+        }
+        if !restored { why = "$why; couldn't restore $link" }
+    }
+    fail Refused { why }
+}
+
+fn link_dirs(desktop_shortcut: bool) -> Vec<str> needs { InstallSys } fails { Refused } {
+    let .Some(programs) = known_folder(0) else { fail Refused { why: "no Start menu folder" } }
+    let dirs: Vec<str> = [programs]
+    if desktop_shortcut {
+        let .Some(d) = desktop() else { fail Refused { why: "no Desktop folder" } }
+        dirs.push(d)
+    }
+    dirs
+}
+
+fn links(p: Product, dirs: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    for dir in dirs { out.push(join(dir, "${p.name}.lnk")) }
+    out
+}
+
+fn is_legacy_tauri_target(target: str, tauri_exe: Option<str>) -> bool needs { InstallSys } {
+    if tauri_exe is .Some(exe) && same_path(target, exe) { return true }
+    std.text.lower(file_name(target)) == LEGACY_TAURI_EXE
+}
+
+fn check_links(p: Product, root: str, targets: Vec<str>) needs { InstallSys, std.sys.Fs } fails { Refused } {
+    let installed = installed_root(p)
+    let tauri = legacy_tauri_exe()
+    for link in targets {
+        if !exists(link) { continue }
+        let ours = match shortcut_target(link) {
+            .Some(t) => {
+                let found = same_path(t, join(root, EXE)) || same_path(t, join(root, LEGACY_RUNE_EXE)) || is_legacy_tauri_target(t, tauri.clone())
+                if !found && installed is .Some(r) {
+                    found = same_path(t, join(r, EXE)) || same_path(t, join(r, LEGACY_RUNE_EXE))
+                }
+                found
+            },
+            .None => false,
+        }
+        if !ours { fail Refused { why: "$link already starts another program" } }
+    }
+}
+
+fn entry_key(p: Product) -> str { "$UNINSTALL\\${p.id}" }
+
+/// A registry value as stored.
+@derive(Eq, Show)
+struct RegValue {
+    kind: u32
+    data: Vec<u8>
+}
+
+fn RegValue.number(n: u32) -> RegValue {
+    RegValue { kind: REG_DWORD, data: [(n & 255).to_u8(), (n >> 8 & 255).to_u8(), (n >> 16 & 255).to_u8(), (n >> 24 & 255).to_u8()] }
+}
+
+fn RegValue.string(s: str) -> RegValue needs { InstallSys } {
+    let out: Vec<u8> = Vec.filled(s.len() * 2 + 2, 0)
+    let n = InstallSys.utf16(s, mut out)
+    out.truncate(n)
+    RegValue { kind: REG_SZ, data: out }
+}
+
+fn reg_value(key: str, name: str) -> Option<RegValue> needs { InstallSys } fails { Refused } {
+    let out: Vec<u8> = Vec.filled(16_384, 0)
+    let kind: u32 = 0
+    let len: u32 = 0
+    let status = InstallSys.reg_get(key, name, mut kind, mut out, mut len)
+    if status == NOT_FOUND { return .None }
+    if status != 0 { fail Refused { why: "registry error $status" } }
+    out.truncate(len.to_u64())
+    .Some(RegValue { kind, data: out })
+}
+
+fn reg_string(key: str, name: str) -> Option<str> needs { InstallSys } {
+    let value = try { reg_value(key, name)? } catch { _ => return .None }
+    let .Some(v) = value else { return .None }
+    if v.kind != REG_SZ && v.kind != 2 { return .None }
+    let out: Vec<u8> = Vec.filled(v.data.len() * 2 + 4, 0)
+    let n = InstallSys.utf8_of_utf16(v.data.view_of(), mut out)
+    .Some(text(out, n))
+}
+
+fn subkeys(key: str) -> Vec<str> needs { InstallSys } {
+    let names: Vec<str> = []
+    for index in 0..10_000 {
+        let out: Vec<u8> = Vec.filled(1024, 0)
+        let n = InstallSys.reg_subkey(key, index.to_u32(), mut out)
+        if n == 0 { break }
+        names.push(text(out, n))
+    }
+    names
+}
+
+/// Apps & features' entry: the name, version, publisher, icon and size, and the application itself
+/// as the uninstaller. It has no Modify or Repair: the setup installs over an install.
+fn write_entry(p: Product, root: str, kb: u32) needs { InstallSys } fails { Refused } {
+    let key = entry_key(p)
+    if InstallSys.reg_create_key(key) != 0 { fail Refused { why: "uninstall entry: it cannot be created" } }
+    write_entry_to(p, root, kb, { name, value =>
+        let status: i32 = 0
+        let before: Result<Option<RegValue>, str> = try { .Ok(reg_value(key, name)?) } catch { Refused { why } => .Err(why.clone()) }
+        if before is .Ok(_) {
+            status = match value {
+                .Some(v) => InstallSys.reg_set(key, name, v.kind, v.data.view_of()),
+                .None => InstallSys.reg_delete_value(key, name),
+            }
+        }
+        if status != 0 { .Err("registry error $status") } else { before }
+    })?
+}
+
+/// `swap` writes a value (or removes it) and returns what was there, so a failure restores each
+/// original value and type, absence included.
+fn write_entry_to(
+    p: Product,
+    root: str,
+    kb: u32,
+    swap: (str, Option<RegValue>) -> Result<Option<RegValue>, str>,
+) needs { InstallSys } fails { Refused } {
+    let exe = join(root, EXE)
+    let values: Vec<(str, RegValue)> = [
+        ("DisplayName", RegValue.string(p.name)),
+        ("DisplayVersion", RegValue.string(p.version)),
+        ("DisplayIcon", RegValue.string("$exe,0")),
+        ("Publisher", RegValue.string(PUBLISHER)),
+        ("InstallLocation", RegValue.string(root)),
+        ("UninstallString", RegValue.string("\"$exe\" --uninstall")),
+        ("QuietUninstallString", RegValue.string("\"$exe\" --uninstall --quiet")),
+        ("NoModify", RegValue.number(1)),
+        ("NoRepair", RegValue.number(1)),
+        ("EstimatedSize", RegValue.number(kb)),
+    ]
+    let saved: Vec<(str, Option<RegValue>)> = []
+    let failure: Option<str> = .None
+    for (name, value) in values {
+        match swap(name, .Some(value.clone())) {
+            .Ok(before) => saved.push((name.clone(), before.clone())),
+            .Err(why) => {
+                failure = .Some("uninstall entry $name: $why")
+                break
+            },
+        }
+    }
+    let .Some(why) = failure else { return }
+    for i in 0..saved.len() {
+        let (name, before) = saved[saved.len() - 1 - i].clone()
+        if swap(name, before.clone()) is .Err(e) { why = "$why; couldn't restore uninstall entry $name: $e" }
+    }
+    fail Refused { why }
+}
+
+fn parse_uninstall_exe(raw: str) -> Option<str> {
+    let trimmed = raw.trim()
+    if trimmed.is_empty() { return .None }
+    if trimmed.starts_with("\"") {
+        let parts = trimmed.split("\"")
+        return if parts.len() >= 3 { .Some(parts[1].clone()) } else { .None }
+    }
+    let lower = std.text.ascii_lower_str(trimmed)
+    let at = try { lower.find(".exe")? } catch { _ => return .None }
+    .Some(trimmed[0..at + 4].clone())
+}
+
+fn unquote(s: str) -> str {
+    let out = s.trim()
+    while out.starts_with("\"") { out = out[1..].clone() }
+    while out.ends_with("\"") { out = out[0..out.len() - 1].clone() }
+    out
+}
+
+fn create_shortcut(path: str, target: str, app_id: str, description: str, workdir: str) needs { InstallSys, std.sys.Fs } fails { Refused } {
+    if parent(path) is .Some(dir) && !exists(dir) {
+        let _ = try {
+            std.sys.Fs.create_dir(dir)?
+            true
+        } catch { _ => false }
+    }
+    let status = InstallSys.shortcut_create(path, target, app_id, description, workdir)
+    if status < 0 { fail Refused { why: "shortcut $path: error $status" } }
+}
+
+/// The program the shortcut at `path` starts.
+fn shortcut_target(path: str) -> Option<str> needs { InstallSys } { shortcut_value(path, 0) }
+
+fn shortcut_value(path: str, what: u32) -> Option<str> needs { InstallSys } {
+    let out: Vec<u8> = Vec.filled(4096, 0)
+    let n = InstallSys.shortcut_read(path, what, mut out)
+    if n == 0 { .None } else { .Some(text(out, n)) }
+}
+
+fn known_folder(which: u32) -> Option<str> needs { InstallSys } {
+    let out: Vec<u8> = Vec.filled(4096, 0)
+    let n = InstallSys.known_folder(which, mut out)
+    if n == 0 { .None } else { .Some(text(out, n)) }
+}
+
+fn user_programs() -> Option<str> needs { InstallSys } {
+    match known_folder(3) {
+        .Some(dir) => .Some(dir),
+        .None => .Some(join(known_folder(4)?, "Programs")),
+    }
+}
+
+fn desktop() -> Option<str> needs { InstallSys } { known_folder(1) }
+
+/// The Start menu, the Desktop and the taskbar pins.
+fn shortcut_dirs() -> Vec<str> needs { InstallSys } {
+    let dirs: Vec<str> = []
+    if known_folder(0) is .Some(d) { dirs.push(d.clone()) }
+    if desktop() is .Some(d) { dirs.push(d.clone()) }
+    if known_folder(2) is .Some(d) {
+        dirs.push(join(d, "Microsoft\\Internet Explorer\\Quick Launch\\User Pinned\\TaskBar"))
+    }
+    dirs
+}
+
+fn text(out: Vec<u8>, n: u64) -> str { std.text.from_utf8_lossy(out.view_of()[0..n]) }
+
+fn join(dir: str, name: str) -> str {
+    if dir.ends_with("\\") || dir.ends_with("/") { "$dir$name" } else { "$dir\\$name" }
+}
+
+fn components(path: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for part in path.replace("/", "\\").split("\\") {
+        if !part.is_empty() { out.push(part.clone()) }
+    }
+    out
+}
+
+fn lower_components(path: str) -> Vec<str> { components(std.text.lower(path)) }
+
+fn is_absolute(path: str) -> bool {
+    path.starts_with("\\\\") || path.len() >= 3 && path.byte(1) == ':' && (path.byte(2) == '\\' || path.byte(2) == '/')
+}
+
+fn file_name(path: str) -> str {
+    let parts = components(path)
+    if parts.is_empty() { "" } else { parts[parts.len() - 1].clone() }
+}
+
+/// The folder holding `path`; `.None` at a drive's or share's top.
+fn parent(path: str) -> Option<str> {
+    let flat = path.replace("/", "\\")
+    while flat.ends_with("\\") {
+        flat = flat[0..flat.len() - 1].clone()
+    }
+    let parts = flat.split("\\")
+    if parts.len() < 2 { return .None }
+    let kept: Vec<str> = parts.view_of()[0..parts.len() - 1].to_vec()
+    let up = std.text.join(kept, "\\")
+    if up.len() == 2 && up.byte(1) == ':' { return .Some("$up\\") }
+    if up.is_empty() || up == "\\" { .None } else { .Some(up) }
+}
+
+fn exists(path: str) -> bool needs { std.sys.Fs } {
+    try { std.sys.Fs.exists(path)? } catch { _ => false }
+}
+
+fn is_dir(path: str) -> bool needs { std.sys.Fs } {
+    try {
+        let _ = std.sys.Fs.list(path)?
+        true
+    } catch { _ => false }
+}
+
+fn is_file(path: str) -> bool needs { std.sys.Fs } { exists(path) && !is_dir(path) }
+
+fn remove_file(path: str) -> bool needs { std.sys.Fs } {
+    try {
+        std.sys.Fs.remove(path)?
+        true
+    } catch { _ => false }
+}
+
+/// What the install takes on disk, for Apps & features.
+fn size_kb(root: str) -> u32 needs { std.sys.Fs } {
+    let total: u64 = 0
+    let pending: Vec<str> = [root.clone()]
+    while !pending.is_empty() {
+        let dir = pending.pop() ?? break
+        let entries = try { std.sys.Fs.list(dir)? } catch { _ => continue }
+        for entry in entries {
+            let path = join(dir, entry.name)
+            match entry.kind {
+                .Dir => pending.push(path),
+                _ => total += try { std.sys.Fs.stat(path)?.len } catch { _ => 0 },
+            }
+        }
+    }
+    std.num.min(total / 1024, std.u32.MAX.to_u64()).to_u32()
+}

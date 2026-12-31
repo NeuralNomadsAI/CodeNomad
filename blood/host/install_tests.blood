@@ -1,0 +1,380 @@
+// Each test installs under an identity and folders of its own, so none touches the user's Start
+// menu or an install's entry.
+namespace cn.host.install
+
+test "the product and legacy names are recognized" {
+    let p = Product.release("2.0.0")
+    assert p.name == "CodeNomad" && p.id == APP_ID && EXE == "CodeNomad.exe"
+    for (raw, exe) in [
+        ("\"C:\\Users\\Test\\CodeNomad\\uninstall.exe\" /S", "C:\\Users\\Test\\CodeNomad\\uninstall.exe"),
+        ("C:\\Apps\\CodeNomad\\uninstall.exe /quiet", "C:\\Apps\\CodeNomad\\uninstall.exe"),
+    ] {
+        assert parse_uninstall_exe(raw) == .Some(exe.clone())
+    }
+    assert parse_uninstall_exe("") is .None
+    assert parent("C:\\a\\b") == .Some("C:\\a")
+    assert parent("C:\\a") == .Some("C:\\")
+    assert parent("C:\\") is .None
+}
+
+fn beside(name: str) -> str { "c:\\users\\é x\\codenomadserverlogin\\$name" }
+
+test "a server launcher is known by its folder and name" {
+    let default = beside("server-login-launcher.exe")
+    let folder = beside("server-login-launcher-0123456789abcdef.exe")
+    assert named_as_launcher(default, default)
+    assert named_as_launcher(folder, default)
+    assert named_as_launcher("$folder.old.1f0c-2b", default)
+    for other in [
+        beside("server-login-launcher-test.exe"),
+        beside("server-login-launcher-0123456789abcde.exe"),
+        beside("server-login-launcher\\x.exe"),
+        beside("server-login-launcher.exe.old.1\\x.exe"),
+        beside("opencode-login-launcher.exe"),
+        "d:\\portable\\server-login-launcher.exe",
+    ] {
+        assert !named_as_launcher(other, default)
+    }
+}
+
+test "only verified loopback runtime records are read" {
+    let valid = "{\"version\":1,\"pid\":4242,\"startId\":\"s1\",\"url\":\"http://127.0.0.1:9899\",\"serverId\":\"srv\",\"attachToken\":\"abc123\"}"
+    assert parse_runtime_record(valid) == .Some(RuntimeRecord { pid: 4242, port: 9899, server_id: .Some("srv"), attach_token: .Some("abc123") })
+    let bare = "{\"version\":1,\"pid\":4242,\"url\":\"http://127.0.0.1:9899\",\"serverId\":\"srv\",\"attachToken\":null}"
+    assert parse_runtime_record(bare) == .Some(RuntimeRecord { pid: 4242, port: 9899, server_id: .Some("srv"), attach_token: .None })
+    for (version, pid, url) in [
+        (1u64, 1u64, "http://192.168.1.2:9899"),
+        (1, 1, "http://127.0.0.1:0"),
+        (1, 1, "http://127.0.0.1:9899/extra"),
+        (2, 1, "http://127.0.0.1:9899"),
+        (1, 0, "http://127.0.0.1:9899"),
+    ] {
+        assert parse_runtime_record("{\"version\":$version,\"pid\":$pid,\"url\":\"$url\"}") is .None
+    }
+}
+
+@target(os: "windows")
+test "only the server tasks that start this install are owned" {
+    provide { std.sys.Host, InstallSys } {
+        let root = "C:\\Users\\Élodie Test\\Programs\\CodeNomad"
+        let own = "--supervise -- \"$root\\codenomad-rs.exe\" serve"
+        let named = "--supervise --env \"CLI_CONFIG=D:\\a b\\config.yaml\" -- \"c:\\users\\élodie test\\programs\\codenomad\\codenomad-rs.exe\" serve"
+        let spec = server_login()
+        let folder = "${spec.task_name}-0123456789abcdef"
+        assert owned_server_task(spec.task_name, spec.description, own, root)
+        assert owned_server_task(folder, spec.description, named, root)
+        for arguments in [
+            "--supervise -- \"D:\\Portable\\codenomad-rs.exe\" serve",
+            "--supervise -- \"$root 2\\codenomad-rs.exe\" serve",
+            "",
+            "--supervise --",
+            "--supervise -- relative.exe",
+            "--env x",
+        ] {
+            assert !owned_server_task(spec.task_name, spec.description, arguments, root)
+        }
+        for unrelated in ["CodeNomad-Server-Login-Test", "CodeNomad-Server-Login-0123456789ABCDEF", "CodeNomad-Server-Login2", "CodeNomad-OpenCode-Login"] {
+            assert !owned_server_task(unrelated, spec.description, own, root)
+        }
+        assert !owned_server_task(spec.task_name, "foreign", own, root)
+    }
+}
+
+@target(os: "windows")
+test "a failed entry write restores types and removes new values" {
+    provide { std.sys.Host, InstallSys } {
+        let before_version = RegValue.string("old")
+        let fields: Vec<(str, RegValue)> = [
+            ("DisplayVersion", before_version.clone()),
+            ("InstallLocation", RegValue { kind: 3, data: [1, 2, 3] }),
+            ("NoModify", RegValue.number(7)),
+        ]
+        let original = fields.clone()
+        let why = ""
+        try {
+            write_entry_to(Product.release("new"), "app", 123, { name, value =>
+                if name == "EstimatedSize" { return .Err("full") }
+                let before: Option<RegValue> = .None
+                let next: Vec<(str, RegValue)> = []
+                for (key, v) in fields {
+                    if key == name {
+                        before = .Some(v.clone())
+                        if value is .Some(new) { next.push((key.clone(), new.clone())) }
+                    } else {
+                        next.push((key.clone(), v.clone()))
+                    }
+                }
+                if before is .None && value is .Some(new) { next.push((name.clone(), new.clone())) }
+                fields = next
+                .Ok(before)
+            })?
+        } catch { Refused { why: w } => why = w.clone() }
+        assert why == "uninstall entry EstimatedSize: full"
+        assert fields.len() == original.len()
+        for (key, value) in original {
+            let found = false
+            for (k, v) in fields {
+                if k == key && v == value { found = true }
+            }
+            assert found
+        }
+    }
+}
+
+/// A scratch install: a folder holding an install root and a shortcut folder, and an identity no
+/// other test or install has.
+struct Scratch {
+    dir: str
+    product: Product
+}
+
+fn scratch(tag: str) -> Scratch needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } fails { std.sys.IoError } {
+    let id = "test-${std.sys.Process.pid()}-$tag-${std.sys.Clock.now()}"
+    let dir = join(std.sys.Env.var("TEMP") ?? "C:\\Windows\\Temp", "codenomad-windows-install-$id")
+    std.sys.Fs.create_dir(dir)?
+    std.sys.Fs.create_dir(join(dir, "root"))?
+    std.sys.Fs.create_dir(join(dir, "links"))?
+    std.sys.Fs.write(join(join(dir, "root"), EXE), [])?
+    Scratch { dir, product: Product { name: "CodeNomad $id", id: "$APP_ID.$id", version: "1.2.3" } }
+}
+
+fn Scratch.root(s: Scratch) -> str { join(s.dir, "root") }
+fn Scratch.links(s: Scratch) -> Vec<str> { [join(s.dir, "links")] }
+fn Scratch.link(s: Scratch) -> str { join(join(s.dir, "links"), "${s.product.name}.lnk") }
+
+fn Scratch.drop(s: Scratch) needs { InstallSys, std.sys.Fs, std.tasks.Tasks } {
+    let _ = InstallSys.reg_delete_tree(entry_key(s.product))
+    let done: Vec<str> = []
+    remove_identities(s.product, mut done)
+    let _ = remove_dir(s.dir)
+}
+
+@target(os: "windows")
+test "registration writes the shortcut and entry, spares others and is taken away" {
+    provide { std.sys.Host, std.tasks.PoolTasks, InstallSys } {
+        let s = scratch("register")?
+        defer s.drop()
+        let root = s.root()
+        let exe = join(root, EXE)
+        register_in(s.product, root, s.links())?
+        assert same_path(shortcut_target(s.link()) ?? "", exe)
+        assert shortcut_value(s.link(), 1) == .Some(s.product.id.clone())
+        assert same_path(installed_root(s.product) ?? "", root)
+        assert reg_string(entry_key(s.product), "DisplayName") == .Some(s.product.name.clone())
+        assert reg_string(entry_key(s.product), "UninstallString") == .Some("\"$exe\" --uninstall")
+
+        // A newer version touches the registered install only.
+        let newer = Product { name: s.product.name.clone(), id: s.product.id.clone(), version: "1.2.4" }
+        refresh(newer, join(s.dir, "copy"))?
+        assert reg_string(entry_key(s.product), "DisplayVersion") == .Some("1.2.3")
+        refresh(newer, root)?
+        assert reg_string(entry_key(s.product), "DisplayVersion") == .Some("1.2.4")
+
+        let copy = join(s.dir, "copy")
+        std.sys.Fs.create_dir(copy)?
+        std.sys.Fs.write(join(copy, EXE), [])?
+        assert unregister_in(s.product, copy, s.links()).is_empty()
+        assert exists(s.link())
+
+        // Its own shortcut follows the install to another folder.
+        register_in(s.product, copy, s.links())?
+        assert same_path(shortcut_target(s.link()) ?? "", join(copy, EXE))
+
+        let identities = ["$IDENTITIES\\${s.product.id}", "$IDENTITIES\\${s.product.id}.scope.trial", "$IDENTITIES\\${s.product.id}-sibling"]
+        for key in identities { assert InstallSys.reg_create_key(key) == 0 }
+        let _ = unregister_in(s.product, copy, s.links())
+        assert !exists(s.link())
+        assert installed_root(s.product) is .None
+        let left = [InstallSys.reg_has_key(identities[0]), InstallSys.reg_has_key(identities[1]), InstallSys.reg_has_key(identities[2])]
+        let _ = InstallSys.reg_delete_tree(identities[2])
+        assert left == [false, false, true]
+
+        let other = join(s.dir, "other.exe")
+        std.sys.Fs.write(other, [])?
+        create_shortcut(s.link(), other, "another.app", "Another", s.dir)?
+        let refused = false
+        try { register_in(s.product, root, s.links())? } catch { _ => refused = true }
+        assert refused
+        assert same_path(shortcut_target(s.link()) ?? "", other)
+        assert installed_root(s.product) is .None
+    }
+}
+
+@target(os: "windows")
+test "a failed registration restores the shortcuts" {
+    provide { std.sys.Host, std.tasks.PoolTasks, InstallSys } {
+        let s = scratch("restore")?
+        defer s.drop()
+        let first = join(s.dir, "start.lnk")
+        let second = join(s.dir, "desktop.lnk")
+        std.sys.Fs.write(first, b"old".to_vec())?
+        for fail_on_link in [true, false] {
+            let why = ""
+            try {
+                register_links(
+                    [first.clone(), second.clone()],
+                    { link =>
+                        std.sys.Fs.write(link, b"new".to_vec()) ?? ()
+                        if fail_on_link && link == second { .Some("shortcut") } else { .None }
+                    },
+                    { => .Some("entry") },
+                )?
+            } catch { Refused { why: w } => why = w.clone() }
+            assert why == if fail_on_link { "shortcut" } else { "entry" }
+            assert std.sys.Fs.read(first)? == b"old".to_vec()
+            assert !exists(second)
+        }
+    }
+}
+
+fn refusal(p: Product, path: str) -> str needs { InstallSys, std.sys.Fs } {
+    try {
+        check_install_target(p, path)?
+        ""
+    } catch { Refused { why } => why.clone() }
+}
+
+fn removable(path: str) -> bool needs { InstallSys, std.sys.Fs } {
+    try {
+        check_installed(path)?
+        true
+    } catch { _ => false }
+}
+
+@target(os: "windows")
+test "only an absent, empty or owned folder is taken, and only an install removed" {
+    provide { std.sys.Host, std.tasks.PoolTasks, InstallSys } {
+        let s = scratch("target")?
+        defer s.drop()
+        let profile = known_folder(5) ?? fail std.NotFound {}
+        assert removable(s.root())
+        let empty = join(s.dir, "empty")
+        std.sys.Fs.create_dir(empty)?
+        assert !removable(empty)
+        assert refusal(s.product, join(s.dir, "absent")) == "" && refusal(s.product, empty) == ""
+        // It holds a program of the right name, but no entry names it.
+        assert refusal(s.product, s.root()) != ""
+        std.sys.Fs.write(join(s.dir, "file"), [])?
+        for path in [join(s.dir, "file"), profile.clone(), parent(profile) ?? "", "C:\\", "D:\\CodeNomad Rune", "relative\\root"] {
+            assert refusal(s.product, path) != ""
+        }
+        for path in [profile.clone(), parent(profile) ?? "", "C:\\", "C:\\Windows", "relative\\root"] {
+            assert !removable(path)
+        }
+        // A junction to an install, and one of the user's folders reached through one.
+        let junction = join(s.dir, "junction")
+        let users = join(s.dir, "users")
+        for (link, target) in [(junction.clone(), s.root()), (users.clone(), parent(profile) ?? "")] {
+            let cmd = std.sys.command("cmd.exe")
+            cmd.args = ["/d", "/c", "mklink", "/J", link.clone(), target.clone()]
+            assert std.sys.Process.run_status(cmd)?.status == std.sys.Exit.Code { code: 0 }
+        }
+        defer {
+            for link in [junction.clone(), users.clone()] {
+                let cmd = std.sys.command("cmd.exe")
+                cmd.args = ["/d", "/c", "rmdir", link.clone()]
+                let _ = try std.sys.Process.run_status(cmd)
+            }
+        }
+        assert !removable(junction)
+        assert refusal(s.product, join(users, file_name(profile))).contains("your own folders")
+        assert refusal(s.product, join(users, "no such user")) == ""
+        register_in(s.product, s.root(), s.links())?
+        assert refusal(s.product, s.root()) == ""
+    }
+}
+
+fn ping_copy(program: str) -> std.sys.IoChild needs { std.sys.Process } fails { std.sys.IoError } {
+    let cmd = std.sys.command(program)
+    cmd.args = ["-n", "60", "127.0.0.1"]
+    cn.host.spawn(cmd)?
+}
+
+@target(os: "windows")
+test "a copy started from the install is closed and nothing else" {
+    provide { std.sys.Host, std.tasks.PoolTasks, InstallSys } {
+        let s = scratch("close")?
+        defer s.drop()
+        let ping = "${std.sys.Env.var("SystemRoot") ?? "C:\\Windows"}\\System32\\PING.EXE"
+        let exe = join(s.root(), EXE)
+        std.sys.Fs.write(exe, std.sys.Fs.read(ping)?)?
+        let ours = ping_copy(exe)?
+        defer ours.abort()
+        let other = ping_copy(ping)?
+        defer other.abort()
+        assert running_under(s.root()) == [ours.pid()]
+        assert close_running(s.root(), 300)
+        assert running_under(s.root()).is_empty()
+        assert other.try_wait()? is .None
+    }
+}
+
+@target(os: "windows")
+test "the loopback shutdown trades the token for a cookie" {
+    provide { std.sys.Host, std.tasks.PoolTasks, InstallSys } {
+        let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {})?
+        defer std.sys.Net.close_quiet(move listener)
+        let port = std.sys.Net.local_port(listener)?
+        let seen: std.sync.Atomic<u64> = std.sync.Atomic.new(0)
+        all {
+            {
+                for (wanted, reply) in [
+                    ("{\"token\":\"tok-xyz\"}", "HTTP/1.1 200 OK\r\nSet-Cookie: codenomad_session=sess1; HttpOnly\r\nContent-Length: 2\r\n\r\n{}"),
+                    ("Cookie: codenomad_session=sess1", "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}"),
+                ] {
+                    let conn = std.sys.Net.accept(listener)?
+                    defer std.sys.Net.close_quiet(move conn)
+                    let got = std.bytes.Bytes.new()
+                    let _ = std.sys.Net.recv(conn, mut got)?
+                    if std.text.from_utf8_lossy(got.view_of()).contains(wanted) { let _ = seen.fetch_add(1, .SeqCst) }
+                    std.sys.Net.send(conn, reply)?
+                }
+            },
+            { assert shutdown_loopback_server(port, "tok-xyz", .None) },
+        }
+        assert seen.load(.SeqCst) == 2
+    }
+}
+
+@target(os: "windows")
+test "the install folder goes once nothing holds it and its neighbours stay" {
+    provide { std.sys.Host, std.tasks.PoolTasks, InstallSys } {
+        let s = scratch("remove")?
+        defer s.drop()
+        let name = "Code & Nomad ^ 100% !ok! (x)"
+        let root = join(s.dir, name)
+        let neighbours = [join(s.dir, "other"), join(s.dir, ".$name.old-20261212"), join(s.dir, ".$name.setup-1234")]
+        for neighbour in neighbours {
+            std.sys.Fs.create_dir(neighbour)?
+            std.sys.Fs.write(join(neighbour, "keep.txt"), b"saved".to_vec())?
+        }
+        std.sys.Fs.create_dir(root)?
+        std.sys.Fs.create_dir(join(root, "nested"))?
+        let ping = "${std.sys.Env.var("SystemRoot") ?? "C:\\Windows"}\\System32\\PING.EXE"
+        let exe = join(root, EXE)
+        std.sys.Fs.write(exe, std.sys.Fs.read(ping)?)?
+        // A running program's file is held, as the uninstaller's own is.
+        let held = ping_copy(exe)?
+        let started = InstallSys.remove_after_exit(root)
+        std.tasks.sleep(std.time.seconds(1)) ?? ()
+        let kept = exists(exe)
+        held.abort()
+        assert started && kept
+        let gone = false
+        for _ in 0..80 {
+            if !exists(root) {
+                gone = true
+                break
+            }
+            std.tasks.sleep(std.time.millis(250))?
+        }
+        assert gone
+        for neighbour in neighbours {
+            assert std.sys.Fs.read(join(neighbour, "keep.txt"))? == b"saved".to_vec()
+        }
+        // A folder installed there afterwards is not the command's to delete.
+        std.sys.Fs.create_dir(root)?
+        std.tasks.sleep(std.time.seconds(4))?
+        assert exists(root)
+    }
+}

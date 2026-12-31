@@ -1,0 +1,319 @@
+/// Graceful desktop daemon shutdown and owned login-start cleanup. Never touches OpenCode, a
+/// Scheduled Task whose description does not match CodeNomad's own, or another install's task.
+namespace cn.host.install
+
+const SERVER_EXE: str = "codenomad-rs.exe"
+const MAX_RUNTIME_BYTES: u64 = 8192
+
+struct LoginSpec {
+    task_name: str
+    description: str
+    launcher_dir: str
+    launcher_name: str
+}
+
+fn server_login() -> LoginSpec {
+    LoginSpec {
+        task_name: "CodeNomad-Server-Login",
+        description: "CodeNomad: start CodeNomad server at login",
+        launcher_dir: "CodeNomadServerLogin",
+        launcher_name: "server-login-launcher.exe",
+    }
+}
+
+fn opencode_login() -> LoginSpec {
+    LoginSpec {
+        task_name: "CodeNomad-OpenCode-Login",
+        description: "CodeNomad: start OpenCode at login",
+        launcher_dir: "CodeNomadOpenCodeLogin",
+        launcher_name: "opencode-login-launcher.exe",
+    }
+}
+
+/// What a desktop daemon published in `runtime.json`.
+@derive(Eq, Show)
+struct RuntimeRecord {
+    pid: u32
+    port: u16
+    server_id: Option<str>
+    attach_token: Option<str>
+}
+
+@derive(std.Json)
+struct RuntimeFile {
+    version: u64
+    pid: u32
+    url: str
+    serverId: Option<str>
+    attachToken: Option<str>
+}
+
+/// Best effort: asks each daemon among `running` to stop through its `attachToken`.
+fn request_graceful_shutdown(running: Vec<u32>) needs { InstallSys, std.sys.Fs, std.sys.Env } {
+    for dir in candidate_data_dirs() {
+        let .Some(record) = read_runtime_record(dir) else { continue }
+        let listed = false
+        for pid in running {
+            if pid == record.pid { listed = true }
+        }
+        if listed && record.attach_token is .Some(token) {
+            let _ = shutdown_loopback_server(record.port, token, record.server_id.clone())
+        }
+    }
+}
+
+/// Removes the login-start Scheduled Tasks and launchers during an uninstall: the server ones that
+/// start the install at `root`, and the OpenCode one.
+fn remove_owned_login_tasks(root: str) -> Vec<str> needs { InstallSys, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process } {
+    let done: Vec<str> = []
+    let server = server_login()
+    for task in owned_server_tasks(root) {
+        let launcher = close_launcher(server.clone(), task)
+        // The name passed `owned_server_task`: nothing in it to quote, and no wildcard.
+        if powershell("Unregister-ScheduledTask -TaskPath '\\' -TaskName '$task' -Confirm:$$false") is .None { continue }
+        done.push("removed scheduled task $task")
+        if launcher is .Some(path) && remove_launcher_in(path) { done.push("removed $path") }
+    }
+    let spec = opencode_login()
+    let launcher = close_launcher(spec.clone(), spec.task_name)
+    let script = "try { $$all=Get-ScheduledTask -TaskPath '\\' -TaskName '${spec.task_name}*' -ErrorAction Stop } catch { exit 0 };foreach ($$t in $$all) { if ($$t.Description -ceq '${spec.description}') { Unregister-ScheduledTask -TaskPath '\\' -TaskName $$t.TaskName -Confirm:$$false; Write-Output 'removed' } }"
+    if powershell(script) is .Some(out) && out.contains("removed") { done.push("removed scheduled task ${spec.task_name}") }
+    if launcher is .Some(path) && remove_launcher_in(path) { done.push("removed $path") }
+    done
+}
+
+/// Closes the launcher of `task`, one of `spec`'s, and returns its path.
+fn close_launcher(spec: LoginSpec, task: str) -> Option<str> needs { InstallSys, std.sys.Fs, std.sys.Env, std.sys.Clock } {
+    if !task.starts_with(spec.task_name) { return .None }
+    let suffix = task[spec.task_name.len()..].clone()
+    let default = launcher_path(spec)?
+    let launcher = "${default[0..default.len() - 4]}$suffix.exe"
+    if is_file(launcher) { let _ = close_executable(launcher, 2000) }
+    .Some(launcher)
+}
+
+/// The names of the server login tasks that start the install at `root`.
+fn owned_server_tasks(root: str) -> Vec<str> needs { InstallSys, std.sys.Env, std.sys.Process } {
+    // The arguments travel as hexadecimal UTF-8, whatever the console's code page.
+    let script = "try { $$all=Get-ScheduledTask -TaskPath '\\' -TaskName '${server_login().task_name}*' -ErrorAction Stop } catch { exit 0 };foreach ($$t in $$all) { $$a=''; if ($$t.Actions -and $$t.Actions.Count -gt 0) { $$a=[string]$$t.Actions[0].Arguments }; $$hex=[BitConverter]::ToString([Text.Encoding]::UTF8.GetBytes($$a)).Replace('-',''); Write-Output ($$hex + ' ' + $$t.TaskName + [char]9 + $$t.Description) }"
+    let owned: Vec<str> = []
+    for line in (powershell(script) ?? "").split("\n") {
+        let words = line.trim().split(" ")
+        if words.len() < 2 { continue }
+        let rest = std.text.join(words.view_of()[1..].to_vec(), " ")
+        let fields = rest.split("\t")
+        if fields.len() != 2 { continue }
+        let .Some(arguments) = decode_hex(words[0]) else { continue }
+        if owned_server_task(fields[0], fields[1], arguments, root) { owned.push(fields[0].clone()) }
+    }
+    owned
+}
+
+fn decode_hex(hex: str) -> Option<str> {
+    if hex.len() % 2 != 0 { return .None }
+    let bytes: Vec<u8> = []
+    let i: u64 = 0
+    while i < hex.len() {
+        bytes.push(nibble(hex.byte(i))? * 16 + nibble(hex.byte(i + 1))?)
+        i += 2
+    }
+    .Some(std.text.from_utf8_lossy(bytes.view_of()))
+}
+
+fn nibble(c: u8) -> Option<u8> {
+    if c >= '0' && c <= '9' {
+        .Some(c - '0')
+    } else if c >= 'a' && c <= 'f' {
+        .Some(c - 'a' + 10)
+    } else if c >= 'A' && c <= 'F' {
+        .Some(c - 'A' + 10)
+    } else {
+        .None
+    }
+}
+
+/// Whether this task is a server login entry of the install at `root`: CodeNomad's name, alone or
+/// with a configuration folder's 16 hexadecimal digits, its description, and a command starting a
+/// program under `root`.
+fn owned_server_task(name: str, description: str, arguments: str, root: str) -> bool needs { InstallSys } {
+    let spec = server_login()
+    if !name.starts_with(spec.task_name) || !is_folder_suffix(name[spec.task_name.len()..].clone()) { return false }
+    if description != spec.description { return false }
+    let .Some(program) = launched_program(arguments) else { return false }
+    std.text.lower(real(program)).starts_with("${normal(root)}\\")
+}
+
+/// Whether `program`, lower-cased and resolved, is one of this user's server login launchers.
+fn is_server_launcher(program: str) -> bool needs { InstallSys, std.sys.Env } {
+    match launcher_path(server_login()) {
+        .Some(default) => named_as_launcher(program, std.text.lower(real(default))),
+        .None => false,
+    }
+}
+
+/// Whether `program` is `default`, or another configuration folder's launcher beside it. One
+/// replaced while it runs is renamed `<name>.old.<id>`, and Windows reports that name.
+fn named_as_launcher(program: str, default: str) -> bool {
+    let name = program.clone()
+    let parts = program.split(".old.")
+    if parts.len() > 1 && !parts[parts.len() - 1].contains("\\") {
+        name = std.text.join(parts.view_of()[0..parts.len() - 1].to_vec(), ".old.")
+    }
+    if !default.ends_with(".exe") || !name.ends_with(".exe") { return false }
+    let stem = default[0..default.len() - 4].clone()
+    if !name.starts_with(stem) || name.len() < stem.len() + 4 { return false }
+    is_folder_suffix(name[stem.len()..name.len() - 4].clone())
+}
+
+/// Nothing for the default configuration folder, else `-` and 16 lowercase hexadecimal digits.
+fn is_folder_suffix(rest: str) -> bool {
+    if rest.is_empty() { return true }
+    if rest.len() != 17 || rest.byte(0) != '-' { return false }
+    for i in 1..17 {
+        let c = rest.byte(i)
+        if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') { return false }
+    }
+    true
+}
+
+/// The program in a launcher's arguments: `[--supervise [--env NAME=VALUE]...] -- program ...`.
+fn launched_program(arguments: str) -> Option<str> needs { InstallSys } {
+    let out: Vec<u8> = Vec.filled(32_768, 0)
+    let n = InstallSys.split_arguments(arguments, mut out)
+    let words = text(out, n).split("\u{0}")
+    let at: u64 = 0
+    if words.len() > at && words[at] == "--supervise" {
+        at += 1
+        while words.len() > at && words[at] == "--env" { at += 2 }
+    }
+    if words.len() <= at + 1 || words[at] != "--" { return .None }
+    let program = words[at + 1].clone()
+    if is_absolute(program) { .Some(program) } else { .None }
+}
+
+fn candidate_data_dirs() -> Vec<str> needs { InstallSys, std.sys.Env } {
+    let dirs: Vec<str> = []
+    if std.sys.Env.var("CLI_CONFIG") is .Some(config) && is_absolute(config) {
+        let lower = std.text.ascii_lower_str(config)
+        if lower.ends_with(".yaml") || lower.ends_with(".yml") || lower.ends_with(".json") {
+            if parent(config) is .Some(dir) { dirs.push(dir.clone()) }
+        } else {
+            dirs.push(config.clone())
+        }
+    }
+    if known_folder(5) is .Some(home) {
+        let default = join(join(home, ".config"), "codenomad")
+        if dirs.is_empty() || !same_path(dirs[0], default) { dirs.push(default) }
+    }
+    dirs
+}
+
+fn launcher_path(spec: LoginSpec) -> Option<str> needs { std.sys.Env } {
+    let local = std.sys.Env.var("LOCALAPPDATA")?
+    if !is_absolute(local) { return .None }
+    .Some(join(join(local, spec.launcher_dir), spec.launcher_name))
+}
+
+fn remove_launcher_in(launcher: str) -> bool needs { InstallSys, std.sys.Fs } {
+    if !is_file(launcher) || InstallSys.is_link(launcher) { return false }
+    let removed = remove_file(launcher)
+    if parent(launcher) is .Some(dir) && is_dir(dir) && !InstallSys.is_link(dir) {
+        // The `.old.*` launchers left by in-place updates go too.
+        let prefix = "${file_name(launcher)}.old."
+        let entries = try { std.sys.Fs.list(dir)? } catch { _ => return removed }
+        let left: u64 = 0
+        for entry in entries {
+            let path = join(dir, entry.name)
+            if entry.name.starts_with(prefix) && is_file(path) && !InstallSys.is_link(path) && remove_file(path) { continue }
+            left += 1
+        }
+        if left == 0 {
+            let _ = try {
+                std.sys.Fs.remove_tree(dir)?
+                true
+            } catch { _ => false }
+        }
+    }
+    removed
+}
+
+/// Runs `script` with the ScheduledTasks module; its output, or `.None` when it failed.
+fn powershell(script: str) -> Option<str> needs { std.sys.Env, std.sys.Process } {
+    let windows = std.sys.Env.var("SystemRoot") ?? "C:\\Windows"
+    let root = "$windows\\System32\\WindowsPowerShell\\v1.0"
+    let module = "$root\\Modules\\ScheduledTasks\\ScheduledTasks.psd1"
+    let full = "$$ErrorActionPreference='Stop';$$ProgressPreference='SilentlyContinue';Import-Module '${module.replace("'", "''")}';$script"
+    let cmd = std.sys.command("$root\\powershell.exe")
+    cmd.args = ["-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", full]
+    let out = try { std.sys.Process.run_status(cmd)? } catch { _ => return .None }
+    if out.status != (std.sys.Exit.Code { code: 0 }) { return .None }
+    .Some(out.stdout.clone())
+}
+
+fn read_runtime_record(dir: str) -> Option<RuntimeRecord> needs { InstallSys, std.sys.Fs } {
+    let path = join(dir, "runtime.json")
+    if !is_file(path) || InstallSys.is_link(path) { return .None }
+    let bytes = try { std.sys.Fs.read(path)? } catch { _ => return .None }
+    if bytes.len() > MAX_RUNTIME_BYTES { return .None }
+    parse_runtime_record(std.text.from_utf8_lossy(bytes.view_of()))
+}
+
+fn parse_runtime_record(json: str) -> Option<RuntimeRecord> {
+    let file: RuntimeFile = try { std.json.decode(json)? } catch { _ => return .None }
+    if file.version != 1 || file.pid == 0 { return .None }
+    let prefix = "http://127.0.0.1:"
+    if !file.url.starts_with(prefix) { return .None }
+    let digits = file.url[prefix.len()..].clone()
+    if digits.is_empty() || digits.starts_with("0") { return .None }
+    let port = try { std.num.parse_u64(digits)? } catch { _ => return .None }
+    if port > 65_535 { return .None }
+    .Some(RuntimeRecord { pid: file.pid, port: port.to_u16(), server_id: non_empty(file.serverId), attach_token: non_empty(file.attachToken) })
+}
+
+fn non_empty(value: Option<str>) -> Option<str> {
+    match value {
+        .Some(s) => if s.is_empty() { .None } else { .Some(s.clone()) },
+        .None => .None,
+    }
+}
+
+/// Trades the attach token for a cookie, then asks the daemon to stop.
+fn shutdown_loopback_server(port: u16, token: str, server_id: Option<str>) -> bool needs { InstallSys } {
+    for i in 0..token.len() {
+        let c = token.byte(i)
+        if c <= ' ' || c == '"' || c == '\\' { return false }
+    }
+    if token.is_empty() { return false }
+    let expected = ""
+    if server_id is .Some(id) {
+        if id.is_empty() || id.contains("\r") || id.contains("\n") { return false }
+        expected = "X-CodeNomad-Expected-Server-Id: $id\r\n"
+    }
+    let head = "Host: 127.0.0.1:$port\r\nOrigin: http://127.0.0.1:$port\r\n$expected"
+    let body = "{\"token\":\"$token\"}"
+    let auth = exchange(port, "POST /api/auth/token HTTP/1.1\r\n${head}Content-Type: application/json\r\nContent-Length: ${body.len()}\r\nConnection: close\r\n\r\n$body")
+    if !status_ok(auth) { return false }
+    let .Some(cookie) = set_cookie(auth) else { return false }
+    status_ok(exchange(port, "POST /api/host/shutdown HTTP/1.1\r\n${head}Cookie: $cookie\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"))
+}
+
+fn exchange(port: u16, request: str) -> str needs { InstallSys } {
+    let out: Vec<u8> = Vec.filled(16_384, 0)
+    let n = InstallSys.loopback_exchange(port, request, mut out)
+    text(out, n)
+}
+
+fn status_ok(response: str) -> bool {
+    let words = response.split("\r\n")[0].split(" ")
+    words.len() > 1 && words[1] == "200"
+}
+
+fn set_cookie(response: str) -> Option<str> {
+    let headers = response.split("\r\n\r\n")[0].split("\r\n")
+    for line in headers {
+        if !std.text.ascii_lower_str(line).starts_with("set-cookie:") { continue }
+        let pair = line[11..].clone().split(";")[0].trim()
+        if pair.contains("=") { return .Some(pair) }
+    }
+    .None
+}
