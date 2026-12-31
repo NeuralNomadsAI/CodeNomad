@@ -51,15 +51,18 @@ priv fn window(bus: cn.app.Bus) -> u8 needs { ui.WindowHost, std.sys.Env, std.sy
             let _ = r.send(mut a, front, move m) { mut a, move m, mut cmds => cn.app.update(mut a, move m, mut cmds) }
         }
         if more { r.wake_now() }
+        let later: Vec<(u64, cn.app.Msg)> = []
         for i in 0..r.open_count() {
             let taken = r.take_slot(i)
             if move taken is .Some(slot) {
                 if a.anchor(slot.id, slot.session.scene) { slot.session.invalidate() }
+                for m in move a.arrange(slot.id, slot.session.scene, slot.sh.host_text().handle) { later.push((slot.id, m)) }
                 if std.mem.replace(mut a.clip, .None) is .Some(text) { let _ = slot.sh.clipboard_write(text) }
                 if std.mem.replace(mut a.url, .None) is .Some(url) { browse(url) }
                 r.restore_slot(i, move slot)
             }
         }
+        for (win, m) in move later { let _ = r.send(mut a, win, move m) { mut a, move m, mut cmds => cn.app.update(mut a, move m, mut cmds) } }
     }
     0
 }

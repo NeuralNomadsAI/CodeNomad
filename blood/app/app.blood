@@ -144,6 +144,20 @@ pub fn App.anchor(mut a: App, win: u64, scene: ui.Scene<Msg>) -> bool {
     moved
 }
 
+/// Lays out the measured text of the tab a window shows, between two pictures. `host` is the window's
+/// text host. Messages back ask for another picture.
+pub fn App.arrange(mut a: App, win: u64, scene: ui.Scene<Msg>, host: u64) -> Vec<Msg> needs { ui.WindowHost } {
+    let out: Vec<Msg> = []
+    let .Some(w) = a.win_at(win) else { return out }
+    let .Some(i) = a.tab_at(a.wins[w].tab) else { return out }
+    let tab = a.tabs[i].project.tab
+    let centre = ui.key("window").child("frame").child("body").child("centre")
+    if scene.rect_of(centre.child("chat")) is .Some(room) {
+        if cn.app.chat.arrange(mut a.tabs[i].chat, a.cx, host, room) is .Some(m) { out.push(.In { tab, msg: .Chat { msg: m } }) }
+    }
+    out
+}
+
 /// Tells an event to every area, or to those of the project it is about.
 pub fn tell(mut a: App, event: Event, mut cmds: ui.Cmds<Msg>) {
     let out = Fx.new<Msg, Work>()

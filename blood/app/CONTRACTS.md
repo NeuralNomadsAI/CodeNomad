@@ -22,6 +22,10 @@ Every area has `State` (all fields with a default), `Msg`, `Job` and:
 - `fx.send`, `fx.after(ms, msg)`, `fx.focus(id)`: commands to the window.
 - `fx.act(...)`: a request to the application, listed in `Act` (`contract.blood`): open a session, show a panel, notify, copy. `.Tell { msg: .Composer { msg: ... } }` sends another area of the tab one of its messages. Need a new request? Add a variant and its arm in `app.blood`.
 
+## Measured text
+
+`cn.richtext` lays text out with the window's fonts, which `update` and `draw` cannot reach. An area that uses it has a sixth function, `arrange(mut s, cx, host, room)`, that `App.arrange` calls between two pictures with the room its last picture had. The message it answers asks for another picture. In a test, `r.lay()` inside `provide { ui.WindowHost }` does it.
+
 ## Shared values
 
 - `Cx`: `theme` (colours, sizes, fonts, `tr` for messages, right-to-left), `link`, `prefs` with `pref_bool`.

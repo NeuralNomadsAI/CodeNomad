@@ -1,0 +1,96 @@
+/// Reads the messages of a conversation from the server.
+namespace cn.app.chat
+
+/// The messages shown first, while the whole window is on its way.
+const TAIL: u64 = 12
+/// The messages an answer being written may span.
+const OPEN: u64 = 4
+
+pub struct Loaded {
+    pub page: cn.client.history.Page
+    pub meta: Vec<(str, Meta)>
+    /// The agent works in this conversation, when it was asked.
+    pub running: Option<bool> = .None
+}
+
+priv fn failed(e: cn.client.Error) -> str { e.message() ?? "$e" }
+
+pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api, std.sys.Clock } {
+    match move job {
+        .Tail { read, session } => {
+            // Only to show something sooner: the window says what fails.
+            let got = try { tail(b, session, TAIL)? } catch { _ => return }
+            tell(.Tail { read, loaded: got })
+        }
+        .Read { read, session, target } => tell(try { .Window { read, loaded: window(b, session, target)? } } catch { e => .Failed { read, why: failed(e) } })
+        .Edge { read, session, target, edge } => tell(try { .Joined { read, edge, loaded: window(b, session, target)? } } catch { e => .Failed { read, why: failed(e) } })
+    }
+}
+
+priv fn media(move r: cn.client.Request) -> cn.client.Request { r.header("x-codenomad-media", "deferred").max(cn.client.history.WINDOW_BYTES) }
+
+priv fn tail(b: cn.client.Backend, session: str, limit: u64) -> Loaded needs { cn.client.Api, std.sys.Clock } fails { cn.client.Error } {
+    let r = cn.client.get(b.instance("session/${cn.client.seg(session)}/message")).query("limit", "$limit").query("order", "desc")
+    let v = cn.client.ask_json(b, media(r))?
+    let t = cn.client.history.decode_tail_messages(v, limit) catch {
+        cn.client.history.ResidentLimit { .. } | cn.client.history.ReasoningLimit { .. } => fail cn.client.invalid("message tail too large")
+        e => fail e
+    }
+    let older: Option<std.json.Value> = if t.has_older && !t.rows.is_empty() { .Some(cursor("before", t.rows[0].id)) } else { .None }
+    Loaded { meta: metas(v.get_view("data")), page: cn.client.history.Page { rows: t.rows, older } }
+}
+
+pub fn cursor(kind: str, id: str) -> std.json.Value {
+    let v = cn.client.value.with(cn.client.value.object(), "kind", cn.client.value.string(kind))
+    if id.is_empty() { v } else { cn.client.value.with(v, "messageID", cn.client.value.string(id)) }
+}
+
+priv fn window(b: cn.client.Backend, session: str, target: std.json.Value) -> Loaded needs { cn.client.Api, std.sys.Clock } fails { cn.client.Error } {
+    let body = cn.client.value.with(cn.client.value.with(cn.client.value.object(), "sessionID", cn.client.value.string(session)), "target", target.clone())
+    let r = media(cn.client.post(b.api("session-history/window")).header("x-codenomad-user-files", "reference-v1").json(body.encode()))
+    let v = cn.client.ask_json(b, r)?
+    let page = cn.client.history.decode_target(v, target) catch {
+        cn.client.history.AnchorMissing { .. } => fail cn.client.invalid("history anchor missing")
+        cn.client.history.HistoryUnavailable { .. } => fail cn.client.invalid("history unavailable")
+        cn.client.history.ResidentLimit { .. } | cn.client.history.ReasoningLimit { .. } => fail cn.client.invalid("history window too large")
+        e => fail e
+    }
+    let out = Loaded { meta: metas(v.get_view("messages")), page }
+    if out.page.newer is .Some(_) { return out }
+    complete(b, session, mut out.page)
+    let state = cn.client.ask_json(b, cn.client.get(b.instance("session/${cn.client.seg(session)}")))?
+    let busy = cn.client.u64_at(state, "data.time.busy") ?? cn.client.u64_at(state, "time.busy") ?? 0
+    let idle = cn.client.u64_at(state, "data.time.idle") ?? cn.client.u64_at(state, "time.idle") ?? 0
+    out.running = .Some(busy > idle)
+    out
+}
+
+/// The window leaves out what OpenCode is still writing. Take it from the last messages, or leave
+/// the page as it is: the text comes whole when the answer ends.
+priv fn complete(b: cn.client.Backend, session: str, mut page: cn.client.history.Page) needs { cn.client.Api, std.sys.Clock } {
+    let i = page.rows.len()
+    while i > 0 && page.rows[i - 1].role != "assistant" { i -= 1 }
+    if i == 0 || page.rows[i - 1].completed { return }
+    let live = try { tail(b, session, OPEN)? } catch { _ => return }
+    cn.client.content.merge_page_if_needed(live.page.rows, mut page.rows)
+}
+
+priv fn metas(rows: Option<view std.json.Value>) -> Vec<(str, Meta)> needs { std.sys.Clock } {
+    let out: Vec<(str, Meta)> = []
+    let .Some(rows) = rows else { return out }
+    for i in 0..rows.len() {
+        let .Some(row) = rows.at_view(i) else { continue }
+        let .Some(id) = cn.client.str_at(row, "id") else { continue }
+        let m = if cn.client.is_at(row, "type", "user") { Meta {} } else { meta_at(row) }
+        m.created = local(cn.client.u64_at(row, "time.created") ?? 0)
+        out.push((id.to_owned(), m))
+    }
+    out
+}
+
+/// The same moment on this computer's clock face.
+pub fn local(ms: u64) -> u64 needs { std.sys.Clock } {
+    if ms == 0 || ms > 8_640_000_000_000 * 1000 { return 0 }
+    let off = std.sys.Clock.zone_offset(std.time.Timestamp { ns: ms.to_i64() * 1_000_000 }) catch { _ => 0 }
+    std.num.max<i64>(ms.to_i64() + off * 1000, 0).to_u64()
+}

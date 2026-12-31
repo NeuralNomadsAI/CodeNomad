@@ -1,0 +1,100 @@
+/// What the server says while the agent works, applied to the messages on screen.
+namespace cn.app.chat
+
+/// What is left to do after an event.
+@derive(Copy, Eq, Show)
+pub enum Then {
+    Nothing
+    /// The message changed.
+    Redraw
+    /// Something is missing or settled: read the last messages again.
+    Reread
+}
+
+priv fn row_of(rows: Vec<cn.client.Message>, id: str) -> Option<u64> {
+    let i = rows.len()
+    while i > 0 {
+        i -= 1
+        if rows[i].id == id { return .Some(i) }
+    }
+    .None
+}
+
+priv fn text_event(native: str, d: std.json.Value) -> Option<cn.client.content.TextEvent> {
+    let ordinal = cn.client.u64_at(d, "ordinal")
+    if ordinal is .None && cn.client.value.present(d, "ordinal") { return .None }
+    match native {
+        "session.text.started" => .Some(.Start { ordinal })
+        "session.text.delta" => if cn.client.str_at(d, "delta") is .Some(t) { .Some(.Delta { ordinal, text: t.to_owned() }) } else { .None }
+        "session.text.ended" => if cn.client.str_at(d, "text") is .Some(t) { .Some(.End { ordinal, text: t.to_owned() }) } else { .None }
+        _ => .None
+    }
+}
+
+priv fn reasoning_event(native: str, d: std.json.Value, at: u64) -> Option<cn.client.content.ReasoningEvent> {
+    let .Some(ordinal) = cn.client.u64_at(d, "ordinal") else { return .None }
+    match native {
+        "session.reasoning.started" => .Some(.Start { ordinal, at })
+        "session.reasoning.delta" => if cn.client.str_at(d, "delta") is .Some(t) { .Some(.Delta { ordinal, text: t.to_owned() }) } else { .None }
+        "session.reasoning.ended" => if cn.client.str_at(d, "text") is .Some(t) { .Some(.End { ordinal, at, text: t.to_owned() }) } else { .None }
+        _ => .None
+    }
+}
+
+/// Applies one native event of the open conversation: `v` is `{type, created, data}`.
+pub fn apply(mut s: State, v: std.json.Value) -> Then {
+    let native: view str = cn.client.str_at(v, "type") ?? ""
+    match native {
+        "session.execution.succeeded" | "session.execution.failed" | "session.execution.interrupted" => {
+            s.running = false
+            return .Reread
+        }
+        "session.shell.started" | "session.shell.ended" | "session.step.failed" | "session.synthetic"
+        | "session.compaction.started" | "session.compaction.ended" | "session.compaction.failed"
+        | "session.inbox.delivered" | "session.inbox.cancelled"
+        | "session.revert.staged" | "session.revert.cleared" | "session.revert.committed"
+        | "rpc.codenomad.session-pruning.pruned" => return .Reread
+        _ => ()
+    }
+    let step = native == "session.step.started"
+    if step { s.running = true }
+    // Older messages are on screen: the end is read again when the reader goes back to it.
+    if s.newer is .Some(_) { return .Nothing }
+    let none: std.json.Value = .Null
+    let d: view std.json.Value = cn.client.at(v, "data") ?? none
+    let id: view str = cn.client.str_at(d, "assistantMessageID") ?? ""
+    let at = cn.client.u64_at(v, "created") ?? 0
+    if step {
+        if !cn.client.history.valid_id(id) || row_of(s.rows, id) is .Some(_) { return .Nothing }
+        if s.rows.len() >= cn.client.history.MAX_ROWS { return .Reread }
+        s.rows.push(cn.client.Message { id: id.to_owned(), role: "assistant", completed: false, body: "", usage: .None, parts: [] })
+        if at > 0 { s.meta.insert(id.to_owned(), Meta { created: at, ..meta_at(d) }) }
+        return .Redraw
+    }
+    let texts = native.starts_with("session.text.")
+    let thinks = native.starts_with("session.reasoning.")
+    let tools = native.starts_with("session.tool.") && native != "session.tool.durable"
+    if !texts && !thinks && !tools && native != "session.step.ended" { return .Nothing }
+    let .Some(row) = row_of(s.rows, id) else { return .Reread }
+    let then: Then = .Redraw
+    if texts {
+        let .Some(e) = text_event(native, d) else { return .Nothing }
+        let change = cn.client.content.apply_text_checked(mut s.rows, mut s.totals, row, e) catch { _ => return .Reread }
+        then = if !change.fits { .Reread } else { match change.fit { .Applied => .Redraw, .Drop => .Nothing, _ => .Reread } }
+    } else if thinks {
+        let .Some(e) = reasoning_event(native, d, at) else { return .Nothing }
+        let change = cn.client.content.apply_reasoning_checked(mut s.rows, mut s.totals, row, e)
+        then = if !change.fits { .Reread } else { match change.fit { .Applied => .Redraw, .Drop => .Nothing, _ => .Reread } }
+    } else if tools {
+        let when: Option<u64> = if at > 0 { .Some(at) } else { .None }
+        then = match cn.client.content.apply_tool_checked(mut s.rows, mut s.totals, row, native, d, when).fit {
+            .Applied(_) => .Redraw
+            .Drop => .Nothing
+            _ => .Reread
+        }
+    } else if cn.client.content.Usage.decode(d) is .Some(usage) && !s.rows[row].completed {
+        s.rows[row].usage = .Some(usage)
+    }
+    if then != .Nothing { s.stale.push(id.to_owned()) }
+    then
+}

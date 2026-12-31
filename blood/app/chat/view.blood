@@ -1,0 +1,140 @@
+/// What the transcript looks like: the pages, and around each its author or its fold.
+namespace cn.app.chat
+
+/// The author's line.
+const HEAD_H: f32 = 20.0
+/// The line that folds a page.
+const FOLD_H: f32 = 32.0
+/// The colour between two messages.
+const RULE: f32 = 1.0
+
+priv fn face(size: f32, slot: u8, line: f32) -> ui.Font { ui.Font { size_pt: size, face: slot, explicit_face: true, line_height: line } }
+
+pub fn faces() -> cn.richtext.Faces {
+    let body = cn.theme.font(.Body)
+    let line = body.line_height
+    let mono = cn.theme.font(.MonoSmall)
+    cn.richtext.Faces {
+        body, strong: ui.Font { face: ui.FACE_SEMIBOLD, ..body }, em: ui.Font { face: ui.FACE_MEDIUM, ..body }, strong_em: ui.Font { face: ui.FACE_SEMIBOLD, ..body }
+        inline: ui.Font { line_height: line, ..mono }, small: cn.theme.font(.Label), code: mono, code_strong: mono
+        h1: face(18.0, ui.FACE_SEMIBOLD, 26.0), h2: face(16.0, ui.FACE_SEMIBOLD, 24.0), h3: face(14.0, ui.FACE_SEMIBOLD, 21.0)
+        h4: face(13.0, ui.FACE_SEMIBOLD, line), h5: face(13.0, ui.FACE_SEMIBOLD, line), h6: face(13.0, ui.FACE_SEMIBOLD, line)
+    }
+}
+
+pub fn inks(t: cn.theme.Theme) -> cn.richtext.Inks {
+    let c = t.c
+    cn.richtext.Inks {
+        text: c.text_primary, strong: c.text_primary, heading: c.text_primary, code: c.text_primary, link: c.accent
+        quote: c.text_secondary, marker: c.text_secondary, select: c.accent.with_alpha(0.30)
+        inline_back: c.surface_code, panel_back: c.surface_code, panel_line: c.border_base
+        quote_back: c.surface_secondary, quote_bar: c.border_base, rule: c.border_base
+        table_line: c.border_base, table_head: c.surface_secondary, tints: []
+    }
+}
+
+/// The room a page leaves around its text for what `around` draws.
+pub fn room_of(i: Item, open: bool) -> ui.Insets {
+    let end = if i.last { RULE } else { 0.0 }
+    match i.show {
+        .Words { .. } | .TooLarge => if i.is_user() { ui.Insets { left: 13.0, top: 12.0 + HEAD_H + 8.0, right: 12.0, bottom: 12.0 + RULE } }
+            else { ui.Insets { left: 11.4, top: 9.6 + HEAD_H + 8.0, right: 12.0, bottom: 9.6 + end } }
+        _ => ui.Insets { left: 12.0, top: FOLD_H + (if open { 4.0 } else { 0.0 }), right: 12.0, bottom: (if open { 12.0 } else { 0.0 }) + RULE }
+    }
+}
+
+pub fn draw(s: State, cx: cn.app.Cx, p: cn.app.Project, mut v: ui.View<Msg>) {
+    let t: view cn.theme.Theme = cx.theme
+    let muted = v.style(ui.Style { font: cn.theme.font(.Label), color: .Some(t.c.text_muted) })
+    v.stack("lane", ui.Box { h: .Fill, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+        if s.items.is_empty() || s.fonts is .None {
+            v.col("empty", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: 8.0 }) { mut v =>
+                if s.failed is .Some(why) { v.text("failed", why, muted) }
+                else if s.loading { v.text("loading", t.tr("history.navigation.loading"), muted) }
+                else {
+                    v.text("title", t.tr("messageSection.empty.title"), v.style(ui.Style { font: cn.theme.font(.Heading), color: .Some(t.c.text_primary) }))
+                    v.text("hint", t.tr(if p.session is .Some(_) { "messageSection.empty.description" } else { "instanceShell.empty.description" }), muted)
+                }
+            }
+        } else {
+            if s.fonts is .Some(f) {
+                let look = inks(t)
+                s.doc.draw(mut v, "doc", f, look, { r, mut v => around(s, cx, r, mut v) }, { _, _, mut v => let _ = v.is_probe }, { move ev => .Text { ev } })
+            }
+            if s.newer is .Some(_) || (!s.doc.follow && below(s) > s.doc.view_h / 4.0) {
+                v.col("jump", ui.Box { h: .Fill, align: .Center, justify: .End, pad: ui.Insets { bottom: 8.0 } }) { mut v =>
+                    let round = ui.Style {
+                        font: cn.theme.font(.Body), color: .Some(t.c.text_secondary), hover_color: .Some(t.c.text_primary)
+                        bg: .Some(t.c.surface_overlay), border: .Some(t.c.border_base), border_w: 1.0, corners: .Circle
+                    }
+                    let side = t.target(cn.theme.CONTROL_H)
+                    cn.app.press(mut v, "latest", "", .Fixed(side), .Fixed(side), round, .Latest)
+                    v.describe_click_label(t.tr("messageSection.scroll.toLatestAriaLabel"))
+                }
+            }
+        }
+    }
+}
+
+/// The card, the author and the fold of page `r`.
+priv fn around(s: State, cx: cn.app.Cx, r: u64, mut v: ui.View<Msg>) {
+    let .Some(i) = s.items.get_view(r) else { return }
+    let .Some(page) = s.doc.pages.get_view(r) else { return }
+    let t: view cn.theme.Theme = cx.theme
+    let c = t.c
+    let (w, h) = (s.doc.width, page.height())
+    let words = i.show is .Words { .. } || i.show is .TooLarge
+    let user = i.is_user()
+    let accent = if user { c.message_user_border } else { c.message_assistant_border }
+    let back = if user { c.message_user_bg } else if words { c.message_assistant_bg } else { c.surface_secondary }
+    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, 0.0, w, h), fill: back })
+    if words { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, 0.0, 1.0, h), fill: accent }) }
+    if i.last || !words { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, h - RULE, w, RULE), fill: c.border_base }) }
+    if words {
+        let quiet = v.style(ui.Style { font: cn.theme.font(.Small), color: .Some(c.text_muted) })
+        let name = v.style(ui.Style { font: ui.Font { face: ui.FACE_SEMIBOLD, ..cn.theme.font(.Button) }, color: .Some(accent) })
+        let known = s.meta.lookup(i.id)
+        let who = if !user && i.first && known is .Some(m) { m.speaker() } else { "" }
+        if who.is_empty() { who.push(t.tr(if user { "messageItem.speaker.you" } else { "messageItem.speaker.assistant" })) }
+        v.row("head", ui.Box { h: .Fixed(page.pad.top - 8.0), align: .End, gap: 4.0, pad: ui.Insets { left: page.pad.left, right: 12.0 } }) { mut v =>
+            v.text("who", who, name)
+            if known is .Some(m) { v.text("when", stamp(m.created, t.catalogue.locale), quiet) }
+        }
+        return
+    }
+    let open = is_open(s, i)
+    let label = v.style(ui.Style { font: cn.theme.font(.SmallMedium), color: .Some(c.text_secondary) })
+    let title = v.style(ui.Style { font: cn.theme.font(.Small), color: .Some(c.text_muted) })
+    let bar = v.style(ui.Style { hover_bg: .Some(c.surface_hover) })
+    v.row("fold", ui.Box { h: .Fixed(FOLD_H - RULE), align: .Center, gap: 8.0, pad: ui.Insets.xy(12.0, 0.0), style: bar }) { mut v =>
+        v.on_click(.Turn { key: i.key.clone() })
+        let (name, more) = fold_name(s, cx, i)
+        v.text("mark", if open { "v" } else { ">" }, title)
+        v.text("name", name, label)
+        if !more.is_empty() { v.text_box("more", more, .Fill, .Hug, title) }
+        v.describe_click_label(name)
+    }
+}
+
+priv fn fold_name(s: State, cx: cn.app.Cx, i: Item) -> (str, str) {
+    let t: view cn.theme.Theme = cx.theme
+    match i.show {
+        .Reasoning { .. } => (t.tr("messageBlock.reasoning.thinkingLabel").to_owned(), "")
+        .Context => (t.tr(if i.role == "system" { "messageBlock.system.label" } else { "messageTimeline.segment.compaction.label" }).to_owned(), "")
+        .Shell => ("shell", "")
+        .Tool { part } => {
+            let r = s.rows.len()
+            while r > 0 {
+                r -= 1
+                if s.rows[r].id == i.id {
+                    if part < s.rows[r].parts.len() && s.rows[r].parts[part] is .Tool(tool) { return (tool.name.clone(), tool.status.clone()) }
+                    break
+                }
+            }
+            ("", "")
+        }
+        _ => ("", "")
+    }
+}
+
+pub fn popup(_s: State, _cx: cn.app.Cx, _p: cn.app.Project, _name: str, mut _v: ui.View<Msg>) {}

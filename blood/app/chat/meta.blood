@@ -1,0 +1,73 @@
+/// Who wrote a message and when, for its header.
+namespace cn.app.chat
+
+pub struct Meta {
+    /// Milliseconds since 1970, on this computer's clock face.
+    pub created: u64 = 0
+    pub agent: str = ""
+    pub provider: str = ""
+    pub model: str = ""
+    pub variant: str = ""
+}
+
+priv fn short(v: std.json.Value, path: str, max: u64) -> str {
+    let s: view str = (cn.client.str_at(v, path) ?? "").trim()
+    if s.len() <= max { s.to_owned() } else { "" }
+}
+
+priv fn either(a: str, b: str) -> str { if a.is_empty() { b.clone() } else { a.clone() } }
+
+/// The agent and the model a native message or step names.
+pub fn meta_at(v: std.json.Value) -> Meta {
+    Meta {
+        agent: either(short(v, "agent", 128), short(v, "mode", 128))
+        provider: either(short(v, "model.providerID", 256), short(v, "providerID", 256))
+        model: either(either(short(v, "model.id", 256), short(v, "model.modelID", 256)), short(v, "modelID", 256))
+        variant: either(short(v, "model.variant", 128), short(v, "variant", 128))
+    }
+}
+
+/// `Build  openai/gpt-5  high`, or empty when nothing is known.
+pub fn Meta.speaker(m: Meta) -> str {
+    let out = ""
+    if !m.agent.is_empty() {
+        let one: u64 = if m.agent.byte(0) < 128 { 1 } else { 0 }
+        let first: str = m.agent[0..one].clone()
+        out.push(std.text.ascii_upper_str(first))
+        out.push(m.agent[one..m.agent.len()])
+    }
+    if m.model.is_empty() { return out }
+    if !out.is_empty() { out.push("  ") }
+    if !m.provider.is_empty() { out.push("${m.provider}/") }
+    out.push(m.model)
+    if !m.variant.is_empty() { out.push("  ${m.variant}") }
+    out
+}
+
+priv fn two(n: u64) -> str { if n < 10 { "0$n" } else { "$n" } }
+
+/// The date and the time as the language writes them.
+pub fn stamp(local_ms: u64, locale: cn.theme.strings.Locale) -> str {
+    if local_ms == 0 || local_ms > 8_640_000_000_000_000 { return "" }
+    let minutes = local_ms / 60_000
+    let d = std.time.civil_from_days((minutes / 1440).to_i64())
+    let (y, mo, da) = ("${d.year}", two(d.month.to_u64()), two(d.day.to_u64()))
+    let hour = minutes / 60 % 24
+    let (h, mi) = (two(hour), two(minutes % 60))
+    match locale {
+        .En => "$mo/$da/$y, ${two((hour + 11) % 12 + 1)}:$mi ${if hour < 12 { "AM" } else { "PM" }}"
+        .Es | .PtBr => "$da/$mo/$y, $h:$mi"
+        .Ru | .He | .De => "$da.$mo.$y, $h:$mi"
+        .Tr => "$da.$mo.$y $h:$mi"
+        .Ja | .ZhHans => "$y/$mo/$da $h:$mi"
+        .Ne => {
+            let out = ""
+            for c in "$y-$mo-$da, $h:$mi".chars() {
+                let code: u32 = c
+                if code >= 48 && code <= 57 { out.push_scalar(code - 48 + 0x966) } else { out.push_scalar(code) }
+            }
+            out
+        }
+        _ => "$da/$mo/$y $h:$mi"
+    }
+}

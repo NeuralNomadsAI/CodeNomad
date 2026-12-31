@@ -1,0 +1,41 @@
+/// A short conversation for pictures, and a long one to time.
+namespace cn.app.chat.sample
+
+priv fn text(t: str) -> cn.client.content.Part { .Text(cn.client.content.Text.new(.None, t, .Closed)) }
+
+priv fn message(id: str, role: str, body: str, move parts: Vec<cn.client.content.Part>) -> cn.client.Message {
+    cn.client.Message { id: id.clone(), role: role.clone(), completed: true, body: body.clone(), usage: .None, parts }
+}
+
+pub fn loaded() -> cn.app.chat.Loaded {
+    let rows: Vec<cn.client.Message> = [
+        message("msg_1", "user", "The session list jumps when a long answer ends. Can you find why?", [])
+        message("msg_2", "assistant", "", [
+            .Reasoning(cn.client.content.Reasoning { ordinal: 0, text: "The list keeps an offset in points.", units: 35, provenance: .Closed })
+            text("I will read how the list keeps its place first.")
+            .Tool(cn.client.content.Tool { id: "call_1", name: "read", status: "completed", output: "pub fn VList.resize(...)" })
+            .Tool(cn.client.content.Tool { id: "call_2", name: "grep", status: "running" })
+            text("# What happens\n\nThe place is kept as an offset from the top of the conversation. When a message above the view changes height, everything under it moves by the same amount, and the line you were reading goes with it.\n\n```\nlet anchor = Anchor { row, within }\nlist.resize(row, height)\n```\n\nKeeping the first visible message and the distance into it makes the offset follow by itself.")
+        ])
+        message("msg_3", "user", "Good. Do it, and check the case where the window gets narrower.", [])
+        message("msg_4", "assistant", "", [text("Done. At a new width, the line at the top of the view stays where it was.")])
+    ]
+    let made = cn.app.chat.Meta { created: 1_795_887_420_000, agent: "build", provider: "openai", model: "gpt-5", variant: "high" }
+    cn.app.chat.Loaded {
+        page: cn.client.history.Page { rows }, running: .Some(false)
+        meta: [("msg_1", cn.app.chat.Meta { created: made.created }), ("msg_2", made.clone()), ("msg_3", cn.app.chat.Meta { created: made.created }), ("msg_4", made.clone())]
+    }
+}
+
+/// `n` messages of up to a few hundred words, every other one with a tool.
+pub fn long(n: u64) -> cn.app.chat.Loaded {
+    let rows: Vec<cn.client.Message> = []
+    for i in 0..n {
+        let body = "Message $i. "
+        for k in 0..20 + i * 37 % 300 { body.push(if (i + k) % 41 == 40 { "\n\n" } else { ["reading ", "a ", "conversation ", "without ", "losing ", "the ", "line "][(i + k * 3) % 7] }) }
+        rows.push(if i % 2 == 0 { message("msg_$i", "user", body, []) } else {
+            message("msg_$i", "assistant", "", [text(body), .Tool(cn.client.content.Tool { id: "call_$i", name: "read", status: "completed", output: body }), text("Then this.")])
+        })
+    }
+    cn.app.chat.Loaded { page: cn.client.history.Page { rows }, meta: [], running: .Some(false) }
+}

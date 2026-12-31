@@ -31,6 +31,27 @@ pub fn Rig.draw(mut r: Rig) {
     }
 }
 
+/// Lays out the measured text, which `draw` alone leaves as it was, and draws it.
+pub fn Rig.lay(mut r: Rig) needs { ui.WindowHost } {
+    for _ in 0..4 {
+        let again = r.arrange(0)
+        r.draw()
+        if !again { return }
+    }
+}
+
+/// Lays out the text for the last picture's sizes; `host` is 0 without a window. Says whether to do it again.
+pub fn Rig.arrange(mut r: Rig, host: u64) -> bool needs { ui.WindowHost } {
+    let win = r.app.wins[0].id
+    let again = r.app.arrange(win, r.scene, host)
+    let any = !again.is_empty()
+    for m in move again {
+        let cmds = ui.Cmds.new<cn.app.Msg>()
+        cn.app.update(mut r.app, move m, mut cmds)
+    }
+    any
+}
+
 /// Sends an area one of its messages, `tab` 0 for the areas that exist once.
 pub fn Rig.tell(mut r: Rig, tab: u64, move msg: cn.app.AreaMsg) { r.send(.In { tab, msg }) }
 

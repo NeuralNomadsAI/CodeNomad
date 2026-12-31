@@ -1,0 +1,165 @@
+/// Messages into the pages the transcript lays out: one per text under an author, per reasoning, per tool.
+namespace cn.app.chat
+
+/// What a page of the transcript shows of its message.
+@derive(Copy, Eq)
+pub enum Shown {
+    /// The parts `from..to` under their author; the body when the message has no parts.
+    Words { from: u64, to: u64 }
+    Reasoning { part: u64 }
+    Tool { part: u64 }
+    Shell
+    /// A system message or a compaction.
+    Context
+    TooLarge
+}
+
+pub struct Item {
+    /// The same for as long as the page shows the same thing.
+    pub key: str
+    /// The message.
+    pub id: str
+    pub role: str
+    pub show: Shown
+    /// The first text of its message, which names the agent and the model.
+    pub first: bool = true
+    /// The last of its message: a line closes it.
+    pub last: bool = false
+    /// The text it was built from.
+    sig: u64 = 0
+}
+
+pub fn Item.is_user(i: Item) -> bool { i.role == "user" }
+
+/// Messages that only steer the agent are not shown.
+priv fn is_control(m: cn.client.Message) -> bool {
+    match m.role {
+        "idle" | "synthetic" | "skill" | "agent-switched" | "model-switched" | "location-switched" => true
+        _ => m.parts.len() == 1 && m.parts[0] is .SubagentReport(_)
+    }
+}
+
+pub fn items_of(m: cn.client.Message) -> Vec<Item> {
+    let out: Vec<Item> = []
+    if is_control(m) { return out }
+    let one = Item { key: m.id.clone(), id: m.id.clone(), role: m.role.clone(), show: .Context, last: true }
+    if m.parts.view_of().any({ p => p is .TooLarge }) { return [Item { show: .TooLarge, ..one }] }
+    if m.role == "system" || m.role == "compaction" { return [one] }
+    if m.role == "shell" { return [Item { show: .Shell, ..one }] }
+    let n = m.display_count()
+    if m.role == "user" || n == 0 {
+        if m.body.trim().is_empty() && n == 0 { return out }
+        return [Item { show: .Words { from: 0, to: n }, ..one }]
+    }
+    let start: Option<u64> = .None
+    let named = false
+    for i in 0..n + 1 {
+        let show: Option<Shown> = if i == n { .None } else {
+            match m.parts[i] {
+                .Text(t) => {
+                    if start is .None && !t.text.trim().is_empty() { start = .Some(i) }
+                    continue
+                }
+                .Skill(_) | .File(_) => {
+                    if start is .None { start = .Some(i) }
+                    continue
+                }
+                .Reasoning(r) if r.visible() => .Some(.Reasoning { part: i })
+                .Tool(_) => .Some(.Tool { part: i })
+                _ => continue
+            }
+        }
+        if start is .Some(from) {
+            out.push(Item { key: "${m.id}/w$from", id: m.id.clone(), role: m.role.clone(), show: .Words { from, to: i }, first: !named })
+            named = true
+            start = .None
+        }
+        if show is .Some(s) {
+            out.push(Item { key: "${m.id}/p$i", id: m.id.clone(), role: m.role.clone(), show: s })
+        }
+    }
+    let k = out.len()
+    if k > 0 { out[k - 1].last = true }
+    out
+}
+
+/// The text a page is built from, and whether more of it is still to come.
+pub fn source(m: cn.client.Message, show: Shown, open: bool) -> str {
+    let out = ""
+    match show {
+        .Words { from, to } => {
+            // A user's own text is the body; its other parts follow it.
+            if m.role == "user" || m.display_count() == 0 { out.push(m.body) }
+            for i in from..std.num.min<u64>(to, m.parts.len()) {
+                match m.parts[i] {
+                    .Text(t) => if !t.text.trim().is_empty() {
+                        if !out.is_empty() { out.push("\n\n") }
+                        out.push(t.text)
+                    }
+                    _ => ()
+                }
+            }
+        }
+        .Reasoning { part } => if open && m.parts[part] is .Reasoning(r) { out.push(r.text) }
+        .Tool { part } => if open && m.parts[part] is .Tool(t) { out.push(if t.error.is_empty() { t.output } else { t.error }) }
+        .Shell | .Context => if open { out.push(m.body) }
+        .TooLarge => ()
+    }
+    out
+}
+
+/// Plain blocks for `text`. To be replaced by the Markdown of `cn.richtext`.
+pub fn blocks(text: str, role: cn.richtext.Role, code: bool) -> Vec<cn.richtext.Block> {
+    if code { return [cn.richtext.Block { panel: true, ..cn.richtext.Block.plain(.Code, text.trim_end()) }] }
+    let out: Vec<cn.richtext.Block> = []
+    let para = ""
+    let fence = false
+    for line in text.split("\n") {
+        let mark = line.trim_start().starts_with("```")
+        if mark || (!fence && line.trim().is_empty()) {
+            close(mut out, mut para, role, fence)
+            if mark { fence = !fence }
+            continue
+        }
+        if !para.is_empty() { para.push("\n") }
+        para.push(line)
+    }
+    close(mut out, mut para, role, fence)
+    out
+}
+
+priv fn close(mut out: Vec<cn.richtext.Block>, mut para: str, role: cn.richtext.Role, fence: bool) {
+    if para.is_empty() { return }
+    let gap: f32 = if out.is_empty() { 0.0 } else { 8.0 }
+    let text = std.mem.replace(mut para, "")
+    if fence {
+        out.push(cn.richtext.Block { panel: true, gap, ..cn.richtext.Block.plain(.Code, text) })
+        return
+    }
+    if text.starts_with("#") {
+        let n: u64 = 0
+        while n < text.len() && text.byte(n) == 35u8 { n += 1 }
+        if n <= 6 && n < text.len() && text.byte(n) == 32u8 {
+            let level: cn.richtext.Role = match n { 1 => .H1, 2 => .H2, 3 => .H3, 4 => .H4, 5 => .H5, _ => .H6 }
+            out.push(cn.richtext.Block { gap: gap + gap / 2.0, ..cn.richtext.Block.plain(level, text[n + 1..text.len()].trim_start()) })
+            return
+        }
+    }
+    out.push(cn.richtext.Block { gap, ..cn.richtext.Block.plain(role, text) })
+}
+
+/// Puts `now` in the page. Blocks that did not change keep their lines, so a word added to a long
+/// answer lays out one paragraph.
+pub fn refill(mut p: cn.richtext.Page, move now: Vec<cn.richtext.Block>) {
+    let was = std.mem.replace(mut p.blocks, [])
+    let out: Vec<cn.richtext.Block> = Vec.with_capacity(now.len())
+    let i: u64 = 0
+    let same = true
+    for b in move now {
+        same = same && i < was.len() && was[i].text == b.text && was[i].role == b.role && was[i].panel == b.panel && was[i].runs == b.runs
+        if same { out.push(std.mem.replace(mut was[i], cn.richtext.Block {})) } else { out.push(b) }
+        i += 1
+    }
+    p.blocks = out
+    p.touch()
+}

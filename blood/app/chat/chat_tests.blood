@@ -1,0 +1,206 @@
+namespace cn.app.chat.tests
+
+priv fn words(seed: u64, n: u64) -> str {
+    let out = ""
+    for k in 0..n {
+        if k > 0 { out.push(if (seed + k) % 37 == 0 { "\n\n" } else { " " }) }
+        out.push(["reading", "a", "conversation", "without", "losing", "the", "line", "it", "was", "on"][(seed * 7 + k * 3) % 10])
+    }
+    out
+}
+
+priv fn user(i: u64) -> cn.client.Message {
+    cn.client.Message { id: "msg_$i", role: "user", completed: true, body: "Question $i ${words(i, 5 + i % 40)}", usage: .None, parts: [] }
+}
+
+priv fn reply(i: u64, completed: bool) -> cn.client.Message {
+    let text = "Answer $i ${words(i, 20 + i * 13 % 300)}"
+    let parts: Vec<cn.client.content.Part> = [
+        .Text(cn.client.content.Text.new(.None, text, if completed { .Closed } else { .Live }))
+        .Tool(cn.client.content.Tool { id: "call_$i", name: "read", status: "completed", output: "file $i" })
+        .Text(cn.client.content.Text.new(.None, "After the tool. ${words(i + 1, 30)}", if completed { .Closed } else { .Live }))
+    ]
+    cn.client.Message { id: "msg_$i", role: "assistant", completed, body: cn.client.content.text_body(parts), usage: .None, parts }
+}
+
+/// Questions and answers `from..to`.
+pub fn thread(from: u64, to: u64) -> Vec<cn.client.Message> {
+    let out: Vec<cn.client.Message> = []
+    for i in from..to { out.push(if i % 2 == 0 { user(i) } else { reply(i, true) }) }
+    out
+}
+
+pub fn loaded(from: u64, to: u64) -> cn.app.chat.Loaded {
+    let page = cn.client.history.Page { rows: thread(from, to) }
+    if from > 0 { page.older = .Some(cn.app.chat.cursor("before", "msg_$from")) }
+    cn.app.chat.Loaded { page, meta: [], running: .Some(false) }
+}
+
+/// The application on a conversation that holds messages `from..to`.
+pub fn open(from: u64, to: u64) -> cn.app.testing.Rig needs { ui.WindowHost } {
+    let r = cn.app.testing.Rig.new(1200.0, 800.0)
+    let tab = r.tab().project.tab
+    r.send(.In { tab, msg: .Sidebar { msg: .Open { id: "ses_a" } } })
+    r.app.work.clear()
+    tell(mut r, .Window { read: r.tab().chat.read, loaded: loaded(from, to) })
+    r
+}
+
+pub fn tell(mut r: cn.app.testing.Rig, move msg: cn.app.chat.Msg) needs { ui.WindowHost } {
+    r.tell(r.tab().project.tab, .Chat { msg })
+    r.lay()
+}
+
+priv fn wheel(mut r: cn.app.testing.Rig, dy: f32) needs { ui.WindowHost } {
+    let ev = ui.InputEvent { kind: .Wheel { dx: 0.0, dy, precise: true }, x: 300.0, y: 300.0, rect: ui.Rect.zero(), mods: ui.Mods {}, time_ns: 0 }
+    tell(mut r, .Text { ev })
+}
+
+priv fn live(mut r: cn.app.testing.Rig, native: str, data: str) needs { ui.WindowHost } {
+    let v = std.json.Value.parse("{\"type\":\"$native\",\"created\":1,\"data\":$data}") catch { _ => std.json.Value.Null }
+    tell(mut r, .Live { session: "ses_a", event: v })
+}
+
+/// The page at the top of the view, and where it stands.
+priv fn top(r: cn.app.testing.Rig) -> (str, f32) {
+    let s: view cn.app.chat.State = r.tab().chat
+    let at = s.doc.hit(0.0, 0.0)
+    (s.items[at.page].key.clone(), ui.engine.points(s.doc.list.rows.top(at.page)) - s.doc.offset())
+}
+
+priv fn place(r: cn.app.testing.Rig, key: str) -> f32 {
+    let s: view cn.app.chat.State = r.tab().chat
+    let i = s.items.find_index({ x => x.key == key }) ?? 0
+    ui.engine.points(s.doc.list.rows.top(i)) - s.doc.offset()
+}
+
+priv fn at_end(r: cn.app.testing.Rig) -> bool { std.f32.abs(cn.app.chat.below(r.tab().chat)) < 0.1 }
+
+test "a conversation opens on its last messages: the tail first, then the window" {
+    provide { ui.WindowHost } {
+        let r = cn.app.testing.Rig.new(1200.0, 800.0)
+        let tab = r.tab().project.tab
+        r.app.work.clear()
+        r.send(.In { tab, msg: .Sidebar { msg: .Open { id: "ses_a" } } })
+        assert r.app.work.count({ w => w.job is .Chat { job: .Tail { session, .. } } && session == "ses_a" }) == 1
+        assert r.app.work.count({ w => w.job is .Chat { job: .Read { session, .. } } && session == "ses_a" }) == 1
+        let read = r.tab().chat.read
+        tell(mut r, .Tail { read, loaded: loaded(188, 200) })
+        assert at_end(r) && r.tab().chat.rows.len() == 12
+        let last = r.tab().chat.items[r.tab().chat.items.len() - 1].key.clone()
+        let y = place(r, last)
+        tell(mut r, .Window { read, loaded: loaded(100, 200) })
+        assert at_end(r) && r.tab().chat.rows.len() == 100 && place(r, last) == y
+        // An answer about the conversation shown before.
+        tell(mut r, .Window { read: read - 1, loaded: loaded(0, 4) })
+        assert r.tab().chat.rows.len() == 100
+    }
+}
+
+test "the end stays in view while the agent writes, and a reader further up is left alone" {
+    provide { ui.WindowHost } {
+        let r = open(0, 60)
+        live(mut r, "session.step.started", "{\"assistantMessageID\":\"msg_new\"}")
+        live(mut r, "session.text.started", "{\"assistantMessageID\":\"msg_new\",\"ordinal\":0}")
+        for i in 0..80 {
+            live(mut r, "session.text.delta", "{\"assistantMessageID\":\"msg_new\",\"ordinal\":0,\"delta\":\"${words(i, 12)} \"}")
+            assert at_end(r)
+        }
+        assert r.tab().chat.running && r.tab().chat.items[r.tab().chat.items.len() - 1].id == "msg_new"
+        wheel(mut r, -900.0)
+        let (key, y) = top(r)
+        for i in 0..80 { live(mut r, "session.text.delta", "{\"assistantMessageID\":\"msg_new\",\"ordinal\":0,\"delta\":\"${words(i, 12)}\\n\\n\"}") }
+        assert place(r, key) == y && !at_end(r)
+        let jump = cn.app.testing.at(.Chat).child("lane").child("jump").child("latest")
+        assert r.shows(jump)
+        r.click(jump)
+        r.lay()
+        assert at_end(r) && !r.shows(jump)
+    }
+}
+
+test "older messages are read before the top is reached and never move what is read" {
+    provide { ui.WindowHost } {
+        let r = open(200, 300)
+        let from: u64 = 200
+        for _ in 0..400 {
+            let (key, y) = top(r)
+            wheel(mut r, -260.0)
+            assert std.f32.abs(place(r, key) - y - 260.0) < 0.1
+            for w in std.mem.replace(mut r.app.work, []) {
+                if w.job is .Chat { job: .Edge { read, edge, .. } } {
+                    let (key, y) = top(r)
+                    let start = from - 50
+                    tell(mut r, .Joined { read, edge, loaded: loaded(start, from + 1) })
+                    from = start
+                    assert place(r, key) == y
+                }
+            }
+            if from == 0 { break }
+        }
+        assert from == 0 && r.tab().chat.rows.len() == 300 && r.tab().chat.older is .None
+    }
+}
+
+test "a page that folds or grows above the view does not move it" {
+    provide { ui.WindowHost } {
+        let r = open(0, 80)
+        wheel(mut r, -3000.0)
+        let (key, y) = top(r)
+        for i in [1u64, 5, 11] { tell(mut r, .Turn { key: "msg_$i/p1" }) }
+        assert place(r, key) == y
+        // Read again with a longer answer near the start.
+        let page = loaded(0, 80)
+        page.page.rows[3] = reply(33, true)
+        page.page.rows[3].id = "msg_3"
+        tell(mut r, .Window { read: r.tab().chat.read, loaded: page })
+        assert place(r, key) == y
+    }
+}
+
+test "a block asked for goes to the top, read from the server when it is not there" {
+    provide { ui.WindowHost } {
+        let r = open(100, 200)
+        tell(mut r, .Show { target: cn.app.Target { message: "msg_121", block: .Tool } })
+        assert std.f32.abs(place(r, "msg_121/p1")) < 0.1 && !r.tab().chat.doc.follow
+        r.app.work.clear()
+        tell(mut r, .Show { target: cn.app.Target { message: "msg_31", block: .Assistant, ordinal: 1 } })
+        assert r.app.work.len() == 1 && r.app.work[0].job is .Chat { job: .Read { target, .. } } && cn.client.is_at(target, "kind", "around")
+        let around = loaded(10, 60)
+        around.page.newer = .Some(cn.app.chat.cursor("after", "msg_59"))
+        tell(mut r, .Window { read: r.tab().chat.read, loaded: around })
+        assert std.f32.abs(place(r, "msg_31/w2")) < 0.1 && r.tab().chat.rows.len() == 50
+        // The end of these pages is not the end: more is read there, and the last messages when asked.
+        wheel(mut r, 100000.0)
+        assert r.tab().chat.edge == .Some(.After) && !r.tab().chat.doc.follow
+        tell(mut r, .Latest)
+        tell(mut r, .Window { read: r.tab().chat.read, loaded: loaded(100, 200) })
+        assert at_end(r) && r.tab().chat.newer is .None
+    }
+}
+
+test "what the agent settles or what is missing asks for one read, after a pause" {
+    provide { ui.WindowHost } {
+        let r = open(0, 20)
+        let read = r.tab().chat.read
+        live(mut r, "session.text.delta", "{\"assistantMessageID\":\"msg_unknown\",\"ordinal\":0,\"delta\":\"x\"}")
+        live(mut r, "session.execution.succeeded", "{}")
+        assert r.tab().chat.owed && r.app.work.is_empty()
+        tell(mut r, .Reread)
+        assert r.app.work.count({ w => w.job is .Chat { job: .Read { .. } } }) == 1 && r.tab().chat.read == read + 1
+        tell(mut r, .Reread)
+        assert r.app.work.len() == 1
+    }
+}
+
+test "the header names who wrote and when, as the language writes it" {
+    let m = cn.app.chat.Meta { agent: "build", provider: "openai", model: "gpt-5", variant: "high" }
+    assert m.speaker() == "Build  openai/gpt-5  high" && cn.app.chat.Meta {}.speaker() == ""
+    // 28 November 2026, 17:37.
+    let at: u64 = 1_795_887_420_000
+    assert cn.app.chat.stamp(at, .En) == "11/28/2026, 05:37 PM"
+    assert cn.app.chat.stamp(at, .Fr) == "28/11/2026 17:37"
+    assert cn.app.chat.stamp(at, .Ja) == "2026/11/28 17:37"
+    assert cn.app.chat.stamp(at, .De) == "28.11.2026, 17:37"
+    assert cn.app.chat.stamp(0, .En) == ""
+}
