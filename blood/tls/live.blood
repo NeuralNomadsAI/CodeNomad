@@ -211,68 +211,13 @@ pub layer Live(pin: Option<Pin>): tls.Tls, Endpoint needs { Native } {
         minted(Native.accept(ServerPtr { raw: whole(slot, gen) }), issuer)?
     }
 
-    fn close_server(move server: tls.Server) {
-        match server.into_parts(issuer) {
-            .Ok((slot, gen)) => Native.server_free(ServerPtr { raw: whole(slot, gen) })
-            .Err(foreign) => tls.Server.abandon(move foreign)
-        }
-    }
+    fn close_server(move server: tls.Server) { do_close_server(move server, issuer) }
 
-    fn step(c: tls.Conn, mut rx: Vec<u8>, mut tx: Vec<u8>) -> tls.Step fails { tls.Error } {
-        let ptr = conn_of(c, issuer)?
-        let used: u64 = 0
-        let pending: u64 = 0
-        let why = Fault { kind: 0, code: 0 }
-        let result = Native.step(ptr, rx, mut used, mut pending, mut why)
-        if result == -2 { fail failed(.InternalError) }
-        rx.consume(used)
-        take(ptr, pending, mut tx)
-        let key = Vec.filled<u8>(32, 0)
-        if result == 2 && Native.learned(ptr, mut key) {
-            let found = std.enc.hex_str(key)
-            std.sync.Mutex.with<str, ()>(learned) { mut k => k = found }
-        }
-        if result == 1 { return .NeedMore }
-        if result != 2 { fail error_of(why, .ServerHello) }
-        let (server, client) = peer_of(ptr)
-        if server.chain_len > 0 { .Established { peer: server } } else { .ServerEstablished { peer: client } }
-    }
+    fn step(c: tls.Conn, mut rx: Vec<u8>, mut tx: Vec<u8>) -> tls.Step fails { tls.Error } { do_step(c, mut rx, mut tx, issuer, learned)? }
 
-    fn open_record(
-        c: tls.Conn,
-        mut rx: Vec<u8>,
-        mut plain: Vec<u8>,
-        mut tx: Vec<u8>,
-    ) -> tls.Opened fails { tls.Error } {
-        let ptr = conn_of(c, issuer)?
-        let got: u64 = 0
-        let used: u64 = 0
-        let pending: u64 = 0
-        let why = Fault { kind: 0, code: 0 }
-        let start = plain.len()
-        plain.resize_u8(start + 16384, 0)
-        let result = Native.open(ptr, rx, mut plain.slice_mut(start, start + 16384), mut got, mut used, mut pending, mut why)
-        plain.truncate(start + got)
-        if result == -2 { fail .Protocol { rule: .InternalError, at: .Connected } }
-        rx.consume(used)
-        take(ptr, pending, mut tx)
-        match result {
-            1 => .NeedMore
-            3 => .Data
-            5 => .PeerClosed
-            _ => fail error_of(why, .Connected)
-        }
-    }
+    fn open_record(c: tls.Conn, mut rx: Vec<u8>, mut plain: Vec<u8>, mut tx: Vec<u8>) -> tls.Opened fails { tls.Error } { do_open_record(c, mut rx, mut plain, mut tx, issuer)? }
 
-    fn seal_pair(c: tls.Conn, head: [u8], body: [u8], mut tx: Vec<u8>) fails { tls.Error } {
-        let ptr = conn_of(c, issuer)?
-        let pending: u64 = 0
-        let why = Fault { kind: 0, code: 0 }
-        let result = Native.seal(ptr, head, body, mut pending, mut why)
-        if result == -2 { fail .Protocol { rule: .InternalError, at: .Connected } }
-        take(ptr, pending, mut tx)
-        if result < 0 { fail error_of(why, .Connected) }
-    }
+    fn seal_pair(c: tls.Conn, head: [u8], body: [u8], mut tx: Vec<u8>) fails { tls.Error } { do_seal_pair(c, head, body, mut tx, issuer)? }
 
     fn update_keys(c: tls.Conn, request: tls.UpdateRequest, mut _tx: Vec<u8>) fails { tls.Error } {
         let why = Fault { kind: 0, code: 0 }
@@ -287,26 +232,153 @@ pub layer Live(pin: Option<Pin>): tls.Tls, Endpoint needs { Native } {
         c.parts(issuer) is .Some((slot, gen)) && Native.is_ended(ConnPtr { raw: whole(slot, gen) })
     }
 
-    fn close_notify(move c: tls.Conn, mut tx: Vec<u8>) -> bool {
-        match c.into_parts(issuer) {
-            .Ok((slot, gen)) => {
-                let ptr = ConnPtr { raw: whole(slot, gen) }
-                let pending = Native.shutdown(ptr)
-                take(ptr, pending, mut tx)
-                Native.free(ptr)
-                pending > 0
-            }
-            .Err(foreign) => {
-                tls.Conn.abandon(move foreign)
-                false
-            }
-        }
+    fn close_notify(move c: tls.Conn, mut tx: Vec<u8>) -> bool { do_close_notify(move c, mut tx, issuer) }
+
+    fn close(move c: tls.Conn) { do_close(move c, issuer) }
+}
+
+/// `Live` without a pin, for a composite layer: those take no argument.
+pub layer Open: tls.Tls, Endpoint needs { Native } {
+    let issuer: tls.Conn.Issuer = tls.Conn.Issuer.next()
+    let learned: std.sync.Mutex<str> = std.sync.Mutex.new<str>("")
+
+    fn serve(m: Material) -> tls.Server fails { Error } {
+        let raw = Native.server_new(m.key, m.chain, m.paired ?? "")
+        if raw == 0 { fail .Invalid("The TLS key and certificate do not go together") }
+        let (slot, gen) = halves(raw)
+        tls.Server.mint(issuer, slot, gen)
     }
 
-    fn close(move c: tls.Conn) {
-        match c.into_parts(issuer) {
-            .Ok((slot, gen)) => Native.free(ConnPtr { raw: whole(slot, gen) })
-            .Err(foreign) => tls.Conn.abandon(move foreign)
+    fn learned_key() -> Option<str> {
+        let key = std.sync.Mutex.with<str, str>(learned) { mut k => k.clone() }
+        if key == "" { .None } else { .Some(key) }
+    }
+
+    fn open_client(
+        server_name: tls.ServerName,
+        roots: std.sync.Shared<tls.TrustStore>,
+        alpn: [str],
+        _sig_schemes: [tls.SigScheme],
+        _seed: [u8; 32],
+        now: std.time.Timestamp,
+    ) -> tls.Conn fails { tls.Error } {
+        connect(.None, learned, issuer, server_name, roots, alpn, now)?
+    }
+
+    /// `Endpoint.serve` instead: `tls.ServerConfig` reads keys with Blood's own code.
+    fn open_server(move config: tls.ServerConfig) -> tls.Server fails { tls.Error, tls.ServerConfigError } {
+        config.wipe()
+        fail tls.Error.Disabled
+    }
+
+    fn accept(server: tls.Server, _seed: [u8; 32]) -> tls.Conn fails { tls.Error } {
+        let .Some((slot, gen)) = server.parts(issuer) else { fail failed(.InternalError) }
+        minted(Native.accept(ServerPtr { raw: whole(slot, gen) }), issuer)?
+    }
+
+    fn close_server(move server: tls.Server) { do_close_server(move server, issuer) }
+
+    fn step(c: tls.Conn, mut rx: Vec<u8>, mut tx: Vec<u8>) -> tls.Step fails { tls.Error } { do_step(c, mut rx, mut tx, issuer, learned)? }
+
+    fn open_record(c: tls.Conn, mut rx: Vec<u8>, mut plain: Vec<u8>, mut tx: Vec<u8>) -> tls.Opened fails { tls.Error } { do_open_record(c, mut rx, mut plain, mut tx, issuer)? }
+
+    fn seal_pair(c: tls.Conn, head: [u8], body: [u8], mut tx: Vec<u8>) fails { tls.Error } { do_seal_pair(c, head, body, mut tx, issuer)? }
+
+    fn update_keys(c: tls.Conn, request: tls.UpdateRequest, mut _tx: Vec<u8>) fails { tls.Error } {
+        let why = Fault { kind: 0, code: 0 }
+        if Native.update(conn_of(c, issuer)?, request is .Requested, mut why) < 0 { fail error_of(why, .Connected) }
+    }
+
+    fn is_alive(c: tls.Conn) -> bool {
+        c.parts(issuer) is .Some((slot, gen)) && Native.is_open(ConnPtr { raw: whole(slot, gen) })
+    }
+
+    fn peer_closed(c: tls.Conn) -> bool {
+        c.parts(issuer) is .Some((slot, gen)) && Native.is_ended(ConnPtr { raw: whole(slot, gen) })
+    }
+
+    fn close_notify(move c: tls.Conn, mut tx: Vec<u8>) -> bool { do_close_notify(move c, mut tx, issuer) }
+
+    fn close(move c: tls.Conn) { do_close(move c, issuer) }
+}
+
+priv fn do_close_server(move server: tls.Server, issuer: tls.Conn.Issuer) needs { Native } {
+    match server.into_parts(issuer) {
+        .Ok((slot, gen)) => Native.server_free(ServerPtr { raw: whole(slot, gen) })
+        .Err(foreign) => tls.Server.abandon(move foreign)
+    }
+}
+
+priv fn do_step(c: tls.Conn, mut rx: Vec<u8>, mut tx: Vec<u8>, issuer: tls.Conn.Issuer, learned: std.sync.Mutex<str>) -> tls.Step needs { Native } fails { tls.Error } {
+    let ptr = conn_of(c, issuer)?
+    let used: u64 = 0
+    let pending: u64 = 0
+    let why = Fault { kind: 0, code: 0 }
+    let result = Native.step(ptr, rx, mut used, mut pending, mut why)
+    if result == -2 { fail failed(.InternalError) }
+    rx.consume(used)
+    take(ptr, pending, mut tx)
+    let key = Vec.filled<u8>(32, 0)
+    if result == 2 && Native.learned(ptr, mut key) {
+        let found = std.enc.hex_str(key)
+        std.sync.Mutex.with<str, ()>(learned) { mut k => k = found }
+    }
+    if result == 1 { return .NeedMore }
+    if result != 2 { fail error_of(why, .ServerHello) }
+    let (server, client) = peer_of(ptr)
+    if server.chain_len > 0 { .Established { peer: server } } else { .ServerEstablished { peer: client } }
+}
+
+priv fn do_open_record(c: tls.Conn, mut rx: Vec<u8>, mut plain: Vec<u8>, mut tx: Vec<u8>, issuer: tls.Conn.Issuer) -> tls.Opened needs { Native } fails { tls.Error } {
+    let ptr = conn_of(c, issuer)?
+    let got: u64 = 0
+    let used: u64 = 0
+    let pending: u64 = 0
+    let why = Fault { kind: 0, code: 0 }
+    let start = plain.len()
+    plain.resize_u8(start + 16384, 0)
+    let result = Native.open(ptr, rx, mut plain.slice_mut(start, start + 16384), mut got, mut used, mut pending, mut why)
+    plain.truncate(start + got)
+    if result == -2 { fail .Protocol { rule: .InternalError, at: .Connected } }
+    rx.consume(used)
+    take(ptr, pending, mut tx)
+    match result {
+        1 => .NeedMore
+        3 => .Data
+        5 => .PeerClosed
+        _ => fail error_of(why, .Connected)
+    }
+}
+
+priv fn do_seal_pair(c: tls.Conn, head: [u8], body: [u8], mut tx: Vec<u8>, issuer: tls.Conn.Issuer) needs { Native } fails { tls.Error } {
+    let ptr = conn_of(c, issuer)?
+    let pending: u64 = 0
+    let why = Fault { kind: 0, code: 0 }
+    let result = Native.seal(ptr, head, body, mut pending, mut why)
+    if result == -2 { fail .Protocol { rule: .InternalError, at: .Connected } }
+    take(ptr, pending, mut tx)
+    if result < 0 { fail error_of(why, .Connected) }
+}
+
+priv fn do_close_notify(move c: tls.Conn, mut tx: Vec<u8>, issuer: tls.Conn.Issuer) -> bool needs { Native } {
+    match c.into_parts(issuer) {
+        .Ok((slot, gen)) => {
+            let ptr = ConnPtr { raw: whole(slot, gen) }
+            let pending = Native.shutdown(ptr)
+            take(ptr, pending, mut tx)
+            Native.free(ptr)
+            pending > 0
         }
+        .Err(foreign) => {
+            tls.Conn.abandon(move foreign)
+            false
+        }
+    }
+}
+
+priv fn do_close(move c: tls.Conn, issuer: tls.Conn.Issuer) needs { Native } {
+    match c.into_parts(issuer) {
+        .Ok((slot, gen)) => Native.free(ConnPtr { raw: whole(slot, gen) })
+        .Err(foreign) => tls.Conn.abandon(move foreign)
     }
 }

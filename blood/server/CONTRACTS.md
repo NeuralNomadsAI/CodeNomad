@@ -26,11 +26,11 @@ pub fn route(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { cn.server
 
 - `ex.events()` then `ex.event(name, data)`; `ex.stream(status, type)` then `ex.write(bytes)`; `ex.upgrade()?` then `ex.recv(max, ns)`, `ex.say(text)`, `ex.say_bytes`.
 - Every write answers false once nobody listens: return. `ex.wait(ns)` and `recv` answer `Closed` when the client left, its session ended or the server stops.
-- To push from another task: keep a `Channel` in the area's state and a handle from `ex.bell()`. Publish, then `bell.wake()`; the stream wakes with `Bell` and drains the channel. Release the handle when the stream ends.
+- To push from another task: keep a `Channel` in the area's state and a handle from `ex.handle()`. Publish, then `handle.wake()`; the stream wakes with `Bell` and drains the channel. Release the handle when the stream ends.
 
 ### Relaying a WebSocket to another server
 
-`cn.ws` (`blood/ws`) holds the other end: a `Wire` carries bytes, a `Socket` messages, over a plain socket or TLS, and `Handle.cut` ends either from any task. `ex.handle` and `ex.relay` below arrive as soon as `cn.ws` has landed; write against them now.
+`cn.ws` (`blood/ws`) holds the other end: a `Wire` carries bytes, a `Socket` messages, over a plain socket or TLS, and `Handle.cut` ends either from any task.
 
 ```blood
 let cut = ex.handle()                 // a cn.ws.Handle: leave a share where a revocation finds it, release both
@@ -40,14 +40,14 @@ ex.set("sec-websocket-accept", accept)
 ex.relay(move up)                     // answers 101 with the headers set, then carries bytes both ways, those already read included
 ```
 
-`relay` returns when a side ends, `cut` is called, the caller's session ends or the server stops. Neither side is read faster than the other takes. An area that reads the messages itself (live voice, the tunnel) keeps `upgrade`, `recv` and `say` towards the caller and a `cn.ws.Socket` towards the other server, one task each, woken through `ex.bell()` and `Socket.handle`.
+`relay` returns when a side ends, `cut` is called, the caller's session ends or the server stops. Neither side is read faster than the other takes. An area that reads the messages itself (live voice, the tunnel) keeps `upgrade`, `recv` and `say` towards the caller and a `cn.ws.Socket` towards the other server, one task each, woken through `ex.handle()` and `Socket.handle`.
 
 ## Paired devices
 
 - `ex.caller` is `.Device { id, epoch }`. What outlives the request keeps both, and checks `devices.current(app, id, epoch)` before it publishes: a revocation, or a device that signs out, moves the epoch.
 - The device's own requests and streams are cut by the core. What an area holds for it ends in `areas.blood`: `revoked(app, id)` (all devices when `id` is empty), `device_removed`, `device_renamed`. One line per area in each; they run outside every lock of the registry.
 - `publish(app, event)` sends an event to the open interfaces.
-- The tunnel: `devices.set_tunnel(app, url, connected)` opens and closes it to devices; its requests carry `Channel { ingress: true, .. }`. `devices.invite`, `invitations`, `withdraw` and `issue` serve `pair`.
+- The tunnel: `devices.set_tunnel(app, url, connected)` opens and closes it to devices; its requests carry `Channel { ingress: true, .. }`. `pair.open_tunnel` and `pair.close_tunnel`, once it is connected and before it closes, let `codenomad pair` reach it.
 - `/previews/` over HTTPS goes to `remote_preview` in `auth/remote.blood`, before the devices are read; the previews area replaces its 404.
 
 ## Shared state
@@ -61,8 +61,12 @@ ex.relay(move up)                     // answers 101 with the headers set, then 
 - Work a request starts but does not wait for goes into the area's channel, for its background task. A task cannot outlive its scope.
 - `app.stop()` ends pauses, streams and the listener; requests under way get 5 seconds, then `ex.live()` is false. `app.dismiss(who)` does the same to one session.
 
+- `app.restart()` stops, then starts the server again; a stop wins.
+
 ## Files, processes, environment
 
+- `app.wake` keeps the computer awake: the reader of OpenCode's stream calls `observe(kind, session)` for each event and `forget()` when the stream is lost.
+- `app.log.write(.Warn, "area", text)` writes `logs/server.log`. Never a secret, a link or a message.
 - `app.launch.data` is the folder of `config.yaml`, `state.yaml` and the rest. Both servers must read the same files: same names, same shapes, unknown keys kept. YAML goes through `cn.server.settings`. Replace a file with `std.sys.Fs.write_atomic`; hold the area's mutex over read, change and write.
 - Short commands: `std.sys.Process.run_status` with a timeout. A process that lives on, or has children: `cn.host`, never a kill by parent ID.
 - `std.sys.Env` cannot be used from a task. Read it in `main` and add a field to `Launch`.
@@ -82,4 +86,4 @@ provide { cn.server.Machine } {
 
 ## Limits
 
-At most 200 connections at once: each holds a task, and the pool allows about 254.
+At most 110 connections at once on each listener: each holds a task, and the pool allows about 254. Over HTTPS, 96 of them may belong to nobody yet, 64 per address; past that the oldest is cut.

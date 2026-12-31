@@ -1,0 +1,14 @@
+namespace cn.server.help
+
+test "each listed topic answers and an unknown one is refused" {
+    let topics = tool_definition().get("inputSchema")?.get("properties")?.get("topic")?.get("enum")?
+    assert topics.len() == 2
+    for i in 0..topics.len() {
+        let name = topics.at(i)?.as_str() ?? ""
+        assert !tool_call(std.json.Value.parse("{\"topic\":\"$name\"}")?)?.is_empty()
+    }
+    for input in ["{\"topic\":\"voice\"}", "{}"] {
+        let got = try tool_call(std.json.Value.parse(input)?)
+        assert got is .Err(_)
+    }
+}

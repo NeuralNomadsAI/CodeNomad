@@ -137,14 +137,15 @@ fn local(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { cn.server.Mac
         _ => false,
     }
     let session = key ?? ""
-    // Tied before the check, so that a session ending in between still cuts this request. The sign-in routes end
+    let signed = admits(app, session)
+    // Tied, then checked again, so that a session ending in between still cuts this request. The sign-in routes end
     // sessions themselves and must still answer.
-    if !ex.path.starts_with("/api/auth/") { app.claim(ex.peer, session) }
-    if admits(app, session) {
+    if signed && !ex.path.starts_with("/api/auth/") { app.claim(ex.peer, session); signed = admits(app, session) }
+    if signed {
         ex.caller = .Local { session }
         return true
     }
-    app.unclaim(ex.peer)
+    app.claim(ex.peer, "")
     if public { return true }
     let api = false
     for root in ["/api/", "/workspaces/", "/sidecars/", "/previews/"] { if ex.path.starts_with(root) { api = true } }

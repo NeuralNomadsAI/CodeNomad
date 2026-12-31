@@ -1,0 +1,119 @@
+/// The command's side.
+namespace cn.server.pair
+
+const MAX_REPLY: u64 = 32 * 1024
+const REPLY_NS: u64 = 5_000_000_000
+const UNKNOWN: str = "Invitation change outcome is unknown. Check with `codenomad pair --invites` using the same configuration."
+
+/// Prints a link, or the invitations. `config` is the settings file, `usual` the default one, `terminal` whether the output is
+/// one: links are credentials, which no log may keep.
+pub fn command(config: str, usual: str, what: cn.server.host.Pairing, terminal: bool) -> str needs { cn.server.Machine } fails { Said } {
+    let again = pair_command(config, usual)
+    let answer = asked(std.path.parent(config) ?? "", what, terminal, again)?
+    match what {
+        .Pair { .. } | .Invite { .. } => {
+            let url = cn.server.settings.text_of(answer, "url") ?? fail said("Missing pairing link")
+            let until = cn.server.settings.text_of(answer, "expiresAt") ?? fail said("Missing pairing expiry")
+            let direct = cn.server.settings.text_of(answer, "channel") == .Some("direct")
+            let out = "${if direct { "Direct HTTPS" } else { "Remote Control" }} pairing link (expires $until):\n$url"
+            let others = answer.get("otherOrigins") ?? std.json.Value.Null
+            if others.len() > 0 { out.push("\nOther direct HTTPS addresses:") }
+            for i in 0..others.len() {
+                let origin = (others.at(i) ?? continue).as_str() ?? continue
+                out.push(if origin.contains("[") { "\n  $again --address '$origin'" } else { "\n  $again --address $origin" })
+            }
+            out
+        },
+        .Invites => std.json.encode_pretty(answer),
+        .Revoke { .. } => {
+            let left = (answer.get("revokedDevices") ?? fail said("Missing revoked device count")).as_u64() ?? fail said("Missing revoked device count")
+            "Invitation revoked. Devices revoked: $left."
+        },
+    }
+}
+
+fn pair_command(config: str, usual: str) -> str {
+    if config == usual { return "codenomad pair" }
+    "codenomad pair --config '${config.replace("'", if std.os.windows() { "''" } else { "'\\''" })}'"
+}
+
+pub fn hint(config: str, usual: str) -> str { "Run `${pair_command(config, usual)}` in a terminal to see a pairing link." }
+
+/// The first server that answers with a sound proof: the tunnel's, or the direct one when an address is chosen. A
+/// registration left by a crash is skipped.
+fn asked(data: str, what: cn.server.host.Pairing, terminal: bool, again: str) -> std.json.Value needs { cn.server.Machine } fails { Said } {
+    let files: Vec<str> = match what {
+        .Pair { address } => if address.is_empty() { [TUNNEL_FILE, DIRECT_FILE] } else { [DIRECT_FILE, TUNNEL_FILE] },
+        _ => [TUNNEL_FILE],
+    }
+    let nobody = if what is .Pair { .. } { NO_SERVER } else { NO_TUNNEL }
+    let link = what is .Pair { .. } | .Invite { .. }
+    for file in files {
+        let r = record(std.path.join(data, file)) ?? continue
+        if link && !terminal {
+            fail said(if what is .Pair { .. } { "Run `$again` in a terminal to see a pairing link." } else { "Run pair --invite in a terminal to see the invitation link." })
+        }
+        let body = asking(what)
+        let got = r.ask(body, if what is .Invite { .. } | .Revoke { .. } { UNKNOWN } else { nobody })?
+        let text = got ?? continue
+        let doc = std.json.Value.parse(text) ?? fail said("Invalid local pair response")
+        let given: Option<std.json.Value> = try doc.get("Ok")
+        if given is .Some(answer) { return answer.clone() }
+        let why = cn.server.settings.text_of(doc, "Err") ?? fail said("Invalid local pair response")
+        if why != nobody { fail said(why) }
+    }
+    fail said(nobody)
+}
+
+/// A registration, when only this account can have written it.
+fn record(file: str) -> Option<Record> needs { std.sys.Fs } {
+    let raw = cn.server.fs_util.read_regular_nofollow(file, 1024) ?? return .None
+    let stat = std.sys.Fs.stat(file) ?? return .None
+    if !std.os.windows() && (stat.mode & 0o077) != 0 { return .None }
+    let doc = std.json.Value.parse_bytes(raw.view_of()) ?? return .None
+    let port = (doc.get("port") ?? return .None).as_u64() ?? return .None
+    let secret: Vec<u8> = []
+    let given = doc.get("secret") ?? return .None
+    for i in 0..given.len() {
+        let v = (given.at(i) ?? return .None).as_u64() ?? return .None
+        if v > 255 { return .None }
+        secret.push(v.to_u8())
+    }
+    if port == 0 || port > 65535 || secret.len() != 32 { return .None }
+    .Some(Record { port: port.to_u16(), secret })
+}
+
+fn asking(what: cn.server.host.Pairing) -> str {
+    let w = std.json.Writer.new()
+    match what {
+        .Pair { address } => { if address.is_empty() { return "" }; w.object { mut w => w.field_str("operation", "pair"); w.field_str("address", address) } },
+        .Invite { name, days } => w.object { mut w => w.field_str("operation", "invite"); w.field_str("name", name); w.field_u64("days", days.to_u64()) },
+        .Invites => w.object { mut w => w.field_str("operation", "invites") },
+        .Revoke { name, with_devices } => w.object { mut w => w.field_str("operation", "revokeInvite"); w.field_str("name", name); w.field_bool("with_devices", with_devices) },
+    }
+    w.finish()
+}
+
+/// The proven answer; `.None` when nobody listens. A listener that does not know the secret gets no trust: `unsure` is said.
+fn Record.ask(r: Record, body: str, unsure: str) -> Option<str> needs { cn.server.Machine } fails { Said } {
+    let nonce = std.sys.Random.bytes(32) ?? fail said("Secure random source unavailable")
+    let proof = r.proof("request", nonce.view_of(), std.bytes.of_str(body))
+    let until = std.sys.Clock.now() + REPLY_NS
+    let wire = cn.ws.Wire.new() ?? fail said("Could not initialize the local pair client")
+    let there = (try wire.dial("127.0.0.1", r.port, .None, until)) is .Ok(_)
+    let sent = there && wire.push(std.bytes.of_str("POST $PATH HTTP/1.1\r\nhost: ${r.host()}\r\n$PROOF: ${std.enc.base64_str(nonce.view_of(), .UrlNoPad)}.${std.enc.base64_str(proof, .UrlNoPad)}\r\ncontent-length: ${body.len()}\r\nconnection: close\r\n\r\n$body"))
+    while sent && wire.unread().len <= MAX_REPLY + 4096 { if !(wire.wait(.Some(until)) is .Data) { break } }
+    let raw = wire.unread().to_vec().into_str_lossy()
+    wire.close()
+    if !there { return .None }
+    let cut = raw.find("\r\n\r\n") ?? fail said(unsure)
+    let text = raw[cut + 4..raw.len()].clone()
+    if text.len() > MAX_REPLY { fail said(unsure) }
+    for line in raw[0..cut].clone().split("\r\n") {
+        let at = line.find(":") ?? continue
+        if line[0..at].clone().lower() != PROOF { continue }
+        let given = decoded(line[at + 1..line.len()].clone().trim()) ?? fail said(unsure)
+        if std.crypto.ct_eq(r.proof("reply", nonce.view_of(), std.bytes.of_str(text)), given.view_of()) { return .Some(text) }
+    }
+    fail said(unsure)
+}

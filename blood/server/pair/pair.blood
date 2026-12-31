@@ -1,0 +1,198 @@
+/// `codenomad pair`: asks the running server for a pairing link over its local listener. Each side proves it knows the
+/// secret the server left in a file only its account can read.
+namespace cn.server.pair
+
+const PATH: str = "/api/remote-control/local-pair"
+const PROOF: str = "x-codenomad-local-pair"
+const TUNNEL_FILE: str = "remote-control-cli.json"
+const DIRECT_FILE: str = "remote-control-direct.json"
+const DIRECT_LOCK: str = "remote-control-direct.lock"
+const DISABLED: str = "Remote Control is disabled by the server administrator"
+const NO_TUNNEL: str = "No running Remote Control tunnel for this configuration"
+const NO_SERVER: str = "No running Remote Control tunnel or direct HTTPS address for this configuration. Start with `codenomad serve --remote-control` or `codenomad serve --host 0.0.0.0`."
+
+/// What a registration file holds, as the Rust server writes it.
+struct Record { port: u16, secret: Vec<u8> }
+
+fn Record.proof(r: Record, domain: str, nonce: [u8], body: [u8]) -> [u8; 32] {
+    let m = std.crypto.HmacSha256.new(r.secret.view_of())
+    m.update(std.bytes.of_str(domain))
+    m.update(nonce)
+    m.update(body)
+    m.finish()
+}
+
+fn Record.host(r: Record) -> str { "127.0.0.1:${r.port}" }
+
+/// The registrations this server answers for.
+pub struct Desk { priv tunnel: std.sync.Mutex<Option<Record>>, priv direct: std.sync.Mutex<Option<Record>> }
+
+pub fn Desk.new() -> Desk { Desk { tunnel: std.sync.Mutex.new<Option<Record>>(.None), direct: std.sync.Mutex.new<Option<Record>>(.None) } }
+
+pub fn Desk.close(move d: Desk) {
+    let Desk { tunnel, direct } = move d
+    let _ = tunnel.into_inner()
+    let _ = direct.into_inner()
+}
+
+fn publish(app: cn.server.App, file: str) -> Record needs { cn.server.Machine } fails { std.sys.IoError } {
+    let secret = std.sys.Random.bytes(32) catch { e => fail std.sys.io_of(e.code, "random") }
+    let w = std.json.Writer.new()
+    w.object { mut w =>
+        w.field_u64("port", app.launch.port.to_u64())
+        w.field_array("secret") { mut w => for b in secret { w.u64(b.to_u64()) } }
+    }
+    cn.server.fs_util.write_private(std.path.join(app.launch.data, file), w.finish())?
+    Record { port: app.launch.port, secret }
+}
+
+fn retire(app: cn.server.App, file: str) needs { std.sys.Fs } { std.sys.Fs.remove(std.path.join(app.launch.data, file)) ?? () }
+
+/// For remote_control: links through its tunnel, from the time it connects until `close_tunnel`.
+pub fn open_tunnel(app: cn.server.App) needs { cn.server.Machine } fails { std.sys.IoError } {
+    let r = publish(app, TUNNEL_FILE)?
+    app.pair.tunnel.with({ mut held => held = .Some(r) })
+}
+
+pub fn close_tunnel(app: cn.server.App) needs { cn.server.Machine } {
+    let had = app.pair.tunnel.with({ mut held => std.mem.replace<Option<Record>>(mut held, .None) is .Some(_) })
+    if had { retire(app, TUNNEL_FILE) }
+}
+
+/// Links on the direct HTTPS addresses. The first server sharing a configuration answers for its whole life: the lock says
+/// which. `.None` without such an address, or while another server does.
+pub fn open_direct(app: cn.server.App) -> Option<std.sys.Fs.Lock> needs { cn.server.Machine } fails { std.sys.IoError } {
+    if app.devices.direct_origins().is_empty() { return .None }
+    let got = std.sys.Fs.try_lock_path(std.path.join(app.launch.data, DIRECT_LOCK))?
+    if move got is .Some(lock) {
+        errdefer lock.release()
+        let r = publish(app, DIRECT_FILE)?
+        app.pair.direct.with({ mut held => held = .Some(r) })
+        return .Some(move lock)
+    }
+    .None
+}
+
+pub fn close_direct(app: cn.server.App, move lock: std.sys.Fs.Lock) needs { cn.server.Machine } {
+    app.pair.direct.with({ mut held => held = .None })
+    // Removed while the lock still says this server owns it.
+    retire(app, DIRECT_FILE)
+    lock.release()
+}
+
+fn decoded(text: str) -> Option<Vec<u8>> {
+    let raw = std.enc.base64_decode_vec(std.bytes.of_str(text), .UrlNoPad) ?? return .None
+    if raw.len() == 32 { .Some(raw) } else { .None }
+}
+
+/// The nonce of a request that knows the secret.
+fn Record.admits(r: Record, ex: cn.server.Ex, body: [u8]) -> Option<Vec<u8>> {
+    let hosts = ex.all("host")
+    if hosts.len() != 1 || hosts[0] != r.host() || ex.all(PROOF).len() != 1 { return .None }
+    for name in ["cookie", "x-codenomad-server-request", "origin", "referer", "sec-fetch-site"] { if ex.header(name) is .Some(_) { return .None } }
+    let parts = (ex.header(PROOF) ?? return .None).split(".")
+    if parts.len() != 2 { return .None }
+    let nonce = decoded(parts[0]) ?? return .None
+    let proof = decoded(parts[1]) ?? return .None
+    if std.crypto.ct_eq(r.proof("request", nonce.view_of(), body), proof.view_of()) { .Some(nonce) } else { .None }
+}
+
+/// Runs before the sign-in gate, on the local listener only: the proof stands for the session.
+pub fn route(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    if ex.channel is .Some(_) || !ex.on(.Post, PATH) { return false }
+    ex.set("cache-control", "no-store")
+    let tunnel = app.pair.tunnel.with({ held => held.clone() })
+    let direct = app.pair.direct.with({ held => held.clone() })
+    if tunnel is .None && direct is .None { ex.send(404, "", ""); return true }
+    let body = ex.body(1024)?
+    for (one, by_address) in [(tunnel, false), (direct, true)] {
+        let r = one.clone() ?? continue
+        let nonce = r.admits(ex, body.view_of()) ?? continue
+        let text = try { "{\"Ok\":${settle(app, body.view_of(), by_address)?}}" } catch { Said { text } => "{\"Err\":${std.json.encode(text)}}" }
+        ex.set(PROOF, std.enc.base64_str(r.proof("reply", nonce.view_of(), std.bytes.of_str(text)), .UrlNoPad))
+        ex.json(200, text)
+        return true
+    }
+    ex.send(403, "", "")
+    true
+}
+
+/// Why the command gets no answer, in its user's words.
+pub struct Said { pub text: str }
+
+fn said(text: str) -> Said { Said { text: text.clone() } }
+
+fn settle(app: cn.server.App, body: [u8], by_address: bool) -> str needs { cn.server.Machine } fails { Said } {
+    let bad = said("Invalid local pair request")
+    let doc = if body.len == 0 { std.json.Value.parse("{\"operation\":\"pair\"}") ?? fail bad } else { std.json.Value.parse_bytes(body) ?? fail bad }
+    let name = cn.server.settings.text_of(doc, "name")
+    if app.devices.settings.disabled { fail said(DISABLED) }
+    let what = cn.server.settings.text_of(doc, "operation") ?? fail bad
+    if what == "pair" {
+        let address = cn.server.settings.text_of(doc, "address")
+        if by_address || address is .Some(_) { return direct_link(app, address)? }
+        let url = cn.server.devices.tunnel_url(app) ?? fail said(NO_TUNNEL)
+        return shown(cn.server.devices.issue(app, .None, url) ?? fail said("Pairing unavailable"), .None)
+    }
+    if by_address { fail said(NO_TUNNEL) }
+    let url = cn.server.devices.tunnel_url(app) ?? fail said(NO_TUNNEL)
+    try {
+        match what {
+            "invites" => cn.server.devices.invitations(app)?,
+            "invite" => {
+                let days = (doc.get("days") ?? fail bad).as_u64() ?? fail bad
+                shown(cn.server.devices.invite(app, url, name ?? fail bad, if days > 255 { 0 } else { days.to_u8() })?, .None)
+            },
+            "revokeInvite" => {
+                let too = (doc.get("with_devices") ?? fail bad).as_bool() ?? fail bad
+                "{\"revokedDevices\":${cn.server.devices.withdraw(app, name ?? fail bad, too)?}}"
+            },
+            _ => fail bad,
+        }
+    } catch {
+        Said { text } => fail said(text),
+        cn.server.devices.Problem.Said { text } => fail said(text),
+        _ => fail said("Remote Control registry unavailable"),
+    }
+}
+
+/// A link on one of the server's own addresses: the first, or the one the request picks.
+fn direct_link(app: cn.server.App, address: Option<str>) -> str needs { cn.server.Machine } fails { Said } {
+    let all = app.devices.direct_origins()
+    let origin = match address { .Some(raw) => picked(all, raw)?, .None => { if all.is_empty() { fail said(NO_SERVER) }; all[0].clone() } }
+    let link = cn.server.devices.issue(app, .Some(origin.clone()), origin) ?? fail said("Pairing unavailable")
+    shown(link, .Some(if address is .Some(_) { [] } else { all[1..all.len()].to_vec() }))
+}
+
+fn shown(link: cn.server.devices.Link, others: Option<Vec<str>>) -> str {
+    let w = std.json.Writer.new()
+    w.object { mut w =>
+        link.write(mut w)
+        if others is .Some(list) {
+            w.field_str("channel", "direct")
+            if !list.is_empty() { w.field_array("otherOrigins") { mut w => for o in list { w.str(o) } } }
+        }
+    }
+    w.finish()
+}
+
+fn host_of(origin: str) -> str {
+    let rest = origin[8..origin.len()].clone()
+    if rest.starts_with("[") { return rest[1..rest.find("]") ?? rest.len()].clone() }
+    rest[0..rest.find(":") ?? rest.len()].clone()
+}
+
+fn picked(all: [str], raw: str) -> str fails { Said } {
+    if all.len == 0 { fail said("No direct HTTPS address is available for this configuration. Start with `codenomad serve --host 0.0.0.0` (or set `CODENOMAD_ALLOWED_ORIGINS`).") }
+    let wanted = raw.trim().lower()
+    if wanted.starts_with("https://") { wanted = wanted[8..wanted.len()].clone() }
+    if wanted.ends_with("/") { wanted = wanted[0..wanted.len() - 1].clone() }
+    let found: Vec<str> = []
+    for origin in all {
+        if origin == "https://$wanted" { return origin.clone() }
+        if host_of(origin) == wanted || "[${host_of(origin)}]" == wanted { found.push(origin.clone()) }
+    }
+    if found.len() == 1 { return found[0].clone() }
+    let list = std.text.join(all.to_vec(), ", ")
+    fail said(if found.is_empty() { "Unknown direct HTTPS address '$raw'. Available addresses: $list" } else { "Ambiguous direct HTTPS address '$raw'. Specify one of: $list" })
+}

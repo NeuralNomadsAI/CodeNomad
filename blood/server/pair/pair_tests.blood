@@ -1,0 +1,83 @@
+namespace cn.server.pair
+
+const ONE: str = "https://one.example"
+const TWO: str = "https://two.example:8443"
+
+fn link(address: str) -> cn.server.host.Pairing { .Pair { address: address.clone() } }
+
+fn ask(app: cn.server.App, body: str) -> str needs { cn.server.Machine } {
+    settle(app, std.bytes.of_str(body), false) catch { Said { text } => "no: $text" }
+}
+
+test "the command gets links from the running server, and nobody else does" {
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        let dir = std.test.TempDir.new()?
+        defer dir.close_quiet()
+        let door = cn.server.listen_local(0)?
+        defer std.sys.Net.close_quiet(move door)
+        let port = std.sys.Net.local_port(door)?
+        let app = cn.server.App.new(.{ port, data: dir.path().clone(), auth: .{ password: "local" }, devices: .{ origins: [ONE, TWO] } })
+        defer app.close()
+        let config = std.path.join(dir.path(), "config.yaml")
+        let none = try command(config, config, link(""), true)
+        assert none is .Err(e) && e.text == NO_SERVER
+        let lock = open_direct(app)? ?? { assert false; return }
+        // Another server of this configuration leaves the direct links to the first.
+        let second = try open_direct(app)
+        match move second {
+            .Ok(got) => if move got is .Some(l) { l.release(); assert false },
+            .Err(_) => assert false,
+        }
+        scope {
+            let served = fork { cn.server.run(app, door) }
+            let hidden = try command(config, config, link(""), false)
+            assert hidden is .Err(e) && e.text == "Run `codenomad pair` in a terminal to see a pairing link."
+            let first = command(config, "elsewhere", link(""), true) ?? ""
+            assert first.starts_with("Direct HTTPS pairing link (expires ") && first.contains("$ONE/remote-pair#")
+            assert first.contains("Other direct HTTPS addresses:") && first.contains("--config '$config' --address $TWO")
+            assert (command(config, config, link("two.example"), true) ?? "").contains("$TWO/remote-pair#")
+            let wrong = try command(config, config, link("three.example"), true)
+            assert wrong is .Err(e) && e.text.starts_with("Unknown direct HTTPS address 'three.example'")
+            let invites = try command(config, config, .Invites, true)
+            assert invites is .Err(e) && e.text == NO_TUNNEL
+
+            // Without the proof, from a browser, or over HTTPS, the route gives nothing.
+            assert cn.server.ask(app, "POST", PATH, [("host", "127.0.0.1:$port")], "").status == 403
+            let there = record(std.path.join(dir.path(), DIRECT_FILE))
+            assert there is .Some(_)
+            if there is .Some(r) {
+                let nonce = Vec.filled<u8>(32, 7)
+                let proof = "${std.enc.base64_str(nonce.view_of(), .UrlNoPad)}.${std.enc.base64_str(r.proof("request", nonce.view_of(), std.bytes.of_str("")), .UrlNoPad)}"
+                let sound: Vec<(str, str)> = [("host", "127.0.0.1:$port"), (PROOF, proof)]
+                assert cn.server.ask(app, "POST", PATH, sound, "").status == 200
+                assert cn.server.ask(app, "POST", PATH, sound, "{\"operation\":\"pair\"}").status == 403
+                sound.push(("origin", "http://127.0.0.1:$port"))
+                assert cn.server.ask(app, "POST", PATH, sound, "").status == 403
+            }
+            app.stop()
+            served.join_ok()
+        }
+        close_direct(app, move lock)
+        assert cn.server.ask(app, "POST", PATH, [], "").status == 404
+        assert !std.sys.Fs.exists(std.path.join(dir.path(), DIRECT_FILE))?
+    }
+}
+
+test "invitations go through the connected tunnel only" {
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        let dir = std.test.TempDir.new()?
+        defer dir.close_quiet()
+        let app = cn.server.App.new(.{ port: 9899, data: dir.path().clone(), auth: .{ password: "local" }, devices: .{ origins: [ONE] } })
+        defer app.close()
+        open_tunnel(app)?
+        let invite = "{\"operation\":\"invite\",\"name\":\"Family\",\"days\":7}"
+        assert ask(app, invite) == "no: $NO_TUNNEL"
+        cn.server.devices.set_tunnel(app, .Some("https://me.tunnel.example"), true)
+        assert ask(app, invite).contains("https://me.tunnel.example/remote-pair#")
+        assert ask(app, invite).contains("already exists") && ask(app, "{\"operation\":\"invites\"}").contains("\"name\":\"Family\"")
+        assert ask(app, "").contains("https://me.tunnel.example/remote-pair#") && ask(app, "{\"operation\":\"no\"}") == "no: Invalid local pair request"
+        assert ask(app, "{\"operation\":\"revokeInvite\",\"name\":\"Family\",\"with_devices\":true}") == "{\"revokedDevices\":0}"
+        close_tunnel(app)
+        assert !std.sys.Fs.exists(std.path.join(dir.path(), TUNNEL_FILE))?
+    }
+}

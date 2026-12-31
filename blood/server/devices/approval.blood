@@ -66,6 +66,14 @@ pub fn can_request(app: cn.server.App, ch: cn.server.Channel) -> bool needs { st
     app.devices.state.with({ s => (try app.devices.serves(s, ch.origin, ch.ingress)) is .Ok(_) && s.any(ch, day) })
 }
 
+/// Whether new devices can be accepted from this channel, or from this computer.
+pub fn approves(app: cn.server.App, channel: Option<cn.server.Channel>) -> bool {
+    app.devices.state.with({ s => match channel {
+        .Some(ch) => (try app.devices.serves(s, ch.origin, ch.ingress)) is .Ok(_),
+        .None => app.devices.open(s),
+    } })
+}
+
 fn Trouble.send(t: Trouble, mut ex: cn.server.Ex) needs { cn.server.Machine } {
     let (status, code): (u16, str) = match t {
         .Unavailable => (503, "approval_unavailable"),

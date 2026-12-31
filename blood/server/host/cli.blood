@@ -61,6 +61,8 @@ pub struct Asked {
     /// The YAML settings file, and the folder of everything else the server keeps.
     pub config: str
     pub data: str
+    /// The settings file used without `--config`.
+    pub usual: str
     pub http: Bind
     pub https: Option<Tls>
     /// Whether `server.listeningMode` and `server.httpsPort` choose the listener.
@@ -73,6 +75,8 @@ pub struct Asked {
     pub log_to: str
     pub log_level: str
     pub remote_control: bool
+    /// `CODENOMAD_REMOTE_CONTROL=disabled`.
+    pub remote_disabled: bool
     pub desktop_daemon: bool
     pub native_parent: bool
     pub boot_opencode: bool
@@ -197,10 +201,10 @@ pub fn parse(args: [str], vars: Map<str, str>, home: str, cwd: str) -> Command f
     }
     if given.switch("launch")? { fail usage("--launch is not supported by the Rust server") }
     let _ = given.switch("ui-no-update")?
-    .Serve { asked: serve(given, config, cwd)? }
+    .Serve { asked: serve(given, config, config_file("", home, cwd), cwd)? }
 }
 
-fn serve(given: Given, config: str, cwd: str) -> Asked fails { Usage } {
+fn serve(given: Given, config: str, usual: str, cwd: str) -> Asked fails { Usage } {
     let remote_control = given.switch("remote-control")?
     let policy = given.vars.get_cloned("CODENOMAD_REMOTE_CONTROL") ?? ""
     if !policy.is_empty() && policy.trim().lower() != "disabled" { fail usage("CODENOMAD_REMOTE_CONTROL accepts only \"disabled\"") }
@@ -236,7 +240,7 @@ fn serve(given: Given, config: str, cwd: str) -> Asked fails { Usage } {
         })
     } else { .None }
     let asked = Asked {
-        root: given.value("workspace-root") ?? cwd.clone(), config: config.clone(), data: data.clone(),
+        root: given.value("workspace-root") ?? cwd.clone(), config: config.clone(), data: data.clone(), usual: usual.clone(),
         http: Bind { ip: "127.0.0.1", port: if http { http_port } else { 0 }, fallback: !(http && given.explicit("http-port")) },
         https: tls, from_config, host_locked, unrestricted: given.switch("unrestricted-root")?,
         auth: cn.server.auth.Settings {
@@ -248,10 +252,24 @@ fn serve(given: Given, config: str, cwd: str) -> Asked fails { Usage } {
         },
         ui_dir: given.value("ui-dir") ?? "", ui_dev: given.value("ui-dev-server") ?? "",
         log_to: given.value("log-destination") ?? "", log_level: given.value("log-level") ?? "",
-        remote_control, desktop_daemon, native_parent, boot_opencode: given.switch("start-opencode-on-boot")?,
+        remote_control, remote_disabled: !policy.is_empty(), desktop_daemon, native_parent, boot_opencode: given.switch("start-opencode-on-boot")?,
     }
     asked.yield_http()
     asked
+}
+
+/// The listener as `server.listeningMode` and `server.httpsPort` choose it, when nothing on the command line does.
+pub fn Asked.saved_listener(a: Asked, config: cn.server.settings.Settings) -> Asked needs { std.sys.Fs } {
+    let out = a.clone()
+    let tls = out.https.clone() ?? return out
+    if !a.from_config { return out }
+    let server = config.raw_config_owner("server") catch { _ => return out }
+    if cn.server.settings.text_of(server, "listeningMode") == .Some("all") { tls.bind.ip = "0.0.0.0" }
+    let port = cn.server.settings.at(server, "httpsPort").as_u64() ?? 0
+    if port >= 1024 && port <= 65535 && tls.bind.fallback { tls.bind.port = port.to_u16() }
+    out.https = .Some(tls)
+    out.yield_http()
+    out
 }
 
 /// A preferred HTTP port gives way to the HTTPS port it would shadow.

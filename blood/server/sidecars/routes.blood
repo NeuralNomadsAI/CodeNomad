@@ -34,7 +34,7 @@ priv fn mut_status(move records: Vec<SideCar>) -> Vec<SideCar> needs { std.sys.N
 }
 
 /// The body re-encoded as the reference's reply-from forwards it, `.None` when it sends none.
-priv fn payload(mut ex: cn.server.Ex, headers: http.ClientHeaders, method: str) -> Option<(str, str)> needs { std.sys.Net, std.sys.Poll } fails { cn.server.fs_util.Refusal } {
+priv fn payload(mut ex: cn.server.Ex, headers: http.ClientHeaders, method: str) -> Option<(str, str)> needs { cn.ws.Io } fails { cn.server.fs_util.Refusal } {
     if !has_body(method, headers) {
         return .None
     }

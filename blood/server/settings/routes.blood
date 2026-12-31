@@ -22,6 +22,7 @@ pub fn route(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { cn.server
         let saved = try {
             patch_config(app.settings, ex.params[0], conditional_modes(ex.query), body, ex.channel is .Some(_))?
         } catch { e => fail refused(e) }
+        if ex.params[0] == "ui" { app.wake.follow(saved) }
         ex.json(200, saved.encode())
         return true
     }

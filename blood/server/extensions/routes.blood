@@ -175,7 +175,7 @@ priv fn no_query(ex: cn.server.Ex) fails { Refusal } {
 }
 
 /// The body of a request announcing JSON, within `max` bytes.
-priv fn body(mut ex: cn.server.Ex, max: u64) -> std.bytes.Bytes needs { std.sys.Net, std.sys.Poll } fails { Refusal } {
+priv fn body(mut ex: cn.server.Ex, max: u64) -> std.bytes.Bytes needs { cn.ws.Io } fails { Refusal } {
     if !(ex.header("content-type") ?? "").starts_with("application/json") { fail Refusal.Invalid }
     let raw = try { ex.body(max)? } catch {
         cn.server.fs_util.Refusal { status, .. } => fail (if status == 413 { Refusal.Limit } else { Refusal.Invalid }),
@@ -183,7 +183,7 @@ priv fn body(mut ex: cn.server.Ex, max: u64) -> std.bytes.Bytes needs { std.sys.
     raw
 }
 
-priv fn change_body(mut ex: cn.server.Ex) -> ChangeRequest needs { std.sys.Net, std.sys.Poll } fails { Refusal } {
+priv fn change_body(mut ex: cn.server.Ex) -> ChangeRequest needs { cn.ws.Io } fails { Refusal } {
     let p = std.json.decode_bytes<ChangeRequest>(body(mut ex, CHANGE_LIMIT)?.view_of()) catch { _ => fail Refusal.Invalid }
     if !valid_digest(p.digest) { fail Refusal.Invalid }
     p

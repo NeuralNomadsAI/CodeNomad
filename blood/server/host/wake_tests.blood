@@ -1,0 +1,22 @@
+namespace cn.server.host
+
+test "the computer stays awake for the setting or a running session" {
+    let w = Wake.new()
+    defer w.close()
+    assert !w.wanted()
+    w.follow(std.json.Value.parse("{\"settings\":{\"keepComputerAwake\":true}}")?)
+    assert w.wanted()
+    w.follow(std.json.Value.parse("{\"settings\":{\"keepComputerAwake\":\"yes\"}}")?)
+    assert !w.wanted()
+    w.observe("session.execution.started", "a")
+    w.observe("session.step.started", "a")
+    w.observe("session.compaction.started", "b")
+    w.observe("message.updated", "c")
+    w.observe("session.execution.failed", "a")
+    assert w.wanted()
+    w.observe("session.deleted", "b")
+    assert !w.wanted()
+    w.observe("session.retry.scheduled", "d")
+    w.forget()
+    assert !w.wanted()
+}

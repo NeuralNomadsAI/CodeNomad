@@ -10,6 +10,9 @@ Package {
         Dep { name: "zip", source: .Blood }
         Dep { name: "regex", source: .Blood }
         Dep { name: "cn.missions", source: .Workspace, caps: [.Fs], allow_ffi: true }
+        Dep { name: "cn.tls", source: .Workspace, caps: [.Clock, .Fs, .Random], allow_ffi: true }
+        Dep { name: "cn.ws", source: .Workspace, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler], allow_ffi: true }
+        Dep { name: "cn.host", source: .Workspace, caps: [.Fs, .Process], allow_ffi: true }
         Dep { name: "cn.sqlite", source: .Workspace, allow_ffi: true }
         Dep { name: "cn.updater", source: .Workspace, caps: [.Env, .Fs, .Process, .Random, .Clock], allow_ffi: true }
     ]
@@ -18,9 +21,17 @@ Package {
         Dep { name: "crypto.awslc", source: .Blood, allow_ffi: true }
     ]
     ffi: Ffi {
-        symbols: ["cn_realpath", "cn_private_dir", "cn_directory_entry", "cn_pid", "cn_pid_alive", "cn_process_started", "cn_host_name", "cn_dpapi", "cn_keychain"]
-        common: Link { c_sources: ["fs_util/native/fs.c", "remote_control/native/process.c", "memory/native/memory.c", "direct/native/vault.c"] }
-        windows: Link { libs: ["advapi32", "crypt32"] }
+        symbols: [
+            "cn_realpath", "cn_private_dir", "cn_directory_entry", "cn_pid", "cn_pid_alive", "cn_process_started", "cn_host_name",
+            "cn_dpapi", "cn_keychain", "cn_interfaces", "cn_peer", "cn_set_env", "cn_saved_path", "cn_os_facts",
+        ]
+        common: Link {
+            c_sources: [
+                "fs_util/native/fs.c", "remote_control/native/process.c", "memory/native/memory.c", "direct/native/vault.c",
+                "host/native/net.c", "host/native/start.c",
+            ]
+        }
+        windows: Link { libs: ["advapi32", "crypt32", "iphlpapi"] }
         macos: Link { frameworks: ["Security", "CoreFoundation"] }
     }
 }

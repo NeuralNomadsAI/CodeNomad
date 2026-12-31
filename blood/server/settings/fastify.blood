@@ -48,7 +48,7 @@ pub fn parse_body(kind: Option<str>, bytes: std.bytes.Bytes) -> Body fails { cn.
 }
 
 pub fn request_body(mut ex: cn.server.Ex, max: u64) -> Body
-    needs { std.sys.Net, std.sys.Poll } fails { cn.server.fs_util.Refusal } {
+    needs { cn.ws.Io } fails { cn.server.fs_util.Refusal } {
     let bytes = ex.body(max)?
     parse_body(ex.header("content-type"), bytes)?
 }

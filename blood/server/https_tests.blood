@@ -1,0 +1,169 @@
+namespace cn.server
+
+/// What a paired application receives from the HTTPS listener at `port`: everything until the server hangs up.
+fn secure_ask(port: u16, ca: str, request: str) -> str needs { Machine } {
+    let wire = cn.ws.Wire.new() ?? return "no wire"
+    let roots = tls.TrustStore.from_pem(ca) ?? { wire.close(); return "no roots" }
+    let dialed = try wire.dial("127.0.0.1", port, .Some(roots), std.sys.Clock.now() + 10_000_000_000)
+    if dialed is .Err(e) { wire.close(); return "$e" }
+    let out = std.bytes.Bytes.new()
+    if wire.push(request) {
+        while wire.wait(.Some(std.sys.Clock.now() + 10_000_000_000)) is .Data {
+            out.push_bytes(wire.unread())
+            wire.take(wire.unread().len)
+        }
+    }
+    wire.finish()
+    out.into_str_lossy()
+}
+
+test "the HTTPS listener: its certificate, its origins, and devices only" {
+    provide { Machine, std.sys.SystemEnv } {
+        let dir = std.test.TempDir.new()?
+        defer dir.close_quiet()
+        let bind = host.Bind { ip: "127.0.0.1", port: 0, fallback: false }
+        let folder = std.path.join(dir.path(), "tls")
+        let door = listen_local(0)?
+        defer std.sys.Net.close_quiet(move door)
+        let h = host.open(host.Tls { bind, name: "localhost", dir: folder.clone(), key: "", cert: "", ca: "", sans: "" }, ["https://code.example"])?
+        let port = h.about.port
+        let app = App.new(.{ port: 9899, data: dir.path().clone(), remote: h.about.clone(), devices: h.devices.clone() })
+        defer app.close()
+        assert h.about.url == "https://localhost:$port" && h.about.fingerprint.len() == 64
+        assert h.channel.origins == ["https://localhost:$port", "https://127.0.0.1:$port", "https://code.example"]
+        assert h.channel.proxied == ["https://code.example"]
+        // This computer's own name cannot be paired with from elsewhere.
+        assert app.devices.direct_origins() == ["https://code.example"]
+        let ca = std.sys.Fs.read_text(std.path.join(folder, "ca-cert.pem")) ?? ""
+        let there: Option<host.Https> = .Some(move h)
+        let seen = scope {
+            let asked = fork {
+                let own = "GET /api/meta HTTP/1.1\r\nhost: localhost:$port\r\n\r\n"
+                let seen: Vec<str> = [
+                    secure_ask(port, ca, "${own}GET /api/meta HTTP/1.1\r\nhost: elsewhere\r\n\r\n"),
+                    secure_ask(port, ca, "GET /api/auth/status HTTP/1.1\r\nhost: code.example\r\nconnection: close\r\n\r\n"),
+                    local(app, port, own),
+                ]
+                app.stop()
+                seen
+            }
+            run_with(app, door, there)
+            asked.join_ok()
+        }
+        if move there is .Some(h) { h.close() }
+        std.test.assert_eq_str("unpaired", seen[0][0..12].clone(), "HTTP/1.1 401")
+        assert seen[1].contains("\"pairingRequired\":true")
+        assert !seen[2].contains("HTTP/1.1")
+    }
+}
+
+test "idle connections of nobody leave room, and those of a device stay" {
+    provide { Machine } {
+        let app = App.new(.{})
+        defer app.close()
+        let states = Vec.new_linear<std.sync.Shared<std.sync.Atomic<u8>>>()
+        for i in 0u64..200 {
+            let made = try cn.ws.Wire.new()
+            if move made is .Ok(wire) {
+                let state = std.sync.Shared.new_atomic(OPEN)
+                let from = if i < 100 { "one" } else { "many$i" }
+                app.make_room(from)
+                app.enter(i, from, .Wire { handle: wire.handle() }, state)
+                if i == 0 { app.claim(0, "device:a") }
+                wire.close()
+                states.push_linear(move state)
+            }
+        }
+        let open: Vec<u64> = []
+        let i: u64 = 0
+        for s in move states {
+            if s.with({ v => v.load(.Acquire) }) == OPEN { open.push(i) }
+            s.release_atomic()
+            i += 1
+        }
+        assert open[0] == 0
+        assert open.len() == ANONYMOUS + 1
+        assert open[open.len() - 1] == 199
+        for i in 0u64..200 { app.leave(i) }
+    }
+}
+
+test "this computer's interfaces include the loopback" {
+    provide { Machine } {
+        let found = false
+        for one in host.interfaces() { if one.ip.text() == "127.0.0.1" && one.internal { found = true } }
+        assert found
+    }
+}
+
+test "allowed origins are spelled as a browser sends them" {
+    let good = host.allowed_origins(" https://internal.vpn.example.com, ,http://ui.example.test:8080,https://[fd00::1]:8443, ")?
+    assert good == ["https://internal.vpn.example.com", "http://ui.example.test:8080", "https://[fd00::1]:8443"]
+    assert host.allowed_origins(" , ")?.is_empty()
+    for bad in [
+        "*", "null", "https://", "https://code.test/", "https://code.test/path", "https://code.test?", "https://code.test#fragment", "https://code.test:443",
+        "http://code.test:80", "https://CODE.test", "https://code.test:65536", "https://user:pass@code.test", "https://*.code.test", "file:///test",
+        "https://code.test,invalid",
+    ] {
+        let got = try host.allowed_origins(bad)
+        std.test.assert_eq(bad, got is .Err(_), true)
+    }
+}
+
+/// The answer's head of a site just asked to upgrade, taken from `up`.
+fn site_head(mut up: cn.ws.Wire) -> str needs { Machine } {
+    while up.wait(.Some(std.sys.Clock.now() + 5_000_000_000)) is .Data {
+        let text = up.unread().to_vec().into_str_lossy()
+        let found: Option<u64> = try text.find("\r\n\r\n")
+        if found is .Some(end) { up.take(end + 4); return text[0..end].clone() }
+    }
+    ""
+}
+
+/// What a WebSocket at `port` answers to one message.
+fn hail(port: u16) -> str needs { Machine } {
+    let wire = cn.ws.Wire.new() ?? return "no wire"
+    let got = try cn.ws.Socket.connect(move wire, "ws://127.0.0.1:$port/x", [], .None, 1000, 5_000_000_000)
+    match move got {
+        .Ok(s) => {
+            let _ = s.say("one")
+            let first = match s.recv(.Some(5_000_000_000)) { .Text { text } => text.clone(), _ => "nothing" }
+            s.close(1000, "")
+            first
+        },
+        .Err(e) => "$e",
+    }
+}
+
+test "a relayed WebSocket carries both ways until one side ends" {
+    provide { Machine } {
+        let app = App.new(.{})
+        defer app.close()
+        let door = listen_local(0)?
+        defer std.sys.Net.close_quiet(move door)
+        let site = listen_local(0)?
+        defer std.sys.Net.close_quiet(move site)
+        let port = std.sys.Net.local_port(door)?
+        let far = std.sys.Net.local_port(site)?
+        let heard = scope {
+            let served = fork { once(app, door) { _app, mut ex =>
+                let up = cn.ws.Wire.new() ?? return
+                let dialed = try up.dial("127.0.0.1", far, .None, std.sys.Clock.now() + 5_000_000_000)
+                let key = ex.header("sec-websocket-key") ?? ""
+                let asked = dialed is .Ok(_) && up.push("GET /x HTTP/1.1\r\nhost: 127.0.0.1:$far\r\nconnection: Upgrade\r\nupgrade: websocket\r\nsec-websocket-version: 13\r\nsec-websocket-key: $key\r\n\r\n")
+                let head = if asked { site_head(mut up) } else { "" }
+                for line in head.split("\r\n") { if line.lower().starts_with("sec-websocket-accept: ") { ex.set("sec-websocket-accept", line[22..line.len()].clone()) } }
+                ex.relay(move up)
+            } }
+            let echo = fork { once(app, site) { _app, mut ex =>
+                let _ = try ex.upgrade()
+                while ex.recv(1000, .Some(5_000_000_000)) is .Text { text } { let _ = ex.say("heard $text") }
+            } }
+            let heard = hail(port)
+            served.join_ok()
+            echo.join_ok()
+            heard
+        }
+        std.test.assert_eq_str("relayed", heard, "heard one")
+    }
+}

@@ -1,0 +1,82 @@
+/// The server's own log: up to 5 MiB in `server.log`, then `server.previous.log`. Writing it never fails its caller.
+namespace cn.server.host
+
+const LOG_BYTES: u64 = 5 * 1024 * 1024
+
+@derive(Copy, Eq, Show)
+pub enum Level { Trace, Debug, Info, Warn, Error }
+
+pub struct LogTo {
+    /// Empty for no file.
+    pub file: str = ""
+    pub level: Level = .Info
+    /// The data folder of the default file: it and `logs` are made private first. Empty for a file someone chose.
+    pub folder: str = ""
+}
+
+pub struct Log {
+    to: LogTo
+    /// The file could not be written once: it is left alone from then on.
+    priv failed: std.sync.Mutex<bool>
+}
+
+pub fn Log.new(to: LogTo) -> Log { Log { to: to.clone(), failed: std.sync.Mutex.new(false) } }
+pub fn Log.close(move l: Log) { let _ = l.failed.into_inner() }
+
+fn Level.rank(l: Level) -> u8 { match l { .Trace => 0, .Debug => 1, .Info => 2, .Warn => 3, .Error => 4 } }
+fn Level.label(l: Level) -> str { match l { .Trace => "TRACE", .Debug => "DEBUG", .Info => "INFO", .Warn => "WARN", .Error => "ERROR" } }
+
+/// `--log-destination` and `--log-level`: nothing for the default file, `stdout` for none, or a path.
+pub fn log_to(destination: str, level: str, data: str) -> LogTo {
+    let level: Level = match level.trim().lower() {
+        "trace" => .Trace, "debug" => .Debug, "warn" | "warning" => .Warn, "error" | "fatal" => .Error, _ => .Info,
+    }
+    match destination.trim().lower() {
+        "" => LogTo { file: std.path.join(std.path.join(data, "logs"), "server.log"), level, folder: data.clone() },
+        "stdout" => LogTo { level },
+        _ => LogTo { file: destination.clone(), level },
+    }
+}
+
+/// `server.log` becomes `server.previous.log`.
+fn previous(file: str) -> str {
+    let name = std.path.file_name(file) ?? return "$file.previous"
+    let dot = name.rfind(".") ?? 0
+    let next = if dot == 0 { "$name.previous" } else { "${name[0..dot]}.previous${name[dot..name.len()]}" }
+    std.path.join(std.path.parent(file) ?? "", next)
+}
+
+fn is_link(path: str) -> bool needs { std.sys.Fs } {
+    let s = std.sys.Fs.lstat(path) ?? return false
+    s.kind == std.sys.FileKind.Symlink
+}
+
+fn append(to: LogTo, line: str, most: u64) needs { std.sys.Fs, cn.server.fs_util.Native } fails { std.sys.IoError } {
+    let lock_file = "${to.file}.lock"
+    if to.folder.is_empty() {
+        std.sys.Fs.make_dir_all(std.path.parent(to.file) ?? ".")?
+    } else {
+        if !(std.sys.Fs.exists(to.file) ?? false) {
+            cn.server.fs_util.private_directory(to.folder)?
+            cn.server.fs_util.private_directory(std.path.parent(to.file) ?? to.folder.clone())?
+        }
+        for path in [to.file.clone(), lock_file.clone()] { if is_link(path) { fail std.sys.io(std.sys.IoKind.Invalid, path) } }
+    }
+    // Several servers share a folder: the size, the change of file and the line go together.
+    let lock = std.sys.Fs.lock_path(lock_file)?
+    defer lock.release()
+    let size = match try std.sys.Fs.stat(to.file) { .Ok(s) => s.len, .Err(_) => 0u64 }
+    // When another program holds the file, the current one goes on.
+    if size >= most { std.sys.Fs.rename(to.file, previous(to.file)) ?? () }
+    let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(to.file), .Append, 0o600)?
+    defer std.sys.Fs.close_quiet(move fd)
+    std.sys.Fs.write_all(fd, line)?
+}
+
+pub fn Log.write(l: Log, level: Level, component: str, message: str) needs { std.sys.Fs, std.sys.Clock, cn.server.fs_util.Native } {
+    if l.to.file.is_empty() || level.rank() < l.to.level.rank() { return }
+    let text = message.clone()
+    while text.ends_with("\n") || text.ends_with("\r") { text = text[0..text.len() - 1].clone() }
+    let line = "${cn.server.workspaces.iso_millis(std.sys.Clock.wall())} [${level.label()}] [$component] $text\n"
+    l.failed.with({ mut failed => if !failed { failed = (try append(l.to, line, LOG_BYTES)) is .Err(_) } })
+}

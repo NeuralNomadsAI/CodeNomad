@@ -1,0 +1,44 @@
+/// The readable name of the server's system, shown in Settings and diagnostics.
+namespace cn.server.host
+
+/// Empty when unknown.
+pub fn os_name() -> str needs { StartNative, std.sys.Fs } {
+    let raw = Vec.filled<u8>(2048, 0)
+    let n = StartNative.os_facts(mut raw)
+    if n <= 0 { return "" }
+    let facts = raw.view_range(0, n.to_u64()).to_vec().into_str_lossy()
+    match std.os.target() {
+        .Windows => { let f = facts.split("\n"); if f.len() == 3 { windows_name(f[0].trim(), f[1] == "Client", f[2]) } else { "" } },
+        .MacOs => mac_name(facts),
+        _ => linux_name(std.sys.Fs.read_text("/etc/os-release") ?? "", facts),
+    }
+}
+
+/// `version` is `major.minor.build`.
+fn windows_name(product: str, client: bool, version: str) -> str {
+    let parts = version.split(".")
+    let build = std.num.parse_u64(parts[parts.len() - 1]) ?? 0u64
+    let ten = client && parts[0] == "10"
+    let name = if ten && build >= 22000 { "Windows 11" } else if ten { "Windows 10" } else { "Windows" }
+    // Windows 11 can keep the Windows 10 product name for compatibility.
+    let shown = if product.is_empty() || ten && product == "Windows 10" { name } else if ten && product.starts_with("Windows 10 ") { "$name${product[10..product.len()]}" } else { product.clone() }
+    "$shown ($version)"
+}
+
+fn linux_name(release: str, kernel: str) -> str {
+    for line in release.lines() {
+        if !line.starts_with("PRETTY_NAME=") { continue }
+        let name = line[12..line.len()].trim().replace("\"", "").replace("'", "").trim()
+        if !name.is_empty() { return name }
+    }
+    "Linux $kernel"
+}
+
+fn mac_name(release: str) -> str {
+    let parts = release.split(".")
+    let darwin = std.num.parse_u64(parts[0]) ?? 0u64
+    let minor = if parts.len() > 1 { std.num.parse_u64(parts[1]) ?? 0u64 } else { 0u64 }
+    if darwin < 20 { return "macOS (Darwin $release)" }
+    let major = if darwin >= 25 { darwin + 1 } else { darwin - 9 }
+    if darwin < 23 || minor == 0 { "macOS $major" } else { "macOS $major.$minor" }
+}

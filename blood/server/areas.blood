@@ -5,6 +5,10 @@ namespace cn.server
 pub struct App {
     pub launch: Launch
     pub stopping: std.sync.WaitFlag
+    pub log: host.Log
+    priv intent: std.sync.Atomic<u8>
+    /// A request was cut at the end of the time given to finish.
+    pub cut_short: std.sync.Atomic<bool>
     pub previews: previews.Previews
     pub native_browser: native_browser.Holds
     pub auth: cn.server.auth.Auth
@@ -18,6 +22,10 @@ pub struct App {
     /// The owners of `config.yaml` and `state.yaml`, read afresh at each use.
     pub settings: cn.server.settings.Settings
     pub extensions: cn.server.extensions.Jobs
+    pub last_tabs: LastTabs
+    /// `observe` each event of OpenCode's stream, `forget` when it is lost.
+    pub wake: host.Wake
+    pub pair: cn.server.pair.Desk
 }
 
 pub fn App.new(launch: Launch) -> App needs { Machine } {
@@ -26,6 +34,9 @@ pub fn App.new(launch: Launch) -> App needs { Machine } {
         devices: cn.server.devices.Devices.new(launch.devices, launch.data),
         launch: launch.clone(),
         stopping: std.sync.WaitFlag.new(),
+        log: host.Log.new(launch.log),
+        intent: std.sync.Atomic.new(0u8),
+        cut_short: std.sync.Atomic.new(false),
         previews: previews.Previews.new(),
         native_browser: native_browser.Holds.new(),
         peers: std.sync.Mutex.new(Vec.new_linear<Peer>()),
@@ -37,6 +48,9 @@ pub fn App.new(launch: Launch) -> App needs { Machine } {
         settings: cn.server.settings.Settings.new(cn.server.settings.Location.resolve(
             if launch.config.is_empty() { launch.data.clone() } else { launch.config.clone() }, launch.home, launch.root)),
         extensions: cn.server.extensions.Jobs.new(),
+        last_tabs: LastTabs.new(),
+        wake: host.Wake.new(),
+        pair: cn.server.pair.Desk.new(),
     }
 }
 
@@ -46,6 +60,9 @@ pub fn App.close(move app: App) {
         auth,
         devices,
         stopping,
+        log,
+        intent: _,
+        cut_short: _,
         previews,
         native_browser,
         peers,
@@ -56,15 +73,22 @@ pub fn App.close(move app: App) {
         worktrees,
         settings: _,
         extensions: _,
+        last_tabs,
+        wake,
+        pair,
     } = move app
     cn.server.git_exec.Git.close(move git)
     cn.server.worktrees.Inventory.close(move worktrees)
     cn.server.workspaces.Open.close(move open)
     cn.server.temporary_workspaces.Temporary.close(move temporary)
     releases.close()
+    last_tabs.close()
+    wake.close()
+    pair.close()
     auth.close()
     devices.close()
     stopping.close()
+    log.close()
     previews.close()
     native_browser.close()
     peers.into_inner().drain_with({ move p => drop_peer(move p) })
@@ -73,6 +97,7 @@ pub fn App.close(move app: App) {
 /// What needs no password, on any listener: it carries its own capability. Runs before the gate.
 fn open(app: App, mut ex: Ex) -> bool needs { Machine } fails { fs_util.Refusal } {
     if previews.content(app, mut ex)? { return true }
+    if pair.route(app, mut ex)? { return true }
     false
 }
 
@@ -113,15 +138,25 @@ fn device_renamed(_app: App, _id: str) needs { Machine } {}
 /// Sends an event to every open interface.
 fn publish(_app: App, _event: str) needs { Machine } {}
 
-/// Runs until `App.stop`. A background task returns as soon as `app.pause` is false.
+/// Runs without HTTPS until `App.stop`.
 pub fn run(app: App, listener: std.os.Fd) needs { Machine } {
+    let none: Option<host.Https> = .None
+    run_with(app, listener, none)
+    if move none is .Some(h) { h.close() }
+}
+
+/// Runs until `App.stop`. A background task returns as soon as `app.pause` is false.
+fn run_with(app: App, listener: std.os.Fd, remote: Option<host.Https>) needs { Machine } {
     scope {
         let tasks = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
-        tasks.push_linear(fork { listen(app, listener) })
+        tasks.push_linear(fork { listen_plain(app, listener) })
         tasks.push_linear(fork { meta.watch(app) })
         tasks.push_linear(fork { worktrees.refresh(app) })
         tasks.push_linear(fork { auth.sweep(app) })
         tasks.push_linear(fork { devices.sweep(app) })
+        tasks.push_linear(fork { host.stay_awake(app) })
+        // Tasks cannot share the keys of the HTTPS listener: it runs on this one.
+        if remote is .Some(_) { listen(app, listener, remote) }
         for t in move tasks { t.join_ok() }
     }
 }

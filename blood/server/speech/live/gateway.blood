@@ -112,13 +112,13 @@ pub fn preview_host(host: str) -> bool {
 
 priv fn now_ms() -> u64 needs { std.sys.Clock } { std.sys.Clock.now() / 1_000_000 }
 
-priv fn deliver(inbox: std.sync.Channel<Inbound>, bell: std.sys.Waker, move message: Inbound) {
+priv fn deliver(inbox: std.sync.Channel<Inbound>, bell: cn.ws.Handle, move message: Inbound) {
     let _ = std.sync.Channel.send(inbox, move message)
     bell.wake()
 }
 
 /// Owns the provider's socket: connects, then relays until `outbox` closes or the provider does.
-fn upstream(link: ProviderConnection, establish_ms: u64, outbox: std.sync.Channel<str>, inbox: std.sync.Channel<Inbound>, bell: std.sys.Waker) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls } {
+fn upstream(link: ProviderConnection, establish_ms: u64, outbox: std.sync.Channel<str>, inbox: std.sync.Channel<Inbound>, bell: cn.ws.Handle) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls } {
     let config = http.WsDialConfig {
         allow_insecure: true, allow_private_ips: true, connect_timeout_ms: establish_ms,
         client: http.WsClientConfig { max_frame_bytes: PROVIDER_BYTES, max_message_bytes: PROVIDER_BYTES },
@@ -140,7 +140,7 @@ fn upstream(link: ProviderConnection, establish_ms: u64, outbox: std.sync.Channe
     http.WsConn.abort(move ws)
 }
 
-priv fn relay(mut ws: http.WsConn, outbox: std.sync.Channel<str>, inbox: std.sync.Channel<Inbound>, bell: std.sys.Waker) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } {
+priv fn relay(mut ws: http.WsConn, outbox: std.sync.Channel<str>, inbox: std.sync.Channel<Inbound>, bell: cn.ws.Handle) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } {
     while !outbox.is_closed() {
         while outbox.try_recv() is .Ok(message) {
             let deadline = http.read_deadline(std.sys.Clock.now(), 10000)
@@ -183,7 +183,7 @@ priv fn relay(mut ws: http.WsConn, outbox: std.sync.Channel<str>, inbox: std.syn
 }
 
 /// Waits for the provider this socket turns out to need, then owns it.
-fn provider_task(links: std.sync.Channel<ProviderConnection>, establish_ms: u64, outbox: std.sync.Channel<str>, inbox: std.sync.Channel<Inbound>, bell: std.sys.Waker) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls } {
+fn provider_task(links: std.sync.Channel<ProviderConnection>, establish_ms: u64, outbox: std.sync.Channel<str>, inbox: std.sync.Channel<Inbound>, bell: cn.ws.Handle) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls } {
     let .Ok(link) = try links.recv() else { return }
     upstream(link, establish_ms, outbox, inbox, bell)
 }
@@ -195,7 +195,7 @@ enum Job {
     Lookup(Lookup),
 }
 
-fn work(d: cn.server.direct.Direct, caller: cn.server.direct.Caller, jobs: std.sync.Channel<Job>, inbox: std.sync.Channel<Inbound>, bell: std.sys.Waker) needs { cn.server.Machine, cn.server.direct.Host } {
+fn work(d: cn.server.direct.Direct, caller: cn.server.direct.Caller, jobs: std.sync.Channel<Job>, inbox: std.sync.Channel<Inbound>, bell: cn.ws.Handle) needs { cn.server.Machine, cn.server.direct.Host } {
     while true {
         let .Ok(job) = try jobs.recv() else { break }
         match job {
@@ -216,7 +216,7 @@ fn work(d: cn.server.direct.Direct, caller: cn.server.direct.Caller, jobs: std.s
 }
 
 /// A WebSocket's close frame.
-priv fn hang(mut ex: cn.server.Ex, reason: EndReason) needs { std.sys.Net, std.sys.Poll } {
+priv fn hang(mut ex: cn.server.Ex, reason: EndReason) needs { cn.ws.Io } {
     ex.hang(reason.close_code(), reason.text())
 }
 
@@ -238,7 +238,7 @@ pub fn run_call(app: cn.server.App, g: Gateway, d: cn.server.direct.Direct, mut 
     let session = Session.new(settings, engine, timing, now_ms())
     let inbox = std.sync.Channel.unbounded<Inbound>()
     let outbox = std.sync.Channel.new<str>(HELD)
-    let bell = ex.bell()
+    let bell = ex.handle()
     let links = std.sync.Channel.unbounded<ProviderConnection>()
     let jobs = std.sync.Channel.unbounded<Job>()
     scope {
@@ -283,7 +283,7 @@ pub fn run_call(app: cn.server.App, g: Gateway, d: cn.server.direct.Direct, mut 
         worker.join_ok()
     }
     g.calls.with({ mut s => s.release(ticket) })
-    std.sys.Waker.release(move bell)
+    cn.ws.Handle.release(move bell)
     std.sync.Channel.release(move links)
     std.sync.Channel.release(move jobs)
     std.sync.Channel.release(move inbox)
@@ -308,7 +308,7 @@ pub fn run_dictation(app: cn.server.App, g: Gateway, mut ex: cn.server.Ex, ident
     }
     let inbox = std.sync.Channel.unbounded<Inbound>()
     let outbox = std.sync.Channel.new<str>(HELD)
-    let bell = ex.bell()
+    let bell = ex.handle()
     let links = std.sync.Channel.unbounded<ProviderConnection>()
     scope {
         let provider = fork { provider_task(links, timing.establish_ms, outbox, inbox, bell) }
@@ -342,7 +342,7 @@ pub fn run_dictation(app: cn.server.App, g: Gateway, mut ex: cn.server.Ex, ident
         provider.join_ok()
     }
     g.dictations.with({ mut s => s.release(ticket) })
-    std.sys.Waker.release(move bell)
+    cn.ws.Handle.release(move bell)
     std.sync.Channel.release(move links)
     std.sync.Channel.release(move inbox)
     std.sync.Channel.release(move outbox)

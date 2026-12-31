@@ -1,0 +1,67 @@
+namespace cn.server.host
+
+test "the log: levels, one line each, and a full file set aside" {
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        let dir = std.test.TempDir.new()?
+        defer dir.close_quiet()
+        let data = std.path.join(dir.path(), "data")
+        let to = log_to("", " WARN ", data)
+        let log = Log.new(to)
+        log.write(.Info, "http", "left out")
+        log.write(.Error, "app", "Shutdown incomplete\r\n")
+        log.close()
+        let text = std.sys.Fs.read_text(to.file)?
+        assert text.ends_with("Z [ERROR] [app] Shutdown incomplete\n") && text.split("\n").len() == 2
+        append(to, "B", 8)?
+        let archive = previous(to.file)
+        assert archive == std.path.join(std.path.join(data, "logs"), "server.previous.log")
+        assert std.sys.Fs.read_text(archive)? == text && std.sys.Fs.read_text(to.file)? == "B"
+        append(to, "1234567", 8)?
+        append(to, "C", 8)?
+        assert std.sys.Fs.read_text(archive)? == "B1234567" && std.sys.Fs.read_text(to.file)? == "C"
+    }
+}
+
+test "log destinations and names" {
+    assert log_to("", "", "/cfg").file == std.path.join(std.path.join("/cfg", "logs"), "server.log")
+    assert log_to(" STDOUT ", "fatal", "/cfg").file.is_empty() && log_to("stdout", "fatal", "/cfg").level == .Error
+    assert log_to("/var/custom.log", "", "/cfg").folder.is_empty() && log_to("/var/custom.log", "", "/cfg").file == "/var/custom.log"
+    assert std.path.file_name(previous("/a/server"))? == "server.previous" && std.path.file_name(previous("/a/.log"))? == ".log.previous"
+}
+
+test "one server per data folder, found through its record until it stops" {
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        let dir = std.test.TempDir.new()?
+        defer dir.close_quiet()
+        let data = dir.path().clone()
+        let lock = lock_profile(data)?
+        let second = try lock_profile(data)
+        match move second { .Ok(other) => { other.release(); assert false }, .Err(e) => { assert e.text.contains("already running") } }
+        lock.release()
+        lock_profile(data)?.release()
+
+        let app = cn.server.App.new(.{ port: 9899, data: data.clone(), start_id: "start-1", auth: .{ password: "local-secret" } })
+        defer app.close()
+        announce(app)?
+        let record = std.json.Value.parse(std.sys.Fs.read_text(std.path.join(data, RUNTIME_FILE))?)?
+        assert record.get("url")?.as_str() == .Some("http://127.0.0.1:9899") && record.get("cookieName")?.as_str() == .Some("codenomad_session")
+        let secret = record.get("attachToken")?.as_str() ?? ""
+        let enter = "{\"token\":\"$secret\"}"
+        let json: [(str, str); 1] = [("content-type", "application/json")]
+        assert cn.server.ask(app, "POST", "/api/auth/token", json, enter).status == 200
+        withdraw(app)
+        assert !std.sys.Fs.exists(std.path.join(data, RUNTIME_FILE))?
+        assert cn.server.ask(app, "POST", "/api/auth/token", json, enter).status != 200
+
+        // A request meant for an earlier start changes nothing.
+        std.sys.Fs.write_atomic(std.path.join(data, STOP_FILE), "start-0")?
+        scope {
+            let watch = fork { obey_stop_request(app) }
+            std.sys.Clock.sleep(std.time.millis(700))
+            assert !app.stops()
+            std.sys.Fs.write_atomic(std.path.join(data, STOP_FILE), "start-1") ?? ()
+            watch.join_ok()
+        }
+        assert app.stops() && !std.sys.Fs.exists(std.path.join(data, STOP_FILE))?
+    }
+}

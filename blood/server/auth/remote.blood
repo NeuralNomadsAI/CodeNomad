@@ -174,8 +174,8 @@ fn remote(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { cn.server.Ma
     let turned = try paired_rules(app, mut ex, ch, Asked { server, named, origin_ok, direct, backend, sidecar, voice, relayed_browser, known, proxied }, id, supplied)
     match move turned {
         .Ok(true) => (),
-        .Ok(false) => { app.unclaim(ex.peer); return false },
-        .Err(e) => { app.unclaim(ex.peer); fail e.clone() },
+        .Ok(false) => { ex.untie(app); return false },
+        .Err(e) => { ex.untie(app); fail e.clone() },
     }
     if !known { return true }
     ex.holder = id.clone()

@@ -1,0 +1,44 @@
+/// The tab, known by its workspace, each conversation was last written to from: the agent's preview and
+/// interface follow it.
+namespace cn.server
+
+/// As many conversations as inspections are kept for.
+const LAST_TABS: u64 = 128
+
+/// Each conversation with its tab, the oldest message first and forgotten first.
+pub struct LastTabs { priv kept: std.sync.Mutex<Vec<(str, str)>> }
+
+pub fn LastTabs.new() -> LastTabs { LastTabs { kept: std.sync.Mutex.new<Vec<(str, str)>>([]) } }
+pub fn LastTabs.close(move t: LastTabs) { let _ = t.kept.into_inner() }
+
+pub fn LastTabs.get(t: LastTabs, session: str) -> Option<str> {
+    t.kept.with({ kept =>
+        let found: Option<str> = .None
+        for one in kept { if one.0 == session { found = .Some(one.1.clone()) } }
+        found
+    })
+}
+
+/// The user wrote to `session` from the tab of `workspace`: true when it is another tab than before.
+pub fn LastTabs.set(t: LastTabs, session: str, workspace: str) -> bool {
+    t.kept.with({ mut kept =>
+        let before = ""
+        let rest: Vec<(str, str)> = []
+        for one in kept { if one.0 == session { before = one.1.clone() } else { rest.push(one.clone()) } }
+        rest.push((session.clone(), workspace.clone()))
+        if rest.len() > LAST_TABS { let _ = try rest.remove(0) }
+        kept = rest
+        before != workspace
+    })
+}
+
+test "a conversation follows the tab it was last written to from, and the oldest is forgotten" {
+    let tabs = LastTabs.new()
+    defer tabs.close()
+    assert tabs.set("ses_a", "one") && !tabs.set("ses_a", "one") && tabs.set("ses_a", "two")
+    assert tabs.get("ses_a") == .Some("two") && tabs.get("ses_b") is .None
+    for i in 0..LAST_TABS - 1 { let _ = tabs.set("ses_$i", "x") }
+    assert tabs.get("ses_a") is .Some(_)
+    let _ = tabs.set("ses_last", "x")
+    assert tabs.get("ses_a") is .None && tabs.get("ses_0") is .Some(_)
+}

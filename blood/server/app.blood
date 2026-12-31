@@ -4,8 +4,9 @@ namespace cn.server
 /// What handlers and background tasks may use. The environment is read once, in `main`: it cannot be used from a task.
 pub layer Machine = {
     std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Net.Live, std.sys.Poll.Live, std.sys.SystemStdio,
-    std.sys.Random.Live, std.sys.Dns.Live, std.sys.TlsRoots.Live, std.tasks.PoolTasks, http.DnsLookup, tls.Unaudited,
-    http.Client.Live, cn.server.fs_util.Native, cn.server.memory.Native
+    std.sys.Random.Live, std.sys.Dns.Live, std.tasks.PoolTasks, http.DnsLookup, cn.tls.Native, cn.tls.Mozilla, cn.tls.Open,
+    http.Client.Live, cn.server.fs_util.Native, cn.server.host.Native, cn.server.host.StartNative, cn.server.memory.Native, std.sys.ProcSys,
+    cn.host.desktop.DesktopSys
 }
 
 pub const VERSION: str = "0.0.0-blood"
@@ -24,6 +25,13 @@ pub struct Launch {
     pub start_id: str = ""
     /// The environment, for the programs this server starts.
     pub env: Vec<(str, str)> = []
+    pub start: cn.server.host.Start = cn.server.host.Start {}
+    /// The desktop's background server: it outlives the window.
+    pub background: bool = false
+    /// The system's readable name; empty when unknown.
+    pub system: str = ""
+    /// The desktop app started this server and starts it again itself.
+    pub native_parent: bool = false
     /// Where releases are looked up (empty: never), and what the lookup needs from the environment.
     pub releases_api: str = ""
     pub repository: str = ""
@@ -31,14 +39,29 @@ pub struct Launch {
     pub scratch: str = ""
     /// This installation's lasting identity, from `config.yaml`.
     pub server_id: str = ""
+    pub log: cn.server.host.LogTo = cn.server.host.LogTo {}
     pub auth: cn.server.auth.Settings = cn.server.auth.Settings {}
     /// The built interface.
     pub web: cn.server.web.Source = cn.server.web.Source {}
+    /// `CODENOMAD_LOCKED_HOST` chose the address.
+    pub host_locked: bool = false
+    /// The HTTPS listener, when there is one.
+    pub remote: cn.server.host.Remote = cn.server.host.Remote {}
     pub devices: cn.server.devices.Settings = cn.server.devices.Settings {}
 }
 
 /// A connection or listener to reach when a session ends or the server stops.
-linear struct Peer { id: u64, who: str, bell: std.sys.Waker, state: std.sync.Shared<std.sync.Atomic<u8>> }
+linear struct Peer {
+    id: u64
+    who: str
+    /// The remote address of an HTTPS connection.
+    from: str
+    line: Line
+    state: std.sync.Shared<std.sync.Atomic<u8>>
+}
+
+/// A listener, or a connection.
+linear enum Line { Door { bell: std.sys.Waker }, Wire { handle: cn.ws.Handle } }
 
 /// Ends every open exchange of `who`: a session, `device:<id>`, or "" for all.
 pub fn App.dismiss(app: App, who: str) { app.mark(who, GONE) }
@@ -46,12 +69,31 @@ pub fn App.dismiss(app: App, who: str) { app.mark(who, GONE) }
 fn App.mark(app: App, who: str, state: u8) {
     app.peers.with({ mut peers => for p in peers { if who.is_empty() || p.who == who {
         p.state.with({ s => s.store(state, .Release) })
-        p.bell.wake()
+        match p.line { .Door { bell } => bell.wake(), .Wire { handle } => if state == GONE { handle.cut() } else { handle.wake() } }
     } } })
 }
 
-/// Asks the server to stop: background tasks and open streams end, requests under way finish within 5 seconds.
+const RESTART: u8 = 1
+const SHUTDOWN: u8 = 2
+
+/// Asks the server to stop: background tasks and open streams end, requests under way finish within 5 seconds. A stop wins
+/// over a restart.
 pub fn App.stop(app: App) {
+    app.intent.store(SHUTDOWN, .SeqCst)
+    app.end()
+}
+
+/// Asks the server to stop, then start again; false when it is already stopping for good.
+pub fn App.restart(app: App) -> bool {
+    let _ = app.intent.compare_exchange(0, RESTART, .SeqCst, .SeqCst)
+    if !app.restarts() { return false }
+    app.end()
+    true
+}
+
+pub fn App.restarts(app: App) -> bool { app.intent.load(.SeqCst) == RESTART }
+
+fn App.end(app: App) {
     app.stopping.notify_all()
     app.devices.wake()
     app.mark("", STOPPING)
@@ -62,39 +104,53 @@ pub fn App.stops(app: App) -> bool { app.stopping.is_set() }
 /// A background task's pause; false when the server stops, and the task returns.
 pub fn App.pause(app: App, ns: u64) -> bool { !app.stopping.wait_cancel(.Some(ns)) }
 
-fn App.enter(app: App, id: u64, bell: std.sys.Waker, state: std.sync.Shared<std.sync.Atomic<u8>>) {
-    let peer = Peer { id, who: "", bell: bell.share(), state: state.share() }
+fn App.enter(app: App, id: u64, from: str, move line: Line, state: std.sync.Shared<std.sync.Atomic<u8>>) {
+    let peer = Peer { id, who: "", from: from.clone(), line, state: state.share() }
     app.peers.with({ mut peers => peers.push_linear(move peer) })
-    if app.stops() {
-        state.with({ s => s.store(STOPPING, .Release) })
-        bell.wake()
-    }
+    if app.stops() { app.mark("", STOPPING) }
 }
+
+/// Anyone may connect over HTTPS, so that idle connections of nobody never shut out a new one: past these budgets, the
+/// oldest is cut. Connections of paired devices are outside them.
+const ANONYMOUS_PER_ADDRESS: u64 = 64
+const ANONYMOUS: u64 = 96
+
+/// Makes room for one more HTTPS connection from `from`.
+fn App.make_room(app: App, from: str) {
+    app.peers.with({ mut peers =>
+        let near: u64 = 0
+        let all: u64 = 0
+        for p in peers { if p.anonymous() { all += 1; if p.from == from { near += 1 } } }
+        // The list keeps the order of arrival.
+        for p in peers {
+            if near < ANONYMOUS_PER_ADDRESS && all < ANONYMOUS { return }
+            if !p.anonymous() || all < ANONYMOUS && p.from != from { continue }
+            p.state.with({ s => s.store(GONE, .Release) })
+            if p.line is .Wire { handle } { handle.cut() }
+            all -= 1
+            if p.from == from { near -= 1 }
+        }
+    })
+}
+
+fn Peer.anonymous(p: Peer) -> bool { !p.from.is_empty() && p.who.is_empty() && p.state.with({ s => s.load(.Acquire) }) != GONE }
 
 /// Ties a connection to the session the gate admitted, so that `dismiss` finds it.
 fn App.claim(app: App, id: u64, who: str) {
     app.peers.with({ mut peers => for p in mut peers { if p.id == id { p.who = who.clone() } } })
 }
 
-/// Forgets who holds the connection, and takes back a dismissal meant for them.
-fn App.unclaim(app: App, id: u64) {
-    app.peers.with({ mut peers => for p in mut peers { if p.id == id {
-        p.who = ""
-        p.state.with({ s => s.store(if app.stops() { STOPPING } else { OPEN }, .Release) })
-    } } })
-}
-
 fn App.leave(app: App, id: u64) {
     let found = app.peers.with({ mut peers =>
         let at = peers.len_linear()
         for i in 0..peers.len_linear() { if peers.view_linear()[i].id == id { at = i } }
-        try peers.swap_remove(at)
+        try peers.remove(at)
     })
     match move found { .Ok(p) => drop_peer(move p), .Err(_) => () }
 }
 
 fn drop_peer(move p: Peer) {
-    let Peer { bell, state, .. } = move p
-    bell.release()
+    let Peer { line, state, .. } = move p
+    match move line { .Door { bell } => bell.release(), .Wire { handle } => handle.release() }
     state.release_atomic()
 }

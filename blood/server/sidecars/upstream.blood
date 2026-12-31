@@ -23,7 +23,7 @@ pub struct Head { status: u16, headers: http.ClientHeaders }
 @derive(Copy, Eq)
 pub enum Piece { More, End, Cut }
 
-pub fn Upstream.connect(addr: std.sys.SocketAddr) -> Upstream needs { std.sys.Net, std.sys.Poll } fails { std.sys.IoError } {
+pub fn Upstream.connect(addr: std.sys.SocketAddr) -> Upstream needs { cn.ws.Io } fails { std.sys.IoError } {
     let fd: std.os.Fd = std.sys.Net.connect(addr, .Some(std.os.Timespec { sec: 10, nsec: 0 }))?
     errdefer std.sys.Net.close_quiet(move fd)
     let poller = std.sys.Poll.open()?
@@ -31,7 +31,7 @@ pub fn Upstream.connect(addr: std.sys.SocketAddr) -> Upstream needs { std.sys.Ne
     Upstream { fd, poller, events: [], rx: std.bytes.Bytes.new(), left: 0, coded: .None, until_close: false }
 }
 
-pub fn Upstream.close(move up: Upstream) needs { std.sys.Net, std.sys.Poll } {
+pub fn Upstream.close(move up: Upstream) needs { cn.ws.Io } {
     let Upstream { fd, poller, .. } = move up
     std.sys.Poll.close(mut poller) ?? ()
     std.sys.Net.close_quiet(move fd)
@@ -63,7 +63,7 @@ pub fn Upstream.request(mut up: Upstream, method: str, target: str, headers: htt
 @derive(Copy, Eq)
 priv enum Fill { Data, Eof, Stopped }
 
-priv fn Upstream.fill(mut up: Upstream, mut ex: cn.server.Ex, deadline: Option<u64>) -> Fill needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+priv fn Upstream.fill(mut up: Upstream, mut ex: cn.server.Ex, deadline: Option<u64>) -> Fill needs { cn.ws.Io } {
     while true {
         if deadline is .Some(until) && std.sys.Clock.now() >= until { return .Stopped }
         let ready = std.sys.Poll.wait(mut up.poller, mut up.events, .Some(SLICE_NS)) ?? return .Stopped
@@ -122,7 +122,7 @@ priv fn parse_reply(raw: [u8]) -> Option<Head> {
 }
 
 /// Reads the answer's head within 15 seconds and sets how its body ends.
-pub fn Upstream.head(mut up: Upstream, mut ex: cn.server.Ex, method: str) -> Option<Head> needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+pub fn Upstream.head(mut up: Upstream, mut ex: cn.server.Ex, method: str) -> Option<Head> needs { cn.ws.Io } {
     let deadline = std.sys.Clock.now() + HEADER_WAIT_NS
     while true {
         let found = head_end(up.rx.view_of())
@@ -149,7 +149,7 @@ pub fn Upstream.head(mut up: Upstream, mut ex: cn.server.Ex, method: str) -> Opt
 }
 
 /// Appends the next piece of the answer's body to `into`.
-pub fn Upstream.next(mut up: Upstream, mut ex: cn.server.Ex, mut into: std.bytes.Bytes) -> Piece needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+pub fn Upstream.next(mut up: Upstream, mut ex: cn.server.Ex, mut into: std.bytes.Bytes) -> Piece needs { cn.ws.Io } {
     let before = into.len()
     while true {
         if up.coded.is_some() {

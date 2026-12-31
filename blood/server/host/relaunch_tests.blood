@@ -1,0 +1,91 @@
+namespace cn.server.host
+
+fn listening(http: u16, https: u16, fallback: bool) -> Asked fails { Usage } {
+    let vars: Map<str, str> = Map.new()
+    let got = match parse(["serve"], vars, "/home/me", "/home/me")? { .Serve { asked } => asked.clone(), _ => fail usage("not serve") }
+    got.http = Bind { ip: "127.0.0.1", port: http, fallback }
+    let tls = got.https.clone() ?? fail usage("no https")
+    tls.bind = Bind { ip: "127.0.0.1", port: https, fallback }
+    got.https = .Some(tls)
+    got
+}
+
+fn chosen(a: Asked) -> (u16, bool, u16, bool) {
+    match a.https { .Some(t) => (a.http.port, a.http.fallback, t.bind.port, t.bind.fallback), .None => (a.http.port, a.http.fallback, 0, false) }
+}
+
+fn after(http: u16, https: u16, fallback: bool, h: (u16, u16), s: (u16, u16)) -> (u16, bool, u16, bool) needs { std.sys.Net } fails { Usage } {
+    let a = listening(http, https, fallback)?
+    a.adopt_ports(Ports { http: .Some(Port { requested: h.0, bound: h.1 }), https: .Some(Port { requested: s.0, bound: s.1 }) })
+    chosen(a)
+}
+
+test "a restart takes its ports again, unless the ones asked for changed" {
+    provide { cn.server.Machine } {
+        assert after(0, 0, false, (0, 51234), (0, 51235))? == (51234, true, 51235, true)
+        let taken = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions { reuse_addr: false })?
+        let busy = std.sys.Net.local_port(taken) ?? 0
+        let kept = try after(9899, busy, true, (9899, 41001), (busy, 41002))
+        // Freed since: the port asked for is taken again.
+        std.sys.Net.close_quiet(move taken)
+        assert kept is .Ok(got) && got == (41001, true, 41002, true)
+        assert after(9899, busy, true, (9899, 41001), (busy, 41002))? == (41001, true, busy, true)
+        assert after(19899, 19898, false, (19899, 19899), (19898, 19898))? == (19899, false, 19898, false)
+        // Another HTTPS port was saved: it wins, over the port HTTP had taken too.
+        assert after(9899, 10444, true, (9899, 9899), (10443, 10443))? == (9899, true, 10444, true)
+        assert after(9899, 9898, true, (9899, 9899), (10443, 55000))? == (9899, true, 9898, true)
+        assert after(9899, 41001, true, (9899, 41001), (10443, 10443))? == (0, true, 41001, true)
+    }
+}
+
+test "the ports are read once, and not when they are old" {
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        let dir = std.test.TempDir.new()?
+        defer dir.close_quiet()
+        save_ports(dir.path(), Ports { http: .Some(Port { requested: 0, bound: 41001 }) })?
+        let got = take_ports(dir.path())
+        assert got.http == .Some(Port { requested: 0, bound: 41001 }) && got.https is .None
+        assert take_ports(dir.path()).http is .None
+        std.sys.Fs.write_atomic(std.path.join(dir.path(), PORTS_FILE), "{\"http\":{\"requested\":0,\"bound\":0},\"https\":7}")?
+        assert take_ports(dir.path()).http is .None
+    }
+}
+
+test "a restart keeps the arguments, the folder and the environment, without its own variables" {
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        let dir = std.test.TempDir.new()?
+        defer dir.close_quiet()
+        let vars: Map<str, str> = Map.new()
+        vars.insert("CUSTOM", "café 東京")
+        vars.insert("cnrs_relaunch_wait_pid", "99:88")
+        vars.insert("CNRS_SUPERVISED_LAUNCHER", "1")
+        let s = begin(["serve", "--config", "a b/é.yaml"], vars, std.path.join(dir.path(), "gone"), dir.path())
+        assert s.supervised && s.stuck == 0 && !s.exe.is_empty()
+        s.exe = std.path.join(std.path.join(dir.path(), "bin"), "server")
+        let c = s.command("42:77")
+        assert c.args == ["serve", "--config", "a b/é.yaml"] && c.cwd == dir.path()
+        let env = c.env ?? []
+        assert env.contains("CUSTOM=café 東京") && env.contains("CNRS_RELAUNCH_WAIT_PID=42:77")
+        for one in env { assert !one.contains("99:88") && !one.upper().starts_with("CNRS_SUPERVISED") }
+        assert predecessor("99:88") is .Some(_) && predecessor("0:88") is .None && predecessor("99") is .None && predecessor("a:b") is .None
+        assert merged_path(["C:\\Windows;C:\\Git\\", "c:\\git;;D:\\x", "C:\\Windows\\"]) == "C:\\Windows;C:\\Git\\;D:\\x"
+    }
+}
+
+test "a stop wins over a restart" {
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        let dir = std.test.TempDir.new()?
+        defer dir.close_quiet()
+        let exe = std.path.join(dir.path(), "server")
+        let app = cn.server.App.new(.{ data: dir.path().clone(), auth: .{ skip: true }, start: .{ exe: exe.clone() } })
+        defer app.close()
+        assert cn.server.call(app, "POST", "/api/server/restart", [], "").status == 409
+        std.sys.Fs.write_atomic(exe, "bin")?
+        for _ in 0..2 { assert cn.server.call(app, "POST", "/api/server/restart", [], "").body.contains("\"restarting\":true") }
+        assert app.stops() && app.restarts()
+        app.stop()
+        assert !app.restarts()
+        let late = cn.server.call(app, "POST", "/api/server/restart", [], "")
+        assert late.status == 409 && late.body.contains("shutdown_in_progress")
+    }
+}

@@ -1,0 +1,78 @@
+/// The desktop's background server: one per data folder, which its windows find through `runtime.json`.
+namespace cn.server.host
+
+const LOCK_FILE: str = "server.lock"
+const RUNTIME_FILE: str = "runtime.json"
+/// Written by the desktop when this server did not stop: the `startId` it means.
+const STOP_FILE: str = "stop-request"
+
+/// Holds `server.lock` for as long as this server runs; the system releases it if the process dies.
+pub fn lock_profile(data: str) -> std.sys.Fs.Lock needs { cn.server.Machine } fails { Usage } {
+    cn.server.fs_util.private_directory(data) catch { e => fail usage("$e") }
+    let file = std.path.join(data, LOCK_FILE)
+    if is_link(file) { fail usage("Private server file must be a physical regular file") }
+    // A window probing whether a server runs holds the lock for an instant.
+    for _ in 0..8 {
+        let got = std.sys.Fs.try_lock_path(file) ?? Option.None
+        if move got is .Some(lock) { return lock }
+        std.sys.Clock.sleep(std.time.millis(25))
+    }
+    fail usage("CodeNomad server is already running for this profile")
+}
+
+/// Writes `runtime.json`, with the secret that opens a window without signing in: only this account can read it.
+pub fn announce(app: cn.server.App) needs { cn.server.Machine } fails { Usage } {
+    let at = app.launch
+    let file = std.path.join(at.data, RUNTIME_FILE)
+    if is_link(file) { fail usage("Private server file must be a physical regular file") }
+    let secret = if app.auth.settings.skip { "" } else { cn.server.auth.install_attach_token(app, file) }
+    let w = std.json.Writer.new()
+    w.object({ mut w =>
+        w.field_u64("version", 1)
+        w.field_u64("pid", std.sys.Process.pid().to_u64())
+        w.field_str("startId", at.start_id)
+        w.field_str("url", "http://127.0.0.1:${at.port}")
+        if at.server_id.is_empty() { w.field_null("serverId") } else { w.field_str("serverId", at.server_id) }
+        w.field_str("serverVersion", cn.server.VERSION)
+        w.field_str("cookieName", app.auth.settings.cookie)
+        if secret.is_empty() { w.field_null("attachToken") } else { w.field_str("attachToken", secret) }
+    })
+    cn.server.fs_util.write_private(file, "${w.finish()}\n") catch { e => fail usage("$e") }
+}
+
+/// Removes `runtime.json`, which a scanner may hold for a moment.
+pub fn withdraw(app: cn.server.App) needs { cn.server.Machine } {
+    cn.server.auth.clear_attach_token(app)
+    let file = std.path.join(app.launch.data, RUNTIME_FILE)
+    for _ in 0..4 {
+        let gone = try std.sys.Fs.remove(file)
+        match gone { .Ok(_) => return, .Err(e) => if e.kind is .NotFound { return } }
+        std.sys.Clock.sleep(std.time.millis(250))
+    }
+}
+
+/// Stops when the desktop asks for this very start.
+pub fn obey_stop_request(app: cn.server.App) needs { cn.server.Machine } {
+    let file = std.path.join(app.launch.data, STOP_FILE)
+    while app.pause(500_000_000) {
+        let asked: Option<str> = try std.sys.Fs.read_text(file)
+        if asked != .Some(app.launch.start_id.clone()) { continue }
+        std.sys.Fs.remove(file) ?? ()
+        app.stop()
+    }
+}
+
+/// Stops on Ctrl+C, SIGTERM, and the end of the console or of the Windows session; a second signal ends the process.
+pub fn obey_signals(app: cn.server.App) needs { cn.server.Machine, std.sys.Signals } {
+    let wanted: Vec<std.sys.Signal> = if std.os.windows() { [.Int, .Term, .Hup] } else { [.Int, .Term] }
+    let watcher = std.sys.Signals.open(wanted) ?? { std.sys.Signals.open([std.sys.Signal.Int]) ?? return }
+    let seen = false
+    while true {
+        let got = std.sys.Signals.wait(watcher, .None) ?? break
+        if got is .None { continue }
+        if seen { std.sys.Process.exit(1) }
+        seen = true
+        app.stop()
+    }
+    watcher.close() ?? ()
+}

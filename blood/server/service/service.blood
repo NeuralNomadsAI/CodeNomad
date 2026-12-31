@@ -1,10 +1,30 @@
-/// `POST /api/host/shutdown`, from any signed-in client.
+/// `POST /api/host/shutdown` and `POST /api/server/restart`, from any signed-in client.
 namespace cn.server.service
 
 pub fn route(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
-    if !ex.on(.Post, "/api/host/shutdown") { return false }
-    ex.set("cache-control", "no-store")
-    ex.json(200, "{\"ok\":true,\"stopping\":true}")
-    app.stop()
-    true
+    if ex.on(.Post, "/api/host/shutdown") {
+        ex.set("cache-control", "no-store")
+        ex.json(200, "{\"ok\":true,\"stopping\":true}")
+        app.log.write(.Info, "app", "Shutdown requested via API")
+        app.stop()
+        return true
+    }
+    if ex.on(.Post, "/api/server/restart") {
+        ex.set("cache-control", "no-store")
+        let code = cn.server.host.restart_refusal(app)
+        if code.is_empty() && !app.restart() { code = "shutdown_in_progress" }
+        if code.is_empty() {
+            ex.json(200, "{\"ok\":true,\"restarting\":true}")
+            app.log.write(.Info, "app", "Server restart requested via API")
+            return true
+        }
+        let text = match code {
+            "desktop_managed" => "Server restart is unavailable when managed by a native parent process",
+            "exe_unavailable" => "Server executable path is unavailable",
+            _ => "Server shutdown is already in progress",
+        }
+        ex.json(409, "{\"error\":\"$text\",\"code\":\"$code\"}")
+        return true
+    }
+    false
 }

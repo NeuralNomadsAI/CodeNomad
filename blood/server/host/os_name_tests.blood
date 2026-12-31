@@ -1,0 +1,14 @@
+namespace cn.server.host
+
+test "a system's readable name" {
+    std.test.assert_eq_str("11", windows_name("Windows 10 Pro", true, "10.0.26300"), "Windows 11 Pro (10.0.26300)")
+    std.test.assert_eq_str("10", windows_name("Windows 10 Enterprise", true, "10.0.19045"), "Windows 10 Enterprise (10.0.19045)")
+    std.test.assert_eq_str("server", windows_name("Windows Server 2025 Datacenter", false, "10.0.26100"), "Windows Server 2025 Datacenter (10.0.26100)")
+    std.test.assert_eq_str("no product", windows_name("", true, "10.0.26100"), "Windows 11 (10.0.26100)")
+    std.test.assert_eq_str("linux", linux_name("NAME=x\nPRETTY_NAME=\"Ubuntu 24.04 LTS\"\n", "6.8"), "Ubuntu 24.04 LTS")
+    std.test.assert_eq_str("bare linux", linux_name("", "6.8"), "Linux 6.8")
+    std.test.assert_eq_str("mac 15", mac_name("24.6.0"), "macOS 15.6")
+    std.test.assert_eq_str("mac 26", mac_name("25.0.0"), "macOS 26")
+    std.test.assert_eq_str("mac 13", mac_name("22.6.0"), "macOS 13")
+    provide { cn.server.Machine } { assert !os_name().is_empty() }
+}

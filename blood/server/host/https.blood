@@ -1,0 +1,136 @@
+/// The HTTPS listener as opened at start: its socket, its certificates and the origins it answers for.
+namespace cn.server.host
+
+pub shareable extern service Native {
+    fn interfaces(mut out: [u8]) -> i64 = "cn_interfaces"
+    fn peer(fd: i32, mut out: [u8]) -> i32 = "cn_peer"
+}
+
+const ENTRY: u64 = 18
+
+/// The addresses of this computer's active interfaces.
+pub fn interfaces() -> Vec<Interface> needs { Native } {
+    let raw = Vec.filled<u8>(ENTRY * 256, 0)
+    let n = Native.interfaces(mut raw).to_u64()
+    let out: Vec<Interface> = []
+    for i in 0..n {
+        let at = i * ENTRY
+        let ip: std.sys.IpAddr = if raw[at] == 1 {
+            let six: [u8; 16] = [0; 16]
+            for k in 0..16u64 { six[k] = raw[at + 2 + k] }
+            .V6(std.sys.Ipv6Addr.from_octets(six))
+        } else { .V4(std.sys.Ipv4Addr.from_octets([raw[at + 2], raw[at + 3], raw[at + 4], raw[at + 5]])) }
+        out.push(Interface { ip, internal: raw[at + 1] == 1 || loopback(ip) })
+    }
+    out
+}
+
+/// Names the machine at the other end of a connection; "?" when it cannot be told.
+pub fn peer_address(fd: std.os.Fd) -> str needs { Native } {
+    let raw = Vec.filled<u8>(16, 0)
+    if Native.peer(fd.borrow().raw_fd(), mut raw) == 0 { return "?" }
+    std.enc.hex_str(raw)
+}
+
+/// What `/api/meta` says of the listener.
+pub struct Remote {
+    pub url: str = ""
+    pub port: u16 = 0
+    pub ip: str = ""
+    pub fingerprint: str = ""
+    pub addresses: Vec<Address> = []
+}
+
+pub linear struct Https {
+    pub fd: std.os.Fd
+    pub keys: tls.Server
+    pub channel: cn.server.Channel
+    pub about: Remote
+    pub devices: cn.server.devices.Settings
+    /// To log: a private key that could not be read and was replaced.
+    pub warnings: Vec<str>
+}
+
+pub fn Https.close(move h: Https) needs { cn.server.Machine } {
+    let Https { fd, keys, .. } = move h
+    std.sys.Net.close_quiet(move fd)
+    tls.Tls.close_server(move keys)
+}
+
+/// Loopback, a private network or every interface.
+fn admissible(ip: std.sys.IpAddr) -> bool {
+    if loopback(ip) || unspecified(ip) { return true }
+    match ip { .V4(_) => rank(ip) == 0, .V6(six) => six.hi >> 57 == 0x7e }
+}
+
+/// `CODENOMAD_ALLOWED_ORIGINS`: origins separated by commas, spelled as a browser sends them.
+pub fn allowed_origins(text: str) -> Vec<str> fails { Usage } {
+    let out: Vec<str> = []
+    for part in text.split(",") {
+        let one = part.trim()
+        if one.is_empty() { continue }
+        let sound = !one.contains("*") && (one.starts_with("https://") || one.starts_with("http://")) && cn.server.auth.origin_of(one) == one
+        if !sound { fail usage("CODENOMAD_ALLOWED_ORIGINS must contain comma-separated HTTP(S) origins") }
+        out.push(one)
+    }
+    out
+}
+
+fn given(path: str) -> Option<str> { if path.is_empty() { .None } else { .Some(path.clone()) } }
+
+fn socket(ip: std.sys.IpAddr, port: u16) -> std.os.Fd needs { std.sys.Net } fails { std.sys.IoError } {
+    // On Windows `reuse_addr` would let two servers share the port. `::` also takes IPv4.
+    let options = std.sys.ListenOptions { reuse_addr: !std.os.windows(), v6_only: if is_v6(ip) { .Some(!unspecified(ip)) } else { .None } }
+    let fd = std.sys.Net.listen(std.sys.SocketAddr.from_ip(ip, port), options)?
+    errdefer std.sys.Net.close_quiet(move fd)
+    std.sys.Net.set_nonblocking(fd, true)?
+    fd
+}
+
+/// `aliases` are the allowed origins, which a reverse proxy may serve.
+pub fn open(at: Tls, aliases: [str]) -> Https needs { cn.server.Machine } fails { Usage } {
+    let ip = std.sys.IpAddr.parse(at.bind.ip) catch { _ => fail usage("Invalid HTTPS address ${at.bind.ip}") }
+    if !admissible(ip) { fail usage("An explicit loopback or private TLS interface is required") }
+    let generated = at.key.is_empty()
+    if generated { cn.server.fs_util.private_directory(at.dir) catch { e => fail usage("$e") } }
+    let made = cn.tls.material(cn.tls.Settings {
+        dir: at.dir.clone(), ip: at.bind.ip.clone(), name: at.name.clone(), sans: at.sans.clone(), key: given(at.key), cert: given(at.cert), ca: given(at.ca),
+    }) catch { e => fail usage("$e") }
+    let leaf = cn.tls.Leaf.read(made.chain) ?? fail usage("Certificate missing")
+    let pin = match made.paired { .Some(chain) => (cn.tls.Leaf.read(chain) ?? fail usage("Certificate missing")).sha256.clone(), .None => "" }
+
+    let first = try socket(ip, at.bind.port)
+    let fd = match move first {
+        .Ok(fd) => fd,
+        .Err(e) => {
+            if !at.bind.fallback { fail usage("$e") }
+            socket(ip, 0) catch { e => fail usage("$e") }
+        },
+    }
+    errdefer std.sys.Net.close_quiet(move fd)
+    let port = std.sys.Net.local_port(fd) ?? 0
+    let found = origins(ip, port, is_v6(ip), interfaces())
+    if !unspecified(ip) {
+        // The listener's name comes first, then its address.
+        found.primary = origin_at(at.name, port)
+        let all: Vec<str> = [found.primary.clone()]
+        for o in found.listener { if o != found.primary { all.push(o.clone()) } }
+        found.listener = all
+        found.direct = [found.primary.clone()]
+    }
+    let pinned = if pin.is_empty() { [] } else { found.direct.clone() }
+    let proxied: Vec<str> = []
+    for alias in aliases {
+        if !alias.starts_with("https://") { continue }
+        if !found.listener.contains(alias) { found.listener.push(alias.clone()); proxied.push(alias.clone()) }
+        if cn.server.devices.direct_origin(alias) && !found.direct.contains(alias) { found.direct.push(alias.clone()) }
+    }
+    let keys = cn.tls.Endpoint.serve(made) catch { e => fail usage("$e") }
+    Https {
+        fd, keys,
+        channel: cn.server.Channel { origin: found.primary.clone(), origins: found.listener.clone(), ingress: false, proxied },
+        about: Remote { url: found.primary.clone(), port, ip: at.bind.ip.clone(), fingerprint: leaf.sha256.clone(), addresses: found.addresses.clone() },
+        devices: cn.server.devices.Settings { origins: found.direct.clone(), pin, pinned },
+        warnings: made.warnings.clone(),
+    }
+}

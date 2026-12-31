@@ -1,0 +1,22 @@
+/// `tools.codenomad.help`: CodeNomad's notes, read on demand. The instruction entries written into a conversation
+/// only point here.
+namespace cn.server.help
+
+const INVALID: str = "Unknown help topic. Use topic: browser or worktrees."
+
+const DEFINITION: str = "{\"name\":\"help\",\"description\":\"CodeNomad's notes on the web preview (`browser`) and on worktrees and moving a conversation (`worktrees`).\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"topic\":{\"type\":\"string\",\"enum\":[\"browser\",\"worktrees\"]}},\"required\":[\"topic\"],\"additionalProperties\":false}}"
+
+const WORKTREES: str = "CodeNomad treats the opened repository and its Git worktrees as one project. A session's location is its execution directory; creating a branch or worktree never moves it.\n\nAsking to continue this conversation's task in a worktree authorizes moving it unless told to keep the current location. For one-off commands/tests elsewhere, use absolute paths and workdir, not session_move. Follow instructions in the files you edit.\n\nNever move a session just to fix UI classification, and never relocate a child independently (moving cascades to same-location children; CodeNomad's UI moves split families). Use the destination's exact directory spelling; do not infer attachment from the last tool directory. An explicit attachment change becomes the new choice to preserve.\n\nDefault worktree parent: local main checkout's .codenomad/worktrees (not nested under a linked checkout). Branch from current HEAD unless told otherwise; uncommitted changes stay in the original worktree. Never force or reset to bypass Git's branch-in-use refusal.\n\nPrefer native worktree tools (from a detached checkout, switch to or create the named branch without resetting). With raw Git, create an ordinary registered linked worktree, exclude .codenomad/worktrees via Git's resolved info/exclude, and report exact directory and branch. CodeNomad discovers registered worktrees either way."
+
+pub enum Unknown { Topic { message: str } }
+
+pub fn tool_definition() -> std.json.Value { std.json.Value.parse(DEFINITION) ?? .Null }
+
+/// The full text of the asked topic.
+pub fn tool_call(input: std.json.Value) -> str fails { Unknown } {
+    match cn.server.settings.text_of(input, "topic") ?? "" {
+        "browser" => cn.server.session_instructions.GUIDE_FULL.clone(),
+        "worktrees" => WORKTREES.clone(),
+        _ => fail .Topic { message: INVALID.clone() },
+    }
+}

@@ -1,7 +1,7 @@
 /// `serve`: start-up and the end of the process.
 namespace cn.server
 
-pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Fs } {
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Signals } {
     let args: Vec<str> = []
     let i: u64 = 1
     while std.sys.Env.arg(i) is .Some(a) { args.push(a); i += 1 }
@@ -20,45 +20,128 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Fs } {
         env: cn.server.git_exec.environment_snapshot(),
         home: home.clone(),
     }
+    let temp = cn.updater.temp_root()
+    let cwd = std.sys.Fs.resolve(".") ?? ""
     match command {
-        .Serve { asked } => provide { Machine } { start(asked, hostname, releases) },
+        .Serve { asked } => provide { Machine } { start(asked, hostname, vars.get_cloned("CODENOMAD_ALLOWED_ORIGINS") ?? "", releases, host.begin(args, vars, cwd, temp)) },
+        .Pair { config, what } => {
+            let shown = std.sys.Stdio.is_tty(1)
+            let done: Result<str, pair.Said> = provide { Machine } { try pair.command(config, host.config_file("", home, cwd), what, shown) }
+            match done { .Ok(text) => { say(text); 0 }, .Err(e) => { std.sys.Stdio.eprintln("error: ${e.text}"); 1 } }
+        },
         .Print { text } => { say(text); 0 },
         _ => { std.sys.Stdio.eprintln("error: this command is not ported yet"); 1 },
     }
 }
 
-fn start(asked: host.Asked, hostname: str, releases: Launch) -> u8 needs { Machine } {
-    let listener = open_local(asked.http) catch { e => { std.sys.Stdio.eprintln("error: $e"); return 1 } }
+fn start(asked: host.Asked, hostname: str, origins: str, releases: Launch, begun: host.Start) -> u8 needs { Machine, std.sys.Signals } {
+    try { serve_until_stopped(asked, hostname, origins, releases, begun)? } catch {
+        host.Usage { text } => { std.sys.Stdio.eprintln("error: $text"); 1 }
+    }
+}
+
+fn serve_until_stopped(asked: host.Asked, hostname: str, origins: str, releases: Launch, begun: host.Start) -> u8 needs { Machine, std.sys.Signals } fails { host.Usage } {
+    let aliases = host.allowed_origins(origins)?
+    fs_util.private_directory(asked.data) catch { e => fail host.usage("$e") }
+    let lock: Option<std.sys.Fs.Lock> = if asked.desktop_daemon { .Some(host.lock_profile(asked.data)?) } else { .None }
+    defer if move lock is .Some(l) { l.release() }
+    let config = settings.Settings.open(settings.Location.resolve(asked.config, "", "")) catch { _ => fail host.usage("The settings could not be opened") }
+    let saved = asked.saved_listener(config)
+    let wanted = saved.clone()
+    // Read under the lock, so that a background server takes only what its predecessor left.
+    saved.adopt_ports(host.take_ports(asked.data))
+    // A chosen HTTPS port is taken before any free one is given out.
+    let remote: Option<host.Https> = match saved.https { .Some(tls) => .Some(host.open(tls, aliases)?), .None => .None }
+    let listener = open_local(saved.http) catch { e => { if move remote is .Some(h) { h.close() }; fail host.usage("$e") } }
     let port = std.sys.Net.local_port(listener) ?? 0
-    let app = App.new(Launch {
+    let named = try config.server_id()
+    let identity = match named {
+        .Ok(id) => id.clone(),
+        .Err(e) => { std.sys.Stdio.eprintln("Stable server identity unavailable; backend compatibility falls back: ${e.message()}"); "" },
+    }
+    let launch = Launch {
         port, data: asked.data.clone(), hostname: hostname.clone(), root: std.sys.Fs.resolve(asked.root) ?? asked.root.clone(),
-        start_id: (std.Uuid.v4() ?? std.Uuid.nil()).text(), auth: asked.auth.clone(),
+        start_id: (std.Uuid.v4() ?? std.Uuid.nil()).text(), server_id: identity.clone(), host_locked: asked.host_locked,
+        auth: asked.auth.clone(), log: host.log_to(asked.log_to, asked.log_level, asked.data),
+        web: web.Source.open(asked.ui_dir, std.sys.Process.self_path() ?? ""),
         releases_api: releases.releases_api.clone(), repository: releases.repository.clone(),
         curl: releases.curl.clone(), scratch: releases.scratch.clone(),
         config: asked.config.clone(), home: releases.home.clone(), env: releases.env.clone(),
-        web: web.Source.open(asked.ui_dir, std.sys.Process.self_path() ?? ""),
-    })
-    if !app.auth.reachable() {
-        std.sys.Stdio.eprintln("error: No server password configured. Create ${asked.auth.file} or start with --password / CODENOMAD_SERVER_PASSWORD.")
-        app.close()
-        std.sys.Net.close_quiet(move listener)
-        return 1
+        start: begun.clone(), native_parent: asked.native_parent, background: asked.desktop_daemon, system: host.os_name(),
+        remote: if remote is .Some(h) { h.about.clone() } else { host.Remote {} },
+        devices: if remote is .Some(h) { h.devices.clone() } else { devices.Settings {} },
     }
-    let token = app.auth.bootstrap_token()
-    if !token.is_empty() { say("CODENOMAD_BOOTSTRAP_TOKEN:$token") }
-    say("Local Connection URL : http://127.0.0.1:$port")
-    let parented = asked.native_parent
-    scope {
-        let input = fork { read_commands(app, parented) }
-        run(app, listener)
-        say("CODENOMAD_SHUTDOWN_STATUS:complete")
-        // Its read of stdin cannot be interrupted.
-        std.sys.Process.exit(0)
-        input.join_ok()
-    }
+    launch.devices.disabled = asked.remote_disabled
+    let app = App.new(launch)
+    let code = serve_app(app, wanted, listener, remote)
     app.close()
     std.sys.Net.close_quiet(move listener)
+    if move remote is .Some(h) { h.close() }
+    code
+}
+
+fn serve_app(app: App, asked: host.Asked, listener: std.os.Fd, remote: Option<host.Https>) -> u8 needs { Machine, std.sys.Signals } {
+    let problem = app.devices.problem.clone()
+    if problem.is_empty() && !app.auth.reachable() && !asked.desktop_daemon && !asked.remote_control {
+        problem = "No server password configured. Create ${asked.auth.file} or start with --password / CODENOMAD_SERVER_PASSWORD."
+    }
+    if problem.is_empty() && asked.desktop_daemon { problem = try { host.announce(app)?; "" } catch { host.Usage { text } => text.clone() } }
+    if !problem.is_empty() { std.sys.Stdio.eprintln("error: $problem"); return 1 }
+    if app.launch.start.stuck != 0 { app.log.write(.Warn, "app", "Timed out waiting for previous server pid=${app.launch.start.stuck} to exit") }
+    app.log.write(.Info, "app", "Starting CodeNomad CLI server root=${app.launch.root}")
+    if app.auth.settings.skip {
+        app.log.write(.Warn, "app", "DANGEROUS: internal authentication is disabled (--dangerously-skip-auth / CODENOMAD_SKIP_AUTH).")
+    }
+    if remote is .Some(h) { for text in h.warnings { app.log.write(.Warn, "tls", text) } }
+    storage.remember_legacy_owners(app) catch { _ => app.log.write(.Warn, "storage", "Former project histories could not be attributed") }
+    let token = app.auth.bootstrap_token()
+    if !token.is_empty() { say("CODENOMAD_BOOTSTRAP_TOKEN:$token") }
+    let port = app.launch.port
+    say("Local Connection URL : http://127.0.0.1:$port")
+    say("Remote Connection URL : ${if app.launch.remote.port == 0 { "http://localhost:$port" } else { app.launch.remote.url.clone() }}")
+    // Kept until the end: other servers sharing this configuration leave the direct links to this one.
+    let opened = try pair.open_direct(app)
+    let direct: Option<std.sys.Fs.Lock> = match move opened {
+        .Ok(got) => got,
+        .Err(e) => { std.sys.Stdio.eprintln("Local pair command unavailable: $e"); .None },
+    }
+    if direct is .Some(_) && !app.launch.devices.disabled && std.sys.Stdio.is_tty(1) { say(pair.hint(asked.config, asked.usual)) }
+    scope {
+        // Their reads cannot be interrupted: the process ends without them.
+        let input = fork { read_commands(app, asked.native_parent) }
+        let signals = fork { host.obey_signals(app) }
+        let requests = fork { if asked.desktop_daemon { host.obey_stop_request(app) } }
+        run_with(app, listener, remote)
+        requests.join_ok()
+        if move direct is .Some(lock) { pair.close_direct(app, move lock) }
+        if asked.desktop_daemon { host.withdraw(app) }
+        std.sys.Process.exit(leave(app, asked))
+        input.join_ok()
+        signals.join_ok()
+    }
     0
+}
+
+/// The last words of the server, and its exit code.
+fn leave(app: App, asked: host.Asked) -> u8 needs { Machine } {
+    let complete = !app.cut_short.load(.Acquire)
+    let status = if complete { "complete" } else { "incomplete" }
+    if app.restarts() {
+        let http = host.Port { requested: asked.http.port, bound: app.launch.port }
+        let https: Option<host.Port> = match asked.https { .Some(tls) => .Some(host.Port { requested: tls.bind.port, bound: app.launch.remote.port }), .None => .None }
+        host.save_ports(app.launch.data, host.Ports { http: .Some(http), https }) catch { e => app.log.write(.Error, "app", "Failed to keep the ports across the restart: $e") }
+        if app.launch.start.supervised {
+            app.log.write(.Info, "app", "Restart requested (shutdown $status); exiting with code 75 for service supervisor")
+            say("CODENOMAD_SHUTDOWN_STATUS:$status")
+            return host.START_AGAIN
+        }
+        std.sys.Stdio.eprintln("Failed to relaunch server (${app.launch.start.exe}): ${host.relaunch(app)}")
+        return 1
+    }
+    if complete { app.log.write(.Info, "app", "Shutdown complete") } else { app.log.write(.Error, "app", "Shutdown incomplete") }
+    say("CODENOMAD_SHUTDOWN_STATUS:$status")
+    // The login launcher starts the server again on any other code than 0.
+    if complete || app.launch.start.supervised { 0 } else { 1 }
 }
 
 fn open_local(at: host.Bind) -> std.os.Fd needs { std.sys.Net } fails { std.sys.IoError } {

@@ -1,0 +1,213 @@
+/// A restart: the server starts itself again as it was started, unless the Windows login launcher does so on exit code 75.
+namespace cn.server.host
+
+pub shareable extern service StartNative {
+    fn set_env(name: [u8], value: [u8]) -> i32 = "cn_set_env"
+    fn saved_path(machine: i32, mut out: [u8]) -> i64 = "cn_saved_path"
+    fn os_facts(mut out: [u8]) -> i64 = "cn_os_facts"
+}
+
+/// `<process>:<creation time>` of the server the new one replaces.
+const PREDECESSOR: str = "CNRS_RELAUNCH_WAIT_PID"
+const SUPERVISED: str = "CNRS_SUPERVISED_LAUNCHER"
+const PORTS_FILE: str = "restart-ports.json"
+/// Past this age the restart never happened.
+const PORTS_NS: i64 = 300_000_000_000
+/// The exit code after which the login launcher starts the server again.
+pub const START_AGAIN: u8 = 75
+/// From the years memory's process times count to Windows', as the Rust server writes them.
+const WINDOWS_EPOCH: i64 = 504911232000000000
+
+/// How this process was started.
+pub struct Start {
+    pub exe: str = ""
+    pub args: Vec<str> = []
+    pub cwd: str = ""
+    pub temp: str = ""
+    pub env: Vec<(str, str)> = []
+    pub supervised: bool = false
+    /// The server replaced, when it was still running after a minute.
+    pub stuck: u32 = 0
+}
+
+/// Reads how the server was started, hides the restart's own variables from its children, and waits for the server it
+/// replaces. Before any other task.
+pub fn begin(args: [str], vars: Map<str, str>, cwd: str, temp: str) -> Start needs { cn.server.Machine } {
+    let s = Start { exe: std.sys.Process.self_path() ?? "", args: args.to_vec(), cwd: cwd.clone(), temp: temp.clone() }
+    let token = ""
+    for (name, value) in vars.entries() {
+        if name.upper() == PREDECESSOR { token = value.clone(); continue }
+        if name.upper() == SUPERVISED { s.supervised = value == "1"; continue }
+        s.env.push((name.clone(), value.clone()))
+    }
+    let _ = StartNative.set_env(PREDECESSOR, "")
+    let _ = StartNative.set_env(SUPERVISED, "")
+    let old = predecessor(token)
+    if std.os.windows() && (s.supervised || old is .Some(_)) { s.refresh_path() }
+    if std.os.windows() && old is .Some(o) && o.0 != std.sys.Process.pid() {
+        let until = std.sys.Clock.now() + 60_000_000_000
+        while cn.server.memory.Native.process_started(o.0) == o.1 {
+            if std.sys.Clock.now() >= until { s.stuck = o.0; break }
+            std.sys.Clock.sleep(std.time.millis(50))
+        }
+    }
+    s
+}
+
+fn predecessor(token: str) -> Option<(u32, i64)> {
+    let parts = token.trim().split(":")
+    if parts.len() != 2 { return .None }
+    let pid: Option<u32> = try std.num.parse_u32(parts[0])
+    let created: Option<i64> = try std.num.parse_i64(parts[1])
+    let (p, c) = (pid ?? return .None, created ?? return .None)
+    if p == 0 || c <= 0 { .None } else { .Some((p, c + WINDOWS_EPOCH)) }
+}
+
+/// A restarted server inherits the PATH of its first start, which lacks what was installed since.
+fn Start.refresh_path(mut s: Start) needs { StartNative } {
+    let raw = Vec.filled<u8>(98304, 0)
+    let all: Vec<str> = []
+    for machine in [1i32, 0] {
+        let n = StartNative.saved_path(machine, mut raw).to_u64()
+        all.push(raw.view_range(0, n).to_vec().into_str_lossy())
+    }
+    let at = s.env.len()
+    for i in 0..s.env.len() { if s.env[i].0.upper() == "PATH" { at = i } }
+    if at < s.env.len() { all.push(s.env[at].1.clone()) }
+    let path = merged_path(all)
+    // What Windows accepts in a variable.
+    if path.is_empty() || path.len() >= 32767 || StartNative.set_env("PATH", path) == 0 { return }
+    if at < s.env.len() { s.env[at].1 = path } else { s.env.push(("Path", path)) }
+}
+
+/// Every folder of `paths` once, in order.
+fn merged_path(paths: [str]) -> str {
+    let seen: Set<str> = Set.new()
+    let out: Vec<str> = []
+    for path in paths { for part in path.split(";") {
+        let name = part.lower()
+        while name.ends_with("\\") || name.ends_with("/") { name = name[0..name.len() - 1].clone() }
+        if name.is_empty() || seen.contains(name) { continue }
+        seen.insert(name)
+        out.push(part.clone())
+    } }
+    std.text.join(out, ";")
+}
+
+/// Why the server cannot restart now; empty when it can.
+pub fn restart_refusal(app: cn.server.App) -> str needs { std.sys.Fs } {
+    if app.launch.native_parent { return "desktop_managed" }
+    let there: Option<std.sys.Stat> = try std.sys.Fs.stat(app.launch.start.exe)
+    match there { .Some(s) => if s.kind == std.sys.FileKind.File { "" } else { "exe_unavailable" }, .None => "exe_unavailable" }
+}
+
+/// The captured folder, or one that still exists.
+fn Start.folder(s: Start) -> str needs { std.sys.Fs } {
+    for one in [s.cwd.clone(), std.path.parent(s.exe) ?? "", s.temp.clone()] {
+        let there: Option<std.sys.Stat> = try std.sys.Fs.stat(one)
+        if there is .Some(found) && found.kind == std.sys.FileKind.Dir { return one.clone() }
+    }
+    ""
+}
+
+fn Start.command(s: Start, token: str) -> std.sys.Command needs { std.sys.Fs } {
+    let env: Vec<str> = []
+    for v in s.env { env.push("${v.0}=${v.1}") }
+    if !token.is_empty() { env.push("$PREDECESSOR=$token") }
+    std.sys.Command { program: s.exe.clone(), args: s.args.clone(), cwd: s.folder(), env: .Some(env), stdout: .Null, stderr: .Null, timeout_ns: 0 }
+}
+
+/// Starts the next server and ends this one; returns only when it cannot, saying why. On Windows the next one waits for this
+/// one to exit; elsewhere it takes its place, so that a shell, a service manager or a container sees the same process.
+pub fn relaunch(app: cn.server.App) -> str needs { cn.server.Machine } {
+    let s = app.launch.start
+    app.log.write(.Info, "app", "Restart requested; relaunching server executable=${s.exe}")
+    let failed = try { replace(app)?; "" } catch { e => "$e" }
+    let _ = try std.sys.Fs.remove(std.path.join(app.launch.data, PORTS_FILE))
+    app.log.write(.Error, "app", "Failed to relaunch server executable=${s.exe}: $failed")
+    failed
+}
+
+fn replace(app: cn.server.App) needs { cn.server.Machine } fails { std.sys.IoError } {
+    let s = app.launch.start
+    if std.os.windows() {
+        let me = std.sys.Process.pid()
+        let created = cn.server.memory.Native.process_started(me)
+        let child = cn.host.spawn_detached(s.command(if created > 0 { "$me:${created - WINDOWS_EPOCH}" } else { "" }))?
+        app.log.write(.Info, "app", "Spawned replacement server pid=${child.pid()}")
+        std.sys.Process.exit(0)
+        child.abort()
+        return
+    }
+    let argv: Vec<str> = [s.exe.clone()]
+    for a in s.args { argv.push(a.clone()) }
+    let env = std.sys.EnvMap.from(s.env) ?? std.sys.EnvMap.empty()
+    std.sys.exec_replace(s.exe, argv, env) catch { e => fail std.sys.io_of(e.code, s.exe) }
+}
+
+// ---- Ports kept across a restart
+
+/// The port asked for and the one taken.
+@derive(Copy, Eq)
+pub struct Port { pub requested: u16, pub bound: u16 }
+
+pub struct Ports { pub http: Option<Port> = .None, pub https: Option<Port> = .None }
+
+/// Leaves the ports for the next server.
+pub fn save_ports(data: str, ports: Ports) needs { cn.server.Machine } fails { std.sys.IoError } {
+    let w = std.json.Writer.new()
+    w.object({ mut w => for (name, one) in [("http", ports.http), ("https", ports.https)] {
+        match one {
+            .Some(p) => w.field_object(name, { mut w => w.field_u64("requested", p.requested.to_u64()); w.field_u64("bound", p.bound.to_u64()) }),
+            .None => w.field_null(name),
+        }
+    } })
+    cn.server.fs_util.write_private(std.path.join(data, PORTS_FILE), w.finish())?
+}
+
+/// Reads and deletes what `save_ports` left; an old or unreadable file is ignored.
+pub fn take_ports(data: str) -> Ports needs { std.sys.Fs, std.sys.Clock } {
+    let file = std.path.join(data, PORTS_FILE)
+    let there: Option<std.sys.Stat> = try std.sys.Fs.stat(file)
+    let text: Option<str> = try std.sys.Fs.read_text(file)
+    let _ = try std.sys.Fs.remove(file)
+    let stat = there ?? return Ports {}
+    let age = std.sys.Clock.wall().ns - stat.modified.ns
+    if age < 0 || age >= PORTS_NS { return Ports {} }
+    let doc = std.json.Value.parse(text ?? "") ?? return Ports {}
+    Ports { http: port_in(doc, "http"), https: port_in(doc, "https") }
+}
+
+fn port_in(doc: std.json.Value, name: str) -> Option<Port> {
+    let one = doc.get(name) ?? return .None
+    let requested = (one.get("requested") ?? return .None).as_u64() ?? return .None
+    let bound = (one.get("bound") ?? return .None).as_u64() ?? return .None
+    if requested > 65535 || bound == 0 || bound > 65535 { return .None }
+    .Some(Port { requested: requested.to_u16(), bound: bound.to_u16() })
+}
+
+/// Takes the former ports again where the same ones are asked for. An HTTPS port that was busy is taken once free, which is
+/// what restarting after saving it is for.
+pub fn Asked.adopt_ports(mut a: Asked, ports: Ports) needs { std.sys.Net } {
+    if ports.http is .Some(p) && a.http.port == p.requested && (p.requested == 0 || a.http.fallback) {
+        a.http.port = p.bound
+        a.http.fallback = true
+    }
+    if ports.https is .Some(p) && a.https is .Some(old) {
+        let tls = old.clone()
+        let busy = tls.bind.port != 0 && p.bound != p.requested && !free(tls.bind)
+        if tls.bind.port == p.requested && (p.requested == 0 || tls.bind.fallback && (p.bound == p.requested || busy)) {
+            tls.bind.port = p.bound
+            tls.bind.fallback = true
+            a.https = .Some(tls)
+        }
+    }
+    a.yield_http()
+}
+
+fn free(at: Bind) -> bool needs { std.sys.Net } {
+    let ip = std.sys.IpAddr.parse(at.ip) catch { _ => return false }
+    let fd = socket(ip, at.port) catch { _ => return false }
+    std.sys.Net.close_quiet(move fd)
+    true
+}

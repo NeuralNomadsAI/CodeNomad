@@ -1,0 +1,63 @@
+/// Keeps the computer awake while the background server works: a running session, or the `keepComputerAwake` setting. The
+/// screen may still turn off.
+namespace cn.server.host
+
+const STEP_NS: u64 = 2_000_000_000
+const RETRY_NS: u64 = 30_000_000_000
+const TRACKED: u64 = 1024
+
+pub struct Wake { priv keep: std.sync.Atomic<bool>, priv sessions: std.sync.Mutex<Vec<str>> }
+
+pub fn Wake.new() -> Wake { Wake { keep: std.sync.Atomic.new(false), sessions: std.sync.Mutex.new([]) } }
+
+pub fn Wake.close(move w: Wake) { let Wake { keep: _, sessions } = move w; let _ = sessions.into_inner() }
+
+/// Follows `keepComputerAwake` in the `ui` owner of `config.yaml`.
+pub fn Wake.follow(w: Wake, ui: std.json.Value) {
+    let set = cn.server.settings.at(cn.server.settings.at(ui, "settings"), "keepComputerAwake")
+    w.keep.store(set.as_bool() ?? false, .Release)
+}
+
+/// One event of OpenCode's stream about `session`.
+pub fn Wake.observe(w: Wake, kind: str, session: str) {
+    let starts = match kind { "session.execution.started" | "session.step.started" | "session.compaction.started" | "session.retry.scheduled" => true, _ => false }
+    let ends = match kind {
+        "session.execution.succeeded" | "session.execution.failed" | "session.execution.interrupted" | "session.compaction.ended" | "session.compaction.failed" | "session.deleted" => true,
+        _ => false,
+    }
+    if session.is_empty() || !starts && !ends { return }
+    w.sessions.with({ mut all =>
+        let rest: Vec<str> = []
+        for s in all { if s != session { rest.push(s.clone()) } }
+        if starts && rest.len() < TRACKED { rest.push(session.clone()) }
+        all = rest
+    })
+}
+
+/// The stream is gone: nothing tells any more when a session ends.
+pub fn Wake.forget(w: Wake) { w.sessions.with({ mut all => all = [] }) }
+
+pub fn Wake.wanted(w: Wake) -> bool { w.keep.load(.Acquire) || w.sessions.with({ all => !all.is_empty() }) }
+
+pub fn stay_awake(app: cn.server.App) needs { cn.server.Machine } {
+    if !app.launch.background { return }
+    app.wake.follow(app.settings.raw_config_owner("ui") ?? std.json.Value.Null)
+    let warned = false
+    while app.pause(STEP_NS) {
+        if !app.wake.wanted() { warned = false; continue }
+        match move cn.host.desktop.KeepAwake.acquire("CodeNomad is working", false) {
+            .Some(held) => {
+                warned = false
+                app.log.write(.Info, "wake_lock", "Acquired system wake lock")
+                while app.wake.wanted() && app.pause(STEP_NS) {}
+                held.release()
+                app.log.write(.Info, "wake_lock", "Released system wake lock")
+            },
+            .None => {
+                if !warned { app.log.write(.Warn, "wake_lock", "Failed to acquire system wake lock") }
+                warned = true
+                let _ = app.pause(RETRY_NS)
+            },
+        }
+    }
+}

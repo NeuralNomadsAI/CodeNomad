@@ -42,7 +42,7 @@ pub fn route(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { cn.server
     false
 }
 
-priv fn abandon_body(mut ex: cn.server.Ex) -> (str, Option<str>) needs { std.sys.Net, std.sys.Poll }
+priv fn abandon_body(mut ex: cn.server.Ex) -> (str, Option<str>) needs { cn.ws.Io }
     fails { cn.server.fs_util.Refusal } {
     let invalid = cn.server.fs_util.refusal(400, INVALID_ABANDON)
     if (ex.header("content-type") ?? "".clone()).starts_with("text/plain") { fail invalid }

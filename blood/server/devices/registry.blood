@@ -484,7 +484,7 @@ pub fn admit(app: cn.server.App, token: str, origin: Option<str>, peer: u64) -> 
         for one in s.doc.devices { if one.id == id && one.holds(hash, origin, now) { return .Some(s.epoch(id)) } }
         .None
     }
-    if epoch is .None { app.unclaim(peer) }
+    if epoch is .None { app.claim(peer, "") }
     .Some((id, epoch?))
 }
 
@@ -549,6 +549,11 @@ pub fn previews_allowed(app: cn.server.App) -> bool {
 }
 
 // ---- The tunnel, held by remote_control
+
+/// The address of the connected tunnel.
+pub fn tunnel_url(app: cn.server.App) -> Option<str> {
+    app.devices.state.with({ s => match s.tunnel { .Some(t) => if t.connected { .Some(t.url.clone()) } else { .None }, .None => .None } })
+}
 
 /// Says which tunnel is open, or `.None` once it is closed: its pairings and devices are then cut.
 pub fn set_tunnel(app: cn.server.App, url: Option<str>, connected: bool) needs { cn.server.Machine } {

@@ -21,6 +21,8 @@ provide { std.sys.Host, std.tasks.PoolTasks, cn.tls.Native } {
     }
 }
 
+// In a composite layer, which takes no argument: `cn.tls.Open` is `Live(.None)`.
+
 // A paired server. The pin replaces dates, names and roots, so keep this scope to that server.
 let .Some(pin) = cn.tls.Pin.new(leaf, stored_key) else { return }
 provide { cn.tls.Live(.Some(pin)), std.sys.TlsRoots.Empty, http.DnsLookup, http.Client.Live } {

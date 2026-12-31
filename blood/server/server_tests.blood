@@ -72,8 +72,9 @@ fn once(app: App, door: std.os.Fd, handler: (App, mut Ex) -> () from { handler }
         match move got {
             .Err(_) => std.sys.Clock.sleep(std.time.millis(2)),
             .Ok(fd) => {
-                let ex = Ex.open(.Some(move fd), std.bytes.Bytes.new()) ?? return
-                app.enter(7, ex.bell, ex.state)
+                let ex = Ex.open(std.bytes.Bytes.new(), false) ?? { std.sys.Net.close_quiet(move fd); return }
+                ex.wire.adopt(move fd, std.bytes.Bytes.new())
+                app.enter(7, "", .Wire { handle: ex.handle() }, ex.state)
                 if ex.next() { handler(app, mut ex); let _ = ex.finish() }
                 app.leave(7)
                 let _ = ex.close()
@@ -92,12 +93,12 @@ test "a stream ends when the server stops, and a bell wakes it" {
         let port = std.sys.Net.local_port(door)?
         let news = std.sync.Channel.unbounded<str>()
         defer news.release()
-        let bells = std.sync.Channel.unbounded<std.sys.Waker>()
+        let bells = std.sync.Channel.unbounded<cn.ws.Handle>()
         defer bells.close_drain({ move b => b.release() })
         let seen = scope {
             let served = fork { once(app, door) { app, mut ex =>
                 let _ = ex.events()
-                match move bells.send(ex.bell()) { .Ok(_) => (), .Err(.Full { item }) => item.release(), .Err(.Closed { item }) => item.release() }
+                match move bells.send(ex.handle()) { .Ok(_) => (), .Err(.Full { item }) => item.release(), .Err(.Closed { item }) => item.release() }
                 while true {
                     match ex.wait(.Some(5_000_000_000)) {
                         .Bell => { let n = news.try_recv(); if n is .Ok(text) { let _ = ex.event("news", text) }; app.stop() }
@@ -130,7 +131,7 @@ test "a WebSocket joins fragments, answers pings and closes on a bad frame" {
         rx.push_bytes(http.ws_encode_frame(true, http.WS_OPCODE_PING, "p", mask).view_of())
         rx.push_bytes(http.ws_encode_frame(true, http.WS_OPCODE_CONTINUATION, "lo", mask).view_of())
         rx.push_bytes(http.ws_encode_frame(true, http.WS_OPCODE_TEXT, "unmasked", .None).view_of())
-        let ex = Ex.open(.None, move rx)?
+        let ex = Ex.open(move rx, true)?
         assert ex.next()
         let ok = try ex.upgrade()
         assert ok is .Ok(_)
@@ -154,7 +155,7 @@ test "bodies: length, chunks, limit, media type" {
         ] {
             let rx = std.bytes.Bytes.new()
             rx.push_str("POST /b HTTP/1.1\r\nhost: 127.0.0.1:9898\r\ncontent-type: application/json\r\n$sent")
-            let ex = Ex.open(.None, move rx)?
+            let ex = Ex.open(move rx, true)?
             assert ex.next()
             let got = try { ex.json_body(max)?.get("a")?.encode() } catch {
                 fs_util.Refusal { status, .. } => "$status"

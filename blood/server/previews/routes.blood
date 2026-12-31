@@ -103,7 +103,7 @@ priv fn new_token() -> str needs { std.sys.Random } fails { cn.server.fs_util.Re
     out.finish()
 }
 
-priv fn create_body(mut ex: cn.server.Ex) -> std.json.Value needs { std.sys.Net, std.sys.Poll } fails { cn.server.fs_util.Refusal } {
+priv fn create_body(mut ex: cn.server.Ex) -> std.json.Value needs { cn.ws.Io } fails { cn.server.fs_util.Refusal } {
     let raw = ex.body(CREATE_MAX)?
     let empty = std.json.Value.parse("{}") ?? std.json.Value.Null
     if raw.is_empty() { return empty }
@@ -237,7 +237,7 @@ priv fn relay(app: cn.server.App, mut ex: cn.server.Ex, headers: http.ClientHead
     }
 }
 
-priv fn upload(mut ex: cn.server.Ex, mut up: cn.server.sidecars.Upstream, chunked: bool) -> bool needs { std.sys.Net, std.sys.Poll } fails { cn.server.fs_util.Refusal } {
+priv fn upload(mut ex: cn.server.Ex, mut up: cn.server.sidecars.Upstream, chunked: bool) -> bool needs { cn.ws.Io } fails { cn.server.fs_util.Refusal } {
     let piece = std.bytes.Bytes.new()
     while ex.read(mut piece)? > 0 {
         let out = std.bytes.Bytes.new()
