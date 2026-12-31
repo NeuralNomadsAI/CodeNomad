@@ -1,0 +1,126 @@
+// The messenger bridges' `cn.server.bridge.Vault` on this system: Windows DPAPI, the macOS login Keychain, nothing elsewhere.
+namespace cn.server.direct
+
+const MAX_CIPHERTEXT_B64: u64 = 64 * 1024
+
+pub shareable extern service Keystore {
+    fn dpapi(open: i32, input: [u8], entropy: [u8], mut out: [u8]) -> i64 = "cn_dpapi"
+    fn keychain(op: i32, service: [u8], account: [u8], input: [u8], mut out: [u8]) -> i64 = "cn_keychain"
+}
+
+priv fn refused(label: str, what: str) -> cn.server.bridge.VaultError {
+    cn.server.bridge.VaultError { message: "$what Replace the token or remove the bot configuration." }
+}
+
+/// The status of a failed call, as the platform writes it.
+priv fn code(n: i64) -> i64 { if n < -2147483647 { 0 - n - 4294967296 } else { 0 - n } }
+
+priv fn dpapi(open: bool, input: [u8], entropy: str) -> Result<Vec<u8>, i64> needs { Keystore } {
+    let out: Vec<u8> = Vec.filled(input.len() + 4096, 0u8)
+    let n = Keystore.dpapi(if open { 1i32 } else { 0i32 }, input, std.bytes.of_str(entropy), mut out)
+    if n < 0 { return .Err(n) }
+    out.truncate(n.to_u64())
+    .Ok(out)
+}
+
+/// The account a new Keychain item gets: the credential, the data folder and a random part.
+priv fn new_account(prefix: str, data_dir: str) -> str needs { std.sys.Fs, std.sys.Random } {
+    let real = try { std.sys.Fs.resolve(data_dir)? } catch { std.sys.IoError { .. } => data_dir.clone() }
+    let folder = std.enc.hex_32(std.crypto.sha256(std.bytes.of_str(real)))
+    let unique = std.enc.hex_32(std.crypto.sha256(entropy(16)))
+    "$prefix${folder[0..12]}:${unique[0..32]}"
+}
+
+/// A stored Keychain reference this credential may open.
+priv fn checked(scope: cn.server.bridge.Scope, service: str, account: str) fails { cn.server.bridge.VaultError } {
+    let graphic = !account.is_empty() && account.len() <= 128
+    for i in 0..account.len() {
+        if account.byte(i) < 33 || account.byte(i) > 126 { graphic = false }
+    }
+    if service != scope.service || !account.starts_with(scope.account) || !graphic {
+        fail refused(scope.label, "Stored macOS Keychain ${scope.label} reference is invalid.")
+    }
+}
+
+pub layer SystemVault(data_dir: str): cn.server.bridge.Vault needs { Keystore, std.sys.Fs, std.sys.Random } {
+    fn protects() -> bool { std.os.windows() || std.os.target() is .MacOs }
+
+    fn seal(scope: cn.server.bridge.Scope, plaintext: str) -> cn.server.bridge.Sealed fails { cn.server.bridge.VaultError } {
+        let label = scope.label
+        if std.os.windows() {
+            return match move dpapi(false, std.bytes.of_str(plaintext), scope.entropy) {
+                .Ok(cipher) => cn.server.bridge.Sealed.Dpapi { ciphertext: std.enc.base64_str(cipher, .Standard) },
+                .Err(n) => fail cn.server.bridge.VaultError { message: "Windows DPAPI failed to protect the $label (error ${code(n)}). The token was not saved." },
+            }
+        }
+        if !(std.os.target() is .MacOs) {
+            fail cn.server.bridge.VaultError { message: "System credential store protection is not implemented on this platform" }
+        }
+        let account = new_account(scope.account, data_dir)
+        let none: Vec<u8> = []
+        let n = Keystore.keychain(0, std.bytes.of_str(scope.service), std.bytes.of_str(account), std.bytes.of_str(plaintext), mut none)
+        if n != 0 {
+            // errSecInteractionNotAllowed
+            if n == -25308 {
+                fail cn.server.bridge.VaultError { message: "macOS Keychain is locked or unavailable in this session (OSStatus -25308). Unlock the login keychain and retry." }
+            }
+            fail cn.server.bridge.VaultError { message: "macOS Keychain failed to save the $label (OSStatus $n). The token was not saved." }
+        }
+        cn.server.bridge.Sealed.Keychain { service: scope.service.clone(), account }
+    }
+
+    fn open(scope: cn.server.bridge.Scope, sealed: cn.server.bridge.Sealed) -> str fails { cn.server.bridge.VaultError } {
+        let label = scope.label
+        if std.os.windows() {
+            let .Dpapi { ciphertext } = sealed else {
+                fail refused(label, "Stored $label uses macOS Keychain and cannot be unlocked on Windows.")
+            }
+            let malformed = refused(label, "Stored Windows DPAPI $label payload is malformed.")
+            if ciphertext.is_empty() || ciphertext.len() > MAX_CIPHERTEXT_B64 { fail malformed }
+            let cipher = try { std.enc.base64_decode_vec(std.bytes.of_str(ciphertext), .Standard)? } catch {
+                _ => fail refused(label, "Stored Windows DPAPI $label payload is not valid base64.")
+            }
+            let plain = match move dpapi(true, cipher, scope.entropy) {
+                .Ok(plain) => plain,
+                .Err(n) => fail refused(label, "Windows DPAPI could not decrypt the stored $label (error ${code(n)})."),
+            }
+            return try { std.text.from_utf8(plain)? } catch {
+                _ => fail refused(label, "Decrypted $label is not valid UTF-8.")
+            }
+        }
+        if !(std.os.target() is .MacOs) {
+            let scheme = match sealed {
+                .Dpapi { .. } => "Windows DPAPI",
+                .Keychain { .. } => "macOS Keychain",
+            }
+            fail refused(label, "Stored $label uses $scheme and cannot be unlocked on this platform.")
+        }
+        let .Keychain { service, account } = sealed else {
+            fail refused(label, "Stored $label uses Windows DPAPI and cannot be unlocked on macOS.")
+        }
+        checked(scope, service, account)?
+        let out: Vec<u8> = Vec.filled(4096u64, 0u8)
+        let none: Vec<u8> = []
+        let n = Keystore.keychain(1, std.bytes.of_str(service), std.bytes.of_str(account), none, mut out)
+        if n == -25308 {
+            fail cn.server.bridge.VaultError { message: "macOS Keychain is locked or unavailable in this session (OSStatus -25308). Unlock the login keychain and refresh." }
+        }
+        // errSecItemNotFound
+        if n == -25300 { fail refused(label, "Stored $label was not found in macOS Keychain.") }
+        if n < 0 { fail refused(label, "macOS Keychain could not unlock the stored $label (OSStatus $n).") }
+        out.truncate(n.to_u64())
+        try { std.text.from_utf8(out)? } catch { _ => fail refused(label, "$label in macOS Keychain is not valid UTF-8.") }
+    }
+
+    fn discard(scope: cn.server.bridge.Scope, sealed: cn.server.bridge.Sealed) fails { cn.server.bridge.VaultError } {
+        if !(std.os.target() is .MacOs) { return }
+        let .Keychain { service, account } = sealed else { return }
+        checked(scope, service, account)?
+        let none: Vec<u8> = []
+        let out: Vec<u8> = []
+        let n = Keystore.keychain(2, std.bytes.of_str(service), std.bytes.of_str(account), none, mut out)
+        if n != 0 {
+            fail cn.server.bridge.VaultError { message: "macOS Keychain failed to remove the ${scope.label} (OSStatus $n)." }
+        }
+    }
+}

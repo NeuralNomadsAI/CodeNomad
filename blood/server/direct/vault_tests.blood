@@ -1,0 +1,17 @@
+namespace cn.server.direct
+
+test "a token sealed by the system opens under its own scope only" {
+    provide { std.sys.Host, std.os.Libc } {
+        provide { SystemVault(".") } {
+            let scope = cn.server.bridge.secret_scope(cn.server.bridge.Kind.Telegram, false)
+            if std.os.windows() {
+                let sealed = cn.server.bridge.Vault.seal(cn.server.bridge.secret_scope(cn.server.bridge.Kind.Telegram, false), "123456:SYNTHETIC_TEST_TOKEN")?
+                assert (sealed is .Dpapi { .. })
+                assert cn.server.bridge.Vault.open(scope, sealed)? == "123456:SYNTHETIC_TEST_TOKEN"
+                assert (try { cn.server.bridge.Vault.open(cn.server.bridge.secret_scope(cn.server.bridge.Kind.Discord, false), sealed)? }).is_err()
+            } else if !cn.server.bridge.Vault.protects() {
+                assert (try { cn.server.bridge.Vault.seal(scope, "x")? }).is_err()
+            }
+        }
+    }
+}
