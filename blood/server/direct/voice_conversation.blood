@@ -1,0 +1,280 @@
+// Ordinary conversations read and prompted during a Direct call. Whatever session the model names passes the
+// ownership check of a Direct reply, and a request is a normal user message.
+namespace cn.server.direct
+
+const CONVERSATION_TIMEOUT_MS: u64 = 10000
+/// Recent conversations looked at, to keep `LISTED` this server owns.
+const SCANNED: str = "40"
+const LISTED: u64 = 10
+const TITLE_CHARS: u64 = 200
+const REPLY_CHARS: u64 = 2000
+const ERROR_CHARS: u64 = 500
+
+/// An empty `session_id` means the conversation open on the user's screen.
+pub enum ConversationTool {
+    List { title: str },
+    Read { session_id: str },
+    Send { session_id: str, text: str },
+}
+
+priv fn named(session_id: str, open: Option<str>) -> Option<str> {
+    if session_id.is_empty() { open.clone() } else { .Some(session_id.clone()) }
+}
+
+pub fn run_conversation_tool(caller: Caller, open: Option<str>, tool: ConversationTool) -> str needs { Host, std.sys.Random, std.sys.Clock } {
+    try {
+        match tool {
+            .List { title } => list_conversations(open, title)?,
+            .Read { session_id } => read_conversation(named(session_id, open))?,
+            .Send { session_id, text } => send_conversation(caller, named(session_id, open), text)?,
+        }
+    } catch { Failure { message, .. } => failure(message) }
+}
+
+priv fn online() -> u64 needs { Host } fails { Failure } {
+    let .Some(found) = Host.endpoint() else { fail unavailable("OpenCode is unavailable.") }
+    found
+}
+
+priv fn conversation_title(record: std.json.Value) -> str { clip(json_text(record, "title"), TITLE_CHARS) }
+
+/// Tells the voice model which conversation is on screen. Its title is this server's own read of the session,
+/// after the access check, quoted as data.
+pub fn screen_context(open: Option<str>) -> str needs { Host } {
+    if open is .Some(session) {
+        try {
+            let record = owned_record(online()?, .Some(session.clone()))?
+            let shown = std.json.object()
+            shown.push("title", js(conversation_title(record)))
+            shown.push("sessionId", json_at(record, "id"))
+            return "[CodeNomad] Open on the user's screen now: the conversation ${std.json.encode(shown.finish())}. When the user names no agent or thread, they mean this one."
+        } catch { Failure { .. } => {} }
+    }
+    "[CodeNomad] No conversation is open on the user's screen now. When the user names no agent or thread, ask which one they mean."
+}
+
+/// `(root session, title)` if this server owns it; a subagent is followed up to its root.
+pub fn owned_root(session: str, walk_parent: bool) -> Option<(str, str)> needs { Host } {
+    let .Some(endpoint) = Host.endpoint() else { return .None }
+    let id = session.clone()
+    if walk_parent {
+        let visited = Set.new<str>()
+        let rooted = false
+        for _ in 0..16 {
+            if !visited.insert(id.clone()) { return .None }
+            let .Some(record) = session_record(endpoint, id) else { return .None }
+            if !json_is(record, "id", id) || is_carrier_session(id, record) { return .None }
+            if json_str(record, "parentID") is .Some(parent) && valid_opencode_id(parent) {
+                id = parent.clone()
+            } else {
+                rooted = true
+                break
+            }
+        }
+        if !rooted { return .None }
+    }
+    let title = try { conversation_title(verify_owned_session_at(endpoint, id)?.record) } catch {
+        Failure { .. } => return .None
+    }
+    .Some((id, title))
+}
+
+priv fn session_record(endpoint: u64, id: str) -> Option<std.json.Value> needs { Host } {
+    if !valid_opencode_id(id) { return .None }
+    let .Some(answer) = Host.opencode(endpoint, Call { method: "GET", path: "/api/session/$id", timeout_ms: 3000 }) else {
+        return .None
+    }
+    if answer.status != 200 { return .None }
+    let .Some(body) = parse_json(answer.body) else { return .None }
+    .Some(json_at(body, "data"))
+}
+
+/// The session's record, only when this server owns the conversation.
+priv fn owned_record(endpoint: u64, session: Option<str>) -> std.json.Value needs { Host } fails { Failure } {
+    let .Some(id) = session else {
+        fail not_found("No conversation is open. Use list_conversations and ask the user which one.")
+    }
+    try { verify_owned_session_at(endpoint, id)?.record.clone() } catch {
+        Failure { .. } => fail not_found("This conversation is not available. Use a sessionId from list_conversations.")
+    }
+}
+
+/// The `data` of an OpenCode read.
+priv fn data_of(endpoint: u64, path: str, query: [(str, str)]) -> Option<std.json.Value> needs { Host } {
+    let pairs: Vec<(str, str)> = []
+    for pair in query { pairs.push((pair.0.clone(), pair.1.clone())) }
+    let .Some(answer) = Host.opencode(endpoint, Call {
+        method: "GET", path: path.clone(), query: pairs, timeout_ms: CONVERSATION_TIMEOUT_MS,
+    }) else { return .None }
+    if answer.status != 200 { return .None }
+    let .Some(body) = parse_json(answer.body) else { return .None }
+    .Some(json_at(body, "data"))
+}
+
+/// The sessions OpenCode is running; `.None` when it could not say.
+priv fn active_sessions(endpoint: u64) -> Option<std.json.Value> needs { Host } {
+    let .Some(active) = data_of(endpoint, "/api/session/active", []) else { return .None }
+    if !active.is_object() { return .None }
+    .Some(active.clone())
+}
+
+priv fn activity(active: Option<std.json.Value>, session: str) -> str {
+    let .Some(found) = active else { return "unknown" }
+    if found.get_view(session).is_some() { "running" } else { "idle" }
+}
+
+/// What tells one conversation from another when the user names it.
+priv fn summary_row(record: std.json.Value, open: Option<str>, active: Option<std.json.Value>) -> std.json.Value {
+    let id = json_text(record, "id")
+    let directory = json_text(json_at(record, "location"), "directory")
+    let folder: std.json.Value = .Null
+    for part in std.text.replace(directory, "\\", "/").split("/") {
+        if !part.is_empty() { folder = js(part) }
+    }
+    let row = std.json.object()
+    row.push("sessionId", js(id))
+    row.push("title", js(conversation_title(record)))
+    row.push("folder", folder)
+    row.push("status", js(activity(active, id)))
+    row.push("open", .Bool { value: open == .Some(id) })
+    row.finish()
+}
+
+priv fn list_conversations(open: Option<str>, title: str) -> str needs { Host } fails { Failure } {
+    let endpoint = online()?
+    let query: Vec<(str, str)> = [("parentID", "null"), ("order", "desc"), ("limit", SCANNED)]
+    let wanted = clip(title, TITLE_CHARS)
+    if !wanted.is_empty() { query.push(("search", wanted)) }
+    let records = data_of(endpoint, "/api/session", query)
+    let .Some(found) = records else { fail unavailable("The conversations could not be read.") }
+    let .List { items } = found else { fail unavailable("The conversations could not be read.") }
+    let active = active_sessions(endpoint)
+    let folders = Map.new<str, bool>()
+    let rows: Vec<std.json.Value> = []
+    for record in items.view_of() {
+        let location = json_at(record, "location")
+        let .Some(directory) = json_str(location, "directory") else { continue }
+        if location.get_view("workspaceID").is_some() { continue }
+        if is_carrier_session(json_text(record, "id"), record) || !json_at(json_at(record, "time"), "archived").is_null() {
+            continue
+        }
+        if !folders.contains(directory) {
+            let owned = Host.resolve(directory).is_some()
+            folders.insert(directory.clone(), owned)
+        }
+        if folders.lookup(directory) ?? false { rows.push(summary_row(record, open, active)) }
+        if rows.len() == LISTED { break }
+    }
+    let out = std.json.object()
+    out.push("conversations", json_list(rows))
+    std.json.encode(out.finish())
+}
+
+/// Whether a permission or a question of this session waits for the user.
+priv fn waits_for(endpoint: u64, session: str, kind: str) -> bool needs { Host } {
+    let .Some(rows) = data_of(endpoint, "/api/session/$session/$kind", []) else { return false }
+    if rows is .List { items } { items.len() > 0 } else { false }
+}
+
+/// The text the user sees of the newest finished reply that has any; `messages` are newest first.
+pub fn last_reply(messages: [std.json.Value]) -> Option<str> {
+    for row in messages {
+        if !json_is(row, "type", "assistant") || json_at(json_at(row, "time"), "completed").is_null() { continue }
+        let texts: Vec<str> = []
+        for part in json_items(row, "content") {
+            if !json_is(part, "type", "text") || json_flag(part, "synthetic") || json_flag(part, "ignored") { continue }
+            let text = json_text(part, "text")
+            if !text.trim().is_empty() { texts.push(text) }
+        }
+        if !texts.is_empty() { return .Some(clip(std.text.join(texts, "\n\n"), REPLY_CHARS)) }
+    }
+    .None
+}
+
+pub fn recent_errors(messages: [std.json.Value]) -> Vec<str> {
+    let errors: Vec<str> = []
+    for row in messages {
+        let kind = json_text(row, "type")
+        let failed = kind == "assistant" || (kind == "compaction" && json_is(row, "status", "failed"))
+            || (kind == "idle" && json_is(row, "outcome", "failed"))
+        if !failed { continue }
+        let error = json_at(row, "error")
+        let message = json_text(json_at(error, "data"), "message").trim()
+        if message.is_empty() { message = json_text(error, "message").trim() }
+        if message.is_empty() { message = json_text(error, "type").trim() }
+        if message.is_empty() { continue }
+        let short = clip(message, ERROR_CHARS)
+        if !errors.contains(short) { errors.push(short) }
+        if errors.len() == 3 { break }
+    }
+    errors
+}
+
+priv fn read_conversation(session: Option<str>) -> str needs { Host } fails { Failure } {
+    let endpoint = online()?
+    let record = owned_record(endpoint, session)?
+    let id = json_text(record, "id")
+    let status = if waits_for(endpoint, id, "permission") {
+        "waiting_permission"
+    } else if waits_for(endpoint, id, "form") {
+        "waiting_question"
+    } else {
+        activity(active_sessions(endpoint), id)
+    }
+    let found = data_of(endpoint, "/api/session/$id/message", [("order", "desc"), ("limit", "40")])
+    let .Some(listed) = found else { fail unavailable("The messages could not be read.") }
+    let .List { items } = listed else { fail unavailable("The messages could not be read.") }
+    let messages: Vec<std.json.Value> = []
+    for item in items.view_of() { messages.push(item.clone()) }
+    let errors: Vec<std.json.Value> = []
+    for error in recent_errors(messages) { errors.push(js(error)) }
+    let last: std.json.Value = .Null
+    if last_reply(messages) is .Some(text) { last = js(text) }
+    let out = std.json.object()
+    out.push("sessionId", js(id))
+    out.push("title", js(conversation_title(record)))
+    out.push("status", js(status))
+    out.push("lastReply", last)
+    out.push("recentErrors", json_list(errors))
+    std.json.encode(out.finish())
+}
+
+/// Sends the request as the composer would: queued behind a running turn when the user chose so.
+priv fn send_conversation(caller: Caller, session: Option<str>, text: str) -> str needs { Host, std.sys.Random, std.sys.Clock } fails { Failure } {
+    let clean = try { sanitize_text(text, MAX_TEXT_CHARS)? } catch {
+        Invalid { .. } => fail bad_request("The request is empty or too long.")
+    }
+    let endpoint = online()?
+    let record = owned_record(endpoint, session)?
+    let id = json_text(record, "id")
+    let (message_id, _) = new_opencode_message_id(now_ms(), 0)
+    let payload = std.json.object()
+    payload.push("id", js(message_id))
+    payload.push("text", js(clean))
+    if activity(active_sessions(endpoint), id) == "running" {
+        if Host.queue_follow_ups() {
+            payload.push("delivery", js("queue"))
+            payload.push("resume", .Bool { value: false })
+        } else {
+            payload.push("delivery", js("steer"))
+        }
+    }
+    if json_str(json_at(record, "location"), "directory") is .Some(directory) { Host.await_tools(directory) }
+    let attempted = false
+    try {
+        send_guarded(caller, endpoint, id, "POST", "prompt", std.json.encode(payload.finish()), false) { =>
+            attempted = true
+            Option<Failure>.None
+        }?
+    } catch {
+        Failure { .. } => fail unavailable(if attempted {
+            "It is not known whether the request arrived. Do not send it again unless the user asks."
+        } else {
+            "The request was not sent: this conversation cannot accept it now."
+        })
+    }
+    let out = std.json.object()
+    out.push("sent", .Bool { value: true })
+    out.push("title", js(conversation_title(record)))
+    std.json.encode(out.finish())
+}

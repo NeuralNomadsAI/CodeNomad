@@ -1,0 +1,217 @@
+// Session target verification, pre-send gates and exactly-once prompt delivery. `send_guarded` also carries the
+// turns of a Direct call.
+namespace cn.server.direct
+
+const SESSION_TIMEOUT_MS: u64 = 4000
+const RECONCILE_TIMEOUT_MS: u64 = 5000
+const PRE_SEND_TIMEOUT_MS: u64 = 5000
+const PROMPT_TIMEOUT_MS: u64 = 15000
+const BACKGROUND_TIMEOUT_MS: u64 = 2000
+
+/// A session this server owns, as OpenCode records it now.
+pub struct Owned {
+    pub target: Target
+    pub record: std.json.Value
+}
+
+pub fn endpoint() -> u64 needs { Host } fails { Failure } {
+    let .Some(found) = Host.endpoint() else { fail unavailable("OpenCode service is unavailable") }
+    found
+}
+
+pub fn is_carrier_session(id: str, record: std.json.Value) -> bool {
+    if id.starts_with("ses_cn_schedule_") || json_is(record, "title", "Mission schedule carrier") { return true }
+    if record.get_view("metadata") is .Some(m) && m.get_view("codenomad.schedule-carrier").is_some() { return true }
+    if record.get_view("model") is .Some(model) { return json_is(model, "providerID", "codenomad-missions-local") }
+    false
+}
+
+/// A live, non-carrier session located in a folder this server owns.
+pub fn verify_owned_session_at(endpoint: u64, session_id: str) -> Owned needs { Host } fails { Failure } {
+    if !valid_opencode_id(session_id) || session_id.len() > 200 { fail bad_request("Invalid session ID") }
+    let gone = unavailable("Target session is unavailable")
+    let .Some(answer) = Host.opencode(endpoint, Call {
+        method: "GET", path: "/api/session/$session_id", timeout_ms: SESSION_TIMEOUT_MS,
+    }) else { fail gone }
+    if answer.status == 404 { fail not_found("Target session not found") }
+    if answer.status != 200 { fail gone }
+    let .Some(body) = parse_json(answer.body) else { fail gone }
+    let record = json_at(body, "data")
+    if !json_is(record, "id", session_id) { fail gone }
+    if is_carrier_session(session_id, record) { fail forbidden("Mission schedule carriers and metadata require owned schedule controls") }
+    let unowned = forbidden("Session location is not owned")
+    let location = json_at(record, "location")
+    if !location.is_object() || location.get_view("workspaceID").is_some() { fail unowned }
+    let .Some(directory) = json_str(location, "directory") else { fail unowned }
+    let .Some(target) = Host.resolve(directory) else { fail unowned }
+    Owned { target, record }
+}
+
+/// The canonical directory of a session this server owns.
+pub fn verify_owned_session(session_id: str) -> str needs { Host } fails { Failure } {
+    verify_owned_session_at(endpoint()?, session_id)?.target.directory
+}
+
+priv fn same_target(a: Owned, b: Owned) -> bool {
+    for key in ["id", "location", "projectID", "parentID", "fork"] {
+        if json_at(a.record, key) != json_at(b.record, key) { return false }
+    }
+    json_at(json_at(a.record, "time"), "created") == json_at(json_at(b.record, "time"), "created")
+        && a.target.directory == b.target.directory && a.target.checkout == b.target.checkout
+        && a.target.identity == b.target.identity
+}
+
+/// Synchronous checks that must hold right before anything is sent.
+priv fn ensure_live(caller: Caller, endpoint: u64, owned: Owned) needs { Host } fails { Failure } {
+    if !Host.caller_live(caller) { fail unavailable("caller session is no longer authorized") }
+    if !Host.current(endpoint) { fail unavailable("OpenCode endpoint changed before delivery") }
+    if Host.changed(owned.target) is .Some(reason) { fail unavailable(reason) }
+}
+
+priv fn is_live(caller: Caller, endpoint: u64, owned: Owned) -> bool needs { Host } {
+    Host.caller_live(caller) && Host.current(endpoint) && Host.changed(owned.target).is_none()
+}
+
+/// Whether OpenCode already recorded the message. Only its structured 404 proves absence.
+priv fn session_has_message(endpoint: u64, session_id: str, message_id: str) -> bool needs { Host } fails { Failure } {
+    if !valid_opencode_id(session_id) || !valid_opencode_id(message_id) {
+        fail unavailable("invalid session or message identifier")
+    }
+    let .Some(answer) = Host.opencode(endpoint, Call {
+        method: "GET", path: "/api/session/$session_id/message/$message_id", timeout_ms: RECONCILE_TIMEOUT_MS,
+    }) else { fail unavailable("failed to inspect target session message") }
+    if answer.status == 404 {
+        if parse_json(answer.body) is .Some(body) && json_is(body, "_tag", "MessageNotFoundError")
+            && json_is(body, "sessionID", session_id) && json_is(body, "messageID", message_id) {
+            return false
+        }
+        fail unavailable("unverified 404 while reconciling target session message")
+    }
+    if answer.status != 200 { fail unavailable("target session message check returned HTTP ${answer.status}") }
+    let .Some(body) = parse_json(answer.body) else {
+        fail unavailable("target session message check returned unreadable JSON")
+    }
+    let row = if body.get_view("data").is_some() {
+        json_at(body, "data")
+    } else if body.get_view("info").is_some() {
+        json_at(body, "info")
+    } else {
+        body.clone()
+    }
+    let same_session = row.get_view("sessionID").is_none() || json_is(row, "sessionID", session_id)
+    if json_is(row, "id", message_id) && json_is(row, "type", "user") && same_session { return true }
+    fail unavailable("target session message lookup returned unexpected payload")
+}
+
+priv fn put_environment(endpoint: u64, session_id: str, variables: str) needs { Host } fails { Failure } {
+    let .Some(answer) = Host.opencode(endpoint, Call {
+        method: "PUT", path: "/api/session/$session_id/environment", body: "{\"variables\":$variables}",
+        timeout_ms: PRE_SEND_TIMEOUT_MS,
+    }) else { fail unavailable("failed to synchronize session environment before delivery") }
+    if answer.status < 200 || answer.status > 299 {
+        fail unavailable("session environment sync returned HTTP ${answer.status}")
+    }
+}
+
+/// Posts `body` (nothing when empty) to `/api/session/{id}/{route}` under the pre-send gates: ownership, cleanup
+/// and worktree guards, session environment, permission refresh. `before_send` runs once they all passed.
+pub fn send_guarded(
+    caller: Caller, endpoint: u64, session_id: str, method: str, route: str, body: str, background_after: bool,
+    before_send: () -> Option<Failure>,
+) needs { Host } fails { Failure } {
+    let .Some(env) = Host.environment() else { fail unavailable("profile environment snapshot is unavailable") }
+    if !Host.caller_live(caller) { fail unavailable("caller session is no longer authorized") }
+    if !Host.current(endpoint) { fail unavailable("OpenCode endpoint changed before delivery") }
+    let initial = verify_owned_session_at(endpoint, session_id)?
+    let guard = match move Host.admit(session_id, initial.target.checkout) {
+        .Ok(guard) => guard,
+        .Err(reason) => fail unavailable(reason),
+    }
+    defer Host.release(guard)
+
+    // Everything again under the guards, which closes the window between the first look and their admission.
+    let moved = unavailable("target session location changed before delivery")
+    let verified = verify_owned_session_at(endpoint, session_id)?
+    if !same_target(verified, initial) { fail moved }
+    ensure_live(caller, endpoint, verified)?
+    put_environment(endpoint, session_id, env.variables)?
+    // A turn starts: the conversation gets its memory entry first, as before a proxied send.
+    if (route == "prompt" || route == "synthetic") && is_live(caller, endpoint, verified) {
+        Host.sync_instructions(endpoint, session_id, env.memory_enabled)
+    }
+    let refreshed = false
+    if Host.permissions_stale(verified.record) {
+        let error = Host.refresh_permissions(endpoint, verified.record)
+        if !error.is_empty() { fail unavailable(error) }
+        refreshed = true
+    }
+
+    let last = verify_owned_session_at(endpoint, session_id)?
+    if !same_target(last, verified) { fail moved }
+    let permissions = json_at(last.record, "permissions")
+    if (!refreshed && Host.permissions_stale(last.record))
+        || (refreshed && !permissions.is_null() && !permissions.is_array()) {
+        fail unavailable("target session permissions changed before delivery")
+    }
+    ensure_live(caller, endpoint, last)?
+    if before_send() is .Some(failure) { fail failure.clone() }
+
+    let directory = Option.Some(last.target.directory.clone())
+    let .Some(answer) = Host.opencode(endpoint, Call {
+        method: method.clone(), path: "/api/session/$session_id/$route", directory: directory.clone(), body: body.clone(),
+        timeout_ms: PROMPT_TIMEOUT_MS,
+    }) else { fail unavailable("failed to deliver message to target session") }
+    if answer.status < 200 || answer.status > 299 {
+        fail unavailable("target session rejected message with HTTP ${answer.status}")
+    }
+    if background_after && is_live(caller, endpoint, last) {
+        let _ = Host.opencode(endpoint, Call {
+            method: "POST", path: "/api/session/$session_id/background", directory,
+            timeout_ms: BACKGROUND_TIMEOUT_MS,
+        })
+    }
+}
+
+priv fn record_attempt(d: Direct, thread_id: str, reply_id: str) -> Option<Failure> needs { std.sys.Fs, std.sys.Stdio } {
+    try {
+        d.store.with { mut store => store.record_delivery_attempt(thread_id, reply_id)? }
+    } catch { Failure { .. } => return .Some(unavailable("failed to persist delivery attempt")) }
+    .None
+}
+
+/// Delivers a persisted reply to its thread's session at most once. `true` when OpenCode already had it.
+pub fn deliver_reply(
+    d: Direct, caller: Caller, thread: DirectThread, reply: DirectMessage, move files: Vec<ReplyFile>,
+    choice_label: Option<str>, spoken: bool, needs_reconcile: bool,
+) -> bool needs { Host, std.sys.Fs, std.sys.Stdio } fails { Failure } {
+    let message_id = if reply.delivery is .Some(delivery) { delivery.opencode_message_id.clone() } else { "" }
+    if !valid_opencode_id(message_id) { fail unavailable("missing or invalid delivery metadata") }
+    let endpoint = endpoint()?
+    let session = thread.target.session_id.clone()
+    let owned = verify_owned_session_at(endpoint, session)?
+    if needs_reconcile && session_has_message(endpoint, session, message_id)? { return true }
+    // Before the guards: this wait must not hold them.
+    Host.await_tools(json_text(json_at(owned.record, "location"), "directory"))
+
+    let payload = std.json.object()
+    payload.push("id", js(message_id))
+    payload.push("text", js(format_session_prompt(thread.id, reply, choice_label, spoken)))
+    payload.push("delivery", js("steer"))
+    if !files.is_empty() {
+        // Under the stored names.
+        let rows: Vec<std.json.Value> = []
+        for i in 0..files.len() {
+            let file = std.json.object()
+            file.push("name", js(reply.files[i].name))
+            file.push("uri", js(files[i].uri))
+            rows.push(file.finish())
+        }
+        payload.push("files", json_list(rows))
+    }
+    let thread_id = thread.id.clone()
+    let reply_id = reply.id.clone()
+    send_guarded(caller, endpoint, session, "POST", "prompt", std.json.encode(payload.finish()), true) { =>
+        record_attempt(d, thread_id, reply_id)
+    }?
+    false
+}

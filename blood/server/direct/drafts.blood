@@ -1,0 +1,58 @@
+// Answers under way in the messengers, kept on disk so a chat goes on showing its question after a restart.
+namespace cn.server.direct
+
+@derive(Eq, std.Json)
+pub struct Draft {
+    pub values: Map<str, std.json.Value>
+    pub step: u64 = 0
+    /// The next message is the answer, after "Other answer".
+    pub typing: bool = false
+}
+
+pub fn Draft.new() -> Draft { Draft { values: Map.new() } }
+
+pub struct Drafts {
+    priv file: str
+    priv loaded: bool
+    /// By messenger and form.
+    priv rows: Map<str, Draft>
+}
+
+pub fn Drafts.new(data_dir: str) -> Drafts {
+    Drafts { file: std.path.join(data_dir, "direct-form-drafts.json"), loaded: false, rows: Map.new() }
+}
+
+priv fn load_rows(mut d: Drafts) needs { std.sys.Fs } {
+    if d.loaded { return }
+    d.loaded = true
+    let text = try { std.sys.Fs.read_text(d.file)? } catch { _ => return }
+    d.rows = try { std.json.decode<Map<str, Draft>>(text)? } catch { std.json.Bad { .. } => return }
+}
+
+pub fn Drafts.get(mut d: Drafts, chat: str, form: FormCard) -> Draft needs { std.sys.Fs } {
+    load_rows(mut d)
+    let draft = d.rows.lookup("$chat:${form.id}") ?? Draft.new()
+    let last = if form.fields.is_empty() { 0u64 } else { form.fields.len() - 1 }
+    if draft.step > last { draft.step = last }
+    draft
+}
+
+/// Saves a draft and forgets those of forms outside `pending`.
+pub fn Drafts.set(mut d: Drafts, chat: str, form: FormCard, move draft: Draft, pending: Vec<(str, str)>) needs { std.sys.Fs, std.sys.Stdio } {
+    load_rows(mut d)
+    d.rows.insert("$chat:${form.id}", draft)
+    let kept = Map.new<str, Draft>()
+    for key in d.rows.keys_view() {
+        for row in pending {
+            if key.ends_with(":${row.1}") && d.rows.lookup(key) is .Some(value) {
+                kept.insert(key.clone(), value)
+                break
+            }
+        }
+    }
+    d.rows = kept
+    try {
+        std.sys.Fs.make_dir_all(std.path.parent(d.file) ?? ".")?
+        std.sys.Fs.write_atomic(d.file, std.bytes.of_str(std.json.encode(d.rows)))?
+    } catch { std.sys.IoError { kind, .. } => std.sys.Stdio.eprintln("direct question draft not saved: $kind") }
+}

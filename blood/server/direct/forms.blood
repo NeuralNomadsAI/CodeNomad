@@ -1,0 +1,236 @@
+// Native question forms: one card per OpenCode request, answered under its own form ID. OpenCode owns the form;
+// a card mirrors its state, read back before and after publishing and before answering.
+namespace cn.server.direct
+
+const READ_TIMEOUT_MS: u64 = 10000
+/// Larger forms stay in the conversation: 128 threads share a 4 MiB store.
+const MAX_FORM_BYTES: u64 = 128 * 1024
+
+pub fn emit_thread_updated(thread: DirectThread) needs { Host } {
+    let event = std.json.object()
+    event.push("type", js("direct.threadUpdated"))
+    event.push("threadId", js(thread.id))
+    event.push("updatedAt", std.json.Value.from_u64(thread.updated_at))
+    event.push("unreadCount", std.json.Value.from_u64(thread.unread_count.to_u64()))
+    event.push("needsReply", .Bool { value: thread.needs_reply })
+    Host.emit(std.json.encode(event.finish()))
+}
+
+/// Tells every window, device and messenger about a new agent message.
+pub fn announce_agent_message(d: Direct, outcome: Published) needs { Host } {
+    emit_thread_updated(outcome.thread)
+    d.arrived(outcome.thread.id)
+    Host.push(outcome.thread.id, outcome.thread.target.session_id, outcome.message.id)
+    Host.mirror(outcome.thread.id, outcome.message.id)
+}
+
+/// Follows the `form.*` and `session.deleted` events of the server's own OpenCode connection.
+pub fn observe(d: Direct, endpoint: u64, event: std.json.Value) needs { Host, std.sys.Fs, std.sys.Stdio, std.sys.Random, std.sys.Clock } {
+    let data = json_at(event, "data")
+    let kind = json_text(event, "type")
+    match kind {
+        "form.created" => {
+            if card(json_at(data, "form")) is .Some(found) { publish(d, endpoint, found.clone()) }
+        },
+        "form.replied" | "form.cancelled" => {
+            let .Some(id) = json_str(data, "id") else { return }
+            let status = if kind == "form.replied" { FormStatus.Answered } else { FormStatus.Cancelled }
+            let answer: Option<std.json.Value> = .None
+            if data.get_view("answer") is .Some(found) && found.is_object() { answer = .Some(json_at(data, "answer")) }
+            settle(d, id, status, answer)
+        },
+        "session.deleted" => {
+            for row in pending_forms(d) {
+                if json_is(data, "sessionID", row.0) { settle(d, row.1, .Cancelled, .None) }
+            }
+        },
+        _ => {},
+    }
+}
+
+priv fn pending_forms(d: Direct) -> Vec<(str, str)> needs { std.sys.Fs, std.sys.Stdio } {
+    d.store.with { mut store => store.pending_forms() }
+}
+
+/// Settles the cards whose form ended while the server was away from OpenCode.
+pub fn reconcile(d: Direct, endpoint: u64) needs { Host, std.sys.Fs, std.sys.Stdio } {
+    for row in pending_forms(d) {
+        try {
+            let (status, answer) = read_state(endpoint, row.0, row.1)?
+            settle(d, row.1, status, answer)
+        } catch { Failure { .. } => continue }
+    }
+}
+
+priv fn card(row: std.json.Value) -> Option<FormCard> {
+    let .Some(id) = json_str(row, "id") else { return .None }
+    let .Some(session) = json_str(row, "sessionID") else { return .None }
+    let fields = json_items(row, "fields")
+    if !valid_opencode_id(id) || id.len() > 120 || session == "global" || !valid_opencode_id(session) { return .None }
+    if fields.is_empty() || !json_is(json_at(row, "metadata"), "kind", "question") { return .None }
+    if std.json.encode(row).len() > MAX_FORM_BYTES { return .None }
+    .Some(FormCard { id, session_id: session, title: json_text(row, "title"), fields, status: .Pending })
+}
+
+priv fn publish(d: Direct, endpoint: u64, move card: FormCard) needs { Host, std.sys.Fs, std.sys.Stdio, std.sys.Random, std.sys.Clock } {
+    let form = card.id.clone()
+    let session = card.session_id.clone()
+    let record: std.json.Value = .Null
+    let directory = ""
+    try {
+        let owned = verify_owned_session_at(endpoint, session)?
+        if !(read_state(endpoint, session, form)?.0 is .Pending) { return }
+        record = owned.record.clone()
+        directory = owned.target.directory.clone()
+    } catch { Failure { .. } => return }
+    // An existing thread keeps the name its agent chose.
+    let known = false
+    try { known = !d.store.with { mut store => store.list_for_session(session, .None)? }.is_empty() } catch {
+        Failure { .. } => known = false
+    }
+    let title: Option<str> = .None
+    let line = one_line(json_text(record, "title"))
+    if !known && !line.is_empty() { title = .Some(line) }
+    let input = PublishInput {
+        target: ThreadTarget { session_id: session.clone(), directory },
+        title, kind: .Question, text: summary(card), client_message_id: .Some("form:$form"), form: .Some(card),
+    }
+    try {
+        let outcome = d.store.with { mut store => store.publish_agent_message(input, now_ms())? }
+        if !outcome.deduplicated { announce_agent_message(d, outcome) }
+    } catch { Failure { message, .. } => std.sys.Stdio.eprintln("direct question card failed: $message") }
+    // The answer may have landed between the first read and the publication.
+    for _ in 0..3 {
+        try {
+            let (status, answer) = read_state(endpoint, session, form)?
+            settle(d, form, status, answer)
+            return
+        } catch { Failure { .. } => std.sys.Clock.sleep(std.time.seconds(2)) }
+    }
+}
+
+priv fn settle(d: Direct, form: str, status: FormStatus, move answer: Option<std.json.Value>) needs { Host, std.sys.Fs, std.sys.Stdio } {
+    if status is .Pending { return }
+    // A larger answer stays in the conversation; the card still closes.
+    if answer is .Some(found) && std.json.encode(found).len() > MAX_FORM_BYTES { answer = .None }
+    try {
+        let settled = d.store.with { mut store => store.settle_form(form, status, answer)? }
+        let .Some(thread) = settled else { return }
+        emit_thread_updated(thread)
+        for message in thread.messages {
+            if message.form is .Some(found) && found.id == form {
+                Host.mirror(thread.id, message.id)
+                break
+            }
+        }
+    } catch { Failure { message, .. } => std.sys.Stdio.eprintln("direct question card update failed: $message") }
+}
+
+/// The form's state in OpenCode. A form OpenCode no longer knows can't be answered: it is cancelled.
+priv fn read_state(endpoint: u64, session: str, form: str) -> (FormStatus, Option<std.json.Value>) needs { Host } fails { Failure } {
+    let failed = unavailable("Question state is unavailable")
+    let .Some(answer) = Host.opencode(endpoint, Call {
+        method: "GET", path: "/api/session/$session/form/$form", timeout_ms: READ_TIMEOUT_MS,
+    }) else { fail failed }
+    let .Some(body) = parse_json(answer.body) else { fail failed }
+    if answer.status == 404 && (json_is(body, "_tag", "FormNotFoundError") || json_is(body, "_tag", "SessionNotFoundError")) {
+        return (.Cancelled, .None)
+    }
+    let row = json_at(body, "data")
+    if answer.status < 200 || answer.status > 299 || !json_is(row, "id", form) || !json_is(row, "sessionID", session) {
+        fail failed
+    }
+    let state = json_at(row, "state")
+    let status = json_text(state, "status")
+    if status == "pending" { return (.Pending, .None) }
+    if status == "cancelled" { return (.Cancelled, .None) }
+    if status != "answered" { fail failed }
+    let recorded: Option<std.json.Value> = .None
+    if state.get_view("answer").is_some() { recorded = .Some(json_at(state, "answer")) }
+    (.Answered, recorded)
+}
+
+pub fn require_live(caller: Caller) needs { Host } fails { Failure } {
+    if !Host.caller_live(caller) { fail Failure { status: 401, message: "Unauthorized" } }
+}
+
+/// Answers the exact form of a card, or dismisses it without an `answer`.
+pub fn respond(d: Direct, caller: Caller, thread: str, form: str, move answer: Option<std.json.Value>) -> DirectThread needs { Host, std.sys.Fs, std.sys.Stdio } fails { Failure } {
+    require_live(caller)?
+    let card = d.store.with { mut store => store.form_card(thread, form)? }
+    let settled = conflict("Question is already settled")
+    if !(card.status is .Pending) { fail settled }
+    let .Some(endpoint) = Host.endpoint() else { fail unavailable("OpenCode is unavailable") }
+    let (current, recorded) = read_state(endpoint, card.session_id, form)?
+    if !(current is .Pending) {
+        settle(d, form, current, recorded)
+        fail settled
+    }
+    let method = "DELETE"
+    let route = "form/${card.id}"
+    let body = ""
+    let status = FormStatus.Cancelled
+    if answer is .Some(found) {
+        method = "POST"
+        route.push("/reply")
+        let payload = std.json.object()
+        payload.push("answer", found.clone())
+        body = std.json.encode(payload.finish())
+        status = .Answered
+    }
+    try {
+        send_guarded(caller, endpoint, card.session_id, method, route, body, false) { => Option<Failure>.None }?
+        settle(d, card.id, status, answer)
+    } catch {
+        Failure { message, .. } => {
+            // Only OpenCode knows whether a lost response was recorded, or another device answered first.
+            let now = FormStatus.Pending
+            let found: Option<std.json.Value> = .None
+            try {
+                let (status, recorded) = read_state(endpoint, card.session_id, card.id)?
+                now = status
+                found = recorded
+            } catch { Failure { .. } => now = .Pending }
+            settle(d, card.id, now, found)
+            fail Failure { status: if now is .Pending { 502u64 } else { 409u64 }, message: message.clone() }
+        }
+    }
+    require_live(caller)?
+    d.store.with { mut store => store.get_thread(thread)? }
+}
+
+priv fn one_line(text: str) -> str {
+    let spaced = ""
+    for c in text.chars() {
+        let u: u32 = c
+        if is_control(u) { spaced.push(" ") } else { spaced.push_char(c) }
+    }
+    take_chars(spaced.trim(), MAX_TITLE_CHARS)
+}
+
+/// Plain text of the questions, for the inbox preview and notifications.
+priv fn summary(card: FormCard) -> str {
+    let lines: Vec<str> = []
+    for field in card.fields {
+        if json_flag(field, "hidden") { continue }
+        let text = json_text(field, "description").trim()
+        if text.is_empty() { text = json_text(field, "title").trim() }
+        if !text.is_empty() { lines.push(text) }
+        for option in json_items(field, "options") {
+            let label = json_str(option, "label")
+            if label.is_none() { label = json_str(option, "value") }
+            if label is .Some(found) { lines.push("• $found") }
+        }
+    }
+    if lines.is_empty() { lines.push(card.title.clone()) }
+    let text = ""
+    let count: u64 = 0
+    for c in std.text.join(lines, "\n").chars() {
+        let u: u32 = c
+        if is_control(u) && u != 10 && u != 9 { continue }
+        if count == MAX_TEXT_CHARS { break }
+        text.push_char(c)
+        count += 1
+    }
+    if text.trim().is_empty() { "?" } else { text }
+}

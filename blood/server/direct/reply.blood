@@ -1,0 +1,207 @@
+// Human replies and the handlers of `/api/direct/*`. The HTTP core adds `Cache-Control: no-store`, reads the
+// bodies and turns a `Failure` into its error response.
+namespace cn.server.direct
+
+/// Attached files travel in the body, under the composer's limits.
+pub const MAX_REPLY_BODY_BYTES: u64 = 32 * 1024 * 1024
+/// Every other body.
+pub const MAX_BODY_BYTES: u64 = 64 * 1024
+const MAX_ATTACHMENTS: u64 = 10
+const MAX_ATTACHMENT_BYTES: u64 = 20 * 1024 * 1024
+
+/// Records a human reply and delivers it to its session, once per `clientMessageId`. Messaging bridges use
+/// it too.
+pub fn submit_reply(d: Direct, caller: Caller, move input: ReplyInput, move files: Vec<ReplyFile>, spoken: bool) -> Published needs { Host, std.sys.Fs, std.sys.Stdio, std.sys.Random, std.sys.Clock } fails { Failure } {
+    let attached: Vec<MessageFile> = []
+    for file in files {
+        try { attached.push(describe_file(file)?) } catch { Invalid { reason } => fail bad_request(reason) }
+    }
+    // Concurrent retries of one reply wait here, then find it delivered.
+    let key = "${input.thread_id}\n${input.client_message_id}"
+    while !d.claim_reply(key) { std.sys.Clock.sleep(std.time.millis(10)) }
+    defer d.release_reply(key)
+    require_live(caller)?
+
+    let prepared = d.store.with { mut store => store.prepare_user_reply(input, attached, now_ms())? }
+    let Prepared { thread, message, choice_label, already_delivered, needs_reconcile } = move prepared
+    if already_delivered {
+        require_live(caller)?
+        return Published { thread, message, deduplicated: true }
+    }
+    let reconciled = false
+    let error = ""
+    try {
+        reconciled = deliver_reply(d, caller, thread, message, move files, choice_label, spoken, needs_reconcile)?
+    } catch { Failure { message, .. } => error = message.clone() }
+    let finished = d.store.with { mut store => store.finish_delivery(thread.id, message.id, now_ms(), error)? }
+    let (updated, reply) = move finished
+    emit_thread_updated(updated)
+    if reply.delivered() && !is_external_bridge_device(reply.device_id) { Host.mirror(updated.id, reply.id) }
+    require_live(caller)?
+    Published { thread: updated, message: reply, deduplicated: reconciled }
+}
+
+priv fn require_thread_id(id: str) fails { Failure } {
+    if !valid_thread_id(id) { fail bad_request("Invalid direct thread ID") }
+}
+
+priv fn thread_json(thread: DirectThread) -> str {
+    let out = "{\"thread\":"
+    out.push(std.json.encode(thread))
+    out.push("}")
+    out
+}
+
+/// `GET /api/direct/threads`
+pub fn list_threads(d: Direct, caller: Caller) -> str needs { Host, std.sys.Fs, std.sys.Stdio } fails { Failure } {
+    require_live(caller)?
+    let threads = d.store.with { mut store => store.list_summaries()? }
+    let out = "{\"threads\":"
+    out.push(std.json.encode(threads))
+    out.push("}")
+    out
+}
+
+/// `GET /api/direct/threads/{id}`
+pub fn get_thread(d: Direct, caller: Caller, id: str) -> str needs { Host, std.sys.Fs, std.sys.Stdio } fails { Failure } {
+    require_live(caller)?
+    require_thread_id(id)?
+    thread_json(d.store.with { mut store => store.get_thread(id)? })
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase", deny_unknown_fields)
+priv struct ReplyBody {
+    client_message_id: str
+    text: str
+    files: Vec<ReplyFile> = []
+    in_reply_to: Option<str> = .None
+    choice_id: Option<str> = .None
+    source_ref: Option<SourceRef> = .None
+}
+
+/// Decoded size of a `data:` URI, `.None` when its data is invalid.
+priv fn inline_size(metadata: str, payload: str) -> Option<u64> {
+    if base64_marker(metadata).is_some() {
+        let length = payload.len()
+        let padding: u64 = 0
+        while padding < length && payload.byte(length - 1 - padding) == '=' { padding += 1 }
+        if length % 4 != 0 || padding > 2 { return .None }
+        for i in 0..length - padding {
+            let b = payload.byte(i)
+            if !is_alnum(b) && b != '+' && b != '/' { return .None }
+        }
+        return .Some(length / 4 * 3 - padding)
+    }
+    let size: u64 = 0
+    let i: u64 = 0
+    while i < payload.len() {
+        if payload.byte(i) == '%' {
+            if i + 2 >= payload.len() || std.enc.hex_nibble(payload.byte(i + 1)).is_none()
+                || std.enc.hex_nibble(payload.byte(i + 2)).is_none() {
+                return .None
+            }
+            i += 3
+        } else {
+            i += 1
+        }
+        size += 1
+    }
+    .Some(size)
+}
+
+/// The composer's limits on the number and size of attached files.
+priv fn budget(files: Vec<ReplyFile>) fails { Failure } {
+    let count: u64 = 0
+    let total: u64 = 0
+    for file in files {
+        let .Some((metadata, payload)) = data_uri(file.uri) else { continue }
+        let .Some(size) = inline_size(metadata, payload) else { fail bad_request("Prompt attachment data is invalid") }
+        count += 1
+        total += size
+        if size > MAX_ATTACHMENT_BYTES || count > MAX_ATTACHMENTS || total > MAX_ATTACHMENT_BYTES {
+            fail Failure { status: 413, message: "Prompt attachments exceed the supported limits" }
+        }
+    }
+}
+
+/// `POST /api/direct/threads/{id}/replies[?spoken=true]`; `device` names a paired device.
+pub fn post_reply(d: Direct, caller: Caller, id: str, device: Option<str>, spoken: bool, body: str) -> str needs { Host, std.sys.Fs, std.sys.Stdio, std.sys.Random, std.sys.Clock } fails { Failure } {
+    require_live(caller)?
+    require_thread_id(id)?
+    let parsed = try { std.json.decode<ReplyBody>(body)? } catch {
+        std.json.Bad { .. } => fail bad_request("Invalid reply payload")
+    }
+    let ReplyBody { client_message_id, text, files, in_reply_to, choice_id, source_ref } = move parsed
+    budget(files)?
+    let cid = client_message_id.trim()
+    if !valid_token(cid, MAX_CLIENT_MESSAGE_ID_CHARS) { fail bad_request("Invalid clientMessageId") }
+    let clean = ""
+    if !text.trim().is_empty() || files.is_empty() {
+        try { clean = sanitize_text(text, MAX_TEXT_CHARS)? } catch { Invalid { reason } => fail bad_request(reason) }
+    }
+    let target: Option<str> = .None
+    if in_reply_to is .Some(raw) {
+        let mid = raw.trim()
+        if !valid_message_id(mid) { fail bad_request("Invalid inReplyTo message ID") }
+        target = .Some(mid)
+    }
+    let choice: Option<str> = .None
+    if choice_id is .Some(raw) && !raw.trim().is_empty() { choice = .Some(raw.trim()) }
+    let source: Option<SourceRef> = .None
+    if source_ref is .Some(raw) {
+        try { source = .Some(validate_source_ref(raw)?) } catch { Invalid { reason } => fail bad_request(reason) }
+    }
+    let input = ReplyInput {
+        thread_id: id.clone(), text: clean, in_reply_to: target, choice_id: choice, source_ref: source,
+        client_message_id: cid, device_id: device.clone(),
+    }
+    let outcome = submit_reply(d, caller, move input, move files, spoken)?
+    "{\"thread\":${std.json.encode(outcome.thread)},\"message\":${std.json.encode(outcome.message)},\"deduplicated\":${outcome.deduplicated}}"
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+priv struct FormReplyBody { answer: Map<str, std.json.Value> }
+
+/// `POST /api/direct/threads/{id}/forms/{form}/reply`
+pub fn post_form_reply(d: Direct, caller: Caller, id: str, form: str, body: str) -> str needs { Host, std.sys.Fs, std.sys.Stdio } fails { Failure } {
+    let parsed = try { std.json.decode<FormReplyBody>(body)? } catch {
+        std.json.Bad { .. } => fail bad_request("Invalid question reply")
+    }
+    let answer = std.json.object()
+    for key in parsed.answer.keys_view() {
+        if parsed.answer.get_view(key) is .Some(value) { answer.push(key, value.to_owned()) }
+    }
+    thread_json(respond(d, caller, id, form, .Some(answer.finish()))?)
+}
+
+/// `DELETE /api/direct/threads/{id}/forms/{form}`
+pub fn delete_form(d: Direct, caller: Caller, id: str, form: str) -> str needs { Host, std.sys.Fs, std.sys.Stdio } fails { Failure } {
+    thread_json(respond(d, caller, id, form, .None)?)
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase", deny_unknown_fields)
+priv struct ReadBody { message_id: Option<str> = .None }
+
+/// `POST /api/direct/threads/{id}/read`; an empty body reads everything.
+pub fn post_read(d: Direct, caller: Caller, id: str, body: str) -> str needs { Host, std.sys.Fs, std.sys.Stdio } fails { Failure } {
+    require_live(caller)?
+    require_thread_id(id)?
+    if body.len() > MAX_BODY_BYTES { fail Failure { status: 413, message: "Request body is too large" } }
+    let message_id: Option<str> = .None
+    if !body.is_empty() {
+        let parsed = try { std.json.decode<ReadBody>(body)? } catch {
+            std.json.Bad { .. } => fail bad_request("Invalid read payload")
+        }
+        if parsed.message_id is .Some(raw) {
+            let mid = raw.trim()
+            if !valid_message_id(mid) { fail bad_request("Invalid messageId") }
+            message_id = .Some(mid)
+        }
+    }
+    let marked = d.store.with { mut store => store.mark_read(id, message_id)? }
+    if marked.1 { emit_thread_updated(marked.0) }
+    thread_json(marked.0)
+}

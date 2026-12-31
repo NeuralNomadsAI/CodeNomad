@@ -1,0 +1,522 @@
+// Bounded persisted storage of Direct threads, in `<data>/direct-threads.json`. The caller serializes access.
+namespace cn.server.direct
+
+const STORE_VERSION: u32 = 1
+const STORE_FILENAME: str = "direct-threads.json"
+/// Room below the ceiling for the delivery and read updates that follow a write.
+const HEADROOM: u64 = 256 * 1024
+
+/// An HTTP status and the message that goes with it.
+@derive(Eq, Show)
+pub struct Failure {
+    pub status: u64
+    pub message: str
+}
+
+pub fn not_found(message: str) -> Failure { Failure { status: 404, message: message.clone() } }
+pub fn forbidden(message: str) -> Failure { Failure { status: 403, message: message.clone() } }
+pub fn bad_request(message: str) -> Failure { Failure { status: 400, message: message.clone() } }
+pub fn conflict(message: str) -> Failure { Failure { status: 409, message: message.clone() } }
+pub fn unavailable(message: str) -> Failure { Failure { status: 503, message: message.clone() } }
+
+priv fn broken(detail: str) -> Failure needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("direct thread storage failed: $detail")
+    Failure { status: 500, message: "Direct thread storage failed" }
+}
+
+@derive(std.Json)
+priv struct PersistedStore {
+    version: u32
+    threads: Vec<DirectThread>
+}
+
+pub struct Store {
+    priv file: str
+    priv max_bytes: u64
+    priv budget: u64
+    priv loaded: bool
+    priv threads: Vec<DirectThread>
+    priv last_opencode_id: u64
+}
+
+pub struct PublishInput {
+    pub thread_id: Option<str> = .None
+    pub target: ThreadTarget
+    pub title: Option<str> = .None
+    pub label: Option<str> = .None
+    pub kind: MessageKind
+    pub text: str
+    pub choices: Vec<Choice> = []
+    pub source_ref: Option<SourceRef> = .None
+    pub client_message_id: Option<str> = .None
+    pub form: Option<FormCard> = .None
+}
+
+pub struct Published {
+    pub thread: DirectThread
+    pub message: DirectMessage
+    pub deduplicated: bool
+}
+
+pub struct ReplyInput {
+    pub thread_id: str
+    pub text: str
+    pub in_reply_to: Option<str> = .None
+    pub choice_id: Option<str> = .None
+    pub source_ref: Option<SourceRef> = .None
+    pub client_message_id: str
+    pub device_id: Option<str> = .None
+}
+
+pub struct Prepared {
+    pub thread: DirectThread
+    pub message: DirectMessage
+    pub choice_label: Option<str>
+    pub already_delivered: bool
+    /// A delivery was tried: OpenCode may hold the message already.
+    pub needs_reconcile: bool
+}
+
+pub fn Store.new(data_dir: str) -> Store { Store.with_budgets(data_dir, MAX_STORE_BYTES, MAX_STORE_BYTES - HEADROOM) }
+
+pub fn Store.with_budgets(data_dir: str, max_bytes: u64, budget: u64) -> Store {
+    Store {
+        file: std.path.join(data_dir, STORE_FILENAME), max_bytes, budget, loaded: false, threads: [],
+        last_opencode_id: 0,
+    }
+}
+
+priv fn load(mut s: Store) needs { std.sys.Fs, std.sys.Stdio } fails { Failure } {
+    if s.loaded { return }
+    let found = try { std.sys.Fs.exists(s.file)? } catch { std.sys.IoError { kind, .. } => fail broken("$kind") }
+    if found {
+        let bytes = try { std.sys.Fs.read_regular_bounded(s.file, s.max_bytes)? } catch {
+            std.sys.IoError { kind, .. } => fail broken("$kind")
+        }
+        let parsed = try { std.json.decode_bytes<PersistedStore>(bytes.view_of())? } catch {
+            std.json.Bad { at, .. } => fail broken("invalid store at byte $at")
+        }
+        if parsed.version != STORE_VERSION { fail broken("unsupported direct threads store version") }
+        let PersistedStore { threads, .. } = move parsed
+        s.threads = threads
+    }
+    s.loaded = true
+}
+
+priv fn serialize(threads: Vec<DirectThread>) -> str {
+    std.json.encode(PersistedStore { version: STORE_VERSION, threads: threads.clone() })
+}
+
+priv fn persist_text(s: Store, text: str) needs { std.sys.Fs, std.sys.Stdio } fails { Failure } {
+    if text.len() > s.max_bytes { fail broken("direct threads store exceeds size bound") }
+    try {
+        std.sys.Fs.make_dir_all(std.path.parent(s.file) ?? ".")?
+        std.sys.Fs.write_atomic(s.file, std.bytes.of_str(text))?
+    } catch { std.sys.IoError { kind, .. } => fail broken("$kind") }
+}
+
+/// Persists `next`, then makes it the current threads.
+priv fn commit(mut s: Store, move next: Vec<DirectThread>) needs { std.sys.Fs, std.sys.Stdio } fails { Failure } {
+    persist_text(s, serialize(next))?
+    s.threads = next
+}
+
+priv fn find_thread(threads: Vec<DirectThread>, id: str) -> u64 fails { Failure } {
+    for i in 0..threads.len() {
+        if threads[i].id == id { return i }
+    }
+    fail not_found("Direct thread not found")
+}
+
+priv fn find_session(threads: Vec<DirectThread>, session_id: str) -> Option<u64> {
+    for i in 0..threads.len() {
+        if threads[i].target.session_id == session_id { return .Some(i) }
+    }
+    .None
+}
+
+pub fn Store.list_summaries(mut s: Store) -> Vec<DirectThreadSummary> needs { std.sys.Fs, std.sys.Stdio } fails { Failure } {
+    load(mut s)?
+    let out: Vec<DirectThreadSummary> = []
+    for t in s.threads { out.push(t.summary()) }
+    out.sort_by { a, b =>
+        let by_rank = rank(b.needs_reply, b.unread_count).cmp(rank(a.needs_reply, a.unread_count))
+        if !(by_rank is .Equal) { return by_rank }
+        let by_time = b.updated_at.cmp(a.updated_at)
+        if !(by_time is .Equal) { return by_time }
+        std.text.cmp(a.id, b.id)
+    }
+    out
+}
+
+priv fn rank(needs_reply: bool, unread: u32) -> u64 {
+    (if needs_reply { 2u64 } else { 0u64 }) + (if unread > 0 { 1u64 } else { 0u64 })
+}
+
+pub fn Store.get_thread(mut s: Store, id: str) -> DirectThread needs { std.sys.Fs, std.sys.Stdio } fails { Failure } {
+    load(mut s)?
+    let at = find_thread(s.threads, id)?
+    s.threads[at].clone()
+}
+
+/// The threads of one session, newest first, or the one it names.
+pub fn Store.list_for_session(mut s: Store, session_id: str, thread_id: Option<str>) -> Vec<DirectThread> needs { std.sys.Fs, std.sys.Stdio } fails { Failure } {
+    load(mut s)?
+    if thread_id is .Some(id) {
+        let at = find_thread(s.threads, id)?
+        if s.threads[at].target.session_id != session_id { fail forbidden("Direct thread is owned by another session") }
+        return [s.threads[at].clone()]
+    }
+    let out: Vec<DirectThread> = []
+    for t in s.threads {
+        if t.target.session_id == session_id { out.push(t.clone()) }
+    }
+    out.sort_by { a, b =>
+        let by_time = b.updated_at.cmp(a.updated_at)
+        if !(by_time is .Equal) { return by_time }
+        std.text.cmp(a.id, b.id)
+    }
+    out
+}
+
+pub fn Store.publish_agent_message(mut s: Store, input: PublishInput, now_ms: u64) -> Published needs { std.sys.Fs, std.sys.Stdio, std.sys.Random } fails { Failure } {
+    load(mut s)?
+    let next = s.threads.clone()
+    let session = input.target.session_id.clone()
+    let at: u64 = 0
+    if input.thread_id is .Some(id) {
+        at = find_thread(next, id)?
+        if next[at].target.session_id != session { fail forbidden("Direct thread is owned by another session") }
+    } else if find_session(next, session) is .Some(found) {
+        at = found
+    } else {
+        let title = if input.title is .Some(title) {
+            title.clone()
+        } else if input.label is .Some(label) {
+            label.clone()
+        } else {
+            session.clone()
+        }
+        while next.len() >= MAX_THREADS { let _ = evict_oldest(mut next, "") }
+        next.push(DirectThread {
+            id: new_id("dth_"), target: input.target.clone(), title, label: input.label.clone(), unread_count: 0,
+            needs_reply: false, created_at: now_ms, updated_at: now_ms, messages: [],
+        })
+        at = next.len() - 1
+    }
+
+    // Agent-side idempotency, before anything changes.
+    if input.client_message_id is .Some(cid) {
+        for m in next[at].messages {
+            if m.sender is .Agent && m.client_message_id == .Some(cid.clone()) && m.form.is_some() == input.form.is_some() {
+                return Published { thread: next[at].clone(), message: m.clone(), deduplicated: true }
+            }
+        }
+    }
+
+    let id = next[at].id.clone()
+    // The canonical directory and mission link follow the agent; the session never changes.
+    next[at].target.directory = input.target.directory.clone()
+    if input.target.mission_id is .Some(mission) { next[at].target.mission_id = .Some(mission.clone()) }
+    if input.title is .Some(title) { next[at].title = title.clone() }
+    if input.label is .Some(label) { next[at].label = .Some(label.clone()) }
+    let message = DirectMessage {
+        id: new_id("dmsg_"), thread_id: id.clone(), sender: .Agent, kind: input.kind, text: input.text.clone(),
+        choices: input.choices.clone(), source_ref: input.source_ref.clone(),
+        client_message_id: input.client_message_id.clone(), created_at: now_ms, form: input.form.clone(),
+    }
+    next[at].messages.push(message.clone())
+    trim_messages(mut next[at].messages)
+    recompute(mut next[at])
+    next[at].updated_at = now_ms
+    commit_within(mut s, move next, id)?
+    let thread = s.get_thread(id)?
+    Published { thread, message, deduplicated: false }
+}
+
+/// Records a human reply under its `clientMessageId`, pending with a stable OpenCode ID, before any POST.
+pub fn Store.prepare_user_reply(mut s: Store, input: ReplyInput, files: Vec<MessageFile>, now_ms: u64) -> Prepared needs { std.sys.Fs, std.sys.Stdio, std.sys.Random } fails { Failure } {
+    load(mut s)?
+    let at = find_thread(s.threads, input.thread_id)?
+    let cid = Option.Some(input.client_message_id.clone())
+
+    // The same client ID names the same reply; anything else under it is refused, never swallowed.
+    for m in s.threads[at].messages {
+        if m.sender is .User && m.client_message_id == cid {
+            if m.text != input.text || m.files != files || m.in_reply_to != input.in_reply_to
+                || m.choice_id != input.choice_id || m.source_ref != input.source_ref {
+                fail conflict("clientMessageId was already used for a different reply")
+            }
+            let needs_reconcile = if m.delivery is .Some(d) { d.attempts > 0 && !(d.status is .Delivered) } else { false }
+            return Prepared {
+                thread: s.threads[at].clone(), message: m.clone(),
+                choice_label: choice_label(s.threads[at], m.in_reply_to, m.choice_id),
+                already_delivered: m.delivered(), needs_reconcile,
+            }
+        }
+    }
+
+    let label: Option<str> = .None
+    if input.in_reply_to is .Some(target) {
+        let found = false
+        for m in s.threads[at].messages {
+            if m.id == target && m.sender is .Agent { found = true }
+        }
+        if !found { fail bad_request("inReplyTo does not match an agent message in this thread") }
+        if input.choice_id.is_some() {
+            label = choice_label(s.threads[at], input.in_reply_to, input.choice_id)
+            if label.is_none() { fail bad_request("choiceId does not match any choice on inReplyTo") }
+        }
+    } else if input.choice_id.is_some() {
+        fail bad_request("choiceId requires inReplyTo")
+    }
+
+    let next = s.threads.clone()
+    let id = next[at].id.clone()
+    let msg_id = new_id("dmsg_")
+    let (opencode_id, last) = new_opencode_message_id(now_ms, s.last_opencode_id)
+    s.last_opencode_id = last
+    let message = DirectMessage {
+        id: msg_id.clone(), thread_id: id.clone(), sender: .User, kind: .Reply, text: input.text.clone(), files: files.clone(),
+        in_reply_to: input.in_reply_to.clone(), choice_id: input.choice_id.clone(), source_ref: input.source_ref.clone(),
+        client_message_id: cid, device_id: input.device_id.clone(), created_at: now_ms,
+        delivery: .Some(DeliveryState { status: .Pending, opencode_message_id: opencode_id, attempts: 0 }),
+    }
+    next[at].messages.push(message.clone())
+    trim_messages(mut next[at].messages)
+    next[at].last_read_message_id = .Some(msg_id)
+    recompute(mut next[at])
+    next[at].updated_at = now_ms
+    commit_within(mut s, move next, id)?
+    let thread = s.get_thread(id)?
+    Prepared { thread, message, choice_label: label, already_delivered: false, needs_reconcile: false }
+}
+
+priv fn find_message(t: DirectThread, message_id: str) -> u64 fails { Failure } {
+    if t.position(message_id) is .Some(at) { return at }
+    fail not_found("Direct message not found")
+}
+
+/// Marks a delivery attempt before the POST, so that a crash forces reconciliation on retry.
+pub fn Store.record_delivery_attempt(mut s: Store, thread_id: str, message_id: str) needs { std.sys.Fs, std.sys.Stdio } fails { Failure } {
+    load(mut s)?
+    let next = s.threads.clone()
+    let at = find_thread(next, thread_id)?
+    let m = find_message(next[at], message_id)?
+    if next[at].messages[m].delivery is .Some(d) {
+        let updated = d.clone()
+        updated.attempts = if d.attempts == std.u32.MAX { d.attempts } else { d.attempts + 1 }
+        updated.status = .Pending
+        updated.error = .None
+        next[at].messages[m].delivery = .Some(updated)
+    }
+    commit(mut s, move next)?
+}
+
+/// `error` is empty when the message reached the session.
+pub fn Store.finish_delivery(mut s: Store, thread_id: str, message_id: str, delivered_at: u64, error: str) -> (DirectThread, DirectMessage) needs { std.sys.Fs, std.sys.Stdio } fails { Failure } {
+    load(mut s)?
+    let next = s.threads.clone()
+    let at = find_thread(next, thread_id)?
+    let m = find_message(next[at], message_id)?
+    if next[at].messages[m].delivery is .Some(d) {
+        let updated = d.clone()
+        if error.is_empty() {
+            updated.status = .Delivered
+            updated.delivered_at = .Some(delivered_at)
+            updated.error = .None
+        } else {
+            updated.status = .Failed
+            updated.error = .Some(error.clone())
+        }
+        next[at].messages[m].delivery = .Some(updated)
+    }
+    next[at].needs_reply = needs_reply(next[at].messages)
+    let thread = next[at].clone()
+    let message = next[at].messages[m].clone()
+    commit(mut s, move next)?
+    (thread, message)
+}
+
+/// Advances the read position, never back. The flag says whether anything changed.
+pub fn Store.mark_read(mut s: Store, thread_id: str, message_id: Option<str>) -> (DirectThread, bool) needs { std.sys.Fs, std.sys.Stdio } fails { Failure } {
+    load(mut s)?
+    let next = s.threads.clone()
+    let at = find_thread(next, thread_id)?
+    let target: u64 = 0
+    if message_id is .Some(id) {
+        let .Some(found) = next[at].position(id) else { fail bad_request("messageId not found in thread") }
+        target = found
+    } else if next[at].messages.is_empty() {
+        if next[at].unread_count == 0 { return (next[at].clone(), false) }
+        next[at].unread_count = 0
+        let thread = next[at].clone()
+        commit(mut s, move next)?
+        return (thread, true)
+    } else {
+        target = next[at].messages.len() - 1
+    }
+    if next[at].last_read_message_id is .Some(current) {
+        if next[at].position(current) is .Some(position) && position >= target { return (next[at].clone(), false) }
+    }
+    next[at].last_read_message_id = .Some(next[at].messages[target].id.clone())
+    next[at].unread_count = unread_after(next[at].messages, target + 1)
+    let thread = next[at].clone()
+    commit(mut s, move next)?
+    (thread, true)
+}
+
+/// `(session, form)` of every card still waiting for an answer.
+pub fn Store.pending_forms(mut s: Store) -> Vec<(str, str)> needs { std.sys.Fs, std.sys.Stdio } {
+    try { load(mut s)? } catch { Failure { .. } => return [] }
+    let out: Vec<(str, str)> = []
+    for t in s.threads {
+        for m in t.messages {
+            if m.has_pending_form() && m.form is .Some(form) { out.push((form.session_id.clone(), form.id.clone())) }
+        }
+    }
+    out
+}
+
+pub fn Store.form_card(mut s: Store, thread_id: str, form_id: str) -> FormCard needs { std.sys.Fs, std.sys.Stdio } fails { Failure } {
+    let thread = s.get_thread(thread_id)?
+    for m in thread.messages {
+        if m.form is .Some(form) && form.id == form_id { return form.clone() }
+    }
+    fail not_found("Question not found")
+}
+
+/// Records the end of a form; `.None` when no card was waiting for it.
+pub fn Store.settle_form(mut s: Store, form_id: str, status: FormStatus, answer: Option<std.json.Value>) -> Option<DirectThread> needs { std.sys.Fs, std.sys.Stdio } fails { Failure } {
+    load(mut s)?
+    for at in 0..s.threads.len() {
+        for m in 0..s.threads[at].messages.len() {
+            let waits = s.threads[at].messages[m].has_pending_form()
+                && (if s.threads[at].messages[m].form is .Some(form) { form.id == form_id } else { false })
+            if !waits { continue }
+            let next = s.threads.clone()
+            if next[at].messages[m].form is .Some(form) {
+                let settled = form.clone()
+                settled.status = status
+                settled.answer = answer.clone()
+                next[at].messages[m].form = .Some(settled)
+            }
+            recompute(mut next[at])
+            let id = next[at].id.clone()
+            commit_within(mut s, move next, id)?
+            return .Some(s.get_thread(id)?)
+        }
+    }
+    .None
+}
+
+/// Whether an agent message is still unread and unanswered: Web Push drops the alert otherwise.
+pub fn Store.has_unhandled_message(mut s: Store, thread_id: str, message_id: str) -> bool needs { std.sys.Fs, std.sys.Stdio } {
+    let thread = try { s.get_thread(thread_id)? } catch { Failure { .. } => return false }
+    let .Some(at) = thread.position(message_id) else { return false }
+    if !(thread.messages[at].sender is .Agent) { return false }
+    if thread.last_read_message_id is .Some(current) {
+        if thread.position(current) is .Some(read) && at <= read { return false }
+    }
+    if thread.messages[at].form.is_some() { return thread.messages[at].has_pending_form() }
+    for i in at + 1..thread.messages.len() {
+        if thread.messages[i].sender is .User && thread.messages[i].delivered() { return false }
+    }
+    true
+}
+
+priv fn needs_reply(messages: Vec<DirectMessage>) -> bool {
+    // A form waits for its own answer; a message never settles it.
+    for m in messages {
+        if m.has_pending_form() { return true }
+    }
+    let answered = false
+    let i = messages.len()
+    while i > 0 {
+        i -= 1
+        if messages[i].sender is .User && messages[i].delivered() { answered = true }
+        if messages[i].sender is .Agent && messages[i].kind.expects_reply() && messages[i].form.is_none() {
+            return !answered
+        }
+    }
+    false
+}
+
+priv fn unread_after(messages: Vec<DirectMessage>, start: u64) -> u32 {
+    let n: u32 = 0
+    for i in start..messages.len() {
+        if messages[i].counts_as_unread() { n += 1 }
+    }
+    n
+}
+
+priv fn recompute(mut t: DirectThread) {
+    let start: u64 = 0
+    if t.last_read_message_id is .Some(current) {
+        if t.position(current) is .Some(at) { start = at + 1 }
+    }
+    t.unread_count = unread_after(t.messages, start)
+    t.needs_reply = needs_reply(t.messages)
+}
+
+priv fn choice_label(t: DirectThread, in_reply_to: Option<str>, choice_id: Option<str>) -> Option<str> {
+    let .Some(message_id) = in_reply_to else { return .None }
+    let .Some(choice) = choice_id else { return .None }
+    let .Some(at) = t.position(message_id) else { return .None }
+    for c in t.messages[at].choices {
+        if c.id == choice { return .Some(c.label.clone()) }
+    }
+    .None
+}
+
+priv fn drop_front(mut messages: Vec<DirectMessage>, count: u64) {
+    let kept: Vec<DirectMessage> = []
+    for i in count..messages.len() { kept.push(messages[i].clone()) }
+    messages = kept
+}
+
+priv fn trim_messages(mut messages: Vec<DirectMessage>) {
+    if messages.len() > MAX_MESSAGES_PER_THREAD { drop_front(mut messages, messages.len() - MAX_MESSAGES_PER_THREAD) }
+}
+
+/// Drops the least pressing thread other than `keep`.
+priv fn evict_oldest(mut threads: Vec<DirectThread>, keep: str) -> bool {
+    let best: Option<u64> = .None
+    for i in 0..threads.len() {
+        if threads[i].id == keep { continue }
+        let better = if best is .Some(b) {
+            let mine = rank(threads[i].needs_reply, threads[i].unread_count)
+            let theirs = rank(threads[b].needs_reply, threads[b].unread_count)
+            mine < theirs || (mine == theirs && threads[i].updated_at < threads[b].updated_at)
+        } else {
+            true
+        }
+        if better { best = .Some(i) }
+    }
+    let .Some(at) = best else { return false }
+    let kept: Vec<DirectThread> = []
+    for i in 0..threads.len() {
+        if i != at { kept.push(threads[i].clone()) }
+    }
+    threads = kept
+    true
+}
+
+/// Evicts other threads, then old messages of `keep`, until the store fits its write budget.
+priv fn commit_within(mut s: Store, move next: Vec<DirectThread>, keep: str) needs { std.sys.Fs, std.sys.Stdio } fails { Failure } {
+    let text = ""
+    loop () {
+        text = serialize(next)
+        if text.len() <= s.budget { break }
+        if evict_oldest(mut next, keep) { continue() }
+        let at = find_thread(next, keep)?
+        let count = next[at].messages.len()
+        if count <= 1 { fail broken("direct thread exceeds storage budget") }
+        let dropped = std.num.clamp(count / 4, 1, count - 1)
+        drop_front(mut next[at].messages, dropped)
+        recompute(mut next[at])
+        continue()
+    }
+    persist_text(s, text)?
+    s.threads = next
+}

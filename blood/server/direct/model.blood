@@ -1,0 +1,319 @@
+// Domain types, bounds, validation and prompt framing of Direct threads (dev-docs/DIRECT_CHANNEL.md).
+namespace cn.server.direct
+
+pub const MAX_THREADS: u64 = 128
+pub const MAX_MESSAGES_PER_THREAD: u64 = 200
+pub const MAX_TITLE_CHARS: u64 = 120
+pub const MAX_LABEL_CHARS: u64 = 64
+pub const MAX_TEXT_CHARS: u64 = 4000
+pub const MAX_CHOICES: u64 = 8
+pub const MAX_CHOICE_ID_CHARS: u64 = 64
+pub const MAX_CHOICE_LABEL_CHARS: u64 = 120
+pub const MAX_CLIENT_MESSAGE_ID_CHARS: u64 = 128
+pub const MAX_SOURCE_FIELD_CHARS: u64 = 128
+/// File names and types are kept in the store, which other threads share.
+pub const MAX_FILE_FIELD_CHARS: u64 = 255
+pub const MAX_STORE_BYTES: u64 = 4 * 1024 * 1024
+
+@derive(Eq, std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct ThreadTarget {
+    pub session_id: str
+    pub directory: str
+    @std.Json(omit_empty) pub mission_id: Option<str> = .None
+}
+
+@derive(Eq, std.Json)
+pub struct SourceRef {
+    pub kind: str
+    pub id: str
+    @std.Json(omit_empty) pub version: Option<str> = .None
+}
+
+@derive(Eq, std.Json)
+pub struct Choice { pub id: str, pub label: str }
+
+@derive(Copy, Eq, Show, std.Json)
+@std.Json(rename_all: "lowercase")
+pub enum Sender { Agent, User }
+
+@derive(Copy, Eq, Show, std.Json)
+@std.Json(rename_all: "lowercase")
+pub enum MessageKind { Info, Update, Question, Decision, Reply }
+
+pub fn MessageKind.is_agent_kind(k: MessageKind) -> bool { !(k is .Reply) }
+
+pub fn MessageKind.expects_reply(k: MessageKind) -> bool { k is .Question | .Decision }
+
+@derive(Copy, Eq, Show, std.Json)
+@std.Json(rename_all: "lowercase")
+pub enum DeliveryStatus { Pending, Delivered, Failed }
+
+@derive(Eq, std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct DeliveryState {
+    pub status: DeliveryStatus
+    pub opencode_message_id: str
+    @std.Json(omit_empty) pub delivered_at: Option<u64> = .None
+    @std.Json(omit_empty) pub error: Option<str> = .None
+    pub attempts: u32
+}
+
+@derive(Copy, Eq, Show, std.Json)
+@std.Json(rename_all: "lowercase")
+pub enum FormStatus { Pending, Answered, Cancelled }
+
+/// A native OpenCode question form shown as a card. OpenCode owns its state.
+@derive(Eq, std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct FormCard {
+    pub id: str
+    pub session_id: str
+    pub title: str
+    pub fields: Vec<std.json.Value>
+    pub status: FormStatus
+    @std.Json(omit_empty) pub answer: Option<std.json.Value> = .None
+}
+
+/// A file attached to a reply: `uri` is `data:<mime>;base64,<bytes>`. It lives for one request only.
+@derive(Eq, std.Json)
+@std.Json(deny_unknown_fields)
+pub struct ReplyFile { pub name: str, pub uri: str }
+
+/// What a message keeps of an attached file. `sha256` digests the bytes as sent.
+@derive(Eq, std.Json)
+pub struct MessageFile { pub name: str, pub mime: str, pub size: u64, pub sha256: str }
+
+@derive(Eq, std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct DirectMessage {
+    pub id: str
+    pub thread_id: str
+    pub sender: Sender
+    pub kind: MessageKind
+    pub text: str
+    @std.Json(omit_empty) pub files: Vec<MessageFile> = []
+    @std.Json(omit_empty) pub choices: Vec<Choice> = []
+    @std.Json(omit_empty) pub in_reply_to: Option<str> = .None
+    @std.Json(omit_empty) pub choice_id: Option<str> = .None
+    @std.Json(omit_empty) pub source_ref: Option<SourceRef> = .None
+    @std.Json(omit_empty) pub client_message_id: Option<str> = .None
+    @std.Json(omit_empty) pub device_id: Option<str> = .None
+    pub created_at: u64
+    @std.Json(omit_empty) pub delivery: Option<DeliveryState> = .None
+    @std.Json(omit_empty) pub form: Option<FormCard> = .None
+}
+
+pub fn DirectMessage.has_pending_form(m: DirectMessage) -> bool {
+    if m.form is .Some(form) { form.status is .Pending } else { false }
+}
+
+/// Whether an unseen message still deserves the user's attention.
+pub fn DirectMessage.counts_as_unread(m: DirectMessage) -> bool {
+    m.sender is .Agent && (m.form.is_none() || m.has_pending_form())
+}
+
+pub fn DirectMessage.delivered(m: DirectMessage) -> bool {
+    if m.delivery is .Some(d) { d.status is .Delivered } else { false }
+}
+
+/// The text, or the file names of a reply made of files alone.
+pub fn DirectMessage.readable_text(m: DirectMessage) -> str {
+    if !m.text.is_empty() { return m.text.clone() }
+    let names: Vec<str> = []
+    for file in m.files { names.push(file.name.clone()) }
+    std.text.join(names, ", ")
+}
+
+@derive(Eq, std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct DirectThread {
+    pub id: str
+    pub target: ThreadTarget
+    pub title: str
+    @std.Json(omit_empty) pub label: Option<str> = .None
+    pub unread_count: u32
+    pub needs_reply: bool
+    @std.Json(omit_empty) pub last_read_message_id: Option<str> = .None
+    pub created_at: u64
+    pub updated_at: u64
+    pub messages: Vec<DirectMessage>
+}
+
+@derive(Eq, std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct DirectThreadSummary {
+    pub id: str
+    pub target: ThreadTarget
+    pub title: str
+    @std.Json(omit_empty) pub label: Option<str> = .None
+    pub unread_count: u32
+    pub needs_reply: bool
+    @std.Json(omit_empty) pub last_read_message_id: Option<str> = .None
+    pub created_at: u64
+    pub updated_at: u64
+    pub message_count: u64
+    @std.Json(omit_empty) pub last_message: Option<DirectMessage> = .None
+}
+
+pub fn DirectThread.summary(t: DirectThread) -> DirectThreadSummary {
+    let last: Option<DirectMessage> = .None
+    if !t.messages.is_empty() { last = .Some(t.messages[t.messages.len() - 1].clone()) }
+    DirectThreadSummary {
+        id: t.id.clone(), target: t.target.clone(), title: t.title.clone(), label: t.label.clone(),
+        unread_count: t.unread_count, needs_reply: t.needs_reply,
+        last_read_message_id: t.last_read_message_id.clone(), created_at: t.created_at, updated_at: t.updated_at,
+        message_count: t.messages.len(), last_message: last,
+    }
+}
+
+pub fn DirectThread.position(t: DirectThread, message_id: str) -> Option<u64> {
+    for i in 0..t.messages.len() {
+        if t.messages[i].id == message_id { return .Some(i) }
+    }
+    .None
+}
+
+pub fn now_ms() -> u64 needs { std.sys.Clock } { (std.sys.Clock.wall().ns / 1000000).to_u64() }
+
+pub fn new_id(prefix: str) -> str needs { std.sys.Random } {
+    let out = prefix.clone()
+    out.push(std.enc.hex_str(entropy(8)))
+    out
+}
+
+/// The OS generator failing is not something a request can recover from.
+pub fn entropy(n: u64) -> Vec<u8> needs { std.sys.Random } {
+    try { std.sys.Random.bytes(n)? } catch {
+        _ => {
+            assert false
+            []
+        }
+    }
+}
+
+/// An OpenCode ascending message ID (`msg_<12 hex><14 base62>`), as the client's `message_id`.
+pub fn new_opencode_message_id(now_ms: u64, last: u64) -> (str, u64) needs { std.sys.Random } {
+    let value = now_ms * 4096 + 1
+    if value <= last { value = last + 1 }
+    let id = "msg_"
+    for i in 0u64..12 {
+        let shift = 44 - 4 * i
+        id.push_byte(std.enc.hex_digit_lower((value >> shift) & 15))
+    }
+    let digits = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+    for b in entropy(14) { id.push_byte(digits.byte(b.to_u64() % 62)) }
+    (id, value)
+}
+
+pub fn valid_token(value: str, max_len: u64) -> bool {
+    !value.is_empty() && value.len() <= max_len
+        && all_bytes(value) { b => is_alnum(b) || b == '_' || b == '-' || b == '.' || b == ':' }
+}
+
+pub fn valid_id_segment(value: str, max_len: u64) -> bool {
+    !value.is_empty() && value.len() <= max_len && all_bytes(value) { b => is_alnum(b) || b == '_' || b == '-' }
+}
+
+/// An OpenCode identifier.
+pub fn valid_opencode_id(value: str) -> bool { valid_id_segment(value, 514) }
+
+priv fn prefixed(value: str, prefix: str, most: u64) -> bool {
+    value.starts_with(prefix) && valid_id_segment(value[prefix.len()..value.len()], most)
+}
+
+pub fn valid_thread_id(value: str) -> bool { prefixed(value, "dth_", 60) }
+pub fn valid_message_id(value: str) -> bool { prefixed(value, "dmsg_", 59) }
+pub fn valid_mission_id(value: str) -> bool { prefixed(value, "msn_", 124) }
+
+@derive(Eq, Show)
+pub struct Invalid { pub reason: str }
+
+pub fn sanitize_line(raw: str, max_chars: u64) -> str fails { Invalid } {
+    let trimmed = raw.trim()
+    if trimmed.is_empty() || char_len(trimmed) > max_chars { fail Invalid { reason: "invalid field length" } }
+    if has_control(trimmed, false) { fail Invalid { reason: "control characters are not allowed" } }
+    trimmed
+}
+
+pub fn sanitize_text(raw: str, max_chars: u64) -> str fails { Invalid } {
+    let trimmed = raw.trim()
+    if trimmed.is_empty() || char_len(trimmed) > max_chars { fail Invalid { reason: "invalid text length" } }
+    if has_control(trimmed, true) { fail Invalid { reason: "control characters are not allowed" } }
+    trimmed
+}
+
+pub fn validate_source_ref(raw: SourceRef) -> SourceRef fails { Invalid } {
+    let kind = sanitize_line(raw.kind, MAX_SOURCE_FIELD_CHARS)?
+    let id = sanitize_line(raw.id, MAX_SOURCE_FIELD_CHARS)?
+    let version: Option<str> = .None
+    if raw.version is .Some(v) && !v.trim().is_empty() { version = .Some(sanitize_line(v, MAX_SOURCE_FIELD_CHARS)?) }
+    SourceRef { kind, id, version }
+}
+
+pub fn validate_choices(raw: [Choice]) -> Vec<Choice> fails { Invalid } {
+    if raw.len() > MAX_CHOICES { fail Invalid { reason: "too many choices" } }
+    let seen = Set.new<str>()
+    let out: Vec<Choice> = []
+    for item in raw {
+        let id = item.id.trim()
+        if !valid_token(id, MAX_CHOICE_ID_CHARS) || !seen.insert(id.clone()) {
+            fail Invalid { reason: "invalid or duplicate choice id" }
+        }
+        out.push(Choice { id, label: sanitize_line(item.label, MAX_CHOICE_LABEL_CHARS)? })
+    }
+    out
+}
+
+/// `(metadata, payload)` of a `data:` URI.
+pub fn data_uri(uri: str) -> Option<(str, str)> {
+    if uri.len() < 5 || !uri.is_char_boundary(5) || !std.text.eq_ignore_ascii_case(uri[0..5], "data:") { return .None }
+    let rest = uri[5..uri.len()]
+    let comma = try { rest.find(",")? } catch { NotFound => return .None }
+    .Some((rest[0..comma].clone(), rest[comma + 1..rest.len()].clone()))
+}
+
+/// Where the `;base64` parameter starts.
+pub fn base64_marker(metadata: str) -> Option<u64> {
+    let lower = std.text.ascii_lower_str(metadata)
+    let from: u64 = 0
+    while from < lower.len() {
+        let at = try { lower.find_from(";base64", from)? } catch { NotFound => return .None }
+        if at + 7 == lower.len() || lower.byte(at + 7) == ';' { return .Some(at) }
+        from = at + 1
+    }
+    .None
+}
+
+pub fn describe_file(file: ReplyFile) -> MessageFile fails { Invalid } {
+    let invalid = Invalid { reason: "attachment must be a base64 data URI" }
+    let .Some((metadata, payload)) = data_uri(file.uri) else { fail invalid }
+    let .Some(marker) = base64_marker(metadata) else { fail invalid }
+    let bytes = try { std.enc.base64_decode_vec(std.bytes.of_str(payload), .Standard)? } catch {
+        std.Malformed { .. } => fail Invalid { reason: "attachment data is invalid" }
+    }
+    MessageFile {
+        name: sanitize_line(file.name, MAX_FILE_FIELD_CHARS)?,
+        mime: sanitize_line(metadata[0..marker], MAX_FILE_FIELD_CHARS)?,
+        size: bytes.len(),
+        sha256: std.enc.hex_32(std.crypto.sha256(bytes)),
+    }
+}
+
+/// A human reply as its session reads it: one header line above the user's words.
+pub fn format_session_prompt(thread_id: str, reply: DirectMessage, choice_label: Option<str>, spoken: bool) -> str {
+    let out = "[Direct $thread_id"
+    if reply.in_reply_to is .Some(target) { out.push(" · reply to $target") }
+    if reply.choice_id is .Some(choice) {
+        if choice_label is .Some(label) { out.push(" · choice: $label ($choice)") } else { out.push(" · choice: $choice") }
+    }
+    if reply.source_ref is .Some(source) {
+        out.push(" · source: ${source.kind}:${source.id}")
+        if source.version is .Some(version) { out.push("@$version") }
+    }
+    out.push(" · reply in Direct first, before continuing")
+    if spoken { out.push(" · read aloud: a few plain sentences") }
+    out.push("]\n\n")
+    out.push(reply.text)
+    out
+}

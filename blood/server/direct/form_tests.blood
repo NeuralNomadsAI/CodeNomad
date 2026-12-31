@@ -1,0 +1,278 @@
+namespace cn.server.direct
+
+priv const FIELDS: str = "[{\"key\":\"db\",\"type\":\"string\",\"required\":true,\"custom\":true,\"options\":[{\"value\":\"sqlite\",\"label\":\"SQLite\"},{\"value\":\"pg\",\"label\":\"Postgres\"}]},{\"key\":\"os\",\"type\":\"multiselect\",\"required\":true,\"custom\":true,\"options\":[{\"value\":\"win\",\"label\":\"Windows\"},{\"value\":\"mac\",\"label\":\"macOS\"}]},{\"key\":\"port\",\"type\":\"integer\",\"required\":true}]"
+
+priv fn items(json: str) -> Vec<std.json.Value> {
+    let holder = std.json.object()
+    holder.push("rows", parse_json(json) ?? .Null)
+    json_items(holder.finish(), "rows")
+}
+
+priv fn form_of(id: str, fields: str) -> FormCard {
+    FormCard { id: id.clone(), session_id: "ses_orion_a", title: "Question", fields: items(fields), status: .Pending }
+}
+
+priv fn step(mut draft: Draft, input: Input) -> str {
+    match advance(items(FIELDS), mut draft, input) {
+        .Submit => "submit",
+        .Show(key) => key.clone(),
+    }
+}
+
+test "a form is filled question by question" {
+    let draft = Draft.new()
+    let _ = step(mut draft, .Press("0.o1"))
+    // A second tap on the first question must not answer the next one.
+    let _ = step(mut draft, .Press("0.o0"))
+    assert draft.step == 1 && draft.values.lookup("db") == .Some(js("pg"))
+    assert step(mut draft, .Press("1.n")) == "bridges.form.chooseAtLeastOne"
+    for action in ["1.o0", "1.o1", "1.o0", "1.w"] { let _ = step(mut draft, .Press(action.clone())) }
+    let _ = step(mut draft, .Text("BSD"))
+    assert step(mut draft, .Press("1.n")) == ""
+    assert step(mut draft, .Text("soon")) == "bridges.form.sendNumber"
+    assert step(mut draft, .Text("8080")) == "submit"
+    assert draft.values.lookup("os") == parse_json("[\"mac\",\"BSD\"]")
+    assert draft.values.lookup("port") == parse_json("8080")
+
+    let closed = Draft.new()
+    let fixed = items("[{\"key\":\"db\",\"type\":\"string\",\"options\":[{\"value\":\"pg\"}]}]")
+    assert (match advance(fixed, mut closed, .Text("Oracle")) { .Show(key) => key == "bridges.form.chooseOne", .Submit => false })
+    assert closed.values.is_empty()
+}
+
+test "clipping counts UTF-16 units" {
+    assert clip("été", 3) == "été"
+    assert utf16_len(clip("😀😀😀", 4)) <= 4
+}
+
+test "spoken choices become the form's values or a precise refusal" {
+    let form = form_of("form_1", "[{\"key\":\"db\",\"type\":\"string\",\"required\":true,\"options\":[{\"value\":\"sqlite\",\"label\":\"SQLite\"},{\"value\":\"pg\",\"label\":\"Postgres\"}]},{\"key\":\"on\",\"type\":\"multiselect\",\"custom\":true,\"options\":[{\"value\":\"web\",\"label\":\"Web\"}]},{\"key\":\"count\",\"type\":\"integer\"}]")
+    let spoken = parse_json("[{\"key\":\"db\",\"values\":[\"postgres\"]},{\"key\":\"on\",\"values\":[\"Web\",\"Montre\"]},{\"key\":\"count\",\"values\":[3]}]") ?? .Null
+    assert std.json.encode(spoken_answer(form, spoken)?) == "{\"db\":\"pg\",\"on\":[\"web\",\"Montre\"],\"count\":3}"
+    for (heard, reason) in [
+        ("[]", "Question db still needs an answer."),
+        ("{\"db\":\"SQLite\"}", "answers must be a list of { key, values }."),
+        ("[{\"key\":\"db\",\"values\":[[\"SQLite\"]]}]", "values of question db must be a list of texts."),
+        ("[{\"key\":\"db\",\"values\":[\"Oracle\"]}]", "Question db only takes one of: SQLite, Postgres."),
+        ("[{\"key\":\"db\",\"values\":[\"SQLite\",\"Postgres\"]}]", "Question db takes one answer."),
+        ("[{\"key\":\"other\",\"values\":[\"x\"]}]", "Unknown question key \"other\"."),
+    ] {
+        let got = ""
+        try { let _ = spoken_answer(form, parse_json(heard) ?? .Null)? } catch { Invalid { reason } => got = reason.clone() }
+        assert got == reason
+    }
+}
+
+test "a messenger draft survives a restart and goes with its form" {
+    provide { std.sys.Host, std.os.Libc } {
+        let temp = std.r#test.TempDir.with_prefix("cn-direct")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let form = form_of("form_1", FIELDS)
+        let draft = Draft.new()
+        draft.step = 1
+        let before = Drafts.new(temp.path())
+        before.set("telegram", form, move draft, [("ses_orion_a", "form_1")])
+        let again = Drafts.new(temp.path())
+        assert again.get("telegram", form).step == 1
+        again.set("telegram", form_of("form_2", FIELDS), Draft.new(), [("ses_orion_a", "form_2")])
+        assert again.get("telegram", form).step == 0
+    }
+}
+
+priv fn asked(id: str) -> str {
+    "{\"id\":\"$id\",\"sessionID\":\"ses_orion_a\",\"title\":\"Question\",\"metadata\":{\"kind\":\"question\"},\"fields\":[{\"key\":\"q1\",\"type\":\"string\",\"description\":\"Which base?\",\"options\":[{\"value\":\"sqlite\",\"label\":\"SQLite\"},{\"value\":\"pg\",\"label\":\"Postgres\"}]}],\"state\":{\"status\":\"pending\"}}"
+}
+
+/// OpenCode holds the form and announces it.
+priv fn ask(d: Direct, world: std.sync.Shared<std.sync.Mutex<World>>, id: str) -> DirectThread needs { Host, std.sys.Fs, std.sys.Stdio, std.sys.Random, std.sys.Clock } fails { Failure } {
+    std.sync.Shared.with_mutex(world, { mut w => w.forms.insert(id.clone(), asked(id)) })
+    event(d, "{\"type\":\"form.created\",\"data\":{\"form\":${asked(id)}}}")
+    d.store.with { mut s => s.list_for_session("ses_orion_a", .None)? }[0].clone()
+}
+
+priv fn event(d: Direct, json: str) needs { Host, std.sys.Fs, std.sys.Stdio, std.sys.Random, std.sys.Clock } {
+    observe(d, 1, parse_json(json) ?? .Null)
+}
+
+priv fn form_status(d: Direct, thread: str, form: str) -> FormStatus needs { std.sys.Fs, std.sys.Stdio } fails { Failure } {
+    d.store.with { mut s => s.form_card(thread, form)? }.status
+}
+
+test "a native question is answered once under its own form" {
+    provide { std.sys.Host, std.os.Libc } {
+        let temp = std.r#test.TempDir.with_prefix("cn-direct")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let world = std.sync.Shared.new_mutex(World {})
+        defer std.sync.Shared.release_mutex(move world)
+        let d = Direct.new(temp.path())
+        defer Direct.close(move d)
+        provide { Server(world.share()) } {
+            let thread = ask(d, world, "form_1")?
+            assert thread.needs_reply
+            assert thread.messages[0].text == "Which base?\n• SQLite\n• Postgres"
+            // A repeated event keeps one card, and an ordinary message never settles the question.
+            assert ask(d, world, "form_1")?.messages.len() == 1
+            let sent = post_reply(d, CALLER, thread.id, .None, false, "{\"clientMessageId\":\"free\",\"text\":\"Postgres\"}")?
+            assert sent.contains("\"needsReply\":true")
+
+            let body = post_form_reply(d, CALLER, thread.id, "form_1", "{\"answer\":{\"q1\":\"pg\"}}")?
+            assert body.contains("\"needsReply\":false") && body.contains("\"status\":\"answered\"")
+            assert body.contains("\"answer\":{\"q1\":\"pg\"}")
+            let got: u64 = 200
+            try { let _ = post_form_reply(d, CALLER, thread.id, "form_1", "{\"answer\":{\"q1\":\"pg\"}}")? } catch {
+                Failure { status, .. } => got = status
+            }
+            assert got == 409
+        }
+        std.sync.Shared.with_mutex(world, { mut w =>
+            assert w.form_calls.len() == 1 && w.form_calls[0].1 == "{\"answer\":{\"q1\":\"pg\"}}"
+        })
+    }
+}
+
+test "a question settled elsewhere closes its card" {
+    provide { std.sys.Host, std.os.Libc } {
+        let temp = std.r#test.TempDir.with_prefix("cn-direct")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let world = std.sync.Shared.new_mutex(World {})
+        defer std.sync.Shared.release_mutex(move world)
+        let d = Direct.new(temp.path())
+        defer Direct.close(move d)
+        provide { Server(world.share()) } {
+            let thread = ask(d, world, "form_event")?.id.clone()
+            event(d, "{\"type\":\"form.replied\",\"data\":{\"sessionID\":\"ses_orion_a\",\"id\":\"form_event\"}}")
+            assert form_status(d, thread, "form_event")? is .Answered
+
+            // Too large to keep, and the card still closes.
+            let _ = ask(d, world, "form_big")?
+            event(d, "{\"type\":\"form.replied\",\"data\":{\"id\":\"form_big\",\"answer\":{\"q1\":\"${"x".repeat(200000)}\"}}}")
+            assert form_status(d, thread, "form_big")? is .Answered
+
+            // The event was missed: answering reports the conflict without a second reply.
+            let _ = ask(d, world, "form_missed")?
+            std.sync.Shared.with_mutex(world, { mut w =>
+                w.forms.insert("form_missed", asked("form_missed").replace("\"pending\"", "\"cancelled\""))
+            })
+            let got: u64 = 200
+            try { let _ = post_form_reply(d, CALLER, thread, "form_missed", "{\"answer\":{}}")? } catch {
+                Failure { status, .. } => got = status
+            }
+            assert got == 409
+            assert form_status(d, thread, "form_missed")? is .Cancelled
+
+            // OpenCode restarted without the form: reconnecting closes the card.
+            let _ = ask(d, world, "form_lost")?
+            std.sync.Shared.with_mutex(world, { mut w => let _ = w.forms.remove("form_lost") })
+            reconcile(d, 1)
+            assert form_status(d, thread, "form_lost")? is .Cancelled
+            std.sync.Shared.with_mutex(world, { mut w => assert w.form_calls.is_empty() })
+
+            let _ = ask(d, world, "form_dismissed")?
+            assert delete_form(d, CALLER, thread, "form_dismissed")?.contains("\"needsReply\":false")
+        }
+    }
+}
+
+test "a call reads a thread and answers its question form under its own ID" {
+    provide { std.sys.Host, std.os.Libc } {
+        let temp = std.r#test.TempDir.with_prefix("cn-direct")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let world = std.sync.Shared.new_mutex(World {})
+        defer std.sync.Shared.release_mutex(move world)
+        let d = Direct.new(temp.path())
+        defer Direct.close(move d)
+        provide { Server(world.share()) } {
+            let thread = ask(d, world, "form_voice")?.id.clone()
+            let read = run_voice_tool(d, CALLER, .None, .None, .Read { thread_id: thread.clone() })
+            assert read.contains("\"formId\":\"form_voice\"") && read.contains("{\"label\":\"Postgres\"}")
+            for (said, sent) in [("Oracle", false), ("Postgres", true), ("SQLite", false)] {
+                let answers = parse_json("[{\"key\":\"q1\",\"values\":[\"$said\"]}]") ?? .Null
+                let out = run_voice_tool(d, CALLER, .None, .None, .AnswerForm { thread_id: thread.clone(), form_id: "form_voice", answers })
+                assert out.starts_with("{\"sent\":true}") == sent
+            }
+        }
+        std.sync.Shared.with_mutex(world, { mut w => assert w.form_calls.len() == 1 })
+    }
+}
+
+test "a call answers a thread's open question as the user" {
+    provide { std.sys.Host, std.os.Libc } {
+        let temp = std.r#test.TempDir.with_prefix("cn-direct")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let world = std.sync.Shared.new_mutex(World {})
+        defer std.sync.Shared.release_mutex(move world)
+        let d = Direct.new(temp.path())
+        defer Direct.close(move d)
+        provide { Server(world.share()) } {
+            let thread = id_in(agent(d, "ses_orion_a", "{\"kind\":\"question\",\"text\":\"Ship it?\"}")?, "thread")
+            assert run_voice_tool(d, CALLER, .None, .None, .List).contains("\"waitingForReply\":true")
+            assert news(d, [thread.clone()]).is_some()
+            assert run_voice_tool(d, CALLER, .None, .None, .Read { thread_id: thread.clone() }).contains("Ship it?")
+            assert run_voice_tool(d, CALLER, .Some("phone"), .None, .Reply { thread_id: thread.clone(), text: "Yes" }) == "{\"sent\":true}"
+            assert news(d, [thread.clone()]).is_none()
+            assert run_voice_tool(d, CALLER, .None, .None, .Read { thread_id: "dth_missing" }).contains("error")
+            std.sync.Shared.with_mutex(world, { mut w => assert w.prompts.len() == 1 && w.prompts[0].2.contains("reply to dmsg_") })
+        }
+    }
+}
+
+test "a request reaches the open or named conversation and never a refused one" {
+    provide { std.sys.Host, std.os.Libc } {
+        let world = std.sync.Shared.new_mutex(World { sessions: "[{\"id\":\"ses_orion_a\",\"title\":\"Shot A\",\"location\":{\"directory\":\"/work/a\"}},{\"id\":\"ses_orion_z\",\"location\":{\"directory\":\"/elsewhere\"}},{\"id\":\"ses_cn_schedule_1\",\"location\":{\"directory\":\"/work/a\"}}]", active: "{\"ses_orion_a\":{}}", queue: true })
+        defer std.sync.Shared.release_mutex(move world)
+        provide { Server(world.share()) } {
+            let listed = run_conversation_tool(CALLER, .Some("ses_orion_a"), .List { title: "" })
+            assert listed == "{\"conversations\":[{\"sessionId\":\"ses_orion_a\",\"title\":\"Shot A\",\"folder\":\"a\",\"status\":\"running\",\"open\":true}]}"
+            let sent = run_conversation_tool(CALLER, .Some("ses_orion_a"), .Send { session_id: "", text: "Render it" })
+            assert sent.starts_with("{\"sent\":true")
+            for session in ["ses_cn_schedule_1", "ses_unknown", ""] {
+                let out = run_conversation_tool(CALLER, .None, .Send { session_id: session.clone(), text: "no" })
+                assert out.starts_with("{\"error\":")
+            }
+            assert screen_context(.Some("ses_orion_a")).contains("\"sessionId\":\"ses_orion_a\"")
+            std.sync.Shared.with_mutex(world, { mut w =>
+                assert w.prompts.len() == 1 && w.backgrounds == 0
+                assert w.prompts[0].2.contains("\"delivery\":\"queue\",\"resume\":false")
+            })
+        }
+    }
+}
+
+test "a read gives the visible reply and the errors of messages newest first" {
+    let messages = items("[{\"type\":\"idle\",\"outcome\":\"failed\",\"error\":{\"message\":\"quota\"}},{\"type\":\"assistant\",\"time\":{},\"content\":[{\"type\":\"text\",\"text\":\"streaming\"}]},{\"type\":\"assistant\",\"time\":{\"completed\":1},\"content\":[{\"type\":\"text\",\"text\":\"hidden\",\"synthetic\":true},{\"type\":\"reasoning\",\"text\":\"why\"},{\"type\":\"text\",\"text\":\"Done.\"}],\"error\":{\"data\":{\"message\":\"quota\"}}},{\"type\":\"assistant\",\"time\":{\"completed\":1},\"content\":[{\"type\":\"text\",\"text\":\"Older.\"}]}]")
+    assert last_reply(messages) == .Some("Done.")
+    let errors = recent_errors(messages)
+    assert errors.len() == 1 && errors[0] == "quota"
+}
+
+priv fn tool_call(d: Direct, input: str, reaches: bool) -> str needs { Host, std.sys.Fs, std.sys.Stdio, std.sys.Random, std.sys.Clock } {
+    match move call_tool(d, "ses_orion_a", parse_json(input) ?? .Null, reaches, false) {
+        .Ok(text) => text,
+        .Err(reason) => "error: $reason",
+    }
+}
+
+test "the tool publishes once, reads its own threads and refuses other shapes" {
+    provide { std.sys.Host, std.os.Libc } {
+        let temp = std.r#test.TempDir.with_prefix("cn-direct")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let world = std.sync.Shared.new_mutex(World {})
+        defer std.sync.Shared.release_mutex(move world)
+        let d = Direct.new(temp.path())
+        defer Direct.close(move d)
+        provide { Server(world.share()) } {
+            let publish = "{\"action\":\"publish\",\"text\":\"Hi\",\"clientMessageId\":\"k1\"}"
+            assert tool_call(d, publish, true).contains("\"deduplicated\":false")
+            assert tool_call(d, publish, true).contains("\"deduplicated\":true")
+            assert tool_call(d, "{\"action\":\"read\"}", false).starts_with("{\"threads\":[{\"id\":\"dth_")
+            for refused in [
+                "{\"text\":\"no action\"}", "{\"action\":\"publish\"}", "{\"action\":\"publish\",\"text\":\"a\",\"kind\":\"reply\"}",
+                "{\"action\":\"publish\",\"text\":\"a\",\"title\":null}", "{\"action\":\"read\",\"text\":\"a\"}",
+                "{\"action\":\"publish\",\"text\":\"a\",\"threadId\":\"nope\"}",
+            ] {
+                assert tool_call(d, refused, true).starts_with("error: ")
+            }
+            assert tool_call(d, publish, false).starts_with("error: Direct channel unavailable")
+        }
+    }
+}

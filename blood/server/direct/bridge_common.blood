@@ -1,0 +1,54 @@
+// What the Telegram, Discord and Slack bridges share.
+namespace cn.server.direct
+
+/// A reply from one of these devices is never mirrored back to any bridge.
+pub fn is_external_bridge_device(device_id: Option<str>) -> bool {
+    if device_id is .Some(id) {
+        return id.starts_with("telegram:") || id.starts_with("discord:") || id.starts_with("slack:")
+    }
+    false
+}
+
+/// Fills `{name}` placeholders in order: give what others wrote last, so it is never filled in turn.
+pub fn catalogue(key: str, values: [(str, str)]) -> str needs { Host } {
+    let out = Host.text(key)
+    for value in values { out = out.replace("{${value.0}}", value.1) }
+    out
+}
+
+/// A mirrored message under its thread's header, before the messenger's length limit.
+pub fn mirrored(thread: DirectThread, message: DirectMessage) -> str needs { Host } {
+    let key = if message.sender is .User {
+        "messageItem.speaker.you"
+    } else if message.kind is .Question {
+        "direct.badge.question"
+    } else if message.kind is .Decision {
+        "direct.badge.decision"
+    } else {
+        ""
+    }
+    let label = if key.is_empty() { "" } else { " · ${Host.text(key)}" }
+    "[${thread.title}$label]\n${message.readable_text()}"
+}
+
+/// The answer to the `threads` command.
+pub fn thread_list(d: Direct) -> str needs { Host, std.sys.Fs, std.sys.Stdio } {
+    let threads = try { d.store.with { mut store => store.list_summaries()? } } catch {
+        Failure { .. } => return Host.text("bridges.threads.unavailable")
+    }
+    if threads.is_empty() { return Host.text("bridges.threads.none") }
+    let lines: Vec<str> = [Host.text("bridges.threads.title")]
+    for thread in threads {
+        if lines.len() > 20 { break }
+        let key = if thread.needs_reply {
+            "bridges.threads.needsReply"
+        } else if thread.unread_count > 0 {
+            "bridges.threads.unread"
+        } else {
+            ""
+        }
+        let marker = if key.is_empty() { "" } else { " [${Host.text(key)}]" }
+        lines.push("- ${thread.title}$marker")
+    }
+    std.text.join(lines, "\n")
+}

@@ -1,0 +1,46 @@
+namespace cn.server.direct
+
+priv fn note(session: str, kind: MessageKind, text: str, thread_id: Option<str>) -> PublishInput {
+    PublishInput { thread_id: thread_id.clone(), target: ThreadTarget { session_id: session.clone(), directory: "/work/a" }, kind, text: text.clone() }
+}
+
+test "threads and messages are bounded and a new thread never evicts itself" {
+    provide { std.sys.Host, std.os.Libc } {
+        let temp = std.r#test.TempDir.with_prefix("cn-direct")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let s = Store.new(temp.path())
+        for i in 0..MAX_THREADS { let _ = s.publish_agent_message(note("ses_fill_$i", .Question, "Q", .None), 1000 + i)? }
+        // Older than all the others, and still kept.
+        let extra = s.publish_agent_message(note("ses_extra", .Update, "Isolated", .None), 500)?
+        assert extra.thread.messages.len() == 1
+        assert s.list_summaries()?.len() == MAX_THREADS
+        let id = extra.thread.id.clone()
+        for i in 0..MAX_MESSAGES_PER_THREAD + 5 {
+            let _ = s.publish_agent_message(note("ses_extra", .Update, "Burst", .Some(id.clone())), 2000 + i)?
+        }
+        let after = s.get_thread(id)?
+        assert after.messages.len() == MAX_MESSAGES_PER_THREAD
+        assert after.unread_count.to_u64() == MAX_MESSAGES_PER_THREAD
+    }
+}
+
+test "the store compacts to its write budget and delivery updates still fit" {
+    provide { std.sys.Host, std.os.Libc } {
+        let temp = std.r#test.TempDir.with_prefix("cn-direct")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let s = Store.with_budgets(temp.path(), 32 * 1024, 24 * 1024)
+        let big = "x".repeat(MAX_TEXT_CHARS)
+        for t in 0..8u64 {
+            for m in 0..2u64 { let _ = s.publish_agent_message(note("ses_big_$t", .Question, big, .None), 10000 + t * 10 + m)? }
+        }
+        let file = std.path.join(temp.path(), "direct-threads.json")
+        assert std.sys.Fs.read_text(file)?.len() <= 24 * 1024
+        let id = s.list_for_session("ses_big_7", .None)?[0].id.clone()
+        let prepared = s.prepare_user_reply(ReplyInput { thread_id: id.clone(), text: "Later", client_message_id: "compact" }, [], 20000)?
+        s.record_delivery_attempt(id, prepared.message.id)?
+        let (thread, message) = s.finish_delivery(id, prepared.message.id, 20001, "")?
+        assert message.delivered() && !thread.needs_reply
+        let _ = s.mark_read(id, .None)?
+        assert std.sys.Fs.read_text(file)?.len() <= 32 * 1024
+    }
+}

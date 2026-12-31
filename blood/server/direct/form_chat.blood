@@ -1,0 +1,401 @@
+// Answers a question form from a messenger, one question per screen, with buttons and typed messages. Telegram,
+// Discord and Slack share this dialogue and only draw its screens. OpenCode validates the answer.
+namespace cn.server.direct
+
+/// Discord and Slack accept 25 buttons per message; four are kept for the dialogue itself.
+const MAX_OPTIONS: u64 = 21
+/// Telegram's limit for the notice of a button.
+const MAX_NOTICE: u64 = 200
+
+pub struct Chat {
+    pub name: str
+    /// Longest question text, in UTF-16 units.
+    pub text_limit: u64
+}
+
+pub struct Button {
+    pub label: str
+    pub action: str
+}
+
+pub struct Screen {
+    pub text: str
+    pub buttons: Vec<Button>
+}
+
+/// `screen` is absent when this turn settled the form: the settlement redraws its card.
+pub struct Turn {
+    pub screen: Option<Screen>
+    pub notice: Option<str>
+    before: Draft
+}
+
+enum Input { Press(str), Text(str) }
+
+enum Next { Show(str), Submit }
+
+priv struct FieldChoice {
+    value: std.json.Value
+    label: str
+    description: str
+}
+
+pub fn screen(d: Direct, chat: Chat, thread: DirectThread, form: FormCard) -> Screen needs { Host, std.sys.Fs } {
+    let draft = d.drafts.with { mut drafts => drafts.get(chat.name, form) }
+    draw(chat, thread, form, draft)
+}
+
+pub fn press(d: Direct, caller: Caller, chat: Chat, thread: DirectThread, form: FormCard, action: str) -> Turn needs { Host, std.sys.Fs, std.sys.Stdio } {
+    turn(d, caller, chat, thread, form, .Press(action.clone()))
+}
+
+pub fn type_text(d: Direct, caller: Caller, chat: Chat, thread: DirectThread, form: FormCard, text: str) -> Turn needs { Host, std.sys.Fs, std.sys.Stdio } {
+    turn(d, caller, chat, thread, form, .Text(text.clone()))
+}
+
+/// The question a typed message answers: the one it replies to, or the latest one waiting for text.
+/// `shown` tells whether this messenger displays the card. Returns the message's index.
+pub fn awaiting_text(d: Direct, chat: Chat, thread: DirectThread, in_reply_to: Option<str>, shown: str -> bool) -> Option<u64> needs { std.sys.Fs } {
+    let i = thread.messages.len()
+    while i > 0 {
+        i -= 1
+        if !thread.messages[i].has_pending_form() { continue }
+        let .Some(form) = thread.messages[i].form else { continue }
+        if !supported(form) { continue }
+        let draft = d.drafts.with { mut drafts => drafts.get(chat.name, form) }
+        let waits = if in_reply_to is .Some(id) {
+            id == thread.messages[i].id
+        } else {
+            draft.typing || choices_of(form.fields[draft.step]).is_empty()
+        }
+        if waits && shown(thread.messages[i].id) { return .Some(i) }
+    }
+    .None
+}
+
+/// Takes a turn back when its screen could not be shown, so the next answer goes to the question the user
+/// still sees.
+pub fn undo(d: Direct, chat: Chat, form: FormCard, move turn: Turn) needs { std.sys.Fs, std.sys.Stdio } {
+    let Turn { before, .. } = move turn
+    save(d, chat, form, before)
+}
+
+priv fn save(d: Direct, chat: Chat, form: FormCard, move draft: Draft) needs { std.sys.Fs, std.sys.Stdio } {
+    let pending = d.store.with { mut store => store.pending_forms() }
+    d.drafts.with { mut drafts => drafts.set(chat.name, form, draft.clone(), pending) }
+}
+
+/// The latest question a plain message answers; a form waits for its own answer instead.
+pub fn latest_unanswered_question(thread: DirectThread) -> Option<u64> {
+    let i = thread.messages.len()
+    while i > 0 {
+        i -= 1
+        if !(thread.messages[i].sender is .Agent) || !thread.messages[i].kind.expects_reply()
+            || thread.messages[i].form.is_some() {
+            continue
+        }
+        let target = Option.Some(thread.messages[i].id.clone())
+        let answered = false
+        for reply in thread.messages {
+            if reply.sender is .User && reply.in_reply_to == target && reply.delivered() { answered = true }
+        }
+        if !answered { return .Some(i) }
+    }
+    .None
+}
+
+priv fn turn(d: Direct, caller: Caller, chat: Chat, thread: DirectThread, form: FormCard, input: Input) -> Turn needs { Host, std.sys.Fs, std.sys.Stdio } {
+    let closed = Host.text("bridges.form.closed")
+    let before = d.drafts.with { mut drafts => drafts.get(chat.name, form) }
+    if !(form.status is .Pending) {
+        return Turn { screen: .Some(draw(chat, thread, form, before)), notice: notice(closed), before }
+    }
+    if !supported(form) { return Turn { screen: .None, notice: notice(Host.text("bridges.form.openApp")), before } }
+    let draft = before.clone()
+    match advance(form.fields, mut draft, input) {
+        .Show(key) => {
+            let shown = draw(chat, thread, form, draft)
+            save(d, chat, form, draft)
+            let said = if key.is_empty() { Option<str>.None } else { notice(Host.text(key)) }
+            Turn { screen: .Some(shown), notice: said, before }
+        },
+        // Until OpenCode takes the answer, the last question stays open.
+        .Submit => {
+            let answer = std.json.object()
+            for key in draft.values.keys_view() {
+                if draft.values.get_view(key) is .Some(value) { answer.push(key, value.to_owned()) }
+            }
+            try {
+                let _ = respond(d, caller, thread.id, form.id, .Some(answer.finish()))?
+                Turn { screen: .None, notice: .None, before }
+            } catch {
+                Failure { status, message } => {
+                    if status == 409 { return Turn { screen: .None, notice: notice(closed), before } }
+                    let said = catalogue("bridges.form.notSent", [("reason", message.clone())])
+                    Turn { screen: .Some(draw(chat, thread, form, before)), notice: notice(said), before }
+                }
+            }
+        },
+    }
+}
+
+priv fn notice(text: str) -> Option<str> { .Some(clip(text, MAX_NOTICE)) }
+
+/// Applies one press or message. A button of another step only shows the current one again.
+priv fn advance(fields: Vec<std.json.Value>, mut draft: Draft, input: Input) -> Next {
+    let key = json_text(fields[draft.step], "key")
+    let choices = choices_of(fields[draft.step])
+    let many = json_is(fields[draft.step], "type", "multiselect")
+    match input {
+        .Text(text) => {
+            if !choices.is_empty() && !json_flag(fields[draft.step], "custom") {
+                return .Show("bridges.form.chooseOne")
+            }
+            let value = typed_value(json_text(fields[draft.step], "type"), text)
+            let .Some(value) = value else { return .Show("bridges.form.sendNumber") }
+            draft.typing = false
+            if many {
+                let items = picked(draft, key)
+                if !items.contains(value) { items.push(value.clone()) }
+                draft.values.insert(key, json_list(items))
+                return .Show("")
+            }
+            draft.values.insert(key, value.clone())
+        },
+        .Press(action) => {
+            let parts = action.split(".")
+            if parts.len() != 2 || parts[0] != "${draft.step}" { return .Show("") }
+            let op = parts[1].clone()
+            draft.typing = false
+            if op == "w" {
+                draft.typing = true
+                return .Show("")
+            }
+            if op == "b" {
+                if draft.step > 0 { draft.step -= 1 }
+                return .Show("")
+            }
+            if op == "s" {
+                let _ = draft.values.remove(key)
+            } else if op == "n" {
+                if !draft.values.contains(key) { return .Show("bridges.form.chooseAtLeastOne") }
+            } else {
+                let .Some(index) = option_index(op) else { return .Show("") }
+                if index >= choices.len() { return .Show("") }
+                let value = choices[index].value.clone()
+                if many {
+                    let items = picked(draft, key)
+                    let kept: Vec<std.json.Value> = []
+                    let removed = false
+                    for item in items {
+                        if item == value { removed = true } else { kept.push(item.clone()) }
+                    }
+                    if !removed { kept.push(value) }
+                    let _ = draft.values.remove(key)
+                    if !kept.is_empty() { draft.values.insert(key, json_list(kept)) }
+                    return .Show("")
+                }
+                draft.values.insert(key, value)
+            }
+        },
+    }
+    if draft.step + 1 < fields.len() {
+        draft.step += 1
+        return .Show("")
+    }
+    .Submit
+}
+
+priv fn typed_value(kind: str, text: str) -> Option<std.json.Value> {
+    if kind == "integer" {
+        let n = try { std.num.parse_i64(text)? } catch {
+            std.Malformed { .. } => return .None
+            std.Overflow { .. } => return .None
+        }
+        return .Some(std.json.Value.from_i64(n))
+    }
+    if kind == "number" {
+        let n = try { std.num.parse_f64(text)? } catch { std.Malformed { .. } => return .None }
+        let value = std.json.Value.from_f64(n)
+        return if value.is_null() { .None } else { .Some(value) }
+    }
+    .Some(js(text))
+}
+
+priv fn option_index(op: str) -> Option<u64> {
+    if !op.starts_with("o") { return .None }
+    let digits = op[1..op.len()]
+    .Some(try { std.num.parse_u64(digits)? } catch {
+        std.Malformed { .. } => return .None
+        std.Overflow { .. } => return .None
+    })
+}
+
+priv fn picked(draft: Draft, key: str) -> Vec<std.json.Value> {
+    let out: Vec<std.json.Value> = []
+    if draft.values.get_view(key) is .Some(found) {
+        if found is .List { items } {
+            for item in items.view_of() { out.push(item.clone()) }
+        }
+    }
+    out
+}
+
+/// Forms with conditions, hidden or external fields need the app's own controls.
+priv fn supported(form: FormCard) -> bool {
+    if form.fields.is_empty() { return false }
+    for field in form.fields {
+        let kind = json_text(field, "type")
+        if json_text(field, "key").is_empty() { return false }
+        if !(kind == "string" || kind == "number" || kind == "integer" || kind == "boolean" || kind == "multiselect") {
+            return false
+        }
+        if !json_items(field, "when").is_empty() || json_flag(field, "hidden") { return false }
+        let count = choices_of(field).len()
+        if count > MAX_OPTIONS || (kind == "multiselect" && count == 0) { return false }
+    }
+    true
+}
+
+/// The choices of a field. A yes/no question's labels are catalogue keys until shown.
+priv fn choices_of(field: std.json.Value) -> Vec<FieldChoice> {
+    if json_is(field, "type", "boolean") {
+        return [
+            FieldChoice { value: .Bool { value: true }, label: "rune.yes", description: "" },
+            FieldChoice { value: .Bool { value: false }, label: "rune.no", description: "" },
+        ]
+    }
+    let out: Vec<FieldChoice> = []
+    for row in json_items(field, "options") {
+        let .Some(value) = json_str(row, "value") else { continue }
+        let label = json_text(row, "label")
+        if label.trim().is_empty() { label = value.clone() }
+        out.push(FieldChoice { value: js(value), label, description: json_text(row, "description") })
+    }
+    out
+}
+
+priv fn shown_choices(field: std.json.Value) -> Vec<FieldChoice> needs { Host } {
+    let rows = choices_of(field)
+    if json_is(field, "type", "boolean") {
+        for row in mut rows { row.label = Host.text(row.label) }
+    }
+    rows
+}
+
+priv fn question(field: std.json.Value) -> str {
+    let text = json_text(field, "description").trim()
+    if text.is_empty() { text = json_text(field, "title").trim() }
+    if text.is_empty() { "?" } else { text }
+}
+
+priv fn questions(form: FormCard) -> str {
+    let out: Vec<str> = []
+    for field in form.fields {
+        if !json_flag(field, "hidden") { out.push(question(field)) }
+    }
+    std.text.join(out, "\n")
+}
+
+priv fn label_of(choices: Vec<FieldChoice>, value: std.json.Value) -> str {
+    for choice in choices {
+        if choice.value == value { return choice.label.clone() }
+    }
+    if value.as_str() is .Some(text) { text.clone() } else { std.json.encode(value) }
+}
+
+priv fn chosen(field: std.json.Value, value: std.json.Value) -> str needs { Host } {
+    let choices = shown_choices(field)
+    let text = ""
+    if value is .List { items } {
+        let labels: Vec<str> = []
+        for item in items.view_of() { labels.push(label_of(choices, item)) }
+        text = std.text.join(labels, ", ")
+    } else {
+        text = label_of(choices, value)
+    }
+    "✓ $text"
+}
+
+priv fn compose(header: str, body: str, tail: str, limit: u64) -> str {
+    let used = utf16_len(header) + utf16_len(tail) + 4
+    let spare = if limit > used { limit - used } else { 0u64 }
+    let text = "$header\n${clip(body, spare)}"
+    if !tail.is_empty() {
+        text.push("\n\n")
+        text.push(tail)
+    }
+    text
+}
+
+priv fn draw(chat: Chat, thread: DirectThread, form: FormCard, draft: Draft) -> Screen needs { Host } {
+    let label = Host.text("direct.badge.question")
+    let header = if form.status is .Pending && form.fields.len() > 1 && supported(form) {
+        "[${thread.title} · $label ${draft.step + 1}/${form.fields.len()}]"
+    } else {
+        "[${thread.title} · $label]"
+    }
+    if !(form.status is .Pending) {
+        let answers: Vec<str> = []
+        for field in form.fields {
+            if json_flag(field, "hidden") { continue }
+            let .Some(answer) = form.answer else { continue }
+            let .Some(key) = json_str(field, "key") else { continue }
+            if answer.get_view(key) is .Some(value) { answers.push(chosen(field, json_at(answer, key))) }
+        }
+        let tail = if form.status is .Cancelled {
+            Host.text("bridges.form.noAnswer")
+        } else if answers.is_empty() {
+            Host.text("bridges.form.answered")
+        } else {
+            clip(std.text.join(answers, "\n"), chat.text_limit / 2)
+        }
+        return Screen { text: compose(header, questions(form), tail, chat.text_limit), buttons: [] }
+    }
+    if !supported(form) {
+        return Screen {
+            text: compose(header, questions(form), Host.text("bridges.form.openApp"), chat.text_limit), buttons: [],
+        }
+    }
+
+    let field = form.fields[draft.step].clone()
+    let choices = shown_choices(field)
+    let many = json_is(field, "type", "multiselect")
+    let value: Option<std.json.Value> = draft.values.lookup(json_text(field, "key"))
+    let body = question(field)
+    for choice in choices {
+        body.push("\n• ${choice.label}")
+        let about = choice.description.trim()
+        if !about.is_empty() { body.push(": $about") }
+    }
+    let tail: Vec<str> = []
+    if value is .Some(found) { tail.push(clip(chosen(field, found), chat.text_limit / 2)) }
+    if choices.is_empty() || draft.typing { tail.push(Host.text("bridges.form.sendAsMessage")) }
+
+    let buttons: Vec<Button> = []
+    for i in 0..choices.len() {
+        let marked = false
+        if value is .Some(found) {
+            if found == choices[i].value { marked = true }
+            if found is .List { items } {
+                for item in items.view_of() {
+                    if item == choices[i].value { marked = true }
+                }
+            }
+        }
+        let text = if marked { "✓ ${choices[i].label}" } else { choices[i].label.clone() }
+        buttons.push(button(text, draft.step, "o$i"))
+    }
+    if !choices.is_empty() && json_flag(field, "custom") {
+        buttons.push(button(Host.text("bridges.form.otherAnswer"), draft.step, "w"))
+    }
+    if many {
+        let key = if draft.step + 1 == form.fields.len() { "direct.reply.send" } else { "bridges.form.next" }
+        buttons.push(button(Host.text(key), draft.step, "n"))
+    }
+    if !json_flag(field, "required") { buttons.push(button(Host.text("bridges.form.skip"), draft.step, "s")) }
+    if draft.step > 0 { buttons.push(button(Host.text("sidecars.back"), draft.step, "b")) }
+    Screen { text: compose(header, body, std.text.join(tail, "\n"), chat.text_limit), buttons }
+}
+
+priv fn button(label: str, step: u64, op: str) -> Button { Button { label: label.clone(), action: "$step.$op" } }

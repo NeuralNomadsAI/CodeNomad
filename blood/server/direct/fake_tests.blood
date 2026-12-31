@@ -1,0 +1,336 @@
+// A fake server around Direct: OpenCode, ownership, guards and events.
+namespace cn.server.direct
+
+priv struct World {
+    created: u64 = 1700000000000
+    directory: str = "/work/a"
+    supervised: bool = false
+    flip_supervised: bool = false
+    /// Where the session moves right after its environment is set.
+    relocate: str = ""
+    fail_after_record: bool = false
+    fail_before_record: bool = false
+    unmarked_404: bool = false
+    reconcile: str = ""
+    recorded: Vec<str> = []
+    /// `(path, directory, body)`.
+    prompts: Vec<(str, str, str)> = []
+    backgrounds: u64 = 0
+    env_puts: u64 = 0
+    /// Rows of `GET /api/session/{id}/form/{form}`.
+    forms: Map<str, str> = Map.new<str, str>()
+    form_calls: Vec<(str, str)> = []
+    events: Vec<str> = []
+    pushes: u64 = 0
+    refuse_admission: str = ""
+    held: u64 = 0
+    changed: str = ""
+    revoked: bool = false
+    active: str = "{}"
+    messages: str = "[]"
+    sessions: str = "[]"
+    queue: bool = false
+}
+
+priv fn answer(status: u64, move body: str) -> Option<Answer> { .Some(Answer { status, body }) }
+
+priv fn serve(mut w: World, call: Call) -> Option<Answer> {
+    let parts = call.path.split("/")
+    if call.path == "/api/session/active" { return answer(200, "{\"data\":${w.active}}") }
+    if call.path == "/api/session" { return answer(200, "{\"data\":${w.sessions}}") }
+    let id = parts[3].clone()
+    if parts.len() == 4 {
+        if id.starts_with("ses_cn_schedule_") || id.starts_with("ses_orion") {
+            let permissions = if w.supervised { ",\"permissions\":[{\"action\":\"edit\",\"resource\":\"*\",\"effect\":\"ask\"}]" } else { "" }
+            return answer(200, "{\"data\":{\"id\":\"$id\",\"title\":\"Shot $id\",\"time\":{\"created\":${w.created}},\"location\":{\"directory\":\"${w.directory}\"}$permissions}}")
+        }
+        return answer(404, "{\"_tag\":\"SessionNotFoundError\"}")
+    }
+    let route = parts[4].clone()
+    if route == "environment" {
+        w.env_puts += 1
+        if !w.relocate.is_empty() { w.directory = w.relocate.clone() }
+        if w.flip_supervised { w.supervised = true }
+        return answer(200, "{}")
+    }
+    if route == "message" && parts.len() == 6 {
+        if !w.reconcile.is_empty() { return answer(200, w.reconcile.clone()) }
+        let mid = parts[5].clone()
+        if w.recorded.contains("$id/$mid") { return answer(200, "{\"data\":{\"id\":\"$mid\",\"type\":\"user\",\"sessionID\":\"$id\"}}") }
+        if w.unmarked_404 { return answer(404, "{\"error\":\"not found\"}") }
+        return answer(404, "{\"_tag\":\"MessageNotFoundError\",\"sessionID\":\"$id\",\"messageID\":\"$mid\"}")
+    }
+    if route == "message" { return answer(200, "{\"data\":${w.messages}}") }
+    if route == "prompt" {
+        w.prompts.push((call.path.clone(), call.directory.clone() ?? "", call.body.clone()))
+        if w.fail_before_record { w.fail_before_record = false; return answer(502, "{}") }
+        if parse_json(call.body) is .Some(body) { w.recorded.push("$id/${json_text(body, "id")}") }
+        if w.fail_after_record { w.fail_after_record = false; return answer(502, "{}") }
+        return answer(200, "{}")
+    }
+    if route == "background" {
+        w.backgrounds += 1
+        return answer(204, "")
+    }
+    if route == "permission" { return answer(200, "{\"data\":[]}") }
+    if route == "form" && parts.len() == 5 { return answer(200, "{\"data\":[]}") }
+    let form = parts[5].clone()
+    let row = w.forms.lookup(form)
+    let .Some(row) = row else { return answer(404, "{\"_tag\":\"FormNotFoundError\"}") }
+    if call.method == "GET" { return answer(200, "{\"data\":$row}") }
+    w.form_calls.push((call.method.clone(), call.body.clone()))
+    let state = if call.method == "DELETE" { "cancelled" } else { "answered" }
+    w.forms.insert(form, row.replace("\"status\":\"pending\"", "\"status\":\"$state\""))
+    answer(204, "")
+}
+
+priv layer Server(move cell: std.sync.Shared<std.sync.Mutex<World>>): Host {
+    fn emit(event: str) { std.sync.Shared.with_mutex(cell, { mut w => w.events.push(event.clone()) }) }
+    fn caller_live(caller: Caller) -> bool { std.sync.Shared.with_mutex(cell, { mut w => !w.revoked }) }
+    fn endpoint() -> Option<u64> { .Some(1) }
+    fn current(endpoint: u64) -> bool { true }
+    fn opencode(endpoint: u64, call: Call) -> Option<Answer> {
+        std.sync.Shared.with_mutex(cell, { mut w => serve(mut w, call) })
+    }
+    fn resolve(directory: str) -> Option<Target> {
+        if !directory.starts_with("/work") { return .None }
+        .Some(Target { directory: directory.clone(), checkout: directory.clone(), identity: directory.clone() })
+    }
+    fn admit(session_id: str, checkout: str) -> Result<u64, str> {
+        std.sync.Shared.with_mutex(cell, { mut w =>
+            if !w.refuse_admission.is_empty() { return Result<u64, str>.Err(w.refuse_admission.clone()) }
+            w.held += 1
+            Result<u64, str>.Ok(w.held)
+        })
+    }
+    fn release(guard: u64) { std.sync.Shared.with_mutex(cell, { mut w => w.held -= 1 }) }
+    fn changed(target: Target) -> Option<str> {
+        std.sync.Shared.with_mutex(cell, { mut w =>
+            if w.changed.is_empty() { Option<str>.None } else { Option<str>.Some(w.changed.clone()) }
+        })
+    }
+    fn environment() -> Option<Environment> { .Some(Environment { variables: "{}", memory_enabled: false }) }
+    fn await_tools(directory: str) {}
+    fn sync_instructions(endpoint: u64, session_id: str, memory_enabled: bool) {}
+    fn permissions_stale(record: std.json.Value) -> bool { record.get_view("permissions").is_some() }
+    fn refresh_permissions(endpoint: u64, record: std.json.Value) -> str { "" }
+    fn push(thread_id: str, session_id: str, message_id: str) { std.sync.Shared.with_mutex(cell, { mut w => w.pushes += 1 }) }
+    fn mirror(thread_id: str, message_id: str) {}
+    fn text(key: str) -> str { key.clone() }
+    fn queue_follow_ups() -> bool { std.sync.Shared.with_mutex(cell, { mut w => w.queue }) }
+}
+
+/// The ID under `"path"` of a JSON result.
+priv fn id_in(json: str, object: str) -> str {
+    let value = parse_json(json) ?? .Null
+    json_text(json_at(value, object), "id")
+}
+
+priv fn agent(d: Direct, session: str, command: str) -> str needs { Host, std.sys.Fs, std.sys.Stdio, std.sys.Random, std.sys.Clock } fails { Failure } {
+    bridge(d, "direct-publish", session, command)?
+}
+
+priv const CALLER: Caller = Caller { id: 1 }
+
+test "a reply reaches its session once, with its framing, across retries" {
+    provide { std.sys.Host, std.os.Libc } {
+        let temp = std.r#test.TempDir.with_prefix("cn-direct")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let world = std.sync.Shared.new_mutex(World {})
+        defer std.sync.Shared.release_mutex(move world)
+        let d = Direct.new(temp.path())
+        defer Direct.close(move d)
+        provide { Server(world.share()) } {
+            let command = "{\"title\":\"Plan\",\"label\":\"Orion\",\"missionId\":\"msn_orion_1\",\"kind\":\"decision\",\"text\":\"Validate?\",\"choices\":[{\"id\":\"approve\",\"label\":\"Approve\"}],\"sourceRef\":{\"kind\":\"workflow_visa\",\"id\":\"ORI_010\",\"version\":\"v3\"},\"clientMessageId\":\"agent-1\"}"
+            let published = agent(d, "ses_orion_a", command)?
+            assert published.contains("\"deduplicated\":false") && published.contains("\"needsReply\":true")
+            let thread = id_in(published, "thread")
+            let asked = id_in(published, "message")
+            assert agent(d, "ses_orion_a", command)?.contains("\"deduplicated\":true")
+
+            let body = "{\"clientMessageId\":\"reply-1\",\"inReplyTo\":\"$asked\",\"choiceId\":\"approve\",\"sourceRef\":{\"kind\":\"workflow_visa\",\"id\":\"ORI_010\",\"version\":\"v3\"},\"text\":\"OK for v3.\"}"
+            let first = post_reply(d, CALLER, thread, .Some("device-1"), false, body)?
+            assert first.contains("\"status\":\"delivered\"") && first.contains("\"deviceId\":\"device-1\"")
+            assert post_reply(d, CALLER, thread, .Some("device-1"), false, body)?.contains("\"deduplicated\":true")
+        }
+        std.sync.Shared.with_mutex(world, { mut w =>
+            assert w.prompts.len() == 1 && w.env_puts == 1 && w.backgrounds == 1 && w.held == 0
+            assert w.prompts[0].0 == "/api/session/ses_orion_a/prompt"
+            assert w.prompts[0].1 == "/work/a"
+            let sent = parse_json(w.prompts[0].2) ?? .Null
+            assert json_is(sent, "delivery", "steer")
+            let text = json_text(sent, "text")
+            assert text.starts_with("[Direct ")
+            assert text.ends_with("choice: Approve (approve) · source: workflow_visa:ORI_010@v3 · reply in Direct first, before continuing]\n\nOK for v3.")
+        })
+        // The thread survives a restart, answered and read.
+        let again = Store.new(temp.path())
+        let summaries = again.list_summaries()?
+        assert summaries.len() == 1 && !summaries[0].needs_reply && summaries[0].unread_count == 0
+    }
+}
+
+test "a lost response is reconciled, never posted twice, and doubt fails closed" {
+    provide { std.sys.Host, std.os.Libc } {
+        let temp = std.r#test.TempDir.with_prefix("cn-direct")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let world = std.sync.Shared.new_mutex(World { fail_after_record: true })
+        defer std.sync.Shared.release_mutex(move world)
+        let d = Direct.new(temp.path())
+        defer Direct.close(move d)
+        provide { Server(world.share()) } {
+            let thread = id_in(agent(d, "ses_orion_a", "{\"kind\":\"question\",\"text\":\"Continue?\"}")?, "thread")
+            let saved = "{\"clientMessageId\":\"after\",\"text\":\"Yes\"}"
+            let failed = post_reply(d, CALLER, thread, .None, false, saved)?
+            assert failed.contains("\"status\":\"failed\"") && failed.contains("\"needsReply\":true")
+            let found = post_reply(d, CALLER, thread, .None, false, saved)?
+            assert found.contains("\"status\":\"delivered\"") && found.contains("\"deduplicated\":true")
+
+            std.sync.Shared.with_mutex(world, { mut w => w.fail_before_record = true })
+            let lost = "{\"clientMessageId\":\"before\",\"text\":\"Again\"}"
+            assert post_reply(d, CALLER, thread, .None, false, lost)?.contains("\"status\":\"failed\"")
+            // Only the structured 404 of this very message allows a second POST.
+            std.sync.Shared.with_mutex(world, { mut w => w.unmarked_404 = true })
+            assert post_reply(d, CALLER, thread, .None, false, lost)?.contains("\"status\":\"failed\"")
+            for malformed in [
+                "{\"data\":{\"id\":\"x\"}}", "{\"data\":{\"id\":\"x\",\"type\":\"assistant\"}}",
+                "{\"data\":{\"type\":\"user\",\"sessionID\":123}}",
+            ] {
+                std.sync.Shared.with_mutex(world, { mut w => w.reconcile = malformed.clone() })
+                assert post_reply(d, CALLER, thread, .None, false, lost)?.contains("\"status\":\"failed\"")
+            }
+            std.sync.Shared.with_mutex(world, { mut w =>
+                assert w.prompts.len() == 2
+                w.reconcile = ""
+                w.unmarked_404 = false
+            })
+            assert post_reply(d, CALLER, thread, .None, false, lost)?.contains("\"status\":\"delivered\"")
+            std.sync.Shared.with_mutex(world, { mut w =>
+                assert w.prompts.len() == 3 && w.backgrounds == 1
+                assert json_text(parse_json(w.prompts[1].2) ?? .Null, "id") == json_text(parse_json(w.prompts[2].2) ?? .Null, "id")
+                // The session leaves this server's folders between the check and the send.
+                w.relocate = "/elsewhere"
+            })
+            assert post_reply(d, CALLER, thread, .None, false, "{\"clientMessageId\":\"moved\",\"text\":\"No\"}")?.contains("\"status\":\"failed\"")
+            std.sync.Shared.with_mutex(world, { mut w => assert w.prompts.len() == 3 })
+        }
+    }
+}
+
+test "guards, permissions and the folder's identity are checked before anything is sent" {
+    provide { std.sys.Host, std.os.Libc } {
+        let temp = std.r#test.TempDir.with_prefix("cn-direct")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let world = std.sync.Shared.new_mutex(World { supervised: true })
+        defer std.sync.Shared.release_mutex(move world)
+        let d = Direct.new(temp.path())
+        defer Direct.close(move d)
+        provide { Server(world.share()) } {
+            let thread = id_in(agent(d, "ses_orion_a", "{\"text\":\"Hello\"}")?, "thread")
+            // A supervised session is delivered to once its permissions were refreshed.
+            let sent = post_reply(d, CALLER, thread, .None, false, "{\"clientMessageId\":\"sup\",\"text\":\"a\"}")?
+            assert sent.contains("\"status\":\"delivered\"")
+            std.sync.Shared.with_mutex(world, { mut w => w.supervised = false; w.flip_supervised = true })
+            let flipped = post_reply(d, CALLER, thread, .None, false, "{\"clientMessageId\":\"flip\",\"text\":\"b\"}")?
+            assert flipped.contains("\"status\":\"failed\"")
+            std.sync.Shared.with_mutex(world, { mut w => w.flip_supervised = false; w.supervised = false; w.refuse_admission = "session is being cleaned up" })
+            let refused = post_reply(d, CALLER, thread, .None, false, "{\"clientMessageId\":\"busy\",\"text\":\"c\"}")?
+            assert refused.contains("session is being cleaned up")
+            std.sync.Shared.with_mutex(world, { mut w => w.refuse_admission = ""; w.changed = "target folder was replaced" })
+            let replaced = post_reply(d, CALLER, thread, .None, false, "{\"clientMessageId\":\"gone\",\"text\":\"d\"}")?
+            assert replaced.contains("target folder was replaced")
+            std.sync.Shared.with_mutex(world, { mut w => assert w.prompts.len() == 1 && w.held == 0 })
+        }
+    }
+}
+
+test "threads belong to sessions, not labels, and read receipts never go back" {
+    provide { std.sys.Host, std.os.Libc } {
+        let temp = std.r#test.TempDir.with_prefix("cn-direct")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let world = std.sync.Shared.new_mutex(World {})
+        defer std.sync.Shared.release_mutex(move world)
+        let d = Direct.new(temp.path())
+        defer Direct.close(move d)
+        provide { Server(world.share()) } {
+            let a = id_in(agent(d, "ses_orion_a", "{\"label\":\"Orion\",\"text\":\"From A\"}")?, "thread")
+            let first = agent(d, "ses_orion_b", "{\"label\":\"Orion\",\"text\":\"From B\"}")?
+            let b = id_in(first, "thread")
+            assert a != b
+            for (mode, session, command, status) in [
+                ("direct-publish", "ses_orion_b", "{\"threadId\":\"$a\",\"text\":\"Hijack\"}", 403u64),
+                ("direct-read", "ses_orion_b", "{\"threadId\":\"$a\"}", 403),
+                ("direct-publish", "ses_cn_schedule_1", "{\"text\":\"Carrier\"}", 403),
+                ("direct-publish", "ses_unknown", "{\"text\":\"x\"}", 404),
+            ] {
+                let got: u64 = 200
+                try { let _ = bridge(d, mode, session, command)? } catch { Failure { status, .. } => got = status }
+                assert got == status
+            }
+
+            let second = id_in(agent(d, "ses_orion_b", "{\"text\":\"Second\"}")?, "message")
+            std.sync.Shared.with_mutex(world, { mut w => w.events.clear() })
+            let read = post_read(d, CALLER, b, "")?
+            assert read.contains("\"unreadCount\":0") && read.contains("\"lastReadMessageId\":\"$second\"")
+            let older = post_read(d, CALLER, b, "{\"messageId\":\"${id_in(first, "message")}\"}")?
+            assert older.contains("\"lastReadMessageId\":\"$second\"")
+            std.sync.Shared.with_mutex(world, { mut w => assert w.events.len() == 1; w.revoked = true })
+            let got: u64 = 200
+            try { let _ = list_threads(d, CALLER)? } catch { Failure { status, .. } => got = status }
+            assert got == 401
+        }
+    }
+}
+
+test "a push alert is dropped once its message was read or answered" {
+    provide { std.sys.Host, std.os.Libc } {
+        let temp = std.r#test.TempDir.with_prefix("cn-direct")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let world = std.sync.Shared.new_mutex(World {})
+        defer std.sync.Shared.release_mutex(move world)
+        let d = Direct.new(temp.path())
+        defer Direct.close(move d)
+        provide { Server(world.share()) } {
+            let out = agent(d, "ses_orion_a", "{\"text\":\"News\"}")?
+            let thread = id_in(out, "thread")
+            let message = id_in(out, "message")
+            std.sync.Shared.with_mutex(world, { mut w => assert w.pushes == 1 })
+            assert d.store.with { mut s => s.has_unhandled_message(thread, message) }
+            let _ = post_read(d, CALLER, thread, "")?
+            assert !d.store.with { mut s => s.has_unhandled_message(thread, message) }
+        }
+    }
+}
+
+test "attached files reach the session or the reply is not delivered" {
+    provide { std.sys.Host, std.os.Libc } {
+        let temp = std.r#test.TempDir.with_prefix("cn-direct")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let world = std.sync.Shared.new_mutex(World { fail_before_record: true })
+        defer std.sync.Shared.release_mutex(move world)
+        let d = Direct.new(temp.path())
+        defer Direct.close(move d)
+        provide { Server(world.share()) } {
+            let thread = id_in(agent(d, "ses_orion_a", "{\"text\":\"Send it\"}")?, "thread")
+            let files = "[{\"name\":\"shot.png\",\"uri\":\"data:image/png;base64,${"A".repeat(1024 * 1024)}\"}]"
+            let body = "{\"clientMessageId\":\"file\",\"text\":\"Look\",\"files\":$files}"
+            let failed = post_reply(d, CALLER, thread, .None, false, body)?
+            assert failed.contains("\"status\":\"failed\"") && failed.contains("\"size\":786432")
+            let stored = std.sys.Fs.read_text(std.path.join(temp.path(), "direct-threads.json"))?
+            assert stored.contains("shot.png") && !stored.contains("base64")
+            // A retry that lost or changed the file is refused.
+            for changed in ["[]", "[{\"name\":\"shot.png\",\"uri\":\"data:image/png;base64,AAAA\"}]"] {
+                let got: u64 = 200
+                try {
+                    let _ = post_reply(d, CALLER, thread, .None, false, "{\"clientMessageId\":\"file\",\"text\":\"Look\",\"files\":$changed}")?
+                } catch { Failure { status, .. } => got = status }
+                assert got == 409
+            }
+            assert post_reply(d, CALLER, thread, .None, false, body)?.contains("\"status\":\"delivered\"")
+            std.sync.Shared.with_mutex(world, { mut w =>
+                assert w.prompts.len() == 2
+                assert w.prompts[1].2.contains("\"files\":$files")
+            })
+        }
+    }
+}

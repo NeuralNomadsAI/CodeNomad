@@ -1,0 +1,48 @@
+// Reading and writing the dynamic JSON of OpenCode.
+namespace cn.server.direct
+
+pub fn js(s: str) -> std.json.Value { .Str { value: s.clone() } }
+
+/// The string under `key`.
+pub fn json_str(v: std.json.Value, key: str) -> Option<str> {
+    if v.get_view(key) is .Some(x) { x.as_str() } else { .None }
+}
+
+pub fn json_text(v: std.json.Value, key: str) -> str { json_str(v, key) ?? "" }
+
+pub fn json_is(v: std.json.Value, key: str, want: str) -> bool {
+    if v.get_view(key) is .Some(x) { if x.as_str_view() is .Some(s) { return s == want } }
+    false
+}
+
+pub fn json_flag(v: std.json.Value, key: str) -> bool {
+    if v.get_view(key) is .Some(x) { x.as_bool() ?? false } else { false }
+}
+
+/// The member under `key`, `null` when absent.
+pub fn json_at(v: std.json.Value, key: str) -> std.json.Value {
+    if v.get_view(key) is .Some(x) { x.to_owned() } else { .Null }
+}
+
+pub fn json_items(v: std.json.Value, key: str) -> Vec<std.json.Value> {
+    let out: Vec<std.json.Value> = []
+    if v.get_view(key) is .Some(x) {
+        if x is .List { items } {
+            for item in items.view_of() { out.push(item.clone()) }
+        }
+    }
+    out
+}
+
+pub fn json_list(rows: [std.json.Value]) -> std.json.Value {
+    let items = std.buf.new<std.json.Value>()
+    for row in rows { items.push(row.clone()) }
+    .List { items }
+}
+
+pub fn parse_json(text: str) -> Option<std.json.Value> {
+    match move (try std.json.Value.parse(text)) {
+        .Ok(v) => .Some(v),
+        .Err(_) => .None,
+    }
+}

@@ -1,0 +1,61 @@
+// The shared state of the Direct channel.
+namespace cn.server.direct
+
+struct Arrivals {
+    seq: u64
+    /// `(sequence, thread)` of the latest agent messages, for voice calls in progress.
+    rows: Vec<(u64, str)>
+}
+
+pub linear struct Direct {
+    pub store: std.sync.Mutex<Store>
+    pub drafts: std.sync.Mutex<Drafts>
+    /// Replies being delivered, by thread and client message ID.
+    priv replying: std.sync.Mutex<Set<str>>
+    priv arrivals: std.sync.Mutex<Arrivals>
+}
+
+pub fn Direct.new(data_dir: str) -> Direct {
+    Direct {
+        store: std.sync.Mutex.new(Store.new(data_dir)),
+        drafts: std.sync.Mutex.new(Drafts.new(data_dir)),
+        replying: std.sync.Mutex.new(Set.new<str>()),
+        arrivals: std.sync.Mutex.new(Arrivals { seq: 0, rows: [] }),
+    }
+}
+
+pub fn Direct.close(move d: Direct) {
+    let Direct { store, drafts, replying, arrivals } = move d
+    let _ = std.sync.Mutex.into_inner(move store)
+    let _ = std.sync.Mutex.into_inner(move drafts)
+    let _ = std.sync.Mutex.into_inner(move replying)
+    let _ = std.sync.Mutex.into_inner(move arrivals)
+}
+
+pub fn Direct.arrived(d: Direct, thread_id: str) {
+    d.arrivals.with { mut a =>
+        a.seq += 1
+        a.rows.push((a.seq, thread_id.clone()))
+        if a.rows.len() > MAX_THREADS { let _ = a.rows.remove(0) ?? (0, "") }
+    }
+}
+
+/// The threads that got an agent message after `since`, and the sequence to ask from next.
+pub fn Direct.arrivals_since(d: Direct, since: u64) -> (u64, Vec<str>) {
+    d.arrivals.with { mut a =>
+        let out: Vec<str> = []
+        for row in a.rows {
+            if row.0 > since { out.push(row.1.clone()) }
+        }
+        (a.seq, out)
+    }
+}
+
+/// Serializes the retries of one reply; `false` while another holds it.
+pub fn Direct.claim_reply(d: Direct, key: str) -> bool {
+    d.replying.with { mut set => set.insert(key.clone()) }
+}
+
+pub fn Direct.release_reply(d: Direct, key: str) {
+    d.replying.with { mut set => let _ = set.remove(key) }
+}

@@ -1,0 +1,68 @@
+// What Direct needs from the rest of the server. The integration provides it; tests fake it.
+namespace cn.server.direct
+
+/// The signed-in window or device behind a request.
+@derive(Copy, Eq, Show)
+pub struct Caller { pub id: u64 }
+
+pub struct Call {
+    pub method: str
+    pub path: str
+    /// The canonical directory, percent-encoded by the transport into `x-opencode-directory`.
+    pub directory: Option<str> = .None
+    pub query: Vec<(str, str)> = []
+    /// JSON, sent with its content type when not empty.
+    pub body: str = ""
+    pub timeout_ms: u64
+}
+
+pub struct Answer { pub status: u64, pub body: str }
+
+/// A folder this server owns, as resolved now.
+pub struct Target {
+    /// Canonical directory of the session.
+    pub directory: str
+    /// Checkout root that worktree mutations guard.
+    pub checkout: str
+    /// Every identity of the folder (path as written, physical path, file IDs, Git common directory).
+    pub identity: str
+}
+
+pub struct Environment {
+    /// JSON object of the variables.
+    pub variables: str
+    pub memory_enabled: bool
+}
+
+pub shareable service Host {
+    /// One server event, as JSON.
+    fn emit(event: str);
+    fn caller_live(caller: Caller) -> bool;
+    /// The OpenCode endpoint, connecting when needed. `.None` when the service is unavailable.
+    fn endpoint() -> Option<u64>;
+    fn current(endpoint: u64) -> bool;
+    /// `.None` on a transport failure.
+    fn opencode(endpoint: u64, call: Call) -> Option<Answer>;
+    /// `.None` when this server owns no such folder.
+    fn resolve(directory: str) -> Option<Target>;
+    /// Session cleanup and worktree mutation guards, kept until `release`. `.Err` says what blocks.
+    fn admit(session_id: str, checkout: str) -> Result<u64, str>;
+    fn release(guard: u64);
+    /// Why a verified folder can no longer be trusted (moved, replaced, being deleted), if so.
+    fn changed(target: Target) -> Option<str>;
+    fn environment() -> Option<Environment>;
+    /// Waits, bounded, until OpenCode lists this server's tools on the folder.
+    fn await_tools(directory: str);
+    /// Gives the conversation its memory entry before a turn starts.
+    fn sync_instructions(endpoint: u64, session_id: str, memory_enabled: bool);
+    fn permissions_stale(record: std.json.Value) -> bool;
+    /// Empty when the Supervised permissions were refreshed.
+    fn refresh_permissions(endpoint: u64, record: std.json.Value) -> str;
+    /// Web Push for a new agent message.
+    fn push(thread_id: str, session_id: str, message_id: str);
+    /// Mirrors a message to the messaging bridges.
+    fn mirror(thread_id: str, message_id: str);
+    /// A text of the app's catalogue, in the saved language.
+    fn text(key: str) -> str;
+    fn queue_follow_ups() -> bool;
+}

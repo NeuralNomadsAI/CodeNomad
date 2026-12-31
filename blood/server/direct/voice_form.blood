@@ -1,0 +1,158 @@
+// Question forms asked and answered during a voice call. OpenCode validates the final answer.
+namespace cn.server.direct
+
+priv struct SpokenOption {
+    value: str
+    label: str
+    about: str
+}
+
+priv fn spoken_options(field: std.json.Value) -> Vec<SpokenOption> {
+    let out: Vec<SpokenOption> = []
+    for option in json_items(field, "options") {
+        let .Some(value) = json_str(option, "value") else { continue }
+        let label = json_text(option, "label")
+        if label.trim().is_empty() { label = value.clone() }
+        out.push(SpokenOption { value, label, about: json_text(option, "description") })
+    }
+    out
+}
+
+/// Forms with conditions, hidden or external fields need the app's own controls.
+priv fn speakable(form: FormCard) -> bool {
+    for field in form.fields {
+        let kind = json_text(field, "type")
+        if !(kind == "string" || kind == "number" || kind == "integer" || kind == "boolean" || kind == "multiselect") {
+            return false
+        }
+        if json_text(field, "key").is_empty() || !json_items(field, "when").is_empty() || json_flag(field, "hidden") {
+            return false
+        }
+    }
+    true
+}
+
+/// The questions of a pending form, as the voice model reads them.
+pub fn questions_of(message: DirectMessage) -> Option<std.json.Value> {
+    if !message.has_pending_form() { return .None }
+    let .Some(form) = message.form else { return .None }
+    if !speakable(form) { return .Some(js("Only CodeNomad can answer this form.")) }
+    let rows: Vec<std.json.Value> = []
+    for field in form.fields {
+        let choices: Vec<std.json.Value> = []
+        for option in spoken_options(field) {
+            let choice = std.json.object()
+            choice.push("label", js(option.label))
+            if !option.about.is_empty() { choice.push("description", js(option.about)) }
+            choices.push(choice.finish())
+        }
+        let question = json_text(field, "description")
+        if question.is_empty() { question = json_text(field, "title") }
+        let row = std.json.object()
+        row.push("key", json_at(field, "key"))
+        row.push("question", if question.is_empty() { std.json.Value.Null } else { js(question) })
+        row.push("type", json_at(field, "type"))
+        row.push("required", json_at(field, "required"))
+        if !choices.is_empty() {
+            row.push("options", json_list(choices))
+            row.push("ownAnswerAllowed", .Bool { value: json_flag(field, "custom") })
+        }
+        rows.push(row.finish())
+    }
+    let out = std.json.object()
+    out.push("formId", js(form.id))
+    out.push("questions", json_list(rows))
+    .Some(out.finish())
+}
+
+/// Turns spoken answers (`[{ "key", "values" }]`) into the form's own values. The error tells the voice model
+/// what to ask again.
+pub fn spoken_answer(form: FormCard, spoken: std.json.Value) -> std.json.Value fails { Invalid } {
+    if !speakable(form) { fail Invalid { reason: "Only CodeNomad can answer this form." } }
+    let .List { items } = spoken else { fail Invalid { reason: "answers must be a list of { key, values }." } }
+    for row in items.view_of() {
+        let key = json_at(row, "key")
+        let known = false
+        for field in form.fields {
+            if json_at(field, "key") == key { known = true }
+        }
+        if !known { fail Invalid { reason: "Unknown question key ${std.json.encode(key)}." } }
+    }
+    let out = std.json.object()
+    let answered = false
+    for field in form.fields {
+        let key = json_text(field, "key")
+        let said: Vec<str> = []
+        for row in items.view_of() {
+            if !json_is(row, "key", key) { continue }
+            let values = json_at(row, "values")
+            let many: Vec<std.json.Value> = []
+            if values is .List { items } {
+                for value in items.view_of() { many.push(value.clone()) }
+            } else {
+                many.push(values.clone())
+            }
+            for value in many {
+                let text = ""
+                match value {
+                    .Str { value } => text = value.trim(),
+                    .Number { .. } | .Bool { .. } => text = std.json.encode(value),
+                    _ => fail Invalid { reason: "values of question $key must be a list of texts." },
+                }
+                if !text.is_empty() { said.push(text) }
+            }
+        }
+        if said.is_empty() {
+            if json_flag(field, "required") { fail Invalid { reason: "Question $key still needs an answer." } }
+            continue
+        }
+        let values: Vec<std.json.Value> = []
+        for text in said { values.push(spoken_value(field, text)?) }
+        if json_is(field, "type", "multiselect") {
+            out.push(key, json_list(values))
+        } else {
+            if values.len() != 1 { fail Invalid { reason: "Question $key takes one answer." } }
+            out.push(key, values[0].clone())
+        }
+        answered = true
+    }
+    if !answered { fail Invalid { reason: "No question was answered." } }
+    out.finish()
+}
+
+priv fn spoken_value(field: std.json.Value, text: str) -> std.json.Value fails { Invalid } {
+    let key = json_text(field, "key")
+    let kind = json_text(field, "type")
+    if kind == "boolean" {
+        let lower = std.text.ascii_lower_str(text)
+        if lower == "true" { return .Bool { value: true } }
+        if lower == "false" { return .Bool { value: false } }
+        fail Invalid { reason: "Question $key takes true or false." }
+    }
+    let number = Invalid { reason: "Question $key takes a number." }
+    if kind == "integer" {
+        let n = try { std.num.parse_i64(text)? } catch {
+            std.Malformed { .. } => fail number
+            std.Overflow { .. } => fail number
+        }
+        return std.json.Value.from_i64(n)
+    }
+    if kind == "number" {
+        let n = try { std.num.parse_f64(text)? } catch { std.Malformed { .. } => fail number }
+        let value = std.json.Value.from_f64(n)
+        if value.is_null() { fail number }
+        return value
+    }
+    // Speech has no case worth trusting. ponytail: ASCII folding only; accented capitals must match exactly.
+    let wanted = std.text.ascii_lower_str(text)
+    let choices = spoken_options(field)
+    for option in choices {
+        if std.text.ascii_lower_str(option.label.trim()) == wanted || std.text.ascii_lower_str(option.value) == wanted {
+            return js(option.value)
+        }
+    }
+    if choices.is_empty() || json_flag(field, "custom") { return js(text) }
+    let labels: Vec<str> = []
+    for option in choices { labels.push(option.label.clone()) }
+    fail Invalid { reason: "Question $key only takes one of: ${std.text.join(labels, ", ")}." }
+}

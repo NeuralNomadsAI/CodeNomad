@@ -1,0 +1,225 @@
+// `tools.codenomad.direct`: its definition, its input checks and the two bridge modes it calls.
+namespace cn.server.direct
+
+/// A longer result would not fit a frame of the tool link and would close it for every tool.
+const MAX_RESULT: u64 = 512 * 1024
+const INVALID: str = "Invalid direct message input. Use action 'publish' with text (and optional kind/title/label/choices/sourceRef/clientMessageId) or action 'read' (with optional threadId)."
+
+pub fn tool_definition() -> str {
+    r#"{"name":"direct","description":"Publish/read human-facing messages in this session's Direct thread (`Fil direct`), bound server-side by canonical session identity (never label). Direct replies count like user messages. When [Direct ...] arrives while working, reply in Direct first without cancelling or repeating background work.","inputSchema":{"type":"object","properties":{"action":{"type":"string","enum":["publish","read"]},"text":{"type":"string","description":"publish: 1-4000 chars"},"kind":{"type":"string","enum":["info","update","question","decision"],"description":"publish: default update"},"threadId":{"type":"string","description":"dth_* owned by this session"},"title":{"type":"string","description":"publish: thread title (max 120 chars)"},"label":{"type":"string","description":"publish: short label (max 64 chars)"},"missionId":{"type":"string","description":"publish: msn_* metadata"},"choices":{"type":"array","description":"publish: quick-reply choices (max 8)","items":{"type":"object","properties":{"id":{"type":"string"},"label":{"type":"string"}},"required":["id","label"],"additionalProperties":false}},"sourceRef":{"type":"object","description":"publish: source request/deliverable ref","properties":{"kind":{"type":"string"},"id":{"type":"string"},"version":{"type":"string"}},"required":["kind","id"],"additionalProperties":false},"clientMessageId":{"type":"string","description":"publish: idempotency key"}},"required":["action"],"additionalProperties":false}}"#
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase", deny_unknown_fields)
+priv struct PublishCommand {
+    thread_id: Option<str> = .None
+    title: Option<str> = .None
+    label: Option<str> = .None
+    mission_id: Option<str> = .None
+    kind: Option<MessageKind> = .None
+    text: str
+    choices: Vec<Choice> = []
+    source_ref: Option<SourceRef> = .None
+    client_message_id: Option<str> = .None
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase", deny_unknown_fields)
+priv struct ReadCommand { thread_id: Option<str> = .None }
+
+priv fn optional_thread(raw: Option<str>) -> Option<str> fails { Failure } {
+    let .Some(value) = raw else { return .None }
+    let id = value.trim()
+    if !valid_thread_id(id) { fail bad_request("Invalid threadId") }
+    .Some(id)
+}
+
+priv fn optional_line(raw: Option<str>, most: u64) -> Option<str> fails { Invalid } {
+    let .Some(value) = raw else { return .None }
+    if value.trim().is_empty() { return .None }
+    .Some(sanitize_line(value, most)?)
+}
+
+/// The `direct-publish` and `direct-read` modes for a session: its JSON result.
+pub fn bridge(d: Direct, mode: str, session: str, command: str) -> str needs { Host, std.sys.Fs, std.sys.Stdio, std.sys.Random, std.sys.Clock } fails { Failure } {
+    if mode != "direct-publish" && mode != "direct-read" { fail bad_request("Invalid automation bridge request") }
+    let directory = verify_owned_session(session)?
+    if mode == "direct-read" {
+        let thread_id: Option<str> = .None
+        if !command.is_empty() && command != "null" {
+            let parsed = try { std.json.decode<ReadCommand>(command)? } catch {
+                std.json.Bad { .. } => fail bad_request("Invalid direct-read command")
+            }
+            thread_id = optional_thread(parsed.thread_id)?
+        }
+        let threads = d.store.with { mut store => store.list_for_session(session, thread_id)? }
+        return "{\"threads\":${std.json.encode(threads)}}"
+    }
+
+    let parsed = try { std.json.decode<PublishCommand>(command)? } catch {
+        std.json.Bad { .. } => fail bad_request("Invalid direct-publish command")
+    }
+    let thread_id = optional_thread(parsed.thread_id)?
+    let mission_id: Option<str> = .None
+    if parsed.mission_id is .Some(value) {
+        let id = value.trim()
+        if !valid_mission_id(id) { fail bad_request("Invalid missionId") }
+        mission_id = .Some(id)
+    }
+    let kind = parsed.kind ?? .Update
+    if !kind.is_agent_kind() { fail bad_request("Agent messages cannot use kind=reply") }
+    let client_message_id: Option<str> = .None
+    if parsed.client_message_id is .Some(value) {
+        let id = value.trim()
+        if !valid_token(id, MAX_CLIENT_MESSAGE_ID_CHARS) { fail bad_request("Invalid clientMessageId") }
+        client_message_id = .Some(id)
+    }
+    let input = PublishInput {
+        thread_id, target: ThreadTarget { session_id: session.clone(), directory, mission_id }, kind, text: "",
+        client_message_id,
+    }
+    try {
+        input.title = optional_line(parsed.title, MAX_TITLE_CHARS)?
+        input.label = optional_line(parsed.label, MAX_LABEL_CHARS)?
+        input.text = sanitize_text(parsed.text, MAX_TEXT_CHARS)?
+        input.choices = validate_choices(parsed.choices)?
+        if parsed.source_ref is .Some(source) { input.source_ref = .Some(validate_source_ref(source)?) }
+    } catch { Invalid { reason } => fail bad_request(reason) }
+    let outcome = d.store.with { mut store => store.publish_agent_message(input, now_ms())? }
+    if !outcome.deduplicated { announce_agent_message(d, outcome) }
+    "{\"thread\":${std.json.encode(outcome.thread)},\"message\":${std.json.encode(outcome.message)},\"deduplicated\":${outcome.deduplicated}}"
+}
+
+/// An object with the required fields and no other field than these, each as checked. None takes a null.
+priv fn shaped(value: std.json.Value, required: [str], check: (str, std.json.Value) -> bool) -> bool {
+    let .Object { keys, values } = value else { return false }
+    for name in required {
+        if value.get_view(name).is_none() { return false }
+    }
+    for i in 0..keys.len() {
+        if !check(keys[i], values[i]) { return false }
+    }
+    true
+}
+
+/// A string of 1 to `most` UTF-16 units, as JavaScript counts them.
+priv fn sized(value: std.json.Value, most: u64) -> bool {
+    let .Some(text) = value.as_str() else { return false }
+    !text.is_empty() && utf16_len(text) <= most
+}
+
+priv fn token(value: std.json.Value, most: u64) -> bool {
+    if value.as_str() is .Some(text) { valid_token(text, most) } else { false }
+}
+
+priv fn thread_field(value: std.json.Value) -> bool {
+    if value.as_str() is .Some(text) { valid_thread_id(text) } else { false }
+}
+
+priv fn choice_shape(value: std.json.Value) -> bool {
+    shaped(value, ["id", "label"]) { name, field =>
+        (name == "id" && token(field, 64)) || (name == "label" && sized(field, 120))
+    }
+}
+
+priv fn publish_field(name: str, value: std.json.Value) -> bool {
+    match name {
+        "text" => sized(value, 4000),
+        "kind" => if value.as_str() is .Some(k) { k == "info" || k == "update" || k == "question" || k == "decision" } else { false },
+        "threadId" => thread_field(value),
+        "title" => sized(value, 120),
+        "label" => sized(value, 64),
+        "missionId" => if value.as_str() is .Some(id) { valid_mission_id(id) } else { false },
+        "choices" => {
+            let .List { items } = value else { return false }
+            for item in items.view_of() {
+                if !choice_shape(item) { return false }
+            }
+            true
+        },
+        "sourceRef" => shaped(value, ["kind", "id"]) { part, field =>
+            (part == "kind" || part == "id" || part == "version") && sized(field, 128)
+        },
+        "clientMessageId" => token(value, 128),
+        _ => false,
+    }
+}
+
+/// What this input asks: the bridge mode and its command.
+priv fn command(input: std.json.Value) -> (str, std.json.Value) fails { Invalid } {
+    let invalid = Invalid { reason: INVALID }
+    let .Object { keys, values } = input else { fail invalid }
+    let rest = std.json.object()
+    let action = ""
+    for i in 0..keys.len() {
+        if keys[i] == "action" {
+            action = values[i].as_str() ?? ""
+        } else {
+            rest.push(keys[i], values[i].clone())
+        }
+    }
+    let asked = rest.finish()
+    let valid = false
+    if action == "read" {
+        valid = shaped(asked, []) { name, value => name == "threadId" && thread_field(value) }
+    } else if action == "publish" {
+        valid = shaped(asked, ["text"]) { name, value => publish_field(name, value) }
+    }
+    if !valid { fail invalid }
+    if json_items(asked, "choices").len() > MAX_CHOICES {
+        fail Invalid { reason: "Invalid direct message input: at most 8 choices are allowed." }
+    }
+    (if action == "read" { "direct-read" } else { "direct-publish" }, asked)
+}
+
+/// The tool call: the JSON it returns, or its error. `reaches` says whether this server takes the
+/// conversation and `cancelled` whether OpenCode gave up: both matter before a publication is written.
+pub fn call_tool(d: Direct, session: str, input: std.json.Value, reaches: bool, cancelled: bool) -> Result<str, str> needs { Host, std.sys.Fs, std.sys.Stdio, std.sys.Random, std.sys.Clock } {
+    let mode = ""
+    let asked: std.json.Value = .Null
+    try {
+        let (m, c) = command(input)?
+        mode = m
+        asked = c
+    } catch { Invalid { reason } => return .Err(reason.clone()) }
+    if cancelled { return .Err("Cancelled") }
+    let one_thread = asked.get_view("threadId").is_some()
+    let text = ""
+    let failed = ""
+    if mode == "direct-publish" && !reaches {
+        failed = "No owning CodeNomad backend is reachable for this session"
+    } else {
+        try { text = bridge(d, mode, session, std.json.encode(asked))? } catch {
+            Failure { message, .. } => failed = message.clone()
+        }
+    }
+    if !failed.is_empty() {
+        return .Err("Direct channel unavailable: $failed. Continuing without CodeNomad direct channel does not block session or Mission execution.")
+    }
+    if text.len() > MAX_RESULT && mode == "direct-publish" {
+        // Written already: an error would have the agent publish it again.
+        text = without_messages(text)
+    }
+    if text.len() <= MAX_RESULT { return .Ok(text) }
+    if one_thread { return .Err("The direct result is too large: this thread is too long to read.") }
+    .Err("The direct result is too large. Read one thread by its threadId.")
+}
+
+@derive(std.Json)
+priv struct PublishResult {
+    thread: std.json.Value
+    message: std.json.Value
+    deduplicated: bool
+}
+
+priv fn without_messages(text: str) -> str {
+    let result = try { std.json.decode<PublishResult>(text)? } catch { std.json.Bad { .. } => return text.clone() }
+    let thread = std.json.object()
+    if result.thread is .Object { keys, values } {
+        for i in 0..keys.len() {
+            if keys[i] != "messages" { thread.push(keys[i], values[i].clone()) }
+        }
+    }
+    result.thread = thread.finish()
+    std.json.encode(result)
+}

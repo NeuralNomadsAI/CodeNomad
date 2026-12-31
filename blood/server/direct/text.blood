@@ -1,0 +1,64 @@
+// Text helpers of the Direct channel.
+namespace cn.server.direct
+
+pub fn utf16_len(s: str) -> u64 {
+    let n: u64 = 0
+    for c in s.chars() {
+        let u: u32 = c
+        n += if u >= 0x10000 { 2u64 } else { 1u64 }
+    }
+    n
+}
+
+pub fn char_len(s: str) -> u64 {
+    let n: u64 = 0
+    for _ in s.chars() { n += 1 }
+    n
+}
+
+/// The first `most` characters.
+pub fn take_chars(s: str, most: u64) -> str {
+    let out = ""
+    let n: u64 = 0
+    for c in s.chars() {
+        if n == most { break }
+        out.push_char(c)
+        n += 1
+    }
+    out
+}
+
+/// At most `most` UTF-16 units, the last one an ellipsis when something was cut.
+pub fn clip(s: str, most: u64) -> str {
+    if utf16_len(s) <= most { return s.clone() }
+    let out = ""
+    let left = if most == 0 { 0u64 } else { most - 1 }
+    for c in s.chars() {
+        let u: u32 = c
+        let width: u64 = if u >= 0x10000 { 2 } else { 1 }
+        if width > left { break }
+        left -= width
+        out.push_char(c)
+    }
+    if most > 0 { out.push("…") }
+    out
+}
+
+pub fn is_control(u: u32) -> bool { u < 0x20 || (u >= 0x7f && u <= 0x9f) }
+
+pub fn has_control(s: str, keep_breaks: bool) -> bool {
+    for c in s.chars() {
+        let u: u32 = c
+        if is_control(u) && !(keep_breaks && (u == 10 || u == 13 || u == 9)) { return true }
+    }
+    false
+}
+
+pub fn all_bytes(s: str, ok: u8 -> bool) -> bool {
+    for i in 0..s.len() {
+        if !ok(s.byte(i)) { return false }
+    }
+    true
+}
+
+pub fn is_alnum(b: u8) -> bool { (b >= '0' && b <= '9') || (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') }

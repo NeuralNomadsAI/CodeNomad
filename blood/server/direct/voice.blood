@@ -1,0 +1,207 @@
+// Direct threads, and ordinary conversations, used during a voice call. Each tool returns the JSON the voice
+// model reads, errors included.
+namespace cn.server.direct
+
+/// Below the voice provider's message size, JSON escaping included.
+const OUTPUT_BYTES: u64 = 12 * 1024
+const PREVIEW_CHARS: u64 = 300
+const MESSAGE_CHARS: u64 = 2000
+
+pub enum DirectTool {
+    List,
+    Read { thread_id: str },
+    Reply { thread_id: str, text: str },
+    AnswerForm { thread_id: str, form_id: str, answers: std.json.Value },
+    Conversation(ConversationTool),
+}
+
+/// `open` is the conversation on the user's screen.
+pub fn run_voice_tool(d: Direct, caller: Caller, device: Option<str>, open: Option<str>, tool: DirectTool) -> str needs { Host, std.sys.Fs, std.sys.Stdio, std.sys.Random, std.sys.Clock } {
+    if !Host.caller_live(caller) { return failure("This device is no longer connected.") }
+    match tool {
+        .List => list(d),
+        .Read { thread_id } => read(d, thread_id),
+        .Reply { thread_id, text } => reply(d, caller, device, thread_id, text),
+        .AnswerForm { thread_id, form_id, answers } => answer_form(d, caller, thread_id, form_id, answers),
+        .Conversation(t) => run_conversation_tool(caller, open, t),
+    }
+}
+
+pub fn failure(message: str) -> str {
+    let out = std.json.object()
+    out.push("error", js(message))
+    std.json.encode(out.finish())
+}
+
+priv fn unknown_thread() -> str { failure("Unknown thread. Use a threadId from list_direct_threads.") }
+
+priv fn text_or_null(value: Option<str>) -> std.json.Value {
+    if value is .Some(text) { js(text) } else { .Null }
+}
+
+/// The first rows that fit in one tool output.
+priv fn fitting(rows: [std.json.Value]) -> u64 {
+    let left = OUTPUT_BYTES
+    let n: u64 = 0
+    for row in rows {
+        let size = std.json.encode(row).len()
+        if size > left { break }
+        left -= size
+        n += 1
+    }
+    n
+}
+
+priv fn minutes_ago(created_at: u64) -> u64 needs { std.sys.Clock } {
+    let now = now_ms()
+    if now > created_at { (now - created_at) / 60000 } else { 0 }
+}
+
+priv fn describe(message: DirectMessage, chars: u64) -> std.json.ObjectBuilder needs { std.sys.Clock } {
+    let out = std.json.object()
+    out.push("from", js(if message.sender is .User { "user" } else { "agent" }))
+    out.push("minutesAgo", std.json.Value.from_u64(minutes_ago(message.created_at)))
+    out.push("text", js(clip(message.readable_text(), chars)))
+    if !message.choices.is_empty() {
+        let labels: Vec<std.json.Value> = []
+        for choice in message.choices { labels.push(js(choice.label)) }
+        out.push("choices", json_list(labels))
+    }
+    out
+}
+
+priv fn list(d: Direct) -> str needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock } {
+    let threads = try { d.store.with { mut store => store.list_summaries()? } } catch {
+        Failure { .. } => return failure("Direct is unavailable.")
+    }
+    let rows: Vec<std.json.Value> = []
+    for thread in threads {
+        let row = std.json.object()
+        row.push("threadId", js(thread.id))
+        row.push("title", js(thread.title))
+        row.push("agent", text_or_null(thread.label))
+        row.push("unread", std.json.Value.from_u64(thread.unread_count.to_u64()))
+        row.push("waitingForReply", .Bool { value: thread.needs_reply })
+        let last: std.json.Value = .Null
+        if thread.last_message is .Some(message) {
+            let described = describe(message, PREVIEW_CHARS)
+            if message.has_pending_form() { described.push("questionForm", js("waiting for an answer")) }
+            last = described.finish()
+        }
+        row.push("lastMessage", last)
+        rows.push(row.finish())
+        if rows.len() > 64 { break }
+    }
+    let out = std.json.object()
+    out.push("threads", json_list(rows[0..fitting(rows)]))
+    out.push("total", std.json.Value.from_u64(threads.len()))
+    std.json.encode(out.finish())
+}
+
+/// The threads the user has not dealt with yet.
+pub fn waiting_threads(d: Direct) -> Vec<str> needs { std.sys.Fs, std.sys.Stdio } {
+    let threads = try { d.store.with { mut store => store.list_summaries()? } } catch { Failure { .. } => return [] }
+    let out: Vec<str> = []
+    for thread in threads {
+        if thread.unread_count > 0 || thread.needs_reply { out.push(thread.id.clone()) }
+    }
+    out
+}
+
+/// Tells the voice model which of these threads still wait. The agents' own words only reach it through its
+/// tools, whose results it never takes as instructions.
+pub fn news(d: Direct, thread_ids: [str]) -> Option<str> needs { std.sys.Fs, std.sys.Stdio } {
+    let waiting: Vec<str> = []
+    for id in waiting_threads(d) {
+        for wanted in thread_ids {
+            if wanted == id {
+                waiting.push(id.clone())
+                break
+            }
+        }
+    }
+    if waiting.is_empty() { return .None }
+    .Some("[CodeNomad] New messages wait in these threads: ${std.text.join(waiting, ", ")}.")
+}
+
+priv fn read(d: Direct, thread_id: str) -> str needs { Host, std.sys.Fs, std.sys.Stdio, std.sys.Clock } {
+    let thread = try { d.store.with { mut store => store.get_thread(thread_id)? } } catch {
+        Failure { .. } => return unknown_thread()
+    }
+    let newest_first: Vec<std.json.Value> = []
+    let i = thread.messages.len()
+    while i > 0 && newest_first.len() < 64 {
+        i -= 1
+        let row = describe(thread.messages[i], MESSAGE_CHARS)
+        if questions_of(thread.messages[i]) is .Some(asked) {
+            row.push("questionForm", asked.clone())
+        }
+        newest_first.push(row.finish())
+    }
+    let kept = fitting(newest_first)
+    let messages: Vec<std.json.Value> = []
+    let j = kept
+    while j > 0 {
+        j -= 1
+        messages.push(newest_first[j].clone())
+    }
+    if !messages.is_empty() {
+        let last = Option.Some(thread.messages[thread.messages.len() - 1].id.clone())
+        try {
+            let marked = d.store.with { mut store => store.mark_read(thread_id, last)? }
+            if marked.1 { emit_thread_updated(marked.0) }
+        } catch { Failure { .. } => {} }
+    }
+    let out = std.json.object()
+    out.push("title", js(thread.title))
+    out.push("agent", text_or_null(thread.label))
+    out.push("messages", json_list(messages))
+    std.json.encode(out.finish())
+}
+
+/// The latest question or decision, forms aside, that no reply has followed.
+priv fn open_question(thread: DirectThread) -> Option<str> {
+    let i = thread.messages.len()
+    while i > 0 {
+        i -= 1
+        if thread.messages[i].sender is .User { return .None }
+        if thread.messages[i].kind.expects_reply() && thread.messages[i].form.is_none() {
+            return .Some(thread.messages[i].id.clone())
+        }
+    }
+    .None
+}
+
+priv fn reply(d: Direct, caller: Caller, device: Option<str>, thread_id: str, text: str) -> str needs { Host, std.sys.Fs, std.sys.Stdio, std.sys.Random, std.sys.Clock } {
+    let clean = try { sanitize_text(text, MAX_TEXT_CHARS)? } catch {
+        Invalid { .. } => return failure("The reply is empty or too long.")
+    }
+    let thread = try { d.store.with { mut store => store.get_thread(thread_id)? } } catch {
+        Failure { .. } => return unknown_thread()
+    }
+    let input = ReplyInput {
+        thread_id: thread_id.clone(), text: clean, in_reply_to: open_question(thread),
+        client_message_id: new_id("voice_"), device_id: device.clone(),
+    }
+    let sent = false
+    try {
+        let outcome = submit_reply(d, caller, input, [], false)?
+        sent = outcome.message.delivered()
+    } catch { Failure { .. } => sent = false }
+    if sent { "{\"sent\":true}" } else { failure("The agent did not receive the reply.") }
+}
+
+priv fn answer_form(d: Direct, caller: Caller, thread: str, form: str, spoken: std.json.Value) -> str needs { Host, std.sys.Fs, std.sys.Stdio } {
+    let card = try { d.store.with { mut store => store.form_card(thread, form)? } } catch {
+        Failure { .. } => return failure("Unknown form. Use the formId from read_direct_thread.")
+    }
+    let answer = try { spoken_answer(card, spoken)? } catch { Invalid { reason } => return failure(reason) }
+    try {
+        let _ = respond(d, caller, thread, form, .Some(answer))?
+    } catch {
+        Failure { status, message } => {
+            return failure(if status == 409 { "This question is already closed." } else { message })
+        }
+    }
+    "{\"sent\":true}"
+}
