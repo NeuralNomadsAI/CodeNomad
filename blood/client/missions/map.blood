@@ -1,0 +1,501 @@
+/// One Mission as the panel shows it: its header, its steps and their latest results, from
+/// `missions/v3/{mission}/map`.
+namespace cn.client.missions
+
+@derive(Copy, Eq, Show)
+pub enum TaskStatus { Blocked, Ready, Dispatching, Completed, NeedsInput, Failed, Withdrawn }
+
+@derive(Copy, Eq, Show, std.Json) @std.Json(rename_all: "snake_case")
+pub enum AttemptState { Running, Unconfirmed, Succeeded, Failed, Cancelled }
+
+@derive(Copy, Eq, Show, std.Json) @std.Json(rename_all: "snake_case")
+pub enum AssignmentState { Upcoming, Prepared, Delivered, Unrecorded }
+
+@derive(Copy, Eq, Show, std.Json) @std.Json(rename_all: "lowercase")
+pub enum ReportOutcome { Progress, Completed, Blocked, Failed }
+
+@derive(Eq, Show, std.Json)
+pub struct PlanNote { pub plan: u64, pub reason: str, pub at: u64 }
+
+@derive(Eq, Show, std.Json)
+pub struct Autonomy { pub phase: str, pub turns: u64, pub tokens: u64 }
+
+/// What the edit form starts from.
+pub struct EditConfiguration {
+    pub title: Option<str>
+    pub parent_id: Option<str>
+    pub status: str
+    pub in_progress: bool
+    pub has_enabled_rule: bool
+    pub launch: Option<CalendarLaunch>
+}
+
+pub struct Header {
+    pub id: str
+    pub title: Option<str>
+    pub excerpt: str
+    pub status: Status
+    pub run_state: RunState
+    pub graceful_pause: bool
+    pub stop_pending: bool
+    /// Who still works while the Mission is gracefully paused.
+    pub running_task_session_ids: Option<Vec<str>>
+    pub revision: u64
+    /// The Mission's own last change.
+    pub updated_at: u64
+    pub project_id: str
+    pub project_canonical: str
+    pub coordinator_session_id: str
+    pub template: Template
+    /// The length, in UTF-16 units, of each text the text read can answer.
+    pub bodies: Map<str, u64>
+    pub profiles: Option<Profiles>
+    /// The field-by-field choices as saved, for the preferences' own reader.
+    pub profile_choices: Option<std.json.Value>
+    pub coordinator_dedicated: bool
+    pub coordinator_sync_pending: bool
+    pub has_recorded_session: bool
+    pub autonomy: Option<Autonomy>
+    pub edit: Option<EditConfiguration>
+    pub plan_note: Option<PlanNote>
+}
+
+pub struct Task {
+    pub id: str
+    pub key: str
+    pub title: str
+    pub status: TaskStatus
+    pub blocked_by: Vec<str>
+    pub order: u64
+    pub report_count: u64
+    pub role: str
+    pub updated_at: u64
+    pub dependents: u64
+    pub outstanding_execution: bool
+    /// The latest result that is not late.
+    pub report: Option<Report>
+    pub actor_session_id: Option<str>
+    pub child_mission_id: Option<str>
+    pub kind: str
+    pub bodies: Map<str, u64>
+    pub stage: Option<str>
+    pub round: u32
+    pub plan: Option<u64>
+    pub retired: bool
+    pub verdict: Option<str>
+    pub attempt_id: Option<str>
+    pub attempt_number: Option<u64>
+    pub attempt_state: Option<AttemptState>
+    pub attempt_plan: Option<u64>
+    pub effect: Option<str>
+    pub profile: Option<Execution>
+    pub profile_frozen: bool
+    pub assignment_state: Option<AssignmentState>
+}
+
+pub fn Task.is_sub_mission(t: Task) -> bool { t.kind == "mission" || t.child_mission_id.is_some() }
+
+pub struct Report {
+    pub id: str
+    pub task_key: str
+    pub session_id: str
+    pub outcome: ReportOutcome
+    pub created_at: u64
+    pub late: bool
+    pub excerpt: str
+    pub bodies: Map<str, u64>
+    pub attempt_number: Option<u64>
+    pub attempt_state: Option<AttemptState>
+    pub verdict: Option<str>
+    pub effect: Option<str>
+    pub plan: Option<u64>
+    pub profile: Option<Execution>
+    pub profile_frozen: bool
+    pub assignment_state: Option<AssignmentState>
+}
+
+/// What a Mission row needs of a step.
+pub struct TaskMark {
+    pub id: str
+    pub key: str
+    pub status: TaskStatus
+    pub updated_at: f64
+    pub actor_session_id: Option<str>
+}
+
+pub fn TaskMark.live(m: TaskMark) -> bool { !(m.status is .Completed | .Failed | .Withdrawn) }
+
+/// An exact pending native request, independent of the Mission that displays it.
+@derive(Eq, Show)
+pub struct RequestIdentity { pub session_id: str, pub id: str, pub form: bool }
+
+/// What waits for the user in a conversation of a Mission.
+@derive(Eq, Show)
+pub struct MissionQuestion {
+    pub request: RequestIdentity
+    /// The direct coordinator child that asks.
+    pub coordinator_child: str
+}
+
+/// What the native session state says about a Mission actor.
+@derive(Copy, Eq, Show)
+pub enum ActorState { Running, Permission, Form, Unknown }
+
+pub struct MapHeader {
+    pub root: Header
+    pub control: Option<ControlReceipt>
+    /// Where the coordinator's conversation lives.
+    pub directory: str
+}
+
+pub struct MissionMap {
+    pub header: MapHeader
+    /// Every step, in plan order.
+    pub tasks: Vec<Task>
+    /// At most three per step: the current one and the latest others.
+    pub reports: Vec<Report>
+    /// The latest change of the Mission or of a step.
+    pub through: f64
+}
+
+@derive(std.Json)
+priv struct MapAnswer {
+    @std.Json(rename: "projectID") priv project_id: str
+    priv directory: str
+    priv mission: WireMission
+}
+
+@derive(std.Json) @std.Json(rename_all: "camelCase")
+priv struct WireMission {
+    priv id: str
+    @std.Json(rename: "parentID") priv parent_id: Option<str>
+    priv title: Option<str>
+    priv excerpt: str
+    priv status: str
+    priv scheduled: bool
+    priv open: bool
+    priv last_outcome: Option<str>
+    @std.Json(rename: "sessionID") priv session_id: Option<str>
+    priv revision: u64
+    priv updated_at: f64
+    priv template: Option<std.json.Value>
+    priv profiles: Option<std.json.Value>
+    priv profile_choices: Option<std.json.Value>
+    priv coordinator_dedicated: bool = false
+    priv coordinator_sync_pending: bool = false
+    priv schedules: Vec<std.json.Value> = []
+    priv launch: Option<std.json.Value>
+    priv control: Option<std.json.Value>
+    priv autonomy: Option<std.json.Value>
+    priv stop_pending: bool = false
+    priv graceful_pause: Option<bool>
+    priv project_canonical: Option<str>
+    priv texts: Map<str, u64> = Map.new()
+    priv plan_note: Option<std.json.Value>
+    priv plan: Vec<WireStep>
+}
+
+@derive(std.Json) @std.Json(rename_all: "camelCase")
+priv struct WireStep {
+    priv id: Option<str>
+    priv key: Option<str>
+    priv kind: Option<str>
+    priv title: Option<str>
+    priv role: Option<str>
+    priv status: Option<str>
+    @std.Json(rename: "sessionID") priv session_id: Option<str>
+    @std.Json(rename: "childMissionID") priv child_mission_id: Option<str>
+    priv blocked_by: Vec<str> = []
+    priv created_at: Option<u64>
+    priv updated_at: Option<u64>
+    priv stage: Option<str>
+    priv round: Option<u32>
+    priv plan: Option<u64>
+    priv retired: bool = false
+    priv verdict: Option<str>
+    @std.Json(rename: "attemptID") priv attempt_id: Option<str>
+    priv attempt_number: Option<u64>
+    priv attempt_state: Option<std.json.Value>
+    priv attempt_plan: Option<u64>
+    priv effect: Option<str>
+    priv profile: Option<std.json.Value>
+    priv profile_frozen: bool = false
+    priv assignment_state: Option<std.json.Value>
+    priv texts: Map<str, u64> = Map.new()
+    priv results: Vec<WireResult> = []
+}
+
+/// One result of a step, the oldest first.
+@derive(std.Json) @std.Json(rename_all: "camelCase")
+priv struct WireResult {
+    priv id: str
+    @std.Json(rename: "sessionID") priv session_id: Option<str>
+    priv outcome: ReportOutcome
+    priv late: bool = false
+    priv created_at: u64
+    priv excerpt: str
+    priv attempt_number: Option<u64>
+    priv attempt_state: Option<std.json.Value>
+    priv verdict: Option<str>
+    priv effect: Option<str>
+    priv plan: Option<u64>
+    priv profile: Option<std.json.Value>
+    priv profile_frozen: bool = false
+    priv assignment_state: Option<std.json.Value>
+    priv texts: Map<str, u64> = Map.new()
+}
+
+/// A value read as `T`; `.None` when it has another shape.
+priv fn typed<T: std.Json>(v: Option<std.json.Value>) -> Option<T> {
+    let .Some(v) = v else { return .None }
+    (try std.json.decode<T>(v.encode())).ok()
+}
+
+priv fn label(raw: Option<str>) -> Option<str> {
+    let .Some(raw) = raw else { return .None }
+    let text = raw.trim()
+    if text.is_empty() { .None } else { .Some(clip_units(text, 240)) }
+}
+
+priv fn known_id(id: Option<str>) -> Option<str> {
+    if id is .Some(id) && panel_id(id) { .Some(id.clone()) } else { .None }
+}
+
+priv fn capped(n: Option<u64>) -> Option<u64> {
+    if n is .Some(n) { .Some(std.num.min<u64>(n, JS_MAX)) } else { .None }
+}
+
+/// The agent and model a step ran with; a part that does not read back is left out.
+priv fn recorded_profile(v: Option<std.json.Value>) -> Option<Execution> {
+    let .Some(v) = v else { return .None }
+    if !v.is_object() { return .None }
+    let agent: Option<str> = if v.get_view("agent") is .Some(a) {
+        if a.is_null() { .None } else { let .Some(a) = a.as_str() else { return .None }; label(.Some(a)) }
+    } else { .None }
+    let model: Option<Model> = if v.get_view("model") is .Some(m) {
+        match (label(cn.client.apis.text_of(m, "providerID")), label(cn.client.apis.text_of(m, "id"))) {
+            (.Some(provider), .Some(id)) => .Some(Model { provider, id, variant: label(cn.client.apis.text_of(m, "variant")) })
+            _ => .None
+        }
+    } else { .None }
+    if agent.is_none() && model.is_none() { .None } else { .Some(Execution { agent, model }) }
+}
+
+priv fn task_status(raw: Option<str>) -> TaskStatus {
+    let raw = raw ?? "ready"
+    match raw {
+        "pending" => .Blocked,
+        "running" => .Dispatching,
+        "blocked" => .NeedsInput,
+        "completed" => .Completed,
+        "failed" => .Failed,
+        "cancelled" => .Withdrawn,
+        _ => .Ready,
+    }
+}
+
+priv fn report_of(r: WireResult, key: str, coordinator: str) -> Report {
+    Report {
+        id: r.id.clone(),
+        task_key: key.clone(),
+        session_id: known_id(r.session_id) ?? coordinator.clone(),
+        outcome: r.outcome,
+        created_at: std.num.min<u64>(r.created_at, JS_MAX),
+        late: r.late,
+        excerpt: r.excerpt.clone(),
+        bodies: r.texts.clone(),
+        attempt_number: capped(r.attempt_number),
+        attempt_state: typed<AttemptState>(r.attempt_state),
+        verdict: label(r.verdict),
+        effect: label(r.effect),
+        plan: capped(r.plan),
+        profile: recorded_profile(r.profile),
+        profile_frozen: r.profile_frozen,
+        assignment_state: typed<AssignmentState>(r.assignment_state),
+    }
+}
+
+/// `.None` when two steps share an id or a key.
+priv fn steps(plan: Vec<WireStep>, coordinator: str) -> Option<(Vec<Task>, Vec<Report>)> {
+    let active: u64 = 0
+    let dependents: Map<str, u64> = Map.new()
+    for step in plan {
+        if step.retired { continue }
+        active += 1
+        for key in step.blocked_by { dependents.insert(key.clone(), (dependents.lookup(key) ?? 0) + 1) }
+    }
+    let tasks: Vec<Task> = []
+    let reports: Vec<Report> = []
+    let (ids, keys): (Set<str>, Set<str>) = (Set.new(), Set.new())
+    for order in 0..plan.len() {
+        let step = plan[order]
+        let id = known_id(step.id) ?? "node-$order"
+        let key = step.key.clone() ?? id.clone()
+        if !ids.insert(id.clone()) || !keys.insert(key.clone()) { return .None }
+        let status = task_status(step.status)
+        let updated_at = std.num.min<u64>(step.updated_at ?? step.created_at ?? 0, JS_MAX)
+        let count = step.results.len()
+        let current: Option<u64> = .None
+        for i in 0..count { if !step.results[i].late { current = .Some(i) } }
+        // The current result always stays, with the two latest others, or the three latest.
+        let others: u64 = if current.is_some() { 2 } else { 3 }
+        let report: Option<Report> = .None
+        for back in 0..count {
+            let i = count - 1 - back
+            let is_current = current == .Some(i)
+            if !is_current {
+                if others == 0 { continue }
+                others -= 1
+            }
+            if is_current { report = .Some(report_of(step.results[i], key, coordinator)) }
+            reports.push(report_of(step.results[i], key, coordinator))
+        }
+        let title: str = match step.title {
+            .Some(t) if !t.is_empty() => t.clone(),
+            _ => key.clone(),
+        }
+        let blocked_by: Vec<str> = []
+        for k in step.blocked_by { if blocked_by.len() < 24 { blocked_by.push(k.clone()) } }
+        let role: str = known_id(step.role) ?? "worker"
+        tasks.push(Task {
+            title: clip_units(title, 240),
+            status,
+            blocked_by,
+            order,
+            report_count: count,
+            role,
+            updated_at,
+            dependents: std.num.min<u64>(dependents.lookup(key) ?? 0, active),
+            outstanding_execution: !step.retired && status == .Dispatching,
+            report,
+            actor_session_id: known_id(step.session_id),
+            child_mission_id: known_id(step.child_mission_id),
+            kind: step.kind.clone() ?? "task",
+            bodies: step.texts.clone(),
+            stage: label(step.stage),
+            round: step.round ?? 1,
+            plan: capped(step.plan),
+            retired: step.retired,
+            verdict: label(step.verdict),
+            attempt_id: known_id(step.attempt_id),
+            attempt_number: capped(step.attempt_number),
+            attempt_state: typed<AttemptState>(step.attempt_state),
+            attempt_plan: capped(step.attempt_plan),
+            effect: label(step.effect),
+            profile: recorded_profile(step.profile),
+            profile_frozen: step.profile_frozen,
+            assignment_state: typed<AssignmentState>(step.assignment_state),
+            id,
+            key,
+        })
+    }
+    .Some((tasks, reports))
+}
+
+/// Conversations whose activity tells whether a gracefully paused Mission still works.
+priv fn running_workers(tasks: Vec<Task>, coordinator: str) -> Vec<str> {
+    let seen: Set<str> = Set.new()
+    let out: Vec<str> = []
+    for task in tasks {
+        if task.kind != "task" || task.retired || task.status != .Dispatching { continue }
+        let .Some(id) = task.actor_session_id else { continue }
+        if id == "global" || id == coordinator || !cn.client.apis.valid_id(id) || !seen.insert(id.clone()) { continue }
+        if out.len() < 128 { out.push(id.clone()) }
+    }
+    out
+}
+
+priv fn plan_note(raw: Option<std.json.Value>) -> Option<PlanNote> {
+    let .Some(note) = typed<PlanNote>(raw) else { return .None }
+    let reason = note.reason.trim()
+    if reason.is_empty() { return .None }
+    .Some(PlanNote {
+        plan: std.num.min<u64>(note.plan, JS_MAX),
+        reason: clip_units(reason, 1000),
+        at: std.num.min<u64>(note.at, JS_MAX),
+    })
+}
+
+/// `.None` when the answer is not the map of this Mission of this project.
+pub fn decode_map(text: str, project: str, id: str) -> Option<MissionMap> {
+    let .Ok(answer) = try std.json.decode<MapAnswer>(text) else { return .None }
+    let m = answer.mission
+    if answer.project_id != project || m.id != id || m.revision > JS_MAX { return .None }
+    let through = m.updated_at
+    for step in m.plan {
+        if step.updated_at is .Some(at) && at.to_f64() > through { through = at.to_f64() }
+    }
+    let has_recorded_session = if m.session_id is .Some(s) { !s.is_empty() } else { false }
+    let lead = coordinator(m.session_id, id)
+    let .Some((tasks, reports)) = steps(m.plan, lead) else { return .None }
+    let (status, run_state) = state(m.status, m.scheduled, m.open, m.last_outcome)
+    let paused = m.status == "paused"
+    let stop_pending = paused && m.stop_pending
+    let graceful = paused && !stop_pending && m.graceful_pause == .Some(true)
+    let workers: Option<Vec<str>> = if graceful { .Some(running_workers(tasks, lead)) } else { .None }
+    // A receipt without a request settles nothing.
+    let control: Option<ControlReceipt> = .None
+    if m.control is .Some(raw) && cn.client.str_at(raw, "requestID").is_some() {
+        let .Some(receipt) = typed<ControlReceipt>(m.control) else { return .None }
+        if !receipt.valid(m.revision) { return .None }
+        control = .Some(receipt)
+    }
+    // The form is withheld while a stop is still pending.
+    let edit: Option<EditConfiguration> = .None
+    if !stop_pending {
+        let launch: Option<CalendarLaunch> = if m.launch is .Some(v) { .Some(CalendarLaunch.read(v)) } else { .None }
+        let enabled = m.schedules.any({ rule => cn.client.bool_at(rule, "enabled") == .Some(true) })
+        edit = .Some(EditConfiguration {
+            title: m.title.clone(),
+            parent_id: m.parent_id.clone(),
+            status: m.status.clone(),
+            in_progress: m.open,
+            has_enabled_rule: enabled,
+            launch,
+        })
+    }
+    let autonomy: Option<Autonomy> = if m.status == "running" || paused { typed<Autonomy>(m.autonomy) } else { .None }
+    let canonical: str = m.project_canonical.clone() ?? ""
+    let project_canonical: str = if canonical.is_empty() { "/" } else { clip_units(canonical, 20_000) }
+    let root = Header {
+        id: m.id.clone(),
+        title: shown_title(m.title),
+        excerpt: m.excerpt.clone(),
+        status,
+        run_state,
+        graceful_pause: graceful,
+        stop_pending,
+        running_task_session_ids: workers,
+        revision: m.revision,
+        updated_at: std.num.min<f64>(std.num.max<f64>(m.updated_at, 0.0), JS_MAX.to_f64()).to_u64(),
+        project_id: answer.project_id.clone(),
+        project_canonical,
+        coordinator_session_id: lead,
+        template: typed<Template>(m.template) ?? .Custom,
+        bodies: m.texts.clone(),
+        profiles: typed<Profiles>(m.profiles),
+        profile_choices: m.profile_choices.clone(),
+        coordinator_dedicated: m.coordinator_dedicated,
+        coordinator_sync_pending: m.coordinator_sync_pending,
+        has_recorded_session,
+        autonomy,
+        edit,
+        plan_note: plan_note(m.plan_note),
+    }
+    .Some(MissionMap {
+        header: MapHeader { root, control, directory: answer.directory.clone() },
+        tasks,
+        reports,
+        through,
+    })
+}
+
+/// A Mission, its steps and their latest results.
+pub fn map(b: cn.client.Backend, project: str, mission: str) -> MissionMap needs { cn.client.Api } fails { cn.client.Error } {
+    if !cn.client.apis.valid_id(b.workspace) || !panel_id(project) || !panel_id(mission) {
+        fail cn.client.invalid("invalid Mission directory selector")
+    }
+    let text = cn.client.ask(b, cn.client.get(route(b, ["v3", mission.clone(), "map"])).max(TRANSFERS))?.text()?
+    let .Some(found) = decode_map(text, project, mission) else { fail cn.client.invalid("invalid Mission directory page") }
+    found
+}

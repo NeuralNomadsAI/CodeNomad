@@ -1,0 +1,345 @@
+/// One-time Missions: creating, reconciling a creation, configuring and deleting. An answer that proves nothing is
+/// reported as such, so the same request can be sent again.
+namespace cn.client.missions
+
+pub const OBJECTIVE_MAX: u64 = 20_000
+pub const NOTES_MAX: u64 = 20_000
+pub const TITLE_MAX: u64 = 60
+priv const ONE_TIME_READ_MS: u64 = 15_000
+
+@derive(Eq, Show, std.Json) @std.Json(rename_all: "camelCase")
+pub struct CreateRequest {
+    pub request_id: str
+    pub objective: str
+    @std.Json(omit_empty) pub title: Option<str> = .None
+    @std.Json(omit_empty) pub notes: Option<str> = .None
+    pub template: Template
+    @std.Json(omit_empty) pub profiles: Option<Profiles> = .None
+    @std.Json(omit_empty) pub profile_choices: Option<std.json.Value> = .None
+    @std.Json(omit_empty) pub task_mode: Option<TaskMode> = .None
+    @std.Json(omit_empty) pub directory: Option<str> = .None
+    @std.Json(rename: "parentID", omit_empty) pub parent_id: Option<str> = .None
+}
+
+priv fn objective_valid(objective: str) -> bool {
+    !objective.trim().is_empty() && cn.client.within_utf16_units(objective.trim(), OBJECTIVE_MAX)
+}
+
+priv fn notes_valid(notes: Option<str>) -> bool {
+    if notes is .Some(n) { std.text.char_count(n) <= NOTES_MAX } else { true }
+}
+
+priv fn one_line(text: str) -> bool { !text.contains("\r") && !text.contains("\n") }
+
+pub fn CreateRequest.problem(r: CreateRequest) -> Option<str> {
+    if !request_id_valid(r.request_id) { return .Some("invalid Mission creation request ID") }
+    if r.parent_id is .Some(id) && !panel_id(id) { return .Some("invalid Mission parent ID") }
+    if r.directory is .Some(d) && !(cn.client.within_utf16_units(d, 4096) && cn.client.apis.absolute(d)) {
+        return .Some("invalid Mission creation directory")
+    }
+    if !objective_valid(r.objective) { return .Some("invalid Mission objective") }
+    if r.title is .Some(title) {
+        let n = std.text.char_count(title.trim())
+        if n == 0 || n > TITLE_MAX || !one_line(title.trim()) { return .Some("invalid Mission title") }
+    }
+    if !notes_valid(r.notes) { return .Some("invalid Mission notes") }
+    if r.profiles is .Some(p) && profiles_problem(p, r.template) is .Some(why) { return .Some(why) }
+    if r.template == .Compare { return compare_problem(r.profiles) }
+    .None
+}
+
+/// What is absent stays. `parent_id` and `launch` detach or unschedule with `.Some(.None)`.
+@derive(std.Json) @std.Json(rename_all: "camelCase")
+pub struct UpdateRequest {
+    pub request_id: str
+    pub expected_revision: u64
+    @std.Json(omit_empty) pub title: Option<str> = .None
+    @std.Json(omit_empty) pub template: Option<Template> = .None
+    @std.Json(omit_empty) pub profiles: Option<Profiles> = .None
+    @std.Json(omit_empty) pub profile_choices: Option<std.json.Value> = .None
+    @std.Json(omit_empty) pub expected_coordinator: Option<Execution> = .None
+    @std.Json(omit_empty) pub expected_resolved_coordinator: Option<Execution> = .None
+    @std.Json(rename: "parentID", omit_empty) pub parent_id: Option<Option<str>> = .None
+    @std.Json(omit_empty) pub launch: Option<Option<LaunchPolicy>> = .None
+    @std.Json(omit_empty) pub schedule_enabled: Option<bool> = .None
+    pub objective: str
+    @std.Json(omit_empty) pub notes: Option<str> = .None
+}
+
+pub fn UpdateRequest.problem(r: UpdateRequest) -> Option<str> {
+    if !request_id_valid(r.request_id) || r.expected_revision < 1 || r.expected_revision > JS_MAX {
+        return .Some("invalid Mission update identity")
+    }
+    if r.title is .Some(t) && (t.trim().is_empty() || !cn.client.within_utf16_units(t, 160) || !one_line(t)) {
+        return .Some("invalid Mission title or parent")
+    }
+    if r.parent_id is .Some(.Some(id)) && !panel_id(id) { return .Some("invalid Mission title or parent") }
+    if r.launch is .Some(.Some(launch)) && launch.problem() is .Some(why) { return .Some(why) }
+    if r.profiles is .Some(p) && r.template is .Some(template) && profiles_problem(p, template) is .Some(why) {
+        return .Some(why)
+    }
+    if !objective_valid(r.objective) { return .Some("invalid Mission objective") }
+    if !notes_valid(r.notes) { return .Some("invalid Mission notes") }
+    .None
+}
+
+@derive(Eq, Show, std.Json) @std.Json(rename_all: "camelCase")
+pub struct DeleteRequest {
+    pub request_id: str
+    pub expected_revision: u64
+    pub delete_managed_sessions: bool
+}
+
+pub fn DeleteRequest.problem(r: DeleteRequest) -> Option<str> {
+    if !request_id_valid(r.request_id) || r.expected_revision < 1 || r.expected_revision > JS_MAX {
+        return .Some("invalid Mission delete identity")
+    }
+    .None
+}
+
+@derive(Eq, Show)
+pub struct CreatedMission {
+    pub id: str
+    pub revision: u64
+    pub fresh: bool
+    pub lifecycle_target: Option<LifecycleTarget>
+}
+
+@derive(Eq, Show)
+pub enum CreateOutcome {
+    Created { mission: CreatedMission }
+    Rejected { code: Option<str> }
+    AuthExpired
+    Uncertain
+}
+
+@derive(Eq, Show)
+pub enum CreationReceipt {
+    Created { mission: CreatedMission }
+    Rejected
+    Unknown
+    AuthExpired
+}
+
+@derive(Eq, Show)
+pub enum UpdateOutcome {
+    Saved { revision: u64 }
+    Conflict
+    RequestConflict
+    ProfilesStale
+    SessionSelectionStale
+    Forbidden
+    AuthExpired
+    Failed
+}
+
+@derive(Copy, Eq, Show)
+pub enum DeleteOutcome {
+    Deleted
+    PendingCleanup
+    /// Cleanup is pending before the deletion is confirmed: retry the same request.
+    RetryPending
+    RevisionConflict
+    RequestConflict
+    ControlPending
+    Forbidden
+    Missing
+    AuthExpired
+    Unconfirmed
+}
+
+priv fn owned(v: std.json.Value, path: str) -> Option<str> {
+    if cn.client.str_at(v, path) is .Some(s) { .Some(s.to_owned()) } else { .None }
+}
+
+priv fn created_of(body: std.json.Value) -> Option<CreatedMission> {
+    let .Some(mission) = body.get_view("mission") else { return .None }
+    let .Some(id) = owned(mission, "id") else { return .None }
+    if !panel_id(id) { return .None }
+    let fresh = if cn.client.str_at(body, "acknowledgement") is .Some(a) { a == "fresh" } else { true }
+    let lifecycle_target: Option<LifecycleTarget> = match (owned(mission, "projectID"), owned(mission, "projectCanonical"),
+        owned(mission, "coordinatorSessionId")) {
+        (.Some(project), .Some(canonical), .Some(coordinator)) => .Some(LifecycleTarget {
+            mission: id.clone(),
+            project: project.clone(),
+            canonical: canonical.clone(),
+            coordinator: coordinator.clone(),
+            coordinator_location: coordinator_place(mission, coordinator),
+        })
+        _ => .None
+    }
+    .Some(CreatedMission { id, revision: cn.client.u64_at(mission, "revision") ?? 1, fresh, lifecycle_target })
+}
+
+priv fn coordinator_place(mission: std.json.Value, coordinator: str) -> Option<(str, Option<str>)> {
+    let .Some(actors) = mission.get_view("actors") else { return .None }
+    for i in 0..cn.client.len_at(mission, "actors") {
+        let .Some(actor) = actors.at_view(i) else { continue }
+        if !cn.client.is_at(actor, "kind", "coordinator") || !cn.client.is_at(actor, "sessionId", coordinator) { continue }
+        if owned(actor, "location.directory") is .Some(directory) {
+            return .Some((directory.clone(), owned(actor, "location.workspaceID")))
+        }
+    }
+    .None
+}
+
+pub fn settle_create(status: u16, body: std.json.Value) -> CreateOutcome {
+    if status == 401 { return .AuthExpired }
+    if status >= 200 && status < 300 {
+        return match created_of(body) { .Some(m) => .Created(m.clone()), .None => .Uncertain }
+    }
+    let code: str = owned(body, "code") ?? ""
+    match code {
+        "creation-uncertain" | "creation-conflict" => .Uncertain,
+        "creation-capacity" | "creation-unavailable" | "creation-worktree-deleting" | "compare-models-required"
+            | "compare-models-identical" | "invalid-input" | "request-conflict" | "revision-conflict" | "forbidden" =>
+            .Rejected(.Some(code.clone())),
+        _ if status == 400 || status == 403 || status == 404 =>
+            .Rejected(if status == 403 { .Some("forbidden") } else { .None }),
+        _ => .Uncertain,
+    }
+}
+
+pub fn settle_receipt(request: str, status: u16, body: std.json.Value) -> CreationReceipt {
+    if status == 401 { return .AuthExpired }
+    if status < 200 || status >= 300 || !cn.client.is_at(body, "requestId", request) { return .Unknown }
+    let state: str = owned(body, "state") ?? ""
+    match state {
+        "created" => match created_of(body) { .Some(m) => .Created(m.clone()), .None => .Unknown },
+        "rejected" => .Rejected,
+        _ => .Unknown,
+    }
+}
+
+pub fn settle_update(status: u16, body: std.json.Value) -> UpdateOutcome {
+    if status == 401 { return .AuthExpired }
+    if status >= 200 && status < 300 {
+        return match cn.client.u64_at(body, "mission.revision") { .Some(r) => .Saved(r), .None => .Failed }
+    }
+    if status == 403 { return .Forbidden }
+    if status != 409 { return .Failed }
+    let code: str = owned(body, "code") ?? ""
+    match code {
+        "request-conflict" => .RequestConflict,
+        "profiles-stale" => .ProfilesStale,
+        "session-selection-stale" => .SessionSelectionStale,
+        _ => .Conflict,
+    }
+}
+
+pub fn settle_delete(status: u16, body: std.json.Value) -> DeleteOutcome {
+    if status == 401 { return .AuthExpired }
+    if status >= 200 && status < 300 {
+        if cn.client.bool_at(body, "deleted") != .Some(true) { return .Unconfirmed }
+        let pending = (cn.client.u64_at(body, "cleanup.pending") ?? 0) > 0
+            || (cn.client.bool_at(body, "cleanup.documentPending") ?? false)
+        return if pending { .PendingCleanup } else { .Deleted }
+    }
+    let code: str = owned(body, "code") ?? ""
+    match status {
+        403 => .Forbidden,
+        // A 404 without these codes (an unavailable workspace) proves nothing about the Mission.
+        404 => if code == "mission-not-found" || code == "mission-deleted" { .Missing } else { .Unconfirmed },
+        409 => match code {
+            "request-conflict" => .RequestConflict,
+            "control-pending" => .ControlPending,
+            "revision-conflict" => .RevisionConflict,
+            _ => .Unconfirmed,
+        },
+        503 => match code {
+            "control-pending" => .ControlPending,
+            "cleanup-pending" => .RetryPending,
+            _ => .Unconfirmed,
+        },
+        _ => .Unconfirmed,
+    }
+}
+
+priv fn require_workspace(b: cn.client.Backend) fails { cn.client.Error } {
+    if !cn.client.apis.valid_id(b.workspace) { fail cn.client.invalid("invalid workspace ID") }
+}
+
+pub fn create(b: cn.client.Backend, request: CreateRequest) -> CreateOutcome
+    needs { cn.client.Api } fails { cn.client.Error } {
+    if request.problem() is .Some(why) { fail cn.client.invalid(why) }
+    require_workspace(b)?
+    let r = cn.client.post(route(b, [])).json(std.json.encode(request)).timeout(MUTATION_TIMEOUT_MS).max(RESPONSE_BYTES)
+    let .Some(answer) = exchange(b, r) else { return .Uncertain }
+    settle_create(answer.0, answer.1)
+}
+
+pub fn creation_receipt(b: cn.client.Backend, request: str) -> CreationReceipt
+    needs { cn.client.Api } fails { cn.client.Error } {
+    if !request_id_valid(request) { fail cn.client.invalid("invalid Mission creation receipt ID") }
+    require_workspace(b)?
+    let r = cn.client.get(route(b, ["creation", request.clone()])).timeout(ONE_TIME_READ_MS).max(RESPONSE_BYTES)
+    let .Some(answer) = exchange(b, r) else { return .Unknown }
+    settle_receipt(request, answer.0, answer.1)
+}
+
+pub fn update(b: cn.client.Backend, mission: str, request: UpdateRequest) -> UpdateOutcome
+    needs { cn.client.Api } fails { cn.client.Error } {
+    if request.problem() is .Some(why) { fail cn.client.invalid(why) }
+    if !target_id(mission) { fail cn.client.invalid("invalid Mission update target") }
+    require_workspace(b)?
+    let r = cn.client.patch(route(b, [mission.clone()])).json(std.json.encode(request)).timeout(MUTATION_TIMEOUT_MS).max(RESPONSE_BYTES)
+    let .Some(answer) = exchange(b, r) else { return .Failed }
+    settle_update(answer.0, answer.1)
+}
+
+/// Fails with `NotSent` when the server never received the request.
+pub fn delete(b: cn.client.Backend, mission: str, request: DeleteRequest) -> DeleteOutcome
+    needs { cn.client.Api } fails { cn.client.Error } {
+    if request.problem() is .Some(why) { fail cn.client.invalid(why) }
+    if !target_id(mission) { fail cn.client.invalid("invalid Mission delete target") }
+    require_workspace(b)?
+    let r = cn.client.delete(route(b, [mission.clone()])).json(std.json.encode(request)).timeout(MUTATION_TIMEOUT_MS).max(RESPONSE_BYTES)
+    match try cn.client.Api.send(b, r) {
+        .Ok(reply) => settle_delete(reply.status, (try reply.json()).ok() ?? .Null),
+        .Err(e) => {
+            if e is .NotSent { .. } { fail e.clone() }
+            .Unconfirmed
+        }
+    }
+}
+
+priv fn chosen_word(record: std.json.Value, path: str) -> Option<str> {
+    let .Some(s) = cn.client.str_at(record, path) else { return .None }
+    let trimmed = s.trim()
+    if trimmed.is_empty() { .None } else { .Some(trimmed.clone()) }
+}
+
+/// The live agent and model of a session record: blank names and the `default` variant are no choice.
+pub fn parse_session_selection(record: std.json.Value) -> Execution {
+    let model: Option<Model> = match (chosen_word(record, "model.providerID"), chosen_word(record, "model.id")) {
+        (.Some(provider), .Some(id)) => {
+            let variant: Option<str> =
+                if chosen_word(record, "model.variant") is .Some(v) && v != "default" { .Some(v.clone()) } else { .None }
+            .Some(Model { provider: provider.clone(), id: id.clone(), variant })
+        }
+        _ => .None
+    }
+    Execution { agent: chosen_word(record, "agent"), model }
+}
+
+pub fn session_selection(b: cn.client.Backend, session: str) -> Execution needs { cn.client.Api } fails { cn.client.Error } {
+    if !cn.client.apis.valid_id(b.workspace) || !panel_id(session) { fail cn.client.invalid("invalid session selector") }
+    let r = cn.client.get(b.instance("session/${cn.client.seg(session)}")).timeout(ONE_TIME_READ_MS).max(RESPONSE_BYTES)
+    let body = cn.client.ask_json(b, r)?
+    parse_session_selection(if body.get_view("data") is .Some(data) { data.to_owned() } else { body.clone() })
+}
+
+/// The UI preferences the Mission forms start from.
+pub fn ui_config(b: cn.client.Backend) -> std.json.Value needs { cn.client.Api } fails { cn.client.Error } {
+    let r = cn.client.get("api/storage/config/ui").timeout(ONE_TIME_READ_MS).max(RESPONSE_BYTES)
+    let body = cn.client.ask_json(b, r)?
+    if !body.is_object() || (body.get_view("settings") is .Some(s) && !s.is_object()) {
+        fail cn.client.invalid("invalid Mission UI configuration")
+    }
+    body
+}
+
+/// Whether deleting a Mission also deletes the conversations it opened.
+pub fn delete_managed_sessions(config: std.json.Value) -> bool {
+    cn.client.bool_at(config, "settings.missionDeleteSessions") ?? false
+}

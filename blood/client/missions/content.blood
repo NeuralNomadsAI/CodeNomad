@@ -1,0 +1,228 @@
+/// The long texts of a Mission, one whole text per `missions/v3/{mission}/text` read, and their pages.
+namespace cn.client.missions
+
+pub const TEXT_BYTES: u64 = 8_388_608
+
+priv fn push_unit(mut out: Vec<u8>, unit: u32) {
+    out.push((unit & 0xff).to_u8())
+    out.push((unit >> 8).to_u8())
+}
+
+/// SHA-256 of the text's UTF-16LE code units, base64url without padding. It names saved per-project state.
+pub fn content_digest(text: str) -> str {
+    let units: Vec<u8> = []
+    for c in text.chars() {
+        let code: u32 = c
+        if code > 0xffff {
+            push_unit(mut units, 0xd800 + ((code - 0x10000) >> 10))
+            push_unit(mut units, 0xdc00 + ((code - 0x10000) & 0x3ff))
+        } else {
+            push_unit(mut units, code)
+        }
+    }
+    let digest = std.crypto.sha256(units.view_of())
+    std.enc.base64_str(digest, .UrlNoPad)
+}
+
+/// A text of the Mission, of one of its steps or of a result.
+@derive(Eq, Show)
+pub enum Selector {
+    Mission { field: str }
+    Task { step: str, field: str }
+    Report { report: str, field: str }
+}
+
+@derive(Eq, Show)
+pub enum ContentOutcome {
+    /// Evidence, next steps, artifacts and a history keep the server's JSON.
+    Text { revision: u64, text: str }
+    Missing
+    AuthExpired
+}
+
+/// One result of a step's `reports` history.
+@derive(std.Json) @std.Json(rename_all: "camelCase")
+pub struct FullTaskReport {
+    pub id: str
+    pub outcome: ReportOutcome
+    pub late: bool = false
+    pub created_at: u64
+    pub summary: str = ""
+    pub evidence: Vec<str> = []
+    pub next: Vec<str> = []
+    pub artifact: Option<std.json.Value> = .None
+}
+
+@derive(std.Json)
+priv struct TextAnswer {
+    priv revision: u64
+    @std.Json(raw) priv content: str
+}
+
+pub fn decode_text(body: str, field: str) -> Option<ContentOutcome> {
+    let .Ok(answer) = try std.json.decode<TextAnswer>(body) else { return .None }
+    let text: str = answer.content.clone()
+    if field != "evidence" && field != "next" && field != "artifact" && field != "reports" {
+        let .Ok(plain) = try std.json.decode<str>(answer.content) else { return .None }
+        text = plain.clone()
+    }
+    .Some(.Text { revision: answer.revision, text })
+}
+
+pub fn text(b: cn.client.Backend, mission: str, selector: Selector) -> ContentOutcome
+    needs { cn.client.Api } fails { cn.client.Error } {
+    if !cn.client.apis.valid_id(b.workspace) || !panel_id(mission) { fail cn.client.invalid("invalid Mission text request") }
+    let (field, owner): (str, Option<(str, str)>) = match selector {
+        .Mission(field) => (field.clone(), .None),
+        .Task { step, field } => (field.clone(), .Some(("step", step.clone()))),
+        .Report { report, field } => (field.clone(), .Some(("result", report.clone()))),
+    }
+    let r = cn.client.get(route(b, ["v3", mission.clone(), "text"])).query("field", field).max(TEXT_BYTES)
+    if owner is .Some(o) { r = r.query(o.0, o.1) }
+    let reply = cn.client.Api.send(b, r)?
+    if reply.status == 401 { return .AuthExpired }
+    if reply.status == 404 { return .Missing }
+    let body = reply.ok()?.text()?
+    let .Some(found) = decode_text(body, field) else { fail cn.client.invalid("invalid Mission text") }
+    found
+}
+
+/// Largest reader page, in UTF-16 code units.
+pub const READER_PAGE_SIZE: u64 = 9000
+priv const SYNTHETIC_FENCE: u64 = 32
+priv const LANGUAGE_LENGTH: u64 = 48
+
+@derive(Eq, Show)
+pub struct MarkdownPage {
+    /// Exact contiguous source excerpt. Copy and literal views use this, never `markdown_text`.
+    pub source_text: str
+    /// Display-only Markdown; `.None` means `source_text` is shown literally in a code surface.
+    pub markdown_text: Option<str>
+}
+
+@derive(Eq)
+priv struct Fence { priv marker: u8, priv length: u64, priv language: str }
+
+pub fn page_count(characters: u64, page_size: u64) -> u64 {
+    let size = std.num.max<u64>(page_size, 1)
+    std.num.max<u64>(characters / size + (if characters % size == 0 { 0u64 } else { 1u64 }), 1)
+}
+
+/// The byte where the UTF-16 offset falls, never inside a surrogate pair.
+priv fn source_boundary(text: str, offset: u64) -> u64 {
+    let (units, at) = (0u64, 0u64)
+    for c in text.chars() {
+        if units >= offset { return at }
+        let code: u32 = c
+        units += if code > 0xffff { 2 } else { 1 }
+        // Landed on the second half of a pair: step back to the character's start.
+        if units > offset { return at }
+        at += if code < 0x80 { 1 } else if code < 0x800 { 2 } else if code < 0x10000 { 3 } else { 4 }
+    }
+    text.len()
+}
+
+/// A run of fence marks opening the line: the mark, its length and where the rest starts.
+priv fn fence_run(text: str, start: u64, end: u64) -> Option<(u8, u64, u64)> {
+    let at = start
+    while at < end && text.byte(at) == ' ' && at - start < 4 { at += 1 }
+    if at - start > 3 || at >= end { return .None }
+    let marker = text.byte(at)
+    if marker != '`' && marker != '~' { return .None }
+    let first = at
+    while at < end && text.byte(at) == marker { at += 1 }
+    let length = at - first
+    if length >= 3 { .Some((marker, length, at)) } else { .None }
+}
+
+priv fn blank(b: u8) -> bool { b == ' ' || b == '\t' || b == '\r' }
+
+priv fn closes_fence(text: str, start: u64, end: u64, fence: Fence) -> bool {
+    let .Some(run) = fence_run(text, start, end) else { return false }
+    if run.0 != fence.marker || run.1 < fence.length { return false }
+    for i in run.2..end { if !blank(text.byte(i)) { return false } }
+    true
+}
+
+priv fn opens_fence(text: str, start: u64, end: u64) -> Option<Fence> {
+    let .Some(run) = fence_run(text, start, end) else { return .None }
+    if run.0 == '`' { for i in run.2..end { if text.byte(i) == '`' { return .None } } }
+    let from = run.2
+    while from < end && (text.byte(from) == ' ' || text.byte(from) == '\t') { from += 1 }
+    let to = from
+    while to < end && !blank(text.byte(to)) { to += 1 }
+    let plain = to > from && to - from <= LANGUAGE_LENGTH
+    for i in from..to {
+        let c = text.byte(i)
+        if !(std.text.is_ascii_alnum(c) || c == '_' || c == '+' || c == '.' || c == '-') { plain = false }
+    }
+    let language: str = if plain { text[from..to].clone() } else { "" }
+    .Some(Fence { marker: run.0, length: run.1, language })
+}
+
+priv fn mark(mut out: str, fence: Fence) {
+    for _ in 0..fence.length { out.push(if fence.marker == '`' { "`" } else { "~" }) }
+}
+
+/// A fence too long to be reopened for display.
+priv fn too_long(fence: Option<Fence>) -> bool {
+    if fence is .Some(f) { f.length > SYNTHETIC_FENCE } else { false }
+}
+
+/// Zero-based bounded excerpt. A fence cut by the page is reopened and closed for display.
+pub fn markdown_page(text: str, page: u64, page_size: u64) -> Option<MarkdownPage> {
+    if page_size == 0 || page_size > READER_PAGE_SIZE || page >= std.u64.MAX / page_size - 1 { return .None }
+    let start = source_boundary(text, page * page_size)
+    let end = source_boundary(text, (page + 1) * page_size)
+    let source_text: str = text[start..end].clone()
+    if source_text.is_empty() { return .Some(MarkdownPage { source_text: "", markdown_text: .Some("") }) }
+
+    let active: Option<Fence> = .None
+    let initial: Option<Fence> = .None
+    let last: Option<Fence> = .None
+    let interrupted = false
+    let line = 0u64
+    while line < end {
+        let line_end = line
+        while line_end < text.len() && text.byte(line_end) != '\n' { line_end += 1 }
+        let next = if line_end < text.len() { line_end + 1 } else { text.len() }
+        let before = active.clone()
+        let closing = if before is .Some(f) { closes_fence(text, line, line_end, f) } else { false }
+        let opening: Option<Fence> = if before.is_none() { opens_fence(text, line, line_end) } else { .None }
+        let after: Option<Fence> = if closing { .None } else if opening.is_some() { opening.clone() } else { before.clone() }
+        if start >= line && start < next {
+            initial = if start == line || start < line_end { before.clone() } else { after.clone() }
+            if start > line && start < line_end && (opening.is_some() || closing) { interrupted = true }
+            if before is .Some(f) && start > line && closes_fence(text, start, std.num.min<u64>(end, line_end), f) {
+                interrupted = true
+            }
+        }
+        if end > line && end <= next {
+            last = if end < line_end { before.clone() } else { after.clone() }
+            if end < line_end && (opening.is_some() || closing) { interrupted = true }
+            if before is .Some(f) && end < line_end && fence_run(text, line, line_end) is .Some(run)
+                && run.0 == f.marker && run.1 >= f.length {
+                interrupted = true
+            }
+        }
+        active = after
+        line = next
+    }
+
+    if interrupted || too_long(initial) || too_long(last) {
+        return .Some(MarkdownPage { source_text, markdown_text: .None })
+    }
+    let out = ""
+    if initial is .Some(f) {
+        mark(mut out, f)
+        out.push(f.language)
+        out.push("\n")
+    }
+    out.push(source_text)
+    if last is .Some(f) {
+        if !source_text.ends_with("\n") { out.push("\n") }
+        mark(mut out, f)
+        out.push("\n")
+    }
+    .Some(MarkdownPage { source_text, markdown_text: .Some(out) })
+}

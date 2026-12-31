@@ -1,0 +1,492 @@
+/// Programmed Missions ("calendars"): their list, and saving, pausing and deleting them.
+namespace cn.client.missions
+
+pub const HISTORY_MAX: u64 = 20
+pub const CALENDAR_BYTES: u64 = 4_194_304
+priv const MAX_PAGES: u64 = 256
+priv const MAX_LIST_BYTES: u64 = 67_108_864
+
+@derive(Copy, Eq, Show)
+pub enum CalendarAction { Pause, Resume }
+
+pub fn CalendarAction.key(a: CalendarAction) -> str { match a { .Pause => "pause", .Resume => "resume" } }
+
+@derive(Eq, Show, std.Json) @std.Json(tag: "type", rename_all: "lowercase")
+pub enum CalendarTrigger {
+    Cron { cron: str, @std.Json(omit_empty) tz: Option<str> }
+    Every { every: str, @std.Json(omit_empty) tz: Option<str> }
+    At { at: str, @std.Json(omit_empty) tz: Option<str> }
+    Event { server: str, event: str, @std.Json(omit_empty) args: Option<std.json.Value> }
+}
+
+@derive(std.Json) @std.Json(rename_all: "camelCase")
+pub struct CalendarRule {
+    @std.Json(rename: "automationID") pub automation_id: str
+    pub trigger: CalendarTrigger
+    pub tz: str
+    pub next_due_at: Option<u64> = .None
+    pub last_run_at: Option<u64> = .None
+    pub last_outcome: Option<str> = .None
+    pub last_output: Option<str> = .None
+    pub run_count: u64
+}
+
+@derive(Copy, Eq, Show, std.Json) @std.Json(rename_all: "lowercase")
+pub enum LastOutcome { Launched, Waiting, Idle, Unread }
+
+@derive(Eq, Show, std.Json) @std.Json(deny_unknown_fields)
+pub struct HistoryEntry { pub at: u64, pub outcome: str, pub detail: Option<str> = .None }
+
+@derive(Eq, Show, std.Json) @std.Json(rename_all: "camelCase", deny_unknown_fields)
+pub struct CalendarLast {
+    pub outcome: LastOutcome
+    @std.Json(rename: "missionID") pub mission_id: Option<str> = .None
+    pub status: Option<str> = .None
+    @std.Json(rename: "coordinatorSessionID") pub coordinator_session_id: Option<str> = .None
+    pub launches: Option<u64> = .None
+    pub history: Vec<HistoryEntry> = []
+    pub at: u64
+}
+
+/// The Mission each launch creates, and the event conditions it waits for.
+@derive(std.Json) @std.Json(rename_all: "camelCase")
+pub struct CalendarMission {
+    pub title: Option<str> = .None
+    pub objective: Option<str> = .None
+    pub notes: Option<str> = .None
+    pub template: Option<Template> = .None
+    pub task_mode: Option<TaskMode> = .None
+    pub profiles: Option<Profiles> = .None
+    @std.Json(rename: "coordinatorSessionID") pub coordinator_session_id: Option<str> = .None
+    @std.Json(rename: "parentID") pub parent_id: Option<str> = .None
+    pub when: Option<Vec<LaunchCriterion>> = .None
+}
+
+/// The saved `launch`: criteria, or another stored shape kept as it is so one atypical entry never breaks the list.
+pub enum CalendarLaunch {
+    Criteria { policy: LaunchPolicy }
+    Opaque { value: std.json.Value }
+}
+
+pub fn CalendarLaunch.read(v: std.json.Value) -> CalendarLaunch {
+    if v.get_view("when").is_some() && (try std.json.decode<LaunchPolicy>(v.encode())) is .Ok(policy)
+        && policy.problem().is_none() {
+        return .Criteria(policy.clone())
+    }
+    .Opaque(v.clone())
+}
+
+@derive(std.Json) @std.Json(rename_all: "camelCase", deny_unknown_fields)
+priv struct WireView {
+    priv id: str
+    priv title: str
+    priv paused: bool
+    @std.Json(rename: "missionID") priv mission_id: Option<str> = .None
+    priv launch: Option<std.json.Value> = .None
+    priv mission: CalendarMission
+    priv rules: Vec<CalendarRule>
+    priv last: Option<CalendarLast> = .None
+}
+
+pub struct CalendarView {
+    pub id: str
+    pub title: str
+    pub paused: bool
+    /// The Mission that is the programmed one now: its current launch, or the prepared Mission standing for it.
+    pub mission_id: Option<str>
+    pub launch: Option<CalendarLaunch>
+    pub mission: CalendarMission
+    pub rules: Vec<CalendarRule>
+    /// The latest Automation run: absent before any rule ran, and reset when an edit replaces the Automations.
+    pub last: Option<CalendarLast>
+}
+
+pub fn CalendarView.launch_policy(v: CalendarView) -> Option<LaunchPolicy> {
+    if v.launch is .Some(.Criteria(policy)) { .Some(policy.clone()) } else { .None }
+}
+
+/// Whether `mission` is the prepared Mission standing for this calendar before its first launch. Read from the
+/// Mission itself: an edit clears `last`, and a prepared Mission can also be played by hand.
+pub fn CalendarView.awaiting_first_launch(v: CalendarView, mission: Summary) -> bool {
+    v.mission_id == .Some(mission.id.clone()) && mission.status == .Active && mission.run_state == .Some(.Prepared)
+}
+
+pub fn CalendarView.coordinator_session_id(v: CalendarView) -> Option<str> {
+    if v.last is .Some(last) && last.coordinator_session_id is .Some(id) { return .Some(id.clone()) }
+    v.mission.coordinator_session_id.clone()
+}
+
+priv fn optional_panel_id(id: Option<str>) -> bool { if id is .Some(id) { panel_id(id) } else { true } }
+
+priv fn js(n: Option<u64>) -> bool { if n is .Some(n) { n <= JS_MAX } else { true } }
+
+priv fn trigger_valid(t: CalendarTrigger) -> bool {
+    match t {
+        .Cron { cron, .. } => !cron.trim().is_empty(),
+        .Every { every, .. } => !every.trim().is_empty(),
+        .At { at, .. } => !at.trim().is_empty(),
+        .Event { server, event, .. } => !server.trim().is_empty() && !event.trim().is_empty(),
+    }
+}
+
+priv fn mission_valid(m: CalendarMission) -> bool {
+    if m.when is .Some(when) && when.any({ c => c.problem().is_some() }) { return false }
+    if !optional_panel_id(m.coordinator_session_id) || !optional_panel_id(m.parent_id) { return false }
+    let .Some(profiles) = m.profiles else { return true }
+    if m.template is .Some(template) { profiles_problem(profiles, template).is_none() } else { profiles.valid() }
+}
+
+priv fn entry_valid(e: HistoryEntry) -> bool {
+    let detail = if e.detail is .Some(d) {
+        !d.trim().is_empty() && std.text.char_count(d) <= 512 && !d.contains("\0")
+    } else { true }
+    e.at <= JS_MAX && panel_id(e.outcome) && detail
+}
+
+priv fn last_valid(last: CalendarLast, mission: Option<str>) -> bool {
+    let same = if last.mission_id is .Some(id) { panel_id(id) && mission == .Some(id.clone()) } else { true }
+    let status = if last.status is .Some(s) { panel_id(s) } else { true }
+    last.at <= JS_MAX && js(last.launches) && last.history.len() <= HISTORY_MAX && same && status
+        && optional_panel_id(last.coordinator_session_id) && last.history.all({ e => entry_valid(e) })
+}
+
+priv fn view_valid(v: WireView) -> bool {
+    if !document_id(v.id) || v.title.trim().is_empty() || !cn.client.within_utf16_units(v.title, 240)
+        || !optional_panel_id(v.mission_id) || v.rules.is_empty() || !mission_valid(v.mission) {
+        return false
+    }
+    let seen: Set<str> = Set.new()
+    for rule in v.rules {
+        if !panel_id(rule.automation_id) || !seen.insert(rule.automation_id.clone()) || rule.tz.trim().is_empty()
+            || rule.run_count > JS_MAX || !js(rule.next_due_at) || !js(rule.last_run_at) || !trigger_valid(rule.trigger) {
+            return false
+        }
+    }
+    if v.last is .Some(last) { last_valid(last, v.mission_id) } else { true }
+}
+
+priv fn view_of(w: WireView) -> CalendarView {
+    let launch: Option<CalendarLaunch> = if w.launch is .Some(v) { .Some(CalendarLaunch.read(v)) } else { .None }
+    CalendarView {
+        id: w.id.clone(),
+        title: w.title.clone(),
+        paused: w.paused,
+        mission_id: w.mission_id.clone(),
+        launch,
+        mission: w.mission.clone(),
+        rules: w.rules.clone(),
+        last: w.last.clone(),
+    }
+}
+
+pub enum CalendarOutcome {
+    Ok { views: Vec<CalendarView> }
+    Unsupported { reason: UnsupportedReason }
+    Missing
+    InvalidInput
+    Unavailable
+    RouteUnavailable
+    AuthExpired
+}
+
+@derive(std.Json) @std.Json(deny_unknown_fields)
+priv struct CalendarList { priv calendars: Vec<WireView> }
+
+/// The checked rows of one answer; `.None` when any is unusable or an id repeats.
+priv fn rows(text: str) -> Option<Vec<CalendarView>> {
+    let .Ok(list) = try std.json.decode<CalendarList>(text) else { return .None }
+    let seen: Set<str> = Set.new()
+    let out: Vec<CalendarView> = []
+    for view in list.calendars {
+        if !view_valid(view) || !seen.insert(view.id.clone()) { return .None }
+        out.push(view_of(view))
+    }
+    .Some(out)
+}
+
+priv fn only(body: std.json.Value, key: str, want: str) -> bool {
+    body.is_object() && body.len() == 1 && cn.client.str_at(body, key) == .Some(want)
+}
+
+/// What a calendar route answered.
+pub fn settle_calendar(status: u16, text: str) -> CalendarOutcome fails { cn.client.Error } {
+    if status == 401 { return .AuthExpired }
+    if status == 200 {
+        let .Some(views) = rows(text) else { fail cn.client.invalid("invalid Mission calendar view") }
+        return .Ok(views)
+    }
+    let .Ok(body) = try std.json.Value.parse(text) else { fail cn.client.invalid("invalid Mission calendar response") }
+    if (status == 501 && only(body, "error", "Route not implemented in this prototype"))
+        || (status == 404 && only(body, "message", "Not Found")) {
+        return .RouteUnavailable
+    }
+    let code: str = if cn.client.str_at(body, "code") is .Some(c) { c.to_owned() } else { "" }
+    if status == 422 && code == "calendar-unsupported" {
+        let .Some(reason) = body.get_view("reason") else { fail cn.client.invalid("missing calendar-unsupported reason") }
+        let .Ok(reason) = try std.json.decode<UnsupportedReason>(reason.encode()) else {
+            fail cn.client.invalid("missing calendar-unsupported reason")
+        }
+        return .Unsupported(reason)
+    }
+    if status == 404 && code == "calendar-missing" { return .Missing }
+    if status == 400 && code == "calendar-input-invalid" { return .InvalidInput }
+    let unavailable = code == "calendar-unavailable" && (status == 403 || status == 404 || status == 409 || status == 503)
+    if unavailable || (status == 503 && code.is_empty()) { return .Unavailable }
+    fail cn.client.invalid("unexpected Mission calendar response ($status)")
+}
+
+priv fn directory_valid(directory: str) -> bool {
+    !directory.is_empty() && cn.client.within_utf16_units(directory, 4096) && !directory.contains("\0")
+}
+
+priv fn calendar_request(
+    b: cn.client.Backend,
+    move r: cn.client.Request,
+    directory: Option<str>,
+) -> cn.client.Request fails { cn.client.Error } {
+    if !cn.client.apis.valid_id(b.workspace) { fail cn.client.invalid("invalid Mission calendar workspace") }
+    let r = r.header("cache-control", "no-store").max(CALENDAR_BYTES)
+    let .Some(directory) = directory else { return r }
+    if !directory_valid(directory) { fail cn.client.invalid("invalid Mission calendar directory") }
+    r.query("directory", directory)
+}
+
+@derive(std.Json) @std.Json(deny_unknown_fields)
+priv struct Window { priv order: str, priv offset: u64, priv end: u64, priv total: u64 }
+
+/// One page of a long list: its rows as sent and where they stand.
+priv struct Page { priv rows: Vec<std.json.Value>, priv window: Option<Window> }
+
+priv fn page_of(text: str) -> Option<Page> {
+    let .Ok(body) = try std.json.Value.parse(text) else { return .None }
+    let .Some(list) = body.get_view("calendars") else { return .None }
+    if !list.is_array() { return .None }
+    let rows: Vec<std.json.Value> = []
+    for i in 0..list.len() {
+        let .Some(row) = list.at_view(i) else { return .None }
+        rows.push(row.to_owned())
+    }
+    let window: Option<Window> = .None
+    if body.get_view("window") is .Some(w) {
+        let .Ok(found) = try std.json.decode<Window>(w.encode()) else { return .None }
+        if !digest_id(found.order) { return .None }
+        window = .Some(Window { order: found.order.clone(), offset: found.offset, end: found.end, total: found.total })
+    }
+    if body.len() != (if window.is_some() { 2 } else { 1 }) { return .None }
+    .Some(Page { rows, window })
+}
+
+/// The server's digest of the list's order.
+priv fn digest_id(digest: str) -> bool {
+    if digest.len() != 43 { return false }
+    for i in 0..digest.len() {
+        let b = digest.byte(i)
+        if !std.text.is_ascii_alnum(b) && b != '-' && b != '_' { return false }
+    }
+    true
+}
+
+priv fn joined(rows: Vec<std.json.Value>) -> str {
+    let list: std.json.Value = .List { items: rows.clone().items }
+    "{\"calendars\":${list.encode()}}"
+}
+
+/// Follows the pages of a list whose first answer is `first`. A list that changes under the read starts over once.
+priv fn pages(b: cn.client.Backend, move first: cn.client.Reply, directory: Option<str>) -> CalendarOutcome
+    needs { cn.client.Api } fails { cn.client.Error } {
+    let reply: Option<cn.client.Reply> = .Some(first)
+    let all: Vec<std.json.Value> = []
+    let previous: Option<(str, u64, u64)> = .None
+    let restarted = false
+    let budget = MAX_LIST_BYTES
+    for number in 0..MAX_PAGES {
+        if budget == 0 { break }
+        let answer = match reply.take() {
+            .Some(a) => a,
+            .None => {
+                let r = calendar_request(b, cn.client.get(route(b, ["calendars"])), directory)?
+                    .max(std.num.min<u64>(CALENDAR_BYTES, budget))
+                if previous is .Some(last) { r = r.query("offset", "${last.1}").query("order", last.0) }
+                cn.client.Api.send(b, r)?
+            }
+        }
+        let status = answer.status
+        let text = answer.text()?
+        if status != 200 {
+            // A stale order is reported as unavailable on a continuation.
+            let stale = previous.is_some() && !restarted && status == 503
+                && (try std.json.Value.parse(text)) is .Ok(body) && cn.client.str_at(body, "code") == .Some("calendar-unavailable")
+            let outcome = settle_calendar(status, text)?
+            if number == 0 || status == 401 || !stale { return outcome }
+            all.clear()
+            previous = .None
+            restarted = true
+            continue
+        }
+        budget = budget - std.num.min<u64>(text.len(), budget)
+        let .Some(page) = page_of(text) else { fail cn.client.invalid("invalid Mission calendar view") }
+        let .Some(window) = page.window else {
+            if previous.is_some() { fail cn.client.invalid("missing Mission calendar window") }
+            return settle_calendar(200, text)?
+        }
+        let moved = if previous is .Some(last) { last.0 != window.order || last.2 != window.total } else { false }
+        if window.offset != all.len() || window.end <= window.offset || window.end > window.total
+            || window.end - window.offset != page.rows.len() || page.rows.len() > 50 || moved {
+            fail cn.client.invalid("invalid Mission calendar window")
+        }
+        for row in page.rows { all.push(row.clone()) }
+        if window.end == window.total { return settle_calendar(200, joined(all))? }
+        previous = .Some((window.order.clone(), window.end, window.total))
+    }
+    fail cn.client.invalid("Mission calendar read budget exhausted")
+}
+
+pub fn calendars(b: cn.client.Backend, directory: Option<str>) -> CalendarOutcome
+    needs { cn.client.Api } fails { cn.client.Error } {
+    let r = calendar_request(b, cn.client.get(route(b, ["calendars"])), directory)?
+    pages(b, cn.client.Api.send(b, r)?, directory)?
+}
+
+/// The calendar of one Mission, so that a lifecycle change never depends on every other one being readable.
+pub fn calendar_for(b: cn.client.Backend, mission: str) -> CalendarOutcome
+    needs { cn.client.Api } fails { cn.client.Error } {
+    if !panel_id(mission) { fail cn.client.invalid("invalid Mission calendar target") }
+    let encoded = std.enc.base64_str(std.bytes.of_str(mission).view_of(), .UrlNoPad)
+    let r = calendar_request(b, cn.client.get(route(b, ["calendars"])), .None)?
+        .header("x-codenomad-calendar-mission", encoded)
+    let reply = cn.client.Api.send(b, r)?
+    let status = reply.status
+    if status == 401 { return .AuthExpired }
+    settle_calendar(status, reply.text()?)?
+}
+
+/// What the user configures. A save sends only what changed.
+@derive(std.Json) @std.Json(rename_all: "camelCase", deny_unknown_fields)
+pub struct CalendarConfiguration {
+    @std.Json(omit_empty) pub title: Option<str> = .None
+    @std.Json(omit_empty) pub objective: Option<str> = .None
+    @std.Json(omit_empty) pub notes: Option<str> = .None
+    @std.Json(omit_empty) pub template: Option<Template> = .None
+    @std.Json(omit_empty) pub profiles: Option<Profiles> = .None
+    @std.Json(omit_empty) pub profile_choices: Option<std.json.Value> = .None
+    @std.Json(omit_empty) pub task_mode: Option<TaskMode> = .None
+    @std.Json(rename: "coordinatorSessionID", omit_empty) pub coordinator_session_id: Option<str> = .None
+    @std.Json(rename: "parentID", omit_empty) pub parent_id: Option<str> = .None
+    @std.Json(omit_empty) pub launch: Option<LaunchPolicy> = .None
+}
+
+pub fn CalendarConfiguration.is_empty_patch(c: CalendarConfiguration) -> bool {
+    c.title.is_none() && c.objective.is_none() && c.notes.is_none() && c.template.is_none() && c.profiles.is_none()
+        && c.profile_choices.is_none() && c.launch.is_none()
+}
+
+/// A scheduled run's and a goal's conversations are the server's own.
+priv fn reserved_session(id: str) -> bool { id.starts_with("ses_cn_schedule_") || id.starts_with("ses_cn_goal_") }
+
+/// Why the server would refuse it. Only a creation has to name every field.
+pub fn CalendarConfiguration.problem(c: CalendarConfiguration, creating: bool) -> Option<str> {
+    let text: Option<str> = .Some("invalid Mission calendar text fields")
+    if c.title is .Some(raw) {
+        let title = raw.trim()
+        if title.is_empty() || !cn.client.within_utf16_units(title, 60) || title.contains("\r") || title.contains("\n") { return text }
+    } else if creating { return text }
+    if c.objective is .Some(o) {
+        if o.is_empty() || !cn.client.within_utf16_units(o, 20_000) { return text }
+    } else if creating { return text }
+    if c.notes is .Some(n) && !cn.client.within_utf16_units(n, 20_000) { return text }
+    if creating && c.template.is_none() { return text }
+    if !optional_panel_id(c.parent_id) { return .Some("invalid Mission parent ID") }
+    let session_problem: Option<str> = .Some("invalid coordinatorSessionID")
+    if c.coordinator_session_id is .Some(id) && (!native_document_id(id) || reserved_session(id)) { return session_problem }
+    if c.launch is .Some(launch) {
+        if launch.problem() is .Some(why) { return .Some(why) }
+        if c.coordinator_session_id is .Some(id) {
+            if !launch.requires_calendar() { return .Some("coordinatorSessionID requires calendar launch criteria") }
+            if launch.when.any({ item => item is .ConversationMessage(source) && source == id }) {
+                return .Some("coordinatorSessionID cannot be a conversation event source")
+            }
+        }
+    }
+    let .Some(template) = c.template else { return .None }
+    if c.profiles is .Some(p) { return profiles_problem(p, template) }
+    if creating && template == .Compare { return .Some("compare playbook requires two distinct models") }
+    .None
+}
+
+/// A creation names `paused`; a save of an existing calendar leaves it out.
+@derive(std.Json)
+pub struct CalendarSave {
+    pub configuration: CalendarConfiguration
+    @std.Json(omit_empty) pub directory: Option<str> = .None
+    @std.Json(omit_empty) pub paused: Option<bool> = .None
+}
+
+pub fn CalendarSave.problem(s: CalendarSave) -> Option<str> {
+    if s.configuration.problem(s.paused.is_some()) is .Some(why) { return .Some(why) }
+    if s.directory is .Some(d) && !directory_valid(d) { return .Some("invalid Mission calendar directory") }
+    .None
+}
+
+pub fn save_calendar(b: cn.client.Backend, id: str, save: CalendarSave) -> CalendarOutcome
+    needs { cn.client.Api } fails { cn.client.Error } {
+    if !document_id(id) { fail cn.client.invalid("invalid Mission calendar ID") }
+    if save.problem() is .Some(why) { fail cn.client.invalid(why) }
+    let r = cn.client.put(route(b, ["calendars", id.clone()])).json(std.json.encode(save)).timeout(MUTATION_TIMEOUT_MS)
+    let r = calendar_request(b, move r, .None)?
+    pages(b, cn.client.Api.send(b, r)?, save.directory)?
+}
+
+priv fn control_request(
+    b: cn.client.Backend,
+    id: str,
+    action: CalendarAction,
+    directory: Option<str>,
+) -> cn.client.Request fails { cn.client.Error } {
+    if !document_id(id) { fail cn.client.invalid("invalid Mission calendar ID") }
+    let r = cn.client.post(route(b, ["calendars", id.clone(), action.key()])).timeout(MUTATION_TIMEOUT_MS)
+    calendar_request(b, move r, directory)?
+}
+
+pub fn control_calendar(b: cn.client.Backend, id: str, action: CalendarAction, directory: Option<str>) -> CalendarOutcome
+    needs { cn.client.Api } fails { cn.client.Error } {
+    let r = control_request(b, id, action, directory)?
+    pages(b, cn.client.Api.send(b, r)?, directory)?
+}
+
+/// Confirms the calendar step at the captured revision, not a new Mission revision.
+pub fn control_calendar_at_revision(
+    b: cn.client.Backend,
+    id: str,
+    action: CalendarAction,
+    mission: str,
+    expected_revision: u64,
+) -> LifecycleOutcome needs { cn.client.Api } fails { cn.client.Error } {
+    if !panel_id(mission) || expected_revision < 1 || expected_revision > JS_MAX {
+        fail cn.client.invalid("invalid Mission calendar control target")
+    }
+    let body = std.json.object()
+    let wanted: Option<str> = .Some(mission.clone())
+    body.push("missionID", .Str { value: mission.clone() })
+    body.push("expectedRevision", std.json.Value.from_u64(expected_revision))
+    let r = control_request(b, id, action, .None)?.json(body.finish().encode())
+    let reply = cn.client.Api.send(b, r)?
+    let status = reply.status
+    let text = reply.text()?
+    if status == 409 && (try std.json.Value.parse(text)) is .Ok(v) && cn.client.str_at(v, "code") == .Some("revision-conflict") {
+        return .Rejected
+    }
+    if settle_calendar(status, text)? is .Ok(views) {
+        if views.any({ v => v.id == id && v.mission_id == wanted && v.paused == (action == .Pause) }) {
+            return .Acknowledged(expected_revision)
+        }
+    }
+    .Unconfirmed
+}
+
+pub fn delete_calendar(b: cn.client.Backend, id: str, directory: Option<str>) -> CalendarOutcome
+    needs { cn.client.Api } fails { cn.client.Error } {
+    if !document_id(id) { fail cn.client.invalid("invalid Mission calendar ID") }
+    let r = cn.client.delete(route(b, ["calendars", id.clone()])).timeout(MUTATION_TIMEOUT_MS)
+    let r = calendar_request(b, move r, directory)?
+    pages(b, cn.client.Api.send(b, r)?, directory)?
+}

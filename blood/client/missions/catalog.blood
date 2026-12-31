@@ -1,0 +1,128 @@
+/// The playbooks as the server describes them, and the structured report of a comparison.
+namespace cn.client.missions
+
+@derive(std.Json)
+pub struct PlaybookRole { pub id: str, pub title: str, pub purpose: str, pub instructions: str = "" }
+
+@derive(std.Json)
+pub struct CoordinatorPrompts { pub once: str, pub daily: str }
+
+@derive(std.Json)
+pub struct RolePrompts { pub assignment: str, pub session: Option<str> = .None }
+
+@derive(std.Json)
+pub struct PlaybookPrompts { pub coordinator: CoordinatorPrompts, pub roles: Map<str, RolePrompts> = Map.new() }
+
+@derive(std.Json)
+pub struct PlaybookEntry {
+    pub id: Template
+    pub title: str
+    pub summary: str
+    pub sequence: Vec<str> = []
+    pub coordinator: str
+    pub roles: Vec<PlaybookRole> = []
+    pub prompts: PlaybookPrompts
+}
+
+@derive(std.Json) @std.Json(rename_all: "camelCase")
+pub struct PlaybookDetails { pub task_mode: TaskMode, pub playbooks: Vec<PlaybookEntry> = [] }
+
+pub fn PlaybookDetails.find(d: PlaybookDetails, template: Template) -> Option<PlaybookEntry> {
+    for entry in d.playbooks { if entry.id == template { return .Some(entry.clone()) } }
+    .None
+}
+
+pub fn playbooks(b: cn.client.Backend, mode: TaskMode) -> PlaybookDetails needs { cn.client.Api } fails { cn.client.Error } {
+    let r = cn.client.get("api/missions/playbooks").query("taskMode", mode.key()).timeout(15_000)
+    let details = cn.client.ask(b, r)?.decode<PlaybookDetails>()?
+    if details.task_mode != mode { fail cn.client.invalid("Playbook taskMode mismatch") }
+    details
+}
+
+@derive(Copy, Eq, Show, std.Json) @std.Json(rename_all: "lowercase")
+pub enum CompareVerdict { A, B, Equivalent, Inconclusive }
+
+pub fn CompareVerdict.label_key(v: CompareVerdict) -> str {
+    let name = match v { .A => "a", .B => "b", .Equivalent => "equivalent", .Inconclusive => "inconclusive" }
+    "missions.compare.verdict.$name"
+}
+
+@derive(Eq, Show, std.Json) @std.Json(tag: "kind", rename_all: "lowercase", deny_unknown_fields)
+pub enum CompareEvidence {
+    Native {
+        @std.Json(rename: "sessionID") session_id: str
+        @std.Json(rename: "messageID") message_id: str
+        @std.Json(rename: "partID") part_id: str
+    }
+    File { path: str, sha256: str }
+}
+
+@derive(std.Json) @std.Json(deny_unknown_fields)
+pub struct CompareResult { pub criterion: str, pub a: f64, pub b: f64, pub observation: str, pub evidence: Vec<CompareEvidence> }
+
+@derive(std.Json) @std.Json(rename_all: "camelCase", deny_unknown_fields)
+pub struct CompareArtifact {
+    pub version: u8
+    pub kind: str
+    pub run_refs: Vec<str>
+    pub verdict: CompareVerdict
+    pub results: Vec<CompareResult>
+}
+
+priv fn scored(score: f64) -> bool { score >= 0.0 && score <= 10.0 }
+
+pub fn CompareArtifact.parse(value: std.json.Value) -> Option<CompareArtifact> {
+    let .Ok(found) = try std.json.decode<CompareArtifact>(value.encode()) else { return .None }
+    if found.version != 1 || found.kind != "comparison" || found.run_refs.len() != 2 || found.results.is_empty()
+        || found.results.len() > 32 { return .None }
+    for item in found.results {
+        if item.criterion.is_empty() || item.observation.is_empty() || !scored(item.a) || !scored(item.b)
+            || item.evidence.is_empty() || item.evidence.len() > 32 { return .None }
+    }
+    .Some(found.clone())
+}
+
+priv fn score_text(score: f64) -> str {
+    let whole = score.to_i64()
+    if whole.to_f64() == score { "$whole" } else { "$score" }
+}
+
+priv fn cell(text: str) -> str { text.replace("|", "\\|").replace("\n", " ") }
+
+priv fn shortened(text: str) -> str {
+    if std.text.char_count(text) <= 20 { return text.clone() }
+    let out = ""
+    let n = 0u64
+    for c in text.chars() {
+        if n == 19 { break }
+        out.push_char(c)
+        n += 1
+    }
+    out.push(".")
+    out
+}
+
+priv fn escaped(text: str) -> str {
+    let out = text.replace("\\", "\\\\")
+    for mark in ["`", "*", "_", "[", "]", "<", ">"] { out = out.replace(mark, "\\$mark") }
+    out
+}
+
+/// The scores table and the evidence of each criterion.
+pub fn CompareArtifact.criteria_markdown(a: CompareArtifact) -> str {
+    let out = "| | A | B |\n|---|---|---|\n"
+    for item in a.results {
+        out.push("| ${cell(item.criterion)} | ${score_text(item.a)} | ${score_text(item.b)} |\n")
+    }
+    for item in a.results {
+        out.push("\n${item.criterion}: ${item.observation}\n\n")
+        for evidence in item.evidence {
+            let label: str = match evidence {
+                .File { path, .. } => path.clone(),
+                .Native { message_id, part_id, .. } => "${shortened(message_id)}/${shortened(part_id)}",
+            }
+            out.push("- ${escaped(label)}\n")
+        }
+    }
+    out
+}

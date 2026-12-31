@@ -1,0 +1,165 @@
+/// What every Mission read and change shares: choices, ids, limits and failures.
+namespace cn.client.missions
+
+pub const JS_MAX: u64 = 9_007_199_254_740_991
+/// The longest answer a list or a map may have.
+pub const TRANSFERS: u64 = 67_108_864
+pub const READ_TIMEOUT_MS: u64 = 30_000
+pub const MUTATION_TIMEOUT_MS: u64 = 90_000
+/// What a small answer to a change may hold.
+pub const RESPONSE_BYTES: u64 = 4_194_304
+
+@derive(Copy, Eq, Show, std.Json) @std.Json(rename_all: "lowercase")
+pub enum Template { Custom, Debug, Wayfinder, Delivery, Compare }
+
+pub fn Template.key(t: Template) -> str {
+    match t {
+        .Custom => "custom",
+        .Debug => "debug",
+        .Wayfinder => "wayfinder",
+        .Delivery => "delivery",
+        .Compare => "compare",
+    }
+}
+
+pub fn Template.label_key(t: Template) -> str { "missions.control.template.${t.key()}" }
+
+pub fn Template.roles(t: Template) -> Vec<str> {
+    match t {
+        .Custom => ["specialist"],
+        .Debug => ["review-standards", "review-spec", "validator", "diagnostician", "implementer", "resolver"],
+        .Wayfinder => ["cartographer", "research", "prototype", "grilling", "decision"],
+        .Delivery => ["business-analyst", "technical-architect", "tech-lead", "developer", "qa-engineer", "ui-ux-designer"],
+        .Compare => ["model-a", "model-b", "comparator"],
+    }
+}
+
+@derive(Copy, Eq, Show, std.Json) @std.Json(rename_all: "lowercase")
+pub enum TaskMode { Native, Independent }
+
+pub fn TaskMode.key(m: TaskMode) -> str { match m { .Native => "native", .Independent => "independent" } }
+
+@derive(Copy, Eq, Show, std.Json) @std.Json(rename_all: "lowercase")
+pub enum Status { Active, Completed, Failed, Stopped }
+
+@derive(Copy, Eq, Show, std.Json) @std.Json(rename_all: "lowercase")
+pub enum RunState { Prepared, Running, Paused, Stopped }
+
+@derive(Eq, Show, std.Json) @std.Json(deny_unknown_fields)
+pub struct Model {
+    @std.Json(rename: "providerID") pub provider: str
+    pub id: str
+    @std.Json(omit_empty) pub variant: Option<str> = .None
+}
+
+pub fn Model.same_model(m: Model, other: Model) -> bool { m.provider == other.provider && m.id == other.id }
+
+/// `provider/id`, with the variant in brackets.
+pub fn Model.label(m: Model) -> str {
+    match m.variant {
+        .Some(v) if !v.is_empty() => "${m.provider}/${m.id} ($v)",
+        _ => "${m.provider}/${m.id}",
+    }
+}
+
+@derive(Eq, Show, std.Json) @std.Json(deny_unknown_fields)
+pub struct Execution {
+    @std.Json(omit_empty) pub agent: Option<str> = .None
+    @std.Json(omit_empty) pub model: Option<Model> = .None
+}
+
+@derive(Eq, Show, std.Json) @std.Json(deny_unknown_fields)
+pub struct Profiles {
+    @std.Json(omit_empty) pub coordinator: Option<Execution> = .None
+    @std.Json(omit_empty) pub roles: Map<str, Execution> = Map.new()
+}
+
+pub fn execution_id(value: str) -> bool { !value.trim().is_empty() && cn.client.within_utf16_units(value, 240) }
+
+pub fn Execution.valid(e: Execution) -> bool {
+    if e.agent is .Some(a) && !execution_id(a) { return false }
+    let .Some(m) = e.model else { return true }
+    execution_id(m.provider) && execution_id(m.id) && (if m.variant is .Some(v) { execution_id(v) } else { true })
+}
+
+/// The coordinator and each role, without regard to any playbook.
+pub fn Profiles.valid(p: Profiles) -> bool {
+    if p.coordinator is .Some(c) && !c.valid() { return false }
+    p.roles.values().all({ e => e.valid() })
+}
+
+priv fn arm(p: Profiles, role: str) -> Option<Model> {
+    if p.roles.lookup(role) is .Some(e) { e.model.clone() } else { .None }
+}
+
+/// The models the two arms of a comparison were given.
+priv fn arms(p: Profiles) -> (Option<Model>, Option<Model>) { (arm(p, "model-a"), arm(p, "model-b")) }
+
+/// Why `p` does not suit the playbook: an unknown role, a blank choice, or a comparison without two distinct models.
+pub fn profiles_problem(p: Profiles, template: Template) -> Option<str> {
+    let allowed = template.roles()
+    if !p.roles.keys().all({ role => allowed.contains(role) }) { return .Some("Mission profile role does not belong to playbook") }
+    if !p.valid() { return .Some("invalid Mission model selection") }
+    if template != .Compare { return .None }
+    compare_problem(.Some(p.clone()))
+}
+
+pub fn compare_problem(p: Option<Profiles>) -> Option<str> {
+    let .Some(p) = p else { return .Some("compare-models-required") }
+    match arms(p) {
+        (.Some(a), .Some(b)) if a.same_model(b) => .Some("compare-models-identical")
+        (.Some(_), .Some(_)) => .None
+        _ => .Some("compare-models-required")
+    }
+}
+
+/// Names shown for the two arms, or the fallbacks when no model was chosen.
+pub fn compare_model_names(p: Option<Profiles>, fallback_a: str, fallback_b: str) -> (str, str) {
+    let found: (Option<Model>, Option<Model>) = if p is .Some(p) { arms(p) } else { (.None, .None) }
+    (
+        if found.0 is .Some(m) { m.label() } else { fallback_a.clone() },
+        if found.1 is .Some(m) { m.label() } else { fallback_b.clone() },
+    )
+}
+
+/// An id the panel accepts.
+pub fn panel_id(id: str) -> bool { !id.is_empty() && cn.client.within_utf16_units(id, 240) }
+
+/// A Mission that a change may name.
+pub fn target_id(id: str) -> bool { panel_id(id) && cn.client.within_utf16_units(id, 100) }
+
+pub fn request_id_valid(id: str) -> bool {
+    !id.is_empty() && id == id.trim() && cn.client.within_utf16_units(id, 128)
+}
+
+/// A random UUID, the identity of one change the user asked for.
+pub fn request_id() -> str needs { std.sys.Random } fails { cn.client.Error } {
+    let h = cn.client.random_hex(16)?
+    let variant = match h.byte(16) {
+        '0' | '4' | '8' | 'c' => "8",
+        '1' | '5' | '9' | 'd' => "9",
+        '2' | '6' | 'a' | 'e' => "a",
+        _ => "b",
+    }
+    "${h[0..8]}-${h[8..12]}-4${h[13..16]}-$variant${h[17..20]}-${h[20..32]}"
+}
+
+/// The longest prefix of `text` within `units` UTF-16 code units.
+pub fn clip_units(text: str, units: u64) -> str {
+    if text.len() <= units { return text.clone() }
+    let (used, end) = (0u64, 0u64)
+    for c in text.chars() {
+        let code: u32 = c
+        used += if code > 0xffff { 2 } else { 1 }
+        if used > units { break }
+        end += if code < 0x80 { 1 } else if code < 0x800 { 2 } else if code < 0x10000 { 3 } else { 4 }
+    }
+    text[0..end].clone()
+}
+
+/// `missions/<tail>` of the workspace, each segment encoded.
+priv fn route(b: cn.client.Backend, tail: [str]) -> str {
+    let out = b.api("missions")
+    for segment in tail { out.push("/${cn.client.seg(segment)}") }
+    out
+}

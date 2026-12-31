@@ -1,0 +1,146 @@
+/// The Missions list of a project, answered whole by `missions/v3/summaries`.
+namespace cn.client.missions
+
+/// Why the list could not be read.
+@derive(Eq, Show)
+pub enum ListError {
+    /// The Missions kept changing while the server read them.
+    Changed
+    /// The server predates this list: only updating it brings the Missions back.
+    Outdated
+    /// The server cannot answer for now, for the reason it gives. `older`: closing the older CodeNomad that still
+    /// runs beside it ends the wait.
+    Held { older: bool, reason: str }
+    Unavailable
+    Request { error: cn.client.Error }
+}
+
+@derive(Eq, Show)
+pub struct Summary {
+    pub id: str
+    pub parent_id: Option<str>
+    pub title: Option<str>
+    pub objective: str
+    pub status: Status
+    pub run_state: Option<RunState>
+    pub coordinator_session_id: str
+    pub updated_at: f64
+    pub revision: u64
+    pub finish_sequence: Option<u64>
+    pub task_count: Option<u64>
+}
+
+@derive(Eq, Show)
+pub struct DirectoryPage { pub project_id: str, pub rows: Vec<Summary> }
+
+@derive(std.Json)
+priv struct Answer {
+    @std.Json(rename: "projectID") priv project_id: str
+    priv missions: Vec<Row>
+}
+
+@derive(std.Json) @std.Json(rename_all: "camelCase")
+priv struct Row {
+    priv id: str
+    @std.Json(rename: "parentID") priv parent_id: Option<str>
+    priv title: Option<str>
+    priv excerpt: str
+    priv status: str
+    priv scheduled: bool
+    priv open: bool
+    priv last_outcome: Option<str>
+    priv passes: u64
+    priv steps: u64
+    @std.Json(rename: "sessionID") priv session_id: Option<str>
+    priv revision: u64
+    priv updated_at: f64
+}
+
+/// The status and run state the panel shows, from the engine's status.
+priv fn state(status: str, scheduled: bool, open: bool, last_outcome: Option<str>) -> (Status, RunState) {
+    match status {
+        "draft" => (.Active, .Prepared),
+        "running" => (.Active, .Running),
+        "paused" if !scheduled || open => (.Active, .Paused),
+        // Between two passes, the latest ended one tells.
+        "idle" | "paused" => match last_outcome {
+            .Some(outcome) if outcome == "failed" => (.Failed, .Running),
+            .Some(outcome) if outcome == "stopped" => (.Stopped, .Running),
+            .Some(_) => (.Completed, .Running),
+            .None => (.Active, .Prepared),
+        },
+        "stopped" => (.Stopped, .Stopped),
+        "completed" => (.Completed, .Running),
+        "failed" => (.Failed, .Running),
+        _ => (.Active, .Running),
+    }
+}
+
+priv fn shown_title(raw: Option<str>) -> Option<str> {
+    let .Some(raw) = raw else { return .None }
+    let title = raw.trim()
+    if title.is_empty() { .None } else { .Some(clip_units(title, 60)) }
+}
+
+/// The Mission's conversation, or a placeholder until it has one.
+priv fn coordinator(session: Option<str>, mission: str) -> str {
+    if session is .Some(id) && panel_id(id) { id.clone() } else { clip_units("pending:$mission", 240) }
+}
+
+/// What the panel shows of a Mission, derived from the facts of its row.
+priv fn summary(r: Row) -> Summary {
+    let (status, run_state) = state(r.status, r.scheduled, r.open, r.last_outcome)
+    let passes = std.num.min<u64>(r.passes, JS_MAX)
+    let parent_id: Option<str> = if r.parent_id is .Some(id) && panel_id(id) { .Some(id.clone()) } else { .None }
+    let finish_sequence: Option<u64> = if status == .Completed && passes > 0 { .Some(passes) } else { .None }
+    Summary {
+        id: r.id.clone(),
+        parent_id,
+        title: shown_title(r.title),
+        objective: r.excerpt.clone(),
+        status,
+        run_state: .Some(run_state),
+        coordinator_session_id: coordinator(r.session_id, r.id),
+        updated_at: r.updated_at,
+        revision: std.num.min<u64>(r.revision, JS_MAX),
+        finish_sequence,
+        task_count: .Some(r.steps),
+    }
+}
+
+/// `.None` when an id is unusable or repeats: nothing of such a list is shown.
+pub fn decode_summaries(text: str) -> Option<DirectoryPage> {
+    let .Ok(answer) = try std.json.decode<Answer>(text) else { return .None }
+    if !panel_id(answer.project_id) { return .None }
+    let ids: Set<str> = Set.new()
+    let rows: Vec<Summary> = []
+    for row in answer.missions {
+        if !panel_id(row.id) || !ids.insert(row.id.clone()) { return .None }
+        rows.push(summary(row))
+    }
+    .Some(DirectoryPage { project_id: answer.project_id.clone(), rows })
+}
+
+/// Every Mission of the project, the newest first.
+pub fn summaries(b: cn.client.Backend) -> DirectoryPage needs { cn.client.Api } fails { ListError } {
+    if !cn.client.apis.valid_id(b.workspace) { fail .Unavailable }
+    let r = cn.client.get(route(b, ["v3", "summaries"])).max(TRANSFERS)
+    let reply = cn.client.Api.send(b, r) catch { e => fail .Request(e.clone()) }
+    if reply.status == 409 { fail .Changed }
+    if reply.status == 404 || reply.status == 503 {
+        let body: std.json.Value = (try reply.json()).ok() ?? .Null
+        // An older server takes "summaries" for a Mission it cannot find; a paired server device refuses the path.
+        if reply.status == 404 {
+            if cn.client.str_at(body, "code") == .Some("mission-not-found") || cn.client.str_at(body, "error") == .Some("Not found") {
+                fail .Outdated
+            }
+            fail .Unavailable
+        }
+        let .Some(reason) = cn.client.str_at(body, "error") else { fail .Unavailable }
+        fail .Held { older: cn.client.str_at(body, "code") == .Some("older-codenomad-running"), reason: reason.to_owned() }
+    }
+    if !reply.is_ok() { fail .Request(.Status { status: reply.status, body: "" }) }
+    let text = reply.text() catch { e => fail .Request(e.clone()) }
+    let .Some(page) = decode_summaries(text) else { fail .Unavailable }
+    page
+}

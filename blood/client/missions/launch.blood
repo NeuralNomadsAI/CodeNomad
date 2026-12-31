@@ -1,0 +1,327 @@
+/// When a Mission starts: the `launch.when` criteria, checked as the server checks them. Zone membership, cron
+/// syntax and the size of the saved configuration stay the server's to judge.
+namespace cn.client.missions
+
+pub const CALENDAR_LIMIT: u64 = 8
+pub const CRITERIA_MAX: u64 = 16
+pub const FILES_CHANGED_MAX: u64 = 128
+
+@derive(Copy, Eq, Show, std.Json) @std.Json(rename_all: "lowercase")
+pub enum RepositoryProvider { Github, Gitlab, Gitea }
+
+@derive(Copy, Eq, Show, std.Json) @std.Json(rename_all: "kebab-case")
+pub enum RepositoryEvent { PullRequestCreated, PullRequestMerged, IssueCreated }
+
+@derive(Eq, Show, std.Json) @std.Json(tag: "kind", rename_all: "kebab-case", deny_unknown_fields)
+pub enum LaunchCriterion {
+    Now
+    Cron { expression: str, zone: str }
+    /// Once, at a wall-clock date and time (`YYYY-MM-DDTHH:MM`) in `zone`.
+    At { at: str, zone: str }
+    ScheduleSuccess { @std.Json(rename: "missionID") mission_id: str }
+    MissionCompleted { @std.Json(rename: "missionID") mission_id: str }
+    BranchCommits { directory: str, @std.Json(rename: "ref") git_ref: str }
+    ConversationMessage { @std.Json(rename: "conversationID") conversation_id: str }
+    FilesChanged { paths: Vec<str> }
+    GithubNotification { @std.Json(omit_empty) repository: Option<str> }
+    GithubSecurityAlert { repository: str }
+    GithubPullRequest { repository: str, @std.Json(omit_empty) author: Option<str> }
+    GithubIssue { repository: str, @std.Json(omit_empty) author: Option<str> }
+    RepositoryActivity {
+        provider: RepositoryProvider
+        host: str
+        repository: str
+        event: RepositoryEvent
+        @std.Json(omit_empty) author: Option<str>
+    }
+    RemoteBranchCommits { provider: RepositoryProvider, host: str, repository: str, @std.Json(rename: "ref") git_ref: str }
+}
+
+pub fn LaunchCriterion.is_schedule(c: LaunchCriterion) -> bool { c is .Now | .Cron { .. } | .At { .. } }
+
+/// What a native Automation calendar can observe with this machine's own access.
+pub fn LaunchCriterion.is_calendar_event(c: LaunchCriterion) -> bool {
+    !c.is_schedule() && !(c is .ScheduleSuccess { .. } | .MissionCompleted { .. } | .ConversationMessage { .. })
+}
+
+/// An id a saved document may carry.
+pub fn document_id(value: str) -> bool { value.len() >= 3 && value.len() <= 100 && plain(value, "_-") }
+
+priv fn native_document_id(value: str) -> bool { !value.is_empty() && value.len() <= 240 && plain(value, "_.:-") }
+
+/// ASCII letters, digits and the given marks only.
+priv fn plain(value: str, marks: str) -> bool {
+    for i in 0..value.len() {
+        let c = value.byte(i)
+        if std.text.is_ascii_alnum(c) { continue }
+        let found = false
+        for j in 0..marks.len() { if marks.byte(j) == c { found = true } }
+        if !found { return false }
+    }
+    true
+}
+
+priv fn has_space_or_control(value: str) -> bool {
+    for i in 0..value.len() {
+        let b = value.byte(i)
+        if b <= 0x20 || b == 0x7f { return true }
+    }
+    false
+}
+
+/// An IANA-style zone name.
+priv fn zone_valid(zone: str) -> bool {
+    !zone.is_empty() && cn.client.within_utf16_units(zone, 100) && !has_space_or_control(zone)
+}
+
+priv fn digits(value: str, from: u64, to: u64) -> Option<u64> {
+    let n = 0u64
+    for i in from..to {
+        let c = value.byte(i)
+        if !std.text.is_ascii_digit(c) { return .None }
+        n = n * 10 + (c - '0').to_u64()
+    }
+    .Some(n)
+}
+
+/// A real calendar date and time written `YYYY-MM-DDTHH:MM`.
+pub fn local_date_time_valid(value: str) -> bool {
+    if value.len() != 16 || value.byte(4) != '-' || value.byte(7) != '-' || value.byte(10) != 'T' || value.byte(13) != ':' {
+        return false
+    }
+    match (digits(value, 0, 4), digits(value, 5, 7), digits(value, 8, 10), digits(value, 11, 13), digits(value, 14, 16)) {
+        (.Some(year), .Some(month), .Some(day), .Some(hour), .Some(minute)) => {
+            let leap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0
+            let days: u64 = match month {
+                1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+                4 | 6 | 9 | 11 => 30,
+                2 => if leap { 29 } else { 28 },
+                _ => 0,
+            }
+            year >= 2000 && day >= 1 && day <= days && hour < 24 && minute < 60
+        }
+        _ => false
+    }
+}
+
+priv fn relative_path(value: str) -> bool {
+    if value.is_empty() || !cn.client.within_utf16_units(value, 4096) || value.contains("\\") || value.contains(":") {
+        return false
+    }
+    for i in 0..value.len() {
+        let b = value.byte(i)
+        if b < 0x20 || b == 0x7f { return false }
+    }
+    for part in value.split("/") { if part.is_empty() || part == "." || part == ".." { return false } }
+    true
+}
+
+priv fn branch_head(value: str) -> bool {
+    let units = cn.client.utf16_units(value)
+    if units < 12 || units > 1024 || !value.starts_with("refs/heads/") || value.contains("..") || value.contains("@{") {
+        return false
+    }
+    if has_space_or_control(value) { return false }
+    for mark in ["~", "^", ":", "?", "*", "[", "\\", "\u{85}", "\u{a0}", "\u{2028}", "\u{2029}", "\u{3000}"] {
+        if value.contains(mark) { return false }
+    }
+    for part in value.split("/") {
+        if part.is_empty() || part.starts_with(".") || part.ends_with(".") || part.ends_with(".lock") { return false }
+    }
+    true
+}
+
+/// A GitHub account name: letters, digits and hyphens, not led by a hyphen.
+priv fn account(value: str) -> bool {
+    !value.is_empty() && value.len() <= 39 && std.text.is_ascii_alnum(value.byte(0)) && plain(value, "-")
+}
+
+priv fn github_repository(value: str) -> bool {
+    let trimmed = value.trim()
+    if trimmed.len() > 140 { return false }
+    let parts: Vec<str> = []
+    for part in trimmed.split("/") { parts.push(part.clone()) }
+    if parts.len() != 2 { return false }
+    let name = parts[1].clone()
+    account(parts[0]) && name != "." && name != ".." && !name.is_empty() && name.len() <= 100 && plain(name, "_.-")
+}
+
+/// The author without its `@` and `[bot]`.
+priv fn author_name(value: str) -> str {
+    let body: str = value.trim().clone()
+    if body.starts_with("@") { body = body[1..body.len()].clone() }
+    if body.ends_with("[bot]") { body = body[0..body.len() - 5].clone() }
+    body
+}
+
+priv fn github_author(value: str) -> bool { value.trim().len() <= 100 && account(author_name(value)) }
+
+priv fn forge_author(value: str) -> bool {
+    let base = author_name(value)
+    value.trim().len() <= 100 && !base.is_empty()
+        && (std.text.is_ascii_alnum(base.byte(0)) || base.byte(0) == '_') && plain(base, "_.-")
+}
+
+priv fn forge_host(value: str) -> bool {
+    if value.is_empty() || value.len() > 253 { return false }
+    let .Ok(u) = try std.url.parse("https://$value") else { return false }
+    u.origin() == "https://$value" && u.path == "/" && u.userinfo.is_empty() && u.query.is_none() && u.fragment.is_none()
+}
+
+priv fn forge_repository(value: str) -> bool {
+    if value.len() < 3 || value.len() > 1024 { return false }
+    let count = 0u64
+    for part in value.split("/") {
+        count += 1
+        if part.is_empty() || !plain(part, "_.-") { return false }
+        let dots = true
+        for i in 0..part.len() { if part.byte(i) != '.' { dots = false } }
+        if dots { return false }
+    }
+    count >= 2
+}
+
+priv fn optional(value: Option<str>, check: str -> bool) -> bool {
+    if value is .Some(v) { check(v) } else { true }
+}
+
+/// Why the server would refuse this criterion.
+pub fn LaunchCriterion.problem(c: LaunchCriterion) -> Option<str> {
+    let ok = match c {
+        .Now => true,
+        .Cron { expression, zone } => !expression.trim().is_empty()
+            && cn.client.within_utf16_units(expression.trim(), 512) && zone_valid(zone),
+        .At { at, zone } => local_date_time_valid(at) && zone_valid(zone),
+        .ScheduleSuccess(mission_id) | .MissionCompleted(mission_id) => document_id(mission_id),
+        .BranchCommits { directory, git_ref } => !directory.is_empty() && cn.client.within_utf16_units(directory, 4096)
+            && !directory.contains("\0") && branch_head(git_ref),
+        .ConversationMessage(conversation_id) => native_document_id(conversation_id),
+        .FilesChanged(paths) => {
+            let seen: Set<str> = Set.new()
+            let fine = !paths.is_empty() && paths.len() <= FILES_CHANGED_MAX
+            for p in paths { if !relative_path(p) || !seen.insert(p.clone()) { fine = false } }
+            fine
+        }
+        .GithubNotification(repository) => optional(repository, { r => github_repository(r) }),
+        .GithubSecurityAlert(repository) => github_repository(repository),
+        .GithubPullRequest { repository, author } | .GithubIssue { repository, author } =>
+            github_repository(repository) && optional(author, { a => github_author(a) }),
+        .RepositoryActivity { host, repository, author, .. } =>
+            forge_host(host) && forge_repository(repository) && optional(author, { a => forge_author(a) }),
+        .RemoteBranchCommits { host, repository, git_ref, .. } =>
+            forge_host(host) && forge_repository(repository) && branch_head(git_ref),
+    }
+    if ok { .None } else { .Some("invalid launch criterion") }
+}
+
+priv fn lowered(value: str) -> str { std.text.ascii_lower_str(value.trim()) }
+
+priv fn who(author: Option<str>) -> str {
+    let .Some(a) = author else { return "" }
+    let body: str = a.trim().clone()
+    while body.starts_with("@") { body = body[1..body.len()].clone() }
+    std.text.ascii_lower_str(body)
+}
+
+/// What makes two criteria the same one.
+priv fn same_key(c: LaunchCriterion) -> str {
+    match c {
+        .Cron { expression, zone } => {
+            let collapsed = expression.trim().replace("\t", " ").replace("\n", " ").replace("\r", " ")
+            let words: Vec<str> = []
+            for w in collapsed.split(" ") { if !w.is_empty() { words.push(w.clone()) } }
+            "cron:${std.text.join(words, " ")}\0$zone"
+        }
+        .FilesChanged(paths) => {
+            let sorted = paths.clone()
+            sorted.sort_by { a, b => a.cmp(b) }
+            "files-changed:${std.text.join(sorted, "\0")}"
+        }
+        .GithubNotification(repository) => "github-notification:${lowered(repository ?? "")}",
+        .GithubSecurityAlert(repository) => "github-security-alert:${lowered(repository)}",
+        .GithubPullRequest { repository, author } => "github-pull-request:${lowered(repository)}\0${who(author)}",
+        .GithubIssue { repository, author } => "github-issue:${lowered(repository)}\0${who(author)}",
+        .RepositoryActivity { provider, host, repository, event, author } =>
+            "repository-activity:${std.json.encode(provider)}\0$host\0$repository\0${std.json.encode(event)}\0${who(author)}",
+        _ => std.json.encode(c),
+    }
+}
+
+@derive(Copy, Eq, Show)
+pub enum Connector { Or, If, Else }
+
+@derive(Copy, Eq, Show)
+pub enum CriterionRole { Trigger, Condition }
+
+@derive(Eq, Show)
+pub struct CriteriaStructure {
+    pub connectors: Vec<Connector>
+    pub roles: Vec<CriterionRole>
+    pub has_fallback: bool
+}
+
+@derive(Copy, Eq, Show, std.Json) @std.Json(rename_all: "kebab-case")
+pub enum UnsupportedReason { OneTime, FallbackSchedule, Ending, Event }
+
+@derive(Eq, Show, std.Json) @std.Json(deny_unknown_fields)
+pub struct LaunchPolicy { pub when: Vec<LaunchCriterion> }
+
+/// How the criteria read together: an event after a schedule is its condition, a schedule after an event a fallback.
+pub fn LaunchPolicy.structure(p: LaunchPolicy) -> CriteriaStructure {
+    let connectors: Vec<Connector> = []
+    let roles: Vec<CriterionRole> = []
+    let (has_fallback, saw_schedule, saw_event, previous) = (false, false, false, false)
+    for i in 0..p.when.len() {
+        let schedule = p.when[i].is_schedule()
+        if i > 0 {
+            connectors.push(if previous == schedule { .Or } else if schedule { .Else } else { .If })
+        }
+        let role: CriterionRole = .Trigger
+        if schedule {
+            if saw_event { has_fallback = true }
+            saw_schedule = true
+        } else {
+            if saw_schedule { role = .Condition }
+            saw_event = true
+        }
+        roles.push(role)
+        previous = schedule
+    }
+    CriteriaStructure { connectors, roles, has_fallback }
+}
+
+/// An empty list or a sole `now` runs once when the Mission is played.
+pub fn LaunchPolicy.requires_calendar(p: LaunchPolicy) -> bool {
+    !(p.when.is_empty() || (p.when.len() == 1 && p.when[0] is .Now))
+}
+
+pub fn LaunchPolicy.problem(p: LaunchPolicy) -> Option<str> {
+    if p.when.len() > CRITERIA_MAX { return .Some("Mission launch criteria exceed maximum length") }
+    for item in p.when { if item.problem() is .Some(why) { return .Some(why) } }
+    let structure = p.structure()
+    let (schedules, events): (Set<str>, Set<str>) = (Set.new(), Set.new())
+    let (schedule_count, event_count, has_trigger_event) = (0u64, 0u64, false)
+    for i in 0..p.when.len() {
+        let key = same_key(p.when[i])
+        if p.when[i].is_schedule() {
+            schedule_count += 1
+            if !schedules.insert(key) { return .Some("duplicate schedule in Mission launch criteria") }
+        } else {
+            event_count += 1
+            if !events.insert(key) { return .Some("duplicate event in Mission launch criteria") }
+            if structure.roles[i] == .Trigger { has_trigger_event = true }
+        }
+    }
+    let principals = schedule_count + (if has_trigger_event { 1u64 } else { 0u64 })
+    if event_count > CALENDAR_LIMIT || principals > CALENDAR_LIMIT { return .Some("Mission launch criteria exceed calendar limit") }
+    .None
+}
+
+/// Why no native calendar can carry these criteria.
+pub fn LaunchPolicy.unsupported_reason(p: LaunchPolicy) -> Option<UnsupportedReason> {
+    if !p.requires_calendar() || p.when.any({ c => c is .Now }) { return .Some(.OneTime) }
+    if p.structure().has_fallback { return .Some(.FallbackSchedule) }
+    let dated = p.when.any({ c => c is .At { .. } })
+    if p.when.any({ c => !c.is_schedule() && (dated || !c.is_calendar_event()) }) { return .Some(.Event) }
+    .None
+}

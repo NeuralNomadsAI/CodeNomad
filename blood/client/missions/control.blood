@@ -1,0 +1,288 @@
+/// Starting, pausing, stopping and recovering a Mission, and editing a step that has not started. A change is only
+/// claimed when the answer proves it.
+namespace cn.client.missions
+
+@derive(Copy, Eq, Show, std.Json) @std.Json(rename_all: "lowercase")
+pub enum LifecycleAction { Start, Pause, Stop }
+
+pub fn LifecycleAction.key(a: LifecycleAction) -> str {
+    match a { .Start => "start", .Pause => "pause", .Stop => "stop" }
+}
+
+@derive(Eq, Show, std.Json) @std.Json(rename_all: "camelCase")
+pub struct LifecycleRequest {
+    pub action: LifecycleAction
+    pub request_id: str
+    pub expected_revision: u64
+    @std.Json(omit_empty) pub graceful: Option<bool> = .None
+}
+
+pub fn LifecycleRequest.valid(r: LifecycleRequest) -> bool {
+    let graceful = if r.graceful is .Some(g) { g && r.action == .Pause } else { true }
+    request_id_valid(r.request_id) && r.expected_revision >= 1 && r.expected_revision <= JS_MAX && graceful
+}
+
+/// A new intent; `graceful` only suits a pause.
+pub fn LifecycleRequest.new(action: LifecycleAction, expected_revision: u64, graceful: bool) -> LifecycleRequest
+    needs { std.sys.Random } fails { cn.client.Error } {
+    let r = LifecycleRequest {
+        action,
+        request_id: request_id()?,
+        expected_revision,
+        graceful: if graceful { .Some(true) } else { .None },
+    }
+    if !r.valid() { fail cn.client.invalid("invalid Mission lifecycle intent") }
+    r
+}
+
+@derive(Eq, Show, std.Json) @std.Json(rename_all: "camelCase", deny_unknown_fields)
+pub struct ControlReceipt {
+    pub id: str
+    @std.Json(rename: "requestID") pub request_id: str
+    pub action: LifecycleAction
+    pub expected_revision: u64
+    pub completed_revision: Option<u64>
+    pub graceful: Option<bool>
+    pub pending: u64
+    pub receipts: u64
+    pub unconfirmed_receipts: u64
+    pub partial_descendants: u64
+}
+
+pub fn ControlReceipt.valid(c: ControlReceipt, revision: u64) -> bool {
+    let completed = if c.completed_revision is .Some(r) { c.expected_revision < r && r <= revision } else { true }
+    let graceful = if c.graceful is .Some(g) { g && c.action == .Pause } else { true }
+    panel_id(c.id) && request_id_valid(c.request_id) && c.expected_revision >= 1 && c.expected_revision <= revision
+        && c.pending <= JS_MAX && c.receipts <= JS_MAX && c.unconfirmed_receipts <= c.receipts
+        && c.partial_descendants <= c.receipts && completed && graceful
+}
+
+pub fn ControlReceipt.matches(c: ControlReceipt, r: LifecycleRequest) -> bool {
+    c.request_id == r.request_id && c.expected_revision == r.expected_revision && c.action == r.action && c.graceful == r.graceful
+}
+
+@derive(Copy, Eq, Show)
+pub enum LifecycleOutcome { Acknowledged { revision: u64 }, Rejected, Unconfirmed }
+
+/// The exact Mission a change was decided on.
+@derive(Eq, Show)
+pub struct LifecycleTarget {
+    pub mission: str
+    pub project: str
+    pub canonical: str
+    pub coordinator: str
+    /// The directory of the coordinator's conversation and its OpenCode workspace.
+    pub coordinator_location: Option<(str, Option<str>)>
+}
+
+pub fn MapHeader.lifecycle_target(h: MapHeader) -> LifecycleTarget {
+    LifecycleTarget {
+        mission: h.root.id.clone(),
+        project: h.root.project_id.clone(),
+        canonical: h.root.project_canonical.clone(),
+        coordinator: h.root.coordinator_session_id.clone(),
+        coordinator_location: .Some((h.directory.clone(), .None)),
+    }
+}
+
+priv fn says(v: std.json.Value, path: str, want: str) -> bool { cn.client.is_at(v, path, want) }
+
+/// Whether a Mission record of an answer is the target, its coordinator still where it was.
+pub fn LifecycleTarget.matches(t: LifecycleTarget, v: std.json.Value) -> bool {
+    if !(says(v, "id", t.mission) && says(v, "projectID", t.project) && says(v, "projectCanonical", t.canonical)
+        && says(v, "coordinatorSessionId", t.coordinator)) { return false }
+    let .Some(place) = t.coordinator_location else { return true }
+    let .Some(actors) = v.get_view("actors") else { return false }
+    for i in 0..cn.client.len_at(v, "actors") {
+        let .Some(actor) = actors.at_view(i) else { continue }
+        if says(actor, "kind", "coordinator") && says(actor, "sessionId", t.coordinator)
+            && says(actor, "location.directory", place.0) {
+            let workspace: Option<str> =
+                if cn.client.str_at(actor, "location.workspaceID") is .Some(w) { .Some(w.to_owned()) } else { .None }
+            if workspace == place.1 { return true }
+        }
+    }
+    false
+}
+
+priv fn is_list(v: std.json.Value, path: str) -> bool { cn.client.at(v, path) is .Some(x) && x.is_array() }
+
+/// Every receipt the answer lists is one the native side acknowledged.
+priv fn known_receipts(control: std.json.Value) -> bool {
+    if control.get_view("unconfirmedReceipts").is_some() && cn.client.u64_at(control, "unconfirmedReceipts") != .Some(0) { return false }
+    let .Some(rows) = control.get_view("receipts") else { return true }
+    if !rows.is_array() { return false }
+    for i in 0..cn.client.len_at(control, "receipts") {
+        let .Some(row) = rows.at_view(i) else { return false }
+        if !says(row, "acknowledgementState", "known") { return false }
+        if !(cn.client.at(row, "nativeAcknowledgement") is .Some(a) && a.is_object()) { return false }
+    }
+    true
+}
+
+/// Whether the control record of an answer is this request's, finished.
+priv fn completed(mission: std.json.Value, target: LifecycleTarget, request: LifecycleRequest) -> Option<u64> {
+    if !target.matches(mission) { return .None }
+    let .Some(control) = mission.get_view("control") else { return .None }
+    let graceful: Option<bool> =
+        if control.get_view("graceful") is .Some(g) { .Some(g.as_bool() == .Some(true)) } else { .None }
+    if !(says(control, "missionID", target.mission) && says(control, "requestID", request.request_id)
+        && cn.client.u64_at(control, "expectedRevision") == .Some(request.expected_revision)
+        && says(control, "action", request.action.key()) && graceful == request.graceful
+        && is_list(control, "pending") && cn.client.len_at(control, "pending") == 0 && known_receipts(control)) {
+        return .None
+    }
+    let .Some(revision) = cn.client.u64_at(mission, "revision") else { return .None }
+    let .Some(done) = cn.client.u64_at(control, "completedRevision") else { return .None }
+    if done <= request.expected_revision || done > revision || revision > JS_MAX { return .None }
+    .Some(revision)
+}
+
+/// Only a revision conflict certifies that nothing happened.
+pub fn settle_control(status: u16, body: std.json.Value, target: LifecycleTarget, request: LifecycleRequest) -> LifecycleOutcome {
+    if status == 409 && says(body, "code", "revision-conflict") { return .Rejected }
+    if status < 200 || status >= 300 { return .Unconfirmed }
+    let .Some(mission) = body.get_view("mission") else { return .Unconfirmed }
+    match completed(mission, target, request) {
+        .Some(revision) => .Acknowledged(revision),
+        .None => .Unconfirmed,
+    }
+}
+
+pub fn control(b: cn.client.Backend, target: LifecycleTarget, request: LifecycleRequest) -> LifecycleOutcome
+    needs { cn.client.Api } fails { cn.client.Error } {
+    if !request.valid() { fail cn.client.invalid("invalid Mission lifecycle intent") }
+    if !cn.client.apis.valid_id(b.workspace) || !target_id(target.mission) {
+        fail cn.client.invalid("invalid Mission control target")
+    }
+    let r = cn.client.post(route(b, [target.mission.clone(), "control"]))
+        .json(std.json.encode(request)).timeout(MUTATION_TIMEOUT_MS).max(RESPONSE_BYTES)
+    let reply = cn.client.Api.send(b, r)?
+    settle_control(reply.status, reply.json()?, target, request)
+}
+
+@derive(Copy, Eq, Show)
+pub enum RecoveryOutcome {
+    Admitted { revision: u64 }
+    Busy
+    UnknownActivity
+    Conflict
+    AlreadyMember
+    Unconfirmed
+}
+
+pub fn settle_recovery(status: u16, body: std.json.Value, target: LifecycleTarget, expected_revision: u64) -> RecoveryOutcome {
+    if status >= 200 && status < 300 {
+        let .Some(mission) = body.get_view("mission") else { return .Unconfirmed }
+        if cn.client.bool_at(body, "admitted") == .Some(true) && target.matches(mission)
+            && cn.client.u64_at(mission, "revision") is .Some(revision)
+            && revision >= expected_revision && revision <= JS_MAX {
+            return .Admitted(revision)
+        }
+        return .Unconfirmed
+    }
+    let code: str = if cn.client.str_at(body, "code") is .Some(c) { c.to_owned() } else { "" }
+    match code {
+        "recovery-busy" => .Busy,
+        "recovery-unknown" => .UnknownActivity,
+        "already-member" => .AlreadyMember,
+        "recovery-conflict" | "revision-conflict" | "mission-not-running" | "control-pending" | "mission-not-found"
+            | "foreign-session" => .Conflict,
+        _ => .Unconfirmed,
+    }
+}
+
+/// The status and body of a change, `Null` for a body that is not JSON; `.None` when no answer came.
+priv fn exchange(b: cn.client.Backend, move r: cn.client.Request) -> Option<(u16, std.json.Value)> needs { cn.client.Api } {
+    let .Ok(reply) = try cn.client.Api.send(b, r) else { return .None }
+    .Some((reply.status, (try reply.json()).ok() ?? .Null))
+}
+
+/// Recovers the coordinator. The backend derives the native message id from the Mission and the expected revision,
+/// so an explicit retry keeps both.
+pub fn recover(b: cn.client.Backend, target: LifecycleTarget, expected_revision: u64) -> RecoveryOutcome needs { cn.client.Api } {
+    if !cn.client.apis.valid_id(b.workspace) || !target_id(target.mission)
+        || expected_revision < 1 || expected_revision > JS_MAX {
+        return .Conflict
+    }
+    let body = std.json.object()
+    body.push("expectedRevision", std.json.Value.from_u64(expected_revision))
+    body.push("target", .Str { value: "coordinator" })
+    let r = cn.client.post(route(b, [target.mission.clone(), "recover"]))
+        .json(body.finish().encode()).timeout(MUTATION_TIMEOUT_MS).max(RESPONSE_BYTES)
+    let .Some(answer) = exchange(b, r) else { return .Unconfirmed }
+    settle_recovery(answer.0, answer.1, target, expected_revision)
+}
+
+/// What the user changes on a step that has not started. What is absent stays.
+@derive(Eq, Show, std.Json) @std.Json(rename_all: "camelCase")
+pub struct StepEdit {
+    @std.Json(omit_empty) pub expected_revision: Option<u64> = .None
+    @std.Json(omit_empty) pub title: Option<str> = .None
+    @std.Json(omit_empty) pub brief: Option<str> = .None
+    @std.Json(omit_empty) pub role: Option<str> = .None
+}
+
+pub fn StepEdit.problem(e: StepEdit) -> Option<str> {
+    if e.title.is_none() && e.brief.is_none() && e.role.is_none() { return .Some("empty Mission step edit") }
+    if e.expected_revision is .Some(r) && (r < 1 || r > JS_MAX) { return .Some("invalid Mission step revision") }
+    if e.title is .Some(t) && t.trim().is_empty() { return .Some("invalid Mission step title") }
+    if e.role is .Some(r) && r.trim().is_empty() { return .Some("invalid Mission step role") }
+    .None
+}
+
+@derive(Eq, Show)
+pub enum StepOutcome {
+    Saved { revision: u64 }
+    RevisionConflict
+    NotEditable { message: Option<str> }
+    StepNotFound
+    MissionNotFound
+    Invalid { message: Option<str> }
+    Forbidden
+    AuthExpired
+    Uncertain
+}
+
+priv fn refusal(body: std.json.Value) -> Option<str> { cn.client.apis.words_of(body, "error") }
+
+pub fn settle_step(status: u16, body: std.json.Value) -> StepOutcome {
+    if status == 401 { return .AuthExpired }
+    if status >= 200 && status < 300 {
+        let path: str = if body.get_view("revision").is_some() { "revision" } else { "mission.revision" }
+        return match cn.client.u64_at(body, path) {
+            .Some(r) if r >= 1 && r <= JS_MAX => .Saved(r),
+            _ => .Uncertain,
+        }
+    }
+    let code: str = if cn.client.str_at(body, "code") is .Some(c) { c.to_owned() } else { "" }
+    match status {
+        403 => .Forbidden,
+        400 => .Invalid(refusal(body)),
+        404 => match code {
+            "step-not-found" => .StepNotFound,
+            "mission-not-found" => .MissionNotFound,
+            _ => .Uncertain,
+        },
+        409 => match code {
+            "revision-conflict" => .RevisionConflict,
+            "step-not-editable" => .NotEditable(refusal(body)),
+            _ => .Uncertain,
+        },
+        _ => .Uncertain,
+    }
+}
+
+priv fn step_target(id: str) -> bool { panel_id(id) && id != "." && id != ".." && !cn.client.apis.has_control(id) }
+
+pub fn update_step(b: cn.client.Backend, mission: str, step: str, edit: StepEdit) -> StepOutcome
+    needs { cn.client.Api } fails { cn.client.Error } {
+    if edit.problem() is .Some(why) { fail cn.client.invalid(why) }
+    if !cn.client.apis.valid_id(b.workspace) || !step_target(mission) || !step_target(step) {
+        fail cn.client.invalid("invalid Mission step update target")
+    }
+    let r = cn.client.patch(route(b, ["v3", mission.clone(), "steps", step.clone()]))
+        .json(std.json.encode(edit)).timeout(MUTATION_TIMEOUT_MS).max(TRANSFERS)
+    let .Some(answer) = exchange(b, r) else { return .Uncertain }
+    settle_step(answer.0, answer.1)
+}

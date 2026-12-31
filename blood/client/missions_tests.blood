@@ -1,0 +1,483 @@
+namespace cn.client.missions
+
+const BASE: str = "http://127.0.0.1:4000"
+
+priv fn answering(status: u16, body: str) -> http.StubReply { .Ok { status, body: std.bytes.of_str(body) } }
+
+/// A list row in this status.
+priv fn row(id: str, status: str, scheduled: bool, open: bool, outcome: str) -> str {
+    let last = if outcome.is_empty() { "null".clone() } else { "\"$outcome\"" }
+    "{\"id\":\"$id\",\"parentID\":null,\"title\":\"T\",\"excerpt\":\"Objective\",\"status\":\"$status\",\"scheduled\":$scheduled,\"open\":$open,\"lastOutcome\":$last,\"passes\":5,\"steps\":2,\"sessionID\":\"ses_one\",\"revision\":3,\"updatedAt\":4}"
+}
+
+priv fn listed(rows: Vec<str>) -> str { "{\"projectID\":\"project\",\"missions\":[${std.text.join(rows, ",")}]}" }
+
+test "a row derives its status, run state and finish" {
+    for (status, scheduled, open, outcome, shown, run) in [
+        ("draft", false, false, "", Status.Active, RunState.Prepared),
+        ("running", true, true, "failed", .Active, .Running),
+        ("idle", false, false, "failed", .Failed, .Running),
+        ("idle", true, false, "stopped", .Stopped, .Running),
+        ("idle", true, false, "interrupted", .Completed, .Running),
+        ("idle", true, false, "", .Active, .Prepared),
+        ("paused", true, false, "completed", .Completed, .Running),
+        ("paused", true, false, "", .Active, .Prepared),
+        ("paused", true, true, "completed", .Active, .Paused),
+        ("paused", false, false, "completed", .Active, .Paused),
+        ("stopped", false, false, "", .Stopped, .Stopped),
+        ("completed", false, false, "", .Completed, .Running),
+        ("failed", false, false, "", .Failed, .Running),
+        ("unknown", false, false, "", .Active, .Running),
+    ] {
+        let .Some(page) = decode_summaries(listed([row("msn_one", status, scheduled, open, outcome)])) else {
+            assert false
+            return
+        }
+        let found = page.rows[0]
+        assert found.status == shown && found.run_state == .Some(run)
+        assert found.finish_sequence == (if shown == .Completed { .Some(5u64) } else { .None })
+    }
+    let twice = row("msn_one", "draft", false, false, "")
+    assert decode_summaries(listed([twice.clone(), twice])).is_none()
+}
+
+test "one read answers the list and tells why it could not" {
+    let fake = http.ClientStubConfig.empty()
+    provide { http.Client.Stub(move fake), std.sys.Clock.Fixed, std.sys.Random.Live, cn.client.Api.Live } {
+        let b = cn.client.Api.open(BASE)?.in_workspace("ws")
+        http.ClientStubCtrl.set_default_reply(.Some(answering(200, listed([row("msn_one", "running", false, false, "")]))))
+        let page = summaries(b)?
+        assert page.project_id == "project" && page.rows[0].title == .Some("T")
+        assert http.ClientStubCtrl.requests()[0].url == "$BASE/api/workspaces/ws/missions/v3/summaries"
+        for (status, body, expected) in [
+            (409u16, "{}", ListError.Changed),
+            (401, "{}", .Request(.Status { status: 401, body: "" })),
+            // An older server, directly and behind its server-device route catalog.
+            (404, r#"{"code":"mission-not-found"}"#, .Outdated),
+            (404, r#"{"error":"Not found"}"#, .Outdated),
+            (404, r#"{"error":"Workspace unavailable"}"#, .Unavailable),
+            (503, r#"{"error":"close it","code":"older-codenomad-running"}"#, .Held { older: true, reason: "close it" }),
+            (503, r#"{"error":"OpenCode is loading"}"#, .Held { older: false, reason: "OpenCode is loading" }),
+        ] {
+            http.ClientStubCtrl.set_default_reply(.Some(answering(status, body)))
+            let got = try { summaries(b)? }
+            assert got is .Err(_)
+            if got is .Err(e) { assert e == expected }
+        }
+    }
+}
+
+priv fn step_json(key: str, status: str, extra: str) -> str {
+    "{\"id\":\"id-$key\",\"key\":\"$key\",\"status\":\"$status\",\"createdAt\":1,\"updatedAt\":2,\"sessionID\":\"ses_$key\",\"kind\":\"task\"$extra}"
+}
+
+priv fn map_json(status: str, extra: str, plan: Vec<str>) -> str {
+    let mission = "{\"id\":\"msn_one\",\"parentID\":null,\"title\":\" Title \",\"excerpt\":\"Objective\",\"status\":\"$status\",\"scheduled\":false,\"open\":true,\"lastOutcome\":null,\"sessionID\":\"ses_coord\",\"revision\":7,\"updatedAt\":9,\"template\":\"delivery\",\"projectCanonical\":\"/repo\",\"texts\":{\"objective\":9},\"autonomy\":{\"phase\":\"working\",\"turns\":2,\"tokens\":30}$extra,\"plan\":[${std.text.join(plan, ",")}]}"
+    "{\"projectID\":\"project\",\"directory\":\"/repo\",\"mission\":$mission}"
+}
+
+priv fn result_json(id: str, late: bool) -> str {
+    "{\"id\":\"$id\",\"sessionID\":\"ses_worker\",\"outcome\":\"completed\",\"late\":$late,\"createdAt\":3,\"excerpt\":\"$id\"}"
+}
+
+test "a map derives the header and steps" {
+    let results = ",\"results\":[${result_json("r1", false)},${result_json("r2", false)},${result_json("r3", false)},${result_json("r4", true)}]"
+    let plan: Vec<str> = [
+        step_json("api", "completed", results),
+        r#"{"key":"Not A Key","status":"pending","blockedBy":["api"],"title":"","plan":4,"verdict":" passed ","attemptState":"succeeded","assignmentState":"someday","profile":{"agent":"builder","model":{"providerID":"anthropic","id":"claude-x"}}}"#.clone(),
+        step_json("run", "running", r#","childMissionID":"msn_child""#),
+        step_json("ask", "blocked", ""),
+        step_json("gone", "cancelled", ""),
+    ]
+    let .Some(read) = decode_map(map_json("running", "", plan), "project", "msn_one") else {
+        assert false
+        return
+    }
+    let root = read.header.root
+    assert root.status == .Active && root.run_state == .Running && root.template == .Delivery
+    assert root.title == .Some("Title") && root.bodies.lookup("objective") == .Some(9) && root.updated_at == 9
+    assert root.autonomy == .Some(Autonomy { phase: "working", turns: 2, tokens: 30 })
+    assert root.edit is .Some(_)
+    if root.edit is .Some(edit) { assert edit.in_progress && !edit.has_enabled_rule && edit.title == .Some(" Title ") }
+    assert read.header.lifecycle_target().coordinator_location == .Some(("/repo", .None))
+    assert [t.status for t in read.tasks] == [TaskStatus.Completed, .Blocked, .Dispatching, .NeedsInput, .Withdrawn]
+    let unnamed = read.tasks[1]
+    assert unnamed.id == "node-1" && unnamed.role == "worker" && unnamed.title == "Not A Key" && unnamed.verdict == .Some("passed")
+    assert unnamed.attempt_state == .Some(.Succeeded) && unnamed.assignment_state == .None
+    if unnamed.profile is .Some(p) { assert p.agent == .Some("builder") && p.model is .Some(_) } else { assert false }
+    assert read.tasks[0].dependents == 1 && read.tasks[2].is_sub_mission() && read.tasks[2].outstanding_execution
+    // The current result stays with the two latest others.
+    assert read.tasks[0].report_count == 4
+    if read.tasks[0].report is .Some(current) { assert current.id == "r3" } else { assert false }
+    assert [r.id.clone() for r in read.reports] == ["r4", "r3", "r2"]
+}
+
+test "a pause lists the working conversations or withholds the form" {
+    let plan: Vec<str> = [step_json("a", "running", ""), step_json("coord", "running", ""), step_json("done", "completed", "")]
+    let .Some(paused) = decode_map(map_json("paused", ",\"gracefulPause\":true", plan), "project", "msn_one") else {
+        assert false
+        return
+    }
+    let root = paused.header.root
+    assert root.graceful_pause && root.running_task_session_ids == .Some(["ses_a"]) && root.edit is .Some(_)
+    let .Some(stopping) = decode_map(map_json("paused", ",\"gracefulPause\":true,\"stopPending\":true", []), "project", "msn_one") else {
+        assert false
+        return
+    }
+    let root = stopping.header.root
+    assert root.stop_pending && !root.graceful_pause && root.running_task_session_ids.is_none() && root.edit is .None
+}
+
+priv fn receipt(request: str, completed: u64) -> str {
+    ",\"control\":{\"id\":\"req\",\"requestID\":$request,\"action\":\"pause\",\"expectedRevision\":6,\"completedRevision\":$completed,\"pending\":0,\"receipts\":0,\"unconfirmedReceipts\":0,\"partialDescendants\":0}"
+}
+
+test "only a receipt naming its request settles it, and a foreign map is refused" {
+    let .Some(read) = decode_map(map_json("running", receipt("\"req\"", 7), []), "project", "msn_one") else {
+        assert false
+        return
+    }
+    if read.header.control is .Some(c) { assert c.completed_revision == .Some(7) } else { assert false }
+    let .Some(unnamed) = decode_map(map_json("running", receipt("null", 7), []), "project", "msn_one") else {
+        assert false
+        return
+    }
+    assert unnamed.header.control is .None
+    assert decode_map(map_json("running", receipt("\"req\"", 8), []), "project", "msn_one") is .None
+    assert decode_map(map_json("running", "", []), "other", "msn_one") is .None
+    assert decode_map(map_json("running", "", []), "project", "msn_two") is .None
+    let twice: Vec<str> = [step_json("a", "ready", ""), step_json("a", "ready", "")]
+    assert decode_map(map_json("running", "", twice), "project", "msn_one") is .None
+}
+
+test "a page never cuts a pair and reopens a cut fence" {
+    let text = "ab\u{1f600}cd"
+    for (page, source) in [(0u64, "ab"), (1, "\u{1f600}cd"), (2, "")] {
+        if markdown_page(text, page, 3) is .Some(found) { assert found.source_text == source } else { assert false }
+    }
+    let fenced = "```rust\nlet a = 1;\nlet b = 2;\n```\n"
+    for (text, page, size, source, shown) in [
+        (fenced.clone(), 0u64, 19u64, "```rust\nlet a = 1;\n", "```rust\nlet a = 1;\n```\n"),
+        (fenced, 1, 19, "let b = 2;\n```\n", "```rust\nlet b = 2;\n```\n"),
+        ("```rust\nbody\n```\n", 0, 4, "```r", ""),
+    ] {
+        let .Some(found) = markdown_page(text, page, size) else {
+            assert false
+            return
+        }
+        assert found.source_text == source
+        assert found.markdown_text == (if shown.is_empty() { .None } else { .Some(shown.clone()) })
+    }
+    assert page_count(0, 10) == 1 && page_count(21, 10) == 3
+}
+
+test "saved state names stay stable" {
+    // Node's sha256 of the UTF-16LE text, base64url, over 2 KiB and with surrogate pairs.
+    let long = std.text.join(["\u{1f980}" for _ in 0..700], "")
+    long.push("-end")
+    assert content_digest(long) == "GA9Y_oAEMaUcQxTm5cnPtvz0XB6HA-ZxAhT2qaBNhTQ"
+}
+
+test "a text is read whole, and structured fields keep the server's JSON" {
+    let fake = http.ClientStubConfig.empty()
+    provide { http.Client.Stub(move fake), std.sys.Clock.Fixed, std.sys.Random.Live, cn.client.Api.Live } {
+        let b = cn.client.Api.open(BASE)?.in_workspace("ws_1")
+        http.ClientStubCtrl.set_default_reply(.Some(answering(200, r#"{"revision":4,"content":"Line\nbreak"}"#)))
+        assert text(b, "msn_1", .Mission("objective"))? == .Text { revision: 4, text: "Line\nbreak" }
+        http.ClientStubCtrl.set_default_reply(.Some(answering(200, r#"{"revision":4,"content":{"b":1,"a":2}}"#)))
+        assert text(b, "msn_1", .Report { report: "att 1", field: "artifact" })? == .Text { revision: 4, text: r#"{"b":1,"a":2}"# }
+        http.ClientStubCtrl.set_default_reply(.Some(answering(404, "{}")))
+        assert text(b, "msn_1", .Task { step: "Not A Key", field: "brief" })? == .Missing
+        http.ClientStubCtrl.set_default_reply(.Some(answering(401, "{}")))
+        assert text(b, "msn_1", .Mission("notes"))? == .AuthExpired
+        let sent = http.ClientStubCtrl.requests()
+        let path = "$BASE/api/workspaces/ws_1/missions/v3/msn_1/text?field="
+        assert sent[0].url == "${path}objective" && sent[1].url == "${path}artifact&result=att+1"
+        assert sent[2].url == "${path}brief&step=Not+A+Key"
+    }
+}
+
+test "a lifecycle change is claimed only on an exact acknowledgement" {
+    let target = LifecycleTarget {
+        mission: "msn-one", project: "project", canonical: "/fixture", coordinator: "coordinator", coordinator_location: .None,
+    }
+    let request = LifecycleRequest { action: .Pause, request_id: "req", expected_revision: 7, graceful: .Some(true) }
+    assert std.json.encode(request) == r#"{"action":"pause","requestId":"req","expectedRevision":7,"graceful":true}"#
+    let answer = r#"{"mission":{"id":"msn-one","projectID":"project","projectCanonical":"/fixture","coordinatorSessionId":"coordinator","revision":8,"control":{"missionID":"msn-one","requestID":"req","action":"pause","expectedRevision":7,"graceful":true,"pending":[],"completedRevision":8}}}"#
+    assert settle_control(200, value(answer), target, request) == .Acknowledged(8)
+    for (from, to) in [
+        (r#""requestID":"req""#, r#""requestID":"foreign""#),
+        (r#""graceful":true"#, r#""graceful":false"#),
+        (r#""pending":[]"#, r#""pending":["ses-one"]"#),
+        (r#""completedRevision":8"#, r#""completedRevision":7"#),
+        (r#""coordinatorSessionId":"coordinator""#, r#""coordinatorSessionId":"unowned""#),
+        (r#""pending":[]"#, r#""pending":[],"receipts":[{"acknowledgementState":"unknown"}]"#),
+    ] {
+        assert settle_control(200, value(answer.replace(from, to)), target, request) == .Unconfirmed
+    }
+    assert settle_control(409, value(r#"{"code":"revision-conflict"}"#), target, request) == .Rejected
+    assert settle_control(409, value(r#"{"code":"control-pending"}"#), target, request) == .Unconfirmed
+}
+
+test "a new request names a version 4 UUID" {
+    provide { std.sys.Random.Live } {
+        let r = LifecycleRequest.new(.Stop, 7, false)?
+        assert r.request_id.len() == 36 && r.request_id.byte(14) == '4' && r.request_id.byte(8) == '-'
+        assert r.request_id.byte(19) == '8' || r.request_id.byte(19) == '9' || r.request_id.byte(19) == 'a' || r.request_id.byte(19) == 'b'
+        assert try { LifecycleRequest.new(.Stop, 7, true)? } is .Err(_)
+    }
+}
+
+test "a step edit sends what changed and reads why it was refused" {
+    for (edit, fine) in [
+        (StepEdit { title: .Some("New title") }, true),
+        (StepEdit { brief: .Some("") }, true),
+        (StepEdit { role: .Some("validator"), expected_revision: .Some(3) }, true),
+        (StepEdit {}, false),
+        (StepEdit { title: .Some("   ") }, false),
+        (StepEdit { role: .Some(" \t ") }, false),
+        (StepEdit { brief: .Some("ok"), expected_revision: .Some(0) }, false),
+    ] {
+        assert edit.problem().is_none() == fine
+    }
+    for (status, body, expected) in [
+        (200u16, r#"{"revision":12}"#, StepOutcome.Saved { revision: 12 }),
+        (200, r#"{"mission":{"revision":9}}"#, .Saved { revision: 9 }),
+        (200, r#"{"revision":0}"#, .Uncertain),
+        (409, r#"{"code":"revision-conflict"}"#, .RevisionConflict),
+        (409, r#"{"code":"step-not-editable","error":" Step already started "}"#, .NotEditable(.Some("Step already started"))),
+        (409, r#"{"code":"control-pending"}"#, .Uncertain),
+        (404, r#"{"code":"step-not-found"}"#, .StepNotFound),
+        (404, r#"{"code":"mission-not-found"}"#, .MissionNotFound),
+        (404, "{}", .Uncertain),
+        (400, r#"{"error":"Bad role"}"#, .Invalid(.Some("Bad role"))),
+        (403, "{}", .Forbidden),
+        (401, "{}", .AuthExpired),
+        (502, "{}", .Uncertain),
+    ] {
+        let .Ok(value) = try std.json.Value.parse(body) else {
+            assert false
+            return
+        }
+        assert settle_step(status, value) == expected
+    }
+    let fake = http.ClientStubConfig.empty().with_default_reply(.Ok { status: 200, body: b"{\"revision\":8}" })
+    provide { http.Client.Stub(move fake), std.sys.Clock.Fixed, std.sys.Random.Live, cn.client.Api.Live } {
+        let b = cn.client.Api.open(BASE)?.in_workspace("ws_1")
+        let edit = StepEdit { expected_revision: .Some(7), brief: .Some("Updated brief") }
+        for step in ["bad\nkey", ".", ".."] { assert try { update_step(b, "msn_1", step, edit)? } is .Err(_) }
+        assert http.ClientStubCtrl.request_count() == 0
+        assert update_step(b, "msn_1", "a/b?c#d", edit)? == .Saved { revision: 8 }
+        assert http.ClientStubCtrl.requests()[0].url == "$BASE/api/workspaces/ws_1/missions/v3/msn_1/steps/a%2Fb%3Fc%23d"
+    }
+}
+
+priv fn cron(expression: str) -> LaunchCriterion { .Cron { expression: expression.clone(), zone: "UTC" } }
+
+priv fn files() -> LaunchCriterion { .FilesChanged { paths: ["src/main.rs"] } }
+
+test "criteria are checked as the server checks them" {
+    for (criterion, fine) in [
+        (LaunchCriterion.Now, true),
+        (.At { at: "2028-02-29T00:00", zone: "Europe/Paris" }, true),
+        (.At { at: "2027-02-29T00:00", zone: "UTC" }, false),
+        (.At { at: "2026-12-24 09:30", zone: "UTC" }, false),
+        (.At { at: "2026-12-24T24:00", zone: "UTC" }, false),
+        (.BranchCommits { directory: "D:/CodeNomad", git_ref: "refs/heads/dev" }, true),
+        (.BranchCommits { directory: "D:/CodeNomad", git_ref: "refs/heads/a..b" }, false),
+        (.FilesChanged { paths: ["a", "a"] }, false),
+        (.FilesChanged { paths: ["../a"] }, false),
+        (.GithubPullRequest { repository: "owner/repo", author: .Some("@dependabot[bot]") }, true),
+        (.GithubIssue { repository: "owner", author: .None }, false),
+        (.RepositoryActivity { provider: .Gitlab, host: "gitlab.example.com:8443", repository: "group/sub/repo",
+            event: .PullRequestMerged, author: .Some("alice") }, true),
+        (.RemoteBranchCommits { provider: .Github, host: "github.com/x", repository: "owner/repo", git_ref: "refs/heads/dev" }, false),
+    ] {
+        assert criterion.problem().is_none() == fine
+        if fine {
+            let .Ok(back) = try std.json.decode<LaunchCriterion>(std.json.encode(criterion)) else {
+                assert false
+                return
+            }
+            assert back == criterion
+        }
+    }
+    for text in [
+        r#"{"when":[{"kind":"daily","time":"09:00","zone":"UTC"}]}"#,
+        r#"{"when":[{"kind":"cron","expression":"0 9 * * *","zone":"UTC","extra":true}]}"#,
+        r#"{"when":[],"extra":1}"#,
+    ] {
+        let got = try std.json.decode<LaunchPolicy>(text)
+        assert got is .Err(_)
+    }
+}
+
+test "criteria read as triggers, conditions and fallbacks" {
+    let policy = LaunchPolicy { when: [cron("0 9 * * *"), cron("0 18 * * *"), files(), .GithubNotification { repository: .None }, cron("0 20 * * *")] }
+    assert policy.problem().is_none() && policy.requires_calendar()
+    let shape = policy.structure()
+    assert shape.connectors == [Connector.Or, .If, .Or, .Else] && shape.has_fallback
+    assert shape.roles == [CriterionRole.Trigger, .Trigger, .Condition, .Condition, .Trigger]
+    assert policy.unsupported_reason() == .Some(.FallbackSchedule)
+    assert LaunchPolicy { when: [cron("0  9 * * *"), cron("0 9 * * *")] }.problem().is_some()
+    assert LaunchPolicy { when: [.Now] }.unsupported_reason() == .Some(.OneTime)
+    let dated: LaunchCriterion = .At { at: "2030-10-10T09:00", zone: "UTC" }
+    assert LaunchPolicy { when: [dated.clone()] }.unsupported_reason() == .None
+    assert LaunchPolicy { when: [dated, files()] }.unsupported_reason() == .Some(.Event)
+    assert LaunchPolicy { when: [cron("0 9 * * *"), files()] }.unsupported_reason() == .None
+}
+
+priv fn view_json(id: str) -> str {
+    "{\"id\":\"$id\",\"title\":\"Nightly\",\"paused\":true,\"missionID\":\"msn_1\",\"launch\":{\"when\":[{\"kind\":\"cron\",\"expression\":\"0 9 * * *\",\"zone\":\"UTC\"}]},\"mission\":{\"title\":\"T\",\"addedLater\":1},\"rules\":[{\"automationID\":\"aut_$id\",\"trigger\":{\"type\":\"cron\",\"cron\":\"0 9 * * *\"},\"tz\":\"UTC\",\"runCount\":0}]}"
+}
+
+test "a calendar answer is read or refused" {
+    provide { std.sys.Random.Live } {
+        let ok = settle_calendar(200, "{\"calendars\":[${view_json("cal_a")}]}")?
+        assert ok is .Ok(_)
+        if ok is .Ok(views) {
+            assert views.len() == 1 && views[0].launch_policy().is_some() && views[0].mission_id == .Some("msn_1")
+        }
+        assert try { settle_calendar(200, "{\"calendars\":[${view_json("cal_a")},${view_json("cal_a")}]}")? } is .Err(_)
+        assert settle_calendar(422, r#"{"code":"calendar-unsupported","reason":"one-time"}"#)? is .Unsupported(.OneTime)
+        assert settle_calendar(404, r#"{"code":"calendar-missing"}"#)? is .Missing
+        assert settle_calendar(404, r#"{"message":"Not Found"}"#)? is .RouteUnavailable
+        assert settle_calendar(400, r#"{"code":"calendar-input-invalid"}"#)? is .InvalidInput
+        assert settle_calendar(503, "{}")? is .Unavailable
+        assert settle_calendar(401, "")? is .AuthExpired
+        assert try { settle_calendar(500, "{}")? } is .Err(_)
+    }
+}
+
+priv fn window_json(id: str, offset: u64) -> str {
+    let order = std.text.join(["a" for _ in 0..43], "")
+    "{\"calendars\":[${view_json(id)}],\"window\":{\"order\":\"$order\",\"offset\":$offset,\"end\":${offset + 1},\"total\":2}}"
+}
+
+test "a long calendar list is read page by page" {
+    let order = std.text.join(["a" for _ in 0..43], "")
+    let root = "/api/workspaces/ws_1/missions/calendars"
+    let fake = http.ClientStubConfig.empty()
+        .with_route(http.StubRoute.text(.Get, .Target("$root?offset=1&order=$order"), 200, window_json("cal_b", 1)))
+        .with_route(http.StubRoute.text(.Get, .Exact(root.clone()), 200, window_json("cal_a", 0)))
+    provide { http.Client.Stub(move fake), std.sys.Clock.Fixed, std.sys.Random.Live, cn.client.Api.Live } {
+        let b = cn.client.Api.open(BASE)?.in_workspace("ws_1")
+        let found = calendars(b, .None)?
+        assert found is .Ok(_)
+        if found is .Ok(views) { assert [v.id.clone() for v in views] == ["cal_a", "cal_b"] }
+    }
+}
+
+priv fn configuration() -> CalendarConfiguration {
+    CalendarConfiguration {
+        title: .Some("Nightly"), objective: .Some("Do it"), template: .Some(.Custom),
+        launch: .Some(LaunchPolicy { when: [cron("0 9 * * *")] }),
+    }
+}
+
+test "a calendar creation names every field, a save only what changed" {
+    assert configuration().problem(true).is_none()
+    for reserved in ["ses_cn_schedule_calendar_abc", "ses_cn_goal_proj"] {
+        let c = configuration()
+        c.coordinator_session_id = .Some(reserved.clone())
+        assert c.problem(true).is_some()
+    }
+    let compare = configuration()
+    compare.template = .Some(.Compare)
+    assert compare.problem(true).is_some()
+    assert CalendarSave { configuration: CalendarConfiguration {} }.problem().is_none()
+    assert CalendarSave { configuration: CalendarConfiguration {}, paused: .Some(false) }.problem().is_some()
+    let wire = std.json.encode(CalendarSave { configuration: CalendarConfiguration { title: .Some("T") } })
+    assert wire == r#"{"configuration":{"title":"T"}}"#
+}
+
+priv fn chosen(provider: str, id: str) -> Execution {
+    Execution { model: .Some(Model { provider: provider.clone(), id: id.clone() }) }
+}
+
+test "a creation is checked, and a comparison needs two distinct models" {
+    let r = CreateRequest { request_id: "req-1", objective: "Ship feature", template: .Custom }
+    assert r.problem().is_none() && !std.json.encode(r).contains("parentID")
+    r.parent_id = .Some("")
+    assert r.problem().is_some()
+    r.parent_id = .None
+    r.title = .Some("Line 1\nLine 2")
+    assert r.problem().is_some()
+    r.title = .None
+    r.template = .Compare
+    assert r.problem() == .Some("compare-models-required")
+    let roles: Map<str, Execution> = Map.new()
+    roles.insert("model-a", chosen("anthropic", "claude-opus"))
+    roles.insert("model-b", chosen("anthropic", "claude-opus"))
+    r.profiles = .Some(Profiles { roles })
+    assert r.problem() == .Some("compare-models-identical")
+    let roles: Map<str, Execution> = Map.new()
+    roles.insert("model-a", chosen("anthropic", "claude-opus"))
+    roles.insert("model-b", chosen("openai", "gpt-5"))
+    r.profiles = .Some(Profiles { roles })
+    assert r.problem().is_none()
+}
+
+test "an update detaches with null and omits what is unchanged" {
+    let r = UpdateRequest { request_id: "req", expected_revision: 2, objective: "Obj" }
+    assert std.json.encode(r) == r#"{"requestId":"req","expectedRevision":2,"objective":"Obj"}"#
+    r.parent_id = .Some(.None)
+    r.launch = .Some(.None)
+    assert std.json.encode(r) == r#"{"requestId":"req","expectedRevision":2,"parentID":null,"launch":null,"objective":"Obj"}"#
+    r.objective = std.text.join(["a" for _ in 0..19999], "")
+    r.objective.push("\u{1f600}")
+    assert r.problem().is_some()
+}
+
+priv fn value(text: str) -> std.json.Value { (try std.json.Value.parse(text)).ok() ?? .Null }
+
+test "a change to a Mission is settled by what the answer proves" {
+    let made = settle_create(200, value(r#"{"acknowledgement":"fresh","mission":{"id":"msn_123","revision":1,"projectID":"prj_1","projectCanonical":"/repo","coordinatorSessionId":"ses_coord","actors":[{"kind":"coordinator","sessionId":"ses_coord","location":{"directory":"/repo"}}]}}"#))
+    assert made is .Created(_)
+    if made is .Created(m) {
+        assert m.id == "msn_123" && m.fresh
+        if m.lifecycle_target is .Some(t) { assert t.coordinator_location == .Some(("/repo", .None)) } else { assert false }
+    }
+    assert settle_create(400, value(r#"{"code":"compare-models-identical"}"#)) == .Rejected(.Some("compare-models-identical"))
+    assert settle_create(503, value(r#"{"code":"creation-capacity"}"#)) == .Rejected(.Some("creation-capacity"))
+    for body in [r#"{"code":"creation-uncertain"}"#, r#"{"code":"creation-conflict"}"#, "{}"] {
+        assert settle_create(409, value(body)) == .Uncertain
+    }
+    assert settle_receipt("req-1", 200, value(r#"{"requestId":"req-1","state":"unknown"}"#)) == .Unknown
+    assert settle_receipt("req-1", 200, value(r#"{"requestId":"req-1","state":"rejected"}"#)) == .Rejected
+    assert settle_receipt("req-1", 200, value(r#"{"requestId":"other","state":"rejected"}"#)) == .Unknown
+    assert settle_receipt("req-1", 401, .Null) == .AuthExpired
+    assert settle_update(200, value(r#"{"mission":{"revision":4}}"#)) == .Saved(4)
+    assert settle_update(409, value(r#"{"code":"request-conflict"}"#)) == .RequestConflict
+    assert settle_update(409, value(r#"{"code":"profiles-stale"}"#)) == .ProfilesStale
+    assert settle_update(409, value(r#"{"code":"session-selection-stale"}"#)) == .SessionSelectionStale
+    for (status, body, expected) in [
+        (200u16, r#"{"deleted":true}"#, DeleteOutcome.Deleted),
+        (200, r#"{"deleted":true,"cleanup":{"pending":2}}"#, .PendingCleanup),
+        (409, r#"{"code":"control-pending"}"#, .ControlPending),
+        (503, r#"{"code":"control-pending"}"#, .ControlPending),
+        (409, "{}", .Unconfirmed),
+        (404, "{}", .Unconfirmed),
+    ] {
+        assert settle_delete(status, value(body)) == expected
+    }
+    assert parse_session_selection(value(r#"{"agent":"  plan ","model":{"providerID":"anthropic","id":"claude","variant":"default"}}"#))
+        == Execution { agent: .Some("plan"), model: .Some(Model { provider: "anthropic", id: "claude" }) }
+    assert parse_session_selection(value(r#"{"agent":"   ","model":{"providerID":"","id":"x"}}"#)) == Execution {}
+}
+
+test "a comparison report gives the scores table and refuses a malformed one" {
+    let report = value(r#"{"version":1,"kind":"comparison","runRefs":["run-a","run-b"],"verdict":"a","results":[{"criterion":"Correctness","a":9,"b":7.5,"observation":"A caught it.","evidence":[{"kind":"file","path":"src/lib.rs","sha256":"aa"}]}]}"#)
+    let .Some(found) = CompareArtifact.parse(report) else {
+        assert false
+        return
+    }
+    assert found.verdict == .A
+    let text = found.criteria_markdown()
+    assert text.contains("| Correctness | 9 | 7.5 |") && text.contains("src/lib.rs")
+    assert CompareArtifact.parse(value(r#"{"version":2,"kind":"comparison"}"#)) is .None
+    assert CompareArtifact.parse(value(r#"{"version":1,"kind":"comparison","runRefs":["a","b"],"verdict":"a","results":[{"criterion":"S","a":11,"b":5,"observation":"o","evidence":[{"kind":"file","path":"a","sha256":"0"}]}]}"#)) is .None
+    let roles: Map<str, Execution> = Map.new()
+    roles.insert("model-a", Execution { model: .Some(Model { provider: "anthropic", id: "claude-opus", variant: .Some("high") }) })
+    assert compare_model_names(.Some(Profiles { roles }), "Model A", "Model B") == ("anthropic/claude-opus (high)", "Model B")
+}
