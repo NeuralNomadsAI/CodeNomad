@@ -1,0 +1,60 @@
+/// What the sections of the Status panel share: how a request fails, and a few controls.
+namespace cn.app.status
+
+/// What a failed read or command means for a section.
+@derive(Copy, Eq, Show)
+pub enum Failure {
+    /// 401: nothing more is asked until the connection is back.
+    Unauthorized
+    /// 403: what was shown is no longer the caller's.
+    Forbidden
+    /// The server or its OpenCode has no such route.
+    Unsupported
+    /// Anything else: keep what is shown.
+    Other
+}
+
+pub fn failure(e: cn.client.Error) -> Failure {
+    match e.status() {
+        401 => .Unauthorized
+        403 => .Forbidden
+        404 | 405 | 501 => .Unsupported
+        _ => .Other
+    }
+}
+
+pub fn muted<M>(cx: cn.app.Cx, mut v: ui.View<M>) -> ui.StyleId {
+    v.style(ui.Style { font: cn.theme.font(.Small), color: .Some(cx.theme.c.text_muted) })
+}
+
+pub fn label<M>(cx: cn.app.Cx, mut v: ui.View<M>) -> ui.StyleId {
+    v.style(ui.Style { font: cn.theme.font(.Label), color: .Some(cx.theme.c.text_primary) })
+}
+
+pub fn warn<M>(cx: cn.app.Cx, mut v: ui.View<M>) -> ui.StyleId {
+    v.style(ui.Style { font: cn.theme.font(.Small), color: .Some(cx.theme.c.error) })
+}
+
+/// A text button; a disabled one stays drawn and takes no click.
+pub fn button<M>(cx: cn.app.Cx, mut v: ui.View<M>, key: str, name: str, enabled: bool, move msg: M) {
+    let c = cx.theme.c
+    let h: ui.Sizing = .Fixed(cx.theme.target(cn.theme.CONTROL_SMALL_H))
+    let st = ui.Style {
+        font: cn.theme.font(.SecondaryButton)
+        color: .Some(if enabled { c.text_primary } else { c.text_muted })
+        bg: .Some(c.surface_control)
+        hover_bg: .Some(if enabled { c.surface_interactive_hover } else { c.surface_control })
+        pad: ui.Insets.xy(8.0, 0.0)
+        radius: 4.0
+    }
+    if enabled {
+        cn.app.press(mut v, key, name, .Hug, h, st, move msg)
+    } else {
+        let box = v.style(ui.Style { bg: st.bg, radius: st.radius, opacity: cn.theme.DISABLED_OPACITY })
+        let ink = v.style(ui.Style { font: st.font, color: st.color })
+        v.row(key, ui.Box { w: .Hug, h, align: .Center, pad: st.pad, style: box }) { mut v =>
+            v.describe_click_label(name)
+            v.text_box("label", name, .Hug, .Hug, ink)
+        }
+    }
+}

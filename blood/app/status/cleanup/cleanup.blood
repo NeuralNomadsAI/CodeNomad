@@ -1,0 +1,338 @@
+/// Deletes the sessions of a project that are proven empty, on request (after a confirmation) or
+/// after a new session. A session on screen or holding unsent work is never touched, and the server
+/// proves each one empty again before it deletes it.
+namespace cn.app.status.cleanup
+
+const MAX_CANDIDATES: u64 = 2_000
+/// Kept under the server's four cleanup slots.
+const MAX_IN_FLIGHT: u64 = 4
+const MAX_DELETES: u64 = 3
+const PREFLIGHT_BYTES: u64 = 262_144
+
+/// What one request said of one session.
+@derive(Copy, Eq, Show)
+pub enum Outcome {
+    Yes
+    /// Not empty, gone, or unreadable: it stays.
+    No
+    Unauthorized
+    /// The server has no cleanup route: stop.
+    RouteUnavailable
+    /// The server can't be reached or fails: stop.
+    Unavailable
+}
+
+pub struct Flight { id: str, deleting: bool }
+
+pub struct Sweep {
+    number: u64
+    auto: bool
+    conn: u64
+    listing: bool = false
+    queue: Vec<str> = []
+    /// Proven empty, waiting for a delete slot.
+    proven: Vec<str> = []
+    running: Vec<Flight> = []
+    /// Never deleted by this sweep, whatever it was told.
+    spared: Vec<str> = []
+    /// One request at a time until a first answer shows the server can be reached.
+    probed: bool = false
+    deleted: u64 = 0
+    stopped: Option<Outcome> = .None
+}
+
+/// The candidates of the open confirmation, `.None` while they are read.
+pub struct Confirm { number: u64, conn: u64, candidates: Option<Vec<str>> = .None }
+
+pub struct State {
+    confirm: Option<Confirm> = .None
+    sweep: Option<Sweep> = .None
+    number: u64 = 0
+}
+
+pub enum Msg {
+    /// Asks before deleting.
+    Open
+    Confirm
+    Cancel
+    /// A session was just created: clean up behind it when the user asked for that.
+    Auto { created: str }
+    Listed { number: u64, ids: Vec<str> }
+    Answered { number: u64, id: str, deleting: bool, outcome: Outcome }
+    /// This session got work: leave it alone.
+    Spare { id: str }
+}
+
+pub enum Job {
+    List { number: u64, directory: str }
+    Verify { number: u64, id: str }
+    Delete { number: u64, id: str }
+}
+
+pub fn State.sweeping(s: State) -> bool { s.sweep is .Some(_) }
+
+/// Whether the deletion of this session is on its way: it must not be opened now.
+pub fn State.deleting(s: State, id: str) -> bool {
+    s.sweep is .Some(w) && w.running.any { f => f.deleting && f.id == id }
+}
+
+pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut fx: cn.app.Fx<Msg, Job>) {
+    let .Some(b) = p.backend else { return }
+    match move msg {
+        .Open => {
+            if s.sweep is .Some(_) || cx.link != .Online { return }
+            s.number += 1
+            s.confirm = .Some(Confirm { number: s.number, conn: b.conn })
+            fx.run(.List { number: s.number, directory: p.path.clone() })
+            fx.popup("cleanup", .Dialog)
+        }
+        .Cancel => {
+            s.confirm = .None
+            fx.act(.ClosePopup)
+        }
+        .Confirm => {
+            let .Some(c) = std.mem.replace(mut s.confirm, .None) else { return }
+            fx.act(.ClosePopup)
+            let .Some(ids) = c.candidates else { return }
+            if s.sweep is .Some(_) || c.conn != b.conn || ids.is_empty() { return }
+            s.number += 1
+            advance(mut s, cx, p, Sweep { number: s.number, auto: false, conn: b.conn, queue: ids.clone() }, mut fx)
+        }
+        .Auto { created } => {
+            if !cx.pref_bool("autoCleanupBlankSessions", false) { return }
+            // A running sweep is reused, so a second new session never restarts one that
+            // could delete the first.
+            if s.sweep is .Some(_) { return spare(mut s, move created) }
+            s.number += 1
+            s.sweep = .Some(Sweep { number: s.number, auto: true, conn: b.conn, listing: true, spared: [created] })
+            fx.run(.List { number: s.number, directory: p.path.clone() })
+        }
+        .Listed { number, ids } => {
+            if s.confirm is .Some(c) && c.number == number {
+                s.confirm = .Some(Confirm { number, conn: b.conn, candidates: .Some(ids) })
+                return
+            }
+            let .Some(w) = std.mem.replace(mut s.sweep, .None) else { return }
+            if w.number != number || !w.listing {
+                s.sweep = .Some(w)
+                return
+            }
+            w.listing = false
+            w.queue = ids
+            advance(mut s, cx, p, move w, mut fx)
+        }
+        .Answered { number, id, deleting, outcome } => {
+            let .Some(w) = std.mem.replace(mut s.sweep, .None) else { return }
+            if w.number != number || !(w.running.any { f => f.id == id && f.deleting == deleting }) {
+                s.sweep = .Some(w)
+                return
+            }
+            w.running.retain { f => !(f.id == id && f.deleting == deleting) }
+            match outcome {
+                .Yes => {
+                    w.probed = true
+                    if deleting { w.deleted += 1 } else { w.proven.push(id) }
+                }
+                .No => w.probed = true
+                .Unauthorized | .RouteUnavailable | .Unavailable => {
+                    if w.stopped != .Some(.Unauthorized) { w.stopped = .Some(outcome) }
+                }
+            }
+            advance(mut s, cx, p, move w, mut fx)
+        }
+        .Spare { id } => spare(mut s, move id)
+    }
+}
+
+priv fn spare(mut s: State, move id: str) {
+    let .Some(w) = std.mem.replace(mut s.sweep, .None) else { return }
+    w.spared.push(id)
+    s.sweep = .Some(w)
+}
+
+/// Whether nothing may delete `id` now.
+priv fn protected(w: Sweep, cx: cn.app.Cx, p: cn.app.Project, id: str) -> bool {
+    !cn.client.apis.valid_id(id) || id.starts_with("ses_cn_schedule_") || w.spared.contains(id)
+        || (p.session is .Some(open) && open == id) || cx.held.contains(id) || p.unsent.contains(id)
+}
+
+/// Starts what the limits allow, and reports once nothing is left.
+priv fn advance(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move w: Sweep, mut fx: cn.app.Fx<Msg, Job>) {
+    // Another connection: the sweep is dropped with it.
+    if !(p.backend is .Some(b) && b.conn == w.conn) { return }
+    if w.stopped is .Some(_) || (w.auto && !cx.pref_bool("autoCleanupBlankSessions", false)) {
+        w.queue.clear()
+        w.proven.clear()
+    }
+    // What was opened or got work since the sweep began stays spared.
+    if p.session is .Some(open) && !w.spared.contains(open) { w.spared.push(open.clone()) }
+    for id in cx.held { if !w.spared.contains(id) { w.spared.push(id.clone()) } }
+
+    let limit: u64 = if w.auto || !w.probed { 1 } else { MAX_IN_FLIGHT }
+    let max_deletes: u64 = if w.auto || !w.probed { 1 } else { MAX_DELETES }
+    let deletes = w.running.count { f => f.deleting }
+    while w.running.len() < limit && deletes < max_deletes && !w.proven.is_empty() {
+        let id = w.proven.remove(0) ?? break
+        if protected(w, cx, p, id) { continue }
+        w.running.push(Flight { id: id.clone(), deleting: true })
+        fx.run(.Delete { number: w.number, id })
+        deletes += 1
+    }
+    while w.running.len() < limit && !w.queue.is_empty() {
+        let id = w.queue.remove(0) ?? break
+        if protected(w, cx, p, id) { continue }
+        w.running.push(Flight { id: id.clone(), deleting: false })
+        fx.run(.Verify { number: w.number, id })
+    }
+    if !w.listing && w.running.is_empty() && w.queue.is_empty() && w.proven.is_empty() {
+        finish(move w, cx, mut fx)
+    } else {
+        s.sweep = .Some(w)
+    }
+}
+
+priv fn finish(move w: Sweep, cx: cn.app.Cx, mut fx: cn.app.Fx<Msg, Job>) {
+    if w.deleted > 0 {
+        fx.act(.Notify { text: cx.theme.count("sessionState.cleanup.toast", w.deleted) })
+        fx.act(.Tell { msg: .Sidebar { msg: .Refresh } })
+    }
+    // The automatic sweep says nothing of an outage: the connection shows it.
+    if w.auto { return }
+    if w.stopped is .Some(why) && why != .Unauthorized {
+        let key = if why == .RouteUnavailable { "instanceShell.worktree.unavailable" } else { "remoteRestore.unreachable" }
+        fx.act(.Notify { text: cx.theme.tr(key).to_owned() })
+    }
+}
+pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api } {
+    match move job {
+        .List { number, directory } => tell(.Listed { number, ids: candidates(b, directory) ?? [] })
+        .Verify { number, id } => {
+            let outcome = try { if verify(b, id)? { Outcome.Yes } else { Outcome.No } } catch { e => refusal(e) }
+            tell(.Answered { number, id, deleting: false, outcome })
+        }
+        .Delete { number, id } => {
+            let outcome = try { if remove(b, id)? { Outcome.Yes } else { Outcome.No } } catch { e => refusal(e) }
+            tell(.Answered { number, id, deleting: true, outcome })
+        }
+    }
+}
+
+priv fn refusal(e: cn.client.Error) -> Outcome {
+    match e {
+        .Status { status, .. } => match status {
+            401 => .Unauthorized
+            404 | 405 | 501 => .RouteUnavailable
+            _ => if status >= 500 { .Unavailable } else { .No }
+        }
+        .Offline { .. } | .NotSent { .. } | .Timeout | .Cancelled | .PinMismatch => .Unavailable
+        .TooLarge { .. } | .Invalid { .. } => .No
+    }
+}
+
+/// The sessions of the project's folder, newest first: taken before the confirmation, so none created
+/// while it is open is swept.
+priv fn candidates(b: cn.client.Backend, directory: str) -> Vec<str> needs { cn.client.Api } fails { cn.client.Error } {
+    let out: Vec<str> = []
+    let cursor = ""
+    while out.len() < MAX_CANDIDATES {
+        let r = cn.client.get(b.instance("session")).query("limit", "200")
+        let r = if cursor.is_empty() { r.query("directory", directory).query("order", "desc") } else { r.query("cursor", cursor) }
+        let v = cn.client.ask_json(b, r)?
+        let .Some(data) = v.get_view("data") else { break }
+        for i in 0..data.len() {
+            let .Some(x) = data.at_view(i) else { continue }
+            if cn.client.str_at(x, "id") is .Some(id) && !id.starts_with("ses_cn_schedule_") && out.len() < MAX_CANDIDATES {
+                out.push(id.to_owned())
+            }
+        }
+        let next = cn.client.str_at(v, "cursor.next") ?? ""
+        if next.is_empty() || next == cursor { break }
+        cursor = next.to_owned()
+    }
+    out
+}
+
+priv fn absent(v: std.json.Value, path: str) -> bool { cn.client.at(v, path) is .None || (cn.client.at(v, path) is .Some(x) && x.is_null()) }
+
+priv fn empty_page(v: std.json.Value) -> bool {
+    if !(cn.client.at(v, "data") is .Some(d) && d.is_array() && d.len() == 0) { return false }
+    cn.client.at(v, "cursor") is .Some(c) && c.is_object() && absent(v, "cursor.next") && absent(v, "cursor.previous")
+}
+
+/// One native read about one session. A 404 naming that session is the session's answer, any other the route's.
+priv fn about(b: cn.client.Backend, move r: cn.client.Request, id: str) -> std.json.Value needs { cn.client.Api } fails { cn.client.Error } {
+    let reply = cn.client.Api.send(b, r.max(PREFLIGHT_BYTES))?
+    if reply.status == 404 && gone(reply, id) { fail cn.client.invalid("SessionNotFoundError") }
+    let reply = reply.ok()?
+    reply.json()?
+}
+
+priv fn gone(reply: cn.client.Reply, id: str) -> bool {
+    let .Ok(v) = try std.json.Value.parse_bytes(reply.body) else { return false }
+    let tagged = cn.client.is_at(v, "_tag", "SessionNotFoundError") && cn.client.is_at(v, "sessionID", id)
+    let named = cn.client.is_at(v, "name", "SessionNotFoundError") && (cn.client.str_at(v, "sessionID") ?? id) == id
+    tagged || named
+}
+
+priv fn no_messages(b: cn.client.Backend, id: str) -> bool needs { cn.client.Api } fails { cn.client.Error } {
+    empty_page(about(b, cn.client.get(b.instance("session/$id/message")).query("limit", "1"), id)?)
+}
+
+/// Whether the session is proven empty: no message, nothing queued, no child, not working. Anything
+/// unreadable, unknown or odd is not.
+pub fn verify(b: cn.client.Backend, id: str) -> bool needs { cn.client.Api } fails { cn.client.Error } {
+    if !cn.client.apis.valid_id(id) || id.starts_with("ses_cn_schedule_") { return false }
+    if !no_messages(b, id)? { return false }
+    let record = about(b, cn.client.get(b.instance("session/$id")), id)?
+    let info: view std.json.Value = if record.get_view("data") is .Some(d) { d } else { record }
+    let project = cn.client.str_at(info, "projectID") ?? ""
+    let directory = cn.client.str_at(info, "location.directory") ?? ""
+    if project.is_empty() || !cn.client.apis.absolute(directory) || !cn.client.is_at(info, "id", id) { return false }
+    if !absent(info, "location.workspaceID") || !absent(info, "time.archived") || !absent(info, "revert") || !absent(info, "fork") {
+        return false
+    }
+
+    // All three are read before any is judged: an outage is never hidden by a sibling's "not empty".
+    let inbox = try about(b, cn.client.get(b.instance("session/$id/inbox")), id)
+    let scope = cn.client.get(b.instance("session")).query("parentID", id)
+    let scope = if project == "global" { scope.query("directory", directory) } else { scope.query("project", project) }
+    let children = try cn.client.ask_json(b, scope.query("limit", "1").max(PREFLIGHT_BYTES))
+    let active = try cn.client.ask_json(b, cn.client.get(b.instance("session/active")).max(PREFLIGHT_BYTES))
+    for r in [inbox.clone(), children.clone(), active.clone()] {
+        if r is .Err(e) && e.status() == 401 { fail e.clone() }
+    }
+    for r in [inbox.clone(), children.clone(), active.clone()] {
+        if r is .Err(e) && (refusal(e.clone()) == .Unavailable || refusal(e.clone()) == .RouteUnavailable) { fail e.clone() }
+    }
+    let inbox = inbox?
+    let children = children?
+    let active = active?
+    let queued: view std.json.Value = if inbox.get_view("data") is .Some(d) { d } else { inbox }
+    let working: view std.json.Value = if active.get_view("data") is .Some(d) { d } else { active }
+    if !(queued.is_array() && queued.len() == 0) || !empty_page(children) { return false }
+    if !working.is_object() || working.get_view(id) is .Some(_) { return false }
+
+    // Messages again, last: a prompt sent while the rest was read keeps the session.
+    no_messages(b, id)?
+}
+
+priv fn remove(b: cn.client.Backend, id: str) -> bool needs { cn.client.Api } fails { cn.client.Error } {
+    if !cn.client.apis.valid_id(id) || id.starts_with("ses_cn_schedule_") { return false }
+    let v = cn.client.ask_json(b, cn.client.post(b.api("session-cleanup/$id")).max(65_536))?
+    cn.client.bool_at(v, "deleted") ?? false
+}
+
+pub fn popup(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
+    let .Some(c) = s.confirm else { return }
+    let title = v.style(ui.Style { font: cn.theme.font(.BodyMedium), color: .Some(cx.theme.c.text_primary) })
+    let text = v.style(ui.Style { font: cn.theme.font(.Label), color: .Some(cx.theme.c.text_secondary) })
+    v.col("confirm", ui.Box { w: .Fixed(360.0), gap: 8.0, pad: ui.Insets.all(16.0) }) { mut v =>
+        v.text("title", cx.theme.tr("sessionState.cleanup.deepConfirm.title"), title)
+        v.text_box("message", cx.theme.tr("sessionState.cleanup.deepConfirm.message"), .Fill, .Hug, text)
+        v.text_box("detail", cx.theme.tr("sessionState.cleanup.deepConfirm.detail"), .Fill, .Hug, text)
+        v.row("buttons", ui.Box { gap: 8.0, justify: .End }) { mut v =>
+            cn.app.status.button(cx, mut v, "cancel", cx.theme.tr("sessionState.cleanup.deepConfirm.cancelLabel"), true, .Cancel)
+            cn.app.status.button(cx, mut v, "confirm", cx.theme.tr("sessionState.cleanup.deepConfirm.confirmLabel"), c.candidates is .Some(_), .Confirm)
+        }
+    }
+}

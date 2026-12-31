@@ -1,0 +1,145 @@
+namespace cn.app.status.cleanup
+
+priv fn cx(held: Vec<str>) -> cn.app.Cx {
+    cn.app.Cx { theme: cn.theme.Theme.built_in("", true, false, false, .En), link: .Online, held: held.clone() }
+}
+
+priv fn auto_cx() -> cn.app.Cx {
+    let c = cx([])
+    c.prefs = std.json.Value.parse(r#"{"autoCleanupBlankSessions":true}"#) ?? .Null
+    c
+}
+
+priv fn project(open: Option<str>) -> cn.app.Project {
+    cn.app.Project {
+        tab: 1, win: 1, workspace: "ws1", name: "demo", path: "/repo", session: open.clone(), unsent: ["ses_draft"]
+        backend: .Some(cn.client.Backend { conn: 1, base: "http://127.0.0.1:4000/", client_id: "t", workspace: "ws1" })
+    }
+}
+
+priv fn send(mut s: State, c: cn.app.Cx, p: cn.app.Project, move msg: Msg) -> Vec<Job> {
+    let fx = cn.app.Fx.new<Msg, Job>()
+    update(mut s, c, p, move msg, mut fx)
+    fx.jobs.clone()
+}
+
+/// `verify:ses_a` or `delete:ses_a`, in the order asked for.
+priv fn asked(jobs: Vec<Job>) -> str {
+    let out: Vec<str> = []
+    for j in jobs {
+        match j {
+            .List { .. } => out.push("list")
+            .Verify { id, .. } => out.push("verify:$id")
+            .Delete { id, .. } => out.push("delete:$id")
+        }
+    }
+    std.text.join(out, " ")
+}
+
+/// A confirmed sweep over `ids`, and what it asked first.
+priv fn started(mut s: State, ids: Vec<str>, c: cn.app.Cx, p: cn.app.Project) -> Vec<Job> {
+    let _ = send(mut s, c, p, .Open)
+    let _ = send(mut s, c, p, .Listed { number: 1, ids: ids.clone() })
+    send(mut s, c, p, .Confirm)
+}
+
+priv fn answer(id: str, deleting: bool, outcome: Outcome) -> Msg { .Answered { number: 2, id: id.clone(), deleting, outcome } }
+
+test "nothing is asked of a session on screen, with unsent work, scheduled or oddly named" {
+    let s = State {}
+    let ids: Vec<str> = ["ses_open", "ses_other_tab", "ses_draft", "ses_cn_schedule_1", "../etc", "ses_free"]
+    assert asked(started(mut s, ids, cx(["ses_other_tab"]), project(.Some("ses_open")))) == "verify:ses_free"
+}
+
+test "nothing is deleted before the confirmation, and cancelling asks for nothing" {
+    let s = State {}
+    assert asked(send(mut s, cx([]), project(.None), .Open)) == "list"
+    // Not confirmable until the candidates are known.
+    assert asked(send(mut s, cx([]), project(.None), .Confirm)) == "" && !s.sweeping()
+    let _ = send(mut s, cx([]), project(.None), .Open)
+    let _ = send(mut s, cx([]), project(.None), .Listed { number: 2, ids: ["ses_a"] })
+    assert asked(send(mut s, cx([]), project(.None), .Cancel)) == "" && !s.sweeping()
+}
+
+test "one request at a time until an answer, then at most four with three deletions" {
+    let s = State {}
+    let c = cx([])
+    let p = project(.None)
+    assert asked(started(mut s, ["ses_a", "ses_b", "ses_c", "ses_d", "ses_e", "ses_f"], c, p)) == "verify:ses_a"
+    assert asked(send(mut s, c, p, answer("ses_a", false, .Yes))) == "delete:ses_a verify:ses_b verify:ses_c verify:ses_d"
+    assert asked(send(mut s, c, p, answer("ses_b", false, .Yes))) == "delete:ses_b"
+    assert asked(send(mut s, c, p, answer("ses_c", false, .Yes))) == "delete:ses_c"
+    // Three deletions are on their way: the fourth proof waits, the next one is read.
+    assert asked(send(mut s, c, p, answer("ses_d", false, .Yes))) == "verify:ses_e"
+    assert s.deleting("ses_a") && !s.deleting("ses_d")
+}
+
+test "a session opened while it is being proven is not deleted, even after it is left again" {
+    let s = State {}
+    let c = cx([])
+    assert asked(started(mut s, ["ses_a", "ses_b"], c, project(.None))) == "verify:ses_a"
+    let _ = send(mut s, c, project(.None), .Spare { id: "ses_a" })
+    assert asked(send(mut s, c, project(.None), answer("ses_a", false, .Yes))) == "verify:ses_b"
+    // Opened now, when the proof arrives.
+    assert asked(send(mut s, c, project(.Some("ses_b")), answer("ses_b", false, .Yes))) == ""
+}
+
+test "a failing server stops the sweep and leaves the remaining sessions alone" {
+    for why in [Outcome.Unauthorized, Outcome.RouteUnavailable, Outcome.Unavailable] {
+        let s = State {}
+        let c = cx([])
+        let p = project(.None)
+        let _ = started(mut s, ["ses_a", "ses_b", "ses_c", "ses_d", "ses_e"], c, p)
+        let _ = send(mut s, c, p, answer("ses_a", false, .Yes))
+        assert asked(send(mut s, c, p, answer("ses_b", false, why))) == ""
+        // What was already sent still settles; nothing new starts.
+        assert asked(send(mut s, c, p, answer("ses_c", false, .Yes))) == ""
+        assert asked(send(mut s, c, p, answer("ses_d", false, .Yes))) == "verify:ses_e"
+        assert asked(send(mut s, c, p, answer("ses_a", true, .Yes))) == "" && !s.sweeping()
+    }
+}
+
+test "the automatic sweep runs one at a time, only when enabled, and never restarts over a new session" {
+    let s = State {}
+    let p = project(.None)
+    assert asked(send(mut s, cx([]), p, .Auto { created: "ses_new" })) == "" && !s.sweeping()
+    let c = auto_cx()
+    assert asked(send(mut s, c, p, .Auto { created: "ses_new" })) == "list"
+    let jobs = send(mut s, c, p, .Listed { number: 1, ids: ["ses_new", "ses_new2", "ses_a"] })
+    assert asked(jobs) == "verify:ses_new2"
+    // A second new session is spared by the sweep already running.
+    assert asked(send(mut s, c, p, .Auto { created: "ses_a" })) == ""
+    assert asked(send(mut s, c, p, .Answered { number: 1, id: "ses_new2", deleting: false, outcome: .Yes })) == "delete:ses_new2"
+    assert asked(send(mut s, c, p, .Answered { number: 1, id: "ses_new2", deleting: true, outcome: .Yes })) == ""
+    assert !s.sweeping()
+}
+
+// ---------------------------------------------------------------- the proof, against a server
+
+priv fn server(inbox: str, active_status: u16) -> http.ClientStubConfig {
+    let base = "/workspaces/ws1/instance/api/session"
+    let empty = r#"{"data":[],"cursor":{}}"#
+    http.ClientStubConfig.empty()
+        .with_route(http.StubRoute.text(.Get, .Exact("$base/ses_old/message"), 200, empty))
+        .with_route(http.StubRoute.text(.Get, .Exact("$base/ses_old/inbox"), 200, inbox))
+        .with_route(http.StubRoute.text(.Get, .Exact("$base/active"), active_status, r#"{"data":{}}"#))
+        .with_route(http.StubRoute.text(.Get, .Exact("$base/ses_old"), 200, r#"{"data":{"id":"ses_old","projectID":"global","location":{"directory":"/repo"},"time":{"updated":1}}}"#))
+        .with_route(http.StubRoute.text(.Get, .Exact(base), 200, empty))
+}
+
+test "a session is proven empty by every read, and an outage is never read as empty" {
+    let cases: [(str, u16, str); 3] = [(r#"{"data":[]}"#, 200, "yes"), (r#"{"data":[{"id":"q"}]}"#, 200, "no"), (r#"{"data":[{"id":"q"}]}"#, 503, "fails")]
+    for case in cases {
+        provide { http.Client.Stub(server(case.0, case.1)), std.sys.Clock.Fixed, std.sys.Random.Live, cn.client.Api.Live } {
+            let b = cn.client.Api.open("http://127.0.0.1:4000")?.in_workspace("ws1")
+            let got = try { if verify(b, "ses_old")? { "yes" } else { "no" } } catch { _ => "fails" }
+            assert got == case.2
+            if case.2 == "yes" {
+                let sent = http.ClientStubCtrl.requests()
+                // Messages first and last, and a global project is scoped by folder.
+                assert sent.len() == 6 && sent[5].url.contains("/message")
+                assert sent.any { r => r.url.contains("parentID=ses_old") && r.url.contains("directory=%2Frepo") }
+            }
+        }
+    }
+}

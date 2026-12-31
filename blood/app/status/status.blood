@@ -1,26 +1,58 @@
-/// The Status panel of a project tab.
+/// The Status panel of a project tab, and the session tools behind it. Each section is its own
+/// namespace under this one, with its own state, messages and jobs.
 namespace cn.app.status
 
 pub const READY: bool = true
 
-pub struct State {}
-
-pub enum Msg { Nothing }
-pub enum Job { Nothing }
-
-pub fn update(mut _s: State, _cx: cn.app.Cx, _p: cn.app.Project, move msg: Msg, mut _fx: cn.app.Fx<Msg, Job>) {
-    match msg { .Nothing => () }
+pub struct State {
+    pub cleanup: cn.app.status.cleanup.State = cn.app.status.cleanup.State {}
 }
 
-pub fn event(mut _s: State, _cx: cn.app.Cx, _p: cn.app.Project, _e: cn.app.Event, mut _fx: cn.app.Fx<Msg, Job>) {}
+pub enum Msg {
+    Cleanup { msg: cn.app.status.cleanup.Msg }
+}
+
+pub enum Job {
+    Cleanup { job: cn.app.status.cleanup.Job }
+}
+
+/// Moves what a section asked for into the area's own list.
+priv fn forward<M, J>(mut out: cn.app.Fx<Msg, Job>, move from: cn.app.Fx<M, J>, msg: |move M| -> Msg, job: |move J| -> Job) {
+    let cn.app.Fx { cmds, jobs, acts } = move from
+    cmds.drain { move e => out.cmds.push(e.map { move m => msg(move m) }) }
+    for j in move jobs { out.jobs.push(job(move j)) }
+    out.acts.append_move(move acts)
+}
+
+priv fn cleanup(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: cn.app.status.cleanup.Msg, mut fx: cn.app.Fx<Msg, Job>) {
+    let f = cn.app.Fx.new<cn.app.status.cleanup.Msg, cn.app.status.cleanup.Job>()
+    cn.app.status.cleanup.update(mut s.cleanup, cx, p, move msg, mut f)
+    forward(mut fx, move f, { move m => .Cleanup { msg: m } }, { move j => .Cleanup { job: j } })
+}
+
+pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut fx: cn.app.Fx<Msg, Job>) {
+    match move msg {
+        .Cleanup { msg } => cleanup(mut s, cx, p, move msg, mut fx)
+    }
+}
+
+pub fn event(mut s: State, cx: cn.app.Cx, p: cn.app.Project, e: cn.app.Event, mut fx: cn.app.Fx<Msg, Job>) {
+    if e is .Session && p.session is .Some(id) { cleanup(mut s, cx, p, .Spare { id: id.clone() }, mut fx) }
+}
 
 pub fn draw(_s: State, cx: cn.app.Cx, _p: cn.app.Project, mut v: ui.View<Msg>) {
     let st = v.style(ui.Style { font: cn.theme.font(.Label), color: .Some(cx.theme.c.text_secondary), pad: ui.Insets.all(12.0) })
     if cx.link is .Failed { why } { v.text("link", why, st) }
 }
 
-pub fn popup(_s: State, _cx: cn.app.Cx, _p: cn.app.Project, _name: str, mut _v: ui.View<Msg>) {}
+pub fn popup(s: State, cx: cn.app.Cx, _p: cn.app.Project, name: str, mut v: ui.View<Msg>) {
+    if name == "cleanup" {
+        v.scope("cleanup", { (move m: cn.app.status.cleanup.Msg) -> Msg => .Cleanup { msg: m } }) { mut v => cn.app.status.cleanup.popup(s.cleanup, cx, mut v) }
+    }
+}
 
-pub fn work(move job: Job, _b: cn.client.Backend, _tell: |move Msg| -> ()) needs { cn.client.Api } {
-    match job { .Nothing => () }
+pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api } {
+    match move job {
+        .Cleanup { job } => cn.app.status.cleanup.work(move job, b, { move m => tell(.Cleanup { msg: m }) })
+    }
 }

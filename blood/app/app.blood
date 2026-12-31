@@ -187,6 +187,8 @@ priv fn perform(mut a: App, tab: u64, area: Area, move act: Act, mut cmds: ui.Cm
         .OpenSession { tab: target, session } => {
             let .Some(i) = a.tab_at(target) else { return }
             if a.tabs[i].project.session == session { return }
+            // A session whose deletion is on its way can't be opened.
+            if session is .Some(id) && a.tabs[i].status.cleanup.deleting(id) { return }
             a.tabs[i].project.session = session
             tell_one(mut a, i, .Session, mut cmds)
         }
