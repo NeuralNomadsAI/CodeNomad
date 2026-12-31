@@ -1,0 +1,219 @@
+/// Native web views placed inside `ui` windows, and their automation.
+///
+/// Give the page a slot with `ui.View.surface` and paint nothing there or behind it: `ui` composes over
+/// the page, so menus and tooltips stay above it. Pass the slot's rectangle to `set_bounds` after each
+/// frame. Every operation runs on the window's thread. The host turns the window's loop when `poll` has
+/// something new.
+namespace cn.webview
+
+/// A view, until `close`. A closed view ignores commands and refuses the others.
+@derive(Copy, Eq, Hash)
+pub struct View { priv id: u64 }
+
+/// A window a site opened. `on_screen` is whether its opener was visible at that moment.
+@derive(Copy)
+pub struct Popup { pub view: View, pub on_screen: bool }
+
+/// What happened since the last `poll`.
+pub struct Updates {
+    pub events: Vec<WebViewEvent> = []
+    pub replies: Vec<Reply> = []
+    pub popups: Vec<Popup> = []
+    /// A popup's window is gone. The view still needs `close`.
+    pub closed: bool = false
+}
+
+pub service WebView {
+    /// A hidden view, until it has bounds and `set_visible`. Commands before `Ready` are kept.
+    fn create(config: CreateConfig) -> View fails { WebViewError }
+    /// A document of CodeNomad's own, without network or navigation.
+    fn create_offline_html(window: u64, storage_directory: str, html: str) -> View fails { WebViewError }
+    fn close(view: View)
+    fn poll(view: View) -> Updates
+
+    /// Moves the view to another window. Hide it first, and give it bounds before showing it.
+    fn reparent(view: View, window: u64) fails { WebViewError }
+    fn set_bounds(view: View, bounds: Bounds, scale: f64) fails { WebViewError }
+    fn set_visible(view: View, visible: bool)
+    /// Runs a hidden page's frames without showing it or taking the focus.
+    fn set_hidden_rendering(view: View, active: bool) fails { WebViewError }
+    /// Emulates a phone of that size, or zooms the page. `true` once in effect: ask again until then.
+    fn set_preview_profile(view: View, mobile: Option<(u32, u32)>, zoom: f64) -> bool
+
+    fn navigate(view: View, url: str) fails { WebViewError }
+    fn load_html(view: View, html: str) fails { WebViewError }
+    fn go_back(view: View)
+    fn go_forward(view: View)
+    fn reload(view: View)
+    fn title(view: View) -> Option<str>
+
+    /// Starts an operation; its reply comes with the returned ticket. On WebKit, `document` is the
+    /// token the page must still have, or empty.
+    fn page_op(view: View, op: PageOp, document: str) -> u64 fails { WebViewError }
+    /// Goes to the neighbour `PageOp.History { capture: true }` saw.
+    fn traverse_history(view: View, forward: bool) fails { WebViewError }
+    /// Lets the person pick an element: the reply is the last pick as JSON, or empty.
+    fn read_comment(view: View) -> u64 fails { WebViewError }
+    fn stop_comment(view: View)
+    /// Console and network events after `after`, as JSON.
+    fn read_diagnostics(view: View, after: u64) -> str fails { WebViewError }
+    /// Forgets them, when the agent opens a tab explicitly.
+    fn restart_diagnostics(view: View)
+
+    fn supports_popups(view: View) -> bool
+    /// Opens `url` in a window of its own.
+    fn open_popup(view: View, url: str, focus: bool) -> View fails { WebViewError }
+    /// Shows a popup a site opened. `false` once its window is gone.
+    fn show_popup(view: View, activate: bool) -> bool
+    fn focus_popup(view: View) -> bool
+    /// Keeps a window above `owner` and minimizes it with it. Windows only.
+    fn set_window_owner(window: u64, owner: u64) fails { WebViewError }
+    /// Tells this process from another that later gets its number, or empty where nothing needs it.
+    fn process_start_identity() -> str
+}
+
+priv fn open_state(move s: State) -> View { View { id: std.hot.box_new<State>(move s) } }
+
+priv fn popup_state(raw: u64) -> State {
+    State { raw, kind: .WebPreview, popup: true, diagnostics: Diagnostics.new(raw) }
+}
+
+/// The view the engine of this system draws.
+pub layer WebView.Live: WebView needs { Native, std.sys.Fs, std.sys.Clock } {
+    fn create(config: CreateConfig) -> View fails { WebViewError } {
+        if !is_allowed_navigation_url(config.initial_url) { fail .InvalidUrl }
+        let origin = extract_origin(config.initial_url) ?? ""
+        let scope: Option<(str, str)> = .None
+        if config.allowed_path_prefix is .Some(prefix) {
+            if !sidecar_url_allowed(config.initial_url, origin, prefix) { fail .InvalidUrl }
+            scope = .Some((origin.clone(), prefix.clone()))
+        }
+        let raw = open_native(config, origin)?
+        let mobile = Mobile {}
+        if config.initial_mobile is .Some((width, height)) { mobile.desired = .Some(Profile { width, height, scale: 1.0 }) }
+        open_state(State {
+            raw, kind: config.kind, scope: move scope, cookies: config.initial_cookies.clone(), url: config.initial_url.clone(),
+            starts_mobile: mobile.desired.is_some(), mobile: move mobile, diagnostics: Diagnostics.new(raw),
+        })
+    }
+    fn create_offline_html(window: u64, storage_directory: str, html: str) -> View fails { WebViewError } {
+        if html.len() > MAX_OFFLINE_HTML { fail .NavigationFailed }
+        let config = CreateConfig {
+            window, kind: .OfflineHtml, storage_directory: storage_directory.clone(), initial_url: "", restricted: true,
+        }
+        let raw = open_native(config, "")?
+        open_state(State { raw, kind: .OfflineHtml, html: html.clone(), diagnostics: Diagnostics.new(raw) })
+    }
+    fn close(view: View) {
+        let .Some(s) = std.hot.try_box_into_inner<State>(view.id) else { return }
+        s.stop_comment()
+        for (raw, _) in s.popups { Native.close(raw) }
+        Native.close(s.raw)
+    }
+    fn poll(view: View) -> Updates {
+        let now = std.sys.Clock.wall().ns / 1000000
+        std.hot.try_with_box_mut<State, Updates>(view.id) { mut s =>
+            s.pump(now.to_u64())
+            let popups: Vec<Popup> = []
+            for (raw, on_screen) in std.mem.take(mut s.popups) { popups.push(Popup { view: open_state(popup_state(raw)), on_screen }) }
+            Updates { events: std.mem.take(mut s.events), replies: std.mem.take(mut s.replies), popups: move popups, closed: s.closed }
+        } ?? Updates { closed: true }
+    }
+    fn reparent(view: View, window: u64) fails { WebViewError } {
+        in_view(view) { mut s => try s.reparent(window) }?
+    }
+    fn set_bounds(view: View, bounds: Bounds, scale: f64) fails { WebViewError } {
+        if !bounds.is_valid() || !std.f64.is_finite(scale) || scale <= 0.0 { fail .InvalidBounds }
+        in_view(view) { mut s => s.set_bounds(bounds, scale); .Ok(()) }?
+    }
+    fn set_visible(view: View, visible: bool) {
+        let _ = std.hot.try_with_box_mut<State, ()>(view.id) { mut s => s.on_screen = visible; s.show(visible) }
+    }
+    fn set_hidden_rendering(view: View, active: bool) fails { WebViewError } {
+        in_view(view) { mut s => try s.set_hidden_rendering(active) }?
+    }
+    fn set_preview_profile(view: View, mobile: Option<(u32, u32)>, zoom: f64) -> bool {
+        std.hot.try_with_box_mut<State, bool>(view.id) { mut s => s.set_preview_profile(mobile, zoom) } ?? false
+    }
+    fn navigate(view: View, url: str) fails { WebViewError } { in_view(view) { mut s => try s.navigate(url) }? }
+    fn load_html(view: View, html: str) fails { WebViewError } { in_view(view) { mut s => try s.load_html(html) }? }
+    fn go_back(view: View) { command(view, 1) }
+    fn go_forward(view: View) { command(view, 2) }
+    fn reload(view: View) { command(view, 0) }
+    fn title(view: View) -> Option<str> {
+        std.hot.try_with_box<State, Option<str>>(view.id) { s =>
+            if s.created { .Some(first_chars(host_text(s.raw, 0), 2048)) } else { .None }
+        } ?? .None
+    }
+    fn page_op(view: View, op: PageOp, _document: str) -> u64 fails { WebViewError } {
+        in_view(view) { mut s => try s.page_op(op) }?
+    }
+    fn traverse_history(view: View, forward: bool) fails { WebViewError } { in_view(view) { mut s => try s.traverse(forward) }? }
+    fn read_comment(view: View) -> u64 fails { WebViewError } { in_view(view) { mut s => try s.read_comment() }? }
+    fn stop_comment(view: View) {
+        let _ = std.hot.try_with_box_mut<State, ()>(view.id) { mut s => s.stop_comment() }
+    }
+    fn read_diagnostics(view: View, after: u64) -> str fails { WebViewError } {
+        diagnostics_of(view, after, (std.sys.Clock.wall().ns / 1000000).to_u64()) ?? fail .RuntimeInitFailed
+    }
+    fn restart_diagnostics(view: View) {
+        let _ = std.hot.try_with_box_mut<State, ()>(view.id) { mut s => s.diagnostics.restart(0) }
+    }
+    fn supports_popups(view: View) -> bool {
+        std.hot.try_with_box<State, bool>(view.id) { s => s.kind is .WebPreview && s.scope is .None && !s.closed } ?? false
+    }
+    fn open_popup(view: View, url: str, focus: bool) -> View fails { WebViewError } {
+        if !is_allowed_navigation_url(url) { fail .InvalidUrl }
+        let raw = in_view(view) { mut s => .Ok(Native.popup(s.raw, extract_origin(url) ?? "", if focus { 1 } else { 0 })) }?
+        if raw == 0 { fail .RuntimeInitFailed }
+        let s = popup_state(raw)
+        s.url = url.clone()
+        s.on_screen = true
+        open_state(move s)
+    }
+    fn show_popup(view: View, activate: bool) -> bool { present(view, if activate { 1 } else { 0 }) }
+    fn focus_popup(view: View) -> bool { present(view, 2) }
+    fn set_window_owner(window: u64, owner: u64) fails { WebViewError } {
+        if Native.own(window, owner) == 0 { fail .InvalidWindowHandle }
+    }
+    fn process_start_identity() -> str {
+        let start = Native.process_start()
+        if start == 0 { "" } else { "win32:$start" }
+    }
+}
+
+priv fn open_native(config: CreateConfig, origin: str) -> u64 needs { Native, std.sys.Fs } fails { WebViewError } {
+    if config.window == 0 { fail .InvalidWindowHandle }
+    std.sys.Fs.make_dir_all(config.storage_directory) catch { _ => fail .StorageInitFailed }
+    let kind: u32 = match config.kind { .WebPreview => 0, .SideCar => 1, .OfflineHtml => 2 }
+    let raw = Native.open(config.window, kind, if config.restricted { 1 } else { 0 }, config.storage_directory,
+        config.data_store_identifier, origin, if config.allowed_path_prefix.is_some() { origin.clone() } else { "" },
+        config.allowed_path_prefix ?? "", cn.webview.assets.LINKS)
+    if raw == 0 { fail .RuntimeInitFailed }
+    raw
+}
+
+priv fn diagnostics_of(view: View, after: u64, now_ms: u64) -> Option<str> needs { Native } {
+    std.hot.try_with_box_mut<State, Option<str>>(view.id) { mut s => s.read_diagnostics(after, now_ms) } ?? .None
+}
+
+/// Runs `f` on an open view, or refuses.
+priv fn in_view<R>(view: View, f: |mut State| -> Result<R, WebViewError>) -> R fails { WebViewError } {
+    match std.hot.try_with_box_mut<State, Result<R, WebViewError>>(view.id, f) {
+        .Some(r) => r?
+        .None => fail .RuntimeInitFailed
+    }
+}
+
+priv fn command(view: View, what: u32) needs { Native } {
+    let _ = std.hot.try_with_box<State, ()>(view.id) { s => if s.ready { let _ = Native.command(s.raw, what) } }
+}
+
+priv fn present(view: View, how: u32) -> bool needs { Native } {
+    std.hot.try_with_box_mut<State, bool>(view.id) { mut s =>
+        if !s.popup || s.closed { return false }
+        s.on_screen = true
+        s.show(true)
+        Native.popup_show(s.raw, how) != 0
+    } ?? false
+}

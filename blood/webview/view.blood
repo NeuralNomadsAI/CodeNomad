@@ -1,0 +1,335 @@
+/// One view: what it was asked before its engine existed, the answers it waits for, and what the
+/// application has not read yet.
+namespace cn.webview
+
+const MAX_OFFLINE_HTML: u64 = 1500000
+const MAX_COMMENT: u64 = 8192
+
+/// What to do with an answer of the protocol.
+enum Waiting {
+    Op { ticket: u64, op: PageOp }
+    /// A hit test first needs the scroll offset.
+    Metrics { ticket: u64, x: i64, y: i64 }
+    Chooser { ticket: u64, enabled: bool }
+    Mobile
+    CommentFrame { ticket: u64, generation: u64 }
+    CommentWorld { ticket: u64, generation: u64 }
+    Comment { ticket: u64, generation: u64 }
+}
+
+/// The answer to `page_op` or `read_comment`, by the ticket they returned.
+@derive(Eq)
+pub struct Reply { pub ticket: u64, pub result: Result<str, WebViewError> }
+
+struct State {
+    raw: u64
+    kind: ViewKind
+    popup: bool = false
+    /// The engine exists and has the first page.
+    ready: bool = false
+    created: bool = false
+    closed: bool = false
+    scope: Option<(str, str)> = .None
+    cookies: Vec<CookieSeed> = []
+    url: str = ""
+    html: str = ""
+    bounds: Option<Bounds> = .None
+    scale: f64 = 1.0
+    /// Bounds and visibility in effect.
+    placed: Option<Bounds> = .None
+    shown: bool = false
+    on_screen: bool = false
+    history_pending: bool = false
+    diagnostics: Diagnostics
+    mobile: Mobile = Mobile {}
+    starts_mobile: bool = false
+    comment_context: Option<i64> = .None
+    comment_generation: u64 = 0
+    calls: Map<u64, Waiting> = Map.new()
+    last_ticket: u64 = 0
+    events: Vec<WebViewEvent> = []
+    replies: Vec<Reply> = []
+    popups: Vec<(u64, bool)> = []
+}
+
+fn done(ok: u32) fails { WebViewError } { if ok == 0 { fail .RuntimeInitFailed } }
+
+fn State.ticket(mut s: State) -> u64 {
+    s.last_ticket += 1
+    s.last_ticket
+}
+
+fn State.reply(mut s: State, ticket: u64, move result: Result<str, WebViewError>) {
+    s.replies.push(Reply { ticket, result: move result })
+}
+
+/// Sends `c`, and `waiting` gets its answer. A refused call is answered at once.
+fn State.send(mut s: State, c: CdpCall, move waiting: Waiting) -> bool needs { Native } {
+    let id = s.ticket()
+    if Native.call(s.raw, id, c.session, c.method, c.params) == 0 { return false }
+    s.calls.insert(id, move waiting)
+    true
+}
+
+// ---- Commands ----
+
+fn State.set_bounds(mut s: State, b: Bounds, scale: f64) needs { Native } {
+    if s.placed == .Some(b) { return }
+    if !s.ready { s.bounds = .Some(b); s.scale = scale; return }
+    if Native.bounds(s.raw, b.x, b.y, b.width, b.height, scale) != 0 { s.placed = .Some(b); s.scale = scale }
+}
+
+/// `on_screen` is what a person sees; the engine also draws a hidden page while the agent looks at it.
+fn State.show(mut s: State, visible: bool) needs { Native } {
+    if s.ready && Native.visible(s.raw, if visible { 1 } else { 0 }, if s.on_screen { 1 } else { 0 }) != 0 { s.shown = visible }
+}
+
+fn State.set_hidden_rendering(mut s: State, active: bool) needs { Native } fails { WebViewError } {
+    if !(s.kind is .WebPreview) { return }
+    if !s.ready { fail .RuntimeInitFailed }
+    // A popup that is not shown has a window of its own to draw in.
+    if active && !s.popup {
+        let .Some(b) = s.placed else { fail .InvalidBounds }
+        // Never draws at the old place on screen if the engine refused to move.
+        let parked = Bounds { x: -(MAX_EXTENT.to_i32()), y: 0, ..b }
+        s.set_bounds(parked, s.scale)
+        if s.placed != .Some(parked) { fail .InvalidBounds }
+    }
+    s.show(active)
+    if s.shown != active { fail .RuntimeInitFailed }
+}
+
+fn State.navigate(mut s: State, url: str) needs { Native } fails { WebViewError } {
+    if !is_allowed_navigation_url(url) { fail .InvalidUrl }
+    if s.scope is .Some((origin, prefix)) && !sidecar_url_allowed(url, origin, prefix) { fail .InvalidUrl }
+    if !s.ready { s.html = ""; s.url = url.clone(); return }
+    if Native.navigate(s.raw, url) == 0 { fail .NavigationFailed }
+}
+
+fn State.load_html(mut s: State, html: str) needs { Native } fails { WebViewError } {
+    if html.len() > MAX_OFFLINE_HTML { fail .NavigationFailed }
+    if !(s.kind is .OfflineHtml) { fail .InvalidUrl }
+    if !s.ready { s.html = html.clone(); return }
+    if Native.html(s.raw, html) == 0 { fail .NavigationFailed }
+}
+
+fn State.reparent(mut s: State, host: u64) needs { Native } fails { WebViewError } {
+    if !s.ready { fail .RuntimeInitFailed }
+    if Native.parent(s.raw, host) == 0 { fail .InvalidWindowHandle }
+    // It keeps its size until the new window has a layout for it.
+    if s.placed is .Some(b) { s.placed = .None; s.set_bounds(b, s.scale) }
+}
+
+fn State.traverse(mut s: State, forward: bool) needs { Native } fails { WebViewError } {
+    if !s.ready || !(s.kind is .WebPreview) { fail .RuntimeInitFailed }
+    s.history_pending = true
+    if Native.command(s.raw, if forward { 2 } else { 1 }) == 0 { fail .NavigationFailed }
+}
+
+/// Starts `op`; its reply has the ticket this returns.
+fn State.page_op(mut s: State, op: PageOp) -> u64 needs { Native } fails { WebViewError } {
+    if !s.ready || !(s.kind is .WebPreview) { fail .RuntimeInitFailed }
+    op.validate()?
+    let ticket = s.ticket()
+    let sent = match op {
+        .Checkpoint => { s.answer_now(ticket, "{}"); true }
+        // The engine can already name the entry a cancelled traversal wanted: only its own event counts.
+        .History { capture } if !capture && s.history_pending => { s.answer_now(ticket, "{\"pending\":true}"); true }
+        .HitTest { x, y } => s.send(cdp_call(.Viewport)?, .Metrics { ticket, x, y })
+        .SetFileChooserIntercept { enabled } => {
+            let params = if enabled { "{\"enabled\":true,\"cancel\":true}" } else { "{\"enabled\":false}" }
+            s.send(call("Page.setInterceptFileChooserDialog", params), .Chooser { ticket, enabled })
+        }
+        _ => s.send(cdp_call(op)?, .Op { ticket, op: op.clone() })
+    }
+    if !sent { fail .RuntimeInitFailed }
+    ticket
+}
+
+fn State.answer_now(mut s: State, ticket: u64, text: str) needs { Native } {
+    s.reply(ticket, .Ok(text.clone()))
+    Native.wake(s.raw)
+}
+
+// ---- Emulation ----
+
+fn State.set_preview_profile(mut s: State, mobile: Option<(u32, u32)>, zoom: f64) -> bool needs { Native } {
+    if !std.f64.is_finite(zoom) || zoom <= 0.0 || !s.created { return false }
+    if Native.zoom(s.raw, if mobile.is_some() { 1.0 } else { zoom }) == 0 { return false }
+    let profile: Option<Profile> = if mobile is .Some((width, height)) { .Some(Profile { width, height, scale: zoom }) } else { .None }
+    s.emulate(profile)
+    // The caller may stop asking only once the change is in effect.
+    s.mobile.settled(profile)
+}
+
+fn State.emulate(mut s: State, profile: Option<Profile>) needs { Native } {
+    let calls = s.mobile.begin(profile, host_text(s.raw, 1))
+    for c in calls { if !s.send(c, .Mobile) { s.mobile_answer(false) } }
+}
+
+fn State.mobile_answer(mut s: State, ok: bool) needs { Native } {
+    if !s.mobile.answer(ok) { return }
+    let current = s.mobile.desired == s.mobile.running
+    if s.starts_mobile && (current || s.mobile.failed) {
+        s.starts_mobile = false
+        s.mobile.needs_reload = false
+        if s.mobile.failed { queue_event(mut s.events, .InitFailed(.RuntimeInitFailed)); return }
+        s.start()
+    } else if current && !s.mobile.failed && s.mobile.needs_reload {
+        s.mobile.needs_reload = false
+        let _ = Native.command(s.raw, 0)
+    }
+    if !current {
+        let wanted = s.mobile.desired
+        s.emulate(wanted)
+    }
+}
+
+// ---- Element comments ----
+
+fn State.read_comment(mut s: State) -> u64 needs { Native } fails { WebViewError } {
+    if !s.ready { fail .RuntimeInitFailed }
+    let ticket = s.ticket()
+    let generation = s.comment_generation
+    let sent = if s.comment_context is .Some(context) {
+        s.send(comment_call(context, cn.webview.assets.COMMENT), .Comment { ticket, generation })
+    } else {
+        s.send(call("Page.getFrameTree", "{}"), .CommentFrame { ticket, generation })
+    }
+    if !sent { s.comment_context = .None; fail .RuntimeInitFailed }
+    ticket
+}
+
+fn State.stop_comment(mut s: State) needs { Native } {
+    s.comment_generation += 1
+    if s.comment_context is .Some(context) {
+        let c = comment_call(context, "window.__codenomadPreviewComment?.(false) ?? ''")
+        let _ = Native.call(s.raw, 0, "", c.method, c.params)
+    }
+}
+
+fn comment_call(context: i64, script: str) -> CdpCall {
+    call("Runtime.evaluate", "{\"contextId\":$context,\"expression\":${quote(script)},\"returnByValue\":true}")
+}
+
+// ---- What the host reports ----
+
+fn State.start(mut s: State) needs { Native } {
+    s.ready = true
+    if s.bounds is .Some(b) { s.bounds = .None; s.set_bounds(b, s.scale) }
+    if s.on_screen { s.show(true) }
+    let html = std.mem.take(mut s.html)
+    let url = std.mem.take(mut s.url)
+    if !html.is_empty() { let _ = Native.html(s.raw, html) }
+    else if !url.is_empty() { let _ = Native.navigate(s.raw, url) }
+    queue_event(mut s.events, .Ready)
+}
+
+fn State.created(mut s: State, ok: bool) needs { Native } {
+    if !ok { queue_event(mut s.events, .InitFailed(.RuntimeInitFailed)); return }
+    s.created = true
+    for c in std.mem.take(mut s.cookies) {
+        Native.cookie(s.raw, c.name, c.value, c.domain, c.path, if c.secure { 1 } else { 0 }, if c.http_only { 1 } else { 0 })
+    }
+    // The first page must already see the phone.
+    let wanted = s.mobile.desired
+    if s.starts_mobile { s.emulate(wanted) } else { s.start() }
+}
+
+/// The answer to call `id`: a result, or nothing when the engine refused or dropped it.
+fn State.answered(mut s: State, id: u64, result: Option<str>) needs { Native } {
+    let .Some(waiting) = s.calls.remove(id) else { return }
+    let parsed: Option<std.json.Value> = if result is .Some(text) { (try std.json.Value.parse(text)).ok() } else { .None }
+    match move waiting {
+        .Op { ticket, op } => {
+            if result is .Some(text) { s.reply(ticket, try normalize_reply(op, text)) }
+            else { s.reply(ticket, .Err(.RuntimeInitFailed)) }
+        }
+        .Metrics { ticket, x, y } => {
+            if parsed is .Some(metrics) && s.send(hit_test_call(x, y, metrics), .Op { ticket, op: .HitTest { x, y } }) { return }
+            s.reply(ticket, .Err(.RuntimeInitFailed))
+        }
+        .Chooser { ticket, enabled } => {
+            if result.is_some() || !enabled { s.reply(ticket, .Ok("{}")); return }
+            // Older engines do not know `cancel`.
+            if s.send(call("Page.setInterceptFileChooserDialog", "{\"enabled\":true}"), .Op { ticket, op: .SetFileChooserIntercept { enabled } }) { return }
+            s.reply(ticket, .Err(.RuntimeInitFailed))
+        }
+        .Mobile => s.mobile_answer(result.is_some())
+        .CommentFrame { ticket, generation } => {
+            let frame = if parsed is .Some(v) { text_at(v, "frameTree/frame/id") ?? "" } else { "" }
+            let world = call("Page.createIsolatedWorld", "{\"frameId\":${quote(frame)},\"worldName\":\"codenomad-preview-comment\"}")
+            if generation == s.comment_generation && !frame.is_empty() && s.send(world, .CommentWorld { ticket, generation }) { return }
+            s.reply(ticket, .Ok(""))
+        }
+        .CommentWorld { ticket, generation } => {
+            let context: Option<i64> = if parsed is .Some(v) && at_path(v, "executionContextId") is .Some(id) { id.as_i64() } else { .None }
+            if generation == s.comment_generation && context is .Some(id) {
+                s.comment_context = context
+                if s.send(comment_call(id, cn.webview.assets.COMMENT), .Comment { ticket, generation }) { return }
+            }
+            s.reply(ticket, .Ok(""))
+        }
+        .Comment { ticket, generation } => {
+            if generation != s.comment_generation { s.reply(ticket, .Ok("")); return }
+            let text: Option<str> = if parsed is .Some(v) { text_at(v, "result/value") } else { .None }
+            // A new document has a new world.
+            if text is .None { s.comment_context = .None }
+            let text = text ?? ""
+            s.reply(ticket, .Ok(if text.len() <= MAX_COMMENT { text } else { "" }))
+        }
+    }
+}
+
+/// Reads everything the host queued.
+fn State.pump(mut s: State, now_ms: u64) needs { Native } {
+    let head = EventHead {}
+    while Native.next(s.raw, mut head) != 0 {
+        let a = std.Vec.zeroed_u8(head.a_len)
+        let b = std.Vec.zeroed_u8(head.b_len)
+        Native.take(s.raw, mut a, mut b)
+        let (ok, back, forward) = (head.flags & 1 != 0, head.flags & 2 != 0, head.flags & 4 != 0)
+        if head.kind == EV_PROTOCOL {
+            let cut = head.a_len - head.id
+            s.diagnostics.record(lossy(a.view_of()[..cut]), lossy(b), lossy(a.view_of()[cut..]), now_ms)
+        } else if head.kind == EV_REPLY {
+            s.answered(head.id, if ok { .Some(lossy(a)) } else { .None })
+        } else if head.kind == EV_CREATED {
+            s.created(ok)
+        } else if head.kind == EV_STARTING {
+            s.diagnostics.restart(head.id)
+            queue_event(mut s.events, .NavigationStarting { url: lossy(a) })
+        } else if head.kind == EV_SOURCE {
+            queue_event(mut s.events, .SourceChanged { url: lossy(a) })
+            queue_event(mut s.events, .HistoryChanged { can_go_back: back, can_go_forward: forward })
+        } else if head.kind == EV_COMPLETED {
+            queue_event(mut s.events, .NavigationCompleted { success: ok, can_go_back: back, can_go_forward: forward })
+        } else if head.kind == EV_HISTORY {
+            s.history_pending = false
+            queue_event(mut s.events, .HistoryChanged { can_go_back: back, can_go_forward: forward })
+        } else if head.kind == EV_BLOCKED {
+            queue_event(mut s.events, .NavigationBlocked)
+        } else if head.kind == EV_LOST {
+            queue_event(mut s.events, .OfflineHtmlLost)
+        } else if head.kind == EV_POPUP {
+            s.popups.push((head.id, ok))
+        } else if head.kind == EV_CLOSED {
+            s.closed = true
+            s.ready = false
+            s.created = false
+        }
+    }
+}
+
+fn State.read_diagnostics(mut s: State, after: u64, now_ms: u64) -> Option<str> needs { Native } {
+    if !s.ready || !(s.kind is .WebPreview) { return .None }
+    s.pump(now_ms)
+    .Some(s.diagnostics.read(after))
+}
+
+/// A text of the host: 0 the page's title, 1 the engine's version.
+fn host_text(raw: u64, what: u32) -> str needs { Native } {
+    let out = std.Vec.zeroed_u8(8192)
+    let n = std.num.min(Native.text(raw, what, mut out), 8192u64)
+    lossy(out.view_of()[..n])
+}

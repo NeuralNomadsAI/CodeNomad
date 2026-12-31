@@ -1,0 +1,142 @@
+namespace cn.webview
+
+priv fn refusal(op: PageOp) -> str { try { op.validate()?; "" } catch { e => e.code() } }
+
+priv fn fixed(function: str, handle: Option<str>, args: Vec<PageArg>) -> PageOp {
+    PageOp.Call { function: function.clone(), handle: handle.clone(), args: args.clone() }
+}
+
+priv fn press(button: str, click_count: u32) -> PageOp {
+    PageOp.Pointer { event: PointerEvent {
+        kind: "mousePressed", x: 10.5, y: 20.0, button: .Some(button.clone()), buttons: .Some(1), click_count: .Some(click_count), modifiers: 8,
+    } }
+}
+
+test "operations refuse unknown functions and bad arguments" {
+    let h = Option.Some("h")
+    let cases: Vec<(PageOp, str)> = [
+        (fixed("mark-input", .None, []), "unsupported_platform"),
+        (fixed("Runtime.evaluate", .None, []), "unsupported_platform"),
+        (fixed("select", h, [.Text("wrong")]), "invalid_bounds"),
+        (fixed("select", h, [.Texts(["right"])]), ""),
+        (fixed("focus", .None, []), "invalid_bounds"),
+        (fixed("active-element", h, []), "invalid_bounds"),
+        (.Resolve { node: 0 }, "invalid_bounds"),
+        (.Resolve { node: 9007199254740992 }, "invalid_bounds"),
+        (.SetFileInputFiles { node: 1, files: ["relative.txt"] }, "invalid_bounds"),
+        (.SetFileInputFiles { node: 1, files: [] }, "invalid_bounds"),
+        (.Pointer { event: PointerEvent { kind: "mouseMoved", x: std.f64.NAN, y: 0.0 } }, "invalid_bounds"),
+        (.Pointer { event: PointerEvent { kind: "touch", x: 0.0, y: 0.0 } }, "invalid_bounds"),
+        (press("fourth", 1), "invalid_bounds"),
+        (.Evaluate { script: std.text.repeat("\u{e9}", 100000), handle: .None, timeout_ms: 1 }, ""),
+        (.Evaluate { script: std.text.repeat("\u{e9}", 100001), handle: .None, timeout_ms: 1 }, "invalid_bounds"),
+    ]
+    for (op, want) in cases { std.test.assert_eq("$op"[..12], refusal(op), want) }
+}
+
+test "WebKit requests carry the document and no text that could end a script" {
+    let json = webkit_request(fixed("set-value", .Some("h1"), [.Text("\";</script>\u{2028}"), .Flag(false)]), "doc-1")?
+    assert json == r#"{"op":"call","function":"set-value","handle":"h1","args":["\";\u003c/script\u003e\u2028",false],"expectedDocument":"doc-1"}"#
+    for op in [PageOp.Screenshot, PageOp.DescribeFileInput { node: 42 }, press("left", 1)] {
+        assert (try webkit_request(op, "")) == .Err(.UnsupportedPlatform)
+    }
+    assert webkit_script(.Tree, "")?.starts_with(r#"(() => { const request = "{\"op\":\"tree\"}";"#)
+}
+
+test "input goes out with its exact fields" {
+    let wheel = PageOp.Wheel { event: WheelEvent { x: 1.0, y: 2.0, delta_x: 0.0, delta_y: -600.0 } }
+    let key = PageOp.Keyboard { event: KeyboardEvent {
+        kind: "keyDown", key: "\"", code: "Digit3", windows_virtual_key_code: 51, text: .Some("\""),
+    } }
+    let cases: Vec<(PageOp, str)> = [
+        (press("left", 1), r#"{"type":"mousePressed","x":10.5,"y":20,"modifiers":8,"button":"left","buttons":1,"clickCount":1}"#),
+        (wheel, r#"{"type":"mouseWheel","x":1,"y":2,"deltaX":0,"deltaY":-600,"modifiers":0}"#),
+        (key, r#"{"type":"keyDown","key":"\"","code":"Digit3","windowsVirtualKeyCode":51,"modifiers":0,"text":"\"","unmodifiedText":"\""}"#),
+        (.SetFileInputFiles { node: 42, files: ["/tmp/CV r\u{e9}sum\u{e9}.pdf"] }, ""),
+    ]
+    for (op, want) in cases {
+        if want.is_empty() { continue }
+        std.test.assert_eq(want, cdp_call(op)?.params, want)
+    }
+}
+
+test "arguments travel by value, never inside the source" {
+    let c = cdp_call(fixed("set-value", .Some("obj-1"), [.Text("\";evil()"), .Flag(false)]))?
+    let params = std.json.Value.parse(c.params)?
+    assert c.method == "Runtime.callFunctionOn"
+    assert json_at(params, "arguments") == r#"[{"value":"\";evil()"},{"value":false}]"#
+    assert !(text_at(params, "functionDeclaration") ?? "evil()").contains("evil()")
+    assert json_at(params, "returnByValue") == "true"
+}
+
+test "replies become the same shape on every system" {
+    let viewport = r#"{"cssLayoutViewport":{"clientWidth":800,"clientHeight":600,"pageX":0}}"#
+    let same = r#"{"currentIndex":2,"entries":[{"id":4,"url":"u","title":"Same"},{"id":6,"url":"u","title":"Same"},{"id":7,"url":"u","title":"Same"},{"id":8,"url":"u","title":"Same"}]}"#
+    let cases: Vec<(PageOp, str, str)> = [
+        (.Resolve { node: 1 }, r#"{"object":{"objectId":"o"}}"#, r#"{"handle":"o"}"#),
+        (.Resolve { node: 1 }, "{}", "{}"),
+        (.HitTest { x: 0, y: 0 }, r#"{"backendNodeId":9}"#, r#"{"node":9}"#),
+        (.Viewport, viewport, r#"{"width":800,"height":600}"#),
+        (fixed("focus", .Some("h"), []), r#"{"result":{"value":true}}"#, r#"{"value":true}"#),
+        (fixed("active-element", .None, []), r#"{"result":{"objectId":"a"}}"#, r#"{"handle":"a"}"#),
+        (fixed("focus", .Some("h"), []), r#"{"exceptionDetails":{"text":"x","exception":{"description":"Error: gone"}}}"#,
+            r#"{"exception":"Error: gone"}"#),
+        (.DescribeFileInput { node: 42 }, r#"{"node":{"localName":"input","attributes":["type","FILE","multiple",""]}}"#,
+            r#"{"fileInput":true,"multiple":true,"directory":false,"disabled":false}"#),
+        // Entries that look alike differ by their identifiers.
+        (.History { capture: true }, same,
+            r#"{"back":6,"current":7,"forward":8,"url":"u","title":"Same","canGoBack":true,"canGoForward":true}"#),
+        (.History { capture: false }, r##"{"currentIndex":0,"entries":[{"id":6,"url":"#s"},{"id":7,"url":"u"}]}"##,
+            r##"{"back":null,"current":6,"forward":7,"url":"#s","title":"","canGoBack":false,"canGoForward":true}"##),
+        (.History { capture: false }, "{}",
+            r#"{"back":null,"current":null,"forward":null,"url":null,"title":"","canGoBack":false,"canGoForward":false}"#),
+    ]
+    for (op, reply, want) in cases { std.test.assert_eq(reply, normalize_reply(op, reply)?, want) }
+}
+
+test "a hit test adds the scroll offset" {
+    let modern = std.json.Value.parse(r#"{"cssLayoutViewport":{"pageX":5.2,"pageY":2900.9}}"#)?
+    assert hit_test_call(25, 20, modern).params.starts_with(r#"{"x":30,"y":2920,"#)
+    let legacy = std.json.Value.parse(r#"{"cssLayoutViewport":null,"layoutViewport":{"pageX":12.0,"pageY":40.0}}"#)?
+    assert hit_test_call(3, 4, legacy).params.starts_with(r#"{"x":15,"y":44,"#)
+}
+
+test "a script runs once, without a user gesture, under its deadline" {
+    let script = "document.title; // title {result}"
+    let page = cdp_call(.Evaluate { script, handle: .None, timeout_ms: 2000 })?
+    let params = std.json.Value.parse(page.params)?
+    assert page.method == "Runtime.evaluate"
+    assert json_at(params, "userGesture") == "false" && json_at(params, "timeout") == "2000"
+    let source = text_at(params, "expression") ?? ""
+    assert source.contains("const source = \"document.title; // title {result}\";")
+    assert source.contains("setTimeout(() => resolve(\"t\"), 2000)")
+
+    let element = cdp_call(.Evaluate { script: "e => e.title", handle: .Some("e1"), timeout_ms: 5 })?
+    let params = std.json.Value.parse(element.params)?
+    assert element.method == "Runtime.callFunctionOn"
+    assert json_at(params, "arguments") == r#"[{"objectId":"e1"},{"value":"e => e.title"}]"#
+    assert !(text_at(params, "functionDeclaration") ?? "e.title").contains("e.title")
+    assert at_path(params, "timeout") is .None
+    assert (try cdp_call(.Evaluate { script: "1", handle: .None, timeout_ms: 0 })).is_err()
+}
+
+priv fn envelope(v: str) -> str { "{\"result\":{\"value\":${quote(v)}}}" }
+
+test "a script's result is JSON, bounded, or an error the agent can act on" {
+    let thrown: fn(u64) -> str = { n => "{\"exceptionDetails\":{\"exception\":{\"description\":\"${std.text.repeat("\u{e9}", n)}\"}}}" }
+    let cases: Vec<(str, str)> = [
+        (envelope("vnull"), r#"{"value":null}"#),
+        (envelope("v[1, \"intact \u{1f600}\"]"), "{\"value\":[1, \"intact \u{1f600}\"]}"),
+        (envelope("eError: failed"), "Error: failed\"}"),
+        (envelope("vinvalid"), "not JSON-serializable"),
+        (envelope("i"), "not JSON-serializable"),
+        (envelope("v\"${std.text.repeat("\u{e9}", 55000)}\""), "100 KiB"),
+        (envelope("s"), "Unknown or stale ref in this preview"),
+        (envelope("t"), "deadline"),
+        (envelope("b"), "100 KiB"),
+        (thrown(850), "${std.text.repeat("\u{e9}", 800)}\"}"),
+        (thrown(MAX_CDP_BYTES), "100 KiB"),
+    ]
+    for (reply, want) in cases { assert normalize_evaluation(reply).contains(want) }
+    assert !normalize_evaluation(thrown(850)).contains(std.text.repeat("\u{e9}", 801))
+}

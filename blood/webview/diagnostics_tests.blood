@@ -1,0 +1,75 @@
+namespace cn.webview
+
+priv fn read(mut d: Diagnostics, after: u64) -> std.json.Value {
+    std.json.Value.parse(d.read(after)) catch { _ => .Null }
+}
+
+test "a console flood keeps network events, and oversized text is cut" {
+    let d = Diagnostics.new(1)
+    d.record("Network.loadingFinished", r#"{"requestId":"r1"}"#, "", 0)
+    for _ in 0..d.spec.max_events + 3 { d.record("Runtime.consoleAPICalled", r#"{"args":[]}"#, "", 0) }
+    let first = read(mut d, 0)
+    assert json_at(first, "events").starts_with(r#"[{"method":"Network.loadingFinished","params":{"requestId":"r1"}},"#)
+    assert json_at(first, "lost/messages") == "3"
+    assert json_at(first, "more") == "true"
+
+    let wide = Diagnostics.new(2)
+    let text = std.text.repeat("x", wide.spec.max_read_bytes + 1)
+    wide.record("Runtime.consoleAPICalled", "{\"args\":[{\"type\":\"string\",\"preview\":1,\"value\":\"$text\"}]}", "", 0)
+    let kept = json_at(read(mut wide, 0), "events")
+    assert kept.contains("\"${std.text.repeat("x", wide.spec.max_text + 1)}\"") && !kept.contains("preview")
+    // A network event has no text to cut.
+    wide.record("Network.responseReceived", "{\"requestId\":\"big\",\"x\":\"$text\"}", "", 0)
+    assert json_at(read(mut wide, 1), "lost/requests") == "1"
+}
+
+test "a new document starts an epoch and keeps the live contexts" {
+    let d = Diagnostics.new(1)
+    d.record("Runtime.executionContextCreated", r#"{"context":{"id":1,"auxData":{"frameId":"f","isDefault":true}}}"#, "", 0)
+    d.record("Log.entryAdded", r#"{"entry":{"text":"old"}}"#, "", 0)
+    assert json_at(read(mut d, 0), "epoch") == "\"1:1\""
+    d.restart(10)
+    // A redirect has the same navigation.
+    d.record("Log.entryAdded", r#"{"entry":{"text":"redirect"}}"#, "", 0)
+    d.restart(10)
+    let after = read(mut d, 0)
+    assert json_at(after, "epoch") == "\"1:2\"" && json_at(after, "next") == "3"
+    assert json_at(after, "contexts") == r#"[{"id":1,"page":true}]"#
+    // An explicit opening always starts one.
+    d.restart(0)
+    let reopened = read(mut d, 3)
+    assert json_at(reopened, "epoch") == "\"1:3\"" && json_at(reopened, "events") == "[]"
+    assert json_at(reopened, "next") == "3" && json_at(reopened, "more") == "false"
+}
+
+test "contexts follow their session" {
+    let d = Diagnostics.new(1)
+    let created = r#"{"context":{"id":1,"auxData":{"isDefault":true}}}"#
+    for session in ["", "child", "frame"] { d.record("Runtime.executionContextCreated", created, session, 0) }
+    d.record("Runtime.executionContextDestroyed", r#"{"executionContextId":1}"#, "child", 0)
+    d.record("Target.detachedFromTarget", r#"{"sessionId":"frame"}"#, "", 0)
+    assert json_at(read(mut d, 0), "contexts") == r#"[{"id":1,"page":false}]"#
+}
+
+test "requests that ended unread are named, even past one buffer of losses" {
+    let d = Diagnostics.new(1)
+    let max = d.spec.max_events
+    for i in 0..max { d.record("Network.loadingFinished", "{\"requestId\":\"$i\"}", "", 0) }
+    for method in ["Network.loadingFailed", "Network.loadingFinished"] { d.record(method, r#"{"requestId":"live"}"#, "child", 0) }
+    d.record("Target.detachedFromTarget", r#"{"sessionId":"frame"}"#, "", 0)
+    for _ in 0..max { d.record("Network.responseReceivedExtraInfo", r#"{"requestId":"x"}"#, "", 0) }
+    let r = read(mut d, 0)
+    assert json_at(r, "lost/requests") == "${max + 1}"
+    let ended = json_at(r, "lostRequests")
+    assert ended.contains("\"child:live\"") && ended.contains("\"frame:*\"") && !ended.contains("\":0\"")
+    if at_path(r, "lostRequests") is .Some(list) { assert list.len() == max }
+    d.restart(0)
+    assert json_at(read(mut d, 0), "lostRequests") == "[]"
+}
+
+test "a WebSocket keeps its creation time" {
+    let d = Diagnostics.new(1)
+    d.record("Network.webSocketCreated", r#"{"requestId":"ws"}"#, "s", 1234)
+    assert json_at(read(mut d, 0), "events")
+        == r#"[{"method":"Network.webSocketCreated","params":{"requestId":"ws"},"session":"s","timestampMs":1234}]"#
+}

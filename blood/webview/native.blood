@@ -1,0 +1,137 @@
+/// The hosts in `native/`, and the decisions they ask Blood for. `native/host.h` states the contract.
+namespace cn.webview
+
+@repr(C) @derive(Copy)
+pub struct EventHead { id: u64 = 0, a_len: u64 = 0, b_len: u64 = 0, kind: u32 = 0, flags: u32 = 0 }
+
+/// The C functions of the host.
+pub extern service Host {
+    fn engine() -> u32 = "cw_engine"
+    fn open(host: u64, kind: u32, restricted: u32, folder: [u8], store: [u8], origin: [u8], scope: [u8], prefix: [u8], links: [u8]) -> u64 = "cw_open"
+    fn close(view: u64) = "cw_close"
+    fn next(view: u64, mut head: EventHead) -> u32 = "cw_next"
+    fn take(view: u64, mut a: [u8], mut b: [u8]) = "cw_take"
+    fn wake(view: u64) = "cw_wake"
+    fn cookie(view: u64, name: [u8], value: [u8], domain: [u8], path: [u8], secure: u32, http_only: u32) = "cw_cookie"
+    fn parent(view: u64, host: u64) -> u32 = "cw_parent"
+    fn bounds(view: u64, x: i32, y: i32, w: u32, h: u32, scale: f64) -> u32 = "cw_bounds"
+    fn visible(view: u64, visible: u32, on_screen: u32) -> u32 = "cw_visible"
+    fn zoom(view: u64, zoom: f64) -> u32 = "cw_zoom"
+    fn navigate(view: u64, url: [u8]) -> u32 = "cw_navigate"
+    fn html(view: u64, html: [u8]) -> u32 = "cw_html"
+    fn command(view: u64, command: u32) -> u32 = "cw_command"
+    fn text(view: u64, what: u32, mut out: [u8]) -> u64 = "cw_text"
+    fn call(view: u64, id: u64, session: [u8], method: [u8], params: [u8]) -> u32 = "cw_call"
+    fn listen(view: u64, method: [u8]) = "cw_listen"
+    fn popup(view: u64, origin: [u8], focus: u32) -> u64 = "cw_popup"
+    fn popup_show(view: u64, how: u32) -> u32 = "cw_popup_show"
+    fn own(host: u64, owner: u64) -> u32 = "cw_own"
+    fn process_start() -> u64 = "cw_process_start"
+}
+
+/// The same, as a service that tests can replace.
+pub service Native {
+    fn engine() -> u32
+    fn open(host: u64, kind: u32, restricted: u32, folder: [u8], store: [u8], origin: [u8], scope: [u8], prefix: [u8], links: [u8]) -> u64
+    fn close(view: u64)
+    fn next(view: u64, mut head: EventHead) -> u32
+    fn take(view: u64, mut a: [u8], mut b: [u8])
+    fn wake(view: u64)
+    fn cookie(view: u64, name: [u8], value: [u8], domain: [u8], path: [u8], secure: u32, http_only: u32)
+    fn parent(view: u64, host: u64) -> u32
+    fn bounds(view: u64, x: i32, y: i32, w: u32, h: u32, scale: f64) -> u32
+    fn visible(view: u64, visible: u32, on_screen: u32) -> u32
+    fn zoom(view: u64, zoom: f64) -> u32
+    fn navigate(view: u64, url: [u8]) -> u32
+    fn html(view: u64, html: [u8]) -> u32
+    fn command(view: u64, command: u32) -> u32
+    fn text(view: u64, what: u32, mut out: [u8]) -> u64
+    fn call(view: u64, id: u64, session: [u8], method: [u8], params: [u8]) -> u32
+    fn listen(view: u64, method: [u8])
+    fn popup(view: u64, origin: [u8], focus: u32) -> u64
+    fn popup_show(view: u64, how: u32) -> u32
+    fn own(host: u64, owner: u64) -> u32
+    fn process_start() -> u64
+}
+
+pub layer Native.Live: Native needs { Host } {
+    fn engine() -> u32 { Host.engine() }
+    fn open(host: u64, kind: u32, restricted: u32, folder: [u8], store: [u8], origin: [u8], scope: [u8], prefix: [u8], links: [u8]) -> u64 { Host.open(host, kind, restricted, folder, store, origin, scope, prefix, links) }
+    fn close(view: u64) { Host.close(view) }
+    fn next(view: u64, mut head: EventHead) -> u32 { Host.next(view, mut head) }
+    fn take(view: u64, mut a: [u8], mut b: [u8]) { Host.take(view, mut a, mut b) }
+    fn wake(view: u64) { Host.wake(view) }
+    fn cookie(view: u64, name: [u8], value: [u8], domain: [u8], path: [u8], secure: u32, http_only: u32) { Host.cookie(view, name, value, domain, path, secure, http_only) }
+    fn parent(view: u64, host: u64) -> u32 { Host.parent(view, host) }
+    fn bounds(view: u64, x: i32, y: i32, w: u32, h: u32, scale: f64) -> u32 { Host.bounds(view, x, y, w, h, scale) }
+    fn visible(view: u64, visible: u32, on_screen: u32) -> u32 { Host.visible(view, visible, on_screen) }
+    fn zoom(view: u64, zoom: f64) -> u32 { Host.zoom(view, zoom) }
+    fn navigate(view: u64, url: [u8]) -> u32 { Host.navigate(view, url) }
+    fn html(view: u64, html: [u8]) -> u32 { Host.html(view, html) }
+    fn command(view: u64, command: u32) -> u32 { Host.command(view, command) }
+    fn text(view: u64, what: u32, mut out: [u8]) -> u64 { Host.text(view, what, mut out) }
+    fn call(view: u64, id: u64, session: [u8], method: [u8], params: [u8]) -> u32 { Host.call(view, id, session, method, params) }
+    fn listen(view: u64, method: [u8]) { Host.listen(view, method) }
+    fn popup(view: u64, origin: [u8], focus: u32) -> u64 { Host.popup(view, origin, focus) }
+    fn popup_show(view: u64, how: u32) -> u32 { Host.popup_show(view, how) }
+    fn own(host: u64, owner: u64) -> u32 { Host.own(host, owner) }
+    fn process_start() -> u64 { Host.process_start() }
+}
+
+const EV_CREATED: u32 = 1
+const EV_STARTING: u32 = 2
+const EV_SOURCE: u32 = 3
+const EV_COMPLETED: u32 = 4
+const EV_HISTORY: u32 = 5
+const EV_BLOCKED: u32 = 6
+const EV_REPLY: u32 = 7
+const EV_PROTOCOL: u32 = 8
+const EV_POPUP: u32 = 9
+const EV_CLOSED: u32 = 10
+const EV_LOST: u32 = 11
+
+priv fn lossy(bytes: [u8]) -> str { std.text.from_utf8_lossy(bytes) }
+
+/// `prefix` is a SideCar's, `origin` then its server's; without one, `origin` is the page's.
+@c_fn("cn_webview_allows")
+pub fn native_allows(download: u32, url: [u8], origin: [u8], prefix: [u8]) -> u32 {
+    let url = lossy(url)
+    let ok = if download != 0 { download_url_allowed(url, lossy(origin)) }
+        else if prefix.len > 0 { sidecar_url_allowed(url, lossy(origin), lossy(prefix)) }
+        else { site_url_allowed(url, lossy(origin)) }
+    if ok { 1 } else { 0 }
+}
+
+@c_fn("cn_webview_origin")
+pub fn native_origin(url: [u8], mut out: [u8]) -> u64 {
+    let origin = extract_origin(lossy(url)) ?? ""
+    if origin.len() > out.len { return 0 }
+    for i in 0..origin.len() { out[i] = origin.byte(i) }
+    origin.len()
+}
+
+/// A preview's engine exists: diagnostics start before its first page.
+@export("cn_webview_created")
+pub fn native_created(view: u64) needs { Host } {
+    if Host.engine() != 1 { return }
+    for method in Spec.load().events { Host.listen(view, method) }
+    Host.listen(view, "Target.attachedToTarget")
+    for c in enable_calls("") { let _ = Host.call(view, 0, "", c.method, c.params) }
+}
+
+/// A frame of another process or a worker waits: a frame gets the diagnostics too, then both run.
+@export("cn_webview_attached")
+pub fn native_attached(view: u64, params: [u8]) needs { Host } {
+    for c in attached_calls(lossy(params)) { let _ = Host.call(view, 0, c.session, c.method, c.params) }
+}
+
+pub fn attached_calls(params: str) -> Vec<CdpCall> {
+    let v = std.json.Value.parse(params) catch { _ => return [] }
+    let session = text_at(v, "sessionId") ?? ""
+    if session.is_empty() { return [] }
+    let kind = text_at(v, "targetInfo/type") ?? ""
+    let calls: Vec<CdpCall> = if kind == "iframe" { enable_calls(session) } else { [] }
+    calls.push(CdpCall { method: "Runtime.runIfWaitingForDebugger", params: "{}", session: session.clone() })
+    if kind == "worker" { calls.push(call("Target.detachFromTarget", "{\"sessionId\":${quote(session)}}")) }
+    calls
+}

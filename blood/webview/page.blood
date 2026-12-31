@@ -1,0 +1,206 @@
+/// The closed set of page operations. Only `Evaluate` takes the agent's JavaScript; the others map to
+/// fixed protocol calls (`cdp.blood`) or to the DOM reader WebKit runs in an isolated world.
+namespace cn.webview
+
+const MAX_SAFE_INT: u64 = 9007199254740991
+const MAX_COORD: f64 = 10000000.0
+const MAX_TEXT_ARG: u64 = 200000
+pub const MAX_SCRIPT_UNITS: u64 = 100000
+
+@derive(Eq, Show)
+pub enum PageArg {
+    Text { value: str }
+    Flag { value: bool }
+    Texts { items: Vec<str> }
+    Handle { id: str }
+}
+
+/// `kind` is `mouseMoved`, `mousePressed` or `mouseReleased`.
+@derive(Eq, Show)
+pub struct PointerEvent {
+    pub kind: str
+    pub x: f64
+    pub y: f64
+    pub button: Option<str> = .None
+    pub buttons: Option<u32> = .None
+    pub click_count: Option<u32> = .None
+    pub modifiers: u32 = 0
+}
+
+@derive(Copy, Eq, Show)
+pub struct WheelEvent { pub x: f64, pub y: f64, pub delta_x: f64, pub delta_y: f64, pub modifiers: u32 = 0 }
+
+/// `kind` is `keyDown`, `rawKeyDown` or `keyUp`.
+@derive(Eq, Show)
+pub struct KeyboardEvent {
+    pub kind: str
+    pub key: str
+    pub code: str
+    pub windows_virtual_key_code: u32
+    pub modifiers: u32 = 0
+    pub text: Option<str> = .None
+    pub location: Option<u32> = .None
+}
+
+@derive(Eq, Show)
+pub enum PageOp {
+    Tree
+    Viewport
+    ReleaseHandles
+    Checkpoint
+    /// `capture` keeps the current entry and its neighbours for the traversal that follows.
+    History { capture: bool }
+    Resolve { node: u64 }
+    ScrollIntoView { node: u64 }
+    Geometry { node: u64 }
+    HitTest { x: i64, y: i64 }
+    Call { function: str, handle: Option<str>, args: Vec<PageArg> }
+    Evaluate { script: str, handle: Option<str>, timeout_ms: u64 }
+    Pointer { event: PointerEvent }
+    Wheel { event: WheelEvent }
+    Keyboard { event: KeyboardEvent }
+    InsertText { handle: str, text: str }
+    Screenshot
+    SetFileChooserIntercept { enabled: bool }
+    DescribeFileInput { node: u64 }
+    SetFileInputFiles { node: u64, files: Vec<str> }
+    ResponseBody { request: str, session: Option<str> }
+}
+
+/// Whether `function` runs on an element, and its arguments: `s`tring, `b`ool, `l`ist or `h`andle.
+priv fn signature(function: str) -> Option<(bool, str)> {
+    match function {
+        "option-click" | "programmatic-click" | "file-input" | "focus" | "describe" | "field" | "delete-selection"
+            | "read-value" | "checked-state" => .Some((true, ""))
+        "select" | "select-values" => .Some((true, "l"))
+        "prepare" => .Some((true, "b"))
+        "set-value" => .Some((true, "sb"))
+        "receives" | "receives-wheel" => .Some((true, "h"))
+        "contains" | "body-text-includes" => .Some((true, "s"))
+        "active-element" | "document-root" | "input-acceptance" => .Some((false, ""))
+        _ => .None
+    }
+}
+
+priv fn PageArg.fits(arg: PageArg, rule: u8) -> bool {
+    match arg {
+        .Text(s) => rule == 's' && s.len() <= MAX_TEXT_ARG
+        .Flag(_) => rule == 'b'
+        .Handle(h) => rule == 'h' && valid_handle(h)
+        .Texts(items) => {
+            for s in items { if s.len() > 4096 { return false } }
+            rule == 'l' && items.len() <= 512
+        }
+    }
+}
+
+priv fn valid_handle(handle: str) -> bool { !handle.is_empty() && handle.len() <= 512 }
+
+priv fn valid_coord(v: f64) -> bool { std.f64.is_finite(v) && std.f64.abs(v) <= MAX_COORD }
+
+priv fn units(s: str) -> u64 {
+    let n: u64 = 0
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b < 0x80 || b >= 0xc0 { n += if b >= 0xf0 { 2 } else { 1 } }
+    }
+    n
+}
+
+priv fn PageOp.fits(op: PageOp) -> bool {
+    match op {
+        .Tree | .Viewport | .ReleaseHandles | .Checkpoint | .History { .. } | .Screenshot | .SetFileChooserIntercept { .. } => true
+        .Resolve { node } | .ScrollIntoView { node } | .Geometry { node } | .DescribeFileInput { node } =>
+            node > 0 && node <= MAX_SAFE_INT
+        .SetFileInputFiles { node, files } => {
+            for file in files { if !absolute(file) { return false } }
+            node > 0 && node <= MAX_SAFE_INT && files.len() >= 1 && files.len() <= 8
+        }
+        .HitTest { x, y } => valid_coord(x.to_f64()) && valid_coord(y.to_f64())
+        .Call { function, handle, args } => {
+            let .Some((on_element, rules)) = signature(function) else { return false }
+            if args.len() != rules.len() { return false }
+            for i in 0..args.len() { if !args[i].fits(rules.byte(i)) { return false } }
+            if handle is .Some(h) { on_element && valid_handle(h) } else { !on_element }
+        }
+        .Evaluate { script, handle, .. } =>
+            (script.len() <= MAX_SCRIPT_UNITS || units(script) <= MAX_SCRIPT_UNITS)
+                && (if handle is .Some(h) { valid_handle(h) } else { true })
+        .Pointer(e) => (e.kind == "mouseMoved" || e.kind == "mousePressed" || e.kind == "mouseReleased")
+            && valid_coord(e.x) && valid_coord(e.y) && e.modifiers <= 15
+            && (if e.button is .Some(b) { b == "left" || b == "right" || b == "middle" || b == "none" } else { true })
+            && (e.buttons ?? 0) <= 7 && (e.click_count ?? 0) <= 3
+        .Wheel(e) => valid_coord(e.x) && valid_coord(e.y) && valid_coord(e.delta_x) && valid_coord(e.delta_y) && e.modifiers <= 15
+        .Keyboard(e) => (e.kind == "keyDown" || e.kind == "rawKeyDown" || e.kind == "keyUp")
+            && e.key.len() <= 256 && e.code.len() <= 256 && (if e.text is .Some(t) { t.len() <= 256 } else { true })
+            && e.windows_virtual_key_code <= 65535 && e.modifiers <= 15 && (e.location ?? 0) <= 3
+        .InsertText { handle, text } => valid_handle(handle) && text.len() <= MAX_TEXT_ARG
+        .ResponseBody { request, session } => !request.is_empty() && request.len() <= 256
+            && (if session is .Some(s) { !s.is_empty() && s.len() <= 256 } else { true })
+    }
+}
+
+priv fn absolute(path: str) -> bool {
+    if std.path.host_flavor() is .Windows { std.path.is_fully_qualified_win(path) } else { path.starts_with("/") }
+}
+
+pub fn PageOp.validate(op: PageOp) fails { WebViewError } {
+    if op is .Call { function, .. } && signature(function) is .None { fail .UnsupportedPlatform }
+    if !op.fits() { fail .InvalidBounds }
+}
+
+/// `s` as a JSON string.
+pub fn quote(s: str) -> str { std.json.encode(s) }
+
+/// JSON or JavaScript that no HTML or JavaScript parser can end early.
+priv fn inert(text: str) -> str {
+    text.replace("<", "\\u003c").replace(">", "\\u003e").replace("\u{2028}", "\\u2028").replace("\u{2029}", "\\u2029")
+}
+
+/// A number as JavaScript writes it.
+priv fn number(x: f64) -> str {
+    if x == std.f64.trunc(x) && std.f64.abs(x) < 9.0e15 { "${x.to_i64()}" } else { "$x" }
+}
+
+/// `arg` as `read.generated.js` takes it.
+pub fn PageArg.webkit(arg: PageArg) -> str {
+    match arg {
+        .Text(s) => quote(s)
+        .Flag(b) => "$b"
+        .Texts(items) => std.json.encode(items)
+        .Handle(h) => "{\"handle\":${quote(h)}}"
+    }
+}
+
+/// The request `read.generated.js` takes. `document` is the token the page must still have, or empty.
+pub fn webkit_request(op: PageOp, document: str) -> str fails { WebViewError } {
+    op.validate()?
+    if document.len() > 128 { fail .InvalidBounds }
+    let body = match op {
+        .Tree => "\"op\":\"tree\""
+        .Viewport => "\"op\":\"viewport\""
+        .ReleaseHandles => "\"op\":\"release-handles\""
+        .Checkpoint => "\"op\":\"checkpoint\""
+        .Resolve { node } => "\"op\":\"resolve\",\"node\":$node"
+        .ScrollIntoView { node } => "\"op\":\"scroll-into-view\",\"node\":$node"
+        .Geometry { node } => "\"op\":\"geometry\",\"node\":$node"
+        .HitTest { x, y } => "\"op\":\"hit-test\",\"x\":$x,\"y\":$y"
+        .InsertText { handle, text } => "\"op\":\"insert-text\",\"handle\":${quote(handle)},\"text\":${quote(text)}"
+        .Call { function, handle, args } => {
+            let out = "\"op\":\"call\",\"function\":${quote(function)}"
+            if handle is .Some(h) { out.push(",\"handle\":${quote(h)}") }
+            let list: Vec<str> = []
+            for arg in args { list.push(arg.webkit()) }
+            "$out,\"args\":[${std.text.join(list, ",")}]"
+        }
+        _ => fail .UnsupportedPlatform
+    }
+    let token = if document.is_empty() { "" } else { ",\"expectedDocument\":${quote(document)}" }
+    inert("{$body$token}")
+}
+
+/// The program WebKit evaluates for `op`.
+pub fn webkit_script(op: PageOp, document: str) -> str fails { WebViewError } {
+    let request = quote(webkit_request(op, document)?)
+    "(() => { const request = $request;${cn.webview.assets.READ_PROGRAM}})()"
+}

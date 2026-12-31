@@ -1,0 +1,185 @@
+/// Page operations over the Chrome DevTools Protocol, which WebView2 speaks in process.
+namespace cn.webview
+
+const GROUP: str = "codenomad-automation"
+
+/// One protocol call. `params` is JSON.
+@derive(Eq, Show)
+pub struct CdpCall { pub method: str, pub params: str, pub session: str = "" }
+
+priv fn call(method: str, params: str) -> CdpCall { CdpCall { method: method.clone(), params: params.clone() } }
+
+/// The value at `path`, such as `result/value`.
+pub fn at_path(v: std.json.Value, path: str) -> Option<view std.json.Value> from { v } {
+    let cut = path.find("/") catch { _ => return v.get_view(path) }
+    let next = v.get_view(path[..cut])?
+    at_path(next, path[cut + 1..])
+}
+
+priv fn text_at(v: std.json.Value, path: str) -> Option<str> { at_path(v, path)?.as_str() }
+
+priv fn is_true(v: std.json.Value, key: str) -> bool {
+    if v.get_view(key) is .Some(x) { x.as_bool() == .Some(true) } else { false }
+}
+
+/// The JSON of the value at `path`, or `null`.
+priv fn json_at(v: std.json.Value, path: str) -> str { if at_path(v, path) is .Some(x) { x.encode() } else { "null" } }
+
+/// `{key: value}`, or `{}` without a value.
+priv fn optional(key: str, v: std.json.Value, path: str) -> str {
+    if at_path(v, path) is .Some(x) { "{\"$key\":${x.encode()}}" } else { "{}" }
+}
+
+/// The fixed function `name`: its source, whether it takes an element, whether it returns a handle.
+priv fn fixed_function(name: str) -> (str, bool, bool) fails { WebViewError } {
+    let source = std.json.Cursor.new(cn.webview.assets.FUNCTIONS)
+    try {
+        let f = source.field(name)?
+        (f.field("source")?.as_str()?, f.field("scope")?.as_str()? == "element", f.bool_or("handle", false)?)
+    } catch { std.json.Bad { .. } => fail .UnsupportedPlatform }
+}
+
+priv fn PageArg.cdp(arg: PageArg) -> str {
+    match arg {
+        .Handle(h) => "{\"objectId\":${quote(h)}}"
+        _ => "{\"value\":${arg.webkit()}}"
+    }
+}
+
+/// The single call that does `op`. The operations that need several are in `automation.blood`.
+pub fn cdp_call(op: PageOp) -> CdpCall fails { WebViewError } {
+    op.validate()?
+    match op {
+        .Tree => call("Accessibility.getFullAXTree", "{}")
+        .Viewport => call("Page.getLayoutMetrics", "{}")
+        .ReleaseHandles => call("Runtime.releaseObjectGroup", "{\"objectGroup\":\"$GROUP\"}")
+        .History { .. } => call("Page.getNavigationHistory", "{}")
+        .Resolve { node } => call("DOM.resolveNode", "{\"backendNodeId\":$node,\"objectGroup\":\"$GROUP\"}")
+        .ScrollIntoView { node } => call("DOM.scrollIntoViewIfNeeded", "{\"backendNodeId\":$node}")
+        .Geometry { node } => call("DOM.getContentQuads", "{\"backendNodeId\":$node}")
+        .DescribeFileInput { node } => call("DOM.describeNode", "{\"backendNodeId\":$node,\"depth\":0}")
+        .SetFileInputFiles { node, files } =>
+            call("DOM.setFileInputFiles", "{\"backendNodeId\":$node,\"files\":${std.json.encode(files)}}")
+        .Evaluate { script, handle, timeout_ms } => evaluate_call(script, handle, timeout_ms)?
+        .Call { function, handle, args } => {
+            let (source, on_element, returns_handle) = fixed_function(function)?
+            if !on_element {
+                let result = if returns_handle { "\"objectGroup\":\"$GROUP\"" } else { "\"returnByValue\":true" }
+                return call("Runtime.evaluate", "{\"expression\":${quote(source)},$result}")
+            }
+            let list: Vec<str> = []
+            for arg in args { list.push(arg.cdp()) }
+            let target = "\"objectId\":${quote(handle ?? "")},\"functionDeclaration\":${quote(source)}"
+            call("Runtime.callFunctionOn",
+                "{$target,\"arguments\":[${std.text.join(list, ",")}],\"returnByValue\":${!returns_handle},\"objectGroup\":\"$GROUP\"}")
+        }
+        .Pointer(e) => {
+            let out = "{\"type\":\"${e.kind}\",\"x\":${number(e.x)},\"y\":${number(e.y)},\"modifiers\":${e.modifiers}"
+            if e.button is .Some(b) { out.push(",\"button\":\"$b\"") }
+            if e.buttons is .Some(b) { out.push(",\"buttons\":$b") }
+            if e.click_count is .Some(c) { out.push(",\"clickCount\":$c") }
+            call("Input.dispatchMouseEvent", "$out}")
+        }
+        .Wheel(e) => call("Input.dispatchMouseEvent",
+            "{\"type\":\"mouseWheel\",\"x\":${number(e.x)},\"y\":${number(e.y)},\"deltaX\":${number(e.delta_x)},\"deltaY\":${number(e.delta_y)},\"modifiers\":${e.modifiers}}")
+        .Keyboard(e) => {
+            let out = "{\"type\":\"${e.kind}\",\"key\":${quote(e.key)},\"code\":${quote(e.code)},\"windowsVirtualKeyCode\":${e.windows_virtual_key_code},\"modifiers\":${e.modifiers}"
+            if e.text is .Some(t) { out.push(",\"text\":${quote(t)},\"unmodifiedText\":${quote(t)}") }
+            if e.location is .Some(l) { out.push(",\"location\":$l") }
+            call("Input.dispatchKeyEvent", "$out}")
+        }
+        .InsertText { text, .. } => call("Input.insertText", "{\"text\":${quote(text)}}")
+        .Screenshot => call("Page.captureScreenshot", "{\"format\":\"png\",\"fromSurface\":true}")
+        .ResponseBody { request, session } =>
+            CdpCall { method: "Network.getResponseBody", params: "{\"requestId\":${quote(request)}}", session: (session ?? "").clone() }
+        .Checkpoint | .HitTest { .. } | .SetFileChooserIntercept { .. } => fail .UnsupportedPlatform
+    }
+}
+
+priv fn viewport_of(metrics: std.json.Value) -> Option<view std.json.Value> from { metrics } {
+    if metrics.get_view("cssLayoutViewport") is .Some(css) && !css.is_null() { return metrics.get_view("cssLayoutViewport") }
+    metrics.get_view("layoutViewport")
+}
+
+priv fn floor_at(v: std.json.Value, key: str) -> i64 {
+    if v.get_view(key) is .Some(x) { std.f64.floor(x.as_f64() ?? 0.0).to_i64() } else { 0 }
+}
+
+/// `DOM.getNodeForLocation` takes document coordinates; a hit test has viewport ones.
+pub fn hit_test_call(x: i64, y: i64, metrics: std.json.Value) -> CdpCall {
+    let (left, top) = if viewport_of(metrics) is .Some(v) { (floor_at(v, "pageX"), floor_at(v, "pageY")) } else { (0i64, 0i64) }
+    call("DOM.getNodeForLocation",
+        "{\"x\":${x + left},\"y\":${y + top},\"includeUserAgentShadowDOM\":false,\"ignorePointerEventsNone\":false}")
+}
+
+/// A DOM attribute's value in the protocol's flat `[name, value, ...]` list.
+priv fn attribute(node: std.json.Value, name: str) -> Option<str> {
+    let list = node.get_view("attributes")?
+    let i: u64 = 0
+    while i + 1 < list.len() {
+        if list.at_view(i) is .Some(key) && key.as_str() == .Some(name.clone()) { return list.at_view(i + 1)?.as_str() }
+        i += 2
+    }
+    .None
+}
+
+priv fn describe_file_input(raw: std.json.Value) -> str {
+    let .Some(node) = raw.get_view("node") else { return "{\"fileInput\":false}" }
+    let is_file = text_at(node, "localName") == .Some("input")
+        && std.text.eq_ignore_ascii_case(attribute(node, "type") ?? "", "file")
+    let has: fn(std.json.Value, str) -> bool = { n, name => attribute(n, name).is_some() }
+    "{\"fileInput\":$is_file,\"multiple\":${has(node, "multiple")},\"directory\":${has(node, "webkitdirectory")},\"disabled\":${has(node, "disabled")}}"
+}
+
+/// The first `max` characters of `s`.
+pub fn first_chars(s: str, max: u64) -> str {
+    let n: u64 = 0
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b < 0x80 || b >= 0xc0 {
+            if n == max { return s[..i].clone() }
+            n += 1
+        }
+    }
+    s.clone()
+}
+
+/// The current entry and its neighbours, by the identifiers a traversal compares.
+priv fn describe_history(raw: std.json.Value) -> str {
+    let index = if raw.get_view("currentIndex") is .Some(i) { i.as_i64() ?? -1 } else { -1 }
+    let entry: fn(std.json.Value, i64, i64, str) -> str = { raw, index, offset, key =>
+        let count = if raw.get_view("entries") is .Some(list) { list.len().to_i64() } else { 0 }
+        let i = index + offset
+        if index < 0 || index >= count || i < 0 || i >= count { return "" }
+        if raw.get_view("entries") is .Some(list) && list.at_view(i.to_u64()) is .Some(e) { json_at(e, key) } else { "" }
+    }
+    let or_null: fn(str) -> str = { s => if s.is_empty() { "null" } else { s.clone() } }
+    let back = entry(raw, index, -1, "id")
+    let forward = entry(raw, index, 1, "id")
+    let title = std.json.decode<str>(entry(raw, index, 0, "title")) catch { _ => "" }
+    "{\"back\":${or_null(back)},\"current\":${or_null(entry(raw, index, 0, "id"))},\"forward\":${or_null(forward)},\"url\":${or_null(entry(raw, index, 0, "url"))},\"title\":${quote(first_chars(title, 2048))},\"canGoBack\":${!back.is_empty()},\"canGoForward\":${!forward.is_empty()}}"
+}
+
+/// The reply every system gives for `op`, from the protocol's.
+pub fn normalize_reply(op: PageOp, reply: str) -> str fails { WebViewError } {
+    if op is .Evaluate { .. } { return normalize_evaluation(reply) }
+    let raw = std.json.Value.parse(reply) catch { _ => fail .RuntimeInitFailed }
+    match op {
+        .Resolve { .. } => optional("handle", raw, "object/objectId")
+        .HitTest { .. } => optional("node", raw, "backendNodeId")
+        .Call { function, .. } => {
+            if raw.get_view("exceptionDetails") is .Some(failure) {
+                let message = text_at(failure, "exception/description") ?? text_at(failure, "text") ?? ""
+                return "{\"exception\":${quote(message)}}"
+            }
+            let (_, _, returns_handle) = fixed_function(function)?
+            if returns_handle { optional("handle", raw, "result/objectId") } else { optional("value", raw, "result/value") }
+        }
+        .Viewport => if viewport_of(raw) is .Some(v) && v.get_view("clientWidth").is_some() {
+            "{\"width\":${json_at(v, "clientWidth")},\"height\":${json_at(v, "clientHeight")}}"
+        } else { "{}" }
+        .DescribeFileInput { .. } => describe_file_input(raw)
+        .History { .. } => describe_history(raw)
+        _ => reply.clone()
+    }
+}

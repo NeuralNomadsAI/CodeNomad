@@ -1,0 +1,232 @@
+/// Console and network events of a preview, kept until the agent reads them. Network and page events
+/// have separate budgets, so a console flood never evicts a request.
+namespace cn.webview
+
+@derive(std.Json)
+pub struct Spec {
+    pub events: Vec<str>
+    @std.Json(rename: "messageEvents") message_events: Vec<str>
+    @std.Json(rename: "endingEvents") ending_events: Vec<str>
+    @std.Json(rename: "maxEvents") max_events: u64
+    @std.Json(rename: "maxBytes") max_bytes: u64
+    @std.Json(rename: "maxText") max_text: u64
+    @std.Json(rename: "maxRead") max_read: u64
+    @std.Json(rename: "maxReadBytes") max_read_bytes: u64
+    @std.Json(rename: "maxContexts") max_contexts: u64
+}
+
+/// Only a damaged build gets here.
+priv fn broken_asset<T>() -> T { assert false; broken_asset<T>() }
+
+pub fn Spec.load() -> Spec {
+    std.json.decode<Spec>(cn.webview.assets.DIAGNOSTICS) catch { _ => broken_asset<Spec>() }
+}
+
+/// The calls that turn the events on, for the page or for the frame `session` names.
+pub fn enable_calls(session: str) -> Vec<CdpCall> {
+    let spec = std.json.Value.parse(cn.webview.assets.DIAGNOSTICS) catch { _ => broken_asset<std.json.Value>() }
+    let out: Vec<CdpCall> = []
+    let .Some(list) = spec.get_view("enable") else { return out }
+    for i in 0..list.len() {
+        if list.at_view(i) is .Some(entry) && entry.at_view(0) is .Some(method) && entry.at_view(1) is .Some(params) {
+            out.push(CdpCall { method: method.as_str() ?? "", params: params.encode(), session: session.clone() })
+        }
+    }
+    out
+}
+
+struct Event { sequence: u64, method: str, params: str, session: str, stamp_ms: u64 }
+
+/// The last keys seen, each once.
+struct Window { keys: Set<str> = Set.new(), order: std.VecDeque<str> = std.VecDeque.new() }
+
+priv fn Window.remember(mut w: Window, key: str, max: u64) -> bool {
+    if !w.keys.insert(key.clone()) { return false }
+    if w.order.len() == max && w.order.pop_front() is .Some(oldest) { let _ = w.keys.remove(oldest) }
+    w.order.push_back(key.clone())
+    true
+}
+
+struct Context { session: str, id: i64, page: bool }
+
+pub struct Diagnostics {
+    spec: Spec
+    instance: u64
+    epoch: u64 = 1
+    sequence: u64 = 0
+    delivered: u64 = 0
+    lost_messages: u64 = 0
+    lost_requests: u64 = 0
+    recent_losses: Window = Window {}
+    ended_requests: Window = Window {}
+    navigation: u64 = 0
+    network: std.VecDeque<Event> = std.VecDeque.new()
+    network_bytes: u64 = 0
+    page: std.VecDeque<Event> = std.VecDeque.new()
+    page_bytes: u64 = 0
+    contexts: Vec<Context> = []
+}
+
+pub fn Diagnostics.new(instance: u64) -> Diagnostics { Diagnostics { spec: Spec.load(), instance } }
+
+priv fn is_network(method: str) -> bool { method.starts_with("Network.") || method == "Target.detachedFromTarget" }
+
+priv fn string_in(params: str, key: str) -> str { std.json.Cursor.new(params).str_or(key, "") catch { _ => "" } }
+
+/// Cuts oversized console text one character past `max`, so the reader still marks it as cut.
+priv fn shrink(v: std.json.Value, max: u64) -> std.json.Value {
+    match v {
+        .Str(s) => .Str(first_chars(s, max + 1))
+        .List { .. } => {
+            let out: Vec<std.json.Value> = []
+            for i in 0..v.len() { if v.at_view(i) is .Some(x) { out.push(shrink(x, max)) } }
+            .List { items: move out.items }
+        }
+        .Object { keys, values } => {
+            let (k, out): (Vec<str>, Vec<std.json.Value>) = ([], [])
+            for i in 0..keys.len() {
+                // A preview repeats the value.
+                if keys[i] == "preview" { continue }
+                k.push(keys[i].clone())
+                out.push(shrink(values[i], max))
+            }
+            .Object { keys: move k.items, values: move out.items }
+        }
+        _ => v.clone()
+    }
+}
+
+/// Follows the JavaScript contexts a script can run in.
+priv fn Diagnostics.track(mut d: Diagnostics, method: str, params: str, session: str) {
+    match method {
+        "Runtime.executionContextCreated" => {
+            let v = std.json.Value.parse(params) catch { _ => return }
+            let .Some(id) = at_path(v, "context/id") else { return }
+            let id = id.as_i64() ?? 0
+            let page = text_at(v, "context/auxData/frameId").is_some() && json_at(v, "context/auxData/isDefault") == "true"
+            d.contexts.retain() { c => c.session != session || c.id != id }
+            d.contexts.push(Context { session: session.clone(), id, page })
+            if d.contexts.len() > d.spec.max_contexts { let _ = d.contexts.remove(0) catch { _ => return } }
+        }
+        "Runtime.executionContextDestroyed" => {
+            let id = std.json.Cursor.new(params).i64_or("executionContextId", -1) ?? -1
+            d.contexts.retain() { c => c.session != session || c.id != id }
+        }
+        "Runtime.executionContextsCleared" => d.contexts.retain() { c => c.session != session }
+        "Target.detachedFromTarget" => {
+            let gone = string_in(params, "sessionId")
+            if !gone.is_empty() { d.contexts.retain() { c => c.session != gone } }
+        }
+        _ => ()
+    }
+}
+
+/// Counts an event the agent will never read, and names the requests that ended with it.
+priv fn Diagnostics.lose(mut d: Diagnostics, e: Event) {
+    let max = d.spec.max_events
+    if d.spec.message_events.contains(e.method) { d.lost_messages += 1; return }
+    if e.method == "Target.detachedFromTarget" {
+        let frame = string_in(e.params, "sessionId")
+        if !frame.is_empty() { let _ = d.ended_requests.remember("$frame:*", max) }
+        return
+    }
+    let request = string_in(e.params, "requestId")
+    if !is_network(e.method) || request.is_empty() { return }
+    let key = "${e.session}:$request"
+    if d.recent_losses.remember(key, max) { d.lost_requests += 1 }
+    if d.spec.ending_events.contains(e.method) { let _ = d.ended_requests.remember(key, max) }
+}
+
+/// Keeps one protocol event. `now_ms` is the wall clock.
+pub fn Diagnostics.record(mut d: Diagnostics, method: str, params: str, session: str, now_ms: u64) {
+    if !d.spec.events.contains(method) { return }
+    d.track(method, params, session)
+    let e = Event { sequence: 0, method: method.clone(), params: params.clone(), session: session.clone(), stamp_ms: 0 }
+    if params.len() > d.spec.max_read_bytes {
+        if d.spec.message_events.contains(method) && (try std.json.Value.parse(params)) is .Ok(v) {
+            e.params = shrink(v, d.spec.max_text).encode()
+        }
+        if e.params.len() > d.spec.max_read_bytes { d.lose(e); return }
+    }
+    d.sequence += 1
+    e.sequence = d.sequence
+    if method == "Network.webSocketCreated" { e.stamp_ms = now_ms }
+    if is_network(method) {
+        d.network_bytes += e.params.len()
+        d.network.push_back(move e)
+        while d.network.len() > d.spec.max_events || d.network_bytes > d.spec.max_bytes {
+            let .Some(old) = d.network.pop_front() else { return }
+            d.network_bytes -= old.params.len()
+            if old.sequence > d.delivered { d.lose(old) }
+        }
+    } else {
+        d.page_bytes += e.params.len()
+        d.page.push_back(move e)
+        while d.page.len() > d.spec.max_events || d.page_bytes > d.spec.max_bytes {
+            let .Some(old) = d.page.pop_front() else { return }
+            d.page_bytes -= old.params.len()
+            if old.sequence > d.delivered { d.lose(old) }
+        }
+    }
+}
+
+/// Starts an epoch for a new document, or for an explicit opening when `navigation` is 0. A redirect
+/// keeps its navigation's identifier and its epoch.
+pub fn Diagnostics.restart(mut d: Diagnostics, navigation: u64) {
+    if navigation != 0 && d.navigation == navigation { return }
+    d.navigation = navigation
+    d.network.clear()
+    d.page.clear()
+    d.network_bytes = 0
+    d.page_bytes = 0
+    d.epoch += 1
+    d.delivered = d.sequence
+    d.lost_messages = 0
+    d.lost_requests = 0
+    d.recent_losses = Window {}
+    d.ended_requests = Window {}
+}
+
+priv fn quoted_list(items: std.VecDeque<str>) -> str {
+    let out: Vec<str> = []
+    for i in 0..items.len() { if items.get(i) is .Some(s) { out.push(quote(s)) } }
+    std.text.join(out, ",")
+}
+
+/// The events after `after`, as the JSON the server reads.
+pub fn Diagnostics.read(mut d: Diagnostics, after: u64) -> str {
+    let next: Option<u64> = .None
+    let events: Vec<str> = []
+    let bytes: u64 = 0
+    let n: u64 = 0
+    let p: u64 = 0
+    while true {
+        // Merges the two queues in order.
+        let from_network = match (d.network.get(n), d.page.get(p)) {
+            (.Some(a), .Some(b)) => a.sequence < b.sequence
+            (.Some(_), .None) => true
+            (.None, .Some(_)) => false
+            (.None, .None) => break
+        }
+        let .Some(e) = (if from_network { d.network.get(n) } else { d.page.get(p) }) else { break }
+        if next is .None { next = .Some(std.num.max(after, e.sequence - 1)) }
+        if e.sequence > after {
+            if events.len() >= d.spec.max_read || bytes + e.params.len() > d.spec.max_read_bytes { break }
+            let session = if e.session.is_empty() { "" } else { ",\"session\":${quote(e.session)}" }
+            let stamp = if e.stamp_ms == 0 { "" } else { ",\"timestampMs\":${e.stamp_ms}" }
+            events.push("{\"method\":\"${e.method}\",\"params\":${e.params}$session$stamp}")
+            bytes += e.params.len()
+            next = .Some(e.sequence)
+        }
+        if from_network { n += 1 } else { p += 1 }
+    }
+    let next = next ?? std.num.max(after, d.sequence)
+    d.delivered = std.num.max(d.delivered, next)
+    let contexts: Vec<str> = []
+    for c in d.contexts {
+        let session = if c.session.is_empty() { "" } else { ",\"session\":${quote(c.session)}" }
+        contexts.push("{\"id\":${c.id},\"page\":${c.page}$session}")
+    }
+    let lost = "{\"messages\":${d.lost_messages},\"requests\":${d.lost_requests}}"
+    "{\"epoch\":\"${d.instance}:${d.epoch}\",\"events\":[${std.text.join(events, ",")}],\"next\":$next,\"lost\":$lost,\"lostRequests\":[${quoted_list(d.ended_requests.order)}],\"more\":${next < d.sequence},\"contexts\":[${std.text.join(contexts, ",")}]}"
+}

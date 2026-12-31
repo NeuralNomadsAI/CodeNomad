@@ -1,0 +1,123 @@
+/// The agent's JavaScript, run once with a deadline and a bounded result.
+namespace cn.webview
+
+const MAX_RESULT_BYTES: u64 = 102400
+/// Includes the protocol's wrapper and a second round of JSON escaping.
+pub const MAX_CDP_BYTES: u64 = 655360
+const MAX_EXCEPTION_CHARS: u64 = 800
+const TOO_LARGE: str = "Page JavaScript result exceeds 100 KiB. Return a smaller value."
+const NOT_JSON: str = "Page JavaScript result is not JSON-serializable. Return a plain JSON value."
+const TIMED_OUT: str = "Page JavaScript did not settle before the preview deadline."
+
+// Settles with a string: a page's Object.prototype.then cannot replace the envelope.
+const RESULT: str = r#"
+    const stringify = JSON.stringify;
+    const stopTimer = clearTimeout.bind(globalThis);
+    return new Promise(resolve => {
+        const timer = setTimeout(() => resolve("t"), {timeout});
+        const finish = envelope => {
+            resolve(envelope);
+            stopTimer(timer);
+        };
+        void (async () => {
+            let value;
+            try {
+                value = await run();
+            } catch (error) {
+                let envelope = "eUnknown exception";
+                try {
+                    envelope = "e" + String(error).slice(0, {exceptionLimit}).toWellFormed();
+                } catch {}
+                finish(envelope);
+                return;
+            }
+            try {
+                const encoded = stringify(value === undefined ? null : value,
+                    (_key, item) => typeof item === "string" ? item.toWellFormed() : item);
+                finish(typeof encoded !== "string" ? "i" : encoded.length > {limit} ? "b" : "v" + encoded);
+            } catch {
+                finish("i");
+            }
+        })();
+    });
+"#
+
+const ON_ELEMENT: str = r#"async function(element, source) {
+    if (!element.isConnected) return "s";
+    const run = () => {
+        const fn = new Function("return (\n" + source + "\n);")();
+        if (typeof fn !== "function") throw new TypeError("Pass a function when using ref.");
+        return Reflect.apply(fn, element, [element]);
+    };
+    {result}
+}"#
+
+// Compiles an expression first, then a statement body, and only runs the one that compiled: a runtime
+// SyntaxError is an exception, never a reason to run the script a second time.
+const ON_PAGE: str = r#"(async () => {
+    const source = {source};
+    const run = () => {
+        const AsyncFunction = (async () => {}).constructor;
+        const expression = text => {
+            try {
+                return new AsyncFunction("return (\n" + text + "\n);");
+            } catch (error) {
+                if (!(error instanceof SyntaxError)) throw error;
+            }
+        };
+        let fn = expression(source);
+        // A semicolon inside a literal can look like the start of trailing trivia.
+        // Only use a cut the parser accepts, without running any of the candidates.
+        const tail = /(?<!;);(?:[;\s]|\/\/[^\r\n\u2028\u2029]*|\/\*(?:[^*]|\*(?!\/))*\*\/)*$/gu;
+        for (let match; !fn && (match = tail.exec(source)) && match.index; tail.lastIndex = match.index + 1) {
+            fn = expression(source.slice(0, match.index));
+        }
+        return (fn ?? new AsyncFunction(source))();
+    };
+    {result}
+})()"#
+
+priv fn evaluate_call(script: str, handle: Option<str>, timeout_ms: u64) -> CdpCall fails { WebViewError } {
+    if timeout_ms == 0 { fail .RuntimeInitFailed }
+    let result = RESULT.replace("{timeout}", "$timeout_ms").replace("{limit}", "$MAX_RESULT_BYTES")
+        .replace("{exceptionLimit}", "$MAX_EXCEPTION_CHARS")
+    let common = "\"awaitPromise\":true,\"returnByValue\":true,\"userGesture\":false,\"objectGroup\":\"$GROUP\""
+    if handle is .Some(h) {
+        let id = quote(h)
+        let source = quote(ON_ELEMENT.replace("{result}", result))
+        return call("Runtime.callFunctionOn",
+            "{$common,\"objectId\":$id,\"arguments\":[{\"objectId\":$id},{\"value\":${quote(script)}}],\"functionDeclaration\":$source}")
+    }
+    // The script goes in last, so nothing in it is taken for a placeholder.
+    let source = quote(ON_PAGE.replace("{result}", result).replace("{source}", quote(script)))
+    call("Runtime.evaluate", "{$common,\"expression\":$source,\"timeout\":$timeout_ms}")
+}
+
+priv fn failure(message: str) -> str { "{\"error\":${quote(message)}}" }
+
+priv fn exception(detail: str) -> str {
+    failure("Page JavaScript threw an exception. Check the script before retrying. ${first_chars(detail, MAX_EXCEPTION_CHARS)}")
+}
+
+/// `{"value": ...}` or `{"error": "..."}`.
+pub fn normalize_evaluation(reply: str) -> str {
+    if reply.len() > MAX_CDP_BYTES { return failure(TOO_LARGE) }
+    let raw = std.json.Value.parse(reply) catch { _ => return failure(NOT_JSON) }
+    if raw.get_view("exceptionDetails") is .Some(error) {
+        return exception(text_at(error, "exception/description") ?? text_at(error, "exception/value")
+            ?? text_at(error, "text") ?? "Unknown exception")
+    }
+    let envelope = text_at(raw, "result/value") ?? ""
+    match envelope {
+        "s" => return failure("Unknown or stale ref in this preview")
+        "t" => return failure(TIMED_OUT)
+        "b" => return failure(TOO_LARGE)
+        _ => ()
+    }
+    if envelope.starts_with("e") { return exception(envelope[1..]) }
+    if !envelope.starts_with("v") { return failure(NOT_JSON) }
+    let encoded = envelope[1..]
+    if encoded.len() > MAX_RESULT_BYTES { return failure(TOO_LARGE) }
+    let _ = std.json.Value.parse(encoded) catch { _ => return failure(NOT_JSON) }
+    "{\"value\":$encoded}"
+}

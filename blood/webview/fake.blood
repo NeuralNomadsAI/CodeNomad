@@ -1,0 +1,132 @@
+/// An engine in memory. `provide { Native.Fake } { provide { WebView.Live } { .. } }` gives the whole
+/// service without a window: pages load at once, and `FakeEngine` scripts the rest.
+namespace cn.webview
+
+struct FakeEvent { view: u64, head: EventHead, a: str, b: str }
+
+struct FakeState {
+    views: u64 = 0
+    log: Vec<str> = []
+    events: Vec<FakeEvent> = []
+    answers: Map<str, Option<str>> = Map.new()
+    title: str = ""
+}
+
+pub service FakeEngine {
+    /// Everything asked of the engine since the last call, one line each.
+    fn log() -> Vec<str>
+    /// The result of the next calls of `method`; `.None` refuses them. Others get `{}`.
+    fn answer(method: str, result: Option<str>)
+    /// The host reports `kind` (`EV_*` in `native.blood`) on the `view`-th view opened, from 1.
+    fn report(view: u64, kind: u32, flags: u32, a: str)
+    fn protocol(view: u64, method: str, session: str, params: str)
+}
+
+priv fn put(state: std.sync.Shared<std.sync.Mutex<FakeState>>, view: u64, kind: u32, flags: u32, id: u64, a: str, b: str) {
+    std.sync.Shared.with_mutex<FakeState, ()>(state, |mut st: FakeState| {
+        let head = EventHead { id, a_len: a.len(), b_len: b.len(), kind, flags }
+        st.events.push(FakeEvent { view, head, a: a.clone(), b: b.clone() })
+    })
+}
+
+priv fn note(state: std.sync.Shared<std.sync.Mutex<FakeState>>, line: str) -> u32 {
+    std.sync.Shared.with_mutex<FakeState, ()>(state, |mut st: FakeState| { st.log.push(line.clone()) })
+    1
+}
+
+priv fn copy_into(mut out: [u8], s: str) { for i in 0..std.num.min(out.len, s.len()) { out[i] = s.byte(i) } }
+
+priv fn new_view(state: std.sync.Shared<std.sync.Mutex<FakeState>>) -> u64 {
+    std.sync.Shared.with_mutex<FakeState, u64>(state, |mut st: FakeState| -> u64 { st.views += 1; st.views })
+}
+
+priv fn load(state: std.sync.Shared<std.sync.Mutex<FakeState>>, view: u64, url: str) {
+    put(state, view, EV_STARTING, 0, view, url, "")
+    put(state, view, EV_SOURCE, 0, 0, url, "")
+    put(state, view, EV_COMPLETED, 1, 0, "", "")
+}
+
+pub layer Native.Fake: Native, FakeEngine {
+    let state: std.sync.Shared<std.sync.Mutex<FakeState>> = std.sync.Shared.new_mutex<FakeState>(FakeState {})
+
+    fn engine() -> u32 { 1 }
+    fn open(_host: u64, kind: u32, restricted: u32, folder: [u8], _store: [u8], origin: [u8], _scope: [u8], prefix: [u8], _links: [u8]) -> u64 {
+        let _ = note(state, "open $kind $restricted ${lossy(folder)} ${lossy(origin)}${lossy(prefix)}")
+        let view = new_view(state)
+        put(state, view, EV_CREATED, 1, 0, "", "")
+        view
+    }
+    fn close(view: u64) { let _ = note(state, "close $view") }
+    fn next(view: u64, mut head: EventHead) -> u32 {
+        let found = std.sync.Shared.with_mutex<FakeState, Option<EventHead>>(state, |mut st: FakeState| -> Option<EventHead> {
+            for e in st.events { if e.view == view { return .Some(e.head) } }
+            .None
+        })
+        if found is .Some(h) { head = h; 1 } else { 0 }
+    }
+    fn take(view: u64, mut a: [u8], mut b: [u8]) {
+        let (x, y) = std.sync.Shared.with_mutex<FakeState, (str, str)>(state, |mut st: FakeState| -> (str, str) {
+            for i in 0..st.events.len() {
+                if st.events[i].view == view {
+                    let texts = (st.events[i].a.clone(), st.events[i].b.clone())
+                    let _ = try st.events.remove(i)
+                    return texts
+                }
+            }
+            ("", "")
+        })
+        copy_into(mut a, x)
+        copy_into(mut b, y)
+    }
+    fn wake(_view: u64) {}
+    fn cookie(_view: u64, name: [u8], value: [u8], domain: [u8], path: [u8], secure: u32, http_only: u32) {
+        let _ = note(state, "cookie ${lossy(name)}=${lossy(value)} ${lossy(domain)}${lossy(path)} $secure $http_only")
+    }
+    fn parent(_view: u64, host: u64) -> u32 { note(state, "parent $host") }
+    fn bounds(_view: u64, x: i32, y: i32, w: u32, h: u32, scale: f64) -> u32 { note(state, "bounds $x $y $w $h $scale") }
+    fn visible(_view: u64, visible: u32, on_screen: u32) -> u32 { note(state, "visible $visible $on_screen") }
+    fn zoom(_view: u64, zoom: f64) -> u32 { note(state, "zoom $zoom") }
+    fn navigate(view: u64, url: [u8]) -> u32 {
+        load(state, view, lossy(url))
+        note(state, "navigate ${lossy(url)}")
+    }
+    fn html(view: u64, html: [u8]) -> u32 {
+        load(state, view, "about:blank")
+        note(state, "html ${html.len}")
+    }
+    fn command(_view: u64, command: u32) -> u32 { note(state, "command $command") }
+    fn text(_view: u64, what: u32, mut out: [u8]) -> u64 {
+        let s = if what == 0 { "Fake page" } else { "150.0.1.2" }
+        copy_into(mut out, s)
+        s.len()
+    }
+    fn call(view: u64, id: u64, session: [u8], method: [u8], params: [u8]) -> u32 {
+        let method = lossy(method)
+        let answer = std.sync.Shared.with_mutex<FakeState, Option<str>>(state, |mut st: FakeState| -> Option<str> {
+            st.answers.get_cloned(method) ?? .Some("{}")
+        })
+        if id != 0 { put(state, view, EV_REPLY, if answer.is_some() { 1 } else { 0 }, id, answer ?? "", "") }
+        note(state, "call $method${if session.len > 0 { "@" } else { "" }}${lossy(session)} ${lossy(params)}")
+    }
+    fn listen(_view: u64, method: [u8]) { let _ = note(state, "listen ${lossy(method)}") }
+    fn popup(_view: u64, origin: [u8], focus: u32) -> u64 {
+        let _ = note(state, "popup ${lossy(origin)} $focus")
+        let view = new_view(state)
+        put(state, view, EV_CREATED, 1, 0, "", "")
+        view
+    }
+    fn popup_show(_view: u64, how: u32) -> u32 { note(state, "show popup $how") }
+    fn own(host: u64, owner: u64) -> u32 { note(state, "own $host $owner") }
+    fn process_start() -> u64 { 42 }
+
+    fn log() -> Vec<str> {
+        std.sync.Shared.with_mutex<FakeState, Vec<str>>(state, |mut st: FakeState| -> Vec<str> { std.mem.take(mut st.log) })
+    }
+    fn answer(method: str, result: Option<str>) {
+        std.sync.Shared.with_mutex<FakeState, ()>(state, |mut st: FakeState| { let _ = st.answers.insert(method.clone(), result.clone()) })
+    }
+    fn report(view: u64, kind: u32, flags: u32, a: str) { put(state, view, kind, flags, 0, a, "") }
+    fn protocol(view: u64, method: str, session: str, params: str) {
+        put(state, view, EV_PROTOCOL, 0, session.len(), "$method$session", params)
+    }
+}

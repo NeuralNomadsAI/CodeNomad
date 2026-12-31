@@ -1,0 +1,84 @@
+/// A phone emulated in a preview: its screen, touch and identity.
+namespace cn.webview
+
+@derive(Copy, Eq, Show)
+pub struct Profile { pub width: u32, pub height: u32, pub scale: f64 }
+
+/// The profile asked for, the one in effect, and the change under way.
+struct Mobile {
+    desired: Option<Profile> = .None
+    applied: Option<Profile> = .None
+    running: Option<Profile> = .None
+    /// Calls of the change still without an answer; 0 when none is under way.
+    left: u64 = 0
+    refused: bool = false
+    failed: bool = false
+    reloads: bool = false
+    needs_reload: bool = false
+}
+
+fn Mobile.settled(m: Mobile, profile: Option<Profile>) -> bool { m.left == 0 && !m.failed && m.applied == profile }
+
+/// The calls that move to `profile`, or none while a change runs or nothing changes. A failed change
+/// starts again from a clean state.
+fn Mobile.begin(mut m: Mobile, profile: Option<Profile>, version: str) -> Vec<CdpCall> {
+    m.desired = profile
+    if m.left > 0 || m.settled(profile) { return [] }
+    let resize_only = match (profile, m.applied) {
+        (.Some(a), .Some(b)) => !m.failed && a.width == b.width && a.height == b.height
+        _ => false
+    }
+    let calls: Vec<CdpCall> = []
+    if m.failed || profile is .None {
+        calls.push(call("Emulation.clearDeviceMetricsOverride", "{}"))
+        calls.push(call("Emulation.setTouchEmulationEnabled", "{\"enabled\":false}"))
+        calls.push(call("Emulation.setEmitTouchEventsForMouse", "{\"enabled\":false}"))
+        calls.push(call("Emulation.setUserAgentOverride", "{\"userAgent\":\"\"}"))
+    }
+    if profile is .Some(p) {
+        calls.push(metrics_call(p))
+        if !resize_only {
+            calls.push(call("Emulation.setTouchEmulationEnabled", "{\"enabled\":true,\"maxTouchPoints\":5}"))
+            calls.push(call("Emulation.setEmitTouchEventsForMouse", "{\"enabled\":true,\"configuration\":\"mobile\"}"))
+            calls.push(identity_call(version))
+        }
+    }
+    m.running = profile
+    m.left = calls.len()
+    m.refused = false
+    m.reloads = !resize_only
+    calls
+}
+
+/// Counts one answer; `true` when it was the last of the change.
+fn Mobile.answer(mut m: Mobile, ok: bool) -> bool {
+    m.refused = m.refused || !ok
+    m.left -= 1
+    if m.left > 0 { return false }
+    m.failed = m.refused
+    if !m.failed {
+        m.applied = m.running
+        m.needs_reload = m.needs_reload || m.reloads
+    }
+    true
+}
+
+priv fn emulation(key: str) -> str {
+    let v = std.json.Value.parse(cn.webview.assets.EMULATION) catch { _ => broken_asset<std.json.Value>() }
+    text_at(v, key) ?? json_at(v, key)
+}
+
+priv fn metrics_call(p: Profile) -> CdpCall {
+    let screen = if p.width > p.height { "\"landscapePrimary\",\"angle\":90" } else { "\"portraitPrimary\",\"angle\":0" }
+    call("Emulation.setDeviceMetricsOverride",
+        "{\"width\":${p.width},\"height\":${p.height},\"deviceScaleFactor\":${emulation("deviceScaleFactor")},\"scale\":${number(p.scale)},\"mobile\":true,\"screenWidth\":${p.width},\"screenHeight\":${p.height},\"screenOrientation\":{\"type\":$screen}}")
+}
+
+/// The engine's own version in a phone's identity, so a site serves what this engine supports.
+priv fn identity_call(version: str) -> CdpCall {
+    let full = version.split(" ")[0].clone()
+    let agent = quote(emulation("userAgent").replace("{version}", full))
+    let brand = "[{\"brand\":\"Chromium\",\"version\":${quote(full.split(".")[0])}}]"
+    call("Emulation.setUserAgentOverride",
+        "{\"userAgent\":$agent,\"platform\":\"Linux armv8l\",\"userAgentMetadata\":{\"brands\":$brand,\"fullVersion\":${quote(full)},\"platform\":\"Android\",\"platformVersion\":\"11.0.0\",\"architecture\":\"\",\"model\":\"\",\"mobile\":true}}")
+}
