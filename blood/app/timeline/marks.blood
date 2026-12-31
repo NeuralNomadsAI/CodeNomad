@@ -1,0 +1,176 @@
+/// What the rail draws: one mark per block of each indexed message, in native order, as the preferences allow.
+namespace cn.app.timeline
+
+const PART_LIMIT: u64 = 1000
+/// The tools the preferences know, in their bit order; the last one stands for any other.
+const TOOLS: [str; 15] = ["bash", "read", "write", "edit", "patch", "webfetch", "websearch", "glob", "grep", "task", "execute", "skill", "question", "invalid", "other"]
+
+/// A tool's preference key: its place in `TOOLS`.
+pub fn tool_key(name: view str) -> u64 {
+    let known: view str = if name == "shell" { "bash" } else if name == "subagent" { "task" } else { name }
+    for i in 0..TOOLS.len() { if TOOLS[i] == known { return i } }
+    TOOLS.len() - 1
+}
+
+/// What the preferences hide, from the transcript or from the rail alone.
+@derive(Copy, Eq, Show)
+pub struct Filters {
+    thinking: bool = false
+    system: bool = false
+    /// One bit per `TOOLS`.
+    tools: u32 = 0
+}
+
+priv fn on_rail(prefs: std.json.Value, key: str) -> bool { cn.client.bool_at(prefs, "timelineVisibility.$key") ?? true }
+priv fn tool_mode(prefs: std.json.Value, name: str) -> str { cn.client.value.text(prefs, "toolCallExpansionDefaults.tools.$name") }
+
+pub fn system_shown(prefs: std.json.Value) -> bool {
+    cn.client.is_at(prefs, "systemMessagesVisibility", "collapsed") || cn.client.is_at(prefs, "systemMessagesVisibility", "expanded")
+}
+
+/// `prefs` is `ui.settings`. Thinking and system messages are hidden unless asked for, as in the transcript.
+pub fn Filters.of(prefs: std.json.Value) -> Filters {
+    let preset = cn.client.str_at(prefs, "toolCallExpansionDefaults.preset") ?? "balanced"
+    let custom = preset == "custom" || preset == "detailed"
+    let other = tool_mode(prefs, "other")
+    let f = Filters {
+        thinking: cn.client.bool_at(prefs, "showThinkingBlocks") != .Some(true) || !on_rail(prefs, "thinking")
+        system: !system_shown(prefs) || !on_rail(prefs, "system")
+    }
+    for i in 0..TOOLS.len() {
+        let name: str = TOOLS[i]
+        let own = tool_mode(prefs, name)
+        let hidden = if own == "hidden" { true } else if own == "collapsed" || own == "expanded" { false } else if custom { other == "hidden" } else { preset == "nothing" }
+        if hidden || !on_rail(prefs, name) { f.tools |= 1u32 << i.to_u32() }
+    }
+    f
+}
+
+@derive(Copy, Eq, Show)
+pub struct Mark {
+    /// Its message's place in the index.
+    entry: u32
+    block: cn.app.Block
+    ordinal: u32
+    /// Its tool, in `Marks.names`.
+    name: u32 = 0
+}
+
+pub struct Marks {
+    list: Vec<Mark> = []
+    names: Vec<str> = [""]
+}
+
+priv struct Build {
+    out: Marks
+    ids: Map<str, u32>
+    filters: Filters
+    entry: u32 = 0
+    /// Consecutive text or reasoning of one message is one mark.
+    run: Option<cn.app.Block> = .None
+}
+
+priv fn Build.add(mut b: Build, block: cn.app.Block, ordinal: u64, tool: view str, gap: bool) {
+    if gap { b.run = .None }
+    let key = if block == .Tool { 1u32 << tool_key(tool).to_u32() } else { 0u32 }
+    // A hidden tool leaves no trace; hidden reasoning still separates the runs around it.
+    if (b.filters.tools & key) != 0 { return }
+    let runs = block == .Assistant || block == .Reasoning
+    if runs && b.run == .Some(block) { return }
+    b.run = if runs { .Some(block) } else { .None }
+    if (block == .Reasoning && b.filters.thinking) || (block == .System && b.filters.system) { return }
+    let name: u32 = if tool.len() == 0 { 0 } else if b.ids.get_view(tool) is .Some(n) { n } else {
+        let n = b.out.names.len().to_u32()
+        b.ids.insert(tool.to_owned(), n)
+        b.out.names.push(tool.to_owned())
+        n
+    }
+    b.out.list.push(Mark { entry: b.entry, block, ordinal: ordinal.to_u32(), name })
+}
+
+priv fn part(byte: u8) -> (cn.app.Block, u64) {
+    if byte == 'T' { (.Assistant, 0) } else if byte == 'R' { (.Reasoning, 1) } else { (.Tool, 2) }
+}
+
+/// The name of an entry's `n`th listed tool; a step with one tool only names its first.
+priv fn tool_of(e: Entry, ordinal: u64, mut n: u64) -> view str from { e } {
+    if e.tool_names.is_empty() { return if ordinal == 0 { e.tool_name[..] } else { "" } }
+    let at = n
+    n += 1
+    if at < e.tool_names.len() { e.tool_names[at][..] } else { "" }
+}
+
+priv fn Build.step(mut b: Build, e: Entry) {
+    let n: u64 = 0
+    let .Some(layout) = e.layout else {
+        if e.reasoning != 0 { b.add(.Reasoning, 0, "", false) }
+        if e.text != .Some(0) { b.add(.Assistant, 0, "", false) }
+        // A counts-only index has no order for the parts.
+        for i in 0..(if e.tools < PART_LIMIT { e.tools } else { PART_LIMIT }) { b.add(.Tool, i, tool_of(e, i, mut n), false) }
+        return
+    }
+    let head_end = layout.find("-") ?? layout.len()
+    let next: [u64; 3] = [0, 0, 0]
+    for i in 0..head_end {
+        let (block, k) = part(layout.byte(i))
+        let name: view str = if block == .Tool { tool_of(e, next[k], mut n) } else { "" }
+        b.add(block, next[k], name, false)
+        next[k] += 1
+    }
+    let .Some(omitted) = e.omitted else { return }
+    let tail = head_end + 1
+    let drawn: u64 = 0
+    for i in tail..layout.len() { if layout.byte(i) == 'X' { drawn += 1 } }
+    let skipped: [u64; 3] = [omitted.text, omitted.reasoning, e.tools.saturating_sub(next[2] + drawn)]
+    for k in 0..3u64 { next[k] += skipped[k] }
+    for i in tail..layout.len() {
+        let (block, k) = part(layout.byte(i))
+        let first = i == tail
+        if first && omitted.continues && block != .Tool {
+            if next[k] > 0 { b.add(block, next[k] - 1, "", true) }
+        } else {
+            let name: view str = if block == .Tool { tool_of(e, next[k], mut n) } else { "" }
+            b.add(block, next[k], name, first)
+            next[k] += 1
+        }
+    }
+}
+
+pub fn project(entries: [Entry], filters: Filters) -> Marks {
+    let b = Build { out: Marks {}, ids: Map.new<str, u32>(), filters }
+    for i in 0..entries.len() {
+        let e: view Entry = entries[i]
+        b.entry = i.to_u32()
+        b.run = .None
+        match e.kind {
+            .User => b.add(.User, 0, "", false)
+            .Compaction => b.add(.Compaction, 0, "", false)
+            .System => b.add(.System, 0, "", false)
+            .Shell => b.add(.Tool, 0, "shell", false)
+            .Assistant => b.step(e)
+            .Other => ()
+        }
+    }
+    let Build { out, .. } = move b
+    out
+}
+
+/// The mark standing for a block of the `entry`th message: itself, else the run that holds it, else
+/// the nearest of its message, else the one before.
+pub fn Marks.find(m: Marks, entry: u64, block: cn.app.Block, ordinal: u64) -> Option<u64> {
+    let lo: u64 = 0
+    let hi = m.list.len()
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2
+        if m.list[mid].entry.to_u64() < entry { lo = mid + 1 } else { hi = mid }
+    }
+    let near: Option<u64> = .None
+    let i = lo
+    while i < m.list.len() && m.list[i].entry.to_u64() == entry {
+        let x = m.list[i]
+        if x.block == block && x.ordinal.to_u64() <= ordinal { near = .Some(i) }
+        i += 1
+    }
+    if near is .Some(_) { return near }
+    if i > lo { .Some(lo) } else if lo > 0 { .Some(lo - 1) } else { .None }
+}

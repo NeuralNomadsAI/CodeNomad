@@ -1,0 +1,209 @@
+/// The history search panel: its state and what it does.
+namespace cn.app.timeline
+
+const DEBOUNCE_MS: i64 = 250
+
+pub struct Search {
+    query: str = ""
+    /// Every conversation of the workspace, ranked, rather than the open one.
+    everywhere: bool = false
+    technical: bool = false
+    /// The latest request; an older answer is dropped.
+    seq: u64 = 0
+    running: bool = false
+    /// An answer to `query` has arrived.
+    answered: bool = false
+    found: Found = Found {}
+    /// How many hits the current literal request still looks for.
+    until: u64 = 0
+    titles: Map<str, str>
+    selected: Option<u64> = .None
+    /// The text of the selected hit of another conversation.
+    text: str = ""
+    /// Why the selected hit cannot be shown, as a message key.
+    refused: str = ""
+}
+
+pub fn Search.new() -> Search { Search { titles: Map.new<str, str>() } }
+
+pub fn Search.reset(mut s: Search) {
+    s.seq += 1
+    s.running = false
+    s.answered = false
+    s.found = Found {}
+    s.selected = .None
+    s.text = ""
+    s.refused = ""
+}
+
+pub enum SearchMsg {
+    Open
+    Close
+    Query { text: str }
+    Scope { everywhere: bool }
+    Technical { on: bool }
+    Run { seq: u64 }
+    More
+    Found { seq: u64, found: Found }
+    Failed { seq: u64 }
+    Titled { session: str, title: str }
+    Select { at: u64 }
+    Step { by: i64 }
+    Read { seq: u64, text: str }
+    OpenSession
+}
+
+pub enum SearchJob {
+    Query { seq: u64, session: str, query: str, everywhere: bool, technical: bool, cursor: Option<str> }
+    Titles { sessions: Vec<str> }
+    Read { seq: u64, session: str, message: str }
+}
+
+/// The field, on the first popup level: the panel takes the keyboard when it opens.
+priv fn field_id() -> ui.Id {
+    ui.key("window").child("popup").index(0).child("place").child("panel").child("timeline").child("search").child("top").child("query")
+}
+
+priv fn request(mut s: Search, p: cn.app.Project, mut fx: cn.app.Fx<Msg, Job>) {
+    if !searchable(s.query) { return }
+    if !s.everywhere && p.session is .None { return }
+    s.running = true
+    fx.run(.Search { job: .Query { seq: s.seq, session: (p.session ?? "").clone(), query: s.query.clone(), everywhere: s.everywhere, technical: s.technical, cursor: s.found.cursor.clone() } })
+}
+
+priv fn start(mut s: Search, p: cn.app.Project, mut fx: cn.app.Fx<Msg, Job>) {
+    s.reset()
+    s.until = PAGE_HITS
+    request(mut s, p, mut fx)
+}
+
+/// What the transcript highlights: the query, or each of its words for a ranked hit.
+priv fn terms(query: str, everywhere: bool) -> Vec<str> {
+    let q = query.trim()
+    if !everywhere { return [q.clone()] }
+    let out: Vec<str> = []
+    for word in q.split(" ") { if !word.is_empty() { out.push(word.clone()) } }
+    out
+}
+
+pub fn target(h: Hit, query: str, everywhere: bool) -> cn.app.Target {
+    let block: cn.app.Block = if h.kind == "reasoning" { .Reasoning } else if h.kind == "tool" { .Tool } else if h.role == "user" { .User } else { .Assistant }
+    cn.app.Target { message: h.message.clone(), block, part: .Some(h.part), terms: terms(query, everywhere) }
+}
+
+/// Brings the hit on screen in the open conversation, unless the preferences hide its kind.
+priv fn show(mut s: Search, cx: cn.app.Cx, at: u64, mut fx: cn.app.Fx<Msg, Job>) {
+    let h = s.found.hits[at]
+    let hidden = (h.kind == "reasoning" && cn.client.bool_at(cx.prefs, "showThinkingBlocks") != .Some(true))
+        || (h.role == "system" && !system_shown(cx.prefs))
+    if hidden {
+        s.refused = "history.destinationFiltered"
+        return
+    }
+    fx.act(.Tell { msg: .Chat { msg: .Show { target: target(h, s.query, s.everywhere) } } })
+}
+
+priv fn select(mut s: Search, cx: cn.app.Cx, p: cn.app.Project, at: u64, mut fx: cn.app.Fx<Msg, Job>) {
+    if at >= s.found.hits.len() { return }
+    s.selected = .Some(at)
+    s.text = ""
+    s.refused = ""
+    let h = s.found.hits[at]
+    if p.session is .Some(open) && open == h.session {
+        show(mut s, cx, at, mut fx)
+    } else {
+        fx.run(.Search { job: .Read { seq: s.seq, session: h.session.clone(), message: h.message.clone() } })
+    }
+}
+
+pub fn update_search(mut s: Search, cx: cn.app.Cx, p: cn.app.Project, move msg: SearchMsg, mut fx: cn.app.Fx<Msg, Job>) {
+    match move msg {
+        .Open => {
+            fx.popup("search", .Float)
+            fx.focus(field_id())
+        }
+        .Close => fx.act(.ClosePopup)
+        .Query { text } => {
+            let same = text.trim() == s.query.trim()
+            s.query = text
+            if same { return }
+            s.reset()
+            fx.after(DEBOUNCE_MS, .Search { msg: .Run { seq: s.seq } })
+        }
+        .Scope { everywhere } => if s.everywhere != everywhere {
+            s.everywhere = everywhere
+            start(mut s, p, mut fx)
+        }
+        .Technical { on } => {
+            s.technical = on
+            start(mut s, p, mut fx)
+        }
+        .Run { seq } => if seq == s.seq { start(mut s, p, mut fx) }
+        .More => if !s.running && s.found.cursor is .Some(_) {
+            s.until = s.found.hits.len() + PAGE_HITS
+            request(mut s, p, mut fx)
+        }
+        .Found { seq, found } => {
+            if seq != s.seq { return }
+            s.running = false
+            s.answered = true
+            if !found.note.is_empty() {
+                // A window that cannot be continued is searched again from the newest messages.
+                s.found.cursor = .None
+                s.found.note = found.note
+                return
+            }
+            let Found { hits, scanned, skipped, cursor, capped, excluded, .. } = move found
+            let untitled: Vec<str> = []
+            for h in move hits {
+                if s.found.hits.view_of().any({ o => o.session == h.session && o.message == h.message }) { continue }
+                if s.everywhere && !s.titles.contains_str(h.session) && !untitled.view_of().any({ id => id == h.session }) { untitled.push(h.session.clone()) }
+                s.found.hits.push(h)
+            }
+            s.found.scanned = s.found.scanned.saturating_add(scanned)
+            s.found.skipped = s.found.skipped.saturating_add(skipped)
+            s.found.cursor = cursor
+            s.found.capped = capped
+            s.found.excluded = excluded
+            if !untitled.is_empty() { fx.run(.Search { job: .Titles { sessions: untitled } }) }
+            // One request at a time: a newer query stops the scan by itself.
+            if !s.everywhere && s.found.hits.len() < s.until { request(mut s, p, mut fx) }
+        }
+        .Failed { seq } => if seq == s.seq {
+            s.running = false
+            s.answered = true
+            s.found.note = "messageSection.search.failed"
+        }
+        .Titled { session, title } => { s.titles.insert(move session, move title) }
+        .Select { at } => select(mut s, cx, p, at, mut fx)
+        .Step { by } => {
+            let n = s.found.hits.len()
+            if n == 0 {
+                // Enter before the debounce searches at once.
+                if !s.running && !s.answered { start(mut s, p, mut fx) }
+                return
+            }
+            let at = if s.selected is .Some(i) { (i.to_i64() + by + n.to_i64()) % n.to_i64() } else if by > 0 { 0 } else { n.to_i64() - 1 }
+            select(mut s, cx, p, at.to_u64(), mut fx)
+        }
+        .Read { seq, text } => if seq == s.seq { s.text = text }
+        .OpenSession => {
+            let .Some(at) = s.selected else { return }
+            fx.act(.OpenSession { tab: p.tab, session: .Some(s.found.hits[at].session.clone()) })
+            show(mut s, cx, at, mut fx)
+        }
+    }
+}
+
+pub fn work_search(move job: SearchJob, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api } {
+    match move job {
+        .Query { seq, session, query, everywhere, technical, cursor } => tell(try {
+            .Search { msg: .Found { seq, found: search(b, session, query, everywhere, technical, cursor)? } }
+        } catch { _ => .Search { msg: .Failed { seq } } })
+        .Titles { sessions } => for id in move sessions {
+            let found = try { title(b, id)? } catch { _ => "" }
+            tell(.Search { msg: .Titled { session: id, title: found } })
+        }
+        .Read { seq, session, message } => tell(.Search { msg: .Read { seq, text: try { message_text(b, session, message)? } catch { e => e.message() ?? "" } } })
+    }
+}

@@ -41,6 +41,8 @@ priv fn sample(w: f32, h: f32) -> cn.app.testing.Rig {
         cn.app.sidebar.Row { id: "ses_3", title: "" }
     ] } })
     r.send(.In { tab, msg: .Sidebar { msg: .Open { id: "ses_1" } } })
+    r.tell(tab, .Timeline { msg: .Loaded { read: r.tab().timeline.read, outline: conversation() } })
+    r.tell(tab, .Timeline { msg: .Reading { target: cn.app.Target { message: "msg_4", block: .Assistant } } })
     r.click(cn.app.testing.at(.Sidebar).child("rows").child("ses_2").child("more"))
     r
 }
@@ -76,4 +78,14 @@ priv fn launcher(mut r: cn.app.testing.Rig, screen: str) {
         r.tell(0, .Launcher { msg: .CloneOpen })
         r.tell(0, .Launcher { msg: .Clone { msg: .Url { text: "https://github.com/anomalyco/blood.git" } } })
     }
+}
+
+priv fn conversation() -> cn.app.timeline.Outline {
+    let entries: Vec<cn.app.timeline.Entry> = []
+    for turn in 0..6u64 {
+        entries.push(cn.app.timeline.Entry { id: "msg_${turn * 2}", seq: turn * 2 + 1, kind: .User, text: .Some(20) })
+        entries.push(cn.app.timeline.Entry { id: "msg_${turn * 2 + 1}", seq: turn * 2 + 2, kind: .Assistant, tools: 3, reasoning: 1, text: .Some(200), tool_names: ["read", "bash", "edit"], layout: .Some("RXXTXT") })
+    }
+    entries.push(cn.app.timeline.Entry { id: "msg_c", seq: 20, kind: .Compaction })
+    cn.app.timeline.Outline { entries }
 }

@@ -112,6 +112,8 @@ priv fn toggle_preferences(mut a: App, mut cmds: ui.Cmds<Msg>) {
     cmds.send(.In { tab: 0, msg: .Settings { msg: .Opened } })
 }
 
+priv fn drop_preview(mut a: App, w: u64) { a.wins[w].popups.retain { p => !(p.place is .Hover) } }
+
 priv fn close_popup(mut a: App, w: u64, mut cmds: ui.Cmds<Msg>) {
     let n = a.wins[w].popups.len()
     if n == 0 { return }
@@ -119,12 +121,19 @@ priv fn close_popup(mut a: App, w: u64, mut cmds: ui.Cmds<Msg>) {
     a.wins[w].popups.truncate(n - 1)
 }
 
+priv fn Place.anchor(p: Place) -> Option<ui.Id> {
+    match p {
+        .At { id } | .Hover { id } => .Some(id)
+        .Dialog | .Float => .None
+    }
+}
+
 /// Finds where the anchors of a window's popups are drawn. Says whether one moved.
 pub fn App.anchor(mut a: App, win: u64, scene: ui.Scene<Msg>) -> bool {
     let .Some(w) = a.win_at(win) else { return false }
     let moved = false
     for i in 0..a.wins[w].popups.len() {
-        if a.wins[w].popups[i].place is .At { id } {
+        if a.wins[w].popups[i].place.anchor() is .Some(id) {
             let now = scene.rect_of(id)
             if now is .Some(_) && now != a.wins[w].popups[i].rect {
                 a.wins[w].popups[i].rect = now
@@ -178,7 +187,13 @@ priv fn settle(mut a: App, tab: u64, area: Area, move out: Fx<Msg, Work>, mut cm
 priv fn perform(mut a: App, tab: u64, area: Area, move act: Act, mut cmds: ui.Cmds<Msg>) {
     let w = if area == .Settings { a.wins.find_index { w => w.settings } ?? 0 } else { a.win_of(tab) }
     match move act {
-        .Popup { name, place } => a.wins[w].popups.push(Popup { tab, area, name, place })
+        .Popup { name, place } => {
+            drop_preview(mut a, w)
+            // Asking again for a floating panel moves it to the top instead of stacking a second one.
+            if place is .Float { a.wins[w].popups.retain { p => !(p.tab == tab && p.area == area && p.name == name) } }
+            a.wins[w].popups.push(Popup { tab, area, name, place })
+        }
+        .ClosePreview => drop_preview(mut a, w)
         .ClosePopup => close_popup(mut a, w, mut cmds)
         .OpenProject { workspace, name, path } => {
             let win = a.wins[w].id

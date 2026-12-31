@@ -1,0 +1,113 @@
+/// The rail's glyphs, stroked on Lucide's 24-unit grid into a 12-point box.
+namespace cn.app.timeline
+
+priv fn line(mut c: ui.canvas.Ctx, ink: ui.Color, ax: f32, ay: f32, bx: f32, by: f32) {
+    c.line(ui.canvas.Pt { x: ax * 0.5, y: ay * 0.5 }, ui.canvas.Pt { x: bx * 0.5, y: by * 0.5 }, ui.canvas.StrokeStyle { width: 1.0, ink, caps: 3u32 })
+}
+
+priv fn rect(mut c: ui.canvas.Ctx, ink: ui.Color, x: f32, y: f32, w: f32, h: f32) {
+    line(mut c, ink, x, y, x + w, y)
+    line(mut c, ink, x + w, y, x + w, y + h)
+    line(mut c, ink, x + w, y + h, x, y + h)
+    line(mut c, ink, x, y + h, x, y)
+}
+
+priv fn circle(mut c: ui.canvas.Ctx, ink: ui.Color, x: f32, y: f32, r: f32) {
+    c.arc(ui.canvas.Pt { x: x * 0.5, y: y * 0.5 }, r * 0.5, 0.0, 6.2832, ui.canvas.StrokeStyle { width: 1.0, ink })
+}
+
+pub fn glyph(mut c: ui.canvas.Ctx, block: cn.app.Block, tool: view str, ink: ui.Color) {
+    match block {
+        .User => {
+            circle(mut c, ink, 12.0, 7.0, 4.0)
+            line(mut c, ink, 5.0, 21.0, 5.0, 19.0)
+            line(mut c, ink, 5.0, 19.0, 9.0, 15.0)
+            line(mut c, ink, 9.0, 15.0, 15.0, 15.0)
+            line(mut c, ink, 15.0, 15.0, 19.0, 19.0)
+            line(mut c, ink, 19.0, 19.0, 19.0, 21.0)
+        }
+        .Assistant => robot(mut c, ink)
+        .Reasoning => {
+            circle(mut c, ink, 8.5, 9.0, 5.0)
+            circle(mut c, ink, 15.5, 9.0, 5.0)
+            circle(mut c, ink, 8.5, 15.5, 4.5)
+            circle(mut c, ink, 15.5, 15.5, 4.5)
+            line(mut c, ink, 12.0, 4.0, 12.0, 20.0)
+        }
+        .System => {
+            circle(mut c, ink, 12.0, 12.0, 10.0)
+            line(mut c, ink, 12.0, 11.0, 12.0, 16.0)
+            line(mut c, ink, 12.0, 8.0, 12.0, 8.2)
+        }
+        .Compaction => {
+            line(mut c, ink, 12.0, 22.0, 12.0, 16.0)
+            line(mut c, ink, 12.0, 8.0, 12.0, 2.0)
+            line(mut c, ink, 3.0, 12.0, 21.0, 12.0)
+            line(mut c, ink, 9.0, 19.0, 12.0, 16.0)
+            line(mut c, ink, 12.0, 16.0, 15.0, 19.0)
+            line(mut c, ink, 9.0, 5.0, 12.0, 8.0)
+            line(mut c, ink, 12.0, 8.0, 15.0, 5.0)
+        }
+        .Tool => tool_glyph(mut c, tool, ink)
+    }
+}
+
+priv fn robot(mut c: ui.canvas.Ctx, ink: ui.Color) {
+    rect(mut c, ink, 4.0, 8.0, 16.0, 12.0)
+    line(mut c, ink, 12.0, 8.0, 12.0, 4.0)
+    line(mut c, ink, 12.0, 4.0, 8.0, 4.0)
+    line(mut c, ink, 2.0, 14.0, 4.0, 14.0)
+    line(mut c, ink, 20.0, 14.0, 22.0, 14.0)
+    line(mut c, ink, 9.0, 13.0, 9.0, 15.0)
+    line(mut c, ink, 15.0, 13.0, 15.0, 15.0)
+}
+
+/// Tools the rail tells apart; any other is a grid.
+priv fn tool_glyph(mut c: ui.canvas.Ctx, tool: view str, ink: ui.Color) {
+    match tool {
+        "bash" | "shell" | "terminal" | "command" | "execute" => {
+            line(mut c, ink, 4.0, 17.0, 10.0, 11.0)
+            line(mut c, ink, 10.0, 11.0, 4.0, 5.0)
+            line(mut c, ink, 12.0, 19.0, 20.0, 19.0)
+        }
+        "read" => {
+            line(mut c, ink, 12.0, 6.0, 12.0, 21.0)
+            line(mut c, ink, 3.0, 4.0, 3.0, 18.0)
+            line(mut c, ink, 21.0, 4.0, 21.0, 18.0)
+            line(mut c, ink, 3.0, 4.0, 12.0, 6.0)
+            line(mut c, ink, 12.0, 6.0, 21.0, 4.0)
+            line(mut c, ink, 3.0, 18.0, 12.0, 21.0)
+            line(mut c, ink, 12.0, 21.0, 21.0, 18.0)
+        }
+        "write" | "edit" | "patch" | "apply_patch" => {
+            line(mut c, ink, 3.0, 21.0, 4.0, 16.0)
+            line(mut c, ink, 4.0, 16.0, 17.0, 3.0)
+            line(mut c, ink, 17.0, 3.0, 21.0, 7.0)
+            line(mut c, ink, 21.0, 7.0, 8.0, 20.0)
+            line(mut c, ink, 8.0, 20.0, 3.0, 21.0)
+        }
+        "glob" | "grep" => {
+            circle(mut c, ink, 11.0, 11.0, 8.0)
+            line(mut c, ink, 21.0, 21.0, 16.7, 16.7)
+        }
+        "webfetch" | "websearch" => {
+            circle(mut c, ink, 12.0, 12.0, 10.0)
+            circle(mut c, ink, 12.0, 12.0, 4.5)
+            line(mut c, ink, 2.0, 12.0, 22.0, 12.0)
+        }
+        "task" | "subagent" => robot(mut c, ink)
+        "question" => {
+            circle(mut c, ink, 12.0, 12.0, 10.0)
+            line(mut c, ink, 9.0, 9.0, 12.0, 7.0)
+            line(mut c, ink, 12.0, 7.0, 15.0, 10.0)
+            line(mut c, ink, 15.0, 10.0, 12.0, 13.0)
+            line(mut c, ink, 12.0, 17.0, 12.0, 17.2)
+        }
+        _ => {
+            rect(mut c, ink, 3.0, 3.0, 7.0, 7.0)
+            rect(mut c, ink, 14.0, 3.0, 7.0, 7.0)
+            rect(mut c, ink, 14.0, 14.0, 7.0, 7.0)
+            rect(mut c, ink, 3.0, 14.0, 7.0, 7.0)
+        }
+    }
+}

@@ -1,0 +1,241 @@
+namespace cn.app.timeline.tests
+
+priv fn prefs(text: str) -> std.json.Value { std.json.Value.parse(text) ?? .Null }
+
+priv fn step(move layout: str, tools: u64) -> cn.app.timeline.Entry {
+    cn.app.timeline.Entry { id: "msg_step", seq: 2, kind: .Assistant, tools, reasoning: 1, text: .Some(9), tool_names: ["read", "bash", "edit"], layout: .Some(layout) }
+}
+
+/// The marks as `T0 X1:bash`.
+priv fn drawn(entries: [cn.app.timeline.Entry], settings: str) -> str {
+    let marks = cn.app.timeline.project(entries, cn.app.timeline.Filters.of(prefs(settings)))
+    let out = ""
+    for m in marks.list {
+        let letter = match m.block { .User => "U", .Assistant => "T", .Reasoning => "R", .Tool => "X", .Compaction => "C", .System => "S" }
+        let tool: view str = marks.tool(m)
+        if !out.is_empty() { out.push(" ") }
+        out.push(if tool.len() == 0 { "$letter${m.ordinal}" } else { "$letter${m.ordinal}:$tool" })
+    }
+    out
+}
+
+test "marks follow the parts in order, and the preferences hide what the transcript or the rail hides" {
+    for (layout, settings, want) in [
+        ("RXXTXT", "{\"showThinkingBlocks\":true}", "R0 X0:read X1:bash T0 X2:edit T1"),
+        ("RXXTXT", "{}", "X0:read X1:bash T0 X2:edit T1"),
+        ("RXXTXT", "{\"timelineVisibility\":{\"bash\":false}}", "X0:read T0 X2:edit T1"),
+        // Text and reasoning run together; hidden reasoning still separates two texts.
+        ("TTRT", "{}", "T0 T2"),
+        ("TTRRT", "{\"showThinkingBlocks\":true}", "T0 R0 T2"),
+        // A hidden tool leaves no trace.
+        ("TXT", "{\"toolCallExpansionDefaults\":{\"tools\":{\"read\":\"hidden\"}}}", "T0"),
+        ("TXT", "{\"toolCallExpansionDefaults\":{\"preset\":\"nothing\"}}", "T0"),
+    ] {
+        assert drawn([step(layout.clone(), 3)], settings) == want
+    }
+}
+
+test "a step too long to describe keeps the native ordinals past its gap" {
+    let e = step("RX-XT", 5)
+    e.tool_names = []
+    e.omitted = .Some(cn.app.timeline.Omitted { reasoning: 2, text: 1, continues: false })
+    assert drawn([e], "{\"showThinkingBlocks\":true}") == "R0 X0 X4 T1"
+}
+
+test "the current block falls back to its run, its message, then the message before" {
+    let user = cn.app.timeline.Entry { id: "msg_user", seq: 1, kind: .User }
+    let context = cn.app.timeline.Entry { id: "msg_context", seq: 3, kind: .System }
+    let marks = cn.app.timeline.project([user, step("TTX", 1), context], cn.app.timeline.Filters.of(.Null))
+    // U0 T0 X0
+    assert marks.find(1, .Tool, 0) == .Some(2)
+    assert marks.find(1, .Assistant, 1) == .Some(1)
+    assert marks.find(1, .Reasoning, 0) == .Some(1)
+    assert marks.find(2, .System, 0) == .Some(2)
+}
+
+priv fn page(entries: str, checkpoints: str, total: u64, cursor: str) -> std.json.Value {
+    prefs("{\"status\":\"outline\",\"total\":$total,\"entries\":[$entries],\"checkpoints\":[$checkpoints]$cursor}")
+}
+
+priv fn row(id: str, seq: u64) -> str { "{\"id\":\"$id\",\"seq\":$seq,\"type\":\"user\",\"tools\":0,\"reasoning\":0,\"text\":1}" }
+
+priv fn mark(after: i64, through: u64, changed: bool) -> str {
+    let digest = "a".repeat(64)
+    "{\"after\":$after,\"through\":$through,\"digest\":\"$digest\",\"changed\":$changed}"
+}
+
+test "an index is taken page by page, and refused when its rows do not match its coverage" {
+    let scan = cn.app.timeline.Scan.new()
+    assert !scan.accept(page(row("msg_a", 1), mark(-1, 4, true), 2, ",\"cursor\":{\"after\":4,\"through\":9}"), .None)?
+    assert scan.accept(page(row("msg_b", 5), mark(4, 9, true), 2, ""), .None)?
+    for bad in [
+        page("${row("msg_a", 1)},${row("msg_a", 2)}", mark(-1, 4, true), 2, ""),
+        page(row("msg_a", 7), mark(-1, 4, true), 1, ""),
+        page("", mark(2, 4, true), 0, ""),
+        page("", mark(-1, 4, false), 0, ""),
+    ] {
+        let scan = cn.app.timeline.Scan.new()
+        assert (try scan.accept(bad, .None)) is .Err(_)
+    }
+}
+
+priv fn loaded(move entries: Vec<cn.app.timeline.Entry>) -> cn.app.testing.Rig {
+    let r = cn.app.testing.Rig.new(1200.0, 800.0)
+    let tab = r.tab().project.tab
+    r.send(.In { tab, msg: .Sidebar { msg: .Open { id: "ses_1" } } })
+    r.tell(tab, .Timeline { msg: .Loaded { read: r.tab().timeline.read, outline: cn.app.timeline.Outline { entries: move entries } } })
+    r
+}
+
+priv fn users(n: u64) -> Vec<cn.app.timeline.Entry> {
+    let out: Vec<cn.app.timeline.Entry> = []
+    for i in 0..n { out.push(cn.app.timeline.Entry { id: "msg_$i", seq: i + 1, kind: .User }) }
+    out
+}
+
+priv fn mark_at(i: u64) -> ui.Id { cn.app.testing.at(.Timeline).child("rail").child("marks").index(i).child("mark") }
+
+test "a conversation that opens reads its index, and one left behind never comes back" {
+    let r = cn.app.testing.Rig.new(1200.0, 800.0)
+    let tab = r.tab().project.tab
+    r.app.work.clear()
+    r.send(.In { tab, msg: .Sidebar { msg: .Open { id: "ses_1" } } })
+    assert r.app.work.any({ w => w.job is .Timeline { job: .Outline { session, .. } } && session == "ses_1" })
+    let first = r.tab().timeline.read
+    r.send(.In { tab, msg: .Sidebar { msg: .Open { id: "ses_2" } } })
+    r.tell(tab, .Timeline { msg: .Loaded { read: first, outline: cn.app.timeline.Outline { entries: users(3) } } })
+    assert r.tab().timeline.marks.list.is_empty() && !r.shows(mark_at(0))
+}
+
+test "of 10,000 marks only those on screen are built; the rail opens at its end and a click makes a mark current" {
+    let r = loaded(users(10000))
+    let tab = r.tab().project.tab
+    assert r.shows(mark_at(9999)) && !r.shows(mark_at(9900)) && !r.shows(mark_at(0))
+    r.click(mark_at(9990))
+    assert r.tab().timeline.current == .Some(9990)
+    r.tell(tab, .Timeline { msg: .Scroll { dy: -1000000.0, h: 763.0 } })
+    assert r.shows(mark_at(0)) && !r.shows(mark_at(9999))
+    // The transcript says where it is: the rail shows that mark.
+    r.tell(tab, .Timeline { msg: .Reading { target: cn.app.Target { message: "msg_5000", block: .User } } })
+    assert r.shows(mark_at(5000))
+}
+
+test "a hover preview leaves the rail usable and goes with the pointer" {
+    let r = loaded(users(5))
+    let tab = r.tab().project.tab
+    r.tell(tab, .Timeline { msg: .Excerpts { read: r.tab().timeline.read, asked: ["msg_1"], rows: [cn.app.timeline.Excerpt { id: "msg_1", text: "hello" }] } })
+    r.tell(tab, .Timeline { msg: .Hover { at: 1, id: mark_at(1) } })
+    r.tell(tab, .Timeline { msg: .Peek { seq: r.tab().timeline.peek_seq } })
+    let body = cn.app.testing.popup(0, "timeline").child("peek").child("body")
+    assert r.shows(body)
+    r.click(mark_at(3))
+    assert r.tab().timeline.current == .Some(3) && !r.shows(body)
+}
+
+priv fn hit(session: str, n: u64) -> cn.app.timeline.Hit {
+    cn.app.timeline.Hit { session: session.clone(), message: "msg_$n", role: "user", part: 0, kind: "text", excerpt: "needle $n" }
+}
+
+priv fn answer(mut r: cn.app.testing.Rig, from: u64, count: u64, move cursor: Option<str>) {
+    let tab = r.tab().project.tab
+    let hits: Vec<cn.app.timeline.Hit> = []
+    for n in from..from + count { hits.push(hit("ses_1", n)) }
+    r.tell(tab, .Timeline { msg: .Search { msg: .Found { seq: r.tab().timeline.search.seq, found: cn.app.timeline.Found { hits: move hits, cursor } } } })
+}
+
+priv fn say(mut r: cn.app.testing.Rig, move msg: cn.app.timeline.SearchMsg) {
+    let tab = r.tab().project.tab
+    r.tell(tab, .Timeline { msg: .Search { msg: move msg } })
+}
+
+priv fn asked(r: cn.app.testing.Rig) -> u64 {
+    let n: u64 = 0
+    for w in r.app.work { if w.job is .Timeline { job: .Search { job: .Query { .. } } } { n += 1 } }
+    n
+}
+
+test "a search waits for three characters, drops an older answer and scans until a page of hits" {
+    let r = loaded(users(3))
+    let tab = r.tab().project.tab
+    r.app.work.clear()
+    say(mut r, .Open)
+    say(mut r, .Query { text: "ne" })
+    say(mut r, .Run { seq: r.tab().timeline.search.seq })
+    assert asked(r) == 0
+    say(mut r, .Query { text: "nee" })
+    let old = r.tab().timeline.search.seq
+    say(mut r, .Query { text: "need" })
+    say(mut r, .Run { seq: old })
+    assert asked(r) == 0
+    say(mut r, .Run { seq: r.tab().timeline.search.seq })
+    assert asked(r) == 1
+    say(mut r, .Found { seq: old, found: cn.app.timeline.Found { hits: [hit("ses_1", 1)] } })
+    assert r.tab().timeline.search.found.hits.is_empty()
+    answer(mut r, 0, 2, .Some("c1"))
+    assert asked(r) == 2
+    answer(mut r, 2, 30, .Some("c2"))
+    assert asked(r) == 2 && r.tab().timeline.search.found.hits.len() == 32
+    say(mut r, .More)
+    assert asked(r) == 3
+}
+
+test "choosing a hit of the open conversation keeps the panel; Escape closes it" {
+    let r = loaded(users(3))
+    let tab = r.tab().project.tab
+    r.tell(tab, .Timeline { msg: .Search { msg: .Open } })
+    r.tell(tab, .Timeline { msg: .Search { msg: .Query { text: "needle" } } })
+    answer(mut r, 0, 2, .None)
+    let panel = cn.app.testing.popup(0, "timeline").child("search")
+    r.click(panel.child("hits").child("hit").index(1))
+    assert r.tab().timeline.search.selected == .Some(1) && r.shows(panel)
+    // The rest of the window stays usable.
+    r.click(mark_at(0))
+    assert r.tab().timeline.current == .Some(0) && r.shows(panel)
+    r.key(.Escape, ui.Mods {})
+    assert !r.shows(panel)
+    // Ctrl+F opens it again, its field takes the keyboard and Enter goes to the next hit.
+    r.key(.Char { ch: 'f' }, ui.Mods { cmd: true })
+    r.key(.Enter, ui.Mods {})
+    assert r.shows(panel) && r.tab().timeline.search.selected == .Some(0)
+}
+
+test "the pointer previews a mark it is over, and a press makes it current" {
+    let r = loaded(users(5))
+    let tab = r.tab().project.tab
+    let at = r.scene.rect_of(mark_at(2)) ?? ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+    r.input(.Move { x: at.x + at.w / 2.0, y: at.y + at.h / 2.0 })
+    assert r.tab().timeline.hover == .Some(2)
+    r.input(.Down { x: at.x + at.w / 2.0, y: at.y + at.h / 2.0 })
+    r.input(.Up { x: at.x + at.w / 2.0, y: at.y + at.h / 2.0 })
+    assert r.tab().timeline.current == .Some(2)
+    r.input(.Move { x: 5.0, y: 5.0 })
+    assert r.tab().timeline.hover is .None
+    let long = loaded(users(100))
+    long.input(.Wheel { x: at.x + at.w / 2.0, y: at.y + at.h / 2.0, dy: -260.0 })
+    assert !long.tab().timeline.follow && long.shows(mark_at(65)) && !long.shows(mark_at(99))
+}
+
+pub fn bench_project_10k(mut b: std.perf.Bencher) -> u64 {
+    let entries: Vec<cn.app.timeline.Entry> = []
+    for i in 0..5000u64 {
+        entries.push(cn.app.timeline.Entry { id: "msg_u$i", seq: i * 2 + 1, kind: .User })
+        let e = step("RXXTXT", 3)
+        e.id = "msg_a$i"
+        entries.push(e)
+    }
+    let n: u64 = 0
+    while b.step() { n += cn.app.timeline.project(entries, cn.app.timeline.Filters.of(.Null)).list.len() }
+    n
+}
+
+pub fn bench_scroll_10k(mut b: std.perf.Bencher) -> u64 {
+    let r = loaded(users(10000))
+    let tab = r.tab().project.tab
+    let n: u64 = 0
+    let dy: f32 = -26.0
+    while b.step() {
+        r.tell(tab, .Timeline { msg: .Scroll { dy, h: 763.0 } })
+        n += 1
+    }
+    n
+}

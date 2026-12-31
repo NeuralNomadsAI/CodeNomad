@@ -80,6 +80,10 @@ pub enum Place {
     At { id: ui.Id }
     /// In the middle, over a scrim.
     Dialog
+    /// Beside a node, taking no input: a hover preview. It goes when another popup opens or on `ClosePreview`.
+    Hover { id: ui.Id }
+    /// A panel at the window's top end which leaves the rest usable; Escape closes it.
+    Float
 }
 
 /// What an area asks of the rest of the application.
@@ -88,6 +92,8 @@ pub enum Act {
     Popup { name: str, place: Place }
     /// Closes the popup on top. Escape and a click outside do it too.
     ClosePopup
+    /// Removes the hover preview, if any.
+    ClosePreview
     OpenProject { workspace: str, name: str, path: str }
     CloseTab { tab: u64 }
     OpenSession { tab: u64, session: Option<str> }

@@ -1,24 +1,284 @@
-/// The rail of a conversation's messages.
+/// The rail of a conversation's messages, and the search of its history.
 namespace cn.app.timeline
 
 /// Whether there is anything to show. The frame offers the area once this is true.
-pub const READY: bool = false
+pub const READY: bool = true
 
-pub struct State {}
+const PEEK_MS: i64 = 80
+/// Server events are gathered this long before the index is read again.
+const REFRESH_MS: i64 = 1000
 
-pub enum Msg { Nothing }
-pub enum Job { Nothing }
-
-pub fn update(mut _s: State, _cx: cn.app.Cx, _p: cn.app.Project, move msg: Msg, mut _fx: cn.app.Fx<Msg, Job>) {
-    match msg { .Nothing => () }
+pub struct State {
+    session: Option<str> = .None
+    pub outline: Outline = Outline {}
+    marks: Marks = Marks {}
+    /// The latest read of the index; an older answer is dropped.
+    read: u64 = 0
+    reading: bool = false
+    /// Something changed during the read.
+    stale: bool = false
+    waiting: bool = false
+    failed: bool = false
+    offset: f32 = 0.0
+    follow: bool = true
+    reveal: bool = false
+    /// The block the conversation is at, and its mark.
+    at: Option<cn.app.Target> = .None
+    current: Option<u64> = .None
+    hover: Option<u64> = .None
+    hover_id: ui.Id = ui.Id.none()
+    peek_seq: u64 = 0
+    peeking: bool = false
+    asking: bool = false
+    excerpts: Map<str, Excerpt> = Map.new<str, Excerpt>()
+    search: Search = Search.new()
 }
 
-pub fn event(mut _s: State, _cx: cn.app.Cx, _p: cn.app.Project, _e: cn.app.Event, mut _fx: cn.app.Fx<Msg, Job>) {}
+pub enum Msg {
+    Loaded { read: u64, outline: Outline }
+    Failed { read: u64 }
+    Refresh
+    Scroll { dy: f32, h: f32 }
+    Jump { at: u64 }
+    /// The previous (-1) or next (1) message of the user.
+    Step { by: i64 }
+    /// From the transcript: the block at its reading line.
+    Reading { target: cn.app.Target }
+    Hover { at: u64, id: ui.Id }
+    Leave { at: u64 }
+    Peek { seq: u64 }
+    Excerpts { read: u64, asked: Vec<str>, rows: Vec<Excerpt> }
+    Search { msg: SearchMsg }
+}
 
-pub fn draw(_s: State, _cx: cn.app.Cx, _p: cn.app.Project, mut _v: ui.View<Msg>) {}
+pub enum Job {
+    Outline { read: u64, session: str, seed: Outline }
+    Excerpts { read: u64, session: str, ids: Vec<str> }
+    Search { job: SearchJob }
+}
 
-pub fn popup(_s: State, _cx: cn.app.Cx, _p: cn.app.Project, _name: str, mut _v: ui.View<Msg>) {}
+priv fn load(mut s: State, p: cn.app.Project, mut fx: cn.app.Fx<Msg, Job>) {
+    let .Some(open) = p.session else { return }
+    let session: str = open.clone()
+    if p.backend is .None { return }
+    if s.reading {
+        s.stale = true
+        return
+    }
+    s.read += 1
+    s.reading = true
+    s.failed = false
+    fx.run(.Outline { read: s.read, session, seed: s.outline.clone() })
+}
 
-pub fn work(move job: Job, _b: cn.client.Backend, _tell: |move Msg| -> ()) needs { cn.client.Api } {
-    match job { .Nothing => () }
+priv fn unhover(mut s: State, mut fx: cn.app.Fx<Msg, Job>) {
+    s.hover = .None
+    s.peek_seq += 1
+    if s.peeking {
+        s.peeking = false
+        fx.act(.ClosePreview)
+    }
+}
+
+/// The mark of the block the conversation is at.
+priv fn locate(mut s: State) {
+    s.current = if s.at is .Some(t) && s.outline.entries.find_index({ e => e.id == t.message }) is .Some(i) {
+        s.marks.find(i, t.block, t.ordinal)
+    } else { .None }
+}
+
+priv fn reproject(mut s: State, cx: cn.app.Cx, mut fx: cn.app.Fx<Msg, Job>) {
+    unhover(mut s, mut fx)
+    s.marks = project(s.outline.entries, Filters.of(cx.prefs))
+    locate(mut s)
+}
+
+priv fn jump(mut s: State, at: u64, mut fx: cn.app.Fx<Msg, Job>) {
+    if at >= s.marks.list.len() { return }
+    let x = s.marks.list[at]
+    let target = cn.app.Target { message: s.outline.entries[x.entry.to_u64()].id.clone(), block: x.block, ordinal: x.ordinal.to_u64() }
+    s.at = .Some(target.clone())
+    s.current = .Some(at)
+    unhover(mut s, mut fx)
+    fx.act(.Tell { msg: .Chat { msg: .Show { target } } })
+}
+
+priv fn peek(mut s: State, mut fx: cn.app.Fx<Msg, Job>) {
+    let .Some(i) = s.hover else { return }
+    if !s.excerpt(s.marks.list[i], 1).is_empty() {
+        s.peeking = true
+        fx.popup("peek", .Hover { id: s.hover_id })
+    }
+}
+
+/// The hovered message and its unread neighbours.
+priv fn wanted(s: State, at: u64) -> Vec<str> {
+    let ids: Vec<str> = []
+    let n = s.outline.entries.len()
+    let from = s.marks.list[at].entry.to_u64()
+    for step in 0..BATCH * 2 {
+        let near = (step + 1) / 2
+        let i = if step % 2 == 1 { from + near } else if near <= from { from - near } else { continue }
+        if i >= n || ids.len() == BATCH { continue }
+        let id: view str = s.outline.entries[i].id
+        if !s.excerpts.contains_str(id) { ids.push(id.to_owned()) }
+    }
+    ids
+}
+
+pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut fx: cn.app.Fx<Msg, Job>) {
+    match move msg {
+        .Loaded { read, outline } => {
+            if read != s.read { return }
+            s.reading = false
+            s.outline = move outline
+            // What a message says may have changed with it.
+            s.excerpts = Map.new<str, Excerpt>()
+            reproject(mut s, cx, mut fx)
+            if s.stale {
+                s.stale = false
+                load(mut s, p, mut fx)
+            }
+        }
+        .Failed { read } => {
+            if read != s.read { return }
+            s.reading = false
+            s.failed = true
+            if s.stale {
+                s.stale = false
+                load(mut s, p, mut fx)
+            }
+        }
+        .Refresh => {
+            s.waiting = false
+            load(mut s, p, mut fx)
+        }
+        .Scroll { dy, h } => {
+            let most = max_offset(s.marks.list.len(), h)
+            let to = s.offset_in(h) + dy
+            s.offset = if to < 0.0 { 0.0 } else if to > most { most } else { to }
+            s.follow = s.offset >= most
+            s.reveal = false
+            unhover(mut s, mut fx)
+        }
+        .Jump { at } => jump(mut s, at, mut fx)
+        .Step { by } => {
+            let n = s.marks.list.len().to_i64()
+            let i = if s.current is .Some(c) { c.to_i64() } else { n }
+            i += by
+            while i >= 0 && i < n {
+                if s.marks.list[i.to_u64()].block == .User {
+                    s.reveal = true
+                    jump(mut s, i.to_u64(), mut fx)
+                    return
+                }
+                i += by
+            }
+        }
+        .Reading { target } => {
+            let next: Option<cn.app.Target> = .Some(target)
+            if s.at == next { return }
+            s.at = next
+            s.reveal = true
+            locate(mut s)
+        }
+        .Hover { at, id } => {
+            if s.hover == .Some(at) || at >= s.marks.list.len() { return }
+            unhover(mut s, mut fx)
+            s.hover = .Some(at)
+            s.hover_id = id
+            fx.after(PEEK_MS, .Peek { seq: s.peek_seq })
+        }
+        .Leave { at } => if s.hover == .Some(at) { unhover(mut s, mut fx) }
+        .Peek { seq } => {
+            if seq != s.peek_seq { return }
+            let .Some(i) = s.hover else { return }
+            let id: str = s.outline.entries[s.marks.list[i].entry.to_u64()].id.clone()
+            if s.excerpts.contains_str(id) {
+                peek(mut s, mut fx)
+            } else if !s.asking && p.session is .Some(open) {
+                s.asking = true
+                fx.run(.Excerpts { read: s.read, session: open.clone(), ids: wanted(s, i) })
+            }
+        }
+        .Excerpts { read, asked, rows } => {
+            s.asking = false
+            if read != s.read { return }
+            if s.excerpts.len() + asked.len() > KEPT { s.excerpts = Map.new<str, Excerpt>() }
+            // An id without an answer is remembered as silent, not asked again.
+            for id in move asked { s.excerpts.insert(id.clone(), Excerpt { id }) }
+            for e in move rows { s.excerpts.insert(e.id.clone(), e) }
+            peek(mut s, mut fx)
+        }
+        .Search { msg } => update_search(mut s.search, cx, p, move msg, mut fx)
+    }
+}
+
+/// Whether a server event's `path` names the open conversation.
+priv fn about(data: std.json.Value, path: str, p: cn.app.Project) -> bool {
+    cn.client.str_at(data, path) is .Some(id) && p.session is .Some(open) && id == open
+}
+
+pub fn event(mut s: State, cx: cn.app.Cx, p: cn.app.Project, e: cn.app.Event, mut fx: cn.app.Fx<Msg, Job>) {
+    match e {
+        .Online => load(mut s, p, mut fx)
+        .Session => {
+            if s.session == p.session { return }
+            unhover(mut s, mut fx)
+            s.session = p.session.clone()
+            s.outline = Outline {}
+            s.marks = Marks {}
+            // Answers about the previous conversation are no longer awaited.
+            s.read += 1
+            s.reading = false
+            s.stale = false
+            s.failed = false
+            s.follow = true
+            s.reveal = false
+            s.at = .None
+            s.current = .None
+            s.excerpts = Map.new<str, Excerpt>()
+            if !s.search.everywhere { s.search.reset() }
+            load(mut s, p, mut fx)
+        }
+        .Prefs => reproject(mut s, cx, mut fx)
+        .Server { data, .. } => {
+            if !s.waiting && ["sessionID", "data.sessionID", "properties.sessionID"].any({ path => about(data, path, p) }) {
+                s.waiting = true
+                fx.after(REFRESH_MS, .Refresh)
+            }
+        }
+        .Offline => ()
+    }
+}
+
+pub fn draw(s: State, cx: cn.app.Cx, p: cn.app.Project, mut v: ui.View<Msg>) {
+    v.key(.Char { ch: 'f' }, ui.Mods { cmd: true }, .Search { msg: .Open })
+    if p.session is .None { return }
+    v.key(.Up, ui.Mods { opt: true }, .Step { by: -1 })
+    v.key(.Down, ui.Mods { opt: true }, .Step { by: 1 })
+    if !cx.pref_bool("showMessageTimeline", true) { return }
+    if !s.marks.list.is_empty() {
+        draw_rail(s, cx, mut v)
+    } else if s.failed {
+        let c = cx.theme.c
+        let retry = ui.Style { font: cn.theme.font(.Body), color: .Some(c.warning), hover_bg: .Some(c.surface_hover) }
+        cn.app.press(mut v, "retry", "↻", .Fixed(WIDTH), .Fixed(WIDTH), retry, .Refresh)
+        v.describe_click_label(cx.theme.tr("history.navigation.outlineUnavailable"))
+    }
+}
+
+pub fn popup(s: State, cx: cn.app.Cx, p: cn.app.Project, name: str, mut v: ui.View<Msg>) {
+    if name == "search" { draw_search(s.search, p, cx, mut v) } else { draw_peek(s, cx, mut v) }
+}
+
+pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api } {
+    match move job {
+        .Outline { read, session, seed } => tell(try { .Loaded { read, outline: read_outline(b, session, .Some(seed))? } } catch { _ => .Failed { read } })
+        .Excerpts { read, session, ids } => {
+            let rows = try { read_excerpts(b, session, ids)? } catch { _ => [] }
+            tell(.Excerpts { read, asked: ids, rows })
+        }
+        .Search { job } => work_search(move job, b, tell)
+    }
 }

@@ -1,0 +1,58 @@
+/// Hover excerpts: a bounded read of their own, independent of the transcript and the index.
+namespace cn.app.timeline
+
+pub const BATCH: u64 = 12
+const UNITS: u64 = 4096
+/// Excerpts kept; past it they are all dropped and read again on demand.
+pub const KEPT: u64 = 512
+
+@derive(Eq)
+pub struct Excerpt { id: str, text: str = "", tools: str = "" }
+
+/// The excerpts of `ids`, at most `BATCH` of them. A foreign or oversized answer is refused.
+pub fn read_excerpts(b: cn.client.Backend, session: str, ids: [str]) -> Vec<Excerpt> needs { cn.client.Api } fails { cn.client.Error } {
+    let w = std.json.object()
+    w.push("sessionID", .Str(session.clone()))
+    let list: Vec<std.json.Value> = []
+    for id in ids { list.push(.Str(id.clone())) }
+    w.push("messageIDs", .List { items: move list.items })
+    let body = w.finish().encode()
+    let r = cn.client.post(b.api("session-history/outlinePreview")).json(body).max(BATCH * UNITS * 12 + 32 * 1024)
+    let v = cn.client.ask_json(b, r)?
+    if !cn.client.is_at(v, "status", "previews") { fail cn.client.invalid("outline excerpts unavailable") }
+    let .Some(entries) = v.get_view("entries") else { fail cn.client.invalid("invalid outline excerpts") }
+    let out: Vec<Excerpt> = []
+    for i in 0..entries.len() {
+        let .Some(e) = entries.at_view(i) else { continue }
+        let x = Excerpt { id: cn.client.value.text(e, "id"), text: cn.client.value.text(e, "text"), tools: cn.client.value.text(e, "tools") }
+        if !ids.any({ id => id == x.id }) || out.view_of().any({ o => o.id == x.id }) || !cn.client.within_utf16_units(x.text, UNITS) || !cn.client.within_utf16_units(x.tools, UNITS) {
+            fail cn.client.invalid("invalid outline excerpts")
+        }
+        out.push(x)
+    }
+    out
+}
+
+/// At most `limit` characters of `text`, trimmed, with `…` when cut.
+pub fn cut(text: view str, limit: u64) -> str {
+    let out = ""
+    let n: u64 = 0
+    for ch in text.trim().chars() {
+        if n == limit {
+            out.push("…")
+            break
+        }
+        n += 1
+        out.push_char(ch)
+    }
+    out
+}
+
+/// What a mark says, from its message's excerpt: nothing for reasoning or before it is read.
+pub fn State.excerpt(s: State, x: Mark, limit: u64) -> str {
+    if x.block == .Reasoning { return "" }
+    let id: view str = s.outline.entries[x.entry.to_u64()].id
+    let .Some(e) = s.excerpts.get_view(id) else { return "" }
+    let said: view str = if x.block != .Tool { e.text } else if e.tools.is_empty() && s.marks.tool(x) == "shell" { e.text } else { e.tools }
+    cut(said, limit)
+}
