@@ -1,0 +1,156 @@
+namespace cn.client.previews
+
+test "a typed address is completed and only web pages without credentials pass" {
+    let cases: [(str, str); 4] = [
+        ("localhost:3000/app?q=1", "http://localhost:3000/app?q=1"),
+        ("127.0.0.1:8080", "http://127.0.0.1:8080/"),
+        ("staging.example.com/demo", "https://staging.example.com/demo"),
+        ("http://example.com", "http://example.com/"),
+    ]
+    for case in cases {
+        assert normalize_url(case.0) == .Some(case.1.clone())
+    }
+    for bad in ["", "   ", "file:///C:/Windows/win.ini", "javascript:alert(1)", "data:text/html,<h1>x</h1>",
+        "ftp://example.com", "https://user:pass@example.com/", "http://user@localhost:3000/"] {
+        assert normalize_url(bad) is .None
+    }
+}
+
+test "device and private destinations never become public pages" {
+    for url in ["http://localhost:3000", "http://app.localhost.", "http://alias/", "http://device.local/",
+        "https://cap.preview.localhost:4000/previews/token", "http://10.1.1.1/", "http://100.64.1.1/",
+        "http://192.168.10.2/", "http://172.31.0.1/", "http://169.254.1.1/", "http://[::1]/",
+        "http://[::ffff:127.0.0.1]/", "https://[fd00::1]/", "http://[fe80::1]/", "http://[64:ff9b::127.0.0.1]/",
+        "http://[2002:7f00:1::]/", "http://[2002:c0a8:101::]/", "http://[64:ff9b:1::1]/", "http://[::10.0.0.1]/",
+        "http://[2001:db8::1]/", "https://user@example.com", "file:///example.com"] {
+        assert !web_address(url)
+    }
+    for url in ["https://example.com/", "http://1.1.1.1", "https://[2606:4700:4700::1111]/"] {
+        assert web_address(url)
+    }
+}
+
+test "the journal drops the forward branch on a new page" {
+    let h = BrowserHistory.new("a")
+    assert !h.can_back() && !h.can_forward()
+    h.visit("b")
+    h.visit("c")
+    assert h.back() == .Some("b") && h.back() == .Some("a")
+    // The native page went forward by itself.
+    assert h.reconcile_native_traversal("b", true, true)
+    assert h.forward() == .Some("c")
+    assert h.back() == .Some("b") && h.back() == .Some("a")
+    // A new link to B: the page has no forward entry.
+    if !h.reconcile_native_traversal("b", false, true) { h.visit("b") }
+    assert h.current() == .Some("b") && h.forward() is .None
+    h.visit("d")
+    assert h.back() == .Some("b") && h.len() == 3
+}
+
+test "a frame's own keys move the journal instead of growing it" {
+    let h = BrowserHistory.new("a")
+    h.record_frame("a", "k1", .Load)
+    h.record_frame("b", "k2", .Visit)
+    assert h.len() == 2 && h.frame_step(false) == .Some("k1")
+    h.record_frame("a2", "k1", .Traverse)
+    assert h.index == 0 && h.len() == 2 && h.current() == .Some("a2") && h.frame_step(true) == .Some("k2")
+    h.record_frame("c", "k3", .Replace)
+    assert h.len() == 2 && h.current() == .Some("c")
+    h.await_frame()
+    assert h.frame_step(true) == .Some("k2")
+    h.record_frame("c", "k4", .Visit)
+    assert h.len() == 2
+}
+
+test "a restored journal keeps allowed pages around the current one" {
+    assert BrowserHistory.from_urls([], 0) is .None
+    assert BrowserHistory.from_urls(["javascript:alert(1)", "file:///etc/passwd"], 0) is .None
+    let urls = ["http://localhost:3000/a", "javascript:alert(1)", "http://localhost:3000/b",
+        "https://user:pass@example.com/secret", "https://example.com/c"]
+    let got = BrowserHistory.from_urls(urls, 2)
+    assert got.is_some()
+    if got is .Some(h) {
+        assert h.urls() == ["http://localhost:3000/a", "http://localhost:3000/b", "https://example.com/c"]
+        assert h.index == 1 && h.can_back() && h.can_forward()
+    }
+    let many: Vec<str> = ["http://localhost:3000/page/$i" for i in 0u64..100]
+    for target in [0u64, 50, 99] {
+        let kept = BrowserHistory.from_urls(many.view_of(), target)
+        assert kept.is_some()
+        if kept is .Some(h) { assert h.len() == MAX_HISTORY && h.current() == .Some("http://localhost:3000/page/$target") }
+    }
+}
+
+test "a preview is issued and given back" {
+    let fake = http.ClientStubConfig.empty()
+        .with_route(http.StubRoute.text(.Post, .Exact("/api/previews"), 200,
+            r#"{"token":"tok-1","sessionId":"ses-1","targetUrl":"http://localhost:3000/","proxyUrl":"/previews/tok-1/","createdAt":"t"}"#))
+        .with_default_reply(.Ok { status: 204, body: [] })
+    provide { http.Client.Stub(move fake), std.sys.Clock.Fixed, std.sys.Random.Live, std.sys.Dns.Memory, cn.client.Api.Live } {
+        let b = cn.client.Api.open("http://127.0.0.1:4000")?
+        let got = create(b, " ses-1 ", "localhost:3000", false)?
+        assert got.token == "tok-1" && !got.direct
+        assert got.resolved_proxy_url(b.base) == "http://127.0.0.1:4000/previews/tok-1/"
+        release(b, got.release_key())?
+        assert try { create(b, "ses-1", "ftp://x", false)? } is .Err(.InvalidUrl)
+        let sent = http.ClientStubCtrl.requests()
+        assert sent.len() == 2
+        assert sent[0].body == .Json(r#"{"sessionId":"ses-1","url":"http://localhost:3000/"}"#)
+        assert sent[1].url == "http://127.0.0.1:4000/api/previews/tok-1"
+    }
+}
+
+fn saved(b: cn.client.Backend) -> cn.client.Backend {
+    let base = "${b.base}api/backends/a/"
+    cn.client.Backend { base: base.clone(), relay: .Some(cn.client.Relay { base, proof: "proof" }), ..b.clone() }
+}
+
+test "a saved server's preview is a capability of the host" {
+    let content = "http://cap-1.preview.localhost:4999/previews/tok-1/"
+    let body = "{\"token\":\"tok-1\",\"targetUrl\":\"http://localhost:3000/\",\"proxyUrl\":\"/previews/tok-1/\",\"capability\":\"cap-1\",\"contentUrl\":\"$content\"}"
+    let fake = http.ClientStubConfig.empty()
+        .with_route(http.StubRoute.text(.Post, .Exact("/api/backends/a/preview-capabilities"), 200, body))
+        .with_default_reply(.Ok { status: 204, body: [] })
+    provide { http.Client.Stub(move fake), std.sys.Clock.Fixed, std.sys.Random.Live, std.sys.Dns.Memory, cn.client.Api.Live } {
+        let b = saved(cn.client.Api.open("http://127.0.0.1:4000")?)
+        let got = create(b, "ses-1", "localhost:3000", false)?
+        // The remote token still names the content path; the capability releases it.
+        assert got.token == "tok-1" && got.resolved_proxy_url(b.base) == content && got.release_key() == "cap-1"
+        release(b, got.release_key())?
+        let sent = http.ClientStubCtrl.requests()
+        assert sent[0].headers.get("x-codenomad-backend-authority") == .Some("proof")
+        assert sent[1].url == "http://127.0.0.1:4000/api/backends/a/preview-capabilities/cap-1"
+    }
+}
+
+test "previews kept off by the server read apart from a lost one" {
+    for (cause, expected, tries) in [("previews_off", PreviewError.Off, 1u64), ("unreachable", PreviewError.RequestFailed(.Some(404)), 2u64)] {
+        let fake = http.ClientStubConfig.empty().with_default_reply(.Ok { status: 404, body: "{\"error\":\"$cause\"}".into_bytes().view_of().to_vec() })
+        provide { http.Client.Stub(move fake), std.sys.Clock.Fixed, std.sys.Random.Live, std.sys.Dns.Memory, cn.client.Api.Live } {
+            let b = saved(cn.client.Api.open("http://127.0.0.1:4000")?)
+            let got = try create(b, "ses-1", "localhost:3000", true)
+            assert got is .Err(_)
+            if got is .Err(e) { assert e == expected }
+            // An older relay is asked again without `openPage`.
+            assert http.ClientStubCtrl.requests().len() == tries
+        }
+    }
+}
+
+fn answer(content: str) -> std.json.Value {
+    let body = std.json.object()
+    body.push("capability", .Str { value: "cap-1" })
+    body.push("contentUrl", .Str { value: content.clone() })
+    body.finish()
+}
+
+test "a relayed content address stays inside its own preview" {
+    let b = cn.client.Backend { conn: 1, base: "https://host.test/api/backends/a/", client_id: "c", relay: .Some(cn.client.Relay { base: "https://host.test/api/backends/a/", proof: "p" }) }
+    // A remote client receives a path on the host, named after the capability.
+    assert relay_content(b, answer("/previews/cap-1/app"), "tok-1")
+        == .Some(("cap-1", "https://host.test/previews/cap-1/app", "cap-1"))
+    for foreign in ["/previews/tok-1/", "/previews/cap-10/", "/api/auth/status",
+        "http://cap-1.preview.localhost:4999/previews/other/", "https://cap-1.preview.localhost:4999/previews/tok-1/", ""] {
+        assert relay_content(b, answer(foreign), "tok-1") is .None
+    }
+}

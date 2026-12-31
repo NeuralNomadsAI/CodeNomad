@@ -1,0 +1,408 @@
+/// Web previews (`/api/previews`): the addresses a user may open, the proxied session and the
+/// navigation journal of its page.
+namespace cn.client.previews
+
+pub const DEFAULT_URL: str = "http://localhost:3000"
+pub const MAX_URL_BYTES: u64 = 2048
+pub const MAX_HISTORY: u64 = 64
+
+@derive(Copy, Eq, Show)
+pub enum PreviewError {
+    InvalidUrl,
+    /// The server's Remote Access keeps web previews off.
+    Off,
+    RequestFailed { status: Option<u16> },
+    InvalidResponse,
+}
+
+pub fn PreviewError.message_key(e: PreviewError) -> str {
+    match e {
+        .InvalidUrl => "sessionPreview.open.invalidUrl",
+        .Off => "sessionPreview.off",
+        .RequestFailed { .. } | .InvalidResponse => "rune.connect_error",
+    }
+}
+
+fn scheme_end(raw: str) -> Option<u64> {
+    let .Ok(colon) = try raw.find(":") else { return .None }
+    if colon == 0 || !std.text.is_ascii_alpha(raw.byte(0)) { return .None }
+    for i in 1..colon {
+        let c = raw.byte(i)
+        if !std.text.is_ascii_alnum(c) && c != '+' && c != '.' && c != '-' { return .None }
+    }
+    .Some(colon)
+}
+
+/// Whether `raw` names a scheme: `localhost:3000` is a host and its port, `javascript:x` is not.
+fn names_scheme(raw: str) -> bool {
+    let .Some(colon) = scheme_end(raw) else { return false }
+    let end = colon + 1
+    while end < raw.len() && std.text.is_ascii_digit(raw.byte(end)) { end = end + 1 }
+    if end == colon + 1 { return true }
+    !(end == raw.len() || raw.byte(end) == '/' || raw.byte(end) == '?' || raw.byte(end) == '#')
+}
+
+fn ipv4(host: str) -> Option<std.sys.Ipv4Addr> {
+    (try std.sys.Ipv4Addr.parse(host)).ok()
+}
+
+fn loopback_host(host: str) -> bool {
+    if std.text.eq_ignore_ascii_case(host, "localhost") || host == "0.0.0.0" || host == "[::1]" { return true }
+    if ipv4(host) is .Some(ip) { return ip.octets()[0] == 127 }
+    false
+}
+
+/// An `http` or `https` address with a host and no credentials.
+fn page(raw: str) -> Option<std.url.Url> {
+    let .Ok(url) = try std.url.parse(raw) else { return .None }
+    if (url.scheme != "http" && url.scheme != "https") || url.host.is_empty() || !url.userinfo.is_empty() {
+        return .None
+    }
+    .Some(url.clone())
+}
+
+pub fn allowed_url(raw: str) -> bool { page(raw).is_some() }
+
+/// What a user typed, as `normalizeBrowserPreviewUrl` and the server read it: without a scheme,
+/// this computer is reached over HTTP and anything else over HTTPS.
+pub fn normalize_url(raw: str) -> Option<str> {
+    let text = raw.trim().clone()
+    if text.is_empty() || text.len() > MAX_URL_BYTES { return .None }
+    let start: str = std.text.ascii_lower_str(text)
+    let explicit = start.starts_with("http://") || start.starts_with("https://")
+    if !explicit && names_scheme(text) { return .None }
+    let address: str = if explicit {
+        text.clone()
+    } else {
+        let .Ok(probe) = try std.url.parse("http://$text") else { return .None }
+        let scheme: str = if loopback_host(probe.host) { "http" } else { "https" }
+        "$scheme://$text"
+    }
+    let url = page(address)?
+    .Some(url.href())
+}
+
+fn internet4(o: [u8; 4]) -> bool {
+    let (a, b, c) = (o[0], o[1], o[2])
+    !(a == 0 || a == 10 || a == 127 || a >= 224
+        || (a == 100 && b >= 64 && b <= 127)
+        || (a == 169 && b == 254)
+        || (a == 172 && b >= 16 && b <= 31)
+        || (a == 192 && b == 168)
+        || (a == 192 && b == 0 && c == 2)
+        || (a == 198 && (b == 18 || b == 19 || (b == 51 && c == 100)))
+        || (a == 203 && b == 0 && c == 113))
+}
+
+fn embedded4(bits: u64) -> bool {
+    internet4(std.sys.Ipv4Addr.from_bits((bits & 0xffff_ffff).to_u32()).octets())
+}
+
+/// Whether an address belongs to the public internet. `None` when `host` isn't an address.
+fn internet_address(host: str) -> Option<bool> {
+    if ipv4(host) is .Some(ip) { return .Some(internet4(ip.octets())) }
+    let .Ok(ip) = try std.sys.Ipv6Addr.parse(std.text.trim_matches(host, "[]")) else { return .None }
+    let first = ip.hi >> 48
+    let public = if ip.hi == 0 && (ip.lo >> 32) == 0xffff {
+        embedded4(ip.lo)
+    } else if ip.hi == 0x0064_ff9b_0000_0000 && (ip.lo >> 32) == 0 {
+        embedded4(ip.lo)
+    } else if first == 0x2002 {
+        embedded4(ip.hi >> 16)
+    } else if (ip.hi >> 32) == 0x2001_0db8 || (first == 0x3fff && ((ip.hi >> 32) & 0xffff) <= 0x0fff) {
+        false
+    } else {
+        first >= 0x2000 && first <= 0x3fff
+    }
+    .Some(public)
+}
+
+/// A link a native page has followed outside the relay: device-local destinations and the
+/// relay's own content addresses never count as public pages.
+pub fn web_address(raw: str) -> bool {
+    let .Some(url) = page(raw) else { return false }
+    if internet_address(url.host) is .Some(public) { return public }
+    let name = std.text.lower(url.host)
+    while name.ends_with(".") { name = name[0..name.len() - 1].clone() }
+    if !name.contains(".") { return false }
+    for suffix in [".localhost", ".local", ".lan", ".internal", ".home.arpa"] {
+        if name.ends_with(suffix) { return false }
+    }
+    true
+}
+
+/// Whether this device can load `target` itself. A private network can use full names too: when
+/// this device cannot resolve one, or any answer is private, the project's server keeps serving it.
+pub fn direct_access(target: str) -> bool needs { std.sys.Dns } {
+    if !web_address(target) { return false }
+    let .Some(url) = page(target) else { return false }
+    if internet_address(url.host).is_some() { return true }
+    let .Ok(addresses) = try std.sys.Dns.resolve(url.host) else { return false }
+    if addresses.is_empty() { return false }
+    for address in addresses {
+        if internet_address(address) != .Some(true) { return false }
+    }
+    true
+}
+
+pub struct PreviewSession {
+    /// Names the content path: `/previews/<token>/`.
+    pub token: str,
+    pub session_id: str,
+    pub target_url: str,
+    pub proxy_url: str,
+    pub created_at: str,
+    /// The relay capability issued for a saved server's preview.
+    pub capability: Option<str>,
+    /// The device can load the site itself after the project server admits the preview.
+    pub direct: bool,
+}
+
+/// What `release` takes to give this preview back.
+pub fn PreviewSession.release_key(s: PreviewSession) -> str {
+    if s.capability is .Some(key) { key.clone() } else { s.token.clone() }
+}
+
+pub fn PreviewSession.resolved_proxy_url(s: PreviewSession, base: str) -> str {
+    if s.proxy_url.starts_with("http://") || s.proxy_url.starts_with("https://") { return s.proxy_url.clone() }
+    let root = base.clone()
+    while root.ends_with("/") { root = root[0..root.len() - 1].clone() }
+    let slash: str = if s.proxy_url.starts_with("/") { "" } else { "/" }
+    "$root$slash${s.proxy_url}"
+}
+
+/// A saved server's previews go through the local host's capability route, which serves the
+/// remote content itself; any other server proxies its own.
+fn route(b: cn.client.Backend) -> str {
+    if b.relay.is_some() { "preview-capabilities" } else { "api/previews" }
+}
+
+fn within_preview(path: str, token: str) -> bool { path.starts_with("/previews/$token/") }
+
+/// The path token, absolute content URL and capability of a relayed preview. The host serves it
+/// from an isolated loopback origin that keeps the remote token in its path, or, to a remote
+/// client, from a path of its own named after the capability.
+fn relay_content(b: cn.client.Backend, reply: std.json.Value, token: str) -> Option<(str, str, str)> {
+    let capability = filled(reply, "capability")?
+    let content = filled(reply, "contentUrl")?
+    if content.starts_with("/") {
+        if !b.base.contains("api/backends/") || !within_preview(content, capability) { return .None }
+        let host: str = b.host_base().to_owned()
+        while host.ends_with("/") { host = host[0..host.len() - 1].clone() }
+        return .Some((capability.clone(), "$host$content", capability))
+    }
+    let url = page(content)?
+    if url.scheme != "http" || !within_preview(url.path, token) { return .None }
+    .Some((token.clone(), content, capability))
+}
+
+fn filled(v: std.json.Value, key: str) -> Option<str> {
+    let text = cn.client.apis.text_of(v, key)?
+    if text.is_empty() { .None } else { .Some(text) }
+}
+
+fn sent(b: cn.client.Backend, request: cn.client.Request) -> cn.client.Reply needs { cn.client.Api } fails { PreviewError } {
+    let answer = try cn.client.Api.send(b, request)
+    let .Ok(reply) = move answer else { fail .RequestFailed(.None) }
+    reply
+}
+
+/// Previews `url`. With `host_page`, the page the application on the server's computer shows for
+/// the conversation comes first; the answer's `target_url` tells which.
+pub fn create(
+    b: cn.client.Backend,
+    session_id: str,
+    url: str,
+    host_page: bool,
+) -> PreviewSession needs { cn.client.Api, std.sys.Dns } fails { PreviewError } {
+    let .Some(normalized) = normalize_url(url) else { fail .InvalidUrl }
+    let open_page = host_page
+    let got = loop {
+        let body = std.json.object()
+        body.push("sessionId", .Str { value: session_id.trim().clone() })
+        body.push("url", .Str { value: normalized.clone() })
+        if open_page { body.push("openPage", .Bool { value: true }) }
+        let reply = sent(b, cn.client.post(route(b)).json(body.finish().encode()))?
+        if reply.status != 404 { break reply }
+        // The server hides the route itself; the local host's relay names the cause.
+        let off = b.relay is .None || {
+            let parsed = try reply.json()
+            if parsed is .Ok(v) { cn.client.apis.text_of(v, "error") == .Some("previews_off") } else { false }
+        }
+        if off { fail .Off }
+        // An older relay refuses a field it does not know.
+        if !open_page { fail .RequestFailed(.Some(reply.status)) }
+        open_page = false
+    }
+    if !got.is_ok() { fail .RequestFailed(.Some(got.status)) }
+    let parsed = try got.json()
+    let .Ok(value) = parsed else { fail .InvalidResponse }
+    let .Some(token) = filled(value, "token") else { fail .InvalidResponse }
+    let .Some(target_url) = filled(value, "targetUrl") else { fail .InvalidResponse }
+    let .Some(proxy_url) = filled(value, "proxyUrl") else { fail .InvalidResponse }
+    let capability: Option<str> = .None
+    if b.relay.is_some() {
+        let .Some(relayed) = relay_content(b, value, token) else { fail .InvalidResponse }
+        token = relayed.0.clone()
+        proxy_url = relayed.1.clone()
+        capability = .Some(relayed.2.clone())
+    }
+    let direct = direct_access(target_url)
+    PreviewSession {
+        token,
+        session_id: cn.client.apis.text_of(value, "sessionId") ?? session_id.clone(),
+        target_url,
+        proxy_url,
+        created_at: cn.client.apis.text_of(value, "createdAt") ?? "",
+        capability,
+        direct,
+    }
+}
+
+/// Gives a preview back by its `release_key`; one the server no longer has is given back.
+pub fn release(b: cn.client.Backend, key: str) needs { cn.client.Api } fails { PreviewError } {
+    let reply = sent(b, cn.client.delete("${route(b)}/${cn.client.sidecars.encode_component(key)}"))?
+    if !reply.is_ok() && reply.status != 404 { fail .RequestFailed(.Some(reply.status)) }
+}
+
+/// The linear navigation journal of `packages/ui/src/lib/browser-history.ts`. An entry holds a
+/// URL and the key the page's frame gave it.
+pub struct BrowserHistory {
+    priv entries: Vec<(str, Option<str>)>,
+    pub index: u64,
+}
+
+@derive(Copy, Eq, Show)
+pub enum FrameAction { Load, SameLengthLoad, Visit, Replace, Traverse }
+
+pub fn BrowserHistory.new(initial: str) -> BrowserHistory {
+    BrowserHistory { entries: [(initial.clone(), .None)], index: 0 }
+}
+
+/// Restores a saved journal, dropping what may not be opened and keeping the pages around `index`.
+pub fn BrowserHistory.from_urls(urls: [str], index: u64) -> Option<BrowserHistory> {
+    if urls.len() == 0 { return .None }
+    let target = std.num.min<u64>(index, urls.len() - 1)
+    let kept: Vec<str> = []
+    let mapped = 0u64
+    for i in 0..urls.len() {
+        if urls[i].len() > MAX_URL_BYTES || !allowed_url(urls[i]) { continue }
+        if i <= target { mapped = kept.len() }
+        kept.push(urls[i].clone())
+    }
+    if kept.is_empty() { return .None }
+    let start = if kept.len() > MAX_HISTORY {
+        let before = if mapped > MAX_HISTORY / 2 { mapped - MAX_HISTORY / 2 } else { 0 }
+        std.num.min<u64>(before, kept.len() - MAX_HISTORY)
+    } else {
+        0
+    }
+    let entries: Vec<(str, Option<str>)> = []
+    for i in start..std.num.min<u64>(start + MAX_HISTORY, kept.len()) { entries.push((kept[i].clone(), .None)) }
+    .Some(BrowserHistory { entries, index: mapped - start })
+}
+
+pub fn BrowserHistory.len(h: BrowserHistory) -> u64 { h.entries.len() }
+
+pub fn BrowserHistory.current(h: BrowserHistory) -> Option<str> {
+    if h.index >= h.entries.len() { return .None }
+    .Some(h.entries[h.index].0.clone())
+}
+
+pub fn BrowserHistory.urls(h: BrowserHistory) -> Vec<str> { [e.0.clone() for e in h.entries] }
+
+pub fn BrowserHistory.can_back(h: BrowserHistory) -> bool { h.index > 0 && !h.entries.is_empty() }
+
+pub fn BrowserHistory.can_forward(h: BrowserHistory) -> bool { h.index + 1 < h.entries.len() }
+
+pub fn BrowserHistory.discard_forward(mut h: BrowserHistory) { h.entries.truncate(h.index + 1) }
+
+fn BrowserHistory.push_entry(mut h: BrowserHistory, move entry: (str, Option<str>)) {
+    h.discard_forward()
+    h.entries.push(entry)
+    if h.entries.len() > MAX_HISTORY { let _ = try std.Vec.remove(mut h.entries, 0) }
+    h.index = h.entries.len() - 1
+}
+
+pub fn BrowserHistory.visit(mut h: BrowserHistory, url: str) {
+    if h.current() == .Some(url.clone()) { return () }
+    h.push_entry((url.clone(), .None))
+}
+
+pub fn BrowserHistory.replace_current(mut h: BrowserHistory, url: str) {
+    if h.index < h.entries.len() {
+        h.entries[h.index].0 = url.clone()
+    } else {
+        h.visit(url)
+    }
+}
+
+/// Records what the page's frame reports under its own `key`.
+pub fn BrowserHistory.record_frame(mut h: BrowserHistory, url: str, key: str, action: FrameAction) {
+    let known: Option<str> = .Some(key.clone())
+    for i in 0..h.entries.len() {
+        if h.entries[i].1 == known {
+            h.index = i
+            h.entries[i].0 = url.clone()
+            return ()
+        }
+    }
+    let in_place = h.index < h.entries.len() && (action == .Replace || action == .SameLengthLoad
+        || (action == .Load && h.entries[h.index].1.is_none())
+        || (h.entries[h.index].0 == url && h.entries[h.index].1.is_none()))
+    if in_place {
+        h.entries[h.index] = (url.clone(), known)
+    } else {
+        h.push_entry((url.clone(), known))
+    }
+}
+
+pub fn BrowserHistory.await_frame(mut h: BrowserHistory) {
+    if h.index < h.entries.len() { h.entries[h.index].1 = .None }
+}
+
+/// The frame key one step away, when the page's own history can take the step.
+pub fn BrowserHistory.frame_step(h: BrowserHistory, forward: bool) -> Option<str> {
+    if (forward && !h.can_forward()) || (!forward && !h.can_back()) { return .None }
+    let at = if forward { h.index + 1 } else { h.index - 1 }
+    h.entries[at].1.clone()
+}
+
+/// Follows a native page that moved by itself; false when this is a new page.
+pub fn BrowserHistory.reconcile_native_traversal(
+    mut h: BrowserHistory,
+    url: str,
+    can_forward: bool,
+    previously_could_forward: bool,
+) -> bool {
+    if h.current() == .Some(url.clone()) { return true }
+    if can_forward {
+        let i = std.num.min<u64>(h.index, h.entries.len())
+        while i > 0 {
+            i = i - 1
+            if h.entries[i].0 == url {
+                h.index = i
+                return true
+            }
+        }
+    }
+    // A real Forward step can exhaust the native history only at the journal's last entry.
+    let next_is_last = h.index + 2 == h.entries.len()
+    if (can_forward || (previously_could_forward && next_is_last)) && h.can_forward() && h.entries[h.index + 1].0 == url {
+        h.index = h.index + 1
+        return true
+    }
+    false
+}
+
+pub fn BrowserHistory.back(mut h: BrowserHistory) -> Option<str> {
+    if !h.can_back() { return .None }
+    h.index = h.index - 1
+    h.current()
+}
+
+pub fn BrowserHistory.forward(mut h: BrowserHistory) -> Option<str> {
+    if !h.can_forward() { return .None }
+    h.index = h.index + 1
+    h.current()
+}
