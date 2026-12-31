@@ -1,0 +1,31 @@
+namespace cn.server.diagnostics
+
+fn text_of(value: std.json.Value) -> str {
+    let .Some(found) = value.get_view("text") else { return "" }
+    found.as_str() ?? ""
+}
+
+test "internal errors reach the inspection after the host's last 32 logs, bounded" {
+    let recent = Recent.new()
+    recent.error(502, "upstream failed", "a.blood:3")
+    recent.error(501, "skipped", "a.blood:4")
+    recent.error(400, "skipped", "a.blood:5")
+    let host: Vec<std.json.Value> = []
+    for i in 0..40u64 { host.push(std.json.Value.parse("{\"text\":\"host $i\"}") ?? .Null) }
+    let inspection: Vec<std.json.Value> = []
+    recent.extend(mut inspection, host)
+    assert inspection.len() == 33
+    assert text_of(inspection[0]) == "host 8"
+    assert text_of(inspection[32]) == "Server error 502 at a.blood:3: upstream failed"
+
+    // 32 are kept, each at most 2048 characters.
+    let long = ""
+    for _ in 0..3000u64 { long.push("é") }
+    for _ in 0..40u64 { recent.record(long) }
+    let kept: Vec<std.json.Value> = []
+    let none: Vec<std.json.Value> = []
+    recent.extend(mut kept, none)
+    assert kept.len() == 32
+    let cut = text_of(kept[0])
+    assert cut.len() == 2045 * 2 + 3 && cut.ends_with("é...")
+}

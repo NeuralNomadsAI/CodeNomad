@@ -1,0 +1,108 @@
+namespace cn.server.older_install
+
+/// Records the rule removals asked for.
+layer Older.Fake(move log: str, running: bool): Older needs { std.sys.Fs } {
+    fn older_runs() -> bool { running }
+    fn remove_exact_rules(file: str, rules: Vec<str>) { note(log, file, rules) }
+}
+
+fn note(log: str, file: str, rules: [str]) needs { std.sys.Fs } {
+    try {
+        let seen = if std.sys.Fs.exists(log)? { std.sys.Fs.read_text(log)? } else { "" }
+        seen.push("${std.path.join("", file)} ${std.text.join(rules.to_vec(), ",")}\n")
+        std.sys.write_text(log, seen)?
+    } catch { _ => {} }
+}
+
+fn entry(feature: str, export: str) -> str {
+    "// Managed by CodeNomad: $feature lifecycle v1\nimport { $export } from \"file:///x/payload.mjs\"\nexport default $export(\"/x/presence\")\n"
+}
+
+fn plugin(root: str, name: str) -> str { std.path.join(std.path.join(root, "plugins"), name) }
+
+fn there(path: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } { std.sys.Fs.exists(path)? }
+
+test "only what CodeNomad generated leaves, and Missions wait for the move" {
+    provide { std.sys.Host } {
+        let root = std.r#test.TempDir.new()?.keep()
+        std.sys.Fs.make_dir_all(std.path.join(root, "plugins"))?
+        let ours = [
+            ("codenomad.ts", entry("codenomad", "desktopPlugin")),
+            ("codenomad-session-pruning.ts", entry("session pruning", "desktopPlugin")),
+            ("codenomad-memory.ts", entry("memory", "desktopPlugin")),
+            ("codenomad-automation.ts", "export { default } from \"file:///a/packages/server/src/opencode/automation-plugin.ts\"\n".clone()),
+        ]
+        // Edited by the user, or theirs under a name of ours.
+        let kept = [
+            ("mine.ts", entry("codenomad", "desktopPlugin")),
+            ("codenomad-other.ts", "export default {}\n".clone()),
+        ]
+        for (name, source) in ours { std.sys.write_text(plugin(root, name), source)? }
+        for (name, source) in kept { std.sys.write_text(plugin(root, name), source)? }
+        let missions = plugin(root, "codenomad-missions.ts")
+        std.sys.write_text(missions, entry("missions", "missionsPlugin"))?
+        let log = std.path.join(root, "rules.log")
+
+        provide { Older.Fake(log.clone(), false) } {
+            remove(root, false)?
+            for (name, _) in ours { assert !there(plugin(root, name))? }
+            assert there(missions)?
+            assert !std.sys.Fs.read_text(log)?.contains("codenomad.missions")
+            remove(root, true)?
+            assert !there(missions)?
+            assert std.sys.Fs.read_text(log)?.contains("codenomad.missions,-codenomad.missions")
+            for (name, _) in kept { assert there(plugin(root, name))? }
+
+            let edited = "${entry("codenomad", "desktopPlugin")}// mine\n"
+            std.sys.write_text(plugin(root, "codenomad.ts"), edited)?
+            remove(root, true)?
+            assert std.sys.Fs.read_text(plugin(root, "codenomad.ts"))? == edited
+
+            // The record stays while the Missions entry does, and while the 2.0.7 scripts read it.
+            let record = std.path.join(root, RECORD)
+            std.sys.write_text(record, "{}")?
+            clean(record, [root.clone()], .None, false, false)?
+            assert there(record)?
+            clean(record, [root.clone()], .None, true, true)?
+            assert there(record)?
+            clean(record, [root.clone()], .None, true, false)?
+            assert !there(record)?
+        }
+        std.sys.Fs.remove_tree(root)?
+    }
+}
+
+test "nothing moves beside an older CodeNomad, and a profile keeps to its own root" {
+    provide { std.sys.Host } {
+        let root = std.r#test.TempDir.new()?.keep()
+        std.sys.Fs.make_dir_all(std.path.join(root, "plugins"))?
+        let path = plugin(root, "codenomad.ts")
+        std.sys.write_text(path, entry("codenomad", "desktopPlugin"))?
+        provide { Older.Fake(std.path.join(root, "rules.log"), true) } {
+            let refused = try { leave(root, false)?; false } catch { Refused.OlderRuns => true, _ => false }
+            assert refused
+            assert there(path)?
+        }
+        let elsewhere = std.path.join(root, "profile")
+        std.sys.Fs.make_dir_all(elsewhere)?
+        assert !allowed(root, Option.Some(elsewhere.clone()))
+        assert allowed(elsewhere, Option.Some(root.clone()))
+        assert returned([root.clone()], .None, false)
+        assert !returned([root.clone()], Option.Some(elsewhere.clone()), false)
+        std.sys.Fs.remove_tree(root)?
+    }
+}
+
+test "the health record answers 2.0.7 and keeps naming the folder" {
+    provide { std.sys.Host } {
+        let root = std.r#test.TempDir.new()?.keep()
+        let record = std.path.join(root, RECORD)
+        std.sys.write_text(record, "{\"discovery\":\"/somewhere\",\"pid\":1}")?
+        answer_2_0_7_health(root)?
+        let status = std.json.Value.parse(std.sys.Fs.read_text(record)?)?
+        let .Some(state) = status.get_view("state") else { std.test.fail_msg("no state"); return }
+        assert state.as_str() == Option.Some("provisioned")
+        assert recorded(record) == Option.Some("/somewhere")
+        std.sys.Fs.remove_tree(root)?
+    }
+}

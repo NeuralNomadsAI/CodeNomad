@@ -1,0 +1,47 @@
+/// The server's own recent internal errors, with file and line, for the runtime diagnostics of
+/// `codenomad.inspect` (renderer console and host logs come from the host side). The server keeps
+/// one `Recent`, behind its own lock, and logs what it records.
+namespace cn.server.diagnostics
+
+priv const KEPT: u64 = 32
+priv const TEXT: u64 = 2048
+
+pub struct Recent { entries: Vec<str> }
+
+pub fn Recent.new() -> Recent { Recent { entries: [] } }
+
+/// At most 2048 characters, the last three `...` when cut.
+priv fn bounded(text: str) -> str {
+    let characters = 0u64
+    let cut = 0u64
+    for i in 0..text.len() {
+        // A UTF-8 continuation byte starts no character.
+        if (text.byte(i) & 192) == 128 { continue }
+        if characters == TEXT - 3 { cut = i }
+        characters += 1
+    }
+    if characters <= TEXT { text.clone() } else { "${text[0..cut]}..." }
+}
+
+pub fn Recent.record(mut r: Recent, text: str) {
+    if r.entries.len() == KEPT { let _ = r.entries.remove(0) ?? "" }
+    r.entries.push(bounded(text))
+}
+
+/// A 5xx refusal other than "not implemented", at its call site. A caller that turns an internal
+/// failure into another outcome does not report it.
+pub fn Recent.error(mut r: Recent, status: u16, message: str, at: str) {
+    if status >= 500 && status != 501 { r.record("Server error $status at $at: $message") }
+}
+
+/// `inspect` results: the host's last 32 logs, then this server's diagnostics.
+pub fn Recent.extend(r: Recent, mut inspection: Vec<std.json.Value>, host_logs: [std.json.Value]) {
+    let from = if host_logs.len() > KEPT { host_logs.len() - KEPT } else { 0 }
+    for i in from..host_logs.len() { inspection.push(host_logs[i].clone()) }
+    for text in r.entries {
+        let entry = std.json.object()
+        entry.push("level", std.json.Value.Str("error"))
+        entry.push("text", std.json.Value.Str(text.clone()))
+        inspection.push(entry.finish())
+    }
+}

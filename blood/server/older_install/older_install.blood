@@ -1,0 +1,236 @@
+/// What an older CodeNomad installed in OpenCode: its plugin entries under `plugins/`, and the record of that
+/// installation in the data folder. Only the entries it generated are removed; a file of the user stays.
+namespace cn.server.older_install
+
+priv const MAX_ENTRY_BYTES: u64 = 262_144
+pub const RECORD: str = "plugin-provision.json"
+/// Why the Missions wait while an older CodeNomad runs.
+pub const OLDER_RUNS: str = "an older CodeNomad is still running, close it"
+
+/// What other areas answer.
+pub service Older {
+    /// Whether an older CodeNomad is running beside this server.
+    fn older_runs() -> bool;
+    /// Drops these exact activation rules from one `opencode.json(c)`, logging its own failure.
+    fn remove_exact_rules(file: str, rules: Vec<str>);
+}
+
+pub enum Refused { OlderRuns }
+
+priv fn ensure_alone() needs { Older } fails { Refused } {
+    if Older.older_runs() { fail .OlderRuns }
+}
+
+/// The configuration folder the record names.
+pub fn recorded(record: str) -> Option<str> needs { std.sys.Fs } {
+    try {
+        let value = std.json.Value.parse(std.sys.Fs.read_text(record)?)?
+        let .Some(found) = value.get_view("discovery") else { return .None }
+        found.as_str()
+    } catch { _ => .None }
+}
+
+/// OpenCode's own default.
+pub fn default_folder() -> str needs { std.sys.Env } {
+    let set = { (name: str) -> Option<str> =>
+        match std.sys.Env.var(name) {
+            .Some(value) => if value.is_empty() { .None } else { .Some(value) },
+            .None => .None,
+        }
+    }
+    if set("OPENCODE_CONFIG_DIR") is .Some(folder) { return folder }
+    let base = match set("XDG_CONFIG_HOME") {
+        .Some(folder) => folder,
+        .None => {
+            let home = if std.os.target() is .Windows { "USERPROFILE" } else { "HOME" }
+            std.path.join(std.sys.Env.var(home) ?? "", ".config")
+        },
+    }
+    std.path.join(base, "opencode")
+}
+
+priv fn folded(path: str) -> str needs { std.sys.Fs } {
+    let real = std.sys.Fs.resolve(path) catch { std.sys.IoError { .. } => path.clone() }
+    let text = real.replace("\\", "/")
+    while text.ends_with("/") { text = text[0..text.len() - 1].clone() }
+    if std.os.target() is .Windows { text.lower() } else { text }
+}
+
+/// A profile confines the cleanup to its own root.
+pub fn allowed(folder: str, profile_root: Option<str>) -> bool needs { std.sys.Fs } {
+    let .Some(root) = profile_root else { return true }
+    let exists = try { std.sys.Fs.exists(root)? } catch { std.sys.IoError { .. } => false }
+    if !exists { return false }
+    let base = folded(root)
+    let at = folded(folder)
+    at == base || at.starts_with("$base/")
+}
+
+/// A quoted string at the head of `text`: the length of it, quotes included.
+priv fn quoted(text: str) -> Option<u64> {
+    if text.len() < 2 || text.byte(0) != '"' { return .None }
+    let i = 1u64
+    while i < text.len() {
+        if text.byte(i) == '"' { return .Some(i + 1) }
+        i += if text.byte(i) == '\\' { 2u64 } else { 1u64 }
+    }
+    .None
+}
+
+/// The exact entry the installer wrote.
+priv fn generated(feature: str, source: str) -> bool {
+    let marker = "// Managed by CodeNomad: ${feature.replace("-", " ")} lifecycle v1\n"
+    if !source.starts_with(marker) { return false }
+    let rest = source[marker.len()..source.len()].clone()
+    for export in ["desktopPlugin", "missionsPlugin"] {
+        let head = "import { $export } from "
+        if !rest.starts_with(head) { continue }
+        let after = rest[head.len()..rest.len()].clone()
+        let .Some(length) = quoted(after) else { return false }
+        if !after.starts_with("\"file:") { return false }
+        let tail = after[length..after.len()].clone()
+        let open = "\nexport default $export("
+        if !tail.starts_with(open) || !tail.ends_with(")\n") || tail.len() <= open.len() + 2 { return false }
+        return !tail[open.len()..tail.len() - 2].contains("\n")
+    }
+    false
+}
+
+/// The entry of CodeNomad before its lifecycle entries: a re-export of its server's own plugin file.
+priv fn legacy_automation(source: str) -> bool {
+    let head = "export { default } from "
+    if !source.starts_with(head) { return false }
+    let rest = source[head.len()..source.len()].clone()
+    let .Some(length) = quoted(rest) else { return false }
+    if !rest[length..rest.len()].trim().is_empty() { return false }
+    let literal = rest[0..length].clone()
+    let value = std.json.Value.parse(literal) catch { _ => return false }
+    let .Some(text) = value.as_str() else { return false }
+    let url = std.url.parse(text) catch { std.Malformed { .. } => return false }
+    if url.scheme != "file" { return false }
+    for suffix in ["/opencode/automation-plugin.js", "/opencode/automation-plugin.ts"] {
+        if !url.path.ends_with(suffix) { continue }
+        let prefix = url.path[0..url.path.len() - suffix.len()].clone()
+        return prefix.ends_with("/server/dist") || prefix.ends_with("/packages/server/src")
+    }
+    false
+}
+
+/// A regular file of at most 256 KiB as text, a link never followed.
+priv fn entry_source(path: str) -> Option<str> needs { std.sys.Fs } {
+    try {
+        let stat = std.sys.Fs.lstat(path)?
+        if stat.kind != .File || stat.len > MAX_ENTRY_BYTES { return .None }
+        .Some(std.sys.Fs.read_text(path)?)
+    } catch { _ => .None }
+}
+
+/// The entries CodeNomad generated in this folder. `missions` stays until this server holds the
+/// Missions: the move pauses them through it.
+priv fn entries(config: str, missions: bool) -> Vec<str> needs { std.sys.Fs } {
+    let features: Vec<str> = []
+    for feature in ["codenomad", "session-pruning", "automation", "memory"] { features.push(feature.clone()) }
+    if missions { features.push("missions".clone()) }
+    let found: Vec<str> = []
+    for feature in features {
+        let name = if feature == "codenomad" { "codenomad.ts".clone() } else { "codenomad-$feature.ts" }
+        let path = std.path.join(std.path.join(config, "plugins"), name)
+        let .Some(source) = entry_source(path) else { continue }
+        if generated(feature, source) || (feature == "automation" && legacy_automation(source)) { found.push(path) }
+    }
+    found
+}
+
+priv fn absent(path: str) -> bool needs { std.sys.Fs } {
+    try { let _ = std.sys.Fs.lstat(path)?; false } catch { std.sys.IoError { kind, .. } => kind == .NotFound }
+}
+
+/// Drops activation rules left in `opencode.json(c)` for retired CodeNomad plugins whose entrypoints are gone.
+priv fn remove_residual_rules(config: str, missions: bool) needs { std.sys.Fs, Older } {
+    let plugins = std.path.join(config, "plugins")
+    let expected: Vec<str> = []
+    for (id, file, other) in [
+        ("codenomad", "codenomad.ts", "codenomad-session-pruning.ts"),
+        ("codenomad.automation", "codenomad-automation.ts", ""),
+        ("codenomad.memory", "codenomad-memory.ts", ""),
+        ("codenomad.missions", "codenomad-missions.ts", ""),
+    ] {
+        if id == "codenomad.missions" && !missions { continue }
+        if !absent(std.path.join(plugins, file)) { continue }
+        if !other.is_empty() && !absent(std.path.join(plugins, other)) { continue }
+        expected.push(id.clone())
+        expected.push("-$id")
+    }
+    if expected.is_empty() { return }
+    for name in ["opencode.json", "opencode.jsonc"] {
+        Older.remove_exact_rules(std.path.join(config, name), expected.clone())
+    }
+}
+
+/// OpenCode unloads a plugin when its entry disappears. The payloads stay, inert.
+pub fn remove(config: str, missions: bool) needs { std.sys.Fs, Older } fails { std.sys.IoError } {
+    for path in entries(config, missions) {
+        try { std.sys.Fs.remove(path)? } catch {
+            std.sys.IoError { kind, path: at } => {
+                if kind != .NotFound { fail std.sys.IoError { kind, path: at.clone() } }
+            },
+        }
+    }
+    remove_residual_rules(config, missions)
+}
+
+/// In the configuration folder the connected OpenCode reports.
+pub fn leave(folder: str, missions: bool) needs { std.sys.Fs, Older } fails { Refused, std.sys.IoError } {
+    ensure_alone()?
+    remove(folder, missions)?
+}
+
+/// One folder that cannot be cleaned does not keep the others. The record stays until the Missions entry left
+/// too: it names the folder where that entry is. `keep` when the scripts of 2.0.7 still read it.
+pub fn clean(record: str, folders: [str], profile_root: Option<str>, missions: bool, keep: bool) needs { std.sys.Fs, Older } fails { std.sys.IoError } {
+    let failed: Option<str> = .None
+    for folder in folders {
+        if !allowed(folder, profile_root.clone()) { continue }
+        try { remove(folder, missions)? } catch { std.sys.IoError { path, .. } => failed = Option.Some(path.clone()) }
+    }
+    if failed is .Some(path) { fail std.sys.io(.Other { code: 0 }, path) }
+    if missions && !keep && !absent(record) { std.sys.Fs.remove(record)? }
+}
+
+/// In the folders this computer knows, for an OpenCode that is not running: the recorded one and the default one.
+pub fn leave_local(data: str, profile_root: Option<str>, missions: bool, keep: bool) -> Vec<str> needs { std.sys.Fs, std.sys.Env, Older } fails { Refused, std.sys.IoError } {
+    let record = std.path.join(data, RECORD)
+    ensure_alone()?
+    let folders: Vec<str> = []
+    if recorded(record) is .Some(folder) { folders.push(folder) }
+    folders.push(default_folder())
+    clean(record, folders, profile_root, missions, keep)?
+    folders
+}
+
+/// Whether one of these folders holds an entry again: an older CodeNomad started since installs its own anew.
+pub fn returned(folders: [str], profile_root: Option<str>, missions: bool) -> bool needs { std.sys.Fs } {
+    for folder in folders {
+        if allowed(folder, profile_root.clone()) && !entries(folder, missions).is_empty() { return true }
+    }
+    false
+}
+
+/// The update scripts of a service installed by CodeNomad 2.0.7 roll a release back unless this file says that
+/// this very process installed its plugins: none here. The folder it names stays, for `leave_local`.
+pub fn answer_2_0_7_health(data: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let path = std.path.join(data, RECORD)
+    let status = std.json.object()
+    status.push("version", std.json.Value.from_u64(1))
+    status.push("state", std.json.Value.Str("provisioned"))
+    status.push("pid", std.json.Value.from_u64(std.os.current_pid().to_u64()))
+    status.push("expected", std.json.Value.from_u64(0))
+    status.push("features", std.json.Value.parse("[]") ?? .Null)
+    status.push("connections", std.json.Value.from_u64(0))
+    let discovery = match recorded(path) {
+        .Some(folder) => std.json.Value.Str(folder),
+        .None => std.json.Value.Null,
+    }
+    status.push("discovery", discovery)
+    std.sys.Fs.write_atomic(path, std.bytes.of_str(std.json.encode(status.finish())))?
+}
