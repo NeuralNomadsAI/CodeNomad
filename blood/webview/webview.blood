@@ -6,9 +6,10 @@
 /// something new.
 namespace cn.webview
 
-/// A view, until `close`. A closed view ignores commands and refuses the others.
+/// A view, until `close`. A closed view ignores commands and refuses the others, and
+/// `View {}` is one.
 @derive(Copy, Eq, Hash)
-pub struct View { priv id: u64 }
+pub struct View { priv id: u64 = 0 }
 
 /// A window a site opened. `on_screen` is whether its opener was visible at that moment.
 @derive(Copy)
@@ -26,7 +27,7 @@ pub struct Updates {
 pub service WebView {
     /// A hidden view, until it has bounds and `set_visible`. Commands before `Ready` are kept.
     fn create(config: CreateConfig) -> View fails { WebViewError }
-    /// A document of CodeNomad's own, without network or navigation.
+    /// A document of CodeNomad's own, that no link or script can leave.
     fn create_offline_html(window: u64, storage_directory: str, html: str) -> View fails { WebViewError }
     fn close(view: View)
     fn poll(view: View) -> Updates

@@ -4,10 +4,11 @@ Package {
     name: "cn.webview"
     caps: []
     test_caps: [.Env, .Fs, .Clock]
+    test_deps: [Dep { name: "ui.app", source: .Blood, allow_ffi: true }]
     // `ui` owns the window: the hosts use its handle and wake its loop.
     deps: [Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }]
     ffi: Ffi {
-        symbols: ["cw_*", "cn_webview_*"]
+        symbols: ["cw_*", "cn_webview_*", "blood_win_hwnd_for_host", "GetWindow", "SetFocus", "GetFocus", "IsChild", "SendMessageW"]
         windows: Link {
             c_sources: ["native/win.c"]
             c_flags: ["-std=c23", "-O2", "-Wall", "-Wextra", "-Werror", "-DWIN32_LEAN_AND_MEAN", "-DUNICODE", "-D_UNICODE", "-DCOBJMACROS"]
