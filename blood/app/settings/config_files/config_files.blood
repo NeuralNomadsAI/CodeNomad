@@ -413,14 +413,21 @@ priv fn read_back(b: cn.client.Backend, file: str, path: Option<str>, contents: 
 pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api } {
     match move job {
         .List { id } => {
-            let state = try cn.client.settings.Owner.State.read(b)
-            let remembered: Option<str> = if state is .Ok(doc) && cn.client.str_at(doc, "lastConfigFileId") is .Some(file) {
+            let state: Option<std.json.Value> = try cn.client.settings.Owner.State.read(b)
+            let remembered: Option<str> = if state is .Some(doc) && cn.client.str_at(doc, "lastConfigFileId") is .Some(file) {
                 .Some(file.to_owned())
             } else { .None }
-            tell(.Listed { id, files: (try cn.client.settings.config_files.list(b)).ok(), remembered })
+            let files: Option<Vec<cn.client.settings.config_files.File>> = try cn.client.settings.config_files.list(b)
+            tell(.Listed { id, files, remembered })
         }
-        .Load { id, index, file } => tell(.Loaded { id, index, content: (try cn.client.settings.config_files.read(b, file)).ok() })
-        .Verify { id, index, file } => tell(.Verified { id, index, content: (try cn.client.settings.config_files.read(b, file)).ok() })
+        .Load { id, index, file } => {
+            let content: Option<cn.client.settings.config_files.Content> = try cn.client.settings.config_files.read(b, file)
+            tell(.Loaded { id, index, content })
+        }
+        .Verify { id, index, file } => {
+            let content: Option<cn.client.settings.config_files.Content> = try cn.client.settings.config_files.read(b, file)
+            tell(.Verified { id, index, content })
+        }
         .Write { id, file, path, contents, version } => tell(.Written { id, outcome: write_outcome(b, file, path, contents, version) })
         .Remember { file } => {
             let patch = std.json.object()
