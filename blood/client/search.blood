@@ -1,0 +1,286 @@
+/// Bounded display reads through the two authenticated history routes.
+namespace cn.client.search
+
+pub const MIN_QUERY_UNITS: u64 = 3
+const QUERY_UNITS: u64 = 200
+const LITERAL_CURSOR: u64 = 4096
+const RANKED_CURSOR: u64 = 32768
+const BATCH: u64 = 32
+/// Keeps the next cursor if an unusually sparse result page reaches this bound.
+const SCAN_BATCHES: u64 = 4096
+const RANKED_LIMIT: u64 = 40
+const MAX_SAFE: u64 = 9_007_199_254_740_991
+const RESPONSE_BYTES: u64 = 256 * 1024
+
+@derive(Copy, Eq, Show)
+pub enum Kind { Text, Tool, Reasoning }
+
+@derive(Eq, Show)
+pub struct Hit {
+    pub session: str
+    pub message: str
+    pub role: str
+    pub part: u64
+    pub kind: Kind
+    pub excerpt: str
+}
+
+@derive(Eq, Show)
+pub struct Page {
+    pub hits: Vec<Hit> = []
+    pub scanned: u64 = 0
+    pub skipped: u64 = 0
+    pub cursor: Option<str> = .None
+}
+
+@derive(Copy, Eq, Show)
+pub enum Exclusion { ForeignDirectory, UnknownDirectory }
+
+@derive(Copy, Eq, Show)
+pub enum Blocked { Unavailable, MaintenanceRequired, Conflict, NotDeletable, UnsupportedStorage }
+
+pub struct Window {
+    pub capped: bool
+    pub examined_before: u64
+    pub exclusions: Vec<Exclusion>
+    pub page: Page
+}
+
+/// One ranked answer. A bad continuation can be started again.
+pub enum Ranked {
+    Window(Window),
+    Unsupported,
+    RestartRequired,
+}
+
+/// Why a search gave nothing: the history is blocked, or the call failed.
+pub enum SearchError {
+    Blocked(Blocked),
+    Call(cn.client.Error),
+}
+
+fn bad() -> cn.client.Error { cn.client.invalid("invalid history search page") }
+
+fn count(v: std.json.Value, key: str) -> u64 fails { cn.client.Error } {
+    let .Some(n) = cn.client.u64_at(v, key) else { fail bad() }
+    if n > MAX_SAFE { fail bad() }
+    n
+}
+
+fn text(v: std.json.Value, key: str) -> str fails { cn.client.Error } {
+    let .Some(s) = cn.client.str_at(v, key) else { fail bad() }
+    s.to_owned()
+}
+
+/// Present, and either text or `null`.
+fn read_cursor(v: std.json.Value, max: u64) -> Option<str> fails { cn.client.Error } {
+    let .Some(raw) = v.get_view("cursor") else { fail bad() }
+    if raw.is_null() { return .None }
+    let .Some(s) = raw.as_str_view() else { fail bad() }
+    if !valid_cursor(s, max) { fail bad() }
+    .Some(s.to_owned())
+}
+
+fn valid_cursor(cursor: str, max: u64) -> bool { !cursor.is_empty() && cn.client.within_utf16_units(cursor, max) }
+
+fn hit(v: std.json.Value) -> Hit fails { cn.client.Error } {
+    let kind: Kind = match cn.client.str_at(v, "kind") ?? "" {
+        "text" => .Text,
+        "tool" => .Tool,
+        "reasoning" => .Reasoning,
+        _ => fail bad(),
+    }
+    let found = Hit {
+        session: text(v, "sessionID")?,
+        message: text(v, "messageID")?,
+        role: text(v, "role")?,
+        part: count(v, "partIndex")?,
+        kind,
+        excerpt: text(v, "excerpt")?,
+    }
+    if !cn.client.history.valid_id(found.session) || !cn.client.history.valid_id(found.message)
+        || !cn.client.within_utf16_units(found.role, 32) || !cn.client.within_utf16_units(found.excerpt, 320) {
+        fail bad()
+    }
+    found
+}
+
+/// A page of at most `limit` distinct hits, all in `session` when one is named.
+pub fn page(v: std.json.Value, limit: u64, max_cursor: u64, session: Option<str>) -> Page fails { cn.client.Error } {
+    let .Some(.List { items }) = v.get_view("hits") else { fail bad() }
+    if items.len() > limit { fail bad() }
+    let out = Page {
+        scanned: count(v, "scanned")?,
+        skipped: count(v, "skipped")?,
+        cursor: read_cursor(v, max_cursor)?,
+    }
+    if out.skipped > out.scanned { fail bad() }
+    let seen = Set.new<str>()
+    for i in 0..items.len() {
+        let found = hit(items[i])?
+        if session is .Some(id) && found.session != id { fail bad() }
+        if !seen.insert("${found.session}\n${found.message}") { fail bad() }
+        out.hits.push(found)
+    }
+    out
+}
+
+fn blocked_reason(v: std.json.Value) -> Blocked fails { cn.client.Error } {
+    let reason: Blocked = match cn.client.str_at(v, "reason") ?? "" {
+        "unavailable" => .Unavailable,
+        "maintenance_required" => .MaintenanceRequired,
+        "conflict" => .Conflict,
+        "not_deletable" => .NotDeletable,
+        "unsupported_storage" => .UnsupportedStorage,
+        _ => fail bad(),
+    }
+    reason
+}
+
+fn add(first: u64, second: u64) -> u64 fails { SearchError } {
+    let sum = first.saturating_add(second)
+    if sum > MAX_SAFE { fail .Call(cn.client.invalid("history search count exceeds its bound")) }
+    sum
+}
+
+fn check(b: cn.client.Backend, query: str, cursor: Option<str>, max: u64) fails { SearchError } {
+    let units = cn.client.utf16_units(query)
+    let bad_cursor = cursor is .Some(c) && !valid_cursor(c, max)
+    if !cn.client.history.valid_id(b.workspace) || units < MIN_QUERY_UNITS || units > QUERY_UNITS || bad_cursor {
+        fail .Call(cn.client.invalid("invalid history search request"))
+    }
+}
+
+fn route(b: cn.client.Backend, name: str) -> str { "api/workspaces/${b.workspace}/session-history/$name" }
+
+fn query_body(query: str, technical: bool, cursor: Option<str>, move body: std.json.ObjectBuilder) -> str {
+    body.push("query", .Str(query.clone()))
+    body.push("includeTechnical", .Bool(technical))
+    if cursor is .Some(c) { body.push("cursor", .Str(c.clone())) }
+    body.finish().encode()
+}
+
+/// One batch of the literal search.
+fn literal(b: cn.client.Backend, body: str) -> Page needs { cn.client.Api } fails { SearchError } {
+    let request = cn.client.post(route(b, "query")).json(body).max(RESPONSE_BYTES)
+    let answer = try cn.client.ask_json(b, request)
+    let v = match move answer { .Ok(v) => v, .Err(e) => fail .Call(e) }
+    let parsed = try parse_literal(v, b.session)
+    match move parsed {
+        .Ok((found, .None)) => found,
+        .Ok((_, .Some(reason))) => fail .Blocked(reason),
+        .Err(e) => fail .Call(e),
+    }
+}
+
+fn parse_literal(v: std.json.Value, session: str) -> (Page, Option<Blocked>) fails { cn.client.Error } {
+    match cn.client.str_at(v, "status") ?? "" {
+        "page" => (page(v, BATCH, LITERAL_CURSOR, .Some(session.clone()))?, .None),
+        "blocked" => (Page {}, .Some(blocked_reason(v)?)),
+        _ => fail bad(),
+    }
+}
+
+/// Reads batches until a screenful is found, the history ends or `progress` answers false. The last
+/// batch is kept whole; `progress` sees the results after each earlier one.
+pub fn literal_search(b: cn.client.Backend, query: str, technical: bool, cursor: Option<str>, progress: Page -> bool) -> Page needs { cn.client.Api } fails { SearchError } {
+    let query = query.trim()
+    check(b, query, cursor, LITERAL_CURSOR)?
+    if !cn.client.history.valid_id(b.session) { fail .Call(cn.client.invalid("invalid history search session")) }
+    let seen = Set.new<str>()
+    let result = Page { cursor: cursor.clone() }
+    // One function per batch: Blood 0.0.28 refuses to lower a loop that both reads and calls `progress`.
+    let batch: u64 = 1
+    while literal_step(b, query, technical, mut seen, mut result)? && batch < SCAN_BATCHES && progress(result) { batch += 1 }
+    result
+}
+
+/// Adds one batch to `result`; false once a screenful is found or the history ends.
+fn literal_step(b: cn.client.Backend, query: str, technical: bool, mut seen: Set<str>, mut result: Page) -> bool needs { cn.client.Api } fails { SearchError } {
+    if result.cursor is .Some(c) && !seen.insert(c.clone()) { fail .Blocked(.Conflict) }
+    let start = std.json.object()
+    start.push("sessionID", .Str(b.session.clone()))
+    start.push("purpose", .Str("search"))
+    let found = literal(b, query_body(query, technical, result.cursor, move start))?
+    if found.cursor is .Some(c) && seen.contains(c) { fail .Blocked(.Conflict) }
+    result.scanned = add(result.scanned, found.scanned)?
+    result.skipped = add(result.skipped, found.skipped)?
+    for hit in found.hits {
+        if result.hits.view_of().any({ old => old.message == hit.message }) { fail .Blocked(.Conflict) }
+    }
+    for hit in found.hits { result.hits.push(hit.clone()) }
+    result.cursor = found.cursor.clone()
+    result.hits.len() < BATCH && result.cursor.is_some()
+}
+
+/// One ranked window in the server's order.
+pub fn ranked(b: cn.client.Backend, query: str, technical: bool, cursor: Option<str>) -> Ranked needs { cn.client.Api } fails { SearchError } {
+    let query = query.trim()
+    check(b, query, cursor, RANKED_CURSOR)?
+    let start = std.json.object()
+    start.push("version", std.json.Value.from_u64(1))
+    start.push("limit", std.json.Value.from_u64(RANKED_LIMIT))
+    let request = cn.client.post(route(b, "ranked")).json(query_body(query, technical, cursor, move start)).max(RESPONSE_BYTES)
+    let sent = try cn.client.Api.send(b, request)
+    let reply = match move sent { .Ok(r) => r, .Err(e) => fail .Call(e) }
+    if cursor.is_some() && reply.status == 400 { return .RestartRequired }
+    let parsed = try parse_ranked(reply, cursor)
+    match move parsed {
+        .Ok((found, .None)) => found,
+        .Ok((_, .Some(reason))) => fail .Blocked(reason),
+        .Err(e) => fail .Call(e),
+    }
+}
+
+fn parse_ranked(move reply: cn.client.Reply, cursor: Option<str>) -> (Ranked, Option<Blocked>) fails { cn.client.Error } {
+    let v = reply.ok()?.json()?
+    let restart = cursor.is_some()
+    match cn.client.str_at(v, "status") ?? "" {
+        "unsupported" => (if restart { Ranked.RestartRequired } else { Ranked.Unsupported }, .None),
+        "restart_required" => (.RestartRequired, .None),
+        "blocked" => {
+            let reason = blocked_reason(v)?
+            if restart && reason == .UnsupportedStorage { return (.RestartRequired, .None) }
+            (.Unsupported, .Some(reason))
+        }
+        "ranked" => {
+            if cn.client.u64_at(v, "version") != .Some(1) { fail bad() }
+            let .Some(.List { items }) = v.get_view("exclusions") else { fail bad() }
+            if items.len() > 2 { fail bad() }
+            let exclusions: Vec<Exclusion> = []
+            for i in 0..items.len() {
+                exclusions.push(match items[i].as_str_view() ?? "" {
+                    "foreign_directory" => .ForeignDirectory,
+                    "unknown_directory" => .UnknownDirectory,
+                    _ => fail bad(),
+                })
+            }
+            let .Some(capped) = cn.client.bool_at(v, "capped") else { fail bad() }
+            let examined_before = count(v, "examinedBefore")?
+            let found = page(v, RANKED_LIMIT, RANKED_CURSOR, .None)?
+            if examined_before.saturating_add(found.scanned) > MAX_SAFE { fail bad() }
+            if cursor is .Some(c) && found.cursor == .Some(c.clone()) { return (.Unsupported, .Some(.Conflict)) }
+            (.Window(Window { capped, examined_before, exclusions, page: found }), .None)
+        }
+        _ => fail bad(),
+    }
+}
+
+pub struct PreviewMessage {
+    pub row: cn.client.Message
+    pub created: Option<u64>
+}
+
+/// The single message behind a selected result.
+pub fn preview(b: cn.client.Backend, message: str) -> PreviewMessage needs { cn.client.Api } fails { cn.client.Error, cn.client.history.ResidentLimit } {
+    if !cn.client.history.valid_id(b.workspace) || !cn.client.history.valid_id(b.session) || !cn.client.history.valid_id(message) {
+        fail cn.client.invalid("invalid history preview target")
+    }
+    let request = cn.client.get(b.instance("session/${b.session}/message/$message")).max(cn.client.history.MAX_BYTES)
+    let wire = cn.client.ask_json(b, request)?
+    let record: view std.json.Value = wire.get_view("data") ?? wire
+    if !cn.client.is_at(record, "id", message) { fail cn.client.invalid("history preview returned another message") }
+    let created: Option<u64> = .None
+    if cn.client.u64_at(record, "time.created") is .Some(at) && at <= 8_640_000_000_000_000 { created = .Some(at) }
+    PreviewMessage { row: cn.client.history.decode_message(record)?, created }
+}

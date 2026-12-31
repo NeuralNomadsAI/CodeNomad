@@ -1,0 +1,125 @@
+namespace cn.client.search
+
+priv fn backend() -> cn.client.Backend needs { cn.client.Api } fails { cn.client.Error } {
+    let b = cn.client.Api.open("http://127.0.0.1:4000")?
+    b.in_workspace("workspace").in_session("session", .None)
+}
+
+priv fn sent(i: u64) -> str needs { http.ClientStubCtrl } {
+    match http.ClientStubCtrl.requests()[i].body {
+        .Json(text) => text.clone(),
+        _ => "",
+    }
+}
+
+priv fn hit_json(session: str, n: u64) -> str {
+    "{\"sessionID\":\"$session\",\"messageID\":\"m$n\",\"role\":\"assistant\",\"partIndex\":0,\"kind\":\"text\",\"excerpt\":\"été près de Québec\"}"
+}
+
+priv fn page_json(hits: str, scanned: u64, skipped: u64, cursor: str) -> str {
+    "{\"status\":\"page\",\"hits\":[$hits],\"scanned\":$scanned,\"skipped\":$skipped,\"cursor\":$cursor}"
+}
+
+priv fn accepted(text: str, limit: u64, max_cursor: u64, session: Option<str>) -> bool {
+    let .Ok(v) = try std.json.Value.parse(text) else { return false }
+    let read = try page(v, limit, max_cursor, session)
+    read is .Ok(_)
+}
+
+test "literal and ranked pages validate their own bounds" {
+    let one = page_json(hit_json("session", 0), 32, 1, "null")
+    assert accepted(one, BATCH, LITERAL_CURSOR, .Some("session"))
+    assert !accepted(one, BATCH, LITERAL_CURSOR, .Some("other"))
+    let long = one.replace("été près de Québec", "😀".repeat(161))
+    assert !accepted(long, BATCH, LITERAL_CURSOR, .None)
+    let cursor = page_json("", 32, 1, "\"${"c".repeat(LITERAL_CURSOR + 1)}\"")
+    assert !accepted(cursor, BATCH, LITERAL_CURSOR, .None)
+    assert accepted(cursor, RANKED_LIMIT, RANKED_CURSOR, .None)
+    assert !accepted("{\"hits\":[],\"scanned\":0,\"skipped\":0}", BATCH, LITERAL_CURSOR, .None)
+    let twice = page_json("${hit_json("session", 0)},${hit_json("session", 0)}", 32, 1, "null")
+    assert !accepted(twice, BATCH, LITERAL_CURSOR, .None)
+    assert !accepted(page_json("", 1, 2, "null"), BATCH, LITERAL_CURSOR, .None)
+}
+
+priv fn preview_json(id: str, created: u64) -> str {
+    "{\"data\":{\"id\":\"$id\",\"type\":\"user\",\"text\":\"Visible data\",\"time\":{\"created\":$created}}}"
+}
+
+test "the selected preview keeps its time and rejects another message" {
+    let route = "/workspaces/workspace/instance/api/session/session/message/selected"
+    provide { http.Client.Stub(http.ClientStubConfig.empty()), std.sys.Clock.Fixed, std.sys.Random.Live, cn.client.Api.Live } {
+        let b = backend()?
+        http.ClientStubCtrl.on_get(route, 200, preview_json("selected", 1_700_000_000_000))
+        let first = preview(b, "selected")?
+        assert first.row.body == "Visible data" && first.created == .Some(1_700_000_000_000)
+        http.ClientStubCtrl.clear_routes()
+        http.ClientStubCtrl.on_get(route, 200, preview_json("selected", 9_000_000_000_000_000))
+        assert preview(b, "selected")?.created.is_none()
+        http.ClientStubCtrl.clear_routes()
+        http.ClientStubCtrl.on_get(route, 200, preview_json("other", 1))
+        let other: Option<PreviewMessage> = try preview(b, "selected")
+        assert other.is_none()
+    }
+}
+
+priv fn hits_json(from: u64, to: u64) -> str { std.text.join([hit_json("session", n) for n in from..to], ",") }
+
+test "literal pages publish progress and keep the last batch whole" {
+    let route = "/api/workspaces/workspace/session-history/query"
+    provide { http.Client.Stub(http.ClientStubConfig.empty()), std.sys.Clock.Fixed, std.sys.Random.Live, cn.client.Api.Live } {
+        let b = backend()?
+        http.ClientStubCtrl.on_post(route, 200, page_json("", 802, 0, "\"after-empty\""))
+        let batches: Vec<(u64, u64)> = []
+        let done = try literal_search(b, "  été ", false, .None) { p =>
+            batches.push((p.scanned, p.hits.len()))
+            http.ClientStubCtrl.clear_routes()
+            let next = if batches.len() == 1 { page_json(hits_json(0, 31), 120, 1, "\"second\"") } else { page_json(hits_json(31, 63), 120, 1, "\"third\"") }
+            http.ClientStubCtrl.on_post(route, 200, next)
+            true
+        }
+        let .Ok(result) = done else {
+            assert false
+            return
+        }
+        assert batches == [(802, 0), (922, 31)]
+        assert result.scanned == 1042 && result.skipped == 2 && result.hits.len() == 63
+        assert result.hits[62].message == "m62" && result.cursor == .Some("third")
+        assert sent(0) == r#"{"sessionID":"session","purpose":"search","query":"été","includeTechnical":false}"#
+        assert sent(1).contains("\"cursor\":\"after-empty\"")
+    }
+}
+
+test "ranked keeps the server's order and never falls back to literal" {
+    let route = "/api/workspaces/workspace/session-history/ranked"
+    let window = "{\"status\":\"ranked\",\"version\":1,\"capped\":true,\"examinedBefore\":0,\"exclusions\":[\"foreign_directory\"],\"scanned\":96,\"skipped\":0,\"cursor\":\"older\",\"hits\":[${hit_json("z", 9)},${hit_json("a", 1)},${hit_json("z", 2)}]}"
+    provide { http.Client.Stub(http.ClientStubConfig.empty()), std.sys.Clock.Fixed, std.sys.Random.Live, cn.client.Api.Live } {
+        let b = backend()?
+        http.ClientStubCtrl.on_post(route, 200, window)
+        let first = try ranked(b, "été Québec", true, .None)
+        let .Ok(.Window(found)) = first else {
+            assert false
+            return
+        }
+        assert [h.message.clone() for h in found.page.hits] == ["m9", "m1", "m2"]
+        assert found.capped && found.exclusions == [Exclusion.ForeignDirectory]
+        assert sent(0) == r#"{"version":1,"limit":40,"query":"été Québec","includeTechnical":true}"#
+        http.ClientStubCtrl.clear_routes()
+        http.ClientStubCtrl.on_post(route, 200, "{\"status\":\"unsupported\"}")
+        let next = try ranked(b, "été Québec", true, found.page.cursor)
+        assert next is .Ok(.RestartRequired)
+        let without = try ranked(b, "été Québec", true, .None)
+        assert without is .Ok(.Unsupported)
+    }
+}
+
+test "a repeated cursor fails before progress" {
+    let fake = http.ClientStubConfig.empty().with_route(http.StubRoute.text(.Post,
+        .Exact("/api/workspaces/workspace/session-history/query"), 200, page_json("", 10, 0, "\"same\"")))
+    provide { http.Client.Stub(move fake), std.sys.Clock.Fixed, std.sys.Random.Live, cn.client.Api.Live } {
+        let found = try literal_search(backend()?, "été", false, .Some("same")) { _ =>
+            assert false
+            true
+        }
+        assert found is .Err(.Blocked(.Conflict))
+    }
+}
