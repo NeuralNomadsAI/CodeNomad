@@ -1,0 +1,618 @@
+/// One tool call of a conversation, drawn as a card. The transcript keeps a `State`, gives each card
+/// its own scope, `v.scope(tool.id, { m => .Tool { msg: m } }) { mut v => cn.app.chat.tools.card(..) }`,
+/// and hands the card's messages to `update`.
+namespace cn.app.chat.tools
+
+pub struct State {
+    /// What the user opened or closed, by key; absent takes the setting's default.
+    open: Map<str, bool> = Map.new()
+    /// How many times a window of text was enlarged, by key.
+    more: Map<str, u64> = Map.new()
+}
+
+pub enum Msg {
+    Open { key: str, open: bool }
+    More { key: str }
+    Copy { message: str, call: str, section: Section }
+    Session { id: str }
+    /// Lets the running command or subagent go on while the conversation continues.
+    Background
+}
+
+/// What a card's message leaves the transcript to do.
+pub enum Reply {
+    Done
+    Act { act: cn.app.Act }
+    /// Put `copy_text(tool, section)` of that call on the clipboard.
+    Copy { message: str, call: str, section: Section }
+    /// Run `background` for the open session.
+    Background
+}
+
+pub fn background(b: cn.client.Backend, session: str) needs { cn.client.Api } fails { cn.client.Error } {
+    let _ = cn.client.ask(b, cn.client.post(b.instance("session/$session/background")))?
+}
+
+pub fn update(mut s: State, p: cn.app.Project, move msg: Msg) -> Reply {
+    match move msg {
+        .Open { key, open } => s.open.insert(key, open)
+        .More { key } => {
+            let n = s.more.get_view_str(key) ?? 0
+            s.more.insert(key, n + 1)
+        }
+        .Copy { message, call, section } => return .Copy { message, call, section }
+        .Session { id } => return .Act { act: .OpenSession { tab: p.tab, session: .Some(id) } }
+        .Background => return .Background
+    }
+    .Done
+}
+
+fn State.is_open(s: State, key: str, otherwise: bool) -> bool { s.open.get_view_str(key) ?? otherwise }
+
+// ---------------------------------------------------------------- settings
+
+fn visibility(prefs: std.json.Value, path: str) -> str {
+    match cn.client.str_at(prefs, path) ?? "" { "hidden" => "hidden", "collapsed" => "collapsed", "expanded" => "expanded", _ => "" }
+}
+
+fn or_else(found: str, otherwise: str) -> str { if found.is_empty() { otherwise.clone() } else { found.clone() } }
+
+/// "hidden", "collapsed" or "expanded" for one row of the transcript's content settings.
+pub fn mode(prefs: std.json.Value, row: str) -> str {
+    let saved = cn.client.str_at(prefs, "toolCallExpansionDefaults.preset") ?? ""
+    let preset = match saved { "custom" | "detailed" => "custom", "nothing" => "nothing", "minimal" => "minimal", "everything" => "everything", _ => "balanced" }
+    match row {
+        "inputs" => or_else(visibility(prefs, "toolInputsVisibility"), "collapsed")
+        "diagnostics" => or_else(visibility(prefs, "diagnosticsExpansion"), "expanded")
+        "groups" => or_else(visibility(prefs, "toolGroupVisibility"), if preset == "everything" { "expanded" } else { "collapsed" })
+        name => {
+            let id = tool_row(name)
+            let own = visibility(prefs, "toolCallExpansionDefaults.tools.$id")
+            if !own.is_empty() { return own }
+            if preset != "custom" {
+                let by_preset = match preset {
+                    "nothing" => "hidden"
+                    "everything" => "expanded"
+                    "balanced" => match id[..] { "bash" | "write" | "edit" | "patch" | "task" | "execute" | "question" => "expanded", _ => "collapsed" }
+                    _ => "collapsed"
+                }
+                return by_preset.clone()
+            }
+            if saved == "detailed" && (id == "read" || id == "skill" || id == "invalid") { return "collapsed" }
+            let other = visibility(prefs, "toolCallExpansionDefaults.tools.other")
+            if !other.is_empty() { return other }
+            if saved == "detailed" { return "expanded" }
+            let output = visibility(prefs, "toolOutputExpansion")
+            if output == "collapsed" { "collapsed" } else { "expanded" }
+        }
+    }
+}
+
+/// The settings row a tool's name belongs to.
+fn tool_row(name: str) -> str {
+    match name {
+        "shell" => "bash"
+        "subagent" => "task"
+        "bash" | "read" | "write" | "edit" | "patch" | "webfetch" | "websearch" | "glob" | "grep" | "task" | "execute" | "skill" | "question" | "invalid" => name.clone()
+        _ => "other"
+    }
+}
+
+pub fn visible(prefs: std.json.Value, tool: cn.client.content.Tool) -> bool { mode(prefs, tool.name) != "hidden" }
+
+// ---------------------------------------------------------------- keys and sizes
+
+pub fn key_of(message: str, call: str) -> str { "$message/$call" }
+
+/// Whether the card shows its body.
+pub fn expanded(s: State, prefs: std.json.Value, message: str, tool: cn.client.content.Tool) -> bool {
+    s.is_open(key_of(message, tool.id), tool.status == "error" || mode(prefs, tool.name) == "expanded")
+}
+
+const LINE: f32 = 18.0
+
+// ---------------------------------------------------------------- the card
+
+/// What a card draws with.
+struct Ctx {
+    t: view cn.theme.Theme
+    message: str
+    call: str
+    key: str
+    now: u64
+}
+
+fn Ctx.copier(c: Ctx, section: Section) -> Msg { .Copy { message: c.message.clone(), call: c.call.clone(), section } }
+
+/// Draws `tool`, a call of message `message`, in the caller's scope.
+pub fn card(s: State, cx: cn.app.Cx, p: cn.app.Project, message: str, tool: cn.client.content.Tool, mut v: ui.View<Msg>, delivery: Delivery = Delivery {}) {
+    let t: view cn.theme.Theme = cx.theme
+    let key = key_of(message, tool.id)
+    let open = expanded(s, cx.prefs, message, tool)
+    let cxx = Ctx { t, message: message.clone(), call: tool.id.clone(), key: key.clone(), now: cx.now }
+    let bg = v.style(ui.Style { bg: .Some(t.c.message_assistant_bg) })
+    v.col("card", ui.Box { style: bg }) { mut v =>
+        header(cxx, p, tool, open, delivery, mut v)
+        let body_pad = v.style(ui.Style { pad: ui.Insets { left: 12.0, right: 12.0, top: 0.0, bottom: 4.0 } })
+        if open {
+            v.col("body", ui.Box { style: body_pad }) { mut v =>
+                let frame = v.style(ui.Style { bg: .Some(t.c.surface_code), border: .Some(t.c.border_base), border_w: 1.0, pad: ui.Insets.all(1.0) })
+                v.col("frame", ui.Box { style: frame }) { mut v => body(s, cxx, p, cx.prefs, tool, delivery, mut v) }
+            }
+        }
+        let shown = mode(cx.prefs, "diagnostics")
+        if shown != "hidden" { diagnostics(s, cxx, tool, shown == "expanded", mut v) }
+    }
+}
+
+fn status_color(t: cn.theme.Theme, status: Status) -> ui.Color {
+    match status {
+        .Completed => t.c.success
+        .Error => t.c.error
+        .Running => t.c.working
+        .Pending => t.c.warning
+        .Unknown => t.c.text_muted
+    }
+}
+
+fn status_glyph(status: Status) -> str {
+    match status {
+        .Completed => "✓"
+        .Error => "✕"
+        .Running => "●"
+        .Pending => "○"
+        .Unknown => "?"
+    }
+}
+
+fn chevron(open: bool, rtl: bool) -> str { if open { "▾" } else if rtl { "◂" } else { "▸" } }
+
+fn text_style<M>(mut v: ui.View<M>, role: cn.theme.Role, ink: ui.Color) -> ui.StyleId { v.style(ui.Style { font: cn.theme.font(role), color: .Some(ink) }) }
+
+/// A small text button in a header. `cn.theme`'s icon buttons replace it once they land.
+fn action(t: cn.theme.Theme, key: str, label: str, name: str, move msg: Msg, mut v: ui.View<Msg>) {
+    let st = ui.Style { font: cn.theme.font(.Small), color: .Some(t.c.text_muted), hover_color: .Some(t.c.text_primary), hover_bg: .Some(t.c.surface_hover), pad: ui.Insets.xy(5.0, 0.0), radius: 4.0 }
+    cn.app.press(mut v, key, label, .Hug, .Fixed(t.target(20.0)), st, move msg)
+    v.describe_click_label(name)
+}
+
+fn header(c: Ctx, p: cn.app.Project, tool: cn.client.content.Tool, open: bool, delivery: Delivery, mut v: ui.View<Msg>) {
+    let t: view cn.theme.Theme = c.t
+    let (kind, detail) = title(t, tool)
+    let state = delivery.status_or(status(tool))
+    let row = v.style(ui.Style { hover_bg: .Some(t.c.surface_hover_overlay), pad: ui.Insets.xy(12.0, 0.0) })
+    let compact = v.width() < cn.app.COMPACT_W
+    v.row("head", ui.Box { min_h: t.target(26.0), gap: 6.0, align: .Center, style: row }) { mut v =>
+        v.on_click(.Open { key: c.key.clone(), open: !open })
+        let name = t.fill(if open { "transcriptFilters.collapse" } else { "transcriptFilters.expand" }, [("name", "$kind $detail")])
+        v.describe_click_label(name)
+        let muted = text_style(mut v, .Small, t.c.text_muted)
+        let strong = text_style(mut v, .SmallMedium, t.c.text_primary)
+        v.text_box("chevron", chevron(open, t.rtl()), .Fixed(10.0), .Hug, muted)
+        v.text_box("kind", kind, .Hug, .Hug, strong)
+        v.text_box("detail", detail, .Fill, .Fixed(16.0), muted)
+        if delivery.running || (tool.status == "running" && base_name(tool.name) != "question") {
+            if is_shell(tool) || is_subagent(tool) {
+                action(t, "background", "⇲", t.tr("promptInput.background.title"), .Background, mut v)
+            }
+        }
+        let ink = text_style(mut v, .Small, status_color(t, state))
+        let word = if compact { status_glyph(state).clone() } else { "${status_glyph(state)} ${t.tr(state.key())}" }
+        v.text_box("status", word, .Hug, .Hug, ink)
+        v.describe_label(t.tr(state.key()))
+        let spent: Option<u64> = if delivery.ended > 0 && tool.started is .Some(from) { .Some(delivery.ended.saturating_sub(from)) }
+            else if delivery.running && tool.started is .Some(from) && c.now > 0 { .Some(c.now.saturating_sub(from)) }
+            else { elapsed(tool, c.now) }
+        if spent is .Some(ms) { v.text_box("duration", duration_text(t, ms), .Hug, .Hug, muted) }
+        let reveal = v.style(if t.touch || compact { ui.Style {} } else { ui.Style { opacity: 0.0, hover_opacity: .Some(1.0), inherit_hover: true } })
+        v.row("actions", ui.Box { w: .Hug, gap: 2.0, align: .Center, style: reveal }) { mut v =>
+            let child = child_of(tool)
+            if is_subagent(tool) && !child.is_empty() && p.session != .Some(child.clone()) {
+                action(t, "goto", "↗", t.tr("messageBlock.tool.goToSession.label"), .Session { id: child.clone() }, mut v)
+            }
+            if has_input(tool.input) && tool.name != "question" {
+                let ik = "${c.key}/input"
+                action(t, "arguments", "{ }", t.tr("toolCall.header.showInputTitle"), .Open { key: ik, open: true }, mut v)
+            }
+            if status(tool) != .Pending && (!output(tool).0.trim().is_empty() || (is_apply_patch(tool) && files(tool) > 0) || cn.client.len_at(tool.metadata, "todos") > 0) {
+                action(t, "copy", "⧉", t.tr("toolCall.io.copyOutputAriaLabel"), c.copier(.Output), mut v)
+            }
+        }
+    }
+}
+
+/// A line between two sections of a card.
+fn rule(t: cn.theme.Theme, i: u64, mut v: ui.View<Msg>) {
+    let st = v.style(ui.Style { bg: .Some(t.c.border_base) })
+    v.col_at("rule", i, ui.Box {}) { mut v => v.rect("line", ui.Box { h: .Fixed(1.0), style: st }) }
+}
+
+/// The bar over a section: a chevron and title that fold it, a language, and a copy button.
+fn section_head(c: Ctx, key: str, title: str, lang: str, open: Option<bool>, copy: Option<Section>, mut v: ui.View<Msg>) {
+    let t: view cn.theme.Theme = c.t
+    let bar = v.style(ui.Style { bg: .Some(t.c.surface_secondary), pad: ui.Insets.xy(8.0, 0.0) })
+    v.row("bar", ui.Box { min_h: t.target(26.0), gap: 8.0, align: .Center, style: bar }) { mut v =>
+        if open is .Some(o) {
+            v.on_click(.Open { key: key.clone(), open: !o })
+            v.describe_click_label(title)
+        }
+        let plain = text_style(mut v, .Small, t.c.text_primary)
+        let strong = text_style(mut v, .SmallMedium, t.c.text_primary)
+        if open is .Some(o) { v.text_box("chevron", chevron(o, t.rtl()), .Fixed(10.0), .Hug, plain) }
+        v.text_box("title", title, .Hug, .Hug, plain)
+        v.text_box("lang", std.text.upper(lang), .Fill, .Fixed(16.0), strong)
+        if copy is .Some(section) {
+            let name = t.tr(if section == .Input { "toolCall.io.copyInputAriaLabel" } else { "toolCall.io.copyOutputAriaLabel" })
+            action(t, "copy", "⧉", name, c.copier(section), mut v)
+        }
+    }
+}
+
+/// Padded content inside the frame.
+fn block(key: str, mut v: ui.View<Msg>, content: |mut ui.View<Msg>| -> ()) {
+    let pad = v.style(ui.Style { pad: ui.Insets.all(8.0) })
+    v.col(key, ui.Box { style: pad, gap: 8.0 }) { mut v => content(mut v) }
+}
+
+fn waiting(t: cn.theme.Theme, mut v: ui.View<Msg>) {
+    let muted = text_style(mut v, .Small, t.c.text_muted)
+    block("waiting", mut v) { mut v => v.text("t", t.tr("toolCall.pending.waitingToRun"), muted) }
+}
+
+fn input_section(s: State, c: Ctx, prefs: std.json.Value, tool: cn.client.content.Tool, mut v: ui.View<Msg>) -> bool {
+    if !has_input(tool.input) { return false }
+    let shown = mode(prefs, "inputs")
+    let key = "${c.key}/input"
+    // Hidden arguments still open from the header's button.
+    if shown == "hidden" && s.open.get_view_str(key) is .None { return false }
+    let open = s.is_open(key, shown == "expanded")
+    let lang = if tool.input.is_str() { "" } else { "json" }
+    v.col("input", ui.Box {}) { mut v =>
+        section_head(c, key, c.t.tr("toolCall.io.input"), lang, .Some(open), .Some(.Input), mut v)
+        if !open { return }
+        match input_text(tool.input) {
+            .Some(text) => pane(s, c.t, key, text, lang, 15.0 * LINE, mut v)
+            .None => {
+                let muted = text_style(mut v, .Small, c.t.c.text_muted)
+                block("large", mut v) { mut v => v.text("t", c.t.tr("toolCall.output.tooLarge"), muted) }
+            }
+        }
+    }
+    true
+}
+
+/// The output under its own title when the input is above it.
+fn output_section(s: State, c: Ctx, tool: cn.client.content.Tool, text: str, lang: str, titled: bool, mut v: ui.View<Msg>) {
+    let key = "${c.key}/output"
+    let t: view cn.theme.Theme = c.t
+    v.col("output", ui.Box {}) { mut v =>
+        let open = !titled || s.is_open(key, true)
+        if titled { section_head(c, key, t.tr("toolCall.io.output"), if lang == "text" { "" } else { lang }, .Some(open), .None, mut v) }
+        if !open { return }
+        let large = tool.name == "edit" || tool.name == "write" || tool.name == "patch"
+        let h = if is_shell(tool) { std.f32.max(std.f32.min(30.0 * LINE, v.vp().h * 0.45), 15.0 * LINE) }
+            else if large { 30.0 * LINE } else { 15.0 * LINE }
+        let shown = if is_shell(tool) { plain_terminal(text) } else { text.clone() }
+        pane(s, t, key, shown, lang, h, mut v)
+    }
+}
+
+fn error_section(s: State, c: Ctx, tool: cn.client.content.Tool, mut v: ui.View<Msg>) {
+    let reason = error_text(tool)
+    if reason.is_empty() { return }
+    let t: view cn.theme.Theme = c.t
+    let bad = text_style(mut v, .SmallMedium, t.c.error)
+    v.col("error", ui.Box {}) { mut v =>
+        let bar = v.style(ui.Style { pad: ui.Insets.xy(8.0, 0.0) })
+        v.row("bar", ui.Box { min_h: t.target(26.0), align: .Center, style: bar }) { mut v =>
+            v.text_box("label", t.tr("toolCall.error.label"), .Fill, .Hug, bad)
+            action(t, "copy", "⧉", t.tr("messageItem.actions.copy"), c.copier(.Error), mut v)
+        }
+        pane(s, t, "${c.key}/error", reason, "text", 15.0 * LINE, mut v)
+    }
+}
+
+fn body(s: State, c: Ctx, p: cn.app.Project, prefs: std.json.Value, tool: cn.client.content.Tool, delivery: Delivery, mut v: ui.View<Msg>) {
+    let t: view cn.theme.Theme = c.t
+    let pending = status(tool) == .Pending
+    if tool.name == "question" && question(s, c, tool, mut v) { return }
+    if pending && tool.name != "todowrite" && (tool.input.as_str_view() ?? "").is_empty() && !has_input(tool.input) {
+        waiting(t, mut v)
+        return
+    }
+    let input = input_section(s, c, prefs, tool, mut v)
+    if tool.name == "todowrite" {
+        if input { rule(t, 0, mut v) }
+        error_section(s, c, tool, mut v)
+        plan(c, tool, mut v)
+    } else if is_subagent(tool) {
+        if input { rule(t, 0, mut v) }
+        task(s, c, tool, delivery, mut v)
+        error_section(s, c, tool, mut v)
+    } else {
+        let (text, lang) = output(tool)
+        let has = !pending && !text.trim().is_empty()
+        if tool.name == "execute" { script(s, c, tool, mut v) }
+        if !pending && is_apply_patch(tool) && files(tool) > 0 {
+            if input { rule(t, 1, mut v) }
+            patch(s, c, p, tool, mut v)
+        } else if tool.name == "websearch" && tool.status == "completed" && search_results(text) is .Some(found) {
+            if input { rule(t, 1, mut v) }
+            results(c, found, mut v)
+        } else if has {
+            if input || tool.name == "execute" { rule(t, 2, mut v) }
+            output_section(s, c, tool, text, lang, input || !is_shell(tool), mut v)
+        } else if !input && tool.name != "execute" && error_text(tool).is_empty() && tool.pictures.is_empty() {
+            waiting_or_empty(t, tool, mut v)
+        }
+        error_section(s, c, tool, mut v)
+        if tool.name == "execute" && cn.client.bool_at(tool.metadata, "truncated") == .Some(true) {
+            let muted = text_style(mut v, .Small, t.c.text_muted)
+            let path = first(tool.metadata, ["fullOutputPath", "outputPath"])
+            block("notice", mut v) { mut v => v.text("t", "${t.tr("toolCall.execute.truncated")} $path", muted) }
+        }
+    }
+}
+
+fn waiting_or_empty(t: cn.theme.Theme, tool: cn.client.content.Tool, mut v: ui.View<Msg>) {
+    if tool.status == "running" || status(tool) == .Pending { waiting(t, mut v) }
+}
+
+// ---------------------------------------------------------------- patches
+
+fn operation(t: cn.theme.Theme, change: Change, i: u64) -> str {
+    let path = if change.path.is_empty() { t.fill("toolCall.applyPatch.fileFallback", [("number", "${i + 1}")]) } else { change.path.clone() }
+    match change.status[..] {
+        "added" => t.fill("toolCall.applyPatch.added", [("path", path)])
+        "deleted" => t.fill("toolCall.applyPatch.deleted", [("path", path)])
+        "modified" => t.fill("toolCall.applyPatch.modified", [("path", path)])
+        "renamed" => t.fill("toolCall.applyPatch.renamed", [("path", path)])
+        _ => path
+    }
+}
+
+fn patch(s: State, c: Ctx, p: cn.app.Project, tool: cn.client.content.Tool, mut v: ui.View<Msg>) {
+    let t: view cn.theme.Theme = c.t
+    let list = changes(tool, p.path)
+    v.col("files", ui.Box {}) { mut v =>
+        for i in 0..list.len() {
+            let change: view Change = list[i]
+            let key = "${c.key}/file$i"
+            let open = s.is_open(key, i == 0 || !change.patch.is_empty())
+            v.col_at("file", i, ui.Box {}) { mut v =>
+                if i > 0 { rule(t, 9, mut v) }
+                let bar = v.style(ui.Style { bg: .Some(t.c.surface_secondary), pad: ui.Insets.xy(8.0, 0.0) })
+                v.row("bar", ui.Box { min_h: t.target(26.0), gap: 8.0, align: .Center, style: bar }) { mut v =>
+                    v.on_click(.Open { key: key.clone(), open: !open })
+                    let plain = text_style(mut v, .Small, t.c.text_primary)
+                    let plus = text_style(mut v, .Small, t.c.success)
+                    let minus = text_style(mut v, .Small, t.c.error)
+                    v.text_box("chevron", chevron(open, t.rtl()), .Fixed(10.0), .Hug, plain)
+                    v.text_box("path", operation(t, change, i), .Fill, .Fixed(16.0), plain)
+                    v.text_box("add", "+${change.additions}", .Hug, .Hug, plus)
+                    v.text_box("del", "−${change.deletions}", .Hug, .Hug, minus)
+                }
+                if open && !change.patch.is_empty() { pane(s, t, key, change.patch, "diff", 30.0 * LINE, mut v) }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- Code Mode
+
+fn script(s: State, c: Ctx, tool: cn.client.content.Tool, mut v: ui.View<Msg>) {
+    let t: view cn.theme.Theme = c.t
+    let code = cn.client.str_at(tool.input, "code") ?? ""
+    if !code.trim().is_empty() { pane(s, t, "${c.key}/script", code.to_owned(), "javascript", 15.0 * LINE, mut v) }
+    let calls = nested_calls(tool)
+    if calls.is_empty() { return }
+    let pad = v.style(ui.Style { pad: ui.Insets.xy(8.0, 4.0) })
+    v.col("calls", ui.Box { style: pad }) { mut v =>
+        v.describe_label(t.tr("toolCall.execute.calls"))
+        for i in 0..std.num.min(calls.len(), CALL_LIMIT) {
+            let call: view Nested = calls[i]
+            let key = "${c.key}/call$i"
+            let detail = call.input.is_object()
+            let open = detail && s.is_open(key, false)
+            v.col_at("call", i, ui.Box {}) { mut v =>
+                v.row("row", ui.Box { min_h: t.target(22.0), gap: 6.0, align: .Center }) { mut v =>
+                    if detail {
+                        v.on_click(.Open { key: key.clone(), open: !open })
+                        v.describe_click_label(call.name)
+                    }
+                    let muted = text_style(mut v, .Small, t.c.text_muted)
+                    let name = text_style(mut v, .MonoSmall, t.c.text_primary)
+                    let ink = text_style(mut v, .Small, status_color(t, call.status))
+                    v.text_box("chevron", if detail { chevron(open, t.rtl()) } else { "·" }, .Fixed(10.0), .Hug, muted)
+                    v.text_box("name", call.name, .Fill, .Fixed(18.0), name)
+                    let key = if call.interrupted { "sessionList.status.interrupted" } else { call.status.key() }
+                    v.text_box("status", "${status_glyph(call.status)} ${t.tr(key)}", .Hug, .Hug, ink)
+                }
+                if open {
+                    if input_text(call.input) is .Some(text) { pane(s, t, key, text, "json", 15.0 * LINE, mut v) }
+                }
+            }
+        }
+        if calls.len() > CALL_LIMIT {
+            let muted = text_style(mut v, .Small, t.c.text_muted)
+            v.text("more", t.fill("toolCall.execute.more", [("count", "${calls.len() - CALL_LIMIT}")]), muted)
+        }
+    }
+}
+
+// ---------------------------------------------------------------- plan
+
+fn plan(c: Ctx, tool: cn.client.content.Tool, mut v: ui.View<Msg>) {
+    let t: view cn.theme.Theme = c.t
+    let (list, truncated) = todos(tool)
+    block("plan", mut v) { mut v =>
+        let muted = text_style(mut v, .Small, t.c.text_muted)
+        if list.is_empty() && !truncated { v.text("empty", t.tr("toolCall.renderer.todo.empty"), muted) }
+        for i in 0..list.len() {
+            let item: view Todo = list[i]
+            let (mark, ink, faded) = match item.status[..] {
+                "completed" => ("✓", t.c.success, true)
+                "inProgress" => ("◐", t.c.working, false)
+                "cancelled" => ("✕", t.c.text_muted, true)
+                _ => ("○", t.c.text_muted, false)
+            }
+            v.row_at("todo", i, ui.Box { gap: 8.0 }) { mut v =>
+                let sign = text_style(mut v, .Label, ink)
+                let words = text_style(mut v, .Label, if faded { t.c.text_muted } else { t.c.text_primary })
+                v.text_box("mark", mark, .Fixed(14.0), .Hug, sign)
+                v.describe_label(t.tr("toolCall.renderer.todo.status.${item.status}"))
+                v.col("text", ui.Box {}) { mut v => v.text("t", item.content, words) }
+            }
+        }
+        if truncated { v.text("truncated", t.tr("toolCall.output.truncated"), muted) }
+    }
+}
+
+// ---------------------------------------------------------------- questions
+
+/// A finished question call shows what was asked and answered; `false` leaves it to the plain card.
+fn question(s: State, c: Ctx, tool: cn.client.content.Tool, mut v: ui.View<Msg>) -> bool {
+    if tool.status != "completed" { return false }
+    let asked = questions(tool)
+    if asked.is_empty() { return false }
+    let t: view cn.theme.Theme = c.t
+    block("questions", mut v) { mut v =>
+        for i in 0..asked.len() {
+            let q: view Question = asked[i]
+            let key = "${c.key}/choices$i"
+            let open = s.is_open(key, false)
+            v.col_at("question", i, ui.Box { gap: 4.0 }) { mut v =>
+                let prompt = text_style(mut v, .BodyMedium, t.c.text_primary)
+                let answer = text_style(mut v, .Label, t.c.accent)
+                let muted = text_style(mut v, .Small, t.c.text_muted)
+                v.text("prompt", q.prompt, prompt)
+                for j in 0..q.answers.len() {
+                    v.col_at("answer", j, ui.Box {}) { mut v =>
+                        v.text("label", "✓ ${q.answers[j].label}", answer)
+                        if !q.answers[j].description.is_empty() { v.text("description", q.answers[j].description, muted) }
+                    }
+                }
+                if q.answers.is_empty() {
+                    v.text("none", t.tr(if q.replied { "interruption.noAnswer" } else { "question-receipt.unavailable" }), muted)
+                }
+                if !q.others.is_empty() {
+                    let label = t.fill(if q.replied { "question-receipt.otherChoices" } else { "question-receipt.offeredChoices" }, [("count", "${q.others.len()}")])
+                    let st = ui.Style { font: cn.theme.font(.Small), color: .Some(t.c.accent), hover_bg: .Some(t.c.surface_hover) }
+                    v.row("others", ui.Box {}) { mut v =>
+                        cn.app.press(mut v, "toggle", "${chevron(open, t.rtl())} $label", .Hug, .Fixed(t.target(22.0)), st, .Open { key: key.clone(), open: !open })
+                    }
+                    if open {
+                        for j in 0..q.others.len() {
+                            v.col_at("choice", j, ui.Box {}) { mut v =>
+                                let words = text_style(mut v, .Label, t.c.text_primary)
+                                v.text("label", q.others[j].label, words)
+                                if !q.others[j].description.is_empty() { v.text("description", q.others[j].description, muted) }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    true
+}
+
+// ---------------------------------------------------------------- web search
+
+fn results(c: Ctx, found: Vec<Found>, mut v: ui.View<Msg>) {
+    let t: view cn.theme.Theme = c.t
+    block("results", mut v) { mut v =>
+        if found.is_empty() {
+            let muted = text_style(mut v, .Small, t.c.text_muted)
+            v.text("empty", t.tr("toolCall.websearch.empty"), muted)
+        }
+        for i in 0..found.len() {
+            let r: view Found = found[i]
+            v.col_at("result", i, ui.Box { gap: 2.0 }) { mut v =>
+                let head = text_style(mut v, .BodyMedium, t.c.accent)
+                let meta = text_style(mut v, .Small, t.c.text_muted)
+                let words = text_style(mut v, .Label, t.c.text_primary)
+                v.text("title", r.title, head)
+                v.text("host", if r.published.is_empty() { r.host.clone() } else { "${r.host} · ${r.published}" }, meta)
+                if !r.snippet.trim().is_empty() { v.text("snippet", r.snippet.trim(), words) }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- subagents
+
+fn task(s: State, c: Ctx, tool: cn.client.content.Tool, delivery: Delivery, mut v: ui.View<Msg>) {
+    let t: view cn.theme.Theme = c.t
+    let meta = task_meta(t, tool)
+    let prompt = first(tool.input, ["prompt"])
+    if !meta.is_empty() {
+        let muted = text_style(mut v, .Small, t.c.text_muted)
+        block("meta", mut v) { mut v => v.text("t", meta, muted) }
+    }
+    if !prompt.is_empty() {
+        v.col("prompt", ui.Box {}) { mut v =>
+            let key = "${c.key}/prompt"
+            let open = s.is_open(key, true)
+            section_head(c, key, t.tr("toolCall.task.sections.prompt"), "", .Some(open), .None, mut v)
+            if open { pane(s, t, key, prompt.to_owned(), "text", 15.0 * LINE, mut v) }
+        }
+    }
+    let steps = legacy_steps(tool)
+    if !steps.is_empty() {
+        v.col("steps", ui.Box {}) { mut v =>
+            section_head(c, "${c.key}/steps", t.tr("toolCall.task.sections.steps"), "", .None, .None, mut v)
+            block("list", mut v) { mut v =>
+                let name = text_style(mut v, .MonoSmall, t.c.text_primary)
+                for i in 0..steps.len() {
+                    v.row_at("step", i, ui.Box { gap: 6.0 }) { mut v =>
+                        let ink = text_style(mut v, .Small, status_color(t, steps[i].1))
+                        v.text_box("status", status_glyph(steps[i].1), .Fixed(12.0), .Hug, ink)
+                        v.text_box("name", steps[i].0, .Fill, .Fixed(18.0), name)
+                    }
+                }
+            }
+        }
+    }
+    let out = task_output(tool, delivery)
+    if !out.trim().is_empty() {
+        v.col("report", ui.Box {}) { mut v =>
+            let key = "${c.key}/output"
+            let open = s.is_open(key, true)
+            section_head(c, key, t.tr("toolCall.task.sections.output"), "", .Some(open), .Some(.Output), mut v)
+            if open { pane(s, t, key, out, "text", 30.0 * LINE, mut v) }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- diagnostics
+
+fn diagnostics(s: State, c: Ctx, tool: cn.client.content.Tool, by_default: bool, mut v: ui.View<Msg>) {
+    let found = findings(tool)
+    if found.is_empty() { return }
+    let t: view cn.theme.Theme = c.t
+    let key = "${c.key}/diagnostics"
+    let open = s.is_open(key, by_default)
+    let pad = v.style(ui.Style { pad: ui.Insets { left: 12.0, right: 12.0, top: 0.0, bottom: 4.0 } })
+    v.col("diagnostics", ui.Box { style: pad }) { mut v =>
+        section_head(c, key, t.tr("toolCall.diagnostics.title"), "", .Some(open), .None, mut v)
+        if !open { return }
+        for i in 0..found.len() {
+            let f: view Finding = found[i]
+            let inset = v.style(ui.Style { pad: ui.Insets.xy(8.0, 2.0) })
+            v.row_at("finding", i, ui.Box { gap: 8.0, style: inset }) { mut v =>
+                let (word, ink) = match f.severity {
+                    1 => ("toolCall.diagnostics.severity.error.short", t.c.error)
+                    2 => ("toolCall.diagnostics.severity.warning.short", t.c.warning)
+                    _ => ("toolCall.diagnostics.severity.info.short", t.c.text_muted)
+                }
+                let tag = text_style(mut v, .SmallMedium, ink)
+                let where_ = text_style(mut v, .Small, t.c.text_muted)
+                let words = text_style(mut v, .Small, t.c.text_primary)
+                v.text_box("severity", t.tr(word), .Fixed(36.0), .Hug, tag)
+                v.text_box("at", "${f.file}:${f.line}:${f.column}", .Hug, .Hug, where_)
+                v.col("message", ui.Box {}) { mut v => v.text("t", f.message, words) }
+            }
+        }
+    }
+}

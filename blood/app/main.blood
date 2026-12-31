@@ -17,7 +17,7 @@ pub fn main() -> u8 {
     }
 }
 
-priv fn window(bus: cn.app.Bus) -> u8 needs { ui.WindowHost, std.sys.Env } {
+priv fn window(bus: cn.app.Bus) -> u8 needs { ui.WindowHost, std.sys.Env, std.sys.Clock } {
     let r = ui.app.Runner.open<u64, cn.app.Msg>()
     defer r.close()
     let a = cn.app.App.new(cn.theme.Theme.built_in("", true, false, false, .En))
@@ -39,6 +39,7 @@ priv fn window(bus: cn.app.Bus) -> u8 needs { ui.WindowHost, std.sys.Env } {
         { mut a, move msg, mut cmds => cn.app.update(mut a, move msg, mut cmds) },
     ) {
         if a.wins.is_empty() { break }
+        a.cx.now = (std.sys.Clock.wall().ns / 1_000_000).to_u64()
         let front = a.wins[0].id
         bus.host.store(r.window_handle(front), .Release)
         if first {

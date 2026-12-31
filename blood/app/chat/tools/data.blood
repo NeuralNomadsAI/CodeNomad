@@ -1,0 +1,204 @@
+/// Questions, diagnostics, subagent reports and steps, read out of a call.
+namespace cn.app.chat.tools
+
+pub struct Choice { label: str, description: str }
+
+pub struct Question { prompt: str, replied: bool, answers: Vec<Choice>, others: Vec<Choice> }
+
+const ITEMS: u64 = 32
+
+pub fn questions(tool: cn.client.content.Tool) -> Vec<Question> {
+    let out: Vec<Question> = []
+    let .Some(list) = cn.client.at(tool.input, "questions") else { return out }
+    for i in 0..std.num.min(list.len(), ITEMS) {
+        let .Some(q) = list.at_view(i) else { continue }
+        let prompt = cn.client.str_at(q, "question") ?? ""
+        let prompt: view str = if prompt.trim().is_empty() { first(q, ["header"]) } else { prompt }
+        if prompt.trim().is_empty() { continue }
+        let replied: Vec<str> = []
+        let answered = false
+        if cn.client.at(tool.metadata, "answers") is .Some(all) && all.at_view(i) is .Some(row) && row.is_array() {
+            answered = true
+            for j in 0..std.num.min(row.len(), ITEMS) {
+                if row.at_view(j) is .Some(a) && a.as_str_view() is .Some(label) && !label.trim().is_empty() { replied.push(label.to_owned()) }
+            }
+        }
+        let answers: Vec<Choice> = []
+        for label in replied { answers.push(Choice { label: label.clone(), description: "" }) }
+        let others: Vec<Choice> = []
+        for j in 0..std.num.min(cn.client.len_at(q, "options"), ITEMS) {
+            let .Some(options) = cn.client.at(q, "options") else { break }
+            let .Some(option) = options.at_view(j) else { continue }
+            let label = first(option, ["label"])
+            if label.trim().is_empty() { continue }
+            let description = first(option, ["description"])
+            let chosen = false
+            for k in 0..answers.len() {
+                if answers[k].label == label {
+                    answers[k].description = description.to_owned()
+                    chosen = true
+                }
+            }
+            if !chosen { others.push(Choice { label: label.to_owned(), description: description.to_owned() }) }
+        }
+        out.push(Question { prompt: prompt.to_owned(), replied: answered, answers, others })
+    }
+    out
+}
+
+pub struct Finding { file: str, severity: u64, line: u64, column: u64, message: str }
+
+const FINDINGS: u64 = 100
+
+fn slashed(path: str) -> str {
+    let out = ""
+    for part in std.text.split_views(path, "\\") {
+        if !out.is_empty() { out.push("/") }
+        out.push(part)
+    }
+    out
+}
+
+/// The problems a language server reported for the file this call changed, errors first.
+pub fn findings(tool: cn.client.content.Tool) -> Vec<Finding> {
+    let out: Vec<Finding> = []
+    let .Some(map) = cn.client.at(tool.metadata, "diagnostics") else { return out }
+    let .Object { keys, values } = map else { return out }
+    let wanted: Vec<str> = []
+    for path in [first(tool.input, ["filePath"]), first(tool.metadata, ["filePath"]), first(tool.metadata, ["filepath"]), first(tool.input, ["path"])] {
+        if !path.is_empty() { wanted.push(slashed(path)) }
+    }
+    for i in 0..cn.app.chat.tools.files(tool) {
+        if file(tool, i) is .Some(f) {
+            let path = first(f, ["filePath", "relativePath", "file", "path"])
+            if !path.is_empty() { wanted.push(slashed(path)) }
+        }
+    }
+    let several = is_apply_patch(tool)
+    for i in 0..keys.len() {
+        let path = keys[i].replace("\\", "/")
+        let ours = wanted.any { w => path == w || (path.ends_with(w) && path.len() > w.len() && path.byte(path.len() - w.len() - 1) == '/') }
+        if !ours && !several { continue }
+        for j in 0..values[i].len() {
+            if out.len() == FINDINGS { break }
+            let .Some(entry) = values[i].at_view(j) else { continue }
+            let .Some(message) = cn.client.str_at(entry, "message") else { continue }
+            out.push(Finding {
+                file: cn.app.link.tail(path).to_owned()
+                severity: cn.client.u64_at(entry, "severity") ?? 3
+                line: (cn.client.u64_at(entry, "range.start.line") ?? 0) + 1
+                column: (cn.client.u64_at(entry, "range.start.character") ?? 0) + 1
+                message: message.to_owned()
+            })
+        }
+    }
+    out.sort_by { (a: Finding, b: Finding) -> Ordering => a.severity.cmp(b.severity) }
+    out
+}
+
+// ---------------------------------------------------------------- subagents
+
+pub const STEP_LIMIT: u64 = 200
+
+/// The child session a subagent call opened, or `""`.
+pub fn child_of(tool: cn.client.content.Tool) -> str { first(tool.metadata, ["sessionId", "sessionID"]).to_owned() }
+
+/// What the transcript learned of a background subagent from the reports that followed its launch.
+@derive(Eq)
+pub struct Delivery {
+    /// The call returned before its subagent finished.
+    pending: bool = false
+    running: bool = false
+    failed: bool = false
+    /// When the last report ended it, or 0.
+    ended: u64 = 0
+    report: str = ""
+}
+
+pub fn Delivery.status_or(d: Delivery, own: Status) -> Status {
+    if !d.pending { own } else if d.running { .Running } else if d.failed { .Error } else { .Completed }
+}
+
+/// Whether the call went on in the background, so that reports settle its state.
+pub fn detached(tool: cn.client.content.Tool) -> bool {
+    is_subagent(tool) && tool.status == "completed" && cn.client.is_at(tool.metadata, "status", "running")
+}
+
+pub fn launched_at(tool: cn.client.content.Tool) -> Option<u64> { if tool.started is .Some(at) { .Some(at) } else { tool.message_created } }
+
+/// Matches a launch with the reports of its child. `launches` are the start times of every call that
+/// ran the same child, `reports` that child's reports in transcript order.
+pub fn delivery(tool: cn.client.content.Tool, launches: [u64], reports: [view cn.client.content.SubagentReport]) -> Delivery {
+    if !detached(tool) { return Delivery {} }
+    let out = Delivery { pending: true, running: true }
+    let from = launched_at(tool) ?? 0
+    // Its report is the latest one before the next launch that follows the first answer.
+    let first: u64 = std.u64.MAX
+    for r in reports { if r.created >= from && r.created < first { first = r.created } }
+    let end: u64 = std.u64.MAX
+    for at in launches { if at > from && at > first && at < end { end = at } }
+    let shown: u64 = 0
+    for r in reports {
+        if r.created >= from && r.created < end && r.created >= shown {
+            shown = r.created
+            out.report = r.body.clone()
+        }
+    }
+    // Its state is that of the newest launch's latest report, shared by every card of the child.
+    let newest = from
+    for at in launches { newest = std.num.max(newest, at) }
+    let latest: u64 = 0
+    for r in reports {
+        if r.created < newest || r.created < latest { continue }
+        latest = r.created
+        out.running = r.state != "completed" && r.state != "error" && r.state != "cancelled"
+        out.failed = r.state == "error" || r.state == "cancelled"
+        out.ended = if out.running { 0 } else { r.created }
+    }
+    out
+}
+
+pub fn task_output(tool: cn.client.content.Tool, delivery: Delivery) -> str {
+    if detached(tool) { delivery.report.clone() } else { tool.output.clone() }
+}
+
+fn model_label(v: std.json.Value) -> str {
+    if v.as_str_view() is .Some(raw) { return raw.trim().clone() }
+    let provider = first(v, ["providerID", "providerId"])
+    let model = first(v, ["modelID", "modelId", "id"])
+    if provider.is_empty() { model.to_owned() } else if model.is_empty() { provider.to_owned() } else { "$provider/$model" }
+}
+
+pub fn task_meta(t: cn.theme.Theme, tool: cn.client.content.Tool) -> str {
+    let agent = first(tool.input, ["subagent_type", "agent"])
+    let agent: view str = if agent.trim().is_empty() { first(tool.metadata, ["subagent_type", "agent"]) } else { agent }
+    let agent: view str = agent.trim()
+    let model = if cn.client.at(tool.metadata, "model") is .Some(m) { model_label(m) } else { "" }
+    if model.is_empty() && cn.client.at(tool.input, "model") is .Some(m) { model = model_label(m) }
+    if !agent.is_empty() && !model.is_empty() { t.fill("toolCall.task.meta.agentModel", [("agent", "$agent"), ("model", "$model")]) }
+    else if !agent.is_empty() { t.fill("toolCall.task.meta.agent", [("agent", "$agent")]) }
+    else if !model.is_empty() { t.fill("toolCall.task.meta.model", [("model", model)]) }
+    else { "" }
+}
+
+/// The steps a finished subagent call kept in its metadata: name and state.
+pub fn legacy_steps(tool: cn.client.content.Tool) -> Vec<(str, Status)> {
+    let out: Vec<(str, Status)> = []
+    let .Some(list) = cn.client.at(tool.metadata, "summary") else { return out }
+    let n = list.len()
+    for i in n - std.num.min(n, STEP_LIMIT)..n {
+        let .Some(step) = list.at_view(i) else { continue }
+        let name = first(step, ["tool", "name"])
+        if name.is_empty() { continue }
+        let detail = first(step, ["state.title", "title"])
+        let status: Status = match cn.client.str_at(step, "state.status") ?? "" {
+            "completed" => .Completed
+            "error" => .Error
+            "running" => .Running
+            "pending" => .Pending
+            _ => .Unknown
+        }
+        out.push((if detail.is_empty() { name.to_owned() } else { "$name $detail" }, status))
+    }
+    out
+}

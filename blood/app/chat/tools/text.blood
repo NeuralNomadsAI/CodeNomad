@@ -1,0 +1,534 @@
+/// What a tool call says: its title, state, output and error, and the text its copy buttons take.
+namespace cn.app.chat.tools
+
+@derive(Copy, Eq, Show)
+pub enum Status { Pending, Running, Completed, Error, Unknown }
+
+pub fn Status.key(s: Status) -> str {
+    match s {
+        .Pending => "toolCall.status.pending"
+        .Running => "toolCall.status.running"
+        .Completed => "toolCall.status.completed"
+        .Error => "toolCall.status.error"
+        .Unknown => "toolCall.status.unknown"
+    }
+}
+
+pub fn status(tool: cn.client.content.Tool) -> Status {
+    match tool.status[..] {
+        "completed" => if tool.name == "execute" && cn.client.bool_at(tool.metadata, "error") == .Some(true) { .Error } else { .Completed }
+        "error" => .Error
+        "running" => .Running
+        "pending" | "streaming" => .Pending
+        _ => .Unknown
+    }
+}
+
+/// The name without the prefix OpenCode's own tools may carry.
+pub fn base_name(name: str) -> str {
+    let trimmed: view str = name.trim()
+    if trimmed.starts_with("opencode_") { trimmed["opencode_".len()..].clone() } else { trimmed.to_owned() }
+}
+
+pub fn is_shell(tool: cn.client.content.Tool) -> bool { tool.name == "bash" || tool.name == "shell" }
+
+pub fn is_subagent(tool: cn.client.content.Tool) -> bool {
+    let name = base_name(tool.name)
+    std.text.eq_ignore_ascii_case(name, "task") || std.text.eq_ignore_ascii_case(name, "subagent")
+}
+
+/// The first of `keys` holding a non-empty text.
+pub fn first(v: std.json.Value, keys: [str]) -> view str from { v } {
+    for key in keys {
+        if cn.client.str_at(v, key) is .Some(s) && !s.is_empty() { return s }
+    }
+    ""
+}
+
+/// The files of a patch.
+pub fn files(tool: cn.client.content.Tool) -> u64 { cn.client.len_at(tool.metadata, "files") }
+
+pub fn file(tool: cn.client.content.Tool, i: u64) -> Option<view std.json.Value> {
+    cn.client.at(tool.metadata, "files")?.at_view(i)
+}
+
+/// A call that changes several files, drawn file by file.
+pub fn is_apply_patch(tool: cn.client.content.Tool) -> bool { tool.name == "apply_patch" || (tool.name == "patch" && files(tool) > 1) }
+
+fn single_file(tool: cn.client.content.Tool) -> Option<view std.json.Value> { if files(tool) == 1 { file(tool, 0) } else { .None } }
+
+pub fn path_of(tool: cn.client.content.Tool) -> str {
+    if tool.name == "read" { return "${first(tool.input, ["filePath", "path", "name", "file"])}" }
+    let own = "${first(tool.input, ["filePath", "path"])}"
+    if !own.is_empty() || !(tool.name == "edit" || tool.name == "patch") { return own }
+    let meta = "${first(tool.metadata, ["filePath"])}"
+    if !meta.is_empty() { return meta }
+    if single_file(tool) is .Some(f) { "${first(f, ["file", "relativePath", "filePath", "path"])}" } else { "" }
+}
+
+fn chars(s: str, n: u64) -> str {
+    let out = ""
+    let left = n
+    for c in s.chars() {
+        if left == 0 { break }
+        out.push_char(c)
+        left -= 1
+    }
+    out
+}
+
+/// A renderer's localized tool name.
+pub fn label(t: cn.theme.Theme, name: str) -> str {
+    let n = base_name(name)
+    match n {
+        "" | "invalid" => t.tr("toolCall.renderer.toolName.invalid").to_owned()
+        "bash" | "shell" => t.tr("toolCall.renderer.toolName.shell").to_owned()
+        "webfetch" => t.tr("toolCall.renderer.toolName.fetch").to_owned()
+        "todowrite" => t.tr("toolCall.renderer.toolName.plan").to_owned()
+        "apply_patch" => t.tr("toolCall.renderer.toolName.applyPatch").to_owned()
+        "read" | "write" | "edit" | "patch" | "glob" | "grep" | "list" | "task" | "subagent" | "execute" | "skill" | "question" => {
+            let out = ""
+            out.push_byte(std.text.ascii_upper(n.byte(0)))
+            out.push(n[1..])
+            out
+        }
+        _ => chars(n, 250)
+    }
+}
+
+fn join(mut out: str, sep: str, part: str) {
+    if part.is_empty() { return }
+    if !out.is_empty() { out.push(sep) }
+    out.push(part)
+}
+
+/// The two tiers of a card's header: the tool's own id, then what this call is about.
+pub fn title(t: cn.theme.Theme, tool: cn.client.content.Tool) -> (str, str) {
+    let kind = if tool.name.trim().is_empty() { "unknown" } else { chars(tool.name.trim(), 250) }
+    let full: Option<str> = match tool.name[..] {
+        "execute" => .Some(execute_title(t, tool))
+        "todowrite" => .Some(todo_title(t, tool))
+        "question" => .Some(t.tr(if tool.status == "completed" { "toolCall.question.title.questions" } else { "toolCall.question.title.askingQuestions" }).to_owned())
+        _ => if is_apply_patch(tool) { .Some(patch_title(t, tool)) } else { .None }
+    }
+    if full is .Some(text) {
+        let detail = without_name(t, tool, text)
+        return (kind, detail)
+    }
+    let name = base_name(tool.name)
+    let detail = ""
+    if name == "invalid" && !first(tool.input, ["tool"]).trim().is_empty() { detail = label(t, first(tool.input, ["tool"])) }
+    let summary: str = match name {
+        "read" | "edit" | "write" | "patch" => {
+            let path = path_of(tool)
+            let end = "${cn.app.link.tail(path)}"
+            if end.is_empty() { path } else { end }
+        }
+        "bash" | "shell" => "${first(tool.input, ["description"])}"
+        "glob" | "grep" => "${first(tool.input, ["pattern"]).trim()}"
+        "webfetch" => "${first(tool.input, ["url"])}"
+        _ => ""
+    }
+    join(mut detail, " ", chars(summary, 250))
+    if name == "websearch" {
+        for value in [first(tool.input, ["query"]), first(tool.metadata, ["provider"])] {
+            if !value.is_empty() {
+                detail.push(" · ")
+                detail.push(chars(value, 100))
+            }
+        }
+    }
+    if is_subagent(tool) { join(mut detail, " ", task_detail(tool)) }
+    if name == "read" {
+        for (field, key) in [("offset", "toolCall.renderer.read.detail.offset"), ("limit", "toolCall.renderer.read.detail.limit")] {
+            if cn.client.at(tool.input, field) is .Some(n) && n.is_number() {
+                detail.push(" · ")
+                detail.push(t.fill("$key", [("$field", n.encode())]))
+            }
+        }
+    }
+    if (name == "bash" || name == "shell") && cn.client.at(tool.input, "timeout") is .Some(n) && n.as_f64() is .Some(ms) && ms > 0.0 {
+        detail.push(" · ")
+        detail.push(t.fill("toolCall.renderer.bash.title.timeout", [("timeout", "${n.encode()}ms")]))
+    }
+    let shown = detail.trim()
+    // Appended facts start with a separator, which the header does not need in front.
+    (kind, if shown.starts_with("· ") { shown["· ".len()..].clone() } else { shown.clone() })
+}
+
+/// A renderer's title without the tool name it starts with.
+fn without_name(t: cn.theme.Theme, tool: cn.client.content.Tool, full: str) -> str {
+    let trimmed: view str = full.trim()
+    let shown = label(t, tool.name)
+    for name in [tool.name.trim().clone(), base_name(tool.name), shown.clone()] {
+        if name.is_empty() || trimmed.len() < name.len() || !trimmed.is_char_boundary(name.len()) { continue }
+        if !std.text.eq_ignore_ascii_case(trimmed[..name.len()], name) { continue }
+        let rest: view str = trimmed[name.len()..]
+        if rest.is_empty() { return "" }
+        if rest.starts_with(" · ") { return rest[" · ".len()..].clone() }
+        if rest.starts_with(" ") || rest.starts_with("[") { return rest.trim().clone() }
+    }
+    trimmed.clone()
+}
+
+pub fn task_detail(tool: cn.client.content.Tool) -> str {
+    let description = first(tool.input, ["description"])
+    if description.is_empty() { return "" }
+    let agent = first(tool.input, ["subagent_type", "agent"])
+    if agent.is_empty() { chars(description, 250) } else { chars("[$agent] $description", 250) }
+}
+
+fn patch_title(t: cn.theme.Theme, tool: cn.client.content.Tool) -> str {
+    let name = label(t, tool.name)
+    let n = files(tool)
+    if n == 0 { return name }
+    t.fill(if n == 1 { "toolCall.applyPatch.title.withFileCount.one" } else { "toolCall.applyPatch.title.withFileCount.other" }, [("tool", name), ("count", "$n")])
+}
+
+// ---------------------------------------------------------------- Code Mode
+
+/// A call made by an `execute` script.
+pub struct Nested { name: str, status: Status, interrupted: bool = false, input: std.json.Value }
+
+pub const CALL_LIMIT: u64 = 200
+
+pub fn nested_calls(tool: cn.client.content.Tool) -> Vec<Nested> {
+    let out: Vec<Nested> = []
+    let .Some(list) = cn.client.at(tool.metadata, "toolCalls") else { return out }
+    for i in 0..list.len() {
+        let .Some(call) = list.at_view(i) else { continue }
+        let .Some(name) = cn.client.str_at(call, "tool") else { continue }
+        let interrupted = cn.client.is_at(call, "status", "interrupted")
+        let status: Status = match cn.client.str_at(call, "status") ?? "" {
+            "running" => .Running
+            "completed" => .Completed
+            "error" => .Error
+            "interrupted" => .Unknown
+            _ => continue
+        }
+        if name.is_empty() { continue }
+        out.push(Nested { name: chars(name, 250), status, interrupted, input: cn.client.value.copy_of(call, "input") })
+    }
+    out
+}
+
+fn execute_title(t: cn.theme.Theme, tool: cn.client.content.Tool) -> str {
+    let names: Vec<str> = []
+    let counts: Vec<u64> = []
+    for call in nested_calls(tool) {
+        let at = names.len()
+        for i in 0..names.len() { if names[i] == call.name { at = i; break } }
+        if at == names.len() {
+            names.push(call.name.clone())
+            counts.push(0)
+        }
+        counts[at] += 1
+    }
+    let summary = ""
+    for i in 0..std.num.min(names.len(), 4) {
+        let name = chars(names[i], 50)
+        join(mut summary, ", ", if counts[i] > 1 { "$name ×${counts[i]}" } else { name })
+    }
+    let out = t.tr("toolCall.execute.script").to_owned()
+    if !summary.is_empty() {
+        out.push(" · ")
+        out.push(summary)
+    }
+    if names.len() > 4 { out.push(" +${names.len() - 4}") }
+    out
+}
+
+/// Code Mode prints its result as compact JSON, which reads better laid out.
+pub fn readable_output(output: str) -> Option<str> {
+    let cut = output.find("\n\nWarnings:\n") ?? output.len()
+    let head: view str = output[..cut]
+    if head.len() > TOOL_LIMIT || !(head.starts_with("{") || head.starts_with("[")) { return .None }
+    let .Ok(pretty) = try std.json.format_pretty(head) else { return .None }
+    pretty.push(output[cut..])
+    .Some(pretty)
+}
+
+// ---------------------------------------------------------------- plan
+
+pub struct Todo { content: str, status: str }
+
+const TODO_ROWS: u64 = 200
+
+pub fn todos(tool: cn.client.content.Tool) -> (Vec<Todo>, bool) {
+    let out: Vec<Todo> = []
+    let budget = TOOL_LIMIT
+    for i in 0..cn.client.len_at(tool.metadata, "todos") {
+        if out.len() == TODO_ROWS || budget == 0 { return (out, true) }
+        let .Some(list) = cn.client.at(tool.metadata, "todos") else { break }
+        let .Some(todo) = list.at_view(i) else { break }
+        let content = cn.client.str_at(todo, "content") ?? ""
+        let shown = clip_units(content, budget)
+        budget -= units(shown)
+        let status = match cn.client.str_at(todo, "status") ?? "" {
+            "completed" => "completed"
+            "in_progress" => "inProgress"
+            "cancelled" => "cancelled"
+            _ => "pending"
+        }
+        if !shown.trim().is_empty() { out.push(Todo { content: shown.trim().clone(), status }) }
+        if shown.len() < content.len() { return (out, true) }
+    }
+    (out, false)
+}
+
+fn todo_title(t: cn.theme.Theme, tool: cn.client.content.Tool) -> str {
+    let (list, _) = todos(tool)
+    let key = if tool.status != "completed" || list.is_empty() { "toolCall.renderer.todo.title.plan" }
+        else if (list.all { x => x.status == "pending" }) { "toolCall.renderer.todo.title.creating" }
+        else if (list.all { x => x.status == "completed" }) { "toolCall.renderer.todo.title.completing" }
+        else { "toolCall.renderer.todo.title.updating" }
+    t.tr(key).to_owned()
+}
+
+// ---------------------------------------------------------------- output
+
+/// The reason a shell card gives: an interrupted command keeps its output apart from the notice.
+fn interrupted(tool: cn.client.content.Tool) -> Option<(str, str)> {
+    if !is_shell(tool) || tool.status != "error" || cn.client.bool_at(tool.metadata, "interrupted") != .Some(true) { return .None }
+    let notice = cn.client.str_at(tool.metadata, "notice") ?? ""
+    if notice.is_empty() || !tool.error.ends_with(notice) { return .None }
+    let output: view str = tool.error[..tool.error.len() - notice.len()]
+    let trimmed: view str = if output.ends_with("\n\n") { output[..output.len() - 2] } else { output }
+    .Some((trimmed.to_owned(), notice.to_owned()))
+}
+
+pub fn error_text(tool: cn.client.content.Tool) -> str {
+    if tool.status != "error" { return "" }
+    if interrupted(tool) is .Some(x) { x.1.clone() } else { tool.error.clone() }
+}
+
+fn hunks(text: str) -> bool { text.starts_with("@@ ") || text.contains("\n@@ ") }
+
+fn edit_output(tool: cn.client.content.Tool) -> str {
+    let diff = first(tool.metadata, ["diff"])
+    let patch: view str = if single_file(tool) is .Some(f) { first(f, ["diff", "patch"]) } else { "" }
+    let live = first(tool.metadata, ["output", "preview"])
+    for text in [diff, patch, tool.output[..], live] {
+        if hunks(clip_units(text, TOOL_LIMIT)) { return text.to_owned() }
+    }
+    for text in [diff, patch, tool.output[..]] {
+        if !text.trim().is_empty() { return text.to_owned() }
+    }
+    ""
+}
+
+/// The text of a finished or running call, and the language it is highlighted as.
+pub fn output(tool: cn.client.content.Tool) -> (str, str) {
+    let live = first(tool.metadata, ["output", "preview"])
+    if is_shell(tool) {
+        let command = first(tool.input, ["command"])
+        let native = if interrupted(tool) is .Some(x) { x.0.clone() }
+            else if tool.status == "completed" { tool.output.clone() }
+            else if tool.status == "running" || tool.status == "error" { first(tool.metadata, ["output"]).to_owned() }
+            else { "" }
+        let out = if command.is_empty() { "" } else { "$$ $command" }
+        join(mut out, "\n", native)
+        return (out, "bash")
+    }
+    match tool.name[..] {
+        "edit" | "patch" => (edit_output(tool), "diff")
+        "write" => {
+            let content = cn.client.str_at(tool.input, "content") ?? cn.client.str_at(tool.metadata, "content") ?? ""
+            (content.to_owned(), language(path_of(tool)))
+        }
+        "webfetch" => (if tool.status == "completed" { tool.output.clone() } else { (cn.client.str_at(tool.metadata, "output") ?? "").to_owned() }, "text")
+        "skill" => (if tool.status == "completed" { tool.output.clone() } else { "" }, "text")
+        name => {
+            let text = if tool.output.is_empty() && tool.status != "completed" { live.to_owned() } else { tool.output.clone() }
+            if name == "execute" && tool.status == "completed" && readable_output(text) is .Some(pretty) { return (pretty, "json") }
+            (text, if name == "read" { language(path_of(tool)) } else { "text" })
+        }
+    }
+}
+
+/// The language a path's extension names, for highlighting.
+pub fn language(path: str) -> str {
+    let name = cn.app.link.tail(path)
+    let .Ok(dot) = try name.rfind(".") else { return "text" }
+    let ext = std.text.lower(name[dot + 1..])
+    match ext[..] {
+        "rs" => "rust"
+        "js" | "mjs" | "cjs" | "jsx" => "javascript"
+        "ts" | "tsx" => "typescript"
+        "py" => "python"
+        "json" => "json"
+        "md" => "markdown"
+        "sh" | "ps1" => "bash"
+        "blood" => "blood"
+        _ => ext.clone()
+    }
+}
+
+/// The arguments as they are shown and copied, `.None` when they are too large to lay out.
+pub fn input_text(input: std.json.Value) -> Option<str> {
+    if input.as_str_view() is .Some(raw) { return .Some(raw.to_owned()) }
+    let compact = input.encode()
+    if compact.len() > TOOL_LIMIT { return .None }
+    let .Ok(pretty) = try std.json.format_pretty(compact) else { return .None }
+    if pretty.len() > TOOL_LIMIT { .None } else { .Some(pretty) }
+}
+
+pub fn has_input(input: std.json.Value) -> bool {
+    match input {
+        .Null => false
+        .Str(s) => !s.is_empty()
+        .Object { .. } | .List { .. } => input.len() > 0
+        _ => true
+    }
+}
+
+@derive(Copy, Eq, Show)
+pub enum Section { Input, Output, Error }
+
+/// What a copy button puts on the clipboard: the whole retained text, not the shown window.
+pub fn copy_text(tool: cn.client.content.Tool, section: Section) -> str {
+    match section {
+        .Input => if tool.input.as_str_view() is .Some(raw) { raw.to_owned() } else { std.json.format_pretty(tool.input.encode()) ?? tool.input.encode() }
+        .Error => error_text(tool)
+        .Output => {
+            if tool.name == "todowrite" && cn.client.at(tool.metadata, "todos") is .Some(list) { return std.json.format_pretty(list.encode()) ?? list.encode() }
+            if is_apply_patch(tool) && files(tool) > 0 {
+                let out = ""
+                for i in 0..files(tool) {
+                    if file(tool, i) is .Some(f) { join(mut out, "\n", first(f, ["diff", "patch"])) }
+                }
+                if !out.is_empty() { return out }
+            }
+            output(tool).0.clone()
+        }
+    }
+}
+
+// ---------------------------------------------------------------- patch files
+
+pub struct Change {
+    /// "added", "deleted", "modified", "renamed" or "".
+    status: str
+    path: str
+    patch: str
+    additions: u64
+    deletions: u64
+}
+
+pub const FILE_LIMIT: u64 = 50
+
+pub fn changes(tool: cn.client.content.Tool, root: str) -> Vec<Change> {
+    let out: Vec<Change> = []
+    for i in 0..std.num.min(files(tool), FILE_LIMIT) {
+        let .Some(f) = file(tool, i) else { continue }
+        let patch = first(f, ["diff", "patch"])
+        let kind = first(f, ["status", "type"])
+        let status = match kind {
+            "added" | "add" => "added"
+            "deleted" | "delete" => "deleted"
+            "modified" | "update" => "modified"
+            "renamed" | "move" => "renamed"
+            _ => ""
+        }
+        let (additions, deletions) = match (cn.client.u64_at(f, "additions"), cn.client.u64_at(f, "deletions")) {
+            (.None, .None) => counts(patch)
+            (a, d) => (a ?? 0, d ?? 0)
+        }
+        out.push(Change { status, path: relative("${first(f, ["relativePath", "filePath", "file", "path"])}", root), patch: patch.to_owned(), additions, deletions })
+    }
+    out
+}
+
+/// `path` without the project folder in front of it, with `/` separators.
+pub fn relative(path: str, root: str) -> str {
+    let p = path.replace("\\", "/")
+    let r = root.replace("\\", "/")
+    while r.ends_with("/") { r = r[..r.len() - 1].clone() }
+    if r.is_empty() || p.len() <= r.len() + 1 || !p.is_char_boundary(r.len()) || p.byte(r.len()) != '/' { return p }
+    // Windows paths ignore case.
+    let windows = r.len() > 1 && r.byte(1) == ':'
+    let same = if windows { std.text.eq_ignore_ascii_case(p[..r.len()], r) } else { p[..r.len()] == r[..] }
+    if same { p[r.len() + 1..].clone() } else { p }
+}
+
+/// Lines added and removed by a patch, counted inside its hunks when it has any.
+pub fn counts(patch: str) -> (u64, u64) {
+    let any = hunks(patch)
+    let inside = !any
+    let (a, d): (u64, u64) = (0, 0)
+    for line in std.text.split_views(patch, "\n") {
+        if line.starts_with("@@") { inside = true; continue }
+        if !inside || (!any && (line.starts_with("+++ ") || line.starts_with("--- "))) { continue }
+        if line.starts_with("+") { a += 1 } else if line.starts_with("-") { d += 1 }
+    }
+    (a, d)
+}
+
+// ---------------------------------------------------------------- duration and results
+
+/// Milliseconds spent, for a call whose clock is running or stopped.
+pub fn elapsed(tool: cn.client.content.Tool, now: u64) -> Option<u64> {
+    let start = tool.started?
+    let end = match tool.status[..] {
+        "running" => tool.ended ?? (if now > 0 { now } else { return .None })
+        "completed" | "error" => tool.ended?
+        _ => return .None
+    }
+    .Some(end.saturating_sub(start))
+}
+
+fn count_of(t: cn.theme.Theme, key: str, n: u64) -> str { t.fill(key, [("count", "$n")]) }
+
+pub fn duration_text(t: cn.theme.Theme, ms: u64) -> str {
+    let seconds = ms / 1000
+    if seconds < 60 { return count_of(t, "toolCall.duration.seconds", seconds) }
+    let minutes = seconds / 60
+    if minutes < 60 { return "${count_of(t, "toolCall.duration.minutes", minutes)} ${count_of(t, "toolCall.duration.seconds", seconds % 60)}" }
+    let hours = minutes / 60
+    "${count_of(t, if hours == 1 { "toolCall.duration.hours.one" } else { "toolCall.duration.hours" }, hours)} ${count_of(t, "toolCall.duration.minutes", minutes % 60)}"
+}
+
+pub struct Found { title: str, url: str, host: str, published: str = "", snippet: str = "" }
+
+/// A web search's answer as a list, `.None` for a shape this does not know.
+pub fn search_results(output: str) -> Option<Vec<Found>> {
+    if units(output) > TOOL_LIMIT { return .None }
+    let text = "${output.trim()}"
+    let out: Vec<Found> = []
+    if text == "No search results found. Please try a different query." { return .Some(out) }
+    for line in std.text.split_views(text, "\n") {
+        let line: view str = if line.ends_with("\r") { line[..line.len() - 1] } else { line }
+        if line.starts_with("## [") {
+            let heading: view str = line["## [".len()..]
+            if !heading.ends_with(")") { return .None }
+            let .Ok(cut) = try heading.rfind("](") else { return .None }
+            let raw: view str = heading[cut + 2..heading.len() - 1]
+            let .Some(host) = web_host(raw) else { return .None }
+            if out.len() == 50 { return .None }
+            out.push(Found { title: if cut == 0 { "$raw" } else { "${heading[..cut]}" }, url: "$raw", host })
+        } else {
+            let n = out.len()
+            if n == 0 { return .None }
+            let last = n - 1
+            if out[last].snippet.is_empty() && out[last].published.is_empty() && line.starts_with("Published: ") && line.len() > 11 && !line[11..].contains(" ") {
+                out[last].published = "${line[11..]}"
+            } else {
+                out[last].snippet.push(line)
+                out[last].snippet.push("\n")
+            }
+        }
+    }
+    if out.is_empty() { .None } else { .Some(out) }
+}
+
+/// The host of an `http(s)` link without credentials.
+fn web_host(raw: str) -> Option<str> {
+    if !(raw.starts_with("http://") || raw.starts_with("https://")) || raw.contains(" ") { return .None }
+    let .Ok(url) = try std.url.parse(raw) else { return .None }
+    if url.userinfo != "" { return .None }
+    let rest: view str = raw[(raw.find("://") ?? 0) + 3..]
+    let end: u64 = 0
+    while end < rest.len() && rest.byte(end) != '/' && rest.byte(end) != '?' && rest.byte(end) != '#' { end += 1 }
+    if rest[..end].contains("@") || end == 0 { return .None }
+    .Some("${rest[..end]}")
+}

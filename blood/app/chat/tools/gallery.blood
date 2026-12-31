@@ -1,0 +1,105 @@
+/// `cn.app.chat.tools.gallery OUT.png [PAGE] [light]`: draws every kind of card to a picture, without a window.
+namespace cn.app.chat.tools.gallery
+
+struct Sample { s: cn.app.chat.tools.State, cx: cn.app.Cx, p: cn.app.Project, left: Vec<cn.client.content.Tool>, right: Vec<cn.client.content.Tool> }
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, ui.WindowHost } {
+        let out = std.sys.Env.arg(0) ?? "cards.png"
+        let page = std.num.parse_u64(std.sys.Env.arg(1) ?? "") ?? 0
+        let dark = (std.sys.Env.arg(2) ?? "") != "light"
+        let (w, h): (f32, f32) = (1280.0, 1700.0)
+        let sh = ui.Window.open(w, h, "cards", if dark { .Dark } else { .Light }, .Headless { scale: .Scale1x })
+        defer sh.close()
+        if !sh.is_open() { return 2 }
+        let all = samples(page)
+        let half = (all.len() + 1) / 2
+        let prefs = std.json.Value.parse(r#"{"toolCallExpansionDefaults":{"preset":"everything"}}"#) ?? .Null
+        let app = Sample {
+            s: cn.app.chat.tools.State {}
+            cx: cn.app.Cx { theme: cn.theme.Theme.built_in("", dark, false, false, .En), prefs, now: 100_000 }
+            p: cn.app.Project { tab: 1, win: 1, workspace: "ws", name: "demo", path: "/repo/demo" }
+            left: []
+            right: []
+        }
+        for tool in move all { if app.left.len() < half { app.left.push(tool) } else { app.right.push(tool) } }
+        let scene = ui.Scene.open<cn.app.chat.tools.Msg>(8192, w, h)
+        for _ in 0..3 {
+            scene.invalidate()
+            let kind = scene.step_host_with(app, mut sh, draw)
+            let _ = sh.present_offscreen(mut scene, kind, false)
+        }
+        if sh.screenshot(out) { 0 } else { 3 }
+    }
+}
+
+fn draw(a: Sample, mut v: ui.View<cn.app.chat.tools.Msg>) {
+    let bg = v.style(ui.Style { bg: .Some(a.cx.theme.c.surface_canvas), pad: ui.Insets.all(8.0) })
+    v.row("root", ui.Box { h: .Fill, gap: 12.0, align: .Start, style: bg }) { mut v =>
+        v.col("left", ui.Box { gap: 10.0 }) { mut v => column(a, a.left, mut v) }
+        v.col("right", ui.Box { gap: 10.0 }) { mut v => column(a, a.right, mut v) }
+    }
+}
+
+fn column(a: Sample, list: Vec<cn.client.content.Tool>, mut v: ui.View<cn.app.chat.tools.Msg>) {
+    for i in 0..list.len() {
+        v.col_at("card", i, ui.Box {}) { mut v => cn.app.chat.tools.card(a.s, a.cx, a.p, "m1", list[i], mut v) }
+    }
+}
+
+fn json(text: str) -> std.json.Value { std.json.Value.parse(text) ?? .Null }
+
+fn tool(name: str, status: str, input: str) -> cn.client.content.Tool {
+    cn.client.content.Tool { id: "$name-$status", name: name.clone(), status: status.clone(), input: json(input), started: .Some(88_000), ended: if status == "running" { .None } else { .Some(90_000) } }
+}
+
+fn samples(page: u64) -> Vec<cn.client.content.Tool> {
+    let out: Vec<cn.client.content.Tool> = []
+    if page == 0 {
+        let done = tool("shell", "completed", r#"{"command":"Get-ChildItem art | Select-Object Name, Length","description":"List the rendered files"}"#)
+        done.output = "\x1b[32mName                     Length\x1b[0m\n----                     ------\nflyover-16x9.mp4        2261965\nflyover-9x16.mp4        2069818\nhero.png                2023760"
+        out.push(done)
+        let running = tool("shell", "running", r#"{"command":"blood test app","timeout":120000}"#)
+        running.metadata = json(r#"{"output":"compiling cn.app\n  checking 214 definitions\n"}"#)
+        out.push(running)
+        let failed = tool("shell", "error", r#"{"command":"git push origin dev"}"#)
+        failed.error = "remote: Permission denied.\nfatal: unable to access the repository: 403"
+        out.push(failed)
+        out.push(tool("shell", "pending", "null"))
+        let read = tool("read", "completed", r#"{"filePath":"/repo/demo/src/lib.rs","offset":10,"limit":40}"#)
+        read.output = "pub fn add(a: u64, b: u64) -> u64 {\n    a + b\n}"
+        out.push(read)
+        let grep = tool("grep", "completed", r#"{"pattern":"fn add"}"#)
+        grep.output = "src/lib.rs:10: pub fn add(a: u64, b: u64) -> u64 {"
+        out.push(grep)
+        let edit = tool("edit", "completed", r#"{"filePath":"/repo/demo/src/lib.rs"}"#)
+        edit.metadata = json(r#"{"diff":"--- a/src/lib.rs\n+++ b/src/lib.rs\n@@ -1,3 +1,3 @@\n fn f() {\n-    let old = 1;\n+    let next = 2;\n }","diagnostics":{"/repo/demo/src/lib.rs":[{"message":"unused variable `next`","severity":2,"range":{"start":{"line":1,"character":8}}}]}}"#)
+        out.push(edit)
+        let write = tool("write", "running", r##"{"filePath":"/repo/demo/notes.md","content":"# Notes\n\nFirst line.\nSecond line."}"##)
+        out.push(write)
+    } else {
+        let patch = tool("apply_patch", "completed", "{}")
+        patch.metadata = json(r#"{"files":[{"relativePath":"src/a.rs","type":"update","diff":"@@ -1 +1 @@\n-old\n+new"},{"relativePath":"src/b.rs","type":"add","diff":"@@ -0,0 +1 @@\n+created"}]}"#)
+        out.push(patch)
+        let exec = tool("execute", "completed", r#"{"code":"const r = await tools.shell({ command: \"ls\" })\nreturn r"}"#)
+        exec.metadata = json(r#"{"toolCalls":[{"tool":"shell","status":"completed","input":{"command":"ls"}},{"tool":"shell","status":"error"},{"tool":"browser.open","status":"interrupted"}],"truncated":true,"outputPath":"/tmp/out.txt"}"#)
+        exec.output = "{\"exitCode\":0,\"stdout\":\"ok\"}"
+        out.push(exec)
+        let todo = tool("todowrite", "completed", "{}")
+        todo.metadata = json(r#"{"todos":[{"content":"Port the tool cards","status":"completed"},{"content":"Draw the groups","status":"in_progress"},{"content":"Attachments","status":"pending"},{"content":"Old idea","status":"cancelled"}]}"#)
+        out.push(todo)
+        let ask = tool("question", "completed", r#"{"questions":[{"question":"Which port should the server use?","options":[{"label":"9898","description":"The default"},{"label":"8080","description":"Common"}]}]}"#)
+        ask.metadata = json(r#"{"answers":[["9898"]]}"#)
+        out.push(ask)
+        let task = tool("task", "running", r#"{"description":"Audit the list","subagent_type":"explore","prompt":"Find every place that lists sessions."}"#)
+        task.metadata = json(r#"{"sessionId":"ses_child","model":{"providerID":"anthropic","modelID":"claude-sonnet-5-6"}}"#)
+        out.push(task)
+        let search = tool("websearch", "completed", r#"{"query":"blood language"}"#)
+        search.output = "## [Blood](https://example.com/blood)\nPublished: 2026-11-23\nA systems language with effects."
+        out.push(search)
+        let skill = tool("skill", "error", r#"{"id":"report"}"#)
+        skill.error = "Skill not found: report"
+        out.push(skill)
+    }
+    out
+}

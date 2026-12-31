@@ -18,6 +18,8 @@ pub struct Cx {
     pub prefs: std.json.Value = .Null
     /// The sessions on screen or with unsent work, in every tab. Set for the status area only.
     pub held: Vec<str> = []
+    /// Unix milliseconds, refreshed by the loop.
+    pub now: u64 = 0
 }
 
 pub fn Cx.pref_bool(cx: Cx, key: str, otherwise: bool) -> bool { cn.client.bool_at(cx.prefs, key) ?? otherwise }

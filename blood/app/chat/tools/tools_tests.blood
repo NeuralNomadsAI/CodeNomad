@@ -1,0 +1,95 @@
+namespace cn.app.chat.tools
+
+fn call(name: str, status: str, input: str) -> cn.client.content.Tool {
+    cn.client.content.Tool { id: "c1", name: name.clone(), status: status.clone(), input: std.json.Value.parse(input) ?? .Null }
+}
+
+fn theme() -> cn.theme.Theme { cn.theme.Theme.built_in("", true, false, false, .En) }
+
+test "a header names the tool, then what this call is about" {
+    let t = theme()
+    let shell = call("shell", "completed", r#"{"description":"List files","timeout":5000}"#)
+    assert title(t, shell) == ("shell", "List files · Timeout: 5000ms")
+    let bare = call("shell", "running", r#"{"timeout":5000}"#)
+    assert title(t, bare).1 == "Timeout: 5000ms"
+    let read = call("read", "completed", r#"{"filePath":"/a/b/lib.rs","offset":10}"#)
+    assert title(t, read).1 == "lib.rs · Offset: 10"
+    let script = call("execute", "completed", "{}")
+    script.metadata = std.json.Value.parse(r#"{"toolCalls":[{"tool":"shell","status":"completed"},{"tool":"shell","status":"error"}]}"#) ?? .Null
+    assert title(t, script).1 == "Code Mode · shell ×2"
+}
+
+test "an interrupted command keeps its output apart from the notice" {
+    let shell = call("bash", "error", r#"{"command":"sleep 9"}"#)
+    shell.error = "tick\n\nCommand timed out"
+    shell.metadata = std.json.Value.parse(r#"{"interrupted":true,"notice":"Command timed out"}"#) ?? .Null
+    assert output(shell).0 == "$ sleep 9\ntick"
+    assert error_text(shell) == "Command timed out"
+    assert copy_text(shell, .Output) == "$ sleep 9\ntick"
+}
+
+test "an edit shows the diff with hunks over its plain answer" {
+    let edit = call("edit", "completed", r#"{"filePath":"a.rs"}"#)
+    edit.output = "Edited a.rs"
+    edit.metadata = std.json.Value.parse(r#"{"diff":"@@ -1 +1 @@\n-a\n+b"}"#) ?? .Null
+    assert output(edit) == ("@@ -1 +1 @@\n-a\n+b", "diff")
+    assert counts("--- a\n+++ b\n@@ -1 +1 @@\n-a\n+b\n+c") == (2, 1)
+}
+
+test "a patch names its files inside the project only" {
+    assert relative("C:\\Repo\\src\\a.rs", "c:/repo/") == "src/a.rs"
+    assert relative("/Repo/a.rs", "/repo") == "/Repo/a.rs"
+}
+
+test "terminal output loses its escapes and a carriage return overwrites its line" {
+    assert plain_terminal("\x1b[32mok\x1b[0m\r\n10%\r100%\n") == "ok\n100%\n"
+}
+
+test "a long text is windowed at a line break and never inside a character" {
+    let long = "a".repeat(9_500)
+    long.push("\n")
+    long.push("b".repeat(2_000))
+    assert shown_part(long, TOOL_LIMIT).len() == 9_501
+    assert clip_units("é🎉x", 2) == "é"
+}
+
+test "only answers of the known shape become search results, without credentials in a link" {
+    let found = search_results("## [Blood](https://example.com/a)\nPublished: 2026-01-02\nText.") ?? []
+    assert found.len() == 1
+    assert found[0].host == "example.com" && found[0].published == "2026-01-02"
+    assert search_results("## [x](https://user:pw@example.com/)\ny").is_none()
+    assert search_results("plain words").is_none()
+    assert search_results("No search results found. Please try a different query.").is_some()
+}
+
+test "a background subagent is running until its report, and keeps that report" {
+    let task = call("task", "completed", "{}")
+    task.metadata = std.json.Value.parse(r#"{"status":"running","sessionId":"s2"}"#) ?? .Null
+    task.started = .Some(10)
+    let waiting = delivery(task, [10], [])
+    assert waiting.status_or(status(task)) == .Running
+    let report = cn.client.content.SubagentReport { child: "s2", state: "completed", body: "done", created: 20 }
+    let done = delivery(task, [10], [report])
+    assert done.status_or(status(task)) == .Completed
+    assert (task_output(task, done), done.ended) == ("done", 20)
+}
+
+test "the preset decides what opens, and a saved row decides over it" {
+    let none: std.json.Value = .Null
+    assert mode(none, "shell") == "expanded"
+    assert mode(none, "read") == "collapsed"
+    assert mode(none, "inputs") == "collapsed"
+    let prefs = std.json.Value.parse(r#"{"toolCallExpansionDefaults":{"preset":"nothing","tools":{"read":"expanded"}}}"#) ?? .Null
+    assert mode(prefs, "read") == "expanded"
+    assert mode(prefs, "bash") == "hidden"
+}
+
+test "a failed call opens by itself, and the user's choice stays" {
+    let s = State {}
+    let p = cn.app.Project { tab: 1, win: 1, workspace: "w", name: "n", path: "/repo" }
+    let failed = call("read", "error", "{}")
+    let none: std.json.Value = .Null
+    assert expanded(s, none, "m", failed)
+    let _ = update(mut s, p, .Open { key: key_of("m", failed.id), open: false })
+    assert !expanded(s, none, "m", failed)
+}
