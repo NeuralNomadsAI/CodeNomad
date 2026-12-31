@@ -2,7 +2,9 @@
 namespace cn.app.main
 
 pub fn main() -> u8 {
-    provide { http.Client.Host, tls.Disabled, ui.WindowHost, cn.client.Api.Live, cn.app.Bell, cn.host.ProcessSys } {
+    // A server is reached over HTTP too, on this computer or another, as the Rust application does.
+    let cleartext = http.ClientReactorConfig { allow_http: true, allow_private_ips: true }
+    provide { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup, http.Client.Reactor(cleartext), tls.Disabled, ui.WindowHost, cn.client.Api.Live, cn.app.Bell, cn.host.ProcessSys } {
         // Workers may only read the environment's immutable snapshot.
         provide { std.sys.Env.Snapshot } {
             let bus = cn.app.Bus.new()

@@ -14,3 +14,16 @@ test "losing the server keeps the tabs, and coming back reads the sessions again
     r.tell(0, .Link { msg: .Up { backend: cn.client.Backend { conn: 2, base: "http://127.0.0.1:1/", client_id: "test" }, projects: [], prefs: .Null } })
     assert r.app.work.any { w => w.job is .Sidebar { .. } } && r.tab().project.backend is .Some(b) && b.conn == 2 && b.workspace == "ws1"
 }
+
+test "a refused password waits for one, and an attempt a sign-in overtook changes nothing" {
+    let r = cn.app.testing.Rig.new(1200.0, 800.0)
+    r.tell(0, .Link { msg: .Down { why: "gone" } })
+    r.app.work.clear()
+    r.tell(0, .Link { msg: .Connect { address: "http://127.0.0.1:4000" } })
+    let attempt = if r.app.work[0].job is .Link { job: .Open { attempt, .. } } { attempt } else { 0 }
+    r.tell(0, .Link { msg: .Refused { attempt, error: .Status { status: 401, body: "" } } })
+    assert r.app.cx.link == .Failed("")
+    r.tell(0, .Link { msg: .Up { backend: cn.client.Backend { conn: 2, base: "http://127.0.0.1:4000/", client_id: "test" }, projects: [], prefs: .Null } })
+    r.tell(0, .Link { msg: .Refused { attempt, error: .Timeout } })
+    assert r.app.cx.link == .Online
+}

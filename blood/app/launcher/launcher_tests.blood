@@ -147,3 +147,19 @@ test "the arrows walk the folders and Enter opens the focused one" {
     for key in [ui.KeyIn.Down, ui.KeyIn.Down, ui.KeyIn.Enter] { r.key(key, ui.Mods {}) }
     assert r.app.work.any { w => w.job is .Launcher { job: .List { path: .Some(p), .. } } && p == "b" }
 }
+
+test "cutting out of the masked password field leaves it, and a refused one says so" {
+    let r = cn.app.testing.Rig.new(1200.0, 800.0)
+    r.send(.SelectTab { win: r.app.wins[0].id, tab: 0 })
+    r.tell(0, .Link { msg: .Down { why: "" } })
+    r.tell(0, .Launcher { msg: .Password { text: "secret" } })
+    let field = cn.app.testing.at(.Launcher).child("page").child("centred").child("shell").child("single").child("connect").child("form").child("password-box").child("password")
+    r.app.own.launcher.address = "http://127.0.0.1:4000"
+    r.input(.Focus { id: field })
+    assert r.scene.focused() == field
+    r.key(.Char { ch: 'a' }, ui.Mods { cmd: true })
+    r.key(.Char { ch: 'x' }, ui.Mods { cmd: true })
+    assert r.app.own.launcher.password == "secret"
+    r.tell(0, .Launcher { msg: .SignInFailed { error: .Status { status: 401, body: "" } } })
+    assert r.app.own.launcher.sign_in_error == "The username or password is incorrect."
+}

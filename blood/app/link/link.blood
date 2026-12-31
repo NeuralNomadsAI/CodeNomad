@@ -4,7 +4,12 @@ namespace cn.app.link
 pub const READY: bool = true
 const RETRY_MS: i64 = 2000
 
-pub struct State { address: str = "", waiting: bool = false }
+pub struct State {
+    address: str = ""
+    waiting: bool = false
+    /// Tells the answer to the last attempt from an older one.
+    attempt: u64 = 0
+}
 
 pub struct Found { workspace: str, name: str, path: str }
 
@@ -13,18 +18,23 @@ pub enum Msg {
     Retry
     Up { backend: cn.client.Backend, projects: Vec<Found>, prefs: std.json.Value }
     Down { why: str }
+    Refused { attempt: u64, error: cn.client.Error }
 }
 
-pub enum Job { Open { address: str } }
+pub enum Job { Open { address: str, attempt: u64 } }
 
 pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg, Job>) {
     match move msg {
         .Connect { address } => {
             s.address = address
-            open(mut s, cx, mut fx)
+            fx.act(.Tell { msg: .Launcher { msg: .Address { text: s.address.clone() } } })
+            if !s.address.is_empty() { fx.act(.SetLink { link: .Connecting, backend: .None }) }
+            open(mut s, mut fx)
         }
-        .Retry => if !s.waiting && cx.link != .Online { open(mut s, cx, mut fx) }
+        // The last failure stays on screen until the answer.
+        .Retry => if !s.waiting && cx.link != .Online { open(mut s, mut fx) }
         .Up { backend, projects, prefs } => {
+            s.attempt += 1
             s.waiting = false
             fx.act(.SetLink { link: .Online, backend: .Some(backend) })
             fx.act(.SetPrefs { prefs })
@@ -35,14 +45,32 @@ pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg,
             fx.act(.SetLink { link: .Failed { why }, backend: .None })
             fx.after(RETRY_MS, .Retry)
         }
+        .Refused { attempt, error } => if attempt == s.attempt {
+            s.waiting = false
+            // A password is asked for, not retried: the card says nothing until one is refused.
+            if error.is_unauthorized() {
+                fx.act(.SetLink { link: .Failed { why: "" }, backend: .None })
+            } else {
+                fx.act(.SetLink { link: .Failed { why: why(cx.theme, error) }, backend: .None })
+                fx.after(RETRY_MS, .Retry)
+            }
+        }
     }
 }
 
-priv fn open(mut s: State, _cx: cn.app.Cx, mut fx: cn.app.Fx<Msg, Job>) {
+/// What to show of a failed connection.
+pub fn why(t: cn.theme.Theme, e: cn.client.Error) -> str {
+    match e {
+        .Offline { .. } | .NotSent { .. } | .Timeout => t.tr("remoteBrowse.unreachable").to_owned()
+        _ => e.message() ?? "$e"
+    }
+}
+
+priv fn open(mut s: State, mut fx: cn.app.Fx<Msg, Job>) {
     if s.address.is_empty() { return }
+    s.attempt += 1
     s.waiting = true
-    fx.act(.SetLink { link: .Connecting, backend: .None })
-    fx.run(.Open { address: s.address.clone() })
+    fx.run(.Open { address: s.address.clone(), attempt: s.attempt })
 }
 
 pub fn event(mut _s: State, _cx: cn.app.Cx, _e: cn.app.Event, mut _fx: cn.app.Fx<Msg, Job>) {}
@@ -61,12 +89,12 @@ pub fn draw(_s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
 pub fn popup(_s: State, _cx: cn.app.Cx, _name: str, mut _v: ui.View<Msg>) {}
 
 pub fn work(move job: Job, _b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api } {
-    let .Open { address } = move job
-    tell(try { read(address)? } catch { e => .Down { why: e.message() ?? "$e" } })
+    let .Open { address, attempt } = move job
+    tell(try { read(cn.client.Api.open(address)?)? } catch { error => .Refused { attempt, error } })
 }
 
-priv fn read(address: str) -> Msg needs { cn.client.Api } fails { cn.client.Error } {
-    let b = cn.client.Api.open(address)?
+/// The server's open projects and settings, on a connection that may already be signed in.
+pub fn read(b: cn.client.Backend) -> Msg needs { cn.client.Api } fails { cn.client.Error } {
     let list = cn.client.ask_json(b, cn.client.get("api/workspaces"))?
     if !list.is_array() { fail cn.client.invalid("invalid workspace inventory") }
     let projects: Vec<Found> = []
@@ -78,7 +106,7 @@ priv fn read(address: str) -> Msg needs { cn.client.Api } fails { cn.client.Erro
         projects.push(Found { workspace: id.to_owned(), name: name.to_owned(), path: path.to_owned() })
     }
     let prefs = cn.client.ask_json(b, cn.client.get("api/storage/config/ui"))?
-    .Up { backend: b, projects, prefs: if cn.client.at(prefs, "settings") is .Some(s) { s.to_owned() } else { .Null } }
+    .Up { backend: b.clone(), projects, prefs: if cn.client.at(prefs, "settings") is .Some(s) { s.to_owned() } else { .Null } }
 }
 
 /// The last folder of a path of any system.

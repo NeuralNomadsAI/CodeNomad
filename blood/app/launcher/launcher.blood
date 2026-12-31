@@ -50,12 +50,12 @@ pub enum Msg {
     Name { text: str }
     SaveName
     Remove
-    CopyRelease
+    ViewRelease
     Address { text: str }
     Password { text: str }
     Connect
-    SignedIn { backend: cn.client.Backend, projects: Vec<cn.app.link.Found>, prefs: std.json.Value }
-    SignInFailed { why: str }
+    SignedIn { up: cn.app.link.Msg }
+    SignInFailed { error: cn.client.Error }
 }
 
 pub enum Job {
@@ -172,7 +172,7 @@ pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg,
             fx.act(.ClosePopup)
             fx.run(.Change { edit: .Remove { path: s.chosen.clone() } })
         }
-        .CopyRelease => if s.meta.update is .Some(o) { fx.act(.CopyText { text: o.url.clone() }) }
+        .ViewRelease => if s.meta.update is .Some(o) { fx.act(.OpenUrl { url: o.url.clone() }) }
         .Address { text } => s.address = text
         .Password { text } => s.password = text
         .Connect => {
@@ -186,14 +186,14 @@ pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg,
                 fx.run(.SignIn { address, password: s.password.clone() })
             }
         }
-        .SignedIn { backend, projects, prefs } => {
+        .SignedIn { up } => {
             s.signing = false
             s.password = ""
-            fx.act(.Tell { msg: .Link { msg: .Up { backend, projects, prefs } } })
+            fx.act(.Tell { msg: .Link { msg: up } })
         }
-        .SignInFailed { why } => {
+        .SignInFailed { error } => {
             s.signing = false
-            s.sign_in_error = why
+            s.sign_in_error = if error.is_unauthorized() { cx.theme.tr("authRecovery.credentials").to_owned() } else { cn.app.link.why(cx.theme, error) }
         }
     }
 }

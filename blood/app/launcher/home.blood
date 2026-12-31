@@ -52,7 +52,7 @@ priv fn footer(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
     if s.meta.update is .Some(o) {
         v.row("release", ui.Box { w: .Hug, gap: 8.0, align: .Center }) { mut v =>
             v.text("offer", t.fill("releases.devUpdateAvailable.message", [("version", o.version.clone())]), muted)
-            quiet(mut v, t, "copy", t.tr("remoteControl.pairing.copy"), o.url, .CopyRelease)
+            quiet(mut v, t, "view", t.tr("releases.devUpdateAvailable.action"), t.tr("releases.devUpdateAvailable.action"), .ViewRelease)
         }
     }
 }
