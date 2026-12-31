@@ -1,0 +1,107 @@
+/// `agents`, `btw` and `permission_mode` against a faked server.
+namespace cn.client
+
+priv fn session_backend() -> Backend needs { Api } fails { Error } {
+    let b = Api.open("http://127.0.0.1:4000")?
+    b.in_workspace("ws_1").in_session("ses_1", .None)
+}
+
+priv fn sent_json(i: u64) -> str needs { http.ClientStubCtrl } {
+    match http.ClientStubCtrl.requests()[i].body {
+        .Json(text) => text.clone(),
+        _ => "",
+    }
+}
+
+test "the agent catalogue fetches missing built-ins and switches agent" {
+    let fake = http.ClientStubConfig.empty()
+        .with_route(http.StubRoute.text(.Get, .Exact("/workspaces/ws_1/instance/api/agent"), 200,
+            r#"{"data":[{"id":"build","name":"Build","mode":"primary","hidden":false,"model":{"providerID":"openai","id":"gpt-5"}},
+                {"id":"sub","name":"Sub","mode":"subagent","hidden":false}]}"#))
+        .with_route(http.StubRoute.text(.Get, .Exact("/workspaces/ws_1/instance/api/agent/plan"), 200,
+            r#"{"data":{"id":"plan","name":"Plan","mode":"primary","hidden":false}}"#))
+        .with_route(http.StubRoute.text(.Post, .Exact("/workspaces/ws_1/instance/api/session/ses_1/agent"), 204, ""))
+    provide { http.Client.Stub(move fake), std.sys.Clock.Fixed, std.sys.Random.Live, Api.Live } {
+        let b = session_backend()?
+        let list = cn.client.agents.read(b, "/repo")?
+        assert [a.id.clone() for a in list] == ["build", "sub", "plan"]
+        assert list[0].model == .Some(cn.client.agents.AgentModel { provider_id: "openai", model_id: "gpt-5" })
+        assert [a.id.clone() for a in cn.client.agents.selectable(list.view_of(), "build", false)] == ["build", "plan"]
+        cn.client.agents.switch(b, "plan")?
+        assert http.ClientStubCtrl.requests().len() == 3 && sent_json(2) == r#"{"agent":"plan"}"#
+    }
+}
+
+test "an agent switch is not confirmed by a redirect" {
+    let fake = http.ClientStubConfig.empty().with_default_reply(.Ok { status: 307, body: b"" })
+    provide { http.Client.Stub(move fake), std.sys.Clock.Fixed, std.sys.Random.Live, Api.Live } {
+        let switched = try cn.client.agents.switch(session_backend()?, "plan")
+        assert switched is .Err(_)
+    }
+}
+
+test "a child session keeps its hidden agent, and a name resolves to its id" {
+    let agents: Vec<cn.client.agents.Agent> = [
+        cn.client.agents.Agent { id: "build", name: "Build" },
+        cn.client.agents.Agent { id: "hidden-sub", name: "Hidden", mode: "subagent", hidden: true },
+    ]
+    let shown = cn.client.agents.selectable(agents.view_of(), "hidden-sub", true)
+    assert [a.id.clone() for a in shown] == ["build", "hidden-sub"]
+    assert cn.client.agents.resolve_id(agents.view_of(), "Build") == "build"
+    assert cn.client.agents.resolve_id(agents.view_of(), "nobody") == "nobody"
+}
+
+test "a side question posts the instructions and reads the answer" {
+    let fake = http.ClientStubConfig.empty()
+        .with_route(http.StubRoute.text(.Post, .Exact("/workspaces/ws_1/instance/api/session/ses_1/generate"), 200,
+            r#"{"data":{"text":"  Short markdown answer.  "}}"#))
+        .with_route(http.StubRoute.text(.Post, .Exact("/workspaces/ws_1/instance/api/session/ses_1/compact"), 200, "{}"))
+    provide { http.Client.Stub(move fake), std.sys.Clock.Fixed, std.sys.Random.Live, Api.Live } {
+        let b = session_backend()?
+        assert cn.client.btw.ask(b, "Why did the test fail?")? == "Short markdown answer."
+        let asked = std.json.Value.parse(sent_json(0))?
+        assert (str_at(asked, "prompt") ?? "") == "${cn.client.btw.INSTRUCTIONS}\n\nWhy did the test fail?"
+        let blank = try cn.client.btw.ask(b, "   ")
+        assert blank is .Err(.InvalidRequest)
+        cn.client.btw.compact(b)?
+        assert sent_json(1) == "{}" && http.ClientStubCtrl.requests().len() == 2
+        let nowhere = try cn.client.btw.compact(b.in_workspace(""))
+        assert nowhere is .Err(_)
+    }
+}
+
+test "a refusal's words are shown, but never HTML or raw JSON" {
+    let cases: Vec<(str, Option<str>)> = [
+        (r#"{"error":{"message":"Rate limit exceeded"}}"#, .Some("Rate limit exceeded")),
+        ("HTTP upstream quota exhausted", .Some("HTTP upstream quota exhausted")),
+        ("<html>502 Bad Gateway</html>", .None),
+        (r#"["raw","array"]"#, .None),
+        ("{}", .None),
+    ]
+    for (body, want) in cases {
+        assert cn.client.btw.error_message(std.bytes.of_str(body).view_of()) == want
+    }
+}
+
+test "a permission mode is only what the server confirms" {
+    let path = "/api/workspaces/ws_1/sessions/ses_1/permission-mode"
+    for (status, body, want) in [
+        (200u16, r#"{"mode":"supervised","rootSessionID":"ses_1"}"#, "supervised"),
+        (200u16, r#"{"mode":"other"}"#, "Unconfirmed"),
+        (200u16, r#"{"mode":"supervised","rootSessionID":"../x"}"#, "Unconfirmed"),
+        (409u16, r#"{"code":"PERMISSION_BLOCK_UNVERIFIED"}"#, "Unverified"),
+        (409u16, r#"{"code":"OTHER"}"#, "Unconfirmed"),
+        (500u16, "oops", "Unconfirmed"),
+    ] {
+        let fake = http.ClientStubConfig.empty().with_route(http.StubRoute.text(.Put, .Exact(path.clone()), status, body))
+        provide { http.Client.Stub(move fake), std.sys.Clock.Fixed, std.sys.Random.Live, Api.Live } {
+            let got = match try cn.client.permission_mode.write(session_backend()?, .Supervised) {
+                .Ok(s) => s.mode.wire(),
+                .Err(.Unverified) => "Unverified",
+                .Err(.Unconfirmed) => "Unconfirmed",
+            }
+            assert got == want
+            assert sent_json(0) == r#"{"mode":"supervised"}"#
+        }
+    }
+}

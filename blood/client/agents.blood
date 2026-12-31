@@ -1,0 +1,123 @@
+/// OpenCode's agents and which of them a session can pick.
+namespace cn.client.agents
+
+const CATALOG_BYTES: u64 = 2 * 1024 * 1024
+const MAX_AGENTS: u64 = 512
+const TIMEOUT_MS: u64 = 15000
+
+@derive(Eq, Show)
+pub struct AgentModel {
+    pub provider_id: str
+    pub model_id: str
+}
+
+@derive(Eq, Show)
+pub struct Agent {
+    pub id: str
+    pub name: str
+    pub description: str = ""
+    pub mode: str = "primary"
+    pub hidden: bool = false
+    pub model: Option<AgentModel> = .None
+}
+
+/// OpenCode's own rule for what a root session can pick.
+pub fn Agent.is_selectable_primary(a: Agent) -> bool { !a.hidden && a.mode != "subagent" }
+
+/// A child session also takes subagents, and keeps the hidden agent it already runs.
+pub fn selectable(agents: [Agent], current: str, is_child: bool) -> Vec<Agent> {
+    let out: Vec<Agent> = []
+    for a in agents {
+        if (if is_child { !a.hidden } else { a.is_selectable_primary() }) { out.push(a.clone()) }
+    }
+    if is_child {
+        for a in agents {
+            if a.hidden && a.id == current {
+                out.push(a.clone())
+                break
+            }
+        }
+    }
+    out
+}
+
+/// The id `value` names: itself, or the only agent with that name.
+pub fn resolve_id(agents: [Agent], value: str) -> str {
+    let named: Option<str> = .None
+    let count: u64 = 0
+    for a in agents {
+        if a.id == value { return value.clone() }
+        if a.name == value {
+            count += 1
+            named = .Some(a.id.clone())
+        }
+    }
+    match named {
+        .Some(id) if count == 1 => id.clone(),
+        _ => value.clone(),
+    }
+}
+
+fn valid_id(id: str) -> bool { !id.is_empty() && id.len() <= 256 && !id.contains("/") && !cn.client.apis.has_control(id) }
+
+fn parse(row: std.json.Value) -> Option<Agent> {
+    let .Some(raw) = cn.client.str_at(row, "id") else { return .None }
+    let id = raw.to_owned().trim().clone()
+    if !valid_id(id) { return .None }
+    let name = cn.client.value.text(row, "name").trim().clone()
+    if name.is_empty() { name = id.clone() }
+    let model: Option<AgentModel> = .None
+    let model_id = cn.client.value.text(row, "model.id").trim().clone()
+    if !model_id.is_empty() { model = .Some(AgentModel { provider_id: cn.client.value.text(row, "model.providerID"), model_id }) }
+    .Some(Agent {
+        id,
+        name,
+        description: cn.client.value.text(row, "description"),
+        mode: (cn.client.str_at(row, "mode") ?? "primary").to_owned(),
+        hidden: cn.client.bool_at(row, "hidden") ?? false,
+        model,
+    })
+}
+
+fn known(agents: Vec<Agent>, id: str) -> bool { agents.view_of().any({ a => a.id == id }) }
+
+/// The catalogue of `directory` in native order (the default agent first), with OpenCode's built-in
+/// `build` and `plan` read one by one when the list leaves them out.
+pub fn read(b: cn.client.Backend, directory: str) -> Vec<Agent> needs { cn.client.Api } fails { cn.client.Error } {
+    if !cn.client.history.valid_id(b.workspace) || directory.trim().is_empty() || directory.contains("\0") {
+        fail cn.client.invalid("invalid agent catalog request")
+    }
+    let request = cn.client.get(b.instance("agent")).query("location[directory]", directory).timeout(TIMEOUT_MS).max(CATALOG_BYTES)
+    let body = cn.client.ask_json(b, request)?
+    let rows: view std.json.Value = body.get_view("data") ?? body
+    let .List { items } = rows else { fail cn.client.invalid("unexpected agent list response") }
+    if items.len() > MAX_AGENTS { fail cn.client.invalid("agent list exceeds limit") }
+    let agents: Vec<Agent> = []
+    for i in 0..items.len() {
+        if parse(items[i]) is .Some(agent) && !known(agents, agent.id) { agents.push(agent.clone()) }
+    }
+    for builtin in ["build", "plan"] {
+        if known(agents, builtin) || agents.len() >= MAX_AGENTS { continue }
+        let one = cn.client.get(b.instance("agent/$builtin")).query("location[directory]", directory).timeout(TIMEOUT_MS).max(128 * 1024)
+        // A server without it is not an error: the list stands.
+        let found = try cn.client.ask_json(b, one)
+        let .Ok(value) = found else { continue }
+        let agent = match value.get_view("data") {
+            .Some(data) => parse(data),
+            .None => parse(value),
+        }
+        if agent is .Some(agent) && !known(agents, agent.id) { agents.push(agent.clone()) }
+    }
+    agents
+}
+
+/// Makes `agent` the session's agent. Anything but a 2xx leaves it unconfirmed.
+pub fn switch(b: cn.client.Backend, agent: str) needs { cn.client.Api } fails { cn.client.Error } {
+    let agent = agent.trim()
+    if !cn.client.history.valid_id(b.workspace) || !cn.client.history.valid_id(b.session) || !valid_id(agent) {
+        fail cn.client.invalid("invalid agent switch request")
+    }
+    let body = cn.client.value.with(cn.client.value.object(), "agent", cn.client.value.string(agent))
+    let request = cn.client.post(b.instance("session/${b.session}/agent")).json(body.encode()).timeout(TIMEOUT_MS)
+    let _ = cn.client.ask(b, request)?
+}

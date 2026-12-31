@@ -1,0 +1,64 @@
+/// Whether a session's permission requests are answered without asking.
+namespace cn.client.permission_mode
+
+@derive(Copy, Eq, Show)
+pub enum Mode { Autonomous, Supervised }
+
+@derive(Eq, Show)
+pub struct Snapshot {
+    pub mode: Mode
+    pub root: Option<str> = .None
+}
+
+/// Why a change isn't known to hold: the block can't be verified, or no answer says so.
+@derive(Copy, Eq, Show)
+pub enum WriteIssue { Unverified, Unconfirmed }
+
+pub fn Mode.wire(m: Mode) -> str {
+    match m { .Autonomous => "autonomous", .Supervised => "supervised" }
+}
+
+fn path(b: cn.client.Backend) -> str fails { cn.client.Error } {
+    if !cn.client.history.valid_id(b.workspace) || !cn.client.history.valid_id(b.session) {
+        fail cn.client.invalid("invalid permission mode target")
+    }
+    b.api("sessions/${b.session}/permission-mode")
+}
+
+fn snapshot(v: std.json.Value) -> Snapshot fails { cn.client.Error } {
+    let mode: Mode = match cn.client.str_at(v, "mode") ?? "" {
+        "autonomous" => .Autonomous,
+        "supervised" => .Supervised,
+        _ => fail cn.client.invalid("invalid permission mode"),
+    }
+    let root: Option<str> = .None
+    if cn.client.value.present(v, "rootSessionID") {
+        let .Some(id) = cn.client.str_at(v, "rootSessionID") else { fail cn.client.invalid("invalid permission mode root") }
+        if !cn.client.history.valid_id(id) { fail cn.client.invalid("invalid permission mode root") }
+        root = .Some(id.to_owned())
+    }
+    Snapshot { mode, root }
+}
+
+pub fn read(b: cn.client.Backend) -> Snapshot needs { cn.client.Api } fails { cn.client.Error } {
+    let reply = cn.client.ask(b, cn.client.get(path(b)?).max(4096))?
+    snapshot(reply.json()?)?
+}
+
+pub fn write(b: cn.client.Backend, mode: Mode) -> Snapshot needs { cn.client.Api } fails { WriteIssue } {
+    let sent = try send_mode(b, mode)
+    let .Ok((ok, status, body)) = sent else { fail .Unconfirmed }
+    if ok {
+        let parsed = try snapshot(body)
+        let .Ok(found) = parsed else { fail .Unconfirmed }
+        return found
+    }
+    if status == 409 && cn.client.is_at(body, "code", "PERMISSION_BLOCK_UNVERIFIED") { fail .Unverified }
+    fail .Unconfirmed
+}
+
+fn send_mode(b: cn.client.Backend, mode: Mode) -> (bool, u16, std.json.Value) needs { cn.client.Api } fails { cn.client.Error } {
+    let body = cn.client.value.with(cn.client.value.object(), "mode", cn.client.value.string(mode.wire()))
+    let reply = cn.client.Api.send(b, cn.client.put(path(b)?).json(body.encode()).max(4096))?
+    (reply.is_ok(), reply.status, reply.json()?)
+}

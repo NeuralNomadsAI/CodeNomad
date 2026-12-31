@@ -1,0 +1,99 @@
+/// `/btw` side questions, answered without touching the conversation, and session compaction.
+namespace cn.client.btw
+
+const ANSWER_BYTES: u64 = 2 * 1024 * 1024
+const MAX_PROMPT_BYTES: u64 = 256 * 1024
+const TIMEOUT_MS: u64 = 60000
+
+/// OpenCode's own `/btw` instructions.
+pub const INSTRUCTIONS: str = "The user is asking a quick side question about the conversation so far. Answer directly and concisely in markdown from what you already know. Do not call any tools and do not take any actions."
+
+@derive(Eq, Show)
+pub enum AsideError {
+    ServerMessage(str),
+    HttpStatus(u16),
+    InvalidRequest,
+    UnexpectedResponse,
+    Transport,
+}
+
+pub fn AsideError.text(e: AsideError) -> str {
+    match e {
+        .ServerMessage(message) => message.clone(),
+        .HttpStatus(code) => "HTTP $code",
+        .InvalidRequest => "invalid session generate request",
+        .UnexpectedResponse => "unexpected session generate response",
+        .Transport => "session generate request failed",
+    }
+}
+
+pub fn prompt(question: str) -> str { "$INSTRUCTIONS\n\n${question.trim()}" }
+
+fn first_chars(text: str, max: u64) -> str {
+    let out = ""
+    let n: u64 = 0
+    for c in text.chars() {
+        if n == max { break }
+        out.push_char(c)
+        n += 1
+    }
+    out
+}
+
+/// What a refusal says: a JSON message, else plain text that is neither HTML nor raw JSON.
+pub fn error_message(body: [u8]) -> Option<str> {
+    let parsed = try std.json.Value.parse_bytes(body)
+    if parsed is .Ok(v) {
+        for path in ["error.message", "error", "message", "data.message", "data.error"] {
+            let .Some(found) = cn.client.str_at(v, path) else { continue }
+            let text = found.to_owned().trim().clone()
+            if !text.is_empty() { return .Some(first_chars(text, 512)) }
+            break
+        }
+    }
+    let decoded = try std.text.from_utf8_slice(body)
+    let .Ok(whole) = decoded else { return .None }
+    let plain = whole.trim().clone()
+    if plain.is_empty() || plain.starts_with("<") || plain.starts_with("{") || plain.starts_with("[") { return .None }
+    .Some(first_chars(plain, 512))
+}
+
+/// One generation in the session, which changes neither its history nor its environment.
+pub fn generate(b: cn.client.Backend, text: str) -> str needs { cn.client.Api } fails { AsideError } {
+    let text = text.trim()
+    if !cn.client.history.valid_id(b.workspace) || !cn.client.history.valid_id(b.session) || text.is_empty()
+        || text.len() > MAX_PROMPT_BYTES || text.contains("\0") {
+        fail .InvalidRequest
+    }
+    let body = cn.client.value.with(cn.client.value.object(), "prompt", cn.client.value.string(text))
+    let request = cn.client.post(b.instance("session/${b.session}/generate")).json(body.encode()).timeout(TIMEOUT_MS).max(ANSWER_BYTES)
+    let sent = try cn.client.Api.send(b, request)
+    let reply = match move sent {
+        .Ok(reply) => reply,
+        .Err(e) => if e is .TooLarge { .. } { fail .UnexpectedResponse } else { fail .Transport },
+    }
+    if !reply.is_ok() {
+        if reply.body.len() <= 16 * 1024 && error_message(reply.body[0..reply.body.len()]) is .Some(detail) {
+            fail .ServerMessage(detail.clone())
+        }
+        fail .HttpStatus(reply.status)
+    }
+    let parsed = try reply.json()
+    let .Ok(v) = parsed else { fail .UnexpectedResponse }
+    if cn.client.str_at(v, "text") is .Some(found) { return found.to_owned().trim().clone() }
+    if cn.client.str_at(v, "data.text") is .Some(found) { return found.to_owned().trim().clone() }
+    fail .UnexpectedResponse
+}
+
+/// A `/btw` question, with the instructions in front.
+pub fn ask(b: cn.client.Backend, question: str) -> str needs { cn.client.Api } fails { AsideError } {
+    if question.trim().is_empty() { fail .InvalidRequest }
+    generate(b, prompt(question))?
+}
+
+pub fn compact(b: cn.client.Backend) needs { cn.client.Api } fails { cn.client.Error } {
+    if !cn.client.history.valid_id(b.workspace) || !cn.client.history.valid_id(b.session) {
+        fail cn.client.invalid("invalid session compact request")
+    }
+    let _ = cn.client.ask(b, cn.client.post(b.instance("session/${b.session}/compact")).json("{}").timeout(TIMEOUT_MS))?
+}
