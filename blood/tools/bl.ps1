@@ -14,7 +14,8 @@ $admit = [Threading.Mutex]::new($false, 'Local\cn-blood-admit')
 if (!$env:CN_LANDING) {
     & "$PSScriptRoot\trim.ps1"
     try { [void]$admit.WaitOne() } catch [Threading.AbandonedMutexException] {}
-    while ((Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory / 1MB -lt 17) { Start-Sleep 2 }
+    # Below 8 GB of commit left, Windows starts refusing memory to the user's own programs.
+    while (($os = Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory / 1MB -lt 17 -or $os.FreeVirtualMemory / 1MB -lt 8) { Start-Sleep 2 }
 }
 $info = [Diagnostics.ProcessStartInfo]::new('blood'); $info.UseShellExecute = $false; $info.WorkingDirectory = $root
 $args | ForEach-Object { $info.ArgumentList.Add([string]$_) }
