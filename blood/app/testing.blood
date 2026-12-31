@@ -94,6 +94,7 @@ pub fn at(area: cn.app.Area) -> ui.Id {
         .Chat => body.child("centre").child("chat").child("chat")
         .Composer => body.child("centre").child("prompt").child("composer")
         .Timeline => body.child("rail").child("timeline")
+        .Agent => body.child("centre").child("dock").child("agent")
         .Launcher => body.child("start").child("launcher")
         .Files => body.child("right").child("files")
         .Git => body.child("right").child("git")

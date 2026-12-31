@@ -1,0 +1,198 @@
+/// A reply leaves once, and nothing that was meant for something else grants a permission.
+namespace cn.app.agent.tests
+
+priv const REQUEST: str = r#"{"id":"per_1","sessionID":"ses_a","action":"bash","resources":["ls"],"save":["ls *"]}"#
+
+priv fn permissions(json: str) -> Vec<cn.client.agent_api.Permission> {
+    let list = cn.client.agent_permissions.parse_page("{\"data\":[$json]}", "ses_a") catch { _ => cn.client.agent_permissions.PermissionList {} }
+    let out = list.rows
+    for i in 0..out.len() { out[i].review_v2 = true }
+    out
+}
+
+priv fn questions(json: str) -> Vec<cn.client.agent_api.Form> {
+    let .Ok(value) = try std.json.Value.parse("{\"data\":[$json]}") else { return [] }
+    cn.client.agent_api.forms(value, "ses_a") catch { _ => [] }
+}
+
+priv const QUESTION: str = r#"{"id":"frm_1","sessionID":"ses_a","title":"Pick","metadata":{"kind":"question","tool":{"messageID":"msg_1","id":"call_1"}},"fields":[{"key":"q0","type":"string","options":[{"value":"fast","label":"Fast"},{"value":"safe","label":"Safe"}]}]}"#
+
+priv fn tab(r: cn.app.testing.Rig) -> u64 { r.tab().project.tab }
+
+priv fn tell(mut r: cn.app.testing.Rig, move msg: cn.app.agent.Msg) { r.tell(tab(r), .Agent { msg }) }
+
+/// The answer to the last read.
+priv fn loaded(mut r: cn.app.testing.Rig, permissions_json: str, forms_json: str) {
+    let read = r.tab().agent.read
+    tell(mut r, .Loaded { read, loaded: cn.app.agent.Loaded { permissions: .Some(permissions(permissions_json)), forms: .Some(questions(forms_json)), other_permissions: .Some([]), other_forms: .Some([]) } })
+}
+
+priv fn open(permissions_json: str, forms_json: str) -> cn.app.testing.Rig {
+    let r = cn.app.testing.Rig.new(1200.0, 900.0)
+    r.tell(tab(r), .Sidebar { msg: .Open { id: "ses_a" } })
+    loaded(mut r, permissions_json, forms_json)
+    r.app.work.clear()
+    r
+}
+
+/// The replies, answers and cancellations asked for, as `decision` or `answer`.
+priv fn sent(r: cn.app.testing.Rig) -> Vec<str> {
+    let out: Vec<str> = []
+    for w in r.app.work {
+        if w.job is .Agent { job } {
+            match job {
+                .Reply { reply, .. } => out.push("${reply.decision} ${reply.id} ${reply.session}")
+                .Answer { answer, .. } => out.push("answer ${answer.encode()}")
+                .Cancel { id, .. } => out.push("cancel $id")
+                _ => ()
+            }
+        }
+    }
+    out
+}
+
+priv fn request(r: cn.app.testing.Rig) -> ui.Id { cn.app.testing.at(.Agent).child("req").index(r.tab().agent.serial) }
+
+priv fn decision(r: cn.app.testing.Rig, key: str) -> ui.Id { request(r).child("decisions").child(key) }
+
+test "a reply leaves once: a second click, key or an older frame sends nothing, and a late list does not bring it back" {
+    let r = open(REQUEST, "")
+    let serial = r.tab().agent.serial
+    let once = decision(r, "once")
+    r.click(once)
+    assert sent(r) == ["once per_1 ses_a"]
+    r.click(once)
+    r.click(decision(r, "reject"))
+    tell(mut r, .Decide { serial, decision: .Once })
+    tell(mut r, .Decide { serial: r.tab().agent.serial, decision: .Reject })
+    assert sent(r).len() == 1
+    // A read that started before the answer was confirmed still lists the request.
+    tell(mut r, .Replied { key: "p:per_1", outcome: .Done })
+    assert r.tab().agent.permissions.is_empty()
+}
+
+test "an unconfirmed reply is never sent again by itself; the lane reopens once the queue is read" {
+    let r = open(REQUEST, "")
+    r.click(decision(r, "once"))
+    tell(mut r, .Replied { key: "p:per_1", outcome: .Failed })
+    assert sent(r).len() == 1
+    tell(mut r, .Decide { serial: r.tab().agent.serial, decision: .Once })
+    assert sent(r).len() == 1
+    loaded(mut r, REQUEST, "")
+    assert sent(r).len() == 1
+    r.click(decision(r, "once"))
+    assert sent(r).len() == 2
+}
+
+test "an input drawn before the request changed does nothing" {
+    let changed = [
+        r#"{"id":"per_1","sessionID":"ses_a","action":"bash","resources":["rm -rf /"],"save":["ls *"]}"#
+        r#"{"id":"per_1","sessionID":"ses_a","action":"bash","resources":["ls"],"save":["*"]}"#
+        r#"{"id":"per_1","sessionID":"ses_a","action":"bash","resources":["ls"],"save":["ls *"],"message":"Deploy"}"#
+        r#"{"id":"per_2","sessionID":"ses_a","action":"bash","resources":["ls"],"save":["ls *"]}"#
+    ]
+    for next in changed {
+        let r = open(REQUEST, "")
+        let serial = r.tab().agent.serial
+        let once = decision(r, "once")
+        tell(mut r, .Refresh)
+        loaded(mut r, next, "")
+        r.app.work.clear()
+        r.click(once)
+        tell(mut r, .Decide { serial, decision: .Once })
+        tell(mut r, .Decide { serial, decision: .Always })
+        assert sent(r).is_empty()
+        r.click(decision(r, "once"))
+        assert sent(r).len() == 1
+    }
+}
+
+test "decision keys act only while a control of the dock has the keyboard, and a new request never has it" {
+    let keys: [(u32, ui.Mods, str); 5] = [
+        ('y', ui.Mods {}, "once")
+        ('a', ui.Mods {}, "once")
+        ('a', ui.Mods { shift: true }, "always")
+        ('n', ui.Mods {}, "reject")
+        ('d', ui.Mods {}, "reject")
+    ]
+    for (ch, mods, wanted) in keys {
+        let r = open(REQUEST, "")
+        r.key(.Char { ch }, mods)
+        r.key(.Escape, ui.Mods {})
+        r.key(.Enter, ui.Mods { cmd: true })
+        assert sent(r).is_empty()
+        r.input(.Focus { id: decision(r, "reject") })
+        r.key(.Char { ch }, mods)
+        r.key(.Char { ch }, mods)
+        assert sent(r) == ["$wanted per_1 ses_a"]
+    }
+    let r = open(REQUEST, "")
+    r.input(.Focus { id: decision(r, "once") })
+    tell(mut r, .Refresh)
+    loaded(mut r, r#"{"id":"per_2","sessionID":"ses_a","action":"bash","resources":["rm -rf /"],"save":[]}"#, "")
+    r.app.work.clear()
+    r.key(.Char { ch: 'y' }, ui.Mods {})
+    r.key(.Enter, ui.Mods {})
+    r.key(.Space, ui.Mods {})
+    r.key(.Escape, ui.Mods {})
+    assert sent(r).is_empty()
+}
+
+test "nothing is approved offline, unsaveable, or before the patch was read to its end" {
+    let r = open(REQUEST, "")
+    r.app.tabs[0].agent.online = false
+    tell(mut r, .Decide { serial: r.tab().agent.serial, decision: .Once })
+    tell(mut r, .Decide { serial: r.tab().agent.serial, decision: .Reject })
+    assert sent(r).is_empty()
+
+    let r = open(r#"{"id":"per_1","sessionID":"ses_a","action":"bash","resources":["ls"]}"#, "")
+    tell(mut r, .Decide { serial: r.tab().agent.serial, decision: .Always })
+    assert sent(r).is_empty()
+
+    let long = "x".repeat(15000)
+    let r = open("{\"id\":\"per_1\",\"sessionID\":\"ses_a\",\"action\":\"edit\",\"resources\":[\"a\"],\"metadata\":{\"diff\":\"$long\"}}", "")
+    tell(mut r, .Decide { serial: r.tab().agent.serial, decision: .Once })
+    assert sent(r).is_empty()
+    tell(mut r, .Page { serial: r.tab().agent.serial, page: 1 })
+    r.click(decision(r, "once"))
+    assert sent(r) == ["once per_1 ses_a"]
+}
+
+test "a patch that was only summarised is read, and blocks approval until then but not denial" {
+    let r = cn.app.testing.Rig.new(1200.0, 900.0)
+    r.tell(tab(r), .Sidebar { msg: .Open { id: "ses_a" } })
+    r.app.work.clear()
+    loaded(mut r, r#"{"id":"per_1","sessionID":"ses_a","action":"edit","resources":["a"],"metadata":{"codenomadPatchDeferred":true}}"#, "")
+    assert r.app.work.len() == 1 && r.app.work[0].job is .Agent { job: .Detail { .. } }
+    r.app.work.clear()
+    tell(mut r, .Decide { serial: r.tab().agent.serial, decision: .Once })
+    assert sent(r).is_empty()
+    r.click(decision(r, "reject"))
+    assert sent(r) == ["reject per_1 ses_a"]
+}
+
+test "a Question that just appeared ignores submit keys; a click, or a key later, answers it once" {
+    let r = open("", QUESTION)
+    let submit = request(r).child("answers").child("cancel")
+    r.input(.Focus { id: submit })
+    r.key(.Char { ch: '1' }, ui.Mods {})
+    r.key(.Enter, ui.Mods { cmd: true })
+    assert sent(r).is_empty()
+    // A digit of a single choice sends, so it does not even select yet.
+    tell(mut r, .Armed { serial: r.tab().agent.serial - 1 })
+    r.key(.Char { ch: '1' }, ui.Mods {})
+    assert sent(r).is_empty()
+    tell(mut r, .Armed { serial: r.tab().agent.serial })
+    r.key(.Char { ch: '2' }, ui.Mods {})
+    r.key(.Char { ch: '1' }, ui.Mods {})
+    assert sent(r) == ["answer {\"q0\":\"safe\"}"]
+}
+
+test "a key never sends a Question left blank; the button does" {
+    let r = open("", QUESTION)
+    tell(mut r, .Armed { serial: r.tab().agent.serial })
+    tell(mut r, .Submit { serial: r.tab().agent.serial, key: true })
+    assert sent(r).is_empty()
+    r.click(request(r).child("answers").child("submit"))
+    assert sent(r) == ["answer {}"]
+}

@@ -1,0 +1,289 @@
+/// The fields of a question: what is typed in them, what is wrong with it and what leaves.
+namespace cn.app.agent
+
+const MAX_TEXT_UNITS: u64 = 20_000
+const MAX_ITEMS: u64 = 32
+const MAX_PATTERN_BYTES: u64 = 2048
+
+/// What the user has entered in one field.
+pub struct Draft {
+    /// The field as it was when this was seeded; another definition starts over.
+    priv field: str = ""
+    pub text: str = ""
+    pub choice: Option<str> = .None
+    pub selected: Vec<str> = []
+    /// Typed values beside the options: one for a choice, one per line for a multiple choice.
+    pub custom: str = ""
+    pub dirty: bool = false
+    pub acknowledged: bool = false
+}
+
+@derive(Eq, Show)
+pub enum Problem {
+    Required
+    TooShort { min: u64 }
+    TooLong { max: u64 }
+    Format
+    NotNumber
+    NotInteger
+    BelowMin { min: f64 }
+    AboveMax { max: f64 }
+    NotOffered
+    TooFew { min: u64 }
+    TooMany { max: u64 }
+    /// The server describes a field this application cannot fill in.
+    Unsupported
+}
+
+@derive(Eq, Show)
+pub struct Choice { pub value: str, pub label: str, pub hint: str }
+
+pub fn text_at(field: std.json.Value, key: str) -> str { (cn.client.str_at(field, key) ?? "").to_owned() }
+
+pub fn kind_of(field: std.json.Value) -> str { text_at(field, "type") }
+
+pub fn flag(field: std.json.Value, key: str) -> bool { cn.client.bool_at(field, key) ?? false }
+
+/// The declared options, once each.
+pub fn choices(field: std.json.Value) -> Vec<Choice> {
+    let out: Vec<Choice> = []
+    let .Some(rows) = field.get_view("options") else { return out }
+    for i in 0..rows.len() {
+        let .Some(row) = rows.at_view(i) else { continue }
+        let .Some(value) = cn.client.str_at(row, "value") else { continue }
+        if out.view_of().any({ c => c.value == value }) { continue }
+        let label = cn.client.str_at(row, "label") ?? value
+        out.push(Choice { value: value.to_owned(), label: label.to_owned(), hint: (cn.client.str_at(row, "description") ?? "").to_owned() })
+    }
+    out
+}
+
+pub fn seed(field: std.json.Value) -> Draft {
+    let out = Draft { field: field.encode() }
+    let .Some(default) = field.get_view("default") else { return out }
+    let offered = choices(field)
+    match kind_of(field) {
+        "multiselect" => for i in 0..default.len() {
+            let .Some(item) = default.at_view(i) else { continue }
+            let .Some(value) = item.as_str_view() else { continue }
+            if offered.view_of().any({ c => c.value == value }) {
+                out.selected.push(value.to_owned())
+            } else if flag(field, "custom") {
+                if !out.custom.is_empty() { out.custom.push("\n") }
+                out.custom.push(value)
+            }
+        }
+        "string" => if default.as_str_view() is .Some(value) {
+            if offered.is_empty() {
+                out.text = value.to_owned()
+            } else if offered.view_of().any({ c => c.value == value }) {
+                out.choice = .Some(value.to_owned())
+            } else if flag(field, "custom") {
+                out.custom = value.to_owned()
+            }
+        }
+        "number" | "integer" => if default.as_f64().is_some() { out.text = default.encode() }
+        "boolean" => if default.as_bool() is .Some(value) { out.text = "$value" }
+        _ => ()
+    }
+    out
+}
+
+/// Whether `draft` still belongs to `field`.
+pub fn Draft.fits(d: Draft, field: std.json.Value) -> bool { d.field == field.encode() }
+
+/// Whether the `when` rules hold for what the earlier fields answer.
+pub fn active(field: std.json.Value, answered: std.json.Value) -> bool {
+    let .Some(rules) = field.get_view("when") else { return true }
+    if !rules.is_array() { return true }
+    for i in 0..rules.len() {
+        let .Some(rule) = rules.at_view(i) else { return false }
+        let .Some(key) = cn.client.str_at(rule, "key") else { return false }
+        let .Some(value) = answered.get_view(key) else { return false }
+        let .Some(wanted) = rule.get_view("value") else { return false }
+        let equal = if value.is_array() {
+            let found = false
+            for j in 0..value.len() {
+                if value.at_view(j) is .Some(item) && same(item, wanted) { found = true }
+            }
+            found
+        } else {
+            same(value, wanted)
+        }
+        let holds = match cn.client.str_at(rule, "op") {
+            .Some("eq") => equal
+            .Some("neq") => !equal
+            _ => false
+        }
+        if !holds { return false }
+    }
+    true
+}
+
+priv fn same(a: std.json.Value, b: std.json.Value) -> bool {
+    if a.as_f64() is .Some(x) && b.as_f64() is .Some(y) { return x == y }
+    cn.client.agent_api.same_json(a, b)
+}
+
+fn units(text: str) -> u64 {
+    let n: u64 = 0
+    for c in text.chars() {
+        let code: u32 = c
+        n += if code >= 0x10000 { 2 } else { 1 }
+    }
+    n
+}
+
+fn bound(field: std.json.Value, key: str) -> Option<u64> { cn.client.u64_at(field, key) }
+
+fn number_bound(field: std.json.Value, key: str) -> Option<f64> {
+    let .Some(v) = field.get_view(key) else { return .None }
+    v.as_f64()
+}
+
+/// What a filled field sends, `.None` when it is left out.
+pub fn validate(field: std.json.Value, d: Draft) -> Result<Option<std.json.Value>, Problem> {
+    let required = flag(field, "required")
+    let missing: Result<Option<std.json.Value>, Problem> = if required { .Err(.Required) } else { .Ok(.None) }
+    if units(d.text) > MAX_TEXT_UNITS || units(d.custom) > MAX_TEXT_UNITS { return .Err(.TooLong { max: MAX_TEXT_UNITS }) }
+    match kind_of(field) {
+        "string" => {
+            let offered = choices(field)
+            let value = if offered.is_empty() {
+                // A free text left empty is sent only when it was given that way.
+                if d.text.is_empty() && (required || d.dirty || field.get_view("default").is_none()) { return missing }
+                d.text.clone()
+            } else if flag(field, "custom") && !d.custom.is_empty() {
+                d.custom.clone()
+            } else if d.choice is .Some(c) {
+                if !offered.view_of().any({ o => o.value == c }) { return .Err(.NotOffered) }
+                c.clone()
+            } else {
+                return missing
+            }
+            if required && value.is_empty() { return .Err(.Required) }
+            let length = units(value)
+            if bound(field, "minLength") is .Some(min) && length < min { return .Err(.TooShort { min }) }
+            if bound(field, "maxLength") is .Some(max) && length > max { return .Err(.TooLong { max }) }
+            if !matches_format(field, value) { return .Err(.Format) }
+            .Ok(.Some(.Str(value)))
+        }
+        "number" | "integer" => {
+            let text = d.text.trim()
+            if text.is_empty() { return missing }
+            let parsed = try std.json.Value.parse(text)
+            let .Ok(value) = parsed else { return .Err(.NotNumber) }
+            let .Some(n) = value.as_f64() else { return .Err(.NotNumber) }
+            if !std.f64.is_finite(n) { return .Err(.NotNumber) }
+            if kind_of(field) == "integer" && n != std.f64.trunc(n) { return .Err(.NotInteger) }
+            if number_bound(field, "minimum") is .Some(min) && n < min { return .Err(.BelowMin { min }) }
+            if number_bound(field, "maximum") is .Some(max) && n > max { return .Err(.AboveMax { max }) }
+            .Ok(.Some(value))
+        }
+        "boolean" => match d.text {
+            "true" => .Ok(.Some(.Bool(true)))
+            "false" => .Ok(.Some(.Bool(false)))
+            _ => missing
+        }
+        "multiselect" => {
+            let offered = choices(field)
+            let values: Vec<str> = []
+            for value in d.selected {
+                if !offered.view_of().any({ o => o.value == value }) { return .Err(.NotOffered) }
+                values.push(value.clone())
+            }
+            if flag(field, "custom") {
+                for line in d.custom.split("\n") {
+                    let line = line.trim()
+                    if !line.is_empty() { values.push(line.clone()) }
+                }
+            }
+            let count = values.len()
+            if count == 0 && !d.dirty {
+                return match bound(field, "minItems") {
+                    .Some(min) if min > 0 => .Err(.TooFew { min })
+                    _ => missing
+                }
+            }
+            if count > MAX_ITEMS { return .Err(.TooMany { max: MAX_ITEMS }) }
+            if bound(field, "maxItems") is .Some(max) && count > max { return .Err(.TooMany { max }) }
+            if bound(field, "minItems") is .Some(min) && count < min { return .Err(.TooFew { min }) }
+            if required && count == 0 { return .Err(.Required) }
+            let list: Vec<str> = [std.json.Value.Str(value.clone()).encode() for value in values]
+            let .Ok(sent) = try std.json.Value.parse("[${std.text.join(list, ",")}]") else { return .Err(.Unsupported) }
+            .Ok(.Some(sent))
+        }
+        "external" => {
+            if external_url(field).is_none() { return .Err(.Unsupported) }
+            if d.acknowledged { .Ok(.Some(.Bool(true))) } else { .Err(.Required) }
+        }
+        _ => .Err(.Unsupported)
+    }
+}
+
+/// A link the user may be sent to.
+pub fn external_url(field: std.json.Value) -> Option<str> {
+    let url = text_at(field, "url")
+    if url.starts_with("https://") || url.starts_with("http://") { .Some(url) } else { .None }
+}
+
+/// `format` and `pattern`. A pattern this engine cannot compile is left to the server.
+priv fn matches_format(field: std.json.Value, value: str) -> bool {
+    let fine = match text_at(field, "format") {
+        "email" => {
+            let parts = value.split("@")
+            parts.len() == 2 && !parts[0].is_empty() && !parts[1].is_empty() && !value.contains(" ")
+        }
+        "uri" => (try std.url.parse(value)) is .Ok(_)
+        "date" => is_date(value)
+        "date-time" => value.len() > 19 && value.is_char_boundary(10) && is_date(value[0..10]) && value.byte(10) == 'T'
+        _ => true
+    }
+    if !fine { return false }
+    let pattern = text_at(field, "pattern")
+    if pattern.is_empty() { return true }
+    if pattern.len() > MAX_PATTERN_BYTES { return false }
+    let compiled = try regex.Matcher.compile(pattern, regex.CompileOptions {})
+    if compiled is .Ok(matcher) { matcher.is_match_bytes_at(std.bytes.of_str(value).view_of(), 0) } else { true }
+}
+
+priv fn is_date(text: str) -> bool {
+    if text.len() != 10 || text.byte(4) != '-' || text.byte(7) != '-' { return false }
+    for i in [0u64, 1, 2, 3, 5, 6, 8, 9] { if !std.text.is_ascii_digit(text.byte(i)) { return false } }
+    let year = digit(text, 0) * 1000 + digit(text, 1) * 100 + digit(text, 2) * 10 + digit(text, 3)
+    let month = digit(text, 5) * 10 + digit(text, 6)
+    let day = digit(text, 8) * 10 + digit(text, 9)
+    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)
+    let days: u64 = match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31
+        4 | 6 | 9 | 11 => 30
+        2 => if leap { 29 } else { 28 }
+        _ => 0
+    }
+    day >= 1 && day <= days
+}
+
+priv fn digit(text: str, i: u64) -> u64 { (text.byte(i) - '0').to_u64() }
+
+/// Whether the server's description of the fields is one this application can fill in.
+pub fn supported(f: cn.client.agent_api.Form) -> bool {
+    let keys: Set<str> = Set.new<str>()
+    for field in f.fields {
+        let key = text_at(field, "key")
+        if key.is_empty() || key.len() > 256 || !keys.insert(key) { return false }
+        let kind = kind_of(field)
+        if !(kind == "string" || kind == "number" || kind == "integer" || kind == "boolean" || kind == "multiselect" || kind == "external") { return false }
+    }
+    true
+}
+
+/// A Question takes digit and Enter shortcuts; any other form does not.
+pub fn is_question(f: cn.client.agent_api.Form) -> bool {
+    if !f.is_question() || f.infer_websearch || f.owner is .Global(_) || f.fields.is_empty() { return false }
+    for field in f.fields {
+        let kind = kind_of(field)
+        if text_at(field, "key").is_empty() || !(kind == "string" || kind == "multiselect") { return false }
+        if field.get_view("options").map_or(true, { move o => !o.is_array() }) || flag(field, "hidden") || field.get_view("when").is_some() { return false }
+    }
+    true
+}

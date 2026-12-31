@@ -1,0 +1,326 @@
+/// The dock above the composer: one pending request at a time.
+///
+/// Its shortcuts belong to the dock's own controls: they act only while one of them has the keyboard,
+/// and those controls are new for every `serial`, so a new request never inherits the focus.
+namespace cn.app.agent
+
+const DOCK_H: f32 = 360.0
+
+/// The pages of a patch, `DIFF_PAGE_UNITS` characters each; a request without one has a single page.
+pub fn pages(diff: Option<cn.client.agent_api.PermissionDiff>) -> u64 {
+    let .Some(.Source { text, .. }) = diff else { return 1 }
+    let size = cn.client.agent_api.DIFF_PAGE_UNITS
+    let n = units(text)
+    if n == 0 { 1 } else { (n + size - 1) / size }
+}
+
+fn page_of(text: str, page: u64) -> str {
+    let size = cn.client.agent_api.DIFF_PAGE_UNITS
+    let from = page * size
+    let at: u64 = 0
+    let out = ""
+    for c in text.chars() {
+        let code: u32 = c
+        if at >= from + size { break }
+        if at >= from { out.push_char(c) }
+        at += if code >= 0x10000 { 2 } else { 1 }
+    }
+    out
+}
+
+struct Looks {
+    title: ui.StyleId
+    body: ui.StyleId
+    muted: ui.StyleId
+    code: ui.StyleId
+    error: ui.StyleId
+    button: ui.Style
+    primary: ui.Style
+    option: ui.Style
+    chosen: ui.Style
+    off: ui.Style
+}
+
+priv fn looks(cx: cn.app.Cx, mut v: ui.View<Msg>) -> Looks {
+    let c = cx.theme.c
+    let button = ui.Style { font: cn.theme.font(.Button), color: .Some(c.text_primary), bg: .Some(c.surface_control), hover_bg: .Some(c.surface_interactive_hover), pad: ui.Insets.xy(12.0, 0.0) }
+    let option = ui.Style { font: cn.theme.font(.Label), color: .Some(c.text_primary), bg: .Some(c.surface_field), hover_bg: .Some(c.surface_hover), pad: ui.Insets.xy(8.0, 4.0) }
+    Looks {
+        title: v.style(ui.Style { font: cn.theme.font(.Button), color: .Some(c.text_primary) }),
+        body: v.style(ui.Style { font: cn.theme.font(.Label), color: .Some(c.text_primary) }),
+        muted: v.style(ui.Style { font: cn.theme.font(.Small), color: .Some(c.text_muted) }),
+        code: v.style(ui.Style { font: cn.theme.font(.MonoSmall), color: .Some(c.text_primary), bg: .Some(c.surface_code), pad: ui.Insets.all(8.0) }),
+        error: v.style(ui.Style { font: cn.theme.font(.Small), color: .Some(c.error) }),
+        button,
+        primary: ui.Style { bg: .Some(c.accent), hover_bg: .Some(c.accent_hover), color: .Some(c.text_on_accent), ..button },
+        option,
+        chosen: ui.Style { bg: .Some(c.session_active), ..option },
+        off: ui.Style { color: .Some(c.text_muted), hover_bg: .None, ..button },
+    }
+}
+
+/// A button of the dock; without a message it is shown but takes no input.
+priv fn control(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>, key: str, label: str, st: ui.Style, look: Looks, move msg: Option<Msg>) {
+    let h = ui.Sizing.Fixed { pt: cx.theme.target(cn.theme.CONTROL_H) }
+    match move msg {
+        .Some(m) => {
+            cn.app.press(mut v, key, label, .Hug, h, st, move m)
+            shortcuts(s, mut v)
+        }
+        .None => v.text(key, label, v.style(look.off))
+    }
+}
+
+/// The dock's keys, on the control just declared.
+priv fn shortcuts(s: State, mut v: ui.View<Msg>) {
+    let serial = s.serial
+    let none = ui.Mods {}
+    v.on_key(.Char { ch: '[' }, none, .Step { serial, forward: false })
+    v.on_key(.Char { ch: ']' }, none, .Step { serial, forward: true })
+    v.on_key(.Left, ui.Mods { opt: true }, .Step { serial, forward: false })
+    v.on_key(.Right, ui.Mods { opt: true }, .Step { serial, forward: true })
+    if s.collapsed { return }
+    if s.permission_at().is_some() {
+        v.on_key(.Char { ch: 'y' }, none, .Decide { serial, decision: .Once })
+        v.on_key(.Char { ch: 'a' }, none, .Decide { serial, decision: .Once })
+        v.on_key(.Char { ch: 'a' }, ui.Mods { shift: true }, .Decide { serial, decision: .Always })
+        v.on_key(.Char { ch: 'n' }, none, .Decide { serial, decision: .Reject })
+        v.on_key(.Char { ch: 'd' }, none, .Decide { serial, decision: .Reject })
+        v.on_key(.Escape, none, .Decide { serial, decision: .Reject })
+        v.on_key(.Enter, ui.Mods { cmd: true }, .Decide { serial, decision: .Once })
+        return
+    }
+    v.on_key(.Escape, none, .Cancel { serial })
+    v.on_key(.Enter, ui.Mods { cmd: true }, .Submit { serial, key: true })
+    for n in 1..10 {
+        v.on_key(.Char { ch: '0' + n.to_u32() }, none, .Digit { serial, n: n })
+    }
+}
+
+pub fn popup(_s: State, _cx: cn.app.Cx, _p: cn.app.Project, _name: str, mut _v: ui.View<Msg>) {}
+
+pub fn draw(s: State, cx: cn.app.Cx, _p: cn.app.Project, mut v: ui.View<Msg>) {
+    let keys = s.keys()
+    if keys.is_empty() || s.selected.is_empty() { return }
+    let look = looks(cx, mut v)
+    let c = cx.theme.c
+    let panel = v.style(ui.Style { bg: .Some(c.surface_secondary), pad: ui.Insets.all(8.0) })
+    v.col_at("req", s.serial, ui.Box { gap: 8.0, style: panel }) { mut v =>
+        head(s, cx, look, keys, mut v)
+        if !s.collapsed {
+            v.scroll("body", ui.Box { max_h: DOCK_H }) { mut v =>
+                v.col("content", ui.Box { gap: 8.0 }) { mut v =>
+                    if s.permission_at() is .Some(i) { permission(s, cx, look, s.permissions[i], mut v) }
+                    if s.form_at() is .Some(i) { form(s, cx, look, s.forms[i], mut v) }
+                }
+            }
+            if s.permission_at() is .Some(i) { decisions(s, cx, look, s.permissions[i], mut v) }
+            if s.form_at().is_some() { answers(s, cx, look, mut v) }
+        }
+    }
+}
+
+priv fn head(s: State, cx: cn.app.Cx, look: Looks, keys: Vec<str>, mut v: ui.View<Msg>) {
+    let t: view cn.theme.Theme = cx.theme
+    let at = keys.index_of(s.selected.clone()) ?? 0
+    let serial = s.serial
+    v.row("head", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+        let kind = if s.permission_at().is_some() { "interruption.permission" } else { "interruption.question" }
+        let name = if s.is_external(s.selected) { "${t.tr(kind)} · ${t.tr("interruption.otherConversation")}" } else { t.tr(kind).to_owned() }
+        control(s, cx, mut v, "toggle", name, look.button, look, .Some(.Toggle { serial }))
+        v.spacer("gap", .Fill, .Fixed(1.0))
+        if keys.len() > 1 {
+            control(s, cx, mut v, "prev", t.tr("interruption.previous"), look.button, look, if at > 0 { .Some(.Step { serial, forward: false }) } else { .None })
+            v.text("count", "${at + 1}/${keys.len()}", look.muted)
+            control(s, cx, mut v, "next", t.tr("interruption.next"), look.button, look, if at + 1 < keys.len() { .Some(.Step { serial, forward: true }) } else { .None })
+        }
+    }
+}
+
+priv fn permission(s: State, cx: cn.app.Cx, look: Looks, p: cn.client.agent_api.Permission, mut v: ui.View<Msg>) {
+    let t: view cn.theme.Theme = cx.theme
+    v.text("action", p.action, look.title)
+    if !p.message.is_empty() { v.text("message", p.message, look.body) }
+    for i in 0..p.resources.len() {
+        v.col_at("resource", i, ui.Box {}) { mut v => v.text("text", p.resources[i], look.code) }
+    }
+    if p.can_save {
+        v.text("save", t.tr("permissionApproval.review.saveScope"), look.muted)
+        for i in 0..p.save.len() {
+            v.col_at("saved", i, ui.Box {}) { mut v => v.text("text", p.save[i], look.code) }
+        }
+    }
+    if p.detail is .Some(detail) { review(s, cx, look, detail, mut v) }
+    if !p.supported { v.text("unsupported", t.tr("permissionApproval.review.unavailable"), look.error) }
+    match p.diff {
+        .None => ()
+        .Some(.Source { text, path }) => {
+            let name = if path is .Some(x) { t.fill("toolCall.permission.requestedDiff.withPath", [("path", x.label.clone())]) } else { t.tr("toolCall.permission.requestedDiff.label").to_owned() }
+            v.text("diff-title", name, look.muted)
+            let count = pages(p.diff.clone())
+            v.text("diff", page_of(text, s.page), look.code)
+            if count > 1 {
+                let serial = s.serial
+                v.row("pages", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                    control(s, cx, mut v, "back", t.tr("toolCall.permission.diff.previous"), look.button, look, if s.page > 0 { .Some(.Page { serial, page: s.page - 1 }) } else { .None })
+                    v.text("at", t.fill("toolCall.permission.diff.page", [("page", "${s.page + 1}"), ("total", "$count")]), look.muted)
+                    control(s, cx, mut v, "forward", t.tr("toolCall.permission.diff.next"), look.button, look, if s.page + 1 < count { .Some(.Page { serial, page: s.page + 1 }) } else { .None })
+                }
+                if !s.reviewed { v.text("review-first", t.tr("toolCall.permission.diff.reviewRequired"), look.muted) }
+            }
+        }
+        .Some(.Deferred) => control(s, cx, mut v, "load-diff", t.tr("permissionApproval.review.loadDetails"), look.button, look, .Some(.LoadDetail { serial: s.serial }))
+        .Some(.Unavailable) => v.text("no-diff", t.tr("permissionApproval.review.unavailable"), look.error)
+    }
+}
+
+priv fn labelled(mut v: ui.View<Msg>, look: Looks, key: str, label: str, value: str) {
+    v.col(key, ui.Box { gap: 2.0 }) { mut v =>
+        v.text("label", label, look.muted)
+        v.text("value", value, look.code)
+    }
+}
+
+/// What a scheduled run or a publication would do.
+priv fn review(s: State, cx: cn.app.Cx, look: Looks, detail: cn.client.agent_permissions.PermissionReviewDetail, mut v: ui.View<Msg>) {
+    let t: view cn.theme.Theme = cx.theme
+    match detail {
+        .Automation(a) => {
+            v.text("review-title", t.tr("permissionApproval.review.title"), look.title)
+            v.text("unattended", t.tr("permissionApproval.review.unattended"), look.error)
+            labelled(mut v, look, "name", t.tr("permissionApproval.review.automationName"), a.name)
+            let when = if a.trigger.tz() is .Some(tz) { "${a.trigger.kind()} ${a.trigger.value()} ($tz)" } else { "${a.trigger.kind()} ${a.trigger.value()}" }
+            labelled(mut v, look, "trigger", t.tr("instanceShell.automations.detail.trigger"), when)
+            match a.payload {
+                .Command(command) => labelled(mut v, look, "command", t.tr("instanceShell.automations.detail.action.shell"), command)
+                .Code { code, tools } => {
+                    labelled(mut v, look, "code", t.tr("instanceShell.automations.detail.action.code"), code)
+                    let list = if tools.is_empty() { t.tr("permissionApproval.review.noTools").to_owned() } else { std.text.join(tools.clone(), "\n") }
+                    labelled(mut v, look, "tools", t.tr("permissionApproval.review.tools"), list)
+                }
+            }
+        }
+        .ArtifactPublish(a) => {
+            v.text("review-title", t.tr("permissionApproval.review.title"), look.title)
+            v.text("title", a.title, look.body)
+            labelled(mut v, look, "provider", t.tr("permissionApproval.review.provider"), a.provider)
+            labelled(mut v, look, "destination", t.tr("permissionApproval.review.destination"), a.destination)
+            labelled(mut v, look, "visibility", t.tr("permissionApproval.review.visibility"), t.tr("permissionApproval.review.visibility.${a.visibility.key()}").to_owned())
+        }
+        .Deferred => control(s, cx, mut v, "load-review", t.tr("permissionApproval.review.loadDetails"), look.button, look, .Some(.LoadDetail { serial: s.serial }))
+        .Unavailable => v.text("no-review", t.tr("permissionApproval.review.unavailable"), look.error)
+    }
+}
+
+priv fn decisions(s: State, cx: cn.app.Cx, look: Looks, p: cn.client.agent_api.Permission, mut v: ui.View<Msg>) {
+    let t: view cn.theme.Theme = cx.theme
+    let serial = s.serial
+    let id = p.id.clone()
+    let typed = if s.reasons.get_view(p.id) is .Some(text) { text.to_owned() } else { "" }
+    let hint = t.tr("permissionApproval.rejectReason.placeholder")
+    v.field("reason", hint, typed, ui.FieldSpec {}, { move text => .Reason { id: id.clone(), text: text.clone() } })
+    v.on_key(.Enter, ui.Mods { cmd: true }, .Decide { serial, decision: .Reject })
+    if s.perm_error { v.text("failed", t.tr("rune.control_error"), look.error) }
+    v.row("decisions", ui.Box { gap: 8.0, justify: .End }) { mut v =>
+        let deny = t.tr("permissionApproval.actions.deny")
+        control(s, cx, mut v, "reject", deny, look.button, look, if s.can_decide(.Reject) { .Some(.Decide { serial, decision: .Reject }) } else { .None })
+        if p.can_save {
+            control(s, cx, mut v, "always", t.tr("permissionApproval.actions.alwaysAllow"), look.button, look, if s.can_decide(.Always) { .Some(.Decide { serial, decision: .Always }) } else { .None })
+        }
+        control(s, cx, mut v, "once", t.tr("permissionApproval.actions.allowOnce"), look.primary, look, if s.can_decide(.Once) { .Some(.Decide { serial, decision: .Once }) } else { .None })
+    }
+}
+
+priv fn form(s: State, cx: cn.app.Cx, look: Looks, f: cn.client.agent_api.Form, mut v: ui.View<Msg>) {
+    let t: view cn.theme.Theme = cx.theme
+    if !f.title.is_empty() { v.text("title", f.title, look.title) }
+    let checked = s.check(f)
+    for k in 0..checked.active.len() {
+        let at = checked.active[k]
+        let field: view std.json.Value = f.fields[at]
+        if flag(field, "hidden") { continue }
+        let problem = checked.problems[k].clone()
+        v.col_at("field", at, ui.Box { gap: 4.0 }) { mut v => one(s, cx, look, f, field, problem, mut v) }
+    }
+    if !supported(f) { v.text("unsupported", t.tr("formRequest.errors.validation"), look.error) }
+}
+
+priv fn one(s: State, cx: cn.app.Cx, look: Looks, f: cn.client.agent_api.Form, field: std.json.Value, problem: Option<Problem>, mut v: ui.View<Msg>) {
+    let t: view cn.theme.Theme = cx.theme
+    let serial = s.serial
+    let key = text_at(field, "key")
+    let title = text_at(field, "title")
+    let about = text_at(field, "description")
+    let name = if title.is_empty() { key.clone() } else { title.clone() }
+    let label = if flag(field, "required") { "$name *" } else { name }
+    v.text("label", label, look.body)
+    if !about.is_empty() { v.text("about", about, look.muted) }
+    let .Some(d) = s.drafts.get_view(draft_key(f.id, key)) else { return }
+    let offered = choices(field)
+    match kind_of(field) {
+        "external" => {
+            let url = external_url(field) ?? ""
+            v.text("url", url, look.code)
+            let mark = if d.acknowledged { "☑" } else { "☐" }
+            control(s, cx, mut v, "ack", "$mark ${t.tr("formRequest.openExternal")}", look.option, look, .Some(.Acknowledge { serial, field: key.clone() }))
+        }
+        "boolean" => v.row("answers", ui.Box { gap: 8.0 }) { mut v =>
+            let yes = if d.text == "true" { look.chosen } else { look.option }
+            control(s, cx, mut v, "true", t.tr("rune.yes"), yes, look, .Some(.Text { serial, field: key.clone(), text: "true" }))
+            let no = if d.text == "false" { look.chosen } else { look.option }
+            control(s, cx, mut v, "false", t.tr("rune.no"), no, look, .Some(.Text { serial, field: key.clone(), text: "false" }))
+        }
+        _ => {
+            for n in 0..offered.len() {
+                let value = offered[n].value.clone()
+                let picked = d.selected.contains(value.clone()) || (d.custom.is_empty() && d.choice == .Some(value.clone()))
+                let line = if offered[n].hint.is_empty() { "${n + 1}. ${offered[n].label}" } else { "${n + 1}. ${offered[n].label} — ${offered[n].hint}" }
+                v.col_at("option", n, ui.Box {}) { mut v =>
+                    control(s, cx, mut v, "pick", line, if picked { look.chosen } else { look.option }, look, .Some(.Choose { serial, field: key.clone(), value: value.clone() }))
+                }
+            }
+            let free = offered.is_empty() && kind_of(field) != "multiselect"
+            if free || offered.is_empty() || flag(field, "custom") {
+                let typed = if free { d.text.clone() } else { d.custom.clone() }
+                let hint = if free { text_at(field, "placeholder") } else { t.tr("toolCall.question.custom.placeholder").to_owned() }
+                let target = key.clone()
+                v.field("input", if hint.is_empty() { key.clone() } else { hint }, typed, ui.FieldSpec {}, { move text => .Text { serial, field: target.clone(), text: text.clone() } })
+                v.on_key(.Enter, ui.Mods { cmd: true }, .Submit { serial, key: true })
+            }
+        }
+    }
+    // An untouched field is not wrong yet.
+    if problem is .Some(p) && d.dirty { v.text("problem", explain(cx, p), look.error) }
+}
+
+priv fn explain(cx: cn.app.Cx, p: Problem) -> str {
+    let t: view cn.theme.Theme = cx.theme
+    match p {
+        .Required => t.tr("toolCall.question.status.required").to_owned()
+        .TooShort { min } => "${t.tr("formRequest.errors.validation")} (≥$min)"
+        .TooFew { min } => "${t.tr("formRequest.errors.validation")} (≥$min)"
+        .TooLong { max } => "${t.tr("formRequest.errors.validation")} (≤$max)"
+        .TooMany { max } => "${t.tr("formRequest.errors.validation")} (≤$max)"
+        .BelowMin { min } => "${t.tr("formRequest.errors.validation")} (≥$min)"
+        .AboveMax { max } => "${t.tr("formRequest.errors.validation")} (≤$max)"
+        _ => t.tr("formRequest.errors.validation").to_owned()
+    }
+}
+
+priv fn answers(s: State, cx: cn.app.Cx, look: Looks, mut v: ui.View<Msg>) {
+    let t: view cn.theme.Theme = cx.theme
+    let serial = s.serial
+    if s.form_error is .Some(why) { v.text("failed", if why.is_empty() { t.tr("rune.control_error").to_owned() } else { why.clone() }, look.error) }
+    let open = s.form_sent.is_none() && s.online && s.form_known
+    v.row("answers", ui.Box { gap: 8.0, justify: .End }) { mut v =>
+        control(s, cx, mut v, "cancel", t.tr("formRequest.cancel"), look.button, look, if open { .Some(.Cancel { serial }) } else { .None })
+        let label = if s.form_sent.is_some() { t.tr("formRequest.submitting") } else { t.tr("formRequest.submit") }
+        let can = s.can_submit()
+        control(s, cx, mut v, "submit", label, look.primary, look, if can { .Some(.Submit { serial, key: false }) } else { .None })
+        // Pressing the button with the keyboard is a submit key, unlike a click.
+        if can {
+            v.on_key(.Enter, ui.Mods {}, .Submit { serial, key: true })
+            v.on_key(.Space, ui.Mods {}, .Submit { serial, key: true })
+        }
+    }
+}

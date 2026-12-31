@@ -1,0 +1,52 @@
+/// What a field sends, leaves out or refuses.
+namespace cn.app.agent.tests
+
+priv fn value(json: str) -> std.json.Value { std.json.Value.parse(json) catch { _ => std.json.Value.Null } }
+
+/// What `field` sends once `text` is typed (`custom` for a choice), or the problem.
+priv fn sends(field: str, typed: str) -> str {
+    let field = value(field)
+    let d = cn.app.agent.seed(field)
+    if !typed.is_empty() {
+        if cn.app.agent.choices(field).is_empty() && cn.app.agent.kind_of(field) != "multiselect" { d.text = typed.clone() } else { d.custom = typed.clone() }
+        d.dirty = true
+    }
+    match cn.app.agent.validate(field, d) {
+        .Ok(.Some(sent)) => sent.encode()
+        .Ok(.None) => "left out"
+        .Err(problem) => "$problem"
+    }
+}
+
+test "a field sends its value within its limits" {
+    let cases: [(str, str, str); 16] = [
+        (r#"{"type":"string"}"#, "hi", "\"hi\"")
+        (r#"{"type":"string"}"#, "", "left out")
+        (r#"{"type":"string","required":true}"#, "", "Problem.Required")
+        (r#"{"type":"string","default":""}"#, "", "\"\"")
+        (r#"{"type":"string","maxLength":1}"#, "ab", "Problem.TooLong { max: 1 }")
+        (r#"{"type":"string","pattern":"^[0-9]+$"}"#, "12a", "Problem.Format")
+        (r#"{"type":"string","format":"date"}"#, "2026-02-29", "Problem.Format")
+        (r#"{"type":"integer"}"#, "1.5", "Problem.NotInteger")
+        (r#"{"type":"number","maximum":3}"#, "4", "Problem.AboveMax { max: 3.0 }")
+        (r#"{"type":"number"}"#, "x", "Problem.NotNumber")
+        (r#"{"type":"boolean","default":true}"#, "", "true")
+        (r#"{"type":"string","options":[{"value":"a"}],"default":"a"}"#, "", "\"a\"")
+        (r#"{"type":"string","options":[{"value":"a"}],"custom":true,"default":"a"}"#, "other", "\"other\"")
+        (r#"{"type":"multiselect","options":[{"value":"a"}],"custom":true,"default":["a"]}"#, "b\n c ", "[\"a\",\"b\",\"c\"]")
+        (r#"{"type":"multiselect","options":[{"value":"a"}],"minItems":2,"default":["a"]}"#, "", "Problem.TooFew { min: 2 }")
+        (r#"{"type":"external","url":"https://example.test"}"#, "", "Problem.Required")
+    ]
+    for (field, typed, wanted) in cases {
+        let got = sends(field, typed)
+        assert got == wanted
+    }
+}
+
+test "a field shows only when its rules hold" {
+    let field = value(r#"{"when":[{"key":"k","op":"eq","value":"yes"}]}"#)
+    assert cn.app.agent.active(field, value(r#"{"k":"yes"}"#))
+    assert cn.app.agent.active(field, value(r#"{"k":["no","yes"]}"#))
+    assert !cn.app.agent.active(field, value(r#"{"k":"no"}"#))
+    assert !cn.app.agent.active(field, value("{}"))
+}

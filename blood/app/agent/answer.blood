@@ -1,0 +1,191 @@
+/// Filling in the question on screen and sending the answer.
+namespace cn.app.agent
+
+pub fn draft_key(form: str, field: str) -> str { "$form\n$field" }
+
+/// A draft for every field, keeping what was typed while the field reads the same.
+fn State.seed_drafts(mut s: State) {
+    for f in s.forms {
+        for field in f.fields {
+            let key = draft_key(f.id, text_at(field, "key"))
+            let keep = if s.drafts.get_view(key) is .Some(d) { d.fits(field) } else { false }
+            if !keep { s.drafts.insert(key, seed(field)) }
+        }
+    }
+}
+
+fn State.drop_drafts(mut s: State, form: str) {
+    let old: Vec<str> = []
+    let prefix = "$form\n"
+    for key in s.drafts.keys_view() { if key.starts_with(prefix) { old.push(key.clone()) } }
+    for key in old { s.drafts.remove(key) }
+}
+
+/// The fields that show or count, with what each sends or what is wrong with it.
+pub struct Checked {
+    /// Positions in the form's fields.
+    pub active: Vec<u64> = []
+    pub problems: Vec<Option<Problem>> = []
+    /// `.None` while something is wrong.
+    pub answer: Option<std.json.Value> = .None
+}
+
+pub fn State.check(s: State, f: cn.client.agent_api.Form) -> Checked {
+    let out = Checked {}
+    let answered = std.json.object()
+    let fine = supported(f)
+    let so_far = std.json.object().finish()
+    for i in 0..f.fields.len() {
+        let field: view std.json.Value = f.fields[i]
+        if !active(field, so_far) { continue }
+        let key = text_at(field, "key")
+        // A hidden field sends its default, never something typed.
+        let result: Result<Option<std.json.Value>, Problem> = if flag(field, "hidden") {
+            validate(field, seed(field))
+        } else if s.drafts.get_view(draft_key(f.id, key)) is .Some(d) {
+            validate(field, d)
+        } else {
+            .Err(.Unsupported)
+        }
+        out.active.push(i)
+        match result {
+            .Ok(value) => {
+                out.problems.push(.None)
+                if value is .Some(v) {
+                    answered.push(key, v.clone())
+                    so_far = answered.clone().finish()
+                }
+            }
+            .Err(problem) => {
+                out.problems.push(.Some(problem))
+                fine = false
+            }
+        }
+    }
+    if fine { out.answer = .Some(answered.finish()) }
+    out
+}
+
+fn State.editable(s: State) -> Option<u64> {
+    if s.collapsed || s.form_sent.is_some() { return .None }
+    s.form_at()
+}
+
+fn State.draft_of(mut s: State, form: u64, field: str) -> Option<str> {
+    let key = draft_key(s.forms[form].id, field)
+    if s.drafts.get_view(key).is_some() { .Some(key) } else { .None }
+}
+
+/// Picks an option. A Question of one single choice leaves at once.
+fn State.choose(mut s: State, field: str, value: str, mut fx: cn.app.Fx<Msg, Job>) {
+    let .Some(i) = s.editable() else { return }
+    let .Some(key) = s.draft_of(i, field) else { return }
+    let multiple = s.forms[i].fields.view_of().any({ f => text_at(f, "key") == field && kind_of(f) == "multiselect" })
+    s.armed = true
+    if s.drafts.remove(key) is .Some(d) {
+        d.dirty = true
+        if multiple {
+            if d.selected.contains(value.clone()) { d.selected.retain { v => v != value } } else { d.selected.push(value.clone()) }
+        } else {
+            d.choice = .Some(value.clone())
+            d.custom = ""
+        }
+        s.drafts.insert(key, move d)
+    }
+}
+
+/// `n` from 1: the option of the first field still unanswered.
+fn State.digit(mut s: State, n: u64, mut fx: cn.app.Fx<Msg, Job>) {
+    let .Some(i) = s.editable() else { return }
+    if !is_question(s.forms[i]) { return }
+    let checked = s.check(s.forms[i])
+    let at = s.asking(s.forms[i], checked)
+    let field: view std.json.Value = s.forms[i].fields[at]
+    let offered = choices(field)
+    if n == 0 || n > offered.len() { return }
+    let single = s.forms[i].fields.len() == 1 && kind_of(field) == "string"
+    // Sending with one key is a submit key: it waits like Enter.
+    if single && !s.armed { return }
+    let key = text_at(field, "key")
+    s.choose(key, offered[n - 1].value.clone(), mut fx)
+    if single { s.submit(true, mut fx) }
+}
+
+/// The field a digit answers: the first one still unanswered, else the last.
+pub fn State.asking(s: State, f: cn.client.agent_api.Form, checked: Checked) -> u64 {
+    for k in 0..checked.active.len() {
+        let at = checked.active[k]
+        if checked.problems[k].is_some() || !s.filled(f, at) { return at }
+    }
+    f.fields.len() - 1
+}
+
+/// Whether a choice field of a Question has something in it.
+fn State.filled(s: State, f: cn.client.agent_api.Form, at: u64) -> bool {
+    let key = draft_key(f.id, text_at(f.fields[at], "key"))
+    let .Some(d) = s.drafts.get_view(key) else { return false }
+    d.choice.is_some() || !d.selected.is_empty() || !d.custom.is_empty()
+}
+
+fn State.all_filled(s: State, f: cn.client.agent_api.Form, checked: Checked) -> bool {
+    for at in checked.active { if !s.filled(f, at) { return false } }
+    true
+}
+
+fn State.edit(mut s: State, field: str, text: str) {
+    let .Some(i) = s.editable() else { return }
+    let .Some(key) = s.draft_of(i, field) else { return }
+    let free = s.forms[i].fields.view_of().any({ f => text_at(f, "key") == field && choices(f).is_empty() && kind_of(f) != "multiselect" })
+    s.armed = true
+    if s.drafts.remove(key) is .Some(d) {
+        d.dirty = true
+        if free {
+            d.text = text.clone()
+        } else {
+            if !text.is_empty() { d.choice = .None }
+            d.custom = text.clone()
+        }
+        s.drafts.insert(key, move d)
+    }
+}
+
+fn State.acknowledge(mut s: State, field: str) {
+    let .Some(i) = s.editable() else { return }
+    let .Some(key) = s.draft_of(i, field) else { return }
+    if s.drafts.remove(key) is .Some(d) {
+        d.acknowledged = !d.acknowledged
+        d.dirty = true
+        s.drafts.insert(key, move d)
+    }
+}
+
+pub fn State.can_submit(s: State) -> bool {
+    s.editable() is .Some(i) && s.online && s.form_known && s.check(s.forms[i]).answer.is_some()
+}
+
+fn State.submit(mut s: State, by_key: bool, mut fx: cn.app.Fx<Msg, Job>) {
+    let .Some(i) = s.editable() else { return }
+    if !s.online || !s.form_known { return }
+    let f: view cn.client.agent_api.Form = s.forms[i]
+    // A key pressed as the Question arrives was meant for something else.
+    if by_key && is_question(f) && !s.armed { return }
+    let checked = s.check(f)
+    // Nor does a key send a Question left partly blank; the button does.
+    if by_key && is_question(f) && !s.all_filled(f, checked) { return }
+    let .Some(answer) = checked.answer else { return }
+    let key = s.selected.clone()
+    let job: Job = .Answer { key: key.clone(), session: s.session.clone(), id: f.id.clone(), answer: answer.clone(), fields: f.fields.clone(), owner: f.owner.clone(), kind: f.kind }
+    s.form_sent = .Some(Sent { key })
+    s.form_error = .None
+    fx.run(job)
+}
+
+fn State.cancel(mut s: State, mut fx: cn.app.Fx<Msg, Job>) {
+    let .Some(i) = s.editable() else { return }
+    if !s.online || !s.form_known { return }
+    let f: view cn.client.agent_api.Form = s.forms[i]
+    let job: Job = .Cancel { key: s.selected.clone(), session: s.session.clone(), id: f.id.clone(), owner: f.owner.clone() }
+    s.form_sent = .Some(Sent { key: s.selected.clone() })
+    s.form_error = .None
+    fx.run(job)
+}

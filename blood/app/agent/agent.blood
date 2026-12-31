@@ -1,24 +1,436 @@
-/// Subagents, permissions and questions.
+/// Permissions and questions waiting for an answer.
+///
+/// Two rules hold everything else together. A reply leaves once: its lane stays locked until the
+/// server confirms it or the request has been read again, and it is never replayed. And every input
+/// carries the `serial` of what was on screen: anything drawn before the request changed is dropped.
 namespace cn.app.agent
 
-/// Whether there is anything to show. The frame offers the area once this is true.
-pub const READY: bool = false
+pub const READY: bool = true
 
-pub struct State {}
+/// How long a Question that just appeared ignores submit keys.
+pub const ARRIVAL_MS: i64 = 800
 
-pub enum Msg { Nothing }
-pub enum Job { Nothing }
-
-pub fn update(mut _s: State, _cx: cn.app.Cx, _p: cn.app.Project, move msg: Msg, mut _fx: cn.app.Fx<Msg, Job>) {
-    match msg { .Nothing => () }
+/// A reply in flight, or unconfirmed until a read numbered `failed` or later says where it stands.
+@derive(Eq, Show)
+pub struct Sent {
+    pub key: str
+    pub failed: Option<u64> = .None
 }
 
-pub fn event(mut _s: State, _cx: cn.app.Cx, _p: cn.app.Project, _e: cn.app.Event, mut _fx: cn.app.Fx<Msg, Job>) {}
+@derive(Copy, Eq, Show)
+pub enum Decision { Once, Always, Reject }
 
-pub fn draw(_s: State, _cx: cn.app.Cx, _p: cn.app.Project, mut _v: ui.View<Msg>) {}
+pub fn Decision.wire(d: Decision) -> str {
+    match d { .Once => "once", .Always => "always", .Reject => "reject" }
+}
 
-pub fn popup(_s: State, _cx: cn.app.Cx, _p: cn.app.Project, _name: str, mut _v: ui.View<Msg>) {}
+pub struct State {
+    /// The session's own requests and the other sessions' ones.
+    permissions: Vec<cn.client.agent_api.Permission> = []
+    forms: Vec<cn.client.agent_api.Form> = []
+    /// `p:<id>` or `f:<id>`; empty when nothing is pending.
+    selected: str = ""
+    explicit: bool = false
+    collapsed: bool = false
+    /// The open conversation, empty when none.
+    session: str = ""
+    online: bool = true
+    read: u64 = 0
+    perm_known: bool = false
+    form_known: bool = false
+    perm_sent: Option<Sent> = .None
+    form_sent: Option<Sent> = .None
+    /// Answered requests, by the number of the last read started before the answer was confirmed.
+    settled: Map<str, u64> = Map.new<str, u64>()
+    perm_error: bool = false
+    /// The server's words on a refused answer, or empty.
+    form_error: Option<str> = .None
+    /// Changes with whatever is presented.
+    serial: u64 = 0
+    identity: str = ""
+    /// A Question takes submit keys: it was on screen for `ARRIVAL_MS` or has been used.
+    armed: bool = false
+    /// What is typed to explain a denial, by permission.
+    reasons: Map<str, str> = Map.new<str, str>()
+    /// By `<form>\n<field>`.
+    drafts: Map<str, Draft> = Map.new<str, Draft>()
+    /// The page of the patch on screen, and whether its last page has been shown.
+    page: u64 = 0
+    reviewed: bool = false
+    detail_asked: u64 = 0
+}
 
-pub fn work(move job: Job, _b: cn.client.Backend, _tell: |move Msg| -> ()) needs { cn.client.Api } {
-    match job { .Nothing => () }
+pub enum Msg {
+    Refresh
+    Loaded { read: u64, loaded: Loaded }
+    Replied { key: str, outcome: Outcome }
+    Detail { key: str, permission: Option<cn.client.agent_api.Permission> }
+    Armed { serial: u64 }
+    Toggle { serial: u64 }
+    Step { serial: u64, forward: bool }
+    Decide { serial: u64, decision: Decision }
+    Page { serial: u64, page: u64 }
+    Reason { id: str, text: str }
+    LoadDetail { serial: u64 }
+    Choose { serial: u64, field: str, value: str }
+    /// A digit key: an option of the question being answered.
+    Digit { serial: u64, n: u64 }
+    Text { serial: u64, field: str, text: str }
+    Acknowledge { serial: u64, field: str }
+    Submit { serial: u64, key: bool }
+    Cancel { serial: u64 }
+}
+
+/// What the server lists. A part that could not be read is absent.
+pub struct Loaded {
+    pub permissions: Option<Vec<cn.client.agent_api.Permission>> = .None
+    pub forms: Option<Vec<cn.client.agent_api.Form>> = .None
+    /// Other sessions' requests.
+    pub other_permissions: Option<Vec<cn.client.agent_api.Permission>> = .None
+    pub other_forms: Option<Vec<cn.client.agent_api.Form>> = .None
+}
+
+@derive(Eq, Show)
+pub enum Outcome {
+    Done
+    /// The server read the answer and refused it.
+    Rejected { why: str }
+    /// Nothing says whether it arrived.
+    Failed
+}
+
+pub enum Job {
+    Read { read: u64, session: str, directory: str }
+    Reply { key: str, reply: cn.client.agent_api.Reply }
+    Answer { key: str, session: str, id: str, answer: std.json.Value, fields: Vec<std.json.Value>, owner: cn.client.agent_api.FormOwner, kind: Option<cn.client.agent_api.FormKind> }
+    Cancel { key: str, session: str, id: str, owner: cn.client.agent_api.FormOwner }
+    Detail { key: str, session: str, id: str }
+}
+
+pub fn update(mut s: State, _cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut fx: cn.app.Fx<Msg, Job>) {
+    s.follow(p)
+    match move msg {
+        .Refresh => s.refresh(p, mut fx)
+        .Loaded { read, loaded } => if read == s.read { s.apply(read, move loaded) }
+        .Replied { key, outcome } => s.replied(p, key, move outcome, mut fx)
+        .Detail { key, permission } => s.detailed(key, move permission)
+        .Armed { serial } => if serial == s.serial { s.armed = true }
+        .Toggle { serial } => if serial == s.serial { s.collapsed = !s.collapsed }
+        .Step { serial, forward } => if serial == s.serial { s.step(forward) }
+        .Decide { serial, decision } => if serial == s.serial { s.decide(decision, mut fx) }
+        .Page { serial, page } => if serial == s.serial { s.turn(page) }
+        .Reason { id, text } => s.reasons.insert(id, text)
+        .LoadDetail { serial } => if serial == s.serial { s.load_detail(mut fx) }
+        .Choose { serial, field, value } => if serial == s.serial { s.choose(field, value, mut fx) }
+        .Digit { serial, n } => if serial == s.serial { s.digit(n, mut fx) }
+        .Text { serial, field, text } => if serial == s.serial { s.edit(field, text) }
+        .Acknowledge { serial, field } => if serial == s.serial { s.acknowledge(field) }
+        .Submit { serial, key } => if serial == s.serial { s.submit(key, mut fx) }
+        .Cancel { serial } => if serial == s.serial { s.cancel(mut fx) }
+    }
+    s.present(mut fx)
+}
+
+pub fn event(mut s: State, _cx: cn.app.Cx, p: cn.app.Project, e: cn.app.Event, mut fx: cn.app.Fx<Msg, Job>) {
+    s.follow(p)
+    match e {
+        .Online => {
+            s.online = true
+            s.refresh(p, mut fx)
+        }
+        .Offline => {
+            s.online = false
+            s.perm_known = false
+            s.form_known = false
+        }
+        .Session => s.refresh(p, mut fx)
+        .Server { topic, .. } => if topic.contains("permission") || topic.contains("form") { s.refresh(p, mut fx) }
+        _ => ()
+    }
+    s.present(mut fx)
+}
+
+pub fn permission_key(id: str) -> str { "p:$id" }
+pub fn form_key(id: str) -> str { "f:$id" }
+
+fn State.follow(mut s: State, p: cn.app.Project) {
+    let session: str = if p.session is .Some(open) { open.clone() } else { "" }
+    if session == s.session { return }
+    s.session = session
+    // The other conversation's queues: what was read of this one says nothing about it.
+    s.perm_known = false
+    s.form_known = false
+    s.perm_error = false
+    s.form_error = .None
+    s.explicit = false
+}
+
+fn State.refresh(mut s: State, p: cn.app.Project, mut fx: cn.app.Fx<Msg, Job>) {
+    s.follow(p)
+    s.read += 1
+    // The dock belongs to an open conversation.
+    if s.session.is_empty() {
+        s.permissions.clear()
+        s.forms.clear()
+        return
+    }
+    fx.run(.Read { read: s.read, session: s.session.clone(), directory: p.path.clone() })
+}
+
+pub fn State.is_own_permission(s: State, p: cn.client.agent_api.Permission) -> bool { p.session_id.is_empty() || p.session_id == s.session }
+
+pub fn State.is_own_form(s: State, f: cn.client.agent_api.Form) -> bool { f.owner is .Session }
+
+/// Every pending request, the session's own first.
+pub fn State.keys(s: State) -> Vec<str> {
+    let out: Vec<str> = []
+    for p in s.permissions { if s.is_own_permission(p) { out.push(permission_key(p.id)) } }
+    for f in s.forms { if s.is_own_form(f) { out.push(form_key(f.id)) } }
+    for p in s.permissions { if !s.is_own_permission(p) { out.push(permission_key(p.id)) } }
+    for f in s.forms { if !s.is_own_form(f) { out.push(form_key(f.id)) } }
+    out
+}
+
+pub fn State.permission_at(s: State) -> Option<u64> {
+    for i in 0..s.permissions.len() {
+        if permission_key(s.permissions[i].id) == s.selected { return .Some(i) }
+    }
+    .None
+}
+
+pub fn State.form_at(s: State) -> Option<u64> {
+    for i in 0..s.forms.len() {
+        if form_key(s.forms[i].id) == s.selected { return .Some(i) }
+    }
+    .None
+}
+
+pub fn State.is_external(s: State, key: str) -> bool {
+    for p in s.permissions { if permission_key(p.id) == key { return !s.is_own_permission(p) } }
+    for f in s.forms { if form_key(f.id) == key { return !s.is_own_form(f) } }
+    false
+}
+
+fn State.apply(mut s: State, read: u64, move loaded: Loaded) {
+    let Loaded { permissions, forms, other_permissions, other_forms } = move loaded
+    s.perm_known = permissions.is_some()
+    s.form_known = forms.is_some()
+    if s.perm_known { s.perm_error = s.perm_sent is .Some(q) && q.failed.is_some() }
+
+    let next: Vec<cn.client.agent_api.Permission> = []
+    let own_read = permissions.is_some()
+    let other_read = other_permissions.is_some()
+    let kept = std.mem.take(mut s.permissions)
+    if permissions is .Some(rows) { for row in move rows { s.keep_permission(mut next, read, move row) } }
+    if other_permissions is .Some(rows) { for row in move rows { s.keep_permission(mut next, read, move row) } }
+    for row in move kept {
+        let read_again = if s.is_own_permission(row) { own_read } else { other_read }
+        if !read_again { s.keep_permission(mut next, read, move row) }
+    }
+    s.permissions = next
+
+    let next: Vec<cn.client.agent_api.Form> = []
+    let own_read = forms.is_some()
+    let other_read = other_forms.is_some()
+    let kept = std.mem.take(mut s.forms)
+    if forms is .Some(rows) { for row in move rows { s.keep_form(mut next, read, move row) } }
+    if other_forms is .Some(rows) { for row in move rows { s.keep_form(mut next, read, move row) } }
+    for row in move kept {
+        let read_again = if row.owner is .Session { own_read } else { other_read }
+        if !read_again { s.keep_form(mut next, read, move row) }
+    }
+    s.forms = next
+
+    // Unconfirmed replies: the lane reopens once the queue they were sent to has been read since.
+    if s.perm_known && s.perm_sent is .Some(q) && q.failed is .Some(at) && read >= at { s.perm_sent = .None }
+    if s.form_known && s.form_sent is .Some(q) && q.failed is .Some(at) && read >= at { s.form_sent = .None }
+    s.forget_stale(read)
+    s.seed_drafts()
+}
+
+fn State.keep_permission(s: State, mut out: Vec<cn.client.agent_api.Permission>, read: u64, move row: cn.client.agent_api.Permission) {
+    if s.answered(permission_key(row.id), read) { return }
+    for have in out { if have.id == row.id { return } }
+    out.push(move row)
+}
+
+fn State.keep_form(s: State, mut out: Vec<cn.client.agent_api.Form>, read: u64, move row: cn.client.agent_api.Form) {
+    if s.answered(form_key(row.id), read) { return }
+    for have in out { if have.id == row.id { return } }
+    out.push(move row)
+}
+
+/// Whether this read started before the answer to `key` was confirmed, so may still list it.
+fn State.answered(s: State, key: str, read: u64) -> bool {
+    if s.settled.get_view(key) is .Some(at) { read <= at } else { false }
+}
+
+fn State.forget_stale(mut s: State, read: u64) {
+    let old: Vec<str> = []
+    for (key, at) in s.settled.entries() { if at < read { old.push(key.clone()) } }
+    for key in old { s.settled.remove(key) }
+}
+
+/// Keeps the selection on something pending, preferring the session's own requests.
+fn State.reselect(mut s: State) {
+    let keys = s.keys()
+    if keys.is_empty() {
+        s.selected = ""
+        s.explicit = false
+        s.collapsed = false
+        return
+    }
+    let own_first = !s.is_external(keys[0])
+    if keys.contains(s.selected.clone()) && (s.explicit || !s.is_external(s.selected) || !own_first) { return }
+    s.selected = keys[0].clone()
+    s.explicit = false
+    s.collapsed = !own_first
+}
+
+/// Numbers a new presentation whenever what is on screen changes, however it changed.
+fn State.present(mut s: State, mut fx: cn.app.Fx<Msg, Job>) {
+    s.reselect()
+    let identity = s.describe()
+    if identity == s.identity { return }
+    s.identity = identity
+    s.serial += 1
+    s.armed = false
+    s.page = 0
+    s.reviewed = if s.permission_at() is .Some(i) { pages(s.permissions[i].diff) <= 1 } else { false }
+    if s.selected.is_empty() { return }
+    if s.form_at().is_some() { fx.after(ARRIVAL_MS, .Armed { serial: s.serial }) }
+    if !s.collapsed && s.detail_asked != s.serial { s.load_detail(mut fx) }
+}
+
+/// Everything a reply or an answer is about, as one string.
+fn State.describe(s: State) -> str {
+    let out = "${s.session}\n${s.selected}\n${s.collapsed}\n"
+    if s.permission_at() is .Some(i) {
+        let p: view cn.client.agent_api.Permission = s.permissions[i]
+        let patch = match p.diff {
+            .Some(.Source { .. }) => cn.client.agent_api.diff_fingerprint(p.diff.clone()) catch { _ => "?" }
+            .Some(.Deferred) => "deferred"
+            .Some(.Unavailable) => "unavailable"
+            .None => "none"
+        }
+        out.push("${p.session_id}\n${p.action}\n${p.message}\n${p.supported}\n${p.can_save}\n${p.review_v2}\n$patch\n${p.tool}\n${p.detail}\n")
+        for r in p.resources { out.push("r ${r.len()} $r\n") }
+        for r in p.save { out.push("s ${r.len()} $r\n") }
+    }
+    if s.form_at() is .Some(i) {
+        let f: view cn.client.agent_api.Form = s.forms[i]
+        out.push("${f.owner}\n${f.kind}\n${f.infer_websearch}\n${f.tool}\n${f.title}\n")
+        for field in f.fields { out.push("${field.encode()}\n") }
+    }
+    out
+}
+
+fn State.step(mut s: State, forward: bool) {
+    let keys = s.keys()
+    let at = keys.index_of(s.selected.clone()) ?? 0
+    let next = if forward { if at + 1 < keys.len() { at + 1 } else { at } } else if at > 0 { at - 1 } else { 0 }
+    if next == at { return }
+    s.selected = keys[next].clone()
+    s.explicit = true
+    s.collapsed = s.is_external(s.selected)
+}
+
+/// Whether this decision may leave now, for the permission on screen.
+pub fn State.can_decide(s: State, decision: Decision) -> bool {
+    let .Some(i) = s.permission_at() else { return false }
+    if s.collapsed || !s.online || s.perm_sent.is_some() { return false }
+    if decision == .Reject { return true }
+    let p: view cn.client.agent_api.Permission = s.permissions[i]
+    if !s.perm_known || !p.supported || (decision == .Always && !p.can_save) { return false }
+    if p.detail is .Some(detail) {
+        if detail is .Deferred | .Unavailable { return false }
+    }
+    match p.diff {
+        .None => true
+        .Some(.Source { .. }) => s.reviewed
+        .Some(.Deferred) | .Some(.Unavailable) => false
+    }
+}
+
+fn State.decide(mut s: State, decision: Decision, mut fx: cn.app.Fx<Msg, Job>) {
+    if !s.can_decide(decision) { return }
+    let .Some(i) = s.permission_at() else { return }
+    let p: view cn.client.agent_api.Permission = s.permissions[i]
+    let session = p.target_session(s.session)
+    let reply = cn.client.agent_api.Reply {
+        id: p.id.clone(),
+        decision: decision.wire(),
+        message: if decision == .Reject && s.reasons.get_view(p.id) is .Some(text) { text.to_owned() } else { "" },
+        expected: if decision == .Reject { .None } else { .Some(p.review()) },
+        session,
+    }
+    s.perm_sent = .Some(Sent { key: s.selected.clone() })
+    s.perm_error = false
+    fx.run(.Reply { key: s.selected.clone(), reply: move reply })
+}
+
+fn State.replied(mut s: State, p: cn.app.Project, key: str, move outcome: Outcome, mut fx: cn.app.Fx<Msg, Job>) {
+    let permission = key.starts_with("p:")
+    let sent = if permission { s.perm_sent.clone() } else { s.form_sent.clone() }
+    if !(sent is .Some(q) && q.key == key && q.failed is .None) { return }
+    match move outcome {
+        .Done => {
+            s.settled.insert(key.clone(), s.read)
+            if permission {
+                s.perm_sent = .None
+                s.perm_error = false
+                s.reasons.remove(key[2..key.len()].clone())
+                s.permissions.retain { x => permission_key(x.id) != key }
+            } else {
+                s.form_sent = .None
+                s.form_error = .None
+                s.drop_drafts(key[2..key.len()].clone())
+                s.forms.retain { x => form_key(x.id) != key }
+            }
+        }
+        .Rejected { why } => {
+            s.form_sent = .None
+            s.form_error = .Some(why)
+        }
+        .Failed => {
+            let unconfirmed = Sent { key: key.clone(), failed: .Some(s.read + 1) }
+            if permission {
+                s.perm_sent = .Some(unconfirmed)
+                s.perm_error = true
+            } else {
+                s.form_sent = .Some(unconfirmed)
+                s.form_error = .Some("")
+            }
+        }
+    }
+    s.refresh(p, mut fx)
+}
+
+fn State.turn(mut s: State, page: u64) {
+    let .Some(i) = s.permission_at() else { return }
+    let count = pages(s.permissions[i].diff)
+    if page >= count { return }
+    s.page = page
+    if page + 1 == count { s.reviewed = true }
+}
+
+/// Reads the whole request when the list only summarised it.
+fn State.load_detail(mut s: State, mut fx: cn.app.Fx<Msg, Job>) {
+    let .Some(i) = s.permission_at() else { return }
+    let p: view cn.client.agent_api.Permission = s.permissions[i]
+    let diff = if p.diff is .Some(d) { d is .Deferred } else { false }
+    let detail = if p.detail is .Some(d) { d is .Deferred } else { false }
+    if !diff && !detail { return }
+    s.detail_asked = s.serial
+    fx.run(.Detail { key: s.selected.clone(), session: p.target_session(s.session), id: p.id.clone() })
+}
+
+fn State.detailed(mut s: State, key: str, move permission: Option<cn.client.agent_api.Permission>) {
+    let .Some(full) = permission else { return }
+    for i in 0..s.permissions.len() {
+        if permission_key(s.permissions[i].id) == key {
+            s.permissions[i] = move full
+            return
+        }
+    }
 }
