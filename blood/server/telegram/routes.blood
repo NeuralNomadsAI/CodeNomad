@@ -1,0 +1,69 @@
+/// What Telegram's configuration and bindings need from Telegram.
+namespace cn.server.telegram
+
+const TOPIC_NAME_CHARS: u64 = 128
+
+priv fn topic_name(raw: str) -> Option<str> { cn.server.bridge.label(raw, TOPIC_NAME_CHARS) }
+
+pub layer Telegram.Setup: cn.server.bridge.Setup needs { http.Client, cn.server.bridge.Vault, std.sys.Fs, std.sys.Clock } {
+    fn config(st: std.sync.Mutex<cn.server.bridge.Store>, body: std.json.Value) -> cn.server.bridge.Update
+        fails { cn.server.bridge.ApiError, cn.server.bridge.Refused, cn.server.bridge.StoreError }
+    {
+        let u = cn.server.bridge.common_update(.Telegram, body)?
+        let .Some(raw) = cn.server.bridge.text_field(.Telegram, body, "botToken")? else { return u }
+        let token = cn.server.bridge.check_token(.Telegram, false, raw) catch {
+            cn.server.bridge.BadToken { message } => fail cn.server.bridge.bad(message)
+        }
+        let me = call(token, "getMe", .None, cn.server.bridge.API_TIMEOUT_MS)?
+        let .Some(id) = cn.server.bridge.int_at(me, "id") else {
+            fail cn.server.bridge.transient("Telegram API returned unexpected result shape")
+        }
+        let name = cn.server.bridge.label(cn.server.direct.json_text(me, "username"), cn.server.bridge.MAX_LABEL_CHARS)
+        u.token = .Some(token)
+        u.identity = .Some(cn.server.bridge.Identity {
+            bot_id: "$id", bot_name: name ?? "", bot_user: "", team: "", team_name: "",
+        })
+        u.topics = .Some(cn.server.direct.json_flag(me, "has_topics_enabled"))
+        u
+    }
+
+    fn binding(st: std.sync.Mutex<cn.server.bridge.Store>, thread: cn.server.direct.DirectThread, body: std.json.Value)
+        -> (cn.server.bridge.Binding, Option<u64>)
+        fails { cn.server.bridge.ApiError, cn.server.bridge.Refused, cn.server.bridge.StoreError }
+    {
+        let .Some(chat) = cn.server.bridge.place_field(.Telegram, body, "chatId")? else {
+            fail cn.server.bridge.bad("Invalid Telegram request payload")
+        }
+        let topic = cn.server.bridge.int_field(.Telegram, body, "messageThreadId")?
+        let create = cn.server.bridge.flag_field(.Telegram, body, "createTopic")? ?? false
+        let asked = cn.server.bridge.text_field(.Telegram, body, "topicName")? ?? ""
+        if create && topic is .Some(_) {
+            fail cn.server.bridge.bad("Specify either createTopic or messageThreadId, not both")
+        }
+        if topic is .Some(n) && n <= 0 { fail cn.server.bridge.bad("Telegram messageThreadId must be positive") }
+        let sub = match topic { .Some(n) => "$n", .None => "" }
+        let label = topic_name(asked) ?? ""
+        let expected: Option<u64> = .None
+        if create {
+            let name = topic_name(asked) ?? topic_name(thread.label ?? "") ?? topic_name(thread.title) ?? "CodeNomad"
+            let context = st.with(|mut s| cn.server.bridge.creation(mut s, chat)?)
+            if context.private && !context.topics {
+                let settings = std.json.object()
+                settings.push("has_topics_enabled", .Bool { value: true })
+                settings.push("has_topic_sidebar", .Bool { value: true })
+                let _ = call(context.token, "setMySettings", .Some(settings.finish()), cn.server.bridge.API_TIMEOUT_MS)?
+                st.with(|mut s| cn.server.bridge.mark_topics(mut s, context.epoch, true)?)
+            }
+            let ask = std.json.object()
+            ask.push("chat_id", cn.server.bridge.json_id(chat))
+            ask.push("name", cn.server.direct.js(name))
+            let made = call(context.token, "createForumTopic", .Some(ask.finish()), cn.server.bridge.API_TIMEOUT_MS)?
+            let id = cn.server.bridge.int_at(made, "message_thread_id") ?? 0
+            if id <= 0 { fail cn.server.bridge.transient("Telegram messageThreadId must be positive") }
+            sub = "$id"
+            label = topic_name(cn.server.direct.json_text(made, "name")) ?? name
+            expected = .Some(context.epoch)
+        }
+        (cn.server.bridge.Binding { thread: thread.id.clone(), place: chat, sub, label, at: cn.server.direct.now_ms() }, expected)
+    }
+}

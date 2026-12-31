@@ -27,7 +27,12 @@ pub fn caller_live(st: std.sync.Mutex<Store>, c: cn.server.direct.Caller) -> Opt
 pub struct Button { label: str, data: str }
 
 /// A failed call to a messenger. `message` never holds a token.
-pub struct ApiError { unauthorized: bool, message: str }
+pub struct ApiError {
+    unauthorized: bool,
+    /// Worth trying again: the request itself was not refused.
+    transient: bool,
+    message: str,
+}
 
 pub shareable service Messenger {
     /// Posts to a place and returns the message's id. `reply_to` quotes a message where the

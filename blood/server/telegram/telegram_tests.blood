@@ -1,0 +1,214 @@
+namespace cn.server.telegram
+
+const TOKEN: str = "12345:AAaaBBbbCCccDDddEEee"
+
+priv fn answers(rows: [(str, u64, str)]) needs { http.ClientStubCtrl } {
+    http.ClientStubCtrl.clear_routes()
+    for row in rows {
+        let method = row.0
+        http.ClientStubCtrl.add_route(http.StubRoute.text(if method == "getMe" { .Get } else { .Post },
+            .Exact { path: "/bot$TOKEN/$method" }, row.1.to_u16(), row.2))
+    }
+}
+
+/// The bodies posted to a method, oldest first.
+priv fn posted(method: str) -> Vec<str> needs { http.ClientStubCtrl } {
+    let out: Vec<str> = []
+    for r in http.ClientStubCtrl.requests() {
+        if r.url.ends_with("/$method") {
+            match r.body { .Json { data } => out.push(data.clone()), _ => out.push("") }
+        }
+    }
+    out
+}
+
+priv fn last(method: str) -> str needs { http.ClientStubCtrl } {
+    let all = posted(method)
+    if all.len() == 0 { "" } else { all[all.len() - 1].clone() }
+}
+
+priv fn ask(st: std.sync.Mutex<cn.server.bridge.Store>, d: cn.server.direct.Direct, method: str, path: str, body: str)
+    -> (u16, str)
+    needs { cn.server.bridge.Setup, cn.server.direct.Host, cn.server.bridge.Messenger, cn.server.bridge.Vault,
+        std.sys.Fs, std.sys.Random, std.sys.Stdio, std.sys.Clock }
+{
+    let caller = cn.server.direct.Caller { id: 1 }
+    match cn.server.bridge.handle(st, d, caller, method, path, body) {
+        .Some(reply) => (reply.status, reply.body.clone()),
+        .None => (0, ""),
+    }
+}
+
+priv fn field(json: str, key: str) -> str {
+    let .Some(v) = cn.server.direct.parse_json(json) else { return "" }
+    cn.server.direct.json_text(v, key)
+}
+
+priv fn button_data(body: str) -> str {
+    let parts = body.split("\"callback_data\":\"")
+    if parts.len() < 2 { return "" }
+    let rest = parts[1].split("\"")
+    rest[0].clone()
+}
+
+priv fn message_update(id: u64, chat: u64, from: u64, text: str) -> str {
+    "{\"ok\":true,\"result\":[{\"update_id\":$id,\"message\":{\"message_id\":$id,\"from\":{\"id\":$from,\"is_bot\":false},\"chat\":{\"id\":$chat,\"type\":\"private\"},\"text\":\"$text\"}}]}"
+}
+
+priv fn press_update(id: u64, from: u64, data: str) -> str {
+    "{\"ok\":true,\"result\":[{\"update_id\":$id,\"callback_query\":{\"id\":\"q$id\",\"from\":{\"id\":$from,\"is_bot\":false},\"data\":\"$data\",\"message\":{\"message_id\":100,\"chat\":{\"id\":42,\"type\":\"private\"}}}}]}"
+}
+
+const SENT: str = "{\"ok\":true,\"result\":{\"message_id\":100}}"
+const OK: str = "{\"ok\":true,\"result\":true}"
+const ME: str = "{\"ok\":true,\"result\":{\"id\":12345,\"username\":\"MyBot\",\"has_topics_enabled\":false}}"
+
+test "only commands for this bot pair or steer it" {
+    for row in [("/pair CN-ABCDE-FGHJK", "CNABCDEFGHJK"), ("/start@mybot cn abcde fghjk", "CNABCDEFGHJK"),
+        ("/pair@other CN-ABCDE-FGHJK", ""), ("pair CN-ABCDE-FGHJK", ""), ("/pair", "")]
+    {
+        assert (pairing_command(row.0, "MyBot") ?? "") == row.1
+    }
+    assert command_of("/threads", "MyBot") is .Threads && command_of("/unpair@MYBOT", "MyBot") is .Unpair
+    assert command_of("/unpair@other", "MyBot") is .Unknown && command_of("/nope", "MyBot") is .Unknown
+    assert command_of("/usr/bin is missing", "MyBot") is .Plain && command_of("hello", "MyBot") is .Plain
+}
+
+test "a configured bot pairs a chat, mirrors a question and takes the answer" {
+    provide { std.sys.Host, std.os.Libc } {
+        std.test.with_temp_dir("cn-telegram", |dir| {
+            let log = "$dir/log"
+            provide {
+                cn.server.bridge.Vault.Fake(false), http.Client.Stub(http.ClientStubConfig.empty()),
+                cn.server.direct.Host.Logged(log)
+            } {
+                provide { Telegram.Messages, Telegram.Setup } {
+                    let d = cn.server.direct.Direct.new(dir)
+                    defer cn.server.direct.Direct.close(move d)
+                    let st = std.sync.Mutex.new(cn.server.bridge.open_store(.Telegram, dir))
+                    defer cn.server.bridge.release(move st)
+
+                    answers([("getMe", 200, ME)])
+                    let (status, body) = ask(st, d, "PUT", "config", "{\"botToken\":\"$TOKEN\",\"enabled\":true,\"autoMirrorNewThreads\":true}")
+                    assert status == 200 && body.contains("12345:***") && !body.contains("AAaaBB")
+                    let (_, pairing) = ask(st, d, "POST", "pairing", "")
+                    let code = field(pairing, "code")
+                    assert code.starts_with("CN-")
+
+                    answers([("getUpdates", 200, message_update(7, 42, 9, "/pair@mybot $code")), ("sendMessage", 200, SENT)])
+                    assert poll_once(st, d) is .Again
+                    assert last("sendMessage").contains("bridges.paired")
+
+                    let choices: Vec<cn.server.direct.Choice> = []
+                    choices.push(cn.server.direct.Choice { id: "y", label: "Yes" })
+                    let (thread, question) = cn.server.bridge.agent_says(d, "Ship it?", .Question, choices)?
+                    cn.server.bridge.mirror(st, d, thread, question)
+                    let data = button_data(last("sendMessage"))
+                    assert data.starts_with("c:") && data.len() == 24 && last("sendMessage").contains("Ship it?")
+
+                    // A press by anyone but the pairing user is ignored.
+                    answers([("getUpdates", 200, press_update(8, 8, data)), ("answerCallbackQuery", 200, OK)])
+                    assert poll_once(st, d) is .Again
+                    assert last("getUpdates").contains("\"offset\":8") && posted("answerCallbackQuery").len() == 0
+
+                    answers([("getUpdates", 200, press_update(9, 9, data)), ("answerCallbackQuery", 200, OK),
+                        ("editMessageReplyMarkup", 200, OK)])
+                    assert poll_once(st, d) is .Again
+                    assert last("answerCallbackQuery").contains("bridges.sent")
+                    assert posted("editMessageReplyMarkup").len() == 1
+                    let got = std.text.join(cn.server.bridge.replies(d, thread)?, "\n")
+                    assert got.contains("Yes|tg_choice_") && got.contains("|telegram:42")
+                }
+            }
+        })?
+    }
+}
+
+test "a refused token stops the poll, and no error shows it" {
+    provide { std.sys.Host, std.os.Libc } {
+        std.test.with_temp_dir("cn-telegram", |dir| {
+            let log = "$dir/log"
+            provide {
+                cn.server.bridge.Vault.Fake(false), http.Client.Stub(http.ClientStubConfig.empty()),
+                cn.server.direct.Host.Logged(log)
+            } {
+                provide { Telegram.Messages, Telegram.Setup } {
+                    let d = cn.server.direct.Direct.new(dir)
+                    defer cn.server.direct.Direct.close(move d)
+                    let st = std.sync.Mutex.new(cn.server.bridge.open_store(.Telegram, dir))
+                    defer cn.server.bridge.release(move st)
+                    let configure = "{\"botToken\":\"$TOKEN\",\"enabled\":true}"
+                    let echo = "{\"ok\":false,\"error_code\":400,\"description\":\"bad /bot$TOKEN/getMe\"}"
+
+                    for row in [(400u64, echo.clone(), 400u16), (429u64, "<html>", 502u16), (500u64, "<html>", 502u16), (401u64, "<html>", 400u16)] {
+                        answers([("getMe", row.0, row.1.clone())])
+                        let (status, body) = ask(st, d, "PUT", "config", configure)
+                        assert status == row.2 && !body.contains("AAaaBB")
+                    }
+                    http.ClientStubCtrl.clear_routes()
+                    let (unreachable, body) = ask(st, d, "PUT", "config", configure)
+                    assert unreachable == 502 && body.contains("Telegram API transport error") && !body.contains("AAaaBB")
+                    let (malformed, _) = ask(st, d, "PUT", "config", "{\"botToken\":\"12345:short\"}")
+                    assert malformed == 400
+
+                    answers([("getMe", 200, ME)])
+                    let (status, _) = ask(st, d, "PUT", "config", configure)
+                    assert status == 200
+                    answers([("getUpdates", 500, "<html>")])
+                    assert poll_once(st, d) is .Failed
+                    answers([("getUpdates", 401, "{\"ok\":false,\"error_code\":401,\"description\":\"revoked $TOKEN\"}")])
+                    assert poll_once(st, d) is .Idle
+                    let (_, shown) = ask(st, d, "GET", "status", "")
+                    assert shown.contains("[redacted]") && !shown.contains("AAaaBB") && shown.contains("\"running\":false")
+                }
+            }
+        })?
+    }
+}
+
+test "a binding creates its topic, after turning topics on" {
+    provide { std.sys.Host, std.os.Libc } {
+        std.test.with_temp_dir("cn-telegram", |dir| {
+            let log = "$dir/log"
+            provide {
+                cn.server.bridge.Vault.Fake(false), http.Client.Stub(http.ClientStubConfig.empty()),
+                cn.server.direct.Host.Logged(log)
+            } {
+                provide { Telegram.Messages, Telegram.Setup } {
+                    let d = cn.server.direct.Direct.new(dir)
+                    defer cn.server.direct.Direct.close(move d)
+                    let st = std.sync.Mutex.new(cn.server.bridge.open_store(.Telegram, dir))
+                    defer cn.server.bridge.release(move st)
+                    answers([("getMe", 200, ME)])
+                    let _ = ask(st, d, "PUT", "config", "{\"botToken\":\"$TOKEN\",\"enabled\":true}")
+                    st.with(|mut s| cn.server.bridge.paired(mut s, "42", "42")?)
+                    let (thread, _) = cn.server.bridge.agent_says(d, "Hello", .Info, Vec.new())?
+
+                    answers([("setMySettings", 200, OK), ("sendMessage", 200, SENT),
+                        ("createForumTopic", 200, "{\"ok\":true,\"result\":{\"message_thread_id\":5,\"name\":\"Build\"}}")])
+                    for row in [("bindings/bad", "{\"chatId\":42}", 400u16), ("bindings/dth_none", "{\"chatId\":42}", 404u16),
+                        ("bindings/$thread", "{}", 400), ("bindings/$thread", "{\"chatId\":0}", 400),
+                        ("bindings/$thread", "{\"chatId\":42,\"createTopic\":true,\"messageThreadId\":3}", 400),
+                        ("bindings/$thread", "{\"chatId\":43}", 400)]
+                    {
+                        let (status, _) = ask(st, d, "PUT", row.0, row.1)
+                        assert status == row.2
+                    }
+                    assert posted("createForumTopic").len() == 0
+                    let (status, body) = ask(st, d, "PUT", "bindings/$thread", "{\"chatId\":42,\"createTopic\":true}")
+                    assert status == 200 && body.contains("\"messageThreadId\":5") && body.contains("Build")
+                    assert posted("setMySettings").len() == 1 && last("createForumTopic").contains("\"name\":\"Build\"")
+
+                    let (tested, result) = ask(st, d, "POST", "test", "{\"threadId\":\"$thread\"}")
+                    assert tested == 200 && result.contains("\"messageThreadId\":5") && result.contains("\"messageId\":100")
+                    let (unbound, _) = ask(st, d, "DELETE", "bindings/$thread", "")
+                    let (unpaired, _) = ask(st, d, "DELETE", "chats/42", "")
+                    let (gone, _) = ask(st, d, "DELETE", "config", "")
+                    assert unbound == 200 && unpaired == 200 && gone == 204
+                    let (unknown, _) = ask(st, d, "GET", "channels", "")
+                    assert unknown == 0
+                }
+            }
+        })?
+    }
+}

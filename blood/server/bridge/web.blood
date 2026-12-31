@@ -1,0 +1,80 @@
+/// HTTPS to a messenger, bounded in time and size. The client follows no redirect, and an error
+/// never holds the URL, which may hold the token.
+namespace cn.server.bridge
+
+pub const API_TIMEOUT_MS: u64 = 15000
+const MAX_API_BYTES: u64 = 1048576
+
+pub struct Answered { status: u16, body: Option<std.json.Value> }
+
+pub fn unauthorized(message: str) -> ApiError { ApiError { unauthorized: true, transient: false, message: message.clone() } }
+pub fn rejected(message: str) -> ApiError { ApiError { unauthorized: false, transient: false, message: message.clone() } }
+pub fn transient(message: str) -> ApiError { ApiError { unauthorized: false, transient: true, message: message.clone() } }
+
+pub fn exchange(title: str, move request: http.ClientRequest, wait_ms: u64) -> Answered
+    needs { http.Client }
+    fails { ApiError }
+{
+    let timed = request
+        .with_timeout(http.ClientTimeout { connect_ms: 10000, headers_ms: wait_ms, total_ms: wait_ms, idle_ms: wait_ms })
+        .with_max_response_bytes(MAX_API_BYTES)
+    try {
+        let got = http.Client.execute(timed)?
+        let body: Option<std.json.Value> = match move (try std.json.Value.parse_bytes(got.bytes())) {
+            .Ok(v) => .Some(v),
+            .Err(_) => .None,
+        }
+        Answered { status: got.status, body }
+    } catch {
+        http.ClientError.Request { kind, .. } => fail transient(match kind {
+            http.RequestError.Timeout { .. } => "$title API request timed out",
+            http.RequestError.Connect { .. } | http.RequestError.Dns { .. } | http.RequestError.Tls { .. } =>
+                "Could not connect to $title API",
+            _ => "$title API transport error",
+        }),
+        http.ClientError.Response { kind, .. } => fail transient(match kind {
+            http.ResponseError.BodyTooLarge { .. } => "$title API response exceeded size limit",
+            _ => "$title API transport error",
+        }),
+    }
+}
+
+/// A messenger's error text with every secret removed, on one line, at most 200 characters.
+pub fn redact(title: str, text: str, secrets: Vec<str>) -> str {
+    let out = text.clone()
+    for secret in secrets {
+        if secret.len() > 0 { out = out.replace(secret, "[redacted]") }
+    }
+    let kept = std.bytes.Bytes.new()
+    for c in out.chars() {
+        let u: u32 = c
+        if u >= 0x20 && (u < 0x7F || u > 0x9F) { kept.push_scalar(c) }
+    }
+    let clean = cn.server.direct.take_chars(kept.into_str_lossy(), 200)
+    if clean == "" { "$title API request failed" } else { clean }
+}
+
+pub fn int_at(v: std.json.Value, key: str) -> Option<i64> {
+    if v.get_view(key) is .Some(x) { x.as_i64() } else { .None }
+}
+
+/// An id the messenger writes as a number, from its text.
+pub fn json_id(id: str) -> std.json.Value { std.json.Value.from_i64(std.num.parse_i64(id) ?? 0) }
+
+/// Waits up to `ms`, less when the configuration leaves `epoch`. False when the server stops.
+pub fn wait_change(st: std.sync.Mutex<Store>, epoch: u64, ms: u64, stopping: std.sync.WaitFlag) -> bool {
+    let left = ms
+    while left > 0 {
+        if st.with(|mut s| s.epoch) != epoch { return true }
+        let slice = if left < 1000 { left } else { 1000 }
+        if stopping.wait_cancel(.Some(slice * 1000000)) { return false }
+        left -= slice
+    }
+    true
+}
+
+/// Seconds between reconnections, after `failures` in a row.
+pub fn backoff_ms(failures: u64) -> u64 {
+    let steps: [u64; 5] = [1000, 2000, 5000, 15000, 30000]
+    steps[if failures < 4 { failures } else { 4 }]
+}

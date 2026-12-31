@@ -1,0 +1,264 @@
+/// The bridges' HTTP routes, below `/api/<name>/`. The server's adapter authenticates the caller,
+/// checks the body's content type and answers `Cache-Control: no-store`.
+namespace cn.server.bridge
+
+const MAX_BODY_BYTES: u64 = 16384
+
+pub struct Reply { status: u16, body: str }
+
+pub struct Refused { reply: Reply }
+
+/// What differs from one messenger to the next.
+pub service Setup {
+    /// Checks a configuration with the messenger and returns what to store.
+    fn config(st: std.sync.Mutex<Store>, body: std.json.Value) -> Update fails { ApiError, Refused, StoreError }
+    /// Reads a binding request and, where it asks, creates the topic or thread. The number is the
+    /// configuration it was created under.
+    fn binding(st: std.sync.Mutex<Store>, thread: cn.server.direct.DirectThread, body: std.json.Value)
+        -> (Binding, Option<u64>)
+        fails { ApiError, Refused, StoreError }
+}
+
+pub fn refused(status: u16, message: str) -> Reply {
+    let o = std.json.object()
+    o.push("error", cn.server.direct.js(message))
+    Reply { status, body: o.finish().encode() }
+}
+
+pub fn bad(message: str) -> Refused { Refused { reply: refused(400, message) } }
+
+priv fn payload_error(kind: Kind) -> Refused {
+    let title = keys(kind).title
+    bad("Invalid $title request payload")
+}
+
+/// An optional string member; null counts as absent.
+pub fn text_field(kind: Kind, body: std.json.Value, key: str) -> Option<str> fails { Refused } {
+    let .Some(member) = body.get_view(key) else { return .None }
+    if member.is_null() { return .None }
+    let .Some(value) = member.as_str() else { fail payload_error(kind) }
+    .Some(value)
+}
+
+pub fn flag_field(kind: Kind, body: std.json.Value, key: str) -> Option<bool> fails { Refused } {
+    let .Some(member) = body.get_view(key) else { return .None }
+    if member.is_null() { return .None }
+    let .Some(value) = member.as_bool() else { fail payload_error(kind) }
+    .Some(value)
+}
+
+pub fn int_field(kind: Kind, body: std.json.Value, key: str) -> Option<i64> fails { Refused } {
+    let .Some(member) = body.get_view(key) else { return .None }
+    if member.is_null() { return .None }
+    let .Some(value) = member.as_i64() else { fail payload_error(kind) }
+    .Some(value)
+}
+
+/// Whether `raw` can be a chat (Telegram), a direct-message channel (Slack) or a channel
+/// (Discord).
+pub fn checked_place(kind: Kind, raw: str) -> str fails { Refused } {
+    let t = raw.trim()
+    match kind {
+        Kind.Telegram => {
+            let id = std.num.parse_i64(t) catch { _ => fail bad("Invalid Telegram chatId") }
+            if id == 0 { fail bad("Telegram chatId must be non-zero") }
+        }
+        Kind.Discord => if !snowflake(t) { fail bad("Discord channelId must be a valid numeric snowflake") },
+        Kind.Slack => if !slack_id(t, "D") { fail bad("Slack channelId must be a valid DM channel ID (D...)") },
+    }
+    t
+}
+
+/// A Discord id: a positive 64-bit number.
+pub fn snowflake(t: str) -> bool {
+    if t.len() == 0 || t.len() > 22 || !digits(std.bytes.of_str(t)) { return false }
+    try { std.num.parse_u64(t)? > 0 } catch { _ => false }
+}
+
+/// A Slack id: upper case and digits, starting with one of `first`.
+pub fn slack_id(t: str, first: str) -> bool {
+    if t.len() < 4 || t.len() > 32 { return false }
+    let b = std.bytes.of_str(t)
+    let starts = false
+    for c in std.bytes.of_str(first) {
+        if c == b[0] { starts = true }
+    }
+    for c in b {
+        if !std.text.is_ascii_digit(c) && !(c >= 'A' && c <= 'Z') { return false }
+    }
+    starts
+}
+
+/// The place under `key`: a number for Telegram, a string for the others.
+pub fn place_field(kind: Kind, body: std.json.Value, key: str) -> Option<str> fails { Refused } {
+    let raw: Option<str> = if kind == Kind.Telegram {
+        match int_field(kind, body, key)? { .Some(n) => .Some("$n"), .None => .None }
+    } else {
+        text_field(kind, body, key)?
+    }
+    let .Some(value) = raw else { return .None }
+    .Some(checked_place(kind, value)?)
+}
+
+/// The settings every bridge reads. An explicit null clears the default place.
+pub fn common_update(kind: Kind, body: std.json.Value) -> Update fails { Refused } {
+    let u = no_change()
+    u.enabled = flag_field(kind, body, "enabled")?
+    u.auto_mirror = flag_field(kind, body, "autoMirrorNewThreads")?
+    let key = keys(kind).default_place
+    if body.get_view(key) is .Some(member) {
+        u.default_place = if member.is_null() { .Some("") } else { place_field(kind, body, key)? }
+    }
+    u
+}
+
+priv fn read_body(kind: Kind, body: str) -> std.json.Value fails { Refused } {
+    let title = keys(kind).title
+    if body.len() > MAX_BODY_BYTES { fail Refused { reply: refused(413, "Request body is too large") } }
+    let value = std.json.Value.parse(body) catch { _ => fail bad("JSON request body is required") }
+    if !value.is_object() { fail bad("Invalid $title request payload") }
+    value
+}
+
+priv fn status_reply(st: std.sync.Mutex<Store>, status: std.json.Value, now: u64) -> Reply
+    needs { cn.server.direct.Host, Vault, std.sys.Fs }
+{
+    publish(st, now)
+    Reply { status: 200, body: status.encode() }
+}
+
+priv fn done(st: std.sync.Mutex<Store>, now: u64) -> Reply needs { cn.server.direct.Host, Vault, std.sys.Fs } {
+    publish(st, now)
+    Reply { status: 204, body: "" }
+}
+
+priv fn still_live(caller: cn.server.direct.Caller) needs { cn.server.direct.Host } fails { Refused } {
+    if !cn.server.direct.Host.caller_live(caller) { fail Refused { reply: refused(401, "Unauthorized") } }
+}
+
+priv fn known_thread(d: cn.server.direct.Direct, id: str) -> cn.server.direct.DirectThread
+    needs { std.sys.Fs, std.sys.Stdio }
+    fails { Refused }
+{
+    if !cn.server.direct.valid_thread_id(id) { fail bad("Invalid direct thread ID") }
+    let .Some(thread) = thread_of(d, id) else { fail Refused { reply: refused(404, "Direct thread not found") } }
+    thread
+}
+
+priv fn test_message(st: std.sync.Mutex<Store>, d: cn.server.direct.Direct, caller: cn.server.direct.Caller, raw: str)
+    -> Reply
+    needs { cn.server.direct.Host, Messenger, Vault, std.sys.Fs, std.sys.Stdio }
+    fails { ApiError, Refused, StoreError }
+{
+    let kind = kind_of(st)
+    let k = st.with(|mut s| keys(s.kind))
+    let body = if raw == "" { std.json.object().finish() } else { read_body(kind, raw)? }
+    let thread = text_field(kind, body, "threadId")? ?? ""
+    if thread != "" && !cn.server.direct.valid_thread_id(thread) { fail bad("Invalid direct thread ID") }
+    let place = place_field(kind, body, k.place)? ?? ""
+    let target = st.with(|mut s| test_target(mut s, thread, place)?)
+    let name = match thread_of(d, thread) {
+        .Some(t) => t.label ?? t.title.trim(),
+        .None => "",
+    }
+    let service = k.title
+    let text = if name == "" {
+        cn.server.direct.catalogue("bridges.test", [("service", service)])
+    } else {
+        cn.server.direct.catalogue("bridges.testThread", [("service", service), ("name", name)])
+    }
+    let sent = Messenger.post(target.token, target.place, target.sub, "", text, Vec.new())?
+    still_live(caller)?
+    let o = std.json.object()
+    o.push("ok", .Bool { value: true })
+    if kind == Kind.Telegram {
+        o.push("chatId", json_id(target.place))
+        o.push("messageThreadId", if target.sub == "" { std.json.Value.Null } else { json_id(target.sub) })
+        o.push("messageId", json_id(sent))
+    } else {
+        o.push("channelId", cn.server.direct.js(target.place))
+        if kind == Kind.Slack {
+            o.push("threadTs", if target.sub == "" { std.json.Value.Null } else { cn.server.direct.js(target.sub) })
+        }
+        o.push(if kind == Kind.Slack { "messageTs" } else { "messageId" }, cn.server.direct.js(sent))
+    }
+    Reply { status: 200, body: o.finish().encode() }
+}
+
+priv fn serve(st: std.sync.Mutex<Store>, d: cn.server.direct.Direct, caller: cn.server.direct.Caller, method: str,
+    path: str, body: str) -> Option<Reply>
+    needs { Setup, cn.server.direct.Host, Messenger, Vault, std.sys.Fs, std.sys.Random, std.sys.Stdio, std.sys.Clock }
+    fails { ApiError, Refused, StoreError }
+{
+    let kind = kind_of(st)
+    let now = cn.server.direct.now_ms()
+    let parts = path.split("/")
+    let head = if parts.len() > 0 { parts[0].clone() } else { "" }
+    let id = if parts.len() == 2 { parts[1].clone() } else { "" }
+    let places = if kind == Kind.Telegram { "chats" } else { "channels" }
+    let route = if parts.len() == 1 { "$method $head" } else if id != "" { "$method $head/*" } else { "" }
+    if route == "GET status" {
+        let shown = st.with(|mut s| status(mut s, now)?)
+        return .Some(Reply { status: 200, body: shown.encode() })
+    }
+    if route == "PUT config" {
+        let update_to = Setup.config(st, read_body(kind, body)?)?
+        still_live(caller)?
+        let shown = st.with(|mut s| update(mut s, update_to, now)?)
+        return .Some(status_reply(st, shown, now))
+    }
+    if route == "DELETE config" {
+        st.with(|mut s| delete_config(mut s)?)
+        return .Some(done(st, now))
+    }
+    if route == "POST pairing" {
+        let (code, expires) = st.with(|mut s| issue_code(mut s, now)?)
+        let shown = st.with(|mut s| status(mut s, now)?)
+        publish(st, now)
+        let o = std.json.object()
+        o.push("code", cn.server.direct.js(code))
+        o.push("expiresAt", std.json.Value.from_u64(expires))
+        o.push("status", shown)
+        return .Some(Reply { status: 200, body: o.finish().encode() })
+    }
+    if route == "DELETE pairing" {
+        st.with(|mut s| cancel_pairing(mut s)?)
+        return .Some(done(st, now))
+    }
+    if route == "DELETE $places/*" {
+        let place = checked_place(kind, id)?
+        let shown = st.with(|mut s| unpair(mut s, place, now)?)
+        return .Some(status_reply(st, shown, now))
+    }
+    if route == "PUT bindings/*" {
+        let thread = known_thread(d, id)?
+        let (binding, expected) = Setup.binding(st, thread, read_body(kind, body)?)?
+        still_live(caller)?
+        let shown = st.with(|mut s| bind(mut s, binding, expected, now)?)
+        return .Some(status_reply(st, shown, now))
+    }
+    if route == "DELETE bindings/*" {
+        if !cn.server.direct.valid_thread_id(id) { fail bad("Invalid direct thread ID") }
+        let shown = st.with(|mut s| unbind(mut s, id, now)?)
+        return .Some(status_reply(st, shown, now))
+    }
+    if route == "POST test" { return .Some(test_message(st, d, caller, body)?) }
+    .None
+}
+
+/// Answers a request for `path` below `/api/<name>/`, or `.None` when the bridge has no such route.
+pub fn handle(st: std.sync.Mutex<Store>, d: cn.server.direct.Direct, caller: cn.server.direct.Caller, method: str,
+    path: str, body: str) -> Option<Reply>
+    needs { Setup, cn.server.direct.Host, Messenger, Vault, std.sys.Fs, std.sys.Random, std.sys.Stdio, std.sys.Clock }
+{
+    try {
+        serve(st, d, caller, method, path, body)?
+    } catch {
+        StoreError.Invalid { message } => .Some(refused(400, message)),
+        StoreError.NotFound { message } => .Some(refused(404, message)),
+        StoreError.Secret { message } => .Some(refused(503, message)),
+        StoreError.Io { .. } => .Some(refused(503, public_message(kind_of(st), .Io { message: "" }))),
+        ApiError { transient, message, .. } => .Some(refused(if transient { 502 } else { 400 }, message)),
+        Refused { reply } => .Some(Reply { status: reply.status, body: reply.body.clone() }),
+    }
+}

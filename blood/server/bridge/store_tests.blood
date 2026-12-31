@@ -1,7 +1,7 @@
 namespace cn.server.bridge
 
 /// A credential store that reverses the token, or refuses everything.
-layer Vault.Fake(broken: bool): Vault {
+pub layer Vault.Fake(broken: bool): Vault {
     fn protects() -> bool { true }
 
     fn seal(scope: Scope, plaintext: str) -> Sealed fails { VaultError } {
@@ -49,7 +49,7 @@ priv fn who(kind: Kind, place: str, by: str) -> Paired {
     Paired { place: place.clone(), by: by.clone(), at: 5, info }
 }
 
-priv fn setup(kind: Kind) -> Update {
+pub fn setup(kind: Kind) -> Update {
     let u = no_change()
     u.token = .Some(token_of(kind))
     if kind == Kind.Slack { u.app = .Some(SLAPP) }
@@ -59,7 +59,7 @@ priv fn setup(kind: Kind) -> Update {
 }
 
 /// Pairs `place` by `by` through a freshly issued code.
-priv fn paired(mut s: Store, place: str, by: str)
+pub fn paired(mut s: Store, place: str, by: str)
     needs { Vault, std.sys.Fs, std.sys.Random }
     fails { StoreError }
 {

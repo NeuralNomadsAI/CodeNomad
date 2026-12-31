@@ -1,16 +1,16 @@
 namespace cn.server.bridge
 
-priv fn logged(path: str) -> str needs { std.sys.Fs } {
+pub fn logged(path: str) -> str needs { std.sys.Fs } {
     try { std.sys.Fs.read_text(path)? } catch { _ => "" }
 }
 
-priv fn note(path: str, line: str) needs { std.sys.Fs } {
+pub fn note(path: str, line: str) needs { std.sys.Fs } {
     let old = logged(path)
     let flat = line.replace("\n", "\\n")
     try { std.sys.Fs.write(path, std.bytes.of_str("$old$flat\n"))? } catch { _ => {} }
 }
 
-priv fn count(path: str, what: str) -> u64 needs { std.sys.Fs } {
+pub fn count(path: str, what: str) -> u64 needs { std.sys.Fs } {
     let n: u64 = 0
     for line in logged(path).lines() {
         if line.contains(what) { n += 1 }
@@ -39,12 +39,12 @@ layer Messenger.Logged(log: str): Messenger needs { std.sys.Fs } {
     }
 }
 
-priv fn served(status: u64, body: str) -> Option<cn.server.direct.Answer> {
+pub fn served(status: u64, body: str) -> Option<cn.server.direct.Answer> {
     .Some(cn.server.direct.Answer { status, body: body.clone() })
 }
 
 /// A server around `direct` whose OpenCode refuses any prompt saying "lost".
-layer cn.server.direct.Host.Logged(log: str): cn.server.direct.Host needs { std.sys.Fs } {
+pub layer cn.server.direct.Host.Logged(log: str): cn.server.direct.Host needs { std.sys.Fs } {
     fn emit(event: str) { note(log, "event $event") }
     fn caller_live(caller: cn.server.direct.Caller) -> bool { true }
     fn endpoint() -> Option<u64> { .Some(1) }
@@ -86,7 +86,7 @@ layer cn.server.direct.Host.Logged(log: str): cn.server.direct.Host needs { std.
     fn queue_follow_ups() -> bool { false }
 }
 
-priv fn agent_says(d: cn.server.direct.Direct, text: str, kind: cn.server.direct.MessageKind,
+pub fn agent_says(d: cn.server.direct.Direct, text: str, kind: cn.server.direct.MessageKind,
     choices: Vec<cn.server.direct.Choice>) -> (str, str)
     needs { std.sys.Fs, std.sys.Stdio, std.sys.Random }
     fails { cn.server.direct.Failure }
@@ -115,7 +115,7 @@ priv fn human(d: cn.server.direct.Direct, thread: str, text: str, device: str, d
 }
 
 /// The replies a messenger wrote: `text|client id|device`.
-priv fn replies(d: cn.server.direct.Direct, thread: str) -> Vec<str>
+pub fn replies(d: cn.server.direct.Direct, thread: str) -> Vec<str>
     needs { std.sys.Fs, std.sys.Stdio }
     fails { cn.server.direct.Failure }
 {
@@ -138,7 +138,7 @@ priv fn incoming(kind: Kind, place: str, sender: str, id: str, text: str, reply_
     }
 }
 
-priv fn release(move st: std.sync.Mutex<Store>) { let _ = std.sync.Mutex.into_inner(move st) }
+pub fn release(move st: std.sync.Mutex<Store>) { let _ = std.sync.Mutex.into_inner(move st) }
 
 priv fn first_callback(mut s: Store) -> str {
     if s.doc is .Some(d) && d.callbacks.len() == 1 { d.callbacks[0].token.clone() } else { "" }

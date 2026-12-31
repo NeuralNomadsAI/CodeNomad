@@ -1,0 +1,247 @@
+/// The long poll: what a paired user writes or presses goes to the shared conversation.
+namespace cn.server.telegram
+
+const CALLBACK_PREFIX: str = "c:"
+
+pub struct Sender { id: i64, bot: bool, username: str }
+
+pub struct Message {
+    id: i64,
+    topic: Option<i64>,
+    from: Option<Sender>,
+    chat: i64,
+    chat_type: str,
+    title: str,
+    chat_username: str,
+    text: str,
+    reply_to: Option<i64>,
+}
+
+pub struct Press { id: str, from: Sender, message: Option<Message>, data: str }
+
+pub struct Update { id: i64, message: Option<Message>, press: Option<Press> }
+
+priv fn member(v: std.json.Value, key: str) -> Option<std.json.Value> {
+    if v.get_view(key) is .Some(x) && !x.is_null() { .Some(x.to_owned()) } else { .None }
+}
+
+priv fn parse_sender(v: std.json.Value) -> Option<Sender> {
+    let .Some(from) = member(v, "from") else { return .None }
+    let .Some(id) = cn.server.bridge.int_at(from, "id") else { return .None }
+    .Some(Sender {
+        id, bot: cn.server.direct.json_flag(from, "is_bot"), username: cn.server.direct.json_text(from, "username"),
+    })
+}
+
+priv fn parse_message(v: std.json.Value) -> Option<Message> {
+    let .Some(id) = cn.server.bridge.int_at(v, "message_id") else { return .None }
+    let .Some(chat) = member(v, "chat") else { return .None }
+    let .Some(chat_id) = cn.server.bridge.int_at(chat, "id") else { return .None }
+    let reply_to: Option<i64> = match member(v, "reply_to_message") {
+        .Some(r) => cn.server.bridge.int_at(r, "message_id"),
+        .None => .None,
+    }
+    .Some(Message {
+        id, topic: cn.server.bridge.int_at(v, "message_thread_id"), from: parse_sender(v), chat: chat_id,
+        chat_type: cn.server.direct.json_text(chat, "type"), title: cn.server.direct.json_text(chat, "title"),
+        chat_username: cn.server.direct.json_text(chat, "username"), text: cn.server.direct.json_text(v, "text"), reply_to,
+    })
+}
+
+priv fn parse_update(v: std.json.Value) -> Option<Update> {
+    let .Some(id) = cn.server.bridge.int_at(v, "update_id") else { return .None }
+    let message: Option<Message> = match member(v, "message") { .Some(m) => parse_message(m), .None => .None }
+    let press: Option<Press> = match member(v, "callback_query") {
+        .Some(q) => match parse_sender(q) {
+            .Some(from) => .Some(Press {
+                id: cn.server.direct.json_text(q, "id"), from: from.clone(),
+                message: match member(q, "message") { .Some(m) => parse_message(m), .None => .None },
+                data: cn.server.direct.json_text(q, "data"),
+            }),
+            .None => .None,
+        },
+        .None => .None,
+    }
+    .Some(Update { id, message, press })
+}
+
+/// The command in lower case, or nothing when it is not one or names another bot.
+priv fn for_this_bot(word: str, bot: str) -> Option<str> {
+    let parts = word.split("@")
+    if parts.len() > 2 { return .None }
+    if parts.len() == 2 && (bot == "" || std.text.ascii_lower_str(parts[1]) != std.text.ascii_lower_str(bot)) { return .None }
+    let base = parts[0].clone()
+    if base.len() < 2 || !base.starts_with("/") { return .None }
+    .Some(std.text.ascii_lower_str(base))
+}
+
+/// The code of `/pair` or `/start`.
+pub fn pairing_command(text: str, bot: str) -> Option<str> {
+    let words = std.text.split_whitespace(text)
+    if words.len() < 2 || words.len() > 4 { return .None }
+    let .Some(command) = for_this_bot(words[0], bot) else { return .None }
+    if command != "/pair" && command != "/start" { return .None }
+    let code = std.bytes.Bytes.new()
+    for i in 1..words.len() { code.push_str(words[i]) }
+    cn.server.bridge.normalize_code(code.into_str_lossy())
+}
+
+/// `.Plain` unless the message starts like a command.
+pub fn command_of(text: str, bot: str) -> cn.server.bridge.Command {
+    let words = std.text.split_whitespace(text)
+    if words.len() == 0 || !words[0].starts_with("/") { return .Plain }
+    let rest = words[0].replace("/", "")
+    if rest.len() + 1 != words[0].len() { return .Plain }
+    for c in std.bytes.of_str(rest) {
+        if !std.text.is_ascii_alnum(c) && c != '_' && c != '@' { return .Plain }
+    }
+    match for_this_bot(words[0], bot) {
+        .Some(c) => if c == "/threads" { .Threads } else if c == "/unpair" { .Unpair } else { .Unknown },
+        .None => .Unknown,
+    }
+}
+
+priv fn optional(n: Option<i64>) -> str { match n { .Some(v) => "$v", .None => "" } }
+
+priv fn said(key: str) -> str needs { cn.server.direct.Host } { cn.server.direct.Host.text(key) }
+
+priv fn on_message(st: std.sync.Mutex<cn.server.bridge.Store>, d: cn.server.direct.Direct,
+    snap: cn.server.bridge.Snapshot, m: Message, now: u64)
+    needs { cn.server.direct.Host, cn.server.bridge.Messenger, cn.server.bridge.Vault, std.sys.Fs, std.sys.Random,
+        std.sys.Stdio, std.sys.Clock }
+{
+    let .Some(from) = m.from else { return }
+    let text = m.text.trim()
+    if from.bot || text == "" { return }
+    let place = "${m.chat}"
+    let info: Vec<(str, str)> = []
+    info.push(("chatType", m.chat_type.clone()))
+    if cn.server.bridge.label(m.title, cn.server.bridge.MAX_LABEL_CHARS) is .Some(title) { info.push(("title", title)) }
+    let username = if m.chat_username == "" { from.username.clone() } else { m.chat_username.clone() }
+    if cn.server.bridge.label(username, cn.server.bridge.MAX_LABEL_CHARS) is .Some(name) { info.push(("username", name)) }
+    let incoming = cn.server.bridge.Incoming {
+        place: place.clone(), sub: optional(m.topic), sender: "${from.id}", text, id: "${m.id}",
+        reply_to: optional(m.reply_to), reply_place: "", code: pairing_command(text, snap.bot_name), code_only: true,
+        paired: cn.server.bridge.Paired { place, by: "${from.id}", at: now, info },
+        command: command_of(text, snap.bot_name),
+    }
+    cn.server.bridge.receive(st, d, snap.epoch, snap.token, incoming, now)
+}
+
+priv fn on_press(st: std.sync.Mutex<cn.server.bridge.Store>, d: cn.server.direct.Direct,
+    snap: cn.server.bridge.Snapshot, p: Press)
+    needs { http.Client, cn.server.direct.Host, cn.server.bridge.Messenger, cn.server.bridge.Vault, std.sys.Fs,
+        std.sys.Random, std.sys.Stdio, std.sys.Clock }
+{
+    if p.from.bot { return }
+    let .Some(m) = p.message else { return }
+    let chat = "${m.chat}"
+    let message = "${m.id}"
+    let user = "${p.from.id}"
+    let .Some(who) = st.with(|mut s| cn.server.bridge.principal(mut s, chat, user)) else { return }
+    let token = snap.token
+    if p.data == "" { answer_press(token, p.id, said("bridges.actionInvalid")); return }
+    if !p.data.starts_with(CALLBACK_PREFIX) { answer_press(token, p.id, said("bridges.actionUnknown")); return }
+    let parts = p.data.split(":")
+    let tail: Vec<str> = []
+    for i in 1..parts.len() { tail.push(parts[i].clone()) }
+    let rest = std.text.join(tail, ":")
+    match cn.server.bridge.click(st, d, rest, chat, "") {
+        .Expired => answer_press(token, p.id, said("bridges.actionExpired")),
+        .Elsewhere => {}
+        .Form { callback, action } => {
+            let notice = cn.server.bridge.press_form(st, d, who, token, callback, action, message)
+            answer_press(token, p.id, notice)
+        }
+        .Answered => {
+            answer_press(token, p.id, said("bridges.alreadyAnswered"))
+            try { cn.server.bridge.Messenger.clear_buttons(token, chat, message, "")? } catch { _ => {} }
+        }
+        .Choice { callback } => match cn.server.bridge.choose(st, d, who, callback, user) {
+            .Delivered => {
+                answer_press(token, p.id, said("bridges.sent"))
+                try { cn.server.bridge.Messenger.clear_buttons(token, chat, message, "")? } catch { _ => {} }
+            }
+            .NotDelivered => answer_press(token, p.id, said("bridges.notDelivered")),
+            .Refused => answer_press(token, p.id, said("bridges.notAccepted")),
+        },
+    }
+}
+
+/// What one poll left the loop to do.
+pub enum Polled {
+    Again,
+    /// Nothing to poll, or a refused token: wait for another configuration.
+    Idle,
+    /// The store cannot be read: look again in a moment.
+    Unreadable,
+    Failed,
+}
+
+/// One long poll and what it brought. Updates of a configuration that changed meanwhile are dropped.
+pub fn poll_once(st: std.sync.Mutex<cn.server.bridge.Store>, d: cn.server.direct.Direct) -> Polled
+    needs { http.Client, cn.server.direct.Host, cn.server.bridge.Messenger, cn.server.bridge.Vault, std.sys.Fs,
+        std.sys.Random, std.sys.Stdio, std.sys.Clock }
+{
+    let epoch = st.with(|mut s| s.epoch)
+    let taken = try {
+        st.with(|mut s| cn.server.bridge.snapshot(mut s)?)
+    } catch {
+        e => {
+            st.with(|mut s| cn.server.bridge.set_running(mut s, epoch, false))
+            let reason = cn.server.bridge.public_message(.Telegram, e)
+            st.with(|mut s| cn.server.bridge.set_error(mut s, epoch, reason))
+            return .Unreadable
+        }
+    }
+    let .Some(snap) = taken else {
+        st.with(|mut s| cn.server.bridge.set_running(mut s, epoch, false))
+        st.with(|mut s| cn.server.bridge.set_error(mut s, epoch, ""))
+        return .Idle
+    }
+    st.with(|mut s| cn.server.bridge.set_running(mut s, snap.epoch, true))
+    let offset: Option<i64> = match snap.last_update { .Some(n) => .Some(n + 1), .None => .None }
+    try {
+        let updates = get_updates(snap.token, offset)?
+        let now = cn.server.direct.now_ms()
+        st.with(|mut s| cn.server.bridge.set_seen(mut s, snap.epoch, now))
+        for u in updates {
+            if st.with(|mut s| s.epoch) != snap.epoch { break }
+            if u.press is .Some(press) {
+                on_press(st, d, snap, press)
+            } else if u.message is .Some(message) {
+                on_message(st, d, snap, message, now)
+            }
+            try { st.with(|mut s| cn.server.bridge.advance(mut s, snap.epoch, u.id)?) } catch { _ => {} }
+        }
+        .Again
+    } catch {
+        cn.server.bridge.ApiError { unauthorized, message, .. } => {
+            if st.with(|mut s| s.epoch) != snap.epoch { return .Again }
+            st.with(|mut s| cn.server.bridge.set_error(mut s, snap.epoch, message))
+            if !unauthorized { return .Failed }
+            st.with(|mut s| cn.server.bridge.set_running(mut s, snap.epoch, false))
+            cn.server.bridge.publish(st, cn.server.direct.now_ms())
+            .Idle
+        }
+    }
+}
+
+/// Polls until the server stops. A configuration change is seen when the poll under way ends.
+pub fn run(st: std.sync.Mutex<cn.server.bridge.Store>, d: cn.server.direct.Direct, stopping: std.sync.WaitFlag)
+    needs { http.Client, cn.server.direct.Host, cn.server.bridge.Messenger, cn.server.bridge.Vault, std.sys.Fs,
+        std.sys.Random, std.sys.Stdio, std.sys.Clock }
+{
+    let failures: u64 = 0
+    while !stopping.is_set() {
+        let epoch = st.with(|mut s| s.epoch)
+        let wait: u64 = match poll_once(st, d) {
+            .Again => { failures = 0; 0 }
+            .Idle => std.u64.MAX,
+            .Unreadable => 5000,
+            .Failed => { failures += 1; cn.server.bridge.backoff_ms(failures - 1) }
+        }
+        if !cn.server.bridge.wait_change(st, epoch, wait, stopping) { break }
+    }
+    st.with(|mut s| cn.server.bridge.stop(mut s))
+}

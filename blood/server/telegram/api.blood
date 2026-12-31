@@ -1,0 +1,157 @@
+/// The Telegram Bot API. The token is part of every URL: no error carries either.
+namespace cn.server.telegram
+
+const API: str = "https://api.telegram.org"
+/// How long Telegram holds an empty `getUpdates`.
+const POLL_SECONDS: u64 = 25
+
+/// An error text without the token, in any of the spellings a URL gives it.
+pub fn redact(token: str, text: str) -> str {
+    let secrets: Vec<str> = []
+    secrets.push(token.clone())
+    secrets.push(token.replace(":", "%3A"))
+    secrets.push(token.replace(":", "%3a"))
+    let parts = token.split(":")
+    if parts.len() > 1 && parts[1].len() >= 8 { secrets.push(parts[1].clone()) }
+    cn.server.bridge.redact("Telegram", text, secrets)
+}
+
+/// Calls a method: `body` is posted as JSON, its absence makes a GET.
+pub fn call(token: str, method: str, body: Option<std.json.Value>, wait_ms: u64) -> std.json.Value
+    needs { http.Client }
+    fails { cn.server.bridge.ApiError }
+{
+    let url = "$API/bot$token/$method"
+    let request = match body {
+        .Some(v) => http.ClientRequest.post(url).with_json_body(v.encode()),
+        .None => http.ClientRequest.get(url),
+    }
+    let got = cn.server.bridge.exchange("Telegram", move request, wait_ms)?
+    let status = got.status
+    let envelope = match got.body {
+        .Some(v) => v.clone(),
+        .None => {
+            if status == 401 { fail cn.server.bridge.unauthorized("Telegram rejected the bot token") }
+            fail cn.server.bridge.transient("Telegram API returned unreadable response (HTTP $status)")
+        }
+    }
+    if cn.server.direct.json_flag(envelope, "ok") {
+        let .Some(result) = envelope.get_view("result") else {
+            fail cn.server.bridge.transient("Telegram API omitted result payload")
+        }
+        return result.to_owned()
+    }
+    let code = cn.server.bridge.int_at(envelope, "error_code") ?? status.to_i64()
+    let description = match cn.server.direct.json_str(envelope, "description") {
+        .Some(d) => redact(token, d),
+        .None => "Telegram API request failed",
+    }
+    if code == 401 || status == 401 {
+        fail cn.server.bridge.unauthorized("Telegram rejected the bot token: $description")
+    }
+    if code >= 400 && code < 500 && code != 429 {
+        fail cn.server.bridge.rejected("Telegram API rejected request ($code): $description")
+    }
+    fail cn.server.bridge.transient("Telegram API temporary error ($code): $description")
+}
+
+priv fn post_method(token: str, method: str, body: std.json.Value) -> std.json.Value
+    needs { http.Client }
+    fails { cn.server.bridge.ApiError }
+{
+    call(token, method, .Some(body.clone()), cn.server.bridge.API_TIMEOUT_MS)?
+}
+
+pub fn get_updates(token: str, offset: Option<i64>) -> Vec<Update> needs { http.Client } fails { cn.server.bridge.ApiError } {
+    let allowed: Vec<std.json.Value> = []
+    allowed.push(cn.server.direct.js("message"))
+    allowed.push(cn.server.direct.js("callback_query"))
+    let body = std.json.object()
+    body.push("timeout", std.json.Value.from_u64(POLL_SECONDS))
+    body.push("limit", std.json.Value.from_u64(50))
+    body.push("allowed_updates", cn.server.direct.json_list(allowed))
+    if offset is .Some(n) { body.push("offset", std.json.Value.from_i64(n)) }
+    let result = call(token, "getUpdates", .Some(body.finish()), (POLL_SECONDS + 15) * 1000)?
+    let out: Vec<Update> = []
+    if !result.is_array() { fail cn.server.bridge.transient("Telegram API returned unexpected result shape") }
+    for i in 0..result.len() {
+        if result.at_view(i) is .Some(item) && parse_update(item.to_owned()) is .Some(update) { out.push(move update) }
+    }
+    out
+}
+
+priv fn keyboard(buttons: Vec<cn.server.bridge.Button>) -> std.json.Value {
+    let rows: Vec<std.json.Value> = []
+    for b in buttons {
+        let button = std.json.object()
+        button.push("text", cn.server.direct.js(b.label))
+        button.push("callback_data", cn.server.direct.js("$CALLBACK_PREFIX${b.data}"))
+        let row: Vec<std.json.Value> = []
+        row.push(button.finish())
+        rows.push(cn.server.direct.json_list(row))
+    }
+    let markup = std.json.object()
+    markup.push("inline_keyboard", cn.server.direct.json_list(rows))
+    markup.finish()
+}
+
+priv fn no_preview() -> std.json.Value {
+    let o = std.json.object()
+    o.push("is_disabled", .Bool { value: true })
+    o.finish()
+}
+
+priv fn message_ref(chat: str, message: str) -> std.json.ObjectBuilder {
+    let body = std.json.object()
+    body.push("chat_id", cn.server.bridge.json_id(chat))
+    body.push("message_id", cn.server.bridge.json_id(message))
+    body
+}
+
+pub layer Telegram.Messages: cn.server.bridge.Messenger needs { http.Client } {
+    fn post(token: str, place: str, sub: str, reply_to: str, text: str, buttons: Vec<cn.server.bridge.Button>) -> str
+        fails { cn.server.bridge.ApiError }
+    {
+        let body = std.json.object()
+        body.push("chat_id", cn.server.bridge.json_id(place))
+        body.push("text", cn.server.direct.js(text))
+        body.push("link_preview_options", no_preview())
+        if sub != "" { body.push("message_thread_id", cn.server.bridge.json_id(sub)) }
+        if reply_to != "" {
+            let reply = std.json.object()
+            reply.push("message_id", cn.server.bridge.json_id(reply_to))
+            reply.push("allow_sending_without_reply", .Bool { value: true })
+            body.push("reply_parameters", reply.finish())
+        }
+        if buttons.len() > 0 { body.push("reply_markup", keyboard(buttons)) }
+        let sent = post_method(token, "sendMessage", body.finish())?
+        let .Some(id) = cn.server.bridge.int_at(sent, "message_id") else {
+            fail cn.server.bridge.transient("Telegram API returned unexpected result shape")
+        }
+        "$id"
+    }
+
+    fn edit(token: str, place: str, message: str, text: str, buttons: Vec<cn.server.bridge.Button>)
+        fails { cn.server.bridge.ApiError }
+    {
+        let body = message_ref(place, message)
+        body.push("text", cn.server.direct.js(text))
+        body.push("link_preview_options", no_preview())
+        body.push("reply_markup", keyboard(buttons))
+        let _ = post_method(token, "editMessageText", body.finish())?
+    }
+
+    fn clear_buttons(token: str, place: str, message: str, text: str) fails { cn.server.bridge.ApiError } {
+        let body = message_ref(place, message)
+        body.push("reply_markup", keyboard(Vec.new()))
+        let _ = post_method(token, "editMessageReplyMarkup", body.finish())?
+    }
+}
+
+/// Answers a button press with a notice; a failure changes nothing.
+pub fn answer_press(token: str, id: str, text: str) needs { http.Client } {
+    let body = std.json.object()
+    body.push("callback_query_id", cn.server.direct.js(id))
+    if text != "" { body.push("text", cn.server.direct.js(text)) }
+    try { let _ = post_method(token, "answerCallbackQuery", body.finish())? } catch { _ => {} }
+}
