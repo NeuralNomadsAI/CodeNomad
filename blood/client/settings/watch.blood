@@ -1,0 +1,301 @@
+/// What a preferences subscriber has to read again, gathered from the shared stream's items until
+/// it looks. The stream itself, its reconnection and its pings belong to `cn.client.stream`.
+namespace cn.client.settings.watch
+
+/// Threads, SideCar changes or Mission notices kept before asking for a whole reread.
+pub const MAX_BATCH: u64 = 128
+
+pub fn backoff_ms(consecutive_failures: u32) -> u64 {
+    let ms = 250u64
+    for _ in 0..std.num.min<u32>(consecutive_failures, 5) { ms = ms * 2 }
+    ms
+}
+
+@derive(Eq, Show)
+pub enum MissionNotice {
+    Changed { workspace: str, mission: str, revision: u64 },
+    /// `session`: `.None` for the whole workspace. `settled`: the request that was answered, and
+    /// whether it was a form.
+    Activity { workspace: str, session: Option<str>, settled: Option<(str, bool)> },
+    /// The goal as the event carries it, empty when it moved out of this Location.
+    Goal { workspace: str, session: str, goal: str },
+}
+
+pub struct Notices {
+    pub config: bool = false,
+    pub state: bool = false,
+    pub server: bool = false,
+    pub memory: bool = false,
+    pub devices: bool = false,
+    pub telegram: bool = false,
+    pub discord: bool = false,
+    pub slack: bool = false,
+    pub authentication_required: bool = false,
+    pub disconnected: bool = false,
+    pub connected: bool = false,
+    pub direct_all: bool = false,
+    pub direct_threads: Vec<str> = [],
+    pub missions_reread: bool = false,
+    pub missions: Vec<MissionNotice> = [],
+    pub sidecars_reread: bool = false,
+    pub sidecars: Vec<std.json.Value> = [],
+    priv opened: u64 = 0,
+}
+
+pub fn Notices.new() -> Notices { Notices {} }
+
+fn Notices.everything(mut n: Notices) {
+    n.config = true
+    n.state = true
+    n.server = true
+    n.memory = true
+    n.devices = true
+    n.telegram = true
+    n.discord = true
+    n.slack = true
+    n.direct_all = true
+    n.direct_threads.clear()
+}
+
+/// Takes one stream item. `true` when there is something new to look at.
+pub fn Notices.observe(mut n: Notices, item: cn.client.stream.Item) -> bool {
+    match item {
+        .Opened => {
+            n.connected = true
+            n.everything()
+            // A later stream missed what happened in between.
+            if n.opened > 0 {
+                n.missions_reread = true
+                n.sidecars_reread = true
+            }
+            n.opened = n.opened + 1
+            true
+        }
+        .Skipped => {
+            n.everything()
+            n.missions_reread = true
+            n.sidecars_reread = true
+            true
+        }
+        .Closed { auth_expired } => {
+            n.connected = false
+            if auth_expired { n.authentication_required = true } else { n.disconnected = true }
+            true
+        }
+        .Frame { frame } => n.frame(frame.value),
+    }
+}
+
+fn set(mut flag: bool) -> bool {
+    let fresh = !flag
+    flag = true
+    fresh
+}
+
+pub fn Notices.frame(mut n: Notices, value: std.json.Value) -> bool {
+    let kind = cn.client.apis.text_of(value, "type") ?? ""
+    if kind == "storage.configChanged" || kind == "storage.stateChanged" {
+        let owner = cn.client.apis.text_of(value, "owner") ?? ""
+        if kind == "storage.configChanged" && owner == "server" { return set(mut n.server) }
+        if owner != "ui" && owner != "*" { return false }
+        if kind == "storage.stateChanged" { return set(mut n.state) }
+        // The server document is edited through the same owner.
+        let server = set(mut n.server)
+        let config = set(mut n.config)
+        return server || config
+    }
+    if kind == "memory.changed" { return set(mut n.memory) }
+    if kind == "remoteControl.deviceRequestsChanged" { return set(mut n.devices) }
+    if kind == "telegram.statusUpdated" { return set(mut n.telegram) }
+    if kind == "discord.statusUpdated" { return set(mut n.discord) }
+    if kind == "slack.statusUpdated" { return set(mut n.slack) }
+    if kind == "direct.threadUpdated" { return n.thread(cn.client.apis.text_of(value, "threadId") ?? "") }
+    if kind == "sidecar.updated" || kind == "sidecar.removed" {
+        if n.sidecars.len() >= MAX_BATCH {
+            n.sidecars.clear()
+            n.sidecars_reread = true
+        }
+        n.sidecars.push(value.clone())
+        return true
+    }
+    let notice = mission_notice(value)
+    if notice is .Some(found) { return n.mission(found.clone()) }
+    false
+}
+
+fn Notices.thread(mut n: Notices, id: str) -> bool {
+    let id = id.trim().clone()
+    if id.is_empty() {
+        n.direct_threads.clear()
+        return set(mut n.direct_all)
+    }
+    if n.direct_all || n.direct_threads.contains(id) { return false }
+    if n.direct_threads.len() == MAX_BATCH {
+        n.direct_threads.clear()
+        return set(mut n.direct_all)
+    }
+    n.direct_threads.push(id)
+    true
+}
+
+fn activity(native: str) -> bool {
+    match native {
+        "session.created" | "session.forked" | "session.moved" | "session.deleted"
+        | "session.compaction.started" | "session.compaction.ended" | "session.compaction.failed"
+        | "session.execution.started" | "session.execution.succeeded" | "session.execution.failed"
+        | "session.execution.interrupted" => true,
+        _ => native.starts_with("session.inbox.") || native.starts_with("shell.")
+            || native.starts_with("form.") || native.starts_with("permission."),
+    }
+}
+
+fn session_at(v: std.json.Value, path: str) -> Option<str> {
+    let .Some(found) = cn.client.str_at(v, path) else { return .None }
+    let id = found.to_owned()
+    if id == "global" || !cn.client.apis.valid_id(id) { .None } else { .Some(id) }
+}
+
+/// The request an event settles.
+fn settled_request(v: std.json.Value, native: str) -> Option<(str, bool)> {
+    let form = native == "form.replied" || native == "form.cancelled"
+    if !form && native != "permission.replied" { return .None }
+    let data: str = if form { "event.data.id" } else { "event.data.requestID" }
+    let .Some(id) = session_at(v, data) else { return .None }
+    .Some((id, form))
+}
+
+/// What a frame means for the Missions pages, if anything.
+pub fn mission_notice(value: std.json.Value) -> Option<MissionNotice> {
+    let .Some(workspace) = session_at(value, "instanceId") else { return .None }
+    if cn.client.apis.text_of(value, "type") != .Some("instance.event") { return .None }
+    let .Some(found) = cn.client.str_at(value, "event.type") else { return .None }
+    let native = found.to_owned()
+    if native == "rpc.codenomad.missions.changed" {
+        let .Some(mission) = cn.client.str_at(value, "event.data.missionID") else { return .None }
+        let id = mission.to_owned()
+        let .Some(revision) = cn.client.at(value, "event.data.revision") else { return .None }
+        let .Some(number) = revision.as_u64() else { return .None }
+        if id.is_empty() || id.len() > 300 || number >= 9007199254740992 { return .None }
+        return .Some(.Changed { workspace, mission: id, revision: number })
+    }
+    if native == "rpc.opencode.goal.changed" {
+        let .Some(session) = session_at(value, "event.data.sessionID") else { return .None }
+        let goal = if cn.client.at(value, "event.location.workspaceID").is_none()
+            && cn.client.at(value, "event.data.goal") is .Some(found_goal) {
+            std.json.encode(found_goal)
+        } else {
+            ""
+        }
+        return .Some(.Goal { workspace, session, goal })
+    }
+    if !activity(native) { return .None }
+    let session: Option<str> = if native == "session.created" || native == "session.forked" {
+        // Only a child belongs to a Mission's subtree.
+        let .Some(parent) = session_at(value, "event.data.parentID") else { return .None }
+        .Some(parent)
+    } else if native == "session.moved" {
+        .None
+    } else if native == "session.deleted" {
+        session_at(value, "event.data.sessionID")
+    } else {
+        let own = session_at(value, "event.data.sessionID")
+        if own.is_some() { own } else { session_at(value, "event.data.form.sessionID") }
+    }
+    let settled: Option<(str, bool)> = if session.is_some() { settled_request(value, native) } else { .None }
+    .Some(.Activity { workspace, session, settled })
+}
+
+/// Replaces the unanswered activity of `workspace` with one notice for the whole of it.
+fn Notices.collapse(mut n: Notices, workspace: str) {
+    let before = n.missions.len()
+    n.missions.retain { m => !unsettled_of(m, workspace) }
+    if n.missions.len() < before && n.missions.len() < MAX_BATCH {
+        n.missions.push(.Activity { workspace: workspace.clone(), session: .None, settled: .None })
+    }
+}
+
+fn unsettled_of(notice: MissionNotice, workspace: str) -> bool {
+    match notice {
+        .Activity { workspace: w, settled, .. } => w == workspace && settled.is_none(),
+        _ => false,
+    }
+}
+
+fn workspace_of(notice: MissionNotice) -> str {
+    match notice {
+        .Changed { workspace, .. } => workspace.clone(),
+        .Activity { workspace, .. } => workspace.clone(),
+        .Goal { workspace, .. } => workspace.clone(),
+    }
+}
+
+/// Coalesces Mission notices. What can't fit after collapsing activity asks for a whole reread.
+pub fn Notices.mission(mut n: Notices, notice: MissionNotice) -> bool {
+    let workspace = workspace_of(notice)
+    let whole: MissionNotice = .Activity { workspace: workspace.clone(), session: .None, settled: .None }
+    for i in 0..n.missions.len() {
+        let same = match (n.missions[i], notice) {
+            (.Changed { workspace: a, mission: m, .. }, .Changed { workspace: b, mission: k, .. }) => a == b && m == k,
+            (.Goal { workspace: a, session: s, .. }, .Goal { workspace: b, session: t, .. }) => a == b && s == t,
+            _ => false,
+        }
+        if same {
+            let newer = match (n.missions[i], notice) {
+                (.Changed { revision: old, .. }, .Changed { revision: new, .. }) => new > old,
+                _ => n.missions[i] != notice,
+            }
+            if newer { n.missions[i] = notice.clone() }
+            return newer
+        }
+    }
+    if notice is .Activity { session, settled, .. } {
+        if settled.is_none() {
+            if n.missions.contains(whole) { return false }
+            if session.is_none() { n.missions.retain { m => !unsettled_of(m, workspace) } }
+        }
+    }
+    if n.missions.contains(notice) { return false }
+    if n.missions.len() >= MAX_BATCH { n.collapse(workspace) }
+    if notice is .Activity { settled, .. } && settled.is_none() && n.missions.contains(whole) { return true }
+    if n.missions.len() >= MAX_BATCH {
+        n.missions.clear()
+        n.missions_reread = true
+    }
+    n.missions.push(notice.clone())
+    true
+}
+
+fn event(native: str, data: str) -> std.json.Value {
+    let parsed = try std.json.Value.parse(
+        "{\"type\":\"instance.event\",\"instanceId\":\"ws\",\"event\":{\"type\":\"$native\",\"data\":$data}}")
+    assert parsed.is_ok()
+    parsed.ok() ?? .Null
+}
+
+test "the watch waits longer after each failure, up to eight seconds" {
+    assert backoff_ms(0) == 250 && backoff_ms(2) == 1000 && backoff_ms(5) == 8000 && backoff_ms(9) == 8000
+}
+
+test "direct threads are listed once, and too many ask for all of them" {
+    let n = Notices.new()
+    assert n.thread("a") && !n.thread("a") && n.thread("b")
+    assert n.direct_threads.len() == 2
+    for i in 0u64..127 { let _ = n.thread("t$i") }
+    assert n.direct_all && n.direct_threads.is_empty()
+}
+
+test "Mission notices keep the newest revision and every settled request" {
+    let n = Notices.new()
+    assert n.frame(event("rpc.codenomad.missions.changed", r#"{"missionID":"m","revision":7}"#))
+    assert !n.frame(event("rpc.codenomad.missions.changed", r#"{"missionID":"m","revision":6}"#))
+    assert n.frame(event("rpc.codenomad.missions.changed", r#"{"missionID":"m","revision":8}"#))
+    assert n.missions.len() == 1
+    assert n.frame(event("form.replied", r#"{"sessionID":"ses","id":"frm_1"}"#))
+    assert n.frame(event("session.execution.started", r#"{"sessionID":"ses2"}"#))
+    assert !n.frame(event("session.created", r#"{"sessionID":"root"}"#))
+    assert n.frame(event("session.moved", r#"{"sessionID":"ses"}"#))
+    // The wide notice replaces the unanswered ones, not the answered request.
+    assert n.missions.len() == 3
+    for i in 0u64..200 { let _ = n.frame(event("session.execution.started", "{\"sessionID\":\"s$i\"}")) }
+    assert n.missions.len() == 3 && !n.missions_reread
+}

@@ -1,0 +1,584 @@
+/// Remote Control, paired devices, the host password and Direct HTTPS.
+namespace cn.client.settings.remote
+
+pub const DEFAULT_HTTPS_PORT: u16 = 9898
+/// Every status receipt can include the full list of configured HTTPS aliases.
+pub const MAX_STATUS_BYTES: u64 = 262144
+const START_HEADER: str = "x-codenomad-remote-start"
+const MAX_ERROR_BYTES: u64 = 4096
+const MAX_ERROR_CHARS: u64 = 320
+
+@derive(Eq, Show)
+pub enum RemoteError {
+    /// The server's own words.
+    Server(str),
+    Transport,
+    InvalidResponse,
+    SaveFailed,
+}
+
+@derive(Copy, Eq, Show)
+pub enum TunnelState { Stopped, Connecting, Connected, Reconnecting, Error }
+
+pub fn TunnelState.message(s: TunnelState) -> str {
+    match s {
+        .Stopped => "remoteControl.state.stopped",
+        .Connecting => "remoteControl.state.connecting",
+        .Connected => "remoteControl.state.connected",
+        .Reconnecting => "remoteControl.state.reconnecting",
+        .Error => "remoteControl.state.error",
+    }
+}
+
+pub fn TunnelState.is_connecting(s: TunnelState) -> bool { s == .Connecting || s == .Reconnecting }
+
+pub struct Status {
+    pub manageable: bool,
+    pub tunnel_manageable: Option<bool>,
+    pub server_id: Option<str>,
+    pub enabled: bool,
+    pub starts_on_launch: bool,
+    pub previews: bool,
+    pub state: TunnelState,
+    pub paired_devices: u64,
+    pub disabled_by_administrator: bool,
+    pub remote_url: Option<str>,
+    pub tunnel_pairing_id: Option<str>,
+    pub direct_pairing_id: Option<str>,
+    pub error: Option<str>,
+    pub direct_origins: Vec<str>,
+}
+
+pub fn Status.can_manage_tunnel(s: Status) -> bool { s.manageable && (s.tunnel_manageable ?? true) }
+
+pub struct Device {
+    pub id: str,
+    pub name: str,
+    pub origin: Option<str>,
+    pub invitation_name: Option<str>,
+    pub last_seen_at: str,
+    pub approved_by: Option<str>,
+    pub revocation_pending: bool,
+}
+
+pub struct Pairing {
+    pub url: str,
+    pub expires_at_rfc3339: str,
+    pub id: Option<str>,
+    pub expires_at: std.time.Timestamp,
+}
+
+/// Milliseconds left at `now`; a stale or invalid receipt never makes an unbounded timer.
+pub fn Pairing.remaining_ms(p: Pairing, now: std.time.Timestamp) -> u64 {
+    let left = p.expires_at.ns - now.ns
+    if left < 0 || left > 300000000000 { 0 } else { (left / 1000000).to_u64() }
+}
+
+pub struct StartResponse { pub status: Status, pub pairing: Pairing }
+
+@derive(Eq, Show)
+pub struct AuthStatus {
+    pub authenticated: bool,
+    pub username: Option<str>,
+    pub password_user_provided: bool,
+}
+
+@derive(Copy, Eq, Show)
+pub enum ListeningMode { Local, All }
+
+pub fn ListeningMode.key(m: ListeningMode) -> str {
+    match m { .Local => "local", .All => "all" }
+}
+
+pub struct NetworkAddress { pub ip: str, pub family: str, pub scope: str, pub remote_url: str }
+
+pub struct DirectAccessMeta {
+    pub listening_mode: ListeningMode,
+    pub saved_listening_mode: Option<ListeningMode>,
+    /// `server.httpsPort` when valid; `.None` means the default.
+    pub saved_https_port: Option<u16>,
+    /// The running Direct HTTPS port.
+    pub https_port: Option<u16>,
+    pub listening_locked: bool,
+    pub can_restart: bool,
+    pub host: Option<str>,
+    pub local_url: Option<str>,
+    pub addresses: Vec<NetworkAddress>,
+}
+
+pub fn DirectAccessMeta.listening_config_unavailable(m: DirectAccessMeta) -> bool {
+    !m.listening_locked && m.saved_listening_mode.is_none()
+}
+
+/// The first address beyond this computer is the one to recommend; the rest stay folded.
+pub fn recommended_address(addresses: [NetworkAddress]) -> Option<u64> {
+    for i in 0..addresses.len() {
+        if addresses[i].scope != "loopback" { return .Some(i) }
+    }
+    .None
+}
+
+/// A port the desktop accepts in `server.httpsPort`.
+fn https_port(value: u64) -> Option<u16> {
+    if value >= 1024 && value <= 65535 { .Some(value.to_u16()) } else { .None }
+}
+
+/// Field input: empty restores the default (`.Some(.None)`); anything else must be a valid port.
+pub fn parse_https_port(input: str) -> Option<Option<u16>> {
+    let text = input.trim().clone()
+    if text.is_empty() { return .Some(.None) }
+    let number: Option<u64> = try std.num.parse_u64(text)
+    let .Some(value) = number else { return .None }
+    let .Some(port) = https_port(value) else { return .None }
+    .Some(.Some(port))
+}
+
+/// One bounded line of the server's text.
+fn clean_text(text: str, max_chars: u64) -> Option<str> {
+    let out = ""
+    let count = 0u64
+    for c in text.trim().chars() {
+        let code: u32 = c
+        if code < 32 || (code >= 127 && code < 160) { continue }
+        if count == max_chars { break }
+        std.text.push_char(mut out, c)
+        count = count + 1
+    }
+    if out.is_empty() { .None } else { .Some(out) }
+}
+
+fn clean_member(v: std.json.Value, key: str, max_chars: u64) -> Option<str> {
+    let .Some(text) = cn.client.apis.text_of(v, key) else { return .None }
+    clean_text(text, max_chars)
+}
+
+/// An HTTPS origin written exactly as an origin.
+pub fn is_origin(value: str) -> bool {
+    let parsed = try std.url.parse(value)
+    let .Ok(url) = parsed else { return false }
+    url.scheme == "https" && !url.host.is_empty() && url.origin() == value
+}
+
+fn device_id(id: str) -> bool {
+    if id.len() != 36 { return false }
+    for i in 0..36u64 {
+        let b = id.byte(i)
+        if i == 8 || i == 13 || i == 18 || i == 23 {
+            if b != '-' { return false }
+        } else if std.enc.hex_nibble(b).is_none() {
+            return false
+        }
+    }
+    true
+}
+
+pub fn direct_access(value: std.json.Value) -> DirectAccessMeta {
+    let mode: ListeningMode = if cn.client.apis.text_of(value, "listeningMode") == .Some("all") { .All } else { .Local }
+    let addresses: Vec<NetworkAddress> = []
+    if value.get_view("addresses") is .Some(list) {
+        for i in 0..std.num.min<u64>(list.len(), 128) {
+            let .Some(item) = list.at_view(i) else { continue }
+            let .Some(ip) = clean_member(item, "ip", 128) else { continue }
+            let .Some(family) = clean_member(item, "family", 16) else { continue }
+            let said = cn.client.apis.text_of(item, "scope") ?? ""
+            let area: str = if said == "external" { "external" } else if said == "loopback" { "loopback" } else { "internal" }
+            let .Some(raw) = cn.client.apis.text_of(item, "remoteUrl") else { continue }
+            let .Some(remote_url) = cn.client.settings.info.listener_origin(raw) else { continue }
+            addresses.push(NetworkAddress { ip, family, scope: area, remote_url })
+        }
+    }
+    let can_restart = if value.get_view("capabilities") is .Some(list) {
+        std.json.encode(list).contains("\"server-restart\"")
+    } else {
+        false
+    }
+    let local: Option<str> = if cn.client.apis.text_of(value, "localUrl") is .Some(u) {
+        cn.client.settings.info.listener_origin(u)
+    } else {
+        .None
+    }
+    let port: Option<u16> = if cn.client.apis.num_of(value, "remotePort") is .Some(p) && p <= 65535 {
+        .Some(p.to_u16())
+    } else {
+        .None
+    }
+    DirectAccessMeta {
+        listening_mode: mode,
+        saved_listening_mode: .None,
+        saved_https_port: .None,
+        https_port: port,
+        listening_locked: cn.client.apis.flag_of(value, "listeningLocked") ?? false,
+        can_restart,
+        host: clean_member(value, "host", 256),
+        local_url: local,
+        addresses,
+    }
+}
+
+/// Adds what the saved server document says: the listener stays on its interface until relaunch.
+pub fn saved_direct(mut meta: DirectAccessMeta, config: std.json.Value) {
+    if cn.client.apis.absent(config, "listeningMode") {
+        meta.saved_listening_mode = .Some(meta.listening_mode)
+    } else {
+        let said = cn.client.apis.text_of(config, "listeningMode") ?? ""
+        meta.saved_listening_mode = if said == "all" { .Some(.All) } else if said == "local" { .Some(.Local) } else { .None }
+    }
+    meta.saved_https_port = if cn.client.apis.num_of(config, "httpsPort") is .Some(p) { https_port(p) } else { .None }
+}
+
+/// A `server` setting the desktop applies at its next launch.
+@derive(Copy, Eq, Show)
+pub enum DirectSetting {
+    Listening(ListeningMode),
+    /// `.None` restores `DEFAULT_HTTPS_PORT`.
+    HttpsPort(Option<u16>),
+}
+
+pub fn DirectSetting.patch(s: DirectSetting) -> std.json.Value {
+    let body = std.json.object()
+    match s {
+        .Listening(mode) => body.push("listeningMode", .Str { value: mode.key() }),
+        .HttpsPort(port) => {
+            if port is .Some(p) { body.push("httpsPort", std.json.Value.from_u64(p.to_u64())) }
+            else { body.push("httpsPort", .Null) }
+        }
+    }
+    body.finish()
+}
+
+pub fn DirectSetting.saved_in(s: DirectSetting, document: std.json.Value) -> bool {
+    match s {
+        .Listening(mode) => {
+            if cn.client.apis.absent(document, "listeningMode") { mode == .Local }
+            else { cn.client.apis.text_of(document, "listeningMode") == .Some(mode.key()) }
+        }
+        .HttpsPort(port) => {
+            if cn.client.apis.absent(document, "httpsPort") { port.is_none() }
+            else if port is .Some(p) { cn.client.apis.num_of(document, "httpsPort") == .Some(p.to_u64()) }
+            else { false }
+        }
+    }
+}
+
+pub fn auth_status_of(value: std.json.Value) -> AuthStatus {
+    let authenticated = cn.client.apis.flag_of(value, "authenticated") ?? false
+    let username: Option<str> = if authenticated { clean_member(value, "username", 128) } else { .None }
+    AuthStatus {
+        authenticated,
+        username,
+        password_user_provided: authenticated && (cn.client.apis.flag_of(value, "passwordUserProvided") ?? false),
+    }
+}
+
+fn pairing_id(v: std.json.Value, key: str) -> Option<str> {
+    let .Some(id) = cn.client.apis.text_of(v, key) else { return .None }
+    if device_id(id) { .Some(id) } else { .None }
+}
+
+/// A status receipt, refused when another server than the attested one signs it.
+pub fn status_of(value: std.json.Value, server_identity: Option<str>) -> Status fails { RemoteError } {
+    if server_identity is .Some(expected) && (value.get_view("serverId").is_some() || value.get_view("directPairingId").is_some())
+        && cn.client.apis.text_of(value, "serverId") != .Some(expected.clone()) {
+        fail .InvalidResponse
+    }
+    let .Some(manageable) = cn.client.apis.flag_of(value, "manageable") else { fail .InvalidResponse }
+    let said = cn.client.apis.text_of(value, "state") ?? "stopped"
+    let state: TunnelState = if said == "stopped" { .Stopped }
+        else if said == "connecting" { .Connecting }
+        else if said == "connected" { .Connected }
+        else if said == "reconnecting" { .Reconnecting }
+        else if said == "error" { .Error }
+        else { fail .InvalidResponse }
+    let disabled = cn.client.apis.flag_of(value, "disabledByAdministrator") ?? false
+    let origins: Vec<str> = []
+    if manageable && !disabled && value.get_view("directOrigins") is .Some(list) {
+        for i in 0..list.len() {
+            if list.at_view(i) is .Some(item) && item.as_str() is .Some(o) && is_origin(o) { origins.push(o.clone()) }
+        }
+    }
+    let remote_url: Option<str> = if cn.client.apis.text_of(value, "remoteUrl") is .Some(u) && is_origin(u) {
+        .Some(u.clone())
+    } else {
+        .None
+    }
+    Status {
+        manageable,
+        tunnel_manageable: cn.client.apis.flag_of(value, "tunnelManageable"),
+        server_id: cn.client.apis.text_of(value, "serverId"),
+        enabled: cn.client.apis.flag_of(value, "enabled") ?? false,
+        starts_on_launch: cn.client.apis.flag_of(value, "startsOnLaunch") ?? false,
+        previews: cn.client.apis.flag_of(value, "previews") ?? false,
+        state,
+        paired_devices: cn.client.apis.num_of(value, "pairedDevices") ?? 0,
+        disabled_by_administrator: disabled,
+        remote_url,
+        tunnel_pairing_id: pairing_id(value, "tunnelPairingId"),
+        direct_pairing_id: pairing_id(value, "directPairingId"),
+        error: clean_member(value, "error", MAX_ERROR_CHARS),
+        direct_origins: origins,
+    }
+}
+
+/// An invitation that points at `origin`'s pairing page and carries its secret in the fragment.
+pub fn pairing_of(value: std.json.Value, origin: str) -> Pairing fails { RemoteError } {
+    let raw = cn.client.apis.text_of(value, "url") ?? ""
+    if raw.is_empty() || raw.len() > 2048 { fail .InvalidResponse }
+    let parsed = try std.url.parse(raw)
+    let .Ok(url) = parsed else { fail .InvalidResponse }
+    if url.origin() != origin || !url.userinfo.is_empty() || url.path != "/remote-pair" || url.query.is_some() {
+        fail .InvalidResponse
+    }
+    let .Some(fragment) = url.fragment else { fail .InvalidResponse }
+    if !pairing_code(fragment) { fail .InvalidResponse }
+    let expires = cn.client.apis.text_of(value, "expiresAt") ?? ""
+    let at = try std.time.parse_rfc3339(expires)
+    let .Ok(expires_at) = at else { fail .InvalidResponse }
+    Pairing { url: raw, id: pairing_id(value, "id"), expires_at, expires_at_rfc3339: expires }
+}
+
+/// `code` or `code.pin` (codenomad-tls-pin's `pairing_fragment`): 20 to 128 URL-safe characters,
+/// then the SHA-256 pin of the host's certificate in hexadecimal.
+fn pairing_code(fragment: str) -> bool {
+    let parts = fragment.split(".")
+    if parts.len() > 2 { return false }
+    if parts.len() == 2 && (parts[1].len() != 64 || !std.enc.is_lower_hex(parts[1])) { return false }
+    let code = parts[0].clone()
+    code.len() >= 20 && code.len() <= 128 && cn.client.apis.valid_id(code)
+}
+
+pub fn devices_of(value: std.json.Value) -> Vec<Device> fails { RemoteError } {
+    let .Some(list) = value.get_view("devices") else { fail .InvalidResponse }
+    if !list.is_array() || list.len() > 32 { fail .InvalidResponse }
+    let out: Vec<Device> = []
+    for i in 0..list.len() {
+        let .Some(row) = list.at_view(i) else { fail .InvalidResponse }
+        let device = device_of(row)?
+        let units = 0u64
+        for c in device.name.chars() {
+            let code: u32 = c
+            if code < 32 || code == 127 { fail .InvalidResponse }
+            units = units + if code > 65535 { 2u64 } else { 1u64 }
+        }
+        if units > 80 { fail .InvalidResponse }
+        if device.origin is .Some(o) && (o.len() > 512 || !is_origin(o)) { fail .InvalidResponse }
+        if (try std.time.parse_rfc3339(device.last_seen_at)).is_err() { fail .InvalidResponse }
+        out.push(device)
+    }
+    out
+}
+
+pub fn device_of(row: std.json.Value) -> Device fails { RemoteError } {
+    let .Some(id) = cn.client.apis.text_of(row, "id") else { fail .InvalidResponse }
+    let .Some(name) = cn.client.apis.text_of(row, "name") else { fail .InvalidResponse }
+    let .Some(last_seen_at) = cn.client.apis.text_of(row, "lastSeenAt") else { fail .InvalidResponse }
+    if !device_id(id) || name.trim().is_empty() { fail .InvalidResponse }
+    Device {
+        id,
+        name,
+        last_seen_at,
+        origin: cn.client.apis.text_of(row, "origin"),
+        invitation_name: cn.client.apis.text_of(row, "invitationName"),
+        approved_by: cn.client.apis.text_of(row, "approvedBy"),
+        revocation_pending: cn.client.apis.flag_of(row, "revocationPending") ?? false,
+    }
+}
+
+/// The message of a refusal: JSON `error`/`message`, or plain text that is neither HTML nor JSON.
+pub fn error_message(content_type: str, text: str) -> Option<str> {
+    let parts = content_type.split(";")
+    let mime = std.text.ascii_lower_str(parts[0].trim())
+    if mime == "application/json" || mime.ends_with("+json") {
+        let parsed = try std.json.Value.parse(text)
+        let .Ok(value) = parsed else { return .None }
+        let .Some(said) = cn.client.apis.text_of(value, "error") else {
+            return clean_member(value, "message", MAX_ERROR_CHARS)
+        }
+        return clean_text(said, MAX_ERROR_CHARS)
+    }
+    if mime != "text/plain" { return .None }
+    let trimmed = text.trim().clone()
+    let html = trimmed.starts_with("<!") || (trimmed.starts_with("<") && trimmed.contains(">"))
+    let json = trimmed.starts_with("{") || (trimmed.starts_with("[") && (try std.json.Value.parse(trimmed)).is_ok())
+    if html || json { .None } else { clean_text(trimmed, MAX_ERROR_CHARS) }
+}
+
+fn refusal_of(reply: cn.client.Reply) -> Option<str> {
+    let .Some(kind) = reply.headers.get("content-type") else { return .None }
+    if reply.body.len() > MAX_ERROR_BYTES { return .None }
+    let text = try std.text.from_utf8_slice(reply.body)
+    let .Ok(body) = text else { return .None }
+    error_message(kind, body)
+}
+
+fn refused(reply: cn.client.Reply) -> RemoteError {
+    if refusal_of(reply) is .Some(said) { .Server(said.clone()) } else { .Transport }
+}
+
+fn url(base: str, segments: [str]) -> str { cn.client.apis.url(base, segments, []) }
+
+fn sent(b: cn.client.Backend, r: cn.client.Request) -> cn.client.Reply needs { cn.client.Api } fails { RemoteError } {
+    cn.client.Api.send(b, r.clone()) catch { _ => fail RemoteError.Transport }
+}
+
+fn answered(b: cn.client.Backend, r: cn.client.Request) -> cn.client.Reply needs { cn.client.Api } fails { RemoteError } {
+    let reply = sent(b, r)?
+    if !reply.is_ok() { fail refused(reply) }
+    reply
+}
+
+fn json_of(reply: cn.client.Reply) -> std.json.Value fails { RemoteError } {
+    reply.json() catch { _ => fail RemoteError.InvalidResponse }
+}
+
+fn status_reply(reply: cn.client.Reply) -> Status fails { RemoteError } {
+    status_of(json_of(reply)?, .None)?
+}
+
+pub fn status(b: cn.client.Backend) -> Status needs { cn.client.Api } fails { RemoteError } {
+    let request = cn.client.get(url(b.base, ["api", "remote-control", "status"])).max(MAX_STATUS_BYTES)
+    status_reply(answered(b, request)?)?
+}
+
+pub fn start(b: cn.client.Backend, request_id: str) -> StartResponse needs { cn.client.Api } fails { RemoteError } {
+    // First use provisions the OpenTunnel identity and certificate (REMOTE_CONTROL.md).
+    let request = cn.client.post(url(b.base, ["api", "remote-control", "start"]))
+        .header(START_HEADER, request_id).timeout(300000).max(MAX_STATUS_BYTES)
+    let value = json_of(answered(b, request)?)?
+    let .Some(receipt) = value.get_view("status") else { fail RemoteError.InvalidResponse }
+    let state = status_of(receipt, .None)?
+    let .Some(origin) = state.remote_url else { fail RemoteError.InvalidResponse }
+    let .Some(invitation) = value.get_view("pairing") else { fail RemoteError.InvalidResponse }
+    let pairing = pairing_of(invitation, origin)?
+    StartResponse { status: state, pairing }
+}
+
+pub fn cancel_start(b: cn.client.Backend, request_id: str) -> Status needs { cn.client.Api } fails { RemoteError } {
+    let request = cn.client.post(url(b.base, ["api", "remote-control", "stop"]))
+        .header(START_HEADER, request_id).max(MAX_STATUS_BYTES)
+    let reply = sent(b, request)?
+    if reply.status == 404 || reply.status == 405 { fail RemoteError.Transport }
+    if !reply.is_ok() { fail refused(reply) }
+    status_reply(reply)?
+}
+
+pub fn stop(b: cn.client.Backend) -> Status needs { cn.client.Api } fails { RemoteError } {
+    let request = cn.client.delete(url(b.base, ["api", "remote-control"])).max(MAX_STATUS_BYTES)
+    status_reply(answered(b, request)?)?
+}
+
+pub fn set_previews(b: cn.client.Backend, enabled: bool) -> Status needs { cn.client.Api } fails { RemoteError } {
+    let body = std.json.object()
+    body.push("enabled", .Bool { value: enabled })
+    let request = cn.client.put(url(b.base, ["api", "remote-control", "previews"]))
+        .json(body.finish().encode()).max(MAX_STATUS_BYTES)
+    status_reply(answered(b, request)?)?
+}
+
+/// `.None` for a loopback-only server without a paired-device registry.
+pub fn devices(b: cn.client.Backend) -> Option<Vec<Device>> needs { cn.client.Api } fails { RemoteError } {
+    let reply = sent(b, cn.client.get(url(b.base, ["api", "remote-control", "devices"])).max(32768))?
+    if reply.status == 501 { return .None }
+    if !reply.is_ok() { fail refused(reply) }
+    .Some(devices_of(json_of(reply)?)?)
+}
+
+pub fn pairing(b: cn.client.Backend, direct_origin: Option<str>, expected_origin: str) -> Pairing
+    needs { cn.client.Api }
+    fails { RemoteError }
+{
+    if !is_origin(expected_origin) { fail RemoteError.InvalidResponse }
+    let request = cn.client.post(url(b.base, ["api", "remote-control", "pairings"])).max(4096)
+    if direct_origin is .Some(direct) {
+        if !is_origin(direct) { fail RemoteError.InvalidResponse }
+        let body = std.json.object()
+        body.push("origin", .Str { value: direct.clone() })
+        request = request.json(body.finish().encode())
+    }
+    pairing_of(json_of(answered(b, request)?)?, expected_origin)?
+}
+
+fn device_url(base: str, id: str) -> str fails { RemoteError } {
+    if !device_id(id) { fail .InvalidResponse }
+    url(base, ["api", "remote-control", "devices", id.clone()])
+}
+
+pub fn revoke(b: cn.client.Backend, id: str) needs { cn.client.Api } fails { RemoteError } {
+    let reply = answered(b, cn.client.delete(device_url(b.base, id)?))?
+    if reply.status != 204 { fail RemoteError.SaveFailed }
+}
+
+/// `name` as the pairing module validates it.
+pub fn rename_device(b: cn.client.Backend, id: str, name: str) -> Device needs { cn.client.Api } fails { RemoteError } {
+    let body = std.json.object()
+    body.push("name", .Str { value: name.clone() })
+    let request = cn.client.patch(device_url(b.base, id)?).json(body.finish().encode()).max(4096)
+    let value = json_of(answered(b, request)?)?
+    let .Some(row) = value.get_view("device") else { fail RemoteError.InvalidResponse }
+    device_of(row)?
+}
+
+pub fn auth_status(b: cn.client.Backend) -> AuthStatus needs { cn.client.Api } fails { RemoteError } {
+    auth_status_of(json_of(answered(b, cn.client.get(url(b.base, ["api", "auth", "status"])).max(4096))?)?)
+}
+
+/// Saves the server password, which revokes the active session cookie: the current authentication
+/// is then read separately, and its failure doesn't fail the save.
+pub fn set_password(b: cn.client.Backend, password: str) needs { cn.client.Api } fails { RemoteError } {
+    let body = std.json.object()
+    body.push("password", .Str { value: password.clone() })
+    let request = cn.client.post(url(b.base, ["api", "auth", "password"])).json(body.finish().encode()).max(4096)
+    let value = json_of(answered(b, request)?)?
+    if cn.client.apis.flag_of(value, "ok") != .Some(true) { fail RemoteError.SaveFailed }
+}
+
+pub fn direct_access_meta(b: cn.client.Backend) -> DirectAccessMeta needs { cn.client.Api } fails { RemoteError } {
+    let value = json_of(answered(b, cn.client.get(url(b.base, ["api", "meta"])).max(262144))?)?
+    if !value.is_object() { fail RemoteError.InvalidResponse }
+    let meta = direct_access(value)
+    if !meta.listening_locked {
+        let owner: cn.client.settings.Owner = .Server
+        let config: Option<std.json.Value> = try owner.read(b)
+        if config is .Some(document) { saved_direct(mut meta, document) }
+    }
+    meta
+}
+
+/// Saves through the Server config owner. An uncertain write is read back, never replayed.
+/// `.Some(message)` when the server answered an explicit 5xx yet the read back confirms the value.
+pub fn set_direct_setting(b: cn.client.Backend, setting: DirectSetting) -> Option<str>
+    needs { cn.client.Api }
+    fails { RemoteError }
+{
+    let address = url(b.base, ["api", "storage", "config", "server"])
+    let answer = try cn.client.Api.send(b, cn.client.patch(address).json(setting.patch().encode()))
+    let .Ok(reply) = answer else { return confirm(b, setting, .Transport)? }
+    if reply.is_ok() {
+        let parsed = try std.json.Value.parse_bytes(reply.body)
+        if parsed is .Ok(document) && document.is_object() {
+            if setting.saved_in(document) { return .None }
+            fail RemoteError.SaveFailed
+        }
+        return confirm(b, setting, .SaveFailed)?
+    }
+    let fallback: RemoteError = if refusal_of(reply) is .Some(said) { .Server(said.clone()) } else { .SaveFailed }
+    if reply.status >= 500 { return confirm(b, setting, fallback)? }
+    fail fallback
+}
+
+fn confirm(b: cn.client.Backend, setting: DirectSetting, fallback: RemoteError) -> Option<str>
+    needs { cn.client.Api }
+    fails { RemoteError }
+{
+    let address = cn.client.apis.url(b.base, ["api", "storage", "config", "server"], [("authoritative", "1")])
+    let request = cn.client.get(address).header("Cache-Control", "no-store")
+    let answer = try cn.client.Api.send(b, request)
+    let .Ok(reply) = answer else { fail fallback.clone() }
+    let said: Option<str> = if fallback is .Server(message) { .Some(message.clone()) } else { .None }
+    if !reply.is_ok() {
+        if said.is_none() && refusal_of(reply) is .Some(message) { fail RemoteError.Server(message.clone()) }
+        fail fallback.clone()
+    }
+    let parsed = try std.json.Value.parse_bytes(reply.body)
+    if parsed is .Ok(document) && document.is_object() && setting.saved_in(document) { return said }
+    fail fallback.clone()
+}

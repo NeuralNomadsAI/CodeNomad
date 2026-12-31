@@ -1,0 +1,523 @@
+/// OpenCode integrations: catalog, host installation and the host attached to a session.
+namespace cn.client.settings.integrations
+
+const MAX_INTEGRATIONS: u64 = 64
+const MAX_OFFERS: u64 = 16
+const MAX_SUMMARIES: u64 = 16
+const MAX_NOTICES: u64 = 8
+const DOCS_TREE: str = "https://github.com/NeuralNomadsAI/opencode-integrations/tree/main/integrations/"
+const DOCS_BLOB: str = "https://github.com/NeuralNomadsAI/opencode-integrations/blob/main/integrations/"
+
+@derive(Copy, Eq, Show)
+pub enum Family { Native, VendorMcp, Api }
+@derive(Copy, Eq, Show)
+pub enum CatalogState { Fresh, Stale, Unavailable }
+@derive(Copy, Eq, Show)
+pub enum CatalogStatus { Preview, Stable, Deprecated }
+@derive(Copy, Eq, Show)
+pub enum Level { Global, Project }
+pub fn Level.key(l: Level) -> str { match l { .Global => "global", .Project => "project" } }
+@derive(Copy, Eq, Show)
+pub enum PluginRuntime { Loaded, Failed }
+@derive(Copy, Eq, Show)
+pub enum RuntimeState { Absent, Inactive, Failed, Unsupported, NonConforming, Unknown, Ok }
+@derive(Copy, Eq, Show)
+pub enum HostState { Absent, Incompatible, Outdated, Ok, Unknown, Unsupported }
+@derive(Copy, Eq, Show)
+pub enum HostAction { Install, Update }
+@derive(Copy, Eq, Show)
+pub enum ConnectionState { None, Connected, SignedOut, Error }
+
+pub struct HostStatus {
+    pub state: HostState,
+    pub part_version: Option<str>,
+    pub expected_range: Option<str>,
+    pub app_version: Option<str>,
+    pub action: Option<HostAction>,
+}
+
+pub struct ConnectionView { pub offers: Option<u64>, pub state: Option<ConnectionState> }
+
+pub struct IntegrationStatus {
+    pub version: str,
+    pub host: Option<HostStatus>,
+    pub connection: Option<ConnectionView>,
+    pub notices: Vec<str>,
+}
+
+pub struct SourceRef { pub level: Level, pub entry_index: u64, pub expected_revision: Option<str> }
+
+pub struct IntegrationView {
+    pub id: str,
+    pub display_name: str,
+    pub family: Family,
+    /// `(locale, text)`.
+    pub summary: Vec<(str, str)>,
+    pub app_name: str,
+    pub app_versions: Option<str>,
+    pub docs: Option<str>,
+    pub catalog_status: CatalogStatus,
+    pub configured: bool,
+    pub declared: bool,
+    pub runtime: Option<PluginRuntime>,
+    pub runtime_id: Option<str>,
+    pub ambiguous: bool,
+    pub levels: Vec<Level>,
+    pub configured_sources: Vec<SourceRef>,
+    pub configured_rules: Vec<SourceRef>,
+    pub version: Option<str>,
+    pub outdated: bool,
+    pub state: RuntimeState,
+    pub status: Option<IntegrationStatus>,
+}
+
+pub fn IntegrationView.installable(v: IntegrationView) -> bool { !v.ambiguous && !v.declared && v.runtime.is_none() }
+pub fn IntegrationView.recognized(v: IntegrationView) -> bool { v.configured || v.declared || v.runtime.is_some() }
+
+pub struct Snapshot {
+    pub directory: str,
+    pub catalog_state: CatalogState,
+    pub fetched_at: Option<str>,
+    pub integrations: Vec<IntegrationView>,
+    pub ambiguous_sources: Vec<SourceRef>,
+}
+
+pub struct HostOffer {
+    pub offer_id: str,
+    pub label: str,
+    pub document: Option<str>,
+    pub app_version: Option<str>,
+    pub protocol_ok: bool,
+}
+
+@derive(Eq, Show)
+pub enum BindingState { None, Unknown, Attached(str) }
+@derive(Copy, Eq, Show)
+pub enum InstallOutcome { Installed, Updated, Unchanged, Refused, Failed }
+@derive(Copy, Eq, Show)
+pub enum AttachOutcome { Attached, Busy, Gone, Refused }
+@derive(Copy, Eq, Show)
+pub enum DetachOutcome { Detached, None }
+
+@derive(Eq, Show)
+pub enum IntegrationError { RouteUnsupported, Code(str), Failed }
+
+pub fn valid_integration_id(id: str) -> bool {
+    if id.is_empty() || id.len() > 32 { return false }
+    for i in 0..id.len() {
+        let b = id.byte(i)
+        let letter = b >= 'a' && b <= 'z'
+        if !letter && (i == 0 || !((b >= '0' && b <= '9') || b == '-')) { return false }
+    }
+    true
+}
+
+pub fn valid_docs_url(url: str, id: str) -> bool {
+    valid_integration_id(id) && (url == "$DOCS_TREE$id" || url == "$DOCS_BLOB$id/plugin/README.md")
+}
+
+/// A native event after which the integrations page reads again.
+pub fn is_refresh_event(kind: str) -> bool {
+    if kind == "plugin.updated" || kind == "config.updated" { return true }
+    if !kind.starts_with("rpc.neuralnomads.") { return false }
+    let parts = kind.split(".")
+    if parts.len() != 4 { return false }
+    valid_integration_id(parts[2]) && (parts[3] == "status_changed" || parts[3] == "hosts_changed")
+}
+
+/// What a stream frame says changed: the workspace, and the session when only its binding did.
+pub fn change_event(frame: std.json.Value) -> Option<(str, Option<str>)> {
+    let .Some(id) = cn.client.apis.text_of(frame, "instanceId") else { return .None }
+    if !cn.client.apis.valid_id(id) { return .None }
+    let kind = cn.client.apis.text_of(frame, "type") ?? ""
+    if kind == "instance.eventStatus" {
+        return if cn.client.apis.text_of(frame, "status") == .Some("connected") { .Some((id, .None)) } else { .None }
+    }
+    if kind != "instance.event" { return .None }
+    let .Some(found) = cn.client.str_at(frame, "event.type") else { return .None }
+    let native = found.to_owned()
+    if is_refresh_event(native) || native == "server.connected" { return .Some((id, .None)) }
+    if native != "session.updated" && native != "session.deleted" && native != "session.moved" { return .None }
+    let .Some(session) = cn.client.str_at(frame, "event.data.sessionID") else { return .None }
+    let ses = session.to_owned()
+    if !cn.client.apis.valid_id(ses) { return .None }
+    .Some((id, .Some(ses)))
+}
+
+fn valid_directory(directory: str) -> bool {
+    cn.client.apis.absolute(directory) && directory.trim() == directory && directory.len() <= 32768
+        && !cn.client.apis.has_control(directory)
+}
+
+fn chars_within(value: str, max: u64) -> bool {
+    let n = 0u64
+    for _c in value.chars() { n = n + 1 }
+    n <= max
+}
+
+fn plain(value: str, max: u64) -> bool {
+    !value.is_empty() && chars_within(value, max) && !cn.client.apis.has_control(value)
+}
+
+/// Plain text which names no path.
+fn display(value: str, max: u64) -> bool { plain(value, max) && !value.contains("/") && !value.contains("\\") }
+
+fn offer_id(value: str) -> bool { value.len() >= 8 && value.len() <= 64 && cn.client.apis.valid_id(value) }
+
+fn session_id(value: str) -> bool { value.starts_with("ses") && value.len() <= 128 && cn.client.apis.valid_id(value) }
+
+fn plain_of(v: std.json.Value, key: str, max: u64) -> Option<str> {
+    let .Some(text) = cn.client.apis.text_of(v, key) else { return .None }
+    if plain(text, max) { .Some(text) } else { .None }
+}
+
+/// The member as an owned value, `.Null` when absent.
+fn member(v: std.json.Value, key: str) -> std.json.Value {
+    if v.get_view(key) is .Some(found) { found.to_owned() } else { .Null }
+}
+
+pub fn parse_binding(value: std.json.Value) -> BindingState {
+    if !value.is_object() { return .Unknown }
+    let state = cn.client.apis.text_of(value, "state") ?? ""
+    if value.len() == 1 && state == "none" { return .None }
+    if value.len() == 2 && state == "attached" && cn.client.apis.text_of(value, "label") is .Some(label)
+        && display(label, 120) {
+        return .Attached(label.clone())
+    }
+    .Unknown
+}
+
+pub fn parse_hosts(value: std.json.Value) -> Vec<HostOffer> fails { IntegrationError } {
+    let items = member(value, "offers")
+    if !items.is_array() || items.len() > MAX_OFFERS { fail .Failed }
+    let offers: Vec<HostOffer> = []
+    for i in 0..items.len() {
+        let .Some(item) = items.at_view(i) else { fail .Failed }
+        let .Some(id) = cn.client.apis.text_of(item, "offerID") else { fail .Failed }
+        let .Some(label) = cn.client.apis.text_of(item, "label") else { fail .Failed }
+        if !offer_id(id) || !display(label, 120) { fail .Failed }
+        let protocol = cn.client.apis.text_of(item, "protocol") ?? ""
+        if protocol != "ok" && protocol != "incompatible" { fail .Failed }
+        offers.push(HostOffer {
+            offer_id: id,
+            label,
+            document: offer_text(item, "document", 120)?,
+            app_version: offer_text(item, "appVersion", 64)?,
+            protocol_ok: protocol == "ok",
+        })
+    }
+    offers
+}
+
+fn offer_text(item: std.json.Value, key: str, max: u64) -> Option<str> fails { IntegrationError } {
+    if cn.client.apis.absent(item, key) { return .None }
+    let .Some(text) = cn.client.apis.text_of(item, key) else { fail .Failed }
+    if !display(text, max) { fail .Failed }
+    .Some(text)
+}
+
+fn source_refs(list: std.json.Value) -> Vec<SourceRef> {
+    let out: Vec<SourceRef> = []
+    for i in 0..std.num.min<u64>(list.len(), MAX_INTEGRATIONS * 4) {
+        let .Some(item) = list.at_view(i) else { continue }
+        let said = cn.client.apis.text_of(item, "scope") ?? ""
+        if said != "global" && said != "project" { continue }
+        let .Some(entry_index) = cn.client.apis.num_of(item, "entryIndex") else { continue }
+        let revision: Option<str> = if cn.client.apis.text_of(item, "expectedRevision") is .Some(r)
+            && !r.is_empty() && r.len() <= 128 {
+            .Some(r.clone())
+        } else {
+            .None
+        }
+        out.push(SourceRef { level: if said == "global" { .Global } else { .Project }, entry_index, expected_revision: revision })
+    }
+    out
+}
+
+pub fn parse_snapshot(value: std.json.Value, requested: str) -> Snapshot fails { IntegrationError } {
+    let .Some(received) = cn.client.settings.providers.location_of(value) else { fail .Failed }
+    if !cn.client.apis.same_path(received, requested) { fail .Failed }
+    let catalog = member(value, "catalog")
+    let said = cn.client.apis.text_of(catalog, "state") ?? ""
+    let state: CatalogState = if said == "fresh" { .Fresh } else if said == "stale" { .Stale }
+        else if said == "unavailable" { .Unavailable } else { fail .Failed }
+    let items = member(value, "integrations")
+    if !items.is_array() || items.len() > MAX_INTEGRATIONS { fail .Failed }
+    let integrations: Vec<IntegrationView> = []
+    for i in 0..items.len() {
+        let .Some(item) = items.at_view(i) else { fail .Failed }
+        integrations.push(entry(item)?)
+    }
+    Snapshot {
+        directory: received.clone(),
+        catalog_state: state,
+        fetched_at: plain_of(catalog, "fetchedAt", 64),
+        integrations,
+        ambiguous_sources: source_refs(member(value, "ambiguousSources")),
+    }
+}
+
+fn entry(item: std.json.Value) -> IntegrationView fails { IntegrationError } {
+    let .Some(id) = cn.client.apis.text_of(item, "id") else { fail .Failed }
+    if !valid_integration_id(id) { fail .Failed }
+    let .Some(display_name) = plain_of(item, "displayName", 80) else { fail .Failed }
+    let kind = cn.client.apis.text_of(item, "family") ?? ""
+    let family: Family = if kind == "native" { .Native } else if kind == "vendor-mcp" { .VendorMcp }
+        else if kind == "api" { .Api } else { fail .Failed }
+    let summary: Vec<(str, str)> = []
+    let texts = member(item, "summary")
+    let pairs = cn.client.settings.providers.members(texts)
+    for i in 0..std.num.min<u64>(pairs.len(), MAX_SUMMARIES) {
+        let locale = pairs[i].0.clone()
+        if plain_of(texts, locale, 300) is .Some(text) { summary.push((locale, text.clone())) }
+    }
+    let app = member(item, "app")
+    let .Some(app_name) = plain_of(app, "name", 60) else { fail .Failed }
+    let docs: Option<str> = if cn.client.apis.text_of(item, "docs") is .Some(u) && valid_docs_url(u, id) { .Some(u.clone()) } else { .None }
+    let status_word = cn.client.apis.text_of(item, "catalogStatus") ?? ""
+    let catalog_status: CatalogStatus = if status_word == "preview" { .Preview } else if status_word == "stable" { .Stable }
+        else if status_word == "deprecated" { .Deprecated } else { fail .Failed }
+    let .Some(configured) = cn.client.apis.flag_of(item, "configured") else { fail .Failed }
+    let plugin = member(item, "plugin")
+    let .Some(declared) = cn.client.apis.flag_of(plugin, "declared") else { fail .Failed }
+    let runtime: Option<PluginRuntime> = .None
+    if !cn.client.apis.absent(plugin, "runtime") {
+        let word = cn.client.apis.text_of(plugin, "runtime") ?? ""
+        if word == "loaded" { runtime = .Some(.Loaded) } else if word == "failed" { runtime = .Some(.Failed) } else { fail .Failed }
+    }
+    let levels: Vec<Level> = []
+    let listed = member(item, "scopes")
+    for i in 0..listed.len() {
+        let .Some(one) = listed.at_view(i) else { continue }
+        let .Some(word) = one.as_str() else { continue }
+        if word == "global" && !levels.contains(.Global) { levels.push(.Global) }
+        if word == "project" && !levels.contains(.Project) { levels.push(.Project) }
+    }
+    let now = cn.client.apis.text_of(item, "state") ?? ""
+    let state: RuntimeState = if now == "absent" { .Absent } else if now == "inactive" { .Inactive }
+        else if now == "failed" { .Failed } else if now == "unsupported" { .Unsupported }
+        else if now == "non-conforming" { .NonConforming } else if now == "unknown" { .Unknown }
+        else if now == "ok" { .Ok } else { fail .Failed }
+    let status: Option<IntegrationStatus> = if state == .Ok && !cn.client.apis.absent(item, "status") {
+        .Some(status_of(member(item, "status"))?)
+    } else {
+        .None
+    }
+    IntegrationView {
+        id: id.clone(),
+        display_name,
+        family,
+        summary,
+        app_name,
+        app_versions: plain_of(app, "versions", 64),
+        docs,
+        catalog_status,
+        configured,
+        declared,
+        runtime,
+        runtime_id: plain_of(plugin, "runtimeId", 128),
+        ambiguous: cn.client.apis.flag_of(item, "ambiguous") == .Some(true),
+        levels,
+        configured_sources: source_refs(member(item, "configuredSources")),
+        configured_rules: source_refs(member(item, "configuredRules")),
+        version: plain_of(item, "version", 64),
+        outdated: cn.client.apis.flag_of(item, "outdated") == .Some(true),
+        state,
+        status,
+    }
+}
+
+fn status_of(value: std.json.Value) -> IntegrationStatus fails { IntegrationError } {
+    let .Some(version) = plain_of(value, "version", 64) else { fail .Failed }
+    let host: Option<HostStatus> = .None
+    if !cn.client.apis.absent(value, "host") {
+        let h = member(value, "host")
+        let word = cn.client.apis.text_of(h, "state") ?? ""
+        let state: HostState = if word == "absent" { .Absent } else if word == "incompatible" { .Incompatible }
+            else if word == "outdated" { .Outdated } else if word == "ok" { .Ok } else if word == "unknown" { .Unknown }
+            else if word == "unsupported" { .Unsupported } else { fail .Failed }
+        let action: Option<HostAction> = .None
+        if !cn.client.apis.absent(h, "action") {
+            let asked = cn.client.apis.text_of(h, "action") ?? ""
+            if asked == "install" { action = .Some(.Install) } else if asked == "update" { action = .Some(.Update) } else { fail .Failed }
+        }
+        let app: Option<str> = if cn.client.apis.text_of(h, "appVersion") is .Some(v) && display(v, 64) { .Some(v.clone()) } else { .None }
+        host = .Some(HostStatus {
+            state, action, app_version: app,
+            part_version: plain_of(h, "partVersion", 64),
+            expected_range: plain_of(h, "expectedRange", 64),
+        })
+    }
+    let connection: Option<ConnectionView> = .None
+    if !cn.client.apis.absent(value, "connection") {
+        let c = member(value, "connection")
+        let offers: Option<u64> = .None
+        if !cn.client.apis.absent(c, "offers") {
+            let .Some(count) = cn.client.apis.num_of(c, "offers") else { fail .Failed }
+            if count > MAX_OFFERS { fail .Failed }
+            offers = .Some(count)
+        }
+        let state: Option<ConnectionState> = .None
+        if !cn.client.apis.absent(c, "state") {
+            let word = cn.client.apis.text_of(c, "state") ?? ""
+            state = if word == "none" { .Some(.None) } else if word == "connected" { .Some(.Connected) }
+                else if word == "signed_out" { .Some(.SignedOut) } else if word == "error" { .Some(.Error) }
+                else { fail .Failed }
+        }
+        connection = .Some(ConnectionView { offers, state })
+    }
+    let notices: Vec<str> = []
+    let listed = member(value, "notices")
+    for i in 0..std.num.min<u64>(listed.len(), MAX_NOTICES) {
+        if listed.at_view(i) is .Some(one) && one.as_str() is .Some(text) && plain(text, 32) { notices.push(text.clone()) }
+    }
+    IntegrationStatus { version, host, connection, notices }
+}
+
+/// A successful reply's JSON, or why there is none. An old server says it has no such route.
+pub fn classify(status: u16, body: Option<std.json.Value>) -> std.json.Value fails { IntegrationError } {
+    if status >= 200 && status < 300 {
+        let .Some(value) = body else { fail .Failed }
+        return value.clone()
+    }
+    if status == 405 || status == 501 { fail .RouteUnsupported }
+    let missing = true
+    if body is .Some(value) {
+        if cn.client.apis.text_of(value, "code") is .Some(code) && !code.is_empty() && code.len() <= 32 { fail .Code(code.clone()) }
+        if cn.client.apis.text_of(value, "error") is .Some(said) {
+            missing = std.text.ascii_lower_str(said) == "not found" || said.starts_with("Route ")
+        }
+    }
+    if status == 404 && missing { fail .RouteUnsupported }
+    fail .Failed
+}
+
+fn route(b: cn.client.Backend, integration: str, leaf: str, query: [(str, str)]) -> str {
+    cn.client.apis.url(b.base, ["api", "workspaces", b.workspace.clone(), "integrations", integration.clone(), leaf.clone()], query)
+}
+
+fn check(b: cn.client.Backend, directory: str, integration: str) fails { IntegrationError } {
+    if !cn.client.apis.valid_id(b.workspace) || !valid_directory(directory) || !valid_integration_id(integration) { fail .Failed }
+}
+
+fn exchange(b: cn.client.Backend, request: cn.client.Request) -> std.json.Value
+    needs { cn.client.Api }
+    fails { IntegrationError }
+{
+    let sent = try cn.client.Api.send(b, request.clone().header("cache-control", "no-store"))
+    let .Ok(reply) = sent else { fail IntegrationError.Failed }
+    let parsed = try std.json.Value.parse_bytes(reply.body)
+    let body: Option<std.json.Value> = if parsed is .Ok(value) { .Some(value.clone()) } else { .None }
+    classify(reply.status, body)?
+}
+
+/// The folder whose integrations to show: the session's, else the project's.
+pub fn resolve_directory(b: cn.client.Backend, session: Option<str>) -> str
+    needs { cn.client.Api }
+    fails { IntegrationError }
+{
+    if !cn.client.apis.valid_id(b.workspace) { fail IntegrationError.Failed }
+    if session is .Some(id) {
+        return cn.client.settings.session_directory_of(b, id) catch { _ => fail IntegrationError.Failed }
+    }
+    let projects = exchange(b, cn.client.get(cn.client.apis.url(b.base, ["api", "workspaces"], [])))?
+    for i in 0..std.num.min<u64>(projects.len(), 128) {
+        let .Some(project) = projects.at_view(i) else { continue }
+        if cn.client.apis.text_of(project, "id") != .Some(b.workspace.clone()) { continue }
+        if cn.client.apis.text_of(project, "path") is .Some(path) && cn.client.apis.absolute(path) { return path.clone() }
+    }
+    fail IntegrationError.Failed
+}
+
+/// `cached`: accept the catalog the server already has, for display only.
+pub fn load(b: cn.client.Backend, directory: str, cached: bool) -> Snapshot
+    needs { cn.client.Api }
+    fails { IntegrationError }
+{
+    if !cn.client.apis.valid_id(b.workspace) || !valid_directory(directory) { fail IntegrationError.Failed }
+    let url = cn.client.apis.url(
+        b.base, ["api", "workspaces", b.workspace.clone(), "integrations"], [("directory", directory.clone())])
+    let request = cn.client.get(url)
+    if cached { request = request.header("prefer", "codenomad-cached-catalog") }
+    parse_snapshot(exchange(b, request)?, directory)?
+}
+
+fn post(b: cn.client.Backend, directory: str, integration: str, leaf: str, body: std.json.Value) -> std.json.Value
+    needs { cn.client.Api }
+    fails { IntegrationError }
+{
+    let url = route(b, integration, leaf, [("directory", directory.clone())])
+    exchange(b, cn.client.post(url).json(body.encode()))?
+}
+
+pub fn install_catalog(b: cn.client.Backend, directory: str, integration: str, level: Level)
+    needs { cn.client.Api }
+    fails { IntegrationError }
+{
+    check(b, directory, integration)?
+    let body = std.json.object()
+    body.push("scope", .Str { value: level.key() })
+    let receipt = post(b, directory, integration, "install", body.finish())?
+    let installed = receipt.is_object() && receipt.len() == 3
+        && cn.client.apis.text_of(receipt, "scope") == .Some(level.key())
+        && !(cn.client.apis.text_of(receipt, "spec") ?? "").is_empty()
+        && cn.client.apis.flag_of(receipt, "reloadPending") == .Some(true)
+    if !installed { fail IntegrationError.Failed }
+}
+
+fn outcome(receipt: std.json.Value) -> str { cn.client.apis.text_of(receipt, "outcome") ?? "" }
+
+pub fn install_host(b: cn.client.Backend, directory: str, integration: str) -> InstallOutcome
+    needs { cn.client.Api }
+    fails { IntegrationError }
+{
+    check(b, directory, integration)?
+    let said = outcome(post(b, directory, integration, "install-host", std.json.object().finish())?)
+    if said == "installed" { .Installed } else if said == "updated" { .Updated } else if said == "unchanged" { .Unchanged }
+    else if said == "refused" { .Refused } else if said == "failed" { .Failed } else { fail IntegrationError.Failed }
+}
+
+pub fn read_binding(b: cn.client.Backend, directory: str, integration: str, session: str) -> BindingState
+    needs { cn.client.Api }
+{
+    let checked = try { check(b, directory, integration)? }
+    if checked.is_err() || !session_id(session) { return .Unknown }
+    let url = route(b, integration, "binding", [("directory", directory.clone()), ("sessionID", session.clone())])
+    let answer = try exchange(b, cn.client.get(url))
+    if answer is .Ok(value) { parse_binding(value) } else { .Unknown }
+}
+
+pub fn list_hosts(b: cn.client.Backend, directory: str, integration: str) -> Vec<HostOffer>
+    needs { cn.client.Api }
+    fails { IntegrationError }
+{
+    check(b, directory, integration)?
+    let url = route(b, integration, "hosts", [("directory", directory.clone())])
+    parse_hosts(exchange(b, cn.client.get(url))?)?
+}
+
+pub fn attach_host(b: cn.client.Backend, directory: str, integration: str, session: str, offer: str) -> AttachOutcome
+    needs { cn.client.Api }
+    fails { IntegrationError }
+{
+    check(b, directory, integration)?
+    if !session_id(session) || !offer_id(offer) { fail IntegrationError.Failed }
+    let body = std.json.object()
+    body.push("sessionID", .Str { value: session.clone() })
+    body.push("offerID", .Str { value: offer.clone() })
+    let said = outcome(post(b, directory, integration, "attach", body.finish())?)
+    if said == "attached" { .Attached } else if said == "busy" { .Busy } else if said == "gone" { .Gone }
+    else if said == "refused" { .Refused } else { fail IntegrationError.Failed }
+}
+
+pub fn detach_host(b: cn.client.Backend, directory: str, integration: str, session: str) -> DetachOutcome
+    needs { cn.client.Api }
+    fails { IntegrationError }
+{
+    check(b, directory, integration)?
+    if !session_id(session) { fail IntegrationError.Failed }
+    let body = std.json.object()
+    body.push("sessionID", .Str { value: session.clone() })
+    let said = outcome(post(b, directory, integration, "detach", body.finish())?)
+    if said == "detached" { .Detached } else if said == "none" { .None } else { fail IntegrationError.Failed }
+}

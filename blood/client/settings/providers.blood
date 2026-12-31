@@ -237,3 +237,13 @@ pub fn route_missing(status: u16, body: str) -> bool {
     cn.client.apis.num_of(v, "statusCode") == .Some(404) && not_found
         && (cn.client.apis.text_of(v, "message") ?? "").starts_with("Route ")
 }
+
+/// An object's members in the order written; empty for another value.
+pub fn members(v: std.json.Value) -> Vec<(str, std.json.Value)> {
+    let out: Vec<(str, std.json.Value)> = []
+    match v {
+        .Object { keys, values } => for i in 0..keys.len() { out.push((keys[i].clone(), values[i].clone())) },
+        _ => {}
+    }
+    out
+}

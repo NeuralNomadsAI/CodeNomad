@@ -1,0 +1,67 @@
+/// Integrations and Remote Control replies, refused when anything is off.
+namespace cn.client.settings.remote
+
+fn parsed(text: str) -> std.json.Value {
+    let out = try std.json.Value.parse(text)
+    assert out.is_ok()
+    out.ok() ?? .Null
+}
+
+test "integration documentation links and session bindings fail closed" {
+    let tree = "https://github.com/NeuralNomadsAI/opencode-integrations/tree/main/integrations"
+    assert cn.client.settings.integrations.valid_docs_url("$tree/blender", "blender")
+    assert !cn.client.settings.integrations.valid_docs_url("$tree/godot", "blender")
+    assert !cn.client.settings.integrations.valid_docs_url("$tree/blender?ref=1", "blender")
+    let attached = cn.client.settings.integrations.parse_binding(parsed(r#"{"state":"attached","label":"scene.blend"}"#))
+    assert attached == .Attached("scene.blend")
+    for reply in [
+        r#"{"state":"attached","label":"a/b.blend"}"#,
+        r#"{"state":"attached","label":"scene.blend","extra":1}"#,
+        r#"{"state":"none","extra":1}"#,
+    ] { assert cn.client.settings.integrations.parse_binding(parsed(reply)) == .Unknown }
+}
+
+test "integration events name the workspace, and the session when only its binding changed" {
+    let rpc = parsed(r#"{"type":"instance.event","instanceId":"ws-1","event":{"type":"rpc.neuralnomads.blender.hosts_changed"}}"#)
+    assert cn.client.settings.integrations.change_event(rpc) == .Some(("ws-1", .None))
+    let moved = parsed(r#"{"type":"instance.event","instanceId":"ws-1","event":{"type":"session.moved","data":{"sessionID":"ses_1"}}}"#)
+    assert cn.client.settings.integrations.change_event(moved) == .Some(("ws-1", .Some("ses_1")))
+    assert cn.client.settings.integrations.is_refresh_event("config.updated")
+    assert !cn.client.settings.integrations.is_refresh_event("rpc.other.blender.status_changed")
+}
+
+test "a refused integration route differs from a refused integration action" {
+    let code = parsed(r#"{"error":"Integration attachment unsupported","code":"unsupported"}"#)
+    let refused = try { cn.client.settings.integrations.classify(409, .Some(code))? }
+    assert match refused { .Err(e) => e == .Code("unsupported"), _ => false }
+    let old = try { cn.client.settings.integrations.classify(404, .Some(parsed(r#"{"error":"Not found"}"#)))? }
+    assert match old { .Err(e) => e == .RouteUnsupported, _ => false }
+    let gone = try { cn.client.settings.integrations.classify(404, .Some(parsed(r#"{"error":"Workspace not found"}"#)))? }
+    assert match gone { .Err(e) => e == .Failed, _ => false }
+    let offers = parsed(r#"{"offers":[{"offerID":"short","label":"ok","protocol":"ok"}]}"#)
+    assert try { cn.client.settings.integrations.parse_hosts(offers)? } is .Err(_)
+}
+
+test "a pairing invitation must point at the expected origin and carry a code" {
+    let good = parsed(r#"{"url":"https://host.example/remote-pair#abcdefghijklmnopqrst","expiresAt":"2026-12-31T23:00:00Z"}"#)
+    let invitation = pairing_of(good, "https://host.example")?
+    let at = invitation.expires_at
+    assert invitation.remaining_ms(at) == 0
+    assert invitation.remaining_ms(std.time.Timestamp { ns: at.ns - 60000000000 }) == 60000
+    assert invitation.remaining_ms(std.time.Timestamp { ns: at.ns - 3600000000000 }) == 0
+    assert try { pairing_of(good, "https://other.example")? } is .Err(_)
+    let short = parsed(r#"{"url":"https://host.example/remote-pair#abc","expiresAt":"2026-12-31T23:00:00Z"}"#)
+    assert try { pairing_of(short, "https://host.example")? } is .Err(_)
+    assert parse_https_port(" ") == .Some(.None) && parse_https_port("9898") == .Some(.Some(9898))
+    assert parse_https_port("80").is_none() && parse_https_port("port").is_none()
+}
+
+test "a status signed by another server is refused, and HTML is no error message" {
+    let receipt = parsed(r#"{"manageable":true,"state":"connected","serverId":"b","directOrigins":["https://a.example","http://b"]}"#)
+    assert try { status_of(receipt, .Some("a"))? } is .Err(_)
+    let status = status_of(receipt, .Some("b"))?
+    assert status.state == .Connected && status.direct_origins.len() == 1
+    assert error_message("application/json", r#"{"error":" no\u0007 "}"#) == .Some("no")
+    assert error_message("text/plain", "<html><body>502</body></html>").is_none()
+    assert error_message("text/plain", "busy") == .Some("busy")
+}

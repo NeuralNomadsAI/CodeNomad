@@ -1,0 +1,194 @@
+/// Administration of the selected computer's desktop app or standalone server.
+namespace cn.client.settings.server_admin
+
+pub const INSTALL_TIMEOUT_MS: u64 = 180000
+pub const RESTART_TIMEOUT_MS: u64 = 120000
+pub const RESTART_POLL_MS: u64 = 2000
+const MAX_BODY_BYTES: u64 = 16384
+
+@derive(Eq, Show)
+pub enum AdminError {
+    Unavailable(Option<str>),
+    InProgress,
+    UpdateFailed,
+    Server(str),
+    Transport,
+    InvalidResponse,
+}
+
+@derive(Copy, Eq, Show)
+pub enum UpdateTarget { Desktop, Server }
+
+pub struct UpdateCheck {
+    pub supported: bool,
+    pub reason: Option<str>,
+    pub feed: Option<str>,
+    pub current_version: Option<str>,
+    pub status: Option<str>,
+    pub next_version: Option<str>,
+    pub tag: Option<str>,
+}
+
+pub struct UpdateApply {
+    pub outcome: str,
+    pub version: Option<str>,
+    pub from: Option<str>,
+    pub to: Option<str>,
+    pub tag: Option<str>,
+    pub restarting: bool,
+}
+
+pub fn update_url(base: str, target: UpdateTarget) -> str {
+    let kind: str = match target { .Desktop => "desktop", .Server => "server" }
+    cn.client.apis.url(base, ["api", kind, "update"], [])
+}
+
+/// What a refused administration request means, from its status and body.
+pub fn refusal(status: u16, body: std.json.Value) -> AdminError {
+    let code = cn.client.apis.text_of(body, "code")
+    let said = cn.client.apis.text_of(body, "error")
+    if status == 409 {
+        if code == .Some("update_in_progress") { return .InProgress }
+        return .Unavailable(if code.is_some() { code } else { said })
+    }
+    if status == 404 || status == 405 { return .Unavailable(code) }
+    if code == .Some("update_failed") { return .UpdateFailed }
+    if said is .Some(message) && !message.trim().is_empty() { return .Server(message.clone()) }
+    .Transport
+}
+
+pub fn update_check(reply: std.json.Value) -> UpdateCheck fails { AdminError } {
+    let .Some(supported) = cn.client.apis.flag_of(reply, "supported") else { fail .InvalidResponse }
+    UpdateCheck {
+        supported,
+        reason: cn.client.apis.text_of(reply, "reason"),
+        feed: cn.client.apis.text_of(reply, "feed"),
+        current_version: cn.client.apis.text_of(reply, "currentVersion"),
+        status: cn.client.apis.text_of(reply, "status"),
+        next_version: cn.client.apis.text_of(reply, "nextVersion"),
+        tag: cn.client.apis.text_of(reply, "tag"),
+    }
+}
+
+/// The answer to applying an update. A lost receipt of the desktop needs a version check, a
+/// definite failure does not.
+pub fn update_apply(target: UpdateTarget, status: u16, body: str) -> UpdateApply fails { AdminError } {
+    let parsed = try std.json.Value.parse(body)
+    let value: std.json.Value = if parsed is .Ok(v) { v.clone() } else { .Null }
+    if status < 200 || status >= 300 {
+        let error = refusal(status, value)
+        // A saved server or a proxy can give up before the PC replies.
+        if target == .Desktop && status >= 500 && error != .UpdateFailed { fail AdminError.Transport }
+        fail error
+    }
+    let .Some(outcome) = cn.client.apis.text_of(value, "outcome") else {
+        // The host can restart after the headers but before the full receipt reaches us.
+        fail if target == .Desktop { AdminError.Transport } else { AdminError.InvalidResponse }
+    }
+    UpdateApply {
+        outcome,
+        version: cn.client.apis.text_of(value, "version"),
+        from: cn.client.apis.text_of(value, "from"),
+        to: cn.client.apis.text_of(value, "to"),
+        tag: cn.client.apis.text_of(value, "tag"),
+        restarting: cn.client.apis.flag_of(value, "restarting") ?? false,
+    }
+}
+
+fn sent(b: cn.client.Backend, r: cn.client.Request) -> cn.client.Reply needs { cn.client.Api } fails { AdminError } {
+    cn.client.Api.send(b, r.clone()) catch { _ => fail AdminError.Transport }
+}
+
+fn body_of(reply: cn.client.Reply) -> std.json.Value {
+    let parsed = try std.json.Value.parse_bytes(reply.body)
+    if parsed is .Ok(value) { value.clone() } else { .Null }
+}
+
+pub fn check_update(b: cn.client.Backend, target: UpdateTarget) -> UpdateCheck needs { cn.client.Api } fails { AdminError } {
+    let reply = sent(b, cn.client.get(update_url(b.base, target)).max(MAX_BODY_BYTES))?
+    if !reply.is_ok() { fail refusal(reply.status, body_of(reply)) }
+    update_check(body_of(reply))?
+}
+
+pub fn apply_update(b: cn.client.Backend, target: UpdateTarget, offer: Option<UpdateCheck>) -> UpdateApply
+    needs { cn.client.Api }
+    fails { AdminError }
+{
+    let request = cn.client.post(update_url(b.base, target)).max(MAX_BODY_BYTES)
+    if target == .Server {
+        request = request.timeout(INSTALL_TIMEOUT_MS)
+    } else {
+        let .Some(o) = offer else { fail AdminError.InvalidResponse }
+        if !o.supported || o.status != .Some("available") { fail AdminError.InvalidResponse }
+        let .Some(feed) = o.feed else { fail AdminError.InvalidResponse }
+        let .Some(version) = o.next_version else { fail AdminError.InvalidResponse }
+        let body = std.json.object()
+        body.push("feed", .Str { value: feed.clone() })
+        body.push("version", .Str { value: version.clone() })
+        // Match the saved-server relay's window for a long write.
+        request = request.timeout(1800000).json(body.finish().encode())
+    }
+    let reply = sent(b, request)?
+    update_apply(target, reply.status, std.text.from_utf8_lossy(reply.body))?
+}
+
+fn post(b: cn.client.Backend, path: [str]) needs { cn.client.Api } fails { AdminError } {
+    let url = cn.client.apis.url(b.base, path, [])
+    let reply = sent(b, cn.client.post(url).timeout(15000))?
+    if !reply.is_ok() { fail refusal(reply.status, body_of(reply)) }
+}
+
+pub fn restart(b: cn.client.Backend) needs { cn.client.Api } fails { AdminError } {
+    post(b, ["api", "server", "restart"])?
+}
+
+/// The server replies before it stops.
+pub fn shutdown(b: cn.client.Backend) needs { cn.client.Api } fails { AdminError } {
+    post(b, ["api", "host", "shutdown"])?
+}
+
+fn start_id(meta: std.json.Value) -> Option<str> { cn.client.apis.text_of(meta, "startId") }
+
+/// Reads `meta.startId` before asking for a restart. Without `require_meta`, a failed read still
+/// restarts and returns `.None`.
+pub fn restart_with_start_id(b: cn.client.Backend, require_meta: bool) -> Option<str>
+    needs { cn.client.Api }
+    fails { AdminError }
+{
+    let meta: Option<std.json.Value> = try cn.client.settings.metadata_of(b)
+    if meta.is_none() && require_meta { fail AdminError.Transport }
+    let before: Option<str> = if meta is .Some(value) { start_id(value) } else { .None }
+    restart(b)?
+    before
+}
+
+/// Whether `/api/meta` comes from a server started after `before`. A server that reports no
+/// `startId` is new once its address went silent.
+pub fn restart_confirmed(meta: std.json.Value, before: Option<str>, lost: bool) -> bool {
+    start_id(meta) != before || (lost && before.is_none())
+}
+
+/// Polls `/api/meta` until the restarted server answers. Fails with `true` when the last poll
+/// failed, `false` when the old server kept answering.
+pub fn wait_for_restart(b: cn.client.Backend, before: Option<str>, interval_ms: u64, timeout_ms: u64) -> std.json.Value
+    needs { cn.client.Api, std.sys.Clock }
+    fails { RestartTimeout }
+{
+    let lost = false
+    let since = std.sys.Clock.wall().ns
+    while true {
+        std.sys.Clock.sleep(std.time.millis(interval_ms.to_i64()))
+        let answer: Option<std.json.Value> = try cn.client.settings.metadata_of(b)
+        if answer is .Some(meta) {
+            if restart_confirmed(meta, before, lost) { return meta.clone() }
+            lost = false
+        } else {
+            lost = true
+        }
+        if std.sys.Clock.wall().ns - since >= timeout_ms.to_i64() * 1000000 { fail RestartTimeout { lost } }
+    }
+    fail RestartTimeout { lost }
+}
+
+@derive(Eq, Show)
+pub struct RestartTimeout { pub lost: bool }

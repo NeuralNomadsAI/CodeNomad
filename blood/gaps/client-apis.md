@@ -1,0 +1,2 @@
+- `cn.client.settings.watch` gathers what to reread from stream items; opening the preferences stream, reconnecting with `backoff_ms`, the ping reply and server re-attestation wait for the stream driver.
+- `files/images.rs` and its raster admission (Markdown image reads, size and AVIF bounds) and the Web playback and download URLs of media files are not ported.

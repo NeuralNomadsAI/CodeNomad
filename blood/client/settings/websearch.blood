@@ -1,0 +1,288 @@
+/// Web search providers, their keys and the default per configuration level.
+namespace cn.client.settings.websearch
+
+@derive(Eq, Show)
+pub struct SearchProvider { pub id: str, pub name: str }
+
+@derive(Eq, Show)
+pub enum SearchConnection { Env(str), Credential(str, str) }
+
+pub struct SearchIntegration {
+    pub id: str,
+    pub name: str,
+    pub supports_key: bool,
+    pub connections: Vec<SearchConnection>,
+}
+
+/// The configuration level a default is written at.
+@derive(Copy, Eq, Show)
+pub enum Level { Global, Project }
+
+pub fn Level.key(l: Level) -> str {
+    match l { .Global => "global", .Project => "project" }
+}
+
+pub fn Level.message(l: Level) -> str {
+    match l { .Global => "settings.websearch.global", .Project => "settings.websearch.project" }
+}
+
+@derive(Eq, Show)
+pub enum Selection { Default, Off, Provider(str) }
+
+pub struct LevelEntry { pub level: Level, pub path: str, pub selection: Selection }
+
+pub struct DefaultsSnapshot { pub effective: Selection, pub levels: Vec<LevelEntry> }
+
+pub struct Snapshot {
+    pub directory: str,
+    pub catalog_available: bool,
+    pub providers: Vec<SearchProvider>,
+    pub integrations: Vec<SearchIntegration>,
+    /// `.None` when the server has no default settings.
+    pub defaults: Option<DefaultsSnapshot>,
+}
+
+@derive(Copy, Eq, Show)
+pub enum SearchError {
+    InvalidLocation,
+    LocationChanged,
+    InvalidProviders,
+    InvalidIntegrations,
+    InvalidSelection,
+    InvalidLevels,
+    InvalidRequest,
+}
+
+fn label_of(v: std.json.Value, key: str) -> Option<str> {
+    let .Some(member) = v.get_view(key) else { return .None }
+    cn.client.settings.providers.label(member)
+}
+
+pub fn parse_providers(value: std.json.Value) -> Vec<SearchProvider> fails { SearchError } {
+    if !value.is_array() || value.len() > 512 { fail .InvalidProviders }
+    let seen: Set<str> = Set.new<str>()
+    let out: Vec<SearchProvider> = []
+    for i in 0..value.len() {
+        let .Some(item) = value.at_view(i) else { continue }
+        let .Some(id) = label_of(item, "id") else { continue }
+        if !seen.insert(id.clone()) { continue }
+        let name = label_of(item, "name") ?? id.clone()
+        out.push(SearchProvider { id, name })
+    }
+    out
+}
+
+/// The integrations of the search providers only.
+pub fn parse_integrations(value: std.json.Value, providers: [SearchProvider]) -> Vec<SearchIntegration> fails { SearchError } {
+    if !value.is_array() || value.len() > 2048 { fail .InvalidIntegrations }
+    let out: Vec<SearchIntegration> = []
+    for i in 0..value.len() {
+        let .Some(item) = value.at_view(i) else { continue }
+        let .Some(id) = label_of(item, "id") else { continue }
+        let searches = providers.any { p => p.id == id }
+        if !searches { continue }
+        let supports_key = false
+        if item.get_view("methods") is .Some(methods) {
+            for j in 0..methods.len() {
+                if methods.at_view(j) is .Some(m) && cn.client.apis.text_of(m, "type") == .Some("key") { supports_key = true }
+            }
+        }
+        let connections: Vec<SearchConnection> = []
+        if item.get_view("connections") is .Some(entries) {
+            for j in 0..std.num.min<u64>(entries.len(), 64) {
+                let .Some(entry) = entries.at_view(j) else { continue }
+                let kind = cn.client.apis.text_of(entry, "type") ?? ""
+                if kind == "env" {
+                    if label_of(entry, "name") is .Some(name) { connections.push(.Env(name.clone())) }
+                } else if kind == "credential" {
+                    let .Some(credential) = label_of(entry, "id") else { continue }
+                    let .Some(title) = label_of(entry, "label") else { continue }
+                    connections.push(.Credential(credential, title))
+                }
+            }
+        }
+        out.push(SearchIntegration { name: label_of(item, "name") ?? id.clone(), id, supports_key, connections })
+    }
+    out
+}
+
+fn selection_of(v: std.json.Value, key: str) -> Selection fails { SearchError } {
+    if cn.client.apis.absent(v, key) { return .Default }
+    if cn.client.apis.flag_of(v, key) == .Some(false) { return .Off }
+    let .Some(provider) = label_of(v, key) else { fail .InvalidSelection }
+    .Provider(provider)
+}
+
+pub fn parse_defaults(value: std.json.Value, directory: str) -> DefaultsSnapshot fails { SearchError } {
+    let .Some(received) = cn.client.settings.providers.location_of(value) else { fail .InvalidLocation }
+    if !cn.client.apis.same_path(directory, received) { fail .LocationChanged }
+    let effective = selection_of(value, "effective")?
+    let .Some(rows) = value.get_view("scopes") else { fail .InvalidLevels }
+    if !rows.is_array() || rows.len() > 8 { fail .InvalidLevels }
+    let levels: Vec<LevelEntry> = []
+    for i in 0..rows.len() {
+        let .Some(entry) = rows.at_view(i) else { fail .InvalidLevels }
+        let said = cn.client.apis.text_of(entry, "scope") ?? ""
+        let level: Level = if said == "global" { .Global } else if said == "project" { .Project } else { fail .InvalidLevels }
+        let path = cn.client.apis.text_of(entry, "path") ?? ""
+        if path.len() > 4096 || cn.client.apis.has_control(path) { path = "" }
+        levels.push(LevelEntry { level, path, selection: selection_of(entry, "selection")? })
+    }
+    DefaultsSnapshot { effective, levels }
+}
+
+fn defaults_url(base: str, workspace: str, directory: Option<str>) -> str {
+    let query: Vec<(str, str)> = []
+    if directory is .Some(d) { query.push(("directory", d.clone())) }
+    cn.client.apis.url(base, ["api", "workspaces", workspace.clone(), "websearch-settings"], query.view_of())
+}
+
+/// `.None` when the server has no such route.
+fn optional(b: cn.client.Backend, request: cn.client.Request) -> Option<std.json.Value>
+    needs { cn.client.Api }
+    fails { cn.client.Error }
+{
+    let reply = cn.client.Api.send(b, request.clone())?
+    if cn.client.settings.providers.route_missing(reply.status, std.text.from_utf8_lossy(reply.body)) { return .None }
+    let checked = reply.clone().ok()?
+    .Some(checked.json()?)
+}
+
+fn native(b: cn.client.Backend, segments: [str], directory: Option<str>) -> Option<std.json.Value>
+    needs { cn.client.Api }
+    fails { cn.client.Error, cn.client.settings.SettingsError }
+{
+    let query: Vec<(str, str)> = []
+    if directory is .Some(d) { query.push(("location[directory]", d.clone())) }
+    let url = cn.client.settings.instance_url(b.base, b.workspace, segments, query.view_of())?
+    optional(b, cn.client.get(url).max(524288))?
+}
+
+pub fn load(b: cn.client.Backend, session: Option<str>) -> Snapshot
+    needs { cn.client.Api }
+    fails { cn.client.Error, cn.client.settings.SettingsError, SearchError }
+{
+    if !cn.client.apis.valid_id(b.workspace) { fail SearchError.InvalidLocation }
+    let requested: Option<str> = if session is .Some(id) {
+        .Some(cn.client.settings.session_directory_of(b, id)?)
+    } else {
+        .None
+    }
+    let provider_reply = native(b, ["websearch", "provider"], requested)?
+    let integration_reply = native(b, ["integration"], requested)?
+    let available = provider_reply.is_some() && integration_reply.is_some()
+    let directory: Option<str> = requested.clone()
+    if directory.is_none() && !available {
+        let url = cn.client.settings.instance_url(b.base, b.workspace, ["provider"], [])?
+        let reply = cn.client.ask_json(b, cn.client.get(url))?
+        let .Some(found) = cn.client.settings.providers.location_of(reply) else { fail SearchError.InvalidLocation }
+        directory = .Some(found)
+    }
+    let providers: Vec<SearchProvider> = []
+    if provider_reply is .Some(reply) {
+        directory = .Some(same_location(reply, directory)?)
+        providers = parse_providers(data_of(reply))?
+    }
+    let integrations: Vec<SearchIntegration> = []
+    if integration_reply is .Some(reply) {
+        directory = .Some(same_location(reply, directory)?)
+        if available { integrations = parse_integrations(data_of(reply), providers.view_of())? }
+    }
+    let .Some(place) = directory else { fail SearchError.InvalidLocation }
+    let answer = optional(b, cn.client.get(defaults_url(b.base, b.workspace, .Some(place.clone()))).max(65536))?
+    let defaults: Option<DefaultsSnapshot> = if answer is .Some(value) {
+        .Some(parse_defaults(value, place)?)
+    } else {
+        .None
+    }
+    Snapshot { directory: place.clone(), catalog_available: available, providers, integrations, defaults }
+}
+
+fn data_of(reply: std.json.Value) -> std.json.Value {
+    if reply.get_view("data") is .Some(data) { data.to_owned() } else { .Null }
+}
+
+/// The reply's directory, which must be the one already read.
+fn same_location(reply: std.json.Value, known: Option<str>) -> str fails { SearchError } {
+    let .Some(received) = cn.client.settings.providers.location_of(reply) else { fail .InvalidLocation }
+    let .Some(expected) = known else { return received.clone() }
+    if !cn.client.apis.same_path(expected, received) { fail .LocationChanged }
+    expected.clone()
+}
+
+fn check_place(b: cn.client.Backend, directory: str) fails { SearchError } {
+    if !cn.client.apis.valid_id(b.workspace) || !cn.client.apis.absolute(directory) { fail .InvalidRequest }
+}
+
+/// A value usable as one path segment.
+fn segment(value: str) -> bool {
+    !value.is_empty() && !value.contains("/") && !cn.client.apis.has_control(value)
+}
+
+pub fn save_default(b: cn.client.Backend, directory: str, level: Level, choice: Selection)
+    needs { cn.client.Api }
+    fails { cn.client.Error, SearchError }
+{
+    check_place(b, directory)?
+    let location = std.json.object()
+    location.push("directory", .Str { value: directory.clone() })
+    let body = std.json.object()
+    body.push("location", location.finish())
+    body.push("scope", .Str { value: level.key() })
+    match choice {
+        .Default => body.push("provider", .Null),
+        .Off => body.push("provider", .Bool { value: false }),
+        .Provider(id) => {
+            if id.is_empty() || id.len() > 1024 || cn.client.apis.has_control(id) { fail SearchError.InvalidSelection }
+            body.push("provider", .Str { value: id.clone() })
+        }
+    }
+    let request = cn.client.put(defaults_url(b.base, b.workspace, .None)).json(body.finish().encode())
+    let _ = cn.client.ask(b, request)?
+}
+
+pub fn connect_key(b: cn.client.Backend, directory: str, integration: str, key: str)
+    needs { cn.client.Api }
+    fails { cn.client.Error, cn.client.settings.SettingsError, SearchError }
+{
+    check_place(b, directory)?
+    let trimmed = key.trim().clone()
+    if !segment(integration) || trimmed.is_empty() { fail SearchError.InvalidRequest }
+    let url = cn.client.settings.instance_url(
+        b.base, b.workspace, ["integration", integration.clone(), "connect", "key"], [("location[directory]", directory.clone())])?
+    let body = std.json.object()
+    body.push("key", .Str { value: trimmed })
+    let _ = cn.client.ask(b, cn.client.post(url).json(body.finish().encode()))?
+}
+
+pub fn remove_credential(b: cn.client.Backend, directory: str, credential: str)
+    needs { cn.client.Api }
+    fails { cn.client.Error, cn.client.settings.SettingsError, SearchError }
+{
+    check_place(b, directory)?
+    if !segment(credential) { fail SearchError.InvalidRequest }
+    let url = cn.client.settings.instance_url(b.base, b.workspace, ["credential", credential.clone()], [])?
+    let location = cn.client.settings.providers.encode_location_header(directory)
+    let _ = cn.client.ask(b, cn.client.delete(url).header("x-codenomad-location", location))?
+}
+
+test "search integrations keep only search providers, and defaults only their own Location" {
+    let providers_reply = try std.json.Value.parse(r#"[{"id":"exa","name":"Exa"},{"id":"tavily","name":"Tavily"}]"#)
+    let integrations_reply = try std.json.Value.parse(r#"[{"id":"exa","name":"Exa","methods":[{"type":"key"}],
+        "connections":[{"type":"env","name":"EXA_API_KEY"},{"type":"credential","id":"cred-1","label":"Saved key"}]},
+        {"id":"openai","name":"OpenAI","methods":[{"type":"key"}],"connections":[]}]"#)
+    let defaults_reply = try std.json.Value.parse(r#"{"location":{"directory":"/repo"},"effective":"exa","scopes":[
+        {"scope":"global","path":"/home/opencode.jsonc","selection":"exa"},
+        {"scope":"project","path":"/repo/opencode.jsonc","selection":null}]}"#)
+    assert providers_reply.is_ok() && integrations_reply.is_ok() && defaults_reply.is_ok()
+    let providers = parse_providers(providers_reply.ok() ?? .Null)?
+    let integrations = parse_integrations(integrations_reply.ok() ?? .Null, providers.view_of())?
+    assert integrations.len() == 1 && integrations[0].supports_key && integrations[0].connections.len() == 2
+    let document: std.json.Value = defaults_reply.ok() ?? .Null
+    let defaults = parse_defaults(document, "/repo")?
+    assert defaults.effective == .Provider("exa") && defaults.levels.len() == 2
+    assert defaults.levels[1].selection == .Default
+    assert try { parse_defaults(document, "/other")? } is .Err(_)
+    assert cn.client.settings.providers.encode_location_header("/repo/worktree")
+        == "%7B%22directory%22%3A%22%2Frepo%2Fworktree%22%7D"
+}

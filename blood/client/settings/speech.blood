@@ -1,0 +1,373 @@
+/// The host's speech settings and what its server can do with them.
+namespace cn.client.settings.speech
+
+/// Which notice a desktop live voice consent answers.
+pub const LIVE_VOICE_NOTICE_VERSION: u64 = 2
+pub const OPENAI_PROVIDER: str = "openai"
+pub const GEMINI_PROVIDER: str = "gemini"
+/// What the server uses for OpenAI while its model is blank.
+pub const DEFAULT_STT_MODEL: str = "gpt-transcribe"
+pub const DEFAULT_TTS_MODEL: str = "gpt-realtime-2.1-mini"
+/// Conversation models offered in the form; the server assumes none.
+pub const SUGGESTED_OPENAI_LIVE_MODEL: str = "gpt-realtime-2.1"
+pub const SUGGESTED_GEMINI_LIVE_MODEL: str = "gemini-live-1"
+
+@derive(Copy, Eq, Show)
+pub enum PlaybackMode { Streaming, Buffered }
+
+pub fn PlaybackMode.key(m: PlaybackMode) -> str { match m { .Streaming => "streaming", .Buffered => "buffered" } }
+
+pub fn PlaybackMode.message(m: PlaybackMode) -> str {
+    let key = m.key()
+    "settings.speech.playbackMode.$key"
+}
+
+@derive(Copy, Eq, Show)
+pub enum TtsFormat { Mp3, Wav, Opus, Aac }
+
+pub fn TtsFormat.key(f: TtsFormat) -> str {
+    match f { .Mp3 => "mp3", .Wav => "wav", .Opus => "opus", .Aac => "aac" }
+}
+
+pub fn TtsFormat.label(f: TtsFormat) -> str {
+    match f { .Mp3 => "MP3", .Wav => "WAV", .Opus => "Opus", .Aac => "AAC" }
+}
+
+@derive(Copy, Eq, Show)
+pub struct SpeechSettings { pub playback_mode: PlaybackMode, pub tts_format: TtsFormat }
+
+/// The playback choices of `config.server.speech`.
+pub fn normalize(server: std.json.Value) -> SpeechSettings {
+    let mode = cn.client.str_at(server, "speech.playbackMode")
+    let format = cn.client.str_at(server, "speech.ttsFormat")
+    let said_mode: str = if mode is .Some(m) { m.to_owned() } else { "" }
+    let said: str = if format is .Some(f) { f.to_owned() } else { "" }
+    SpeechSettings {
+        playback_mode: if said_mode == "buffered" { .Buffered } else { .Streaming },
+        tts_format: if said == "wav" { .Wav } else if said == "opus" { .Opus } else if said == "aac" { .Aac } else { .Mp3 },
+    }
+}
+
+/// Whether a fresh server config shows every value of a `speech` / `soundProviders` patch. A key
+/// write is never confirmed: `hasApiKey` cannot tell which key is stored.
+pub fn patch_confirmed(patch: std.json.Value, snapshot: std.json.Value) -> bool {
+    if !patch.is_object() || patch.len() == 0 { return false }
+    for entry in cn.client.settings.providers.members(patch) {
+        if !confirmed(entry.1, at_key(snapshot, entry.0)) { return false }
+    }
+    true
+}
+
+fn at_key(v: std.json.Value, key: str) -> std.json.Value {
+    if v.get_view(key) is .Some(found) { found.to_owned() } else { .Null }
+}
+
+fn confirmed(want: std.json.Value, have: std.json.Value) -> bool {
+    if want.is_null() { return have.is_null() }
+    if !want.is_object() { return std.json.encode(want) == std.json.encode(have) }
+    for entry in cn.client.settings.providers.members(want) {
+        let key = entry.0.clone()
+        let value = entry.1.clone()
+        if key == "apiKey" {
+            if !value.is_null() || cn.client.apis.flag_of(have, "hasApiKey") == .Some(true) { return false }
+        } else if !confirmed(value, at_key(have, key)) {
+            return false
+        }
+    }
+    true
+}
+
+@derive(Copy, Eq, Show)
+pub enum SoundKey { Saved, Environment, Missing }
+
+pub struct SoundProvider {
+    pub id: str,
+    pub name: str,
+    pub key: SoundKey,
+    pub base_url: Option<str>,
+    /// Absent: the provider does not offer that ability.
+    pub stt_model: Option<str>,
+    pub tts_model: Option<str>,
+    pub live_model: Option<str>,
+    pub tts_voice: Option<str>,
+    pub live_voice: Option<str>,
+}
+
+pub fn SoundProvider.transcribes(p: SoundProvider) -> bool { p.key != .Missing && p.stt_model.is_some() }
+pub fn SoundProvider.reads_aloud(p: SoundProvider) -> bool { p.key != .Missing && p.tts_model.is_some() }
+
+/// Whether the server accepts `url` as a provider's base URL.
+pub fn valid_base_url(url: str) -> bool {
+    let parsed = try std.url.parse(url)
+    let .Ok(u) = parsed else { return false }
+    (u.scheme == "http" || u.scheme == "https") && !u.host.is_empty() && u.userinfo.is_empty()
+        && u.query.is_none() && u.fragment.is_none()
+}
+
+/// Whether two base URLs name the same endpoint, as the server compares them.
+pub fn same_base_url(left: str, right: str) -> bool {
+    if left == right { return true }
+    let a = try std.url.parse(left)
+    let b = try std.url.parse(right)
+    let .Ok(x) = a else { return false }
+    let .Ok(y) = b else { return false }
+    x.origin() == y.origin() && x.userinfo == y.userinfo && x.query == y.query && x.fragment == y.fragment
+        && without_slashes(x.path) == without_slashes(y.path)
+}
+
+fn without_slashes(path: str) -> str {
+    let end = path.len()
+    while end > 0 && path.byte(end - 1) == '/' { end = end - 1 }
+    path[0..end].clone()
+}
+
+/// A member's text, trimmed, when something is left.
+fn trimmed_of(v: std.json.Value, key: str) -> Option<str> {
+    let .Some(text) = cn.client.apis.text_of(v, key) else { return .None }
+    let out = text.trim().clone()
+    if out.is_empty() { .None } else { .Some(out) }
+}
+
+fn sound_providers(list: std.json.Value) -> Vec<SoundProvider> {
+    let out: Vec<SoundProvider> = []
+    for i in 0..list.len() {
+        let .Some(entry) = list.at_view(i) else { continue }
+        let .Some(id) = trimmed_of(entry, "id") else { continue }
+        let said = cn.client.apis.text_of(entry, "key") ?? ""
+        out.push(SoundProvider {
+            name: trimmed_of(entry, "name") ?? id.clone(),
+            id,
+            key: if said == "saved" { .Saved } else if said == "environment" { .Environment } else { .Missing },
+            base_url: trimmed_of(entry, "baseUrl"),
+            stt_model: trimmed_of(entry, "sttModel"),
+            tts_model: trimmed_of(entry, "ttsModel"),
+            live_model: trimmed_of(entry, "liveModel"),
+            tts_voice: trimmed_of(entry, "ttsVoice"),
+            live_voice: trimmed_of(entry, "liveVoice"),
+        })
+    }
+    out
+}
+
+@derive(Copy, Eq, Show)
+pub enum Engine { Classic, GeminiLive, OpenAiRealtime }
+
+pub fn Engine.key(e: Engine) -> str {
+    match e { .Classic => "classic", .GeminiLive => "gemini-live", .OpenAiRealtime => "openai-realtime" }
+}
+
+pub fn Engine.message(e: Engine) -> str {
+    let key = e.key()
+    "settings.voice.conversation.$key"
+}
+
+/// The registered provider whose key, model and voice this conversation uses.
+pub fn Engine.sound_provider(e: Engine) -> Option<str> {
+    match e { .Classic => .None, .GeminiLive => .Some(GEMINI_PROVIDER.clone()), .OpenAiRealtime => .Some(OPENAI_PROVIDER.clone()) }
+}
+
+pub fn engine_of(text: str) -> Option<Engine> {
+    if text == "classic" { .Some(.Classic) }
+    else if text == "gemini-live" { .Some(.GeminiLive) }
+    else if text == "openai-realtime" { .Some(.OpenAiRealtime) }
+    else { .None }
+}
+
+pub struct Capabilities {
+    pub available: bool,
+    pub configured: bool,
+    pub provider: str,
+    pub supports_stt: bool,
+    /// The server also transcribes while the user speaks. An older one does not say.
+    pub supports_live_stt: bool,
+    pub supports_tts: bool,
+    pub supports_streaming_tts: bool,
+    pub stt_model: str,
+    pub tts_model: str,
+    pub tts_voice: str,
+    pub tts_formats: Vec<str>,
+    pub streaming_tts_formats: Vec<str>,
+    pub stt_configured: bool,
+    pub tts_configured: bool,
+    /// The registered providers; empty when the server keeps no registry.
+    pub sound_providers: Vec<SoundProvider>,
+    /// Who transcribes: a provider id.
+    pub stt_provider: Option<str>,
+    /// Who reads aloud: a provider id.
+    pub tts_provider: Option<str>,
+    /// `.Some((gemini configured, openai configured))` for a server with voice conversations.
+    pub voice_conversation: Option<(bool, bool)>,
+    pub desktop_voice_conversation_engine: bool,
+    /// Version of each notice the user agreed to, by `consent_key`.
+    pub desktop_live_voice_consents: Vec<(str, u64)>,
+    /// A Direct call of this server also acts on ordinary conversations.
+    pub direct_call_conversations: bool,
+    /// Supports sessionId, cross-call memory, waiting status, and conversation news.
+    pub live_voice_updates: bool,
+}
+
+/// A call about Direct shares every thread, so agreeing to a session conversation does not cover it.
+/// One that also reaches ordinary conversations shares more again.
+pub fn consent_key(engine: Engine, direct: bool, conversations: bool) -> str {
+    let area: str = if !direct { "" } else if conversations { "direct-conversations-" } else { "direct-" }
+    let name = engine.key()
+    "$area$name"
+}
+
+pub fn Capabilities.has_live_voice_consent(c: Capabilities, engine: Engine, direct: bool) -> bool {
+    if engine == .Classic { return true }
+    let key = consent_key(engine, direct, c.direct_call_conversations)
+    c.desktop_live_voice_consents.any { entry => entry.0 == key && entry.1 == LIVE_VOICE_NOTICE_VERSION }
+}
+
+@derive(Copy, Eq, Show)
+pub enum PlaybackSupport { Available, ProviderStreamingUnavailable, UnsupportedFormat }
+
+fn lists(formats: [str], wanted: str) -> bool {
+    formats.is_empty() || formats.any { f => std.text.ascii_lower_str(f) == wanted }
+}
+
+pub fn playback_support(mode: PlaybackMode, format: TtsFormat, caps: Capabilities) -> PlaybackSupport {
+    let code = format.key()
+    match mode {
+        .Buffered => if lists(caps.tts_formats.view_of(), code) { .Available } else { .UnsupportedFormat },
+        .Streaming => if caps.supports_streaming_tts && lists(caps.streaming_tts_formats.view_of(), code) {
+            .Available
+        } else {
+            .ProviderStreamingUnavailable
+        },
+    }
+}
+
+fn texts(v: std.json.Value, key: str) -> Vec<str> {
+    let out: Vec<str> = []
+    if v.get_view(key) is .Some(list) {
+        for i in 0..list.len() {
+            if list.at_view(i) is .Some(item) && item.as_str() is .Some(text) { out.push(text.clone()) }
+        }
+    }
+    out
+}
+
+fn said_yes(v: std.json.Value, key: str) -> bool { cn.client.apis.flag_of(v, key) ?? false }
+
+pub fn capabilities_of(value: std.json.Value) -> Option<Capabilities> {
+    let .Some(available) = cn.client.apis.flag_of(value, "available") else { return .None }
+    let .Some(configured) = cn.client.apis.flag_of(value, "configured") else { return .None }
+    let voice: Option<(bool, bool)> = .None
+    let conversation = at_key(value, "voiceConversation")
+    if conversation.is_object() {
+        voice = .Some((
+            cn.client.apis.flag_of(at_key(conversation, "geminiLive"), "configured") ?? false,
+            cn.client.apis.flag_of(at_key(conversation, "openaiRealtime"), "configured") ?? false,
+        ))
+    }
+    let consents: Vec<(str, u64)> = []
+    let agreed = at_key(value, "desktopLiveVoiceConsent")
+    if agreed.is_object() {
+        for entry in cn.client.settings.providers.members(agreed) {
+            let key = entry.0.clone()
+            if cn.client.apis.num_of(agreed, key) is .Some(version) { consents.push((key.clone(), version)) }
+        }
+    }
+    .Some(Capabilities {
+        available,
+        configured,
+        provider: cn.client.apis.text_of(value, "provider") ?? "",
+        supports_stt: said_yes(value, "supportsStt"),
+        supports_live_stt: said_yes(value, "supportsLiveStt"),
+        supports_tts: said_yes(value, "supportsTts"),
+        supports_streaming_tts: said_yes(value, "supportsStreamingTts"),
+        stt_model: cn.client.apis.text_of(value, "sttModel") ?? "",
+        tts_model: cn.client.apis.text_of(value, "ttsModel") ?? "",
+        tts_voice: cn.client.apis.text_of(value, "ttsVoice") ?? "",
+        tts_formats: texts(value, "ttsFormats"),
+        streaming_tts_formats: texts(value, "streamingTtsFormats"),
+        stt_configured: cn.client.apis.flag_of(value, "sttConfigured") ?? configured,
+        tts_configured: cn.client.apis.flag_of(value, "ttsConfigured") ?? configured,
+        sound_providers: sound_providers(at_key(value, "soundProviders")),
+        stt_provider: trimmed_of(value, "sttProvider"),
+        tts_provider: trimmed_of(value, "ttsProvider"),
+        voice_conversation: voice,
+        desktop_voice_conversation_engine: said_yes(value, "desktopVoiceConversationEngine"),
+        desktop_live_voice_consents: consents,
+        direct_call_conversations: said_yes(value, "directCallConversations"),
+        live_voice_updates: said_yes(value, "liveVoiceUpdates"),
+    })
+}
+
+@derive(Copy, Eq, Show)
+pub enum SpeechError { Failed }
+
+/// `.None` for a server without speech: `config.server.speech` stays editable.
+pub fn read_capabilities(b: cn.client.Backend) -> Option<Capabilities> needs { cn.client.Api } fails { SpeechError } {
+    let url = cn.client.apis.url(b.base, ["api", "speech", "capabilities"], [])
+    let sent = try cn.client.Api.send(b, cn.client.get(url).header("cache-control", "no-store"))
+    let .Ok(reply) = sent else { fail SpeechError.Failed }
+    if reply.status == 404 || reply.status == 501 { return .None }
+    if !reply.is_ok() { fail SpeechError.Failed }
+    let value = reply.json() catch { _ => fail SpeechError.Failed }
+    let .Some(found) = capabilities_of(value) else { fail SpeechError.Failed }
+    .Some(found)
+}
+
+fn engine_url(base: str) -> str { cn.client.apis.url(base, ["api", "speech", "conversation", "engine"], []) }
+
+fn engine_in(reply: cn.client.Reply) -> Engine fails { SpeechError } {
+    if !reply.is_ok() { fail .Failed }
+    let value = reply.json() catch { _ => fail SpeechError.Failed }
+    let .Some(found) = engine_of(cn.client.apis.text_of(value, "engine") ?? "") else { fail .Failed }
+    found
+}
+
+/// The desktop's chosen engine, read from the app's own `host`, which a saved server's session
+/// follows too. `.None`: the host keeps no such setting.
+pub fn read_engine(b: cn.client.Backend, host: str) -> Option<Engine> needs { cn.client.Api } fails { SpeechError } {
+    let sent = try cn.client.Api.send(b, cn.client.get(engine_url(host)).header("cache-control", "no-store"))
+    let .Ok(reply) = sent else { fail SpeechError.Failed }
+    if reply.status == 404 { return .None }
+    .Some(engine_in(reply)?)
+}
+
+pub fn set_engine(b: cn.client.Backend, engine: Engine) -> Engine needs { cn.client.Api } fails { SpeechError } {
+    let body = std.json.object()
+    body.push("engine", .Str { value: engine.key() })
+    let sent = try cn.client.Api.send(b, cn.client.patch(engine_url(b.base)).json(body.finish().encode()))
+    let .Ok(reply) = sent else { fail SpeechError.Failed }
+    engine_in(reply)?
+}
+
+fn parsed(text: str) -> std.json.Value {
+    let out = try std.json.Value.parse(text)
+    assert out.is_ok()
+    out.ok() ?? .Null
+}
+
+test "a speech patch is confirmed by values and clears, never by a key write" {
+    let snapshot = parsed(r#"{"speech":{"sttProvider":"openai","playbackMode":"buffered"},"soundProviders":{
+        "openai":{"hasApiKey":false,"sttModel":"whisper-1"},"local":{"hasApiKey":true,"name":"Local","ttsModel":""}}}"#)
+    for patch in [
+        r#"{"speech":{"sttProvider":"openai","playbackMode":"buffered"}}"#,
+        r#"{"soundProviders":{"openai":{"apiKey":null,"sttModel":"whisper-1"}}}"#,
+        r#"{"soundProviders":{"local":{"name":"Local","ttsModel":""},"gone":null}}"#,
+    ] { assert patch_confirmed(parsed(patch), snapshot) }
+    for patch in [
+        "{}", r#"{"speech":{"ttsProvider":"local"}}"#, r#"{"soundProviders":{"local":null}}"#,
+        r#"{"soundProviders":{"local":{"apiKey":null}}}"#, r#"{"soundProviders":{"local":{"apiKey":"sk-new"}}}"#,
+    ] { assert !patch_confirmed(parsed(patch), snapshot) }
+    assert normalize(snapshot) == SpeechSettings { playback_mode: .Buffered, tts_format: .Mp3 }
+}
+
+test "capabilities name the providers which serve each direction" {
+    let found = capabilities_of(parsed(r#"{"available":true,"configured":true,"sttProvider":"openai","ttsProvider":"local",
+        "soundProviders":[{"id":"openai","name":"OpenAI","key":"environment","sttModel":"gpt-transcribe"},
+        {"id":"gemini","name":"Gemini","key":"missing","liveModel":"live"}]}"#))
+    assert found is .Some(_)
+    let caps = found ?? return ()
+    assert caps.stt_provider == .Some("openai") && caps.tts_provider == .Some("local")
+    assert caps.sound_providers[0].transcribes() && !caps.sound_providers[0].reads_aloud()
+    assert caps.sound_providers[1].key == .Missing && !caps.sound_providers[1].transcribes()
+    assert playback_support(.Streaming, .Mp3, caps) == .ProviderStreamingUnavailable
+    assert valid_base_url("https://host/v1") && !valid_base_url("https://user@host/v1") && !valid_base_url("ftp://h")
+    assert same_base_url("https://HOST/v1/", "https://host:443/v1")
+}
