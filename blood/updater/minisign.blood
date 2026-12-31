@@ -2,11 +2,6 @@
 /// must both verify against the pinned key, and the comment binds `version:<version>`.
 namespace cn.updater
 
-/// Ed25519 verification, provided by the application on `cn.tls`. Nothing is applied without it.
-pub service Signatures {
-    fn ed25519(key: [u8], message: [u8], signature: [u8]) -> bool
-}
-
 pub struct PublicKey { id: Vec<u8>, key: Vec<u8> }
 
 pub struct Signature {
@@ -74,11 +69,11 @@ pub fn signed_version(comment: str) -> str fails { Error } {
 }
 
 /// Before any artifact byte is fetched: the key, the signed comment and the version it names.
-pub fn Signature.check_header(s: Signature, key: PublicKey, expected: str) needs { Signatures } fails { Error } {
+pub fn Signature.check_header(s: Signature, key: PublicKey, expected: str) needs { cn.tls.Native } fails { Error } {
     if s.id != key.id { fail Error.Unverified { reason: "signing key ID does not match pinned public key" } }
     let message = s.data.clone()
     message.append_copy(std.bytes.of_str(s.comment))
-    if !Signatures.ed25519(key.key, message, s.global) {
+    if !cn.tls.ed25519_verify(key.key, message, s.global) {
         fail Error.Unverified { reason: "trusted comment Ed25519 verification failed" }
     }
     let signed = signed_version(s.comment)?
@@ -86,15 +81,15 @@ pub fn Signature.check_header(s: Signature, key: PublicKey, expected: str) needs
 }
 
 /// `message` is the artifact's BLAKE2b-512 when `s.prehashed`, else the artifact.
-pub fn Signature.verify(s: Signature, key: PublicKey, message: [u8]) needs { Signatures } fails { Error } {
+pub fn Signature.verify(s: Signature, key: PublicKey, message: [u8]) needs { cn.tls.Native } fails { Error } {
     if s.id != key.id { fail Error.Unverified { reason: "signing key ID does not match pinned public key" } }
-    if !Signatures.ed25519(key.key, message, s.data) {
+    if !cn.tls.ed25519_verify(key.key, message, s.data) {
         fail Error.Unverified { reason: "artifact Ed25519 signature verification failed" }
     }
 }
 
 /// Both signatures over bytes held in memory.
-pub fn Signature.verify_bytes(s: Signature, key: PublicKey, bytes: [u8], expected: str) needs { Signatures } fails { Error } {
+pub fn Signature.verify_bytes(s: Signature, key: PublicKey, bytes: [u8], expected: str) needs { cn.tls.Native } fails { Error } {
     if s.prehashed {
         let hash = std.crypto.Blake2b.new()
         hash.update(bytes)

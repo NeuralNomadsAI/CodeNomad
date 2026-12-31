@@ -1,5 +1,5 @@
 /// HTTPS without a TLS stack in the program: one request per `Http.send`, redirects followed and
-/// validated here. Authenticity never rests on transport, only on `Signatures`.
+/// validated here. Authenticity never rests on transport, only on the signatures.
 namespace cn.updater
 
 pub const MAX_REDIRECTS: u64 = 5

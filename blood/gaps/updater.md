@@ -1,4 +1,3 @@
-- No production `Signatures` layer: the application needs one on `cn.tls` (AWS-LC Ed25519). Until then `check` and `download` cannot run, so no update is applied.
 - No `Installation` layer: `cn.host` has no registered-install lookup yet, so Windows cannot detect an in-place install or pass `--dir` by itself.
 - No Windows setup for the Blood build; the handoff expects one taking `--silent --launch --dir --log`.
 - The stale stage sweep cannot hold a directory open without sharing, as the Rust one does against a junction swapped in mid-sweep. It only deletes its own payload name.

@@ -1,19 +1,7 @@
-/// A signing key, a release server in memory and real Ed25519 for the tests.
+/// A signing key and a release server in memory for the tests; `cn.tls` verifies.
 namespace cn.updater
 
 pub const TARGET: str = "windows-x86_64-blood"
-
-pub layer Signatures.Test: Signatures {
-    fn ed25519(key: [u8], message: [u8], signature: [u8]) -> bool {
-        std.crypto.ed25519_verify_bytes(array32(key), message, signature) == .Valid
-    }
-}
-
-fn array32(bytes: [u8]) -> [u8; 32] {
-    let out: [u8; 32] = [0u8; 32]
-    for i in 0..32u64 { out[i] = bytes[i] }
-    out
-}
 
 pub struct Key { seed: [u8; 32], id: str }
 

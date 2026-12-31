@@ -32,11 +32,10 @@ pub fn App.close(move app: App) {
         peers,
         open,
         temporary,
+        releases,
     } = move app
     cn.server.workspaces.Open.close(move open)
     cn.server.temporary_workspaces.Temporary.close(move temporary)
-        releases,
-    } = move app
     releases.close()
     stopping.close()
     previews.close()
