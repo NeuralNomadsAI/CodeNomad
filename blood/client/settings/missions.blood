@@ -208,3 +208,39 @@ fn parse_catalog(directory: str, raw_agents: std.json.Value, raw_models: std.jso
     out.models.sort_by_key({ m => (std.text.lower(m.provider_id), std.text.lower(m.name), std.text.lower(m.id)) })
     out
 }
+
+/// What a new Mission takes from the saved UI preferences.
+pub struct PreferencesSnapshot {
+    pub delete_managed_sessions: bool
+    pub defaults: Vec<ProfileDefault>
+    pub defaults_valid: bool
+}
+
+pub fn preferences_snapshot(config: std.json.Value) -> PreferencesSnapshot {
+    let settings: std.json.Value = if config.get_view("settings") is .Some(s) { s.to_owned() } else { .Null }
+    let raw: Option<std.json.Value> = if settings.get_view("missionProfileDefaults") is .Some(d) && !d.is_null() {
+        .Some(d.to_owned())
+    } else {
+        .None
+    }
+    PreferencesSnapshot {
+        delete_managed_sessions: cn.client.apis.flag_of(settings, "missionDeleteSessions") ?? false,
+        defaults: normalize_mission_defaults(raw),
+        defaults_valid: valid_mission_defaults(raw),
+    }
+}
+
+fn snapshot_of(text: str) -> PreferencesSnapshot {
+    let parsed = try std.json.Value.parse(text)
+    assert parsed.is_ok()
+    preferences_snapshot(parsed.ok() ?? .Null)
+}
+
+test "a malformed delete choice keeps the Mission defaults, and unsound defaults are reported" {
+    let saved = snapshot_of(r#"{"settings":{"missionDeleteSessions":"true","missionProfileDefaults":[{"template":"all","profiles":{"coordinator":{"agent":"plan"}}}]}}"#)
+    assert !saved.delete_managed_sessions && saved.defaults_valid && saved.defaults.len() == 1
+    let unknown = snapshot_of(r#"{"settings":{"missionDeleteSessions":true,"missionProfileDefaults":[{"template":"unknown","profiles":{}}]}}"#)
+    assert unknown.delete_managed_sessions && !unknown.defaults_valid && unknown.defaults.is_empty()
+    let missing = snapshot_of("{}")
+    assert !missing.delete_managed_sessions && missing.defaults_valid && missing.defaults.is_empty()
+}
