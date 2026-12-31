@@ -52,7 +52,7 @@ pub fn merge_tool(live: Tool, mut fetched: Tool, mut images: u64) {
     }
 }
 
-fn running(call: std.json.Value) -> bool { cn.client.value.equals(call, "status", "running") }
+fn running(call: std.json.Value) -> bool { cn.client.is_at(call, "status", "running") }
 
 fn merge_execute(live: Tool, mut fetched: Tool) {
     let saved = array_len(live.metadata, "toolCalls") ?? 0

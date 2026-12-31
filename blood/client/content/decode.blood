@@ -2,8 +2,8 @@
 /// with one, the parts are clipped to it.
 namespace cn.client.content
 
-pub fn decode(v: std.json.Value) -> Vec<Part> fails { cn.client.history.ResidentLimit, cn.client.Invalid } {
-    if cn.client.value.flag(v, "tooLarge") {
+pub fn decode(v: std.json.Value) -> Vec<Part> fails { cn.client.history.ResidentLimit, cn.client.Error } {
+    if (cn.client.bool_at(v, "tooLarge") ?? false) {
         let parts: Vec<Part> = [Part.TooLarge]
         if projection_metadata(v) is .Some(p) { parts.push(Part.PriorUsage(p)) }
         return parts
@@ -11,7 +11,7 @@ pub fn decode(v: std.json.Value) -> Vec<Part> fails { cn.client.history.Resident
     decode_parts(v, .None)?
 }
 
-pub fn decode_bounded(v: std.json.Value, budget: u64) -> Vec<Part> fails { cn.client.history.ResidentLimit, cn.client.Invalid } {
+pub fn decode_bounded(v: std.json.Value, budget: u64) -> Vec<Part> fails { cn.client.history.ResidentLimit, cn.client.Error } {
     decode_parts(v, .Some(budget))?
 }
 
@@ -22,7 +22,7 @@ pub fn notice_gap(v: std.json.Value) -> Option<Part> {
 }
 
 fn prior_gap(v: std.json.Value) -> Option<PriorGap> {
-    let .Some(id) = cn.client.value.str_of(v, "priorGapAfter") else { return .None }
+    let .Some(id) = cn.client.str_at(v, "priorGapAfter") else { return .None }
     if !cn.client.history.valid_id(id) { return .None }
     let .Some(record) = v.get_view("priorGapUsage") else { return .None }
     let .Some(usage) = Usage.decode(record) else { return .None }
@@ -35,24 +35,24 @@ fn prior_usage(v: std.json.Value) -> Option<Usage> {
 }
 
 fn projection_metadata(v: std.json.Value) -> Option<ProjectionMetadata> {
-    if !cn.client.value.equals(v, "type", "assistant") { return .None }
+    if !cn.client.is_at(v, "type", "assistant") { return .None }
     let prior = prior_usage(v)
-    let prior_turn_complete = prior.is_some() && cn.client.value.flag(v, "priorTurnComplete")
+    let prior_turn_complete = prior.is_some() && (cn.client.bool_at(v, "priorTurnComplete") ?? false)
     let gap = prior_gap(v)
     let completed = cn.client.value.present(v, "time.completed")
-    let separated_answer = completed && cn.client.value.flag(v, "separatedAnswer")
-    let continuation_part_index = if completed { cn.client.value.uint(v, "continuationPartIndex") } else { Option<u64>.None }
-    let hidden = if completed { cn.client.value.uint(v, "hiddenTechnicalAfter") } else { Option<u64>.None }
+    let separated_answer = completed && (cn.client.bool_at(v, "separatedAnswer") ?? false)
+    let continuation_part_index = if completed { cn.client.u64_at(v, "continuationPartIndex") } else { Option<u64>.None }
+    let hidden = if completed { cn.client.u64_at(v, "hiddenTechnicalAfter") } else { Option<u64>.None }
     // Assistant files bound usage without allocating attachment slots or splitting visual runs.
     let named_file_bounds: Option<(u64, u64)> = .None
     let slots: u64 = 0
     if v.get_view("content") is .Some(.List { items }) {
         for i in 0..items.len() {
             let part: view std.json.Value = items[i]
-            match cn.client.value.str_of(part, "type") ?? "" {
+            match cn.client.str_at(part, "type") ?? "" {
                 "tool" | "reasoning" => slots += 1
-                "text" => if cn.client.value.str_of(part, "text").is_some() { slots += 1 }
-                "file" => if (cn.client.value.str_of(part, "name") ?? "") != "" {
+                "text" => if cn.client.str_at(part, "text").is_some() { slots += 1 }
+                "file" => if (cn.client.str_at(part, "name") ?? "") != "" {
                     let first = match named_file_bounds {
                         .Some(bounds) => bounds.0,
                         .None => slots,
@@ -86,21 +86,21 @@ fn charge(mut resident: u64, added: u64) fails { cn.client.history.ResidentLimit
 }
 
 fn status_of(v: std.json.Value, fallback: str) -> str {
-    match cn.client.value.str_of(v, "status") {
+    match cn.client.str_at(v, "status") {
         .Some(s) => if s.len() <= 64 { s.to_owned() } else { "unknown" },
         .None => fallback.clone(),
     }
 }
 
 fn positive(v: std.json.Value, path: str) -> Option<u64> {
-    match cn.client.value.uint(v, path) {
+    match cn.client.u64_at(v, path) {
         .Some(at) if at > 0 => .Some(at),
         _ => .None,
     }
 }
 
-fn decode_parts(v: std.json.Value, budget: Option<u64>) -> Vec<Part> fails { cn.client.history.ResidentLimit, cn.client.Invalid } {
-    let kind = cn.client.value.str_of(v, "type") ?? ""
+fn decode_parts(v: std.json.Value, budget: Option<u64>) -> Vec<Part> fails { cn.client.history.ResidentLimit, cn.client.Error } {
+    let kind = cn.client.str_at(v, "type") ?? ""
     if kind == "user" { return decode_user(v)? }
     if kind == "synthetic" {
         if decode_subagent_report(v) is .Some(report) { return [Part.SubagentReport(report)] }
@@ -112,7 +112,7 @@ fn decode_parts(v: std.json.Value, budget: Option<u64>) -> Vec<Part> fails { cn.
     let result: Vec<Part> = []
     let resident: u64 = 0
     if kind == "system" {
-        let desc = (cn.client.value.str_of(v, "description") ?? "").trim()
+        let desc = (cn.client.str_at(v, "description") ?? "").trim()
         if desc != "" {
             if !bounded {
                 charge(mut resident, slot + desc.len())?
@@ -148,10 +148,10 @@ fn decode_parts(v: std.json.Value, budget: Option<u64>) -> Vec<Part> fails { cn.
     let message = cn.client.value.text(v, "id")
     for index in 0..parts.len() {
         let part: view std.json.Value = parts[index]
-        let native_index = cn.client.value.uint(part, "partIndex") ?? index
-        match cn.client.value.str_of(part, "type") ?? "" {
+        let native_index = cn.client.u64_at(part, "partIndex") ?? index
+        match cn.client.str_at(part, "type") ?? "" {
             "text" => {
-                let .Some(full) = cn.client.value.str_of(part, "text") else { continue }
+                let .Some(full) = cn.client.str_at(part, "text") else { continue }
                 let text = if !bounded {
                     charge(mut resident, full.len())?
                     full.to_owned()
@@ -170,7 +170,7 @@ fn decode_parts(v: std.json.Value, budget: Option<u64>) -> Vec<Part> fails { cn.
                 }
                 result.push(Part.Text(Text {
                     part_index: .Some(native_index),
-                    text_run_ordinal: cn.client.value.uint(part, "textRunOrdinal"),
+                    text_run_ordinal: cn.client.u64_at(part, "textRunOrdinal"),
                     text,
                     provenance,
                 }))
@@ -183,11 +183,11 @@ fn decode_parts(v: std.json.Value, budget: Option<u64>) -> Vec<Part> fails { cn.
                 reasoning_ordinal += 1
             }
             "tool" => {
-                let id = cn.client.value.str_of(part, "id") ?? ""
-                if id == "" || id.len() > 256 { fail cn.client.Invalid { why: "invalid tool id" } }
-                if !ids.insert(id.to_owned()) { fail cn.client.Invalid { why: "duplicate tool id" } }
-                let .Some(name) = cn.client.value.str_of(part, "name") else { fail cn.client.Invalid { why: "invalid tool name" } }
-                if name.len() > 256 { fail cn.client.Invalid { why: "invalid tool name" } }
+                let id = cn.client.str_at(part, "id") ?? ""
+                if id == "" || id.len() > 256 { fail cn.client.invalid("invalid tool id") }
+                if !ids.insert(id.to_owned()) { fail cn.client.invalid("duplicate tool id") }
+                let .Some(name) = cn.client.str_at(part, "name") else { fail cn.client.invalid("invalid tool name") }
+                if name.len() > 256 { fail cn.client.invalid("invalid tool name") }
                 let null: std.json.Value = .Null
                 let state: view std.json.Value = match part.get_view("state") {
                     .Some(found) => found,
@@ -199,7 +199,7 @@ fn decode_parts(v: std.json.Value, budget: Option<u64>) -> Vec<Part> fails { cn.
                 let metadata: std.json.Value = .Null
                 let bytes: u64 = 0
                 let md_text: u64 = 0
-                let raw_error = cn.client.value.str_of(state, "error.message") ?? ""
+                let raw_error = cn.client.str_at(state, "error.message") ?? ""
                 let error = ""
                 let output = ""
                 if !bounded {
@@ -234,7 +234,7 @@ fn decode_parts(v: std.json.Value, budget: Option<u64>) -> Vec<Part> fails { cn.
                 }
                 result.push(Part.Tool(Tool {
                     part_index: .Some(native_index),
-                    tool_ordinal: cn.client.value.uint(part, "toolOrdinal"),
+                    tool_ordinal: cn.client.u64_at(part, "toolOrdinal"),
                     id: id.to_owned(),
                     name: name.to_owned(),
                     status,
@@ -268,8 +268,8 @@ fn tool_output(state: std.json.Value, room: u64) -> str {
     let .Some(.List { items }) = state.get_view("content") else { return out }
     for i in 0..items.len() {
         let item: view std.json.Value = items[i]
-        if !cn.client.value.equals(item, "type", "text") { continue }
-        let .Some(text) = cn.client.value.str_of(item, "text") else { continue }
+        if !cn.client.is_at(item, "type", "text") { continue }
+        let .Some(text) = cn.client.str_at(item, "text") else { continue }
         let sep: u64 = if first { 0 } else { 1 }
         if left < sep { break }
         let kept = cn.client.clip(text, left - sep)
@@ -283,12 +283,12 @@ fn tool_output(state: std.json.Value, room: u64) -> str {
 }
 
 fn decode_shell(v: std.json.Value, budget: Option<u64>) -> Shell fails { cn.client.history.ResidentLimit } {
-    let command = cn.client.value.str_of(v, "command") ?? ""
+    let command = cn.client.str_at(v, "command") ?? ""
     let status = status_of(v, "")
     let raw: Option<str> = .None
-    if cn.client.value.str_of(v, "output.output") is .Some(text) {
+    if cn.client.str_at(v, "output.output") is .Some(text) {
         raw = .Some(text.to_owned())
-    } else if cn.client.value.str_of(v, "output") is .Some(text) {
+    } else if cn.client.str_at(v, "output") is .Some(text) {
         raw = .Some(text.to_owned())
     }
     let kept_command = ""
@@ -319,7 +319,7 @@ fn decode_shell(v: std.json.Value, budget: Option<u64>) -> Shell fails { cn.clie
 }
 
 fn decode_reasoning(part: std.json.Value, ordinal: u64, index: u64, row_completed: bool) -> Reasoning {
-    let completed = cn.client.value.uint(part, "time.completed")
+    let completed = cn.client.u64_at(part, "time.completed")
     let text = cn.client.value.text(part, "text")
     let units = cn.client.utf16_units(text)
     let provenance = if row_completed || completed.is_some() {
@@ -331,19 +331,19 @@ fn decode_reasoning(part: std.json.Value, ordinal: u64, index: u64, row_complete
     }
     Reasoning {
         part_index: .Some(index),
-        run_ordinal: cn.client.value.uint(part, "reasoningRunOrdinal"),
+        run_ordinal: cn.client.u64_at(part, "reasoningRunOrdinal"),
         ordinal,
         text,
         units,
         retained_units: units,
         provenance,
-        created: cn.client.value.uint(part, "time.created"),
+        created: cn.client.u64_at(part, "time.created"),
         completed,
     }
 }
 
 fn decode_subagent_report(native: std.json.Value) -> Option<SubagentReport> {
-    let .Some(full) = cn.client.value.str_of(native, "text") else { return .None }
+    let .Some(full) = cn.client.str_at(native, "text") else { return .None }
     let raw = full.to_owned()
     // Only trailing white space: the header must start the text.
     let end = raw.len()
@@ -374,7 +374,7 @@ fn decode_subagent_report(native: std.json.Value) -> Option<SubagentReport> {
     let attributes: view str = after[end_quote + 1..]
     let known = state == "running" || state == "completed" || state == "error" || state == "cancelled"
     if !cn.client.history.valid_id(child) || !known || !attributes.ends_with(">") || !body.ends_with(closing) { return .None }
-    let .Some(created) = cn.client.value.uint(native, "time.created") else { return .None }
+    let .Some(created) = cn.client.u64_at(native, "time.created") else { return .None }
     .Some(SubagentReport {
         child: child.to_owned(),
         state: state.to_owned(),

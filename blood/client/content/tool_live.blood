@@ -59,11 +59,11 @@ fn extract_inline_text(items: [std.json.Value], mut needs_backfill: bool) -> Opt
     let count: u64 = 0
     for i in 0..items.len() {
         let item: view std.json.Value = items[i]
-        if !cn.client.value.equals(item, "type", "text") {
+        if !cn.client.is_at(item, "type", "text") {
             needs_backfill = true
             continue
         }
-        let .Some(text) = cn.client.value.str_of(item, "text") else {
+        let .Some(text) = cn.client.str_at(item, "text") else {
             needs_backfill = true
             continue
         }
@@ -122,7 +122,7 @@ pub fn apply_tool(mut row: cn.client.Message, mut totals: Option<cn.client.histo
 
 fn start_tool(mut row: cn.client.Message, mut totals: Option<cn.client.history.RowTotals>, id: str, data: std.json.Value, at: Option<u64>, prior: Option<u64>) -> ToolChange {
     if prior.is_some() { return ToolChange { fit: .Drop } }
-    let .Some(name) = cn.client.value.str_of(data, "name") else { return ToolChange { fit: .Repair } }
+    let .Some(name) = cn.client.str_at(data, "name") else { return ToolChange { fit: .Repair } }
     if name.len() > 256 || row.display_count() >= 1000 { return ToolChange { fit: .Repair } }
     let tool = Tool {
         id: id.clone(),
@@ -147,7 +147,7 @@ fn tool_input(mut row: cn.client.Message, mut totals: Option<cn.client.history.R
     let tool = tool_copy(row, index)
     if tool.status != "streaming" { return ToolChange { fit: .Drop } }
     if append && tool.input_gapped { return ToolChange { fit: .Drop } }
-    let .Some(next) = cn.client.value.str_of(data, if append { "delta" } else { "text" }) else {
+    let .Some(next) = cn.client.str_at(data, if append { "delta" } else { "text" }) else {
         tool.input_gapped = true
         row.parts[index] = .Tool(tool)
         return ToolChange { fit: .Repair }
@@ -229,7 +229,7 @@ fn tool_settled(mut row: cn.client.Message, mut totals: Option<cn.client.history
     tool.ended = ended
     tool.input_gapped = false
     tool.trimmed_patches = []
-    if cn.client.value.flag(data, "truncated") { needs_backfill = true }
+    if (cn.client.bool_at(data, "truncated") ?? false) { needs_backfill = true }
     if data.get_view("omitted") is .Some(omitted) && !omitted.is_null() && omitted.as_bool() != .Some(false) { needs_backfill = true }
     if has_attachments(data) { needs_backfill = true }
     if success {
@@ -252,9 +252,9 @@ fn tool_settled(mut row: cn.client.Message, mut totals: Option<cn.client.history
             }
             _ => needs_backfill = true,
         }
-        let message = match cn.client.value.str_of(data, "error.message") {
+        let message = match cn.client.str_at(data, "error.message") {
             .Some(text) => Option<str>.Some(text.to_owned()),
-            .None => if cn.client.value.str_of(data, "error") is .Some(text) { Option<str>.Some(text.to_owned()) } else { Option<str>.None },
+            .None => if cn.client.str_at(data, "error") is .Some(text) { Option<str>.Some(text.to_owned()) } else { Option<str>.None },
         }
         match message {
             .Some(text) if text.len() <= LIVE_BYTES => tool.error = text.clone(),

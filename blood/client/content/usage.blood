@@ -18,7 +18,7 @@ pub fn Usage.decode(record: std.json.Value) -> Option<Usage> {
     })
 }
 
-fn counter(tokens: std.json.Value, path: str) -> u64 { cn.client.value.uint(tokens, path) ?? 0 }
+fn counter(tokens: std.json.Value, path: str) -> u64 { cn.client.u64_at(tokens, path) ?? 0 }
 
 pub fn Usage.plus(a: Usage, b: Usage) -> Usage {
     let cost = a.cost + b.cost

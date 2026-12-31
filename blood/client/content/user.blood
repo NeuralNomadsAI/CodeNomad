@@ -12,11 +12,11 @@ fn basename(uri: str) -> Option<str> {
 }
 
 /// How many entries the list at `key` has: absent is none, another shape is refused.
-fn list_len(value: std.json.Value, key: str) -> u64 fails { cn.client.Invalid } {
+fn list_len(value: std.json.Value, key: str) -> u64 fails { cn.client.Error } {
     match value.get_view(key) {
         .None | .Some(.Null) => 0,
         .Some(.List { items }) => items.len(),
-        _ => fail cn.client.Invalid { why: "invalid native user attachments" },
+        _ => fail cn.client.invalid("invalid native user attachments"),
     }
 }
 
@@ -25,17 +25,17 @@ fn entry(value: std.json.Value, key: str, index: u64) -> std.json.Value {
     items[index].clone()
 }
 
-fn string(value: std.json.Value, key: str) -> str fails { cn.client.Invalid } {
-    let .Some(found) = cn.client.value.str_of(value, key) else { fail cn.client.Invalid { why: "invalid native user attachment" } }
+fn string(value: std.json.Value, key: str) -> str fails { cn.client.Error } {
+    let .Some(found) = cn.client.str_at(value, key) else { fail cn.client.invalid("invalid native user attachment") }
     found.to_owned()
 }
 
-pub fn decode_user(value: std.json.Value) -> Vec<Part> fails { cn.client.Invalid } {
+pub fn decode_user(value: std.json.Value) -> Vec<Part> fails { cn.client.Error } {
     let id = string(value, "id")?
     decode_user_payload(id, value)?
 }
 
-pub fn decode_user_payload(id: str, value: std.json.Value) -> Vec<Part> fails { cn.client.Invalid } {
+pub fn decode_user_payload(id: str, value: std.json.Value) -> Vec<Part> fails { cn.client.Error } {
     let skills = list_len(value, "skills")?
     let files = list_len(value, "files")?
     let parts: Vec<Part> = []
@@ -59,25 +59,25 @@ pub fn decode_user_payload(id: str, value: std.json.Value) -> Vec<Part> fails { 
 }
 
 /// File `index` of user message `id`, its picture not yet held to a row's image budget.
-pub fn decode_user_file(id: str, index: u64, file: std.json.Value) -> File fails { cn.client.Invalid } {
+pub fn decode_user_file(id: str, index: u64, file: std.json.Value) -> File fails { cn.client.Error } {
     let mime = string(file, "mime")?
-    let kind = cn.client.value.str_of(file, "source.type") ?? ""
+    let kind = cn.client.str_at(file, "source.type") ?? ""
     let reference: Option<Reference> = .None
     match kind {
         "uri" | "inline" | "file" | "unavailable" => {}
         "deferred" => {
             let sha256 = cn.client.value.text(file, "source.sha256")
-            if !is_digest(sha256) { fail cn.client.Invalid { why: "invalid native attachment digest" } }
+            if !is_digest(sha256) { fail cn.client.invalid("invalid native attachment digest") }
             reference = .Some(Reference { message: id.clone(), ordinal: index, sha256 })
         }
-        _ => fail cn.client.Invalid { why: "invalid native file source" },
+        _ => fail cn.client.invalid("invalid native file source"),
     }
     let picture: Option<PictureSource> = .None
     if is_image(mime) {
         picture = .Some(match reference {
             .Some(r) => PictureSource.Attachment(r.clone()),
             .None => match kind {
-                "uri" => match cn.client.value.str_of(file, "source.uri") {
+                "uri" => match cn.client.str_at(file, "source.uri") {
                     .Some(uri) => {
                         let owned = uri.to_owned()
                         PictureSource.uri(mime, owned)
@@ -85,7 +85,7 @@ pub fn decode_user_file(id: str, index: u64, file: std.json.Value) -> File fails
                     .None => PictureSource.Unavailable,
                 },
                 "inline" | "file" => {
-                    let data = match cn.client.value.str_of(file, "data") {
+                    let data = match cn.client.str_at(file, "data") {
                         .Some(data) => data.to_owned(),
                         .None => cn.client.value.text(file, "source.data"),
                     }
@@ -100,7 +100,7 @@ pub fn decode_user_file(id: str, index: u64, file: std.json.Value) -> File fails
         id: "$id-file-$index",
         mime,
         name: if name.trim() != "" { .Some(name) } else {
-            match cn.client.value.str_of(file, "source.uri") {
+            match cn.client.str_at(file, "source.uri") {
                 .Some(uri) => basename(uri),
                 .None => .None,
             }

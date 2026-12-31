@@ -68,11 +68,11 @@ pub fn append_fragment(mut row: cn.client.Message, move part: Part) {
 }
 
 /// Apply the native fragment identity, then derive the display body from those same parts.
-pub fn apply_text(mut row: cn.client.Message, event: TextEvent) -> TextFit fails { cn.client.Invalid } {
+pub fn apply_text(mut row: cn.client.Message, event: TextEvent) -> TextFit fails { cn.client.Error } {
     if row.role != "assistant" { return .Repair }
     let ordinal = event.ordinal()
     if row.completed && (!event.is_end() || ordinal.is_none()) { return .Drop }
-    if ordinal is .Some(o) && o >= 1000 { fail cn.client.Invalid { why: "text ordinal bound reached" } }
+    if ordinal is .Some(o) && o >= 1000 { fail cn.client.invalid("text ordinal bound reached") }
     let started = event is .Start { .. }
     let count: u64 = 0
     let total_text_bytes: u64 = 0

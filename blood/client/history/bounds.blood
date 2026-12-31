@@ -44,18 +44,18 @@ pub fn RowTotals.excess(t: RowTotals) -> Option<str> {
     .None
 }
 
-pub fn RowTotals.within_limits(t: RowTotals) fails { ResidentLimit, ReasoningLimit, cn.client.Invalid } {
+pub fn RowTotals.within_limits(t: RowTotals) fails { ResidentLimit, ReasoningLimit, cn.client.Error } {
     if t.resident > MAX_BYTES { fail ResidentLimit {} }
     if t.reasoning > WINDOW_BYTES { fail ReasoningLimit {} }
-    if t.excess() is .Some(why) { fail cn.client.Invalid { why: why.clone() } }
+    if t.excess() is .Some(why) { fail cn.client.invalid(why.clone()) }
 }
 
-pub fn check(rows: [cn.client.Message]) fails { ResidentLimit, ReasoningLimit, cn.client.Invalid } {
+pub fn check(rows: [cn.client.Message]) fails { ResidentLimit, ReasoningLimit, cn.client.Error } {
     if rows.len() > MAX_ROWS { fail ResidentLimit {} }
     RowTotals.of_rows(rows).within_limits()?
     let ids = Set.new<str>()
     for row in rows {
-        if !ids.insert(row.id.clone()) { fail cn.client.Invalid { why: "duplicate native row" } }
+        if !ids.insert(row.id.clone()) { fail cn.client.invalid("duplicate native row") }
     }
 }
 

@@ -82,7 +82,7 @@ fn text_len_at(parts: Vec<Part>, index: u64, fallback: u64) -> u64 {
     fallback
 }
 
-pub fn apply_text_checked(mut rows: Vec<cn.client.Message>, mut totals: cn.client.history.RowTotals, row: u64, event: TextEvent) -> TextChange fails { cn.client.Invalid } {
+pub fn apply_text_checked(mut rows: Vec<cn.client.Message>, mut totals: cn.client.history.RowTotals, row: u64, event: TextEvent) -> TextChange fails { cn.client.Error } {
     let old_body = rows[row].body.len()
     let old_parts = rows[row].parts.len()
     let undo: TextUndo = .Nothing

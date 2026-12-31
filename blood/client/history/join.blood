@@ -5,7 +5,7 @@ namespace cn.client.history
 pub enum HistoryEdge { Oldest, Before, After }
 
 /// The longest suffix of `left` that is a prefix of `right`.
-fn overlap(left: [cn.client.Message], right: [cn.client.Message]) -> u64 fails { cn.client.Invalid } {
+fn overlap(left: [cn.client.Message], right: [cn.client.Message]) -> u64 fails { cn.client.Error } {
     let n = std.num.min<u64>(left.len(), right.len())
     while n > 0 {
         let same = true
@@ -18,11 +18,11 @@ fn overlap(left: [cn.client.Message], right: [cn.client.Message]) -> u64 fails {
         if same { return n }
         n -= 1
     }
-    fail cn.client.Invalid { why: "history windows lost their overlap" }
+    fail cn.client.invalid("history windows lost their overlap")
 }
 
 /// The server's ordered overlap is the continuity proof; IDs never determine ordering.
-pub fn join(left: [cn.client.Message], right: [cn.client.Message]) -> Vec<cn.client.Message> fails { ResidentLimit, ReasoningLimit, cn.client.Invalid } {
+pub fn join(left: [cn.client.Message], right: [cn.client.Message]) -> Vec<cn.client.Message> fails { ResidentLimit, ReasoningLimit, cn.client.Error } {
     let rows: Vec<cn.client.Message> = []
     if left.len() == 0 || right.len() == 0 {
         for row in left { rows.push(row.clone()) }
@@ -127,10 +127,10 @@ fn reconcile_shared_usage(old: cn.client.Message, mut row: cn.client.Message, re
 }
 
 /// An edge page must keep the overlap with what is shown.
-pub fn edge_page(page: Page, shown: [cn.client.Message], edge: HistoryEdge) fails { ResidentLimit, ReasoningLimit, cn.client.Invalid } {
+pub fn edge_page(page: Page, shown: [cn.client.Message], edge: HistoryEdge) fails { ResidentLimit, ReasoningLimit, cn.client.Error } {
     check(page.rows)?
     if edge == .Oldest {
-        if page.older.is_some() { fail cn.client.Invalid { why: "oldest history has an older cursor" } }
+        if page.older.is_some() { fail cn.client.invalid("oldest history has an older cursor") }
         return
     }
     if shown.len() == 0 || page.rows.len() == 0 { return }
@@ -138,7 +138,7 @@ pub fn edge_page(page: Page, shown: [cn.client.Message], edge: HistoryEdge) fail
     for row in page.rows {
         if row.id == shown[anchor].id { return }
     }
-    fail cn.client.Invalid { why: "history windows lost their overlap" }
+    fail cn.client.invalid("history windows lost their overlap")
 }
 
 /// True when every row present in both snapshots keeps the same relative order.

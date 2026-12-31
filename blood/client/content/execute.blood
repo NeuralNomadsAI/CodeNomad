@@ -24,7 +24,7 @@ fn file_entry_path(file: std.json.Value) -> str {
 }
 
 fn has_file_patch(file: std.json.Value) -> bool {
-    cn.client.value.str_of(file, "patch").is_some() || cn.client.value.str_of(file, "diff").is_some()
+    cn.client.str_at(file, "patch").is_some() || cn.client.str_at(file, "diff").is_some()
 }
 
 fn sha256_hex(text: str) -> str {
@@ -57,7 +57,7 @@ fn merge_execute_files(published: std.json.Value, live: Tool, live_calls_ahead: 
                 if file_entry_path(http) == path && same_member(http, sse, "status") && same_member(http, sse, "additions") && same_member(http, sse, "deletions") && has_file_patch(http) {
                     for key in ["patch", "diff"] {
                         // Repeated edits can have the same path and line counts.
-                        if cn.client.value.str_of(http, key) is .Some(value) {
+                        if cn.client.str_at(http, key) is .Some(value) {
                             let digest = sha256_hex(value.to_owned())
                             if live.trimmed_patches.view_of().any({ p => p.index == index && p.sha256 == digest }) {
                                 cn.client.value.set(mut sse, key, cn.client.value.string(value.to_owned()))

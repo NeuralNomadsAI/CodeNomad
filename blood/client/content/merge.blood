@@ -45,7 +45,7 @@ fn find_tool(parts: Vec<Part>, id: str) -> Option<u64> {
 }
 
 /// Merge open fragments without making an older persisted prefix replace live text.
-pub fn merge_page(live: Vec<cn.client.Message>, mut page: Vec<cn.client.Message>) fails { cn.client.history.ResidentLimit, cn.client.history.ReasoningLimit, cn.client.Invalid } {
+pub fn merge_page(live: Vec<cn.client.Message>, mut page: Vec<cn.client.Message>) fails { cn.client.history.ResidentLimit, cn.client.history.ReasoningLimit, cn.client.Error } {
     for i in 0..page.len() {
         // A stand-in is not mixed with the copy it replaces: Copy and Speak follow what is shown.
         if page[i].role != "assistant" || page[i].parts.view_of().any({ p => p is .TooLarge }) { continue }
@@ -102,7 +102,7 @@ fn key_at(keys: Vec<str>, key: str) -> Option<u64> {
     .None
 }
 
-fn merge_open_row(prior: cn.client.Message, mut row: cn.client.Message) fails { cn.client.Invalid } {
+fn merge_open_row(prior: cn.client.Message, mut row: cn.client.Message) fails { cn.client.Error } {
     if row.usage.is_none() { row.usage = prior.usage.clone() }
     let texts: Vec<Text> = []
     for part in prior.parts {
@@ -147,7 +147,7 @@ fn merge_open_row(prior: cn.client.Message, mut row: cn.client.Message) fails { 
         let count = row.display_count()
         let at = count
         if !(prior.parts[i] is .PriorUsage(_)) {
-            if count >= 1000 { fail cn.client.Invalid { why: "message part bound reached" } }
+            if count >= 1000 { fail cn.client.invalid("message part bound reached") }
             if after is .Some(found) {
                 at = found + 1
             } else if before is .Some(found) {

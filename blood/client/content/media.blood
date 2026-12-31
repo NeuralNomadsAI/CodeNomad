@@ -159,16 +159,16 @@ struct ToolFiles {
 }
 
 fn tool_file_item(item: std.json.Value, message: str, part: u64, index: u64, mut bytes: u64, mut others: ToolFiles, require_file_type: bool) -> Option<Picture> {
-    if require_file_type && !cn.client.value.equals(item, "type", "file") { return .None }
-    let uri = match cn.client.value.str_of(item, "uri") {
+    if require_file_type && !cn.client.is_at(item, "type", "file") { return .None }
+    let uri = match cn.client.str_at(item, "uri") {
         .Some(uri) => uri.to_owned(),
         .None => {
             if require_file_type { return .None }
-            let .Some(url) = cn.client.value.str_of(item, "url") else { return .None }
+            let .Some(url) = cn.client.str_at(item, "url") else { return .None }
             url.to_owned()
         }
     }
-    let mime = (cn.client.value.str_of(item, "mime") ?? "").trim().clone()
+    let mime = (cn.client.str_at(item, "mime") ?? "").trim().clone()
     if mime == "" || mime.len() > 128 { return .None }
     let source = if is_image(mime) {
         let found = match deferred_path(uri, message, part, index) {
@@ -185,9 +185,9 @@ fn tool_file_item(item: std.json.Value, message: str, part: u64, index: u64, mut
             PictureSource.Unavailable
         }
     }
-    let name = match cn.client.value.str_of(item, "name") {
+    let name = match cn.client.str_at(item, "name") {
         .Some(name) => name.trim().clone(),
-        .None => (cn.client.value.str_of(item, "filename") ?? "").trim().clone(),
+        .None => (cn.client.str_at(item, "filename") ?? "").trim().clone(),
     }
     .Some(Picture {
         name: if name == "" || name.len() > 512 { .None } else { .Some(name) },
@@ -208,7 +208,7 @@ pub fn tool_content_pictures(items: [std.json.Value], message: str, part: u64, m
 }
 
 pub fn tool_pictures(state: std.json.Value, message: str, part: u64, mut bytes: u64) -> Vec<Picture> {
-    if !cn.client.value.equals(state, "status", "completed") { return [] }
+    if !cn.client.is_at(state, "status", "completed") { return [] }
     let pictures: Vec<Picture> = []
     if state.get_view("content") is .Some(.List { items }) { pictures = tool_content_pictures(items.view_of(), message, part, mut bytes) }
     let has_images = false
@@ -225,7 +225,7 @@ pub fn tool_pictures(state: std.json.Value, message: str, part: u64, mut bytes: 
     let .Some(.List { items: attachments }) = state.get_view("attachments") else { return pictures }
     for index in 0..attachments.len() {
         let item: view std.json.Value = attachments[index]
-        let .Some(mime) = cn.client.value.str_of(item, "mime") else { continue }
+        let .Some(mime) = cn.client.str_at(item, "mime") else { continue }
         let image = is_image(mime.trim())
         if (image && has_images) || (!image && has_files) { continue }
         if tool_file_item(item, message, part, index, mut bytes, mut others, false) is .Some(picture) {

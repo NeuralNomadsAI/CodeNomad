@@ -1,9 +1,6 @@
 /// The resident message and the text rules every area shares.
 namespace cn.client
 
-/// A native value or payload that does not have the shape CodeNomad consumes.
-pub struct Invalid { pub why: str }
-
 pub struct Message {
     pub id: str
     pub role: str

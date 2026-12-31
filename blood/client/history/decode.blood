@@ -16,7 +16,7 @@ pub struct Page {
 pub enum Unreadable { OtherSystem, UnsupportedOpencode }
 
 pub fn Unreadable.of(answer: std.json.Value) -> Option<Unreadable> {
-    match cn.client.value.str_of(answer, "cause") ?? "" {
+    match cn.client.str_at(answer, "cause") ?? "" {
         "other_system" => .Some(.OtherSystem),
         "unsupported_opencode" => .Some(.UnsupportedOpencode),
         _ => .None,
@@ -54,15 +54,15 @@ fn shell_body(v: std.json.Value) -> str {
     body
 }
 
-fn message_from(v: std.json.Value, move parts: Vec<cn.client.content.Part>) -> cn.client.Message fails { cn.client.Invalid } {
+fn message_from(v: std.json.Value, move parts: Vec<cn.client.content.Part>) -> cn.client.Message fails { cn.client.Error } {
     let id = cn.client.value.text(v, "id")
-    if !valid_id(id) { fail cn.client.Invalid { why: "invalid message id" } }
-    let .Some(found) = cn.client.value.str_of(v, "type") else { fail cn.client.Invalid { why: "missing message type" } }
+    if !valid_id(id) { fail cn.client.invalid("invalid message id") }
+    let .Some(found) = cn.client.str_at(v, "type") else { fail cn.client.invalid("missing message type") }
     let role = found.to_owned()
     let body = ""
     match role {
         "user" => {
-            let .Some(text) = cn.client.value.str_of(v, "text") else { fail cn.client.Invalid { why: "invalid native user text" } }
+            let .Some(text) = cn.client.str_at(v, "text") else { fail cn.client.invalid("invalid native user text") }
             body = text.to_owned()
         }
         "system" => {
@@ -71,23 +71,23 @@ fn message_from(v: std.json.Value, move parts: Vec<cn.client.content.Part>) -> c
         }
         "compaction" => {
             body = cn.client.value.text(v, "summary")
-            if cn.client.value.str_of(v, "summary").is_none() { body = cn.client.value.text(v, "error.message") }
+            if cn.client.str_at(v, "summary").is_none() { body = cn.client.value.text(v, "error.message") }
         }
         "shell" => body = shell_body(v)
         _ => body = cn.client.content.text_body(parts)
     }
-    let completed = role == "user" || cn.client.value.present(v, "time.completed") || (role == "shell" && cn.client.value.str_of(v, "status").is_some() && !cn.client.value.equals(v, "status", "running"))
+    let completed = role == "user" || cn.client.value.present(v, "time.completed") || (role == "shell" && cn.client.str_at(v, "status").is_some() && !cn.client.is_at(v, "status", "running"))
     let usage = if role == "assistant" { cn.client.content.Usage.decode(v) } else { Option<cn.client.content.Usage>.None }
     cn.client.Message { id, role, completed, body, usage, parts }
 }
 
-pub fn decode_message(v: std.json.Value) -> cn.client.Message fails { ResidentLimit, cn.client.Invalid } {
+pub fn decode_message(v: std.json.Value) -> cn.client.Message fails { ResidentLimit, cn.client.Error } {
     let parts = cn.client.content.decode(v)?
     message_from(v, parts)?
 }
 
 /// A row of a window or tail: an oversized one is clipped instead of refused.
-fn decode_window_message(v: std.json.Value) -> cn.client.Message fails { ResidentLimit, cn.client.Invalid } {
+fn decode_window_message(v: std.json.Value) -> cn.client.Message fails { ResidentLimit, cn.client.Error } {
     let parts = cn.client.content.decode(v) catch {
         ResidentLimit { .. } => cn.client.content.decode_bounded(v, MAX_BYTES)?,
         e => fail e
@@ -99,10 +99,10 @@ fn decode_window_message(v: std.json.Value) -> cn.client.Message fails { Residen
     row
 }
 
-pub fn cursor(v: std.json.Value, kind: str) -> Option<std.json.Value> fails { cn.client.Invalid } {
+pub fn cursor(v: std.json.Value, kind: str) -> Option<std.json.Value> fails { cn.client.Error } {
     if v.is_null() { return .None }
-    if !cn.client.value.equals(v, "kind", kind) || !valid_id(cn.client.value.text(v, "messageID")) || v.encode().len() > 4096 {
-        fail cn.client.Invalid { why: "invalid history cursor" }
+    if !cn.client.is_at(v, "kind", kind) || !valid_id(cn.client.value.text(v, "messageID")) || v.encode().len() > 4096 {
+        fail cn.client.invalid("invalid history cursor")
     }
     .Some(v.clone())
 }
@@ -112,7 +112,7 @@ fn cursor_value(kind: str, id: str) -> std.json.Value {
 }
 
 /// The stored projection's size, before the database row's identity is added.
-pub fn stored_size(row: std.json.Value) -> u64 fails { cn.client.Invalid } {
+pub fn stored_size(row: std.json.Value) -> u64 fails { cn.client.Error } {
     match row {
         .Object { keys, values } => {
             let fields = std.json.object()
@@ -121,46 +121,46 @@ pub fn stored_size(row: std.json.Value) -> u64 fails { cn.client.Invalid } {
             }
             fields.finish().encode().len()
         }
-        _ => fail cn.client.Invalid { why: "invalid native history row" },
+        _ => fail cn.client.invalid("invalid native history row"),
     }
 }
 
-pub fn decode(v: std.json.Value) -> Page fails { AnchorMissing, HistoryUnavailable, ResidentLimit, ReasoningLimit, cn.client.Invalid } {
+pub fn decode(v: std.json.Value) -> Page fails { AnchorMissing, HistoryUnavailable, ResidentLimit, ReasoningLimit, cn.client.Error } {
     let target: std.json.Value = .Null
     decode_target(v, target)?
 }
 
-pub fn decode_target(v: std.json.Value, target: std.json.Value) -> Page fails { AnchorMissing, HistoryUnavailable, ResidentLimit, ReasoningLimit, cn.client.Invalid } {
-    if cn.client.value.equals(v, "status", "blocked") {
-        if cn.client.value.equals(v, "reason", "anchor_missing") { fail AnchorMissing {} }
-        if cn.client.value.equals(v, "reason", "unavailable") { fail HistoryUnavailable {} }
+pub fn decode_target(v: std.json.Value, target: std.json.Value) -> Page fails { AnchorMissing, HistoryUnavailable, ResidentLimit, ReasoningLimit, cn.client.Error } {
+    if cn.client.is_at(v, "status", "blocked") {
+        if cn.client.is_at(v, "reason", "anchor_missing") { fail AnchorMissing {} }
+        if cn.client.is_at(v, "reason", "unavailable") { fail HistoryUnavailable {} }
     }
-    if !cn.client.value.equals(v, "status", "window") { fail cn.client.Invalid { why: "history unavailable or anchor changed" } }
-    let .Some(.List { items: native }) = v.get_view("messages") else { fail cn.client.Invalid { why: "invalid history window" } }
-    if native.len() > 200 { fail cn.client.Invalid { why: "invalid history window" } }
+    if !cn.client.is_at(v, "status", "window") { fail cn.client.invalid("history unavailable or anchor changed") }
+    let .Some(.List { items: native }) = v.get_view("messages") else { fail cn.client.invalid("invalid history window") }
+    if native.len() > 200 { fail cn.client.invalid("invalid history window") }
     let window_bytes: u64 = 0
     let seen = Set.new<str>()
     for i in 0..native.len() {
         let row: view std.json.Value = native[i]
         let bytes = stored_size(row)?
         window_bytes += bytes
-        if bytes > MESSAGE_BYTES || window_bytes > WINDOW_BYTES { fail cn.client.Invalid { why: "native history window exceeds its bound" } }
+        if bytes > MESSAGE_BYTES || window_bytes > WINDOW_BYTES { fail cn.client.invalid("native history window exceeds its bound") }
         let id = cn.client.value.text(row, "id")
-        if !valid_id(id) { fail cn.client.Invalid { why: "invalid message id" } }
-        if !seen.insert(id) { fail cn.client.Invalid { why: "duplicate native row" } }
+        if !valid_id(id) { fail cn.client.invalid("invalid message id") }
+        if !seen.insert(id) { fail cn.client.invalid("duplicate native row") }
     }
     let rows: Vec<cn.client.Message> = []
     let running = false
     for i in 0..native.len() {
         let row: view std.json.Value = native[i]
         rows.push(decode_window_message(row)?)
-        if cn.client.value.equals(row, "type", "assistant") { running = !cn.client.value.present(row, "time.completed") }
-        if cn.client.value.equals(row, "type", "idle") { running = false }
+        if cn.client.is_at(row, "type", "assistant") { running = !cn.client.value.present(row, "time.completed") }
+        if cn.client.is_at(row, "type", "idle") { running = false }
     }
     let newer = cursor(cn.client.value.copy_of(v, "newer"), "after")?
     let latest: Option<bool> = .None
     if v.get_view("latest") is .Some(marker) { latest = marker.as_bool() }
-    if latest != .Some(newer.is_none()) { fail cn.client.Invalid { why: "inconsistent latest marker" } }
+    if latest != .Some(newer.is_none()) { fail cn.client.invalid("inconsistent latest marker") }
     let older = cursor(cn.client.value.copy_of(v, "older"), "before")?
     // The wire window has a fixed size. Keep a smaller contiguous reader window
     // around the requested row; a single large native row must remain readable.
@@ -184,7 +184,7 @@ pub fn decode_target(v: std.json.Value, target: std.json.Value) -> Page fails { 
         bound_window_rows(mut rows)
     }
     check(rows)?
-    Page { rows, older, newer, running, user_file_references: cn.client.value.equals(v, "userFiles", "reference-v1") }
+    Page { rows, older, newer, running, user_file_references: cn.client.is_at(v, "userFiles", "reference-v1") }
 }
 
 fn keep_range(mut rows: Vec<cn.client.Message>, start: u64, end: u64) {
@@ -201,9 +201,9 @@ pub struct Tail {
 
 /// A descending native `GET /api/session/:id/message?limit=N&order=desc` tail into
 /// chronological rows, and whether older history exists behind it.
-pub fn decode_tail_messages(v: std.json.Value, limit: u64) -> Tail fails { ResidentLimit, ReasoningLimit, cn.client.Invalid } {
-    let .Some(.List { items: native }) = v.get_view("data") else { fail cn.client.Invalid { why: "invalid message tail" } }
-    if native.len() > limit { fail cn.client.Invalid { why: "invalid message tail" } }
+pub fn decode_tail_messages(v: std.json.Value, limit: u64) -> Tail fails { ResidentLimit, ReasoningLimit, cn.client.Error } {
+    let .Some(.List { items: native }) = v.get_view("data") else { fail cn.client.invalid("invalid message tail") }
+    if native.len() > limit { fail cn.client.invalid("invalid message tail") }
     let total: u64 = 0
     let seen = Set.new<str>()
     let kept: Vec<u64> = []
@@ -215,12 +215,12 @@ pub fn decode_tail_messages(v: std.json.Value, limit: u64) -> Tail fails { Resid
         total += bytes
         kept.push(i)
     }
-    if total > WINDOW_BYTES { fail cn.client.Invalid { why: "native message tail exceeds its bound" } }
+    if total > WINDOW_BYTES { fail cn.client.invalid("native message tail exceeds its bound") }
     for i in kept {
         let row: view std.json.Value = native[i]
         let id = cn.client.value.text(row, "id")
-        if !valid_id(id) { fail cn.client.Invalid { why: "invalid message id" } }
-        if !seen.insert(id) { fail cn.client.Invalid { why: "duplicate native row" } }
+        if !valid_id(id) { fail cn.client.invalid("invalid message id") }
+        if !seen.insert(id) { fail cn.client.invalid("duplicate native row") }
     }
     let rows: Vec<cn.client.Message> = []
     let n = kept.len()
