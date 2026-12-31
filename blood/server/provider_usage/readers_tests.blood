@@ -1,0 +1,223 @@
+namespace cn.server.provider_usage
+
+const NOW: u64 = 1_780_000_000_000
+
+/// Canned replies by URL, and what was sent.
+priv struct Upstream {
+    replies: Vec<(str, u64, str)>
+    env: Vec<(str, str)>
+    sent: Vec<str>
+}
+
+priv fn upstream() -> std.sync.Shared<std.sync.Mutex<Upstream>> {
+    let replies: Vec<(str, u64, str)> = []
+    let env: Vec<(str, str)> = []
+    std.sync.Shared.new(std.sync.Mutex.new(Upstream { replies: move replies, env: move env, sent: [] }))
+}
+
+priv fn serve(world: std.sync.Shared<std.sync.Mutex<Upstream>>, url: str, status: u64, body: str) {
+    std.sync.Shared.with_mutex(world, { mut w => w.replies.push((url.clone(), status, body.clone())) })
+}
+
+priv layer FakeNet(move cell: std.sync.Shared<std.sync.Mutex<Upstream>>): Net {
+    fn exchange(request: Request) -> Wire {
+        std.sync.Shared.with_mutex(cell, { mut w =>
+            let line = request.url.clone()
+            for row in request.headers { line.push(" ${row.name}: ${row.value}") }
+            w.sent.push(line)
+            let status: u64 = 404
+            let body = ""
+            for reply in w.replies {
+                if reply.0 == request.url {
+                    status = reply.1
+                    body = reply.2.clone()
+                }
+            }
+            Wire.Answer(Response {
+                status,
+                retry_after: "",
+                grpc_status: .None,
+                redirected: false,
+                body: std.bytes.of_str(body),
+            })
+        })
+    }
+    fn env(name: str) -> Option<str> {
+        std.sync.Shared.with_mutex(cell, { mut w =>
+            let found: Option<str> = .None
+            for row in w.env {
+                if row.0 == name { found = .Some(row.1.clone()) }
+            }
+            found
+        })
+    }
+    fn now_ms() -> u64 { NOW }
+}
+
+priv fn json(source: str) -> std.json.Value { std.json.Value.parse(source) ?? std.json.Value.Null }
+
+priv fn at(v: std.json.Value, dotted: str) -> str { path(v, dotted).encode() }
+
+test "copilot quota resets come as text or numbers, the account's otherwise" {
+    let world = upstream()
+    defer std.sync.Shared.release_mutex(move world)
+    let auth = json("{\"github-copilot\":{\"type\":\"oauth\",\"access\":\"synthetic-copilot-token\"}}")
+    let premium = "{\"entitlement\":300,\"quota_remaining\":150,\"percent_remaining\":50.0,\"quota_reset_at\":1800000000}"
+    let chat = "{\"entitlement\":100,\"quota_remaining\":80,\"percent_remaining\":80.0,\"quota_reset_at\":\"2026-05-15T14:30:00+02:00\"}"
+    let completions = "{\"entitlement\":100,\"quota_remaining\":60,\"percent_remaining\":60.0,\"quota_reset_at\":\"not-a-timestamp\"}"
+    serve(world, "https://api.github.com/copilot_internal/user", 200,
+        "{\"quota_reset_date_utc\":\"2026-06-01T00:00:00Z\",\"quota_snapshots\":{\"premium_interactions\":$premium,\"chat\":$chat,\"completions\":$completions}}")
+    let reading = provide { FakeNet(world.share()) } { try copilot(["github-copilot", "copilot"], auth) }
+    match reading {
+        .Ok(found) => {
+            assert at(found.windows, "premium.resetAt") == "1800000000000"
+            assert at(found.windows, "chat.resetAt") == "1778848200000"
+            assert at(found.windows, "completions.resetAt") == "1780272000000"
+            assert at(found.windows, "premium.consumption") == "{\"used\":150,\"limit\":300}"
+        },
+        .Err(_) => assert false,
+    }
+}
+
+test "codex credits are plain numbers, or unlimited" {
+    let world = upstream()
+    defer std.sync.Shared.release_mutex(move world)
+    for row in [("\"55771.79\"", "\"55771.79\""), ("100.0", "\"100\""), ("12.5", "\"12.5\""), ("-0.001", "\"0\"")] {
+        serve(world, "https://chatgpt.com/backend-api/wham/usage", 200,
+            "{\"credits\":{\"unlimited\":false,\"balance\":${row.0}}}")
+        let reading = provide { FakeNet(world.share()) } { try codex_quota("tok", "acct") }
+        match reading {
+            .Ok(found) => assert at(found.windows, "credits_balance.valueLabel") == row.1,
+            .Err(_) => assert false,
+        }
+    }
+    serve(world, "https://chatgpt.com/backend-api/wham/usage", 200, "{\"credits\":{\"unlimited\":true,\"balance\":\"0\"}}")
+    let reading = provide { FakeNet(world.share()) } { try codex_quota("tok", "acct") }
+    match reading {
+        .Ok(found) => {
+            assert at(found.windows, "credits_balance.consumption") == "{\"unlimited\":true}"
+            assert at(found.windows, "credits_balance.valueLabel") == "null"
+        },
+        .Err(_) => assert false,
+    }
+}
+
+test "a rejected upstream keeps its status and says nothing of the credential" {
+    let world = upstream()
+    defer std.sync.Shared.release_mutex(move world)
+    serve(world, "https://chatgpt.com/backend-api/wham/usage", 401, "{\"detail\":\"synthetic-secret\"}")
+    let reading = provide { FakeNet(world.share()) } { try codex_quota("synthetic-secret", "acct") }
+    match reading {
+        .Ok(_) => assert false,
+        .Err(error) => {
+            assert error.status == .Some(401)
+            assert error.reason.is_empty() && error.code.is_empty()
+        },
+    }
+}
+
+test "cursor reads a plan's billing cycle" {
+    let world = upstream()
+    defer std.sync.Shared.release_mutex(move world)
+    std.sync.Shared.with_mutex(world, { mut w => w.env.push(("CURSOR_TOKEN", "synthetic")) })
+    serve(world, "https://api2.cursor.sh/aiserver.v1.DashboardService/GetCurrentPeriodUsage", 200,
+        "{\"planUsage\":{\"limit\":2000,\"remaining\":500,\"totalSpend\":1500},\"billingCycleEnd\":\"1800000000000\"}")
+    let reading = provide { FakeNet(world.share()) } { try cursor() }
+    match reading {
+        .Ok(found) => {
+            assert at(found.windows, "billing_cycle.usedPercent") == "75"
+            assert at(found.windows, "billing_cycle.valueLabel") == "\"$$15.00\""
+        },
+        .Err(_) => assert false,
+    }
+}
+
+test "the Go dashboard cookie page is read for its counters" {
+    let world = upstream()
+    defer std.sync.Shared.release_mutex(move world)
+    std.sync.Shared.with_mutex(world, { mut w =>
+        w.env.push(("OPENCODE_GO_WORKSPACE_ID", "wrk_1"))
+        w.env.push(("OPENCODE_GO_AUTH_COOKIE", "auth=synthetic"))
+    })
+    serve(world, "https://opencode.ai/workspace/wrk_1/go", 200,
+        "<script>rollingUsage:$$R[1]={status:\"ok\",usagePercent:40,resetInSec:60}</script>")
+    let reading = provide { FakeNet(world.share()) } { try go(Context {}, json("{}")) }
+    match reading {
+        .Ok(found) => {
+            assert at(found.windows, "5h.usedPercent") == "40"
+            assert at(found.windows, "5h.resetAt") == "1780000060000"
+        },
+        .Err(_) => assert false,
+    }
+}
+
+test "only documented paths and valid frames read a Grok percentage" {
+    let world = upstream()
+    defer std.sync.Shared.release_mutex(move world)
+    // Field 1 holding the little-endian bytes of 37.5.
+    let payload: Vec<u8> = [0x0d, 0x00, 0x00, 0x16, 0x42]
+    provide { FakeNet(world.share()) } {
+        assert grok(payload) == .Some((37.5, .None))
+        payload[0] = 0x15
+        assert grok(payload).is_none()
+        let framed: Vec<u8> = [0, 0, 0, 0, 1]
+        assert grok(framed).is_none()
+    }
+}
+
+test "Console amounts, organizations, free models and model names keep their bounds" {
+    for valid in ["0", "42", "-7", "0.5", "-12.34", "00.00"] { assert is_decimal_number(valid) }
+    for invalid in ["", "-", "+1", ".5", "5.", "1.2.3", "1e5", " 1", "1 ", "1\n", "a"] { assert !is_decimal_number(invalid) }
+    assert amount(json("\"12.5\"")) == .Some(12.5)
+    assert amount(json("\"9007199254740991\"")) == .Some(9_007_199_254_740_991.0)
+    assert amount(json("\"9007199254740992\"")).is_none()
+    assert amount(json("9007199254740992")).is_none()
+    for valid in ["org_Ab12", "wrk_9"] { assert valid_console_org(valid) }
+    for invalid in ["org_", "wrk_", "ORG_abc", "org_a-b", "org_a\n", "org_é", "other_1"] {
+        assert !valid_console_org(invalid)
+    }
+    assert free_model("opencode", .Some("big-pickle"))
+    assert free_model("OPENCODE", .Some("  BIG-PICKLE "))
+    assert free_model("opencode", .Some("deepseek-v4.1-flash-FREE"))
+    assert free_model("opencode", .Some("café-FREE"))
+    assert !free_model("opencode", .Some("free"))
+    assert !free_model("other", .Some("big-pickle"))
+    assert !free_model("opencode", .None)
+}
+
+test "a plugin may only publish bounded public windows" {
+    let good = json("{\"output\":{\"configured\":true,\"ok\":true,\"windows\":{\"5h\":{\"usedPercent\":12.345}}}}")
+    let reply = PluginReply { status: 200, content_type: "application/json; charset=utf-8", body: .Some(good) }
+    match plugin_reply(reply, "acme", .None, NOW) {
+        .Snapshot(found) => {
+            assert at(found, "windows.5h.usedPercent") == "12.35"
+            assert at(found, "windows.5h.remainingPercent") == "87.65"
+        },
+        _ => assert false,
+    }
+    let extra = json("{\"output\":{\"configured\":true,\"ok\":true,\"windows\":{\"5h\":{\"token\":\"synthetic\"}}}}")
+    let reply = PluginReply { status: 200, content_type: "application/json", body: .Some(extra) }
+    match plugin_reply(reply, "acme", .None, NOW) {
+        .Snapshot(found) => {
+            assert at(found, "ok") == "false"
+            assert at(found, "windows") == "{}"
+        },
+        _ => assert false,
+    }
+    let absent = PluginReply { status: 404, content_type: "text/plain", body: .None }
+    assert plugin_reply(absent, "acme", .None, NOW) is .Absent
+    let foreign = PluginReply { status: 418, content_type: "application/json", body: .None }
+    assert plugin_reply(foreign, "acme", .None, NOW) is .Refused
+}
+
+test "an empty model name never selects a scoped window" {
+    let reading = usage(json("{\"5h\":{\"usedPercent\":20}}"))
+    reading.models.push(Model { id: "---", windows: json("{\"7d\":{\"usedPercent\":90}}") })
+    reading.models.push(Model { id: "Claude Sonnet", windows: json("{\"7d\":{\"usedPercent\":42}}") })
+    let body = public("claude", .Some("claude-sonnet-4"), resolve("claude"), "Claude", .Ok(move reading), 1000)
+    assert at(body, "windows.7d:---") == "null"
+    assert at(body, "windows.7d:Claude Sonnet.usedPercent") == "42"
+    assert model_rank("claude-sonnet-4-5", "sonnet-4").is_none()
+    assert model_rank("claude-sonnet-4-20250514", "sonnet-4").is_some()
+    assert resolve("OPENCODE").is_some()
+}

@@ -1,0 +1,402 @@
+// Gemini CLI and Antigravity quota, with a bounded OAuth refresh and checked public labels.
+namespace cn.server.provider_usage
+
+// Public installed-application identifiers, as embedded by each upstream client.
+const GEMINI_ID: str = "681255809395-oo8ft2oprdrnp9e3aqf6av3hmdib135j.apps.googleusercontent.com"
+const GEMINI_SECRET: str = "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"
+const ANTIGRAVITY_ID: str = "1071006060591-tmhssin2h21lcre235vtolojh4g403ep.apps.googleusercontent.com"
+const ANTIGRAVITY_SECRET: str = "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"
+const MAX_TOKEN: u64 = 16_384
+const TOKEN_URL: str = "https://oauth2.googleapis.com/token"
+
+priv struct Token {
+    identity: str
+    expires: u64
+    value: str
+}
+
+/// Refreshed access tokens, kept under their credential's digest.
+pub struct GoogleTokens {
+    tokens: Vec<Token>
+}
+
+pub fn GoogleTokens.new() -> GoogleTokens { GoogleTokens { tokens: [] } }
+
+priv fn GoogleTokens.cached(mut t: GoogleTokens, identity: str, now: u64) -> Option<str> {
+    let kept: Vec<Token> = []
+    let found: Option<str> = .None
+    for token in t.tokens {
+        if token.expires > now {
+            if token.identity == identity { found = .Some(token.value.clone()) }
+            kept.push(token.clone())
+        }
+    }
+    t.tokens = move kept
+    found
+}
+
+priv fn GoogleTokens.remember(mut t: GoogleTokens, move fresh: Token) {
+    let kept: Vec<Token> = []
+    for token in t.tokens {
+        if token.identity != fresh.identity { kept.push(token.clone()) }
+    }
+    if kept.len() >= 32 { let _ = try kept.remove(0) }
+    kept.push(move fresh)
+    t.tokens = move kept
+}
+
+priv fn every(s: str, from: u64, to: u64, digits_only: bool) -> bool {
+    for i in from..to {
+        let b = s.byte(i)
+        if !((b >= '0' && b <= '9') || (!digits_only && b >= 'a' && b <= 'z')) { return false }
+    }
+    true
+}
+
+priv fn number_part(s: str, width: u64) -> bool { s.len() == width && every(s, 0, width, true) }
+
+/// `gemini-[<major>[.<minor>]-]<name>[-lite][-preview|-exp][-MM-DD|-NNN]`.
+priv fn gemini_form(value: str) -> bool {
+    if !value.starts_with("gemini-") { return false }
+    let parts = value.split("-")
+    let at: u64 = 1
+    if at < parts.len() && !parts[at].is_empty() && parts[at].byte(0) >= '0' && parts[at].byte(0) <= '9' {
+        let version = parts[at].split(".")
+        if version.len() > 2 { return false }
+        for piece in version {
+            if !number_part(piece, 1) && !number_part(piece, 2) { return false }
+        }
+        at += 1
+    }
+    if at >= parts.len() { return false }
+    let name = parts[at].clone()
+    if name.len() < 2 || name.len() > 24 || name.byte(0) < 'a' || name.byte(0) > 'z' || !every(name, 0, name.len(), false) {
+        return false
+    }
+    at += 1
+    if at < parts.len() && parts[at] == "lite" { at += 1 }
+    if at < parts.len() && (parts[at] == "preview" || parts[at] == "exp") { at += 1 }
+    let rest = parts.len() - at
+    rest == 0 || (rest == 2 && number_part(parts[at], 2) && number_part(parts[at + 1], 2))
+        || (rest == 1 && number_part(parts[at], 3))
+}
+
+priv fn stripped(value: str, prefixes: [str]) -> str {
+    for prefix in prefixes {
+        if value.starts_with(prefix) { return "${value[prefix.len()..]}" }
+    }
+    value.clone()
+}
+
+/// The Gemini model id a CLI quota bucket is keyed by.
+pub fn google_model(value: str) -> Option<str> {
+    let bare = stripped(value, ["google/"])
+    let id = stripped(bare, ["models/", "gemini-cli/", "gemini-cli-"])
+    if id.len() <= 64 && gemini_form(id) { .Some(move id) } else { .None }
+}
+
+/// Antigravity's two model families.
+pub fn google_family(model_id: str) -> Option<str> {
+    let trimmed = model_id.trim()
+    if trimmed.is_empty() || trimmed.len() > 128 { return .None }
+    let lowered = std.text.ascii_lower_str(trimmed)
+    let id = stripped(lowered, ["google/", "antigravity/", "models/", "gemini-cli/", "gemini-cli-"])
+    if id.contains("gemini") {
+        .Some("Gemini")
+    } else if id.contains("claude") || id.contains("gpt") || id.contains("codex") || id.starts_with("o1")
+        || id.starts_with("o3") || id.starts_with("o4")
+    {
+        .Some("Claude/GPT")
+    } else {
+        .None
+    }
+}
+
+/// What a quota mark of this credential applies to; empty for the whole account.
+pub fn google_quota_scope(method_id: str, model_id: str) -> str {
+    match method_id {
+        "antigravity" => std.text.ascii_lower_str(google_family(model_id) ?? ""),
+        "gemini-cli" => google_model(model_id) ?? "",
+        _ => "",
+    }
+}
+
+/// Whether the window `key` applies to `family` (empty: any).
+pub fn google_matches_family(key: str, family: str) -> bool {
+    let parts = key.split(":")
+    let scope = parts[parts.len() - 1].clone()
+    if parts.len() < 2 || (scope != "Gemini" && scope != "Claude/GPT") { return true }
+    family.is_empty() || family == scope
+}
+
+/// The windows that apply to `model_id` under this login method.
+pub fn google_select_windows(reading: Usage, method_id: str, model_id: str) -> std.json.Value {
+    match method_id {
+        "antigravity" => {
+            let family = google_family(model_id) ?? ""
+            let out = cn.server.settings.obj()
+            for key in cn.server.settings.keys_of(reading.windows) {
+                if google_matches_family(key, family) {
+                    cn.server.settings.put(mut out, key, member(reading.windows, key))
+                }
+            }
+            out
+        },
+        "gemini-cli" => {
+            let out = cn.server.settings.obj()
+            let .Some(canonical) = google_model(model_id) else { return out }
+            for model in reading.models {
+                if model.id != canonical { continue }
+                for key in cn.server.settings.keys_of(model.windows) {
+                    let entry = member(model.windows, key)
+                    let seconds = member(entry, "windowSeconds").as_f64() ?? 0.0
+                    if !(seconds > 0.0) { cn.server.settings.put(mut entry, "windowSeconds", jnum(DAY)) }
+                    cn.server.settings.put(mut out, key, entry)
+                }
+            }
+            out
+        },
+        _ => reading.windows.clone(),
+    }
+}
+
+priv fn oversized(s: str) -> bool { s.len() > MAX_TOKEN && units(s) > MAX_TOKEN }
+
+priv fn form_field(mut out: str, name: str, value: str) {
+    if !out.is_empty() { out.push("&") }
+    out.push(name)
+    out.push("=")
+    std.url.encode_form(mut out, value)
+}
+
+priv fn refreshed(
+    tokens: std.sync.Shared<std.sync.Mutex<GoogleTokens>>,
+    identity: str,
+    refresh: str,
+    client: str,
+    secret: str,
+    now: u64,
+) -> str needs { Net } fails { Failed } {
+    let form = ""
+    form_field(mut form, "grant_type", "refresh_token")
+    form_field(mut form, "refresh_token", refresh)
+    form_field(mut form, "client_id", client)
+    form_field(mut form, "client_secret", secret)
+    let wire = request(TOKEN_URL, [header("Content-Type", "application/x-www-form-urlencoded")], true)
+    wire.body = .Some(std.bytes.of_str(form))
+    let data = checked(send(wire)?)?
+    let .Some(token) = text(member(data, "access_token")) else { fail failed() }
+    if oversized(token) { fail failed() }
+    let .Some(lifetime) = member(data, "expires_in").as_f64() else { fail failed() }
+    let expires = now.to_f64() + lifetime * 1000.0
+    if !std.f64.is_finite(expires) || expires <= Net.now_ms().to_f64() || expires > 1.0e18 { fail failed() }
+    let fresh = Token { identity: identity.clone(), expires: expires.to_u64(), value: token.clone() }
+    std.sync.Shared.with_mutex(tokens, { mut t => t.remember(move fresh) })
+    token
+}
+
+/// Whether a public label holds no token material.
+priv fn safe(secrets: Vec<str>, value: str) -> bool {
+    let lowered = std.text.lower(value)
+    for secret in secrets {
+        if lowered.contains(secret) { return false }
+    }
+    true
+}
+
+priv fn safe_fields(secrets: Vec<str>, row: std.json.Value, fields: [str]) -> bool {
+    for field in fields {
+        if cn.server.settings.text_of(row, field) is .Some(found) && !safe(secrets, found) { return false }
+    }
+    true
+}
+
+priv fn number_windows(windows: std.json.Value) -> bool {
+    for key in cn.server.settings.keys_of(windows) {
+        if member(member(windows, key), "usedPercent").is_number() { return true }
+    }
+    false
+}
+
+priv fn fraction_of(v: std.json.Value) -> Option<f64> {
+    let .Some(n) = v.as_f64() else { return .None }
+    if n >= 0.0 && n <= 1.0 { .Some(n) } else { .None }
+}
+
+/// The quota of the `google` entry of `auth`.
+pub fn google_read(
+    tokens: std.sync.Shared<std.sync.Mutex<GoogleTokens>>,
+    auth: std.json.Value,
+) -> Usage needs { Net } fails { Failed } {
+    let e = member(auth, "google")
+    if !e.is_object() { fail missing() }
+    let method = cn.server.settings.text_of(e, "methodID") ?? ""
+    let anti = method == "antigravity"
+    if cn.server.settings.text_of(e, "type") != .Some("oauth") || (!anti && method != "gemini-cli") { fail failed() }
+    let access_token = text(member(e, "access")) ?? ""
+    let packed = text(member(e, "refresh")) ?? ""
+    if oversized(access_token) || oversized(packed) { fail failed() }
+    // `refresh|project|managed project`
+    let parts = packed.split("|")
+    let refresh = parts[0].trim()
+    let named = if parts.len() > 1 { parts[1].trim() } else { "" }
+    let managed = if parts.len() > 2 { parts[2].trim() } else { "" }
+    let project: str = if anti {
+        if managed.is_empty() { "$named" } else { "$managed" }
+    } else {
+        if named.is_empty() { "$managed" } else { "$named" }
+    }
+    if anti && project.is_empty() { fail failed() }
+    let identity = hash(e)
+    let now = Net.now_ms()
+    let cached = std.sync.Shared.with_mutex(tokens, { mut t => t.cached(identity, now) })
+    let client = if anti { ANTIGRAVITY_ID } else { GEMINI_ID }
+    let secret = if anti { ANTIGRAVITY_SECRET } else { GEMINI_SECRET }
+    let expires = member(e, "expires").as_f64() ?? 0.0
+    let token = ""
+    if !access_token.is_empty() && expires > now.to_f64() {
+        token = access_token.clone()
+    } else if cached is .Some(kept) {
+        token = kept.clone()
+    } else {
+        if refresh.is_empty() { fail failed() }
+        token = refreshed(tokens, identity, "$refresh", client, secret, now)?
+    }
+    let secrets: Vec<str> = []
+    for part in parts {
+        if !part.is_empty() { secrets.push(std.text.lower(part)) }
+    }
+    for held in [access_token.clone(), token.clone(), GEMINI_SECRET.clone(), ANTIGRAVITY_SECRET.clone()] {
+        if !held.is_empty() { secrets.push(std.text.lower(held)) }
+    }
+    let headers: Vec<Header> = [header("Authorization", "Bearer $token"), header("Content-Type", "application/json")]
+    if anti {
+        headers.push(header("User-Agent", "antigravity/hub/2.24.0 (aidev_client; os_type=darwin; arch=arm64; cl=1000335682)"))
+        return antigravity(headers.clone(), project, secrets)?
+    }
+    if project.is_empty() {
+        // Existing setup only; never onboard an account.
+        let body = "{\"metadata\":{\"ideType\":\"IDE_UNSPECIFIED\",\"platform\":\"PLATFORM_UNSPECIFIED\",\"pluginType\":\"GEMINI\"}}"
+        let setup = post("https://cloudcode-pa.googleapis.com/v1internal:loadCodeAssist", headers.clone(), body)?
+        project = text(member(setup, "cloudaicompanionProject")) ?? ""
+    }
+    if project.is_empty() { fail invalid() }
+    gemini(headers.clone(), project, secrets)?
+}
+
+priv fn project_body(project: str) -> str {
+    let body = cn.server.settings.obj()
+    cn.server.settings.put(mut body, "project", cn.server.settings.jstr(project))
+    body.encode()
+}
+
+priv fn antigravity(
+    move headers: Vec<Header>,
+    project: str,
+    secrets: Vec<str>,
+) -> Usage needs { Net } fails { Failed } {
+    let url = "https://daily-cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary"
+    let p = post(url, move headers, project_body(project))?
+    let groups = items(member(p, "groups"))
+    if groups.is_empty() { fail invalid() }
+    let windows = cn.server.settings.obj()
+    for group in groups {
+        if !(member(group, "buckets") is .List { .. }) { fail invalid() }
+        if !safe_fields(secrets, group, ["displayName", "groupId", "family"]) { continue }
+        let name = text(member(group, "displayName"))
+        if cn.server.settings.has(group, "displayName") && name.is_none() { fail invalid() }
+        let family = ""
+        if name is .Some(shown) {
+            family = match std.text.ascii_lower_str(shown) {
+                "gemini" | "gemini models" => "Gemini",
+                "claude and gpt" | "claude and gpt models" => "Claude/GPT",
+                _ => continue,
+            }
+        } else if groups.len() != 1 {
+            continue
+        }
+        for bucket in items(member(group, "buckets")) {
+            if !bucket.is_object() { fail invalid() }
+            if member(bucket, "disabled") == std.json.Value.Bool(true)
+                || !safe_fields(secrets, bucket, ["bucketId", "displayName", "window"])
+            {
+                continue
+            }
+            let span = std.text.ascii_lower_str(text(member(bucket, "window")) ?? "")
+            let kind = ""
+            let seconds = 0.0
+            if span == "5h" {
+                kind = "5h"
+                seconds = FIVE_HOURS
+            } else if span == "weekly" {
+                kind = "weekly"
+                seconds = WEEK
+            } else {
+                continue
+            }
+            let remaining = member(bucket, "remaining")
+            let used: Option<f64> = .None
+            let fraction = if cn.server.settings.has(remaining, "remainingFraction") { remaining.clone() } else { bucket.clone() }
+            if cn.server.settings.field(fraction, "remainingFraction") is .Some(raw) {
+                let .Some(n) = fraction_of(raw) else { fail invalid() }
+                used = .Some((1.0 - n) * 100.0)
+            }
+            let reset: Option<f64> = .None
+            let timed = if cn.server.settings.has(remaining, "resetTime") { remaining.clone() } else { bucket.clone() }
+            if cn.server.settings.field(timed, "resetTime") is .Some(raw) {
+                let .Some(at) = cn.server.settings.text_of(timed, "resetTime") else { fail invalid() }
+                let parsed = try std.time.parse_rfc3339(at)
+                let .Ok(instant) = parsed else { fail invalid() }
+                let ms = instant.ns / 1_000_000
+                reset = .Some(ms.to_f64())
+            }
+            let label = if family.is_empty() { "$kind" } else { "$kind:$family" }
+            if !safe(secrets, label) { continue }
+            if cn.server.settings.has(windows, label) { fail invalid() }
+            cn.server.settings.put(mut windows, label, window(used, .Some(seconds), reset))
+        }
+    }
+    if !number_windows(windows) { fail invalid() }
+    usage(move windows)
+}
+
+priv fn gemini(move headers: Vec<Header>, project: str, secrets: Vec<str>) -> Usage needs { Net } fails { Failed } {
+    let url = "https://cloudcode-pa.googleapis.com/v1internal:retrieveUserQuota"
+    let p = post(url, move headers, project_body(project))?
+    if !(member(p, "buckets") is .List { .. }) { fail invalid() }
+    let models: Vec<Model> = []
+    for b in items(member(p, "buckets")) {
+        let .Some(raw) = cn.server.settings.text_of(b, "modelId") else { continue }
+        let .Some(id) = google_model(raw) else { continue }
+        if !safe(secrets, id) || !safe_fields(secrets, b, ["modelId", "bucketId", "displayName", "tokenType"]) {
+            continue
+        }
+        let name = match text(member(b, "tokenType")) ?? "" {
+            "REQUESTS" => "requests",
+            "TOKENS" => "tokens",
+            "INPUT_TOKENS" => "input_tokens",
+            "OUTPUT_TOKENS" => "output_tokens",
+            _ => "usage",
+        }
+        if !safe(secrets, "$name:$id") { continue }
+        let at = models.len()
+        for i in 0..models.len() {
+            if models[i].id == id { at = i }
+        }
+        if at == models.len() { models.push(Model { id: id.clone(), windows: cn.server.settings.obj() }) }
+        let used: Option<f64> = .None
+        if fraction_of(member(b, "remainingFraction")) is .Some(f) { used = .Some((1.0 - f) * 100.0) }
+        if cn.server.settings.has(models[at].windows, name) { fail invalid() }
+        let windows = models[at].windows.clone()
+        cn.server.settings.put(mut windows, name, window(used, .None, timestamp(member(b, "resetTime"))))
+        models[at] = Model { id: id.clone(), windows: move windows }
+    }
+    let measured = false
+    for model in models {
+        if number_windows(model.windows) { measured = true }
+    }
+    if !measured { fail invalid() }
+    let out = usage(cn.server.settings.obj())
+    out.models = move models
+    out
+}

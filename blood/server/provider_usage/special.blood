@@ -1,0 +1,587 @@
+// Cursor and cookie-authenticated dashboard reads, and OpenCode Console and Go quota.
+namespace cn.server.provider_usage
+
+const CONSOLE: str = "https://opencode.ai/console"
+const MAX_SAFE: f64 = 9_007_199_254_740_991.0
+const MAX_SAFE_INT: u64 = 9_007_199_254_740_991
+const METRICS: [str; 7] = [
+    "totalRequests", "totalInputTokens", "totalOutputTokens", "totalCacheReadTokens", "totalCacheWrite5mTokens",
+    "totalCacheWrite1hTokens", "totalCostMicroCents",
+]
+
+priv fn capture(pattern: str, hay: str) -> Option<regex.Captures> {
+    let compiled = try regex.Matcher.compile(pattern, regex.CompileOptions {})
+    match compiled {
+        .Ok(matcher) => matcher.captures(hay),
+        .Err(_) => .None,
+    }
+}
+
+priv fn group(found: regex.Captures, hay: str, at: u64) -> str { found.text(hay, at) ?? "" }
+
+pub fn cursor() -> Usage needs { Net } fails { Failed } {
+    let token = ""
+    let primary = try var("CURSOR_ACCESS_TOKEN")
+    match primary {
+        .Ok(found) => token = found.clone(),
+        .Err(_) => token = var("CURSOR_TOKEN")?,
+    }
+    if member(jwt(token), "exp").as_f64() is .Some(n) && n * 1000.0 <= (Net.now_ms() + 300_000).to_f64() {
+        fail reason("cursor-token-expired")
+    }
+    let failed_status: Option<u64> = .None
+    let current = optional_read(try cursor_post("aiserver.v1.DashboardService/GetCurrentPeriodUsage", token, "{}"), mut failed_status)?
+    let plan_usage = member(current, "planUsage")
+    let cap = num(member(plan_usage, "limit"))
+    let remaining = num(member(plan_usage, "remaining"))
+    let explicit = num(member(plan_usage, "totalPercentUsed"))
+    let spent = num(member(plan_usage, "totalSpend"))
+    let windows = cn.server.settings.obj()
+    if explicit.is_some() || (cap.is_some() && remaining.is_some()) || spent.is_some() {
+        let plan: std.json.Value = .Null
+        let asked = try cursor_post("aiserver.v1.DashboardService/GetPlanInfo", token, "{}")
+        match asked {
+            .Ok(found) => plan = found.clone(),
+            .Err(error) => {
+                if error.status == .Some(401) { fail cursor_failure(.Some(401)) }
+            },
+        }
+        let percent = explicit
+        if percent.is_none() && cap is .Some(c) && c != 0.0 && remaining is .Some(left) {
+            percent = .Some((c - left) / c * 100.0)
+        }
+        let at = member(current, "billingCycleEnd")
+        if at.is_null() { at = path(plan, "planInfo.billingCycleEnd") }
+        let amount = ""
+        if spent is .Some(cents) { amount = "$$${fixed(cents / 100.0, 2)}" }
+        cn.server.settings.put(mut windows, "billing_cycle", window(percent, .None, timestamp(at), amount))
+        return usage(move windows)
+    }
+    let profile = try { cursor_get("auth/full_stripe_profile", token)? } catch {
+        Failed { status, .. } => fail cursor_failure(status),
+    }
+    let team = num(member(profile, "teamId"))
+    let enterprise = std.text.ascii_lower_str(text(member(profile, "membershipType")) ?? "") == "enterprise"
+    let in_team = member(profile, "isTeamMember") == std.json.Value.Bool(true) || enterprise || team.is_some()
+    if in_team {
+        let id = team ?? 0.0
+        if !(id > 0.0 && id <= MAX_SAFE && std.f64.fract(id) == 0.0) { fail reason("cursor-team-unavailable") }
+        let requests = optional_read(try cursor_get("auth/usage", token), mut failed_status)?
+        let body = "{\"teamId\":${id.to_u64()}}"
+        let hard = optional_read(
+            try cursor_post("aiserver.v1.DashboardService/GetHardLimit", token, body), mut failed_status)?
+        let gpt = member(requests, "gpt-4")
+        if num(member(gpt, "numRequests")) is .Some(used) && used >= 0.0 {
+            let max: Option<f64> = .None
+            if num(member(gpt, "maxRequestUsage")) is .Some(n) && n >= 0.0 { max = .Some(n) }
+            let percent: Option<f64> = .None
+            if max is .Some(n) && n > 0.0 { percent = .Some(used / n * 100.0) }
+            let row = window(percent, .None, .None)
+            let consumption = cn.server.settings.obj()
+            cn.server.settings.put(mut consumption, "used", jnum(used))
+            if max is .Some(n) { cn.server.settings.put(mut consumption, "limit", jnum(n)) }
+            cn.server.settings.put(mut row, "consumption", consumption)
+            cn.server.settings.put(mut windows, "requests:gpt-4", row)
+        }
+        for pair in [("per_user_limit", "hardLimitPerUser"), ("team_limit", "hardLimit")] {
+            if num(member(hard, "${pair.1}")) is .Some(n) && n >= 0.0 {
+                let row = window(.None, .None, .None)
+                cn.server.settings.put(mut row, "limitUSD", jnum(n))
+                cn.server.settings.put(mut windows, "${pair.0}", row)
+            }
+        }
+        if !cn.server.settings.keys_of(windows).is_empty() { return usage(move windows) }
+    }
+    fail cursor_failure(if failed_status == .Some(403) { failed_status } else { .None })
+}
+
+priv fn cursor_failure(status: Option<u64>) -> Failed {
+    match status {
+        .Some(401) => reason("cursor-token-expired"),
+        .Some(403) => reason("cursor-access-denied"),
+        _ => reason("cursor-usage-unavailable"),
+    }
+}
+
+priv fn cursor_post(route: str, token: str, body: str) -> std.json.Value needs { Net } fails { Failed } {
+    let headers = [
+        header("Authorization", "Bearer $token"),
+        header("Content-Type", "application/json"),
+        header("Connect-Protocol-Version", "1"),
+    ]
+    post("https://api2.cursor.sh/$route", headers.to_vec(), body)?
+}
+
+priv fn cursor_get(route: str, token: str) -> std.json.Value needs { Net } fails { Failed } {
+    get("https://api2.cursor.sh/$route", [header("Authorization", "Bearer $token")].to_vec(), true)?
+}
+
+/// A side read: only a rejected token fails the whole reading.
+priv fn optional_read(
+    result: Result<std.json.Value, Failed>,
+    mut failed_status: Option<u64>,
+) -> std.json.Value fails { Failed } {
+    match result {
+        .Ok(found) => found.clone(),
+        .Err(error) => {
+            if error.status == .Some(401) { fail cursor_failure(.Some(401)) }
+            if error.status.is_some() { failed_status = error.status }
+            .Null
+        },
+    }
+}
+
+pub fn ollama() -> Usage needs { Net } fails { Failed } {
+    let cookie = var("OLLAMA_CLOUD_COOKIE")?
+    let headers = [header("Cookie", cookie), header("User-Agent", "CodeNomad usage provider")]
+    let response = send(request("https://ollama.com/settings", headers.to_vec(), true))?
+    if response.status != 200 { fail failed() }
+    let html = std.text.from_utf8_lossy(response.body.view_of())
+    let windows = cn.server.settings.obj()
+    for pair in [
+        ("session", "(?i)Session\\s+usage[^0-9]*([0-9.]+)%"),
+        ("weekly", "(?i)Weekly\\s+usage[^0-9]*([0-9.]+)%"),
+    ] {
+        let pattern: str = "${pair.1}"
+        if capture(pattern, html) is .Some(found) {
+            cn.server.settings.put(mut windows, "${pair.0}", window(number(group(found, html, 1)), .None, .None))
+        }
+    }
+    if capture("(?i)Premium[^0-9]*([0-9]+)\\s*/\\s*([0-9]+)", html) is .Some(found) {
+        let .Some(used) = number(group(found, html, 1)) else { fail invalid() }
+        let .Some(total) = number(group(found, html, 2)) else { fail invalid() }
+        let percent: Option<f64> = if total > 0.0 { .Some(used / total * 100.0) } else { .None }
+        let shown = "${plain(used)} / ${plain(total)}"
+        cn.server.settings.put(mut windows, "premium", window(percent, .None, .None, shown))
+    }
+    if cn.server.settings.keys_of(windows).is_empty() { fail invalid() }
+    usage(move windows)
+}
+
+priv fn is_decimal_number(s: str) -> bool {
+    let from: u64 = if s.starts_with("-") { 1 } else { 0 }
+    let dot = false
+    let digits: u64 = 0
+    for i in from..s.len() {
+        let b = s.byte(i)
+        if b >= '0' && b <= '9' {
+            digits += 1
+        } else if b == '.' && !dot && digits > 0 {
+            dot = true
+            digits = 0
+        } else {
+            return false
+        }
+    }
+    digits > 0
+}
+
+/// A Console amount: a number or plain decimal text within JavaScript's safe integers.
+priv fn amount(v: std.json.Value) -> Option<f64> {
+    if v.as_str() is .Some(s) && !is_decimal_number("$s") { return .None }
+    let .Some(n) = num(v) else { return .None }
+    if n >= -MAX_SAFE && n <= MAX_SAFE { .Some(n) } else { .None }
+}
+
+priv fn console_balance(v: std.json.Value) -> Option<std.json.Value> {
+    let .Some(micro) = amount(member(v, "availableMicroCents")) else { return .None }
+    let row = window(.None, .None, .None)
+    let balance = cn.server.settings.obj()
+    cn.server.settings.put(mut balance, "remaining", jnum(micro / 1.0e8))
+    cn.server.settings.put(mut row, "balanceUSD", balance)
+    .Some(row)
+}
+
+/// Whether the entry's `server` metadata, when present, is OpenCode's own origin.
+priv fn official_scope(entry: std.json.Value) -> bool {
+    let .Some(server) = cn.server.settings.field(entry, "server") else { return true }
+    let .Some(raw) = text(server) else { return false }
+    let parsed = try std.url.parse(raw)
+    match parsed {
+        .Ok(url) => url.scheme == "https" && url.host == "opencode.ai" && url.port.is_none(),
+        .Err(_) => false,
+    }
+}
+
+priv fn go_headers(entry: std.json.Value, token: str, oauth: bool) -> Vec<Header> fails { Failed } {
+    let headers: Vec<Header> = []
+    headers.push(header("Authorization", "Bearer $token"))
+    headers.push(header("Accept", "application/json"))
+    if text(member(entry, "orgId")) is .Some(org) {
+        headers.push(header("x-org-id", org))
+    } else if oauth {
+        fail failed()
+    }
+    headers
+}
+
+/// The Console's Go meters and balance, for an OAuth entry.
+priv fn go_console(headers: Vec<Header>) -> std.json.Value needs { Net } fails { Failed } {
+    let windows = cn.server.settings.obj()
+    let status = get("$CONSOLE/api/go/status", headers.clone(), true)?
+    for row in [("fiveHour", "5h", FIVE_HOURS), ("week", "weekly", WEEK), ("month", "monthly", 30.0 * DAY)] {
+        let meter = path(status, "access.meters.${row.0}")
+        if meter.is_null() { continue }
+        let used = amount(member(meter, "usedMicroCents")) ?? -1.0
+        let cap = amount(member(meter, "limitMicroCents")) ?? 0.0
+        if used < 0.0 || !(cap > 0.0) { fail invalid() }
+        let at = timestamp(member(meter, "resetsAt"))
+        if !member(meter, "resetsAt").is_null() && at.is_none() { fail invalid() }
+        cn.server.settings.put(mut windows, "${row.1}", window(.Some(used / cap * 100.0), .Some(row.2), at))
+    }
+    let billing = try get("$CONSOLE/api/billing/status", headers.clone(), true)
+    match billing {
+        .Ok(found) => {
+            if console_balance(found) is .Some(row) {
+                cn.server.settings.put(mut windows, "credits_balance", row.clone())
+            }
+        },
+        .Err(error) => {
+            if error.status == .Some(401) { fail error.clone() }
+        },
+    }
+    windows
+}
+
+/// The Zen Go usage document, for an API key.
+priv fn go_zen(payload: std.json.Value, now: u64) -> std.json.Value fails { Failed } {
+    let windows = cn.server.settings.obj()
+    let nested = member(payload, "usage")
+    for row in [
+        ("rolling", "rollingUsage", "5h", FIVE_HOURS),
+        ("weekly", "weeklyUsage", "weekly", WEEK),
+        ("monthly", "monthlyUsage", "monthly", 30.0 * DAY),
+    ] {
+        let found: std.json.Value = .Null
+        for held in [nested.clone(), payload.clone()] {
+            let short = member(held, "${row.0}")
+            let long = member(held, "${row.1}")
+            if found.is_null() { found = if short.is_null() { move long } else { move short } }
+        }
+        if found.is_null() { continue }
+        let state: str = ""
+        if cn.server.settings.field(found, "status") is .Some(raw) {
+            let .Some(known) = raw.as_str() else { fail invalid() }
+            if known != "ok" && known != "rate-limited" { fail invalid() }
+            state = "$known"
+        }
+        if !found.is_object() { fail invalid() }
+        let percent = member(found, "percent")
+        if percent.is_null() { percent = member(found, "usagePercent") }
+        let used = num(percent) ?? -1.0
+        if used < 0.0 { fail invalid() }
+        let at: Option<f64> = .None
+        if !member(found, "resetsAt").is_null() {
+            at = timestamp(member(found, "resetsAt"))
+            if at.is_none() { fail invalid() }
+        } else if !member(found, "resetInSec").is_null() {
+            let wait = num(member(found, "resetInSec")) ?? -1.0
+            if wait < 0.0 { fail invalid() }
+            at = .Some(now.to_f64() + wait * 1000.0)
+        }
+        let shown = if state == "rate-limited" { 100.0 } else { used }
+        cn.server.settings.put(mut windows, "${row.2}", window(.Some(shown), .Some(row.3), at))
+    }
+    windows
+}
+
+priv fn some_windows(move windows: std.json.Value) -> Usage fails { Failed } {
+    if cn.server.settings.keys_of(windows).is_empty() { fail invalid() }
+    usage(move windows)
+}
+
+/// The dashboard page's embedded counters, for a configured workspace cookie.
+priv fn go_dashboard() -> std.json.Value needs { Net } fails { Failed } {
+    let workspace = var("OPENCODE_GO_WORKSPACE_ID")?
+    let cookie = var("OPENCODE_GO_AUTH_COOKIE")?
+    if cookie.starts_with("auth=") {
+        let rest = "${cookie[5..]}"
+        cookie = move rest
+    }
+    let url = "https://opencode.ai/workspace/"
+    std.url.encode_component(mut url, workspace)
+    url.push("/go")
+    let headers = [header("Cookie", "auth=$cookie"), header("User-Agent", "CodeNomad usage provider")]
+    let response = send(request(url, headers.to_vec(), true))?
+    if response.status != 200 { fail failed() }
+    let html = std.text.from_utf8_lossy(response.body.view_of())
+    for quote in ["&quot;", "&#34;", "\\u0022", "\\\""] {
+        html = html.replace(quote, "\"")
+    }
+    let windows = cn.server.settings.obj()
+    for pair in [("5h", "rollingUsage"), ("weekly", "weeklyUsage"), ("monthly", "monthlyUsage")] {
+        let pattern = "(?s)[\"']?${pair.1}[\"']?\\s*:\\s*(?:\\$$R\\[\\d+\\]\\s*=\\s*)?\\{([^{}]*)\\}"
+        let .Some(block) = capture(pattern, html) else { continue }
+        let body = group(block, html, 1)
+        let .Some(used) = capture("[\"']?usagePercent[\"']?\\s*:\\s*[\"']?(-?\\d+(?:\\.\\d+)?)", body) else { continue }
+        let .Some(reset) = capture("[\"']?resetInSec[\"']?\\s*:\\s*[\"']?(-?\\d+(?:\\.\\d+)?)", body) else { continue }
+        let .Some(percent) = number(group(used, body, 1)) else { continue }
+        let .Some(wait) = number(group(reset, body, 1)) else { continue }
+        let at = Net.now_ms().to_f64() + (if wait > 0.0 { wait } else { 0.0 }) * 1000.0
+        cn.server.settings.put(mut windows, "${pair.0}", window(.Some(percent), .None, .Some(at)))
+    }
+    windows
+}
+
+/// The displayed Go quota: the session's own credential, else the configured dashboard cookie.
+pub fn go(context: Context, auth: std.json.Value) -> Usage needs { Net } fails { Failed } {
+    let entry: std.json.Value = .Null
+    if context.integration == "opencode-go" || context.integration == "opencode" {
+        entry = member(auth, context.integration)
+    }
+    let oauth = cn.server.settings.text_of(entry, "type") == .Some("oauth")
+    let token: Option<str> = .None
+    if official_scope(entry) {
+        if cn.server.settings.text_of(entry, "type") == .Some("api") {
+            token = text(member(entry, "key"))
+        } else if oauth && text(member(entry, "access")) is .Some(access_token) && !stale(entry, access_token) {
+            token = .Some(access_token.clone())
+        }
+    }
+    let .Some(held) = token else { return some_windows(go_dashboard()?)? }
+    let headers = go_headers(entry, held, oauth)?
+    if oauth { return some_windows(go_console(headers)?)? }
+    let response = send(request("https://opencode.ai/zen/go/v1/usage", headers.clone(), true))?
+    if response.status == 401 {
+        let body = std.json.Value.parse_bytes(response.body) ?? std.json.Value.Null
+        let code = member(body, "code")
+        if code.is_null() { code = path(body, "error.code") }
+        if code.as_str() == .Some("api_key_expired") { fail reason("opencode-go-key-expired") }
+    }
+    let payload = checked(response)?
+    some_windows(go_zen(payload, Net.now_ms())?)?
+}
+
+/// Explicit-credential Go quota for account selection: no cookie fallback, upstream statuses preserved so
+/// definite `4xx` errors reject a candidate.
+pub fn go_selection(entry: std.json.Value, now: u64) -> Usage needs { Net } fails { Failed } {
+    if !official_scope(entry) { fail failed() }
+    let oauth = cn.server.settings.text_of(entry, "type") == .Some("oauth")
+    let token: Option<str> = .None
+    if cn.server.settings.text_of(entry, "type") == .Some("api") {
+        token = text(member(entry, "key"))
+    } else if oauth && text(member(entry, "access")) is .Some(access_token) {
+        let limit = (now + 120_000).to_f64()
+        let lasts = (member(entry, "expires").as_f64() ?? 0.0) > limit
+        let claimed = num(member(jwt(access_token), "exp"))
+        if lasts && !(claimed is .Some(n) && n * 1000.0 <= limit) { token = .Some(access_token.clone()) }
+    }
+    let .Some(held) = token else { fail failed() }
+    let headers = go_headers(entry, held, oauth)?
+    if oauth { return some_windows(go_console(headers)?)? }
+    let payload = get("https://opencode.ai/zen/go/v1/usage", headers.clone(), true)?
+    some_windows(go_zen(payload, now)?)?
+}
+
+priv fn integer(n: u64) -> u64 fails { Failed } {
+    if n > MAX_SAFE_INT { fail invalid() }
+    n
+}
+
+/// A counter the Console sends as digits.
+priv fn decimal(v: std.json.Value) -> u64 fails { Failed } {
+    let .Some(found) = v.as_str() else { fail invalid() }
+    if found.is_empty() || found.len() > 16 { fail invalid() }
+    let n: u64 = 0
+    for i in 0..found.len() {
+        let b = found.byte(i)
+        if b < '0' || b > '9' { fail invalid() }
+        n = n * 10 + (b - '0').to_u64()
+    }
+    integer(n)?
+}
+
+/// A page counter.
+priv fn info(v: std.json.Value) -> u64 fails { Failed } {
+    let n = v.as_f64() ?? -1.0
+    if !(n >= 0.0 && std.f64.fract(n) == 0.0 && n <= MAX_SAFE) { fail invalid() }
+    n.to_u64()
+}
+
+priv fn counts(row: std.json.Value) -> Vec<u64> fails { Failed } {
+    let out: Vec<u64> = []
+    for key in METRICS { out.push(decimal(member(row, key))?) }
+    out
+}
+
+priv fn model_text(v: std.json.Value) -> str fails { Failed } {
+    let .Some(found) = v.as_str() else { fail invalid() }
+    let owned = "$found"
+    if owned.trim().is_empty() || (owned.len() > 256 && units(owned) > 256) { fail invalid() }
+    owned
+}
+
+/// Models the free tier serves.
+pub fn free_model(provider: str, model: Option<str>) -> bool {
+    let .Some(found) = model else { return false }
+    let name = std.text.ascii_lower_str(found.trim())
+    std.text.ascii_lower_str(provider) == "opencode" && (name == "big-pickle" || name.ends_with("-free"))
+}
+
+priv fn free_result(configured: bool, error: str, requests: Option<u64>, balance: Option<std.json.Value>) -> Usage {
+    let out = usage(cn.server.settings.obj())
+    let estimate = cn.server.settings.obj()
+    let used: std.json.Value = .Null
+    if requests is .Some(n) { used = cn.server.settings.jint(n) }
+    cn.server.settings.put(mut estimate, "requests", used)
+    cn.server.settings.put(mut estimate, "reference", cn.server.settings.jint(800))
+    cn.server.settings.put(mut out.extra, "freeEstimate", estimate)
+    if requests is .Some(n) {
+        let percent = n.to_f64() / 800.0 * 100.0
+        cn.server.settings.put(mut out.windows, "daily", window(.Some(percent), .Some(DAY), .None, "$n / 800"))
+    }
+    if balance is .Some(row) { cn.server.settings.put(mut out.windows, "credits_balance", row.clone()) }
+    if !error.is_empty() { cn.server.settings.put(mut out.extra, "unavailableReason", cn.server.settings.jstr(error)) }
+    cn.server.settings.put(mut out.extra, "configured", cn.server.settings.jbool(configured))
+    cn.server.settings.put(mut out.extra, "ok", cn.server.settings.jbool(requests.is_some()))
+    out
+}
+
+pub fn free_unavailable() -> Usage { free_result(true, "opencode-console-network-error", .None, .None) }
+
+priv fn valid_console_org(s: str) -> bool {
+    if !(s.starts_with("org_") || s.starts_with("wrk_")) || s.len() == 4 { return false }
+    for i in 4..s.len() {
+        let b = s.byte(i)
+        if !((b >= '0' && b <= '9') || (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z')) { return false }
+    }
+    true
+}
+
+/// The Console credential: its bearer token and, for OAuth, its organization.
+priv fn console_credential(entry: std.json.Value) -> (str, str) needs { Net } fails { Failed } {
+    let missing_credential = Failed { configured: false, reason: "opencode-console-missing-credential" }
+    let bad = reason("opencode-console-invalid-credential")
+    if !entry.is_object() { fail missing_credential }
+    let kind = cn.server.settings.text_of(entry, "type") ?? ""
+    if kind == "oauth" {
+        let org = cn.server.settings.text_of(entry, "orgId") ?? ""
+        let live = (member(entry, "expires").as_f64() ?? 0.0) > Net.now_ms().to_f64()
+        if !valid_console_org(org) || cn.server.settings.text_of(entry, "server") != .Some(CONSOLE.clone()) || !live {
+            fail bad
+        }
+        if text(member(entry, "access")).is_none() { fail bad }
+        return (cn.server.settings.text_of(entry, "access") ?? "", move org)
+    }
+    if cn.server.settings.field(entry, "server") is .Some(server) && server.as_str() != .Some("https://opencode.ai/console") {
+        fail bad
+    }
+    if kind != "api" || text(member(entry, "key")).is_none() { fail missing_credential }
+    (cn.server.settings.text_of(entry, "key") ?? "", "")
+}
+
+/// Request counts per range, and one row per provider and model.
+priv struct Activity {
+    requests: std.json.Value
+    rows: Vec<std.json.Value>
+    free_requests: u64
+}
+
+priv fn console_activity(headers: Vec<Header>, free: bool) -> Activity needs { Net } fails { Failed } {
+    let requests = cn.server.settings.obj()
+    if !free {
+        for range in ["24h", "7d", "30d"] {
+            let summary = get("$CONSOLE/api/usage/summary?range=$range", headers.clone(), true)?
+            cn.server.settings.put(mut requests, range, cn.server.settings.jint(counts(summary)?[0]))
+            if !(member(summary, "services") is .List { .. }) { fail invalid() }
+            let calls: u64 = 0
+            let cost: u64 = 0
+            for service_row in items(member(summary, "services")) {
+                let _ = model_text(member(service_row, "service"))?
+                calls = integer(calls + decimal(member(service_row, "totalRequests"))?)?
+                cost = integer(cost + decimal(member(service_row, "totalCostMicroCents"))?)?
+            }
+        }
+    }
+    let rows: Vec<std.json.Value> = []
+    let totals: Vec<u64> = [0, 0, 0, 0, 0, 0, 0]
+    let free_requests: u64 = 0
+    let expected: Option<(u64, u64)> = .None
+    let range = if free { "24h" } else { "30d" }
+    for page in 1..=20 {
+        let listed = get("$CONSOLE/api/usage/models?range=$range&page=$page&pageSize=50", headers.clone(), true)?
+        let meta = member(listed, "pageInfo")
+        let total = info(member(meta, "total"))?
+        let pages = info(member(meta, "pageCount"))?
+        if !(member(listed, "items") is .List { .. }) { fail invalid() }
+        let found = items(member(listed, "items"))
+        let current = info(member(meta, "page"))?
+        let size = info(member(meta, "pageSize"))?
+        if current != page || size != 50 || total > 1000 || pages > 20 { fail invalid() }
+        let consistent = if total == 0 { page == 1 && pages <= 1 } else { pages == (total + 49) / 50 && page <= pages }
+        let before = (page - 1) * 50
+        let left = if total > before { total - before } else { 0 }
+        if !consistent || found.len() != (if left < 50 { left } else { 50 }) { fail invalid() }
+        if expected is .Some(seen) && (seen.0 != total || seen.1 != pages) { fail invalid() }
+        expected = .Some((total, pages))
+        for row in found {
+            let values = counts(row)?
+            for i in 0..values.len() { totals[i] = integer(totals[i] + values[i])? }
+            let provider = model_text(member(row, "provider"))?
+            let model = model_text(member(row, "model"))?
+            if free_model("opencode", .Some(model.clone())) { free_requests = integer(free_requests + values[0])? }
+            let out = cn.server.settings.obj()
+            cn.server.settings.put(mut out, "provider", cn.server.settings.jstr(provider))
+            cn.server.settings.put(mut out, "model", cn.server.settings.jstr(model))
+            cn.server.settings.put(mut out, "requests", cn.server.settings.jint(values[0]))
+            rows.push(move out)
+        }
+        if page >= pages { break }
+    }
+    Activity { requests: move requests, rows: move rows, free_requests }
+}
+
+/// OpenCode Console usage and balance; `free` estimates what is left of the free tier.
+pub fn console(auth: std.json.Value, free: bool) -> Usage needs { Net } fails { Failed } {
+    let credential = try console_credential(member(auth, "opencode"))
+    let token = ""
+    let org = ""
+    match credential {
+        .Ok(found) => {
+            token = found.0.clone()
+            org = found.1.clone()
+        },
+        .Err(error) => {
+            if !free { fail error.clone() }
+            return free_result(error.configured, error.reason, .None, .None)
+        },
+    }
+    let headers: Vec<Header> = []
+    headers.push(header("Authorization", "Bearer $token"))
+    if !org.is_empty() { headers.push(header("x-org-id", org)) }
+    let activity = try console_activity(headers.clone(), free)
+    // The balance is optional and waits three seconds at most.
+    let billing = request("$CONSOLE/api/billing/status", headers.clone(), true)
+    billing.timeout_ms = 3000
+    let held = try { checked(send(billing)?)? } catch { Failed { .. } => std.json.Value.Null }
+    let balance = console_balance(held)
+    match activity {
+        .Ok(found) => {
+            if free { return free_result(true, "", .Some(found.free_requests), balance) }
+            let out = usage(cn.server.settings.obj())
+            if balance is .Some(row) { cn.server.settings.put(mut out.windows, "credits_balance", row.clone()) }
+            let budgets = cn.server.settings.obj()
+            cn.server.settings.put(mut budgets, "status", cn.server.settings.jstr("unavailable"))
+            cn.server.settings.put(mut budgets, "items", cn.server.settings.jlist([]))
+            let report = cn.server.settings.obj()
+            cn.server.settings.put(mut report, "requests", found.requests.clone())
+            cn.server.settings.put(mut report, "models", cn.server.settings.jlist(found.rows.clone()))
+            cn.server.settings.put(mut report, "budgets", budgets)
+            cn.server.settings.put(mut out.extra, "console", report)
+            out
+        },
+        .Err(error) => {
+            let code = match error.status {
+                .Some(401) => "opencode-console-invalid-credential",
+                .Some(403) => "opencode-console-access-denied",
+                _ => if error.status.is_none() && error.malformed {
+                    "opencode-console-invalid-response"
+                } else {
+                    "opencode-console-network-error"
+                },
+            }
+            if !free { fail reason(code) }
+            free_result(true, code, .None, .None)
+        },
+    }
+}

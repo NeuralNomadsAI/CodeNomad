@@ -1,0 +1,189 @@
+// xAI Grok usage: bounded gRPC-web frames and only the corroborated protobuf fields.
+namespace cn.server.provider_usage
+
+pub fn xai(auth: std.json.Value) -> Usage needs { Net } fails { Failed } {
+    let entry = oauth(auth, ["xai", "grok"])
+    let .Some(token) = access(entry) else { fail missing() }
+    if stale(entry, token) { fail failed() }
+    let headers = [
+        header("Authorization", "Bearer $token"),
+        header("Origin", "https://grok.com"),
+        header("Referer", "https://grok.com/?_s=usage"),
+        header("Content-Type", "application/grpc-web+proto"),
+        header("x-grpc-web", "1"),
+        header("x-user-agent", "connect-es/2.1.1"),
+        header("User-Agent", "CodeNomad"),
+    ]
+    let wire = request("https://grok.com/grok_api_v2.GrokBuildBilling/GetGrokCreditsConfig", headers.to_vec(), false)
+    wire.body = .Some([0, 0, 0, 0, 0])
+    let response = send(wire)?
+    let refused = if response.grpc_status is .Some(raw) { grpc_code(raw) != .Some(0) } else { false }
+    if response.status < 200 || response.status >= 300 || refused { fail failed() }
+    let .Some(found) = grok(response.body) else { fail invalid() }
+    let windows = cn.server.settings.obj()
+    cn.server.settings.put(mut windows, "billing_cycle", window(.Some(found.0), .None, found.1))
+    usage(move windows)
+}
+
+priv fn grpc_code(raw: str) -> Option<u64> {
+    let s = raw.trim()
+    if s.is_empty() || s.len() > 9 { return .None }
+    let n: u64 = 0
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b < '0' || b > '9' { return .None }
+        n = n * 10 + (b - '0').to_u64()
+    }
+    .Some(n)
+}
+
+/// The `grpc-status` of a trailer frame, absent or repeated being invalid.
+priv fn trailer(bytes: Vec<u8>) -> Option<u64> {
+    let text = std.text.from_utf8_lossy(bytes.view_of())
+    let out: Option<u64> = .None
+    for line in text.split("\n") {
+        let row: str = "${line.trim()}"
+        if row.is_empty() { continue }
+        let parts = row.split(":")
+        if parts.len() < 2 || parts[0].is_empty() { return .None }
+        let name: str = "${parts[0].trim()}"
+        if std.text.ascii_lower_str(name) == "grpc-status" {
+            let value: str = "${row[parts[0].len() + 1..]}"
+            if out.is_some() { return .None }
+            let .Some(code) = grpc_code(value) else { return .None }
+            out = .Some(code)
+        }
+    }
+    out
+}
+
+priv struct Scan {
+    now_ms: u64
+    fixed32: bool = false
+    /// Depth, order and value of the shallowest, earliest percentage.
+    percent: Option<(u64, u64, f64)> = .None
+    reset: Option<u64> = .None
+    preferred: Option<u64> = .None
+    period: bool = false
+    order: u64 = 0
+}
+
+/// The varint at `at` below `end`, and where it stops.
+priv fn varint(bytes: Vec<u8>, at: u64, end: u64) -> Option<(u64, u64)> {
+    let out: u64 = 0
+    let next = at
+    let shift: u64 = 0
+    while shift < 64 {
+        if next >= end { return .None }
+        let b = bytes[next]
+        next += 1
+        if shift == 63 && b & 0x7e != 0 { return .None }
+        out = out | ((b & 0x7f).to_u64() << shift)
+        if b & 0x80 == 0 { return .Some((out, next)) }
+        shift += 7
+    }
+    .None
+}
+
+priv fn earliest(current: Option<u64>, v: u64) -> Option<u64> {
+    .Some(if current is .Some(n) && n < v { n } else { v })
+}
+
+/// Walks the message in `bytes[from..end]` at field path `path`; false when malformed.
+priv fn scan(bytes: Vec<u8>, from: u64, end: u64, mut path: Vec<u64>, mut out: Scan) -> bool {
+    let depth = path.len()
+    let at = from
+    while at < end {
+        let .Some(key) = varint(bytes, at, end) else { return false }
+        at = key.1
+        let field = key.0 >> 3
+        if field < 1 || field > 0x1fff_ffff { return false }
+        path.push(field)
+        let wire = key.0 & 7
+        if wire == 0 {
+            let .Some(value) = varint(bytes, at, end) else { return false }
+            at = value.1
+            let v = value.0
+            if v >= 1_700_000_000 && v <= 2_100_000_000 && v * 1000 > out.now_ms {
+                out.reset = earliest(out.reset, v)
+                if path.len() == 3 && path[0] == 1 && path[1] == 5 && path[2] == 1 {
+                    out.preferred = earliest(out.preferred, v)
+                }
+            }
+            let dated = path.len() >= 2 && path[0] == 1 && path[1] == 6
+            let kind = path.len() == 3 && path[0] == 1 && path[1] == 8 && path[2] == 1 && (v == 1 || v == 2)
+            if dated || kind { out.period = true }
+        } else if wire == 1 {
+            if end - at < 8 { return false }
+            at += 8
+        } else if wire == 2 {
+            let .Some(size) = varint(bytes, at, end) else { return false }
+            at = size.1
+            if size.0 > end - at { return false }
+            if depth < 4 {
+                if !scan(bytes, at, at + size.0, mut path, mut out) { return false }
+            } else if size.0 != 0 {
+                return false
+            }
+            at += size.0
+        } else if wire == 5 {
+            if end - at < 4 { return false }
+            let bits = bytes[at].to_u32() | (bytes[at + 1].to_u32() << 8) | (bytes[at + 2].to_u32() << 16)
+                | (bytes[at + 3].to_u32() << 24)
+            at += 4
+            let v = std.f32.from_bits(bits).to_f64()
+            out.fixed32 = true
+            let documented = path[0] == 1 && (path.len() == 1 || (path.len() == 2 && path[1] == 1))
+            let better = if out.percent is .Some(held) {
+                path.len() < held.0 || (path.len() == held.0 && out.order < held.1)
+            } else {
+                true
+            }
+            if documented && v >= 0.0 && v <= 100.0 && better { out.percent = .Some((path.len(), out.order, v)) }
+            out.order += 1
+        } else {
+            return false
+        }
+        let _ = path.pop() ?? 0
+    }
+    true
+}
+
+/// The used percentage and reset time of a gRPC-web or bare protobuf reply.
+priv fn grok(bytes: Vec<u8>) -> Option<(f64, Option<f64>)> needs { Net } {
+    let out = Scan { now_ms: Net.now_ms() }
+    let path: Vec<u64> = []
+    if bytes.len() >= 5 && bytes[0] & 0x7f == 0 {
+        let at: u64 = 0
+        let trailers = false
+        while at < bytes.len() {
+            if bytes.len() - at < 5 { return .None }
+            let flags = bytes[at]
+            let size = (bytes[at + 1].to_u64() << 24) | (bytes[at + 2].to_u64() << 16) | (bytes[at + 3].to_u64() << 8)
+                | bytes[at + 4].to_u64()
+            at += 5
+            if size > bytes.len() - at { return .None }
+            if flags == 0 && !trailers {
+                path.clear()
+                out.order = 0
+                if !scan(bytes, at, at + size, mut path, mut out) { return .None }
+            } else if flags == 128 {
+                let part: Vec<u8> = []
+                for i in at..at + size { part.push(bytes[i]) }
+                if trailer(part) != .Some(0) { return .None }
+                trailers = true
+            } else {
+                return .None
+            }
+            at += size
+        }
+    } else if !scan(bytes, 0, bytes.len(), mut path, mut out) {
+        return .None
+    }
+    let chosen = if out.preferred.is_some() { out.preferred } else { out.reset }
+    let reset: Option<f64> = .None
+    if chosen is .Some(n) { reset = .Some((n * 1000).to_f64()) }
+    if out.percent is .Some(held) { return .Some((held.2, reset)) }
+    if !out.fixed32 && reset.is_some() && out.period { return .Some((0.0, reset)) }
+    .None
+}

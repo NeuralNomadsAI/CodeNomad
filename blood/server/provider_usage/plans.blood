@@ -1,0 +1,546 @@
+// API-key based provider plans and balances.
+namespace cn.server.provider_usage
+
+/// The budget all of a provider's Kimi credentials share.
+const KIMI_MS: u64 = 12_000
+
+priv fn has_windows(windows: std.json.Value) -> bool { !cn.server.settings.keys_of(windows).is_empty() }
+
+priv fn bearer(token: str) -> Header { header("Authorization", "Bearer $token") }
+
+priv fn json_get(url: str, token: str, content: str, strict: bool) -> std.json.Value needs { Net } fails { Failed } {
+    let headers: Vec<Header> = []
+    headers.push(bearer(token))
+    if !content.is_empty() { headers.push(header("Content-Type", content)) }
+    get(url, move headers, strict)?
+}
+
+priv fn pick(p_id: str, aliases: [str], auth: std.json.Value) -> str fails { Failed } {
+    key(auth, aliases, ["key", "token"])?
+}
+
+/// The key the configuration names, else the stored one.
+priv fn configured_key(context: Context, aliases: [str], auth: std.json.Value) -> str fails { Failed } {
+    if !context.api_key.is_empty() { return context.api_key.clone() }
+    key(auth, aliases, ["key", "token"])?
+}
+
+/// The plan or balance of `id`, whose credential aliases are `aliases`.
+pub fn plan_read(
+    id: str,
+    aliases: [str],
+    context: Context,
+    auth: std.json.Value,
+) -> Usage needs { Net } fails { Failed } {
+    match id {
+        "kimi-for-coding" => kimi(aliases, context, auth)?,
+        "openrouter" => openrouter(aliases, context, auth)?,
+        "minimax-coding-plan" | "minimax-cn-coding-plan" => minimax(id, key(auth, aliases, ["key", "token"])?)?,
+        "zai-coding-plan" | "zhipuai-coding-plan" => zai(id, configured_key(context, aliases, auth)?)?,
+        _ => balances(id, aliases, auth)?,
+    }
+}
+
+priv fn zai(id: str, token: str) -> Usage needs { Net } fails { Failed } {
+    let host = if id == "zai-coding-plan" { "api.z.ai" } else { "open.bigmodel.cn" }
+    let url = "https://$host/api/monitor/usage/quota/limit"
+    let payload = try { json_get(url, token, "application/json", true)? } catch {
+        Failed { configured, status, reason, code, malformed } => {
+            if status.is_none() { fail Failed { reason: "provider-error" } }
+            fail Failed { configured, status, reason: reason.clone(), code: code.clone(), malformed }
+        },
+    }
+    if member(payload, "success") == std.json.Value.Bool(false)
+        || (cn.server.settings.has(payload, "code") && num(member(payload, "code")) != .Some(200.0))
+    {
+        let raw = member(payload, "code")
+        let code = raw.as_str() ?? ""
+        if raw.as_f64() is .Some(n) { code = plain(n) }
+        let digits = !code.is_empty() && code.len() <= 8
+        for i in 0..code.len() {
+            if code.byte(i) < '0' || code.byte(i) > '9' { digits = false }
+        }
+        fail Failed { reason: "provider-error", code: if digits { code.clone() } else { "" } }
+    }
+    let windows = cn.server.settings.obj()
+    let credits = cn.server.settings.obj()
+    for limit in items(path(payload, "data.limits")) {
+        let unit = match num_field(limit, "unit") ?? 0.0 {
+            n if n == 3.0 => HOUR,
+            n if n == 6.0 => WEEK,
+            _ => 0.0,
+        }
+        let seconds: Option<f64> = .None
+        if num(member(limit, "number")) is .Some(n) && unit > 0.0 { seconds = .Some(n * unit) }
+        let percent = num(member(limit, "percentage"))
+        let reset = timestamp(member(limit, "nextResetTime"))
+        match cn.server.settings.text_of(limit, "type") ?? "" {
+            "TOKENS_LIMIT" => {
+                if percent.is_some() { put(mut windows, label(seconds), window(percent, seconds, reset)) }
+            },
+            "TIME_LIMIT" => {
+                if percent.is_some() { put(mut windows, "mcp-tools", window(percent, .Some(30.0 * DAY), reset)) }
+            },
+            "CREDIT_LIMIT" => {
+                let allowance = num(member(limit, "usage"))
+                let consumed = num(member(limit, "currentValue"))
+                if consumed.is_none() && allowance is .Some(total) && num(member(limit, "remaining")) is .Some(left) {
+                    consumed = .Some(total - left)
+                }
+                let shown = percent
+                if shown.is_none() && consumed is .Some(spent) && allowance is .Some(total) && total > 0.0 {
+                    shown = .Some(spent / total * 100.0)
+                }
+                if shown.is_some() { put(mut credits, label(seconds), window(shown, seconds, reset)) }
+            },
+            _ => {},
+        }
+    }
+    for name in cn.server.settings.keys_of(credits) {
+        let into = if cn.server.settings.has(windows, name) { "credits:$name" } else { "$name" }
+        put(mut windows, into, member(credits, name))
+    }
+    if !has_windows(windows) { fail reason("provider-error") }
+    usage(move windows)
+}
+
+/// A JSON number, not text.
+priv fn num_field(v: std.json.Value, key: str) -> Option<f64> { member(v, key).as_f64() }
+
+priv fn balances(id: str, aliases: [str], auth: std.json.Value) -> Usage needs { Net } fails { Failed } {
+    let windows = cn.server.settings.obj()
+    match id {
+        "nano-gpt" => {
+            let payload = json_get("https://nano-gpt.com/api/subscription/v1/usage", pick(id, aliases, auth)?, "application/json", false)?
+            for name in ["daily", "monthly"] {
+                let s = member(payload, name)
+                if !truthy(s) { continue }
+                let limit = member(s, "limit")
+                if limit.is_null() { limit = path(s, "limits.$name") }
+                let ratio = num(member(s, "percentUsed"))
+                if ratio.is_none() && num(member(s, "used")) is .Some(used) && num(limit) is .Some(cap) && cap != 0.0 {
+                    ratio = .Some(used / cap)
+                }
+                let at = member(s, "resetAt")
+                if at.is_null() { at = path(payload, "period.currentPeriodEnd") }
+                let percent: Option<f64> = .None
+                if ratio is .Some(r) { percent = .Some(r * 100.0) }
+                let seconds: Option<f64> = if name == "daily" { .Some(DAY) } else { .None }
+                put(mut windows, name, window(percent, seconds, timestamp(at)))
+            }
+        },
+        "wafer" => {
+            let headers = [bearer(pick(id, aliases, auth)?), header("Accept-Encoding", "identity")]
+            let payload = get("https://pass.wafer.ai/v1/inference/quota", headers.to_vec(), false)?
+            let reset = timestamp(member(payload, "window_end"))
+            let seconds = FIVE_HOURS
+            if reset is .Some(end) && timestamp(member(payload, "window_start")) is .Some(start) {
+                seconds = std.f64.floor((end - start) / 1000.0 + 0.5)
+            }
+            let amount = ""
+            if num(member(payload, "remaining_included_requests")) is .Some(left)
+                && num(member(payload, "included_request_limit")) is .Some(cap)
+            {
+                amount = "${plain(left)} / ${plain(cap)}"
+            }
+            let used = num(member(payload, "current_period_used_percent"))
+            put(mut windows, label(.Some(seconds)), window(used, .Some(seconds), reset, amount))
+        },
+        "cline-pass" => {
+            let headers = [bearer(pick(id, aliases, auth)?), header("Accept", "application/json")]
+            let payload = get("https://api.cline.bot/api/v1/users/me/plan/usage-limits", headers.to_vec(), false)?
+            for s in items(path(payload, "data.limits")) {
+                let kind = ""
+                let seconds: Option<f64> = .None
+                match cn.server.settings.text_of(s, "type") ?? "" {
+                    "five_hour" => {
+                        kind = "5h"
+                        seconds = .Some(FIVE_HOURS)
+                    },
+                    "weekly" => {
+                        kind = "weekly"
+                        seconds = .Some(WEEK)
+                    },
+                    "monthly" => kind = "monthly",
+                    _ => continue,
+                }
+                if num(member(s, "percentUsed")) is .Some(used) {
+                    put(mut windows, kind, window(.Some(used), seconds, timestamp(member(s, "resetsAt"))))
+                }
+            }
+            if !has_windows(windows) { fail invalid() }
+        },
+        "deepinfra" | "hyper" | "kilo" | "zenmux" => {
+            let token = if id == "zenmux" {
+                var("ZENMUX_PLATFORM_API_KEY")?
+            } else if id == "kilo" {
+                key(auth, aliases, ["key", "token", "access"])?
+            } else {
+                pick(id, aliases, auth)?
+            }
+            let headers: Vec<Header> = []
+            headers.push(bearer(token))
+            headers.push(header("Accept", "application/json"))
+            if id == "kilo" {
+                let entry = first_auth(auth, aliases)
+                for field in ["kilocodeOrganizationId", "organizationId", "accountId"] {
+                    if text(member(entry, field)) is .Some(org) {
+                        headers.push(header("x-kilocode-organizationid", org))
+                        break
+                    }
+                }
+            }
+            let url = match id {
+                "deepinfra" => "https://api.deepinfra.com/v1/me?checklist=true",
+                "hyper" => "https://hyper.charm.land/v1/credits",
+                "kilo" => "https://api.kilo.ai/api/profile/balance",
+                _ => "https://zenmux.ai/api/v1/management/payg/balance",
+            }
+            let data = get(url, move headers, false)?
+            // Hyper reports a credit count: show it as is, never its dollar equivalent.
+            let amount = match id {
+                "deepinfra" => path(data, "checklist.stripe_balance"),
+                "zenmux" => path(data, "data.total_credits"),
+                _ => member(data, "balance"),
+            }
+            let .Some(n) = num(amount) else { fail invalid() }
+            put(mut windows, "credits_balance", balance(if id == "deepinfra" { -n } else { n }))
+        },
+        "exe-dev" => {
+            let token = var("EXE_DEV_USAGE_TOKEN")?
+            let headers = [bearer(token), header("Accept", "application/json"), header("Content-Type", "text/plain")]
+            let wire = request("https://exe.dev/exec", headers.to_vec(), false)
+            wire.body = .Some(std.bytes.of_str("billing credits usage --group=day --json"))
+            let data = checked(send(wire)?)?
+            let .Some(spent) = num(member(data, "total_cost_usd")) else { fail invalid() }
+            let .Some(cap) = num(member(data, "monthly_allowance_usd")) else { fail invalid() }
+            if cap < 0.0 { fail invalid() }
+            let .Some(at) = timestamp(member(data, "period_end")) else { fail invalid() }
+            let shown = "$$${fixed(spent, 2)} / $$${fixed(cap, 2)}"
+            let percent: Option<f64> = if cap > 0.0 { .Some(spent / cap * 100.0) } else { .None }
+            put(mut windows, "monthly", window(percent, .None, .Some(at), shown))
+        },
+        "command-code" => return command_code(aliases, auth)?,
+        "deepseek" => {
+            let headers = [bearer(pick(id, aliases, auth)?), header("Accept-Encoding", "identity")]
+            let data = get("https://api.deepseek.com/user/balance", headers.to_vec(), false)?
+            let row: std.json.Value = .Null
+            for currency in ["USD", "CNY"] {
+                for candidate in items(member(data, "balance_infos")) {
+                    if row.is_null() && cn.server.settings.text_of(candidate, "currency") == .Some("$currency") {
+                        row = candidate.clone()
+                    }
+                }
+            }
+            let .Some(amount) = num(member(row, "total_balance")) else { fail invalid() }
+            put(mut windows, "credits_balance", balance(amount))
+        },
+        "neuralwatt" => return neuralwatt(pick(id, aliases, auth)?)?,
+        _ => fail missing(),
+    }
+    usage(move windows)
+}
+
+/// Two decimals at most, as `Math.round((n + EPSILON) * 100) / 100` prints.
+priv fn cents(n: f64) -> str { plain(std.f64.floor((n + std.f64.EPSILON) * 100.0 + 0.5) / 100.0) }
+
+priv fn command_code(aliases: [str], auth: std.json.Value) -> Usage needs { Net } fails { Failed } {
+    let token = ""
+    let stored = try key(auth, aliases, ["key", "access", "token"])
+    match stored {
+        .Ok(found) => token = found.clone(),
+        .Err(_) => token = var("COMMAND_CODE_API_KEY")?,
+    }
+    let headers = [header("Accept", "application/json"), bearer(token)]
+    let who = get("https://api.commandcode.ai/alpha/whoami", headers.to_vec(), false)?
+    if !who.is_object() && !who.is_array() { fail invalid() }
+    let url = "https://api.commandcode.ai/alpha/billing/credits"
+    if text(path(who, "org.id")) is .Some(org) {
+        url = "https://api.commandcode.ai/alpha/billing/credits?orgId="
+        std.url.encode_component(mut url, org)
+    }
+    let data = get(url, headers.to_vec(), false)?
+    let windows = cn.server.settings.obj()
+    for pair in [("monthly_credits", "monthlyCredits"), ("purchased_credits", "purchasedCredits"), ("free_credits", "freeCredits")] {
+        if path(data, "credits.${pair.1}").as_f64() is .Some(n) {
+            put(mut windows, "${pair.0}", window(.None, .None, .None, cents(n)))
+        }
+    }
+    for row in [("5h", "fiveHour", FIVE_HOURS), ("weekly", "weekly", WEEK)] {
+        let s = path(data, "windowLimits.${row.1}")
+        let cap = member(s, "cap").as_f64() ?? 0.0
+        if member(s, "used").as_f64() is .Some(used) && cap > 0.0 {
+            let reset: Option<f64> = .None
+            if member(s, "resetAt").is_number() { reset = timestamp(member(s, "resetAt")) }
+            let shown = "${cents(used)} / ${cents(cap)}"
+            put(mut windows, "${row.0}", window(.Some(used / cap * 100.0), .Some(row.2), reset, shown))
+        }
+    }
+    if !has_windows(windows) { fail invalid() }
+    usage(move windows)
+}
+
+priv fn neuralwatt(token: str) -> Usage needs { Net } fails { Failed } {
+    let headers = [bearer(token), header("Accept-Encoding", "identity")]
+    let data = get("https://api.neuralwatt.com/v1/quota", headers.to_vec(), false)?
+    let windows = cn.server.settings.obj()
+    let s = member(data, "subscription")
+    let a = path(data, "key.allowance")
+    let remaining = num(path(data, "balance.credits_remaining_usd"))
+    if truthy(s) {
+        let cap = num(member(s, "kwh_included")) ?? 0.0
+        let percent: Option<f64> = .None
+        if truthy(member(s, "in_overage")) {
+            percent = .Some(100.0)
+        } else if num(member(s, "kwh_used")) is .Some(n) && cap > 0.0 {
+            percent = .Some(n / cap * 100.0)
+        }
+        let reset = timestamp(member(s, "kwh_reset_date"))
+        if reset.is_none() { reset = timestamp(member(s, "current_period_end")) }
+        put(mut windows, text(member(s, "plan")) ?? "plan_limit", window(percent, .None, reset))
+    }
+    if truthy(a) {
+        let spent = num(member(a, "spent_usd"))
+        let effective = num(member(a, "limit_usd"))
+        if remaining is .Some(left) {
+            let afforded = left + (spent ?? 0.0)
+            effective = .Some(if effective is .Some(cap) && cap < afforded { cap } else if effective.is_some() { afforded } else { left })
+        }
+        let percent: Option<f64> = .None
+        if truthy(member(a, "blocked")) {
+            percent = .Some(100.0)
+        } else if spent is .Some(n) && effective is .Some(cap) && cap > 0.0 {
+            percent = .Some(n / cap * 100.0)
+        }
+        let name = ""
+        let seconds: Option<f64> = .None
+        match text(member(a, "period")) ?? "" {
+            "daily" => {
+                name = "daily"
+                seconds = .Some(DAY)
+            },
+            "weekly" => {
+                name = "weekly"
+                seconds = .Some(WEEK)
+            },
+            "monthly" | "month" => {
+                name = "monthly"
+                seconds = .Some(30.0 * DAY)
+            },
+            "yearly" | "year" => {
+                name = "billing_cycle"
+                seconds = .Some(365.0 * DAY)
+            },
+            _ => name = "billing_cycle",
+        }
+        put(mut windows, name, window(percent, seconds, timestamp(member(a, "reset_at"))))
+    } else if remaining is .Some(n) {
+        put(mut windows, "credits_balance", balance(n))
+    }
+    if !has_windows(windows) { fail invalid() }
+    usage(move windows)
+}
+
+priv fn kimi(aliases: [str], context: Context, auth: std.json.Value) -> Usage needs { Net } fails { Failed } {
+    // The session's integration first; each host and key once.
+    let ordered: Vec<str> = []
+    for alias in aliases {
+        if alias == context.integration { ordered.push("$alias") }
+    }
+    for alias in aliases {
+        if alias != context.integration { ordered.push("$alias") }
+    }
+    let reads: Vec<(str, str)> = []
+    for alias in ordered {
+        let found = try key(auth, [alias.clone()], ["key", "token"])
+        let .Ok(token) = found else { continue }
+        let host = if alias == "kimi-code-plan-global" { "api.kimi.ai" } else { "api.kimi.com" }
+        let seen = false
+        for read in reads {
+            if read.0 == host && read.1 == token { seen = true }
+        }
+        if !seen { reads.push(("$host", token.clone())) }
+    }
+    let deadline = Net.now_ms() + KIMI_MS
+    let last = missing()
+    for i in 0..reads.len() {
+        let now = Net.now_ms()
+        let budget = if deadline > now { (deadline - now) / (reads.len() - i) } else { 0 }
+        let result = try kimi_read(reads[i].0, reads[i].1, if budget > 0 { budget } else { 1 })
+        match result {
+            .Ok(found) => return found.clone(),
+            .Err(error) => last = error.clone(),
+        }
+    }
+    fail last
+}
+
+priv fn kimi_percent(row: std.json.Value) -> Option<f64> {
+    let .Some(remaining) = num(member(row, "remaining")) else { return .None }
+    let .Some(limit) = num(member(row, "limit")) else { return .None }
+    if limit == 0.0 { return .None }
+    .Some(100.0 - remaining / limit * 100.0)
+}
+
+priv fn kimi_read(host: str, token: str, budget: u64) -> Usage needs { Net } fails { Failed } {
+    let wire = request("https://$host/coding/v1/usages", [bearer(token), header("Accept", "application/json")].to_vec(), true)
+    wire.timeout_ms = budget
+    let payload = checked(send(wire)?)?
+    let windows = cn.server.settings.obj()
+    let totals = member(payload, "usage")
+    if truthy(totals) {
+        put(mut windows, "weekly", window(kimi_percent(totals), .None, timestamp(member(totals, "resetTime"))))
+    }
+    for v in items(member(payload, "limits")) {
+        let unit = match cn.server.settings.text_of(path(v, "window"), "timeUnit") ?? "" {
+            "TIME_UNIT_MINUTE" => 60.0,
+            "TIME_UNIT_HOUR" => HOUR,
+            "TIME_UNIT_DAY" => DAY,
+            _ => 0.0,
+        }
+        let seconds: Option<f64> = .None
+        if num(path(v, "window.duration")) is .Some(n) && unit > 0.0 { seconds = .Some(n * unit) }
+        let d = member(v, "detail")
+        put(mut windows, label(seconds), window(kimi_percent(d), seconds, timestamp(member(d, "resetTime"))))
+    }
+    for row in [
+        ("limit_5h", "5h", FIVE_HOURS), ("limit_7d", "weekly", WEEK), ("limit_month_total", "monthly", 0.0),
+        ("limit_month_code", "monthly-code", 0.0),
+    ] {
+        let s = path(payload, "usages.${row.0}")
+        let ratio = num(member(s, "used_ratio")) ?? -1.0
+        if ratio >= 0.0 && ratio <= 1.0 {
+            let at: Option<f64> = .None
+            if member(s, "reset_time").is_str() { at = timestamp(member(s, "reset_time")) }
+            let seconds: Option<f64> = if row.2 > 0.0 { .Some(row.2) } else { .None }
+            put(mut windows, "${row.1}", window(.Some(ratio * 100.0), seconds, at))
+        }
+    }
+    for name in cn.server.settings.keys_of(windows) {
+        if member(member(windows, name), "usedPercent").is_number() { return usage(move windows) }
+    }
+    fail invalid()
+}
+
+priv fn amounts(mut row: std.json.Value, remaining: f64, total: f64) {
+    let value = cn.server.settings.obj()
+    put(mut value, "remaining", jnum(if remaining > 0.0 { remaining } else { 0.0 }))
+    put(mut value, "total", jnum(total))
+    put(mut row, "balanceUSD", value)
+}
+
+priv fn openrouter(aliases: [str], context: Context, auth: std.json.Value) -> Usage needs { Net } fails { Failed } {
+    let token = configured_key(context, aliases, auth)?
+    let configured = context.base_url ?? "https://openrouter.ai/api/v1"
+    let .Some(url) = base_url(configured) else { fail reason("invalid-base-url") }
+    if context.status != "available" { fail reason("provider-error") }
+    let base = std.url.Url.href(url)
+    while base.ends_with("/") {
+        let shorter = "${base[0..base.len() - 1]}"
+        base = move shorter
+    }
+    let payload = json_get("$base/key", token, "application/json", true)?
+    let data = member(payload, "data")
+    let limit = num(member(data, "limit"))
+    let declared = cn.server.settings.has(data, "limit")
+        && (member(data, "limit").is_null() || (limit ?? -1.0) >= 0.0)
+    if !data.is_object() || !declared { fail invalid() }
+    let windows = cn.server.settings.obj()
+    if limit is .Some(cap) {
+        let left = num(member(data, "limit_remaining"))
+        let percent: Option<f64> = .None
+        if left is .Some(n) { percent = .Some(if cap > 0.0 { (cap - n) / cap * 100.0 } else { 100.0 }) }
+        let value = window(percent, .None, .None)
+        if left is .Some(n) { amounts(mut value, n, cap) }
+        put(mut windows, "key_limit", value)
+    }
+    // The credits row is optional and waits five seconds at most.
+    let credits_call = request("$base/credits", [bearer(token), header("Content-Type", "application/json")].to_vec(), true)
+    credits_call.timeout_ms = 5000
+    let credits = try { checked(send(credits_call)?)? } catch { Failed { .. } => std.json.Value.Null }
+    let total = num(path(credits, "data.total_credits")) ?? -1.0
+    let used = num(path(credits, "data.total_usage")) ?? -1.0
+    if total >= 0.0 && used >= 0.0 {
+        let percent: Option<f64> = if total > 0.0 { .Some(used / total * 100.0) } else { .None }
+        let value = window(percent, .None, .None)
+        amounts(mut value, total - used, total)
+        put(mut windows, "credits", value)
+    }
+    usage(move windows)
+}
+
+priv fn usable(p: std.json.Value) -> bool {
+    (!truthy(member(p, "base_resp")) || path(p, "base_resp.status_code").as_f64() == .Some(0.0))
+        && !items(member(p, "model_remains")).is_empty()
+}
+
+priv fn model_name(m: std.json.Value) -> str {
+    std.text.ascii_lower_str(cn.server.settings.text_of(m, "model_name") ?? "")
+}
+
+priv fn preferred_model(models: Vec<std.json.Value>) -> std.json.Value {
+    for m in models {
+        if model_name(m).starts_with("minimax-m") && (num(member(m, "current_interval_total_count")) ?? 0.0) > 0.0 {
+            return m.clone()
+        }
+    }
+    for m in models {
+        let name = model_name(m)
+        if name == "general" || name == "chat" || name == "text" { return m.clone() }
+    }
+    for m in models {
+        if num(member(m, "current_interval_remaining_percent")).is_some() { return m.clone() }
+    }
+    models[0].clone()
+}
+
+priv fn minimax(id: str, token: str) -> Usage needs { Net } fails { Failed } {
+    let cn_region = id == "minimax-cn-coding-plan"
+    let first = if cn_region { "api.minimaxi.com" } else { "api.minimax.io" }
+    let second = if cn_region { "www.minimaxi.com" } else { "api.minimax.io" }
+    let plan = try json_get("https://$first/v1/token_plan/remains", token, "", false)
+    let token_plan = false
+    let payload: std.json.Value = .Null
+    if plan is .Ok(found) && usable(found) {
+        token_plan = true
+        payload = found.clone()
+    } else {
+        payload = json_get("https://$second/v1/api/openplatform/coding_plan/remains", token, "", false)?
+    }
+    if !usable(payload) {
+        let remains = member(payload, "model_remains")
+        let none = !cn.server.settings.has(payload, "model_remains") || (remains is .List { .. } && items(remains).is_empty())
+        if path(payload, "base_resp.status_code").as_f64() == .Some(0.0) && none {
+            fail reason("minimax-limits-not-shared")
+        }
+        fail invalid()
+    }
+    let model = preferred_model(items(member(payload, "model_remains")))
+    if !truthy(model) { fail invalid() }
+    let windows = cn.server.settings.obj()
+    for row in [("5h", "interval", ""), ("weekly", "weekly", "weekly_")] {
+        let prefix: str = "${row.1}"
+        let remaining = num(member(model, "current_${prefix}_remaining_percent"))
+        let total = num(member(model, "current_${prefix}_total_count"))
+        if row.0 == "weekly" {
+            let status = num(member(model, "current_${prefix}_status"))
+            if status == .Some(3.0) || (remaining.is_none() && (total ?? 0.0) <= 0.0) { continue }
+        }
+        let fraction: Option<f64> = .None
+        if remaining is .Some(n) {
+            fraction = .Some(100.0 - n)
+        } else if total is .Some(count) && count != 0.0 && num(member(model, "current_${prefix}_usage_count")) is .Some(used) {
+            let spent = if token_plan { count - used } else { used }
+            fraction = .Some((if spent > 0.0 { spent } else { 0.0 }) / count * 100.0)
+        }
+        let end = timestamp(member(model, "${row.2}end_time"))
+        let seconds: Option<f64> = .None
+        if end is .Some(e) && timestamp(member(model, "${row.2}start_time")) is .Some(s) && e > s {
+            seconds = .Some(std.f64.floor((e - s) / 1000.0))
+        } else if num(member(model, "${row.2}remains_time")) is .Some(n) && n > 0.0 {
+            seconds = .Some(std.f64.floor(n / 1000.0))
+        }
+        put(mut windows, "${row.0}", window(fraction, seconds, end))
+    }
+    usage(move windows)
+}

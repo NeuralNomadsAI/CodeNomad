@@ -1,0 +1,307 @@
+// Copilot, Codex and Claude quota windows and their authentication contracts.
+namespace cn.server.provider_usage
+
+const MAX_CLAUDE_READS: u64 = 32
+const CLAUDE_URL: str = "https://api.anthropic.com/api/oauth/usage"
+
+priv fn put(mut o: std.json.Value, key: str, move value: std.json.Value) { cn.server.settings.put(mut o, key, move value) }
+
+priv fn one(key: str, move value: std.json.Value) -> std.json.Value {
+    let out = cn.server.settings.obj()
+    put(mut out, key, move value)
+    out
+}
+
+priv fn empty(windows: std.json.Value) -> bool { cn.server.settings.keys_of(windows).is_empty() }
+
+priv fn flag(v: std.json.Value, key: str, want: bool) -> bool { member(v, key) == std.json.Value.Bool(want) }
+
+/// The Copilot user endpoint; an Enterprise host or HTTPS root selects `api.<host>`.
+priv fn copilot_url(entry: std.json.Value) -> str fails { Failed } {
+    let .Some(enterprise) = cn.server.settings.field(entry, "enterpriseUrl") else {
+        return "https://api.github.com/copilot_internal/user"
+    }
+    let bad = reason("invalid-base-url")
+    let .Some(raw) = enterprise.as_str() else { fail bad }
+    let w = "$raw"
+    if w.len() >= 8 && w.is_char_boundary(8) && std.text.ascii_lower_str("${w[0..8]}") == "https://" {
+        let rest = "${w[8..]}"
+        w = move rest
+    }
+    if w.ends_with("/") {
+        let rest = "${w[0..w.len() - 1]}"
+        w = move rest
+    }
+    for i in 0..w.len() {
+        let c = w.byte(i)
+        let ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '-'
+        if !ok { fail bad }
+    }
+    let .Some(original) = base_url("https://$w") else { fail bad }
+    let url = "https://api.${original.host}/copilot_internal/user"
+    if base_url(url).is_none() { fail bad }
+    url
+}
+
+priv fn plan_name(p: std.json.Value) -> str {
+    match cn.server.settings.text_of(p, "access_type_sku") ?? "" {
+        "free_limited_copilot" => "free",
+        "free_educational_quota" => "student",
+        _ => match cn.server.settings.text_of(p, "copilot_plan") ?? "" {
+            "individual" => "pro",
+            "individual_pro" => "proPlus",
+            "individual_max" => "max",
+            "individual_edu" => "student",
+            "business" => "business",
+            "enterprise" => "enterprise",
+            _ => "",
+        },
+    }
+}
+
+pub fn copilot(aliases: [str], auth: std.json.Value) -> Usage needs { Net } fails { Failed } {
+    let entry = oauth(auth, aliases)
+    let .Some(token) = access(entry) else { fail missing() }
+    let url = copilot_url(entry)?
+    let headers = [
+        header("Authorization", "token $token"),
+        header("Accept", "application/json"),
+        header("Editor-Version", "vscode/1.96.2"),
+        header("X-Github-Api-Version", "2025-04-01"),
+    ]
+    let p = get(url, headers.to_vec(), true)?
+    let reset: Option<f64> = .None
+    for field in ["quota_reset_date_utc", "quota_reset_date", "limited_user_reset_date"] {
+        if reset.is_none() { reset = timestamp(member(p, field)) }
+    }
+    let windows = cn.server.settings.obj()
+    for pair in [("chat", "chat"), ("completions", "completions"), ("premium", "premium_interactions")] {
+        let s = path(p, "quota_snapshots.${pair.1}")
+        if !s.is_object() { continue }
+        let raw = member(s, "quota_reset_at")
+        let at = timestamp(raw)
+        if at.is_none() && num(raw) is .Some(n) { at = .Some(if n < 1.0e12 { n * 1000.0 } else { n }) }
+        if at.is_none() { at = reset }
+        if flag(s, "unlimited", true) {
+            let w = window(.None, .None, at)
+            let consumption = one("unlimited", cn.server.settings.jbool(true))
+            if num(member(s, "credits_used")) is .Some(n) && n >= 0.0 && !flag(s, "has_quota", false) {
+                consumption = one("creditsUsed", jnum(n))
+            }
+            put(mut w, "consumption", consumption)
+            put(mut windows, "${pair.0}", w)
+            continue
+        }
+        let cap = num(member(s, "entitlement"))
+        if cap == .Some(0.0) { continue }
+        let total = cap ?? 0.0
+        let left = num(member(s, "quota_remaining")) ?? -1.0
+        let counted = total > 0.0 && left >= 0.0
+        let used = 0.0
+        if num(member(s, "percent_remaining")) is .Some(n) {
+            used = 100.0 - n
+        } else if counted {
+            used = 100.0 - left / total * 100.0
+        } else {
+            continue
+        }
+        let w = window(.Some(used), .None, at)
+        if total > 0.0 {
+            let spent = if counted { total - left } else { total * used / 100.0 }
+            let consumption = one("used", jnum(if spent > 0.0 { spent } else { 0.0 }))
+            put(mut consumption, "limit", jnum(total))
+            put(mut w, "consumption", consumption)
+        }
+        put(mut windows, "${pair.0}", w)
+    }
+    if empty(windows) { fail invalid() }
+    let out = usage(move windows)
+    let plan = plan_name(p)
+    if !plan.is_empty() { put(mut out.extra, "copilotPlan", cn.server.settings.jstr(plan)) }
+    out
+}
+
+/// The ChatGPT quota of one account.
+pub fn codex_quota(token: str, account: str) -> Usage needs { Net } fails { Failed } {
+    let headers = [
+        header("Authorization", "Bearer $token"),
+        header("ChatGPT-Account-Id", account),
+        header("Content-Type", "application/json"),
+    ]
+    let payload = get("https://chatgpt.com/backend-api/wham/usage", headers.to_vec(), true)?
+    let windows = cn.server.settings.obj()
+    for name in ["primary_window", "secondary_window"] {
+        let s = path(payload, "rate_limit.$name")
+        if num(member(s, "used_percent")) is .Some(used) {
+            let seconds = num(member(s, "limit_window_seconds"))
+            put(mut windows, label(seconds), window(.Some(used), seconds, timestamp(member(s, "reset_at"))))
+        }
+    }
+    let credits = member(payload, "credits")
+    if flag(credits, "unlimited", true) {
+        let w = window(.None, .None, .None)
+        put(mut w, "consumption", one("unlimited", cn.server.settings.jbool(true)))
+        put(mut windows, "credits_balance", w)
+    } else if num(member(credits, "balance")) is .Some(n) {
+        put(mut windows, "credits_balance", balance(n))
+    }
+    let s = path(payload, "spend_control.individual_limit")
+    let used = num(member(s, "used_percent"))
+    let value = ""
+    if num(member(s, "used")) is .Some(spent) && num(member(s, "limit")) is .Some(cap) {
+        value = "${fixed(spent, 0)} / ${fixed(cap, 0)} used"
+    }
+    if used.is_some() || !value.is_empty() { put(mut windows, "credits", window(used, .None, .None, value)) }
+    if empty(windows) { fail invalid() }
+    usage(move windows)
+}
+
+priv struct ClaudeRead {
+    provider: str
+    identity: str
+    usage: Option<Usage>
+    cooldown: u64
+}
+
+/// The display's last Claude readings, and how long each credential is left alone after a `429`.
+pub struct ClaudeReads {
+    reads: Vec<ClaudeRead>
+}
+
+pub fn ClaudeReads.new() -> ClaudeReads { ClaudeReads { reads: [] } }
+
+priv fn ClaudeReads.find(r: ClaudeReads, provider: str, identity: str) -> Option<ClaudeRead> {
+    for read in r.reads {
+        if read.provider == provider && read.identity == identity { return .Some(read.clone()) }
+    }
+    .None
+}
+
+/// Replaces the credential's row, as the newest of at most `MAX_CLAUDE_READS`.
+priv fn ClaudeReads.keep(mut r: ClaudeReads, move fresh: ClaudeRead) {
+    let kept: Vec<ClaudeRead> = []
+    for read in r.reads {
+        if read.provider != fresh.provider || read.identity != fresh.identity { kept.push(read.clone()) }
+    }
+    if kept.len() >= MAX_CLAUDE_READS { let _ = try kept.remove(0) }
+    kept.push(move fresh)
+    r.reads = move kept
+}
+
+/// The entry's usable token: not expired within two minutes.
+priv fn claude_token(auth: std.json.Value, aliases: [str]) -> (str, std.json.Value) needs { Net } fails { Failed } {
+    let entry = oauth(auth, aliases)
+    let .Some(token) = access(entry) else { fail missing() }
+    if timestamp(member(entry, "expires")) is .Some(n) && n <= (Net.now_ms() + 120_000).to_f64() { fail failed() }
+    (move token, move entry)
+}
+
+priv fn claude_request(token: str) -> Response needs { Net } fails { Failed } {
+    let headers = [header("Authorization", "Bearer $token"), header("anthropic-beta", "oauth-2025-04-20")]
+    send(request(CLAUDE_URL, headers.to_vec(), false))?
+}
+
+/// The display's Claude read: after a `429`, backs off and reuses the credential's last reading.
+pub fn claude_shown(
+    reads: std.sync.Shared<std.sync.Mutex<ClaudeReads>>,
+    provider: str,
+    auth: std.json.Value,
+) -> Usage needs { Net } fails { Failed } {
+    let aliases: [str; 2] = if provider == "claude" { ["anthropic", "claude"] } else { ["claude-code", "claude-code"] }
+    let found = claude_token(auth, aliases)?
+    let identity_parts: Vec<std.json.Value> = []
+    identity_parts.push(cn.server.settings.jstr(found.0))
+    identity_parts.push(if text(member(found.1, "refresh")) is .Some(refresh) { cn.server.settings.jstr(refresh) } else { .Null })
+    let identity = hash(cn.server.settings.jlist(move identity_parts))
+    let now = Net.now_ms()
+    let last = std.sync.Shared.with_mutex(reads, { mut r => r.find(provider, identity) })
+    if last is .Some(row) && row.cooldown > now {
+        return if row.usage is .Some(kept) { kept.clone() } else { fail failed() }
+    }
+    let response = claude_request(found.0)?
+    if response.status == 429 {
+        let at = Net.now_ms()
+        let delay = 300_000.0
+        let asked = cn.server.settings.jstr(response.retry_after)
+        if num(asked) is .Some(seconds) && seconds > 0.0 {
+            delay = seconds * 1000.0
+        } else if timestamp(asked) is .Some(when) && when > at.to_f64() {
+            delay = when - at.to_f64()
+        }
+        if delay > 3_600_000.0 { delay = 3_600_000.0 }
+        let cooldown = at + delay.to_u64()
+        let fallback: Option<Usage> = std.sync.Shared.with_mutex(reads, { mut r =>
+            let kept: Option<Usage> = if r.find(provider, identity) is .Some(row) { row.usage.clone() } else { .None }
+            r.keep(ClaudeRead { provider: "$provider", identity: identity.clone(), usage: kept.clone(), cooldown })
+            kept
+        })
+        return if fallback is .Some(kept) { kept.clone() } else { fail failed() }
+    }
+    let reading = claude_usage(checked(response)?)?
+    std.sync.Shared.with_mutex(reads, { mut r =>
+        r.keep(ClaudeRead { provider: "$provider", identity: identity.clone(), usage: .Some(reading.clone()), cooldown: 0 })
+    })
+    reading
+}
+
+/// Stateless Claude read for account selection: no cooldown and no cached fallback.
+pub fn claude_fresh(auth: std.json.Value) -> Usage needs { Net } fails { Failed } {
+    let found = claude_token(auth, ["anthropic", "claude"])?
+    claude_usage(checked(claude_request(found.0)?)?)?
+}
+
+priv fn claude_usage(p: std.json.Value) -> Usage fails { Failed } {
+    let windows = cn.server.settings.obj()
+    let models: Vec<Model> = []
+    let limits = items(member(p, "limits"))
+    for s in limits {
+        let .Some(n) = num(member(s, "percent")) else { continue }
+        let reset = timestamp(member(s, "resets_at"))
+        match cn.server.settings.text_of(s, "kind") ?? "" {
+            "session" => put(mut windows, "5h", window(.Some(n), .Some(FIVE_HOURS), reset)),
+            "weekly_all" => put(mut windows, "7d", window(.Some(n), .Some(WEEK), reset)),
+            "weekly_scoped" => {
+                if text(path(s, "scope.model.display_name")) is .Some(name) {
+                    let row = Model { id: name.clone(), windows: one("7d", window(.Some(n), .Some(WEEK), reset)) }
+                    let at = models.len()
+                    for i in 0..models.len() {
+                        if models[i].id == name { at = i }
+                    }
+                    if at < models.len() { models[at] = move row } else { models.push(move row) }
+                }
+            },
+            _ => {},
+        }
+    }
+    if limits.is_empty() {
+        for row in [("5h", "five_hour", FIVE_HOURS), ("7d", "seven_day", WEEK)] {
+            let s = member(p, "${row.1}")
+            if num(member(s, "utilization")) is .Some(n) {
+                put(mut windows, "${row.0}", window(.Some(n), .Some(row.2), timestamp(member(s, "resets_at"))))
+            }
+        }
+    }
+    let s = member(p, "spend")
+    if flag(s, "enabled", true) {
+        let used = num(member(s, "percent"))
+        let value = ""
+        if money(s, "used") is .Some(spent) {
+            let currency = text(path(s, "used.currency")) ?? "USD"
+            let prefix = if currency == "USD" { "$$" } else { "$currency " }
+            value = "$prefix${fixed(spent, 2)}"
+            if money(s, "limit") is .Some(limit) { value.push(" / $prefix${fixed(limit, 2)}") }
+        }
+        if used.is_some() || !value.is_empty() { put(mut windows, "extra_usage", window(used, .None, .None, value)) }
+    }
+    if empty(windows) && models.is_empty() { fail invalid() }
+    let out = usage(move windows)
+    out.models = move models
+    out
+}
+
+priv fn money(spend: std.json.Value, key: str) -> Option<f64> {
+    let v = member(spend, key)
+    let .Some(minor) = num(member(v, "amount_minor")) else { return .None }
+    let exponent = num(member(v, "exponent")) ?? 2.0
+    .Some(minor / std.f64.pow(10.0, exponent))
+}

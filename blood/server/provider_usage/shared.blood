@@ -100,6 +100,16 @@ pub service Net {
 
 pub const TIMEOUT_MS: u64 = 15_000
 
+/// The length JavaScript reports.
+pub fn units(s: str) -> u64 {
+    let count: u64 = 0
+    for c in s.chars() {
+        let u: u32 = c
+        count += if u >= 0x1_0000 { 2 } else { 1 }
+    }
+    count
+}
+
 /// Only HTTPS, without user information, leaves this server.
 priv fn admitted(url: str) -> bool {
     let parsed = try std.url.parse(url)

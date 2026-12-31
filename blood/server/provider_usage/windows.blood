@@ -1,0 +1,234 @@
+// The displayed providers, which model windows apply to a session, and the public snapshot.
+namespace cn.server.provider_usage
+
+pub struct Provider {
+    pub id: str
+    pub name: str
+    pub aliases: Vec<str>
+}
+
+priv fn provider(id: str, name: str, aliases: [str]) -> Provider {
+    Provider { id: id.clone(), name: name.clone(), aliases: aliases.to_vec() }
+}
+
+priv fn providers() -> Vec<Provider> {
+    let out: Vec<Provider> = []
+    out.push(provider("codex", "Codex", ["openai", "codex", "chatgpt"]))
+    out.push(provider("github-copilot", "GitHub Copilot", ["github-copilot", "copilot"]))
+    out.push(provider("kimi-for-coding", "Kimi for Coding",
+        ["kimi-for-coding", "kimi", "kimi-code-plan-cn", "kimi-code-plan-global"]))
+    out.push(provider("nano-gpt", "NanoGPT", ["nano-gpt", "nanogpt", "nano_gpt"]))
+    out.push(provider("openrouter", "OpenRouter", ["openrouter"]))
+    out.push(provider("zai-coding-plan", "z.ai", ["zai-coding-plan", "zai", "z.ai"]))
+    out.push(provider("zhipuai-coding-plan", "Zhipu AI Coding Plan", ["zhipuai-coding-plan", "zhipuai", "zhipu"]))
+    out.push(provider("wafer", "Wafer.ai", ["wafer", "wafer-ai", "wafer_ai", "wafer.ai"]))
+    out.push(provider("minimax-coding-plan", "MiniMax Coding Plan", ["minimax-coding-plan", "minimax"]))
+    out.push(provider("minimax-cn-coding-plan", "MiniMax Coding Plan CN", ["minimax-cn-coding-plan", "minimaxi"]))
+    out.push(provider("cursor", "Cursor", ["cursor"]))
+    out.push(provider("ollama-cloud", "Ollama Cloud", ["ollama-cloud", "ollamacloud"]))
+    out.push(provider("opencode-go", "OpenCode Go", ["opencode-go", "opencode"]))
+    out.push(provider("xai", "xAI", ["xai", "grok"]))
+    out.push(provider("command-code", "Command Code", ["command-code"]))
+    out.push(provider("deepseek", "DeepSeek", ["deepseek"]))
+    out.push(provider("neuralwatt", "NeuralWatt", ["neuralwatt"]))
+    out.push(provider("claude", "Claude", ["claude", "anthropic"]))
+    out.push(provider("claude-code", "Claude", ["claude-code", "claude-agent"]))
+    out.push(provider("cline-pass", "ClinePass", ["cline-pass"]))
+    out.push(provider("deepinfra", "DeepInfra", ["deepinfra", "deep-infra", "deep_infra"]))
+    out.push(provider("hyper", "Charm Hyper", ["hyper"]))
+    out.push(provider("kilo", "Kilo Code", ["kilo", "kilocode", "kilo-code"]))
+    out.push(provider("zenmux", "ZenMux", ["zenmux"]))
+    out.push(provider("exe-dev", "exe.dev", ["exe-dev"]))
+    out.push(provider("google", "Gemini CLI", ["google"]))
+    out.push(provider("opencode-console", "OpenCode Console", ["opencode", "opencode-console"]))
+    out
+}
+
+pub fn free_provider() -> Provider { provider("opencode-free", "OpenCode Console", ["opencode"]) }
+
+/// The provider `id` names; the last listed wins a shared alias.
+pub fn resolve(id: str) -> Option<Provider> {
+    let wanted = std.text.ascii_lower_str(id)
+    let found: Option<Provider> = .None
+    for row in providers() {
+        let matched = row.id == wanted
+        for alias in row.aliases {
+            if alias == wanted { matched = true }
+        }
+        if matched { found = .Some(row.clone()) }
+    }
+    found
+}
+
+priv fn last_segment(id: str) -> str {
+    let parts = id.split("/")
+    "${parts[parts.len() - 1]}"
+}
+
+pub fn model_key(id: str) -> str {
+    let lowered = std.text.ascii_lower_str(id)
+    if lowered.starts_with("models/") {
+        let rest = "${lowered[7..]}"
+        lowered = move rest
+    }
+    let out = ""
+    let gap = false
+    for i in 0..lowered.len() {
+        let b = lowered.byte(i)
+        if (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') {
+            if gap && !out.is_empty() { out.push("-") }
+            gap = false
+            out.push(lowered[i..i + 1])
+        } else {
+            gap = true
+        }
+    }
+    out
+}
+
+/// The display name may omit the vendor: both spellings describe the same weekly meter.
+pub fn model_window_key(label: str) -> str {
+    let key = model_key(last_segment(label))
+    if key.starts_with("claude-") { return "${key[7..]}" }
+    key
+}
+
+/// How specifically `window` names the model `key`: versioned first, then by words.
+pub fn model_rank(key: str, window: str) -> Option<(bool, u64)> {
+    let wanted = if window.starts_with("claude-") { "${window[7..]}" } else { window.clone() }
+    if key.is_empty() || wanted.is_empty() || wanted.len() > key.len() { return .None }
+    // A family label covers its versions. A versioned label can have a dated model id, but Sonnet 4 and
+    // Sonnet 4.5 are separate limits.
+    let versioned = false
+    for i in 0..wanted.len() {
+        if wanted.byte(i) >= '0' && wanted.byte(i) <= '9' { versioned = true }
+    }
+    for start in 0..key.len() - wanted.len() + 1 {
+        if start > 0 && key.byte(start - 1) != '-' { continue }
+        let end = start + wanted.len()
+        let same = true
+        for i in 0..wanted.len() {
+            if key.byte(start + i) != wanted.byte(i) { same = false }
+        }
+        if !same { continue }
+        if end == key.len() { return .Some((versioned, wanted.split("-").len())) }
+        if key.byte(end) != '-' { continue }
+        let rest = "${key[end + 1..]}"
+        let next: str = "${rest.split("-")[0]}"
+        let digits = true
+        for i in 0..next.len() {
+            if next.byte(i) < '0' || next.byte(i) > '9' { digits = false }
+        }
+        if !versioned || next.len() == 8 || !digits { return .Some((versioned, wanted.split("-").len())) }
+    }
+    .None
+}
+
+/// The index of the model windows that apply most specifically to `key`; the last of equals.
+pub fn selected_model(models: Vec<Model>, key: str) -> Option<u64> {
+    let best: Option<(bool, u64)> = .None
+    let at: Option<u64> = .None
+    for i in 0..models.len() {
+        let .Some(rank) = model_rank(key, model_window_key(models[i].id)) else { continue }
+        let better = if best is .Some(held) {
+            (rank.0 && !held.0) || (rank.0 == held.0 && rank.1 >= held.1)
+        } else {
+            true
+        }
+        if better {
+            best = .Some(rank)
+            at = .Some(i)
+        }
+    }
+    at
+}
+
+/// Adds the session model's windows under `key:model`, or in place of none unless `retain_scope`.
+pub fn merge_model_windows(move reading: Usage, model: Option<str>, retain_scope: bool) -> Usage {
+    let key = model_key(model ?? "")
+    let chosen = selected_model(reading.models, key)
+    let windows = reading.windows.clone()
+    if !key.is_empty() && chosen is .Some(at) {
+        let values = reading.models[at].windows.clone()
+        if cn.server.settings.keys_of(windows).is_empty() && !retain_scope {
+            windows = move values
+        } else {
+            let label = last_segment(reading.models[at].id)
+            for name in cn.server.settings.keys_of(values) {
+                cn.server.settings.put(mut windows, "$name:$label", member(values, name))
+            }
+        }
+    }
+    Usage { windows: move windows, models: [], extra: reading.extra.clone(), at: reading.at }
+}
+
+pub fn public(
+    requested: str,
+    model: Option<str>,
+    provider: Option<Provider>,
+    label: str,
+    data: Result<Usage, Failed>,
+    stamp: u64,
+) -> std.json.Value {
+    let configured = true
+    let ok = true
+    match data {
+        .Ok(_) => {},
+        .Err(error) => {
+            configured = error.configured
+            ok = false
+        },
+    }
+    let id: std.json.Value = .Null
+    if provider is .Some(row) { id = cn.server.settings.jstr(row.id) }
+    let body = cn.server.settings.obj()
+    cn.server.settings.put(mut body, "requestedProviderId", cn.server.settings.jstr(requested))
+    cn.server.settings.put(mut body, "providerId", move id)
+    cn.server.settings.put(mut body, "providerName", cn.server.settings.jstr(label))
+    cn.server.settings.put(mut body, "configured", cn.server.settings.jbool(configured))
+    cn.server.settings.put(mut body, "supported", cn.server.settings.jbool(provider.is_some()))
+    cn.server.settings.put(mut body, "ok", cn.server.settings.jbool(ok))
+    cn.server.settings.put(mut body, "fetchedAt", cn.server.settings.jint(stamp))
+    cn.server.settings.put(mut body, "windows", cn.server.settings.obj())
+    if model is .Some(found) { cn.server.settings.put(mut body, "modelId", cn.server.settings.jstr(found)) }
+    match data {
+        .Ok(reading) => {
+            let windows = reading.windows.clone()
+            if provider is .Some(row) && row.id == "google" {
+                for entry in reading.models {
+                    let wanted = model ?? ""
+                    if wanted.is_empty() || google_model(wanted) == .Some(entry.id.clone()) {
+                        for name in cn.server.settings.keys_of(entry.windows) {
+                            cn.server.settings.put(mut windows, "$name:${entry.id}", member(entry.windows, name))
+                        }
+                    }
+                }
+            } else {
+                let merged = merge_model_windows(reading.clone(), model, false)
+                windows = merged.windows.clone()
+            }
+            cn.server.settings.put(mut body, "windows", windows)
+            if reading.at is .Some(at) { cn.server.settings.put(mut body, "fetchedAt", cn.server.settings.jint(at)) }
+            for name in cn.server.settings.keys_of(reading.extra) {
+                cn.server.settings.put(mut body, name, member(reading.extra, name))
+            }
+        },
+        .Err(error) => {
+            if !error.reason.is_empty() {
+                cn.server.settings.put(mut body, "unavailableReason", cn.server.settings.jstr(error.reason))
+            }
+            if !error.code.is_empty() {
+                cn.server.settings.put(mut body, "providerErrorCode", cn.server.settings.jstr(error.code))
+            }
+            let action = match error.reason {
+                "openai-token-sharing-unsupported" => "chatgpt-usage",
+                "opencode-go-key-expired" => "opencode-go-new-key",
+                _ => "",
+            }
+            if !action.is_empty() {
+                cn.server.settings.put(mut body, "unavailableAction", cn.server.settings.jstr(action))
+            }
+        },
+    }
+    body
+}

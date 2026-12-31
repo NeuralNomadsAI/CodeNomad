@@ -1,0 +1,296 @@
+// The directory-only OpenCode provider-usage RPC: what a plugin may answer, and what becomes of its reply.
+namespace cn.server.provider_usage
+
+pub const PLUGIN_BYTES: u64 = 262_144
+
+pub fn plugin_id(id: str) -> bool {
+    if id.is_empty() || id.len() > 100 || id.contains("..") { return false }
+    for i in 0..id.len() {
+        let b = id.byte(i)
+        let ok = (b >= '0' && b <= '9') || (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || b == '.' || b == '_'
+            || b == '-'
+        if !ok { return false }
+    }
+    true
+}
+
+/// What the RPC route answered.
+pub struct PluginReply {
+    pub status: u64
+    pub content_type: str
+    /// The parsed body, when it is JSON within `PLUGIN_BYTES`.
+    pub body: Option<std.json.Value>
+}
+
+pub enum Plugin {
+    /// No plugin answers this id: the built-in readers apply.
+    Absent
+    Snapshot(std.json.Value)
+    Refused
+}
+
+priv fn public_snapshot(
+    id: str,
+    model: Option<str>,
+    name: str,
+    configured: bool,
+    ok: bool,
+    move windows: std.json.Value,
+    move fetched: std.json.Value,
+) -> std.json.Value {
+    let out = cn.server.settings.obj()
+    cn.server.settings.put(mut out, "requestedProviderId", cn.server.settings.jstr(id))
+    cn.server.settings.put(mut out, "providerId", cn.server.settings.jstr(id))
+    cn.server.settings.put(mut out, "providerName", cn.server.settings.jstr(name))
+    cn.server.settings.put(mut out, "configured", cn.server.settings.jbool(configured))
+    cn.server.settings.put(mut out, "supported", cn.server.settings.jbool(true))
+    cn.server.settings.put(mut out, "ok", cn.server.settings.jbool(ok))
+    cn.server.settings.put(mut out, "windows", move windows)
+    cn.server.settings.put(mut out, "fetchedAt", move fetched)
+    if model is .Some(found) { cn.server.settings.put(mut out, "modelId", cn.server.settings.jstr(found)) }
+    out
+}
+
+/// The plugin answered but cannot be read now.
+pub fn plugin_unavailable(id: str, model: Option<str>, now: u64) -> std.json.Value {
+    public_snapshot(id, model, id, true, false, cn.server.settings.obj(), cn.server.settings.jint(now))
+}
+
+priv fn exact_keys(v: std.json.Value) -> bool {
+    for key in cn.server.settings.keys_of(v) {
+        if key != "_tag" && key != "type" && key != "message" && key != "data" { return false }
+    }
+    v.is_object()
+}
+
+/// The `type` of an RPC error tagged `tag`, else empty.
+priv fn rpc_kind(v: std.json.Value, tag: str) -> str {
+    if !exact_keys(v) || member(v, "_tag").as_str() != .Some(tag.clone()) || !member(v, "message").is_str() { return "" }
+    cn.server.settings.text_of(v, "type") ?? ""
+}
+
+pub fn plugin_reply(reply: PluginReply, id: str, model: Option<str>, now: u64) -> Plugin {
+    let is_json = false
+    let parts = reply.content_type.split(";")
+    let mime: str = "${parts[0].trim()}"
+    let lowered = std.text.ascii_lower_str(mime)
+    is_json = lowered == "application/json" || lowered.ends_with("+json")
+    if reply.status == 404 && !is_json { return .Absent }
+    let body = reply.body ?? std.json.Value.Null
+    if !is_json { body = .Null }
+    let known = !body.is_null()
+    match reply.status {
+        200 => {
+            if normalize(member(body, "output"), id, model, now) is .Some(found) { return .Snapshot(found.clone()) }
+            .Snapshot(plugin_unavailable(id, model, now))
+        },
+        400 => {
+            if !known { return .Refused }
+            let kind = rpc_kind(body, "RpcError")
+            let message = member(body, "message").as_str() ?? ""
+            let text = "$message"
+            let exact = cn.server.settings.keys_of(body).len() == 3 && !text.is_empty() && units(text) <= 4096
+            if exact && (kind == "rpc.unavailable" || kind == "rpc.method_not_found") { return .Absent }
+            if !kind.is_empty() && (!kind.starts_with("rpc.") || kind == "rpc.invalid_input" || kind == "rpc.invalid_output"
+                || kind == "rpc.internal")
+            {
+                return .Snapshot(plugin_unavailable(id, model, now))
+            }
+            .Refused
+        },
+        404 => {
+            if !known { return .Refused }
+            match cn.server.settings.text_of(body, "_tag") ?? "" {
+                "LocationNotFoundError" | "SessionNotFoundError" | "RpcError" | "RpcInternalError" => .Refused,
+                _ => .Absent,
+            }
+        },
+        500 => {
+            let kind = rpc_kind(body, "RpcInternalError")
+            if kind == "rpc.invalid_output" || kind == "rpc.internal" {
+                return .Snapshot(plugin_unavailable(id, model, now))
+            }
+            .Refused
+        },
+        _ => .Refused,
+    }
+}
+
+priv fn no_controls(s: str) -> bool {
+    for c in s.chars() {
+        let u: u32 = c
+        if u < 32 || (u >= 127 && u < 160) { return false }
+    }
+    true
+}
+
+priv fn display(v: std.json.Value, max: u64) -> Option<str> {
+    let .Some(raw) = v.as_str() else { return .None }
+    let held = "$raw"
+    let trimmed: str = "${held.trim()}"
+    if no_controls(held) && !trimmed.is_empty() && units(trimmed) <= max { .Some(move trimmed) } else { .None }
+}
+
+priv fn allowed_key(key: str) -> bool {
+    if key.is_empty() || key.trim().len() != key.len() { return false }
+    match key {
+        "__proto__" | "prototype" | "constructor" | "__defineGetter__" | "__defineSetter__" | "hasOwnProperty"
+            | "__lookupGetter__" | "__lookupSetter__" | "isPrototypeOf" | "propertyIsEnumerable" | "toString"
+            | "valueOf" | "toLocaleString" => false,
+        _ => true,
+    }
+}
+
+priv fn window_key(key: str) -> bool {
+    if !no_controls(key) || units(key) > 64 || !allowed_key(key) { return false }
+    let parts = key.split(":")
+    if parts.len() < 2 { return true }
+    let base: str = "${parts[0]}"
+    let detail: str = "${key[base.len() + 1..]}"
+    allowed_key(base) && !detail.is_empty() && detail.trim().len() == detail.len()
+}
+
+priv fn finite(v: std.json.Value) -> Option<f64> {
+    let .Some(n) = v.as_f64() else { return .None }
+    if std.f64.is_finite(n) { .Some(n) } else { .None }
+}
+
+priv fn nonnegative(v: std.json.Value) -> bool { (finite(v) ?? -1.0) >= 0.0 }
+
+priv fn epoch(v: std.json.Value) -> bool {
+    let n = finite(v) ?? 0.0
+    n > 0.0 && n <= 8_640_000_000_000_000.0
+}
+
+/// Hundredths of a percentage, rounded on its shortest decimal form so binary scaling cannot shift a tie.
+priv fn hundredths(v: std.json.Value) -> Option<i64> {
+    let .Some(n) = finite(v) else { return .None }
+    if !(n >= 0.0 && n <= 100.0) { return .None }
+    if n < 0.001 { return .Some(0) }
+    let shown = "$n"
+    let value: i64 = 0
+    let taken: u64 = 0
+    let fraction = false
+    let round: i64 = 0
+    for i in 0..shown.len() {
+        let b = shown.byte(i)
+        if b == '.' {
+            fraction = true
+            continue
+        }
+        let digit = (b - '0').to_i64()
+        if fraction && taken == 2 {
+            round = if digit >= 5 { 1 } else { 0 }
+            break
+        }
+        value = value * 10 + digit
+        if fraction { taken += 1 }
+    }
+    while taken < 2 {
+        value *= 10
+        taken += 1
+    }
+    .Some(value + round)
+}
+
+priv fn amount_valid(key: str, v: std.json.Value) -> bool {
+    if key == "limitUSD" { return nonnegative(v) }
+    if !v.is_object() { return false }
+    let fields = cn.server.settings.keys_of(v)
+    if key == "balanceUSD" {
+        if finite(member(v, "remaining")).is_none() { return false }
+        for field in fields {
+            if field != "remaining" && !(field == "total" && nonnegative(member(v, "total"))) { return false }
+        }
+        return true
+    }
+    if cn.server.settings.has(v, "used") {
+        for field in fields {
+            if (field != "used" && field != "limit") || !nonnegative(member(v, field)) { return false }
+        }
+        return true
+    }
+    fields.len() == 1 && (nonnegative(member(v, "creditsUsed")) || member(v, "unlimited") == std.json.Value.Bool(true))
+}
+
+priv fn percent_value(n: Option<i64>) -> std.json.Value {
+    if n is .Some(v) { jnum(v.to_f64() / 100.0) } else { .Null }
+}
+
+priv fn plugin_window(v: std.json.Value) -> Option<std.json.Value> {
+    if !v.is_object() { return .None }
+    let used: Option<i64> = .None
+    let remaining: Option<i64> = .None
+    let out = cn.server.settings.obj()
+    cn.server.settings.put(mut out, "windowSeconds", .Null)
+    cn.server.settings.put(mut out, "resetAt", .Null)
+    let amounts: u64 = 0
+    for key in cn.server.settings.keys_of(v) {
+        let val = member(v, key)
+        match key {
+            "usedPercent" | "remainingPercent" => {
+                if !val.is_null() {
+                    let .Some(rounded) = hundredths(val) else { return .None }
+                    if key == "usedPercent" { used = .Some(rounded) } else { remaining = .Some(rounded) }
+                }
+            },
+            "windowSeconds" => {
+                if !val.is_null() && !nonnegative(val) { return .None }
+                cn.server.settings.put(mut out, key, move val)
+            },
+            "resetAt" => {
+                if !val.is_null() && !epoch(val) { return .None }
+                cn.server.settings.put(mut out, key, move val)
+            },
+            "valueLabel" => {
+                let .Some(label) = display(val, 128) else { return .None }
+                cn.server.settings.put(mut out, key, cn.server.settings.jstr(label))
+            },
+            "balanceUSD" | "limitUSD" | "consumption" => {
+                if !amount_valid(key, val) { return .None }
+                amounts += 1
+                cn.server.settings.put(mut out, key, move val)
+            },
+            _ => return .None,
+        }
+    }
+    if amounts > 1 { return .None }
+    if used is .Some(a) && remaining is .Some(b) {
+        let total = a + b
+        if total < 9995 || total > 10005 { return .None }
+    }
+    let unlimited = path(out, "consumption.unlimited") == std.json.Value.Bool(true)
+    if unlimited && (used.is_some() || remaining.is_some()) { return .None }
+    if used.is_none() && remaining is .Some(r) { used = .Some(10000 - r) }
+    let left: Option<i64> = .None
+    if used is .Some(u) { left = .Some(10000 - u) }
+    cn.server.settings.put(mut out, "usedPercent", percent_value(used))
+    cn.server.settings.put(mut out, "remainingPercent", percent_value(left))
+    .Some(move out)
+}
+
+priv fn normalize(output: std.json.Value, id: str, model: Option<str>, now: u64) -> Option<std.json.Value> {
+    let .Some(configured) = member(output, "configured").as_bool() else { return .None }
+    let .Some(reported) = member(output, "ok").as_bool() else { return .None }
+    let ok = reported && configured
+    let name = "$id"
+    if cn.server.settings.field(output, "providerName") is .Some(raw) {
+        let .Some(found) = display(raw, 128) else { return .None }
+        name = found.clone()
+    }
+    let fetched = cn.server.settings.jint(now)
+    if cn.server.settings.field(output, "fetchedAt") is .Some(raw) {
+        if !epoch(raw) { return .None }
+        fetched = raw.clone()
+    }
+    let input = member(output, "windows")
+    let keys = cn.server.settings.keys_of(input)
+    if !input.is_object() || keys.len() > 16 { return .None }
+    let windows = cn.server.settings.obj()
+    for key in keys {
+        if !window_key(key) { return .None }
+        let .Some(row) = plugin_window(member(input, key)) else { return .None }
+        if ok { cn.server.settings.put(mut windows, key, row.clone()) }
+    }
+    .Some(public_snapshot(id, model, name, configured, ok, move windows, move fetched))
+}
