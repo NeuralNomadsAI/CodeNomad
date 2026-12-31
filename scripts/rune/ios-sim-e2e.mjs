@@ -351,6 +351,7 @@ async function startFixtureServer(profileRoot) {
       OPENCODE_DB: upstream.database,
       CNRS_FIXTURE_PASSWORD: nativePassword,
       CNRS_FIXTURE_STDIN_STOP: '1',
+      CLI_LOG_DESTINATION: path.join(SHOTS_DIR, 'server.log'),
     }
     authorizeFixtureEndpoint(env, profileRoot)
     const args = [path.dirname(project), path.join(profileRoot, 'identity.json'), '0', 'synthetic-only', profileRoot]
