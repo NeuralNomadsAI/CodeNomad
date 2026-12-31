@@ -1,0 +1,131 @@
+/// Release sources that cost no API quota: the `releases/latest` redirect, asset probes and
+/// `releases.atom`. Any miss is silent and the caller falls back to the API.
+namespace cn.updater
+
+/// Connect and total budget of one probe.
+priv const CONNECT_SECS: u64 = 5
+priv const TOTAL_SECS: u64 = 10
+/// Once a feed walk has spent this much, no further entry is probed.
+pub const WALK_PROBE_SECS: u64 = 25
+priv const MAX_ATOM_BYTES: u64 = 1_048_576
+
+/// Status and headers of `url`: `.None` unless it answers 2xx.
+pub fn probe(url: str, loopback: bool, agent: str) -> Option<Response> needs { Http } {
+    let request = Request { url: url.clone(), agent: agent.clone(), limit: MAX_ATOM_BYTES, connect_secs: CONNECT_SECS, total_secs: TOTAL_SECS, probe: true }
+    let response = get(request, loopback) { _ => true } catch { _ => return .None }
+    if response.status >= 200 && response.status <= 299 { .Some(response) } else { .None }
+}
+
+/// The tag whose release page `url` ends up on, on the same origin and repository as `repo_url`
+/// (`<origin>/<owner>/<repo>`). Percent-escaped tags would not round-trip into asset URLs.
+pub fn redirect_tag(url: str, repo_url: str, loopback: bool, agent: str) -> Option<str> needs { Http } {
+    let .Some(response) = probe(url, loopback, agent) else { return .None }
+    let prefix = "$repo_url/releases/tag/"
+    if !response.url.starts_with(prefix) { return .None }
+    let rest = response.url[prefix.len()..response.url.len()].clone()
+    let end = rest.len()
+    for i in 0..rest.len() {
+        if rest.byte(i) == '?' || rest.byte(i) == '#' { end = i; break }
+    }
+    let tag = rest[0..end].clone()
+    if tag.is_empty() || tag.contains("/") || tag.contains("%") { return .None }
+    .Some(tag)
+}
+
+pub struct AtomEntry { pub tag: str, pub updated: str = "" }
+
+pub fn atom_feed(repo_url: str, loopback: bool, agent: str) -> Option<Vec<AtomEntry>> needs { Http } {
+    let request = Request { url: "$repo_url/releases.atom", agent: agent.clone(), limit: MAX_ATOM_BYTES, connect_secs: CONNECT_SECS, total_secs: TOTAL_SECS }
+    let response = get(request, loopback) { _ => true } catch { _ => return .None }
+    if response.status < 200 || response.status > 299 || response.body.len() > MAX_ATOM_BYTES { return .None }
+    let text = std.text.from_utf8_slice(response.body) catch { std.Malformed { .. } => return .None }
+    parse_atom(text)
+}
+
+/// Newest first by `<updated>`, which GitHub does not sort by; entries without a tag link are
+/// skipped, those without a timestamp come last in document order.
+pub fn parse_atom(text: str) -> Option<Vec<AtomEntry>> {
+    if !text.contains("<feed") { return .None }
+    let entries: Vec<AtomEntry> = []
+    let at = 0u64
+    loop {
+        let start = text.find_from("<entry", at) catch { NotFound => break }
+        at = start + 6
+        if at >= text.len() { break }
+        let next = text.byte(at)
+        // `<entryignored>` is another element.
+        if next != '>' && next != ' ' && next != '\t' && next != '\r' && next != '\n' { continue }
+        let open = text.find_from(">", start) catch { NotFound => return .None }
+        let end = text.find_from("</entry>", open + 1) catch { NotFound => return .None }
+        let block = text[open + 1..end].clone()
+        at = end + 8
+        let tag = link_tag(block)
+        if !tag.is_empty() { entries.push(AtomEntry { tag, updated: element_text(block, "updated") }) }
+    }
+    // Stable insertion by descending timestamp; a feed holds ten entries.
+    let sorted: Vec<AtomEntry> = []
+    for entry in move entries {
+        let i = 0u64
+        while i < sorted.len() && stamp(sorted[i]) >= stamp(entry) { i += 1 }
+        sorted.insert(i, move entry) catch { NotFound => {} }
+    }
+    .Some(sorted)
+}
+
+priv fn stamp(entry: AtomEntry) -> str {
+    let value = entry.updated.trim().clone()
+    if is_timestamp(value) { value } else { "" }
+}
+
+/// The path after the last `/releases/tag/` of the first such `<link href>`.
+priv fn link_tag(block: str) -> str {
+    let at = 0u64
+    loop {
+        let start = block.find_from("<link", at) catch { NotFound => break "" }
+        let close = block.find_from(">", start) catch { NotFound => break "" }
+        let element = block[start + 5..close].clone()
+        at = close + 1
+        let href = attribute(element, "href")
+        let pieces = href.split("/releases/tag/")
+        if pieces.len() < 2 { continue }
+        let tag = pieces[pieces.len() - 1].clone()
+        while tag.ends_with("/") { tag = tag[0..tag.len() - 1].clone() }
+        if !tag.is_empty() { break tag }
+    }
+}
+
+priv fn attribute(element: str, name: str) -> str {
+    for part in element.replace("\n", " ").replace("\t", " ").replace("\r", " ").split(" ") {
+        let prefix = "$name="
+        if !part.starts_with(prefix) || part.len() <= prefix.len() { continue }
+        let quote = part.byte(prefix.len())
+        if quote != '"' && quote != '\'' { continue }
+        for i in prefix.len() + 1..part.len() {
+            if part.byte(i) == quote { return part[prefix.len() + 1..i].clone() }
+        }
+        return ""
+    }
+    ""
+}
+
+priv fn element_text(block: str, name: str) -> str {
+    let start = block.find("<$name") catch { NotFound => return "" }
+    let open = block.find_from(">", start) catch { NotFound => return "" }
+    let end = block.find_from("</$name>", open + 1) catch { NotFound => return "" }
+    block[open + 1..end].clone()
+}
+
+/// `Sat, 26 Dec 2026 14:00:53 GMT` as `2026-12-26T14:00:53Z`; empty otherwise.
+pub fn http_date(raw: str) -> str {
+    let parts: Vec<str> = []
+    for part in raw.trim().split(" ") { if !part.is_empty() { parts.push(part.clone()) } }
+    if parts.len() != 6 || !parts[0].ends_with(",") || parts[5] != "GMT" || parts[1].len() != 2 { return "" }
+    let months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+    for i in 0..12u64 {
+        if parts[2] != months[i] { continue }
+        let month = if i < 9 { "0${i + 1}" } else { "${i + 1}" }
+        let value = "${parts[3]}-$month-${parts[1]}T${parts[4]}Z"
+        return if is_timestamp(value) { value } else { "" }
+    }
+    ""
+}

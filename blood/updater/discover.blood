@@ -1,0 +1,314 @@
+/// The release to fetch for a feed: free sources first, then the GitHub API. The signed manifest
+/// remains the authority; this only chooses which release the verified path reads.
+namespace cn.updater
+
+pub const API: str = "https://api.github.com"
+pub const REPOSITORY: str = "NeuralNomadsAI/CodeNomad"
+priv const RELEASES_ORIGIN: str = "https://github.com"
+/// Answers like `releases/latest` and counts the versions in use without identifying anyone.
+priv const COUNTED: str = "https://updates.neuralnomadsai.org/releases/latest"
+priv const MAX_LIST_BYTES: u64 = 8_388_608
+priv const MAX_RELEASE_BYTES: u64 = 1_048_576
+priv const MAX_PAGES: u64 = 20
+
+@derive(Copy, Eq)
+pub enum Assets { Any, AndroidApk, IosIpa }
+
+pub struct Source {
+    pub current_version: str,
+    pub feed: Feed,
+    pub assets: Assets = Assets.Any,
+    pub api: str = "https://api.github.com",
+    pub repository: str = "NeuralNomadsAI/CodeNomad",
+    /// Ask the counted check first; the application does at most once a day.
+    pub count: bool = false,
+    /// Tests only.
+    pub loopback: bool = false,
+}
+
+pub struct Found {
+    pub candidate: Candidate,
+    pub manifest_url: str,
+    pub release_url: str,
+}
+
+pub fn android_apk_names(version: str) -> Vec<str> {
+    ["CodeNomad-android-arm64-$version.apk", "CodeNomad-Blood-android-arm64-$version.apk"].to_vec()
+}
+
+pub fn ios_ipa_name(version: str) -> str { "CodeNomad-ios-$version-unsigned.ipa" }
+
+/// A request's shared parts, resolved once.
+priv struct Walk {
+    owner: str,
+    repo: str,
+    api: str,
+    origin: str,
+    agent: str,
+}
+
+priv fn Walk.page(w: Walk, rest: [str]) -> str {
+    let parts: Vec<str> = [w.owner.clone(), w.repo.clone()].to_vec()
+    for part in rest { parts.push(part.clone()) }
+    url_path(w.origin, parts)
+}
+
+priv fn Walk.asset(w: Walk, tag: str, file: str) -> str { w.page(["releases", "download", tag.clone(), file.clone()]) }
+
+priv fn Walk.endpoint(w: Walk, rest: [str]) -> str {
+    let parts: Vec<str> = ["repos".clone(), w.owner.clone(), w.repo.clone()].to_vec()
+    for part in rest { parts.push(part.clone()) }
+    url_path(w.api, parts)
+}
+
+/// `owner/name`, both non-empty and without spaces.
+pub fn parse_repository(repository: str) -> (str, str) fails { Error } {
+    let parts = repository.trim().split("/")
+    let bad = parts.len() != 2 || parts[0].is_empty() || parts[1].is_empty() ||
+        parts[0].contains(" ") || parts[1].contains(" ") || parts[0].contains("\t") || parts[1].contains("\t")
+    if bad { fail Error.InvalidUrl { url: repository.clone(), reason: "repository must have owner/name format" } }
+    (parts[0].clone(), parts[1].clone())
+}
+
+priv fn walk(s: Source) -> Walk fails { Error } {
+    let (owner, repo) = parse_repository(s.repository)?
+    let api = validate_url(s.api, s.loopback)?
+    let parsed = std.url.parse(api) catch { std.Malformed { .. } => fail Error.InvalidUrl { url: api.clone(), reason: "not a URL" } }
+    let base = parsed.origin()
+    // Loopback fixtures serve the free endpoints on the API's own origin.
+    let origin = if parsed.scheme == "http" { base.clone() } else { RELEASES_ORIGIN.clone() }
+    Walk { owner, repo, api: base, origin, agent: agent(s.current_version) }
+}
+
+/// The newest installable release on the feed, or `.None` when this build is current.
+pub fn discover(s: Source) -> Option<Found> needs { Http, std.sys.Clock } fails { Error, std.sys.IoError } {
+    let current = parse_version(s.current_version)?
+    let w = walk(s)?
+    match free(s, w) {
+        .Offer(found) => return .Some(found),
+        .Current => return .None,
+        .Miss => {},
+    }
+    let list: Vec<Release> = []
+    let listed: Option<Release> = .None
+    let page = 1u64
+    loop {
+        let releases = fetch_releases(s, w, page)?
+        let last = releases.len() < 100 || page >= MAX_PAGES
+        if s.feed != .Stable && listed.is_none() {
+            for release in releases {
+                if release.installed(s.current_version) && release.assets.contains(MANIFEST) {
+                    listed = Option.Some(copy_release(release))
+                    break
+                }
+            }
+        }
+        releases.retain(|release| has_assets(release, s.assets))
+        if latest_release(releases, s.feed) is .Some(at) { list.push(copy_release(releases[at])) }
+        if last || (s.feed != .Stable && s.assets == .Any && !list.is_empty()) { break }
+        page += 1
+    }
+    if s.feed != .Stable && listed.is_none() {
+        if select_candidate(list, "", s.current_version, s.feed).is_some() {
+            listed = installed_by_tag(s, w, current)?
+        }
+    }
+    finish(s, w, list, listed, current)?
+}
+
+priv fn copy_release(r: Release) -> Release {
+    Release { tag: r.tag.clone(), draft: r.draft, prerelease: r.prerelease, published_at: r.published_at.clone(), assets: r.assets.clone() }
+}
+
+priv fn has_assets(release: Release, assets: Assets) -> bool {
+    let version = release.version()
+    if version.is_empty() { return assets == .Any }
+    match assets {
+        .Any => true,
+        .IosIpa => release.assets.contains(ios_ipa_name(version)),
+        .AndroidApk => {
+            let names = android_apk_names(version)
+            (release.assets.contains(names[0]) || release.assets.contains(names[1])) && release.assets.contains("$MANIFEST.sig")
+        },
+    }
+}
+
+/// Selects against the installed baseline; without publication order only a strictly newer
+/// version is offered.
+priv fn finish(s: Source, w: Walk, releases: [Release], installed: Option<Release>, current: semver.Version) -> Option<Found> fails { Error } {
+    let since = if installed is .Some(release) { release.published() } else { "" }
+    let .Some(candidate) = select_candidate(releases, since, s.current_version, s.feed) else { return .None }
+    if candidate.dates.is_none() {
+        let next = parse_version(candidate.version)?
+        if semver.Version.cmp_precedence(next, current) != .Greater { return .None }
+    }
+    .Some(found(s, w, move candidate))
+}
+
+priv fn found(s: Source, w: Walk, move candidate: Candidate) -> Found {
+    let manifest_url = if s.loopback && w.api.starts_with("http://") {
+        w.endpoint(["releases", "download", candidate.tag.clone(), MANIFEST.clone()])
+    } else {
+        w.asset(candidate.tag, MANIFEST)
+    }
+    let release_url = url_path(RELEASES_ORIGIN, [w.owner.clone(), w.repo.clone(), "releases".clone(), "tag".clone(), candidate.tag.clone()])
+    Found { candidate, manifest_url, release_url }
+}
+
+priv enum Free {
+    Offer(Found),
+    /// Proved current: no API request.
+    Current,
+    Miss,
+}
+
+priv fn free(s: Source, w: Walk) -> Free needs { Http, std.sys.Clock } {
+    if s.feed == .Stable { free_stable(s, w) } else { free_atom(s, w) }
+}
+
+/// The counted check, for the official repository only, else GitHub.
+priv fn latest_tag(s: Source, w: Walk) -> Option<str> needs { Http } {
+    let repo_url = w.page([])
+    if s.count && s.api == API && s.repository == REPOSITORY {
+        let os = match std.os.target() { .Windows => "windows", .MacOs => "macos", _ => "linux" }
+        let url = "$COUNTED?client=blood-updater&v="
+        std.url.encode_component(mut url, s.current_version.trim())
+        url.push("&feed=stable&os=$os")
+        if redirect_tag(url, repo_url, s.loopback, w.agent) is .Some(tag) { return .Some(tag) }
+    }
+    redirect_tag(w.page(["releases", "latest"]), repo_url, s.loopback, w.agent)
+}
+
+priv fn free_stable(s: Source, w: Walk) -> Free needs { Http } {
+    let .Some(tag) = latest_tag(s, w) else { return .Miss }
+    let version = tag_version(tag)
+    let next = semver.Version.parse(version) catch { semver.Error { .. } => return .Miss }
+    if !next.pre.is_empty() { return .Miss }
+    let current = semver.Version.parse(s.current_version.trim()) catch { semver.Error { .. } => return .Miss }
+    if semver.Version.cmp_precedence(next, current) != .Greater { return .Current }
+    let .Some(manifest) = probe(w.asset(tag, MANIFEST), s.loopback, w.agent) else { return .Miss }
+    let built = preview_commit_time(s.current_version)
+    if !built.is_empty() {
+        let modified = http_date(manifest.last_modified)
+        if modified.is_empty() { return .Miss }
+        if modified < built { return .Current }
+    }
+    // An incomplete release leaves the API walk to find an older complete one.
+    if !probe_assets(s, w, tag, version) { return .Miss }
+    .Offer(found(s, w, Candidate { tag, version }))
+}
+
+priv fn probe_assets(s: Source, w: Walk, tag: str, version: str) -> bool needs { Http } {
+    match s.assets {
+        .Any => true,
+        .IosIpa => probe(w.asset(tag, ios_ipa_name(version)), s.loopback, w.agent).is_some(),
+        .AndroidApk => {
+            let names = android_apk_names(version)
+            let apk = probe(w.asset(tag, names[0]), s.loopback, w.agent).is_some() ||
+                probe(w.asset(tag, names[1]), s.loopback, w.agent).is_some()
+            let signed = probe(w.asset(tag, "$MANIFEST.sig"), s.loopback, w.agent).is_some()
+            apk && signed
+        },
+    }
+}
+
+priv fn atom_release(entry: AtomEntry) -> Option<Release> {
+    let version = tag_version(entry.tag)
+    if version.is_empty() { return .None }
+    let prerelease = stable_shape(version) == false
+    .Some(Release { tag: entry.tag.clone(), prerelease, published_at: entry.updated.clone(), assets: [MANIFEST.clone()].to_vec() })
+}
+
+priv fn spent(started: u64) -> bool needs { std.sys.Clock } { std.sys.Clock.now() - started >= WALK_PROBE_SECS * 1_000_000_000 }
+
+priv fn free_atom(s: Source, w: Walk) -> Free needs { Http, std.sys.Clock } {
+    let started = std.sys.Clock.now()
+    let .Some(entries) = atom_feed(w.page([]), s.loopback, w.agent) else { return .Miss }
+    let record: Option<Release> = .None
+    for entry in entries {
+        if spent(started) { break }
+        if s.feed == .Preview && is_alpha_label(entry.tag) { continue }
+        let .Some(release) = atom_release(entry) else { continue }
+        if !release.listed() || probe(w.asset(entry.tag, MANIFEST), s.loopback, w.agent).is_none() { continue }
+        if !probe_assets(s, w, entry.tag, release.version()) { continue }
+        record = Option.Some(move release)
+        break
+    }
+    let .Some(newest) = record else { return .Miss }
+    let installed: Option<Release> = .None
+    for entry in entries {
+        if spent(started) { break }
+        let .Some(release) = atom_release(entry) else { continue }
+        if !release.installed(s.current_version) || probe(w.asset(entry.tag, MANIFEST), s.loopback, w.agent).is_none() { continue }
+        installed = Option.Some(move release)
+        break
+    }
+    let current = semver.Version.parse(s.current_version.trim()) catch { semver.Error { .. } => return .Miss }
+    if installed.is_none() {
+        installed = installed_by_tag(s, w, current) catch { _ => return .Miss }
+    }
+    let list: Vec<Release> = [move newest].to_vec()
+    let chosen = finish(s, w, list, installed, current) catch { _ => return .Miss }
+    match move chosen {
+        .Some(found) => .Offer(found),
+        .None => .Current,
+    }
+}
+
+/// `.None` on 404.
+priv fn api_json(s: Source, w: Walk, move url: str, limit: u64) -> Option<std.json.Value> needs { Http } fails { Error, std.sys.IoError } {
+    let headers: Vec<str> = ["Accept: application/vnd.github+json".clone(), "X-GitHub-Api-Version: 2022-11-28".clone()].to_vec()
+    let response = get(Request { url, headers, agent: w.agent.clone(), limit }, s.loopback) { _ => true }?
+    if response.status == 404 { return .None }
+    if response.status < 200 || response.status > 299 { fail Error.Http { reason: "GitHub API request returned HTTP ${response.status}" } }
+    if response.body.len() > limit { fail Error.TooLarge { limit } }
+    let text = std.text.from_utf8_slice(response.body) catch { std.Malformed { .. } => fail invalid("GitHub API JSON parse error") }
+    .Some(std.json.decode<std.json.Value>(text) catch { std.json.Bad { .. } => fail invalid("GitHub API JSON parse error") })
+}
+
+priv fn fetch_releases(s: Source, w: Walk, page: u64) -> Vec<Release> needs { Http } fails { Error, std.sys.IoError } {
+    let url = "${w.endpoint(["releases"])}?per_page=100&page=$page"
+    let .Some(value) = api_json(s, w, url, MAX_LIST_BYTES)? else { fail Error.Http { reason: "GitHub releases list returned HTTP 404" } }
+    let .List { items } = value else { fail invalid("GitHub releases response must be a JSON array") }
+    let out: Vec<Release> = []
+    for i in 0..std.buf.len(items) { out.push(parse_release(std.buf.get(items, i))?) }
+    out
+}
+
+priv fn parse_release(value: std.json.Value) -> Release fails { Error } {
+    let bad = invalid("GitHub response contains an invalid release")
+    let tag = value.get("tag_name") catch { NotFound => fail bad }
+    let draft = value.get("draft") catch { NotFound => fail bad }
+    let prerelease = value.get("prerelease") catch { NotFound => fail bad }
+    let assets = value.get("assets") catch { NotFound => fail bad }
+    let .Str { value: tag_name } = tag else { fail bad }
+    let .Bool { value: is_draft } = draft else { fail bad }
+    let .Bool { value: is_pre } = prerelease else { fail bad }
+    let .List { items } = assets else { fail bad }
+    let names: Vec<str> = []
+    for i in 0..std.buf.len(items) {
+        let name = std.buf.get(items, i).get("name") catch { NotFound => fail bad }
+        let .Str { value: text } = name else { fail bad }
+        names.push(text.clone())
+    }
+    let release = Release { tag: tag_name.trim().clone(), draft: is_draft, prerelease: is_pre, assets: names }
+    let published = try value.get("published_at")
+    if published is .Ok(.Str { value: at }) { release.published_at = at.trim().clone() }
+    if release.tag.is_empty() || (!release.draft && release.published().is_empty()) { fail bad }
+    release
+}
+
+/// The installed release by its tag, for when no listing carries it.
+priv fn installed_by_tag(s: Source, w: Walk, current: semver.Version) -> Option<Release> needs { Http } fails { Error, std.sys.IoError } {
+    let prefixes: Vec<str> = if current.pre.is_empty() { [STABLE_TAG_PREFIX.clone(), "v".clone()].to_vec() } else { ["v".clone()].to_vec() }
+    for prefix in prefixes {
+        let tag = "$prefix${s.current_version.trim()}"
+        let .Some(value) = api_json(s, w, w.endpoint(["releases", "tags", tag.clone()]), MAX_RELEASE_BYTES)? else { continue }
+        let release = parse_release(value)?
+        if release.tag != tag || !release.installed(s.current_version) {
+            fail invalid("GitHub release does not match the installed tag")
+        }
+        return .Some(release)
+    }
+    .None
+}

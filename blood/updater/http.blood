@@ -16,6 +16,8 @@ pub struct Request {
     pub idle_secs: u64 = 60,
     /// Total budget; 0 for none.
     pub total_secs: u64 = 0,
+    /// Only the status and headers are wanted.
+    pub probe: bool = false,
 }
 
 pub struct Response {
@@ -45,6 +47,7 @@ pub fn get(move req: Request, loopback: bool, wrote: |u64| -> bool) -> Response 
             connect_secs: req.connect_secs,
             idle_secs: req.idle_secs,
             total_secs: req.total_secs,
+            probe: req.probe,
         }
         let response = Http.send(next, wrote)?
         let redirect = response.status >= 301 && response.status <= 308 && response.status != 304
@@ -150,6 +153,11 @@ priv fn curl_send(req: Request, wrote: |u64| -> bool) -> Response needs { std.sy
         std.sys.arg(mut cmd, "--max-time")
         std.sys.arg(mut cmd, "${req.total_secs}")
     }
+    if req.probe {
+        // One byte: asset probes must not download installers.
+        std.sys.arg(mut cmd, "-r")
+        std.sys.arg(mut cmd, "0-0")
+    }
     std.sys.arg(mut cmd, "--")
     std.sys.arg(mut cmd, req.url)
 
@@ -185,6 +193,7 @@ priv fn curl_send(req: Request, wrote: |u64| -> bool) -> Response needs { std.sy
         response.status = std.num.parse_u64(lines[n - 2]) ?? 0
         response.url = lines[n - 1].clone()
     }
+    if response.status == 206 && req.probe { response.status = 200 }
     for line in lines {
         if line.len() > 14 && std.text.eq_ignore_ascii_case(line[0..14], "last-modified:") {
             response.last_modified = line[14..line.len()].trim().clone()

@@ -1,0 +1,178 @@
+namespace cn.updater
+
+const HOST: str = "http://127.0.0.1:1"
+const PAGE: str = "http://127.0.0.1:1/NeuralNomadsAI/CodeNomad"
+const REPO_API: str = "http://127.0.0.1:1/repos/NeuralNomadsAI/CodeNomad"
+
+fn ok(url: str, body: str = "", last_modified: str = "") -> Route {
+    Route { url: url.clone(), body: body.clone(), last_modified: last_modified.clone() }
+}
+
+fn redirect(url: str, location: str) -> Route { Route { url: url.clone(), status: 302, location: location.clone() } }
+
+/// The redirect `releases/latest` makes, and its landing page.
+fn latest(tag: str) -> Vec<Route> {
+    [redirect("$PAGE/releases/latest", "$PAGE/releases/tag/$tag"), ok("$PAGE/releases/tag/$tag")].to_vec()
+}
+
+fn asset(tag: str, file: str) -> Route { ok("$PAGE/releases/download/$tag/$file") }
+
+fn release(tag: str, published: str, assets: [str], prerelease: bool = false) -> str {
+    let names: Vec<str> = []
+    for name in assets { names.push("{\"name\":\"$name\"}") }
+    "{\"tag_name\":\"$tag\",\"draft\":false,\"prerelease\":$prerelease,\"published_at\":\"$published\",\"assets\":[${std.text.join(names, ",")}]}"
+}
+
+fn list(page: u64, releases: [str]) -> Route {
+    let items: Vec<str> = []
+    for item in releases { items.push(item.clone()) }
+    ok("$REPO_API/releases?per_page=100&page=$page", "[${std.text.join(items, ",")}]")
+}
+
+fn atom(entries: [(str, str)]) -> Route {
+    let xml = "<?xml version=\"1.0\"?><feed xmlns=\"http://www.w3.org/2005/Atom\">"
+    for entry in entries {
+        xml.push("<entry><updated>${entry.1}</updated><link rel=\"alternate\" href=\"https://github.com/NeuralNomadsAI/CodeNomad/releases/tag/${entry.0}\"/></entry>")
+    }
+    xml.push("</feed>")
+    ok("$PAGE/releases.atom", xml)
+}
+
+/// The offered tag ("" when current) and how many API requests it cost.
+fn offered(current: str, feed: Feed, move routes: Vec<Route>, assets: Assets = Assets.Any) -> (str, u64) needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random } fails { std.sys.IoError } {
+    let temp = std.r#test.TempDir.new()?.keep()
+    let log = std.path.join(temp, "log")
+    let tag = provide { Http.Fake(move routes, log.clone()) } {
+        try {
+            let offer = discover(Source { current_version: current.clone(), feed, assets, api: HOST.clone(), loopback: true })?
+            match offer {
+                .Some(o) => o.candidate.tag.clone(),
+                .None => "",
+            }
+        } catch { _ => "failed" }
+    }
+    let asked = if std.sys.Fs.exists(log)? { (std.sys.Fs.read_text(log) ?? "").split("/repos/").len() - 1 } else { 0 }
+    std.sys.Fs.remove_tree(temp)?
+    (tag, asked)
+}
+
+test "stable follows releases/latest without spending API requests" {
+    provide { std.sys.Host } {
+        let routes = latest("v1.3.0")
+        routes.push(asset("v1.3.0", MANIFEST))
+        assert offered("1.2.1", .Stable, routes.clone())? == ("v1.3.0", 0)
+        assert offered("1.3.0", .Stable, routes.clone())? == ("", 0)
+        assert offered("1.4.0", .Stable, routes)? == ("", 0)
+
+        // A preview built after the manifest was last modified is already newer.
+        let older = latest("v1.3.0")
+        older.push(ok("$PAGE/releases/download/v1.3.0/$MANIFEST", "", "Mon, 01 Dec 2026 10:00:00 GMT"))
+        assert offered("1.2.1-dev-20261220-100000-aaaaaaaa", .Stable, older.clone())? == ("", 0)
+        assert offered("1.2.1-dev-20261120-100000-aaaaaaaa", .Stable, older)? == ("v1.3.0", 0)
+    }
+}
+
+test "a free-source miss falls back to the API list" {
+    provide { std.sys.Host } {
+        let listing = list(1, [release("v1.3.0", "2026-12-03T11:00:00Z", [MANIFEST])])
+        // No manifest behind the redirect; a redirect elsewhere; a landing page that errors.
+        let unprobed = latest("v1.3.0")
+        unprobed.push(listing.clone())
+        assert offered("1.2.1", .Stable, unprobed)? == ("v1.3.0", 1)
+        let elsewhere: Vec<Route> = [redirect("$PAGE/releases/latest", "$HOST/other/releases/tag/v9.9.9"), ok("$HOST/other/releases/tag/v9.9.9"), listing.clone()].to_vec()
+        assert offered("1.2.1", .Stable, elsewhere)? == ("v1.3.0", 1)
+        let broken: Vec<Route> = [redirect("$PAGE/releases/latest", "$PAGE/releases/tag/v9.9.9"), listing].to_vec()
+        assert offered("1.2.1", .Stable, broken)? == ("v1.3.0", 1)
+        let none: Vec<Route> = []
+        assert offered("1.2.1", .Stable, none)?.0 == "failed"
+    }
+}
+
+test "Android and iOS skip releases that lack their files" {
+    provide { std.sys.Host } {
+        let routes = latest("v1.4.0")
+        routes.push(asset("v1.4.0", MANIFEST))
+        routes.push(asset("v1.4.0", "CodeNomad-android-arm64-1.4.0.apk"))
+        routes.push(list(1, [
+            release("v1.4.0", "2026-12-04T11:00:00Z", [MANIFEST, "CodeNomad-android-arm64-1.4.0.apk"]),
+            release("v1.3.0", "2026-12-03T11:00:00Z", [MANIFEST, "$MANIFEST.sig", "CodeNomad-Blood-android-arm64-1.3.0.apk", "CodeNomad-ios-1.3.0-unsigned.ipa"]),
+        ]))
+        assert offered("1.2.1", .Stable, routes.clone(), .AndroidApk)? == ("v1.3.0", 1)
+        assert offered("1.2.1", .Stable, routes, .IosIpa)? == ("v1.3.0", 1)
+    }
+}
+
+test "preview and alpha walk the feed by publication time" {
+    provide { std.sys.Host } {
+        let entries = [
+            ("v0.22.0-alpha-20261129-000000-aaaaaaaa", "2026-11-29T00:00:00Z"),
+            ("v0.22.0-dev-20261128-000000-bbbbbbbb", "2026-11-28T00:00:00Z"),
+            ("v0.21.0", "2026-11-20T00:00:00Z"),
+        ]
+        let routes: Vec<Route> = [atom(entries)].to_vec()
+        for entry in entries { routes.push(asset(entry.0, MANIFEST)) }
+        assert offered("0.21.0", .Alpha, routes.clone())? == ("v0.22.0-alpha-20261129-000000-aaaaaaaa", 0)
+        assert offered("0.21.0", .Preview, routes.clone())? == ("v0.22.0-dev-20261128-000000-bbbbbbbb", 0)
+        assert offered("0.22.0-dev-20261128-000000-bbbbbbbb", .Preview, routes.clone())? == ("", 0)
+
+        // An installed build the feed no longer lists is looked up by both its possible tags.
+        let (tag, asked) = offered("0.20.0", .Preview, routes)?
+        assert tag == "v0.22.0-dev-20261128-000000-bbbbbbbb" && asked == 2
+    }
+}
+
+fn listed(tag: str, at: str, prerelease: bool) -> Release {
+    Release { tag: tag.clone(), prerelease, published_at: at.clone(), assets: [MANIFEST.clone()].to_vec() }
+}
+
+test "selection" {
+    let releases: Vec<Release> = []
+    releases.push(listed("v9.9.9", "2026-12-01T10:00:00Z", false))
+    releases[0].assets = ["latest.json".clone()].to_vec()
+    releases.push(listed("v1.3.0-dev.1", "2026-11-20T10:00:00Z", true))
+    releases.push(listed("v1.2.9-dev.2", "2026-11-28T10:00:00Z", true))
+    // Preview orders by publication; a release with only Tauri's manifest does not count.
+    let chosen = select_candidate(releases, "2026-11-20T10:00:00Z", "1.3.0-dev.1", .Preview)
+    let .Some(candidate) = chosen else { std.test.fail_msg("no candidate"); return }
+    assert candidate.version == "1.2.9-dev.2" && candidate.dates.is_some()
+    assert select_candidate(releases, "2026-11-28T10:00:00Z", "1.3.0-dev.1", .Preview).is_none()
+    assert select_candidate(releases, "", "1.0.0", .Stable).is_none()
+}
+
+test "feeds resolve from the saved choice, then the installed label" {
+    for row in [("1.2.0", Feed.Stable), ("1.2.0-dev.4", Feed.Preview), ("1.2.0-DEV-20261128", Feed.Preview), ("0.21.0-alpha-20261129-08f1a3ea", Feed.Alpha), ("v0.21.0-ALPHA.1", Feed.Alpha)] {
+        assert Feed.resolve(.None, row.0) == row.1
+    }
+    assert Feed.resolve(Option.Some(Feed.Stable), "1.2.0-dev.4") == .Stable
+    assert Feed.parse("PREVIEW") == Option.Some(Feed.Preview)
+    assert Feed.parse("nightly").is_none()
+    assert preview_commit_time("1.2.3-dev-20261128-235959-abcdef12") == "2026-11-28T23:59:59Z"
+    assert preview_commit_time("1.2.3-dev.1") == ""
+}
+
+test "update URLs require HTTPS and no credentials" {
+    for row in [
+        ("https://github.com/o/r/releases/download/v1/latest.json", false, true),
+        ("http://127.0.0.1:8080/a", false, false),
+        ("http://127.0.0.1:8080/a", true, true),
+        ("http://localhost:8080/a", true, true),
+        ("http://example.com/a", true, false),
+        ("http://127.example.com/a", true, false),
+        ("file:///C:/Windows/cmd.exe", true, false),
+        ("https://user:pass@github.com/a", false, false),
+    ] {
+        let accepted = try { let _ = validate_url(row.0, row.1)?; true } catch { _ => false }
+        assert accepted == row.2
+    }
+}
+
+test "the atom feed is read newest first" {
+    let feed = "<feed><entry xml:base=\"x\"><updated>not-a-time</updated><link href=\"https://g/releases/tag/v2.0.0\"/></entry><entry ><updated>2026-12-19T02:19:01Z</updated><link rel='alternate' href='https://g/releases/tag/v2.0.1'/></entry><entryignored/><entry><updated>2026-12-19T07:36:45Z</updated><link href=\"https://g/releases/tag/v2.0.2/\"/></entry></feed>"
+    let tags: Vec<str> = []
+    let .Some(entries) = parse_atom(feed) else { std.test.fail_msg("not a feed"); return }
+    for entry in entries { tags.push(entry.tag.clone()) }
+    assert std.text.join(tags, " ") == "v2.0.2 v2.0.1 v2.0.0"
+    assert parse_atom("<html>").is_none()
+    assert http_date("Sat, 26 Dec 2026 14:00:53 GMT") == "2026-12-26T14:00:53Z"
+    assert http_date("Sat, 26 Dec 2026 14:00:53 PST") == ""
+}

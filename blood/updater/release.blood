@@ -147,16 +147,16 @@ pub fn latest_release(releases: [Release], feed: Feed) -> Option<u64> {
     best
 }
 
-pub fn select_candidate(releases: [Release], installed: Option<view Release>, current: str, feed: Feed) -> Option<Candidate> {
+/// `since` is when the installed release was published, empty when unknown.
+pub fn select_candidate(releases: [Release], since: str, current: str, feed: Feed) -> Option<Candidate> {
     let .Some(at) = latest_release(releases, feed) else { return .None }
     let version = releases[at].version()
     if version == current { return .None }
     let published = releases[at].published()
-    let since = if installed is .Some(release) { release.published() } else { "" }
     let candidate = Candidate { tag: releases[at].tag.clone(), version }
     if feed != .Stable && !since.is_empty() {
         if published <= since { return .None }
-        candidate.dates = Option.Some(Dates { installed: since, candidate: published })
+        candidate.dates = Option.Some(Dates { installed: since.clone(), candidate: published })
         return .Some(candidate)
     }
     // Never a release that predates the installed preview's commit.
