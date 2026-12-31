@@ -1,0 +1,361 @@
+namespace cn.server.sessions.history
+
+/// A reply whose first `split` parts go to `session_part`, `step` apart, when `apart`.
+priv fn add_reply(db: cn.sqlite.Db, seq: i64, time: str, parts: Vec<str>, apart: bool, split: u64, step: i64)
+    needs { cn.sqlite.Sqlite } fails { cn.sqlite.Error, std.json.Bad } {
+    let from = if apart { split } else { 0 }
+    let tail = std.text.join(parts.slice(from, parts.len()), ",")
+    insert_message(db, "s1", "m$seq", "assistant", seq, 150 + seq, "{\"time\":{$time},\"content\":[$tail]}")?
+    for i in 0..from { insert_part(db, "s1", "m$seq", i.to_i64() * step, 150 + seq + i.to_i64(), parts[i])? }
+}
+
+priv fn tool(id: str, name: str) -> str { "{\"type\":\"tool\",\"id\":\"$id\",\"name\":\"$name\"}" }
+
+priv fn edge_store(split: bool) -> cn.sqlite.Db needs { cn.sqlite.Sqlite } fails { cn.sqlite.Error, std.json.Bad } {
+    let db = memory_store(split)?
+    errdefer db.close()
+    db.exec("BEGIN; INSERT INTO session_v2 VALUES('s1','p1',NULL,'/repo',NULL,100,200),('s_rev','p1',NULL,'/repo','{\"messageID\":\"r3\"}',100,200)")?
+    let space = "\\t\\n\\u000b\\f\\r \u{85}\u{a0}\u{1680}\u{2000}\u{200a}\u{2028}\u{2029}\u{202f}\u{205f}\u{3000}"
+    insert_message(db, "s1", "m1", "user", 1, 151, r#"{"text":"hi"}"#)?
+    add_reply(db, 2, r#""created":2,"completed":3"#, [
+        r#"{"type":"text","text":""}"#, "{\"type\":\"text\",\"text\":\"$space\"}"
+        "{\"type\":\"text\",\"text\":\"\u{feff}\"}", "{\"type\":\"reasoning\",\"text\":\"$space\"}"
+        "{\"type\":\"reasoning\",\"text\":\"\u{feff}\"}"
+        r#"{"type":"text","text":"hidden","synthetic":true}"#, r#"{"type":"text","text":"ignored","ignored":true}"#
+    ], split, 7, 1)?
+    add_reply(db, 3, r#""created":3"#, [
+        r#"{"type":"text","text":"active-synth","synthetic":true}"#
+        r#"{"type":"text","text":"active-ign","ignored":true}"#
+    ], split, 2, 1)?
+    add_reply(db, 4, r#""created":4,"completed":5"#, [
+        r#"{"type":"tool","id":"c1"}"#, "{\"type\":\"tool\",\"id\":\"c2\",\"name\":7,\"tool\":\"fb.\u{1f9ea}\"}"
+        tool("c3", "${"a".repeat(255)}\u{1f9ea}"), tool("c4", "\u{1f9ea}".repeat(129))
+    ], split, 2, 7)?
+    add_reply(db, 5, r#""created":5,"completed":6"#, [tool("e1", ""), tool("e2", "grep")], split, 2, 1)?
+    let long: Vec<str> = []
+    for _ in 0..1002 { long.push(r#"{"type":"text","text":"ok"}"#) }
+    long.push(tool("g1", "read"))
+    add_reply(db, 6, r#""created":6,"completed":7"#, long, split, 500, 1)?
+    let long: Vec<str> = [tool("t1", "read")]
+    for _ in 0..499 { long.push(r#"{"type":"text","text":""}"#) }
+    long.push(tool("t2", "edit"))
+    long.push(r#"{"type":"reasoning","text":"mid"}"#)
+    for _ in 0..499 { long.push(r#"{"type":"text","text":""}"#) }
+    long.push(tool("t3", "grep"))
+    add_reply(db, 7, r#""created":7,"completed":8"#, long, split, long.len(), 1)?
+    for i in 1i64..5 {
+        insert_message(db, "s_rev", "r$i", "assistant", i, 150 + i,
+            "{\"time\":{\"created\":$i,\"completed\":${i + 1}},\"content\":[{\"type\":\"text\",\"text\":\"v$i\"}]}")?
+    }
+    db.exec("COMMIT")?
+    db
+}
+
+/// The entries of `edge_store`, naming each tool or not.
+priv fn entries(names: bool) -> str {
+    let long = "${"a".repeat(255)}\",\"${"\u{1f9ea}".repeat(128)}"
+    let four = if names { ",\"toolNames\":[\"\",\"fb.\u{1f9ea}\",\"$long\"]" } else { "" }
+    let two = if names { r#","toolNames":["","grep"]"# } else { "" }
+    let three = if names { r#","toolNames":["read","grep"]"# } else { "" }
+    let head = r#"{"id":"m1","seq":1,"type":"user","tools":0,"reasoning":0,"text":0},{"id":"m2","seq":2,"type":"assistant","tools":0,"reasoning":2,"text":1,"layout":"TR"},{"id":"m3","seq":3,"type":"assistant","tools":0,"reasoning":0,"text":2,"layout":"T"},{"id":"m4","seq":4,"type":"assistant","tools":4,"reasoning":0,"text":0,"toolName":"fb."#
+    let m5 = r#"{"id":"m5","seq":5,"type":"assistant","tools":2,"reasoning":0,"text":0,"toolName":"","layout":"XX""#
+    let m6 = r#"{"id":"m6","seq":6,"type":"assistant","tools":1,"reasoning":0,"text":1002,"toolName":"read","layout":"T-TX","omitted":{"reasoning":0,"text":0,"continues":true}}"#
+    let m7 = r#"{"id":"m7","seq":7,"type":"assistant","tools":3,"reasoning":1,"text":0,"toolName":"read","layout":"X-X","omitted":{"reasoning":1,"text":0,"continues":false}"#
+    "$head\u{1f9ea}\",\"layout\":\"XXXX\"$four},$m5$two},$m6,$m7$three}"
+}
+
+test "outlines are those recorded from the plugin" {
+    provide { cn.sqlite.Sqlite, Cancel.Never } {
+        let reverted = r#"{"id":"r1","seq":1,"type":"assistant","tools":0,"reasoning":0,"text":1,"layout":"T"},{"id":"r2","seq":2,"type":"assistant","tools":0,"reasoning":0,"text":1,"layout":"T"}"#
+        let rev = "c0e7b3d1b3f81f374750b5fd143558353bc4bc0f1cb2ea0c6804bbfbdeab3561"
+        for split in [false, true] {
+            let db = edge_store(split)?
+            defer db.close()
+            verify_schema(db)?
+            assert detect_split(db)? == split
+            let (plain, tools) = if split {
+                ("da6e891f9bd74143b1133cf6be706e64f20246d282b3491a0681ba0d9c74763f",
+                    "cee87d3f4189b4f920410a8e98eb887da10fef2d13f7a15e731115effaa9694b")
+            } else {
+                ("931eba1325ab12a89fed60b9f26a08114d102cc19eb61f945a2e447df01d5cbf",
+                    "efe39afd21302b413d0a1d27d8c558f132a6643a4c4ac4dd8910c2581ac6159f")
+            }
+            let cases: Vec<(str, Option<str>, LayoutMode, str, u64, str)> = [
+                ("s1", .None, .Layout, entries(false), 7, plain)
+                ("s1", .None, .Tools, entries(true), 7, tools)
+                ("s_rev", .Some("r3"), .Tools, reverted.clone(), 2, rev.clone())
+            ]
+            for (session, boundary, mode, want, total, digest) in cases {
+                let held = Held.new()
+                let got = read_outline(db, OutlineRequest { session: session.clone(), mode }, boundary, split, mut held)?
+                std.test.assert_eq("split=$split $session", got.into_str_lossy(),
+                    "{\"status\":\"outline\",\"entries\":[$want],\"checkpoints\":[{\"after\":-1,\"through\":$total,\"digest\":\"$digest\",\"changed\":true}],\"total\":$total,\"cursor\":null}")
+            }
+        }
+    }
+}
+
+priv fn outcome(db: cn.sqlite.Db, split: bool) -> str needs { cn.sqlite.Sqlite, Cancel } {
+    let held = Held.new()
+    match (try read_outline(db, OutlineRequest { session: "s1", mode: .Tools }, .None, split, mut held)) {
+        .Ok(reply) => std.text.from_utf8_lossy(reply)
+        .Err(.Fallback(_)) => "fallback"
+        .Err(.Cancelled) => "cancelled"
+        .Err(.Blocked(_)) => "never"
+    }
+}
+
+test "storage the reader does not know gives no answer, or a refusal" {
+    provide { cn.sqlite.Sqlite, Cancel.Never } {
+        let blocked = r#"{"status":"blocked","reason":"unsupported_storage"}"#
+        let mismatched = r#"INSERT INTO session_message VALUES('m1','s1','assistant',1,100,200,'{"content":[]}'); INSERT INTO session_part VALUES('m1','s1',0,'tool','wrong_id',100,200,'{"type":"tool","id":"real_id","name":"read"}')"#
+        let strayed = "INSERT INTO session_message VALUES('m1','s1','user',1,100,200,'{}'); INSERT INTO session_part VALUES('m1','s1',0,'text',NULL,1,1,'{}')"
+        let cases: Vec<(str, bool, str)> = [
+            (mismatched, true, blocked.clone())
+            (strayed, true, blocked.clone())
+            ("INSERT INTO session_message VALUES('m1','s1','assistant',1,100,200,'{bad')", true, blocked.clone())
+            ("INSERT INTO session_message VALUES('m1','s1','assistant',1,100,200,'{bad')", false, "fallback")
+            (r#"INSERT INTO session_message VALUES('m1','s1','assistant',1,100,200,'{"content":{"b":{"type":"text"}}}')"#, false, "fallback")
+            ("INSERT INTO session_message VALUES('m1','s1','user',1,100,1.5,'{}')", false, "fallback")
+            ("INSERT INTO session_message VALUES('','s1','user',1,100,200,'{}')", false, "fallback")
+            ("INSERT INTO session_message VALUES('m1','s1','other',1,100,200,'{}')", false, "fallback")
+            ("INSERT INTO session_message VALUES('m1','s1','user',9007199254740992,100,200,'{}')", false, "fallback")
+        ]
+        for (sql, split, want) in cases {
+            let db = memory_store(split)?
+            defer db.close()
+            db.exec(sql)?
+            std.test.assert_eq(sql, outcome(db, split), want)
+        }
+        let db = memory_store(true)?
+        defer db.close()
+        insert_message(db, "s1", "m1", "assistant", 1, 200, r#"{"content":[{"type":"text","text":"\uD800"}]}"#)?
+        assert outcome(db, true).contains(r#""layout":"T""#)
+        let bare = cn.sqlite.Db.open(":memory:", .Create)?
+        defer bare.close()
+        bare.exec("CREATE TABLE session_v2(id TEXT PRIMARY KEY)")?
+        let refused = try { verify_schema(bare)?; "" } catch { Stop.Fallback { cause } => cause, _ => "" }
+        assert refused == "unknown_session_schema"
+    }
+}
+
+test "the size and time of a split row are read as JavaScript writes them" {
+    let cases: Vec<(str, Option<(i64, cn.sqlite.Value)>)> = [
+        ("[1,null]", .Some((1, .Null))), ("[2,-5]", .Some((2, .Int(-5))))
+        ("[4,9223372036854775807]", .Some((4, .Int(std.i64.MAX)))), (r#"[8,"str"]"#, .Some((8, .Text("str"))))
+        ("[5,9223372036854775808]", .None), ("[6,1.0]", .None), ("[7,1.5]", .None), ("[7,1e3]", .None)
+        ("[9,true]", .None), ("[10,[1]]", .None), (r#"[11,{"a":1}]"#, .None), ("[12", .None), ("[12]", .None)
+    ]
+    for (raw, want) in cases {
+        let got: Option<(i64, cn.sqlite.Value)> = if (try split_sum(raw)) is .Ok(v) { .Some(v) } else { .None }
+        assert got == want
+    }
+}
+
+test "a cancelled outline stops in the middle of its rows" {
+    provide { cn.sqlite.Sqlite, Cancel.Soon } {
+        let db = memory_store(false)?
+        defer db.close()
+        db.exec("WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<1500) INSERT INTO session_message SELECT 'm'||i,'s1','user',i,i,i,'{}' FROM n")?
+        assert outcome(db, false) == "cancelled"
+    }
+}
+
+/// A conversation of `turns` prompts and replies with one tool call, at sequences 2k+1 and 2k+2, in a
+/// database that proves what is held.
+priv fn live_store(turns: i64) -> cn.sqlite.Db needs { cn.sqlite.Sqlite } fails { cn.sqlite.Error } {
+    let db = memory_store(true)?
+    errdefer db.close()
+    db.exec("CREATE TABLE event_sequence(aggregate_id TEXT PRIMARY KEY, seq INTEGER NOT NULL, owner_id TEXT); CREATE TABLE kv(key TEXT PRIMARY KEY, value TEXT); INSERT INTO event_sequence VALUES('s1',${turns * 2},NULL)")?
+    if turns > 0 {
+        db.exec("WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<${turns * 2}) INSERT INTO session_message SELECT 'm'||i,'s1',iif(i%2,'user','assistant'),i,i,i,iif(i%2,'{\"text\":\"go\"}','{\"time\":{\"created\":1,\"completed\":2},\"content\":[]}') FROM n; INSERT INTO session_part SELECT id,'s1',0,'tool','c',1,1,'{\"type\":\"tool\",\"id\":\"c\",\"name\":\"read\"}' FROM session_message WHERE type='assistant'")?
+    }
+    db
+}
+
+/// OpenCode advances the sequence with every row it writes.
+priv fn event(db: cn.sqlite.Db) -> i64 needs { cn.sqlite.Sqlite } fails { cn.sqlite.Error } {
+    db.one("UPDATE event_sequence SET seq=seq+1 RETURNING seq", []) { r => r.int(0)? }?
+}
+
+priv fn add(db: cn.sqlite.Db, kind: str, data: str) -> i64 needs { cn.sqlite.Sqlite } fails { cn.sqlite.Error } {
+    let seq = event(db)?
+    insert_message(db, "s1", "m$seq", kind, seq, seq, data)?
+    seq
+}
+
+priv fn page(db: cn.sqlite.Db, mut held: Held, boundary: Option<str>, cursor: Option<Cursor>) -> str
+    needs { cn.sqlite.Sqlite, Cancel } fails { Stop } {
+    read_outline(db, OutlineRequest { session: "s1", cursor, mode: .Tools }, boundary, true, mut held)?.into_str_lossy()
+}
+
+priv fn next_cursor(reply: str) -> Option<Cursor> fails { std.json.Bad } {
+    let doc = parse_doc(reply)?
+    if doc.root().get("cursor") is .Some(c) && c.get("after") is .Some(a) && c.get("through") is .Some(t) {
+        return .Some(Cursor { after: a.as_i64() ?? 0, through: t.as_i64() ?? 0 })
+    }
+    .None
+}
+
+/// Every page of a walk, joined, and how many entries they hold.
+priv fn walked(db: cn.sqlite.Db, mut held: Held, boundary: Option<str>) -> (str, u64)
+    needs { cn.sqlite.Sqlite, Cancel } fails { Stop, std.json.Bad } {
+    let out = ""
+    let cursor: Option<Cursor> = .None
+    loop {
+        let reply = page(db, mut held, boundary, cursor)?
+        cursor = next_cursor(reply)?
+        out.push(reply)
+        if cursor is .None { break }
+    }
+    let count = std.text.count(out, r#"{"id":""#)
+    (out, count)
+}
+
+/// What is held answers as the database read from nothing does.
+priv fn same(db: cn.sqlite.Db, mut held: Held, boundary: Option<str>) -> u64
+    needs { cn.sqlite.Sqlite, Cancel } fails { Stop, std.json.Bad } {
+    let kept = walked(db, mut held, boundary)?
+    let fresh = Held.new()
+    assert kept == walked(db, mut fresh, boundary)?
+    kept.1
+}
+
+test "a conversation opened again reads only what is new" {
+    provide { cn.sqlite.Sqlite, Cancel.Never } {
+        let db = live_store(200)?
+        defer db.close()
+        let held = Held.new()
+        assert walked(db, mut held, .None)?.1 == 400
+        // Unreadable now: reading this old reply again would fail.
+        db.exec("UPDATE session_message SET data='{' WHERE id='m2'")?
+        assert walked(db, mut held, .None)?.1 == 400
+        let _ = add(db, "user", r#"{"text":"more"}"#)?
+        let (text, count) = walked(db, mut held, .None)?
+        assert count == 401 && text.contains(r#""total":401"#)
+    }
+}
+
+test "new, streaming and compacted messages are read" {
+    provide { cn.sqlite.Sqlite, Cancel.Never } {
+        let db = live_store(200)?
+        defer db.close()
+        let held = Held.new()
+        let _ = same(db, mut held, .None)?
+        let step = "m${add(db, "assistant", r#"{"time":{"created":1},"content":[]}"#)?}"
+        let _ = same(db, mut held, .None)?
+        let parts: Vec<(i64, str)> = [(0, r#"{"type":"text","text":""}"#), (0, r#"{"type":"text","text":"written"}"#)
+            (1, r#"{"type":"tool","id":"a","name":"bash"}"#)]
+        for (at, data) in parts {
+            insert_part(db, "s1", step, at, event(db)?, data)?
+            let _ = same(db, mut held, .None)?
+        }
+        // Queued rows after the live reply do not settle it.
+        for _ in 0..100 { let _ = add(db, "synthetic", r#"{"text":"queued"}"#)? }
+        let _ = same(db, mut held, .None)?
+        insert_part(db, "s1", step, 2, event(db)?, r#"{"type":"tool","id":"b","name":"grep"}"#)?
+        let _ = same(db, mut held, .None)?
+        let _ = add(db, "compaction", r#"{"status":"running"}"#)?
+        let _ = add(db, "location-switched", "{}")?
+        assert same(db, mut held, .None)? == 503
+    }
+}
+
+test "reverts, deletions, prunes and trims are seen" {
+    provide { cn.sqlite.Sqlite, Cancel.Never } {
+        let db = live_store(200)?
+        defer db.close()
+        let held = Held.new()
+        let _ = same(db, mut held, .None)?
+        // A staged revert hides its boundary and what follows.
+        let _ = event(db)?
+        assert same(db, mut held, .Some("m301"))? == 300
+        let _ = event(db)?
+        assert same(db, mut held, .None)? == 400
+        for boundary in [390u64, 40] {
+            db.exec("DELETE FROM session_message WHERE seq >= $boundary")?
+            let _ = event(db)?
+            let _ = same(db, mut held, .None)?
+            let _ = add(db, "user", r#"{"text":"again"}"#)?
+            let _ = same(db, mut held, .None)?
+        }
+        db.exec("DELETE FROM session_message WHERE seq = 7")?
+        let _ = event(db)?
+        let _ = same(db, mut held, .None)?
+        // CodeNomad's own writes leave a receipt, not an event.
+        db.exec("DELETE FROM session_part WHERE message_id='m2'; INSERT INTO kv VALUES('${PRUNING_RECEIPT_START}prune','{}')")?
+        let _ = same(db, mut held, .None)?
+        db.exec("DELETE FROM session_message WHERE seq < 20; INSERT INTO kv VALUES('${PRUNING_RECEIPT_START}trim','{}')")?
+        let _ = same(db, mut held, .None)?
+    }
+}
+
+test "a page reads nothing past its end, and the next one follows writes" {
+    provide { cn.sqlite.Sqlite, Cancel.Never } {
+        let db = live_store(0)?
+        defer db.close()
+        for _ in 0..10 { let _ = add(db, "user", r#"{"text":"go"}"#)? }
+        // Parts on a user message are storage the reader refuses.
+        let refused = add(db, "user", "{}")?
+        insert_part(db, "s1", "m$refused", 0, 1, r#"{"type":"text","text":"x"}"#)?
+        let held = Held.new()
+        for _ in 0..2 {
+            assert page(db, mut held, .None, .Some(Cursor { after: -1, through: 10 }))?.starts_with(r#"{"status":"outline""#)
+        }
+
+        let db = live_store(10000)?
+        defer db.close()
+        let held = Held.new()
+        // A horizon past the newest row claims nothing that arrives later.
+        let _ = page(db, mut held, .None, .Some(Cursor { after: -1, through: 100000 }))?
+        let _ = add(db, "user", "{}")?
+        let _ = same(db, mut held, .None)?
+        let held = Held.new()
+        let cursor = next_cursor(page(db, mut held, .None, .None)?)?
+        assert cursor.is_some()
+        let _ = add(db, "user", "{}")?
+        let fresh = Held.new()
+        assert page(db, mut held, .None, cursor)? == page(db, mut fresh, .None, cursor)?
+        // The later page was kept too: its old reply is not read again.
+        db.exec("UPDATE session_message SET data='{' WHERE id='m19000'")?
+        assert page(db, mut held, .None, cursor)?.starts_with(r#"{"status":"outline""#)
+    }
+}
+
+priv fn rows(mut c: HeldRows, s: Source) -> u64 {
+    let held = c.take(s, "s1", .Tools)
+    let n = held.rows.len()
+    c.put(s, "s1", .Tools, move held)
+    n
+}
+
+priv fn read_into(mut c: HeldRows, s: Source, db: cn.sqlite.Db)
+    needs { cn.sqlite.Sqlite, Cancel } fails { Stop, std.json.Bad } {
+    let held = c.take(s, "s1", .Tools)
+    let _ = walked(db, mut held, .None)?
+    c.put(s, "s1", .Tools, move held)
+}
+
+test "rows are held per database, and only where it can prove them" {
+    provide { cn.sqlite.Sqlite, Cancel.Never } {
+        let db = live_store(3)?
+        defer db.close()
+        let cache = HeldRows.new(1 << 20)
+        let first = Source { endpoint: "e", path: "a.db", file: "1" }
+        read_into(mut cache, first, db)?
+        assert rows(mut cache, first) == 6
+        assert rows(mut cache, Source { endpoint: "e", path: "b.db", file: "2" }) == 0
+        cache.forget("e", "a.db")
+        assert rows(mut cache, first) == 0
+        // Another file under the same path: the rows of the previous one are let go.
+        read_into(mut cache, first, db)?
+        assert rows(mut cache, Source { endpoint: "e", path: "a.db", file: "3" }) == 0 && rows(mut cache, first) == 0
+        let small = HeldRows.new(100)
+        read_into(mut small, first, db)?
+        assert rows(mut small, first) == 0
+        // A database without an event sequence proves nothing.
+        db.exec("DROP TABLE event_sequence")?
+        read_into(mut cache, first, db)?
+        assert rows(mut cache, first) == 0
+    }
+}

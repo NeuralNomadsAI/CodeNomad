@@ -1,0 +1,418 @@
+/// The timeline outline: pages of entries in checkpoints of 512 rows, each with the digest a client
+/// holds to skip it when nothing changed. Mirrors `outline-index.ts`.
+namespace cn.server.sessions.history
+
+/// Rows one page examines at most.
+const PAGE_ROWS: u64 = 16384
+const PAGE_CHECKPOINTS: u64 = 512
+const PAGE_LAYOUT: u64 = 16384 * 64
+const PAGE_BYTES: u64 = 24 * 1024 * 1024 - 128 * 1024
+const PAGE_NODES: u64 = 400000 - 4096
+/// Rows at the end that are read again after any write, on top of the newest reply.
+const TAIL: u64 = 64
+
+@derive(Copy, Eq)
+pub struct Cursor { pub after: i64, pub through: i64 }
+
+/// A checkpoint the client holds.
+pub struct Known { pub after: i64, pub through: i64, pub digest: str }
+
+pub struct OutlineRequest {
+    pub session: str
+    pub cursor: Option<Cursor> = .None
+    pub start_after: i64 = -1
+    pub known: Vec<Known> = []
+    pub mode: LayoutMode
+}
+
+/// An entry as its JSON, with the length of its layout and how many tools it names.
+struct Body { json: str, layout: u64, names: u64 }
+
+/// One row of a conversation; `body` once its content was read.
+pub struct Row { pub header: Header, pub body: Option<Body> = .None }
+
+/// Changes with every write that can touch a conversation: OpenCode advances the session's event
+/// sequence in the transaction that writes its rows, and CodeNomad's prune and trim commit a receipt
+/// with theirs.
+@derive(Copy, Eq)
+struct Stamp { events: i64, newest: i64, receipts: i64 }
+
+/// `storageKey("pruning/receipt/")` of the `codenomad` plugin. The rest of a key is a hash, so a
+/// prune of any conversation counts.
+pub const PRUNING_RECEIPT_START: str = "plugin:0063006f00640065006e006f006d00610064:pruning/receipt/"
+pub const PRUNING_RECEIPT_END: str = "plugin:0063006f00640065006e006f006d00610064:pruning/receipt0"
+
+/// The rows of a conversation kept from earlier reads, complete and ordered up to `covered`. They
+/// are served only once `verify` proves them against the database, in the read's transaction.
+pub struct Held {
+    stamp: Option<Stamp> = .None
+    split: bool = false
+    rows: Vec<Row> = []
+    covered: i64 = -1
+    /// `(limit, rows up to it)` counted under `stamp`, for the pages of one walk.
+    counted: Option<(i64, i64)> = .None
+}
+
+pub fn Held.new() -> Held { Held {} }
+
+/// False when the database could prove nothing, so nothing may be kept.
+pub fn Held.is_kept(h: Held) -> bool { h.stamp.is_some() }
+
+/// About how many bytes this conversation keeps.
+pub fn Held.weight(h: Held) -> u64 {
+    let sum = h.rows.cap() * std.mem.size_of<Row>()
+    for r in h.rows {
+        sum += r.header.id.len()
+        if r.header.updated is .Text(t) { sum += t.len() }
+        if r.body is .Some(b) { sum += b.json.len() }
+    }
+    sum
+}
+
+priv fn count(db: cn.sqlite.Db, sql: str, args: [cn.sqlite.Value]) -> i64
+    needs { cn.sqlite.Sqlite } fails { cn.sqlite.Error } {
+    db.one(sql, args) { r => r.int(0)? }?
+}
+
+/// `.None` when this database cannot prove anything.
+priv fn read_stamp(db: cn.sqlite.Db, session: str) -> Option<Stamp> needs { cn.sqlite.Sqlite } {
+    let id: cn.sqlite.Value = .Text(session.clone())
+    let stamp = try {
+        Stamp {
+            events: count(db, "SELECT seq FROM event_sequence WHERE aggregate_id=?", [id.clone()])?,
+            newest: count(db, "SELECT coalesce(max(seq),-1) FROM session_message WHERE session_id=?", [id.clone()])?,
+            receipts: count(db, "SELECT count(*) FROM kv WHERE key>=? AND key<?",
+                [.Text(PRUNING_RECEIPT_START), .Text(PRUNING_RECEIPT_END)])?,
+        }
+    }
+    if stamp is .Ok(s) { .Some(s) } else { .None }
+}
+
+/// How many rows have `seq <= limit`.
+priv fn up_to(rows: Vec<Row>, limit: i64) -> u64 { std.slice.partition_point(rows, { r => r.header.seq <= limit }) }
+
+priv fn last_reply(rows: Vec<Row>, end: u64) -> Option<u64> {
+    let i = end
+    while i > 0 {
+        i -= 1
+        if rows[i].header.kind == ASSISTANT { return .Some(i) }
+    }
+    .None
+}
+
+/// Drops whatever the database no longer proves. Every read starts here.
+priv fn verify(mut h: Held, db: cn.sqlite.Db, session: str, split: bool)
+    needs { cn.sqlite.Sqlite, Cancel } fails { cn.sqlite.Error, Stop } {
+    let now = read_stamp(db, session)
+    stop_if_cancelled()?
+    if now.is_some() && now == h.stamp && split == h.split { return }
+    let proven = false
+    if split == h.split && now is .Some(a) && h.stamp is .Some(b) && a.receipts == b.receipts {
+        proven = keep_settled(mut h, db, session)?
+    }
+    if !proven { h = Held.new() }
+    h.stamp = now
+    h.split = split
+    h.counted = .None
+}
+
+/// Keeps the rows OpenCode can no longer rewrite: those before the newest reply. Their count proves
+/// none was deleted or added; a committed revert, which deletes a suffix, keeps those before it.
+priv fn keep_settled(mut h: Held, db: cn.sqlite.Db, session: str) -> bool
+    needs { cn.sqlite.Sqlite } fails { cn.sqlite.Error } {
+    let len = h.rows.len()
+    if len == 0 { return false }
+    let tail = len.saturating_sub(TAIL)
+    let cut = std.num.min(last_reply(h.rows, len) ?? tail, tail)
+    let id: cn.sqlite.Value = .Text(session.clone())
+    let below = count(db, "SELECT count(*) FROM session_message WHERE session_id=? AND seq<?",
+        [id.clone(), .Int(h.rows[cut].header.seq)])?
+    if below <= 0 || below > cut.to_i64() { return false }
+    let keep = below.to_u64()
+    let seq = h.rows[keep - 1].header.seq
+    let same = count(db, "SELECT count(*) FROM session_message WHERE id=? AND session_id=? AND seq=?",
+        [.Text(h.rows[keep - 1].header.id.clone()), id.clone(), .Int(seq)])? == 1
+    if !same { return false }
+    if keep < cut {
+        if count(db, "SELECT count(*) FROM session_message WHERE session_id=? AND seq<=?", [id, .Int(seq)])? != below {
+            return false
+        }
+        // The newest reply left after a deletion can be rewritten again.
+        keep = last_reply(h.rows, keep) ?? keep
+        if keep == 0 { return false }
+    }
+    h.covered = h.rows[keep - 1].header.seq
+    h.rows.truncate(keep)
+    true
+}
+
+/// Rows with `seq <= limit`, reading only the index past what is held.
+priv fn total(mut h: Held, db: cn.sqlite.Db, session: str, limit: i64) -> i64
+    needs { cn.sqlite.Sqlite } fails { cn.sqlite.Error } {
+    let held = up_to(h.rows, limit).to_i64()
+    if limit <= h.covered { return held }
+    if h.counted is .Some(c) && c.0 == limit { return c.1 }
+    let all = held + count(db, "SELECT count(*) FROM session_message WHERE session_id=? AND seq>? AND seq<=?",
+        [.Text(session.clone()), .Int(h.covered), .Int(limit)])?
+    h.counted = .Some((limit, all))
+    all
+}
+
+/// The held rows of `(after, end]`, at most `CHUNK_ROWS`. Reads the missing headers and none past
+/// `end`: a row beyond it must not stop this read.
+priv fn held_range(mut h: Held, headers: cn.sqlite.Stmt, session: str, after: i64, end: i64) -> (u64, u64)
+    needs { cn.sqlite.Sqlite, Cancel } fails { cn.sqlite.Error, Stop } {
+    while h.covered < end && h.rows.len() - up_to(h.rows, after) < CHUNK_ROWS {
+        let start = h.rows.len()
+        let got = read_headers(headers, session, h.covered, end, mut h.rows) catch {
+            e => {
+                h.rows.truncate(start)
+                fail e
+            }
+        }
+        h.covered = if got == CHUNK_ROWS { h.rows[h.rows.len() - 1].header.seq } else { end }
+    }
+    let from = up_to(h.rows, after)
+    (from, std.num.max(from, std.num.min(up_to(h.rows, end), from + CHUNK_ROWS)))
+}
+
+/// Answers a request inside a read transaction whose `session_v2` row and revert `boundary` are
+/// verified. The reply is its JSON.
+pub fn read_outline(db: cn.sqlite.Db, req: OutlineRequest, boundary: Option<str>, split: bool, mut held: Held)
+    -> std.bytes.Bytes needs { cn.sqlite.Sqlite, Cancel } fails { Stop } {
+    outline_page(db, req, boundary, split, mut held) catch {
+        Stop.Blocked { reason } => blocked_reply(reason)
+        Stop.Cancelled => fail Stop.Cancelled
+        Stop.Fallback { cause } => fail Stop.Fallback(cause)
+        e => fail sql_stop(e)
+    }
+}
+
+pub fn blocked_reply(reason: str) -> std.bytes.Bytes {
+    std.bytes.Bytes.from_vec(std.bytes.of_str("{\"status\":\"blocked\",\"reason\":\"$reason\"}"))
+}
+
+priv fn outline_page(db: cn.sqlite.Db, req: OutlineRequest, boundary: Option<str>, split: bool, mut held: Held)
+    -> std.bytes.Bytes needs { cn.sqlite.Sqlite, Cancel } fails { cn.sqlite.Error, Stop } {
+    stop_if_cancelled()?
+    for i in 0..req.known.len() {
+        let k = req.known[i]
+        if k.through <= k.after || (i > 0 && k.after != req.known[i - 1].through) { fail Stop.Blocked("conflict") }
+    }
+    let visible = std.i64.MAX
+    if boundary is .Some(id) {
+        visible = count(db, "SELECT coalesce((SELECT seq - 1 FROM session_message WHERE id=?), 9223372036854775807)",
+            [.Text(id.clone())])?
+    }
+    let maximum = count(db, "SELECT coalesce(max(seq),0) FROM session_message WHERE session_id=? AND seq<=?",
+        [.Text(req.session.clone()), .Int(visible)])?
+    let through = maximum
+    if req.known.len() > 0 { through = std.num.max(maximum, req.known[req.known.len() - 1].through) }
+    let after = req.start_after
+    if req.cursor is .Some(c) {
+        through = c.through
+        after = c.after
+    }
+    if maximum < 0 || maximum > MAX_SAFE_INTEGER || through < 0 || through > MAX_SAFE_INTEGER {
+        fail Stop.Fallback("seq_bounds")
+    }
+    verify(mut held, db, req.session, split)?
+    let page = Page {
+        maximum, through, visible, after, split,
+        total: total(mut held, db, req.session, std.num.min(through, visible))?,
+    }
+    if after < through {
+        // A walk's next page reads forward from what is held, across at most one page of `seq`. With
+        // nothing held or further ahead, a request reads only what it asks for.
+        let near = req.cursor.is_some() && held.covered >= 0 && after - held.covered <= PAGE_ROWS.to_i64()
+        if after <= held.covered || near {
+            walk(db, req, mut page, mut held)?
+        } else {
+            let apart = Held { covered: after }
+            walk(db, req, mut page, mut apart)?
+        }
+    }
+    page.reply()
+}
+
+/// The page being written: `after` moves forward as checkpoints are added.
+struct Page {
+    maximum: i64
+    through: i64
+    /// The last `seq` a staged revert leaves visible.
+    visible: i64
+    after: i64
+    split: bool
+    total: i64
+    entries: std.bytes.Bytes = std.bytes.Bytes.new()
+    checkpoints: std.bytes.Bytes = std.bytes.Bytes.new()
+    count: u64 = 0
+}
+
+priv fn checkpoint(mut p: Page, through: i64, digest: str, changed: bool) {
+    if p.count > 0 { p.checkpoints.push_byte(',') }
+    p.checkpoints.push_str("{\"after\":${p.after},\"through\":$through,\"digest\":\"$digest\",\"changed\":$changed}")
+    p.count += 1
+    p.after = through
+}
+
+priv fn Page.reply(p: Page) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.with_capacity(p.entries.len() + p.checkpoints.len() + 128)
+    out.push_str("{\"status\":\"outline\",\"entries\":[")
+    out.push_bytes(p.entries)
+    out.push_str("],\"checkpoints\":[")
+    out.push_bytes(p.checkpoints)
+    out.push_str("],\"total\":${p.total},\"cursor\":")
+    out.push_str(if p.after < p.through { "{\"after\":${p.after},\"through\":${p.through}}}" } else { "null}" })
+    out
+}
+
+priv fn walk(db: cn.sqlite.Db, req: OutlineRequest, mut p: Page, mut held: Held)
+    needs { cn.sqlite.Sqlite, Cancel } fails { cn.sqlite.Error, Stop } {
+    let headers = db.prepare(headers_sql(p.split))?
+    defer headers.finalize()
+    let messages = db.prepare(messages_sql(p.split))?
+    defer messages.finalize()
+    let parts = db.prepare(if p.split { PARTS_SQL } else { "SELECT ?" })?
+    defer parts.finalize()
+    let (examined, layout, bytes, nodes): (u64, u64, u64, u64) = (0, 0, 0, 0)
+    loop {
+        stop_if_cancelled()?
+        let previous: Option<u64> = .None
+        for i in 0..req.known.len() { if previous is .None && req.known[i].after == p.after { previous = .Some(i) } }
+        let end = p.through
+        // The last held checkpoint may have grown: it is read to the end.
+        if previous is .Some(i) && i + 1 < req.known.len() { end = std.num.min(end, req.known[i].through) }
+
+        let (from, to) = held_range(mut held, headers, req.session, p.after, std.num.min(end, p.visible))?
+        let chunk_end = if to - from == CHUNK_ROWS { held.rows[to - 1].header.seq } else { end }
+        let digest = checkpoint_digest(held.rows[from..to], req.mode)
+        let same = if previous is .Some(i) {
+            req.known[i].through == chunk_end && req.known[i].digest == digest
+        } else { false }
+        let changed = !same || chunk_end >= p.maximum
+        if changed {
+            project_missing(db, mut held, from, to, req, p.split, messages, parts)?
+            for at in from..to {
+                let body = held.rows[at].body ?? fail Stop.Fallback("row_missing")
+                layout += body.layout
+                bytes += body.json.len() + 1
+                nodes += 15 + body.names
+                if bytes > PAGE_BYTES || nodes > PAGE_NODES {
+                    if at > from {
+                        let digest = checkpoint_digest(held.rows[from..at], req.mode)
+                        checkpoint(mut p, held.rows[at - 1].header.seq, digest, true)
+                    }
+                    if p.count == 0 { fail unsupported() }
+                    return
+                }
+                if !p.entries.is_empty() { p.entries.push_byte(',') }
+                p.entries.push_str(body.json)
+            }
+        }
+        checkpoint(mut p, chunk_end, digest, changed)
+        examined += to - from
+        if p.after >= p.through || examined > PAGE_ROWS - CHUNK_ROWS || p.count >= PAGE_CHECKPOINTS || layout >= PAGE_LAYOUT {
+            return
+        }
+    }
+}
+
+const PARTS_SQL: str = "SELECT session_id,ordinal,type,call_id,data FROM session_part WHERE message_id=? ORDER BY ordinal LIMIT 100002"
+
+priv fn messages_sql(split: bool) -> str {
+    let stray = if split { "type<>'assistant' AND EXISTS(SELECT 1 FROM session_part WHERE message_id=session_message.id)" } else { "0" }
+    "SELECT id,session_id,type,seq,CASE WHEN type='assistant' AND octet_length(data)<=$MESSAGE_LIMIT THEN data END,octet_length(data),$stray FROM session_message WHERE session_id=? AND seq>? AND seq<=? ORDER BY seq"
+}
+
+/// Reads the content of the rows `from..to` from the first one never read.
+priv fn project_missing(db: cn.sqlite.Db, mut held: Held, from: u64, to: u64, req: OutlineRequest, split: bool,
+    messages: cn.sqlite.Stmt, parts: cn.sqlite.Stmt)
+    needs { cn.sqlite.Sqlite, Cancel } fails { cn.sqlite.Error, Stop } {
+    let at = from
+    while at < to && held.rows[at].body.is_some() { at += 1 }
+    if at == to { return }
+    messages.bind([.Text(req.session.clone()), .Int(held.rows[at].header.seq - 1), .Int(held.rows[to - 1].header.seq)])?
+    while messages.step()? {
+        stop_if_cancelled()?
+        let entry = project_row(db, messages, parts, split, req.mode)?
+        if at >= to || held.rows[at].header.seq != entry.seq || held.rows[at].header.id != entry.id {
+            fail Stop.Fallback("row_order")
+        }
+        held.rows[at].body = .Some(Body {
+            json: std.json.encode(entry),
+            layout: if entry.layout is .Some(l) { l.len() } else { 0 },
+            names: if entry.tool_names is .Some(n) { n.len() } else { 0 },
+        })
+        at += 1
+    }
+}
+
+/// What a row this reader cannot take amounts to: the plugin refuses it only in the split layout.
+priv fn unreadable(split: bool, cause: str) -> Stop { if split { unsupported() } else { .Fallback(cause.clone()) } }
+
+/// A text column that must be UTF-8.
+priv fn message_text(s: cn.sqlite.Stmt, i: u64) -> str needs { cn.sqlite.Sqlite } fails { cn.sqlite.Error, Stop } {
+    if s.kind(i) != .Text { fail unsupported() }
+    s.text(i)?
+}
+
+/// Text that failed to parse: blocked when SQLite refuses it too, else not ours to judge.
+pub fn bad_json(db: cn.sqlite.Db, raw: str) -> Stop needs { cn.sqlite.Sqlite } fails { cn.sqlite.Error } {
+    if count(db, "SELECT json_valid(?)", [.Text(raw.clone())])? == 0 { unsupported() } else { .Fallback("json_mismatch") }
+}
+
+priv fn project_row(db: cn.sqlite.Db, s: cn.sqlite.Stmt, parts: cn.sqlite.Stmt, split: bool, mode: LayoutMode)
+    -> OutlineEntry needs { cn.sqlite.Sqlite, Cancel } fails { cn.sqlite.Error, Stop } {
+    let (id, session, kind, seq) = (s.text(0)?, message_text(s, 1)?, s.text(2)?, s.int(3)?)
+    check_row(id, seq)?
+    if !valid_message_type(kind) { fail Stop.Fallback("unknown_message_type") }
+    if kind != "assistant" {
+        if s.bool(6)? { fail unsupported() }
+        return OutlineEntry { id, seq, kind }
+    }
+    // One text block holds the place of a reply too large to read.
+    let bytes = s.opt_int(5)? ?? fail unsupported()
+    if bytes > MESSAGE_LIMIT { return oversized(id, seq, mode) }
+    if s.kind(4) != .Text { fail unreadable(split, "inline_data_not_text") }
+    let raw = s.text(4)?
+    let e = parse_envelope(raw) catch {
+        _ => fail if split { bad_json(db, raw)? } else { Stop.Fallback("inline_envelope_json") }
+    }
+    let found: Vec<RawPart> = []
+    let count: i64 = 0
+    if split {
+        parts.bind([.Text(id.clone())])?
+        while parts.step()? {
+            stop_if_cancelled()?
+            count += 1
+            if count > MAX_PARTS || message_text(parts, 0)? != session { fail unsupported() }
+            if parts.kind(1) != .Int || parts.int(1)? < 0 || parts.int(1)? > MAX_SAFE_INTEGER { fail unsupported() }
+            let kind = part_text(parts, 2)?
+            let call: Option<str> = if parts.kind(3) == .Null { .None } else { .Some(part_text(parts, 3)?) }
+            // Nothing past the limit is needed for the stand-in.
+            bytes += parts.size(4).to_i64() + 1
+            if bytes > MESSAGE_LIMIT { return oversized(id, seq, mode) }
+            let raw = part_text(parts, 4)?
+            let part = parse_split_part(raw, kind, call) catch { _ => fail bad_json(db, raw)? }
+            match part {
+                .Ok(.Some(p)) => found.push(p)
+                .Ok(.None) => {}
+                .Err(_) => fail unsupported()
+            }
+        }
+        if count > 0 && !(e.content_is_array && e.all_objects) { fail unsupported() }
+    }
+    if count == 0 && e.content_is_object { fail Stop.Fallback("object_content") }
+    found.append_move(e.parts)
+    assistant_entry(id, seq, e.active, mode, found)
+}
+
+/// A column of `session_part`, which the plugin refuses when it isn't UTF-8 text.
+priv fn part_text(s: cn.sqlite.Stmt, i: u64) -> str needs { cn.sqlite.Sqlite } fails { Stop } {
+    s.text(i) catch { _ => fail unsupported() }
+}
+
+priv fn oversized(id: str, seq: i64, mode: LayoutMode) -> OutlineEntry {
+    assistant_entry(id, seq, false, mode, [.Text { non_blank: true, ordinary: true }])
+}

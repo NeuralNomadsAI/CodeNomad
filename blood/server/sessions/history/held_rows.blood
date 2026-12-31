@@ -1,0 +1,46 @@
+/// Conversations held between outline reads, least recently read first, within a memory budget.
+namespace cn.server.sessions.history
+
+/// A daemon generation and a database file: another of either never sees these rows.
+@derive(Eq)
+pub struct Source { pub endpoint: str, pub path: str, pub file: str }
+
+struct Slot { source: Source, session: str, mode: LayoutMode, held: Held, weight: u64 }
+
+pub struct HeldRows { slots: Vec<Slot> = [], budget: u64 }
+
+pub fn HeldRows.new(budget: u64) -> HeldRows { HeldRows { budget } }
+
+/// Takes out what is held for a conversation. Another read of it meanwhile finds nothing held.
+pub fn HeldRows.take(mut c: HeldRows, source: Source, session: str, mode: LayoutMode) -> Held {
+    // Rows of a replaced database serve no one.
+    c.slots.retain({ s => s.source.path != source.path || s.source.file == source.file })
+    for i in 0..c.slots.len() {
+        let s = c.slots[i]
+        if s.session == session && s.mode == mode && s.source == source {
+            let taken = c.slots.remove(i) ?? break
+            return taken.held
+        }
+    }
+    Held.new()
+}
+
+/// Holds a conversation after its read, then trims to the budget. One larger than the whole budget is
+/// dropped without evicting the others.
+pub fn HeldRows.put(mut c: HeldRows, source: Source, session: str, mode: LayoutMode, move held: Held) {
+    let weight = held.weight()
+    if !held.is_kept() || weight > c.budget { return }
+    c.slots.retain({ s => s.session != session || s.mode != mode || s.source != source })
+    c.slots.push(Slot { source: source.clone(), session: session.clone(), mode, held: move held, weight })
+    let total: u64 = 0
+    for s in c.slots { total += s.weight }
+    while total > c.budget {
+        total -= c.slots[0].weight
+        let _ = c.slots.remove(0) ?? break
+    }
+}
+
+/// Forgets every conversation of a database whose binding is no longer trusted.
+pub fn HeldRows.forget(mut c: HeldRows, endpoint: str, path: str) {
+    c.slots.retain({ s => s.source.endpoint != endpoint || s.source.path != path })
+}

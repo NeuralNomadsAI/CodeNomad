@@ -1,0 +1,266 @@
+/// A window: the page of messages a conversation shows, as the reply's JSON. A filtered one chooses
+/// its rows within the byte budget before writing them (`navigation-store/filtered-window.ts`).
+namespace cn.server.sessions.history
+
+/// What `{"output":` and `}` add around a reply of the plugin.
+const OUTPUT_WRAPPER: u64 = 11
+
+pub struct WindowRequest { pub session: str, pub target: Target, pub by_reference: bool = false, pub filter: Option<WindowFilter> = .None }
+
+struct Entry {
+    bytes: u64
+    /// Its size before usage was added.
+    base: u64
+    text_bytes: u64
+    usage_keys: bool
+    usage: Option<str> = .None
+}
+
+/// The rows held so far: `lo..end` of the selection, and their measured size.
+struct Kept {
+    entries: Vec<Option<Entry>>
+    lo: u64 = 0
+    end: u64 = 0
+    /// The anchor's index, for a target naming a message.
+    cut: u64 = 0
+    bytes: u64 = 0
+    budget: u64
+}
+
+priv fn cursor_json(kind: str, id: str) -> str { "{\"kind\":\"$kind\",\"messageID\":$id}" }
+
+priv fn footer(req: WindowRequest, older: str, newer: str, latest: bool) -> str {
+    let out = "],\"older\":$older,\"newer\":$newer,\"resume\":${req.target.json()},\"latest\":$latest"
+    if req.by_reference { out.push(",\"userFiles\":\"$USER_FILES_REFERENCE\"") }
+    out.push("}")
+    out
+}
+
+const WINDOW_HEAD: str = "{\"status\":\"window\",\"messages\":["
+
+/// The budget left once the reply's envelope holds its widest cursors.
+priv fn message_budget(req: WindowRequest, rows: [Selected]) -> u64 {
+    let widest = "\"\""
+    for row in rows {
+        let id = json_str(row.id)
+        if id.len() > widest.len() { widest = id }
+    }
+    let older = if req.target is .Oldest { "null" } else { cursor_json("before", widest) }
+    let newer = if req.target is .Latest { "null" } else { cursor_json("after", widest) }
+    WINDOW_BYTES.saturating_sub(OUTPUT_WRAPPER + WINDOW_HEAD.len() + footer(req, older, newer, false).len())
+}
+
+/// Measures one row and holds it, at the end or the start; false once the budget is full.
+priv fn include(db: cn.sqlite.Db, r: Reader, mut w: WindowContext, rows: Vec<Selected>, mut h: Kept, at: u64) -> bool
+    needs { cn.sqlite.Sqlite, std.sys.Fs, Cancel } fails { cn.sqlite.Error, Stop } {
+    let p = project(db, r, mut w, rows[at], h.bytes)?
+    let add = p.bytes + if h.end > h.lo { 1 } else { 0 }
+    if h.bytes + add > h.budget { return false }
+    h.bytes += add
+    h.entries[at] = .Some(Entry { bytes: p.bytes, base: p.bytes, text_bytes: p.text_bytes, usage_keys: p.usage_keys })
+    if at < h.lo { h.lo = at } else { h.end = at + 1 }
+    true
+}
+
+/// Fills the budget from the target outwards.
+priv fn expand(db: cn.sqlite.Db, r: Reader, mut w: WindowContext, rows: Vec<Selected>, target: Target, seq: Option<i64>, mut h: Kept)
+    needs { cn.sqlite.Sqlite, std.sys.Fs, Cancel } fails { cn.sqlite.Error, Stop } {
+    let len = rows.len()
+    let first = match target {
+        .Latest => len - 1
+        .Oldest => 0
+        _ => position(rows, seq) ?? fail conflict()
+    }
+    h.lo = first
+    h.end = first
+    h.cut = first
+    if !include(db, r, mut w, rows, mut h, first)? { fail unsupported() }
+    if target is .Before(_) | .Latest {
+        while h.lo > 0 && include(db, r, mut w, rows, mut h, h.lo - 1)? {}
+        if target is .Before(_) && first > 0 && h.lo == first { fail unsupported() }
+    }
+    while h.end < len && include(db, r, mut w, rows, mut h, h.end)? {}
+    if target is .After(_) && first + 1 < len && h.end == first + 1 { fail unsupported() }
+    if target is .After(_) | .Around(_) { while h.lo > 0 && include(db, r, mut w, rows, mut h, h.lo - 1)? {} }
+}
+
+priv fn position(rows: Vec<Selected>, seq: Option<i64>) -> Option<u64> {
+    for i in 0..rows.len() { if seq == .Some(rows[i].seq) { return .Some(i) } }
+    .None
+}
+
+/// Drops one outer row away from the target; says whether it was the first one.
+priv fn trim(mut h: Kept, target: Target) -> bool fails { Stop } {
+    let (lo, end, cut) = (h.lo, h.end, h.cut)
+    let low = match target {
+        .Latest => if lo + 1 < end { true } else { fail unsupported() }
+        .Oldest => if lo + 1 < end { false } else { fail unsupported() }
+        .Before(_) => if end > cut + 1 { false } else if lo + 1 < cut { true } else { fail unsupported() }
+        .After(_) => if lo < cut { true } else if end > cut + 2 { false } else { fail unsupported() }
+        .Around(_) => if lo < cut { true } else if end > cut + 1 { false } else { fail unsupported() }
+    }
+    let at = if low { lo } else { end - 1 }
+    let gone = std.mem.replace(mut h.entries[at], .None) ?? fail unsupported()
+    h.bytes -= gone.bytes + if end - lo > 1 { 1 } else { 0 }
+    if low { h.lo += 1 } else { h.end -= 1 }
+    low
+}
+
+/// Sets or clears the usage of the row at `at`, trimming outer rows that no longer fit. Returns
+/// whether that changed what an earlier row must say.
+priv fn apply(mut h: Kept, target: Target, at: u64, usage: Option<str>) -> bool fails { Stop } {
+    let .Some(e) = h.entries.get(at) ?? .None else { return false }
+    let .Some(fields) = usage else {
+        // Trimming the previous shown row can widen the gap to an unreadable step.
+        if e.usage.is_some() {
+            h.bytes -= e.bytes - e.base
+            h.entries[at] = .Some(Entry { bytes: e.base, base: e.base, text_bytes: e.text_bytes, usage_keys: e.usage_keys })
+        }
+        return false
+    }
+    if e.usage_keys { fail Stop.Fallback("window_stored_usage") }
+    let bytes = std.num.max(e.base, e.text_bytes + fields.len() + 1)
+    within(bytes, MESSAGE_LIMIT.to_u64())?
+    let again = false
+    while bytes != e.bytes && h.bytes - e.bytes + bytes > h.budget {
+        let low = trim(mut h, target)?
+        again = again || low || at >= h.end
+        if at < h.lo || at >= h.end { return again }
+    }
+    h.bytes = h.bytes - e.bytes + bytes
+    h.entries[at] = .Some(Entry { bytes, base: e.base, text_bytes: e.text_bytes, usage_keys: false, usage: .Some(fields.clone()) })
+    again
+}
+
+/// Adds the usage of hidden steps to the message that follows them, or that closes the page.
+priv fn attach_usage(db: cn.sqlite.Db, u: UsageReader, scope: Scope, target: Target, seq: Option<i64>, sel: Selection, mut h: Kept)
+    needs { cn.sqlite.Sqlite, Cancel } fails { cn.sqlite.Error, Stop } {
+    let named: Option<Place> = if target is .After { id } && seq is .Some(seq) { .Some(Place { id: id.clone(), seq }) } else { .None }
+    let again = true
+    while again {
+        again = false
+        let previous: Option<Place> = .None
+        let at = h.lo
+        while at < h.end {
+            stop_if_cancelled()?
+            let row = sel.rows[at].clone()
+            if sel.shells.contains(row.seq) {
+                at += 1
+                continue
+            }
+            let cursor: Option<Place> = if at > h.cut && previous.is_none() { named.clone() } else { .None }
+            let (assistant, turn) = (row.kind == "assistant", starts_turn(row.kind))
+            // End an unfinished interval on the outgoing cursor, so the next page completes it.
+            let ends = at + 1 == h.end && !assistant && !turn && (sel.newer || h.end < sel.rows.len())
+            let trailing: Option<Place> = if !ends { .None } else if previous.is_some() { previous.clone() } else { cursor.clone() }
+            let gap = if previous is .Some(p) { row.seq > p.seq + 1 } else { true }
+            if trailing.is_some() || (assistant && gap) {
+                let from = if trailing.is_some() { trailing.clone() } else { previous.clone() }
+                let after: Option<i64> = if from is .Some(p) { .Some(p.seq) } else { .None }
+                let join = if trailing.is_some() { trailing.clone() } else { cursor.clone() }
+                let changed = apply(mut h, target, at, u.read(db, scope, after, row.seq, join)?)?
+                again = again || changed
+                if at < h.lo || at >= h.end { break }
+            }
+            if assistant || turn { previous = .Some(Place { id: row.id.clone(), seq: row.seq }) }
+            at += 1
+        }
+    }
+}
+
+/// Writes a filtered window's messages: the rows that fit are chosen first, then written in order.
+priv fn write_filtered(db: cn.sqlite.Db, r: Reader, mut w: WindowContext, req: WindowRequest, scope: Scope, seq: Option<i64>, mut sel: Selection, mut out: std.bytes.Bytes)
+    needs { cn.sqlite.Sqlite, std.sys.Fs, Cancel } fails { cn.sqlite.Error, Stop } {
+    let len = sel.rows.len()
+    let h = Kept { entries: [Option<Entry>.None for _ in 0..len], budget: message_budget(req, sel.rows) }
+    expand(db, r, mut w, sel.rows, req.target, seq, mut h)?
+    let u = UsageReader.open(db, scope)?
+    defer u.close()
+    attach_usage(db, u, scope, req.target, seq, sel, mut h)?
+    for at in h.lo..h.end {
+        if at > h.lo { out.push_byte(',') }
+        let p = project(db, r, mut w, sel.rows[at], out.len())?
+        if h.entries[at] is .Some(e) && e.usage is .Some(fields) { p.add(fields, e.bytes) }
+        let _ = write_message(db, mut w, p, mut out)?
+    }
+    sel.older = sel.older || h.lo > 0
+    sel.newer = sel.newer || h.end < len
+    sel.rows = sel.rows.slice(h.lo, h.end)
+}
+
+/// The rows that a window by reference can read.
+priv fn trim_input(mut sel: Selection, req: WindowRequest, seq: Option<i64>) fails { Stop } {
+    let costs: Vec<i64> = []
+    for row in sel.rows {
+        // A filtered window strips replies before measuring them.
+        let free = (req.filter.is_some() && row.kind == "assistant") || sel.shells.contains(row.seq)
+            || row.bytes > stored_limit(row.kind, true)
+        costs.push(if free { 0 } else { row.bytes })
+    }
+    let len = sel.rows.len()
+    let (lo, hi) = within_input(costs, req.target, position(sel.rows, seq))?
+    sel.older = sel.older || lo > 0
+    sel.newer = sel.newer || hi < len
+    sel.rows = sel.rows.slice(lo, hi)
+}
+
+/// Reads a window inside an open read transaction, once the session row and its undo `boundary`
+/// are verified. A `blocked` answer is a reply too.
+pub fn read_window(db: cn.sqlite.Db, req: WindowRequest, boundary: Option<str>, split: bool, blobs_dir: Option<str>) -> std.bytes.Bytes
+    needs { cn.sqlite.Sqlite, std.sys.Fs, Cancel } fails { Stop } {
+    build_window(db, req, Scope { session: req.session.clone(), boundary: boundary.clone(), split }, blobs_dir) catch {
+        Stop.Blocked { reason } => blocked_reply(reason)
+        Stop.Cancelled => fail Stop.Cancelled
+        Stop.Fallback { cause } => fail Stop.Fallback(cause)
+        e => fail sql_stop(e)
+    }
+}
+priv fn build_window(db: cn.sqlite.Db, req: WindowRequest, scope: Scope, blobs_dir: Option<str>) -> std.bytes.Bytes
+    needs { cn.sqlite.Sqlite, std.sys.Fs, Cancel } fails { cn.sqlite.Error, Stop } {
+    stop_if_cancelled()?
+    let seq = anchor_sequence(db, scope, req.target)?
+    let sel = if req.filter is .Some(f) { select_filtered(db, scope, f, req.target, seq)? } else {
+        Selection { rows: select_by_position(db, scope, req.target, seq, !req.by_reference)? }
+    }
+    if req.by_reference { trim_input(mut sel, req, seq)? }
+    if req.filter is .None {
+        let stored: i64 = 0
+        for row in sel.rows {
+            if row.bytes <= MESSAGE_LIMIT && !(req.by_reference && row.kind == "user") { stored += row.bytes }
+        }
+        if stored > WINDOW_BYTES.to_i64() { fail unsupported() }
+    }
+    let r = Reader.open(db, scope.split)?
+    defer r.close()
+    let w = WindowContext {
+        session: req.session.clone(), by_reference: req.by_reference, filter: req.filter,
+        blobs_dir: blobs_dir.clone(), shells: sel.shells.clone(),
+    }
+    let out = std.bytes.Bytes.new()
+    out.push_str(WINDOW_HEAD)
+    if req.filter.is_some() && !sel.rows.is_empty() {
+        write_filtered(db, r, mut w, req, scope, seq, mut sel, mut out)?
+    } else {
+        let total: u64 = 0
+        for i in 0..sel.rows.len() {
+            let p = project(db, r, mut w, sel.rows[i], out.len())?
+            if i > 0 { out.push_byte(',') }
+            // Checked before any blob is read, and again on the written size.
+            within(total + p.bytes, WINDOW_BYTES)?
+            total += write_message(db, mut w, p, mut out)?
+            within(total, WINDOW_BYTES)?
+        }
+    }
+    let (older, newer) = ("null", "null")
+    if !sel.rows.is_empty() {
+        let (first, last) = (sel.rows[0].clone(), sel.rows[sel.rows.len() - 1].clone())
+        // A filtered window knows its edges from the walk.
+        if if req.filter.is_some() { sel.older } else { has_neighbor(db, scope, "<", first.seq)? } { older = cursor_json("before", json_str(first.id)) }
+        if if req.filter.is_some() { sel.newer } else { has_neighbor(db, scope, ">", last.seq)? } { newer = cursor_json("after", json_str(last.id)) }
+    }
+    out.push_str(footer(req, older, newer, newer == "null"))
+    if req.by_reference || req.filter.is_some() {
+        within(out.len() + OUTPUT_WRAPPER, WINDOW_BYTES)?
+    } else if out.len() + OUTPUT_WRAPPER > WIRE_BYTES { fail Stop.Fallback("window_wire_exceeds_limit") }
+    out
+}

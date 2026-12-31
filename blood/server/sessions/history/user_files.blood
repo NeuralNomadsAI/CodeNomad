@@ -1,0 +1,156 @@
+/// Files attached to user messages, given by reference (`user-files.ts`): a window carries a label
+/// for each, and a client then asks for the bytes of the one it shows.
+namespace cn.server.sessions.history
+
+pub const USER_FILES_REFERENCE: str = "reference-v1"
+pub const USER_MESSAGE_BYTES: i64 = 44 * 1024 * 1024
+pub const USER_FILE_BYTES: u64 = 8 * 1024 * 1024
+const USER_FILE_COUNT: i64 = 128
+const USER_FILE_BASE64: u64 = (8 * 1024 * 1024 + 2) / 3 * 4
+
+priv fn field(path: str) -> str { "json_extract(m.data,f.fullkey||'.$path')" }
+
+/// One row per file. Fields are read by path: `f.value` would render the whole file each time.
+priv fn user_files_sql() -> str {
+    "SELECT f.type, substr(${field("name")},1,1024), substr(${field("mime")},1,256), substr(${field("uri")},1,71), substr(${field("source.type")},1,16), CASE WHEN length(${field("data")})>$USER_FILE_BASE64 THEN x'' ELSE ${field("data")} END FROM session_message m, json_each(CASE WHEN octet_length(m.data)<=$USER_MESSAGE_BYTES AND json_type(m.data,'$$.files')='array' THEN m.data END,'$$.files') f WHERE m.session_id=? AND m.id=? AND m.type='user'"
+}
+
+/// The SHA-256 of a file held as canonical base64 of at most 8 MiB.
+pub fn inline_file_hash(text: str) -> Option<str> {
+    if (base64_decoded_len(text) ?? return .None) > USER_FILE_BYTES { return .None }
+    let hash = std.crypto.Sha256.new()
+    let at: u64 = 0
+    while at < text.len() {
+        let end = std.num.min(at + 65536, text.len())
+        hash.update(std.enc.base64_decode_vec(text[at..end], .Standard) ?? return .None)
+        at = end
+    }
+    .Some(std.enc.hex_32(hash.finish()))
+}
+
+priv fn first_chars(s: str, max: u64) -> str {
+    let out = ""
+    let n: u64 = 0
+    for c in s.chars() {
+        if n == max { break }
+        out.push_char(c)
+        n += 1
+    }
+    out
+}
+
+/// `userFileLabel` of `user-file-reference.ts`.
+priv fn file_label(name: str, mime: str, hash: Option<str>) -> str {
+    let cut = std.num.max(name.rfind("/") ?? 0, name.rfind("\\") ?? 0)
+    let base = if name.contains("/") || name.contains("\\") { name[cut + 1..] } else { name[..] }
+    let out = "{"
+    if !base.is_empty() { out.push("\"name\":${json_str(first_chars(base, 1024))},") }
+    out.push("\"mime\":${json_str(if mime.is_empty() { "application/octet-stream" } else { first_chars(mime, 256) })},")
+    out.push(if hash is .Some(h) { "\"source\":{\"type\":\"deferred\",\"sha256\":\"$h\"}}" } else { "\"source\":{\"type\":\"unavailable\"}}" })
+    out
+}
+
+/// A user message without its files, and their labels.
+pub struct UserMessage { pub json: str, pub files: Option<str>, pub files_weight: u64 }
+
+/// A text column, `.None` for any other type.
+priv fn text_or_none(s: cn.sqlite.Stmt, i: u64) -> Option<str> needs { cn.sqlite.Sqlite } fails { cn.sqlite.Error } {
+    if s.kind(i) == .Text { .Some(s.text(i)?) } else { .None }
+}
+
+/// `projectStoredUserFiles` of `user-files.ts`.
+pub fn user_message(db: cn.sqlite.Db, store: BlobStore, session: str, id: str) -> UserMessage
+    needs { cn.sqlite.Sqlite, std.sys.Fs, Cancel } fails { cn.sqlite.Error, Stop } {
+    stop_if_cancelled()?
+    let args: Vec<cn.sqlite.Value> = [.Text(session.clone()), .Text(id.clone())]
+    let sql = "SELECT CASE WHEN octet_length(json_remove(data,'$$.files'))<=$MESSAGE_LIMIT THEN json_remove(data,'$$.files') END, CASE WHEN json_type(data,'$$.files') IS NULL THEN 0 WHEN json_type(data,'$$.files')='array' THEN json_array_length(data,'$$.files') ELSE -1 END FROM session_message WHERE session_id=? AND id=? AND type='user' AND octet_length(data)<=$USER_MESSAGE_BYTES"
+    let (raw, count) = db.first(sql, args) { r => (text_or_none(r, 0)?, r.int(1)?) }? ?? fail unsupported()
+    let raw = raw ?? fail unsupported()
+    if count < 0 || count > USER_FILE_COUNT { fail unsupported() }
+    if count == 0 { return UserMessage { json: raw.clone(), files: .None, files_weight: 0 } }
+
+    let labels: Vec<str> = []
+    let weight: u64 = 0
+    let s = db.prepare(user_files_sql())?
+    defer s.finalize()
+    s.bind(args)?
+    while s.step()? {
+        stop_if_cancelled()?
+        if text_or_none(s, 0)? != .Some("object") { fail unsupported() }
+        let (name, mime) = (text_or_none(s, 1)? ?? "", text_or_none(s, 2)? ?? "")
+        let hash: Option<str> = .None
+        if media_hash(text_or_none(s, 3)? ?? "") is .Some(h) {
+            if store.owned(db, session, id, h)? is .Some(blob) && blob.size() <= USER_FILE_BYTES { hash = .Some(h) }
+        } else if text_or_none(s, 4)? != .Some("uri") && text_or_none(s, 5)? is .Some(data) {
+            hash = inline_file_hash(data)
+        }
+        weight += 256 + name.len() + mime.len()
+        labels.push(file_label(name, mime, hash))
+    }
+    if labels.len().to_i64() != count { fail unsupported() }
+    UserMessage { json: raw.clone(), files: .Some("[${std.text.join(labels, ",")}]"), files_weight: weight }
+}
+
+/// The answer to a request for one attached file.
+@derive(Eq, Show)
+pub enum UserFile {
+    Missing
+    TooLarge
+    /// The file is still the one asked for, when only that was asked.
+    Current
+    /// Its base64.
+    File { data: str }
+}
+
+pub fn UserFile.json(f: UserFile) -> str {
+    match f {
+        .Missing => r#"{"status":"missing"}"#
+        .TooLarge => r#"{"status":"too_large"}"#
+        .Current => r#"{"status":"current"}"#
+        .File { data } => "{\"status\":\"file\",\"data\":\"$data\"}"
+    }
+}
+
+pub struct UserFileRequest { pub session: str, pub message: str, pub index: i64, pub sha256: str, pub confirm: bool = false }
+
+/// `readStoredUserFile` of `user-files.ts`, among the messages the undo `boundary` leaves.
+pub fn read_user_file(db: cn.sqlite.Db, blobs_dir: Option<str>, req: UserFileRequest, boundary: Option<str>) -> UserFile
+    needs { cn.sqlite.Sqlite, std.sys.Fs, Cancel } fails { cn.sqlite.Error, Stop } {
+    let args: Vec<cn.sqlite.Value> = [.Text(req.session.clone()), .Text(req.message.clone())]
+    if boundary is .Some(at) {
+        let bound = args.clone()
+        bound.push(.Text(at.clone()))
+        let kept = db.first("SELECT 1 FROM session_message WHERE session_id=? AND id=?$BEFORE_REVERT", bound) { r => r.int(0)? }?
+        if kept is .None { return .Missing }
+    }
+    args.push(.Int(req.index))
+    let s = db.prepare("${user_files_sql()} AND f.key=?")?
+    defer s.finalize()
+    s.bind(args)?
+    if !s.step()? || text_or_none(s, 0)? != .Some("object") { return .Missing }
+    if media_hash(text_or_none(s, 3)? ?? "") is .Some(hash) {
+        if hash != req.sha256 { return .Missing }
+        let store = BlobStore.inspect(db, blobs_dir)?
+        let blob = store.owned(db, req.session, req.message, hash)? ?? return .Missing
+        if blob.size() > USER_FILE_BYTES { return .TooLarge }
+        let bytes = store.read(db, hash, blob)?
+        if std.enc.hex_32(std.crypto.sha256(bytes)) != hash { return .Missing }
+        return if req.confirm { .Current } else { .File(std.enc.base64_str(bytes, .Standard)) }
+    }
+    if text_or_none(s, 4)? == .Some("uri") { return .Missing }
+    // SQLite gives a blob, which JSON never yields, for a text over the limit.
+    if s.kind(5) == .Blob { return .TooLarge }
+    let data = text_or_none(s, 5)? ?? return .Missing
+    if inline_file_hash(data) is .Some(hash) {
+        if hash != req.sha256 { return .Missing }
+        return if req.confirm { .Current } else { .File(data) }
+    }
+    // The plugin decodes leniently before it measures: only it reads other characters.
+    for i in 0..data.len() {
+        let b = data.byte(i)
+        if !(std.text.is_ascii_alpha(b) || std.text.is_ascii_digit(b) || b == '+' || b == '/' || b == '=') {
+            fail Stop.Fallback("attachment_inline_alphabet")
+        }
+    }
+    if (base64_decoded_len(data) ?? 0) > USER_FILE_BYTES { .TooLarge } else { .Missing }
+}

@@ -9,6 +9,7 @@ Package {
         Dep { name: "zip", source: .Blood }
         Dep { name: "regex", source: .Blood }
         Dep { name: "tls", source: .Blood, caps: [.Fs] }
+        Dep { name: "cn.sqlite", source: .Workspace, allow_ffi: true }
     ]
     test_deps: [
         Dep { name: "crypto", source: .Blood }

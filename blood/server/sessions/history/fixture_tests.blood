@@ -1,0 +1,38 @@
+namespace cn.server.sessions.history
+
+pub const BASE_DDL: str = "CREATE TABLE session_v2(id TEXT PRIMARY KEY, project_id TEXT NOT NULL, workspace_id TEXT, directory TEXT NOT NULL, revert TEXT, time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL); CREATE TABLE session_message(id TEXT PRIMARY KEY, session_id TEXT NOT NULL, type TEXT NOT NULL, seq INTEGER NOT NULL, time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL, data TEXT NOT NULL); CREATE UNIQUE INDEX session_message_session_seq_idx ON session_message(session_id, seq);"
+
+pub const SPLIT_DDL: str = "CREATE TABLE session_part(message_id TEXT NOT NULL, session_id TEXT NOT NULL, ordinal INTEGER NOT NULL, type TEXT NOT NULL, call_id TEXT, time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL, data TEXT NOT NULL, PRIMARY KEY(message_id, ordinal));"
+
+/// An empty OpenCode database in memory.
+pub fn memory_store(split: bool) -> cn.sqlite.Db needs { cn.sqlite.Sqlite } fails { cn.sqlite.Error } {
+    let db = cn.sqlite.Db.open(":memory:", .Create)?
+    errdefer db.close()
+    db.exec(BASE_DDL)?
+    if split { db.exec(SPLIT_DDL)? }
+    db
+}
+
+pub fn insert_message(db: cn.sqlite.Db, session: str, id: str, kind: str, seq: i64, updated: i64, data: str)
+    needs { cn.sqlite.Sqlite } fails { cn.sqlite.Error } {
+    let _ = db.run("INSERT INTO session_message VALUES(?,?,?,?,?,?,?)", [.Text(id.clone()), .Text(session.clone()),
+        .Text(kind.clone()), .Int(seq), .Int(100 + seq), .Int(updated), .Text(data.clone())])?
+}
+
+pub fn insert_part(db: cn.sqlite.Db, session: str, message: str, ordinal: i64, updated: i64, data: str)
+    needs { cn.sqlite.Sqlite } fails { cn.sqlite.Error, std.json.Bad } {
+    let doc = parse_doc(data)?
+    let kind = text_at(doc.root(), "type") ?? ""
+    let call: Option<str> = if kind == "tool" { text_at(doc.root(), "id") } else { .None }
+    let _ = db.run("INSERT OR REPLACE INTO session_part VALUES(?,?,?,?,?,?,?,?)", [.Text(message.clone()),
+        .Text(session.clone()), .Int(ordinal), .Text(kind), cn.sqlite.opt_text(call), .Int(updated), .Int(updated),
+        .Text(data.clone())])?
+}
+
+pub const CANCEL_AFTER: u64 = 25
+
+/// Asks to stop at the 25th question.
+pub layer Cancel.Soon: Cancel {
+    let asked: std.sync.Atomic<u64> = std.sync.Atomic.new(0u64)
+    fn requested() -> bool { std.sync.Atomic.fetch_add(asked, 1, .Relaxed) + 1 >= CANCEL_AFTER }
+}

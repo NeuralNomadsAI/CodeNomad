@@ -1,0 +1,405 @@
+namespace cn.server.sessions.history
+
+priv fn asked(target: Target, by_reference: bool, filter: Option<WindowFilter>) -> WindowRequest {
+    WindowRequest { session: "s1", target: target.clone(), by_reference, filter }
+}
+
+priv fn window(db: cn.sqlite.Db, req: WindowRequest, boundary: Option<str>, split: bool, dir: Option<str>) -> str
+    needs { cn.sqlite.Sqlite, std.sys.Fs, Cancel } fails { Stop } {
+    read_window(db, req, boundary, split, dir)?.into_str_lossy()
+}
+
+/// The first and last messages of a page, how many it has, and its cursors.
+priv fn edges(reply: str) -> str fails { std.json.Bad } {
+    let doc = parse_doc(reply)?
+    let root = doc.root()
+    if str_at(root, "reason") is .Some(reason) { return reason }
+    let ids: Vec<str> = []
+    if root.get("messages") is .Some(list) {
+        let it = list.elems()
+        while it.next(list) is .Some(m) { ids.push(str_at(m, "id") ?? "?") }
+    }
+    let out = if ids.len() > 4 { "${ids[0]}..${ids[ids.len() - 1]} (${ids.len()})" } else { std.text.join(ids, " ") }
+    for key in ["older", "newer"] {
+        if root.get(key) is .Some(at) && str_at(at, "messageID") is .Some(id) { out.push(" $key=$id") }
+    }
+    if root.get("latest") is .Some(v) && v.as_bool() == .Some(true) { out.push(" latest") }
+    out
+}
+
+/// The JSON of message `at` of a reply, or of a member of it.
+priv fn message(reply: str, at: u64, key: str) -> str fails { std.json.Bad } {
+    let doc = parse_doc(reply)?
+    let list = doc.root().get("messages") ?? return "no messages"
+    let found = list.at(at) ?? return "no message"
+    if !key.is_empty() { found = found.get(key) ?? return "absent" }
+    let out = std.bytes.Bytes.new()
+    wire(found, mut out)
+    out.into_str_lossy()
+}
+
+priv fn put(db: cn.sqlite.Db, seq: i64, kind: str, data: str) needs { cn.sqlite.Sqlite } fails { cn.sqlite.Error } {
+    insert_message(db, "s1", "m$seq", kind, seq, seq, data)?
+}
+
+test "a page is found from its target" {
+    provide { cn.sqlite.Sqlite, std.sys.Host, Cancel.Never } {
+        for split in [false, true] {
+            let db = memory_store(split)?
+            defer db.close()
+            assert window(db, asked(.Latest, true, .None), .None, split, .None)?
+                == r#"{"status":"window","messages":[],"older":null,"newer":null,"resume":{"kind":"latest"},"latest":true,"userFiles":"reference-v1"}"#
+            db.exec("BEGIN")?
+            for seq in 0i64..250 {
+                put(db, seq, if seq % 2 == 0 { "user" } else { "assistant" },
+                    "{\"time\":{\"created\":$seq},\"text\":\"msg\",\"priorGapUsage\":{\"cost\":1},\"priorGapAfter\":\"m0\"}")?
+            }
+            db.exec("COMMIT")?
+            let cases: [(Target, str); 6] = [
+                (.Latest, "m50..m249 (200) older=m50 latest")
+                (.Oldest, "m0..m199 (200) newer=m199")
+                (.Around("m120"), "m40..m239 (200) older=m40 newer=m239")
+                (.Before("m200"), "m16..m215 (200) older=m16 newer=m215")
+                (.After("m30"), "m15..m214 (200) older=m15 newer=m214")
+                (.Around("nope"), "anchor_missing")
+            ]
+            for (target, want) in cases {
+                std.test.assert_eq("$target split=$split", edges(window(db, asked(target.clone(), false, .None), .None, split, .None)?)?, want)
+            }
+            let first = message(window(db, asked(.Oldest, false, .None), .None, split, .None)?, 0, "")?
+            std.test.assert_eq("first", first, r#"{"id":"m0","type":"user","time":{"created":0},"text":"msg"}"#)
+        }
+    }
+}
+
+test "a staged undo hides what follows it" {
+    provide { cn.sqlite.Sqlite, std.sys.Host, Cancel.Never } {
+        let db = memory_store(false)?
+        defer db.close()
+        for seq in 0i64..5 { put(db, seq, "user", "{\"time\":{\"created\":$seq}}")? }
+        let cases: [(Target, str, str); 3] = [
+            (.Latest, "m3", "m0 m1 m2 latest"), (.Around("m3"), "m3", "anchor_missing")
+            (.Latest, "deleted", "m0..m4 (5) latest")
+        ]
+        for (target, boundary, want) in cases {
+            std.test.assert_eq("$target $boundary", edges(window(db, asked(target.clone(), false, .None), .Some(boundary.clone()), false, .None)?)?, want)
+        }
+    }
+}
+
+test "a finished reply loses its hidden texts, a running one keeps them" {
+    provide { cn.sqlite.Sqlite, std.sys.Host, Cancel.Never } {
+        let db = memory_store(false)?
+        defer db.close()
+        put(db, 6, "assistant", r#"{"time":{"created":6,"completed":7},"hiddenTechnicalAfter":1,"separatedAnswer":true,"priorTurnComplete":true,"continuationPartIndex":2,"content":[{"type":"text","text":"first"},{"type":"text","text":"synth","synthetic":true},{"type":"reasoning","text":"thought"},{"type":"tool","id":"c1","name":"read","state":{"status":"completed","content":[]}},{"type":"text","text":"after"}]}"#)?
+        put(db, 7, "assistant", r#"{"time":{"created":7},"content":[{"type":"text","text":"synth","synthetic":true}]}"#)?
+        let reply = window(db, asked(.Latest, false, .None), .None, false, .None)?
+        std.test.assert_eq("finished", message(reply, 0, "")?, r#"{"id":"m6","type":"assistant","time":{"created":6,"completed":7},"content":[{"type":"text","text":"first"},{"reasoningRunOrdinal":0,"partIndex":2,"type":"reasoning","text":"thought"},{"toolOrdinal":0,"partIndex":3,"type":"tool","id":"c1","name":"read","state":{"status":"completed","content":[]}},{"textRunOrdinal":1,"partIndex":4,"type":"text","text":"after"}]}"#)
+        std.test.assert_eq("running", message(reply, 1, "content")?, r#"[{"type":"text","text":"synth","synthetic":true}]"#)
+    }
+}
+
+test "split replies read as inline ones, and inconsistent ones are a conflict" {
+    provide { cn.sqlite.Sqlite, std.sys.Host, Cancel.Never } {
+        let parts = [r#"{"type":"text","text":"Split intro"}"#
+            r#"{"type":"tool","id":"call_1","name":"read","state":{"status":"completed","title":"Read file","content":[{"type":"text","text":"body"}]}}"#
+            r#"{"type":"text","text":"Inline tail"}"#]
+        let inline = ""
+        for count in [0u64, 2, 3] {
+            let db = memory_store(true)?
+            defer db.close()
+            let tail: Vec<str> = [parts[i].clone() for i in count..3]
+            put(db, 1, "assistant", "{\"time\":{\"created\":1,\"completed\":2},\"metadata\":{\"k\":true},\"content\":[${std.text.join(tail, ",")}]}")?
+            for i in 0..count { insert_part(db, "s1", "m1", 10 + i.to_i64() * 7, 1, parts[i])? }
+            let reply = message(window(db, asked(.Oldest, false, .None), .None, true, .None)?, 0, "content")?
+            if count == 0 { inline = reply.clone() }
+            std.test.assert_eq("split $count", reply, inline)
+        }
+        for sql in [
+            "UPDATE session_part SET session_id='foreign' WHERE ordinal=17"
+            "UPDATE session_part SET call_id='wrong' WHERE ordinal=17"
+            "UPDATE session_part SET call_id='extra' WHERE ordinal=10"
+            "UPDATE session_part SET type='reasoning' WHERE ordinal=10"
+            "UPDATE session_part SET data='{' WHERE ordinal=10"
+            "UPDATE session_message SET type='user' WHERE id='m1'"
+            "UPDATE session_message SET data='{\"time\":{\"created\":1},\"content\":[\"scalar\"]}' WHERE id='m1'"
+        ] {
+            let db = memory_store(true)?
+            defer db.close()
+            put(db, 1, "assistant", "{\"time\":{\"created\":1,\"completed\":2},\"content\":[${parts[2]}]}")?
+            insert_part(db, "s1", "m1", 10, 1, parts[0])?
+            insert_part(db, "s1", "m1", 17, 1, parts[1])?
+            db.exec(sql)?
+            std.test.assert_eq(sql, window(db, asked(.Oldest, false, .None), .None, true, .None)?, r#"{"status":"blocked","reason":"conflict"}"#)
+        }
+    }
+}
+
+const BLOB_DDL: str = "CREATE TABLE blob_v2(id TEXT PRIMARY KEY, session_id TEXT, hash TEXT NOT NULL, mime TEXT NOT NULL, bytes INTEGER NOT NULL); CREATE TABLE blob_ref_v2(session_id TEXT NOT NULL, message_id TEXT NOT NULL, blob_id TEXT NOT NULL, seq INTEGER NOT NULL DEFAULT 0); CREATE TABLE blob(hash TEXT PRIMARY KEY, data BLOB NOT NULL); CREATE TABLE blob_ref(session_id TEXT NOT NULL, message_id TEXT NOT NULL, hash TEXT NOT NULL);"
+
+priv fn sha(bytes: [u8]) -> str { std.enc.hex_32(std.crypto.sha256(bytes)) }
+
+/// Stores a blob that `message` of `session` owns, on disk or in the legacy table.
+priv fn add_blob(db: cn.sqlite.Db, dir: Option<str>, session: str, message: str, bytes: [u8]) -> str
+    needs { cn.sqlite.Sqlite, std.sys.Fs } fails { cn.sqlite.Error, std.sys.IoError } {
+    let hash = sha(bytes)
+    if dir is .Some(dir) {
+        std.sys.Fs.write(std.path.join(dir, hash), bytes.to_vec())?
+        let _ = db.run("INSERT OR IGNORE INTO blob_v2 VALUES(?1,'s1',?1,'x',1)", [.Text(hash.clone())])?
+        let _ = db.run("INSERT INTO blob_ref_v2 VALUES(?,?,?,0)", [.Text(session.clone()), .Text(message.clone()), .Text(hash.clone())])?
+    } else {
+        let _ = db.run("INSERT INTO blob VALUES(?,?)", [.Text(hash.clone()), .Blob(bytes.to_vec())])?
+        let _ = db.run("INSERT INTO blob_ref VALUES(?,?,?)", [.Text(session.clone()), .Text(message.clone()), .Text(hash.clone())])?
+    }
+    hash
+}
+
+priv fn noise(len: u64, seed: u64) -> Vec<u8> { [((seed + (i * 31 ^ (i >> 5))) % 256).to_u8() for i in 0..len] }
+
+test "media are inlined from the disk and the legacy table, and lost ones named" {
+    provide { cn.sqlite.Sqlite, std.sys.Host, Cancel.Never } {
+        let dir = std.r#test.TempDir.with_prefix("window-media")?
+        defer std.r#test.TempDir.close(move dir)?
+        let db = memory_store(false)?
+        defer db.close()
+        db.exec(BLOB_DDL)?
+        let blobs = dir.path()
+        let items: Vec<str> = []
+        let want: Vec<str> = []
+        for size in [3u64, 49153, 150000] {
+            for disk in [true, false] {
+                let bytes = noise(size, if disk { 1 } else { 2 })
+                let hash = add_blob(db, if disk { .Some(blobs.clone()) } else { .None }, "s1", "m1", bytes)?
+                items.push("{\"type\":\"file\",\"mime\":\"image/x-\\\"q\\\"\",\"name\":\"a.png\",\"uri\":\"media:$hash\"}")
+                want.push("{\"uri\":\"data:image/x-\\\"q\\\";base64,${std.enc.base64_str(bytes, .Standard)}\",\"type\":\"file\",\"mime\":\"image/x-\\\"q\\\"\",\"name\":\"a.png\"}")
+            }
+        }
+        let gone = sha(noise(9, 9))
+        items.push("{\"type\":\"file\",\"mime\":\"image/png\",\"name\":\"gone.png\",\"uri\":\"media:$gone\"}")
+        want.push(r#"{"type":"text","text":"[media unavailable: gone.png (image/png)]"}"#)
+        let running = "{\"type\":\"tool\",\"id\":\"t2\",\"name\":\"read\",\"state\":{\"status\":\"running\",\"content\":[{\"type\":\"file\",\"mime\":\"image/png\",\"uri\":\"media:$gone\"}]}}"
+        put(db, 1, "assistant", "{\"time\":{\"created\":1,\"completed\":2},\"content\":[{\"type\":\"tool\",\"id\":\"t1\",\"name\":\"read\",\"state\":{\"status\":\"completed\",\"content\":[${std.text.join(items, ",")}]}},$running]}")?
+        let kept = noise(49153, 5)
+        let hash = add_blob(db, .Some(blobs.clone()), "s1", "m2", kept)?
+        put(db, 2, "user", "{\"time\":{\"created\":2},\"files\":[{\"name\":\"doc.pdf\",\"mime\":\"application/pdf\",\"data\":\"STALE\",\"uri\":\"media:$hash\"},{\"name\":\"gone.bin\",\"mime\":\"image/jpeg\",\"uri\":\"media:$gone\"}]}")?
+
+        let reply = window(db, asked(.Latest, false, .None), .None, false, .Some(blobs.clone()))?
+        assert message(reply, 0, "content")? == "[{\"type\":\"tool\",\"id\":\"t1\",\"name\":\"read\",\"state\":{\"status\":\"completed\",\"content\":[${std.text.join(want, ",")}]}},$running]"
+        let lost = std.enc.base64_str("[media unavailable: gone.bin (image/jpeg)]", .Standard)
+        assert message(reply, 1, "files")? == "[{\"data\":\"${std.enc.base64_str(kept, .Standard)}\",\"name\":\"doc.pdf\",\"mime\":\"application/pdf\"},{\"data\":\"$lost\",\"mime\":\"text/plain\",\"name\":\"gone.bin\"}]"
+
+        let unproven = try window(db, asked(.Latest, false, .None), .None, false, .None)
+        assert unproven == .Err(Stop.Fallback("blobs_dir_unavailable"))
+    }
+}
+
+test "a blob that is not a plain file of its known size is never served" {
+    provide { cn.sqlite.Sqlite, std.sys.Host, Cancel.Never } {
+        let dir = std.r#test.TempDir.with_prefix("window-blobs")?
+        defer std.r#test.TempDir.close(move dir)?
+        let db = memory_store(false)?
+        defer db.close()
+        db.exec(BLOB_DDL)?
+        let bytes = noise(16, 1)
+        let hash = add_blob(db, .Some(dir.path()), "s1", "m1", bytes)?
+        assert blob_size(dir.path(), hash)? == .Some(16)
+        assert read_blob(dir.path(), hash, 16)? == .Some(bytes.clone())
+        assert (try read_blob(dir.path(), hash, 15)) == .Err(Stop.Fallback("blob_oversize"))
+        assert blob_size(dir.path(), sha(noise(1, 1)))? == .None
+        let folder = sha(noise(2, 2))
+        std.sys.Fs.create_dir(std.path.join(dir.path(), folder))?
+        assert (try blob_size(dir.path(), folder)) is .Err(Stop.Fallback(_))
+        let store = BlobStore.inspect(db, .Some(dir.path()))?
+        for size in [12u64, 20] {
+            let served: Option<Vec<u8>> = try store.read(db, hash, .Disk(size))
+            assert served is .None
+        }
+    }
+}
+
+priv fn ask(index: i64, hash: str, confirm: bool) -> UserFileRequest {
+    UserFileRequest { session: "s1", message: "m0", index, sha256: hash.clone(), confirm }
+}
+
+test "attached files are given by reference" {
+    provide { cn.sqlite.Sqlite, std.sys.Host, Cancel.Never } {
+        let dir = std.r#test.TempDir.with_prefix("window-files")?
+        defer std.r#test.TempDir.close(move dir)?
+        let blobs = dir.path()
+        let db = memory_store(false)?
+        defer db.close()
+        db.exec(BLOB_DDL)?
+        let own = add_blob(db, .Some(blobs.clone()), "s1", "m0", noise(14, 1))?
+        let foreign = add_blob(db, .Some(blobs.clone()), "other", "m0", noise(16, 2))?
+        let legacy = add_blob(db, .None, "s1", "m0", noise(18, 3))?
+        let big = add_blob(db, .Some(blobs.clone()), "s1", "m0", noise(USER_FILE_BYTES + 1, 4))?
+        let inline = std.enc.base64_str(noise(17, 5), .Standard)
+        let files = [
+            ("{\"name\":\"C:\\\\dir\\\\own.pdf\",\"mime\":\"application/pdf\",\"uri\":\"media:$own\"}", "\"name\":\"own.pdf\",\"mime\":\"application/pdf\"", own.clone())
+            ("{\"name\":\"/a/b/foreign.pdf\",\"mime\":\"application/pdf\",\"uri\":\"media:$foreign\"}", "\"name\":\"foreign.pdf\",\"mime\":\"application/pdf\"", "")
+            ("{\"name\":\"legacy.bin\",\"mime\":\"\",\"uri\":\"media:$legacy\"}", "\"name\":\"legacy.bin\",\"mime\":\"application/octet-stream\"", legacy.clone())
+            ("{\"name\":\"dir/\",\"mime\":\"text/plain\",\"data\":\"$inline\"}", "\"mime\":\"text/plain\"", sha(noise(17, 5)))
+            (r#"{"name":"ext.txt","mime":"text/plain","data":"","source":{"type":"uri","uri":"https://example.invalid/x"}}"#, "\"name\":\"ext.txt\",\"mime\":\"text/plain\"", "")
+            (r#"{"name":"bad.txt","mime":"text/plain","data":"not valid base64!!!"}"#, "\"name\":\"bad.txt\",\"mime\":\"text/plain\"", "")
+            ("{\"name\":\"big.bin\",\"mime\":\"a/b\",\"uri\":\"media:$big\"}", "\"name\":\"big.bin\",\"mime\":\"a/b\"", "")
+        ]
+        let stored: Vec<str> = []
+        let want: Vec<str> = []
+        for (file, label, hash) in files {
+            stored.push(file.clone())
+            want.push(if hash.is_empty() { "{$label,\"source\":{\"type\":\"unavailable\"}}" } else { "{$label,\"source\":{\"type\":\"deferred\",\"sha256\":\"$hash\"}}" })
+        }
+        put(db, 0, "user", "{\"time\":{\"created\":1},\"files\":[${std.text.join(stored, ",")}]}")?
+        let reply = window(db, asked(.Latest, true, .None), .None, false, .Some(blobs.clone()))?
+        std.test.assert_eq("labels", message(reply, 0, "files")?, "[${std.text.join(want, ",")}]")
+
+        let cases: [(UserFileRequest, Option<str>, UserFile); 9] = [
+            (ask(0, own, false), .None, .File(std.enc.base64_str(noise(14, 1), .Standard)))
+            (ask(0, own, true), .None, .Current)
+            (ask(0, legacy, false), .None, .Missing)
+            (ask(1, foreign, false), .None, .Missing)
+            (ask(3, sha(noise(17, 5)), false), .None, .File(inline.clone()))
+            (ask(4, own, false), .None, .Missing)
+            (ask(6, big, false), .None, .TooLarge)
+            (ask(9, own, false), .None, .Missing)
+            (ask(0, own, false), .Some("m0"), .Missing)
+        ]
+        for (req, boundary, want) in cases {
+            std.test.assert_eq("file ${req.index}", read_user_file(db, .Some(blobs.clone()), req, boundary)?, want)
+        }
+    }
+}
+
+test "inline files are hashed only when their base64 is the one that would be written" {
+    for size in [0u64, 1, 49152, 49153, 150000] {
+        assert inline_file_hash(std.enc.base64_str(noise(size, 0), .Standard)) == .Some(sha(noise(size, 0)))
+    }
+    for text in ["${"A".repeat(65535)}=AAAA", "${"A".repeat(65534)}==AAAA", "AB==", "AAAA\nAAAA", "AAA\nAAAA", "AA\nAA"] {
+        assert inline_file_hash(text) == .None
+    }
+    // A wrong length would refuse or serve a file without any sign of it.
+    let alphabet = "AEIQUYgw8B+/=-_ "
+    for n in 0u64..65536 {
+        let tail = ""
+        for shift in [12u64, 8, 4, 0] { tail.push(alphabet[(n >> shift) & 15..((n >> shift) & 15) + 1]) }
+        for text in ["QUJD$tail", tail.clone(), tail[..3].clone()] {
+            let want: Option<u64> = match (try std.enc.base64_decode_vec(text, .Standard)) { .Ok(b) => .Some(b.len()), .Err(_) => .None }
+            if base64_decoded_len(text) != want { std.test.fail_msg("length of $text") }
+        }
+    }
+}
+
+test "a window by reference reads its target first" {
+    let half: i64 = 30 * 1024 * 1024
+    let trio = [half, half, half]
+    let all = USER_WINDOW_INPUT
+    let cases: [(Vec<i64>, Target, Option<u64>, str); 14] = [
+        ([], .Latest, .None, "0..0"), ([], .Oldest, .None, "0..0")
+        (trio.to_vec(), .Latest, .None, "1..3"), (trio.to_vec(), .Oldest, .None, "0..2")
+        (trio.to_vec(), .Before("m"), .Some(1), "0..2"), (trio.to_vec(), .After("m"), .Some(1), "1..3")
+        (trio.to_vec(), .Around("m"), .Some(1), "1..3"), (trio.to_vec(), .Before("m"), .None, "conflict")
+        (trio.to_vec(), .Around("m"), .None, "conflict")
+        ([all + 1], .Latest, .None, UNSUPPORTED.clone()), ([all + 1], .Oldest, .None, UNSUPPORTED.clone())
+        ([all, 1], .Before("m"), .Some(1), UNSUPPORTED.clone()), ([1, all], .After("m"), .Some(0), UNSUPPORTED.clone())
+        ([all + 1], .Around("m"), .Some(0), UNSUPPORTED.clone())
+    ]
+    for (costs, target, cut, want) in cases {
+        let got = match (try within_input(costs, target, cut)) {
+            .Ok((lo, hi)) => "$lo..$hi"
+            .Err(.Blocked(reason)) => reason.clone()
+            .Err(_) => "other"
+        }
+        std.test.assert_eq("$target", got, want)
+    }
+}
+
+const HIDE_ALL: WindowFilter = WindowFilter { hide_all_tools: true, hide_reasoning: true, hide_system: true }
+
+priv fn step_json(content: str) -> str {
+    "{\"time\":{\"created\":1,\"completed\":2},\"tokens\":{\"input\":5,\"output\":7,\"reasoning\":0,\"cache\":{\"read\":0,\"write\":0}},\"cost\":0.25,\"content\":[$content]}"
+}
+
+priv fn done_tool(id: str) -> str { "{\"type\":\"tool\",\"id\":\"$id\",\"name\":\"shell\",\"state\":{\"status\":\"completed\"}}" }
+
+test "hidden steps leave their place and their usage behind" {
+    provide { cn.sqlite.Sqlite, std.sys.Host, Cancel.Never } {
+        for split in [false, true] {
+            let db = memory_store(split)?
+            defer db.close()
+            put(db, 1, "user", r#"{"time":{"created":1},"text":"q"}"#)?
+            put(db, 2, "assistant", step_json("{\"type\":\"reasoning\",\"text\":\"think\"},${done_tool("t1")},{\"type\":\"text\",\"text\":\"answer\"}"))?
+            put(db, 3, "system", r#"{"time":{"created":1}}"#)?
+            put(db, 4, "assistant", step_json(if split { "" } else { done_tool("t2") }))?
+            if split { insert_part(db, "s1", "m4", 0, 1, done_tool("t2"))? }
+            put(db, 5, "assistant", step_json(r#"{"type":"text","text":"done"}"#))?
+            let reply = window(db, asked(.Latest, false, .Some(HIDE_ALL)), .None, split, .None)?
+            std.test.assert_eq("rows", edges(reply)?, "m1 m2 m5 latest")
+            std.test.assert_eq("content", message(reply, 1, "content")?, r#"[{"textRunOrdinal":0,"partIndex":2,"type":"text","text":"answer"}]"#)
+            std.test.assert_eq("usage", message(reply, 2, "priorTurnUsage")?, r#"{"tokens":{"input":5,"output":7,"reasoning":0,"cache":{"read":0,"write":0}},"cost":0.25}"#)
+        }
+    }
+}
+
+test "a filter that shows nothing stops at the scan cap and keeps a way back" {
+    provide { cn.sqlite.Sqlite, std.sys.Host } {
+        let db = memory_store(false)?
+        defer db.close()
+        db.exec("BEGIN; INSERT INTO session_message VALUES('m0','s1','user',0,0,0,'{\"time\":{\"created\":1}}'); WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<16390) INSERT INTO session_message SELECT 'm'||i,'s1','system',i,i,i,'{\"time\":{\"created\":'||i||'}}' FROM n; COMMIT")?
+        provide { Cancel.Never } {
+            let reply = window(db, asked(.Latest, false, .Some(HIDE_ALL)), .None, false, .None)?
+            std.test.assert_eq("latest", edges(reply)?, "m7 older=m7 latest")
+            std.test.assert_eq("shell", message(reply, 0, "")?, r#"{"id":"m7","type":"idle","time":{"created":7}}"#)
+            let reply = window(db, asked(.Before("m7"), false, .Some(HIDE_ALL)), .None, false, .None)?
+            std.test.assert_eq("before", edges(reply)?, "m0 m7 latest")
+        }
+        provide { Cancel.Soon } {
+            assert (try window(db, asked(.Latest, false, .Some(HIDE_ALL)), .None, false, .None)) == .Err(Stop.Cancelled)
+        }
+    }
+}
+
+test "an oversized reply keeps its place and leaves the others readable" {
+    provide { cn.sqlite.Sqlite, std.sys.Host, Cancel.Never } {
+        for split in [false, true] {
+            let db = memory_store(split)?
+            defer db.close()
+            let huge = "{\"type\":\"text\",\"text\":\"${"x".repeat(MESSAGE_LIMIT.to_u64())}\"}"
+            put(db, 1, "user", r#"{"time":{"created":1},"text":"q"}"#)?
+            put(db, 2, "assistant", step_json(if split { "" } else { huge }))?
+            if split { insert_part(db, "s1", "m2", 0, 1, huge)? }
+            put(db, 3, "user", r#"{"time":{"created":1},"text":"again"}"#)?
+            put(db, 4, "assistant", step_json(r#"{"type":"text","text":"done"}"#))?
+            put(db, 5, "user", r#"{"time":{"created":1},"text":"undone"}"#)?
+            for filtered in [false, true] {
+                for by_reference in [false, true] {
+                    let filter: Option<WindowFilter> = if filtered { .Some(HIDE_ALL) } else { .None }
+                    let reply = window(db, asked(.Latest, by_reference, filter), .Some("m5"), split, .None)?
+                    std.test.assert_eq("split=$split filtered=$filtered", edges(reply)?, "m1 m2 m3 m4 latest")
+                    std.test.assert_eq("stand-in", message(reply, 1, "")?, r#"{"id":"m2","type":"assistant","time":{"created":1,"completed":2},"tooLarge":true,"text":""}"#)
+                    std.test.assert_eq("done", message(reply, 3, "content")?, r#"[{"type":"text","text":"done"}]"#)
+                }
+            }
+        }
+    }
+}
+
+test "a window holds 24 MiB, and refuses what would take far more memory" {
+    provide { cn.sqlite.Sqlite, std.sys.Host, Cancel.Never } {
+        let db = memory_store(false)?
+        defer db.close()
+        let big = "{\"time\":{\"created\":1},\"content\":[{\"type\":\"text\",\"text\":\"${"x".repeat(9 * 1024 * 1024)}\"}]}"
+        for seq in 1i64..3 { put(db, seq, "assistant", big)? }
+        std.test.assert_eq("18 MiB", edges(window(db, asked(.Latest, false, .None), .None, false, .None)?)?, "m1 m2 latest")
+        put(db, 3, "assistant", big)?
+        std.test.assert_eq("27 MiB", edges(window(db, asked(.Latest, false, .None), .None, false, .None)?)?, UNSUPPORTED)
+        db.exec("DELETE FROM session_message")?
+        let big = step_json("{\"type\":\"text\",\"text\":\"${"x".repeat(6 * 1024 * 1024)}\"}")
+        for seq in 1i64..6 { put(db, seq, "assistant", big)? }
+        for (target, want) in [(Target.Latest, "m3 m4 m5 older=m3 latest"), (Target.After("m2"), "m2 m3 m4 older=m2 newer=m4")] {
+            std.test.assert_eq("$target", edges(window(db, asked(target, false, .Some(HIDE_ALL)), .None, false, .None)?)?, want)
+        }
+        db.exec("DELETE FROM session_message")?
+        put(db, 1, "assistant", "{\"time\":{\"created\":1},\"nums\":[${"1,".repeat(1000000)}1]}")?
+        assert (try window(db, asked(.Latest, false, .None), .None, false, .None)) == .Err(Stop.Fallback("window_memory_budget"))
+    }
+}

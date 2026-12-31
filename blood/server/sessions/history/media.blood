@@ -1,0 +1,255 @@
+/// Images and files a message names as `media:<sha256>`: where OpenCode keeps them, and their
+/// inlining as base64 (`message-media.ts`). Everything here only reads.
+namespace cn.server.sessions.history
+
+const MEDIA_BATCH: u64 = 500
+
+/// Where a blob is, and its size.
+@derive(Copy, Eq, Show)
+pub enum Blob { Disk { size: u64 }, Legacy { size: u64 } }
+
+pub fn Blob.size(b: Blob) -> u64 { match b { .Disk { size } => size, .Legacy { size } => size } }
+
+/// The blob storages this database has. `v2` names files of `dir`; the legacy one holds bytes.
+pub struct BlobStore {
+    pub legacy: bool
+    pub legacy_refs: bool
+    pub v2: bool
+    pub v2_refs: bool
+    /// A table of one of those names has a shape this reader doesn't know.
+    pub unknown: bool
+    pub dir: Option<str>
+}
+
+/// `dir` is the local blobs folder, absent when it could not be proven.
+pub fn BlobStore.inspect(db: cn.sqlite.Db, dir: Option<str>) -> BlobStore
+    needs { cn.sqlite.Sqlite } fails { cn.sqlite.Error } {
+    let blob = table_columns(db, "blob")?
+    let refs = table_columns(db, "blob_ref")?
+    let blob_v2 = table_columns(db, "blob_v2")?
+    let refs_v2 = table_columns(db, "blob_ref_v2")?
+    let legacy = has_columns(blob, ["hash", "data"])
+    let legacy_refs = has_columns(refs, ["session_id", "message_id", "hash"])
+    let v2 = has_columns(blob_v2, ["id", "hash"])
+    let v2_refs = has_columns(refs_v2, ["session_id", "message_id", "blob_id"])
+    let odd = blob.len() + refs.len() > 0 && !(legacy && legacy_refs)
+    let odd_v2 = blob_v2.len() + refs_v2.len() > 0 && !(v2 && v2_refs)
+    BlobStore { legacy, legacy_refs, v2, v2_refs, unknown: odd || odd_v2, dir: dir.clone() }
+}
+
+pub fn is_hex64(s: str) -> bool {
+    s.len() == 64 && std.bytes.of_str(s).all({ b => (b >= '0' && b <= '9') || (b >= 'a' && b <= 'f') })
+}
+
+/// The hash a `media:` address names.
+pub fn media_hash(uri: str) -> Option<str> {
+    if !uri.starts_with("media:") || !is_hex64(uri[6..]) { return .None }
+    .Some(uri[6..].clone())
+}
+
+/// Opens a blob without following a link at its name, nor waiting on a pipe. `.None` when it is
+/// absent; anything that is not a plain file gives no answer.
+priv fn open_blob(dir: str, hash: str) -> Option<(std.os.Fd, u64)> needs { std.sys.Fs } fails { Stop } {
+    if !is_hex64(hash) { return .None }
+    let fd = std.sys.Fs.open(std.path.join(dir, hash), .ReadNonBlockNoFollow) catch {
+        std.sys.IoError { kind: .NotFound, .. } => return .None
+        _ => fail Stop.Fallback("blob_open_failed")
+    }
+    errdefer std.sys.Fs.close_quiet(move fd)
+    let stat = std.sys.Fs.stat_fd(fd) catch { _ => fail Stop.Fallback("blob_stat_failed") }
+    if stat.kind != .File { fail Stop.Fallback("blob_non_regular") }
+    .Some((fd, stat.len))
+}
+
+pub fn blob_size(dir: str, hash: str) -> Option<u64> needs { std.sys.Fs } fails { Stop } {
+    let .Some((fd, size)) = open_blob(dir, hash)? else { return .None }
+    std.sys.Fs.close_quiet(move fd)
+    .Some(size)
+}
+
+/// The bytes of a blob of at most `limit`.
+pub fn read_blob(dir: str, hash: str, limit: u64) -> Option<Vec<u8>> needs { std.sys.Fs } fails { Stop } {
+    let .Some((fd, size)) = open_blob(dir, hash)? else { return .None }
+    defer std.sys.Fs.close_quiet(move fd)
+    if size > limit { fail Stop.Fallback("blob_oversize") }
+    let out = std.bytes.Bytes.with_capacity(size)
+    loop {
+        let got = std.sys.Fs.read_at(fd, out.len(), limit + 1 - out.len(), mut out) catch {
+            _ => fail Stop.Fallback("blob_read_failed")
+        }
+        if out.len() > limit { fail Stop.Fallback("blob_oversize") }
+        if got == 0 { break }
+    }
+    .Some(out.into_vec())
+}
+
+priv fn placeholders(n: u64) -> str { std.text.join(["?" for _ in 0..n], ",") }
+
+/// Whether references can be read here at all.
+pub fn BlobStore.check(s: BlobStore) fails { Stop } {
+    if s.unknown || !(s.v2 || s.legacy) { fail unsupported() }
+    if s.v2 && s.dir is .None { fail Stop.Fallback("blobs_dir_unavailable") }
+}
+
+/// Where each blob is: the disk store first, then the legacy table. One found nowhere is absent.
+pub fn BlobStore.find(s: BlobStore, db: cn.sqlite.Db, hashes: Vec<str>) -> Map<str, Blob>
+    needs { cn.sqlite.Sqlite, std.sys.Fs, Cancel } fails { cn.sqlite.Error, Stop } {
+    let found: Map<str, Blob> = Map.new()
+    if s.v2 && s.dir is .Some(dir) {
+        let from: u64 = 0
+        while from < hashes.len() {
+            let to = std.num.min(from + MEDIA_BATCH, hashes.len())
+            let args: Vec<cn.sqlite.Value> = [.Text(hashes[i].clone()) for i in from..to]
+            let sql = "SELECT DISTINCT hash FROM blob_v2 WHERE hash IN (${placeholders(to - from)})"
+            for hash in db.all(sql, args, { r => r.text(0)? })? {
+                stop_if_cancelled()?
+                if blob_size(dir, hash)? is .Some(size) { found.insert(hash.clone(), .Disk(size)) }
+            }
+            from = to
+        }
+    }
+    let left: Vec<str> = [h.clone() for h in hashes if !found.contains(h)]
+    if !s.legacy { return found }
+    let from: u64 = 0
+    while from < left.len() {
+        stop_if_cancelled()?
+        let to = std.num.min(from + MEDIA_BATCH, left.len())
+        let args: Vec<cn.sqlite.Value> = [.Text(left[i].clone()) for i in from..to]
+        let sql = "SELECT hash, typeof(data), length(data) FROM blob WHERE hash IN (${placeholders(to - from)})"
+        for (hash, kind, size) in db.all(sql, args, { r => (r.text(0)?, r.text(1)?, r.int(2)?) })? {
+            if kind != "blob" { fail Stop.Fallback("blob_legacy_non_blob") }
+            found.insert(hash.clone(), .Legacy(size.to_u64()))
+        }
+        from = to
+    }
+    found
+}
+
+/// The blob `message` owns under `hash`, as `ownedMediaBlob` in `media-blob.ts` finds it.
+pub fn BlobStore.owned(s: BlobStore, db: cn.sqlite.Db, session: str, message: str, hash: str) -> Option<Blob>
+    needs { cn.sqlite.Sqlite, std.sys.Fs, Cancel } fails { cn.sqlite.Error, Stop } {
+    stop_if_cancelled()?
+    if !is_hex64(hash) || s.unknown { return .None }
+    if s.v2 && s.dir is .None { fail Stop.Fallback("blobs_dir_unavailable") }
+    let args: Vec<cn.sqlite.Value> = [.Text(session.clone()), .Text(message.clone()), .Text(hash.clone())]
+    if s.v2 && s.v2_refs && s.dir is .Some(dir) {
+        let sql = "SELECT 1 FROM blob_ref_v2 r JOIN blob_v2 b ON b.id=r.blob_id WHERE r.session_id=? AND r.message_id=? AND b.hash=? LIMIT 1"
+        let owned = db.first(sql, args) { r => r.int(0)? }?.is_some()
+        if owned && blob_size(dir, hash)? is .Some(size) { return .Some(.Disk(size)) }
+    }
+    if !s.legacy || !s.legacy_refs { return .None }
+    let sql = "SELECT length(b.data) FROM blob b JOIN blob_ref r ON r.hash=b.hash WHERE r.session_id=? AND r.message_id=? AND r.hash=? AND typeof(b.data)='blob'"
+    if db.first(sql, args, { r => r.int(0)? })? is .Some(size) { return .Some(.Legacy(size.to_u64())) }
+    .None
+}
+
+/// The whole blob, which must still have the size it was found with.
+pub fn BlobStore.read(s: BlobStore, db: cn.sqlite.Db, hash: str, blob: Blob) -> Vec<u8>
+    needs { cn.sqlite.Sqlite, std.sys.Fs, Cancel } fails { cn.sqlite.Error, Stop } {
+    stop_if_cancelled()?
+    let bytes = match blob {
+        .Disk { size } => read_blob(s.dir ?? fail Stop.Fallback("blobs_dir_unavailable"), hash, size)?
+        .Legacy(_) => db.first("SELECT data FROM blob WHERE hash=?", [.Text(hash.clone())]) { r => r.bytes(0)? }?
+    }
+    let bytes = bytes ?? fail Stop.Fallback("blob_disappeared")
+    if bytes.len() != blob.size() { fail Stop.Fallback("blob_size_changed") }
+    bytes
+}
+
+pub fn base64_len(bytes: u64) -> u64 { (bytes + 2) / 3 * 4 }
+
+/// The decoded length of canonical standard base64, checked without decoding it.
+pub fn base64_decoded_len(text: str) -> Option<u64> {
+    let len = text.len()
+    if len % 4 != 0 { return .None }
+    if len == 0 { return .Some(0) }
+    let padding: u64 = if text.byte(len - 1) != '=' { 0 } else if text.byte(len - 2) != '=' { 1 } else { 2 }
+    for i in 0..len - padding {
+        let b = text.byte(i)
+        if !(std.text.is_ascii_alpha(b) || std.text.is_ascii_digit(b) || b == '+' || b == '/') { return .None }
+    }
+    // The bits that padding leaves unused in the last character must be zero.
+    let last = text[len - padding - 1..len - padding]
+    if padding == 1 && !"AEIMQUYcgkosw048".contains(last) { return .None }
+    if padding == 2 && !"AQgw".contains(last) { return .None }
+    .Some(len / 4 * 3 - padding)
+}
+
+/// A reference written in a message's JSON at `start..end`, and what replaces it.
+pub struct MediaRef {
+    pub start: u64
+    pub end: u64
+    pub hash: str
+    /// The JSON around the base64 of the blob.
+    before: str
+    after: str
+    /// The JSON that says the blob is gone.
+    missing: str
+    pub blob: Option<Blob> = .None
+}
+
+/// How many bytes inlining this reference writes in place of `end - start`.
+pub fn MediaRef.len(r: MediaRef) -> u64 {
+    if r.blob is .Some(b) { r.before.len() + base64_len(b.size()) + r.after.len() } else { r.missing.len() }
+}
+
+priv fn json_str(s: str) -> str {
+    let out = std.bytes.Bytes.new()
+    std.json.push_str(mut out, s)
+    out.into_str_lossy()
+}
+
+/// The hash of an attached file (`tool` false) or of a file a tool returned.
+priv fn referenced(n: std.json.DocNode, tool: bool) -> Option<str> {
+    if !n.is_object() || str_at(n, "mime") is .None { return .None }
+    if tool && (str_at(n, "type") != .Some("file") || (n.get("name") is .Some(name) && !name.is_str())) { return .None }
+    media_hash(str_at(n, "uri") ?? return .None)
+}
+
+/// Writes a file, noting it in `refs` when it is a reference.
+pub fn write_file(n: std.json.DocNode, tool: bool, mut out: std.bytes.Bytes, mut refs: Vec<MediaRef>) {
+    let start = out.len()
+    wire(n, mut out)
+    let .Some(hash) = referenced(n, tool) else { return }
+    let mime = str_at(n, "mime") ?? ""
+    let gone = if str_at(n, "name") is .Some(name) { "[media unavailable: $name ($mime)]" } else { "[media unavailable: $mime]" }
+    let (key, value) = if tool { ("uri", json_str("data:$mime;base64,")) } else { ("data", "\"\"") }
+    // The replaced member comes first, so its value ends the text before the base64.
+    let whole = std.bytes.Bytes.new()
+    write_object(n, ["uri"], [Field { key: key.clone(), json: value.clone() }], mut whole)
+    let split = key.len() + 3 + value.len()
+    let text = whole.into_str_lossy()
+    let missing = std.bytes.Bytes.new()
+    if tool { missing.push_str("{\"type\":\"text\",\"text\":${json_str(gone)}}") } else {
+        write_object(n, ["uri"], [
+            Field { key: "data", json: "\"${std.enc.base64_str(gone, .Standard)}\"" }
+            Field { key: "mime", json: "\"text/plain\"" }
+        ], mut missing)
+    }
+    refs.push(MediaRef {
+        start, end: out.len(), hash, before: text[..split].clone(), after: text[split..].clone(),
+        missing: missing.into_str_lossy(),
+    })
+}
+
+/// Writes one content part with `extra`, noting the files a finished tool returned.
+pub fn write_part(n: std.json.DocNode, extra: Vec<Field>, mut out: std.bytes.Bytes, mut refs: Vec<MediaRef>) {
+    if str_at(n, "type") == .Some("tool") && n.get("state") is .Some(state) && state.get("content") is .Some(items)
+        && items.is_array() && str_at(state, "status") is .Some(status) && (status == "completed" || status == "error") {
+        // Both objects hold at least the member just read, so a comma can follow.
+        write_object(n, ["state"], extra, mut out)
+        out.truncate(out.len() - 1)
+        out.push_str(",\"state\":")
+        write_object(state, ["content"], [], mut out)
+        out.truncate(out.len() - 1)
+        out.push_str(",\"content\":[")
+        let it = items.elems()
+        let first = true
+        while it.next(items) is .Some(item) {
+            if !first { out.push_byte(',') }
+            first = false
+            write_file(item, true, mut out, mut refs)
+        }
+        out.push_str("]}}")
+    } else if n.is_object() { write_object(n, [], extra, mut out) } else { wire(n, mut out) }
+}

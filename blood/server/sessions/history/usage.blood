@@ -1,0 +1,148 @@
+/// Usage of the hidden steps between two shown messages of a filtered window
+/// (`navigation-store/usage.ts`). The SQL is the plugin's, so both read the same numbers.
+namespace cn.server.sessions.history
+
+priv fn part_rows(fields: str) -> str {
+    "(SELECT $fields FROM session_part p WHERE p.message_id=raw.id ORDER BY ordinal LIMIT ${MAX_PARTS + 1})"
+}
+
+/// The `codenomad_envelope` column of `message-storage.ts`: the inline message of a split row,
+/// `NULL` unless both stores are consistent and within the message limit.
+priv fn envelope_sql() -> str {
+    let count = "(SELECT count(*) FROM ${part_rows("1")})"
+    let bytes = "(octet_length(raw.data) + (SELECT coalesce(sum(bytes),0)+count(*) FROM ${part_rows("octet_length(data) AS bytes")}))"
+    let invalid = "EXISTS(SELECT 1 FROM ${part_rows("session_id,ordinal,type,call_id,data")} WHERE session_id IS NOT raw.session_id OR typeof(ordinal)<>'integer' OR ordinal<0 OR ordinal>$MAX_SAFE_INTEGER OR typeof(data)<>'text' OR CASE WHEN json_valid(data) THEN json_type(data,'$$.type') IS NOT 'text' OR json_extract(data,'$$.type') IS NOT type OR CASE WHEN type='tool' THEN json_type(data,'$$.id') IS NOT 'text' OR call_id IS NOT json_extract(data,'$$.id') ELSE call_id IS NOT NULL END ELSE 1 END)"
+    "CASE WHEN EXISTS(SELECT 1 FROM session_part p WHERE p.message_id=raw.id) THEN CASE WHEN raw.type='assistant' AND $count<=$MAX_PARTS AND $bytes<=$MESSAGE_LIMIT THEN CASE WHEN json_valid(raw.data) THEN CASE WHEN json_type(raw.data,'$$.content')='array' AND NOT $invalid AND NOT EXISTS(SELECT 1 FROM json_each(raw.data,'$$.content') tail WHERE tail.type<>'object') THEN raw.data END END END ELSE CASE WHEN octet_length(raw.data)<=$MESSAGE_LIMIT THEN raw.data END END"
+}
+
+/// Rows between two sequences.
+const GAP: str = "AND seq > ? AND seq < ?"
+
+/// One row per scanned message: its type, and for an assistant step its usage as JSON text,
+/// `NULL` for a step too large to read within the memory bound.
+priv fn skipped_sql(scope: Scope) -> str {
+    let split = if scope.split {
+        " UNION ALL SELECT p.ordinal-9007199254740992,p.type,CASE WHEN p.type IN ('text','file','reasoning') THEN p.data END FROM session_part p WHERE p.message_id=candidate.id"
+    } else { "" }
+    let parts = "SELECT key AS pos, CASE WHEN type='object' THEN CASE WHEN json_type(value,'$$.type')='text' THEN json_extract(value,'$$.type') END END AS part_type, value FROM json_each(data,'$$.content')$split"
+    let kind = "WITH kinds AS MATERIALIZED (SELECT pos, CASE WHEN part_type IS NULL OR part_type='' THEN 'invalid' WHEN part_type='tool' THEN 'work' WHEN part_type='reasoning' THEN CASE WHEN ${non_blank_text_sql("value", false)} THEN 'work' ELSE 'emptyReasoning' END WHEN part_type='text' AND ${ordinary_text_sql("value")} AND ${non_blank_text_sql("value", true)} THEN 'answer' WHEN part_type='file' AND json_type(value,'$$.name')='text' AND length(json_extract(value,'$$.name'))>0 THEN 'answer' ELSE 'other' END AS kind FROM ($parts)) SELECT CASE WHEN max(kind='invalid') THEN 'invalid' WHEN max(kind='answer') THEN CASE WHEN max(pos) FILTER (WHERE kind='work') > max(pos) FILTER (WHERE kind='answer') THEN 'suffix' ELSE 'answer' END WHEN max(kind IN ('work','emptyReasoning')) THEN 'work' WHEN count(*)>0 THEN 'other' END FROM kinds"
+    let column = if scope.split { "codenomad_envelope" } else { "data" }
+    let usage = "(WITH message(data) AS MATERIALIZED (SELECT candidate.$column) SELECT CASE WHEN NOT json_valid(data) THEN NULL WHEN json_type(data,'$$.content')='array' THEN json_object('invalid',json_type(data,'$$.tokens')<>'object' OR json_type(data,'$$.cost') NOT IN ('integer','real'), 'tokens',json_extract(data,'$$.tokens'), 'cost',json_extract(data,'$$.cost'), 'text',${non_blank_text_sql("data", true)}, 'kind',($kind)) END FROM message)"
+    // A split envelope is already `NULL` above the limit.
+    if !scope.split { usage = "CASE WHEN octet_length(candidate.data)<=$MESSAGE_LIMIT THEN $usage END" }
+    let table = if scope.split {
+        "(SELECT raw.id AS id,raw.session_id AS session_id,raw.type AS type,raw.seq AS seq,${envelope_sql()} AS codenomad_envelope FROM session_message raw)"
+    } else { "session_message" }
+    "SELECT seq,type,CASE WHEN type='assistant' THEN $usage END AS usage FROM $table candidate WHERE ${scope.where_sql()} $GAP ORDER BY seq DESC LIMIT $FILTER_MAX_SCAN"
+}
+
+@derive(Copy)
+struct Totals { input: i64 = 0, output: i64 = 0, reasoning: i64 = 0, cache_read: i64 = 0, cache_write: i64 = 0, cost: f64 = 0.0, any: bool = false }
+
+/// The member `key`, unless it is absent or null.
+priv fn set_at(n: std.json.DocNode, key: str) -> Option<std.json.DocNode> from { n } {
+    let v = n.get(key) ?? return .None
+    if v.is_null() { .None } else { .Some(v) }
+}
+
+/// Adds the count at `key` when there is one; false when it isn't a safe integer.
+priv fn add_count(n: std.json.DocNode, key: str, mut total: i64, mut present: bool) -> bool {
+    let .Some(v) = n.get(key) else { return true }
+    let x = v.as_f64() ?? return false
+    if !(x >= 0.0 && x <= MAX_SAFE_INTEGER.to_f64()) || x.to_i64().to_f64() != x { return false }
+    if total + x.to_i64() > MAX_SAFE_INTEGER { return false }
+    total += x.to_i64()
+    present = true
+    true
+}
+
+/// Mirrors `addUsageFromRow`; false ends the sum without it.
+priv fn Totals.add(mut t: Totals, n: std.json.DocNode) -> bool {
+    if n.get("invalid") is .Some(v) && (v.as_i64() ?? 0) != 0 { return false }
+    if set_at(n, "cost") is .Some(v) {
+        let cost = v.as_f64() ?? return false
+        let sum = t.cost + cost
+        if !(cost >= 0.0) || sum - sum != 0.0 { return false }
+        t.cost = sum
+        t.any = true
+    }
+    let .Some(tokens) = set_at(n, "tokens") else { return true }
+    t.any = true
+    let present = false
+    if !add_count(tokens, "input", mut t.input, mut present) || !add_count(tokens, "output", mut t.output, mut present)
+        || !add_count(tokens, "reasoning", mut t.reasoning, mut present) { return false }
+    if tokens.get("cache") is .Some(cache) {
+        if !cache.is_object() || !add_count(cache, "read", mut t.cache_read, mut present)
+            || !add_count(cache, "write", mut t.cache_write, mut present) { return false }
+    }
+    present
+}
+
+priv fn Totals.json(t: Totals) -> str {
+    let cost = std.bytes.Bytes.new()
+    push_number(t.cost, mut cost)
+    "{\"tokens\":{\"input\":${t.input},\"output\":${t.output},\"reasoning\":${t.reasoning},\"cache\":{\"read\":${t.cache_read},\"write\":${t.cache_write}}},\"cost\":${cost.into_str_lossy()}}"
+}
+
+/// A place in the session: a message and its sequence.
+pub struct Place { pub id: str, pub seq: i64 }
+
+/// The statement that walks hidden steps, prepared once for a window: preparing it costs far more
+/// than one read.
+pub linear struct UsageReader { steps: cn.sqlite.Stmt }
+
+pub fn UsageReader.open(db: cn.sqlite.Db, scope: Scope) -> UsageReader needs { cn.sqlite.Sqlite } fails { cn.sqlite.Error } {
+    UsageReader { steps: db.prepare(skipped_sql(scope))? }
+}
+
+pub fn UsageReader.close(move u: UsageReader) needs { cn.sqlite.Sqlite } {
+    let UsageReader { steps } = move u
+    steps.finalize()
+}
+
+priv fn starts_turn(kind: str) -> bool { kind == "user" || kind == "shell" }
+
+priv fn covered(join: Place, t: Totals) -> str { "\"priorGapAfter\":${json_str(join.id)},\"priorGapUsage\":${t.json()}" }
+
+/// Sums the steps after `after` and before `before`, as the members to add to a message. `join` is
+/// the row where the next page takes over, giving the part of the sum this page already covers.
+pub fn UsageReader.read(u: UsageReader, db: cn.sqlite.Db, scope: Scope, after: Option<i64>, before: i64, join: Option<Place>) -> Option<str>
+    needs { cn.sqlite.Sqlite, Cancel } fails { cn.sqlite.Error, Stop } {
+    let from = after ?? std.i64.MIN
+    u.steps.bind(scope.args([.Int(from), .Int(before)]))?
+    let totals = Totals {}
+    let gap: Option<str> = .None
+    let scanned: i64 = 0
+    while u.steps.step()? {
+        stop_if_cancelled()?
+        scanned += 1
+        let (seq, kind) = (u.steps.int(0)?, u.steps.text(1)?)
+        if join is .Some(at) && at.seq == seq { gap = .Some(covered(at, totals)) }
+        if starts_turn(kind) { break }
+        if kind == "assistant" {
+            let .Some(text) = u.steps.opt_text(2)? else { return gap }
+            let doc = parse_doc(text) catch { _ => fail Stop.Fallback("window_usage_json") }
+            let usage = doc.root()
+            let has_text = if usage.get("text") is .Some(v) { (v.as_i64() ?? 0) != 0 } else { false }
+            let step = str_at(usage, "kind") ?? if has_text { "answer" } else { "" }
+            if step == "invalid" { return gap }
+            if step == "answer" { break }
+            if (step == "work" || step == "suffix") && !totals.add(usage) { return gap }
+            if step == "suffix" { break }
+        }
+        if scanned == FILTER_MAX_SCAN {
+            // Stopping at the cap inside a turn gives no sum.
+            let sql = "SELECT type FROM session_message WHERE ${scope.where_sql()} $GAP ORDER BY seq DESC LIMIT 1"
+            let older = db.first(sql, scope.args([.Int(from), .Int(seq)])) { r => r.text(0)? }?
+            if older is .Some(kind) && !starts_turn(kind) { return gap }
+        }
+    }
+    if join is .Some(at) && after == .Some(at.seq) { return .Some(covered(at, totals)) }
+    if !totals.any { return gap }
+    let out = "\"priorTurnUsage\":${totals.json()}"
+    if after is .None {
+        out.push(",\"priorTurnComplete\":true")
+        if gap is .Some(g) { out.push(",$g") }
+    }
+    .Some(out)
+}

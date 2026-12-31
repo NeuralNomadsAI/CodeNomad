@@ -1,0 +1,344 @@
+/// One window message as the plugin returns it (`navigation-store/projection.ts`). It is measured
+/// before it is written, so a filtered window can choose its rows without holding them.
+///
+/// Numbers are written as JavaScript writes them, so a measured size is the plugin's own.
+namespace cn.server.sessions.history
+
+pub const WINDOW_BYTES: u64 = 24 * 1024 * 1024
+/// What a window reply may reserve (`WINDOW_LIMIT` of the history routes).
+const WIRE_BYTES: u64 = 24 * 1024 * 1024 + 64 * 1024
+/// What a window and the message being read may take together.
+const PEAK_BYTES: u64 = 32 * 1024 * 1024 + 64 * 1024
+const PARSED_BYTES: u64 = 18 * 1024 * 1024
+
+pub struct Selected { pub id: str, pub kind: str, pub seq: i64, pub bytes: i64 }
+
+/// The statements that read stored messages.
+pub linear struct Reader { raw: cn.sqlite.Stmt, parts: cn.sqlite.Stmt, split: bool }
+
+pub fn Reader.open(db: cn.sqlite.Db, split: bool) -> Reader needs { cn.sqlite.Sqlite } fails { cn.sqlite.Error } {
+    let raw = db.prepare("SELECT CASE WHEN octet_length(data)<=$MESSAGE_LIMIT THEN data END FROM session_message WHERE +session_id=? AND id=?")?
+    errdefer raw.finalize()
+    let parts = db.prepare(if split { PARTS_SQL } else { "SELECT ?" })?
+    Reader { raw, parts, split }
+}
+
+pub fn Reader.close(move r: Reader) needs { cn.sqlite.Sqlite } {
+    let Reader { raw, parts, split: _ } = move r
+    raw.finalize()
+    parts.finalize()
+}
+
+pub fn conflict() -> Stop { .Blocked("conflict") }
+
+/// Text that failed to parse: a conflict when SQLite refuses it too, else not ours to judge.
+priv fn refused_json(db: cn.sqlite.Db, raw: str) -> Stop needs { cn.sqlite.Sqlite } fails { cn.sqlite.Error } {
+    if bad_json(db, raw)? is .Blocked(_) { conflict() } else { .Fallback("window_json_parse") }
+}
+
+/// The JSON of a message, its split parts before the inline ones. Rows `message-storage.ts` refuses
+/// are a `conflict`. Text without parts is returned as it is stored.
+pub fn merged(db: cn.sqlite.Db, r: Reader, session: str, kind: str, id: str, move raw: Option<str>) -> str
+    needs { cn.sqlite.Sqlite, Cancel } fails { cn.sqlite.Error, Stop } {
+    let content = std.bytes.Bytes.new()
+    let count: i64 = 0
+    if r.split { r.parts.bind([.Text(id.clone())])? }
+    while r.split && r.parts.step()? {
+        stop_if_cancelled()?
+        count += 1
+        if count > MAX_PARTS || kind != "assistant" { fail conflict() }
+        if r.parts.kind(0) != .Text || r.parts.kind(1) != .Int || r.parts.kind(2) != .Text || r.parts.kind(4) != .Text {
+            fail conflict()
+        }
+        let ordinal = r.parts.int(1)?
+        if r.parts.text(0)? != session || ordinal < 0 || ordinal > MAX_SAFE_INTEGER { fail conflict() }
+        let (kind, call, text) = (r.parts.text(2)?, r.parts.opt_text(3)?, r.parts.text(4)?)
+        let doc = parse_doc(text) catch { _ => fail refused_json(db, text)? }
+        let id = str_at(doc.root(), "id")
+        if str_at(doc.root(), "type") != .Some(kind.clone()) { fail conflict() }
+        if if kind == "tool" { id.is_none() || id != call } else { call.is_some() } { fail conflict() }
+        if count > 1 { content.push_byte(',') }
+        content.push_str(text)
+    }
+    let .Some(raw) = move raw else { fail conflict() }
+    if count == 0 { return raw }
+    with_parts(db, raw, mut content)?
+}
+
+/// A message whose content starts with the parts already written in `content`.
+priv fn with_parts(db: cn.sqlite.Db, raw: str, mut content: std.bytes.Bytes) -> str
+    needs { cn.sqlite.Sqlite } fails { cn.sqlite.Error, Stop } {
+    let doc = parse_doc(raw) catch { _ => fail refused_json(db, raw)? }
+    let root = doc.root()
+    let tail = root.get("content") ?? fail conflict()
+    if !tail.is_array() { fail conflict() }
+    let it = tail.elems()
+    while it.next(tail) is .Some(item) {
+        if !item.is_object() { fail conflict() }
+        content.push_byte(',')
+        content.push_bytes(item.raw_bytes())
+    }
+    let whole = std.bytes.Bytes.with_capacity(content.len() + 256)
+    whole.push_str("{\"content\":[")
+    whole.push_bytes(content)
+    whole.push_byte(']')
+    let it = root.fields()
+    while it.next(root) is .Some(f) {
+        if f.key_eq("content") { continue }
+        whole.push_byte(',')
+        std.json.push_str(mut whole, f.key_str())
+        whole.push_byte(':')
+        whole.push_bytes(f.value.raw_bytes())
+    }
+    whole.push_byte('}')
+    whole.into_str_lossy()
+}
+
+/// What a parsed value weighs against `PARSED_BYTES`.
+pub fn parsed_bytes(n: std.json.DocNode) -> u64 {
+    if n.as_str_bytes() is .Some(s) { return NODE_BYTES + s.len() }
+    let sum = NODE_BYTES
+    if n.is_array() {
+        let it = n.elems()
+        while it.next(n) is .Some(item) { sum += parsed_bytes(item) }
+    } else if n.is_object() {
+        let it = n.fields()
+        while it.next(n) is .Some(f) { sum += 64 + f.key().len() + parsed_bytes(f.value) }
+    }
+    sum
+}
+
+/// What every message of one window is read with.
+pub struct WindowContext {
+    pub session: str
+    pub by_reference: bool
+    pub filter: Option<WindowFilter>
+    pub blobs_dir: Option<str>
+    /// Hidden rows returned only as empty shells that hold a cursor.
+    pub shells: Set<i64> = Set.new()
+    store: Option<BlobStore> = .None
+}
+
+/// `id` and `type` are part of the measured message.
+priv fn measures_meta(w: WindowContext) -> bool { w.by_reference || w.filter.is_some() }
+
+priv fn blob_store(mut w: WindowContext, db: cn.sqlite.Db) -> BlobStore
+    needs { cn.sqlite.Sqlite } fails { cn.sqlite.Error } {
+    if w.store is .None { w.store = .Some(BlobStore.inspect(db, w.blobs_dir)?) }
+    w.store.clone() ?? BlobStore.inspect(db, w.blobs_dir)?
+}
+
+pub struct Projected {
+    /// The message, its references not yet inlined.
+    json: std.bytes.Bytes
+    refs: Vec<MediaRef> = []
+    /// Its size as the plugin counts it.
+    pub bytes: u64
+    /// Its size as written.
+    pub text_bytes: u64
+    /// Whether the stored message already names a field that usage adds.
+    pub usage_keys: bool = false
+    parsed: u64 = 0
+}
+
+/// Stored size above which a row is returned as a stand-in instead of read.
+pub fn stored_limit(kind: str, by_reference: bool) -> i64 {
+    // A user row read by reference leaves its files in place.
+    if by_reference && kind == "user" { USER_MESSAGE_BYTES } else { MESSAGE_LIMIT }
+}
+
+pub fn within(bytes: u64, limit: u64) fails { Stop } { if bytes > limit { fail unsupported() } }
+
+priv fn check_message(id: str, kind: str, root: std.json.DocNode) fails { Stop } {
+    let units = utf16_len(id)
+    let created: Option<f64> = if root.get("time") is .Some(time) && time.get("created") is .Some(at) { at.as_f64() } else { .None }
+    if units == 0 || units > 256 || !valid_message_type(kind) || created is .None {
+        fail Stop.Fallback("window_message_schema")
+    }
+}
+
+/// Reads and measures a row. `held` is what the window already holds.
+pub fn project(db: cn.sqlite.Db, r: Reader, mut w: WindowContext, row: Selected, held: u64) -> Projected
+    needs { cn.sqlite.Sqlite, std.sys.Fs, Cancel } fails { cn.sqlite.Error, Stop } {
+    stop_if_cancelled()?
+    if w.shells.contains(row.seq) { return stand_in(db, w, row, false)? }
+    if row.bytes > stored_limit(row.kind, w.by_reference) { return stand_in(db, w, row, true)? }
+    let budget = std.num.min(PARSED_BYTES, PEAK_BYTES.saturating_sub(held).saturating_sub(row.bytes.to_u64()))
+    if budget < 4096 { fail Stop.Fallback("window_memory_budget") }
+    if w.by_reference && row.kind == "user" { return project_user(db, mut w, row, budget)? }
+
+    r.raw.bind([.Text(w.session.clone()), .Text(row.id.clone())])?
+    if !r.raw.step()? { fail conflict() }
+    let text = merged(db, r, w.session, row.kind, row.id, r.raw.opt_text(0)?)?
+    let doc = parse_doc(text) catch { _ => fail Stop.Fallback("window_json_parse") }
+    let root = doc.root()
+    let parsed = parsed_bytes(root)
+    if parsed > budget { fail Stop.Fallback("window_memory_budget") }
+    if !root.is_object() { fail Stop.Fallback("window_non_object_message") }
+    check_message(row.id, row.kind, root)?
+
+    let extra: Vec<Field> = [Field { key: "id", json: json_str(row.id) }, Field { key: "type", json: json_str(row.kind) }]
+    let omit: Vec<str> = ["id", "type", "priorGapUsage", "priorGapAfter"]
+    let reply = row.kind == "assistant"
+    if reply { for key in ["hiddenTechnicalAfter", "separatedAnswer", "priorTurnComplete", "continuationPartIndex"] { omit.push(key.clone()) } }
+    let out = Projected { json: std.bytes.Bytes.new(), bytes: 0, text_bytes: 0, parsed }
+    out.usage_keys = root.get("priorTurnUsage").is_some() || (!reply && root.get("priorTurnComplete").is_some())
+
+    let completed = if root.get("time") is .Some(time) && time.get("completed") is .Some(at) { !at.is_null() } else { false }
+    // Attached files take the place of returned ones: no message has both.
+    let files: Vec<MediaRef> = []
+    let file_json = std.bytes.Bytes.new()
+    if root.get("files") is .Some(list) && list.is_array() { write_list(list, mut file_json, mut files) { n, mut o, mut refs =>
+        write_file(n, false, mut o, mut refs)
+    } }
+    let lost = false
+    let content_json = std.bytes.Bytes.new()
+    let parts: Vec<MediaRef> = []
+    if root.get("content") is .Some(list) && list.is_array() {
+        omit.push("content")
+        if reply && completed {
+            let stripped = strip_content(list, w.filter)?
+            lost = stripped.lost
+            extra.append_move(move stripped.fields)
+            content_json = move stripped.json
+            parts = move stripped.refs
+        } else {
+            write_list(list, mut content_json, mut parts) { n, mut o, mut refs => write_part(n, [], mut o, mut refs) }
+        }
+    }
+    if !files.is_empty() { omit.push("files") }
+    write_object(root, omit, extra, mut out.json)
+    append_member(mut out, "content", content_json, move parts, files.is_empty())
+    if !files.is_empty() { append_member(mut out, "files", file_json, move files, true) }
+
+    if !out.refs.is_empty() {
+        let store = blob_store(mut w, db)?
+        store.check()?
+        let hashes: Vec<str> = []
+        for m in out.refs { if !hashes.contains(m.hash) { hashes.push(m.hash.clone()) } }
+        let found = store.find(db, hashes)?
+        for i in 0..out.refs.len() { out.refs[i].blob = found.get_cloned(out.refs[i].hash) }
+    }
+    let written = out.json.len()
+    out.text_bytes = inlined_len(out)
+    // The plugin counts the stored size, unless it removed a part, and adds what media bring.
+    let meta = if measures_meta(w) { 0 } else { extra[0].json.len() + extra[1].json.len() + 14 }
+    let stored = if lost { 0 } else { row.bytes.to_u64() }
+    out.bytes = std.num.max(stored, written - meta) + out.text_bytes - written
+    within(out.bytes, MESSAGE_LIMIT.to_u64())?
+    out
+}
+
+priv fn inlined_len(p: Projected) -> u64 {
+    let len = p.json.len()
+    for m in p.refs { len = len + m.len() - (m.end - m.start) }
+    len
+}
+
+priv fn write_list(list: std.json.DocNode, mut out: std.bytes.Bytes, mut refs: Vec<MediaRef>,
+    write: (std.json.DocNode, mut std.bytes.Bytes, mut Vec<MediaRef>) -> ()) {
+    out.push_byte('[')
+    let it = list.elems()
+    while it.next(list) is .Some(item) {
+        if out.len() > 1 { out.push_byte(',') }
+        write(item, mut out, mut refs)
+    }
+    out.push_byte(']')
+}
+
+/// Adds a member to a message that already has some, moving its references with it.
+priv fn append_member(mut p: Projected, key: str, json: std.bytes.Bytes, move refs: Vec<MediaRef>, inline: bool) {
+    if json.is_empty() { return }
+    p.json.truncate(p.json.len() - 1)
+    p.json.push_str(",\"$key\":")
+    let base = p.json.len()
+    p.json.push_bytes(json)
+    p.json.push_byte('}')
+    if !inline { return }
+    for i in 0..refs.len() {
+        refs[i].start += base
+        refs[i].end += base
+    }
+    p.refs.append_move(move refs)
+}
+
+/// Adds the members `inner` spells, and gives the message the size it was assembled with.
+pub fn Projected.add(mut p: Projected, inner: str, bytes: u64) {
+    p.json.truncate(p.json.len() - 1)
+    p.json.push_byte(',')
+    p.json.push_str(inner)
+    p.json.push_byte('}')
+    p.bytes = bytes
+}
+
+/// A message with its place and times only, read without its content: the empty shell of a hidden
+/// row, or with `too_large` the notice shown for an oversized one.
+priv fn stand_in(db: cn.sqlite.Db, w: WindowContext, row: Selected, too_large: bool) -> Projected
+    needs { cn.sqlite.Sqlite } fails { cn.sqlite.Error, Stop } {
+    let sql = "SELECT json_extract(data,'$$.time.created'), json_extract(data,'$$.time.completed') FROM session_message WHERE session_id=? AND id=?"
+    let times = db.first(sql, [.Text(w.session.clone()), .Text(row.id.clone())]) { r =>
+        [if r.kind(i) is .Int | .Real { Option.Some(r.real(i)?) } else { Option<f64>.None } for i in 0u64..2]
+    }? ?? fail conflict()
+    let kind = if too_large { row.kind.clone() } else { "idle" }
+    let created = times[0] ?? 0.0
+    if created - created != 0.0 || !valid_message_type(kind) || row.id.is_empty() || utf16_len(row.id) > 256 {
+        fail Stop.Fallback("window_message_schema")
+    }
+    let json = std.bytes.Bytes.new()
+    json.push_str("{\"id\":${json_str(row.id)},\"type\":\"$kind\",\"time\":{\"created\":")
+    push_number(created, mut json)
+    if too_large && times[1] is .Some(completed) {
+        json.push_str(",\"completed\":")
+        push_number(completed, mut json)
+    }
+    // The reader requires a user message's text.
+    json.push_str(if too_large { "},\"tooLarge\":true,\"text\":\"\"}" } else { "}}" })
+    let bytes = json.len()
+    Projected { json: move json, bytes, text_bytes: bytes }
+}
+
+/// A user message whose files are replaced by labels a client can ask for one by one.
+priv fn project_user(db: cn.sqlite.Db, mut w: WindowContext, row: Selected, budget: u64) -> Projected
+    needs { cn.sqlite.Sqlite, std.sys.Fs, Cancel } fails { cn.sqlite.Error, Stop } {
+    let read = try { user_message(db, blob_store(mut w, db)?, w.session, row.id)? } catch {
+        // Its text alone is over the limit.
+        Stop.Blocked { reason } if row.bytes > MESSAGE_LIMIT && reason == UNSUPPORTED => return stand_in(db, w, row, true)?
+        _ => ?
+    }
+    let doc = parse_doc(read.json) catch { _ => fail Stop.Fallback("user_files_json_parse") }
+    let root = doc.root()
+    let parsed = parsed_bytes(root) + read.files_weight
+    if parsed > budget { fail Stop.Fallback("window_memory_budget") }
+    if !root.is_object() { fail Stop.Fallback("window_non_object_message") }
+    check_message(row.id, row.kind, root)?
+    let extra: Vec<Field> = [Field { key: "id", json: json_str(row.id) }, Field { key: "type", json: json_str(row.kind) }]
+    if read.files is .Some(files) { extra.push(Field { key: "files", json: files }) }
+    let json = std.bytes.Bytes.new()
+    write_object(root, [], extra, mut json)
+    let bytes = json.len()
+    within(bytes, MESSAGE_LIMIT.to_u64())?
+    Projected { json: move json, bytes, text_bytes: bytes, parsed }
+}
+
+/// Appends a message, inlining its media, and returns its size as the plugin counts it.
+pub fn write_message(db: cn.sqlite.Db, mut w: WindowContext, p: Projected, mut out: std.bytes.Bytes) -> u64
+    needs { cn.sqlite.Sqlite, std.sys.Fs, Cancel } fails { cn.sqlite.Error, Stop } {
+    let len = inlined_len(p)
+    if out.len() + len > WIRE_BYTES { fail if measures_meta(w) { unsupported() } else { Stop.Fallback("window_wire_limit") } }
+    if out.len() + len + p.parsed > PEAK_BYTES { fail Stop.Fallback("window_memory_budget") }
+    out.reserve(len)
+    let at: u64 = 0
+    for m in p.refs {
+        out.push_bytes(p.json.view_range(at, m.start))
+        at = m.end
+        if m.blob is .Some(blob) {
+            out.push_str(m.before)
+            out.push_str(std.enc.base64_str(blob_store(mut w, db)?.read(db, m.hash, blob)?, .Standard))
+            out.push_str(m.after)
+        } else { out.push_str(m.missing) }
+    }
+    out.push_bytes(p.json.view_range(at, p.json.len()))
+    let bytes = if measures_meta(w) && !p.refs.is_empty() { std.num.max(p.bytes, len) } else { p.bytes }
+    within(bytes, MESSAGE_LIMIT.to_u64())?
+    bytes
+}

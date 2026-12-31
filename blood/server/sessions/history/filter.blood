@@ -160,7 +160,7 @@ priv fn advance(mut r: Runs, kind: u8) -> (bool, u64) {
 }
 
 /// What a reply's content becomes: its JSON, whether it lost a part and the fields that says so.
-pub struct Stripped { pub json: std.bytes.Bytes, pub lost: bool, pub fields: Vec<Field> }
+pub struct Stripped { pub json: std.bytes.Bytes, pub lost: bool, pub fields: Vec<Field>, pub refs: Vec<MediaRef> = [] }
 
 priv fn number_field(key: str, n: u64) -> Field { Field { key: key.clone(), json: "$n" } }
 
@@ -243,8 +243,8 @@ pub fn strip_content(content: std.json.DocNode, filter: Option<WindowFilter>) ->
         if out.json.len() > 1 { out.json.push_byte(',') }
         if out.lost && part.is_object() {
             extra.push(number_field("partIndex", at))
-            write_object(part, [], extra, mut out.json)
-        } else { wire(part, mut out.json) }
+            write_part(part, extra, mut out.json, mut out.refs)
+        } else { write_part(part, [], mut out.json, mut out.refs) }
     }
     out.json.push_byte(']')
     if out.lost {

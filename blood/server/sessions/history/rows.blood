@@ -1,0 +1,275 @@
+/// Which rows a window reads, by position or through the window filter (`navigation-store/scan.ts`).
+namespace cn.server.sessions.history
+
+pub const PAGE_SIZE: i64 = 200
+/// Rows a filtered window walks in each direction.
+const FILTER_MAX_SCAN: i64 = 16384
+/// Stored bytes a window by reference may read.
+const USER_WINDOW_INPUT: i64 = 64 * 1024 * 1024
+
+/// The page asked for.
+@derive(Eq, Show)
+pub enum Target { Latest, Oldest, Around { id: str }, Before { id: str }, After { id: str } }
+
+pub fn Target.from_json(n: std.json.DocNode) -> Option<Target> {
+    let kind = str_at(n, "kind") ?? return .None
+    if kind == "latest" { return .Some(.Latest) }
+    if kind == "oldest" { return .Some(.Oldest) }
+    let id = str_at(n, "messageID") ?? return .None
+    match kind {
+        "around" => .Some(.Around(id))
+        "before" => .Some(.Before(id))
+        "after" => .Some(.After(id))
+        _ => .None
+    }
+}
+
+pub fn Target.id(t: Target) -> Option<str> {
+    match t { .Latest | .Oldest => .None, .Around { id } | .Before { id } | .After { id } => .Some(id.clone()) }
+}
+
+pub fn Target.json(t: Target) -> str {
+    let kind = match t { .Latest => "latest", .Oldest => "oldest", .Around(_) => "around", .Before(_) => "before", .After(_) => "after" }
+    if t.id() is .Some(id) { "{\"kind\":\"$kind\",\"messageID\":${json_str(id)}}" } else { "{\"kind\":\"$kind\"}" }
+}
+
+/// The visible part of one session: what every query of a window is restricted to.
+pub struct Scope { pub session: str, pub boundary: Option<str>, pub split: bool }
+
+pub fn Scope.where_sql(s: Scope) -> str { if s.boundary.is_some() { "session_id=?$BEFORE_REVERT" } else { "session_id=?" } }
+
+/// The parameters of `where_sql`, then `more`.
+pub fn Scope.args(s: Scope, more: [cn.sqlite.Value]) -> Vec<cn.sqlite.Value> {
+    let out: Vec<cn.sqlite.Value> = [.Text(s.session.clone())]
+    if s.boundary is .Some(at) { out.push(.Text(at.clone())) }
+    for v in more { out.push(v.clone()) }
+    out
+}
+
+/// A row's stored size, `session_part` included.
+priv fn bytes_sql(split: bool) -> str {
+    if !split { return "octet_length(raw.data)" }
+    "CASE WHEN EXISTS(SELECT 1 FROM session_part p WHERE p.message_id=raw.id) THEN octet_length(raw.data) + (SELECT coalesce(sum(b),0)+count(*) FROM (SELECT octet_length(data) AS b FROM session_part p WHERE p.message_id=raw.id ORDER BY ordinal LIMIT ${MAX_PARTS + 1})) ELSE octet_length(raw.data) END"
+}
+
+priv fn selected(s: cn.sqlite.Stmt) -> Selected needs { cn.sqlite.Sqlite } fails { cn.sqlite.Error, Stop } {
+    let seq = s.int(2)?
+    if seq < 0 || seq > MAX_SAFE_INTEGER { fail Stop.Fallback("window_seq_bounds") }
+    Selected { id: s.text(0)?, kind: s.text(1)?, seq, bytes: s.opt_int(3)? ?? 0 }
+}
+
+/// At most `limit` rows from `seq` on (`op` compares with it), nearest first. With `total`, the
+/// ordinary rows must fit in a window together.
+priv fn side(db: cn.sqlite.Db, scope: Scope, op: str, seq: Option<i64>, limit: i64, total: Option<i64>) -> Vec<Selected>
+    needs { cn.sqlite.Sqlite, Cancel } fails { cn.sqlite.Error, Stop } {
+    let clause = if seq.is_some() { "AND seq $op ?" } else { "" }
+    let dir = if op.starts_with(">") { "ASC" } else { "DESC" }
+    let sql = "SELECT raw.id,raw.type,raw.seq,${bytes_sql(scope.split)} FROM session_message raw WHERE ${scope.where_sql()} $clause ORDER BY seq $dir LIMIT ?"
+    let more: Vec<cn.sqlite.Value> = []
+    if seq is .Some(at) { more.push(.Int(at)) }
+    more.push(.Int(limit))
+    let sum = total ?? 0
+    db.all(sql, scope.args(more)) { r =>
+        stop_if_cancelled()?
+        let row = selected(r)?
+        // An oversized row is returned as a stand-in, so it takes nothing from the window.
+        if total.is_some() && row.bytes <= MESSAGE_LIMIT {
+            sum += row.bytes
+            if sum > WINDOW_BYTES.to_i64() { fail unsupported() }
+        }
+        row
+    }?
+}
+
+pub struct Selection {
+    pub rows: Vec<Selected>
+    /// Hidden rows returned only as empty shells that hold a cursor.
+    pub shells: Set<i64> = Set.new()
+    pub older: bool = false
+    pub newer: bool = false
+}
+
+priv fn stored_bytes(rows: [Selected]) -> i64 {
+    let sum: i64 = 0
+    for row in rows { if row.bytes <= MESSAGE_LIMIT { sum += row.bytes } }
+    sum
+}
+
+/// The rows a target names by position alone. `bounded` refuses more than a window holds.
+pub fn select_by_position(db: cn.sqlite.Db, scope: Scope, target: Target, seq: Option<i64>, bounded: bool) -> Vec<Selected>
+    needs { cn.sqlite.Sqlite, Cancel } fails { cn.sqlite.Error, Stop } {
+    let (before, older, after, newer): (str, i64, str, i64) = match target {
+        .Latest => ("<", PAGE_SIZE, ">", 0)
+        .Oldest => ("<", 0, ">", PAGE_SIZE)
+        .Around(_) => ("<", 80, ">=", 120)
+        .Before(_) => ("<", 184, ">=", 16)
+        .After(_) => ("<=", 16, ">", 184)
+    }
+    let rows: Vec<Selected> = []
+    if older > 0 { rows = side(db, scope, before, seq, older, if bounded { .Some(0) } else { .None })? }
+    rows.reverse()
+    if newer > 0 {
+        rows.append_move(side(db, scope, after, seq, newer, if bounded { .Some(stored_bytes(rows)) } else { .None })?)
+    }
+    rows
+}
+
+struct FilteredSide {
+    rows: Vec<Selected> = []
+    /// Whether the row the target names is among them only because it is named.
+    hidden_anchor: bool = false
+    more: bool = false
+    /// The last row walked when none was kept.
+    last: Option<Selected> = .None
+}
+
+/// The keep expression. A row too large to evaluate within the reader's memory bound is shown.
+priv fn bounded_keep_sql(f: WindowFilter, split: bool) -> str {
+    let oversized = "type IN ('assistant','idle') AND octet_length(data)>$MESSAGE_LIMIT"
+    if split {
+        oversized.push(" OR type='assistant' AND EXISTS (SELECT 1 FROM session_part p WHERE p.message_id=session_message.id AND p.session_id=session_message.session_id AND octet_length(p.data)>$MESSAGE_LIMIT)")
+    }
+    "CASE WHEN $oversized THEN 1 ELSE ${f.keep_sql(split)} END"
+}
+
+/// `side` keeping the rows the filter shows, and the one at `must`.
+priv fn filtered_side(db: cn.sqlite.Db, scope: Scope, f: WindowFilter, op: str, seq: Option<i64>, limit: u64, must: Option<i64>) -> FilteredSide
+    needs { cn.sqlite.Sqlite, Cancel } fails { cn.sqlite.Error, Stop } {
+    let clause = if seq.is_some() { "AND seq $op ?" } else { "" }
+    let dir = if op.starts_with(">") { "ASC" } else { "DESC" }
+    let sql = "SELECT id,type,seq,octet_length(data),${bounded_keep_sql(f, scope.split)} FROM session_message WHERE ${scope.where_sql()} $clause ORDER BY seq $dir LIMIT ?"
+    let more: Vec<cn.sqlite.Value> = []
+    if seq is .Some(at) { more.push(.Int(at)) }
+    // One row past the cap tells whether the walk stopped short.
+    more.push(.Int(FILTER_MAX_SCAN + 1))
+    let s = db.prepare(sql)?
+    defer s.finalize()
+    s.bind(scope.args(more))?
+    let out = FilteredSide {}
+    let scanned: i64 = 0
+    while s.step()? {
+        stop_if_cancelled()?
+        if scanned == FILTER_MAX_SCAN {
+            out.more = true
+            break
+        }
+        scanned += 1
+        let row = selected(s)?
+        let keep = s.int(4)? == 1
+        let named = must == .Some(row.seq)
+        if keep || named {
+            if out.rows.len() >= limit {
+                out.more = true
+                break
+            }
+            if !keep { out.hidden_anchor = true }
+            out.rows.push(row)
+            out.last = .None
+        } else if out.rows.is_empty() { out.last = .Some(row) }
+    }
+    out
+}
+
+pub fn select_filtered(db: cn.sqlite.Db, scope: Scope, f: WindowFilter, target: Target, seq: Option<i64>) -> Selection
+    needs { cn.sqlite.Sqlite, Cancel } fails { cn.sqlite.Error, Stop } {
+    let out = Selection { rows: [] }
+    if target is .Latest | .Oldest {
+        let op = if target is .Latest { "<" } else { ">" }
+        let found = filtered_side(db, scope, f, op, .None, PAGE_SIZE.to_u64(), .None)?
+        let more = found.more
+        out.rows = found.rows.clone()
+        if out.rows.is_empty() {
+            // One non-painted shell keeps a fully hidden session from looking empty.
+            if more && found.last is .Some(last) { out.rows.push(last.clone()) } else { out.rows = side(db, scope, op, .None, 1, .None)? }
+            for row in out.rows { let _ = out.shells.insert(row.seq) }
+        }
+        if target is .Latest {
+            out.rows.reverse()
+            out.older = more
+        } else { out.newer = more }
+    } else {
+        let (prev, next) = match target {
+            .Around(_) => (filtered_side(db, scope, f, "<", seq, 80, .None)?, filtered_side(db, scope, f, ">=", seq, 120, seq)?)
+            .Before(_) => (filtered_side(db, scope, f, "<", seq, 184, .None)?, filtered_side(db, scope, f, ">=", seq, 16, seq)?)
+            _ => (filtered_side(db, scope, f, "<=", seq, 16, seq)?, filtered_side(db, scope, f, ">", seq, 184, .None)?)
+        }
+        if !(target is .Around(_)) {
+            if (prev.hidden_anchor || next.hidden_anchor) && seq is .Some(at) { let _ = out.shells.insert(at) }
+            // A page whose rows are all hidden keeps the last one walked, to go on from.
+            let far = if target is .Before(_) { prev.clone() } else { next.clone() }
+            if far.rows.is_empty() && far.more && far.last is .Some(last) {
+                let _ = out.shells.insert(last.seq)
+                if target is .Before(_) { prev.rows.push(last.clone()) } else { next.rows.push(last.clone()) }
+            }
+        }
+        out.older = prev.more
+        out.newer = next.more
+        out.rows = prev.rows.clone()
+        out.rows.reverse()
+        out.rows.append_cloned(next.rows)
+    }
+    if scope.split {
+        let s = db.prepare("SELECT ${bytes_sql(true)} FROM session_message raw WHERE +raw.session_id=? AND raw.id=?")?
+        defer s.finalize()
+        for i in 0..out.rows.len() {
+            stop_if_cancelled()?
+            s.bind([.Text(scope.session.clone()), .Text(out.rows[i].id.clone())])?
+            if !s.step()? { fail Stop.Fallback("window_filter_bytes") }
+            out.rows[i].bytes = s.int(0)?
+        }
+    }
+    out
+}
+
+/// How many of `costs` fit in `budget` from `from` on, by `step`, stopping at `end`.
+priv fn take(costs: [i64], from: i64, step: i64, end: i64, mut budget: i64) -> i64 {
+    let n: i64 = 0
+    let i = from
+    while i != end && costs[i.to_u64()] <= budget {
+        budget -= costs[i.to_u64()]
+        n += 1
+        i += step
+    }
+    n
+}
+
+/// The rows, from the target outwards, whose `costs` a window by reference can read.
+pub fn within_input(costs: [i64], target: Target, cut: Option<u64>) -> (u64, u64) fails { Stop } {
+    let budget = USER_WINDOW_INPUT
+    let len = costs.len().to_i64()
+    if target is .Latest | .Oldest {
+        let n = if target is .Latest { take(costs, len - 1, -1, -1, mut budget) } else { take(costs, 0, 1, len, mut budget) }
+        if n == 0 && len > 0 { fail unsupported() }
+        return if target is .Latest { ((len - n).to_u64(), len.to_u64()) } else { (0, n.to_u64()) }
+    }
+    let at = (cut ?? fail conflict()).to_i64()
+    if take(costs, at, 1, at + 1, mut budget) == 0 { fail unsupported() }
+    let (earlier, later): (i64, i64) = (0, 0)
+    if target is .Before(_) {
+        earlier = take(costs, at - 1, -1, -1, mut budget)
+        if at > 0 && earlier == 0 { fail unsupported() }
+        later = take(costs, at + 1, 1, len, mut budget)
+    } else {
+        later = take(costs, at + 1, 1, len, mut budget)
+        if target is .After(_) && at + 1 < len && later == 0 { fail unsupported() }
+        earlier = take(costs, at - 1, -1, -1, mut budget)
+    }
+    ((at - earlier).to_u64(), (at + 1 + later).to_u64())
+}
+
+/// The sequence of the message a target names.
+pub fn anchor_sequence(db: cn.sqlite.Db, scope: Scope, target: Target) -> Option<i64>
+    needs { cn.sqlite.Sqlite } fails { cn.sqlite.Error, Stop } {
+    let .Some(id) = target.id() else { return .None }
+    let sql = "SELECT seq FROM session_message WHERE ${scope.where_sql()} AND id=?"
+    let seq = db.first(sql, scope.args([.Text(id)])) { r => r.int(0)? }? ?? fail Stop.Blocked("anchor_missing")
+    if seq < 0 || seq > MAX_SAFE_INTEGER { fail Stop.Fallback("window_anchor_seq_bounds") }
+    .Some(seq)
+}
+
+/// Whether a row exists on the side of `seq` that `op` names.
+pub fn has_neighbor(db: cn.sqlite.Db, scope: Scope, op: str, seq: i64) -> bool
+    needs { cn.sqlite.Sqlite } fails { cn.sqlite.Error } {
+    let sql = "SELECT 1 FROM session_message WHERE ${scope.where_sql()} AND seq $op ? LIMIT 1"
+    db.first(sql, scope.args([.Int(seq)])) { r => r.int(0)? }?.is_some()
+}
