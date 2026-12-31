@@ -1,0 +1,206 @@
+/// Runs the shared streams, and lets a listener sleep until something concerns it.
+///
+/// Whoever works on a conversation holds a listener: it does what is due, then `wait`s. Events,
+/// commands and finished reads all `ring` the same bell, so a single wait covers them.
+namespace cn.client.stream
+
+priv struct Job { stream: u64, b: cn.client.Backend }
+
+priv linear struct Bell { id: u64, rung: std.sync.Shared<std.sync.Channel<bool>> }
+
+pub struct Live {
+    priv hub: std.sync.Mutex<Hub>
+    priv bells: std.sync.Mutex<Vec<Bell>>
+    /// Streams to run, by number: a task can only be handed plain values.
+    priv jobs: std.sync.Channel<u64>
+    priv targets: std.sync.Mutex<Map<u64, cn.client.Backend>>
+}
+
+pub fn Live.new() -> Live {
+    Live { hub: std.sync.Mutex.new(Hub.new()), bells: std.sync.Mutex.new([]), jobs: std.sync.Channel.unbounded<u64>(), targets: std.sync.Mutex.new(Map.new<u64, cn.client.Backend>()) }
+}
+
+/// Reads or changes the hub, then wakes those it concerns.
+@inline
+pub fn Live.with<R>(l: Live, f: |mut Hub| -> R from { f }) -> R {
+    let out = l.hub.with(f)
+    for id in l.hub.with({ mut h => h.take_rings() }) { l.ring(id) }
+    out
+}
+
+pub fn Live.ring(l: Live, id: u64) {
+    l.bells.with { mut all =>
+        for b in all { if b.id == id { std.sync.Shared.with(b.rung) { c => let _ = c.try_send(true) } } }
+    }
+}
+
+/// The computer woke up or the network changed: streams check at once whether they still live.
+pub fn Live.probe(l: Live) {
+    l.bells.with { mut all =>
+        for b in all { std.sync.Shared.with(b.rung) { c => let _ = c.try_send(true) } }
+    }
+}
+
+/// Sleeps until the listener is rung, `ms` passed or the task is cancelled. A ring sent before
+/// counts, and several count as one.
+pub fn Live.wait(l: Live, id: u64, ms: u64) {
+    let found: Option<std.sync.Shared<std.sync.Channel<bool>>> = l.bells.with { mut all =>
+        for b in all { if b.id == id { return .Some(std.sync.Shared.share(b.rung)) } }
+        .None
+    }
+    let .Some(rung) = move found else { return () }
+    std.sync.Shared.with(rung) { c => let _ = c.recv_timeout(ms * 1_000_000) }
+    drop_rung(move rung)
+}
+
+priv fn Bell.drop(move b: Bell) { let Bell { rung, .. } = move b; drop_rung(move rung) }
+
+priv fn drop_rung(move rung: std.sync.Shared<std.sync.Channel<bool>>) {
+    std.sync.Shared.release_with(move rung) { move c => std.sync.Channel.release(move c) }
+}
+
+priv fn Live.drop_bells(l: Live, id: u64) {
+    let gone = l.bells.with { mut all =>
+        let .Some(i) = all.find_index({ b => b.id == id }) else { return Option<Bell>.None }
+        match move (try all.swap_remove(i)) { .Ok(b) => Option.Some(b), .Err(_) => Option<Bell>.None }
+    }
+    match move gone { .Some(b) => Bell.drop(move b), .None => {} }
+}
+
+/// A listener for `scope`, bound to a folder if it follows a conversation.
+pub fn Live.listen(l: Live, scope: Scope, directory: Option<str>) -> u64 {
+    let id = l.with { mut h => h.listen(scope, directory) }
+    l.add_bell(id)
+    id
+}
+
+pub fn Live.forget(l: Live, id: u64) {
+    l.with { mut h => h.forget(id) }
+    l.drop_bells(id)
+}
+
+/// Gives the listener its next stream. `.None`: the previous one is still ending, ask again once
+/// rung. `false`: it was already open, and may have said something this listener missed.
+pub fn Live.connect(l: Live, id: u64, b: cn.client.Backend) -> Option<bool> {
+    match l.with({ mut h => h.attach(id, "${b.conn} ${b.base}") }) {
+        .Wait => .None,
+        .Joined { seeded, .. } => .Some(seeded),
+        .Start { stream } => {
+            l.add_bell(stream)
+            l.targets.with { mut t => t.insert(stream, b.clone()) }
+            let _ = l.jobs.try_send(stream)
+            .Some(true)
+        },
+    }
+}
+
+/// Runs the streams until the task is cancelled or `Live.stop`. One task of the application does this.
+pub fn Live.serve(l: Live) needs { cn.client.Api, cn.client.Outgoing, http.Tls, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock, std.tasks.Tasks } {
+    scope {
+        let running: Vec<std.tasks.Task<(), std.tasks.NoError>> = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
+        loop {
+            let stream = l.jobs.recv() catch { std.sync.ChannelClosed {} => break }
+            while running.find_index({ t => t.is_finished() }) is .Some(i) {
+                match move (try running.swap_remove(i)) { .Ok(t) => std.tasks.Task.join_ok(move t), .Err(_) => {} }
+            }
+            running.push_linear(fork { l.run(stream) })
+        }
+        running.drain_with { move t => std.tasks.Task.cancel(move t) }
+    }
+}
+
+pub fn Live.stop(l: Live) { std.sync.Channel.close(l.jobs) }
+
+priv fn Live.run(l: Live, stream: u64) needs { cn.client.Api, cn.client.Outgoing, http.Tls, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock, std.tasks.Tasks } {
+    let .Some(b) = l.targets.with({ mut t => t.remove(stream) }) else { return () }
+    let job = Job { stream, b }
+    let seen = std.sync.Mutex.new(Stamp.now())
+    let pings = std.sync.Channel.new<bool>(1)
+    // Whichever ends first ends the others: a stop or a silence interrupts the read.
+    race {
+        l.read(job, seen, pings),
+        l.watch(job.stream, seen),
+        l.answer(job, seen, pings),
+    }
+    l.with { mut h => h.finish(job.stream, false) }
+    l.drop_bells(job.stream)
+    std.sync.Channel.release(move pings)
+    let _ = std.sync.Mutex.into_inner(move seen)
+}
+
+/// Until the stream has to stop, or was silent for too long.
+priv fn Live.watch(l: Live, stream: u64, seen: std.sync.Mutex<Stamp>) needs { std.sys.Clock, std.tasks.Tasks } {
+    loop {
+        if std.tasks.scope_cancelled() || l.with({ mut h => h.should_stop(stream) }) { return () }
+        let last = seen.with { mut s => s }
+        let now = Stamp.now()
+        if is_stale(last, now) { return () }
+        l.wait(stream, next_check(last, now))
+    }
+}
+
+/// Answers the server's pings, apart from the read: a slow answer must not hide what arrives.
+priv fn Live.answer(l: Live, job: Job, seen: std.sync.Mutex<Stamp>, pings: std.sync.Channel<bool>)
+    needs { cn.client.Api, std.sys.Clock } {
+    loop {
+        let _ = pings.recv() catch { std.sync.ChannelClosed {} => return () }
+        let body = "{\"clientId\":${std.json.Value.Str(job.b.client_id.clone()).encode()},\"connectionId\":\"${job.stream}\"}"
+        // The watch gives up before this does.
+        let q = cn.client.post("api/client-connections/pong").json(body).timeout(STALE_MS)
+        match try cn.client.ask(job.b, q) {
+            .Ok(_) => seen.with { mut s => s = Stamp.now() },
+            .Err(.Cancelled) => return (),
+            .Err(e) => { l.with { mut h => h.abort(job.stream, refuses(e)) }; return () },
+        }
+    }
+}
+
+/// The server doesn't know this client any more: starting again changes nothing.
+pub fn refuses(e: cn.client.Error) -> bool { e.is_unauthorized() || e is .PinMismatch }
+
+priv fn Live.read(l: Live, job: Job, seen: std.sync.Mutex<Stamp>, pings: std.sync.Channel<bool>)
+    needs { cn.client.Api, cn.client.Outgoing, http.Tls, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    let r = cn.client.get("api/events").query("clientId", job.b.client_id).query("connectionId", "${job.stream}").query("userFiles", "reference")
+    let q = cn.client.Outgoing.prepare(job.b, r) catch { _ => return () }
+    q = q.with_timeout(http.ClientTimeout { connect_ms: 30_000, headers_ms: 0, total_ms: 0, idle_ms: 0 })
+    let s = http.HttpStream.open(q, http.StreamConfig { allow_http: true, allow_private_ips: true }) catch { _ => return () }
+    defer http.HttpStream.close(move s)
+    if s.status() == 401 { l.with { mut h => h.abort(job.stream, true) } }
+    if !s.is_ok() || !(s.header("content-type") ?? "").starts_with("text/event-stream") { return () }
+    seen.with { mut x => x = Stamp.now() }
+    if !l.with({ mut h => h.opened(job.stream) }) { return () }
+    let parser = Parser.new(FRAME_LIMIT)
+    loop {
+        let chunk = s.next_chunk() catch { _ => return () }
+        let .Some(bytes) = chunk else { return () }
+        if bytes.is_empty() { continue }
+        seen.with { mut x => x = Stamp.now() }
+        l.with { mut h => h.begin_chunk(job.stream) }
+        let parsed: Vec<Parsed> = []
+        let clean = (try parser.push(bytes, mut parsed)) is .Ok(_)
+        for p in parsed {
+            match p {
+                .Skipped => l.with { mut h => h.skipped(job.stream) },
+                .Data { kind: "codenomad.client.ping", .. } => { let _ = pings.try_send(true) },
+                .Data { kind, data } => {
+                    let f = Frame.read(kind, data)
+                    l.with { mut h => h.frame(job.stream, f) }
+                },
+            }
+        }
+        l.with { mut h => h.end_chunk(job.stream, clean) }
+        if !clean { return () }
+    }
+}
+
+priv fn Live.add_bell(l: Live, id: u64) {
+    l.bells.with { mut all => all.push(Bell { id, rung: std.sync.Shared.new(std.sync.Channel.new<bool>(1)) }) }
+}
+
+pub fn Live.close(move l: Live) {
+    let Live { hub, bells, jobs, targets } = move l
+    let _ = std.sync.Mutex.into_inner(move hub)
+    let _ = std.sync.Mutex.into_inner(move targets)
+    std.sync.Mutex.into_inner(move bells).drain_with { move b => Bell.drop(move b) }
+    std.sync.Channel.release(move jobs)
+}

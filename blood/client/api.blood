@@ -14,6 +14,9 @@ pub shareable service Api {
     fn forget(b: Backend);
 }
 
+/// The request as `Api` would send it, for whoever reads the answer as a stream.
+pub shareable service Outgoing { fn prepare(b: Backend, r: Request) -> http.ClientRequest fails { Error }; }
+
 /// Sends and requires a 2xx answer.
 pub fn ask(b: Backend, r: Request) -> Reply needs { Api } fails { Error } { Api.send(b, r)?.ok()? }
 
@@ -31,11 +34,12 @@ priv struct Conns { all: Vec<Conn> = [] }
 
 priv fn Conns.index(c: Conns, id: u64) -> Option<u64> { c.all.find_index { x => x.id == id } }
 
-pub layer Api.Live: Api needs { http.Client, std.sys.Clock, std.sys.Random } {
+pub layer Api.Live: Api, Outgoing needs { http.Client, std.sys.Clock, std.sys.Random } {
     let conns: std.sync.Mutex<Conns> = std.sync.Mutex.new(Conns {})
 
     fn open(address: str) -> Backend fails { Error } { open_conn(conns, address)? }
     fn send(b: Backend, r: Request) -> Reply fails { Error } { send_live(conns, b, r)? }
+    fn prepare(b: Backend, r: Request) -> http.ClientRequest fails { Error } { wire(conns, b, r, now_secs())? }
     fn set_cookie(b: Backend, cookie: str) fails { Error } {
         let now = now_secs()
         conns.with { mut c =>
@@ -123,7 +127,14 @@ priv fn cookies_of(conns: std.sync.Mutex<Conns>, id: u64, url: str, now: i64) ->
 }
 
 /// The request as it leaves, with what the connection adds to it.
-priv fn wire(conns: std.sync.Mutex<Conns>, b: Backend, r: Request, now: i64) -> http.ClientRequest fails { Error, http.InvalidHeader } {
+priv fn wire(conns: std.sync.Mutex<Conns>, b: Backend, r: Request, now: i64) -> http.ClientRequest fails { Error } {
+    wire_headers(conns, b, r, now) catch {
+        http.InvalidHeader.EmptyName | http.InvalidHeader.BadNameByte { .. } | http.InvalidHeader.BadValueByte { .. } | http.InvalidHeader.EmptyBearerToken => fail .NotSent("invalid header"),
+        _ => ?,
+    }
+}
+
+priv fn wire_headers(conns: std.sync.Mutex<Conns>, b: Backend, r: Request, now: i64) -> http.ClientRequest fails { Error, http.InvalidHeader } {
     let url = if r.path.starts_with(b.base) { r.path.clone() } else { "${b.base}${r.path}" }
     let jar = cookies_of(conns, b.conn, url, now)
     let known = conns.with { mut c => c.index(b.conn) }
@@ -146,10 +157,7 @@ priv fn wire(conns: std.sync.Mutex<Conns>, b: Backend, r: Request, now: i64) -> 
 
 priv fn send_live(conns: std.sync.Mutex<Conns>, b: Backend, r: Request) -> Reply needs { http.Client, std.sys.Clock } fails { Error } {
     let now = now_secs()
-    let q = wire(conns, b, r, now) catch {
-        http.InvalidHeader.EmptyName | http.InvalidHeader.BadNameByte { .. } | http.InvalidHeader.BadValueByte { .. } | http.InvalidHeader.EmptyBearerToken => fail .NotSent("invalid header"),
-        _ => ?,
-    }
+    let q = wire(conns, b, r, now)?
     let answer = try http.Client.execute(q)
     // A kept connection the server closed meanwhile fails without an answer: reads may go again once.
     if answer is .Err(.Request { kind: .Transport { .. }, .. }) && (r.method is .Get || r.method is .Head) { answer = try http.Client.execute(q) }

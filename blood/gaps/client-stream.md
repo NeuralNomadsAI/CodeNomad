@@ -1,0 +1,2 @@
+- Blood: on Windows, when several tasks wait in `std.sys.Net.accept` on one listener, a single connection wakes them all; the losers then block in the raw `accept` and cancelling their scope never returns. Accept from one task (`client/stream/live_tests.blood`). Unblocked by a non-blocking listener inside `std`.
+- Blood: `fork` can't take an owned value, only plain numbers or shared borrows, so `Live` passes a stream's target through a map.

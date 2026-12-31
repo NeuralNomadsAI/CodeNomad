@@ -1,0 +1,204 @@
+/// The streams over real sockets, against a small server on this computer.
+namespace cn.client.stream
+
+/// What the small server saw, and what it answers next.
+priv struct Seen {
+    streams: u64 = 0
+    /// Streams the client closed itself.
+    left: u64 = 0
+    pongs: Vec<str> = []
+    pong_status: u16 = 200
+    stream_status: u16 = 200
+    /// Sent on each stream once it is open, piece by piece.
+    script: Vec<str> = []
+    /// The server closes the stream after the script.
+    ends: bool = false
+}
+
+priv shareable service Ahead { fn set(seconds: i64); fn get() -> i64; }
+priv layer Ahead.Cell: Ahead {
+    let v: std.sync.Atomic<i64> = std.sync.Atomic.new<i64>(0)
+    fn set(seconds: i64) { v.store(seconds, .Release) }
+    fn get() -> i64 { v.load(.Acquire) }
+}
+
+/// This computer's clock, ahead by some seconds on the wall only: what a sleep looks like.
+priv layer Slept: std.sys.Clock needs { std.sys.Clock, Ahead } {
+    fn now() -> u64 { std.sys.Clock.now() }
+    fn wall() -> std.time.Timestamp {
+        std.time.Timestamp { ns: std.sys.Clock.wall().ns + Ahead.get() * 1_000_000_000 }
+    }
+    fn zone_offset(t: std.time.Timestamp) -> i64 fails { std.sys.IoError } { std.sys.Clock.zone_offset(t)? }
+    fn sleep(d: std.time.Duration) { std.sys.Clock.sleep(d) }
+}
+
+/// Reads a request up to its blank line and its announced body.
+priv fn request(fd: std.os.Fd) -> str needs { std.sys.Net } {
+    let buf = std.bytes.Bytes.new()
+    loop {
+        let n = std.sys.Net.recv_upto(fd, mut buf, 4096) catch { _ => 0 }
+        let text = std.text.from_utf8_lossy(buf.view_of())
+        if n == 0 { break text }
+        let parts = text.split("\r\n\r\n")
+        if parts.len() < 2 { continue }
+        let want: u64 = 0
+        for line in parts[0].split("\r\n") {
+            if line.lower().starts_with("content-length:") { want = std.text.parse_u64(line[15..].trim()) ?? 0 }
+        }
+        if parts[1].len() >= want { break text }
+    }
+}
+
+priv fn say(fd: std.os.Fd, text: str) needs { std.sys.Net } { std.sys.Net.send(fd, std.bytes.of_str(text)) ?? () }
+
+/// Answers one connection. A stream stays open until its client leaves.
+priv fn answer_one(move fd: std.os.Fd, seen: std.sync.Mutex<Seen>) needs { std.sys.Net } {
+    let text = request(fd)
+    if text.starts_with("GET /api/events?") {
+        let (status, script, ends) = seen.with { mut s => s.streams += 1; (s.stream_status, s.script.clone(), s.ends) }
+        if status != 200 { say(fd, "HTTP/1.1 $status No\r\nContent-Length: 0\r\nConnection: close\r\n\r\n") } else {
+            say(fd, "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n")
+            for piece in script { say(fd, piece) }
+            if !ends {
+                let rest = std.bytes.Bytes.new()
+                let _ = std.sys.Net.recv_upto(fd, mut rest, 16) catch { _ => 0 }
+                seen.with { mut s => s.left += 1 }
+            }
+        }
+    } else if text.starts_with("POST /api/client-connections/pong ") {
+        let status = seen.with { mut s => s.pongs.push(text.clone()); s.pong_status }
+        say(fd, "HTTP/1.1 $status Pong\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+    }
+    std.sys.Net.close(move fd) ?? ()
+}
+
+/// The next items of a listener, in words, once `want` of them came or 5 s passed.
+priv fn hear(l: Live, id: u64, want: u64) -> str needs { std.sys.Clock } {
+    let out = ""
+    let got: u64 = 0
+    let from = std.sys.Clock.now()
+    while got < want && std.sys.Clock.now() - from < 5_000_000_000 {
+        let word = l.with { mut h => take(mut h, id) }
+        if word == "-" { l.wait(id, 50); continue }
+        if got > 0 { out.push(" ") }
+        out.push(word)
+        got += 1
+    }
+    out
+}
+
+/// Waits up to 5 s for the server to have seen it.
+priv fn until(seen: std.sync.Mutex<Seen>, streams: u64, left: u64, pongs: u64) -> bool needs { std.sys.Clock } {
+    for _ in 0..500 {
+        if seen.with({ mut s => s.streams >= streams && s.left >= left && s.pongs.len() >= pongs }) { return true }
+        std.sys.Clock.sleep(std.time.millis(10))
+    }
+    false
+}
+
+priv const NEWS: str = "data: {\"type\":\"memory.changed\"}\n\n"
+
+/// Runs `check` with a server answering `seen`, a client and its streams.
+@inline
+priv fn with_server(move first: Seen, check: |Live, cn.client.Backend, std.sync.Mutex<Seen>| -> () from { check })
+    needs { Machine } fails { std.sys.IoError } {
+    let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions { backlog: 16 })?
+    defer std.sys.Net.close_quiet(move listener)
+    let port = std.sys.Net.local_port(listener)?
+    provide { Slept, http.Client.Reactor(http.ClientReactorConfig { allow_http: true, allow_private_ips: true }), cn.client.Api.Live } {
+        let seen = std.sync.Mutex.new(first)
+        defer { let _ = std.sync.Mutex.into_inner(move seen) }
+        let calls = std.sync.Channel.unbounded<std.os.Fd>()
+        let live = Live.new()
+        defer live.close()
+        let b = cn.client.Api.open("http://127.0.0.1:$port") ?? cn.client.Backend { conn: 0, base: "", client_id: "" }
+        scope {
+            // One task accepts: several on one listener can't all be cancelled (blood/gaps/client-stream.md).
+            let accepting = fork {
+                loop {
+                    match move (calls.send(std.sys.Net.accept(listener) catch { _ => break })) {
+                        .Ok(_) => {}, .Err(.Full { item }) | .Err(.Closed { item }) => std.sys.Net.close_quiet(move item),
+                    }
+                }
+            }
+            let answering = fork {
+                std.tasks.parallel_for(4) { _ => loop { answer_one(calls.recv() catch { _ => break }, seen) } }
+            }
+            let serving = fork { live.serve() }
+            check(live, b, seen)
+            std.tasks.Task.cancel(move serving)
+            std.tasks.Task.cancel(move accepting)
+            std.tasks.Task.cancel(move answering)
+        }
+        calls.close_drain { move fd => std.sys.Net.close_quiet(move fd) }
+    }
+}
+/// What a client needs of the computer, without any certificate.
+priv layer Machine = { Ahead.Cell, std.sys.Net.Live, std.sys.Clock.Live, std.sys.Poll.Live, std.sys.Random.Live, std.tasks.PoolTasks, http.LiteralLookup, http.TlsNone, tls.Disabled, std.sys.TlsRoots.Empty }
+
+test "every listener shares one stream, which closes with the last" {
+    provide { Machine } {
+        with_server(Seen { script: ["data: {\"type\":\"memo", "ry.changed\"}\n\nevent: codenomad.client.ping\ndata: {}\n\n"] }) { live, b, seen =>
+            let (tab, list) = (live.listen(talk("ws", "ses"), .None), live.listen(.Catalogue, .None))
+            assert live.connect(tab, b) == .Some(true)
+            let _ = live.connect(list, b)
+            assert hear(live, tab, 2) == "opened memory.changed" && hear(live, list, 2) == "opened memory.changed"
+            assert until(seen, 1, 0, 1) && seen.with({ mut s => s.streams }) == 1
+            assert seen.with({ mut s => s.pongs[0].contains("\"clientId\":\"${b.client_id}\"") })
+            live.forget(list)
+            assert !live.with({ mut h => seen_closed(h, tab) })
+            live.forget(tab)
+            assert until(seen, 1, 1, 1)
+        }?
+    }
+}
+
+priv fn seen_closed(h: Hub, id: u64) -> bool { if h.wire(id) is .Some(w) { w.closed } else { true } }
+
+test "a lost stream is opened again and a refusal is told apart" {
+    provide { Machine } {
+        with_server(Seen { script: [NEWS], ends: true }) { live, b, seen =>
+            let id = live.listen(.All, .None)
+            for _ in 0..2 {
+                while live.connect(id, b) is .None { live.wait(id, 1000) }
+                assert hear(live, id, 3) == "opened memory.changed closed"
+            }
+            assert seen.with({ mut s => s.streams }) == 2
+            seen.with { mut s => s.stream_status = 503 }
+            while live.connect(id, b) is .None { live.wait(id, 1000) }
+            assert hear(live, id, 1) == "closed"
+            seen.with { mut s => s.stream_status = 401 }
+            while live.connect(id, b) is .None { live.wait(id, 1000) }
+            assert hear(live, id, 1) == "refused"
+            live.forget(id)
+        }?
+    }
+}
+
+test "a refused pong ends the stream for good" {
+    provide { Machine } {
+        with_server(Seen { script: ["event: codenomad.client.ping\ndata: {}\n\n"], pong_status: 401 }) { live, b, _ =>
+            let id = live.listen(.All, .None)
+            let _ = live.connect(id, b)
+            assert hear(live, id, 2) == "opened refused"
+            live.forget(id)
+        }?
+    }
+}
+
+test "after a sleep a silent stream is dropped at once, a fresh one is kept" {
+    provide { Machine } {
+        with_server(Seen { script: [NEWS] }) { live, b, seen =>
+            let id = live.listen(.All, .None)
+            let _ = live.connect(id, b)
+            assert hear(live, id, 2) == "opened memory.changed"
+            live.probe()
+            live.wait(id, 200)
+            assert live.with({ mut h => take(mut h, id) }) == "-"
+            Ahead.set(3600)
+            live.probe()
+            assert hear(live, id, 1) == "closed" && until(seen, 1, 1, 0)
+            live.forget(id)
+        }?
+    }
+}
