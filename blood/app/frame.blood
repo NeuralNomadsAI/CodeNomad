@@ -40,6 +40,7 @@ pub fn draw(win: u64, a: App, mut v: ui.View<Msg>) {
         }
         v.scope("toasts", { (move m: cn.app.notifications.Msg) -> Msg => .In { tab: 0, msg: .Notifications { msg: m } } }) { mut v => cn.app.notifications.toasts(a.own.notifications, a.cx, mut v) }
         for i in 0..w.popups.len() { popup(a, w, i, mut v) }
+        cn.theme.hint_box(mut v, a.cx.theme, "hint", w.hint)
     }
     v.key(.Char { ch: ',' }, ui.Mods { cmd: true }, .TogglePreferences)
     if w.settings { return }

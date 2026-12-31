@@ -155,27 +155,33 @@ fn status_color(t: cn.theme.Theme, status: Status) -> ui.Color {
     }
 }
 
-fn status_glyph(status: Status) -> str {
+fn status_icon(status: Status) -> cn.theme.Icon {
     match status {
-        .Completed => "✓"
-        .Error => "✕"
-        .Running => "●"
-        .Pending => "○"
-        .Unknown => "?"
+        .Completed => .Check
+        .Error => .XMark
+        .Running => .Activity
+        .Pending => .Clock
+        .Unknown => .HelpCircle
     }
 }
 
-fn chevron(open: bool, rtl: bool) -> str { if open { "▾" } else if rtl { "◂" } else { "▸" } }
-
+/// A state: its icon, and its word where there is room.
+fn status_mark(t: cn.theme.Theme, key: str, status: Status, name: str, word: bool, mut v: ui.View<Msg>) {
+    let ink = status_color(t, status)
+    v.row(key, ui.Box { w: .Hug, gap: 4.0, align: .Center }) { mut v =>
+        v.describe_label(name)
+        cn.theme.icon(mut v, "icon", status_icon(status), 12.0, ink)
+        if word {
+            cn.theme.label(mut v, "word", name, .Small, ink)
+            v.decorative()
+        }
+    }
+}
 fn text_style<M>(mut v: ui.View<M>, role: cn.theme.Role, ink: ui.Color) -> ui.StyleId { v.style(ui.Style { font: cn.theme.font(role), color: .Some(ink) }) }
 
-/// A small text button in a header. `cn.theme`'s icon buttons replace it once they land.
-fn action(t: cn.theme.Theme, key: str, label: str, name: str, move msg: Msg, mut v: ui.View<Msg>) {
-    let st = ui.Style { font: cn.theme.font(.Small), color: .Some(t.c.text_muted), hover_color: .Some(t.c.text_primary), hover_bg: .Some(t.c.surface_hover), pad: ui.Insets.xy(5.0, 0.0), radius: 4.0 }
-    cn.app.press(mut v, key, label, .Hug, .Fixed(t.target(20.0)), st, move msg)
-    v.describe_click_label(name)
+fn action(t: cn.theme.Theme, key: str, icon: cn.theme.Icon, name: str, move msg: Msg, mut v: ui.View<Msg>) {
+    cn.theme.icon_button(mut v, t, key, name, icon, cn.theme.IconButtonLook { side: t.target(20.0), glyph: 12.0 }, move msg)
 }
-
 fn header(c: Ctx, p: cn.app.Project, tool: cn.client.content.Tool, open: bool, delivery: Delivery, mut v: ui.View<Msg>) {
     let t: view cn.theme.Theme = c.t
     let (kind, detail) = title(t, tool)
@@ -188,18 +194,15 @@ fn header(c: Ctx, p: cn.app.Project, tool: cn.client.content.Tool, open: bool, d
         v.describe_click_label(name)
         let muted = text_style(mut v, .Small, t.c.text_muted)
         let strong = text_style(mut v, .SmallMedium, t.c.text_primary)
-        v.text_box("chevron", chevron(open, t.rtl()), .Fixed(10.0), .Hug, muted)
+        cn.theme.chevron(mut v, t, "chevron", open)
         v.text_box("kind", kind, .Hug, .Hug, strong)
         v.text_box("detail", detail, .Fill, .Fixed(16.0), muted)
         if delivery.running || (tool.status == "running" && base_name(tool.name) != "question") {
             if is_shell(tool) || is_subagent(tool) {
-                action(t, "background", "⇲", t.tr("promptInput.background.title"), .Background, mut v)
+                action(t, "background", .ArrowRightSquare, t.tr("promptInput.background.title"), .Background, mut v)
             }
         }
-        let ink = text_style(mut v, .Small, status_color(t, state))
-        let word = if compact { status_glyph(state).clone() } else { "${status_glyph(state)} ${t.tr(state.key())}" }
-        v.text_box("status", word, .Hug, .Hug, ink)
-        v.describe_label(t.tr(state.key()))
+        status_mark(t, "status", state, t.tr(state.key()), !compact, mut v)
         let spent: Option<u64> = if delivery.ended > 0 && tool.started is .Some(from) { .Some(delivery.ended.saturating_sub(from)) }
             else if delivery.running && tool.started is .Some(from) && c.now > 0 { .Some(c.now.saturating_sub(from)) }
             else { elapsed(tool, c.now) }
@@ -208,14 +211,14 @@ fn header(c: Ctx, p: cn.app.Project, tool: cn.client.content.Tool, open: bool, d
         v.row("actions", ui.Box { w: .Hug, gap: 2.0, align: .Center, style: reveal }) { mut v =>
             let child = child_of(tool)
             if is_subagent(tool) && !child.is_empty() && p.session != .Some(child.clone()) {
-                action(t, "goto", "↗", t.tr("messageBlock.tool.goToSession.label"), .Session { id: child.clone() }, mut v)
+                action(t, "goto", .ArrowUpRight, t.tr("messageBlock.tool.goToSession.label"), .Session { id: child.clone() }, mut v)
             }
             if has_input(tool.input) && tool.name != "question" {
                 let ik = "${c.key}/input"
-                action(t, "arguments", "{ }", t.tr("toolCall.header.showInputTitle"), .Open { key: ik, open: true }, mut v)
+                action(t, "arguments", .Code, t.tr("toolCall.header.showInputTitle"), .Open { key: ik, open: true }, mut v)
             }
             if status(tool) != .Pending && (!output(tool).0.trim().is_empty() || (is_apply_patch(tool) && files(tool) > 0) || cn.client.len_at(tool.metadata, "todos") > 0) {
-                action(t, "copy", "⧉", t.tr("toolCall.io.copyOutputAriaLabel"), c.copier(.Output), mut v)
+                action(t, "copy", .Copy, t.tr("toolCall.io.copyOutputAriaLabel"), c.copier(.Output), mut v)
             }
         }
     }
@@ -238,12 +241,12 @@ fn section_head(c: Ctx, key: str, title: str, lang: str, open: Option<bool>, cop
         }
         let plain = text_style(mut v, .Small, t.c.text_primary)
         let strong = text_style(mut v, .SmallMedium, t.c.text_primary)
-        if open is .Some(o) { v.text_box("chevron", chevron(o, t.rtl()), .Fixed(10.0), .Hug, plain) }
+        if open is .Some(o) { cn.theme.chevron(mut v, t, "chevron", o) }
         v.text_box("title", title, .Hug, .Hug, plain)
         v.text_box("lang", std.text.upper(lang), .Fill, .Fixed(16.0), strong)
         if copy is .Some(section) {
             let name = t.tr(if section == .Input { "toolCall.io.copyInputAriaLabel" } else { "toolCall.io.copyOutputAriaLabel" })
-            action(t, "copy", "⧉", name, c.copier(section), mut v)
+            action(t, "copy", .Copy, name, c.copier(section), mut v)
         }
     }
 }
@@ -306,7 +309,7 @@ fn error_section(s: State, c: Ctx, tool: cn.client.content.Tool, mut v: ui.View<
         let bar = v.style(ui.Style { pad: ui.Insets.xy(8.0, 0.0) })
         v.row("bar", ui.Box { min_h: t.target(26.0), align: .Center, style: bar }) { mut v =>
             v.text_box("label", t.tr("toolCall.error.label"), .Fill, .Hug, bad)
-            action(t, "copy", "⧉", t.tr("messageItem.actions.copy"), c.copier(.Error), mut v)
+            action(t, "copy", .Copy, t.tr("messageItem.actions.copy"), c.copier(.Error), mut v)
         }
         pane(s, t, "${c.key}/error", reason, "text", 15.0 * LINE, mut v)
     }
@@ -387,7 +390,7 @@ fn patch(s: State, c: Ctx, p: cn.app.Project, tool: cn.client.content.Tool, mut 
                     let plain = text_style(mut v, .Small, t.c.text_primary)
                     let plus = text_style(mut v, .Small, t.c.success)
                     let minus = text_style(mut v, .Small, t.c.error)
-                    v.text_box("chevron", chevron(open, t.rtl()), .Fixed(10.0), .Hug, plain)
+                    cn.theme.chevron(mut v, t, "chevron", open)
                     v.text_box("path", operation(t, change, i), .Fill, .Fixed(16.0), plain)
                     v.text_box("add", "+${change.additions}", .Hug, .Hug, plus)
                     v.text_box("del", "−${change.deletions}", .Hug, .Hug, minus)
@@ -422,11 +425,10 @@ fn script(s: State, c: Ctx, tool: cn.client.content.Tool, mut v: ui.View<Msg>) {
                     }
                     let muted = text_style(mut v, .Small, t.c.text_muted)
                     let name = text_style(mut v, .MonoSmall, t.c.text_primary)
-                    let ink = text_style(mut v, .Small, status_color(t, call.status))
-                    v.text_box("chevron", if detail { chevron(open, t.rtl()) } else { "·" }, .Fixed(10.0), .Hug, muted)
+                    if detail { cn.theme.chevron(mut v, t, "chevron", open) } else { v.spacer("chevron", .Fixed(12.0), .Fixed(12.0)) }
                     v.text_box("name", call.name, .Fill, .Fixed(18.0), name)
                     let key = if call.interrupted { "sessionList.status.interrupted" } else { call.status.key() }
-                    v.text_box("status", "${status_glyph(call.status)} ${t.tr(key)}", .Hug, .Hug, ink)
+                    status_mark(t, "status", call.status, t.tr(key), true, mut v)
                 }
                 if open {
                     if input_text(call.input) is .Some(text) { pane(s, t, key, text, "json", 15.0 * LINE, mut v) }
@@ -451,15 +453,14 @@ fn plan(c: Ctx, tool: cn.client.content.Tool, mut v: ui.View<Msg>) {
         for i in 0..list.len() {
             let item: view Todo = list[i]
             let (mark, ink, faded) = match item.status[..] {
-                "completed" => ("✓", t.c.success, true)
-                "inProgress" => ("◐", t.c.working, false)
-                "cancelled" => ("✕", t.c.text_muted, true)
-                _ => ("○", t.c.text_muted, false)
+                "completed" => (cn.theme.Icon.CheckCircle, t.c.success, true)
+                "inProgress" => (cn.theme.Icon.CircleDot, t.c.working, false)
+                "cancelled" => (cn.theme.Icon.XCircle, t.c.text_muted, true)
+                _ => (cn.theme.Icon.Circle, t.c.text_muted, false)
             }
             v.row_at("todo", i, ui.Box { gap: 8.0 }) { mut v =>
-                let sign = text_style(mut v, .Label, ink)
                 let words = text_style(mut v, .Label, if faded { t.c.text_muted } else { t.c.text_primary })
-                v.text_box("mark", mark, .Fixed(14.0), .Hug, sign)
+                v.col("mark", ui.Box { w: .Fixed(14.0), pad: ui.Insets { left: 0.0, top: 2.0, right: 0.0, bottom: 0.0 } }) { mut v => cn.theme.icon(mut v, "icon", mark, cn.theme.ICON, ink) }
                 v.describe_label(t.tr("toolCall.renderer.todo.status.${item.status}"))
                 v.col("text", ui.Box {}) { mut v => v.text("t", item.content, words) }
             }
@@ -488,7 +489,10 @@ fn question(s: State, c: Ctx, tool: cn.client.content.Tool, mut v: ui.View<Msg>)
                 v.text("prompt", q.prompt, prompt)
                 for j in 0..q.answers.len() {
                     v.col_at("answer", j, ui.Box {}) { mut v =>
-                        v.text("label", "✓ ${q.answers[j].label}", answer)
+                        v.row("chosen", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+                            cn.theme.icon(mut v, "mark", .Check, 12.0, t.c.accent)
+                            v.col("text", ui.Box {}) { mut v => v.text("label", q.answers[j].label, answer) }
+                        }
                         if !q.answers[j].description.is_empty() { v.text("description", q.answers[j].description, muted) }
                     }
                 }
@@ -497,10 +501,7 @@ fn question(s: State, c: Ctx, tool: cn.client.content.Tool, mut v: ui.View<Msg>)
                 }
                 if !q.others.is_empty() {
                     let label = t.fill(if q.replied { "question-receipt.otherChoices" } else { "question-receipt.offeredChoices" }, [("count", "${q.others.len()}")])
-                    let st = ui.Style { font: cn.theme.font(.Small), color: .Some(t.c.accent), hover_bg: .Some(t.c.surface_hover) }
-                    v.row("others", ui.Box {}) { mut v =>
-                        cn.app.press(mut v, "toggle", "${chevron(open, t.rtl())} $label", .Hug, .Fixed(t.target(22.0)), st, .Open { key: key.clone(), open: !open })
-                    }
+                    cn.theme.disclosure(mut v, t, "others", label, open, .Open { key: key.clone(), open: !open }) { mut _v => }
                     if open {
                         for j in 0..q.others.len() {
                             v.col_at("choice", j, ui.Box {}) { mut v =>
@@ -566,8 +567,7 @@ fn task(s: State, c: Ctx, tool: cn.client.content.Tool, delivery: Delivery, mut 
                 let name = text_style(mut v, .MonoSmall, t.c.text_primary)
                 for i in 0..steps.len() {
                     v.row_at("step", i, ui.Box { gap: 6.0 }) { mut v =>
-                        let ink = text_style(mut v, .Small, status_color(t, steps[i].1))
-                        v.text_box("status", status_glyph(steps[i].1), .Fixed(12.0), .Hug, ink)
+                        status_mark(t, "status", steps[i].1, t.tr(steps[i].1.key()), false, mut v)
                         v.text_box("name", steps[i].0, .Fill, .Fixed(18.0), name)
                     }
                 }

@@ -88,10 +88,9 @@ pub fn group_head(s: State, cx: cn.app.Cx, g: Group, message_completed: bool, mu
     v.row("group", ui.Box { min_h: t.target(26.0), gap: 6.0, align: .Center, style: row }) { mut v =>
         v.on_click(.Open { key: g.key.clone(), open: !open })
         v.describe_click_label(label)
-        let muted = text_style(mut v, .Small, t.c.text_muted)
         let words = text_style(mut v, .SmallMedium, t.c.text_primary)
-        v.text_box("chevron", chevron(open, t.rtl()), .Fixed(10.0), .Hug, muted)
+        cn.theme.chevron(mut v, t, "chevron", open)
         v.text_box("label", label, .Fill, .Fixed(16.0), words)
-        if g.kind == .Shell && g.running { action(t, "background", "⇲", t.tr("promptInput.background.title"), .Background, mut v) }
+        if g.kind == .Shell && g.running { action(t, "background", .ArrowRightSquare, t.tr("promptInput.background.title"), .Background, mut v) }
     }
 }

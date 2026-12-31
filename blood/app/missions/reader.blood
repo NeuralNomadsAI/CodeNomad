@@ -406,13 +406,12 @@ priv fn card(t: cn.theme.Theme, task: cn.client.missions.Task, mut v: ui.View<Ms
         bg: .Some(c.surface_control), hover_bg: .Some(c.surface_hover), border_w: 1.0, border: .Some(c.border_base)
         clip_children: true, pad: ui.Insets.xy(10.0, 0.0)
     })
-    let mark = v.style(ui.Style { font: cn.theme.font(.Label), color: .Some(state_ink(c, state)) })
     let title = v.style(ui.Style { font: cn.theme.font(.Label), color: .Some(c.text_primary) })
     let meta = v.style(ui.Style { font: cn.theme.font(.Small), color: .Some(c.text_muted) })
     v.row(task.id, ui.Box { w: .Fixed(CARD_W), h: .Fixed(CARD_H), gap: 8.0, align: .Center, style: back }) { mut v =>
         v.on_click(.Read { msg: .Focus { id: task.id.clone() } })
         v.describe_click_label(task.title)
-        v.text("mark", state.glyph(), mark)
+        cn.theme.icon(mut v, "mark", state.icon(), cn.theme.ICON, state_ink(c, state))
         v.col("text", ui.Box { gap: 2.0 }) { mut v =>
             v.text("title", task.title, title)
             v.text("meta", "${t.tr(state.key())} · ${role_name(t, task.role)}", meta)

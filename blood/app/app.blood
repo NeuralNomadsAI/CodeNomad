@@ -16,6 +16,7 @@ pub struct Win {
     /// The Settings window: it shows that area alone.
     pub settings: bool = false
     pub popups: Vec<Popup> = []
+    pub hint: cn.theme.Hint = cn.theme.Hint {}
 }
 
 pub struct App {
@@ -128,7 +129,7 @@ priv fn Place.anchor(p: Place) -> Option<ui.Id> {
     }
 }
 
-/// Finds where the anchors of a window's popups are drawn. Says whether one moved.
+/// Reads what a window just drew: the anchors of its popups and what the pointer is over. Says whether it must be drawn again.
 pub fn App.anchor(mut a: App, win: u64, scene: ui.Scene<Msg>) -> bool {
     let .Some(w) = a.win_at(win) else { return false }
     let moved = false
@@ -141,6 +142,7 @@ pub fn App.anchor(mut a: App, win: u64, scene: ui.Scene<Msg>) -> bool {
             }
         }
     }
+    if a.wins[w].hint.follow(scene) { moved = true }
     moved
 }
 

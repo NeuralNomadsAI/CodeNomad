@@ -12,60 +12,28 @@ pub fn words<M>(mut v: ui.View<M>, key: str, t: cn.theme.Theme, text: str, role:
 
 /// A bordered button. A disabled one keeps its place, greyed and inert.
 pub fn button<M>(mut v: ui.View<M>, t: cn.theme.Theme, key: str, label: str, primary: bool, enabled: bool, move msg: M) {
-    let c = t.c
-    let box = v.style(ui.Style {
-        bg: .Some(if primary && enabled { c.accent } else { c.surface_secondary })
-        hover_bg: if enabled { .Some(if primary { c.accent_hover } else { c.surface_hover }) } else { .None }
-        border: .Some(c.border_base), border_w: 1.0
-    })
-    let ink = label_style(mut v, t, .Button, if !enabled { c.text_muted } else if primary { c.surface_canvas } else { c.text_primary })
-    v.row(key, ui.Box { w: .Hug, h: .Fixed(t.target(cn.theme.CONTROL_H)), align: .Center, justify: .Center, pad: ui.Insets.xy(12.0, 0.0), style: box }) { mut v =>
-        if enabled {
-            v.on_click(move msg)
-            v.describe_click_label(label)
-        }
-        v.text("label", label, ink)
-    }
+    cn.theme.button(mut v, t, key, label, cn.theme.ButtonLook { kind: if primary { .Primary } else { .Secondary }, size: t.sized(.Regular), disabled: !enabled }, move msg)
 }
 
 /// A button that is only words: the folder and menu actions of a row.
 pub fn quiet<M>(mut v: ui.View<M>, t: cn.theme.Theme, key: str, label: str, name: str, move msg: M) {
-    let st = ui.Style {
-        font: cn.theme.font(.SecondaryButton), color: .Some(t.c.text_muted), hover_color: .Some(t.c.text_primary)
-        hover_bg: .Some(t.c.surface_hover), pad: ui.Insets.xy(8.0, 0.0)
-    }
-    cn.app.press(mut v, key, label, .Hug, .Fixed(t.target(cn.theme.CONTROL_SMALL_H)), st, move msg)
+    cn.theme.button(mut v, t, key, label, cn.theme.ButtonLook { kind: .Ghost, size: t.sized(.Small), muted: true }, move msg)
     v.describe_label(name)
 }
 
 /// A field under its `title`, if any; `hint` names it while empty. `Enter` sends `submit`. A `secret` one
-/// shows bullets: `ui` has no password field, so its own text is transparent under them.
+/// shows bullets.
 pub fn input<M>(mut v: ui.View<M>, t: cn.theme.Theme, key: str, title: str, hint: str, value: str, secret: bool, move submit: M, send: |move str| -> M) {
     if !title.is_empty() { words(mut v, "${key}-title", t, title, .Small, t.c.text_muted) }
-    let st = v.style(ui.Style {
-        font: cn.theme.font(.Label), color: .Some(if secret { ui.Color.clear() } else { t.c.text_primary }), bg: .Some(t.c.surface_canvas)
-        border: .Some(t.c.border_base), border_w: 1.0, pad: ui.Insets.xy(8.0, 4.0)
-    })
-    let spec = ui.FieldSpec { h: .Fixed(t.target(cn.theme.CONTROL_H)), style: st }
+    let look = cn.theme.FieldLook { secret }
     v.stack("${key}-box", ui.Box {}) { mut v =>
-        v.field(key, hint, value, spec, send)
+        cn.theme.text_field(mut v, t, key, if title.is_empty() { hint } else { title }, hint, value, look, send)
         v.on_key(.Enter, ui.Mods {}, move submit)
-        if secret {
-            let ink = label_style(mut v, t, .Label, t.c.text_primary)
-            let dots = ""
-            for _ in value.chars() { dots.push("•") }
-            v.row("mask", ui.Box { h: .Fixed(t.target(cn.theme.CONTROL_H)), align: .Center, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
-                v.text("dots", dots, ink)
-                v.decorative()
-            }
-        }
+        if secret { cn.theme.secret_dots(mut v, t, "mask", value, look) }
     }
 }
 
-pub fn divider<M>(mut v: ui.View<M>, t: cn.theme.Theme, key: str) {
-    v.rect(key, ui.Box { h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(t.c.border_base) }) })
-}
-
+pub fn divider<M>(mut v: ui.View<M>, t: cn.theme.Theme, key: str) { cn.theme.divider(mut v, t, key) }
 /// A card: a header with a title and a count, then its body.
 pub fn card<M>(mut v: ui.View<M>, t: cn.theme.Theme, key: str, title: str, count: str, box: ui.Box, body: |mut ui.View<M>| -> ()) {
     let c = t.c

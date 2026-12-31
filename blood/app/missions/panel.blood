@@ -79,9 +79,7 @@ priv fn row(s: State, t: cn.theme.Theme, node: Node, mut v: ui.View<Msg>) {
         if node.children {
             let open = s.expanded.contains(r.id) || !s.filter.trim().is_empty()
             let key = if open { "missionsPanel.row.collapse" } else { "missionsPanel.row.expand" }
-            let st = ui.Style { font: cn.theme.font(.Label), color: .Some(c.text_muted) }
-            cn.app.press(mut v, "expand", if open { "▾" } else { "▸" }, .Fixed(20.0), .Fixed(24.0), st, .Expand { id: r.id.clone() })
-            v.describe_click_label(t.tr(key))
+            cn.theme.icon_button(mut v, t, "expand", t.tr(key), .ChevronRight, cn.theme.IconButtonLook { side: 20.0, glyph: 12.0, turn: if open { if t.rtl() { -90.0 } else { 90.0 } } else { 0.0 }, mirror: t.rtl() }, .Expand { id: r.id.clone() })
         } else {
             v.spacer("expand", .Fixed(20.0), .Fixed(24.0))
         }
@@ -220,14 +218,13 @@ priv fn schedule(t: cn.theme.Theme, calendar: cn.client.missions.CalendarView, o
 priv fn step_row(t: cn.theme.Theme, task: cn.client.missions.Task, mut v: ui.View<Msg>) {
     let c = t.c
     let state = step_state(task)
-    let ink = v.style(ui.Style { font: cn.theme.font(.Label), color: .Some(state_ink(c, state)) })
     let title = v.style(ui.Style { font: cn.theme.font(.Label), color: .Some(if task.retired { c.text_muted } else { c.text_primary }) })
     let muted = v.style(ui.Style { font: cn.theme.font(.Small), color: .Some(c.text_muted) })
     let back = v.style(ui.Style { hover_bg: .Some(c.surface_hover), pad: ui.Insets.xy(4.0, 3.0) })
     v.row(task.id, ui.Box { align: .Center, gap: 6.0, style: back }) { mut v =>
         v.on_click(.Read { msg: .Step { id: task.id.clone() } })
         v.describe_click_label(task.title)
-        v.text("mark", state.glyph(), ink)
+        cn.theme.icon(mut v, "mark", state.icon(), cn.theme.ICON, state_ink(c, state))
         v.col("text", ui.Box {}) { mut v =>
             v.text("title", task.title, title)
             v.text("meta", "${t.tr(state.key())} · ${role_name(t, task.role)}", muted)

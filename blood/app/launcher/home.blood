@@ -13,7 +13,7 @@ pub fn home(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
     v.scroll("page", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(c.surface_canvas) }) }) { mut v =>
         v.col("centred", ui.Box { align: .Center, pad: ui.Insets.xy(pad, 12.0) }) { mut v =>
             v.col("shell", ui.Box { w: .Fixed(w), gap: 12.0, align: .Center }) { mut v =>
-                let title = v.style(ui.Style { font: ui.Font { size_pt: 28.0, face: ui.FACE_SEMIBOLD, explicit_face: true, line_height: 35.0 }, color: .Some(c.text_primary) })
+                let title = v.style(ui.Style { font: cn.theme.font(.Title), color: .Some(c.text_primary) })
                 v.text("title", t.tr("window.title.main"), title)
                 if cx.link != .Online {
                     v.col("single", ui.Box { w: .Fixed(std.num.min<f32>(480.0, w)) }) { mut v => connect_card(s, cx, mut v) }
@@ -124,7 +124,7 @@ priv fn recent_row(s: State, cx: cn.app.Cx, r: Recent, mut v: ui.View<Msg>) {
                 }
             }
             let more = v.scope_id().child("more")
-            quiet(mut v, t, "more", "⋯", t.tr("folderSelection.recent.actions"), .Menu { path: r.path.clone(), at: more })
+            cn.theme.icon_button(mut v, t, "more", t.tr("folderSelection.recent.actions"), .MoreHorizontal, cn.theme.IconButtonLook { side: t.target(cn.theme.CONTROL_SMALL_H) }, .Menu { path: r.path.clone(), at: more })
         }
         divider(mut v, t, "under")
     }
@@ -132,11 +132,9 @@ priv fn recent_row(s: State, cx: cn.app.Cx, r: Recent, mut v: ui.View<Msg>) {
 
 pub fn menu(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
     let t: view cn.theme.Theme = cx.theme
-    let item = ui.Style { font: cn.theme.font(.Label), color: .Some(t.c.text_primary), pad: ui.Insets.xy(12.0, 0.0), hover_bg: .Some(t.c.menu_item_hover) }
-    let h: ui.Sizing = .Fixed(t.target(cn.theme.CONTROL_H))
     v.col("menu", ui.Box { w: .Fixed(180.0) }) { mut v =>
-        cn.app.press(mut v, "rename", t.tr("folderSelection.recent.rename"), .Fill, h, item, .Rename)
-        cn.app.press(mut v, "remove", t.tr("folderSelection.recent.remove"), .Fill, h, item, .Remove)
+        cn.theme.menu_item(mut v, t, "rename", cn.theme.MenuItem { label: t.tr("folderSelection.recent.rename").to_owned(), icon: .Some(.Pencil) }, false, .Rename)
+        cn.theme.menu_item(mut v, t, "remove", cn.theme.MenuItem { label: t.tr("folderSelection.recent.remove").to_owned(), icon: .Some(.Trash), kind: .Danger }, false, .Remove)
     }
 }
 

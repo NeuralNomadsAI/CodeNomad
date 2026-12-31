@@ -86,12 +86,7 @@ pub fn Clone.draw(c: Clone, t: cn.theme.Theme, mut v: ui.View<Msg>) {
         input(mut v, t, "url", t.tr("folderSelection.clone.dialog.repositoryUrl"), t.tr("folderSelection.clone.dialog.repositoryUrlPlaceholder"), c.url, false, .Clone { msg: .Submit }) { move text => .Clone { msg: .Url { text } } }
         input(mut v, t, "destination", t.tr("folderSelection.clone.dialog.destinationPath"), t.tr("folderSelection.clone.dialog.destinationPathPlaceholder"), c.destination, false, .Clone { msg: .Submit }) { move text => .Clone { msg: .Destination { text } } }
         button(mut v, t, "browse", t.tr("folderSelection.clone.dialog.browseDestination"), false, !c.busy, .Clone { msg: .Browse })
-        let box = v.style(ui.Style { hover_bg: .Some(t.c.surface_hover) })
-        v.row("cleanup", ui.Box { h: .Fixed(t.target(cn.theme.CONTROL_H)), gap: 8.0, align: .Center, style: box }) { mut v =>
-            v.on_click(.Clone { msg: .Cleanup })
-            v.describe_switch(c.cleanup)
-            words(mut v, "label", t, "${if c.cleanup { "☑" } else { "☐" }}  ${t.tr("folderSelection.clone.dialog.cleanupDestination")}", .Label, t.c.text_primary)
-        }
+        cn.theme.checkbox(mut v, t, "cleanup", t.tr("folderSelection.clone.dialog.cleanupDestination"), c.cleanup, cn.theme.ChoiceLook {}, .Clone { msg: .Cleanup })
         if !c.error.is_empty() { words(mut v, "error", t, c.error, .Small, t.c.error) }
         v.row("actions", ui.Box { gap: 8.0, justify: .End }) { mut v =>
             v.spacer("gap", .Fill, .Fixed(1.0))

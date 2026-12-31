@@ -72,14 +72,15 @@ pub fn StepState.key(s: StepState) -> str {
     }
 }
 
-pub fn StepState.glyph(s: StepState) -> str {
+pub fn StepState.icon(s: StepState) -> cn.theme.Icon {
     match s {
-        .Done => "✓"
-        .Assigned | .Ready => "○"
-        .Waiting => "◷"
-        .Blocked => "!"
-        .Failed => "✕"
-        .Retired => "⊘"
+        .Done => .CheckCircle
+        .Assigned => .Activity
+        .Ready => .Circle
+        .Waiting => .Clock
+        .Blocked => .AlertTriangle
+        .Failed => .XCircle
+        .Retired => .CircleSlash
     }
 }
 

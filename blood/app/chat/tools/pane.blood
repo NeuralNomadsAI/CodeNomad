@@ -139,9 +139,8 @@ pub fn pane(s: State, t: cn.theme.Theme, key: str, text: str, lang: str, max_h: 
     if hidden > 0 {
         let step = std.num.min(hidden, REVEAL)
         let label = if hidden <= REVEAL { t.tr("messageBlock.hiddenText.showAll").to_owned() } else { t.fill("messageBlock.hiddenText.showMore", [("count", "$step")]) }
-        let st = ui.Style { font: cn.theme.font(.Small), color: .Some(c.accent), pad: ui.Insets.xy(8.0, 0.0), hover_bg: .Some(c.surface_hover) }
         v.row("more", ui.Box {}) { mut v =>
-            cn.app.press(mut v, key, label, .Hug, .Fixed(t.target(cn.theme.CONTROL_SMALL_H)), st, .More { key: key.clone() })
+            cn.theme.button(mut v, t, key, label, cn.theme.ButtonLook { kind: .Link, size: t.sized(.Small) }, .More { key: key.clone() })
         }
     }
 }
