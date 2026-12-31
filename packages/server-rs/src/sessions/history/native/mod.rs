@@ -19,6 +19,9 @@ pub(crate) mod parse;
 pub(crate) mod parse_fields;
 pub(crate) mod preview;
 pub(crate) mod preview_parse;
+mod preview_subagent;
+#[cfg(test)]
+mod preview_tests;
 pub(crate) mod project;
 mod proof;
 pub(crate) mod search;

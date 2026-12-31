@@ -234,10 +234,10 @@ pub(super) fn preview_content<'a>(s: &'a State, marker: &Marker) -> Option<Previ
             }),
         };
     }
-    let t = &s.transcript_display.timeline;
+    let tl = &s.transcript_display.timeline;
     let entry = s
         .rail_excerpts
-        .get(t.previews.cache_scope, &marker.message)?
+        .get(tl.previews.cache_scope, &marker.message)?
         .0
         .as_ref()?;
     let text = match marker.kind {
@@ -252,8 +252,19 @@ pub(super) fn preview_content<'a>(s: &'a State, marker: &Marker) -> Option<Previ
         MarkerKind::Reasoning => return None,
         _ => excerpt_prefix(&entry.text),
     };
+    let header = (marker.kind == MarkerKind::Tool
+        && marker
+            .tool
+            .as_deref()
+            .is_some_and(Display::is_subagent_name))
+    .then(|| OwnedHeader {
+        icon: &timeline::icons::BOT,
+        title: t("interruption.subagent").into(),
+        detail: None,
+        chip: None,
+    });
     (!text.is_empty()).then_some(PreviewContent {
-        header: None,
+        header,
         body: Cow::Borrowed(text),
     })
 }

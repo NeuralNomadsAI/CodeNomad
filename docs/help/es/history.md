@@ -23,7 +23,7 @@ Activa **Incluir herramientas y razonamiento** para buscar también en ellos. Un
 La **Línea de tiempo de mensajes** muestra toda la conversación. Pasa el puntero por un marcador para ver un extracto y haz clic para ir allí. Las flechas van al primer y al último mensaje.
 
 - Los marcadores de herramientas siguen **Contenido de los mensajes**: una herramienta oculta no tiene marcador, salvo que esté esperando un permiso.
-- Los marcadores de subagentes usan un icono discreto de robot. Al pasar el cursor sobre un marcador de herramienta o subagente cargado se muestran los detalles y la salida disponible de esa llamada.
+- Los marcadores de subagentes usan un icono discreto de robot. Al pasar el cursor sobre un marcador de subagente (cargado o anterior en la conversación) se muestran su instrucción y el resultado final disponible; los de herramientas cargadas muestran detalles y salida.
 - Usa el icono de línea de tiempo a la derecha de cada fila de razonamiento, sistema o herramienta en **Contenido de los mensajes** para mostrar u ocultar sus marcadores. Se desactiva mientras la fila está oculta o la línea de tiempo está desactivada en Configuración, conservando tu selección.
 - Los mensajes del usuario, las respuestas del asistente, la compactación y las solicitudes pendientes siempre permanecen en la línea de tiempo.
 - Un grupo plegado tiene un marcador si alguno de sus miembros está activo; los ajustes con nombre los mantienen todos activos, y cambiar uno pasa a **Personalizado**, que guarda y restaura tus elecciones.

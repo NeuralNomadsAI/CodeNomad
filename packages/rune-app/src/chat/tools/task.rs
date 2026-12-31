@@ -58,6 +58,10 @@ pub(in crate::chat) fn is_subagent_name(name: &str) -> bool {
 }
 
 impl Display {
+    pub(crate) fn is_subagent_name(name: &str) -> bool {
+        is_subagent_name(name)
+    }
+
     pub(crate) fn subagent_preview<'a>(
         s: &'a State,
         message: &str,
@@ -67,11 +71,13 @@ impl Display {
             return None;
         }
         let report = delivery(s, message, tool, &[]).and_then(|d| d.report);
-        Some((
-            agent_label(tool),
-            string(&tool.input, &["prompt"]),
-            output(tool, report),
-        ))
+        let out = output(tool, report);
+        let result = if out.trim().is_empty() && tool.status == "error" {
+            tool.error.as_str()
+        } else {
+            out
+        };
+        Some((agent_label(tool), string(&tool.input, &["prompt"]), result))
     }
 }
 
